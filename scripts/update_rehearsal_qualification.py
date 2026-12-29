@@ -115,7 +115,7 @@ def validate_bootstrap_envelope(fields, corpus, target, references):
     return reduced
 
 
-from contextlib import contextmanager, nullcontext
+from contextlib import contextmanager, nullcontext, suppress
 from dataclasses import replace
 from datetime import datetime, timezone
 import os
@@ -166,6 +166,18 @@ finally:
 info = os.stat(path, follow_symlinks=False)
 print(json.dumps({'bytes': info.st_size, 'allocated': info.st_blocks * 512, 'sha256': digest.hexdigest()}))
 """
+
+
+def reference_changes(registry, seeded, before_backup):
+    """What the retained diagnostics say about the reference tables: each one that is not as it was
+    after the seed, with both numbers. Registry names and counts only."""
+    seeded, before_backup = ({(t['engine'], t['table'].split('.')[-1]): t for t in tables}
+                             for tables in (seeded, before_backup))
+    numbers = lambda table: None if table is None else {k: table[k] for k in ('rows', 'bytes')}
+    return [dict(engine=engine, table=name, seeded=numbers(seeded.get((engine, name))),
+                 before_backup=numbers(before_backup.get((engine, name))))
+            for engine, name in ((row['database'], row['table']) for row in registry)
+            if numbers(seeded.get((engine, name))) != numbers(before_backup.get((engine, name)))]
 
 
 class QualificationRehearsal(RestoreMilestone):
@@ -333,12 +345,18 @@ print(json.dumps({'postgres':schema}))
             self.observe_source()
             p.need(hasattr(self, 'reference_registry'), 'pre-start reference scope not measured')
             tables_before_backup = [self.measure_reference_table(entry) for entry in self.reference_registry]
+            if hasattr(self, '_diagnostic_data'):
+                self._diagnostic_data['reference_changes'] = reference_changes(
+                    self.registry, self.sink.reference, tables_before_backup)
             # Identity and row count must match the seed-time measurement. Bytes can move
             # without a write (merges, vacuum), so they are recorded, not compared.
             counted = ('engine', 'table', 'rows')
             p.equal([{k: t[k] for k in counted} for t in tables_before_backup],
                     [{k: t[k] for k in counted} for t in self.sink.reference],
                     'reference tables changed before backup')
+            # From here on this measurement is the reference. The backup holds these sizes, and the
+            # suites, the bootstrap envelope and the captured row compare the bytes with it exactly.
+            self.sink.reference = copy.deepcopy(tables_before_backup)
         identity = TargetIdentity(self.target_version, p.manifest_hash(self.target))
         with self.locks():
             state = self.store.read_state()
@@ -614,6 +632,8 @@ print(json.dumps({'postgres':schema}))
                 # A failed assertion is still a real failed forward attempt.
                 # Restore through the same shipping handler before keeping it red.
                 self.record('unexpected-forward-failure.json', p.failure_diagnostics(exc, self))
+                if isinstance(exc, Exception):
+                    self.sample_failed_candidate()
                 self.recover(exc)
                 raise
             role_times, helpers = p.VolumeRoleTransfers(), {}
@@ -632,6 +652,18 @@ print(json.dumps({'postgres':schema}))
                 operation_seconds=time.monotonic() - started, helper_seconds=helpers)
             self.restore_assertions('failure_restore')
         self._remember_resources()
+
+    def sample_failed_candidate(self):
+        """One last diagnostics sample of the candidate, at the moment it failed.
+
+        The periodic samples run every 30 s, and the restore replaces the
+        candidate's containers, so without this one the last 30 s before a
+        failure go unseen. Errors only: an interrupt restores at once. Its
+        reads run under the diagnostics' own read supervisors, 15 s each (two
+        in a milestone sample). It cannot raise, so the restore always starts.
+        """
+        with suppress(BaseException):  # the restore must still start
+            self._collect_diagnostics()
 
     def restore_assertions(self, suite):
         self.check(suite, 'shipping_restore', lambda: p.need(self.engine.automatic_outcome == 'restored' and

@@ -365,6 +365,39 @@ class TestGetModelPricingAcrossMidnight:
             get_model_pricing("gemini/gemini-3.8-flash", at=FIRST_2027) == PRICES_2027
         )
 
+    def test_before_the_first_row_the_catalogue_price_applies(self, monkeypatch):
+        from agentic_eval.core_evals.run_prompt import model_pricing
+
+        # Start the rows later and at a rate of their own, so the catalogue
+        # price (today the same as the 2026 row) can be told apart.
+        resolved, _ = model_pricing._catalogue_pricing("gemini/gemini-3.7-flash")
+        key = model_pricing._schedule_key("gemini/gemini-3.7-flash", resolved)
+        first_from = datetime(2026, 6, 1, tzinfo=UTC)
+        own = {
+            "input_cost_per_token": 9e-06,
+            "output_cost_per_token": 9e-05,
+            "cache_read_input_token_cost": 9e-07,
+        }
+        rows = model_pricing._PRICE_SCHEDULE[key]
+        monkeypatch.setitem(
+            model_pricing._PRICE_SCHEDULE,
+            key,
+            ((first_from, {**rows[0][1], **own}), *rows[1:]),
+        )
+
+        before = first_from - timedelta(seconds=1)
+        assert (
+            model_pricing.get_model_pricing("gemini/gemini-3.7-flash", at=before)
+            == PRICES_2026
+        )
+        assert model_pricing.get_model_pricing(
+            "gemini/gemini-3.7-flash", at=first_from
+        ) == {
+            "input_per_1M_tokens": 9.0,
+            "output_per_1M_tokens": 90.0,
+            "cached_input_per_1M_tokens": 0.9,
+        }
+
     def test_each_call_returns_a_new_dict(self):
         from agentic_eval.core_evals.run_prompt.model_pricing import get_model_pricing
 

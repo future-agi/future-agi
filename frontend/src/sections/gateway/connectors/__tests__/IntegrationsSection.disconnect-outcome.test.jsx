@@ -624,7 +624,7 @@ it.each(["failed", "recreated", "absent"])(
       const reopened = await screen.findByRole("dialog");
       expect(
         await within(reopened).findByText(
-          "This starts a fresh setup. If this app's setup was removed before, connecting it again does not restore old sign-ins or tool rules.",
+          "This starts a fresh setup. Sign-ins and tool rules from a removed setup are not restored.",
         ),
       ).toBeVisible();
       expect(reopened).not.toHaveTextContent(setupReceipt);
@@ -673,7 +673,9 @@ it("G-329 reviews only visible examples and dispatches the org-wide app DELETE o
   expect(review).toHaveTextContent(
     "The catalog may not show every connection method this removes.",
   );
-  expect(review).toHaveTextContent("Future AGI removes the stored key.");
+  expect(review).toHaveTextContent(
+    "Future AGI removes the stored key but doesn't revoke it.",
+  );
   expect(review).not.toHaveTextContent(
     /hidden-same-app|organization's OAuth setup|Another App/,
   );

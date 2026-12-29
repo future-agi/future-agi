@@ -195,6 +195,32 @@ describe("fetchConnectors catalog resilience", () => {
     expect(result.byId["implicit-srv"]).toBeUndefined();
   });
 
+  it("leaves a licence refusal of the legacy list to a caller that asks", async () => {
+    mocks.get.mockImplementation((url) => {
+      if (url === "/falcon/connectors") {
+        return Promise.reject(
+          Object.assign(new Error("Payment required"), { statusCode: 402 }),
+        );
+      }
+      if (url === "/gateway/org-config/active") {
+        return Promise.resolve({ data: { result: { config: { mcp: {} } } } });
+      }
+      return Promise.reject(new Error(`Unexpected URL: ${url}`));
+    });
+
+    const result = await fetchConnectors({ quietRefusal: true });
+    expect(mocks.get).toHaveBeenCalledWith("/falcon/connectors", {
+      upgradeRefusalHandled: true,
+    });
+    expect(result.results).toEqual([]);
+    expect(result.partial).toBe(true);
+
+    // Every other caller keeps the app's refusal toast.
+    mocks.get.mockClear();
+    await fetchConnectors();
+    expect(mocks.get).toHaveBeenCalledWith("/falcon/connectors");
+  });
+
   it("returns empty without throwing when no connector endpoints are enabled", async () => {
     const savedOrgConfig = mocks.endpoints.gateway.orgConfig;
     mocks.endpoints.gateway.orgConfig = undefined;

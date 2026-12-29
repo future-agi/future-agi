@@ -27,6 +27,7 @@ from simulate.models import (
 from simulate.serializers.harness_job import CONNECTOR_ALIASES, source_entry
 from simulate.services.agent_fix_runs import refuse_outside_the_epoch
 from simulate.services.connected_agent_config import (
+    chat_transport_of,
     is_chat_endpoint,
     runtime_connection,
 )
@@ -48,6 +49,7 @@ from simulate.services.harness_agent_versions import (
     next_version_number,
     promote_to_production,
     record_hand_move,
+    recorded_at_build,
     rejected_value_names,
     retry_preflight,
     stamp_requested_at,
@@ -110,7 +112,10 @@ def connected_payload(
     prompt: str = "",
     livekit_url: str = "",
     model: str = "",
+    chat_transport: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
+    """The runtime payload of a connected agent. A chat endpoint's ``chat_transport`` (the
+    checked output of ``chat_transport_config``) is stored in its config beside the url."""
     chat = connector in ("retell_chat", "http", "chat_endpoint")
     config: dict[str, Any] = {}
     if connector in _TARGET_KEYS:
@@ -122,6 +127,7 @@ def connected_payload(
     elif connector in ("http", "chat_endpoint"):
         config["url"] = target
         config["model"] = model
+        config.update(chat_transport or {})
     if not chat:
         config["inbound"] = inbound
         config["target_speaks_first"] = speaks_first
@@ -137,6 +143,28 @@ def connected_payload(
     if not chat:
         payload["call_direction"] = "inbound" if inbound else "outbound"
     return payload
+
+
+def _text(value: Any) -> str:
+    return str(value or "").strip()
+
+
+def connect_kind(fields: Mapping[str, Any]) -> str | None:
+    """The connector an agent with these settings connects through: Vapi or Retell
+    with both an assistant and a key (a Retell agent that is not a voice agent
+    connects as Retell chat), a LiveKit voice agent, or a voice agent reached on its
+    own number; None for any other. The create form and a build recording an older
+    version both ask this."""
+    from simulate.serializers.requests.agent_definition import configured_connector
+    from simulate.services.provider_profile import reads_at_connect
+
+    provider = _text(fields.get("provider"))
+    if reads_at_connect(
+        provider, _text(fields.get("assistant_id")), _text(fields.get("api_key"))
+    ):
+        voice = fields.get("agent_type") == AgentDefinition.AgentTypeChoices.VOICE
+        return "retell_chat" if provider == "retell" and not voice else provider
+    return configured_connector(fields)
 
 
 def environment_of(
@@ -230,6 +258,15 @@ def _syncs_from_provider(definition: AgentDefinition) -> bool:
 
     connector = str(definition.provider or "")
     return _SYNC_PROVIDERS.get(connector, connector) in PROVIDERS
+
+
+def _change_parent_runtime(
+    parent: AgentVersion | None,
+) -> HarnessAgentVersionRuntime | None:
+    """The parent's side row as a change of the agent reads it: a row a build recorded
+    stands for none, so the change is made as before that build."""
+    runtime = _runtime(parent)
+    return None if recorded_at_build(runtime) else runtime
 
 
 def _parent(definition: AgentDefinition) -> AgentVersion:
@@ -365,7 +402,7 @@ def sync_version(definition: AgentDefinition, *, user: Any = None) -> AgentVersi
     """A version at the branch's current head, or the parent when it is at the head.
     A Vapi or Retell agent syncs from its provider instead."""
     parent = _parent(definition)
-    runtime = _runtime(parent)
+    runtime = _change_parent_runtime(parent)
     if runtime is not None and runtime.source_kind == SourceKind.PROVIDER:
         return provider_sync(definition, parent, dict(runtime.source or {}), user=user)
     if runtime is None and _syncs_from_provider(definition):
@@ -443,7 +480,7 @@ def version_at_head(
     from simulate.services.harness_versioning.backfill import source_access
 
     parent = _parent(definition)
-    runtime = _runtime(parent)
+    runtime = _change_parent_runtime(parent)
     source = _github_source(runtime)
     assert runtime is not None
     parent_stands = trigger == Trigger.PUSH or runtime.preflight_status not in (
@@ -785,7 +822,7 @@ def upload_version(
     from simulate.services.hosted_harness_gateway import _source_object_key
 
     parent = _parent(definition)
-    runtime = _runtime(parent)
+    runtime = _change_parent_runtime(parent)
     if runtime is not None and runtime.source_kind not in (
         SourceKind.ARCHIVE,
         SourceKind.GITHUB,
@@ -980,7 +1017,7 @@ def credentials_version(
     )
     values_made_by_environment(secret_values, generated_value_names(parent.id))
     _refuse_rejected_values(parent, secret_values, remove_names)
-    runtime = _runtime(parent)
+    runtime = _change_parent_runtime(parent)
     payload = dict(runtime.agent_payload or {}) if runtime else {}
     livekit_url = secret_values.get("LIVEKIT_URL")
     agent_payload = (
@@ -1008,14 +1045,25 @@ def credentials_version(
 def endpoint_version(
     definition: AgentDefinition, *, user: Any = None
 ) -> AgentVersion | None:
-    if not is_chat_endpoint(
-        definition.provider, definition.agent_type, definition.websocket_url
+    if not any(
+        is_chat_endpoint(
+            definition.provider, definition.agent_type, definition.websocket_url, kind
+        )
+        for kind in ("http", "websocket")
     ):
         return None
     parent = _parent(definition)
-    runtime = _runtime(parent)
+    runtime = _change_parent_runtime(parent)
     payload = dict(runtime.agent_payload or {}) if runtime else {}
     if payload.get("connector") not in HTTP_CHAT_CONNECTORS:
+        return None
+    # The URL is checked against the transport the agent was connected with.
+    if not is_chat_endpoint(
+        definition.provider,
+        definition.agent_type,
+        definition.websocket_url,
+        chat_transport_of(payload.get("config") or {}),
+    ):
         return None
     config = {
         **(payload.get("config") or {}),
@@ -1098,10 +1146,16 @@ def manual_version(
     """A version from an edited prompt or settings, or the parent when they are the
     ones it already has (except when a legacy configured agent has no active runtime
     version yet, in which case an unchanged save backfills one draft)."""
+    if environment_owned(definition.id):
+        raise HostedHarnessError(
+            "managed_by_environment",
+            "An environment manages this agent; change its version from there",
+            status_code=409,
+        )
     from simulate.services.harness_agent_changes import edit_agent_config
 
     parent = _parent(definition)
-    runtime = _runtime(parent)
+    runtime = _change_parent_runtime(parent)
     if runtime is not None and runtime.source_kind in (
         SourceKind.GITHUB,
         SourceKind.ARCHIVE,
@@ -1646,14 +1700,14 @@ def set_production(version: AgentVersion) -> list[Any]:
     return promote_to_production(version)
 
 
-def retry_version(version: AgentVersion) -> None:
+def retry_version(version: AgentVersion) -> bool:
     if _runtime(version) is None:
         raise HostedHarnessError(
             "version_not_checked",
             "This version has no check to retry",
             status_code=409,
         )
-    retry_preflight(version)
+    return retry_preflight(version)
 
 
 def discard_version(version: AgentVersion) -> None:
@@ -1670,7 +1724,7 @@ def discard_version(version: AgentVersion) -> None:
                 " first",
                 status_code=409,
             )
-        discard_agent_version(version)
+        discard_agent_version(version, by_environment=None)
         transaction.on_commit(lambda: cancel_agent_version_workflow(str(version.id)))
 
 
@@ -1777,8 +1831,10 @@ def build_preflight(
     from simulate.services.harness_agent_versions import (
         LEGACY_VERSION_REFUSAL,
         VERSION_UNOWNED,
+        connected_agent,
         credential_file_names,
         names_without_values,
+        recordable_at_build,
         stored_rejections,
         values_to_warn_of,
         version_build_refusal,
@@ -1802,8 +1858,32 @@ def build_preflight(
     runtime = _runtime(version)
     label = f"v{version.version_number}"
     refusal = version_build_refusal(definition.id, runtime)
-    if runtime is None:
+    if runtime is None and recordable_at_build(definition, version):
+        # Not blocked: the build's own check decides, and records the version if it
+        # passes. A warning lets the Build dialog send that build.
+        checks.append(
+            {
+                "name": "version",
+                "status": "warning",
+                "message": f"{label} is checked when you build it",
+            }
+        )
+    elif runtime is None:
         check("version", False, unchecked_version_message(definition, label))
+    elif (
+        refusal == VERSION_UNOWNED
+        and recorded_at_build(runtime)
+        and (connected_agent(definition.id) or environment_owned(definition.id))
+    ):
+        # Refused as the build refuses it (``stamp_recorded_build``), whatever the
+        # switch: the agent was connected or made by environments after a build
+        # recorded this version.
+        check(
+            "version",
+            False,
+            f"{label} can't be built from here: a build checked it before the agent"
+            " got a version of its own. Build the agent's current version instead",
+        )
     elif refusal == VERSION_UNOWNED:
         check(
             "version",

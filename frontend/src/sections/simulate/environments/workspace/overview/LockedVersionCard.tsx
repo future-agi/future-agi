@@ -1,31 +1,38 @@
-import { useState, type ComponentType } from "react";
+import { useState } from "react";
 import { LoadingButton } from "@mui/lab";
 import {
   Box,
   Button,
   CircularProgress,
+  Collapse,
   Stack,
   Tooltip,
   Typography,
 } from "@mui/material";
 import { enqueueSnackbar } from "notistack";
-import IconifyJs from "src/components/iconify";
-import StatusBadgeJs from "src/components/status-badge";
+import Iconify from "src/components/iconify";
+import StatusBadge from "src/components/status-badge";
 import {
-  currentLockedVersion as currentLockedVersionJs,
+  currentLockedVersion,
   useEnvironmentVersions,
-  useLockPreview as useLockPreviewJs,
-  useLockVersion as useLockVersionJs,
-  useUnlockVersion as useUnlockVersionJs,
+  useLockPreview,
+  useLockVersion,
+  useUnlockVersion,
+} from "src/api/simulate-environments/versions";
+import type {
+  EnvironmentVersions,
+  lockedVersionFromApi,
 } from "src/api/simulate-environments/versions";
 import { errorMessage } from "src/pages/dashboard/harness/harnessShared";
 import SectionCard from "../../components/SectionCard";
+import usePrefersReducedMotion from "../../components/usePrefersReducedMotion";
 import useSimulationAccess from "../../hooks/useSimulationAccess";
 import ViewerLock from "../../components/ViewerLock";
 import { LOCK_COPY, lockPair, versionLine } from "./overview.constants";
 import UnlockConfirm from "./UnlockConfirm";
 import LockConfirm, { type LockTarget, type VersionPair } from "./LockConfirm";
 import RlTrainingRow from "../rl/RlTrainingRow";
+import { TextLink } from "../rl/RlTrainingGuide";
 
 export type { VersionPair };
 
@@ -36,51 +43,14 @@ export type { VersionPair };
   Each task keeps the split it got at its first lock.
 */
 
-// A locked version as useEnvironmentVersions maps it (versions.js::lockedVersionFromApi).
-export interface LockedVersion {
-  id: string;
-  label: string;
-  environmentVersionId: string;
-  environmentLabel: string | null;
-  suiteVersionId: string;
-  suiteLabel: string | null;
-  lockedAt: string;
-  lockedBy: string | null;
-  unlockedAt: string | null;
-  unlockedBy: string | null;
-  train: number;
-  test: number;
-  readyRelease: ReadyRelease | null;
-  comparableWithReady: boolean | null;
-}
+// A locked version as useEnvironmentVersions maps it.
+export type LockedVersion = ReturnType<typeof lockedVersionFromApi>;
 
-// The ready release a lock of an environment built from a ready one takes its
-// split from (versions.js::readyLine).
-interface ReadyRelease {
-  id: string;
-  name: string;
-  train?: number | null;
-  test?: number | null;
-}
-
-// A version as useEnvironmentVersions maps it (versions.js::versionFromApi), with
-// only the fields this card reads.
-interface VersionRow {
-  id: string;
-  label: string | null;
-}
-
-// Whether the default pair can be locked (versions.js::lockFromApi).
-interface LockPreview extends VersionPair {
-  proved: boolean;
-  canLock: boolean;
-  refusal: { code: string; message: string } | null;
-  train: number | null;
-  test: number | null;
-  testTarget: number | null;
-  readyRelease: ReadyRelease | null;
-  comparableWithReady: boolean | null;
-}
+// A version as useEnvironmentVersions maps it, with only the fields this card reads.
+type VersionRow = Pick<
+  EnvironmentVersions["environment"][number],
+  "id" | "label"
+>;
 
 // What the open confirmation acts on: the pair it opened with, and its name, or a
 // locked version.
@@ -101,46 +71,13 @@ interface UnlockButtonProps {
   onClick: () => void;
 }
 
-// The JS modules this card uses, typed here for what it passes them.
-interface LockMutation<Variables> {
-  isPending: boolean;
-  mutate: (
-    variables: Variables,
-    options: { onError: (error: unknown) => void },
-  ) => void;
-}
-const useLockPreview = useLockPreviewJs as unknown as (envId: string) => {
-  data?: LockPreview;
-  isError?: boolean;
-  isFetching?: boolean;
-  refetch?: () => void;
-};
-const useLockVersion = useLockVersionJs as unknown as (
-  envId: string,
-) => LockMutation<VersionPair>;
-const useUnlockVersion = useUnlockVersionJs as unknown as (
-  envId: string,
-) => LockMutation<{ lockedVersionId: string }>;
-const currentLockedVersion = currentLockedVersionJs as unknown as (
-  lockedVersions: LockedVersion[],
-  environmentVersionId: string | null,
-  suiteVersionId: string | null,
-) => LockedVersion | null;
-const Iconify = IconifyJs as unknown as ComponentType<{
-  icon: string;
-  width: number;
-}>;
-const StatusBadge = StatusBadgeJs as unknown as ComponentType<{
-  status: string;
-  label: string;
-  role: string;
-}>;
-
 // Refusals the author fixes by adding scenarios.
 const ADD_SCENARIOS_FOR = ["lock_too_few_test", "lock_too_few_train"];
 
-const shortDate = (at: string) =>
-  new Date(at).toLocaleDateString(undefined, {
+const EARLIER_LOCKS_SHOWN = 3;
+
+const shortDate = (at: string | null) =>
+  new Date(at ?? 0).toLocaleDateString(undefined, {
     day: "numeric",
     month: "short",
   });
@@ -168,6 +105,8 @@ export default function LockedVersionCard({
   const unlockVersion = useUnlockVersion(envId);
   const [confirm, setConfirm] = useState<Confirm>(null);
   const [retryingInitialLoad, setRetryingInitialLoad] = useState(false);
+  const [showAllEarlier, setShowAllEarlier] = useState(false);
+  const reduceMotion = usePrefersReducedMotion();
   const actionPending = lockVersion.isPending || unlockVersion.isPending;
   const isRefetching = Boolean(versionsFetching || lockFetching);
   const handleRetry = () => {
@@ -242,13 +181,7 @@ export default function LockedVersionCard({
 
   const hasRefreshError = Boolean(versionsError || lockError);
 
-  const lockedVersions: LockedVersion[] = data.lockedVersions;
-  const { defaults } = data;
-  // toVersions spreads each piece's list in by name, which its inferred type loses.
-  const pieces = data as unknown as Record<
-    "environment" | "suite",
-    VersionRow[]
-  >;
+  const { defaults, lockedVersions } = data;
   const current = currentLockedVersion(
     lockedVersions,
     lock.environmentVersionId,
@@ -265,15 +198,15 @@ export default function LockedVersionCard({
   const pair = current
     ? lockPair(current.environmentLabel, current.suiteLabel)
     : lockPair(
-        labelOf(pieces.environment, lock.environmentVersionId),
-        labelOf(pieces.suite, lock.suiteVersionId),
+        labelOf(data.environment, lock.environmentVersionId),
+        labelOf(data.suite, lock.suiteVersionId),
       );
   // A locked card has no badge: its title already says Locked.
   const status = current
     ? null
     : lock.canLock
-      ? { label: LOCK_COPY.status.ready, role: "success" }
-      : { label: LOCK_COPY.status.blocked, role: "warning" };
+      ? { label: LOCK_COPY.status.ready, role: "success" as const }
+      : { label: LOCK_COPY.status.blocked, role: "warning" as const };
   const line = current
     ? LOCK_COPY.lockedLine(
         current.label,
@@ -312,8 +245,41 @@ export default function LockedVersionCard({
             compared.test === compared.readyRelease.test),
       )
     : null;
+  const referenceFailed =
+    !lock.proved &&
+    (lock.referenceStatus === "failed" ||
+      lock.refusal?.code === "lock_reference_failed" ||
+      lock.refusal?.code === "reference_failed");
   const confirmLock = confirm && "lock" in confirm ? confirm : null;
   const confirmUnlock = confirm && "unlock" in confirm ? confirm.unlock : null;
+  const latestEarlier = earlier.slice(0, EARLIER_LOCKS_SHOWN);
+  const olderEarlier = earlier.slice(EARLIER_LOCKS_SHOWN);
+  const earlierStillLocked = earlier.filter(
+    (lockedVersion) => !lockedVersion.unlockedAt,
+  ).length;
+  const earlierRow = (lockedVersion: LockedVersion) => (
+    <Stack
+      key={lockedVersion.id}
+      direction="row"
+      alignItems="center"
+      spacing={1.5}
+      sx={{ minHeight: 28 }}
+    >
+      <Typography sx={{ typography: "s3", color: "text.secondary", flex: 1 }}>
+        {LOCK_COPY.earlierLine(
+          lockedVersion,
+          shortDate(lockedVersion.lockedAt),
+        )}
+      </Typography>
+      {!lockedVersion.unlockedAt && canUnlockVersion && (
+        <UnlockButton
+          disabled={actionPending}
+          loading={unlockVersion.isPending}
+          onClick={() => setConfirm({ unlock: lockedVersion })}
+        />
+      )}
+    </Stack>
+  );
 
   const cell = { typography: "s1", py: 1, px: 1.5 };
   const head = {
@@ -342,6 +308,8 @@ export default function LockedVersionCard({
       <Typography
         sx={{
           typography: "s3",
+          fontFamily: "monospace",
+          fontVariantNumeric: "tabular-nums",
           color: "text.secondary",
           px: 1.5,
           py: 0.75,
@@ -396,13 +364,15 @@ export default function LockedVersionCard({
             status={comparison.badge}
             label={comparison.badge}
             role={comparison.role}
+            sx={{ flexShrink: 0 }}
           />
           <Typography sx={{ typography: "s3", color: "text.secondary" }}>
             {comparison.line}
-            {compared.readyRelease?.test != null &&
+            {compared.readyRelease?.train != null &&
+              compared.readyRelease.test != null &&
               compared.train != null &&
               compared.test != null &&
-              ` ${compared.train}/${compared.readyRelease.train} Train · ${compared.test}/${compared.readyRelease.test} Test scenarios runnable.`}
+              ` ${LOCK_COPY.comparedCounts(compared, compared.readyRelease)}`}
           </Typography>
         </Stack>
       )}
@@ -439,12 +409,18 @@ export default function LockedVersionCard({
               sx={{
                 ...cell,
                 textAlign: "right",
-                color: lock.proved ? "status.success.fg" : "text.tertiary",
+                color: lock.proved
+                  ? "status.success.fg"
+                  : referenceFailed
+                    ? "status.danger.fg"
+                    : "text.tertiary",
               }}
             >
               {lock.proved
                 ? LOCK_COPY.reference.passed
-                : LOCK_COPY.reference.unproved}
+                : referenceFailed
+                  ? LOCK_COPY.reference.failed
+                  : LOCK_COPY.reference.unproved}
             </Box>
           </Box>
         </Box>
@@ -500,8 +476,7 @@ export default function LockedVersionCard({
                 <span>
                   <LoadingButton
                     size="small"
-                    variant="contained"
-                    color="primary"
+                    variant="outlined"
                     loading={lockVersion.isPending}
                     loadingPosition="start"
                     disabled={!canEdit || !lock.canLock || actionPending}
@@ -517,7 +492,11 @@ export default function LockedVersionCard({
                     startIcon={
                       <Iconify icon="solar:lock-keyhole-linear" width={13} />
                     }
-                    sx={{ flexShrink: 0 }}
+                    sx={{
+                      color: "text.primary",
+                      borderColor: "divider",
+                      flexShrink: 0,
+                    }}
                   >
                     {LOCK_COPY.lock}
                   </LoadingButton>
@@ -552,31 +531,28 @@ export default function LockedVersionCard({
           >
             {LOCK_COPY.earlier}
           </Typography>
-          {earlier.map((lockedVersion) => (
-            <Stack
-              key={lockedVersion.id}
-              direction="row"
-              alignItems="center"
-              spacing={1.5}
-              sx={{ minHeight: 28 }}
-            >
-              <Typography
-                sx={{ typography: "s3", color: "text.secondary", flex: 1 }}
+          {latestEarlier.map(earlierRow)}
+          {olderEarlier.length > 0 && (
+            <>
+              <Collapse
+                in={showAllEarlier}
+                timeout={reduceMotion ? 0 : "auto"}
+                unmountOnExit
               >
-                {LOCK_COPY.earlierLine(
-                  lockedVersion,
-                  shortDate(lockedVersion.lockedAt),
-                )}
-              </Typography>
-              {!lockedVersion.unlockedAt && canUnlockVersion && (
-                <UnlockButton
-                  disabled={actionPending}
-                  loading={unlockVersion.isPending}
-                  onClick={() => setConfirm({ unlock: lockedVersion })}
-                />
-              )}
-            </Stack>
-          ))}
+                {olderEarlier.map(earlierRow)}
+              </Collapse>
+              <Box sx={{ mt: 0.5 }}>
+                <TextLink
+                  expanded={showAllEarlier}
+                  onClick={() => setShowAllEarlier((shown) => !shown)}
+                >
+                  {showAllEarlier
+                    ? LOCK_COPY.showFewer
+                    : LOCK_COPY.showMore(earlierStillLocked)}
+                </TextLink>
+              </Box>
+            </>
+          )}
         </Box>
       )}
 

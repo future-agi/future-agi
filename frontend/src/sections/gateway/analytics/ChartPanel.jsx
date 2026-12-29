@@ -7,7 +7,10 @@ import Alert from "@mui/material/Alert";
 import Button from "@mui/material/Button";
 import Stack from "@mui/material/Stack";
 
-import { AnalyticsPageErrorContext } from "./analyticsPageError";
+import {
+  AnalyticsPageErrorContext,
+  READ_TIMEOUT_CODE,
+} from "./analyticsPageError";
 
 // One notice per endpoint, not one per chart. A failed first load must not
 // expose zero-valued summaries or success-shaped empty panels. Same-query
@@ -44,7 +47,9 @@ export function AnalyticsQueryState({
           <Typography component="div" typography="s2">
             {hasData
               ? "Showing stale data from the last successful load."
-              : "Try again to load this time range."}
+              : error.code === READ_TIMEOUT_CODE
+                ? error.message
+                : "Try again to load this time range."}
           </Typography>
         </Alert>
       )}
@@ -65,7 +70,8 @@ AnalyticsQueryState.propTypes = {
 // One analytics panel: a bordered box with a quiet heading (and an optional
 // control on the right, and an optional one-line caption under it), a
 // skeleton while loading and one line when there is nothing to draw. Every
-// chart and table on the Analytics page sits in one.
+// chart on the Analytics page sits in one; a table passes `bare` and sits on
+// the page under the same heading, with no box around it.
 export default function ChartPanel({
   title,
   action,
@@ -74,6 +80,7 @@ export default function ChartPanel({
   empty = false,
   emptyText = "No requests in this range.",
   height = 280,
+  bare = false,
   children,
 }) {
   return (
@@ -82,11 +89,13 @@ export default function ChartPanel({
       aria-label={title}
       sx={{
         minWidth: 0,
-        p: 1.5,
-        border: "1px solid",
-        borderColor: "divider",
-        borderRadius: 1,
-        bgcolor: "background.paper",
+        ...(!bare && {
+          p: 1.5,
+          border: "1px solid",
+          borderColor: "divider",
+          borderRadius: 1,
+          bgcolor: "background.paper",
+        }),
       }}
     >
       <Box
@@ -99,11 +108,7 @@ export default function ChartPanel({
           mb: 1,
         }}
       >
-        <Typography
-          component="h2"
-          typography="s1"
-          fontWeight="fontWeightMedium"
-        >
+        <Typography component="h2" typography="m3">
           {title}
         </Typography>
         {action}
@@ -145,5 +150,6 @@ ChartPanel.propTypes = {
   empty: PropTypes.bool,
   emptyText: PropTypes.string,
   height: PropTypes.number,
+  bare: PropTypes.bool,
   children: PropTypes.node,
 };

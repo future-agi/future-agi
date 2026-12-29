@@ -81,6 +81,8 @@ services:
       LITELLM_LOCAL_MODEL_COST_MAP: "True"
       # The app and seed/worker processes must share one key to decrypt stored credentials (see docker-compose.e2e.yml).
       INTEGRATION_ENCRYPTION_KEY: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+      # Test-stack Fernet key for outbound webhook secrets/URLs (SET-E2E-019).
+      WEBHOOKS_ENCRYPTION_KEYS: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
       # Native guest access is enabled only by the explicit native overlay.
       SKILLS_NATIVE_RUNTIME_URL: ""
       SKILLS_NATIVE_CALLBACK_URL: ""
@@ -99,6 +101,9 @@ services:
       # Route unlicensed agent evaluator calls straight to mock-llm (bypassing the in-app gateway).
       FALCON_AI_LLM_URL: http://mock-llm:8080
       FALCON_AI_API_KEY: ${AGENTCC_INTERNAL_API_KEY:-local-dev-only-shared-secret-replace-me}
+      LIVE_VIEW_BACKEND_LOG_PATH: ${LIVE_VIEW_BACKEND_LOG_PATH:-/tmp/futureagi-e2e-backend.log}
+      LIVE_VIEW_WORKER_LOG_PATH: ${LIVE_VIEW_WORKER_LOG_PATH:-/tmp/futureagi-e2e-worker.log}
+      HARNESS_FAKE_GUEST_BASE_URL: ${HARNESS_FAKE_GUEST_BASE_URL:-http://127.0.0.1:8000}
       # E2E throughput & latency tuning (production defaults stay unchanged).
       GRANIAN_WORKERS: ${E2E_GRANIAN_WORKERS:-2}
       GRANIAN_THREADS: ${E2E_GRANIAN_THREADS:-2}

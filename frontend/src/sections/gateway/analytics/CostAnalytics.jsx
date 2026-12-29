@@ -1,6 +1,7 @@
 import React, { useEffect, useState, useMemo } from "react";
+import { visuallyHidden } from "@mui/utils";
 import PropTypes from "prop-types";
-import { Box, Stack, Typography } from "@mui/material";
+import { Box, Typography } from "@mui/material";
 import { useTheme } from "@mui/material/styles";
 import Chart from "react-apexcharts";
 import { monoSeriesColors, seriesLabelColors } from "src/theme/data-colors";
@@ -10,13 +11,16 @@ import { sumMoneyValues } from "src/sections/common/format/money";
 import {
   NO_PRICE,
   costTotal,
+  estimatedNote,
   formatChartCost,
   unpricedNote,
 } from "../utils/formatters";
 import { COST_DIMENSION_OPTIONS } from "./costDimensions";
 import ChartPanel, { AnalyticsQueryState } from "./ChartPanel";
 import { buildLogsDrilldown } from "./logsDrilldown";
+import { unstoredGroupNote } from "./unstoredNote";
 import Link from "@mui/material/Link";
+import { GatewayGrid } from "../components/frame";
 import GroupByToggle from "./GroupByToggle";
 import { TOP_SERIES, colorsForNames, withPaletteRest } from "./seriesColors";
 import { barValueOptions } from "./barLabels";
@@ -37,6 +41,7 @@ function toNumericCost(value) {
 const groupCost = (value, group, options) =>
   costTotal(value, {
     unpriced: group?.unpriced_requests,
+    estimated: group?.estimated_cost_requests,
     requests: group?.request_count,
     ...options,
   });
@@ -57,9 +62,28 @@ function barTooltip(value, group) {
     })`;
   }
   if (unknown) return title;
-  return title
-    ? `${text} (${unpricedNote(group.unpriced_requests, group.request_count)})`
-    : text;
+  if (!title) return text;
+  const notes = [];
+  if (Number(group?.unpriced_requests) > 0) {
+    notes.push(unpricedNote(group.unpriced_requests, group.request_count));
+  }
+  if (Number(group?.estimated_cost_requests) > 0) {
+    notes.push(
+      estimatedNote(group.estimated_cost_requests, group.request_count),
+    );
+  }
+  return notes.length > 0 ? `${text} (${notes.join("; ")})` : text;
+}
+
+// Two keys can have one name: a rotated key keeps it. Those show the first
+// characters of the key too, as the key's own page does.
+function groupLabels(groups) {
+  const names = groups.map((group) => group.name || "Unknown");
+  return names.map((name, i) => {
+    const prefix = groups[i].key_prefix?.replace(/\.+$/, "");
+    const shared = names.indexOf(name) !== names.lastIndexOf(name);
+    return shared && prefix ? `${name} (${prefix}…)` : name;
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -326,10 +350,14 @@ const CostAnalytics = ({
       gatewayId,
     });
 
-  const breakdown = useMemo(() => data?.breakdown || [], [data?.breakdown]);
+  const breakdown = useMemo(() => {
+    const groups = data?.breakdown || [];
+    const labels = groupLabels(groups);
+    return groups.map((group, i) => ({ ...group, label: labels[i] }));
+  }, [data?.breakdown]);
 
   const barCategories = useMemo(
-    () => breakdown.map((item) => item.name || "Unknown"),
+    () => breakdown.map((item) => item.label),
     [breakdown],
   );
 
@@ -350,7 +378,7 @@ const CostAnalytics = ({
     () =>
       breakdown
         .map((item) => ({
-          name: item.name || "Unknown",
+          name: item.label,
           cost: toNumericCost(item.total_cost),
           amount: item.total_cost,
         }))
@@ -392,8 +420,9 @@ const CostAnalytics = ({
     [theme, barCategories, barColors, breakdown, narrow],
   );
 
-  // The range's requests and how many had no price (each counted 0).
+  // The range's requests and how many had no price (each counted 0) or an estimated price.
   const rangeUnpriced = Number(data?.unpriced_requests) || 0;
+  const rangeEstimated = Number(data?.estimated_cost_requests) || 0;
   const rangeRequests = breakdown.reduce(
     (sum, item) => sum + (Number(item.request_count) || 0),
     0,
@@ -429,6 +458,87 @@ const CostAnalytics = ({
     }
   };
 
+  const note =
+    isLoading || isPlaceholderData
+      ? null
+      : unstoredGroupNote({
+          count: data?.unstored_requests,
+          noun: "request",
+          groupBy,
+          // The API's name for the group without a value; the lowest cost
+          // groups are summed as Other.
+          groupName: breakdown.some((item) => item.name === "unknown")
+            ? "unknown"
+            : "Other",
+        });
+
+  const groupColumns = [
+    {
+      field: "name",
+      headerName: groupByLabel,
+      flex: 1,
+      minWidth: 160,
+      valueGetter: ({ data: group }) => group?.label,
+    },
+    {
+      field: "total_cost",
+      headerName: "Cost",
+      width: 160,
+      cellRenderer: ({ data: group }) => (
+        <CostTotal
+          value={group?.total_cost}
+          unpriced={group?.unpriced_requests}
+          estimated={group?.estimated_cost_requests}
+          requests={group?.request_count}
+          cell
+        />
+      ),
+    },
+    {
+      field: "request_count",
+      headerName: "Requests",
+      width: 120,
+      valueFormatter: ({ value }) =>
+        value == null ? "" : Number(value).toLocaleString(),
+    },
+    {
+      colId: "requests",
+      headerName: "",
+      width: 160,
+      sortable: false,
+      suppressHeaderMenuButton: true,
+      cellRenderer: ({ data: group }) => {
+        // Logs finds the requests of a key by its id, not by its name.
+        const link = buildLogsDrilldown({
+          start,
+          end,
+          gatewayId,
+          dimensions: {
+            [groupBy]:
+              groupBy === "api_key_id" ? group?.api_key_id : group?.name,
+          },
+        });
+        if (!link.href) return null;
+        const label = link.scoped ? "View requests" : "View range";
+        return (
+          <Link
+            color="text.link"
+            href={link.href}
+            aria-label={`${label} for ${group?.label}`}
+            title={
+              link.scoped
+                ? "Open matching requests in Logs"
+                : "This group cannot be filtered exactly. Open all requests in this time range."
+            }
+            underline="hover"
+          >
+            {label}
+          </Link>
+        );
+      },
+    },
+  ];
+
   return (
     <AnalyticsQueryState
       title="Cost"
@@ -438,9 +548,10 @@ const CostAnalytics = ({
       onRetry={() => refetch()}
     >
       {(isFetching || isPlaceholderData) && (
-        <Typography role="status" typography="s2" color="text.secondary">
-          Updating Cost…
-        </Typography>
+        // Read out, not shown: the panel's figures say it is loading.
+        <Box role="status" sx={visuallyHidden}>
+          Updating cost…
+        </Box>
       )}
       <Box
         sx={{
@@ -468,6 +579,7 @@ const CostAnalytics = ({
               <CostTotal
                 value={data?.total_cost}
                 unpriced={rangeUnpriced}
+                estimated={rangeEstimated}
                 requests={rangeRequests || undefined}
                 cell
               />
@@ -475,6 +587,8 @@ const CostAnalytics = ({
                 {" spent in this range"}
                 {rangeUnpriced > 0 &&
                   `, ${unpricedNote(rangeUnpriced, rangeRequests || undefined)}`}
+                {rangeEstimated > 0 &&
+                  `, ${estimatedNote(rangeEstimated, rangeRequests || undefined)}`}
               </Box>
             </Typography>
           ))}
@@ -486,6 +600,11 @@ const CostAnalytics = ({
           />
         </Box>
       </Box>
+      {note && (
+        <Typography typography="s2" color="text.secondary">
+          {note}
+        </Typography>
+      )}
       <Box
         sx={{
           display: "grid",
@@ -506,61 +625,6 @@ const CostAnalytics = ({
             options={barChartOptions}
             series={barSeries}
           />
-          <Stack
-            component="ul"
-            aria-label="Cost group requests"
-            spacing={1}
-            sx={{ listStyle: "none", m: 0, p: 0 }}
-          >
-            {breakdown.map((group, index) => {
-              const name = group.name || "Unknown";
-              const link = buildLogsDrilldown({
-                start,
-                end,
-                gatewayId,
-                dimensions: { [groupBy]: group.name },
-              });
-              const label = link.scoped ? "View requests" : "View range";
-              return (
-                <Box
-                  component="li"
-                  key={`${name}-${index}`}
-                  sx={{
-                    display: "flex",
-                    justifyContent: "space-between",
-                    alignItems: "baseline",
-                    gap: 2,
-                    borderTop: "1px solid",
-                    borderColor: "divider",
-                    pt: 1,
-                  }}
-                >
-                  <Typography
-                    typography="s2"
-                    sx={{ overflowWrap: "anywhere", minWidth: 0 }}
-                  >
-                    {name}
-                  </Typography>
-                  {link.href && (
-                    <Link
-                      href={link.href}
-                      aria-label={`${label} for ${name}`}
-                      title={
-                        link.scoped
-                          ? "Open matching requests in Logs"
-                          : "This group cannot be filtered exactly. Open all requests in this time range."
-                      }
-                      underline="hover"
-                      typography="s2"
-                      sx={{ flexShrink: 0 }}
-                    >
-                      {label}
-                    </Link>
-                  )}
-                </Box>
-              );
-            })}
-          </Stack>
         </ChartPanel>
         <ChartPanel
           title="Cost distribution"
@@ -583,6 +647,23 @@ const CostAnalytics = ({
           </Box>
         </ChartPanel>
       </Box>
+      <ChartPanel
+        title={`Requests by ${groupByLabel}`}
+        loading={isLoading || isPlaceholderData}
+        height={200}
+        empty={breakdown.length === 0}
+        emptyText="No cost data available for this time range."
+        bare
+      >
+        <GatewayGrid
+          rowData={breakdown}
+          columnDefs={groupColumns}
+          stateKey="gateway-analytics-cost-groups"
+          getRowId={({ data: group }) => group.api_key_id || group.label}
+          domLayout="autoHeight"
+          height="auto"
+        />
+      </ChartPanel>
     </AnalyticsQueryState>
   );
 };

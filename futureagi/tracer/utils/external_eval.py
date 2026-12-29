@@ -4,6 +4,12 @@ import structlog
 
 from agentic_eval.core_evals.fi_evals import *  # noqa: F403
 from evaluations.constants import FUTUREAGI_EVAL_TYPES
+from evaluations.engine.billing import own_key_fee_event
+from evaluations.usage_step import (
+    activity_event_id,
+    scheduled_activity,
+    usage_event_id_kwargs,
+)
 from model_hub.utils.eval_usage_log_config import merge_under_server_fields
 from model_hub.views.eval_runner import EvaluationRunner
 from sdk.utils.helpers import (
@@ -53,7 +59,18 @@ def _run_external_platform_evaluation(
         "output": output_type,
     }
 
-    value = runner.format_output(result_data=response, eval_template=eval_model)
+    from evaluations.engine.runner import _resolve_effective_multi_choice
+
+    effective_multi_choice = _resolve_effective_multi_choice(
+        eval_instance,
+        eval_model,
+        runtime_config=getattr(external_eval_config, "config", None),
+    )
+    value = runner.format_output(
+        result_data=response,
+        eval_template=eval_model,
+        multi_choice=effective_multi_choice,
+    )
     response["value"] = value
 
     return response
@@ -145,6 +162,7 @@ def _emit_external_eval_usage(
     *,
     eval_template=None,
     api_call_type: str | None = None,
+    evaluator=None,
 ):
     """Emit the usage event for a non-Jev external eval run."""
     log_config = config.config if config.config else {}
@@ -185,15 +203,24 @@ def _emit_external_eval_usage(
                 UsageEvent(
                     org_id=str(config.organization.id),
                     event_type=resolved_api_call_type,
-                    properties={
-                        "source": "tracer",
-                        "source_id": str(config.id),
-                        **token_usage_properties(log_config.get("token_usage", {})),
-                    },
+                    **own_key_fee_event(
+                        evaluator,
+                        {
+                            "source": "tracer",
+                            "source_id": str(config.id),
+                            **token_usage_properties(log_config.get("token_usage", {})),
+                        },
+                    ),
+                    **usage_event_id_kwargs(
+                        activity_event_id(
+                            scheduled_activity(), "external_eval", config.id
+                        )
+                    ),
                 )
             )
     except Exception:
-        pass  # Metering failure must not break the action
+        # Metering failure must not break the action
+        logger.warning("external_eval_usage_event_failed", exc_info=True)
 
 
 def _validate_external_platform_destination(config: ExternalEvalConfig) -> None:
@@ -440,6 +467,7 @@ def _execute_evaluation_on_external_platform(config: ExternalEvalConfig):
                 config,
                 eval_template=eval_template,
                 api_call_type=reconciled_type,
+                evaluator=eval_instance,
             )
     if jev:
         try:
@@ -516,6 +544,7 @@ def _send_langfuse_eval_result(config: ExternalEvalConfig, value, reason: str):
     from langfuse import Langfuse  # lazy
 
     creds = config.get_decrypted_credentials() or {}
+    processed_value = _process_results_langfuse(value)
     host = creds.get("langfuse_host")
     allow_private = validate_langfuse_host(host, allow_unresolvable=True)
     http_client = pinned_client(
@@ -537,7 +566,7 @@ def _send_langfuse_eval_result(config: ExternalEvalConfig, value, reason: str):
         trace_id=str(creds.get("trace_id")),
         observation_id=str(creds.get("span_id")),
         name=config.name,
-        value=_process_results_langfuse(value),
+        value=processed_value,
         comment=reason,
     )
 
@@ -548,14 +577,35 @@ def _send_langfuse_eval_result(config: ExternalEvalConfig, value, reason: str):
 
 
 def _process_results_langfuse(value):
+    if isinstance(value, bool):
+        return 1.0 if value else 0.0
+    if isinstance(value, dict):
+        score = value.get("score")
+        if isinstance(score, int | float) and not isinstance(score, bool):
+            return float(score)
+        choice = value.get("choice")
+        if isinstance(choice, str) and choice.strip():
+            return choice.strip()
+        choices = value.get("choices")
+        if isinstance(choices, list):
+            joined = ", ".join(str(v).strip() for v in choices if v is not None).strip()
+            if joined:
+                return joined
+        raise ValueError("Cannot convert eval result dict to a Langfuse score.")
     if isinstance(value, list):
-        return ", ".join(value)
-    elif isinstance(value, str):
-        if value == "Passed":
+        joined = ", ".join(str(v).strip() for v in value if v is not None).strip()
+        if not joined:
+            raise ValueError("Cannot send an empty list as a Langfuse score.")
+        return joined
+    if isinstance(value, str):
+        cleaned = value.strip()
+        if cleaned == "Passed":
             return 1
-        elif value == "Failed":
+        if cleaned == "Failed":
             return 0
-    elif isinstance(value, int | float):
+        if not cleaned or cleaned.upper() == "N/A":
+            raise ValueError(f"Unscorable eval result for Langfuse: {value!r}")
+        return cleaned
+    if isinstance(value, int | float):
         return float(value)
-    else:
-        raise ValueError(f"Invalid value type: {type(value)}")
+    raise ValueError(f"Invalid value type: {type(value)}")

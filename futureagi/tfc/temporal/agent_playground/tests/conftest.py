@@ -40,17 +40,17 @@ from agent_playground.models.choices import (
     PortMode,
 )
 from agent_playground.models.node_connection import NodeConnection
+from agent_playground.services.engine import node_runner, output_sink
 from agent_playground.services.engine.node_runner import (
     BaseNodeRunner,
-    clear_runners,
     register_runner,
 )
 from agent_playground.services.engine.output_sink import (
     BaseOutputSink,
     OutputSinkContext,
-    clear_sinks,
     register_sink,
 )
+from tfc.temporal.testing import temporal_test_server_options  # noqa: F401
 
 # =============================================================================
 # Mock Node Runners
@@ -159,38 +159,53 @@ async def workflow_environment():
 
 
 @pytest.fixture(autouse=True)
-def register_mock_runners():
-    """Register mock runners before each test, clear after."""
-    clear_runners()
+def register_mock_runners(monkeypatch):
+    """Give each test a registry of only the mock runners.
+
+    The registry is a module global that holds the real runners (llm_prompt,
+    http_request) once the runners package is imported. Swapping it with
+    monkeypatch puts the real one back after the test; clearing it would drop
+    the real runners for every test that runs later in the session.
+    """
+    monkeypatch.setattr(node_runner, "_runners", {})
     register_runner("test_template", EchoRunner())
     register_runner("echo_template", EchoRunner())
     register_runner("fail_template", FailRunner())
     register_runner("slow_template", SlowRunner())
-    yield
-    clear_runners()
 
 
 @pytest.fixture(autouse=True)
-def register_mock_sinks():
-    """Register mock sinks before each test, clear after."""
-    clear_sinks()
+def register_mock_sinks(monkeypatch):
+    """Give each test a registry of only the mock sinks.
+
+    The registry is a module global that holds the real "cell" sink once the
+    sinks package is imported. Swapping it with monkeypatch puts the real one
+    back after the test; clearing it would drop the real sink for every test
+    that runs later in the session.
+    """
+    monkeypatch.setattr(output_sink, "_SINK_REGISTRY", {})
     register_sink("mock_sink", MockSink())
     register_sink("failing_sink", FailingSink())
-    yield
-    clear_sinks()
 
 
 @pytest.fixture(autouse=True)
-def cleanup_db_connections():
+def cleanup_db_connections(django_db_blocker):
     """Close stale DB connections after each test.
 
     Temporal activities run in threads that open their own DB connections.
     After the workflow completes, those connections may still be held open,
     which prevents Django's test DB flush from succeeding. Closing old
     connections here ensures clean state between tests.
+
+    Tests without database access run here too (the replay and launch-once
+    tests). When an earlier database test in the same worker left this
+    thread's connection open, the close checks its autocommit, which
+    pytest-django blocks, and the test errors at teardown. Allow access for
+    the close only: it drops a stale connection and never opens one.
     """
     yield
-    close_old_connections()
+    with django_db_blocker.unblock():
+        close_old_connections()
 
 
 # =============================================================================
@@ -487,13 +502,17 @@ class GraphBuilder:
                         child_boundary_ports[(cp.routing_key, "output")] = cp
 
             # Create input ports
-            # Use key="custom" for DYNAMIC-mode templates; display_name
-            # carries the logical name and is used as routing_key.
+            # A STRICT-mode input template only allows keys its template defines,
+            # so use the logical key there; DYNAMIC inputs use key="custom" with
+            # display_name carrying the logical routing_key.
+            strict_inputs = (
+                template is not None and template.input_mode == PortMode.STRICT
+            )
             for key in node_spec.input_keys:
                 ref_port = child_boundary_ports.get((key, "input"))
                 port = Port(
                     node=node,
-                    key="custom",
+                    key=key if strict_inputs else "custom",
                     display_name=key,
                     direction=PortDirection.INPUT,
                     data_schema={},

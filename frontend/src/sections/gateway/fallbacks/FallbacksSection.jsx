@@ -33,9 +33,12 @@ import { LoadingButton } from "@mui/lab";
 import SvgColor from "src/components/svg-color";
 import { paths } from "src/routes/paths";
 import { GatewayEmptyState, GatewayPageFrame } from "../components/frame";
+import { FIELD_LABEL_OFFSET, atFieldSx } from "../components/frame/fieldRow";
 import GatewayAdminOnly from "../components/GatewayAdminOnly";
 import { useGatewayAdmin } from "../hooks/useGatewayAdmin";
 import { useFallbackRemoval } from "./hooks/useFallbackRemoval";
+import ConfirmDialog from "../components/ConfirmDialog";
+import { useUnsavedNavigationGuard } from "../connectors/hooks/useConnectorNavigationGuard";
 import {
   fallbackChainsOn,
   failoverOnTimeout,
@@ -44,26 +47,38 @@ import {
 } from "./fallbackSwitches";
 import { useFallbackConfig } from "./hooks/useFallbackConfig";
 import {
+  useGatewayConfig,
   useProviderHealth,
   useReloadConfig,
 } from "../providers/hooks/useGatewayConfig";
 import { useGatewayContext } from "../context/useGatewayContext";
+import { lowerTimeoutLimits } from "../settings/modelTimeoutLimits";
 import { Glyph } from "../settings/ui";
 import { GATEWAY_MONO } from "../utils/fonts";
+import { dsRadius, dsSize } from "src/theme/ds-tokens";
 
 import { MAX_MODEL_FALLBACKS, FALLBACK_LIMIT_MESSAGE } from "./fallbackLimits";
 import FallbackChainWarning from "./FallbackChainWarning";
+import { timeError } from "./timeError";
+import { RETRY_DEFAULTS } from "./retryDefaults";
 import { PROVIDER_LOCK_FAILOVER_NOTE } from "../constants/routing";
 
 // ---------------------------------------------------------------------------
 // Constants
 // ---------------------------------------------------------------------------
 
-const DEFAULT_FAILOVER_CODES = [429, 500, 502, 503, 504];
+const DEFAULT_FAILOVER_CODES = [401, 402, 403, 404, 429, 500, 502, 503, 504];
 // The gateway's own defaults when a list is unset (routing.DefaultFailover-,
 // DefaultRetry- and DefaultCBStatusCodes), so an unset list shows what runs.
 const DEFAULT_RETRY_CODES = [429, 500, 502, 503, 504];
 const DEFAULT_CB_CODES = [429, 500, 502, 503, 504];
+const CHAIN_ROW_HEIGHT = dsSize.control.md;
+const SWITCH_LABEL_ON_CONTENT_EDGE = { ml: "-7px", mr: 0 };
+const SWITCH_LABEL_BESIDE_FIELDS = {
+  ...SWITCH_LABEL_ON_CONTENT_EDGE,
+  minHeight: CHAIN_ROW_HEIGHT,
+  mt: { sm: FIELD_LABEL_OFFSET },
+};
 
 // Fallbacks save the org's gateway config, as the Org config editor does:
 // only an organization Owner or Admin changes them (useGatewayAdmin). For
@@ -93,17 +108,10 @@ const ConfigSection = ({
   // The chevron is the accessible toggle, and the on/off switch sits beside
   // it, never inside a button (axe nested-interactive).
   return (
-    <Section
-      variant="panel"
-      component="section"
-      data-testid={testId}
-      sx={{ p: 0, overflow: "hidden" }}
-    >
+    <Section variant="panel" component="section" data-testid={testId}>
       <Box
         onClick={toggle}
         sx={{
-          px: { xs: 2, sm: 3 },
-          py: 1.5,
           cursor: "pointer",
           userSelect: "none",
           display: "flex",
@@ -158,21 +166,13 @@ const ConfigSection = ({
         </Stack>
       </Box>
       {note && (
-        <Box
-          sx={{ px: { xs: 2, sm: 3 }, pb: 1.5 }}
-          onClick={(e) => e.stopPropagation()}
-        >
+        <Box sx={{ mt: 1 }} onClick={(e) => e.stopPropagation()}>
           {note}
         </Box>
       )}
       <Collapse in={open} id={bodyId}>
-        <Divider />
-        <Box
-          sx={{ px: { xs: 2, sm: 3 }, py: 2 }}
-          onClick={(e) => e.stopPropagation()}
-        >
-          {children}
-        </Box>
+        <Divider sx={{ my: 1.5 }} />
+        <Box onClick={(e) => e.stopPropagation()}>{children}</Box>
       </Collapse>
     </Section>
   );
@@ -231,7 +231,7 @@ const StatusCodeChips = ({ codes, onChange, defaults }) => {
           />
         ))}
         {codes.length === 0 && (
-          <Typography variant="caption" color="text.secondary">
+          <Typography typography="s2" color="text.secondary">
             No status codes configured
           </Typography>
         )}
@@ -314,41 +314,61 @@ const FallbackChainEditor = ({
     );
   };
 
+  const showAddHint = !atLimit && !readOnly;
+  const removeChainButton = readOnly ? (
+    <GatewayAdminOnly allowed={false}>
+      <IconButton size="small" aria-label="Remove this chain" disabled>
+        <Glyph name="delete" />
+      </IconButton>
+    </GatewayAdminOnly>
+  ) : (
+    <Tooltip title="Remove this chain">
+      <IconButton
+        size="small"
+        onClick={() => requestRemoval(primaryModel, onRemove, "fallback chain")}
+        aria-label="Remove this chain"
+        sx={{ color: "text.secondary" }}
+      >
+        <Glyph name="delete" />
+      </IconButton>
+    </Tooltip>
+  );
+
   return (
-    <Section
-      variant="panel"
+    <Box
+      data-testid="fallback-chain"
       sx={{
-        p: 0,
-        mb: 1.5,
-        bgcolor: "action.hover",
-        border: "1px dashed",
+        p: 1.5,
+        border: "1px solid",
         borderColor: "divider",
+        borderRadius: `${dsRadius.md}px`,
       }}
     >
       {confirmation}
-      <Box sx={{ px: 2, py: 1.5 }}>
+      <Stack direction="row" alignItems="flex-start" gap={1}>
         <Stack
           direction="row"
           alignItems="center"
-          spacing={1}
+          gap={1}
           flexWrap="wrap"
           useFlexGap
+          sx={{ flex: 1, minWidth: 0 }}
         >
-          {/* Each step stays on one line; a narrow screen breaks the chain
-              only between steps, never inside one. */}
           <Stack
             direction="row"
             alignItems="center"
-            spacing={1}
+            gap={1}
             flexWrap="nowrap"
             sx={{ minWidth: 0 }}
           >
-            <Chip
-              label="Primary"
-              size="small"
-              color="primary"
-              variant="outlined"
-            />
+            <Typography
+              typography="s1"
+              fontWeight={500}
+              color="text.primary"
+              sx={{ flexShrink: 0 }}
+            >
+              Primary
+            </Typography>
             <TextField
               select
               size="small"
@@ -379,7 +399,7 @@ const FallbackChainEditor = ({
               data-testid="fallback-step"
               direction="row"
               alignItems="center"
-              spacing={1}
+              gap={1}
               flexWrap="nowrap"
               sx={{ minWidth: 0, maxWidth: "100%" }}
             >
@@ -387,12 +407,13 @@ const FallbackChainEditor = ({
                 name="arrow"
                 sx={{ color: "text.secondary", flexShrink: 0 }}
               />
-              <Chip
-                label={`#${i + 1}`}
-                size="small"
-                variant="outlined"
-                sx={{ minWidth: 32, flexShrink: 0 }}
-              />
+              <Typography
+                typography="s1"
+                color="text.secondary"
+                sx={{ flexShrink: 0 }}
+              >
+                {i + 1}
+              </Typography>
               <TextField
                 select
                 size="small"
@@ -400,7 +421,6 @@ const FallbackChainEditor = ({
                 onChange={(e) => handleFallbackChange(i, e.target.value)}
                 disabled={readOnly}
                 inputProps={{ "aria-label": `Fallback ${i + 1}` }}
-                // At phone width the select gives way, not the step number.
                 sx={{
                   minWidth: { xs: 0, sm: 180 },
                   flex: { xs: 1, sm: "0 0 auto" },
@@ -431,77 +451,74 @@ const FallbackChainEditor = ({
               </GatewayAdminOnly>
             </Stack>
           ))}
-
-          <TextField
-            select
-            size="small"
-            label="New fallback"
-            inputProps={{ "aria-label": `New fallback for ${primaryModel}` }}
-            // The visible label stays "New fallback"; the select is named for
-            // its primary, so each chain's add-select says which chain it
-            // adds to (a label id would name it "New fallback" only).
-            SelectProps={{ labelId: undefined }}
-            value={models.includes(newFallback) ? newFallback : ""}
-            onChange={(e) => setNewFallback(e.target.value)}
-            disabled={readOnly || atLimit || models.length === 0}
-            sx={{ minWidth: 180 }}
-          >
-            <MenuItem value="" disabled>
-              Choose a model
-            </MenuItem>
-            {models.map((model) => (
-              <MenuItem key={model} value={model}>
-                {model}
-              </MenuItem>
-            ))}
-          </TextField>
-          <GatewayAdminOnly allowed={!readOnly}>
-            <Button
-              variant="outlined"
-              size="small"
-              onClick={handleAddFallback}
-              disabled={
-                readOnly ||
-                atLimit ||
-                !newFallback.trim() ||
-                !models.includes(newFallback)
-              }
-              startIcon={<Glyph name="add" />}
-            >
-              Add fallback
-            </Button>
-          </GatewayAdminOnly>
-
-          {onRemove &&
-            (readOnly ? (
-              <Box sx={{ ml: "auto" }}>
-                <GatewayAdminOnly allowed={false}>
-                  <IconButton
-                    size="small"
-                    aria-label="Remove this chain"
-                    disabled
-                  >
-                    <Glyph name="delete" />
-                  </IconButton>
-                </GatewayAdminOnly>
-              </Box>
-            ) : (
-              <Tooltip title="Remove this chain">
-                <IconButton
-                  size="small"
-                  onClick={() =>
-                    requestRemoval(primaryModel, onRemove, "fallback chain")
-                  }
-                  aria-label="Remove this chain"
-                  sx={{ ml: "auto", color: "error.main" }}
-                >
-                  <Glyph name="delete" />
-                </IconButton>
-              </Tooltip>
-            ))}
         </Stack>
-        {!atLimit && !readOnly && (
-          <Typography variant="caption" color="text.secondary">
+        {onRemove && (
+          <Stack
+            justifyContent="center"
+            sx={{ minHeight: CHAIN_ROW_HEIGHT, flexShrink: 0 }}
+          >
+            {removeChainButton}
+          </Stack>
+        )}
+      </Stack>
+
+      <Stack
+        direction="row"
+        alignItems="flex-end"
+        gap={1}
+        flexWrap="wrap"
+        useFlexGap
+        sx={{ mt: 1.5 }}
+      >
+        <TextField
+          select
+          size="small"
+          label="New fallback"
+          inputProps={{ "aria-label": `New fallback for ${primaryModel}` }}
+          SelectProps={{
+            labelId: undefined,
+            displayEmpty: true,
+            renderValue: (value) =>
+              value || (
+                <Box component="span" sx={{ color: "text.disabled" }}>
+                  Choose a model
+                </Box>
+              ),
+          }}
+          value={models.includes(newFallback) ? newFallback : ""}
+          onChange={(e) => setNewFallback(e.target.value)}
+          disabled={readOnly || atLimit || models.length === 0}
+          sx={{ minWidth: 180 }}
+        >
+          <MenuItem value="" disabled>
+            Choose a model
+          </MenuItem>
+          {models.map((model) => (
+            <MenuItem key={model} value={model}>
+              {model}
+            </MenuItem>
+          ))}
+        </TextField>
+        <GatewayAdminOnly allowed={!readOnly}>
+          <Button
+            variant="outlined"
+            size="small"
+            onClick={handleAddFallback}
+            disabled={
+              readOnly ||
+              atLimit ||
+              !newFallback.trim() ||
+              !models.includes(newFallback)
+            }
+            startIcon={<Glyph name="add" />}
+          >
+            Add fallback
+          </Button>
+        </GatewayAdminOnly>
+      </Stack>
+      <Stack spacing={0.5} sx={{ mt: showAddHint || atLimit ? 1 : 0 }}>
+        {showAddHint && (
+          <Typography typography="s2" color="text.secondary">
             Choose a model, then select Add fallback to append it. Only added
             models are saved.
           </Typography>
@@ -513,12 +530,12 @@ const FallbackChainEditor = ({
           }
         />
         {atLimit && (
-          <Typography variant="caption" color="text.secondary" role="status">
+          <Typography typography="s2" color="text.secondary" role="status">
             {FALLBACK_LIMIT_MESSAGE}
           </Typography>
         )}
-      </Box>
-    </Section>
+      </Stack>
+    </Box>
   );
 };
 
@@ -526,17 +543,33 @@ const FallbackChainEditor = ({
 // ModelTimeoutsEditor
 // ---------------------------------------------------------------------------
 
-const ModelTimeoutsEditor = ({ timeouts, onChange, models }) => {
+const TimeField = ({ label, onChange, error, helperText, ...props }) => (
+  <TextField
+    {...props}
+    label={label}
+    size="small"
+    onChange={(e) => onChange(e.target.value.trim())}
+    error={Boolean(error)}
+    helperText={error || helperText}
+  />
+);
+
+const ModelTimeoutsEditor = ({ timeouts, onChange, models, gatewayConfig }) => {
   const [requestRemoval, confirmation] = useFallbackRemoval("Save & apply");
   const readOnly = useContext(ReadOnly);
   const [newModel, setNewModel] = useState("");
   const [newTimeout, setNewTimeout] = useState("");
 
   const entries = Object.entries(timeouts || {});
+  const limits = entries.flatMap(([model, timeout]) =>
+    lowerTimeoutLimits(model, timeout, gatewayConfig).map(
+      (text) => `${model}: ${text}`,
+    ),
+  );
+  const newTimeoutError = timeError(newTimeout);
 
   const handleAdd = () => {
-    if (!newModel || !newTimeout.trim()) return;
-    onChange({ ...timeouts, [newModel]: newTimeout.trim() });
+    onChange({ ...timeouts, [newModel]: newTimeout });
     setNewModel("");
     setNewTimeout("");
   };
@@ -572,11 +605,16 @@ const ModelTimeoutsEditor = ({ timeouts, onChange, models }) => {
           ))}
         </Stack>
       ) : (
-        <Typography variant="body2" color="text.secondary">
+        <Typography typography="s2" color="text.secondary">
           No model-specific timeouts. Gateway defaults apply.
         </Typography>
       )}
-      <Stack direction="row" spacing={1} alignItems="center">
+      {limits.map((text) => (
+        <Typography key={text} typography="s2" color="warning.dark">
+          {text}
+        </Typography>
+      ))}
+      <Stack direction="row" spacing={1} alignItems="flex-start">
         <TextField
           select
           size="small"
@@ -592,23 +630,28 @@ const ModelTimeoutsEditor = ({ timeouts, onChange, models }) => {
             </MenuItem>
           ))}
         </TextField>
-        <TextField
-          size="small"
+        <TimeField
           value={newTimeout}
-          onChange={(e) => setNewTimeout(e.target.value)}
+          onChange={setNewTimeout}
+          error={newTimeoutError}
           placeholder="e.g. 60s, 300s"
           label="Timeout"
           disabled={readOnly}
           sx={{ width: 140 }}
+          FormHelperTextProps={{ sx: { whiteSpace: { sm: "nowrap" } } }}
         />
-        <Button
-          variant="outlined"
-          size="small"
-          onClick={handleAdd}
-          disabled={readOnly || !newModel || !newTimeout.trim()}
-        >
-          Add
-        </Button>
+        <Box sx={atFieldSx}>
+          <Button
+            variant="outlined"
+            size="small"
+            onClick={handleAdd}
+            disabled={
+              readOnly || !newModel || !newTimeout || Boolean(newTimeoutError)
+            }
+          >
+            Add
+          </Button>
+        </Box>
       </Stack>
     </Stack>
   );
@@ -648,9 +691,15 @@ const FallbacksSection = () => {
     isPending: providersPending,
     isLoading: providersLoading,
     isFetching: providersFetching,
-    error: providerError,
+    error: providerReadError,
+    failureReason: providerFailureReason,
     refetch: refetchProviders,
   } = useProviderHealth(gatewayId);
+  // Only for hints under the model timeouts: without it they are left out.
+  const { data: gatewayConfig } = useGatewayConfig(gatewayId, {
+    meta: { errorHandled: true },
+  });
+  const providerError = providerReadError ?? providerFailureReason ?? null;
   const discoveryPending =
     providersPending || providersLoading || (!providerHealth && !providerError);
 
@@ -816,19 +865,40 @@ const FallbacksSection = () => {
     }
   };
 
-  const handleReset = () => {
+  const handleReset = useCallback(() => {
     if (inFlight.current) return;
     draftRevision.current += 1;
     setDraft({ ...(savedDraft.current || routing) });
     setHasChanges(false);
     setSaveFailed(false);
-  };
+  }, [routing]);
+
+  const navGuard = useUnsavedNavigationGuard(hasChanges, handleReset);
 
   // Convenience getters
   const failover = draft?.failover || {};
   const retry = draft?.retry || {};
   const circuitBreaker = draft?.circuit_breaker || draft?.circuitBreaker || {};
   const modelTimeouts = draft?.model_timeouts || draft?.modelTimeouts || {};
+
+  const perAttemptTimeout =
+    failover.per_attempt_timeout ?? failover.perAttemptTimeout ?? "";
+  const initialDelay =
+    retry.initial_delay ?? retry.initialDelay ?? RETRY_DEFAULTS.initialDelay;
+  const maxDelay = retry.max_delay ?? retry.maxDelay ?? RETRY_DEFAULTS.maxDelay;
+  const cooldown = circuitBreaker.cooldown ?? "30s";
+  const timeErrors = {
+    perAttemptTimeout: timeError(perAttemptTimeout, { allowZero: true }),
+    initialDelay: timeError(initialDelay),
+    maxDelay: timeError(maxDelay),
+    cooldown: timeError(cooldown),
+  };
+  const timesToFix = [
+    timeErrors.perAttemptTimeout && "Per-attempt timeout (Provider failover)",
+    timeErrors.initialDelay && "Initial delay (Retry)",
+    timeErrors.maxDelay && "Max delay (Retry)",
+    timeErrors.cooldown && "Cooldown (Circuit breaker)",
+  ].filter(Boolean);
 
   const frame = (content) => (
     <GatewayPageFrame
@@ -986,7 +1056,8 @@ const FallbacksSection = () => {
             <Typography typography="s2" color="text.secondary">
               Until you turn this switch on or off, chains run whenever one
               exists. A request moves down its chain on the Provider failover
-              status codes (429, 500, 502, 503 and 504 when none are set).
+              status codes (401 to 404, 429, 500, 502, 503 and 504 when none are
+              set).
             </Typography>
 
             {/* Chains */}
@@ -1017,6 +1088,7 @@ const FallbacksSection = () => {
               <GatewayAdminOnly allowed={canEdit}>
                 <Button
                   variant="outlined"
+                  size="small"
                   onClick={handleAddChain}
                   disabled={!canEdit || !unusedPrimary}
                   startIcon={<Glyph name="add" />}
@@ -1055,14 +1127,12 @@ const FallbacksSection = () => {
           testId="fallbacks-section-failover"
           enabled={providerFailoverOn(draft)}
           onToggle={(v) => updateNested("failover", "enabled", v)}
-          note={
+        >
+          <Stack spacing={2}>
             <Typography typography="s2" color="text.secondary">
               {PROVIDER_LOCK_FAILOVER_NOTE}
             </Typography>
-          }
-        >
-          <Stack spacing={2}>
-            <Grid container spacing={2}>
+            <Grid container spacing={2} alignItems="flex-start">
               <Grid item xs={12} sm={4}>
                 <TextField
                   disabled={!canEdit}
@@ -1082,22 +1152,14 @@ const FallbacksSection = () => {
                 />
               </Grid>
               <Grid item xs={12} sm={4}>
-                <TextField
+                <TimeField
                   disabled={!canEdit}
                   label="Per-attempt timeout"
-                  size="small"
                   fullWidth
-                  value={
-                    failover.per_attempt_timeout ??
-                    failover.perAttemptTimeout ??
-                    ""
-                  }
-                  onChange={(e) =>
-                    updateNested(
-                      "failover",
-                      "per_attempt_timeout",
-                      e.target.value,
-                    )
+                  value={perAttemptTimeout}
+                  error={timeErrors.perAttemptTimeout}
+                  onChange={(value) =>
+                    updateNested("failover", "per_attempt_timeout", value)
                   }
                   placeholder="e.g. 30s"
                 />
@@ -1124,6 +1186,7 @@ const FallbacksSection = () => {
                   label={
                     <Typography typography="s1">Failover on timeout</Typography>
                   }
+                  sx={SWITCH_LABEL_BESIDE_FIELDS}
                 />
               </Grid>
             </Grid>
@@ -1164,7 +1227,11 @@ const FallbacksSection = () => {
                   type="number"
                   size="small"
                   fullWidth
-                  value={retry.max_retries ?? retry.maxRetries ?? 2}
+                  value={
+                    retry.max_retries ??
+                    retry.maxRetries ??
+                    RETRY_DEFAULTS.maxRetries
+                  }
                   onChange={(e) =>
                     updateNested("retry", "max_retries", Number(e.target.value))
                   }
@@ -1172,27 +1239,27 @@ const FallbacksSection = () => {
                 />
               </Grid>
               <Grid item xs={6} sm={3}>
-                <TextField
+                <TimeField
                   disabled={!canEdit}
                   label="Initial delay"
-                  size="small"
                   fullWidth
-                  value={retry.initial_delay ?? retry.initialDelay ?? "500ms"}
-                  onChange={(e) =>
-                    updateNested("retry", "initial_delay", e.target.value)
+                  value={initialDelay}
+                  error={timeErrors.initialDelay}
+                  onChange={(value) =>
+                    updateNested("retry", "initial_delay", value)
                   }
                   placeholder="e.g. 500ms"
                 />
               </Grid>
               <Grid item xs={6} sm={3}>
-                <TextField
+                <TimeField
                   disabled={!canEdit}
                   label="Max delay"
-                  size="small"
                   fullWidth
-                  value={retry.max_delay ?? retry.maxDelay ?? "10s"}
-                  onChange={(e) =>
-                    updateNested("retry", "max_delay", e.target.value)
+                  value={maxDelay}
+                  error={timeErrors.maxDelay}
+                  onChange={(value) =>
+                    updateNested("retry", "max_delay", value)
                   }
                   placeholder="e.g. 10s"
                 />
@@ -1228,7 +1295,7 @@ const FallbacksSection = () => {
                 </GatewayAdminOnly>
               }
               label={<Typography typography="s1">Retry on timeout</Typography>}
-              sx={{ alignSelf: "flex-start" }}
+              sx={{ ...SWITCH_LABEL_ON_CONTENT_EDGE, alignSelf: "flex-start" }}
             />
 
             <Box>
@@ -1257,13 +1324,11 @@ const FallbacksSection = () => {
           testId="fallbacks-section-breaker"
           enabled={circuitBreaker.enabled ?? false}
           onToggle={(v) => updateNested("circuit_breaker", "enabled", v)}
-          note={
+        >
+          <Stack spacing={2}>
             <Typography typography="s2" color="text.secondary">
               {PROVIDER_LOCK_FAILOVER_NOTE}
             </Typography>
-          }
-        >
-          <Stack spacing={2}>
             <Grid container spacing={2}>
               <Grid item xs={6} sm={4}>
                 <TextField
@@ -1312,14 +1377,14 @@ const FallbacksSection = () => {
                 />
               </Grid>
               <Grid item xs={12} sm={4}>
-                <TextField
+                <TimeField
                   disabled={!canEdit}
                   label="Cooldown"
-                  size="small"
                   fullWidth
-                  value={circuitBreaker.cooldown ?? "30s"}
-                  onChange={(e) =>
-                    updateNested("circuit_breaker", "cooldown", e.target.value)
+                  value={cooldown}
+                  error={timeErrors.cooldown}
+                  onChange={(value) =>
+                    updateNested("circuit_breaker", "cooldown", value)
                   }
                   helperText="Time before retrying open circuit"
                   placeholder="e.g. 30s"
@@ -1349,12 +1414,13 @@ const FallbacksSection = () => {
         {/* ---- Model Timeouts ---- */}
         <ConfigSection
           title="Model timeouts"
-          subtitle="Override default timeout per model (e.g. longer for reasoning models)"
+          subtitle="Override default timeout per model (e.g. longer for reasoning models). The shortest limit wins: a provider's own timeout and this gateway's maximum still apply."
           testId="fallbacks-section-timeouts"
         >
           <ModelTimeoutsEditor
             timeouts={modelTimeouts}
             models={availableModels}
+            gatewayConfig={gatewayConfig}
             onChange={(t) => updateDraft("model_timeouts", t)}
           />
         </ConfigSection>
@@ -1377,9 +1443,10 @@ const FallbacksSection = () => {
             alignItems={{ xs: "stretch", sm: "center" }}
             gap={1}
           >
-            <Typography typography="s1" fontWeight={500}>
-              You have unsaved changes. Save stores them and tries to apply them
-              to the gateway.
+            <Typography typography="s1" fontWeight={500} aria-live="polite">
+              {timesToFix.length > 0
+                ? `Can't save yet. Fix the time in: ${timesToFix.join(", ")}.`
+                : "You have unsaved changes. Save stores them and tries to apply them to the gateway."}
             </Typography>
             <Stack direction="row" spacing={1} justifyContent="flex-end">
               <Button
@@ -1396,7 +1463,7 @@ const FallbacksSection = () => {
                   variant="contained"
                   color="primary"
                   onClick={handleSave}
-                  disabled={!canEdit || Boolean(busy)}
+                  disabled={!canEdit || Boolean(busy) || timesToFix.length > 0}
                 >
                   Save & apply
                 </LoadingButton>
@@ -1405,6 +1472,16 @@ const FallbacksSection = () => {
           </Stack>
         </Section>
       )}
+      <ConfirmDialog
+        open={navGuard.open}
+        onClose={navGuard.keepEditing}
+        onConfirm={navGuard.discard}
+        title="Discard unsaved fallback changes?"
+        message="You have unsaved changes to your fallback and routing settings. Leaving this page will discard them."
+        cancelLabel="Keep editing"
+        confirmLabel="Discard changes"
+        confirmColor="error"
+      />
     </ReadOnly.Provider>,
   );
 };

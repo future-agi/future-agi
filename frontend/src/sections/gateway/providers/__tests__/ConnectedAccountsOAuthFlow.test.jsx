@@ -151,7 +151,7 @@ describe("Connected Accounts OAuth callback & origin gating", () => {
     }
   });
 
-  it("blocks browser OAuth on non-loopback HTTP and private-IP HTTPS while keeping Codex paste enabled", () => {
+  it("blocks browser OAuth on non-loopback HTTP and private-IP HTTPS while keeping manual and device-flow providers enabled", () => {
     for (const url of [
       "http://staging.example.com/dashboard/gateway/accounts",
       "https://10.0.0.12/dashboard/gateway/accounts",
@@ -168,18 +168,20 @@ describe("Connected Accounts OAuth callback & origin gating", () => {
       expect(screen.getByTestId("pool-start-oauth-btn")).toBeDisabled();
       unmount();
 
-      const codex = renderWithProviders(
-        <AddPoolAccountDialog
-          open
-          onClose={vi.fn()}
-          initialProvider="openai"
-        />,
-      );
-      expect(
-        screen.queryByTestId("oauth-http-warning"),
-      ).not.toBeInTheDocument();
-      expect(screen.getByTestId("pool-start-oauth-btn")).not.toBeDisabled();
-      codex.unmount();
+      for (const providerId of ["anthropic", "openai", "github", "xai"]) {
+        const enabled = renderWithProviders(
+          <AddPoolAccountDialog
+            open
+            onClose={vi.fn()}
+            initialProvider={providerId}
+          />,
+        );
+        expect(
+          screen.queryByTestId("oauth-http-warning"),
+        ).not.toBeInTheDocument();
+        expect(screen.getByTestId("pool-start-oauth-btn")).not.toBeDisabled();
+        enabled.unmount();
+      }
     }
   });
 
@@ -199,7 +201,7 @@ describe("Connected Accounts OAuth callback & origin gating", () => {
         ]}
       />,
     );
-    expect(screen.getByText("Custom OAuth Ready")).toBeInTheDocument();
+    expect(screen.getByText("Custom OAuth ready")).toBeInTheDocument();
   });
 
   it("surfaces server-side ?oauth=connected and ?oauth=error redirects via BrowserRouter without replaying on tab switches", async () => {

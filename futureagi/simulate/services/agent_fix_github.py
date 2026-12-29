@@ -307,11 +307,50 @@ def _causes(candidate: AgentFixCandidate) -> list[str]:
     return [str(cause).strip() for cause in causes if str(cause).strip()]
 
 
+_EPOCH_PREFIX_RE = re.compile(r"^epoch(?:\s*\([^)]*\))?:\s*", re.IGNORECASE)
+
+
+def _clean_pr_title(raw: Any, *, name: str) -> str | None:
+    """Normalize an engine-supplied PR title onto one line within _TITLE_CHARS."""
+    if not isinstance(raw, str):
+        return None
+    body = " ".join(raw.split())
+    if not body:
+        return None
+    body = _EPOCH_PREFIX_RE.sub("", body).strip()
+    if body.lower().startswith(f"{name.lower()}:"):
+        body = body[len(name) + 1 :].strip()
+    if not body:
+        return None
+    prefix = f"{name}: "
+    full = f"{prefix}{body}"
+    if len(full) <= _TITLE_CHARS:
+        return full
+    budget = _TITLE_CHARS - len(prefix)
+    if budget <= 1:
+        return None
+    clipped = body[: budget - 1].rsplit(" ", 1)[0].rstrip(" ,;:-")
+    if not clipped:
+        clipped = body[: budget - 1].rstrip()
+    return f"{prefix}{clipped}…"
+
+
 def _title(candidate: AgentFixCandidate, files: list[ChangedFile], marks: str) -> str:
-    """What the pull request is for and where: the causes the diagnosis found, fixed in
-    the files the whole diff changes. Made only of counts and a file name, so it never
-    cuts a sentence; the first wording that fits is used."""
+    """What the pull request is for and where: prefers a structured PR title emitted
+    by the engine when present, and falls back to the diagnosed-cause and file counts
+    so the title always fits cleanly within _TITLE_CHARS."""
     name = f"Epoch ({marks})" if marks else "Epoch"
+    verdict = getattr(candidate, "verdict", None) or {}
+    report = getattr(candidate.fix_run, "report", None) or {}
+    structured = (
+        _clean_pr_title(verdict.get("pr_title"), name=name)
+        if isinstance(verdict, dict)
+        else None
+    )
+    if not structured and isinstance(report, dict):
+        structured = _clean_pr_title(report.get("pr_title"), name=name)
+    if structured:
+        return structured
     causes = len(_causes(candidate))
     counted = plural(len(files), "file", "files") if files else "the agent"
     places = [Path(files[0][0]).name, counted] if len(files) == 1 else [counted]

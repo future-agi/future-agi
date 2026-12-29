@@ -16,10 +16,18 @@ from django.urls import resolve
 from django.utils import timezone
 
 from accounts.authentication import decrypt_message
+from accounts.models.audit_log import AuditAction, AuditLog
 from accounts.models.auth_token import AuthToken
 from accounts.models.sso_step_up_state import SsoStepUpState
 from accounts.models.webauthn_credential import WebAuthnCredential
+from accounts.omega_session import AUDIENCE, HostAssertionSigner
 from accounts.services import step_up
+from accounts.tests.omega_test_support import (
+    browser_token,
+    claims_of,
+    ephemeral_signer,
+    install_rollout,
+)
 from accounts.views.step_up import (
     StepUpPasskeyOptionsView,
     StepUpPasskeyVerifyView,
@@ -303,8 +311,12 @@ def test_window_follows_the_setting(client):
 # --------------------------------------------------------------------------- #
 
 
-def _start(client):
-    response = client.post("/accounts/step-up/sso/start/", {}, format="json")
+def _start(client, payload=None):
+    response = client.post(
+        "/accounts/step-up/sso/start/",
+        {} if payload is None else payload,
+        format="json",
+    )
     assert response.status_code == 200, response.content
     url = response.json()["url"]
     state = parse_qs(urlsplit(url).query)["state"][0]
@@ -626,3 +638,286 @@ def test_step_up_passkey_embed_url_name_allowed_without_workspace():
     assert resolve("/accounts/step-up/passkey/").view_name == "step_up_passkey"
     assert "step_up_passkey" in NO_WORKSPACE_ALLOWED_URL_NAMES
     assert "step_up_passkey" in NO_WORKSPACE_ALLOWED_WRITE_URL_NAMES
+
+
+# --------------------------------------------------------------------------- #
+# IdP amr passthrough and audit reason
+# --------------------------------------------------------------------------- #
+
+
+@pytest.mark.django_db
+@override_settings(**SSO_SETTINGS)
+def test_sso_callback_stores_valid_idp_amr(client, user):
+    _, state, binding = _start(client)
+    with patch(
+        "accounts.views.step_up._exchange_code",
+        return_value=_claims(user, amr=["pwd", "mfa"]),
+    ):
+        response = _callback(binding, state)
+    assert response.status_code == 302
+    assert "status=verified" in response["Location"]
+    token = AuthToken.no_workspace_objects.get(pk=_sid(client))
+    assert token.interactive_auth_at is not None
+    assert token.interactive_amr == ["pwd", "mfa"]
+
+
+@pytest.mark.django_db
+@override_settings(**SSO_SETTINGS)
+@pytest.mark.parametrize(
+    "amr",
+    [None, [], "pwd", ["bad space"], ["a"] * 9, [123]],
+)
+def test_sso_callback_ignores_absent_or_invalid_idp_amr(client, user, amr):
+    _, state, binding = _start(client)
+    claims = _claims(user) if amr is None else _claims(user, amr=amr)
+    with patch("accounts.views.step_up._exchange_code", return_value=claims):
+        response = _callback(binding, state)
+    assert response.status_code == 302
+    assert "status=verified" in response["Location"]
+    token = AuthToken.no_workspace_objects.get(pk=_sid(client))
+    assert token.interactive_auth_at is not None
+    assert token.interactive_amr is None
+
+
+@pytest.mark.django_db
+@override_settings(**SSO_SETTINGS)
+def test_non_sso_step_up_clears_previous_sso_amr(client, user):
+    _, state, binding = _start(client)
+    with patch(
+        "accounts.views.step_up._exchange_code",
+        return_value=_claims(user, amr=["pwd", "mfa"]),
+    ):
+        assert "status=verified" in _callback(binding, state)["Location"]
+    assert AuthToken.no_workspace_objects.get(pk=_sid(client)).interactive_amr == [
+        "pwd",
+        "mfa",
+    ]
+
+    pw = client.post(
+        "/accounts/step-up/password/", {"password": PASSWORD}, format="json"
+    )
+    assert pw.status_code == 200
+    assert AuthToken.no_workspace_objects.get(pk=_sid(client)).interactive_amr is None
+
+    # Re-stamp via SSO, then clear via passkey.
+    _, state, binding = _start(client)
+    with patch(
+        "accounts.views.step_up._exchange_code",
+        return_value=_claims(user, amr=["hwk"]),
+    ):
+        assert "status=verified" in _callback(binding, state)["Location"]
+    assert AuthToken.no_workspace_objects.get(pk=_sid(client)).interactive_amr == [
+        "hwk"
+    ]
+
+    _passkey(user)
+    session_id = client.post(
+        "/accounts/step-up/passkey/options/", {}, format="json"
+    ).json()["session_id"]
+    with patch(
+        "accounts.views.step_up.verify_authentication", return_value=(user, None)
+    ):
+        pk_resp = client.post(
+            "/accounts/step-up/passkey/verify/",
+            {
+                "credential": {"id": "c3RlcC11cC1jcmVkZW50aWFs"},
+                "session_id": session_id,
+            },
+            format="json",
+        )
+    assert pk_resp.status_code == 200
+    assert AuthToken.no_workspace_objects.get(pk=_sid(client)).interactive_amr is None
+
+
+@pytest.mark.django_db
+@override_settings(**SSO_SETTINGS)
+def test_known_reason_is_accepted_and_audited_across_methods(client, user):
+    sid = _sid(client)
+
+    pw = client.post(
+        "/accounts/step-up/password/",
+        {"password": PASSWORD, "reason": "commands.run"},
+        format="json",
+    )
+    assert pw.status_code == 200, pw.content
+    entry = AuditLog.objects.filter(action=AuditAction.STEP_UP_VERIFIED).latest(
+        "created_at"
+    )
+    assert entry.actor_id == user.pk
+    assert entry.organization_id == user.organization_id
+    assert entry.metadata == {
+        "method": "password",
+        "reason": "commands.run",
+        "sid": sid,
+    }
+
+    _passkey(user)
+    options = client.post(
+        "/accounts/step-up/passkey/options/",
+        {"reason": "commands.run"},
+        format="json",
+    )
+    assert options.status_code == 200, options.content
+    session_id = options.json()["session_id"]
+    with patch(
+        "accounts.views.step_up.verify_authentication", return_value=(user, None)
+    ):
+        pk_resp = client.post(
+            "/accounts/step-up/passkey/verify/",
+            {
+                "credential": {"id": "c3RlcC11cC1jcmVkZW50aWFs"},
+                "session_id": session_id,
+                "reason": "commands.run",
+            },
+            format="json",
+        )
+    assert pk_resp.status_code == 200, pk_resp.content
+    entry = AuditLog.objects.filter(action=AuditAction.STEP_UP_VERIFIED).latest(
+        "created_at"
+    )
+    assert entry.metadata == {
+        "method": "passkey",
+        "reason": "commands.run",
+        "sid": sid,
+    }
+
+    _, state, binding = _start(client, {"reason": "commands.run"})
+    assert SsoStepUpState.objects.get(pk=state).reason == "commands.run"
+    with patch("accounts.views.step_up._exchange_code", return_value=_claims(user)):
+        sso_resp = _callback(binding, state)
+    assert sso_resp.status_code == 302
+    assert "status=verified" in sso_resp["Location"]
+    entry = AuditLog.objects.filter(action=AuditAction.STEP_UP_VERIFIED).latest(
+        "created_at"
+    )
+    assert entry.metadata == {
+        "method": "sso",
+        "reason": "commands.run",
+        "sid": sid,
+    }
+
+
+@pytest.mark.django_db
+@override_settings(**SSO_SETTINGS)
+def test_omitted_reason_is_audited_as_none(client, user):
+    pw = client.post(
+        "/accounts/step-up/password/", {"password": PASSWORD}, format="json"
+    )
+    assert pw.status_code == 200
+    entry = AuditLog.objects.filter(action=AuditAction.STEP_UP_VERIFIED).latest(
+        "created_at"
+    )
+    assert entry.metadata["method"] == "password"
+    assert entry.metadata["reason"] is None
+
+    _, state, binding = _start(client)
+    assert SsoStepUpState.objects.get(pk=state).reason is None
+    with patch("accounts.views.step_up._exchange_code", return_value=_claims(user)):
+        assert "status=verified" in _callback(binding, state)["Location"]
+    entry = AuditLog.objects.filter(action=AuditAction.STEP_UP_VERIFIED).latest(
+        "created_at"
+    )
+    assert entry.metadata["method"] == "sso"
+    assert entry.metadata["reason"] is None
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("bad", ["rm -rf", "", "Commands.Run", 7, ["commands.run"]])
+def test_unknown_reason_is_refused_with_400_and_stamps_nothing(client, bad):
+    response = client.post(
+        "/accounts/step-up/password/",
+        {"password": PASSWORD, "reason": bad},
+        format="json",
+    )
+    assert response.status_code == 400
+    assert _stamp_of(client) is None
+    assert not AuditLog.objects.filter(action=AuditAction.STEP_UP_VERIFIED).exists()
+
+
+@pytest.mark.django_db
+@override_settings(**SSO_SETTINGS)
+def test_other_step_up_endpoints_refuse_unknown_reason(client, user):
+    _passkey(user)
+    assert (
+        client.post(
+            "/accounts/step-up/passkey/options/", {"reason": "x"}, format="json"
+        ).status_code
+        == 400
+    )
+    assert (
+        client.post(
+            "/accounts/step-up/passkey/",
+            {"credential": {"id": "x"}, "session_id": "s", "reason": "x"},
+            format="json",
+        ).status_code
+        == 400
+    )
+    assert (
+        client.post(
+            "/accounts/step-up/passkey/verify/",
+            {"credential": {"id": "x"}, "session_id": "s", "reason": "x"},
+            format="json",
+        ).status_code
+        == 400
+    )
+    assert (
+        client.post(
+            "/accounts/step-up/sso/start/", {"reason": "x"}, format="json"
+        ).status_code
+        == 400
+    )
+    assert not SsoStepUpState.objects.exists()
+    assert _stamp_of(client) is None
+
+
+@pytest.mark.django_db
+def test_omega_session_exchange_passes_through_interactive_amr(
+    user, workspace, monkeypatch
+):
+    from rest_framework.test import APIClient
+
+    install_rollout(monkeypatch)
+    signer = ephemeral_signer()
+    api = APIClient()
+
+    with_amr_bearer, _ = browser_token(user, interactive_amr=["pwd", "mfa"])
+    without_amr_bearer, row = browser_token(user)
+
+    with patch.object(HostAssertionSigner, "from_environment", return_value=signer):
+        resp_with = api.post(
+            "/accounts/omega/session-exchange/",
+            {"audience": AUDIENCE},
+            format="json",
+            HTTP_AUTHORIZATION=f"Bearer {with_amr_bearer}",
+            HTTP_X_ORGANIZATION_ID=str(user.organization.pk),
+            HTTP_X_WORKSPACE_ID=str(workspace.pk),
+        )
+        assert resp_with.status_code == 200, resp_with.content
+        claims_with = claims_of(resp_with.json()["accessToken"])
+        assert claims_with["amr"] == ["pwd", "mfa"]
+        assert "auth_time" in claims_with
+
+        resp_without = api.post(
+            "/accounts/omega/session-exchange/",
+            {"audience": AUDIENCE},
+            format="json",
+            HTTP_AUTHORIZATION=f"Bearer {without_amr_bearer}",
+            HTTP_X_ORGANIZATION_ID=str(user.organization.pk),
+            HTTP_X_WORKSPACE_ID=str(workspace.pk),
+        )
+        assert resp_without.status_code == 200, resp_without.content
+        claims_without = claims_of(resp_without.json()["accessToken"])
+        assert "amr" not in claims_without
+        assert "auth_time" in claims_without
+
+    with pytest.raises(ValueError):
+        signer.issue(
+            subject=str(user.pk),
+            organization_id=str(user.organization.pk),
+            workspace_id=str(workspace.pk),
+            role="owner",
+            audience=AUDIENCE,
+            auth_method="api_key",
+            credential_id=str(row.pk),
+            amr=["pwd"],
+        )

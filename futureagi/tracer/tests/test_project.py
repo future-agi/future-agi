@@ -1031,21 +1031,55 @@ class TestProjectPartialUpdateCacheInvalidation:
             workspace_id=str(project.workspace_id) if project.workspace_id else None,
         )
 
-    @pytest.mark.parametrize(
-        "payload",
-        [{"name": "Renamed Project"}, {"trace_type": "experiment"}],
-        ids=["other-field", "same-trace-type"],
-    )
-    def test_update_without_trace_type_change_does_not_publish(
-        self, auth_client, project, django_capture_on_commit_callbacks, mocker, payload
+    def test_patch_project_name_publishes_cache_invalidation(
+        self,
+        auth_client,
+        observe_project,
+        django_capture_on_commit_callbacks,
+        mocker,
     ):
-        """Only a real trace_type change invalidates the collector cache."""
+        """Renaming a project via PATCH publishes a collector invalidation."""
         publish = mocker.patch(
             "tracer.services.project_deletion.publish_project_invalidation"
         )
         with django_capture_on_commit_callbacks(execute=True):
             response = auth_client.patch(
-                f"/tracer/project/{project.id}/", payload, format="json"
+                f"/tracer/project/{observe_project.id}/",
+                {"name": "Renamed Observe Project"},
+                format="json",
+            )
+        assert response.status_code == status.HTTP_200_OK
+        observe_project.refresh_from_db()
+        assert observe_project.name == "Renamed Observe Project"
+        publish.assert_called_once_with(
+            [str(observe_project.id)],
+            organization_id=str(observe_project.organization_id),
+            workspace_id=(
+                str(observe_project.workspace_id)
+                if observe_project.workspace_id
+                else None
+            ),
+        )
+
+    @pytest.mark.parametrize(
+        "case",
+        ["other-field", "same-trace-type", "same-name"],
+    )
+    def test_update_without_trace_type_or_name_change_does_not_publish(
+        self, auth_client, project, django_capture_on_commit_callbacks, mocker, case
+    ):
+        """Only a real trace_type or name change invalidates the collector cache."""
+        payloads = {
+            "other-field": {"metadata": {"note": "x"}},
+            "same-trace-type": {"trace_type": "experiment"},
+            "same-name": {"name": project.name},
+        }
+        publish = mocker.patch(
+            "tracer.services.project_deletion.publish_project_invalidation"
+        )
+        with django_capture_on_commit_callbacks(execute=True):
+            response = auth_client.patch(
+                f"/tracer/project/{project.id}/", payloads[case], format="json"
             )
         assert response.status_code == status.HTTP_200_OK
         publish.assert_not_called()
@@ -1115,6 +1149,52 @@ class TestProjectUpdateNameAPI:
             format="json",
         )
         assert response.status_code == status.HTTP_404_NOT_FOUND
+
+    def test_update_project_name_duplicate_live_name_rejected(
+        self, auth_client, project, organization, workspace
+    ):
+        """Renaming to another live project's name in the same scope returns 400."""
+        Project.objects.create(
+            name="Taken Project",
+            organization=organization,
+            workspace=workspace,
+            model_type=project.model_type,
+            trace_type=project.trace_type,
+        )
+
+        response = auth_client.post(
+            "/tracer/project/update_project_name/",
+            {"project_id": str(project.id), "name": "Taken Project"},
+            format="json",
+        )
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert "already exists" in (response.json().get("message") or "").lower()
+
+        project.refresh_from_db()
+        assert project.name != "Taken Project"
+
+    def test_update_project_name_allows_deleted_project_name(
+        self, auth_client, project, organization, workspace
+    ):
+        """Renaming to a soft-deleted project's name in the same scope succeeds."""
+        deleted_project = Project.objects.create(
+            name="Archived Project",
+            organization=organization,
+            workspace=workspace,
+            model_type=project.model_type,
+            trace_type=project.trace_type,
+        )
+        deleted_project.deleted = True
+        deleted_project.save(update_fields=["deleted"])
+
+        response = auth_client.post(
+            "/tracer/project/update_project_name/",
+            {"project_id": str(project.id), "name": "Archived Project"},
+            format="json",
+        )
+        assert response.status_code == status.HTTP_200_OK
+        project.refresh_from_db()
+        assert project.name == "Archived Project"
 
 
 @pytest.mark.integration
@@ -1285,6 +1365,160 @@ class TestProjectListProjectIdsAPI:
         project_names = [p["name"] for p in data["projects"]]
         assert "Test Project" in project_names
         assert "Test Observe Project" in project_names
+
+    def test_list_project_ids_tags_only_returns_distinct_scoped_tags(
+        self, auth_client, organization, workspace, project, observe_project
+    ):
+        """tags_only=true returns distinct tags for the scoped queryset."""
+        observe_project.tags = ["a", "b", 1, True]
+        observe_project.save(update_fields=["tags"])
+        second = Project.objects.create(
+            name="Observe Two",
+            organization=organization,
+            workspace=workspace,
+            trace_type="observe",
+            model_type="GenerativeLLM",
+            tags=["b", "c", 1.0],
+        )
+        project.tags = ["x"]
+        project.save(update_fields=["tags"])
+
+        response = auth_client.get(
+            "/tracer/project/list_project_ids/",
+            {"project_type": "observe", "tags_only": "true"},
+        )
+        assert response.status_code == status.HTTP_200_OK
+        data = get_result(response)
+        assert data["projects"] == []
+        assert "x" not in data["tags"]
+        assert {t for t in data["tags"] if isinstance(t, str)} == {"a", "b", "c"}
+        # 1 and 1.0 deduplicate, while True stays distinct from 1.
+        assert sum(1 for t in data["tags"] if type(t) is bool and t is True) == 1
+        assert sum(1 for t in data["tags"] if type(t) in (int, float) and t == 1) == 1
+        assert second.id is not None
+
+    def test_list_project_ids_without_limit_omits_has_more(
+        self, auth_client, project, observe_project
+    ):
+        response = auth_client.get("/tracer/project/list_project_ids/")
+        assert response.status_code == status.HTTP_200_OK
+        data = get_result(response)
+        assert "has_more" not in data
+        assert len(data["projects"]) == 2
+
+    def test_list_project_ids_honors_limit_and_reports_has_more(
+        self, auth_client, organization, workspace, project, observe_project
+    ):
+        for idx in range(4):
+            Project.objects.create(
+                name=f"Observe Extra {idx}",
+                organization=organization,
+                workspace=workspace,
+                trace_type="observe",
+                model_type="GenerativeLLM",
+            )
+
+        bounded = auth_client.get(
+            "/tracer/project/list_project_ids/",
+            {"project_type": "observe", "limit": 2},
+        )
+        assert bounded.status_code == status.HTTP_200_OK
+        bounded_data = get_result(bounded)
+        assert len(bounded_data["projects"]) == 2
+        assert all(p["trace_type"] == "observe" for p in bounded_data["projects"])
+        assert bounded_data["has_more"] is True
+
+        full = auth_client.get(
+            "/tracer/project/list_project_ids/",
+            {"project_type": "observe", "limit": 10},
+        )
+        assert full.status_code == status.HTTP_200_OK
+        full_data = get_result(full)
+        assert len(full_data["projects"]) == 5
+        assert full_data["has_more"] is False
+
+    def test_list_project_ids_filters_by_name_before_applying_limit(
+        self, auth_client, organization, workspace
+    ):
+        for name in ("alpha-1", "alpha-2", "alpha-3", "beta-1", "gamma-1"):
+            Project.objects.create(
+                name=name,
+                organization=organization,
+                workspace=workspace,
+                trace_type="observe",
+                model_type="GenerativeLLM",
+            )
+
+        response = auth_client.get(
+            "/tracer/project/list_project_ids/",
+            {"project_type": "observe", "name": "alpha", "limit": 2},
+        )
+        assert response.status_code == status.HTTP_200_OK
+        data = get_result(response)
+        assert len(data["projects"]) == 2
+        assert all("alpha" in p["name"] for p in data["projects"])
+        assert data["has_more"] is True
+
+    @pytest.mark.parametrize("bad_limit", ["0", "101", "abc"])
+    def test_list_project_ids_rejects_invalid_limit(self, auth_client, bad_limit):
+        response = auth_client.get(
+            "/tracer/project/list_project_ids/",
+            {"project_type": "observe", "limit": bad_limit},
+        )
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+
+    def test_list_project_ids_honors_sort_params_with_limit(
+        self, auth_client, organization, workspace
+    ):
+        for name in ("delta", "alpha", "charlie", "bravo"):
+            Project.objects.create(
+                name=name,
+                organization=organization,
+                workspace=workspace,
+                trace_type="observe",
+                model_type="GenerativeLLM",
+            )
+
+        response = auth_client.get(
+            "/tracer/project/list_project_ids/",
+            {
+                "project_type": "observe",
+                "sort_by": "name",
+                "sort_direction": "asc",
+                "limit": 3,
+            },
+        )
+        assert response.status_code == status.HTTP_200_OK
+        data = get_result(response)
+        assert [p["name"] for p in data["projects"]] == ["alpha", "bravo", "charlie"]
+        assert data["has_more"] is True
+
+    def test_list_project_ids_limit_preserves_workspace_scope(
+        self, auth_client, organization, workspace, observe_project
+    ):
+        from accounts.models.workspace import Workspace
+
+        other_workspace = Workspace.objects.create(
+            name="Other Workspace",
+            organization=organization,
+        )
+        foreign = Project.objects.create(
+            name="Foreign Workspace Project",
+            organization=organization,
+            workspace=other_workspace,
+            trace_type="observe",
+            model_type="GenerativeLLM",
+        )
+
+        response = auth_client.get(
+            "/tracer/project/list_project_ids/",
+            {"project_type": "observe", "limit": 50},
+        )
+        assert response.status_code == status.HTTP_200_OK
+        data = get_result(response)
+        returned_ids = {str(p["id"]) for p in data["projects"]}
+        assert str(observe_project.id) in returned_ids
+        assert str(foreign.id) not in returned_ids
 
 
 @pytest.mark.integration
@@ -1622,3 +1856,32 @@ class TestProjectGraphDataAPI:
         }
         assert kwargs["filters"] == [date_filter, attribute_filter]
         assert kwargs["interval"] == "day"
+
+    def test_update_project_config_preserves_concurrent_trace_type_change(
+        self, auth_client, observe_project
+    ):
+        """Saving visibility config writes only config/updated_at, never trace_type."""
+        from tracer.views.project import ProjectView
+
+        observe_project.config = [{"id": "col_a", "is_visible": True}]
+        observe_project.save(update_fields=["config", "updated_at"])
+        stale_project = Project.objects.get(pk=observe_project.pk)
+
+        Project.objects.filter(pk=observe_project.pk).update(trace_type="experiment")
+
+        with patch.object(
+            ProjectView, "_get_project_in_scope", return_value=stale_project
+        ):
+            response = auth_client.post(
+                "/tracer/project/update_project_config/",
+                {
+                    "project_id": str(observe_project.id),
+                    "visibility": {"col_a": False},
+                },
+                format="json",
+            )
+
+        assert response.status_code == status.HTTP_200_OK
+        observe_project.refresh_from_db()
+        assert observe_project.trace_type == "experiment"
+        assert observe_project.config == [{"id": "col_a", "is_visible": False}]

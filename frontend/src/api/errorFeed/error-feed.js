@@ -8,7 +8,9 @@ import axios, { endpoints } from "src/utils/axios";
 import { fetchAllObserveProjects } from "src/api/project/observe-project-list";
 import {
   fetchProjectDetail,
+  fetchProjectDetailWithTraces,
   projectDetailQueryKey,
+  projectDetailWithTracesQueryKey,
 } from "src/api/project/project-detail";
 
 // Mirrors `DeepAnalysisResponse.status` on the backend
@@ -44,6 +46,7 @@ const KEYS = {
     clusterId,
     traceId,
   ],
+  rcaTrace: (clusterId) => ["errorFeed", "rcaTrace", clusterId],
   linearTeams: (orgId) => ["errorFeed", "linearTeams", orgId ?? null],
   projects: ["errorFeed", "projects"],
 };
@@ -144,14 +147,22 @@ export const useObserveProjectScanStatus = (
     : [];
 
   const results = useQueries({
-    queries: targets.map((project) => ({
-      queryKey: projectDetailQueryKey(project.value),
-      queryFn: ({ signal }) => fetchProjectDetail(project.value, { signal }),
-      select: (res) => res?.data?.result,
-      enabled: Boolean(enabled && project?.value),
-      staleTime: 60 * 1000,
-      retry: false,
-    })),
+    queries: targets.map((project) => {
+      const needsHasTraces = !(project.last30DaysVol > 0);
+      return {
+        queryKey: needsHasTraces
+          ? projectDetailWithTracesQueryKey(project.value)
+          : projectDetailQueryKey(project.value),
+        queryFn: ({ signal }) =>
+          needsHasTraces
+            ? fetchProjectDetailWithTraces(project.value, { signal })
+            : fetchProjectDetail(project.value, { signal }),
+        select: (res) => res?.data?.result,
+        enabled: Boolean(enabled && project?.value),
+        staleTime: 60 * 1000,
+        retry: false,
+      };
+    }),
   });
 
   return {
@@ -290,6 +301,9 @@ export const useErrorFeedOverview = (clusterId, options = {}) => {
 // The overview endpoint's `rep_limit` max, so one request covers the export.
 export const EXPORT_TRACE_LIMIT = 200;
 
+// Maximum number of individual project IDs accepted by the Error Feed API.
+export const MAX_PROJECT_FILTER_IDS = 200;
+
 /**
  * One-shot Overview read for the issue exports: every card up to the max for
  * the traces CSV, or a smaller sample for the analysis. Kept apart from
@@ -345,6 +359,27 @@ export const useErrorFeedTrends = (clusterId, params = {}, options = {}) => {
  * with the Overview tab's trace selection. ``traceId`` is part of
  * the query key so switching selection triggers a refetch.
  */
+/**
+ * Lazily fetch the persisted RCA investigation trail for a cluster.
+ *
+ * Only enabled by AnalyzeTab when an issue has a persisted synthesis so the
+ * core detail payload stays small.
+ */
+export const useErrorFeedRcaTrace = (clusterId, options = {}) => {
+  const enabled = !!clusterId && (options.enabled ?? true);
+
+  return useQuery({
+    ...options,
+    queryKey: KEYS.rcaTrace(clusterId),
+    queryFn: ({ signal }) =>
+      axios.get(endpoints.errorFeed.rcaTrace(clusterId), { signal }),
+    select: (res) => res?.data?.result?.trace ?? [],
+    enabled,
+    staleTime: 60_000,
+    retry: false,
+  });
+};
+
 export const useErrorFeedSidebar = (clusterId, traceId, options = {}) => {
   const enabled = !!clusterId && (options.enabled ?? true);
 

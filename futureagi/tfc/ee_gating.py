@@ -171,6 +171,13 @@ def is_oss() -> bool:
 _GRANTED_BY: dict[str, str] = {EEFeature.TOPICS.value: EEFeature.INSIGHTS.value}
 
 
+def granted_features() -> tuple[tuple[str, str], ...]:
+    """Each ``(feature, the entitlement that also grants it)`` pair, for
+    anything that reports features as ``check_ee_feature`` decides them
+    (the capabilities payload)."""
+    return tuple(_GRANTED_BY.items())
+
+
 def _service_unavailable(exc) -> bool:
     """Whether a denial only means the entitlement service couldn't answer.
     Such a denial is raised as it is, never masked by another grant."""

@@ -12,14 +12,20 @@ import { paths } from "src/routes/paths";
 
 import { GatewayPageFrame } from "../components/frame";
 import { useGatewayContext } from "../context/useGatewayContext";
-import { guardrailsForSave } from "../hooks/useConfigPatch";
 import {
-  useCreateOrgConfig,
-  useOrgConfig,
-} from "../providers/hooks/useOrgConfig";
+  buildConfigPatch,
+  guardrailsForSave,
+  isConfigConflict,
+  useConfigPatch,
+} from "../hooks/useConfigPatch";
+import { useOrgConfig } from "../providers/hooks/useOrgConfig";
 import GuardrailConfigTab from "../settings/GuardrailConfigTab";
+import { badCheckTimeout } from "../settings/valueProblems";
+import {
+  enabledChecksMissingCredentials,
+  MODEL_GUARDRAIL_CHECKS,
+} from "./catalog";
 import { GUARDRAILS_OFF_BANNER } from "../utils/guardrailPipeline";
-import { writableOrgConfig } from "../utils/orgConfig";
 import FeedbackSummaryCard from "./FeedbackSummaryCard";
 import GuardrailAnalyticsTab from "./GuardrailAnalyticsTab";
 import TriggeredRequestsTab from "./logs/TriggeredRequestsTab";
@@ -34,11 +40,24 @@ const gr = paths.dashboard.gateway.guardrails;
 // and live E2E flow GW-E2E-004 on /dashboard/gateway/guardrails/configuration).
 const GuardrailConfigurationTab = () => {
   const { data: orgConfig, isLoading } = useOrgConfig();
-  const createOrgConfig = useCreateOrgConfig();
+  const { gatewayId } = useGatewayContext();
+  const saveConfig = useConfigPatch({
+    action: "Saving guardrails",
+    successMessage: "Config saved and activated",
+  });
   const [localGuardrails, setLocalGuardrails] = useState(null);
   const [dirty, setDirty] = useState(false);
 
   const guardrailData = localGuardrails ?? orgConfig?.guardrails ?? {};
+  const missingCredentialChecks = enabledChecksMissingCredentials(
+    guardrailData,
+    MODEL_GUARDRAIL_CHECKS,
+  );
+  const hasMissingCredentials = missingCredentialChecks.length > 0;
+  // The field says what is wrong with the timeout.
+  const saveBlocked =
+    hasMissingCredentials ||
+    badCheckTimeout(guardrailData, orgConfig?.guardrails);
 
   const handleChange = (updated) => {
     setLocalGuardrails(updated);
@@ -47,14 +66,28 @@ const GuardrailConfigurationTab = () => {
 
   // Saved as the Org Config editor saves it: a policy-synced checks list stays
   // a list, a rule beside it stays a rule, and untouched entries keep their
-  // stored shape, _policy and credentials.
+  // stored shape, _policy and credentials. Only the guardrails are sent, so
+  // this page puts no other setting back that was changed since it was opened.
   const handleSave = () => {
-    const toSave = guardrailsForSave(localGuardrails, orgConfig?.guardrails);
-    createOrgConfig.mutate(
-      { ...writableOrgConfig(orgConfig), guardrails: toSave },
+    if (saveBlocked) return;
+    const guardrails = guardrailsForSave(
+      localGuardrails,
+      orgConfig?.guardrails,
+    );
+    saveConfig.mutate(
+      {
+        gatewayId,
+        patch: buildConfigPatch(orgConfig, { guardrails }, ["guardrails"]),
+        saved: orgConfig,
+        guardrails,
+      },
       {
         onSuccess: () => {
           setDirty(false);
+        },
+        // The edit was made from guardrails that are not the saved ones now.
+        onError: (err) => {
+          if (isConfigConflict(err)) handleReset();
         },
       },
     );
@@ -77,6 +110,18 @@ const GuardrailConfigurationTab = () => {
 
   return (
     <Stack spacing={2}>
+      {hasMissingCredentials && (
+        <Alert
+          severity="error"
+          data-testid="guardrail-missing-credentials-alert"
+        >
+          Configure required credentials before saving:{" "}
+          {missingCredentialChecks
+            .map((item) => `${item.label} (${item.missingLabels.join(", ")})`)
+            .join("; ")}
+          .
+        </Alert>
+      )}
       {dirty && (
         <Alert
           severity="info"
@@ -95,9 +140,9 @@ const GuardrailConfigurationTab = () => {
                 variant="contained"
                 color="primary"
                 onClick={handleSave}
-                disabled={createOrgConfig.isPending}
+                disabled={saveConfig.isPending || saveBlocked}
               >
-                {createOrgConfig.isPending ? "Saving..." : "Save & Activate"}
+                {saveConfig.isPending ? "Saving…" : "Save and activate"}
               </Button>
             </Stack>
           }
@@ -184,7 +229,7 @@ const GuardrailManagementSection = () => {
       title="Guardrails"
       description="Checks on the requests through this gateway, before the model is called, and on the model's answer."
     >
-      <Box sx={{ borderBottom: 1, borderColor: "divider" }}>
+      <Box>
         <CustomTabs
           value={current.id}
           onChange={(_, id) =>

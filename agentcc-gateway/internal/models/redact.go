@@ -14,6 +14,8 @@ import (
 	"sync/atomic"
 	"unicode/utf16"
 	"unicode/utf8"
+
+	"github.com/futureagi/agentcc-gateway/internal/startregexp"
 )
 
 // redacted replaces a credential wherever one is found.
@@ -23,20 +25,12 @@ const redacted = "REDACTED"
 // shorter would match ordinary words in the message.
 const minSecretLen = 8
 
-// tokenStart is what may come right before a key or a bearer scheme: the start
-// of the text, a character no token contains, or a JSON escape (a backslash
-// and a letter, or a backslash, u and four hex digits), whose last character
-// would otherwise read as part of the token. It is captured, and written
-// back, because RE2 has no lookbehind.
-const tokenStart = `(^|[^A-Za-z0-9_]|\\(?:[bfnrt]|u[0-9A-Fa-f]{4}))`
-
 // keyShapes matches the provider credential formats most often quoted back in
 // an upstream's error text: sk- keys (OpenAI, Anthropic, DeepSeek and others),
 // Google, Groq, xAI, Perplexity, Hugging Face, Replicate and NVIDIA keys, and
 // AWS access key IDs. Each has a fixed prefix and a long tail, so model names
 // and ordinary words are left alone.
-var keyShapes = regexp.MustCompile(tokenStart + `(?:` +
-	`sk-[A-Za-z0-9_\-]{20,}` +
+var keyShapes = startregexp.MustCompileToken(`sk-[A-Za-z0-9_\-]{20,}` +
 	`|AIza[0-9A-Za-z_\-]{30,}` +
 	`|gsk_[A-Za-z0-9]{20,}` +
 	`|xai-[A-Za-z0-9]{20,}` +
@@ -44,14 +38,13 @@ var keyShapes = regexp.MustCompile(tokenStart + `(?:` +
 	`|hf_[A-Za-z0-9]{20,}` +
 	`|r8_[A-Za-z0-9]{20,}` +
 	`|nvapi-[A-Za-z0-9_\-]{20,}` +
-	`|(?:AKIA|ASIA)[0-9A-Z]{16}` +
-	`)`)
+	`|(?:AKIA|ASIA)[0-9A-Z]{16}`)
 
 // bearerToken matches an Authorization value quoted back in a message. The
 // token class is RFC 6750's b64token (letters, digits and - . _ ~ + /), so
 // base64url tokens, JWTs and Google OAuth access tokens are matched whole
 // wherever their underscores fall.
-var bearerToken = regexp.MustCompile(`(?i)` + tokenStart + `(bearer\s+)[A-Za-z0-9._~+/\-]{16,}=*`)
+var bearerToken = startregexp.MustCompileToken(`(?i)(bearer\s+)[A-Za-z0-9._~+/\-]{16,}=*`)
 
 // namedSecret matches a registered value byte for byte, as supplied, as
 // encoding/json writes it inside a string, or in the other JSON escape forms
@@ -313,20 +306,42 @@ func sortLongestFirst(secrets []namedSecret) {
 // request: operator logs, spans, audit events and the request log.
 func RedactSecrets(message string, secrets ...string) string {
 	message = removeNamed(RedactCredentials(message), namedSecrets(secrets))
-	message = bearerToken.ReplaceAllString(message, "${1}${2}"+redacted)
-	return keyShapes.ReplaceAllString(message, "${1}"+redacted)
+	message = bearerToken.ReplaceAllString(message, "${1}"+redacted)
+	return keyShapes.ReplaceAllString(message, redacted)
 }
 
 // RedactForCaller is RedactCredentials for text a response sends to the
-// caller: an error body or a stream's error event.
+// caller: an error body or a stream's error event. Registered credentials
+// and recognized key-shaped values in URL paths or free text are removed.
 func RedactForCaller(message string) string {
-	return removeNamed(RedactCredentials(message), registeredSecrets())
+	message = removeNamed(RedactCredentials(message), registeredSecrets())
+	return keyShapes.ReplaceAllString(message, redacted)
 }
 
 // textSpan is a half-open byte range [start, end) in a message.
 type textSpan struct {
 	start int
 	end   int
+}
+
+// RemoveNamedSecrets replaces each of secrets in message, in every spelling
+// removeNamed reads, and nothing else: no registered config secret and no
+// credential pattern. A provider adapter removes its own key this way, before
+// the shared patterns can rewrite part of it and leave the rest, and leaves
+// registered values for the server, which answers an upstream error that
+// quotes one with its own fixed message.
+func RemoveNamedSecrets(message string, secrets ...string) string {
+	list := make([]namedSecret, 0, len(secrets))
+	for _, secret := range secrets {
+		if secret = strings.TrimSpace(secret); len(secret) >= minSecretLen {
+			list = append(list, newNamedSecret(secret))
+		}
+	}
+	if len(list) == 0 {
+		return message
+	}
+	sortLongestFirst(list)
+	return removeNamed(message, list)
 }
 
 // removeNamed replaces each of secrets in message, verbatim and as JSON

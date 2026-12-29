@@ -12,6 +12,7 @@ import structlog
 from asgiref.sync import async_to_sync
 
 from simulate.temporal.constants import (
+    QUEUE_DEFAULT,
     QUEUE_L,
     QUEUE_RUNNER,
     RERUN_CALL_EXECUTION_WORKFLOW_ID_PREFIX,
@@ -807,6 +808,18 @@ def start_hosted_harness_gateway_workflow(
     max_backoff_seconds: float,
     allow_completed_replay: bool = True,
 ) -> str:
+    from simulate.testing.fake_guest.driver import (
+        dispatch_fake_guest_workflow,
+        is_fake_guest_driver_active,
+    )
+
+    if is_fake_guest_driver_active():
+        return dispatch_fake_guest_workflow(
+            job_id,
+            endpoint_base_url=endpoint_base_url,
+            allow_completed_replay=allow_completed_replay,
+        )
+
     from simulate.models import HostedHarnessJob
     from simulate.services.hosted_harness import launch_cycle
 
@@ -875,6 +888,14 @@ async def _start_hosted_harness_gateway_workflow_async(
 
 
 def cancel_hosted_harness_gateway_workflow(job_id: str) -> None:
+    from simulate.testing.fake_guest.driver import (
+        is_fake_guest_driver_active,
+        signal_fake_guest_cancel,
+    )
+
+    if is_fake_guest_driver_active():
+        signal_fake_guest_cancel(job_id)
+        return
     async_to_sync(_cancel_hosted_harness_gateway_workflow_async)(job_id)
 
 
@@ -884,6 +905,51 @@ async def _cancel_hosted_harness_gateway_workflow_async(job_id: str) -> None:
     client = await get_client()
     handle = client.get_workflow_handle(f"hosted-harness-{job_id}")
     await handle.signal("cancel")
+
+
+def _deferred_hosted_harness_cancel_task_queue() -> str:
+    from tfc.temporal import embedded
+
+    if not embedded.enabled():
+        return QUEUE_RUNNER
+    excluded = embedded.excluded_queues()
+    if QUEUE_RUNNER in excluded and QUEUE_DEFAULT not in excluded:
+        return QUEUE_DEFAULT
+    return QUEUE_RUNNER
+
+
+def start_deferred_hosted_harness_cancel_workflow(
+    job_id: str, *, reason: str = "user_canceled"
+) -> str:
+    return async_to_sync(_start_deferred_hosted_harness_cancel_workflow_async)(
+        job_id, reason=reason
+    )
+
+
+async def _start_deferred_hosted_harness_cancel_workflow_async(
+    job_id: str, *, reason: str = "user_canceled"
+) -> str:
+    from temporalio.common import WorkflowIDConflictPolicy, WorkflowIDReusePolicy
+
+    from simulate.temporal.types.hosted_harness_gateway import (
+        DeferredHostedHarnessCancelInput,
+    )
+    from simulate.temporal.workflows.hosted_harness_gateway_workflow import (
+        DeferredHostedHarnessCancelWorkflow,
+    )
+    from tfc.temporal.common.client import get_client
+
+    client = await get_client()
+    workflow_id = f"hosted-harness-cancel-deferred-{job_id}"
+    await client.start_workflow(
+        DeferredHostedHarnessCancelWorkflow.run,
+        DeferredHostedHarnessCancelInput(job_id=job_id, reason=reason),
+        id=workflow_id,
+        task_queue=_deferred_hosted_harness_cancel_task_queue(),
+        id_reuse_policy=WorkflowIDReusePolicy.ALLOW_DUPLICATE,
+        id_conflict_policy=WorkflowIDConflictPolicy.USE_EXISTING,
+    )
+    return workflow_id
 
 
 _TERMINAL_SIGNAL_TIMEOUT_SECONDS = 1.5
@@ -957,6 +1023,13 @@ async def _start_evidence_reproduce_workflow_async(evidence_import_id: str) -> s
 
 
 def start_agent_fix_issue_workflow(job_id: str) -> str:
+    from simulate.testing.fake_guest.driver import (
+        dispatch_fake_agent_fix_issue_workflow,
+        is_fake_guest_driver_active,
+    )
+
+    if is_fake_guest_driver_active():
+        return dispatch_fake_agent_fix_issue_workflow(job_id)
     return async_to_sync(_start_agent_fix_issue_workflow_async)(job_id)
 
 
@@ -1227,6 +1300,13 @@ async def _agent_fix_workflow_running_async(
 
 
 def hosted_harness_gateway_workflow_running(job_id: str) -> bool:
+    from simulate.testing.fake_guest.driver import (
+        is_fake_guest_driver_active,
+        is_fake_guest_workflow_running,
+    )
+
+    if is_fake_guest_driver_active():
+        return is_fake_guest_workflow_running(job_id)
     return async_to_sync(_hosted_harness_gateway_workflow_running_async)(job_id)
 
 
@@ -1300,3 +1380,41 @@ async def _test_execution_workflow_running_async(test_execution_id: str) -> bool
         if description.status == WorkflowExecutionStatus.RUNNING:
             return True
     return False
+
+
+def start_certification_workflow(campaign_id: str) -> str:
+    return async_to_sync(_start_certification_workflow_async)(campaign_id)
+
+
+async def _start_certification_workflow_async(campaign_id: str) -> str:
+    from temporalio.common import WorkflowIDConflictPolicy, WorkflowIDReusePolicy
+
+    from simulate.temporal.types.certification import CertificationWorkflowInput
+    from simulate.temporal.workflows.certification_workflow import (
+        ProductionCertificationWorkflow,
+    )
+    from tfc.temporal.common.client import get_client
+
+    client = await get_client()
+    workflow_id = f"certification-{campaign_id}"
+    await client.start_workflow(
+        ProductionCertificationWorkflow.run,
+        CertificationWorkflowInput(campaign_id=campaign_id),
+        id=workflow_id,
+        task_queue=QUEUE_RUNNER,
+        id_reuse_policy=WorkflowIDReusePolicy.ALLOW_DUPLICATE,
+        id_conflict_policy=WorkflowIDConflictPolicy.USE_EXISTING,
+    )
+    return workflow_id
+
+
+def cancel_certification_workflow(campaign_id: str) -> None:
+    async_to_sync(_cancel_certification_workflow_async)(campaign_id)
+
+
+async def _cancel_certification_workflow_async(campaign_id: str) -> None:
+    from tfc.temporal.common.client import get_client
+
+    client = await get_client()
+    handle = client.get_workflow_handle(f"certification-{campaign_id}")
+    await handle.signal("cancel")

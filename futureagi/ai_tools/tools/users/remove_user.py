@@ -33,11 +33,16 @@ class RemoveUserTool(BaseTool):
         from accounts.models.organization_membership import OrganizationMembership
         from accounts.models.user import User
         from accounts.models.workspace import WorkspaceMembership
+        from accounts.services.gateway_key_refs import (
+            revoke_member_gateway_keys_in_atomic,
+            revoke_member_mcp_oauth_grants,
+        )
         from accounts.services.member_role_service import (
             lock_member_role_rows,
             locked_org_level,
         )
         from accounts.services.organization_access import (
+            can_manage_member,
             is_organization_admin,
         )
         from accounts.views.workspace_management import (
@@ -112,7 +117,13 @@ class RemoveUserTool(BaseTool):
                 target_level = locked_org_level(
                     target_user, org, locked.org_memberships, include_inactive=True
                 )
-                if actor_level < Level.OWNER and target_level >= actor_level:
+                if not can_manage_member(
+                    actor,
+                    target_user,
+                    org,
+                    actor_level=actor_level,
+                    target_level=target_level,
+                ):
                     if target_level >= Level.OWNER:
                         return ToolResult.error(
                             "Only Owners can remove another Owner.",
@@ -161,6 +172,12 @@ class RemoveUserTool(BaseTool):
                     target_user.organization_id is not None
                     and target_user.organization_id != org.id
                 )
+                # Every organization's gateway keys go with an account that is
+                # turned off, else only the keys this organization issued.
+                revoke_member_gateway_keys_in_atomic(
+                    org if has_other_orgs else None, target_user.id
+                )
+                revoke_member_mcp_oauth_grants(target_user.id, organization_id=org.id)
                 if not has_other_orgs:
                     # Recorded as this organization's, so only it can turn the
                     # account back on. One that is already off keeps its source.

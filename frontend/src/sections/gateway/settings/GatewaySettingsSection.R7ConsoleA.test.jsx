@@ -201,9 +201,7 @@ describe("Settings tells the truth (NG-30)", () => {
     expect(
       screen.queryByText("This gateway did not report its batch settings."),
     ).not.toBeInTheDocument();
-    await userEvent.click(
-      screen.getByRole("button", { name: "Try batch settings again" }),
-    );
+    await userEvent.click(screen.getByRole("button", { name: "Try again" }));
     expect(mockRefetchConfig).toHaveBeenCalledTimes(1);
   });
 
@@ -219,6 +217,17 @@ describe("Settings tells the truth (NG-30)", () => {
     // Neither is reported by the gateway: no card line that can only be a dash.
     expect(screen.queryByText("Shutdown Timeout")).toBeNull();
     expect(screen.queryByText("Format")).toBeNull();
+  });
+
+  it("shows the longest request time, the one value the API hands on", () => {
+    mockConfig = { gateway: { max_request_timeout_ms: 300000 } };
+    render(<GatewaySettingsSection />);
+
+    const server = within(card("Server configuration"));
+    expect(server.getByText("Max request time")).toBeInTheDocument();
+    expect(server.getByText("300 s")).toBeInTheDocument();
+    expect(server.queryByText(/did not report/)).toBeNull();
+    expect(server.queryByText("Port")).toBeNull();
   });
 
   it("shows the logging switches the gateway reports", () => {

@@ -34,15 +34,17 @@ const (
 //	all         zset    tracked job IDs scored by expiry time (Unix ms)
 //	cancel      pubsub  channel carrying cancelled job IDs
 type redisBackend struct {
-	client *redisstate.Client
-	prefix string
-	exec   func(fn func(rdb redis.UniversalClient) error) error
+	client          *redisstate.Client
+	prefix          string
+	maxPayloadBytes int
+	exec            func(fn func(rdb redis.UniversalClient) error) error
 }
 
 func newRedisBackend(client *redisstate.Client, prefix string) *redisBackend {
 	b := &redisBackend{
-		client: client,
-		prefix: prefix,
+		client:          client,
+		prefix:          prefix,
+		maxPayloadBytes: DefaultMaxPayloadBytes,
 	}
 	if client != nil {
 		b.exec = client.Do
@@ -279,10 +281,20 @@ func (b *redisBackend) pruneAllIndex(ctx context.Context, nowMs int64) {
 	})
 }
 
+func (b *redisBackend) payloadLimit() int {
+	if b.maxPayloadBytes > 0 {
+		return b.maxPayloadBytes
+	}
+	return DefaultMaxPayloadBytes
+}
+
 func (b *redisBackend) put(job *Job) error {
 	payload, err := encodeStoredJob(job)
 	if err != nil {
 		return &StoreError{Op: "put"}
+	}
+	if len(payload) > b.payloadLimit() {
+		return ErrPayloadTooLarge
 	}
 	now := time.Now()
 	ttlMs := jobTTLMs(job, now)
@@ -377,6 +389,9 @@ func (b *redisBackend) update(id string, fn func(job *Job)) (bool, error) {
 	payload, err := encodeStoredJob(job)
 	if err != nil {
 		return false, &StoreError{Op: "update"}
+	}
+	if len(payload) > b.payloadLimit() {
+		return false, ErrPayloadTooLarge
 	}
 	ttlMs := jobTTLMs(job, time.Now())
 
@@ -597,6 +612,9 @@ func (b *redisBackend) finishLease(lease Lease, job *Job) error {
 	if err != nil {
 		return &StoreError{Op: "finish"}
 	}
+	if len(payload) > b.payloadLimit() {
+		return ErrPayloadTooLarge
+	}
 	ttlMs := jobTTLMs(job, time.Now())
 
 	ctx, cancel := context.WithTimeout(context.Background(), defaultRedisOpTimeout)
@@ -709,7 +727,7 @@ func (b *redisBackend) reapExpiredLeases(now time.Time) (int, error) {
 		job.ExpiresAt = completedAt.Add(ttl)
 
 		payload, err := encodeStoredJob(job)
-		if err != nil {
+		if err != nil || len(payload) > b.payloadLimit() {
 			continue
 		}
 		var marked bool

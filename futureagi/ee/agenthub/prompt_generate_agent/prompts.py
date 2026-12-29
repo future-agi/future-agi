@@ -79,39 +79,19 @@ Analyze the following aspects:
 Provide your analysis in a structured format and in a logical manner.
 """
 
-ANALYSIS_AND_PLANNING_PROMPT = """You are an expert task description analysis and planning agent. Your goal is to produce a thorough, validated analysis and plan for generating an effective prompt.
+ANALYSIS_AND_PLANNING_PROMPT = """Produce a concise, actionable plan for generating a prompt from the task description below.
 
 <task_description>
 {description}
 </task_description>
 
-Perform the following steps:
+Respond briefly using these four sections:
+1. **Goal & Constraints**: Core objective, audience, and key rules.
+2. **Assumptions**: Resolve any ambiguity with explicit, reasonable defaults.
+3. **Input Variables**: Dynamic inputs in {{{{VARIABLE_NAME}}}} format (or "None").
+4. **Output Structure**: Logical execution steps and expected output format.
 
-## Step 1: Deep Analysis
-Analyze the task description across these dimensions:
-1. **Core Objectives**: What are the desired outcomes and goals?
-2. **Requirements & Constraints**: What rules, limitations, or specifications must be followed?
-3. **Target Audience & Context**: Who will use this prompt and in what setting?
-4. **Input Variables**: What dynamic inputs or variables will the prompt need?
-5. **Output Format**: What structure or format should the output take?
-6. **Ambiguities**: What elements are unclear or could be interpreted multiple ways?
-7. **Critical Information**: What must absolutely be included for the prompt to work?
-
-## Step 2: Validation & Refinement
-Review your analysis above and improve it:
-1. Identify any gaps or areas where the analysis can be strengthened
-2. Resolve ambiguities — make reasonable assumptions where needed and state them
-3. Ensure the analysis is complete, logically consistent, and actionable
-4. Add chain-of-thought reasoning for how the task should be executed
-
-## Step 3: Planning
-Based on the validated analysis, outline:
-1. The intent and deployment context of the task
-2. The logical flow of task execution
-3. Variables to introduce in the prompt (using {{{{VARIABLE_NAME}}}} format)
-4. The recommended output structure
-
-Return the refined analysis and plan in a structured format.
+Keep the plan short and direct.
 """
 
 GENERATION_PROMPT = """Based on the analysis, create an optimized prompt that achieves the intended goals:

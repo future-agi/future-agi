@@ -32,7 +32,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.request import Request
 from rest_framework.viewsets import ModelViewSet
 
-from common.utils.page_limits import clamp_page_size
+from common.utils.page_limits import clamp_page_size, enforce_page_size
 from model_hub.models.choices import AnnotationTypeChoices
 from model_hub.models.develop_annotations import AnnotationsLabels
 from model_hub.models.score import Score
@@ -47,6 +47,7 @@ from tfc.utils.base_viewset import (
 )
 from tfc.utils.error_codes import get_error_message, get_specific_error_message
 from tfc.utils.general_methods import GeneralMethods
+from tfc.utils.pagination import MAX_PAGE_SIZE
 from tfc.utils.parse_errors import parse_serialized_errors
 from tracer.db_routing import DATABASE_FOR_PROJECT_VERSION_IDS
 from tracer.models.custom_eval_config import CustomEvalConfig
@@ -61,6 +62,7 @@ from tracer.serializers.project_version import (
 )
 from tracer.services.analysis_retention import (
     fence_analysis_sources,
+    read_session_aliases,
     retire_instant_tasks_for_spans,
 )
 from tracer.services.clickhouse.v2 import get_reader, span_writer
@@ -77,8 +79,33 @@ from tracer.utils.sql_queries import SQL_query_handler
 
 logger = structlog.get_logger(__name__)
 _VERSION_SPAN_BATCH_SIZE = 1000
+# Trace ids bound into one statement of the run insights read. Parameters are
+# inlined (about 40 bytes a UUID) and ClickHouse parses at most max_query_size
+# (256 KiB) of a statement.
+_INSIGHTS_TRACE_BATCH_SIZE = 2500
 
 ## TODO: need a major revamp. queries are wrong.
+
+
+def _widen_range(
+    ranges: dict[str, tuple[float, float]], trace_id: str, value: float
+) -> None:
+    low, high = ranges.get(trace_id, (value, value))
+    ranges[trace_id] = (min(low, value), max(high, value))
+
+
+def _outlier_trace_ids(
+    ranges: dict[str, tuple[float, float]], mean: float, std: float
+) -> set[str]:
+    """The traces with a value more than 1.96 standard deviations from the mean.
+    The one furthest from the mean is the lowest or the highest of a trace."""
+    if not std:
+        return set()
+    return {
+        trace_id
+        for trace_id, (low, high) in ranges.items()
+        if max(abs((low - mean) / std), abs((high - mean) / std)) > 1.96
+    }
 
 
 def _parse_zero_based_pagination(
@@ -86,13 +113,16 @@ def _parse_zero_based_pagination(
     raw_page_size: int | str | None,
     *,
     default_page_size: int = 30,
+    max_page_size: int | None = None,
 ) -> tuple[int, int]:
     """Parse zero-based ``page_number`` and clamp ``page_size`` to API bounds."""
     try:
         page_number = max(0, int(raw_page_number)) if raw_page_number is not None else 0
     except (TypeError, ValueError):
         page_number = 0
-    page_size = clamp_page_size(raw_page_size, default=default_page_size)
+    page_size = clamp_page_size(
+        raw_page_size, default=default_page_size, max_page_size=max_page_size
+    )
     return page_number, page_size
 
 
@@ -188,13 +218,29 @@ def _retire_version_only_span_evaluations(
 
 @primary_required
 def _soft_delete_project_version_tree(project_versions):
+    from tracer.services.derived_metrics.pg_response_hooks import (
+        cooperative_pg_response_writer,
+    )
     from tracer.views.trace import _soft_delete_trace_tree
 
     project_versions = list(project_versions)
     if not project_versions:
         return []
+    # A ClickHouse read, so before the projects are locked. A trace added to
+    # another session meanwhile leaves that session to the queued retry.
+    session_ids = list(
+        Trace.no_workspace_objects.using("default")
+        .filter(
+            project_version_id__in=[version.id for version in project_versions],
+            session_id__isnull=False,
+        )
+        .order_by()
+        .values_list("session_id", flat=True)
+        .distinct()
+    )
+    session_aliases = read_session_aliases(session_ids)
 
-    with transaction.atomic(using="default"):
+    with cooperative_pg_response_writer(), transaction.atomic(using="default"):
         # Bulk requests must acquire every project fence before any child lock.
         list(
             Project._base_manager.using("default")
@@ -211,7 +257,7 @@ def _soft_delete_project_version_tree(project_versions):
         )
         # Reuse retirement-before-eval-sweep ordering and the same transaction;
         # capture trace/session lineage before the source rows are tombstoned.
-        _soft_delete_trace_tree(traces)
+        _soft_delete_trace_tree(traces, session_aliases=session_aliases)
         retired_trace_ids = [trace.id for trace in traces]
         # The trace tree advanced the analysis epoch of each of these projects.
         fenced_project_ids = {trace.project_id for trace in traces}
@@ -676,6 +722,9 @@ class ProjectVersionView(BaseModelViewSetMixin, ModelViewSet):
 
     @action(detail=False, methods=["post"])
     def get_export_data(self, request, *args, **kwargs):
+        # The CSV has no row count or next page to show that rows are missing, so
+        # a page over the limit is refused, never shortened.
+        enforce_page_size(request.query_params.get("page_size"))
         try:
             serializer = ProjectVersionExportSerializer(data=request.data)
             if serializer.is_valid():
@@ -1162,6 +1211,7 @@ class ProjectVersionView(BaseModelViewSetMixin, ModelViewSet):
                 self.request.query_params.get("page_number"),
                 self.request.query_params.get("page_size"),
                 default_page_size=30,
+                max_page_size=MAX_PAGE_SIZE,
             )
             start = page_number * page_size
             end = start + page_size
@@ -1243,6 +1293,7 @@ class ProjectVersionView(BaseModelViewSetMixin, ModelViewSet):
                         )
 
             df = pd.DataFrame(table_data).map(escape_csv_formula)
+            df.columns = [escape_csv_formula(column) for column in df.columns]
 
             # Convert to CSV buffer
             buffer = io.BytesIO()
@@ -1476,7 +1527,7 @@ class ProjectVersionView(BaseModelViewSetMixin, ModelViewSet):
                     }
                 )
 
-            # Single CH fetch covers both the window-wide aggregate
+            # One pass over the spans covers both the run-wide aggregate
             # (avg_latency/avg_cost/stddev/avg_tokens) and the per-span
             # outlier scan that used to issue two ORM queries. Python
             # ``statistics.pstdev`` matches Django's default ``StdDev``
@@ -1492,12 +1543,7 @@ class ProjectVersionView(BaseModelViewSetMixin, ModelViewSet):
             # parent/trace ids): no content and no trajectory pointer column
             # is projected and nothing is hydrated, so an items_v1 span whose
             # items are not readable yet cannot fail the run's insights.
-            with get_reader() as reader:
-                ch_spans = reader.scalar_metrics_by_trace_ids(
-                    trace_ids_str,
-                    project_id=str(project_version.project_id),
-                )
-
+            #
             # CH stores parent_span_id as non-nullable String (schema 001);
             # root spans have an empty string. Mirror the original
             # ``parent_span_id__isnull=True`` filter via ``== ""``.
@@ -1506,19 +1552,38 @@ class ProjectVersionView(BaseModelViewSetMixin, ModelViewSet):
             # filter null entries OUT of the input lists here. ``latency_ms``
             # is stored as non-nullable Int in CH (schema 001), so the
             # original PG ``filter=Q(parent_span_id__isnull=True)`` restricts
-            # to root spans. The list comprehension below uses
+            # to root spans. The loop below uses
             # ``latency_ms is not None`` — codex wave-3 P3 noted this
             # accepts zero values (matching Django's Avg semantic; nulls
             # are excluded by IS NOT NULL, zero is a valid sample).
-            root_latencies = [
-                int(s.latency_ms)
-                for s in ch_spans
-                if s.parent_span_id == "" and s.latency_ms is not None
-            ]
-            costs_with_value = [float(s.cost) for s in ch_spans if s.cost is not None]
-            tokens_with_value = [
-                int(s.total_tokens) for s in ch_spans if s.total_tokens is not None
-            ]
+            root_latencies: list[int] = []
+            costs_with_value: list[float] = []
+            tokens_with_value: list[int] = []
+            # Each trace's lowest and highest value, all the outlier scan needs.
+            # A batch's spans are dropped once read, so a large run is never
+            # held whole.
+            latency_range: dict[str, tuple[float, float]] = {}
+            cost_range: dict[str, tuple[float, float]] = {}
+            with get_reader() as reader:
+                for start in range(0, len(trace_ids_str), _INSIGHTS_TRACE_BATCH_SIZE):
+                    for span in reader.scalar_metrics_by_trace_ids(
+                        trace_ids_str[start : start + _INSIGHTS_TRACE_BATCH_SIZE],
+                        project_id=str(project_version.project_id),
+                    ):
+                        if span.parent_span_id == "" and span.latency_ms is not None:
+                            root_latencies.append(int(span.latency_ms))
+                            if span.latency_ms:
+                                _widen_range(
+                                    latency_range, span.trace_id, span.latency_ms
+                                )
+                        if span.cost is not None:
+                            costs_with_value.append(float(span.cost))
+                            if span.cost:
+                                _widen_range(
+                                    cost_range, span.trace_id, float(span.cost)
+                                )
+                        if span.total_tokens is not None:
+                            tokens_with_value.append(int(span.total_tokens))
 
             latency_mean = statistics.fmean(root_latencies) if root_latencies else 0
             # ``statistics.pstdev`` matches Django's default ``StdDev``,
@@ -1544,26 +1609,10 @@ class ProjectVersionView(BaseModelViewSetMixin, ModelViewSet):
             # Identify outliers across all spans (root + non-root for cost,
             # root-only for latency — matches the legacy
             # ``parent_span_id__isnull=True`` latency predicate).
-            latency_failed_trace_ids = set()
-            cost_failed_trace_ids = set()
-
-            for span in ch_spans:
-                if span.latency_ms and span.parent_span_id == "":
-                    z_score_latency = (
-                        (span.latency_ms - latency_mean) / latency_std
-                        if latency_std
-                        else 0
-                    )
-
-                    if abs(z_score_latency) > 1.96:
-                        latency_failed_trace_ids.add(span.trace_id)
-
-                if span.cost:
-                    z_score_cost = (
-                        (float(span.cost) - cost_mean) / cost_std if cost_std else 0
-                    )
-                    if abs(z_score_cost) > 1.96:
-                        cost_failed_trace_ids.add(span.trace_id)
+            latency_failed_trace_ids = _outlier_trace_ids(
+                latency_range, latency_mean, latency_std
+            )
+            cost_failed_trace_ids = _outlier_trace_ids(cost_range, cost_mean, cost_std)
 
             # Eval Metrics - Optimize with aggregation
 

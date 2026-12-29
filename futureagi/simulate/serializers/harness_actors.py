@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 from typing import Any
 
 from rest_framework import serializers
@@ -40,6 +41,7 @@ ACTOR_ID_MAX_CHARS = 64
 
 
 UNSTORABLE_TEXT_MESSAGE = "Actor text must be valid Unicode and cannot contain U+0000."
+NON_FINITE_NUMBER_MESSAGE = "Actor numbers must be finite."
 
 
 def has_unstorable_text(value: object) -> bool:
@@ -63,6 +65,20 @@ def has_unstorable_text(value: object) -> bool:
     return False
 
 
+def has_non_finite_number(value: object) -> bool:
+    """Whether any number in ``value`` at any depth is NaN or Infinity: values jsonb cannot store."""
+    pending = [value]
+    while pending:
+        one = pending.pop()
+        if isinstance(one, float) and not math.isfinite(one):
+            return True
+        if isinstance(one, dict):
+            pending.extend(one.values())
+        elif isinstance(one, (list, tuple)):
+            pending.extend(one)
+    return False
+
+
 class HarnessActorRecordField(JsonObjectRequestField):
     """One actor record, checked on write against its environment's sealed rules (`record_schemas`)."""
 
@@ -70,7 +86,11 @@ class HarnessActorRecordField(JsonObjectRequestField):
         value = super().to_internal_value(data)
         if has_unstorable_text(value):
             raise serializers.ValidationError(UNSTORABLE_TEXT_MESSAGE)
-        text = json.dumps(value, ensure_ascii=False, separators=(",", ":"))
+        if has_non_finite_number(value):
+            raise serializers.ValidationError(NON_FINITE_NUMBER_MESSAGE)
+        text = json.dumps(
+            value, ensure_ascii=False, separators=(",", ":"), allow_nan=False
+        )
         if len(text) > ACTOR_RECORD_MAX_CHARS:
             raise serializers.ValidationError(
                 f"Keep an actor under {ACTOR_RECORD_MAX_CHARS} characters."
@@ -502,6 +522,8 @@ class HarnessActorWriteSerializer(serializers.Serializer):
             )
         if "changes" in attrs and has_unstorable_text(attrs["changes"]):
             raise serializers.ValidationError({"changes": UNSTORABLE_TEXT_MESSAGE})
+        if "changes" in attrs and has_non_finite_number(attrs["changes"]):
+            raise serializers.ValidationError({"changes": NON_FINITE_NUMBER_MESSAGE})
         return attrs
 
 
@@ -619,6 +641,10 @@ class HarnessActorValidateSerializer(serializers.Serializer):
             )
         if op != "create" and "id" in attrs:
             raise serializers.ValidationError({"id": "Only a create is given an id."})
+        if "changes" in attrs and has_unstorable_text(attrs["changes"]):
+            raise serializers.ValidationError({"changes": UNSTORABLE_TEXT_MESSAGE})
+        if "changes" in attrs and has_non_finite_number(attrs["changes"]):
+            raise serializers.ValidationError({"changes": NON_FINITE_NUMBER_MESSAGE})
         return attrs
 
 

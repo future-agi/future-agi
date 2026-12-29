@@ -771,6 +771,7 @@ CAPABILITY_FLAG_KEYS = {
     "metrics_enabled",
     "coding_agent_attempts_enabled",
     "voice_provider_import_enabled",
+    "experiment_run_sources",
 }
 CAPABILITY_FEATURE_KEYS = {
     "display_name",
@@ -818,6 +819,17 @@ def test_capabilities_answer_a_marked_caller_with_flags_only(
     # the admin view.
     assert unmarked.status_code == status.HTTP_200_OK, unmarked.content
     assert {"license", "instance_id"} <= set(unmarked.json())
+    # The marked caller's run-source report names no workspace; the seated
+    # caller's names the workspace it sent and offers the sources this server
+    # runs.
+    assert body["experiment_run_sources"]["workspace_id"] is None
+    seated_sources = unmarked.json()["experiment_run_sources"]
+    assert seated_sources["workspace_id"] == str(team.id)
+    for kind in ("prompt", "http", "traces", "voice"):
+        assert seated_sources["sources"][kind] == {
+            "available": True,
+            "reason": None,
+        }, kind
 
 
 def _account_rows():

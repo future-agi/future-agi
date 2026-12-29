@@ -19,7 +19,7 @@ import Iconify from "src/components/iconify";
 import { dsPalette } from "src/theme/ds-tokens";
 import { useInsightsHub } from "src/sections/insights-hub/hubContext";
 import { UNITS } from "src/sections/projects/observePopulation";
-import { answerColor } from "../../results/answerColors";
+import { answerColor, problemAnswerColor } from "../../results/answerColors";
 import { shownOn } from "./chartInk";
 import { formatCount, formatShares, isYesNo } from "./askAnswers";
 import {
@@ -347,14 +347,20 @@ VizCard.propTypes = {
   onToggle: PropTypes.func,
 };
 
-/** The colour of `answer` to `question`, from the results' palette. */
+/**
+ * The colour of `answer` to `question`, from the results' palette. In the hub
+ * the answer you want less of is red and the other grey, as on its card.
+ */
 export function useAnswerColor() {
   const theme = useTheme();
+  const { inHub } = useInsightsHub();
+  const colorOf = inHub ? problemAnswerColor : answerColor;
   return (question, answer) =>
-    answerColor(
+    colorOf(
       {
         answerType: question?.answerType,
         labels: question?.labels || ["Yes", "No"],
+        problemAnswer: question?.problemAnswer,
       },
       answer,
       theme,
@@ -416,9 +422,10 @@ export const answerRamp = (hue, mode = "light") => [
 /** A quoted answer: “No”. */
 export const quoted = (answer) => `“${answer}”`;
 
-export function Swatch({ color, hollow, size = 10, sx }) {
+export function Swatch({ color, hollow, size = 10, sx, ...rest }) {
   return (
     <Box
+      {...rest}
       component="span"
       aria-hidden
       sx={{

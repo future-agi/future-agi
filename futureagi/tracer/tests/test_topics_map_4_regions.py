@@ -109,6 +109,31 @@ def test_other_and_groups_matching_nothing_are_left_out():
     assert regions_for([]) == {}
 
 
+def test_a_region_given_when_the_behaviour_was_named_is_kept():
+    # By its outcomes this would be a quiet failure; it was named a loop.
+    named = behaviour("n", resolved=20, unresolved=80, _region="loops")
+    unknown = behaviour("u", resolved=100, _region="sideways")
+
+    assert regions_for([named, unknown]) == {"n": "loops", "u": "worked"}
+
+
+def test_visible_loops_and_dead_ends_come_before_a_quiet_failure_by_outcome():
+    # Both fail often with few escalations; one re-asks, one has no tool.
+    looped = behaviour(
+        "l", resolved=40, unresolved=60, _failure_share=0.6, _signals={"reasked": 0.35}
+    )
+    stuck = behaviour(
+        "s", resolved=40, unresolved=60, _failure_share=0.6, _no_tool_share=0.7
+    )
+    quiet = behaviour("q", resolved=40, unresolved=60, _failure_share=0.6)
+
+    assert regions_for([looped, stuck, quiet]) == {
+        "l": "loops",
+        "s": "dead_ends",
+        "q": "failed_quietly",
+    }
+
+
 def test_only_the_region_enum_comes_back():
     clusters = [
         behaviour("a", resolved=70, unclear=30, _silent_share=0.5),

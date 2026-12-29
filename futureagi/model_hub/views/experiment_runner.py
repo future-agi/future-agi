@@ -1531,6 +1531,7 @@ class ExperimentRunner:
                     template_format=model_config.get("template_format")
                     or DEFAULT_EXPERIMENT_TEMPLATE_FORMAT,
                     escape_mustache=False,
+                    output_format=output_format,
                 )
                 if output_format != "audio":
                     messages = remove_empty_text_from_messages(messages)
@@ -4114,6 +4115,7 @@ def _process_row_impl(
                 template_format=model_config.get("template_format")
                 or DEFAULT_EXPERIMENT_TEMPLATE_FORMAT,
                 escape_mustache=False,
+                output_format=output_format,
             )
             if output_format != "audio":
                 messages = remove_empty_text_from_messages(messages)

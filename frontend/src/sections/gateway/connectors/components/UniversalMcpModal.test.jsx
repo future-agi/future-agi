@@ -112,9 +112,9 @@ describe("UniversalMcpModal", () => {
         password: true,
       }),
     ]);
-    expect(
-      parsedVscode.servers["future-agi-mcp"].headers.Authorization,
-    ).toBe("Bearer ${input:agentccApiKey}");
+    expect(parsedVscode.servers["future-agi-mcp"].headers.Authorization).toBe(
+      "Bearer ${input:agentccApiKey}",
+    );
 
     fireEvent.click(screen.getByTestId("universal-mcp-client-codex"));
     const codexSnippet = screen.getByTestId(
@@ -282,6 +282,7 @@ describe("Virtual-server exposure resolver and modal integration", () => {
 
     // 4. Compat view includes enabled non-catalog custom server, excludes catalog_ref
     const mixedConfig = {
+      access: { default: "allow" },
       servers: {
         ...CATALOG_MCP_CONFIG.servers,
         "custom-internal": {
@@ -303,6 +304,27 @@ describe("Virtual-server exposure resolver and modal integration", () => {
     expect(compat.mode).toBe("compat");
     expect(compat.effectiveTools).toBe(3);
     expect(compat.effectiveServerCount).toBe(1);
+  });
+
+  it("says a key with no virtual server gets 0 tools while access is Deny, and where to change it", () => {
+    renderMcp(
+      <UniversalMcpModal
+        open
+        onClose={vi.fn()}
+        baseUrl="https://gw.example.com"
+        mcpConfig={{ servers: { deepwiki: { url: "https://x.example/mcp" } } }}
+      />,
+    );
+    expect(screen.getByTestId("universal-mcp-exposure-pill")).toHaveTextContent(
+      "Exposes 0 tools at /mcp",
+    );
+    expect(
+      screen.getByRole("link", { name: "Virtual servers" }),
+    ).toHaveAttribute("href", expect.stringContaining("tab=virtual"));
+    expect(screen.getByRole("link", { name: /Deny rules/ })).toHaveAttribute(
+      "href",
+      expect.stringContaining("tab=deny-rules"),
+    );
   });
 
   it("reports 0 effective tools for an unbound key with no org default, separates inventory, and lets the user pick /mcp/v/<slug>", () => {
@@ -588,7 +610,7 @@ describe("Universal MCP search-mode, filtered, unknown, and Omega CLI exposure",
     );
     expect(screen.queryByTestId("universal-mcp-auth-oauth")).toBeNull();
     expect(screen.getByTestId("universal-mcp-auth-token")).toHaveTextContent(
-      "API Key / Scoped Token (Recommended)",
+      "API key or scoped token (recommended)",
     );
   });
 
@@ -604,7 +626,7 @@ describe("Universal MCP search-mode, filtered, unknown, and Omega CLI exposure",
       />,
     );
     const oauthOption = screen.getByTestId("universal-mcp-auth-oauth");
-    expect(oauthOption).toHaveTextContent("Sign in with OAuth (Recommended)");
+    expect(oauthOption).toHaveTextContent("Sign in with OAuth (recommended)");
     expect(oauthOption.querySelector("input[type='radio']")).toBeChecked();
   });
 
@@ -751,10 +773,20 @@ describe("Universal MCP Omega CLI OAuth command", () => {
           },
         }}
         gatewayKeys={[
-          { id: "raw-id-key-1", name: "Raw ID Key", keyPrefix: "sk-raw", status: "active" },
+          {
+            id: "raw-id-key-1",
+            name: "Raw ID Key",
+            keyPrefix: "sk-raw",
+            status: "active",
+          },
         ]}
         connectedApps={[
-          { id: "linear", name: "Linear", serverIds: ["linear"], tool_count: 3 },
+          {
+            id: "linear",
+            name: "Linear",
+            serverIds: ["linear"],
+            tool_count: 3,
+          },
         ]}
       />,
     );

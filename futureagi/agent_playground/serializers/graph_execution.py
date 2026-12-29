@@ -82,6 +82,7 @@ class GraphExecutionDetailResponseSerializer(serializers.Serializer):
 class NodeExecutionDataSerializer(serializers.Serializer):
     port_id = serializers.UUIDField(read_only=True)
     port_key = serializers.CharField(read_only=True)
+    port_display_name = serializers.CharField(read_only=True)
     port_direction = serializers.CharField(read_only=True)
     payload = serializers.JSONField(read_only=True, allow_null=True)
     is_valid = serializers.BooleanField(read_only=True)
@@ -93,6 +94,7 @@ class NodeExecutionDetailResultSerializer(serializers.Serializer):
     node_id = serializers.UUIDField(read_only=True)
     node_name = serializers.CharField(read_only=True)
     node_type = serializers.CharField(read_only=True)
+    node_template_name = serializers.CharField(read_only=True, allow_null=True)
     status = serializers.CharField(read_only=True)
     started_at = serializers.DateTimeField(read_only=True, allow_null=True)
     completed_at = serializers.DateTimeField(read_only=True, allow_null=True)

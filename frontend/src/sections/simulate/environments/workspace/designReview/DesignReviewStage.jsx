@@ -85,6 +85,14 @@ ApproveButton.propTypes = {
   onClick: PropTypes.func,
 };
 
+/**
+ * @typedef {object} DesignReviewStageProps
+ * @property {string} envId
+ * @property {import("../shell/workspaceShell.types").ReviewedSources | null} [sources]
+ * @property {ReturnType<typeof useDesignReviewController> | null} [controller]
+ */
+
+/** @param {DesignReviewStageProps} props */
 export default function DesignReviewStage({
   envId,
   sources = null,
@@ -214,7 +222,7 @@ export default function DesignReviewStage({
   };
 
   const remove = async (kind, item, { skipAgentWarning = false } = {}) => {
-    if (kind !== "tool") {
+    if (kind !== "tool" && kind !== "table") {
       commitRemove({ kind, item });
       return;
     }
@@ -231,7 +239,9 @@ export default function DesignReviewStage({
             .filter((useCase) => mentionsAny(useCase.text, affectedNames))
             .map((useCase) => ({ id: useCase.id, text: useCase.text }));
       const agentCalled =
-        !skipAgentWarning && AGENT_TOOL_SOURCES.has(item.source);
+        kind === "tool" &&
+        !skipAgentWarning &&
+        AGENT_TOOL_SOURCES.has(item.source);
       const fullImpact = {
         ...impact,
         use_cases: matchedUseCases,
@@ -875,7 +885,9 @@ export default function DesignReviewStage({
                   size="small"
                   variant="text"
                   disabled={busy}
-                  startIcon={<Iconify icon="solar:add-circle-linear" width={14} />}
+                  startIcon={
+                    <Iconify icon="solar:add-circle-linear" width={14} />
+                  }
                   onClick={() => {
                     setEditingRule(null);
                     setAddingRule(true);

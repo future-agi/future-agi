@@ -153,7 +153,7 @@ export default function CheckForm({
       {fields.length > 0 && (
         <>
           <Divider />
-          <Typography typography="s1" fontWeight="fontWeightMedium">
+          <Typography component="h3" typography="m3">
             Settings
           </Typography>
           {fields.map((field) => (
@@ -177,13 +177,12 @@ export default function CheckForm({
             data-testid="externally-managed-check-config"
             sx={{ display: "flex", flexDirection: "column", gap: 1 }}
           >
-            <Typography typography="s1" fontWeight="fontWeightMedium">
+            <Typography component="h3" typography="m3">
               Externally managed configuration (read-only)
             </Typography>
             <Typography typography="s3" color="text.secondary">
-              Custom, webhook, and expression check settings are managed in
-              Settings &gt; Org Config. You can still toggle or change the
-              action here.
+              These settings are managed in org config; you can still toggle the
+              check or change its action here.
             </Typography>
             {check?.config && Object.keys(check.config).length > 0 && (
               <Box
@@ -194,7 +193,7 @@ export default function CheckForm({
                   p: 1.5,
                   borderRadius: 1,
                   bgcolor: "action.hover",
-                  fontSize: "0.75rem",
+                  typography: "s2",
                   overflowX: "auto",
                   whiteSpace: "pre-wrap",
                 }}

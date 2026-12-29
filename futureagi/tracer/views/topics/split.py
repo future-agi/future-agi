@@ -17,6 +17,7 @@ import json
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
+import structlog
 from django.core.cache import cache
 from django.utils import timezone
 from rest_framework import status
@@ -38,10 +39,13 @@ from tracer.serializers.topics_split import (
     TopicSplitSuggestResponseSerializer,
 )
 from tracer.services import instant_eval_rows
+from tracer.services.topics import analytics, freshness
 from tracer.services.topics import split as split_service
 from tracer.services.topics.gate import topics_gated
 from tracer.views._license import TopicsLicenseRequired
 from tracer.views.topics._common import ERROR_RESPONSES, scoped_project
+
+logger = structlog.get_logger(__name__)
 
 DEFAULT_DAYS = 7
 SUGGEST_CACHE_S = 600
@@ -138,9 +142,27 @@ def _unavailable(gm):
     )
 
 
-def _narrow(gm, request, scope: _Scope):
-    """Resolves the hub filters to the unit ids they match (None for no
-    filters), or returns the error response that refuses them: 400
+def _bind(gm, request, scope: _Scope):
+    """Binds a "My annotations" filter to whoever asks, or returns the error
+    response that refuses it. Before any copy is looked for: its key holds
+    the filters, and what they keep for one person is not another's."""
+    if not scope.filters:
+        return None
+    try:
+        from tracer.services.topics import scope as topic_scope
+    except ImportError:
+        return _unavailable(gm)
+    bind = getattr(topic_scope, "bound_filters", None)
+    try:
+        scope.filters = bind(request, scope.filters) if bind else scope.filters
+    except ValueError as exc:
+        return gm.bad_request(str(exc))
+    return None
+
+
+def _narrow(gm, scope: _Scope):
+    """Resolves the hub filters (``_bind``) to the unit ids they match (None
+    for no filters), or returns the error response that refuses them: 400
     (``filters_unreadable``) for filters the server can't read, 503 while
     they can't be read right now."""
     if not scope.filters:
@@ -150,11 +172,9 @@ def _narrow(gm, request, scope: _Scope):
     except ImportError:
         return _unavailable(gm)
     refused = getattr(topic_scope, "ScopeUnavailable", _NoScopeError)
-    bind = getattr(topic_scope, "bound_filters", None)
     try:
-        filters = bind(request, scope.filters) if bind else scope.filters
         scope.unit_ids = topic_scope.matching_unit_ids(
-            str(scope.project.id), scope.unit, filters, scope.window
+            str(scope.project.id), scope.unit, scope.filters, scope.window
         )
     except refused as exc:
         respond = getattr(topic_scope, "unavailable_response", None)
@@ -169,6 +189,43 @@ def _narrow(gm, request, scope: _Scope):
 
 def _minute(value: datetime) -> str:
     return value.astimezone(UTC).replace(second=0, microsecond=0).isoformat()
+
+
+def _attributes(scope: _Scope, topic_id) -> tuple[list[dict], bool]:
+    """The attribute keys the scope's units hold, for the picker's
+    Attributes, which lists them even where the property catalog has none,
+    and whether they are every key the units hold
+    (``split.attribute_keys_read``); none, not whole, for a report run or
+    when they can't be read."""
+    if scope.source != split_service.LIVE:
+        return [], False
+    try:
+        return split_service.attribute_keys_read(
+            scope.project,
+            lens=scope.lens,
+            window=scope.window,
+            unit_ids=scope.unit_ids,
+            topic_id=topic_id,
+        )
+    except Exception:  # noqa: BLE001 - the picker lists the catalog's alone
+        logger.warning("topics_attribute_keys_unread", exc_info=True)
+        analytics.mark_degraded("attribute_keys_unread")
+        return [], False
+
+
+def _groupings(scope: _Scope) -> list[dict]:
+    """New grouping's picks found in live Topics' own data, with how many
+    groups each makes (``setup_preview.found_groupings``); none for a report
+    run, or when they can't be read."""
+    from tracer.services.topics import setup_preview
+
+    if scope.source != split_service.LIVE:
+        return []
+    try:
+        return setup_preview.found_groupings(scope.project, scope.unit, scope.window)
+    except Exception:  # noqa: BLE001 - the picks show without their counts
+        logger.warning("topics_groupings_unread", exc_info=True)
+        return []
 
 
 def suggest_cache_key(scope: _Scope, topic_id) -> str:
@@ -190,6 +247,64 @@ def suggest_cache_key(scope: _Scope, topic_id) -> str:
         usedforsecurity=False,
     ).hexdigest()
     return f"{SUGGEST_CACHE_PREFIX}{digest}"
+
+
+def split_payload(scope: _Scope, data) -> dict:
+    """Everything besides the lens and its data stamp that a live split's
+    answer depends on, the key its copy is kept under: the property as
+    asked (its label and value type reach the answer), the measure, the
+    exact window, the unit, the topics asked for, the filters (read again
+    for the answer's notes) and the units they keep."""
+    topic_ids = data.get("topic_ids") or None
+    return {
+        "property": dict(data["property"]),
+        "measure": scope.measure,
+        "window": [_iso_utc(scope.window[0]), _iso_utc(scope.window[1])],
+        "unit": scope.unit,
+        "source": scope.source,
+        "topic_ids": [str(t) for t in topic_ids] if topic_ids else None,
+        "filters": scope.filters,
+        "ids": analytics.ids_digest(scope.unit_ids),
+    }
+
+
+def _iso_utc(value: datetime) -> str:
+    return value.astimezone(UTC).isoformat()
+
+
+def _split(scope: _Scope, data) -> dict:
+    """The split itself (``split.split``) of a scope."""
+    return split_service.split(
+        scope.project,
+        lens=scope.lens,
+        prop=dict(data["property"]),
+        measure_id=scope.measure,
+        window=scope.window,
+        unit_ids=scope.unit_ids,
+        topic_ids=data.get("topic_ids") or None,
+        source=scope.source,
+        run_id=str(scope.run.id) if scope.run is not None else None,
+        filters=scope.filters,
+        with_other=True,
+    )
+
+
+def shared_split(scope: _Scope, data) -> dict:
+    """A live split kept as the overview keeps its reads (``shared_read``):
+    OVERVIEW_CACHE_S under ``split_payload`` and the lens's data stamp, so a
+    new batch, a finished sorting or an edit reads again at once, and
+    concurrent asks for the same split read it once. A report run's split
+    is read every time."""
+    if scope.source != split_service.LIVE:
+        return _split(scope, data)
+    return analytics.shared_read(
+        "split",
+        scope.project,
+        scope.lens,
+        split_payload(scope, data),
+        lambda: _split(scope, data),
+        stamp=analytics.lens_stamp(scope.project, scope.lens),
+    )
 
 
 # A read: it groups what Topics already stored and writes nothing, so it is
@@ -215,22 +330,12 @@ class TopicSplitView(TopicsLicenseRequired, APIView):
         scope = _scope(self._gm, request, data)
         if isinstance(scope, Response):
             return scope
-        refused = _narrow(self._gm, request, scope)
+        refused = _bind(self._gm, request, scope)
+        if refused is None:
+            refused = _narrow(self._gm, scope)
         if refused is not None:
             return refused
-        result = split_service.split(
-            scope.project,
-            lens=scope.lens,
-            prop=dict(data["property"]),
-            measure_id=scope.measure,
-            window=scope.window,
-            unit_ids=scope.unit_ids,
-            topic_ids=data.get("topic_ids") or None,
-            source=scope.source,
-            run_id=str(scope.run.id) if scope.run is not None else None,
-            filters=scope.filters,
-        )
-        return self._gm.success_response(result)
+        return self._gm.success_response(shared_split(scope, data))
 
 
 # A read like the split: open to Viewers.
@@ -250,28 +355,53 @@ class TopicSplitSuggestView(TopicsLicenseRequired, APIView):
     )
     def post(self, request):
         """The properties whose values explain the biggest gaps on the
-        measure, best first (at most 3). Cached for 10 minutes."""
+        measure, best first (at most 3). Cached for 10 minutes, or briefly
+        when the attribute keys could not be read."""
         data = request.validated_data
         scope = _scope(self._gm, request, data)
         if isinstance(scope, Response):
             return scope
+        refused = _bind(self._gm, request, scope)
+        if refused is not None:
+            return refused
         topic_id = data.get("topic_id") or None
         key = suggest_cache_key(scope, topic_id)
         cached = cache.get(key)
         if cached is not None:
-            return self._gm.success_response({"suggested": cached})
-        refused = _narrow(self._gm, request, scope)
+            return self._gm.success_response(
+                {
+                    "suggested": cached,
+                    "groupings": _groupings(scope),
+                    "attributes": cache.get(f"{key}:attributes") or [],
+                    "attributes_whole": cache.get(f"{key}:attributes_whole") is True,
+                }
+            )
+        refused = _narrow(self._gm, scope)
         if refused is not None:
             return refused
-        suggested = split_service.suggest(
-            scope.project,
-            lens=scope.lens,
-            measure_id=scope.measure,
-            window=scope.window,
-            unit_ids=scope.unit_ids,
-            source=scope.source,
-            run_id=str(scope.run.id) if scope.run is not None else None,
-            topic_id=topic_id,
+        with freshness.building() as made_of:
+            # Kept under the filters as bound, not the units they keep.
+            freshness.note_units(scope.unit_ids)
+            suggested = split_service.suggest(
+                scope.project,
+                lens=scope.lens,
+                measure_id=scope.measure,
+                window=scope.window,
+                unit_ids=scope.unit_ids,
+                source=scope.source,
+                run_id=str(scope.run.id) if scope.run is not None else None,
+                topic_id=topic_id,
+            )
+            attributes, whole = _attributes(scope, topic_id)
+        kept_s = made_of.life(SUGGEST_CACHE_S)
+        cache.set(key, suggested, timeout=kept_s)
+        cache.set(f"{key}:attributes", attributes, timeout=kept_s)
+        cache.set(f"{key}:attributes_whole", whole, timeout=kept_s)
+        return self._gm.success_response(
+            {
+                "suggested": suggested,
+                "groupings": _groupings(scope),
+                "attributes": attributes,
+                "attributes_whole": whole,
+            }
         )
-        cache.set(key, suggested, timeout=SUGGEST_CACHE_S)
-        return self._gm.success_response({"suggested": suggested})

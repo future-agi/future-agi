@@ -16,6 +16,7 @@ the caller's organization, and reads only projects in the caller's
 organization and workspace. Both need write access to the workspace.
 """
 
+import math
 from collections import Counter
 from datetime import timedelta
 
@@ -26,6 +27,7 @@ from rest_framework import status
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.views import APIView
 
+from accounts.omega_rate_window import Window, take, window_key
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_serializers import ApiErrorResponseSerializer
 from tfc.utils.general_methods import GeneralMethods
@@ -56,7 +58,8 @@ from tracer.views.topics._common import (
 logger = structlog.get_logger(__name__)
 
 SPLIT_SUGGESTS_PER_HOUR = 30
-ADD_PREVIEWS_PER_HOUR = 60
+ADD_PREVIEWS_PER_USER_PER_HOUR = 200
+ADD_PREVIEWS_PER_HOUR = 1000
 SPLIT_CACHE_SECONDS = 3600
 SPLIT_WINDOW = timedelta(days=30)
 UNIT_IDS_SAMPLE = 200
@@ -72,12 +75,21 @@ OUTCOME_BUCKETS = {
 }
 BUCKETS = ("resolved", "partial", "escalated", "unresolved", "unclear")
 SPLIT_LIMIT = "Too many split requests this hour. Try again later."
-PREVIEW_LIMIT = "Preview limit reached. Try again shortly."
+# By the window that refused: the user's own, then the organization's.
+PREVIEW_LIMITS = (
+    "You've used this hour's previews. Try again in {n} min.",
+    "Your organization has used this hour's previews. Try again in {n} min.",
+)
 MODEL_UNAVAILABLE = "The model couldn't suggest a split right now. Try again shortly."
 
 
+def split_cache_key(topic_id, version: int) -> str:
+    """Where a topic's split suggestion is kept for one taxonomy version."""
+    return f"topics-split-suggest:{topic_id}:{version}"
+
+
 def _split_cache_key(topic, version: int) -> str:
-    return f"topics-split-suggest:{topic.id}:{version}"
+    return split_cache_key(topic.id, version)
 
 
 def _still_sorting(topic) -> bool:
@@ -126,8 +138,7 @@ def _topic_total(project, topic) -> int:
     return max(int(total), 1)
 
 
-def _suggestions(project, topic, parts) -> list[dict]:
-    total = _topic_total(project, topic)
+def _suggestions(project, topic, parts, total: int) -> list[dict]:
     shown = []
     for part in parts:
         unit_ids = [str(unit_id) for unit_id in part.get("unit_ids") or []]
@@ -211,7 +222,13 @@ class TopicSplitSuggestView(TopicsLicenseRequired, APIView):
                 code="model_unavailable",
             )
         charge(organization, spend, BILLING_SOURCE, topic.id)
-        result = {"suggestions": _suggestions(project, topic, parts)}
+        # The shares are over the topic's last 30 days; the drawer heads
+        # them with that count, not the page's window.
+        total = _topic_total(project, topic)
+        result = {
+            "suggestions": _suggestions(project, topic, parts, total),
+            "total": total,
+        }
         cache.set(key, result, timeout=SPLIT_CACHE_SECONDS)
         return self._gm.success_response(result)
 
@@ -250,10 +267,26 @@ class TopicAddPreviewView(TopicsLicenseRequired, APIView):
             return _conflict(
                 self._gm, "Topics in this grouping come from its list.", "list_lens"
             )
-        if not within_hourly_bound(
-            "add_preview", organization.id, ADD_PREVIEWS_PER_HOUR
-        ):
-            return rate_limited(self._gm, PREVIEW_LIMIT)
+        org_id, user_id = str(organization.id), str(request.user.id)
+        decision = take(
+            [
+                Window(
+                    window_key("topics_add_preview", "user", org_id, user_id),
+                    ADD_PREVIEWS_PER_USER_PER_HOUR,
+                    3600,
+                ),
+                Window(
+                    window_key("topics_add_preview", "org", org_id),
+                    ADD_PREVIEWS_PER_HOUR,
+                    3600,
+                ),
+            ]
+        )
+        if not decision.allowed:
+            minutes = max(1, math.ceil(decision.wait_seconds / 60))
+            assert decision.refused_by is not None
+            message = PREVIEW_LIMITS[decision.refused_by]
+            return rate_limited(self._gm, message.format(n=minutes))
         from tracer.services.topics import add_preview
 
         try:

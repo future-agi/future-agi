@@ -37,6 +37,9 @@ RATIO_WORSE = 1.5
 TWO_CAUSES_GAP = 0.03
 TWO_CAUSES_FACTOR = 1.5
 BAD_ROW_GAP = 0.03
+# A row (or column) is "low for every column" only on at least this many
+# cells with enough units; hatched cells say nothing.
+MIN_LINE_CELLS = 2
 FREQ_TWO_CAUSES_SHARE = 0.5
 FREQ_TWO_CAUSES_FACTOR = 1.25
 MARGIN_FLOOR = 1e-4
@@ -49,6 +52,8 @@ OTHER = "__other__"
 UNSET = "__unset__"
 OTHER_LABEL = "Other"
 UNSET_LABEL = "Not set"
+OTHER_SUFFIX = " (rest)"
+UNSET_SUFFIX = " (no value)"
 YES_LABEL = "Yes"
 NO_LABEL = "No"
 TWO_CAUSES = "two_causes"
@@ -183,6 +188,20 @@ def _bucket(v, label, *, sessions, is_other=False, is_unset=False, cut=None):
     }
 
 
+def _unique_labels(buckets: list[dict]) -> list[dict]:
+    """Qualify an Other / Not set label that a real value on the same axis
+    already uses, so every label on an axis is distinct."""
+    taken = {b["label"] for b in buckets if not (b["is_other"] or b["is_unset"])}
+    for bucket in buckets:
+        if not (bucket["is_other"] or bucket["is_unset"]):
+            continue
+        suffix = OTHER_SUFFIX if bucket["is_other"] else UNSET_SUFFIX
+        while bucket["label"] in taken:
+            bucket["label"] += suffix
+        taken.add(bucket["label"])
+    return buckets
+
+
 def _quartile_cuts(numbers: list[float]) -> list[float]:
     import numpy as np
 
@@ -194,30 +213,19 @@ def _quartile_cuts(numbers: list[float]) -> list[float]:
     return cuts
 
 
-def _segments(cuts: list[float]) -> list[dict]:
-    """Ranges split at the cuts, ascending: "< q1", "q1–q2", …, "≥ q3"."""
-    last = len(cuts)
-    segments = [
-        {"v": "__n0__", "label": f"< {_sig3(cuts[0])}", "lo": None, "hi": cuts[0]}
-    ]
-    for i in range(1, last):
-        segments.append(
-            {
-                "v": f"__n{i}__",
-                "label": f"{_sig3(cuts[i - 1])}–{_sig3(cuts[i])}",
-                "lo": cuts[i - 1],
-                "hi": cuts[i],
-            }
-        )
-    segments.append(
+def _segments(cuts: list[float], whole: bool = False) -> list[dict]:
+    """Ranges split at the cuts, ascending: "< q1", "q1–q2", …, "≥ q3".
+    ``whole``: every number is one (``split.range_label``)."""
+    ends: list[float | None] = [None, *cuts, None]
+    return [
         {
-            "v": f"__n{last}__",
-            "label": f"≥ {_sig3(cuts[-1])}",
-            "lo": cuts[-1],
-            "hi": None,
+            "v": f"__n{i}__",
+            "label": split.range_label(lo, hi, _sig3, whole),
+            "lo": lo,
+            "hi": hi,
         }
-    )
-    return segments
+        for i, (lo, hi) in enumerate(zip(ends, ends[1:], strict=False))
+    ]
 
 
 def _segment_of(segments: list[dict], number: float) -> str | None:
@@ -254,7 +262,8 @@ def _bool_axis(normed: dict, present: list):
 
 
 def _number_axis(normed: dict, present: list):
-    segments = _segments(_quartile_cuts([float(value) for value in present]))
+    numbers = [float(value) for value in present]
+    segments = _segments(_quartile_cuts(numbers), split.all_whole(numbers))
     counts: Counter = Counter()
     unit_to: dict[str, str | None] = {}
     for uid, value in normed.items():
@@ -330,7 +339,7 @@ def _build(values: dict):
         buckets.append(_bucket(UNSET, UNSET_LABEL, sessions=len(unset), is_unset=True))
         for uid in unset:
             unit_to[uid] = UNSET
-    return buckets, unit_to, fit
+    return _unique_labels(buckets), unit_to, fit
 
 
 def buckets_for(values: dict[str, object]) -> tuple[list[dict], dict[str, str]]:
@@ -356,16 +365,31 @@ def _points(points: float, rate: bool, topic_value) -> float:
     return points / WORSE_POINTS * WORSE_RELATIVE * abs(_or0(topic_value))
 
 
-def _bad_row(cells: list[dict], hib: bool, cut: float) -> str | None:
-    """The row whose best cell is below every other row's cells by more
-    than ``cut`` (explore.js:1955-1960), or None."""
-    by_row: dict[str, list[float]] = defaultdict(list)
+def _bad_row(
+    cells: list[dict], hib: bool, cut: float, axis: str = "x"
+) -> tuple[str, float] | None:
+    """The line (a row on ``axis`` "x", a column on "y") whose best cell is
+    below every other line's cells by more than ``cut`` (explore.js:
+    1955-1960), with how far below; None when there is none. A line needs
+    MIN_LINE_CELLS cells with enough units, each with a cell of another line
+    to compare with across it: one cell, or one with nothing beside it, is
+    not "every column"."""
+    cross = "y" if axis == "x" else "x"
+    sign = 1 if hib else -1
+    by_line: dict[str, list[dict]] = defaultdict(list)
     for cell in cells:
-        by_row[cell["x"]].append(cell["value"] if hib else -cell["value"])
-    for row, values in by_row.items():
-        others = [v for other, vs in by_row.items() if other != row for v in vs]
-        if others and max(values) < min(others) - cut:
-            return row
+        by_line[cell[axis]].append(cell)
+    for line, mine in by_line.items():
+        if len(mine) < MIN_LINE_CELLS:
+            continue
+        others = [c for other, cs in by_line.items() if other != line for c in cs]
+        beside = {c[cross] for c in others}
+        if not others or any(c[cross] not in beside for c in mine):
+            continue
+        best = max(sign * c["value"] for c in mine)
+        floor = min(sign * c["value"] for c in others)
+        if best < floor - cut:
+            return line, floor - best
     return None
 
 
@@ -448,10 +472,24 @@ def answer_for(
                 "y": None,
             }
     else:
-        bad = _bad_row(big, hib, _points(BAD_ROW_GAP, rate, topic_value))
-        if bad is not None:
-            tail = "low for every column" if hib else "high in every column"
-            return {"text": f"{bad} · {tail}", "kind": ONE_CAUSE, "x": bad, "y": None}
+        # The same group is named whichever way the grid is turned: a row
+        # low for every column, or a column low for every row.
+        cut = _points(BAD_ROW_GAP, rate, topic_value)
+        lines = [
+            (found, axis)
+            for axis in ("x", "y")
+            if (found := _bad_row(big, hib, cut, axis)) is not None
+        ]
+        if lines:
+            (bad, _), axis = max(lines, key=lambda line: line[0][1])
+            across = "column" if axis == "x" else "row"
+            tail = f"low for every {across}" if hib else f"high in every {across}"
+            return {
+                "text": f"{bad} · {tail}",
+                "kind": ONE_CAUSE,
+                "x": bad if axis == "x" else None,
+                "y": bad if axis == "y" else None,
+            }
     return {
         "text": f"Weakest: {worst['x']} × {worst['y']} · no group stands apart",
         "kind": NO_GAP,
@@ -511,30 +549,60 @@ def _cross(project, unit, window, ids, x, y) -> _Crossing:
     return crossing
 
 
+def _fact_rows(c: _Crossing, measure_id: str) -> dict[str, list[dict]]:
+    """The topic's facts in the window, by canonical unit id, with only the
+    fields the measure reads (``measures.reduce_python``): one read for
+    every cell, instead of one read per cell that sends the topic's ids
+    each time."""
+    fields = ["unit_id", "outcome", "metrics", "failure_present", "signals"]
+    fields += ["feeling", "sentiment"]
+    parsed = measures.parse_id(measure_id)
+    if parsed.startswith(measures.EVAL_PREFIX):
+        fields.append("evals")
+    if parsed.startswith(measures.ATTR_PREFIX) or parsed == "thumbs_down_rate":
+        fields.append("attrs")
+    rows: dict[str, list[dict]] = defaultdict(list)
+    facts = store.facts(c.project, unit=c.unit, window=c.window, unit_ids=set(c.ids))
+    for row in facts.order_by().values(*fields):
+        rows[store.canonical_unit_id(row["unit_id"])].append(row)
+    return rows
+
+
 def _measure_body(c: _Crossing, measure_id: str, hib: bool, rate: bool):
-    facts_qs = None
-    if c.ids:
-        facts_qs = store.facts(
-            c.project, unit=c.unit, window=c.window, unit_ids=set(c.ids)
-        )
+    # Its own name: the closure below must not see the crossing's rows,
+    # which are unpacked under ``rows`` further down.
+    by_unit = _fact_rows(c, measure_id) if c.ids else {}
+
+    def reading_of(unit_ids) -> tuple[float | None, int]:
+        """The measure over the units, and how many have a reading of it."""
+        if not by_unit or not unit_ids:
+            return None, 0
+        members = [
+            row
+            for uid in unit_ids
+            for row in by_unit.get(store.canonical_unit_id(uid), ())
+        ]
+        value, measured = measures.reading_python(measure_id, members)
+        return _r4(value), measured
 
     def value_of(unit_ids):
-        if facts_qs is None or not unit_ids:
-            return None
-        members = facts_qs.filter(unit_id__in=list(unit_ids))
-        return _r4(measures.value(measure_id, members))
+        return reading_of(unit_ids)[0]
 
     topic_value = None
-    if facts_qs is not None:
-        topic_value = _r4(measures.value(measure_id, facts_qs))
+    if by_unit:
+        everything = [row for found in by_unit.values() for row in found]
+        topic_value = _r4(measures.reduce_python(measure_id, everything))
     xb, yb, groups, rows, cols, ids = c.xb, c.yb, c.groups, c.rows, c.cols, c.ids
     cells = []
     for bx in xb:
         for by in yb:
             members = groups.get((bx["v"], by["v"]), [])
             n = len(members)
-            few = n < TOO_FEW
-            value = None if few else value_of(members)
+            value, measured = reading_of(members)
+            # Too few with a reading of the measure, however many there are.
+            few = measured < TOO_FEW
+            if few:
+                value = None
             if value is None or topic_value is None:
                 gap = None
             else:
@@ -544,6 +612,7 @@ def _measure_body(c: _Crossing, measure_id: str, hib: bool, rate: bool):
                     "x": bx["label"],
                     "y": by["label"],
                     "sessions": n,
+                    "measured": measured,
                     "value": value,
                     "worse": (not few) and _is_worse(gap, topic_value, rate),
                     "too_few": few,
@@ -673,7 +742,9 @@ def grid(project, topic, *, config, measure_id, window, unit_ids, x, y) -> dict:
 
     crossing = _cross(project, unit, window, ids, x, y)
     hib = bool(measures.higher_is_better(measure_id))
-    rate = measures.unit_of(measure_id) == "pct"
+    # The catalog knows a numeric attribute is a score, not a rate.
+    measure_unit = measures.describe(project, measure_id, topic.lens)["unit"]
+    rate = measure_unit == "pct"
     unit_many = _unit_many(project, config)
     if frequency:
         cells, margins, base_rate = _frequency_body(crossing, unit_ids, x, y)
@@ -699,7 +770,7 @@ def grid(project, topic, *, config, measure_id, window, unit_ids, x, y) -> dict:
         "mode": FREQUENCY_MODE if frequency else MEASURE_MODE,
         "measure": {
             "id": measure_id,
-            "unit": measures.unit_of(measure_id) or "pct",
+            "unit": measure_unit or "pct",
             "higher_is_better": hib,
         },
         "x": _axis_out(x, crossing.xb),

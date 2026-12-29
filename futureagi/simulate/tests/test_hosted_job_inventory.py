@@ -32,7 +32,12 @@ def test_inventory_cursor_reaches_oldest_job_after_a_new_insert(
     jobs.filter(pk__in=ids).update(created_at=timezone.now())
     jobs.bulk_create([job(None)])  # Not in the requested workspace.
     provider = harness_provider.HostedHarnessProvider()
-    request = SimpleNamespace(user=user, workspace=workspace, query_params={})
+    request = SimpleNamespace(
+        user=user,
+        organization=user.organization,
+        workspace=workspace,
+        query_params={},
+    )
     monkeypatch.setattr(
         harness_provider, "serialize_job", lambda row, **kw: {"detail": str(row.id)}
     )

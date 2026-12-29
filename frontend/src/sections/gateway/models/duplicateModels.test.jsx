@@ -95,7 +95,7 @@ describe("which model ids more than one provider lists", () => {
 const SORTED =
   'A plain "gpt-4o" reaches azure-openai, the provider whose id sorts first.';
 const HOW =
-  'To pick a provider, send "<provider>/<model>" (for example "openai/gpt-4o"), or add an entry under Gateway settings › Org config › Model Map.';
+  'To pick a provider, send "<provider>/<model>" (for example "openai/gpt-4o"), or add an entry under Gateway settings › Org config › Model map.';
 
 describe("the notice", () => {
   it("says who lists each id, where a plain id goes, and how to pick", () => {
@@ -122,7 +122,7 @@ describe("the notice", () => {
       />,
     );
     expect(screen.getByTestId("duplicate-model-notice")).toHaveTextContent(
-      'Your Model Map entry sends a plain "gpt-4o" to openai.',
+      'Your model map entry sends a plain "gpt-4o" to openai.',
     );
     expect(screen.queryByText(SORTED)).toBeNull();
   });
@@ -136,7 +136,7 @@ describe("the notice", () => {
     );
     const notice = screen.getByTestId("duplicate-model-notice");
     expect(notice).toHaveTextContent(
-      'Your Model Map has an entry for "gpt-4o" naming elsewhere.',
+      'Your model map has an entry for "gpt-4o" naming elsewhere.',
     );
     expect(notice).not.toHaveTextContent(/A plain "gpt-4o" reaches/);
   });

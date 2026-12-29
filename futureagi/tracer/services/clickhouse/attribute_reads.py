@@ -722,6 +722,10 @@ def _attribute_window_bounds(
 class V2AttributeQueryExecutor:
     """CH25 read executor; direct diagnostic callers stay bounded by default."""
 
+    # ``execute`` accepts ``execution_cap_ms``. The selector sends it only to
+    # executors that declare this, so injected doubles keep their signature.
+    supports_execution_cap = True
+
     def __init__(
         self,
         client: ClickHouseClient | None = None,
@@ -752,18 +756,35 @@ class V2AttributeQueryExecutor:
         timeout_ms: int,
         settings: dict[str, Any],
         retained_until: float | None = None,
+        execution_cap_ms: int | None = None,
     ) -> AttributeQueryPage:
+        """Run one read; ``execution_cap_ms`` is a speculative probe's own cap.
+
+        Application reads send no statement abort cap, except the one a
+        speculative probe asks for: that is sent as the statement's
+        ``max_execution_time`` (``timeout_overflow_mode=throw``), so a probe
+        that cannot finish in it stops and its caller recuts. A bounded read
+        already sends ``timeout_ms`` and ignores the cap.
+        """
+
         application_read = self._application_read and retained_until is None
+        if not application_read:
+            execution_cap_ms = None
         if application_read:
             timeout_ms = None
-            settings = application_read_settings(settings)
+            with application_read_context(execution_cap_ms=execution_cap_ms):
+                settings = application_read_settings(settings)
         try:
             progress_execute = getattr(
                 type(self._client), "execute_read_with_progress", None
             )
             # Explicit False also isolates diagnostics inside an application
             # request; the pooled client must never inherit a caller's mode.
-            with application_read_context(application_read):
+            # The client derives its settings again inside this scope, so the
+            # cap must be carried by the scope, not only by ``settings``.
+            with application_read_context(
+                application_read, execution_cap_ms=execution_cap_ms
+            ):
                 if callable(progress_execute):
                     (
                         rows,
@@ -1483,6 +1504,8 @@ class AttributeReadSelector:
     report a sample. Reusing a
     selector for a second public operation starts a fresh operation budget;
     the wall governs admission between public statements, not statement aborts.
+    The one abort is a key-cursor speculative probe's own short cap, which is
+    sent to ClickHouse because its failure is recut (``_execute``).
     Standalone diagnostics and benchmarks can explicitly opt out of application
     policy; an injected executor retains its own execution policy.
 
@@ -1885,7 +1908,17 @@ class AttributeReadSelector:
         query_settings: dict[str, Any] | None = None,
         query_timeout_ms: int | None = None,
         retained_lookup_deadline: ReadDeadline | None = None,
+        speculative: bool = False,
     ) -> list[dict[str, Any]]:
+        """Run one statement of the operation inside its wall.
+
+        ``speculative`` marks ``query_timeout_ms`` as an optional probe's cap
+        whose failure the caller recuts: it then also reaches ClickHouse as
+        the statement's ``max_execution_time``, which an application read
+        otherwise never sends. Without it, an application read uses the
+        timeout only for admission.
+        """
+
         if self._deadline is None:
             self._begin_operation()
         assert self._deadline is not None
@@ -1929,20 +1962,26 @@ class AttributeReadSelector:
             self._last_query_time_ms = None
             self._last_query_read_rows = None
             self._last_query_read_bytes = None
+            statement_timeout_ms = min(timeout_cap_ms, remaining_ms)
+            execute_options: dict[str, Any] = {}
+            if retained_lookup_deadline is not None:
+                execute_options["retained_until"] = (
+                    retained_lookup_deadline.started
+                    + retained_lookup_deadline.total_ms / 1000
+                )
+            elif (
+                speculative
+                and query_timeout_ms is not None
+                and getattr(self._executor, "supports_execution_cap", False) is True
+            ):
+                # Only an executor that declares the keyword gets it; a double
+                # (or a MagicMock attribute) keeps its two-setting signature.
+                execute_options["execution_cap_ms"] = statement_timeout_ms
             page = self._executor.execute(
                 query,
                 params,
-                timeout_ms=min(timeout_cap_ms, remaining_ms),
-                **(
-                    {
-                        "retained_until": (
-                            retained_lookup_deadline.started
-                            + retained_lookup_deadline.total_ms / 1000
-                        )
-                    }
-                    if retained_lookup_deadline is not None
-                    else {}
-                ),
+                timeout_ms=statement_timeout_ms,
+                **execute_options,
                 settings={
                     **ATTRIBUTE_READ_SETTINGS,
                     **(query_settings or {}),
@@ -2114,6 +2153,7 @@ class AttributeReadSelector:
         before_identity: PhysicalSpanIdentity | None = None,
         candidate_limit: int,
         query_timeout_ms: int | None = None,
+        speculative: bool = False,
         candidate_query_settings: dict[str, Any] | None = None,
         include_versions: bool = False,
         predicate_params: dict[str, Any] | None = None,
@@ -2208,6 +2248,7 @@ class AttributeReadSelector:
             max_result_rows=candidate_limit + 1,
             query_settings=query_settings,
             query_timeout_ms=query_timeout_ms,
+            speculative=speculative,
         )
         truncated = len(rows) > candidate_limit
         identities: list[PhysicalSpanIdentity] = []
@@ -2445,6 +2486,7 @@ class AttributeReadSelector:
         candidate_ids: tuple[PhysicalSpanIdentity, ...],
         attribute_key: str | None = None,
         query_timeout_ms: int | None = None,
+        speculative: bool = False,
     ) -> list[dict[str, Any]]:
         if not candidate_ids:
             return []
@@ -2473,6 +2515,7 @@ class AttributeReadSelector:
             params,
             max_result_rows=len(candidate_ids),
             query_timeout_ms=query_timeout_ms,
+            speculative=speculative,
         )
         returned_ids = {self._physical_identity(row) for row in rows}
         if returned_ids != set(candidate_ids):
@@ -4938,6 +4981,12 @@ class AttributeReadSelector:
                             current_segment_end - current_segment_start
                         )
                     ),
+                    # A generic continuation probe or an expanded batch has a
+                    # recut below, so its short cap must stop it in ClickHouse.
+                    speculative=(
+                        exact_key is None
+                        or candidate_limit > ATTRIBUTE_KEY_CURSOR_CANDIDATE_LIMIT
+                    ),
                     candidate_query_settings={"use_skip_indexes": 0},
                 )
             except Exception as exc:
@@ -5113,6 +5162,9 @@ class AttributeReadSelector:
                                     len(replay_candidate_ids),
                                 )
                             ),
+                            # Each cap above has a smaller retry when it is
+                            # exceeded, so ClickHouse must stop at it.
+                            speculative=True,
                         )
                     except Exception as exc:
                         if (

@@ -35,6 +35,9 @@ class MCPConnection(BaseModel):
         default="remote",
     )
     is_active = models.BooleanField(default=True)
+    # The database default keeps inserts that do not name the column (a pod of
+    # the previous release, while a deploy rolls) working.
+    reconnect_required = models.BooleanField(default=False, db_default=False)
     oauth_token_encrypted = models.TextField(null=True, blank=True)
     oauth_refresh_token_encrypted = models.TextField(null=True, blank=True)
     oauth_token_expires_at = models.DateTimeField(null=True, blank=True)
@@ -92,7 +95,9 @@ class MCPConnection(BaseModel):
             if not adding:
                 self.refresh_from_db(fields=["oauth_generation"])
             from mcp_server.oauth_revocation import sync_connection_revocation_cache
+            from mcp_server.refresh_tokens import revoke_connection_refresh_families
 
+            revoke_connection_refresh_families([self.pk], now=disabled_at)
             sync_connection_revocation_cache(
                 self.pk,
                 str(self.oauth_generation),

@@ -26,7 +26,7 @@ export default function CopyReference({ value, noun, compact }) {
     );
   }
   return (
-    <Button size="small" onClick={onClick}>
+    <Button size="small" variant="outlined" onClick={onClick}>
       {label}
     </Button>
   );

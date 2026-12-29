@@ -59,10 +59,46 @@ func readInclusivePrice(m *Model, raw map[string]any) *models.InclusivePrice {
 		q.Prompt, q.Completion = exactRate(raw, "prompt"), exactRate(raw, "completion")
 		q.CacheRead, q.CacheWrite = exactRate(raw, "input_cache_read"), exactRate(raw, "input_cache_write")
 		q.Reasoning, q.Image = exactRate(raw, "internal_reasoning"), exactRate(raw, "image")
+		if _, listed := raw["image_output"]; listed {
+			q.ImageOutRate = exactRate(raw, "image_output")
+		}
+		readInclusiveSteps(q, m.PriceTiers, raw)
 		q.TextOutput = slices.Contains(m.OutputModalities, "text")
 		q.ImageOutput = slices.Contains(m.OutputModalities, "image")
 	}
 	return q
+}
+
+// readInclusiveSteps keeps the dearest rates of the listing's price steps and
+// the smallest prompt that reaches one. A step inherits the lines it omits.
+func readInclusiveSteps(q *models.InclusivePrice, tiers []PriceTier, raw map[string]any) {
+	overrides, _ := raw["overrides"].([]any)
+	if len(overrides) != len(tiers) {
+		return // unreadable: the listing is unpriced
+	}
+	for i, tier := range tiers {
+		step, _ := overrides[i].(map[string]any)
+		dearest := func(rate string, keys ...string) string {
+			for _, key := range keys {
+				from := raw
+				if _, listed := step[key]; listed {
+					from = step
+				}
+				next := exactRate(from, key)
+				a, _ := number(rate)
+				if b, _ := number(next); rate == "" || b > a {
+					rate = next
+				}
+			}
+			return rate
+		}
+		q.StepInput = dearest(q.StepInput, "prompt", "input_cache_read", "input_cache_write")
+		q.StepOutput = dearest(q.StepOutput, "completion", "internal_reasoning", "image_output")
+		q.StepImage = dearest(q.StepImage, "image")
+		if from := int64(tier.MinPromptTokens); i == 0 || from < q.StepFrom {
+			q.StepFrom = from
+		}
+	}
 }
 
 func exactRate(raw map[string]any, key string) string {
@@ -79,14 +115,15 @@ func exactRate(raw map[string]any, key string) string {
 }
 
 // InclusivePrice is non-nil only on parsed, fixed, complete OpenRouter family
-// listings. A dynamic, stale, missing or tiered card cannot borrow qualification.
+// listings. A dynamic, stale or missing card, or one whose steps the quote does
+// not hold, cannot borrow qualification.
 func (m *Model) InclusivePrice(source string) *models.InclusivePrice {
 	// Also reject old in-process or persisted qualification, regardless of the
 	// startup flag, quote sign, or the contract label on the stale card.
 	if m != nil && routerbilling.FamilyMember(m.ID) {
 		return nil
 	}
-	if m == nil || !m.InclusiveEnabled || source != SourceOpenRouter || !m.Priced() || len(m.PriceTiers) != 0 || m.Inclusive == nil || m.Inclusive.Model != m.ID || m.Inclusive.Contract != InclusiveFamilyContract {
+	if m == nil || !m.InclusiveEnabled || source != SourceOpenRouter || !m.Priced() || m.Inclusive == nil || (len(m.PriceTiers) != 0 && m.Inclusive.StepInput == "") || m.Inclusive.Model != m.ID || m.Inclusive.Contract != InclusiveFamilyContract {
 		return nil
 	}
 	q := *m.Inclusive

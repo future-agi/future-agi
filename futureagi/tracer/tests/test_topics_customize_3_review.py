@@ -261,9 +261,12 @@ def test_a_starter_that_fails_leaves_the_topic_added(
 
 
 # ─── E24 merge and ignore ────────────────────────────────────────────────────
-def test_merge_needs_a_target_of_the_lens_and_never_sorts(
+def test_merge_needs_a_target_of_the_lens_and_moves_its_sessions_now(
     auth_client, observe_project, starters
 ):
+    """A merge starts a re-sort that asks for no topic: it moves the merged
+    suggestion's sessions into the target in minutes, as the message says,
+    and the target is not marked sorting."""
     item = proposed(observe_project)
     target = topic(observe_project, "Discounts")
     other_lens = topic(observe_project, "Annoyed", lens="feel")
@@ -276,9 +279,23 @@ def test_merge_needs_a_target_of_the_lens_and_never_sorts(
     assert merged.json()["result"] == {
         "topic_id": str(target.id),
         "taxonomy_version": 1,
-        "resort": "none",
+        "resort": "queued",
     }
-    assert starters == []
+    edit = TopicEdit.objects.get(project=observe_project, op="accept")
+    # Topic list history names the suggestion and the topic it went into.
+    assert edit.payload["name"] == item.proposed_name
+    assert edit.payload["into_name"] == "Discounts"
+    assert starters == [
+        (
+            str(observe_project.id),
+            str(observe_project.organization_id),
+            "want",
+            [],
+            str(edit.id),
+        )
+    ]
+    target.refresh_from_db()
+    assert target.sort_progress in ({}, None)
 
 
 def test_ignore_answers_resort_none(auth_client, observe_project):
@@ -415,6 +432,38 @@ def test_reopening_a_merge_sends_back_only_what_the_refit_moved(
     assert item.state == TopicReviewState.OPEN
 
 
+def test_reopening_a_merge_during_the_nightly_run_sends_its_sessions_back(
+    auth_client, observe_project
+):
+    """They wait to go to the topic at the end of the run: they would have
+    gone there after the merge was undone."""
+    from tracer.services.topics import night, store
+
+    live(observe_project)
+    item = proposed(observe_project, centroid=CENTROID, embed_model="hash-v1")
+    target = topic(observe_project, "Discounts")
+    merged = decide(auth_client, item, "merge", into=str(target.id))
+    version = merged.json()["result"]["taxonomy_version"]
+    absorbed = _fact(observe_project, "s-absorbed", timezone.now() - timedelta(days=1))
+    night.begin(observe_project)
+    place, waits_at = night.place(observe_project, "want", target.id)
+    assert place is None and waits_at != str(target.id)
+    placed = {
+        "sub_topic_id": waits_at,
+        "assigned_by": "refit",
+        "taxonomy_version": version,
+    }
+    store.assign(observe_project, "want", absorbed, place, **placed)
+
+    response = decide(auth_client, item, "reopen")
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    night.settle(observe_project)
+    night.end(observe_project)
+    row = store.assignments(observe_project, "want", include_other=True).get()
+    assert (row.topic_id, row.sub_topic_id) == (None, None)
+
+
 def test_reopening_after_a_day_is_refused(auth_client, observe_project):
     item = proposed(observe_project)
     assert decide(auth_client, item, "ignore").status_code == 200
@@ -434,6 +483,8 @@ def test_an_added_topic_is_not_reopened_here(auth_client, observe_project, no_re
     response = decide(auth_client, item, "reopen")
     assert response.status_code == status.HTTP_409_CONFLICT
     assert response.json()["code"] == "cannot_reopen"
+    # It points to the way back that exists (history has no undo for it).
+    assert "Hide it in Edit topics" in response.content.decode()
 
 
 def test_an_open_item_is_not_reopened(auth_client, observe_project):

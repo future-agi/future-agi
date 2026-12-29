@@ -254,6 +254,12 @@ SCORES = [
     (uuid.UUID(int=23), T2, SCORE_CONFIG, 0.75, H0 + timedelta(minutes=30), 1),
     (uuid.UUID(int=24), T2, SCORE_CONFIG, None, H0 - timedelta(minutes=30), 1),
 ]
+# Scores on rows that errored or are still pending: never counted.
+UNFINISHED_SCORES = [
+    # id, trace, config, score, error, status, created, version
+    (uuid.UUID(int=25), T1, SCORE_CONFIG, 1.0, 1, "completed", H0 + 30 * MIN, 1),
+    (uuid.UUID(int=26), T2, SCORE_CONFIG, 1.0, 0, "pending", H0 - 30 * MIN, 1),
+]
 
 
 @pytest.fixture(scope="module")
@@ -285,6 +291,12 @@ def ch():
                 " custom_eval_config_id, output_float, created_at,"
                 " _peerdb_version) VALUES",
                 SCORES,
+            )
+            client.execute(
+                "INSERT INTO tracer_eval_logger (id, trace_id,"
+                " custom_eval_config_id, output_float, error, status, created_at,"
+                " _peerdb_version) VALUES",
+                UNFINISHED_SCORES,
             )
             yield client
 
@@ -356,6 +368,27 @@ def test_picked_segments_use_current_span_and_trace_values(ch, settings):
         project, str(config), PASS_FAIL, BEFORE, AFTER, "attr:channel"
     )
     assert segments(ch, query) == [(1, "chat", 0, 0.0, 1, 100.0)]
+
+
+def test_a_corrected_start_replaces_its_old_row_within_the_reach_only(ch):
+    project = uuid.uuid4()
+    reach = why_decompose.VERSION_REACH
+    ch.execute(
+        "INSERT INTO spans (project_id, id, start_time, service_name, _version) VALUES",
+        [
+            (project, "earlier", H0, "checkout", 1),
+            (project, "earlier", BEFORE[0] - reach, "checkout", 2),
+            (project, "later", H0, "checkout", 1),
+            (project, "later", AFTER[1] + reach - MIN, "checkout", 2),
+            # Moved further than any read looks: its old row still counts.
+            (project, "far", H0, "checkout", 1),
+            (project, "far", AFTER[1] + reach, "checkout", 2),
+        ],
+    )
+    query = why_decompose.span_segments_query(
+        project, "error_rate", BEFORE, AFTER, "service_name"
+    )
+    assert segments(ch, query) == [(1, "checkout", 0, 0.0, 1, 0.0)]
 
 
 def test_small_segments_past_the_largest_fold_into_one_remainder_row(ch):
@@ -514,6 +547,8 @@ def test_mean_score_sums_are_numbers_on_a_side_without_rows(ch, settings):
     query = why_decompose.eval_segments_query(
         PROJECT, str(SCORE_CONFIG), SCORE, BEFORE, AFTER, "service_name"
     )
+    # The errored (billing, after) and pending (search, before) scores of 1.0
+    # are left out.
     assert segments(ch, query) == [
         (1, "billing", 1, 50.0, 1, 25.0),
         (1, "search", 0, 0.0, 1, 75.0),

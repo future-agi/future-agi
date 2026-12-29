@@ -787,7 +787,7 @@ it.each([8, 3])(
     expect(
       await screen.findByText("Sign-in setup could not be checked."),
     ).toBeVisible();
-    await user.click(screen.getByRole("button", { name: "Retry" }));
+    await user.click(screen.getByRole("button", { name: "Try again" }));
     expect(await screen.findByText("Checking sign-in setup…")).toBeVisible();
     expect(reads).toBe(2);
     await act(() => nextRead.resolve(setupResult()));
@@ -976,7 +976,7 @@ it("G-207 treats discovery failure as an address and trust check rather than a d
   await user.click(await reviewAction());
   expect(
     await screen.findByText(
-      "We couldn't find the sign-in settings. Check the server address and try again. If someone else manages this deployment, ask them to check certificate trust.",
+      "We couldn't find the sign-in settings. Check the server address, or ask whoever runs this deployment to check certificate trust.",
     ),
   ).toHaveFocus();
   expect(

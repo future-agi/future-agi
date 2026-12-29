@@ -30,6 +30,7 @@ from rest_framework.response import Response
 from accounts import key_cache
 from accounts.authentication import (
     _CACHE_UNAVAILABLE_ERRORS,
+    _AccessTokenCache,
     _cache_transport_category,
     _cache_unavailable_metadata,
     decrypt_message,
@@ -41,6 +42,8 @@ from accounts.models.auth_token import (
     PASSWORD_RESET_PURPOSE,
     PASSWORD_RESET_TOKEN_EXPIRATION_MINUTES,
     SOS_ORIGIN,
+    WELCOME_LINK_CLAIM,
+    WELCOME_LINK_EXPIRATION_MINUTES,
     AuthToken,
     AuthTokenType,
 )
@@ -74,6 +77,13 @@ from accounts.services.auth_security_rate import (
     clear_signin_pair,
     login_attempt_keys,
 )
+from accounts.services.cache_after_commit import cache_after_commit
+from accounts.services.credentials_since_invite import (
+    INVITE_PASSWORD_SET_AT,
+    PASSWORD_RESET_AT,
+    send_password_changed_notice,
+    stamp_config,
+)
 from accounts.services.invite_grants import InviteGrantRefused
 from accounts.services.password_reset import (
     PasswordResetUnavailable,
@@ -92,6 +102,7 @@ from accounts.utils import (
     EmailDomainBlocked,
     WorkEmailRequired,
     build_password_reset_link,
+    check_signup_values,
     first_signup,
     invite_resend_skip_event,
     mark_invite_acceptance_reporting_pending,
@@ -608,6 +619,21 @@ CHANGE_PASSWORD_MAX_ATTEMPTS = 5
 CHANGE_PASSWORD_WINDOW_SECONDS = 15 * 60
 
 
+PASSWORD_NOT_CHANGED = (
+    "Your password was not changed. Please try again in a few minutes."
+)
+INVITATION_NOT_ACCEPTED = (
+    "The invitation was not accepted. Please open the link again in a few minutes."
+)
+
+
+def _forget_tokens(refresh_ids, access_ids):
+    """The steps that drop retired tokens from the cache."""
+    keys = [f"refresh_token_{pk}" for pk in refresh_ids]
+    keys += [f"access_token_{pk}" for pk in access_ids]
+    return [partial(cache.delete, key) for key in keys]
+
+
 def _change_password_attempt_key(user_id) -> str:
     return f"change_password_failures:{user_id}"
 
@@ -736,11 +762,49 @@ def user_signup(request):
             if refused is not None:
                 return refused
 
+        # Only the listed fields reach account creation.
+        if oss_mode:
+            allowed_fields = {
+                "email",
+                "full_name",
+                "company_name",
+                "password",
+            }
+        else:
+            allowed_fields = {
+                "email",
+                "full_name",
+                "company_name",
+                "allow_email",
+            }
+
+        sanitized_data = {k: v for k, v in data.items() if k in allowed_fields}
+
+        # A refusal follows from the submitted values alone. The address is
+        # looked up only once they pass.
+        try:
+            check_signup_values(sanitized_data)
+        except Exception:
+            # No account was created, so this signup does not count.
+            _refund_signup_slots(reserved_slots)
+            raise
+
+        # An account is stored under the normalized form of its address, so an
+        # internationalized domain is looked up in both spellings.
+        stored_email = User.objects.normalize_email(email)
+
         # An existing account reserves its mailbox, including a legacy spelling.
         # Return a uniform response without confirming account existence.
-        if User.objects.using("default").filter(email__iexact=email).exists():
+        if (
+            User.objects.using("default")
+            .filter(Q(email__iexact=email) | Q(email__iexact=stored_email))
+            .exists()
+        ):
             uniform_response = oss_open_mode or not oss_mode
-            if not uniform_response:
+            if uniform_response:
+                # Hash once, as creating an account does.
+                make_password(sanitized_data.get("password") or None)
+            else:
                 _refund_signup_slots(reserved_slots)
             logger.info(
                 "signup_rejected",
@@ -760,24 +824,6 @@ def user_signup(request):
             return _gm.bad_request(
                 "Unable to complete sign-up with the provided details."
             )
-
-        # Allowlist fields to prevent hidden-parameter attacks
-        if oss_mode:
-            allowed_fields = {
-                "email",
-                "full_name",
-                "company_name",
-                "password",
-            }
-        else:
-            allowed_fields = {
-                "email",
-                "full_name",
-                "company_name",
-                "allow_email",
-            }
-
-        sanitized_data = {k: v for k, v in data.items() if k in allowed_fields}
 
         try:
             # Off OSS the password is emailed, never set here, so only the
@@ -1031,10 +1077,13 @@ def user_logout(request):
 
             close_sockets_for_tokens(auth_token_obj.user_id, retired_access_ids)
 
+        # The tokens are retired in the database, and a cached sign-in is always
+        # checked there. A cache that is away does not undo the sign-out.
+        token_cache = _AccessTokenCache()
         for rid in retired_access_ids:
-            cache.delete(f"access_token_{rid}")
+            token_cache.call("delete", f"access_token_{rid}")
         for rid in retired_refresh_ids:
-            cache.delete(f"refresh_token_{rid}")
+            token_cache.call("delete", f"refresh_token_{rid}")
 
         return _gm.success_response({"message": "User logged out successfully."})
     except Exception:
@@ -1354,6 +1403,7 @@ def initiate_password_reset(request):
 def reset_password_confirm(request, uidb64, token):
     new_password = request.validated_data.get("new_password")
     repeat_password = request.validated_data.get("repeat_password")
+    saved = False
 
     try:
         # Malformed base64, UTF-8 or UUID identifiers are an invalid link.
@@ -1400,7 +1450,13 @@ def reset_password_confirm(request, uidb64, token):
         if str(user_id) != str(user.id):
             return _gm.forbidden_response("Invalid token.")
 
-        lifetime = timedelta(minutes=PASSWORD_RESET_TOKEN_EXPIRATION_MINUTES)
+        # The welcome email's link lives as long as that email says; every
+        # other reset link keeps the short reset lifetime. The claim sits in
+        # the authenticated encrypted payload, so a client cannot add it.
+        if decrypted_token_obj.get(WELCOME_LINK_CLAIM) is True:
+            lifetime = timedelta(minutes=WELCOME_LINK_EXPIRATION_MINUTES)
+        else:
+            lifetime = timedelta(minutes=PASSWORD_RESET_TOKEN_EXPIRATION_MINUTES)
         if (
             not auth_token_obj.is_active
             or auth_token_obj.last_used_at is None
@@ -1459,6 +1515,9 @@ def reset_password_confirm(request, uidb64, token):
 
             # Setting a password never reactivates an account an admin deactivated.
             user.password = make_password(new_password)
+            # A completed reset shows the account's owner reads its mail; after
+            # an invite-link password it unlocks the review of what was made.
+            user.config = stamp_config(user.config, PASSWORD_RESET_AT)
             user.save()
 
             # A new password ends every existing session. Refresh credentials
@@ -1492,28 +1551,30 @@ def reset_password_confirm(request, uidb64, token):
                 partial(clear_signin_pair, user.email, get_auth_peer(request))
             )
 
-        for refresh_id in refresh_ids:
-            cache.delete(f"refresh_token_{refresh_id}")
-        for access_id in access_ids:
-            cache.delete(f"access_token_{access_id}")
-        # Verification attempts counted before the reset no longer count
-        # against the account's second-factor limits. Always invalidate open
-        # challenges even if cache cleanup raises.
-        try:
-            clear_account_limits(user)
+        saved = True
+        cache_after_commit(
+            "password_reset",
+            # A sign-in that passed the old password and still waits for its
+            # second factor cannot finish now (marked again, after the commit).
+            partial(invalidate_challenges, user),
+            *_forget_tokens(refresh_ids, access_ids),
+            # Verification attempts counted before the reset no longer count
+            # against the account's second-factor limits.
+            partial(clear_account_limits, user),
             # It also clears the account's sign-in count and block, and those of
             # this peer for the account, so the owner signs in with the new
             # password at once, from this peer as from any other.
-            cache.delete_many(
+            partial(
+                cache.delete_many,
                 [
                     *account_attempt_keys(user.email),
                     *login_attempt_keys(user.email, get_auth_peer(request)),
-                ]
-            )
-        finally:
-            # A sign-in that passed the old password and still waits for its
-            # second factor cannot finish now (marked again, after the commit).
-            invalidate_challenges(user)
+                ],
+            ),
+        )
+        # Lists, by name and time, what the account made since an invite-link
+        # password, if anything. Best effort: never fails the reset.
+        send_password_changed_notice(user)
 
         return _gm.success_response(
             {"message": "Password has been reset with the new password."}
@@ -1524,6 +1585,11 @@ def reset_password_confirm(request, uidb64, token):
     except (ValueError, TypeError):
         # Invalid UUID format or type error
         return _gm.bad_request("Invalid reset link.")
+    except _CACHE_UNAVAILABLE_ERRORS:
+        logger.exception("password_reset_cache_unavailable", saved=saved)
+        return _gm.internal_server_error_response(
+            "An unexpected error occurred." if saved else PASSWORD_NOT_CHANGED
+        )
     except Exception as e:
         # Check if it's a base64 decoding error
         if "binascii" in str(type(e).__module__) or "Incorrect padding" in str(e):
@@ -1595,6 +1661,7 @@ def change_password(request):
             },
         )
 
+    saved = False
     try:
         with transaction.atomic():
             user = User.objects.select_for_update(no_key=True).get(pk=request.user.pk)
@@ -1656,21 +1723,21 @@ def change_password(request):
                 partial(clear_signin_pair, user.email, get_auth_peer(request))
             )
 
-        for refresh_id in refresh_ids:
-            cache.delete(f"refresh_token_{refresh_id}")
-        for access_id in access_ids:
-            cache.delete(f"access_token_{access_id}")
-        cache.delete(attempt_key)
-        try:
-            clear_account_limits(user)
-            cache.delete_many(
+        saved = True
+        cache_after_commit(
+            "password_change",
+            partial(invalidate_challenges, user),
+            *_forget_tokens(refresh_ids, access_ids),
+            partial(cache.delete, attempt_key),
+            partial(clear_account_limits, user),
+            partial(
+                cache.delete_many,
                 [
                     *account_attempt_keys(user.email),
                     *login_attempt_keys(user.email, get_auth_peer(request)),
-                ]
-            )
-        finally:
-            invalidate_challenges(user)
+                ],
+            ),
+        )
 
         return _gm.success_response(
             {
@@ -1681,6 +1748,11 @@ def change_password(request):
         )
     except User.DoesNotExist:
         return _gm.bad_request("User does not exist.")
+    except _CACHE_UNAVAILABLE_ERRORS:
+        logger.exception("password_change_cache_unavailable", saved=saved)
+        return _gm.internal_server_error_response(
+            "An unexpected error occurred." if saved else PASSWORD_NOT_CHANGED
+        )
     except Exception:
         logger.exception("Error during password change")
         return _gm.internal_server_error_response("An unexpected error occurred.")
@@ -1714,6 +1786,7 @@ def accept_invitation_mail(request, uidb64, token):
     POST — set the user's password, activate the account, accept the invite,
            and return JWT tokens for auto-login.
     """
+    saved = False
     try:
         uid = force_str(urlsafe_base64_decode(uidb64))
         user = User.objects.select_related("organization").get(pk=uid)
@@ -1853,6 +1926,10 @@ def accept_invitation_mail(request, uidb64, token):
                     mark_invite_acceptance_reporting_pending(user)
                 user.password = make_password(new_password)
                 user.is_active = True
+                # Whoever opened the link chose this password. What the account
+                # makes from here on is offered for review once the address's
+                # owner completes a password reset.
+                user.config = stamp_config(user.config, INVITE_PASSWORD_SET_AT)
                 user.save()  # this consumes the token
                 activated_password = True
 
@@ -1888,6 +1965,7 @@ def accept_invitation_mail(request, uidb64, token):
             )
             tokens = issue_tokens(user, accept_invites=False)
 
+        saved = True
         if is_new_invitee:
             try:
                 schedule_invite_acceptance_reporting(user)
@@ -1898,17 +1976,11 @@ def accept_invitation_mail(request, uidb64, token):
                 )
 
         if activated_password:
-            try:
-                for refresh_id in retired_refresh_ids:
-                    cache.delete(f"refresh_token_{refresh_id}")
-                for access_id in retired_access_ids:
-                    cache.delete(f"access_token_{access_id}")
-                invalidate_challenges(user)
-            except (OSError, RuntimeError):
-                logger.warning(
-                    "invite_password_set_cache_cleanup_failed",
-                    user_id=str(user.pk),
-                )
+            cache_after_commit(
+                "invite_accept",
+                partial(invalidate_challenges, user),
+                *_forget_tokens(retired_refresh_ids, retired_access_ids),
+            )
 
         # Determine if user has completed onboarding (role questionnaire).
         # Invited users who haven't set a role yet should be shown the
@@ -1934,6 +2006,13 @@ def accept_invitation_mail(request, uidb64, token):
         User.DoesNotExist,
     ):
         return _gm.bad_request("Invitation link is invalid or has expired.")
+    except _CACHE_UNAVAILABLE_ERRORS:
+        logger.exception("invite_accept_cache_unavailable", saved=saved)
+        return _gm.internal_server_error_response(
+            "An error occurred while processing the invitation."
+            if saved
+            else INVITATION_NOT_ACCEPTED
+        )
     except Exception:
         logger.exception("Error processing invitation acceptance")
         return _gm.internal_server_error_response(
@@ -2085,49 +2164,15 @@ def _account_deletion_error(
     *,
     check_dependents: bool = True,
 ) -> str | None:
-    from django.db.models import Exists
-    from django.db.models.functions import Collate, Lower
-
-    from accounts.models.organization_invite import InviteStatus, OrganizationInvite
     from accounts.models.organization_membership import OrganizationMembership
+    from accounts.services.organization_access import (
+        can_manage_member,
+        pending_invite_levels,
+    )
 
     # The caller holds both account locks. Take invite locks before membership
     # locks, in the same order as organization role changes.
-    pending = OrganizationInvite.objects.select_for_update().filter(
-        organization=organization,
-        status=InviteStatus.PENDING,
-    )
-    if target.email.isascii():
-        mailbox = target.email.lower()
-        siblings = (
-            User.objects.alias(mailbox=Lower(Collate("email", "C")))
-            .filter(mailbox=mailbox)
-            .exclude(pk=target.pk)
-        )
-        target_levels: list[int] = list(
-            pending.alias(mailbox=Lower(Collate("target_email", "C")))
-            .filter(
-                Q(accepted_by_id=target.pk)
-                | (
-                    Q(accepted_by__isnull=True)
-                    & (
-                        Q(target_email=target.email)
-                        | (Q(mailbox=mailbox) & ~Exists(siblings))
-                    )
-                )
-            )
-            .order_by("pk")
-            .values_list("level", flat=True)
-        )
-    else:
-        target_levels = list(
-            pending.filter(
-                Q(accepted_by_id=target.pk)
-                | Q(accepted_by__isnull=True, target_email=target.email)
-            )
-            .order_by("pk")
-            .values_list("level", flat=True)
-        )
+    target_levels = pending_invite_levels(target, organization, for_update=True)
     # Rank and organization scope are decided from the same locked history,
     # including rows that can be restored in place.
     actor_membership = Q(user=actor, organization=organization, deleted=False)
@@ -2156,10 +2201,15 @@ def _account_deletion_error(
             target_levels.append(legacy_level)
 
     if (
-        actor_level < Level.ADMIN
-        or not target_levels
+        not target_levels
         or min(target_levels) <= 0
-        or (actor_level < Level.OWNER and actor_level <= max(target_levels))
+        or not can_manage_member(
+            actor,
+            target,
+            organization,
+            actor_level=actor_level,
+            target_level=max(target_levels),
+        )
     ):
         return "You cannot delete a user at or above your own level."
     if has_other_membership or (

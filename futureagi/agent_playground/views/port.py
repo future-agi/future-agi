@@ -12,8 +12,13 @@ from agent_playground.models.port import Port
 from agent_playground.serializers.contracts import AGENT_PLAYGROUND_ERROR_RESPONSES
 from agent_playground.serializers.port import PortReadSerializer, UpdatePortSerializer
 from agent_playground.services.dataset_bridge import sync_dataset_columns
-from agent_playground.services.node_crud import lock_owner_for_granular_write
+from agent_playground.services.handlers.base import DERIVED_PORTS_MESSAGE
+from agent_playground.services.node_crud import (
+    _get_node_handler,
+    lock_owner_for_granular_write,
+)
 from agent_playground.utils.graph import get_graph_and_version, require_draft
+from agent_playground.utils.reference_locks import port_reference_unusable
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.general_methods import GeneralMethods
 
@@ -33,7 +38,11 @@ class PortCrudViewSet(ModelViewSet):
     _gm = GeneralMethods()
 
     def get_queryset(self):
-        return Port.no_workspace_objects.select_related("ref_port")
+        return Port.no_workspace_objects.select_related(
+            "node__graph_version__graph",
+            "node__ref_graph_version__graph",
+            "ref_port__node__graph_version__graph",
+        )
 
     def get_serializer_class(self):
         if self.action == "partial_update":
@@ -50,8 +59,16 @@ class PortCrudViewSet(ModelViewSet):
                 )
 
             port = Port.no_workspace_objects.select_related(
-                "node", "node__node_template", "ref_port", "ref_port__node"
+                "node",
+                "node__graph_version__graph",
+                "node__node_template",
+                "node__ref_graph_version__graph",
+                "ref_port",
+                "ref_port__node__graph_version__graph",
             ).get(id=port_id, node__graph_version=version)
+
+            if _get_node_handler(port.node).derives_ports:
+                return self._gm.bad_request(DERIVED_PORTS_MESSAGE)
 
             serializer = UpdatePortSerializer(data=request.data)
             if not serializer.is_valid():
@@ -68,19 +85,35 @@ class PortCrudViewSet(ModelViewSet):
                     Port.no_workspace_objects.using("default")
                     .select_related(
                         "node",
+                        "node__graph_version__graph",
                         "node__node_template",
+                        "node__ref_graph_version__graph",
                         "ref_port",
-                        "ref_port__node",
+                        "ref_port__node__graph_version__graph",
                     )
                     .get(id=port_id, node__graph_version=locked_version)
                 )
+                masked = port_reference_unusable(port)
                 port.display_name = serializer.validated_data["display_name"]
-                port.save()
+                saved = True
+                if masked:
+                    try:
+                        with transaction.atomic():
+                            port.save()
+                    except IntegrityError:
+                        # Keep masked-port responses uniform so a colliding rename
+                        # does not reveal port names from an unavailable linked graph.
+                        saved = False
+                else:
+                    port.save()
 
-            try:
-                sync_dataset_columns(graph, version)
-            except Exception:
-                logger.warning("Column sync failed after port update", exc_info=True)
+            if saved:
+                try:
+                    sync_dataset_columns(graph, version)
+                except Exception:
+                    logger.warning(
+                        "Column sync failed after port update", exc_info=True
+                    )
 
             port = (
                 self.get_queryset().using("default").filter(id=port.id).first() or port

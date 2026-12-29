@@ -84,17 +84,17 @@ class TopicSetupPreviewView(TopicsLicenseRequired, APIView):
         from tracer.services.filter_principal_context import (
             bind_request_my_annotations_principal,
         )
+        from tracer.services.topics.sweep import read_scope
 
         data = request.validated_data
         organization = request_organization(request)
         project = scoped_project(request, data["project_id"])
         if project is None:
             return self._gm.not_found("Project not found")
-        if "scope_filters" in data:
-            scope = data["scope_filters"]
-        else:
-            config = TopicConfig.objects.filter(project=project).first()
-            scope = list(config.scope_filters or []) if config else []
+        config = TopicConfig.objects.filter(project=project).first()
+        # The saved environment joins the scope, so the key, the counts and
+        # the sample all read only its units.
+        scope = read_scope(config, data.get("scope_filters"))
         # The workflow reads without a request, so "my annotations" filters
         # are bound to the asking user now.
         scope = bind_request_my_annotations_principal(request, scope)
@@ -106,11 +106,17 @@ class TopicSetupPreviewView(TopicsLicenseRequired, APIView):
         denied = model_gate(self._gm, organization)
         if denied:
             return denied
-        if not within_hourly_bound(PREVIEW_BOUND, organization.id, PREVIEWS_PER_HOUR):
+        # A reading that can never reach a model here fails at once, saying
+        # why, rather than after a sample read and a retry; it spends none of
+        # the hour's previews.
+        no_model = setup_preview.models_refused(config)
+        if not no_model and not within_hourly_bound(
+            PREVIEW_BOUND, organization.id, PREVIEWS_PER_HOUR
+        ):
             return rate_limited(
                 self._gm, "Too many previews this hour. Try again later."
             )
-        refused = credits_refused(self._gm, organization, project)
+        refused = None if no_model else credits_refused(self._gm, organization, project)
         if refused:
             return refused
         try:
@@ -120,13 +126,17 @@ class TopicSetupPreviewView(TopicsLicenseRequired, APIView):
                 unit=unit,
                 scope_filters=scope,
                 kind=setup_preview.SETUP,
-                recent_key=key,
+                recent_key=None if no_model else key,
+                environment=config.environment if config else "",
             )
         except Exception:
             logger.exception("topics_setup_preview_not_recorded")
             return self._gm.custom_error_response(
                 status.HTTP_503_SERVICE_UNAVAILABLE, START_FAILED
             )
+        if no_model:
+            setup_preview.fail(preview_id, setup_preview.NO_MODEL_CODE)
+            return self._gm.success_response({"preview_id": preview_id})
         try:
             _start(
                 TopicSetupInput(

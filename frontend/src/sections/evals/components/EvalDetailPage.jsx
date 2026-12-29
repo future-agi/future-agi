@@ -41,6 +41,10 @@ import { useErrorLocalizationAvailable } from "src/hooks/useErrorLocalization";
 import Iconify from "src/components/iconify";
 import CustomTooltip from "src/components/tooltip/CustomTooltip";
 import axios, { endpoints } from "src/utils/axios";
+import {
+  VIEWER_CANT_CREATE_ALERTS,
+  useCanCreateAlerts,
+} from "src/sections/projects/runPermission";
 
 import {
   useEvalDetail,
@@ -66,6 +70,7 @@ import FewShotExamplesEditor, {
   partitionFewShotItems,
 } from "./FewShotExamplesEditor";
 import CodeEvalEditor from "./CodeEvalEditor";
+import { isEvalTemplateReadOnly } from "src/sections/common/EvalPicker/evalReadOnly";
 import ResizablePanels from "src/components/resizablePanels/ResizablePanels";
 import TestPlayground from "./TestPlayground";
 import {
@@ -79,6 +84,7 @@ import {
 } from "../Helpers/compositeRuntimeConfig";
 import EvalFeedbackTab from "./EvalFeedbackTab";
 import EvalGroundTruthTab from "./EvalGroundTruthTab";
+import EvalAlertsTab, { buildEvalAlertCreateUrl } from "./EvalAlertsTab";
 import EvalUsageTab from "./EvalUsageTab";
 import VersionBadge from "./VersionBadge";
 import { isTypedEvalType } from "src/sections/common/EvalTypes/typedEvalTypes";
@@ -105,6 +111,7 @@ import {
   resolveVersionEvalType,
 } from "../utils/evalUpdatePayload";
 import { resolveTestMappingSeed } from "../utils/evalTestMapping";
+import { compactDefinition } from "../utils/unsavedDefinition";
 import { FAGI_MODEL_VALUES } from "./ModelSelector";
 import { getEvalTags } from "./evalTags";
 import useDecisionModels from "src/api/evaluations/decision-models";
@@ -177,6 +184,7 @@ const EvalDetailPage = () => {
   const { role } = useAuthContext();
   const canEditEvals =
     RolePermission.EVALS[PERMISSIONS.EDIT_CREATE_DELETE_EVALS][role];
+  const canCreateAlerts = useCanCreateAlerts();
   const [searchParams, setSearchParams] = useSearchParams();
   const { enqueueSnackbar } = useSnackbar();
   // Fail closed while capabilities load (both flags true) so gated controls
@@ -939,6 +947,77 @@ const EvalDetailPage = () => {
   const jevError = jevErrors[0];
   const jevTestBlocked = Boolean(jevError || decisionLocked);
 
+  // What Test runs: the unsaved definition on screen, carried in the
+  // playground request's config.unsaved_definition so unsaved edits are
+  // scored directly without waiting on a saved version.
+  const unsavedDefinition = useMemo(() => {
+    if (!evalData || isSystemEval || isComposite || isViewingNonDefaultVersion)
+      return null;
+    const effectiveFewShot =
+      evalType === "llm"
+        ? mergeFewShotPayload(fewShotExamples, inlineFewShotExamples)
+        : fewShotExamples;
+    const payload = buildEvalUpdatePayload(
+      {
+        evalType,
+        templateFormat,
+        instructions,
+        code,
+        codeLanguage,
+        model: evalType === "code" ? undefined : model,
+        jevMapping,
+        outputType,
+        passThreshold,
+        choiceScores,
+        multiChoice,
+        checkInternet,
+        agentMode,
+        summaryType,
+        connectorIds,
+        knowledgeBaseIds,
+        contextOptions,
+        errorLocalizerEnabled,
+        messages,
+        fewShotExamples: effectiveFewShot,
+      },
+      { errorLocalizerAvailable, agentEvalLocked },
+    );
+    if (allowNaShown) {
+      payload.allow_na = allowNa;
+    }
+    return compactDefinition(payload);
+  }, [
+    evalData,
+    isSystemEval,
+    isComposite,
+    isViewingNonDefaultVersion,
+    evalType,
+    templateFormat,
+    instructions,
+    code,
+    codeLanguage,
+    model,
+    jevMapping,
+    outputType,
+    passThreshold,
+    choiceScores,
+    multiChoice,
+    checkInternet,
+    agentMode,
+    summaryType,
+    connectorIds,
+    knowledgeBaseIds,
+    contextOptions,
+    errorLocalizerEnabled,
+    errorLocalizerAvailable,
+    agentEvalLocked,
+    messages,
+    fewShotExamples,
+    inlineFewShotExamples,
+    allowNaShown,
+    allowNa,
+  ]);
+
   // Save version
   const handleSaveVersion = useCallback(async () => {
     if (jevError) {
@@ -1492,6 +1571,24 @@ const EvalDetailPage = () => {
           </Box>
         </Box>
         <Box sx={{ display: "flex", gap: 1, alignItems: "center" }}>
+          {evalData?.name && (
+            <Tooltip title={canCreateAlerts ? "" : VIEWER_CANT_CREATE_ALERTS}>
+              <span>
+                <Button
+                  variant="outlined"
+                  color="inherit"
+                  size="small"
+                  disabled={!canCreateAlerts}
+                  startIcon={
+                    <Iconify icon="solar:bell-bing-linear" width={16} />
+                  }
+                  onClick={() => navigate(buildEvalAlertCreateUrl(evalId))}
+                >
+                  Create alert
+                </Button>
+              </span>
+            </Tooltip>
+          )}
           {isSystemEval ? (
             <Typography variant="caption" color="text.disabled">
               Read-only (system eval)
@@ -1588,12 +1685,20 @@ const EvalDetailPage = () => {
         sx={{ mb: 1.5, flexShrink: 0, width: "fit-content" }}
       >
         {(evalType === "code" || isComposite || isTypedEvalType(evalType)
-          ? ["details", "usage", ...agreementTabs]
-          : ["details", "usage", "feedback", "ground_truth", ...agreementTabs]
+          ? ["details", "usage", "alerts", ...agreementTabs]
+          : [
+              "details",
+              "usage",
+              "alerts",
+              "feedback",
+              "ground_truth",
+              ...agreementTabs,
+            ]
         ).map((tab) => {
           const labels = {
             details: "Eval Details",
             usage: "Usage",
+            alerts: "Alerts",
             feedback: "Feedback",
             ground_truth: "Ground Truth",
             agreement: "Agreement",
@@ -1871,7 +1976,7 @@ const EvalDetailPage = () => {
                       markDirty();
                     }}
                     datasetColumns={datasetColumns}
-                    disabled={isSystemEval}
+                    disabled={isEvalTemplateReadOnly(evalData)}
                   />
                 )}
 
@@ -2214,6 +2319,7 @@ const EvalDetailPage = () => {
                     onColumnsLoaded={handleColumnsLoaded}
                     onVersionSelect={handleVersionSelect}
                     unsavedChanges={isDirty}
+                    unsavedDefinition={unsavedDefinition}
                     isComposite={isComposite}
                     templateFormat={templateFormat}
                     functionParamsSchema={
@@ -2422,6 +2528,16 @@ const EvalDetailPage = () => {
             templateId={evalId}
             outputType={outputType}
             evalType={evalType}
+          />
+        </Box>
+      )}
+
+      {/* ═══ Alerts Tab ═══ */}
+      {activeTab === "alerts" && (
+        <Box sx={{ flex: 1, minHeight: 0 }}>
+          <EvalAlertsTab
+            evalId={evalId || ""}
+            evalName={evalData?.name || ""}
           />
         </Box>
       )}

@@ -11,7 +11,12 @@ from __future__ import annotations
 
 from typing import Any
 
-from tracer.services.topics import measures
+import structlog
+from django.core.cache import cache
+
+from tracer.services.topics import freshness, measures
+from tracer.services.topics.explore import data_stamp
+from tracer.services.topics.explore.moved import cache_key
 from tracer.services.topics.explore.trends import (
     BRIDGE,
     SHORT,
@@ -27,6 +32,7 @@ from tracer.services.topics.explore.trends import (
     strong,
     topic_config,
     topic_index,
+    unit_label,
     unit_of,
 )
 
@@ -45,6 +51,10 @@ BASIC_SHARE = 0.8
 NO_TOOL_SHARE = 0.5
 BASIC_NOTE = "Behaviour isn't read in basic mode"
 FIELDS = ("n", "err", "no_tool", "basic", *SIGNALS)
+# How long a Signal switch re-reads the same counts from a copy.
+CACHE_S = 120
+
+logger = structlog.get_logger(__name__)
 
 
 def _rate(part, whole) -> float:
@@ -72,6 +82,20 @@ def is_expected(topic: dict | None, signal: str) -> bool:
     """Asking for a person is the right outcome on a hand-off topic, so it
     is never a quiet failure there."""
     return bool(topic and topic.get("expected_handoff")) and signal == "asked_human"
+
+
+def _others_label(items: list[dict], lead: dict, many: str) -> str:
+    """Heads the topics after the quiet ones; where one of them has a higher
+    rate than the answer, on fewer than MIN_N units (``many``: "calls"), it
+    says why that one is not the answer."""
+    small = any(
+        r["sessions"] < MIN_N and r["signal_rate"] > lead["signal_rate"]
+        for r in items
+        if not r["silent"] and not r["expected"]
+    )
+    if small:
+        return f"{OTHERS_LABEL} · fewer than {MIN_N} {many} is too few to judge"
+    return OTHERS_LABEL
 
 
 def _silent_rows(stats_by_topic: dict, topics: dict, signal: str, averages: dict):
@@ -112,12 +136,14 @@ def shape_silent(
     signal: str | None,
     lens_names: dict[str, str],
     signal_labels: dict[str, str] | None = None,
+    unit_many: str = "sessions",
 ) -> dict:
     """The silent result. ``stats`` and ``previous`` are {lens: {topic_id:
     {n, err, no_tool, basic, <signals>}}} for want and short, this window and
     the one before; ``averages`` holds the same counts over every fact;
     ``topics`` is {lens: {topic_id: {name, expected_handoff}}};
-    ``signal_labels`` names the signals in the project's words. Pure.
+    ``signal_labels`` names the signals, and ``unit_many`` the units, in the
+    project's words. Pure.
 
     Every topic is listed (errors set against the signal), the quiet ones
     first: ``extra.silent_count`` says how many lead, and the rest go under
@@ -216,7 +242,7 @@ def shape_silent(
                 strong(lead["name"]),
                 " · ",
                 strong(f"{pct(lead['signal_rate'])} {signal_noun(labels[chosen])}"),
-                " · 0 errors",
+                f" · {lead['errors']} error{'' if lead['errors'] == 1 else 's'}",
             ],
             value=lead["signal_rate"],
             tone="bad",
@@ -252,7 +278,9 @@ def shape_silent(
             ],
             "silent_count": silent_count,
             "others_label": (
-                OTHERS_LABEL if silent_count and len(items) > silent_count else None
+                _others_label(items, lead, unit_many)
+                if lead and len(items) > silent_count
+                else None
             ),
         },
     )
@@ -275,7 +303,10 @@ def counts(prefix: str = "") -> dict:
     return out
 
 
-def _per_topic(store, project, lens, window, unit_ids, index) -> dict[str, dict]:
+def _grouped(store, project, lens, window, unit_ids) -> list[dict]:
+    """The lens's assignments in ``window`` counted per raw topic id: every
+    signal at once, so any Signal reads from the same rows. Plain values
+    only (the id as text), so any cache can keep them."""
     rows = (
         store.assignments(
             project, lens, window=window, unit_ids=unit_ids, include_other=False
@@ -284,7 +315,54 @@ def _per_topic(store, project, lens, window, unit_ids, index) -> dict[str, dict]
         .values("topic_id")
         .annotate(**counts("fact__"))
     )
-    return fold(rows, index, FIELDS)
+    return [
+        {**row, "topic_id": str(row["topic_id"]) if row["topic_id"] else None}
+        for row in rows
+    ]
+
+
+def read_counts(store, project, config, window, before, unit_ids) -> dict:
+    """The counts the card draws from, for both groupings, this window and
+    the one before, and the project averages. They hold every signal, so a
+    Signal switch reads them again from a copy kept CACHE_S seconds, until a
+    batch is read or a topic or session of either grouping is edited
+    (``explore.data_stamp``). Rows stay per raw topic id: merges, hand-offs
+    and hidden topics apply on every read (``fold`` with a fresh topic
+    index)."""
+    key = cache_key(
+        "topics-explore-silent",
+        project,
+        window=[w.isoformat() for w in window],
+        before=[w.isoformat() for w in before],
+        unit=unit_of(config),
+        unit_ids=unit_ids,
+        stamp=[data_stamp(project, lens_id) for lens_id in (WANT, SHORT)],
+    )
+    try:
+        hit = cache.get(key)
+    except Exception:  # noqa: BLE001 - a cache outage only costs a read
+        hit = None
+    if isinstance(hit, dict):
+        freshness.note_within(CACHE_S)
+        return hit
+    rows = {
+        lens_id: {
+            "now": _grouped(store, project, lens_id, window, unit_ids),
+            "before": _grouped(store, project, lens_id, before, unit_ids),
+        }
+        for lens_id in (WANT, SHORT)
+    }
+    averages = dict(
+        store.facts(project, unit=unit_of(config), window=window, unit_ids=unit_ids)
+        .order_by()
+        .aggregate(**counts(""))
+    )
+    value = {"rows": rows, "averages": averages}
+    try:
+        cache.set(key, value, CACHE_S)
+    except Exception:  # noqa: BLE001 - a cache outage only costs a read
+        logger.warning("topics_explore_silent_cache_unwritable", exc_info=True)
+    return value
 
 
 def compute(
@@ -310,18 +388,16 @@ def compute(
 
     config = topic_config(project)
     before = previous_window(window)
+    read = read_counts(store, project, config, window, before, unit_ids)
     stats, previous, topics, names = {}, {}, {}, {}
     for lens_id in (WANT, SHORT):
         index = topic_index(project, lens_id)
-        stats[lens_id] = _per_topic(store, project, lens_id, window, unit_ids, index)
-        previous[lens_id] = _per_topic(store, project, lens_id, before, unit_ids, index)
+        rows = read["rows"][lens_id]
+        stats[lens_id] = fold(rows["now"], index, FIELDS)
+        previous[lens_id] = fold(rows["before"], index, FIELDS)
         topics[lens_id] = shown_topics(index)
         names[lens_id] = lens_name(project, lens_id, config)
-    averages = (
-        store.facts(project, unit=unit_of(config), window=window, unit_ids=unit_ids)
-        .order_by()
-        .aggregate(**counts(""))
-    )
+    averages = read["averages"]
     out = shape_silent(
         stats=stats,
         previous=previous,
@@ -331,6 +407,7 @@ def compute(
         signal=(params or {}).get("signal"),
         lens_names=names,
         signal_labels=measures.signal_labels(project, unit_of(config)),
+        unit_many=unit_label(project, config)["many"],
     )
     if topic_id:
         out["items"] = [i for i in out["items"] if i["topic_id"] == str(topic_id)]

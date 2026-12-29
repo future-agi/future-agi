@@ -4586,6 +4586,59 @@ def test_an_account_active_in_another_organization_stays_on(tool_context, tool_n
         assert "Deactivated in this organization" in result.content
 
 
+@pytest.mark.parametrize("stays_elsewhere", [True, False])
+@pytest.mark.parametrize("tool_name", ["deactivate_user", "remove_user"])
+def test_the_gateway_keys_of_a_removed_member_stop_working(
+    tool_context,
+    tool_name,
+    stays_elsewhere,
+    mocker,
+    django_capture_on_commit_callbacks,
+):
+    from agentcc.models import AgentccAPIKey
+
+    org = tool_context.organization
+    target = _member_in_the_organization(tool_context)
+    _, second_workspace = _second_organization_with_membership(
+        target, membership_active=stays_elsewhere
+    )
+
+    def gateway_key(organization, creator, name):
+        return AgentccAPIKey.no_workspace_objects.create(
+            organization=organization,
+            user=creator,
+            name=name,
+            gateway_key_id=f"gw-{name}",
+            status=AgentccAPIKey.ACTIVE,
+        )
+
+    own_key = gateway_key(org, target, "own")
+    key_elsewhere = gateway_key(second_workspace.organization, target, "elsewhere")
+    teammates_key = gateway_key(org, tool_context.user, "teammate")
+    revoke_on_gateway = mocker.patch(
+        "agentcc.services.auth_bridge.revoke_gateway_key_best_effort",
+        return_value=True,
+    )
+    revoke_grants = mocker.patch("mcp_server.oauth_revocation.revoke_mcp_oauth_grants")
+
+    with django_capture_on_commit_callbacks(execute=True):
+        result = run_tool(tool_name, {"user_id": str(target.id)}, tool_context)
+        revoke_on_gateway.assert_not_called()
+
+    assert not result.is_error, result.content
+    for key in (own_key, key_elsewhere, teammates_key):
+        key.refresh_from_db()
+    assert own_key.status == AgentccAPIKey.REVOKED
+    assert teammates_key.status == AgentccAPIKey.ACTIVE
+    # A key of another organization goes only with the account itself.
+    assert key_elsewhere.status == (
+        AgentccAPIKey.ACTIVE if stays_elsewhere else AgentccAPIKey.REVOKED
+    )
+    revoked = {call.args[0] for call in revoke_on_gateway.call_args_list}
+    assert revoked == ({"gw-own"} if stays_elsewhere else {"gw-own", "gw-elsewhere"})
+    revoke_grants.assert_any_call(user_id=target.id, organization_id=org.id)
+
+
 # ===================================================================
 # WRITE TOOLS: members are found through their organization membership
 # ===================================================================

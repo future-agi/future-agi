@@ -7,6 +7,7 @@ import CircularProgress from "@mui/material/CircularProgress";
 import Collapse from "@mui/material/Collapse";
 import Iconify from "src/components/iconify";
 import TextBlock from "./TextBlock";
+import { RETRIED } from "../helpers/toolTrail";
 
 function StatusIcon({ status }) {
   if (status === "running") {
@@ -36,6 +37,15 @@ function StatusIcon({ status }) {
       />
     );
   }
+  if (status === RETRIED) {
+    return (
+      <Iconify
+        icon="solar:restart-linear"
+        width={13}
+        sx={{ color: "text.disabled" }}
+      />
+    );
+  }
   return null;
 }
 
@@ -61,7 +71,8 @@ export default function ToolCallCard({ toolCall }) {
 
   const isRunning = status === "running";
   const isError = status === "error";
-  const isCompleted = status === "completed";
+  const isRetried = status === RETRIED;
+  const isCompleted = status === "completed" || isRetried;
 
   return (
     <Box

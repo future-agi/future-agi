@@ -14,7 +14,8 @@ Two more steps ride on the refit:
   written ``assigned_by="refit"`` under the merge's own taxonomy version, so
   reopening the merge (E24 ``reopen``) can send exactly them back.
 - ``mark_handoffs`` marks a topic as an expected hand-over when most of its
-  units end escalated and its name says so.
+  units end escalated and its name says so. In the nightly run that is done
+  at its end (``tracer.services.topics.night``).
 
 Reads are bounded: at most 5,000 members per topic and a 20,000-unit Other
 pool. No model is called except the embedding model.
@@ -33,7 +34,7 @@ from django.db.models import Max
 from django.utils import timezone
 
 from ee.agenthub.topics import embed
-from tracer.services.topics import store
+from tracer.services.topics import analytics, night, store
 
 logger = structlog.get_logger(__name__)
 
@@ -52,6 +53,7 @@ CENTROID_ASSIGNED = "centroid"
 REFIT_ASSIGNED = "refit"
 HUMAN_ASSIGNED = "human"
 ESCALATED = "escalated"
+CHANGED = "changed"
 HANDOFF = re.compile(
     r"\b(human|person|someone|representative|operator|staff|live chat|"
     r"transfer\w*|hand[\s-]?(over|off)|escalat\w*|call[\s-]?back)\b",
@@ -103,10 +105,10 @@ def _member_text(fact, lens: str) -> str:
 
 
 def _members(project, lens: str, topic_id: str, window):
+    """The topic's units, also those that wait to go to one of a nightly run
+    under way (``night.spot``)."""
     return (
-        store.assignments(
-            project, lens, window=window, topic_ids=[topic_id], include_other=False
-        )
+        store.assignments(project, lens, window=window, topic_ids=[topic_id])
         .select_related("fact")
         .order_by("-started_at")
     )
@@ -149,6 +151,10 @@ def _refreshed_vector(
     return _unit(np.mean(vectors, axis=0)), len(vectors)
 
 
+def _vectors(centroids) -> dict:
+    return {row.topic_id: row.vector for row in centroids}
+
+
 def _next_version(project, lens: str, now, count: int) -> int:
     """Records the lens's next taxonomy version as a refit; one retry when a
     person's edit took the number first."""
@@ -177,7 +183,8 @@ def _next_version(project, lens: str, now, count: int) -> int:
 
 
 def refit(project_id, lens: str) -> dict:
-    """C5 for one lens: ``{"version", "drifted", "topics"}``."""
+    """C5 for one lens: ``{"version", "drifted", "topics"}``, and ``"skipped"``
+    when its topics changed meanwhile and no version was written."""
     from tracer.models.topics import TopicCentroid, TopicConfig
 
     project = _project(project_id)
@@ -191,9 +198,7 @@ def refit(project_id, lens: str) -> dict:
     open_centroids = [
         row
         for row in centroids
-        if row.topic is not None
-        and not row.topic.deleted
-        and row.topic.status in OPEN_STATUSES
+        if row.topic is not None and night.is_sorted_into(row.topic)
     ]
     rebuilt = any((row.embed_model or "") != model for row in open_centroids)
 
@@ -220,10 +225,22 @@ def refit(project_id, lens: str) -> dict:
     drift = float(np.mean(drifts)) if drifts else 0.0
     drifted = bool(planned) and (rebuilt or drift > DRIFT_THRESHOLD)
 
+    changed = False
     if drifted:
         kept = [(t, v, n) for t, v, n in planned if v is not None]
         with transaction.atomic():
-            version = _next_version(project, lens, now, len(kept))
+            # As a person's change takes it before the version it makes: the
+            # two take the next number in turn, never the same one.
+            store.lock_project(project)
+            # Topics added or sorted again since they were read are not in the
+            # plan, and its version would hide them: the next refit starts
+            # from what is there now.
+            active, current = store.active_centroids(project, lens)
+            changed = (active, _vectors(current)) != (version, _vectors(centroids))
+            if changed:
+                version, kept = active, []
+            else:
+                version = _next_version(project, lens, now, len(kept))
             TopicCentroid.objects.bulk_create(
                 [
                     TopicCentroid(
@@ -239,9 +256,15 @@ def refit(project_id, lens: str) -> dict:
                     for topic, vector, count in kept
                 ]
             )
-    absorbed = absorb_merged(project, lens, now, model)
-    handoffs = mark_handoffs(project, lens, now)
-    if config is not None and (rebuilt or not (config.embed_model or "")):
+    absorbed = absorb_merged(project, lens, now, model, tonight=True)
+    # A mark changes every page of the lens: the nightly run makes them at its
+    # end, however long it takes (``handoffs_of``).
+    marked = 0 if night.mark_of(project) else mark_handoffs(project, lens, now)
+    if (
+        config is not None
+        and not changed
+        and (rebuilt or not (config.embed_model or ""))
+    ):
         TopicConfig.no_workspace_objects.filter(id=config.id).update(embed_model=model)
     logger.info(
         "topics_refit",
@@ -249,12 +272,14 @@ def refit(project_id, lens: str) -> dict:
         lens=lens,
         version=version,
         drifted=drifted,
+        changed=changed,
         rebuilt=rebuilt,
         drift=round(drift, 4),
         absorbed=absorbed,
-        handoffs=handoffs,
+        handoffs=marked,
     )
-    return {"version": version, "drifted": drifted, "topics": len(planned)}
+    done = {"version": version, "drifted": drifted, "topics": len(planned)}
+    return {**done, "skipped": CHANGED} if changed else done
 
 
 def _merge_edit(project, lens: str, item_id):
@@ -273,23 +298,44 @@ def _merge_edit(project, lens: str, item_id):
     )
 
 
-def absorb_merged(project, lens: str, now, model: str) -> int:
-    """Moves unsorted units near merged suggestions into their merge
-    targets; returns how many moved. A person's rows are never touched."""
+def absorb_merged(
+    project,
+    lens: str,
+    now,
+    model: str,
+    *,
+    days: int = MERGED_DAYS,
+    tonight: bool = False,
+) -> int:
+    """Moves the units of suggestions merged lately into their merge
+    targets: first every unit the nightly run grouped into the suggestion
+    (``store.mark_suggestion``), with or without a vector, then the unsorted
+    units near its centroid. Units in a catch-all "Other" topic count as
+    unsorted. Returns how many moved. A person's rows are never touched.
+    ``tonight`` is the nightly run's own call, whose moves are seen at its end
+    (``night.place``); those that follow a person's merge are seen at once."""
+    from django.db.models import Q
+
     from tracer.models.topics import Topic, TopicReviewItem, TopicReviewState
 
     items = TopicReviewItem.no_workspace_objects.filter(
         project=project,
         lens=lens,
         state=TopicReviewState.MERGED,
-        decided_at__gte=now - timedelta(days=MERGED_DAYS),
-        embed_model=model,
+        decided_at__gte=now - timedelta(days=days),
     )
+    window = _window(now)
+    moved = 0
+
+    def spot(topic_id: str) -> tuple[str | None, str | None]:
+        """What the rows of a target's units name, as topic and subtopic: asked
+        for while the project is held."""
+        if tonight:
+            return night.place(project, lens, topic_id)
+        return night.spot(topic_id)
+
     targets = []  # (centroid, target id, merge version)
     for item in items:
-        centre = _unit(item.centroid or None)
-        if centre is None:
-            continue
         merge = _merge_edit(project, lens, item.id)
         if merge is None or not merge.taxonomy_version:
             continue
@@ -302,19 +348,39 @@ def absorb_merged(project, lens: str, now, model: str) -> int:
         target = store.resolve_topic(target) if target is not None else None
         if target is None or target.status not in OPEN_STATUSES:
             continue
-        targets.append((centre, str(target.id), int(merge.taxonomy_version)))
+        version = int(merge.taxonomy_version)
+        members = store.suggestion_units(project, lens, item.id, window=window)
+        # Finding them looks at every reading in Other, so before the lock;
+        # under it, only those found and still there are moved.
+        found = list(members.values_list("pk", flat=True))
+        if found:
+            with transaction.atomic():
+                store.lock_project(project)
+                goal_id, goal_sub = spot(str(target.id))
+                moved += members.filter(pk__in=found).update(
+                    topic_id=goal_id,
+                    sub_topic_id=goal_sub,
+                    distance=None,
+                    assigned_by=REFIT_ASSIGNED,
+                    taxonomy_version=version,
+                    updated_at=now,
+                )
+        centre = _unit(item.centroid or None)
+        if centre is not None and (item.embed_model or "") == model:
+            targets.append((centre, str(target.id), version))
     if not targets:
-        return 0
+        return _noted(project, moved, tonight)
     floor = _min_sim(model)
     matrix = np.stack([centre for centre, _, _ in targets])
+    catch_all = store.catch_all_ids(project, lens)
+    unsorted = night.unsorted(project, lens) | Q(topic_id__in=catch_all)
     pool = (
-        store.assignments(project, lens, window=_window(now))
-        .filter(topic__isnull=True, fact__embed_model=model)
+        store.assignments(project, lens, window=window)
+        .filter(unsorted, fact__embed_model=model)
         .exclude(assigned_by=HUMAN_ASSIGNED)
         .select_related("fact")
         .order_by("-started_at")[:OTHER_POOL]
     )
-    moved = 0
     for row in pool.iterator(chunk_size=500):
         vector = _lens_vector(row.fact, lens, model)
         if vector is None or vector.shape[0] != matrix.shape[1]:
@@ -325,26 +391,55 @@ def absorb_merged(project, lens: str, now, model: str) -> int:
         if similarity < floor:
             continue
         _, target_id, merge_version = targets[best]
-        store.assign(
-            project,
-            lens,
-            row.fact,
-            target_id,
-            distance=1.0 - similarity,
-            assigned_by=REFIT_ASSIGNED,
-            taxonomy_version=merge_version,
-        )
-        moved += 1
+        with transaction.atomic():
+            store.lock_project(project)
+            goal_id, goal_sub = spot(target_id)
+            placed = store.assign(
+                project,
+                lens,
+                row.fact,
+                goal_id,
+                sub_topic_id=goal_sub,
+                distance=1.0 - similarity,
+                assigned_by=REFIT_ASSIGNED,
+                taxonomy_version=merge_version,
+            )
+        if placed is not None:
+            moved += 1
+    return _noted(project, moved, tonight)
+
+
+def _noted(project, moved: int, tonight: bool) -> int:
+    """``moved``, said to the reads that keep copies: these moves touch no
+    topic and make no edit, which is what a copy is otherwise dropped on. The
+    nightly run says it at its end (``night``)."""
+    if moved:
+        (night if tonight else analytics).note_moved(project)
     return moved
 
 
 def mark_handoffs(project, lens: str, now) -> int:
-    """Marks topics whose name says hand-over and whose units mostly end
-    escalated as expected hand-overs; returns how many were marked. A mark
-    is never taken back here."""
+    """Marks the lens's ``handoffs`` as expected hand-overs; returns how many
+    were marked. A mark is never taken back here."""
     from tracer.models.topics import Topic
 
-    marked = 0
+    found = Topic.no_workspace_objects.filter(id__in=handoffs(project, lens, now))
+    marked: int = found.update(expected_handoff=True)
+    return marked
+
+
+def handoffs_of(project_id, lenses) -> list[str]:
+    """``handoffs`` of several lenses, for the end of a nightly run."""
+    project, now = _project(project_id), timezone.now()
+    return [topic_id for lens in lenses for topic_id in handoffs(project, lens, now)]
+
+
+def handoffs(project, lens: str, now) -> list[str]:
+    """The ids of the lens's topics that hand over, by their name and by most
+    of their units ending escalated, and are not marked so yet."""
+    from tracer.models.topics import Topic
+
+    found = []
     window = _window(now)
     topics = Topic.no_workspace_objects.filter(
         project=project, lens=lens, status="active", expected_handoff=False
@@ -360,6 +455,5 @@ def mark_handoffs(project, lens: str, now) -> int:
             continue
         escalated = rows.filter(fact__outcome=ESCALATED).count()
         if escalated / total >= HANDOFF_SHARE:
-            Topic.no_workspace_objects.filter(id=topic.id).update(expected_handoff=True)
-            marked += 1
-    return marked
+            found.append(str(topic.id))
+    return found

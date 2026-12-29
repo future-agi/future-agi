@@ -21,8 +21,16 @@ export function Pill({ n, bad, refused }) {
         fontWeight: 600,
         fontVariantNumeric: "tabular-nums",
         flexShrink: 0,
-        bgcolor: bad ? "error.main" : refused ? "warning.main" : "text.primary",
-        color: bad || refused ? "common.white" : "background.paper",
+        bgcolor: bad
+          ? "status.danger.solid"
+          : refused
+            ? "status.warning.solid"
+            : "text.primary",
+        color: bad
+          ? "status.danger.onSolid"
+          : refused
+            ? "status.warning.onSolid"
+            : "background.paper",
       }}
     >
       {n}

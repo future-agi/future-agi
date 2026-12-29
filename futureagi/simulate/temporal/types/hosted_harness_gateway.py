@@ -110,6 +110,7 @@ class HostedHarnessLaunchFailureInput:
     domain: str = ""
     # False for a refusal no retry changes, whose own words a person then reads.
     retryable: bool = True
+    source_ref_kind: str = ""
     slot_id: str | None = None
     cycle_start: int | None = None
 
@@ -132,3 +133,9 @@ class HostedHarnessPollOutput:
     poll_initial_seconds: float | None = None
     poll_max_seconds: float | None = None
     needs_offline_recovery: bool = False
+
+
+@dataclass
+class DeferredHostedHarnessCancelInput:
+    job_id: str
+    reason: str = "user_canceled"

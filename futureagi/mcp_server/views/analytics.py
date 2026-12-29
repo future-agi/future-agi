@@ -10,6 +10,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from agentcc.services.percentile import OrderedPercentile
 from mcp_server.models.session import MCPSession
 from mcp_server.models.usage import MCPUsageRecord
 from mcp_server.serializers.contracts import (
@@ -23,36 +24,6 @@ from tfc.utils.api_errors import build_error_envelope
 
 DEFAULT_DAYS = 7
 MAX_DAYS = 3650
-MAX_LATENCY_PERCENTILE_SAMPLE = 10_000
-
-
-def _compute_percentiles(
-    sorted_values: list[int | float], percentiles: tuple[float, ...] = (0.50, 0.95)
-) -> dict[float, float]:
-    """Compute linear-interpolated percentiles on pre-sorted latency samples."""
-    count = len(sorted_values)
-    if count == 0:
-        return dict.fromkeys(percentiles, 0.0)
-    out: dict[float, float] = {}
-    for p in percentiles:
-        idx = p * (count - 1)
-        lo = int(idx)
-        hi = min(lo + 1, count - 1)
-        frac = idx - lo
-        val = float(sorted_values[lo]) * (1.0 - frac) + float(sorted_values[hi]) * frac
-        out[p] = round(val, 1)
-    return out
-
-
-def _bounded_latency_percentiles(usage_qs) -> tuple[float, float]:
-    """Compute (p50, p95) latency from a strictly bounded ordered column slice."""
-    samples = list(
-        usage_qs.order_by("latency_ms").values_list("latency_ms", flat=True)[
-            :MAX_LATENCY_PERCENTILE_SAMPLE
-        ]
-    )
-    pcts = _compute_percentiles(samples, (0.50, 0.95))
-    return pcts[0.50], pcts[0.95]
 
 
 def _query_usage_buckets(usage_qs, *, hourly: bool) -> list[dict]:
@@ -141,6 +112,12 @@ class MCPAnalyticsSummaryView(APIView):
         agg = usage_qs.aggregate(
             total_calls=Count("id", filter=executed_filter),
             avg_latency_ms=Avg("latency_ms", filter=executed_filter),
+            p50_latency_ms=OrderedPercentile(
+                "PERCENTILE_CONT", 0.50, "latency_ms", filter=executed_filter
+            ),
+            p95_latency_ms=OrderedPercentile(
+                "PERCENTILE_CONT", 0.95, "latency_ms", filter=executed_filter
+            ),
             error_count=Count("id", filter=Q(response_status="error")),
             rate_limited_count=Count("id", filter=Q(response_status="rate_limited")),
         )
@@ -158,8 +135,6 @@ class MCPAnalyticsSummaryView(APIView):
         error_count = agg["error_count"] or 0
         rate_limited_count = agg.get("rate_limited_count") or 0
         error_rate = (error_count / total * 100) if total > 0 else 0.0
-        executed_qs = usage_qs.exclude(response_status="rate_limited")
-        p50_latency_ms, p95_latency_ms = _bounded_latency_percentiles(executed_qs)
         buckets = _query_usage_buckets(usage_qs, hourly=days <= 2)
 
         return Response(
@@ -169,8 +144,8 @@ class MCPAnalyticsSummaryView(APIView):
                     "total_calls": total,
                     "total_sessions": total_sessions,
                     "avg_latency_ms": round(agg["avg_latency_ms"] or 0, 1),
-                    "p50_latency_ms": p50_latency_ms,
-                    "p95_latency_ms": p95_latency_ms,
+                    "p50_latency_ms": round(agg["p50_latency_ms"] or 0.0, 1),
+                    "p95_latency_ms": round(agg["p95_latency_ms"] or 0.0, 1),
                     "error_count": error_count,
                     "error_rate": round(error_rate, 2),
                     "rate_limited_count": rate_limited_count,

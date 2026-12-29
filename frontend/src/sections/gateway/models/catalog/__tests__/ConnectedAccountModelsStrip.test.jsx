@@ -11,7 +11,7 @@ vi.mock("notistack", () => ({
   enqueueSnackbar: (...args) => mockEnqueueSnackbar(...args),
 }));
 vi.mock("../../../providers/hooks/useAccountPools", () => ({
-  POOL_MODELS_ROUTES_AVAILABLE: false,
+  POOL_MODELS_ROUTES_AVAILABLE: true,
   extractPoolError: (err, fallback) => err?.message || fallback,
   useAccountPoolModels: (...args) => mockModelsQuery(...args),
   useRefreshPoolModels: () => ({
@@ -32,7 +32,10 @@ const renderStrip = () =>
 describe("ConnectedAccountModelsStrip model refresh feedback", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    mockModelsQuery.mockReturnValue({ data: { models: [] }, isLoading: false });
+    mockModelsQuery.mockReturnValue({
+      data: { models: [{ id: "gpt-5", provider: "openai" }] },
+      isLoading: false,
+    });
   });
 
   it("reports live sync counts on success", async () => {
@@ -78,24 +81,9 @@ describe("ConnectedAccountModelsStrip model refresh feedback", () => {
     expect(opts.variant).toBe("info");
   });
 
-  it("reports empty workspace honestly when no OAuth subscriptions are connected", async () => {
-    mockMutateAsync.mockResolvedValueOnce({
-      live_synced: 0,
-      live_failed: 0,
-      static_fallback_count: 0,
-      skipped_count: 0,
-      live_model_count: 0,
-      connected_provider_count: 0,
-    });
-
+  it("renders nothing when no account is connected", () => {
+    mockModelsQuery.mockReturnValue({ data: { models: [] }, isLoading: false });
     renderStrip();
-    fireEvent.click(screen.getByTestId("models-refresh-btn"));
-
-    await waitFor(() => expect(mockEnqueueSnackbar).toHaveBeenCalledTimes(1));
-    const [message, opts] = mockEnqueueSnackbar.mock.calls[0];
-    expect(message).toBe(
-      "No connected OAuth subscriptions to sync models from",
-    );
-    expect(opts.variant).toBe("info");
+    expect(screen.queryByTestId("connected-account-models-strip")).toBeNull();
   });
 });

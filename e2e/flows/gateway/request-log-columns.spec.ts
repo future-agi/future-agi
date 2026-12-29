@@ -133,6 +133,7 @@ test(
         "Remove drops the stale tenant id from the saved record and keeps the rest of it",
       ],
       browserChecks: [
+        "the chart above the table counts the four requests over time",
         "the picker opens, toggles, reorders and closes by keyboard alone: focus stays on the pressed Move button, moves to the opposite Move button when the column reaches the end of its group, and returns to Columns on Escape",
         "a tenant value longer than 80 characters shows its preview in the cell, and Tab to it shows the full value in a tooltip",
       ],
@@ -297,6 +298,12 @@ test(
           waitUntil: "domcontentloaded",
         });
         await expect(rows).toHaveCount(4, { timeout: UI_READY });
+        // The strip above the table counts the requests that the table lists.
+        await expect(
+          page
+            .getByTestId("request-volume")
+            .getByRole("img", { name: /: 4 requests, 0 errors/ }),
+        ).toBeVisible({ timeout: UI_READY });
         await expect.poll(displayedHeaders, { timeout: UI_READY }).toEqual(DEFAULT_HEADERS);
         expect(await readRecord()).toBeNull();
       },
@@ -548,9 +555,12 @@ test(
         await expect.poll(displayedHeaders, { timeout: UI_READY }).toEqual(savedBuiltins);
         await columnsButton.click();
         await expect(
-          dialog.getByText(
-            "Loading custom properties… 1 saved custom column unavailable.",
-          ),
+          dialog
+            .getByRole("status", {
+              name: "Loading custom properties",
+              exact: true,
+            })
+            .getByText("1 saved custom column unavailable.", { exact: true }),
         ).toBeVisible({ timeout: UI_READY });
         expect(await customNameOnPage()).toEqual({ text: 0, column: 0 });
         expect(await readRecord()).toBe(savedRecord);

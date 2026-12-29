@@ -4,11 +4,15 @@ import { Controller, useForm } from "react-hook-form";
 import FormTextFieldV2 from "src/components/FormTextField/FormTextFieldV2";
 import {
   AlertConfigValidationSchema,
+  criticalMustExceedWarning,
   getDefaultAlertConfigValues,
   getThresholdValueDefaults,
+  isEmptyThreshold,
+  previewThresholdValues,
 } from "./validation";
 import { zodResolver } from "@hookform/resolvers/zod";
 import CardWrapper from "./CardWrapper";
+import ThresholdPreview from "./ThresholdPreview";
 import {
   alertTypes,
   directionOfAnomaly,
@@ -43,6 +47,7 @@ import { useDebounce } from "src/hooks/use-debounce";
 import { useAlertStore } from "../store/useAlertStore";
 import { useAlertSheetView } from "../store/useAlertSheetView";
 import { useOrganization } from "src/contexts/OrganizationContext";
+import { isUUID } from "src/utils/utils";
 
 const isValidEmail = (email) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim());
 
@@ -70,7 +75,9 @@ export function buildAlertPreviewPayload({
     threshold_type: thresholdType,
     ...(thresholdType !== "anomaly_detection" && {
       critical_threshold_value: criticalThresholdValue,
-      warning_threshold_value: warningThresholdValue,
+      warning_threshold_value: isEmptyThreshold(warningThresholdValue)
+        ? null
+        : warningThresholdValue,
     }),
     alert_frequency: alertFrequency,
     filters: {
@@ -102,6 +109,11 @@ export default function AlertSettingsForm({
   const {
     selectedProject,
     alertType,
+    prefillMetric,
+    setPrefillMetric,
+    prefillName,
+    prefillFilters,
+    prefillNotices,
     handleChangeAlertType,
     handleCloseCreateAlert,
     openSheetView,
@@ -115,24 +127,41 @@ export default function AlertSettingsForm({
   const { alertRuleDetails, refreshGrid: refreshIssues } = useAlertSheetView();
   const { currentOrganizationId } = useOrganization();
   const queryClient = useQueryClient();
-  const observeId = selectedProject || alertRuleDetails?.project || null;
+  const matchingAlertDetails =
+    openSheetView &&
+    alertRuleDetails?.id != null &&
+    String(alertRuleDetails.id) === String(openSheetView)
+      ? alertRuleDetails
+      : null;
+  const observeId = selectedProject || matchingAlertDetails?.project || null;
 
   const buildFormValues = useCallback(
     () =>
       allowStoredNoEmails(
         getDefaultAlertConfigValues({
-          ...(openSheetView && alertRuleDetails),
+          ...(openSheetView && matchingAlertDetails),
           name: openSheetView
-            ? duplicateAlertName || alertRuleDetails?.name || ""
-            : "",
+            ? duplicateAlertName || matchingAlertDetails?.name || ""
+            : prefillName || "",
           ...(alertType &&
             !openSheetView && {
               metricType: alertType,
             }),
+          ...(prefillFilters &&
+            !openSheetView && {
+              filters: prefillFilters,
+            }),
         }),
         Boolean(openSheetView && !duplicateAlertName),
       ),
-    [openSheetView, alertRuleDetails, duplicateAlertName, alertType],
+    [
+      openSheetView,
+      matchingAlertDetails,
+      duplicateAlertName,
+      alertType,
+      prefillName,
+      prefillFilters,
+    ],
   );
 
   const {
@@ -159,14 +188,14 @@ export default function AlertSettingsForm({
       hydratedKeyRef.current = null;
       return;
     }
-    if (!alertRuleDetails?.id) return;
-    const key = `${alertRuleDetails.id}|${duplicateAlertName ?? ""}`;
+    if (!matchingAlertDetails?.id) return;
+    const key = `${matchingAlertDetails.id}|${duplicateAlertName ?? ""}`;
     if (hydratedKeyRef.current === key) return;
     hydratedKeyRef.current = key;
     reset(buildFormValues());
   }, [
     openSheetView,
-    alertRuleDetails,
+    matchingAlertDetails,
     duplicateAlertName,
     buildFormValues,
     reset,
@@ -210,6 +239,50 @@ export default function AlertSettingsForm({
     select: (res) => res?.data?.result,
     enabled: Boolean(observeId && metricType === "evaluation_metrics"),
   });
+
+  const { data: prefillEvaluations } = useQuery({
+    queryKey: ["observe-evaluations", observeId, "ref", prefillMetric],
+    queryFn: () =>
+      axios.get(endpoints.project.getTraceEvals(), {
+        params: {
+          project_id: observeId,
+          eval_ref: prefillMetric,
+        },
+      }),
+    select: (res) => res?.data?.result,
+    enabled: Boolean(
+      observeId &&
+        metricType === "evaluation_metrics" &&
+        !openSheetView &&
+        isUUID(prefillMetric),
+    ),
+  });
+
+  useEffect(() => {
+    if (
+      openSheetView ||
+      metricType !== "evaluation_metrics" ||
+      !prefillMetric ||
+      metric ||
+      !Array.isArray(prefillEvaluations) ||
+      prefillEvaluations.length !== 1
+    ) {
+      return;
+    }
+    const [matched] = prefillEvaluations;
+    if (matched?.id) {
+      setValue("metric", matched.id, { shouldValidate: true });
+      setPrefillMetric?.("");
+    }
+  }, [
+    openSheetView,
+    metricType,
+    prefillMetric,
+    setPrefillMetric,
+    metric,
+    prefillEvaluations,
+    setValue,
+  ]);
 
   const selectedEval = useMemo(
     () => expandedEvaluations?.find((evaluation) => evaluation?.id === metric),
@@ -308,7 +381,6 @@ export default function AlertSettingsForm({
       // Presence, not truthiness — 0 is a valid threshold and would
       // otherwise disable the preview graph for the whole form.
       debouncedCritical !== undefined &&
-      debouncedWarning !== undefined &&
       debouncedFrequency &&
       !hasErrors &&
       (debouncedMetricType === "evaluation_metrics"
@@ -326,11 +398,17 @@ export default function AlertSettingsForm({
         : true);
 
     const isThresholdValid = (() => {
-      if (debouncedOperator === "less_than") {
-        return debouncedCritical < debouncedWarning;
+      // Warning is optional; there is nothing to order Critical against.
+      if (isEmptyThreshold(debouncedWarning)) {
+        return true;
       }
-      if (debouncedOperator === "greater_than") {
-        return debouncedCritical > debouncedWarning;
+      if (
+        debouncedOperator === "less_than" ||
+        debouncedOperator === "greater_than"
+      ) {
+        return criticalMustExceedWarning(debouncedOperator, debouncedType)
+          ? debouncedCritical > debouncedWarning
+          : debouncedCritical < debouncedWarning;
       }
       return true;
     })();
@@ -434,23 +512,11 @@ export default function AlertSettingsForm({
     },
   });
 
-  const handleCreateAlert = (data) => {
-    setSubmitError(null);
+  const isUpdate = Boolean(openSheetView && !duplicateAlertName);
+
+  const buildMonitorPayload = (data) => {
     const { observation_type, span_attributes_filters } =
       convertFiltersToPayload(data?.filters);
-
-    if (
-      selectedMetricOptions?.length > 0 &&
-      data?.metric_type === "evaluation_metrics" &&
-      !data?.threshold_metric_value
-    ) {
-      setError("threshold_metric_value", {
-        message: "Choice is required",
-      });
-      return;
-    }
-
-    const isUpdate = Boolean(openSheetView && !duplicateAlertName);
     const notificationFields = notificationPayload(
       data?.notification,
       defaultValues?.notification,
@@ -464,8 +530,16 @@ export default function AlertSettingsForm({
     const sendChoice = selectedEval
       ? evalUsesChoiceThreshold(selectedEval)
       : !isUpdate;
+    // Warning is optional. An update leaves it out while it is still as empty
+    // as when the form loaded, so a stored level the form cannot show as a
+    // number is kept; a cleared Warning is sent as null.
+    const warningEmpty = isEmptyThreshold(data?.warning_threshold_value);
+    const keepStoredWarning =
+      isUpdate &&
+      warningEmpty &&
+      isEmptyThreshold(defaultValues?.warning_threshold_value);
 
-    const payload = {
+    return {
       name: data?.name,
       metric_type: data?.metric_type,
       project: observeId,
@@ -479,7 +553,11 @@ export default function AlertSettingsForm({
       threshold_operator: data?.threshold_operator,
       ...(data?.threshold_type !== "anomaly_detection" && {
         critical_threshold_value: data?.critical_threshold_value,
-        warning_threshold_value: data?.warning_threshold_value,
+        ...(!keepStoredWarning && {
+          warning_threshold_value: warningEmpty
+            ? null
+            : data?.warning_threshold_value,
+        }),
       }),
       ...(data?.metric_type === "evaluation_metrics" && {
         metric: data?.metric,
@@ -493,6 +571,23 @@ export default function AlertSettingsForm({
         auto_threshold_time_window: data?.auto_threshold_time_window,
       }),
     };
+  };
+
+  const handleCreateAlert = (data) => {
+    setSubmitError(null);
+
+    if (
+      selectedMetricOptions?.length > 0 &&
+      data?.metric_type === "evaluation_metrics" &&
+      !data?.threshold_metric_value
+    ) {
+      setError("threshold_metric_value", {
+        message: "Choice is required",
+      });
+      return;
+    }
+
+    const payload = buildMonitorPayload(data);
 
     if (openSheetView && !duplicateAlertName) {
       updateAlert(payload);
@@ -502,18 +597,21 @@ export default function AlertSettingsForm({
   };
 
   const handleThresholdSwapIfNeeded = useCallback(
-    (operatorInput) => {
+    (operatorInput, thresholdTypeInput) => {
       const warningValue = parseFloat(watch("warning_threshold_value"));
       const criticalValue = parseFloat(watch("critical_threshold_value"));
 
-      if (!isNaN(warningValue) && !isNaN(criticalValue)) {
-        let shouldSwap = false;
-
-        if (operatorInput === "less_than") {
-          shouldSwap = criticalValue >= warningValue;
-        } else if (operatorInput === "greater_than") {
-          shouldSwap = criticalValue <= warningValue;
-        }
+      if (
+        !isNaN(warningValue) &&
+        !isNaN(criticalValue) &&
+        (operatorInput === "less_than" || operatorInput === "greater_than")
+      ) {
+        const shouldSwap = criticalMustExceedWarning(
+          operatorInput,
+          thresholdTypeInput,
+        )
+          ? criticalValue <= warningValue
+          : criticalValue >= warningValue;
 
         if (shouldSwap) {
           setValue("warning_threshold_value", criticalValue);
@@ -548,6 +646,25 @@ export default function AlertSettingsForm({
           Create alert to get notification
         </Typography>
       </Stack>
+      {!openSheetView && prefillNotices?.length > 0 && (
+        <Alert
+          severity="info"
+          data-testid="alert-prefill-notice"
+          sx={{ mt: 2 }}
+        >
+          <Typography variant="caption" fontWeight="fontWeightSemiBold">
+            Some chart settings could not be carried over — review before
+            saving:
+          </Typography>
+          <Box component="ul" sx={{ m: 0, pl: 2, mt: 0.5 }}>
+            {prefillNotices.map((notice) => (
+              <li key={notice}>
+                <Typography variant="caption">{notice}</Typography>
+              </li>
+            ))}
+          </Box>
+        </Alert>
+      )}
       <form noValidate onSubmit={handleSubmit(handleCreateAlert)}>
         <Box
           sx={{
@@ -613,7 +730,10 @@ export default function AlertSettingsForm({
                     // the first setValue checks it against the other field's
                     // stale value and raises a spurious error.
                     setValue("critical_threshold_value", next.critical);
-                    setValue("warning_threshold_value", next.warning);
+                    // An empty Warning stays empty: it is optional.
+                    if (!isEmptyThreshold(watch("warning_threshold_value"))) {
+                      setValue("warning_threshold_value", next.warning);
+                    }
                   }
                   trigger([
                     "metric",
@@ -627,10 +747,18 @@ export default function AlertSettingsForm({
                     value: `__group_${group.category}`,
                     isGroup: true,
                   },
-                  ...group.options.map((opt) => ({
-                    label: opt.label,
-                    value: opt.value,
-                  })),
+                  ...group.options
+                    .filter(
+                      (opt) =>
+                        !opt.unsupported ||
+                        (isUpdate &&
+                          (alertRuleDetails?.metricType ??
+                            alertRuleDetails?.metric_type) === opt.value),
+                    )
+                    .map((opt) => ({
+                      label: opt.label,
+                      value: opt.value,
+                    })),
                   {
                     isDivider: true,
                     component:
@@ -727,8 +855,14 @@ export default function AlertSettingsForm({
                       // Set both before validating — see the same note on the
                       // metric_type handler above.
                       setValue("critical_threshold_value", next.critical);
-                      setValue("warning_threshold_value", next.warning);
+                      if (!isEmptyThreshold(watch("warning_threshold_value"))) {
+                        setValue("warning_threshold_value", next.warning);
+                      }
                     }
+                    handleThresholdSwapIfNeeded(
+                      watch("threshold_operator"),
+                      e?.target?.value,
+                    );
                     if (
                       debouncedWarning !== undefined ||
                       debouncedCritical !== undefined ||
@@ -828,7 +962,10 @@ export default function AlertSettingsForm({
                         control={control}
                         fieldName={"threshold_operator"}
                         onChange={(e) => {
-                          handleThresholdSwapIfNeeded(e?.target?.value);
+                          handleThresholdSwapIfNeeded(
+                            e?.target?.value,
+                            watch("threshold_type"),
+                          );
                           if (
                             debouncedWarning !== undefined ||
                             debouncedCritical !== undefined ||
@@ -944,7 +1081,10 @@ export default function AlertSettingsForm({
                         control={control}
                         fieldName={"threshold_operator"}
                         onChange={(e) => {
-                          handleThresholdSwapIfNeeded(e?.target?.value);
+                          handleThresholdSwapIfNeeded(
+                            e?.target?.value,
+                            watch("threshold_type"),
+                          );
                           if (
                             debouncedWarning !== undefined ||
                             debouncedCritical !== undefined ||
@@ -1230,8 +1370,73 @@ export default function AlertSettingsForm({
                   />
                 </Stack>
               </ShowComponent>
+              <ShowComponent
+                condition={selectedNotificationMethod === "pagerduty"}
+              >
+                <Stack
+                  sx={{
+                    padding: 3,
+                    gap: 3,
+                  }}
+                >
+                  <FormTextFieldV2
+                    control={control}
+                    required
+                    fieldType="password"
+                    placeholder={
+                      defaultValues?.notification?.pagerduty?.configured
+                        ? "Saved routing key (leave unchanged or enter a new key)"
+                        : "Enter PagerDuty Events API v2 routing key"
+                    }
+                    fieldName="notification.pagerduty.routingKey"
+                    label="PagerDuty Routing Key"
+                    size="small"
+                    fullWidth
+                  />
+                </Stack>
+              </ShowComponent>
+              <ShowComponent
+                condition={selectedNotificationMethod === "dynatrace"}
+              >
+                <Stack
+                  sx={{
+                    padding: 3,
+                    gap: 3,
+                  }}
+                >
+                  <FormTextFieldV2
+                    control={control}
+                    required
+                    placeholder="Enter Dynatrace environment URL (e.g. https://abc12345.live.dynatrace.com)"
+                    fieldName="notification.dynatrace.environmentUrl"
+                    label="Dynatrace Environment URL"
+                    size="small"
+                    fullWidth
+                  />
+                  <FormTextFieldV2
+                    control={control}
+                    required
+                    fieldType="password"
+                    placeholder={
+                      defaultValues?.notification?.dynatrace?.configured
+                        ? "Saved API token (leave unchanged or enter a new token)"
+                        : "Enter Dynatrace API token (events.ingest scope)"
+                    }
+                    fieldName="notification.dynatrace.apiToken"
+                    label="Dynatrace API Token"
+                    size="small"
+                    fullWidth
+                  />
+                </Stack>
+              </ShowComponent>
             </Box>
           </CardWrapper>
+          <ThresholdPreview
+            definition={buildMonitorPayload(previewThresholdValues(watch()))}
+            monitorId={
+              openSheetView && !duplicateAlertName ? openSheetView : undefined
+            }
+          />
           {submitError && (
             <Alert
               severity="error"

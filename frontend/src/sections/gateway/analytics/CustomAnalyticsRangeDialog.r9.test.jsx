@@ -61,13 +61,12 @@ describe("Custom interval dialog uses the gateway picker", () => {
     });
   });
 
-  it("titles the dialog at 14px/600 with a close X", async () => {
+  it("titles the dialog with the theme's dialog title and a close X", async () => {
     const user = userEvent.setup();
     const { onClose, onApply } = open();
     const title = screen.getByText("Custom interval");
-    const style = window.getComputedStyle(title);
-    expect(style.fontSize).toBe("14px");
-    expect(String(style.fontWeight)).toBe("600");
+    // No local size or weight: the theme's dialog title styles it.
+    expect(title.getAttribute("style") || "").not.toMatch(/font-size/);
     await user.click(screen.getByRole("button", { name: "Close" }));
     expect(onClose).toHaveBeenCalledOnce();
     expect(onApply).not.toHaveBeenCalled();

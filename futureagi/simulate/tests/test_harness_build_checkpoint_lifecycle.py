@@ -100,6 +100,7 @@ def _stub_job(
         run_test_id=None,
         test_execution_id=None,
         environment_version_id=None,
+        schema_version="futureagi.harness-job.v1",
         state=state,
         current_stage=stage,
         scenario_count=scenario_count,
@@ -1859,6 +1860,10 @@ class TestStaleCancelGuardAndSerializeJob:
             ),
             patch(
                 "simulate.services.harness_versioning.read.versioning_flags",
+                return_value={},
+            ),
+            patch(
+                "simulate.services.harness_versioning.upgrade_state.backfill_state",
                 return_value={},
             ),
         ):

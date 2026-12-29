@@ -930,8 +930,9 @@ class FileUploadView(FalconAILicenseRequired, APIView):
         if content_type not in self.ALLOWED_TYPES:
             return _gm.bad_request("File type not allowed")
 
-        # Reject active HTML/SVG payloads even if mislabeled as text/plain.
-        head_lower = file_bytes[:512].lstrip().lower()
+        # Reject active HTML/SVG payloads even if mislabeled as text/plain. A
+        # browser ignores a leading UTF-8 byte order mark, so it is skipped here.
+        head_lower = file_bytes[:512].removeprefix(b"\xef\xbb\xbf").lstrip().lower()
         if any(
             head_lower.startswith(marker)
             for marker in (b"<!doctype html", b"<html", b"<script", b"<svg")

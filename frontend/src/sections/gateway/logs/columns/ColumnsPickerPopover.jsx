@@ -6,12 +6,12 @@ import {
   Box,
   Button,
   Checkbox,
-  CircularProgress,
   Divider,
   FormControlLabel,
   IconButton,
   Link,
   Popover,
+  Skeleton,
   Stack,
   Typography,
 } from "@mui/material";
@@ -378,19 +378,21 @@ const ColumnsPickerPopover = ({
           )}
           {!declarationsAvailable && declarationStatus !== "error" && (
             <Stack
-              direction="row"
-              spacing={1}
-              alignItems="center"
+              role="status"
+              aria-label="Loading custom properties"
+              spacing={0.5}
               sx={{ px: 1, py: 0.5 }}
             >
-              <CircularProgress size={14} />
-              <Typography variant="caption" color="text.secondary">
-                Loading custom properties…
-                {unavailableCustomCount > 0 &&
-                  ` ${unavailableCustomCount} saved custom column${
+              {[0, 1, 2].map((row) => (
+                <Skeleton key={row} height={20} width={`${70 - row * 12}%`} />
+              ))}
+              {unavailableCustomCount > 0 && (
+                <Typography typography="s3" color="text.secondary">
+                  {`${unavailableCustomCount} saved custom column${
                     unavailableCustomCount === 1 ? "" : "s"
                   } unavailable.`}
-              </Typography>
+                </Typography>
+              )}
             </Stack>
           )}
           {declarationStatus === "error" && (
@@ -430,6 +432,8 @@ const ColumnsPickerPopover = ({
                   ? "No other custom properties declared (Application and Service are already built-in columns)."
                   : "No custom properties declared."}{" "}
                 <Link
+                  color="text.link"
+                  underline="hover"
                   component={RouterLink}
                   to={paths.dashboard.gateway.customProperties}
                 >

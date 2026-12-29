@@ -31,7 +31,7 @@ from simulate.models import (
     HarnessSuiteRelease,
     HostedHarnessJob,
 )
-from simulate.services.connected_agent_config import is_http_url
+from simulate.services.connected_agent_config import chat_transport_of, is_chat_url
 from simulate.services.harness_environment import _TERMINAL_FAILED
 from simulate.services.harness_releases import (
     _chain,
@@ -353,13 +353,18 @@ def _missing_fields(required: set[str], available: list[str]) -> list[str]:
 
 def _reached_chat_endpoint(agent_version) -> dict[str, Any] | None:
     config = chat_endpoint_config(agent_version)
-    return config if config is not None and is_http_url(config["url"]) else None
+    return (
+        config
+        if config is not None and is_chat_url(config["url"], chat_transport_of(config))
+        else None
+    )
 
 
 def is_chat_endpoint_agent(agent_version) -> bool:
-    """A self-hosted HTTP chat endpoint: a version that pins an HTTP chat connector, or an
-    "others" text agent that pins none, reached at an http(s) URL. It has no tools of its own,
-    so the world's tools stay unpaired and the agent is reached by its URL."""
+    """A self-hosted chat endpoint: a version that pins an HTTP chat connector, or an
+    "others" text agent that pins none, reached at a URL that fits its transport (http(s)
+    for HTTP and SSE, ws(s) for a WebSocket). It has no tools of its own, so the world's
+    tools stay unpaired and the agent is reached by its URL."""
     return _reached_chat_endpoint(agent_version) is not None
 
 

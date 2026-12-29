@@ -677,6 +677,59 @@ def test_collector_session_cross_project_denied(organization, workspace):
 
 
 @pytest.mark.django_db
+def test_collector_session_read_is_scoped_to_the_organization(organization, workspace):
+    """The CH session read is scoped to the org's live projects: a superset of
+    the PG tenant gate, which still runs on the result."""
+    from accounts.models.organization import Organization
+
+    project = _make_project(organization=organization, workspace=workspace)
+    deleted_project = _make_project(organization=organization, workspace=workspace)
+    Project.all_objects.filter(id=deleted_project.id).update(deleted=True)
+    other_org = Organization.objects.create(name="Other Org Session Scope")
+    other_project = _make_project(organization=other_org, workspace=None)
+    session_id = str(uuid.uuid4())
+    fields = {
+        session_id: {
+            "external_session_id": "ext-scoped",
+            "first_seen": None,
+            "project_id": str(project.id),
+            "bookmarked": False,
+            "display_name": None,
+        }
+    }
+
+    with mock.patch(SESSION_FIELDS_PATH, return_value=fields) as read:
+        resolved = helpers.resolve_source_object(
+            QueueItemSourceType.TRACE_SESSION.value,
+            session_id,
+            organization=organization,
+            workspace=workspace,
+        )
+
+    assert resolved is not None
+    assert str(resolved.project_id) == str(project.id)
+    read.assert_called_once()
+    assert read.call_args.args[0] == [session_id]
+    scope = set(read.call_args.kwargs["project_ids"])
+    assert str(project.id) in scope
+    assert str(deleted_project.id) not in scope
+    assert str(other_project.id) not in scope
+    assert "project_id" not in read.call_args.kwargs
+
+
+@pytest.mark.django_db
+def test_collector_session_without_organization_skips_the_unscoped_read():
+    """No organization: the tenant gate admits nothing, so no CH read runs."""
+    with mock.patch(SESSION_FIELDS_PATH) as read:
+        resolved = helpers.resolve_source_object(
+            QueueItemSourceType.TRACE_SESSION.value, str(uuid.uuid4())
+        )
+
+    assert resolved is None
+    read.assert_not_called()
+
+
+@pytest.mark.django_db
 def test_collector_session_content_renders_from_ch(organization, workspace, user):
     """Content of a collector session returns name/project_id/created_at from CH,
     NOT the deleted sentinel."""

@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
 import PropTypes from "prop-types";
+import Alert from "@mui/material/Alert";
 import {
   Autocomplete,
   Box,
@@ -32,9 +33,22 @@ import {
 } from "../settings/guardrailChecks";
 import GuardrailCheckDialog from "../settings/GuardrailCheckDialog";
 import {
+  FIELD_ROW_KEEP,
+  fieldRowSx,
+  smallFieldSx,
+} from "../components/frame/fieldRow";
+import {
   useCreateGuardrailPolicy,
   useUpdateGuardrailPolicy,
 } from "./hooks/useGuardrailPolicies";
+import { catalogEntry } from "./catalog";
+import { SwitchField } from "./rules/CheckFields";
+
+const PII_FORMATS = catalogEntry("pii-detection").fields.find(
+  ({ key }) => key === "international_formats",
+);
+
+const CONTROL_EDGE_OFFSET = "-7px";
 
 const initial = {
   name: "",
@@ -47,13 +61,13 @@ const initial = {
 };
 // The gateway writes PII remediation into the request the model gets only
 // under an Enforce policy: Monitor checks a private copy. On a pass-through
-// route (/v1/responses, native /v1/messages and Gemini, embeddings) the
-// rewrite goes into the body forwarded, or the request is refused when it
-// cannot. Native /v1/completions forwards the client's prompt as sent.
+// route (/v1/responses, /v1/completions, native /v1/messages and Gemini,
+// embeddings) the rewrite goes into the body forwarded, or the request is
+// refused when it cannot.
 const REMEDIATION_MONITOR_NOTE =
   "Monitor mode only logs, so content is not redacted.";
 const REMEDIATION_ENFORCE_NOTE =
-  "On pass-through routes such as /v1/responses, the redaction is written into the forwarded request, or the request is refused if it cannot be. Native /v1/completions still forwards the prompt unchanged.";
+  "Pass-through routes such as /v1/responses and /v1/completions get the redaction or are refused.";
 const errorText = (value) => {
   if (Array.isArray(value)) return value.map(errorText).join(" ");
   if (value && typeof value === "object")
@@ -96,12 +110,14 @@ const effectiveKeyStatus = (key) => {
 const keyOptionLabel = (key) => {
   const status = effectiveKeyStatus(key);
   const created = key.createdAt || key.created_at;
-  const createdPart = created ? ` · created ${String(created).slice(0, 10)}` : "";
+  const createdPart = created
+    ? ` · created ${String(created).slice(0, 10)}`
+    : "";
   return `${key.name} (${keyPrefixLabel(key)}…) · ${status}${createdPart}`;
 };
 
-const UNENFORCEABLE_ROUTES_NOTE =
-  "Not enforceable on plain pass-through content routes (/v1/images/*, /v1/audio/*, /v1/files, /v1/batches, /v1/rerank), which do not run input guardrail checks.";
+const BLOCK_REFUSED_ROUTES_NOTE =
+  "On the routes for images, rerank, transcription, translation, files and batches, a check set to Block in an Enforce policy refuses every request, even one without a match.";
 
 // The check editor reads `confidence_threshold`; policy checks may store
 // either spelling.
@@ -166,6 +182,10 @@ export default function PolicyDialog({ open, onClose, policy, gatewayId }) {
             ...existing,
             name: existing?.name ?? name,
             ...(!existing ? { enabled: true, action: "block" } : {}),
+            // As a new rule on the Rules tab (catalog/builtin-checks.js).
+            ...(!existing && name === "pii-detection"
+              ? { config: { international_formats: true } }
+              : {}),
             ...patch,
           },
         ],
@@ -282,20 +302,25 @@ export default function PolicyDialog({ open, onClose, policy, gatewayId }) {
         isValid={!pending}
         isLoading={pending}
         modalWidth="640px"
-        paperSx={{ maxHeight: "90vh" }}
+        paperSx={{ maxHeight: "90vh", ...smallFieldSx }}
       >
         <Box
           data-testid="guardrail-policy-dialog"
-          sx={{ overflowY: "auto", pr: 1 }}
+          sx={{
+            overflowY: "auto",
+            pr: 1,
+            pl: 2,
+            ml: -2,
+            "& .MuiFormControlLabel-root": { ml: CONTROL_EDGE_OFFSET },
+          }}
         >
           <Stack spacing={2}>
             {errors.form && (
-              <Typography variant="s1" color="error">
-                {errorText(errors.form)}
-              </Typography>
+              <Alert severity="error">{errorText(errors.form)}</Alert>
             )}
             <TextField
               label="Name"
+              required
               size="small"
               fullWidth
               value={form.name}
@@ -315,10 +340,13 @@ export default function PolicyDialog({ open, onClose, policy, gatewayId }) {
             <Box>
               <Autocomplete
                 multiple
+                disableCloseOnSelect
                 options={keys}
                 value={keys.filter((key) => appliedKeys.includes(key.id))}
                 getOptionLabel={keyOptionLabel}
-                getOptionDisabled={(key) => effectiveKeyStatus(key) !== "active"}
+                getOptionDisabled={(key) =>
+                  effectiveKeyStatus(key) !== "active"
+                }
                 isOptionEqualToValue={(a, b) => a.id === b.id}
                 onChange={(_, selected) =>
                   change(
@@ -330,6 +358,7 @@ export default function PolicyDialog({ open, onClose, policy, gatewayId }) {
                   <TextField
                     {...params}
                     label="API keys"
+                    required
                     size="small"
                     error={Boolean(errors.applied_keys || errors.scope)}
                     helperText={errorText(errors.applied_keys || errors.scope)}
@@ -341,8 +370,8 @@ export default function PolicyDialog({ open, onClose, policy, gatewayId }) {
                 color="text.secondary"
                 sx={{ display: "block", mt: 0.5 }}
               >
-                This policy applies only to the keys you choose. Org-wide checks
-                are set on the Overview and Rules tabs and apply to every key.
+                Applies only to the keys you choose. Org-wide checks are set on
+                the Rules tab.
               </Typography>
             </Box>
             <FormControl error={Boolean(errors.mode)}>
@@ -369,12 +398,9 @@ export default function PolicyDialog({ open, onClose, policy, gatewayId }) {
                 data-testid="policy-mode-speech-note"
                 sx={{ display: "block", mt: 0.5 }}
               >
-                On speech-to-text and text-to-speech streams, Monitor policies
-                and Warn or Log checks don&apos;t run. Enforce Block checks run
-                only where there is text to read: text sent for speech, or
-                transcripts (not on Cartesia turn-based transcription). A check
-                that runs before the model is skipped on speech-to-text streams
-                instead of stopping them.
+                On speech streams, Monitor policies and Warn or Log checks
+                don&apos;t run, and checks before the model are skipped on
+                speech-to-text streams.
               </Typography>
               <Typography
                 variant="s3"
@@ -382,7 +408,7 @@ export default function PolicyDialog({ open, onClose, policy, gatewayId }) {
                 data-testid="policy-route-enforceability-note"
                 sx={{ display: "block", mt: 0.5 }}
               >
-                {UNENFORCEABLE_ROUTES_NOTE}
+                {BLOCK_REFUSED_ROUTES_NOTE}
               </Typography>
               {errors.mode && (
                 <Typography variant="s3" color="error">
@@ -427,6 +453,9 @@ export default function PolicyDialog({ open, onClose, policy, gatewayId }) {
                       alignItems="center"
                       gap={1}
                       flexWrap="wrap"
+                      // With an action select, the switch, buttons and notes
+                      // line up with the select's box, not its label.
+                      sx={showAction ? fieldRowSx : undefined}
                     >
                       <FormControlLabel
                         sx={{ minWidth: 190 }}
@@ -503,7 +532,8 @@ export default function PolicyDialog({ open, onClose, policy, gatewayId }) {
                           )}
                           {(item.fields ||
                             hasBuiltinConfigEditor(item.name)) && (
-                            <Button variant="outlined"
+                            <Button
+                              variant="outlined"
                               size="small"
                               aria-label={
                                 hasBuiltinConfigEditor(item.name)
@@ -532,10 +562,32 @@ export default function PolicyDialog({ open, onClose, policy, gatewayId }) {
                         </Typography>
                       )}
                       {enabled && item.name === "pii-detection" && (
+                        <Box
+                          className={FIELD_ROW_KEEP}
+                          sx={{ flexBasis: "100%" }}
+                        >
+                          <SwitchField
+                            field={PII_FORMATS}
+                            value={check.config?.international_formats}
+                            disabled={
+                              check.config !== undefined &&
+                              !isConfigObject(check.config)
+                            }
+                            onChange={(on) => {
+                              const config = { ...check.config };
+                              if (on) config.international_formats = true;
+                              else delete config.international_formats;
+                              setCheck(item.name, { config });
+                            }}
+                          />
+                        </Box>
+                      )}
+                      {enabled && item.name === "pii-detection" && (
                         <Typography
                           variant="s3"
                           color="text.secondary"
                           data-testid="pii-remediation-mode-note"
+                          className={FIELD_ROW_KEEP}
                           sx={{ flexBasis: "100%" }}
                         >
                           {form.mode === "monitor"

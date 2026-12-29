@@ -1251,6 +1251,48 @@ class RendererTests(unittest.TestCase):
         with self.assertRaises(GuardRefused):
             state.fingerprint_for_env(self.inst, future, extra_env_changes=self.EXTRAS)
 
+    def test_render_reads_env_file_from_the_given_bytes_not_the_live_env(self):
+        # Compose v2 resolves `env_file: .env` from the project directory and drops it from the output, so the
+        # keys a commit adds must reach the predicted app environment through that directory.
+        self.render_patch.stop()
+        real = str(self.root)
+
+        def compose(args, **kwargs):
+            directory = args[args.index("--project-directory") + 1] if "--project-directory" in args else real
+            interpolated = args[args.index("--env-file") + 1] if "--env-file" in args else directory + "/.env"
+            self.assertEqual(kwargs["cwd"], real)
+            if args[-1] == "--services":
+                return subprocess.CompletedProcess(args, 0, "app\n", "")
+            model = {"name": "fixture", "services": {
+                "app": {"image": "futureagi/standalone:" + read_env(Path(interpolated))["FUTURE_AGI_VERSION"],
+                        "environment": read_env(Path(directory, ".env")),
+                        "volumes": [{"type": "bind", "source": os.path.normpath(os.path.join(directory, source))}
+                                    for source in ("deploy/nginx.conf", "../cfg/agentcc.yaml", "..")]},
+                "inactive": {"image": "x"}}}
+            return subprocess.CompletedProcess(args, 0, json.dumps(model), "")
+        self.inst.runner = compose
+        self.assertEqual(state.fingerprint_for_env(self.inst, self.raw), fingerprints(self.inst)[0])
+        future = self._commit_bytes(self.EXTRAS)
+        expected = state.fingerprint_for_env(self.inst, future, extra_env_changes=self.EXTRAS)
+        self.assertEqual(self.inst.env_file.read_bytes(), self.raw)
+        self.inst.env_file.write_bytes(future)
+        self.inst.reload_env()
+        committed = self.inst.config(refresh=True)["services"]
+        self.assertEqual(committed["app"]["environment"]["CODE_EXECUTOR_API_TOKEN"],
+                         self.EXTRAS["CODE_EXECUTOR_API_TOKEN"])
+        self.assertEqual(expected, fingerprints(self.inst)[0])
+
+    def test_render_refuses_a_model_that_still_names_the_private_directory(self):
+        self.render_patch.stop()
+        def compose(args, **kwargs):
+            directory = args[args.index("--project-directory") + 1] if "--project-directory" in args else str(self.root)
+            model = {"name": "fixture", "services": {"app": {"image": "x", "command": ["file://" + directory]}}}
+            return subprocess.CompletedProcess(args, 0, "app\n" if args[-1] == "--services" else json.dumps(model), "")
+        self.inst.runner = compose
+        with self.assertRaises(GuardRefused) as caught:
+            state.fingerprint_for_env(self.inst, self.raw)
+        self.assertEqual(caught.exception.reason_code, ReasonCode.CONFIGURATION_CHANGED)
+
     def test_current_reconstruction_must_match_real_model(self):
         self.render_patch.stop()
         with patch.object(state, "_render", return_value={"different": True}), self.assertRaises(GuardRefused):

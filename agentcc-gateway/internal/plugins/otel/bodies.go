@@ -107,14 +107,17 @@ func bodyJSONWithRedaction(rc *models.RequestContext, r *privacy.Redactor) (in, 
 // argument document before serializing the outer body, on export-owned copies.
 func redactMessageForExport(msg models.Message, r *privacy.Redactor, mode string) models.Message {
 	msg = suppressMessageMedia(msg)
-	if len(msg.ToolCalls) == 0 {
+	if !msg.HasCalls() {
 		return msg
 	}
-	msg.ToolCalls = slices.Clone(msg.ToolCalls)
-	for i := range msg.ToolCalls {
-		call := &msg.ToolCalls[i]
-		arguments := suppressInputAudioJSON(json.RawMessage(call.Function.Arguments), imageToolEnvelope)
-		call.Function.Arguments = redaction.RedactJSON(string(arguments), r, mode)
+	msg.CloneCalls()
+	for i, call := range msg.FunctionCalls() {
+		arguments := suppressInputAudioJSON(json.RawMessage(call.Arguments), imageToolEnvelope)
+		if i < len(msg.ToolCalls) && msg.ToolCalls[i].IsCustom() {
+			call.Arguments = redaction.RedactFreeText(string(arguments), r, mode)
+			continue
+		}
+		call.Arguments = redaction.RedactJSON(string(arguments), r, mode)
 	}
 	return msg
 }

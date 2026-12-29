@@ -18,7 +18,7 @@ export default function ActionPreview({ approvalId, tool, fields }) {
   );
   return (
     <Box component="section" aria-label="Action preview">
-      <Typography typography="s1" sx={{ fontWeight: 600, ...literalStyle }}>
+      <Typography typography="title_xs" sx={literalStyle}>
         {headline}
       </Typography>
       {notice && (
@@ -27,7 +27,7 @@ export default function ActionPreview({ approvalId, tool, fields }) {
         </Typography>
       )}
       {fields.some((field) => field.non_ascii === true) && (
-        <Typography typography="caption" color="warning.main">
+        <Typography typography="s3" color="status.warning.fg">
           Check the exact arguments for non-ASCII characters.
         </Typography>
       )}
@@ -39,9 +39,9 @@ export default function ActionPreview({ approvalId, tool, fields }) {
             <Box key={`${label}-${index}`}>
               <Typography
                 component="dt"
-                typography="s2"
+                typography="title_xs"
                 color="text.secondary"
-                sx={{ ...literalStyle, fontWeight: 600 }}
+                sx={literalStyle}
               >
                 {label}
               </Typography>
@@ -101,13 +101,13 @@ export function ExactApprovalArguments({ tool, fields, pending, willSend }) {
     <Box component="details" sx={{ mt: 1 }}>
       <Typography
         component="summary"
-        typography="s2"
-        sx={{ cursor: "pointer", fontWeight: 600 }}
+        typography="title_xs"
+        sx={{ cursor: "pointer" }}
       >
         Exact arguments
       </Typography>
       <Box sx={{ mt: 1 }}>
-        <Typography typography="s2" sx={{ fontWeight: 600 }}>
+        <Typography typography="title_xs">
           {pending ? TITLE : "Arguments"}
         </Typography>
         {pending && (
@@ -167,7 +167,7 @@ export function ExactApprovalArguments({ tool, fields, pending, willSend }) {
                 </Typography>
               )}
               {field.non_ascii === true && (
-                <Typography typography="caption" color="warning.main">
+                <Typography typography="s3" color="status.warning.fg">
                   Contains non-ASCII characters
                 </Typography>
               )}

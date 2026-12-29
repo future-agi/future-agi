@@ -121,7 +121,11 @@ RESULT_KEYS = {
     # The page's own keys beside the contract's.
     "compare",
     "goal",
+    "goal_why",
+    "count_goal",
     "measure_average",
+    "errors",
+    "route",
     "outcome_labels",
     "series_days",
 }
@@ -284,6 +288,40 @@ def test_other_projects_and_unknown_topics_are_not_found(
     assert get(auth_client, observe_project, uuid.uuid4()).status_code == 404
 
 
+def test_a_topic_of_another_lens_is_not_found_before_it_is_read(
+    auth_client, observe_project, monkeypatch
+):
+    """The page's address names its lens: a topic of another lens answers
+    404 at once, without the page's reads."""
+    live(observe_project)
+    refunds = topic(observe_project, "Refund status")
+    assert get(auth_client, observe_project, refunds.id, lens="want").status_code == 200
+    monkeypatch.setattr(
+        topic_detail, "detail", lambda *a, **k: pytest.fail("read the page")
+    )
+
+    response = get(auth_client, observe_project, refunds.id, lens="short")
+
+    assert response.status_code == 404
+
+
+def test_a_removed_topic_is_not_found_but_a_hidden_one_is(auth_client, observe_project):
+    """A topic a person added and then undid (or hid), or a part of an
+    undone split, is removed: its page is gone, not "Hidden from the Topics
+    list" with Show it. A topic only hidden keeps its page."""
+    live(observe_project)
+    added = topic(
+        observe_project,
+        "Flaky test retry",
+        status=TopicStatus.HIDDEN,
+        origin_ref={"seed": {"unit_ids": ["u1"]}, "removed": True},
+    )
+    hidden = topic(observe_project, "Warranty claim", status=TopicStatus.HIDDEN)
+
+    assert get(auth_client, observe_project, added.id).status_code == 404
+    assert get(auth_client, observe_project, hidden.id).status_code == 200
+
+
 @pytest.mark.parametrize(
     "config_status",
     [
@@ -332,6 +370,7 @@ def test_a_viewer_may_read(organization, workspace, observe_project, config_stat
         {"start": "2026-12-09T00:00:00Z", "end": "2026-12-01T00:00:00Z"},
         {"measure": "not_a_measure"},
         {"compare": "yesterday"},
+        {"part": "strip"},
     ],
 )
 def test_bad_requests(auth_client, observe_project, query):
@@ -371,6 +410,31 @@ def test_the_page_carries_every_contract_key(auth_client, observe_project):
     assert result["compare"]["mode"] == "prev7"
     assert result["compare"]["label"] == "Previous 7 days"
     assert result["series_days"] == 14
+    # The whole page is never marked partial.
+    assert "partial" not in result
+
+
+def test_the_head_carries_the_header_and_strip_marked_partial(
+    auth_client, observe_project
+):
+    """part=head: the same row and strip as the whole page, every contract
+    key present, the sections below the strip empty and ``partial`` set."""
+    live(observe_project)
+    refunds = topic(observe_project, "Refund status", description="Where is my money")
+    sorted_into(observe_project, refunds, 3, attrs={"prompt_version": "v2.4"})
+
+    whole = get(auth_client, observe_project, refunds.id).json()["result"]
+    response = get(auth_client, observe_project, refunds.id, part="head")
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    head = response.json()["result"]
+    assert RESULT_KEYS <= set(head)
+    assert head["partial"] is True
+    assert head["topic"] == whole["topic"]
+    assert head["metrics"] == whole["metrics"]
+    assert head["signals"] == whole["signals"]
+    assert head["series"] == head["concentration"] == head["subtopics"] == []
+    assert head["markers"] == [] and head["cross_lens"] == []
 
 
 def test_a_merged_topic_names_its_target(auth_client, observe_project):

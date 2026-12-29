@@ -34,16 +34,17 @@ import {
 } from "src/api/integrations";
 import {
   useAgentScan,
-  useStopReplacedScan,
   useConnectAgent,
+  useConnectAvailability,
   useStartScan,
+  useStopReplacedScan,
 } from "src/api/agents/agentConnect";
 import { errorMessage } from "src/pages/dashboard/harness/harnessShared";
-import { parseGitHubInput } from "src/pages/dashboard/harness/requestMapper";
+import { parseGitHubInput } from "src/utils/githubRepository";
 import { GITHUB_INSTALL_OUTCOMES } from "src/sections/settings/integrations/constants";
 import useGitHubInstallWindow from "src/sections/settings/integrations/useGitHubInstallWindow";
 import Field from "src/sections/simulate/environments/components/Field";
-import { PREFLIGHT_FIELD } from "src/sections/simulate/environments/panels/preflightChecks";
+import { PREFLIGHT_FIELD } from "src/sections/common/agents/preflightChecks";
 import RunWithAlk from "src/sections/simulate/environments/buildDrawer/forms/shared/RunWithAlk";
 import { alkRepoPath } from "src/sections/simulate/environments/buildDrawer/forms/shared/runWithAlk.constants";
 import {
@@ -60,19 +61,23 @@ import KeysNotChecked from "src/sections/simulate/environments/components/KeysNo
 import {
   DISABLED_FALLBACK,
   NAME_FIRST_REASON,
-} from "src/sections/simulate/environments/panels/preflightCopy";
+} from "src/sections/common/agents/preflightCopy";
 import { CONNECTED_AGENTS_PATH } from "../agentsTabs";
 import { AgentDetails, FoundAgents, ManualAgent } from "./ConnectAgentSteps";
-import EntryPicker from "./EntryPicker";
+import EntryPicker from "src/sections/common/agents/EntryPicker";
 import {
   REPO_ENTRY_HELP,
   entryError,
   entryOptionsOf,
   pickedEntry,
-} from "./entryFile";
+} from "src/sections/common/agents/entryFile";
 import useSoleAgentPick from "./useSoleAgentPick";
 import { githubSource } from "./githubSource";
-import { choiceNames, choicesPayload, mergeChoices } from "./envChoices";
+import {
+  choiceNames,
+  choicesPayload,
+  mergeChoices,
+} from "src/sections/common/agents/envChoices";
 import {
   clearConnectDraft,
   credentialFileRefs,
@@ -368,7 +373,14 @@ function PickFromGitHub({
             )}
           />
         </Box>
-        <Box sx={{ width: { xs: "100%", sm: 220 }, flexShrink: 0 }}>
+        <Box
+          data-testid="github-branch-picker"
+          sx={{
+            width: { xs: "100%", sm: 280, md: 320 },
+            minWidth: 0,
+            flexShrink: 0,
+          }}
+        >
           <Stack
             direction="row"
             alignItems="center"
@@ -391,11 +403,13 @@ function PickFromGitHub({
               value ? (
                 <Box
                   component="span"
+                  title={value}
                   sx={{
                     fontFamily: MONO,
                     display: "block",
                     overflow: "hidden",
                     textOverflow: "ellipsis",
+                    whiteSpace: "nowrap",
                   }}
                 >
                   {value}
@@ -492,7 +506,15 @@ PickFromGitHub.propTypes = {
   onInstall: PropTypes.func,
 };
 
-function PasteLink({ link, onLink, branch, onBranch, onCommit, onPick }) {
+function PasteLink({
+  link,
+  onLink,
+  branch,
+  onBranch,
+  onCommit,
+  onPick,
+  showPick = true,
+}) {
   const pasted = useRef(null);
   const typed = (field, onValue) => (value) => {
     onValue(value);
@@ -536,7 +558,14 @@ function PasteLink({ link, onLink, branch, onBranch, onCommit, onPick }) {
             helper="Public repositories only. Private ones need the GitHub App. Paste the link, press Enter or leave the field to find its agents."
           />
         </Box>
-        <Box sx={{ width: { xs: "100%", sm: 220 }, flexShrink: 0 }}>
+        <Box
+          data-testid="github-link-branch-picker"
+          sx={{
+            width: { xs: "100%", sm: 280, md: 320 },
+            minWidth: 0,
+            flexShrink: 0,
+          }}
+        >
           <Field
             label="Branch or tag"
             mono
@@ -547,9 +576,11 @@ function PasteLink({ link, onLink, branch, onBranch, onCommit, onPick }) {
           />
         </Box>
       </Stack>
-      <TextLink onClick={onPick} sx={{ alignSelf: "flex-start" }}>
-        Pick from GitHub instead
-      </TextLink>
+      {showPick && (
+        <TextLink onClick={onPick} sx={{ alignSelf: "flex-start" }}>
+          Pick from GitHub instead
+        </TextLink>
+      )}
     </Stack>
   );
 }
@@ -560,6 +591,7 @@ PasteLink.propTypes = {
   onBranch: PropTypes.func.isRequired,
   onCommit: PropTypes.func.isRequired,
   onPick: PropTypes.func.isRequired,
+  showPick: PropTypes.bool,
 };
 
 const NO_REQUIRED = { key: "", names: [] };
@@ -610,10 +642,15 @@ export default function GitHubConnectFlow({
   const prefillProjectName =
     prefillProjectNameProp || searchParams.get("projectName") || null;
   const { enqueueSnackbar } = useSnackbar();
-  const github = useGitHubConnection({ refetchOnWindowFocus: true });
-  const connection = github.data;
+  const availability = useConnectAvailability();
+  const githubAppConfigured = availability?.data?.githubAppConfigured !== false;
+  const github = useGitHubConnection({
+    enabled: githubAppConfigured,
+    refetchOnWindowFocus: true,
+  });
+  const connection = githubAppConfigured ? github.data : null;
   const { data: installRequest } = useGitHubInstallRequest({
-    enabled: github.isSuccess && !connection,
+    enabled: githubAppConfigured && github.isSuccess && !connection,
   });
   const requestedAt = installRequest?.requested
     ? installRequest.requested_at
@@ -628,7 +665,14 @@ export default function GitHubConnectFlow({
   const [draft] = useState(
     () => (keepsDraft && readConnectDraft(undefined, draftKey)) || {},
   );
-  const [mode, setMode] = useState(draft.mode || "app");
+  const [mode, setMode] = useState(
+    githubAppConfigured ? draft.mode || "app" : "link",
+  );
+  useEffect(() => {
+    if (!githubAppConfigured && mode === "app") {
+      setMode("link");
+    }
+  }, [githubAppConfigured, mode]);
   const [repository, setRepository] = useState(draft.repository || null);
   const [branch, setBranch] = useState(draft.branch || "");
   const [link, setLink] = useState(draft.link || "");
@@ -1165,32 +1209,41 @@ export default function GitHubConnectFlow({
     body = (
       <>
         <Typography sx={{ typography: "s1", color: "text.secondary" }}>
-          Connect GitHub to pick from your repositories, or paste a repository
-          link and start. We list the agents in it as soon as you pick one.
+          {githubAppConfigured
+            ? "Connect GitHub to pick from your repositories, or paste a repository link and start. We list the agents in it as soon as you pick one."
+            : "Paste a public repository link to start. We list the agents in it as soon as you enter one."}
         </Typography>
-        <Box
-          sx={{
-            display: "grid",
-            gap: 1,
-            gridTemplateColumns: { xs: "1fr", sm: "1fr 1fr" },
-          }}
-        >
-          <OptionCard
-            icon="simple-icons:github"
-            label="Connect GitHub"
-            short="Pick from a list · private repositories · fixes as pull requests"
-            selected={mode === "app"}
-            onSelect={() => setMode("app")}
-          />
-          <OptionCard
-            icon="solar:link-linear"
-            label="Paste a repo link"
-            short="Start building now · public repositories"
-            selected={mode === "link"}
-            onSelect={() => setMode("link")}
-          />
-        </Box>
-        {mode === "app" && (
+        {githubAppConfigured ? (
+          <Box
+            sx={{
+              display: "grid",
+              gap: 1,
+              gridTemplateColumns: { xs: "1fr", sm: "1fr 1fr" },
+            }}
+          >
+            <OptionCard
+              icon="simple-icons:github"
+              label="Connect GitHub"
+              short="Pick from a list · private repositories · fixes as pull requests"
+              selected={mode === "app"}
+              onSelect={() => setMode("app")}
+            />
+            <OptionCard
+              icon="solar:link-linear"
+              label="Paste a repo link"
+              short="Start building now · public repositories"
+              selected={mode === "link"}
+              onSelect={() => setMode("link")}
+            />
+          </Box>
+        ) : (
+          <Alert severity="info">
+            This installation has no GitHub App configured. An admin can
+            configure one (GITHUB_APP_* settings) to connect private
+            repositories.
+          </Alert>
+        )}
+        {githubAppConfigured && mode === "app" && (
           <InstallWindowNote
             installWindow={installWindow}
             onInstall={install}
@@ -1198,7 +1251,7 @@ export default function GitHubConnectFlow({
             connectedBefore={connectedAtInstall}
           />
         )}
-        {mode === "app" ? (
+        {githubAppConfigured && mode === "app" ? (
           appBody
         ) : (
           <PasteLink
@@ -1208,6 +1261,7 @@ export default function GitHubConnectFlow({
             onBranch={setLinkBranch}
             onCommit={commitLink}
             onPick={() => setMode("app")}
+            showPick={githubAppConfigured}
           />
         )}
         {found}

@@ -82,9 +82,10 @@ describe("Custom properties stacked cards (g24c)", () => {
     expect(cards).toHaveLength(2);
     expect(within(cards[0]).getByText("priority")).toBeTruthy();
     expect(within(cards[0]).getByText(/One of a list · Required/)).toBeTruthy();
-    expect(getByRole("button", { name: "Edit priority" })).toBeTruthy();
-    expect(getByRole("button", { name: "Delete tenant" })).toBeTruthy();
-    fireEvent.click(getByRole("button", { name: "Edit priority" }));
+    expect(getByRole("button", { name: "Actions for tenant" })).toBeTruthy();
+    fireEvent.click(getByRole("button", { name: "Actions for priority" }));
+    expect(getByRole("menuitem", { name: "Delete" })).toBeTruthy();
+    fireEvent.click(getByRole("menuitem", { name: "Edit" }));
   });
 
   it("keeps the grid at desktop width", () => {

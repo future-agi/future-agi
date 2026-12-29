@@ -13,7 +13,7 @@ import {
   Typography,
 } from "@mui/material";
 import PropTypes from "prop-types";
-import React, { useCallback } from "react";
+import React, { useCallback, useState } from "react";
 import Iconify from "src/components/iconify";
 import StatusBadge from "src/components/status-badge/StatusBadge";
 import CustomTooltip from "src/components/tooltip/CustomTooltip";
@@ -44,11 +44,36 @@ const OutputTypeConfig = ({
   // Category radio is locked if either the whole component is disabled OR
   // categoryLocked is explicitly set.
   const radioDisabled = disabled || categoryLocked;
+  const [duplicateErrors, setDuplicateErrors] = useState({});
+
+  // Direction of the score scale for the Scoring output type. Default: higher
+  // score is better (1 = good/green, 0 = bad/red). For negative-meaning evals
+  // (e.g. toxicity, hallucination) the user flips this so a lower score is the
+  // good outcome and the badge roles invert. Creation-time hint only.
+  const [lowerIsBetter, setLowerIsBetter] = useState(false);
+
+  const scoreBadgeRole = useCallback(
+    (score) => {
+      const isGood = lowerIsBetter ? score <= 0.3 : score >= 0.7;
+      const isMid = lowerIsBetter ? score <= 0.7 : score >= 0.3;
+      return isGood ? "success" : isMid ? "warning" : "danger";
+    },
+    [lowerIsBetter],
+  );
+
   // Add an empty row — user types the label inline
   const handleAddEmptyRow = useCallback(
     (defaultScore = 0.5) => {
-      const key = `Choice ${Object.keys(choiceScores || {}).length + 1}`;
-      onChoiceScoresChange({ ...(choiceScores || {}), [key]: defaultScore });
+      const existing = choiceScores || {};
+      const existingLower = new Set(
+        Object.keys(existing).map((k) => k.toLowerCase()),
+      );
+      let idx = Object.keys(existing).length + 1;
+      while (existingLower.has(`choice ${idx}`)) {
+        idx += 1;
+      }
+      const key = `Choice ${idx}`;
+      onChoiceScoresChange({ ...existing, [key]: defaultScore });
     },
     [choiceScores, onChoiceScoresChange],
   );
@@ -57,6 +82,12 @@ const OutputTypeConfig = ({
     (key) => {
       const next = { ...choiceScores };
       delete next[key];
+      setDuplicateErrors((prev) => {
+        if (!(key in prev)) return prev;
+        const copy = { ...prev };
+        delete copy[key];
+        return copy;
+      });
       onChoiceScoresChange(next);
     },
     [choiceScores, onChoiceScoresChange],
@@ -64,11 +95,32 @@ const OutputTypeConfig = ({
 
   // Rename a choice label (inline editing)
   const handleRenameChoice = useCallback(
-    (oldKey, newKey) => {
+    (oldKey, newKey, inputEl) => {
       const trimmed = newKey.trim();
-      if (!trimmed || (trimmed !== oldKey && trimmed in (choiceScores || {})))
+      const existing = choiceScores || {};
+      const isDuplicate =
+        Boolean(trimmed) &&
+        Object.keys(existing).some(
+          (k) => k !== oldKey && k.toLowerCase() === trimmed.toLowerCase(),
+        );
+      if (!trimmed || isDuplicate) {
+        if (inputEl) {
+          inputEl.value = oldKey;
+        }
+        setDuplicateErrors((prev) => ({
+          ...prev,
+          [oldKey]: isDuplicate ? "Choice name already exists" : "",
+        }));
         return;
-      const entries = Object.entries(choiceScores || {});
+      }
+      setDuplicateErrors((prev) => {
+        if (!(oldKey in prev)) return prev;
+        const copy = { ...prev };
+        delete copy[oldKey];
+        return copy;
+      });
+      if (trimmed === oldKey) return;
+      const entries = Object.entries(existing);
       const updated = {};
       for (const [k, v] of entries) {
         updated[k === oldKey ? trimmed : k] = v;
@@ -196,8 +248,28 @@ const OutputTypeConfig = ({
                 sx={{ mb: 1, display: "block" }}
               >
                 Create a list of predefined categories. Each choice maps to a
-                score between 0 and 1.
+                score between 0 and 1. All choices and scores must be unique.
               </Typography>
+
+              {/* Score direction — flips the colour scale for negative metrics */}
+              <FormControlLabel
+                control={
+                  <Checkbox
+                    size="small"
+                    checked={lowerIsBetter}
+                    onChange={(e) => setLowerIsBetter(e.target.checked)}
+                    disabled={disabled}
+                    sx={{ mt: -0.25 }}
+                  />
+                }
+                label={
+                  <Typography variant="caption" color="text.secondary">
+                    On for metrics where a low score is good (e.g. toxicity) —
+                    flips the colours so 0 is green and 1 is red.
+                  </Typography>
+                }
+                sx={{ alignItems: "flex-start", mb: 1.5, mx: 0 }}
+              />
 
               {Object.entries(choiceScores || {}).map(([label, score]) => (
                 <Box
@@ -243,13 +315,7 @@ const OutputTypeConfig = ({
                   />
                   {/* Same bands as before the design system: 0.7 and up passes, below 0.3 fails. */}
                   <StatusBadge
-                    role={
-                      score >= 0.7
-                        ? "success"
-                        : score >= 0.3
-                          ? "warning"
-                          : "danger"
-                    }
+                    role={scoreBadgeRole(score)}
                     label={score.toFixed(1)}
                     variant="badge"
                     dot={false}
@@ -359,9 +425,22 @@ const OutputTypeConfig = ({
                 <TextField
                   size="small"
                   defaultValue={label}
-                  onBlur={(e) => handleRenameChoice(label, e.target.value)}
+                  onChange={() => {
+                    if (duplicateErrors[label]) {
+                      setDuplicateErrors((prev) => {
+                        const copy = { ...prev };
+                        delete copy[label];
+                        return copy;
+                      });
+                    }
+                  }}
+                  onBlur={(e) =>
+                    handleRenameChoice(label, e.target.value, e.target)
+                  }
                   disabled={disabled}
                   placeholder="Choice name"
+                  error={Boolean(duplicateErrors[label])}
+                  helperText={duplicateErrors[label] || undefined}
                   sx={{
                     flex: 1,
                     "& .MuiInputBase-root": { fontSize: "11px", height: 30 },

@@ -91,8 +91,7 @@ def test_llm_call_llm_applies_vertex_location_default(
     handler.cost = {}
     handler._requires_managed_transport = MagicMock(return_value=False)
     handler._validate_judge_choice = MagicMock()
-    handler._update_token_usage = MagicMock()
-    handler._update_cost = MagicMock()
+    handler._record_call = MagicMock()
 
     captured = {}
 

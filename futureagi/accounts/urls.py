@@ -11,11 +11,17 @@ from accounts.views.aws_marketplace import (
 )
 from accounts.views.clients import ClientLibrariesView
 from accounts.views.config import public_config
+from accounts.views.credentials_since_invite import (
+    CredentialRevokeAllView,
+    CredentialRevokeView,
+    CredentialsSinceInviteView,
+)
 from accounts.views.gcp_marketplace import (
     gcp_marketplace_signup,
     gcp_marketplace_verify_token,
 )
 from accounts.views.handoff_exchange import HandoffRedeemView, WebSocketTicketView
+from accounts.views.invite_accept import ExistingUserInviteAcceptAPIView
 from accounts.views.keys import GetKeysView, SecretKeyAPIViewSet
 from accounts.views.omega_observe_target import OmegaObserveTargetView
 from accounts.views.omega_session import OmegaSessionExchangeView
@@ -42,6 +48,7 @@ from accounts.views.rbac_views import (
     WorkspaceMemberRemoveAPIView,
     WorkspaceMemberRoleUpdateAPIView,
 )
+from accounts.views.signin_unlock import SigninUnlockRedeemView
 from accounts.views.signup import (
     accept_invitation_mail,
     activate_account,
@@ -118,6 +125,11 @@ auth_urls = [
     path("handoff/redeem/", HandoffRedeemView.as_view(), name="handoff-redeem"),
     path("handoff/ws-ticket/", WebSocketTicketView.as_view(), name="handoff-ws-ticket"),
     path("sos/redeem/", SosRedeemView.as_view(), name="sos-redeem"),
+    path(
+        "signin-unlock/redeem/",
+        SigninUnlockRedeemView.as_view(),
+        name="signin-unlock-redeem",
+    ),
 ]
 
 signup_urls = [
@@ -254,6 +266,11 @@ rbac_urls = [
         name="rbac_invite_cancel",
     ),
     path(
+        "organization/invite/accept/",
+        ExistingUserInviteAcceptAPIView.as_view(),
+        name="rbac_invite_accept",
+    ),
+    path(
         "organization/members/",
         MemberListAPIView.as_view(),
         name="rbac_member_list",
@@ -302,6 +319,21 @@ workspace_member_urls = [
 keys_urls = [
     path("keys/", GetKeysView.as_view(), name="user-api-keys"),
     path("clients/", ClientLibrariesView.as_view(), name="client-libraries"),
+    path(
+        "credentials-since-invite/",
+        CredentialsSinceInviteView.as_view(),
+        name="credentials-since-invite",
+    ),
+    path(
+        "credentials-since-invite/revoke/",
+        CredentialRevokeView.as_view(),
+        name="credentials-since-invite-revoke",
+    ),
+    path(
+        "credentials-since-invite/revoke-all/",
+        CredentialRevokeAllView.as_view(),
+        name="credentials-since-invite-revoke-all",
+    ),
 ]
 # Organization selection URLs
 organization_urls = [

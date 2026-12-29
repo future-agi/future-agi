@@ -153,6 +153,12 @@ def relay_http(url, *, data, headers, **kwargs):
     return http
 
 
+# Channels' ApplicationCommunicator defaults to a 1s timeout on receive_output
+# and wait, which can cancel under heavy CI runner load before the consumer
+# finishes processing. Use an explicit generous timeout without weakening checks.
+_SOCKET_EVENT_TIMEOUT = 10.0
+
+
 async def connect_socket(org_id):
     socket = ApplicationCommunicator(
         DataConsumer.as_asgi(),
@@ -163,12 +169,14 @@ async def connect_socket(org_id):
         },
     )
     await socket.send_input({"type": "websocket.connect"})
-    assert (await socket.receive_output())["type"] == "websocket.accept"
+    assert (await socket.receive_output(timeout=_SOCKET_EVENT_TIMEOUT))[
+        "type"
+    ] == "websocket.accept"
     return socket
 
 
 async def receive_message(socket):
-    event = await socket.receive_output()
+    event = await socket.receive_output(timeout=_SOCKET_EVENT_TIMEOUT)
     assert event["type"] == "websocket.send"
     return json.loads(event["text"])
 
@@ -225,7 +233,7 @@ def assert_helper_delivery(message, targeted, target):
         finally:
             for socket in (own, other):
                 await socket.send_input({"type": "websocket.disconnect", "code": 1000})
-                await socket.wait()
+                await socket.wait(timeout=_SOCKET_EVENT_TIMEOUT)
 
     allow_template = AsyncMock(return_value=True)
     with (
@@ -258,7 +266,9 @@ def test_broadcast_accepts_missing_null_and_unused_uuid(extra):
             {"message": message, "organization_id": OTHER_ORG, **extra}
         )
         assert response.status_code == 200, response.data
-        event = await asyncio.wait_for(layer.receive(channel), timeout=1)
+        event = await asyncio.wait_for(
+            layer.receive(channel), timeout=_SOCKET_EVENT_TIMEOUT
+        )
         assert event == {
             "type": "send_data",
             "target": {"kind": "organization", "id": ORG},
@@ -976,53 +986,19 @@ def test_http_validation_log_contains_only_status_and_known_field_names():
     )
 
 
-@pytest.mark.django_db(transaction=True)
 @pytest.mark.parametrize(
-    "action,id_field,prefix,data",
+    "action,id_field,prefix",
     [
-        (
-            "generate_prompt",
-            "generation_id",
-            "generate_",
-            {"statement": "Synthetic task"},
-        ),
-        (
-            "improve_prompt",
-            "improve_id",
-            "improve_",
-            {
-                "existing_prompt": "Synthetic prompt",
-                "improvement_requirements": "Be concise",
-            },
-        ),
+        ("generate_prompt", "generation_id", "generate_"),
+        ("improve_prompt", "improve_id", "improve_"),
     ],
 )
 @pytest.mark.parametrize("streaming", [False, True])
 def test_relay_does_not_publish_structured_prompt_job_results(
-    action, id_field, prefix, data, streaming
+    action, id_field, prefix, streaming
 ):
-    from model_hub.views import prompt_template
-
-    request = SimpleNamespace(
-        data=data,
-        headers={},
-        workspace=None,
-        user=SimpleNamespace(id=TARGET, organization=SimpleNamespace(id=ORG)),
-    )
-    # Exercise the real producer, replacing only billing/model work. The ID must
-    # come from its response, not a test's approximation of the endpoint format.
-    with (
-        patch.object(prompt_template, "count_text_tokens", return_value=1),
-        patch.object(prompt_template, "log_and_deduct_cost_for_api_request", None),
-        patch.object(prompt_template, "PromptGenerator"),
-        patch.object(prompt_template, "submit_with_retry") as submit,
-        patch("tfc.ee_gating.check_ee_feature"),
-    ):
-        response = getattr(prompt_template.PromptTemplateViewSet(), action)(request)
-    assert response.status_code == 200, response.data
-    target = response.data["result"][id_field]
-    assert target.startswith(prefix)
-    assert submit.call_args.args[2][id_field] == target
+    # REST no longer issues unbound IDs. Old IDs still use the legacy format.
+    target = prefix + TARGET
     message = (
         {
             "type": id_field,

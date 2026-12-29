@@ -1,5 +1,6 @@
 import { answerText, summarizeCounts } from "../instantEvalAnswers";
 import { ANSWER_TYPES } from "../instantEvalPayloads";
+import { formatShare, unwantedAnswer } from "./viz/askAnswers";
 
 // What the charts select, as the filter the rows and export endpoints read:
 //   {time_from, time_to}                   a time range (ISO or epoch ms)
@@ -227,7 +228,10 @@ export function sampleEstimate(run, question, focusAnswer) {
     focusAnswer && !focusAnswer.startsWith("__") ? focusAnswer : null;
   const yesNo = question.answerType === ANSWER_TYPES.YES_NO;
   if (focused || yesNo) {
-    const label = focused || ("No" in counts ? "No" : null);
+    // Without one in focus, the answer you want less of, else "No".
+    const label =
+      focused ||
+      [question.problemAnswer, "No"].find((answer) => answer in counts);
     if (!label) return null;
     const words = estimateWords(answerText(label), share(label));
     return { label, labels: [label], words, parts: [words] };
@@ -245,6 +249,23 @@ export function sampleEstimate(run, question, focusAnswer) {
 }
 
 const CATEGORY_ESTIMATES = 3;
+
+/**
+ * How far a sample was read: "1,000 of 184,230 sessions read, picked at
+ * random", or while rows are left (running, paused or stopped) "100 of the
+ * 1,000 picked at random have been read, out of 12,480 sessions".
+ * `sample.read` is the rows picked; those with an answer, or that Jev
+ * couldn't answer, are the ones read.
+ */
+export function sampleReadWords(run, plural) {
+  const { sample } = run;
+  const picked = sample.read.toLocaleString();
+  const all = `${sample.population.toLocaleString()}${sample.population_is_lower_bound ? "+" : ""} ${plural}`;
+  const read = run.answered + run.failed;
+  if (read < sample.read)
+    return `${read.toLocaleString()} of the ${picked} picked at random have been read, out of ${all}`;
+  return `${picked} of ${all} read, picked at random`;
+}
 
 // Past this share of a sample left unanswered, the estimate says how far the
 // unanswered rows could move it.
@@ -321,4 +342,24 @@ export function answeredSplit(item, counts) {
     answered,
     failed,
   };
+}
+
+/**
+ * The answer a rail card leads with: a Yes/No question's count of the answer
+ * its bar draws red ("24 No"), else of Yes ("25 Yes"); a category question's
+ * top answer, as its share in the hub ("Refunds 34%") and as its count on
+ * Observe.
+ */
+export function topAnswer(item, counts, inHub = false) {
+  const split = answeredSplit(item, counts);
+  if (inHub && item.answerType !== ANSWER_TYPES.CATEGORY) {
+    const label = unwantedAnswer(item) || "Yes";
+    const led = split.labels.find((entry) => entry.label === label);
+    if (led) return `${led.count.toLocaleString()} ${answerText(label)}`;
+  }
+  const top = [...split.labels].sort((a, b) => b.count - a.count)[0];
+  if (!top?.count) return "";
+  if (inHub && item.answerType === ANSWER_TYPES.CATEGORY)
+    return `${answerText(top.label)} ${formatShare(top.share)}`;
+  return `${top.count.toLocaleString()} ${answerText(top.label)}`;
 }

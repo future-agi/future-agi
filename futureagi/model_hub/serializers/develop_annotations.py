@@ -172,6 +172,40 @@ class AnnotationsLabelsSerializer(serializers.ModelSerializer):
         ]
         read_only_fields = ["organization"]
 
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        if getattr(self.context.get("view"), "swagger_fake_view", False):
+            return
+        scoped_projects = self._scoped_projects_queryset()
+        project_field = self.fields.get("project")
+        if scoped_projects is not None and isinstance(
+            project_field, serializers.PrimaryKeyRelatedField
+        ):
+            project_field.queryset = scoped_projects
+
+    def _scoped_projects_queryset(self):
+        request = self.context.get("request")
+        if request is None:
+            return None
+        user = getattr(request, "user", None)
+        has_org = getattr(request, "organization", None) is not None
+        if not has_org and not getattr(user, "is_authenticated", False):
+            return Project.objects.none()
+        organization = get_request_organization(request)
+        if organization is None:
+            return Project.objects.none()
+        workspace = getattr(request, "workspace", None)
+        workspace_q = (
+            no_workspace_q(request)
+            if workspace is None
+            else workspace_scope_q(Project, workspace)
+        )
+        return Project.no_workspace_objects.filter(
+            workspace_q,
+            organization=organization,
+            deleted=False,
+        )
+
     def validate(self, attrs):
         """Ensure `name` is unique within the same project and type.
 
@@ -559,3 +593,37 @@ class AnnotationProjectVersionMapperSerializer(serializers.ModelSerializer):
         model = Annotations
         fields = ["id", "name", "organization", "labels", "created_at"]
         read_only_fields = ["organization"]
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        if getattr(self.context.get("view"), "swagger_fake_view", False):
+            return
+        labels_field = self.fields.get("labels")
+        if not isinstance(labels_field, serializers.ManyRelatedField):
+            return
+        child_relation = labels_field.child_relation
+        if not isinstance(child_relation, serializers.PrimaryKeyRelatedField):
+            return
+        request = self.context.get("request")
+        if request is None:
+            return
+        user = getattr(request, "user", None)
+        has_org = getattr(request, "organization", None) is not None
+        if not has_org and not getattr(user, "is_authenticated", False):
+            child_relation.queryset = AnnotationsLabels.objects.none()
+            return
+        organization = get_request_organization(request)
+        if organization is None:
+            child_relation.queryset = AnnotationsLabels.objects.none()
+            return
+        workspace = getattr(request, "workspace", None)
+        workspace_q = (
+            no_workspace_q(request)
+            if workspace is None
+            else workspace_scope_q(AnnotationsLabels, workspace)
+        )
+        child_relation.queryset = AnnotationsLabels.no_workspace_objects.filter(
+            workspace_q,
+            organization=organization,
+            deleted=False,
+        )

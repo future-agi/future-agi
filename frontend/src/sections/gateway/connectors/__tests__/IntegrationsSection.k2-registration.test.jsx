@@ -338,7 +338,7 @@ describe("your accounts on FutureAGI's own connector", () => {
     expect(row.textContent).toContain(
       "signs in only through your organization's own OAuth app registration",
     );
-    expect(row.textContent).toContain("An Owner or Admin registers it");
+    expect(row.textContent).toContain("An Owner or Admin must register it");
     expect(within(row).queryByRole("button", { name: /connect/i })).toBe(null);
   });
 
@@ -363,7 +363,7 @@ describe("your accounts on FutureAGI's own connector", () => {
     expect(alert.textContent).toContain(
       "own OAuth app registration with its vendor",
     );
-    expect(alert.textContent).toContain("An Owner or Admin registers it");
+    expect(alert.textContent).toContain("An Owner or Admin must register it");
   });
 });
 

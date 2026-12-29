@@ -18,7 +18,7 @@ import { useGatewayContext } from "../../context/useGatewayContext";
 import { reachableGatewayUrl } from "../../utils/gatewayEndpoint";
 import { useGatewayAdmin } from "../../hooks/useGatewayAdmin";
 import { formatLatency } from "../../utils/formatters";
-import { useMCPStatus } from "../hooks/useMCPConfig";
+import { useMCPStatus, useMCPTools } from "../hooks/useMCPConfig";
 import { useMCPReleaseFeatures } from "../hooks/useMCPReleaseFeatures";
 import { NOT_AVAILABLE_IN_DEPLOYMENT } from "src/sections/omega/shell/agent-infrastructure-nav";
 import { useMCPToolCalls } from "../hooks/useMCPToolCalls";
@@ -33,21 +33,23 @@ import RuntimeNotice from "../runtimeNotice";
 import CopyField from "../components/CopyField";
 import SectionTitle from "../components/SectionTitle";
 import ServerMark from "../components/ServerMark";
-import StatTile from "../components/StatTile";
-import { callOutcomeOf, toolLabel } from "../calls/toolCalls";
-import { mcpEndpoint } from "../virtual/virtualServers";
+import MetricStrip from "src/components/metric-strip";
+import { OWN_CALLS_ONLY, callOutcomeOf, toolLabel } from "../calls/toolCalls";
+import { mcpEndpoint, orgDefaultServesNone } from "../virtual/virtualServers";
 import {
-  getMCPServerId,
-  getMCPServerToolCount,
-  plural,
-  serverHealth,
-  urlHost,
-} from "../utils";
+  serversById,
+  serverToolCount,
+  toolCountsByServer,
+} from "../servers/catalog";
+import { plural, serverHealth, urlHost } from "../utils";
 import { GATEWAY_MONO } from "../../utils/fonts";
+import { PageLink } from "../../components/frame";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
-// A count the failed status read would have given.
+// A count that a failed read would have given.
 const COUNT_UNKNOWN = "Unknown";
+const NO_DEFAULT_TOOLS =
+  "This address lists no tools yet, except to a key bound to a virtual server.";
 
 function Panel({ children, sx }) {
   return (
@@ -71,8 +73,47 @@ function Panel({ children, sx }) {
 }
 Panel.propTypes = { children: PropTypes.node, sx: PropTypes.object };
 
+// The servers that are turned on, and how they are. The status API can say only
+// that a server is configured, without its health: "0 of 1 healthy" would call
+// such a server broken. One that is reported broken is always named.
+function countServers(ids, configured, health) {
+  const on = ids.filter((id) => configured[id]?.enabled !== false);
+  if (!on.length && ids.length) return { value: ids.length, hint: "disabled" };
+  const tones = on.map(
+    (id) => serverHealth(health.get(id), configured[id]).tone,
+  );
+  const count = (tone) => tones.filter((other) => other === tone).length;
+  if (!count("pending"))
+    return { value: `${count("healthy")} of ${on.length}`, hint: "healthy" };
+  return {
+    value: on.length,
+    hint: [
+      "configured",
+      count("healthy") && `${count("healthy")} healthy`,
+      count("error") && `${count("error")} unhealthy`,
+    ]
+      .filter(Boolean)
+      .join(", "),
+  };
+}
+
 // Configuration and call history recover independently. Retained query data
 // remains useful, but an unsuccessful refresh is never a current empty result.
+// One overview figure for the MetricStrip; a skeleton stands in while loading.
+function kpi({ label, value, hint, loading = false }) {
+  return {
+    key: label,
+    testId: `mcp-kpi-${label}`,
+    label,
+    value: loading ? (
+      <Skeleton variant="text" width={64} aria-label={`Loading ${label}`} />
+    ) : (
+      value
+    ),
+    hint: loading ? undefined : hint,
+  };
+}
+
 export default function OverviewTab({ gatewayId }) {
   const navigate = useNavigate();
   const { canEdit } = useGatewayAdmin();
@@ -120,6 +161,21 @@ export default function OverviewTab({ gatewayId }) {
     isLoading: configLoading,
     isError: configError,
   } = configQuery;
+  const {
+    data: tools,
+    isLoading: toolsLoading,
+    isError: toolsError,
+  } = useMCPTools(gatewayId, {
+    // Without a status the tools are "Unknown" here, and the page says why.
+    enabled: !runtimeOff && Boolean(status) && !statusError,
+    meta: { errorHandled: true },
+  });
+  const toolCounts = useMemo(
+    () => (statusError ? null : toolCountsByServer(tools)),
+    [statusError, tools],
+  );
+  // A list that was never read (the browser is offline) is no count of 0.
+  const toolsUnknown = statusError || toolsError || !Array.isArray(tools);
   // One page of the last day's calls: a full page is a floor ("100+").
   const since = useMemo(() => new Date(Date.now() - DAY_MS).toISOString(), []);
   const callsQuery = useMCPToolCalls(
@@ -135,17 +191,13 @@ export default function OverviewTab({ gatewayId }) {
   const configured =
     mcp.servers && typeof mcp.servers === "object" ? mcp.servers : {};
   const serverIds = Object.keys(configured).sort();
-  const health = useMemo(() => {
-    const map = {};
-    (status?.servers || []).forEach((row) => {
-      const id = getMCPServerId(row);
-      if (id) map[id] = row;
-    });
-    return map;
-  }, [status]);
-  const healthy = serverIds.filter(
-    (id) => serverHealth(health[id], configured[id]).tone === "healthy",
-  ).length;
+  const health = useMemo(() => serversById(status), [status]);
+  const serverCount = countServers(serverIds, configured, health);
+  // The total adds up what the servers' own lines show.
+  const lineCounts = serverIds
+    .map((id) => serverToolCount(health.get(id), toolCounts, id))
+    .filter(Boolean);
+  const toolTotal = lineCounts.reduce((sum, count) => sum + count, 0);
   const virtualSlugs = virtualServers
     ? Object.keys(mcp.virtual_servers || {}).sort()
     : [];
@@ -160,12 +212,16 @@ export default function OverviewTab({ gatewayId }) {
     ? "Unavailable"
     : statusError
       ? COUNT_UNKNOWN
-      : `${healthy} of ${serverIds.length}`;
+      : serverCount.value;
   const goTab = (slug, extra = "") =>
     navigate(`${paths.dashboard.gateway.mcp}?tab=${slug}${extra}`);
   const endpoints = config
     ? [
-        { label: "Organization default", url: mcpEndpoint(baseUrl, "") },
+        {
+          label: "Organization default",
+          url: mcpEndpoint(baseUrl, ""),
+          servesNone: orgDefaultServesNone(mcp),
+        },
         ...virtualSlugs.map((slug) => ({
           label: mcp.virtual_servers[slug]?.title || slug,
           url: mcpEndpoint(baseUrl, slug),
@@ -175,7 +231,8 @@ export default function OverviewTab({ gatewayId }) {
 
   // The shell normally mounts SavedOverview instead; do not expose live
   // actions if this view retains a deployment-off status during a transition.
-  if (runtimeOff) return <RuntimeNotice hosted={hostedDeployment} status={status} />;
+  if (runtimeOff)
+    return <RuntimeNotice hosted={hostedDeployment} status={status} />;
 
   return (
     <Box sx={{ display: "flex", flexDirection: "column", gap: 2 }}>
@@ -211,73 +268,76 @@ export default function OverviewTab({ gatewayId }) {
             actionLabel="Add server"
             onAction={canEdit ? () => goTab("servers", "&add=1") : undefined}
           />
-          {catalog && !hostedDeployment && !isGatewayPageHidden("integrations") && (
-            <Box sx={{ display: "flex", justifyContent: "center" }}>
-              <Button
-                variant="outlined"
-                onClick={() => navigate(paths.dashboard.gateway.integrations)}
-              >
-                Browse connectors
-              </Button>
-            </Box>
-          )}
+          {catalog &&
+            !hostedDeployment &&
+            !isGatewayPageHidden("integrations") && (
+              <Box sx={{ display: "flex", justifyContent: "center" }}>
+                <Button
+                  variant="outlined"
+                  onClick={() => navigate(paths.dashboard.gateway.integrations)}
+                >
+                  Browse connectors
+                </Button>
+              </Box>
+            )}
         </Box>
       ) : (
-        <Box sx={{ display: "flex", flexWrap: "wrap", gap: 1.5 }}>
-          <StatTile
-            label="Servers"
-            value={serversValue}
-            note={configError || statusError ? "Refresh needed" : "healthy"}
-            loading={configLoading || statusLoading}
-          />
-          <StatTile
-            label="Tools"
-            value={statusError ? COUNT_UNKNOWN : Number(status?.tools || 0)}
-            note={
-              statusError
-                ? "Refresh needed"
-                : `${plural(status?.resources, "resource")}, ${plural(status?.prompts, "prompt")}`
-            }
-            loading={statusLoading}
-          />
-          {virtualServers && (
-            <StatTile
-              label="Virtual servers"
-              value={configUnavailable ? "Unavailable" : virtualSlugs.length}
-              note={
-                configError
+        <MetricStrip
+          wrap
+          items={[
+            kpi({
+              label: "Servers",
+              value: serversValue,
+              hint:
+                configError || statusError
+                  ? "Refresh needed"
+                  : serverCount.hint,
+              loading: configLoading || statusLoading,
+            }),
+            kpi({
+              label: "Tools",
+              value:
+                toolsUnknown || configUnavailable ? COUNT_UNKNOWN : toolTotal,
+              hint:
+                toolsUnknown || configUnavailable
+                  ? "Refresh needed"
+                  : `from ${plural(lineCounts.length, "server")}`,
+              loading: configLoading || statusLoading || toolsLoading,
+            }),
+            virtualServers &&
+              kpi({
+                label: "Virtual servers",
+                value: configUnavailable ? "Unavailable" : virtualSlugs.length,
+                hint: configError
                   ? "Refresh needed"
                   : virtualSlugs.length
                     ? "own endpoints"
-                    : "none"
-              }
-              loading={configLoading}
-            />
-          )}
-          {virtualServersOff && !runtimeOff && (
-            <StatTile
-              label="Virtual servers"
-              value="Unavailable"
-              note={NOT_AVAILABLE_IN_DEPLOYMENT}
-            />
-          )}
-          {explorer && (
-            <StatTile
-              label="Tool calls, last 24 h"
-              value={
-                callsError && !firstPage
-                  ? "Unavailable"
-                  : `${calls.length}${more ? "+" : ""}`
-              }
-              note={
-                callsError
+                    : "none",
+                loading: configLoading,
+              }),
+            virtualServersOff &&
+              !runtimeOff &&
+              kpi({
+                label: "Virtual servers",
+                value: "Unavailable",
+                hint: NOT_AVAILABLE_IN_DEPLOYMENT,
+              }),
+            explorer &&
+              kpi({
+                label: canEdit
+                  ? "Tool calls, last 24 h"
+                  : "Your tool calls, last 24 h",
+                value:
+                  callsError && !firstPage
+                    ? "Unavailable"
+                    : `${calls.length}${more ? "+" : ""}`,
+                hint: callsError
                   ? "Refresh needed"
-                  : `${failed}${more ? "+" : ""} not successful`
-              }
-              loading={callsLoading}
-            />
-          )}
-        </Box>
+                  : `${failed}${more ? "+" : ""} not successful`,
+                loading: callsLoading,
+              }),
+          ].filter(Boolean)}
+        />
       )}
       <Box
         sx={{
@@ -295,15 +355,9 @@ export default function OverviewTab({ gatewayId }) {
             <SectionTitle
               title="Server health"
               actions={
-                <Link
-                  component="button"
-                  type="button"
-                  underline="always"
-                  typography="s2"
-                  onClick={() => goTab("servers")}
-                >
+                <PageLink onClick={() => goTab("servers")}>
                   All servers
-                </Link>
+                </PageLink>
               }
             />
             {configLoading && <Skeleton variant="rounded" height={96} />}
@@ -313,7 +367,8 @@ export default function OverviewTab({ gatewayId }) {
               </Typography>
             )}
             {serverIds.map((id) => {
-              const row = health[id];
+              const row = health.get(id);
+              const toolCount = serverToolCount(row, toolCounts, id);
               const verdict = serverHealth(row, configured[id], {
                 statusRead: !statusError,
               });
@@ -352,7 +407,12 @@ export default function OverviewTab({ gatewayId }) {
                       color="text.secondary"
                       sx={{ overflowWrap: "anywhere" }}
                     >
-                      {`${urlHost(configured[id]?.url)}${row ? ` · ${getMCPServerToolCount(row)} tools` : ""}`}
+                      {[
+                        urlHost(configured[id]?.url),
+                        toolCount !== null && plural(toolCount, "tool"),
+                      ]
+                        .filter(Boolean)
+                        .join(" · ")}
                     </Typography>
                     {row?.last_error && (
                       <Typography
@@ -387,6 +447,7 @@ export default function OverviewTab({ gatewayId }) {
                     </Box>
                     {". "}
                     <Link
+                      color="text.link"
                       component={RouterLink}
                       underline="hover"
                       href={`${paths.dashboard.gateway.keys}${canEdit ? "?create=1" : ""}`}
@@ -408,6 +469,21 @@ export default function OverviewTab({ gatewayId }) {
                     value={endpoint.url}
                     label={`${endpoint.label} endpoint`}
                   />
+                  {endpoint.servesNone && (
+                    <Typography typography="s2" color="text.secondary">
+                      {NO_DEFAULT_TOOLS}{" "}
+                      {!virtualServers
+                        ? "Virtual servers are not available in this deployment."
+                        : canEdit
+                          ? "Make a virtual server the Organization default, or give clients a virtual server's own address."
+                          : "Use a virtual server's own address, or ask an Owner or Admin to make one the Organization default."}{" "}
+                      {virtualServers && (
+                        <PageLink onClick={() => goTab("virtual")}>
+                          Open virtual servers
+                        </PageLink>
+                      )}
+                    </Typography>
+                  )}
                 </Box>
               ))}
             </Panel>
@@ -417,15 +493,9 @@ export default function OverviewTab({ gatewayId }) {
               <SectionTitle
                 title="Recent tool calls"
                 actions={
-                  <Link
-                    component="button"
-                    type="button"
-                    underline="always"
-                    typography="s2"
-                    onClick={() => goTab("calls")}
-                  >
+                  <PageLink onClick={() => goTab("calls", "&sub=log")}>
                     View all
-                  </Link>
+                  </PageLink>
                 }
               />
               {callsError && (
@@ -452,7 +522,9 @@ export default function OverviewTab({ gatewayId }) {
               ) : calls.length === 0 ? (
                 !callsError && (
                   <Typography typography="s2" color="text.secondary">
-                    No tool call in the last 24 hours.
+                    {canEdit
+                      ? "No tool call in the last 24 hours."
+                      : `No tool call is recorded for you in the last 24 hours. ${OWN_CALLS_ONLY}`}
                   </Typography>
                 )
               ) : (

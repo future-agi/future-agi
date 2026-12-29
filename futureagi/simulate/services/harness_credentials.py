@@ -215,7 +215,7 @@ def credential_file_ref(record: HarnessCredentialFile) -> dict[str, str]:
         "manager": PLATFORM_FILE_MANAGER,
         "key": str(record.id),
         "version": str(record.updated_at.timestamp()),
-        "purpose": f"RL environment credential file for {record.environment_name}",
+        "purpose": "target_provider",
     }
 
 
@@ -228,7 +228,11 @@ def _platform_file_ids(secret_refs: dict[str, dict[str, Any]]) -> list[str]:
 
 
 def materialize_secret_refs(
-    secret_refs: dict[str, dict[str, Any]], *, organization, client
+    secret_refs: dict[str, dict[str, Any]],
+    *,
+    organization,
+    client,
+    workspace=None,
 ) -> dict[str, dict[str, Any]]:
     """Replace durable platform file refs with fresh attempt-scoped runner refs."""
 
@@ -240,6 +244,14 @@ def materialize_secret_refs(
         record = HarnessCredentialFile.objects.get(
             id=ref["key"], organization=organization, deleted=False
         )
+        if (
+            workspace is not None
+            and record.workspace_id is not None
+            and record.workspace_id != workspace.id
+        ):
+            raise HarnessCredentialFile.DoesNotExist(
+                "credential file belongs to another workspace"
+            )
         uploaded = SimpleUploadedFile(
             record.filename,
             record.get_content(),

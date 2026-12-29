@@ -93,37 +93,43 @@ afterEach(() => {
 });
 
 describe("Unmocked PathsView + r4.js + axios endpoints", () => {
-  it("renders PathsView cleanly without throwing when endpoints.develop.r4.runPaths is absent on dev", async () => {
-    expect(endpoints.develop.r4.runPaths).toBeUndefined();
+  it("renders PathsView cleanly without throwing when endpoints.develop.r4.runPaths is absent", async () => {
+    const savedRunPaths = endpoints.develop.r4.runPaths;
+    delete endpoints.develop.r4.runPaths;
 
-    render(
-      <TestProviders
-        initialEntries={["/dashboard/develop/experiment/exp-1/paths"]}
-      >
-        <PathsView
-          datasetId="ds-1"
-          experimentId="exp-1"
-          runIds={["run-1", "run-2"]}
-          baselineId="run-1"
-        />
-      </TestProviders>,
-    );
+    try {
+      render(
+        <TestProviders
+          initialEntries={["/dashboard/develop/experiment/exp-1/paths"]}
+        >
+          <PathsView
+            datasetId="ds-1"
+            experimentId="exp-1"
+            runIds={["run-1", "run-2"]}
+            baselineId="run-1"
+          />
+        </TestProviders>,
+      );
 
-    expect(screen.getByTestId("paths-view")).toBeInTheDocument();
-    expect(screen.getByTestId("paths-not-in-release")).toHaveTextContent(
-      /Not available in this release/i,
-    );
-    expect(
-      screen.getByRole("link", { name: /Open Matrix/i }),
-    ).toBeInTheDocument();
+      expect(screen.getByTestId("paths-view")).toBeInTheDocument();
+      expect(screen.getByTestId("paths-not-in-release")).toHaveTextContent(
+        /Not available in this release/i,
+      );
+      expect(
+        screen.getByRole("link", { name: /Open Matrix/i }),
+      ).toBeInTheDocument();
 
-    const pathsCalls = mockGet.mock.calls.filter(([url]) =>
-      String(url).includes("/paths"),
-    );
-    expect(pathsCalls).toHaveLength(0);
+      const pathsCalls = mockGet.mock.calls.filter(([url]) =>
+        String(url).includes("/paths"),
+      );
+      expect(pathsCalls).toHaveLength(0);
+    } finally {
+      endpoints.develop.r4.runPaths = savedRunPaths;
+    }
   });
 
   it("falls back cleanly to unsupported state when a configured runPaths endpoint returns 404", async () => {
+    const savedRunPaths = endpoints.develop.r4.runPaths;
     endpoints.develop.r4.runPaths = (runId) =>
       `/model-hub/r4/runs/${encodeURIComponent(String(runId))}/paths/`;
 
@@ -156,7 +162,7 @@ describe("Unmocked PathsView + r4.js + axios endpoints", () => {
         ),
       );
     } finally {
-      delete endpoints.develop.r4.runPaths;
+      endpoints.develop.r4.runPaths = savedRunPaths;
     }
   });
 });

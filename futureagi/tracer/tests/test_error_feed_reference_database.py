@@ -82,3 +82,37 @@ def test_error_feed_reference_seeds_and_verifies_on_current_models(workspace):
     # A second PREPARE resumes: it reports the rows already seeded.
     again = _run(programs, "ERROR_FEED_REFERENCE_PREPARE", arguments)
     assert again["seeded_counts"] == plan["counts"]
+
+
+@pytest.mark.django_db(transaction=True)
+def test_a_declared_written_field_the_seed_stops_writing_fails_the_chunk(workspace):
+    # severity_reason has no default, but Django fills '' for it, so the insert
+    # alone succeeds without it: the check reads what each row was built with.
+    programs = _programs()
+    line = "                severity_reason='',\n"
+    assert programs["ERROR_FEED_REFERENCE_CHUNK"].count(line) == 1
+    programs["ERROR_FEED_REFERENCE_CHUNK"] = programs[
+        "ERROR_FEED_REFERENCE_CHUNK"
+    ].replace(line, "")
+    namespace = "error-feed-reference-unwritten-test"
+    Project.objects.create(
+        name=namespace,
+        organization_id=workspace.organization_id,
+        workspace=workspace,
+        trace_type="observe",
+        model_type="GenerativeLLM",
+    )
+    arguments = {
+        "namespace": namespace,
+        "organization_id": str(workspace.organization_id),
+        "workspace_id": str(workspace.pk),
+    }
+    context = _run(programs, "ERROR_FEED_REFERENCE_PREPARE", arguments)["context"]
+    step = programs["ERROR_FEED_REFERENCE_CHUNK_GROUPS"]
+    chunk = dict(arguments, context=context, start=0, stop=step, scale=1)
+    with pytest.raises(
+        AssertionError,
+        match="^error_feed_reference: declared written field not inserted "
+        "TraceErrorGroup.severity_reason$",
+    ):
+        _run(programs, "ERROR_FEED_REFERENCE_CHUNK", chunk)

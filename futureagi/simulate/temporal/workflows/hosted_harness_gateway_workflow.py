@@ -9,6 +9,7 @@ from temporalio.common import RetryPolicy
 from temporalio.exceptions import ActivityError, ApplicationError, CancelledError
 
 from simulate.temporal.constants import (
+    HOSTED_HARNESS_CLEANUP_RETRY_WINDOW_MINUTES,
     HOSTED_HARNESS_LAUNCH_HEARTBEAT_TIMEOUT_SECONDS,
     HOSTED_HARNESS_LAUNCH_TIMEOUT_SECONDS,
     HOSTED_HARNESS_POLL_MAX_INTERVAL_SECONDS,
@@ -29,6 +30,7 @@ from simulate.temporal.types.hosted_harness_gateway import (
     MAX_POLL_INITIAL_SECONDS as _MAX_POLL_INITIAL_SECONDS,
 )
 from simulate.temporal.types.hosted_harness_gateway import (
+    DeferredHostedHarnessCancelInput,
     HostedHarnessAttemptInput,
     HostedHarnessCancelWaitingInput,
     HostedHarnessGatewayCheckpoint,
@@ -405,6 +407,9 @@ class HostedHarnessGatewayWorkflow:
                                         message=str(cause.get("message") or ""),
                                         domain=str(cause.get("domain") or ""),
                                         retryable=False,
+                                        source_ref_kind=str(
+                                            cause.get("source_ref_kind") or ""
+                                        ),
                                         slot_id=acquired.slot_id,
                                         cycle_start=input.cycle_start,
                                     ),
@@ -841,3 +846,50 @@ class HostedHarnessGatewayWorkflow:
             quiet_polls = 0
             last_event_watermark = 0
             last_state = ""
+
+
+@workflow.defn
+class DeferredHostedHarnessCancelWorkflow:
+    @workflow.run
+    async def run(
+        self, input: DeferredHostedHarnessCancelInput
+    ) -> HostedHarnessGatewayOutput:
+        started_at = workflow.now()
+        retry_window = timedelta(minutes=HOSTED_HARNESS_CLEANUP_RETRY_WINDOW_MINUTES)
+        last_state = "cleaning_up"
+        while True:
+            try:
+                outcome = await workflow.execute_activity(
+                    "deferred_cancel_hosted_harness_attempt",
+                    input,
+                    task_queue=workflow.info().task_queue,
+                    start_to_close_timeout=timedelta(minutes=4),
+                    retry_policy=RetryPolicy(maximum_attempts=3),
+                    result_type=HostedHarnessPollOutput,
+                )
+            except ActivityError as exc:
+                if isinstance(exc.cause, CancelledError):
+                    raise
+                workflow.logger.warning(
+                    "hosted_harness_deferred_cleanup_activity_error job_id=%s error=%s",
+                    input.job_id,
+                    exc,
+                )
+                outcome = HostedHarnessPollOutput(done=False, state=last_state)
+            last_state = outcome.state
+            if outcome.done:
+                return HostedHarnessGatewayOutput(
+                    job_id=input.job_id, state=outcome.state
+                )
+            elapsed = workflow.now() - started_at
+            if elapsed >= retry_window:
+                workflow.logger.warning(
+                    "hosted_harness_cleanup_retry_exhausted alert=true job_id=%s attempt_id=%s elapsed_seconds=%s",
+                    input.job_id,
+                    "",
+                    int(elapsed.total_seconds()),
+                )
+                return HostedHarnessGatewayOutput(
+                    job_id=input.job_id, state=outcome.state
+                )
+            await workflow.sleep(timedelta(seconds=15))

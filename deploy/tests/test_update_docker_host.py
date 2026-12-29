@@ -589,6 +589,62 @@ if __name__ == "__main__":
     unittest.main()
 
 
+class ContainerListingTests(unittest.TestCase):
+    """An unrelated container removed between `docker ps` and `docker inspect` is not an ownership failure."""
+    KEPT, GONE = "a" * 64, "b" * 64
+
+    def listings(self, *listed, live):
+        """Both readers over a daemon whose successive `ps` answers are `listed` and which holds only `live`."""
+        from deploy.update import standalone_backup as backup
+
+        def daemon():
+            remaining, calls = list(listed), []
+
+            def answer(*args, **kwargs):
+                calls.append(args[0])
+                if args[0] == "ps":
+                    ids = remaining.pop(0) if len(remaining) > 1 else remaining[0]
+                    return SimpleNamespace(returncode=0, stdout="".join(cid + "\n" for cid in ids), stderr="")
+                missing = [cid for cid in args[1:] if cid not in live]
+                return SimpleNamespace(returncode=1 if missing else 0,
+                    stdout=json.dumps([{"Id": cid} for cid in args[1:] if cid in live]), stderr="")
+            return answer, calls
+        answer, calls = daemon()
+        yield "observer", lambda: host.all_containers(SimpleNamespace(docker_run=answer)), calls
+        read, read_calls = daemon()
+
+        def command(installation, context, *args, timeout=None):
+            result = read(*args)
+            backup._need(result.returncode == 0, "backup_command_failed")
+            return result.stdout
+        with patch.object(backup, "_command", side_effect=command):
+            yield "backup", lambda: backup._all_containers(None, "fixture"), read_calls
+
+    def test_a_container_removed_before_the_inspect_is_listed_again(self):
+        for name, read, calls in self.listings([self.KEPT, self.GONE], [self.KEPT], live={self.KEPT}):
+            with self.subTest(reader=name):
+                self.assertEqual(read(), [{"Id": self.KEPT}])
+                self.assertEqual(calls, ["ps", "inspect", "ps", "inspect"])
+
+    def test_the_last_container_removed_leaves_an_empty_listing(self):
+        for name, read, _ in self.listings([self.GONE], [], live=set()):
+            with self.subTest(reader=name):
+                self.assertEqual(read(), [])
+
+    def test_an_inspect_that_fails_for_a_listed_container_still_refuses(self):
+        for name, read, calls in self.listings([self.KEPT, self.GONE], live={self.KEPT}):
+            with self.subTest(reader=name), self.assertRaises(RuntimeError):
+                read()
+            self.assertEqual(calls, ["ps", "inspect", "ps"], name)
+
+    def test_a_listing_that_never_settles_refuses(self):
+        changing = [[self.KEPT, "%064x" % number] for number in range(1, 40)]
+        for name, read, calls in self.listings(*changing, live={self.KEPT}):
+            with self.subTest(reader=name), self.assertRaises(RuntimeError):
+                read()
+            self.assertEqual(calls.count("inspect"), host.LISTING_ATTEMPTS, name)
+
+
 class CheckedDaemonRoutingTests(unittest.TestCase):
     """The real guard, not a mock: every production installation pins the
     registered context as `docker --context <ctx>` (setup, runner, CLI)."""

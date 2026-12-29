@@ -26,7 +26,7 @@ def lock_task_graph(instance=None, project=None):
         list(
             Project.no_workspace_objects.filter(id__in=project_ids)
             .order_by("id")
-            .select_for_update(of=("self",))
+            .select_for_update(no_key=True, of=("self",))
         )
         if instance is not None:
             instance.refresh_from_db()
@@ -60,7 +60,9 @@ def validate_run_condition(attrs, instance=None):
             evals = instance.evals.all()
         eval_ids = {str(getattr(config, "id", config)) for config in evals}
         incoming = EvalTask.no_workspace_objects.filter(
-            run_condition__task_id=str(instance.id), deleted=False
+            project_id=instance.project_id,
+            run_condition__task_id=str(instance.id),
+            deleted=False,
         ).values_list("project_id", "run_condition")
         for project_id, rule in incoming:
             if (
@@ -72,6 +74,11 @@ def validate_run_condition(attrs, instance=None):
                 raise serializers.ValidationError(
                     {"run_condition": "This edit would invalidate a dependent task."}
                 )
+
+    if instance is not None and not any(
+        key in attrs for key in ("run_condition", "project", "row_type")
+    ):
+        return
 
     condition = attrs.get("run_condition", getattr(instance, "run_condition", None))
     if not condition:

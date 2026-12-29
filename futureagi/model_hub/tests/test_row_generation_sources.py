@@ -6,6 +6,8 @@ caller's organization and workspace, and passages only from one that finished
 indexing.
 """
 
+import json
+import uuid
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -166,20 +168,112 @@ def test_knowledge_base_generation_needs_context_and_citation_columns():
         sources.source_config({"kb_id": "k", "columns": columns})
 
 
-def test_passages_come_only_from_the_knowledge_bases_own_files(monkeypatch):
-    kb = SimpleNamespace(id="kb-1", organization_id="org-1")
-    rows = [
-        (
-            ["organization_id", "file_id", "chunk_text", "chunk_id"],
-            ["org-1", "file-9", "Other file", "c1"],
-        )
-    ]
+def _vector_db(monkeypatch, rows):
     db = Mock()
     db.execute_read.return_value = rows
     monkeypatch.setattr(
         "agentic_eval.core.database.ch_vector.ClickHouseVectorDB", lambda: db
     )
+    return db
+
+
+def test_passages_come_only_from_the_knowledge_bases_own_files(monkeypatch):
+    kb = SimpleNamespace(id="kb-1", organization_id="org-1")
+    db = _vector_db(monkeypatch, [("org-1", "file-9", "c1", "Other file")])
 
     with pytest.raises(ValidationError):
         sources.indexed_passages(kb, ["file-1"])
     db.close.assert_called_once()
+    query, params = db.execute_read.call_args.args
+    assert "IN %(files)s" in query
+    assert params["files"] == ("file-1",)
+
+
+def test_passages_read_only_the_values_they_use(monkeypatch):
+    """The chunk text is stored twice in metadata; reading the whole arrays
+    doubled the bytes and overflowed the read limit for CJK passages."""
+    kb = SimpleNamespace(id="kb-1", organization_id="org-1")
+    db = _vector_db(monkeypatch, [("org-1", "file-1", "c1", "Reset in settings.")])
+
+    found = sources.indexed_passages(kb, ["file-1"])
+
+    assert found == [
+        {"text": "Reset in settings.", "citation": "kb:kb-1/file:file-1/chunk:c1"}
+    ]
+    query = db.execute_read.call_args.args[0]
+    assert "SELECT metadata.key" not in query
+    assert "indexOf(metadata.key, 'chunk_text')" in query
+
+
+@pytest.mark.django_db
+def test_a_knowledge_base_built_from_dataset_rows_gives_passages(
+    monkeypatch, user, organization, workspace
+):
+    """A knowledge base made From dataset has no files; its chunks carry the
+    source row id as file_id."""
+    kb = KnowledgeBaseFile.no_workspace_objects.create(
+        name="From rows",
+        organization=organization,
+        workspace=workspace,
+        status=StatusType.COMPLETED.value,
+    )
+    dataset, _question, _score = _dataset(organization, workspace, user)
+    db = _vector_db(
+        monkeypatch,
+        [(str(organization.id), "row-7", "row-7_0_0", "Reset in settings.")],
+    )
+
+    found = sources.generation_sources(
+        _request(user, organization, workspace),
+        dataset,
+        writable_columns(dataset),
+        {"kb_id": str(kb.id)},
+    )
+
+    assert found["passages"] == [
+        {
+            "text": "Reset in settings.",
+            "citation": f"kb:{kb.id}/file:row-7/chunk:row-7_0_0",
+        }
+    ]
+    query, params = db.execute_read.call_args.args
+    assert "IN %(files)s" not in query
+    assert "files" not in params
+
+
+@pytest.mark.django_db
+def test_long_multibyte_passages_are_kept_within_the_byte_budget(
+    monkeypatch, user, organization, workspace
+):
+    kb = KnowledgeBaseFile.no_workspace_objects.create(
+        name="CJK",
+        organization=organization,
+        workspace=workspace,
+        status=StatusType.COMPLETED.value,
+    )
+    dataset, _question, _score = _dataset(organization, workspace, user)
+    # 20 full 800-character chunks are 2400 UTF-8 bytes each; with their
+    # citations they are over the 50,000-byte budget.
+    file_id = str(uuid.uuid4())
+    passages = [
+        {
+            "text": "知" * 800,
+            "citation": f"kb:{kb.id}/file:{file_id}/chunk:{file_id}_0_{i}",
+        }
+        for i in range(sources.MAX_PASSAGES)
+    ]
+    assert len(json.dumps(passages, ensure_ascii=False).encode()) > 50_000
+    monkeypatch.setattr(sources, "indexed_passages", lambda _kb, _f: list(passages))
+
+    found = sources.generation_sources(
+        _request(user, organization, workspace),
+        dataset,
+        writable_columns(dataset),
+        {"kb_id": str(kb.id)},
+    )
+
+    kept = found["passages"]
+    assert 0 < len(kept) < sources.MAX_PASSAGES
+    assert kept == passages[: len(kept)]
+    encoded = json.dumps(found, ensure_ascii=False).encode()
+    assert len(encoded) <= sources.MAX_SOURCE_BYTES

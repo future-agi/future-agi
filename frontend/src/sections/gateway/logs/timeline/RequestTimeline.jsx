@@ -3,6 +3,7 @@ import PropTypes from "prop-types";
 import Box from "@mui/material/Box";
 import Typography from "@mui/material/Typography";
 
+import { COST_PENDING } from "../../utils/formatters";
 import { formatMs } from "../logStatus";
 import { buildTimeline } from "./buildTimeline";
 
@@ -141,7 +142,10 @@ export default function RequestTimeline({ log }) {
               >
                 {event.label}
               </Typography>
-              {(event.detail || event.durationMs != null || event.billable) && (
+              {(event.detail ||
+                event.durationMs != null ||
+                event.billed ||
+                event.costPending) && (
                 <Typography
                   typography="s3"
                   color="text.secondary"
@@ -150,7 +154,8 @@ export default function RequestTimeline({ log }) {
                   {[
                     event.detail,
                     event.durationMs != null && formatMs(event.durationMs),
-                    event.billable && "Billed",
+                    event.billed && "Billed",
+                    event.costPending && COST_PENDING,
                   ]
                     .filter(Boolean)
                     .join(" · ")}

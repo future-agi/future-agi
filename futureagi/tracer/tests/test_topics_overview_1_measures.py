@@ -14,8 +14,10 @@ from types import SimpleNamespace
 import pytest
 from django.utils import timezone
 
+from model_hub.models.choices import AnnotationTypeChoices
 from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.topics import TopicConfig, TopicSessionFact
+from tracer.services import score_analytics
 from tracer.services.topics import measures, store
 from tracer.utils.skill_files_read import RESERVED_KEY_MESSAGE
 
@@ -201,6 +203,212 @@ def test_attribute_rate_and_mean(observe_project):
     assert measures.value("thumbs_down_rate", facts) == pytest.approx(2 / 3)
 
 
+@pytest.fixture
+def voted(observe_project):
+    """Nine sessions, an hour apart; every third voted, the 2nd newest first.
+    A vote is written after the session was read, so its row is the table's
+    last: a sample in the table's own order would not hold it."""
+    hours = range(1, 10)
+    made = {
+        h: fact(observe_project, started_at=NOW - timedelta(hours=h)) for h in hours
+    }
+    for h in (2, 5, 8):
+        row = made[h]
+        row.attrs = {"thumbs_down": h != 5, "thumbs_up": False, "beta": True}
+        row.save(update_fields=["attrs"])
+    return all_facts(observe_project)
+
+
+def test_the_thumbs_down_attribute_is_found_in_the_newest_facts(voted, monkeypatch):
+    monkeypatch.setattr(measures, "SAMPLE_SIZE", 2)
+    monkeypatch.setattr(measures, "_voted_key", lambda newest: None)
+    assert measures.resolve_thumbs("thumbs_down_rate", voted) == "attr:thumbs_down"
+    assert measures.value("thumbs_down_rate", voted) == pytest.approx(2 / 3)
+
+
+def test_a_rare_thumbs_down_vote_is_looked_for_past_the_sample(voted, monkeypatch):
+    monkeypatch.setattr(measures, "SAMPLE_SIZE", 1)
+    assert measures.resolve_thumbs("thumbs_down_rate", voted) == "attr:thumbs_down"
+    # No further than the newest VOTES_MAX_UNITS.
+    monkeypatch.setattr(measures, "VOTES_MAX_UNITS", 1)
+    assert measures.resolve_thumbs("thumbs_down_rate", voted) is None
+
+
+def test_only_yes_no_votes_under_a_readable_key_are_thumbs_down(observe_project):
+    """Found in the database or in the sample, a key counts the same."""
+    fact(observe_project, attrs={"thumbs_down": "maybe", "thumbs_up": True})
+    fact(observe_project, attrs={"fi.skill.files_read.thumbs_down": True})
+    facts = all_facts(observe_project)
+    assert measures.resolve_thumbs("thumbs_down_rate", facts) is None
+    fact(observe_project, attrs={"annotation.Thumbs": False})
+    assert measures._voted_key(facts.order_by("-started_at")) == "annotation.Thumbs"
+    fact(observe_project, attrs={"user.thumbs-down": True})
+    fact(observe_project, attrs={"user.thumbs-down": False})
+    # The one most sessions hold.
+    assert measures._voted_key(facts.order_by("-started_at")) == "user.thumbs-down"
+
+
+# ── Thumbs annotations (stored as words; true is up) ────────────────────────
+def votes_on(project, key, values):
+    for vote in values:
+        fact(project, attrs={key: vote})
+    return all_facts(project)
+
+
+def sample_of(project):
+    return list(
+        all_facts(project).values(
+            "metrics", "sentiment", "attrs", "evals", "reading_mode", "feeling"
+        )
+    )
+
+
+def offered(project) -> list[str]:
+    catalog = measures.build_catalog(project, "want", sample_of(project), "sessions")
+    return item_ids(catalog, "builtin")
+
+
+def test_annotation_thumbs_words_are_votes(observe_project):
+    facts = votes_on(observe_project, "annotation.Thumbs", ["down"] * 3 + [True])
+    assert measures.resolve_thumbs("thumbs_down_rate", facts) == (
+        "thumbs:annotation.Thumbs"
+    )
+    assert measures.reading("thumbs_down_rate", facts) == (pytest.approx(0.75), 4)
+
+
+MIXED = ["down", False, "DOWN", "up", True, "maybe", 3]
+
+
+def test_words_and_booleans_on_one_annotation_key(observe_project):
+    facts = votes_on(observe_project, "annotation.Thumbs", MIXED)
+    assert measures.reading("thumbs_down_rate", facts) == (pytest.approx(3 / 5), 5)
+    resolved = measures.resolve_thumbs("thumbs_down_rate", facts)
+    row = facts.order_by().aggregate(**measures.aggregates(resolved))
+    assert measures.rate_counts(resolved, row) == (3, 5)
+
+
+def test_votes_read_the_same_in_sql_and_python(observe_project):
+    facts = votes_on(observe_project, "annotation.Thumbs", MIXED)
+    rows = list(facts.values("attrs"))
+    sql = measures.reading("thumbs_down_rate", facts)
+    python = measures.reading_python("thumbs_down_rate", rows)
+    assert sql[1] == python[1] == 5
+    assert sql[0] == pytest.approx(python[0])
+    resolved = "thumbs:annotation.Thumbs"
+    row = facts.order_by().aggregate(**measures.aggregates(resolved))
+    units = [measures._unit_value(resolved, unit) for unit in rows]
+    assert sum(u for u in units if u is not None) == pytest.approx(
+        row["m_v"] * row["m_n"]
+    )
+    assert row["m_b"] == row["m_n"] == 5
+
+
+def test_a_word_vote_is_found_past_the_sample(observe_project, monkeypatch):
+    facts = votes_on(observe_project, "annotation.Thumbs", ["down", "up", "Down"])
+    monkeypatch.setattr(measures, "SAMPLE_SIZE", 0)
+    assert measures._voted_key(facts.order_by("-started_at")) == "annotation.Thumbs"
+    assert measures.resolve_thumbs("thumbs_down_rate", facts) == (
+        "thumbs:annotation.Thumbs"
+    )
+    assert "thumbs_down_rate" in offered(observe_project)
+
+
+def test_the_database_pick_counts_both_forms_of_a_key(observe_project, monkeypatch):
+    """Each form of a key is a row of its own: only their sum outnumbers the
+    SDK key's three votes."""
+    votes_on(observe_project, "annotation.Thumbs", ["down", "down", True, True])
+    facts = votes_on(observe_project, "user.thumbs-down", [True, False, True])
+    monkeypatch.setattr(measures, "SAMPLE_SIZE", 0)
+    picked = measures._voted_key(facts.order_by("-started_at"))
+    assert picked == "annotation.Thumbs"
+    assert picked == measures.thumbs_key(facts.values_list("attrs", flat=True))
+
+
+@pytest.mark.parametrize(
+    "stored, expected",
+    [
+        # As the span drawer stores them: 3 down, 3 up.
+        (["True", "false", "1", "0", "Down", "UP"], (0.5, 6)),
+        # Catches an up/down swap of any one word set.
+        (["False", "0", "down", "true"], (0.75, 4)),
+        # Stored text that is not a vote word is no vote.
+        (["False", "0", "down", "true", "no", "yes", "do wn"], (0.75, 4)),
+        # Padded words are trimmed, as score analytics reads them.
+        (["False", "0", "down", "true", " down", "UP\n"], (4 / 6, 6)),
+    ],
+)
+def test_the_span_drawers_stored_shapes_are_votes(observe_project, stored, expected):
+    facts = votes_on(observe_project, "annotation.Thumbs", stored)
+    rate, n = expected
+    assert measures.reading("thumbs_down_rate", facts) == (pytest.approx(rate), n)
+    rows = list(facts.values("attrs"))
+    assert measures.reading_python("thumbs_down_rate", rows) == (
+        pytest.approx(rate),
+        n,
+    )
+
+
+def test_a_padded_word_vote_is_found_past_the_sample(observe_project, monkeypatch):
+    facts = votes_on(observe_project, "annotation.Thumbs", [" down", "Up\t"])
+    monkeypatch.setattr(measures, "SAMPLE_SIZE", 0)
+    assert measures._voted_key(facts.order_by("-started_at")) == "annotation.Thumbs"
+
+
+@pytest.mark.parametrize(
+    "stored",
+    [True, False, "up", "DOWN", " down", "Up\n", "1", "0", "yes", "no", "maybe", 3],
+)
+def test_topics_votes_read_thumbs_as_score_analytics_does(stored):
+    thumb = score_analytics.categorical_values(
+        {"value": stored}, AnnotationTypeChoices.THUMBS_UP_DOWN.value
+    )
+    vote = measures.vote_of(stored)
+    assert thumb == ([] if vote is None else ["down" if vote == 1.0 else "up"])
+
+
+def test_non_vote_values_and_keys_are_not_votes(observe_project):
+    votes_on(observe_project, "annotation.thumb_reason", ["great", "maybe"])
+    votes_on(observe_project, "annotation.thumbs_choice", ["yes", "no"])
+    votes_on(observe_project, "annotation.thumb_score", [1, 0])
+    facts = votes_on(observe_project, "thumbs_down", ["down"])
+    assert measures.resolve_thumbs("thumbs_down_rate", facts) is None
+
+
+def test_a_thumbs_label_not_named_thumb_is_not_picked(observe_project):
+    facts = votes_on(observe_project, "annotation.Helpful", ["up", "down"])
+    assert measures.resolve_thumbs("thumbs_down_rate", facts) is None
+    assert measures._voted_key(facts.order_by("-started_at")) is None
+    assert "thumbs_down_rate" not in offered(observe_project)
+
+
+def test_explicit_annotation_attr_and_sdk_keys_keep_their_reading(observe_project):
+    facts = votes_on(observe_project, "annotation.Thumbs", [True, False, "down"])
+    assert measures.value("attr:annotation.Thumbs", facts) == pytest.approx(0.5)
+    assert measures.higher_is_better("attr:annotation.Thumbs") is True
+    # The annotation. prefix decides: a key naming thumbs-down is still an
+    # annotation's, where true is up.
+    precedence = [{"attrs": {"annotation.thumbs_down": True}}]
+    assert measures.votes_id("annotation.thumbs_down") == (
+        "thumbs:annotation.thumbs_down"
+    )
+    assert measures.reading_python("thumbs_down_rate", precedence) == (0.0, 1)
+    # An SDK key keeps true as down.
+    sdk = [{"attrs": {"thumbs_down": vote}} for vote in (True, True, False)]
+    assert measures.votes_id("thumbs_down") == "attr:thumbs_down"
+    assert measures.reading_python("thumbs_down_rate", sdk) == (
+        pytest.approx(2 / 3),
+        3,
+    )
+
+
+def test_an_annotation_key_naming_thumbs_down_reads_true_as_up(observe_project):
+    facts = votes_on(observe_project, "annotation.thumbs_down", [True])
+    assert measures.resolve_thumbs("thumbs_down_rate", facts) == (
+        "thumbs:annotation.thumbs_down"
+    )
+    assert measures.reading("thumbs_down_rate", facts) == (0.0, 1)
+
+
 # ── Ids ─────────────────────────────────────────────────────────────────────
 @pytest.mark.parametrize(
     "junk",
@@ -213,6 +421,7 @@ def test_attribute_rate_and_mean(observe_project):
         "attr:x' OR 1=1 --",
         "attr:plan;DROP TABLE tracer_topic",
         'attr:a"b',
+        "thumbs:annotation.Thumbs",
         "nothing",
         None,
         42,
@@ -287,6 +496,15 @@ def test_signals_are_hidden_when_only_basic_reading_ran(observe_project):
     ]
 
 
+def test_the_groups_read_in_the_designs_order(observe_project):
+    fact(observe_project, reading_mode="model")
+    catalog = measures.catalog(observe_project, "want")
+    labels = [group["label"] for group in catalog["groups"]]
+    assert labels[0] == "Built in"
+    assert labels[-1] == "Detected from behaviour"
+    assert "This grouping" not in labels
+
+
 def test_feelings_only_on_the_feel_lens_and_listed_first(observe_project):
     fact(observe_project)
     assert "feelings" not in group_ids(measures.catalog(observe_project, "want"))
@@ -299,13 +517,13 @@ def test_short_defaults_to_ended_badly_listed_first(observe_project):
     fact(observe_project)
     catalog = measures.catalog(observe_project, "short")
     assert catalog["default"] == "ended_badly"
+    # Falls short's own measure leads alone under This grouping; the rest
+    # are Built in (the design's Measure menu).
+    assert catalog["groups"][0]["label"] == "This grouping"
+    assert item_ids(catalog, "grouping") == ["ended_badly"]
     builtin = item_ids(catalog, "builtin")
-    assert builtin[:4] == [
-        "ended_badly",
-        "resolution_rate",
-        "escalation_rate",
-        "unresolved_rate",
-    ]
+    assert builtin[:3] == ["resolution_rate", "escalation_rate", "unresolved_rate"]
+    assert "ended_badly" not in builtin
     defaults = [i["id"] for g in catalog["groups"] for i in g["items"] if i["default"]]
     assert defaults == ["ended_badly"]
     assert (
@@ -437,6 +655,36 @@ def test_builtin_words_follow_the_unit():
     assert measures.builtin_words("signal_left_mid", run)[0] == "Left mid-run"
     assert measures.builtin_words("signal_left_mid", call)[0] == "Left mid-call"
     assert measures.builtin_words("cost_per_session", call)[0] == "Cost per call"
+
+
+def test_builtin_hints_speak_of_the_projects_unit():
+    session = measures.unit_words(SESSIONS, "sessions")
+    run = measures.unit_words(RUNS, "traces")
+    call = measures.unit_words(CALLS, "traces")
+    assert measures.builtin_words("signal_reasked", session)[1] == (
+        "The user sent the same request again in the session"
+    )
+    assert measures.builtin_words("signal_reasked", run)[1] == (
+        "The user sent the same request again in the run"
+    )
+    assert measures.builtin_words("frustrated_share", run)[1] == (
+        "Share of these runs where the user ended frustrated"
+    )
+    # A call is the caller's: no "user", no "session".
+    for measure_id in (
+        "resolution_rate",
+        "unresolved_rate",
+        "signal_reasked",
+        "signal_corrected",
+        "frustrated_share",
+        "satisfied_share",
+        "confused_share",
+    ):
+        hint = measures.builtin_words(measure_id, call)[1]
+        assert "user" not in hint and "session" not in hint, (measure_id, hint)
+    assert measures.builtin_words("unresolved_rate", call)[1] == (
+        "Ended without what the caller came for, or the caller hung up"
+    )
 
 
 def test_outcome_words_follow_the_unit():

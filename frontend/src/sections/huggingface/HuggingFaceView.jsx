@@ -1,4 +1,5 @@
 import {
+  Alert,
   Box,
   Skeleton,
   Stack,
@@ -44,12 +45,16 @@ import {
   GraphMLTasks,
 } from "src/utils/constant";
 import HuggingFaceDetailDrawer from "./HuggingFaceDetailDrawer";
+import { hfRequestFields } from "./hfLaunchModel";
 import CustomRowCountSlider from "src/components/custom-slider/CustomRowCountSlider";
 import PaginationBox from "src/components/custom-pagination/PaginationBox";
 import { SortIcon } from "src/components/custom-components/FilterChip";
 import FormSearchField from "src/components/FormSearchField/FormSearchField";
 import logger from "src/utils/logger";
 import { getRequestErrorMessage } from "src/utils/errorUtils";
+import { huggingFaceImportDisabled } from "src/sections/develop/importOptions";
+import { CAPABILITY, useCapabilities } from "src/hooks/useCapabilities";
+import HuggingFaceUnavailable from "./HuggingFaceUnavailable";
 
 const getDefaultValue = () => {
   return {
@@ -395,15 +400,19 @@ const HuggingFaceView = () => {
         [PropertyName.addSelectedRows]: data?.num_rows,
       });
 
+      // Import the commit the subset and split options were read from.
+      const revisionFields = hfRequestFields(loadedDataset?.data?.result);
       if (location.state) {
         createHuggingRow({
           ...data,
+          ...revisionFields,
           huggingface_dataset_name:
             huggingFaceDetail?.data?.result?.dataset?.id,
         });
       } else {
         createHuggingFaceDataset({
           ...data,
+          ...revisionFields,
           num_rows: data?.num_rows,
           huggingface_dataset_name:
             huggingFaceDetail?.data?.result?.dataset?.id,
@@ -1186,4 +1195,32 @@ const HuggingFaceView = () => {
   );
 };
 
-export default HuggingFaceView;
+const HuggingFaceEntry = () => {
+  const { data, isLoading, isError, refetch } = useCapabilities();
+  const capability = data?.features?.[CAPABILITY.HUGGING_FACE_IMPORT];
+
+  if (isLoading) {
+    return (
+      <Stack sx={{ p: 2 }} role="status">
+        <Typography>Checking Hugging Face import availability.</Typography>
+      </Stack>
+    );
+  }
+  if (isError || typeof capability?.allowed !== "boolean") {
+    return (
+      <Stack spacing={2} sx={{ p: 2 }}>
+        <Alert severity="info">
+          Could not check Hugging Face import availability.
+        </Alert>
+        <Button onClick={() => refetch()}>Try again</Button>
+      </Stack>
+    );
+  }
+  return huggingFaceImportDisabled(capability) ? (
+    <HuggingFaceUnavailable />
+  ) : (
+    <HuggingFaceView />
+  );
+};
+
+export default HuggingFaceEntry;

@@ -7,10 +7,7 @@ import { alpha } from "@mui/material/styles";
 
 import { GatewayIcon } from "../../shell/gateway-icons";
 import { GATEWAY_MONO } from "../../utils/fonts";
-import {
-  PLACEHOLDER_BASE_URL,
-  trimBaseUrl,
-} from "../../utils/snippetBaseUrl";
+import { PLACEHOLDER_BASE_URL, trimBaseUrl } from "../../utils/snippetBaseUrl";
 
 // Copy-ready ways to reach an app's tools through the gateway, in the app's
 // drawer: the gateway's MCP endpoint for an MCP client (Virtual MCP), and
@@ -65,7 +62,7 @@ export function connectorSnippets(appId, baseUrl) {
       `    params={"connector": ${id}},`,
       `    headers={"Authorization": f"Bearer {os.environ['${API_KEY_ENV}']}"},`,
       ")",
-      "for tool in response.json()[\"data\"]:",
+      'for tool in response.json()["data"]:',
       '    print(tool["full_name"])',
     ].join("\n"),
     typescript: [
@@ -156,7 +153,7 @@ export default function ConnectorSnippetPanel({
       data-testid="connector-mcp-snippets"
       sx={{ display: "flex", flexDirection: "column", gap: 1, minWidth: 0 }}
     >
-      <Typography component="h3" typography="s1" fontWeight={600}>
+      <Typography component="h3" typography="s1" fontWeight="fontWeightMedium">
         Use from code
       </Typography>
 
@@ -289,7 +286,9 @@ export default function ConnectorSnippetPanel({
             lineHeight: 1.6,
           }}
         >
-          <Box component="code" sx={{ fontFamily: GATEWAY_MONO }}>{snippets[tab]}</Box>
+          <Box component="code" sx={{ fontFamily: GATEWAY_MONO }}>
+            {snippets[tab]}
+          </Box>
         </Box>
       </Box>
 

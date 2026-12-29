@@ -74,6 +74,7 @@ def test_rl_run_tool_schemas(registry):
         "round",
         "checkpoint",
         "max_credits",
+        "harness",
     } == set(create.request["parameters"]["body"])
     trials_schema = create.input_schema["properties"]["trials"]
     assert trials_schema["minimum"] == 1

@@ -86,7 +86,7 @@ it('shows the signing secret once and forgets it when the dialog closes', async 
   expect(screen.queryByText('whsec_synthetic-secret')).not.toBeInTheDocument();
   expect(secret).toHaveClass('ph-mask');
   expect(maskReplayInput(secret.value, secret)).toBe('*'.repeat('whsec_synthetic-secret'.length));
-  expect(api.create).toHaveBeenCalledWith({ url: 'https://receiver.invalid/hook', description: '', idempotencyKey: expect.stringMatching(/^[0-9a-f-]{36}$/) });
+  expect(api.create).toHaveBeenCalledWith({ url: 'https://receiver.invalid/hook', description: '', eventTypes: ['skill.label.moved'], idempotencyKey: expect.stringMatching(/^[0-9a-f-]{36}$/) });
   fireEvent.click(screen.getByRole('button', { name: 'Done' }));
   await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
   fireEvent.click(screen.getByRole('button', { name: 'Add webhook' }));
@@ -284,4 +284,20 @@ it('maps unknown failures to a neutral message', () => {
   expect(webhookErrorMessage({ statusCode: 500 })).toBe("Couldn't save the webhook. Nothing was changed.");
   expect(webhookErrorMessage({ statusCode: 400, code: 'invalid_webhook_url' })).toMatch(/public HTTPS URL/);
   expect(webhookErrorMessage({ statusCode: 503 })).toMatch(/isn't configured/);
+});
+
+it('defaults to label moves and allows lifecycle-only subscriptions', async () => {
+  api.create.mockResolvedValue({ endpoint, secret: null, secretAvailable: false });
+  mount(paths.dashboard.skills.webhooks);
+  fireEvent.click(screen.getByRole('button', { name: 'Add webhook' }));
+  const dialog = within(screen.getByRole('dialog'));
+  fireEvent.change(dialog.getByLabelText(/Endpoint URL/), { target: { value: 'https://receiver.invalid/hook' } });
+  const moves = dialog.getByRole('checkbox', { name: 'Label moved' });
+  expect(moves).toBeChecked();
+  fireEvent.click(moves);
+  const submit = dialog.getByRole('button', { name: 'Add webhook' });
+  expect(submit).toBeDisabled();
+  fireEvent.click(dialog.getByRole('checkbox', { name: 'Version created' }));
+  fireEvent.click(submit);
+  await waitFor(() => expect(api.create).toHaveBeenCalledWith(expect.objectContaining({ eventTypes: ['skill.version.created'] })));
 });

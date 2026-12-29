@@ -41,6 +41,7 @@ import {
   useUpdateWidget,
   useDeleteWidget,
   useDeleteDashboard,
+  useExportDashboard,
   useReorderWidgets,
   useDuplicateWidget,
   useCreateWidget,
@@ -61,7 +62,9 @@ import { ShareDialog } from "src/components/share-dialog";
 import { useSnackbar } from "src/components/snackbar";
 import CustomTooltip from "src/components/tooltip/CustomTooltip";
 import WidgetChart from "./WidgetChart";
+import TopicsWidget from "./TopicsWidget";
 import SQLQueryWidget from "src/sections/projects/SQLQuery/SQLQueryWidget";
+import { HUB_TABS, hubPath } from "src/sections/insights-hub/insightsHubLinks";
 import {
   dashboardCustomDates,
   dashboardDisplayDates,
@@ -70,6 +73,13 @@ import {
 } from "./dashboardDateRange";
 import useCanEditDashboard from "./hooks/useCanEditDashboard";
 import TruncatedTooltipText from "./TruncatedTooltipText";
+import { useAuthContext } from "src/auth/hooks";
+import { PERMISSIONS, RolePermission } from "src/utils/rolePermissionMapping";
+import {
+  buildWidgetAlertCreateUrl,
+  canCreateAlertFromWidget,
+} from "./widgetAlertPrefill";
+import { downloadDashboardJson } from "./dashboardExportImport";
 import {
   DndContext,
   DragOverlay,
@@ -109,10 +119,16 @@ function computeRows(widgets) {
 const widgetEditorPath = (dashboardId, widgetId, timeQuery = "") =>
   `/dashboard/dashboards/${dashboardId}/widget/${widgetId}${timeQuery}`;
 
-const widgetEditPath = (widget, dashboardId, timeQuery) =>
-  widget.query_config?.source === "sql"
+// A Topics view (added from Insights) is changed where it came from.
+const TOPICS_SOURCE = "topics";
+
+const widgetEditPath = (widget, dashboardId, timeQuery) => {
+  if (widget.query_config?.source === TOPICS_SOURCE)
+    return hubPath(widget.query_config.project_id ?? null, HUB_TABS.TOPICS);
+  return widget.query_config?.source === "sql"
     ? `/dashboard/observe/${encodeURIComponent(widget.query_config.project_id)}/query?saved=${encodeURIComponent(widget.query_config.saved_query_id)}`
     : widgetEditorPath(dashboardId, widget.id, timeQuery);
+};
 
 const widgetPropType = PropTypes.shape({
   id: PropTypes.oneOfType([PropTypes.string, PropTypes.number]).isRequired,
@@ -499,6 +515,8 @@ function DraggableWidgetCard({
   dashboardId,
   navigate,
   onMenuOpen,
+  onCreateAlert,
+  canCreateAlerts,
   globalDateRange,
   _isDragActive,
   rowHeight,
@@ -514,6 +532,8 @@ function DraggableWidgetCard({
     disabled: isReadOnly,
   });
   const description = widget.description?.trim();
+  const canCreateAlert =
+    Boolean(canCreateAlerts) && canCreateAlertFromWidget(widget);
 
   const widgetHeight =
     rowHeight ||
@@ -600,7 +620,7 @@ function DraggableWidgetCard({
               </Typography>
 
               {/* Actions */}
-              {!isReadOnly && (
+              {(canCreateAlert || !isReadOnly) && (
                 <Stack
                   className="widget-actions"
                   direction="row"
@@ -608,28 +628,45 @@ function DraggableWidgetCard({
                   onPointerDown={(e) => e.stopPropagation()}
                   sx={{ opacity: 0, transition: "opacity 0.15s" }}
                 >
-                  <Tooltip title="Edit">
-                    <IconButton
-                      size="small"
-                      onClick={() =>
-                        navigate(widgetEditPath(widget, dashboardId, timeQuery))
-                      }
-                    >
-                      <Iconify icon="solar:pen-linear" width={14} />
-                    </IconButton>
-                  </Tooltip>
-                  <Tooltip title="More">
-                    <IconButton
-                      size="small"
-                      aria-label="Widget options"
-                      onClick={(e) => onMenuOpen(e, widget)}
-                    >
-                      <Iconify
-                        icon="solar:menu-dots-vertical-linear"
-                        width={14}
-                      />
-                    </IconButton>
-                  </Tooltip>
+                  {canCreateAlert && (
+                    <Tooltip title="Create alert">
+                      <IconButton
+                        size="small"
+                        aria-label="Create alert"
+                        onClick={() => onCreateAlert?.(widget)}
+                      >
+                        <Iconify icon="solar:bell-bing-linear" width={14} />
+                      </IconButton>
+                    </Tooltip>
+                  )}
+                  {!isReadOnly && (
+                    <>
+                      <Tooltip title="Edit">
+                        <IconButton
+                          size="small"
+                          onClick={() =>
+                            navigate(
+                              widgetEditPath(widget, dashboardId, timeQuery),
+                            )
+                          }
+                        >
+                          <Iconify icon="solar:pen-linear" width={14} />
+                        </IconButton>
+                      </Tooltip>
+                      <Tooltip title="More">
+                        <IconButton
+                          size="small"
+                          aria-label="Widget options"
+                          onClick={(e) => onMenuOpen(e, widget)}
+                        >
+                          <Iconify
+                            icon="solar:menu-dots-vertical-linear"
+                            width={14}
+                          />
+                        </IconButton>
+                      </Tooltip>
+                    </>
+                  )}
                 </Stack>
               )}
             </div>
@@ -658,7 +695,9 @@ function DraggableWidgetCard({
 
           {/* Chart */}
           <Box sx={{ flex: 1, minHeight: 0, overflow: "hidden" }}>
-            {widget.query_config?.source === "sql" ? (
+            {widget.query_config?.source === TOPICS_SOURCE ? (
+              <TopicsWidget widget={widget} />
+            ) : widget.query_config?.source === "sql" ? (
               <SQLQueryWidget
                 widget={widget}
                 dashboardId={dashboardId}
@@ -689,6 +728,8 @@ DraggableWidgetCard.propTypes = {
     .isRequired,
   navigate: PropTypes.func.isRequired,
   onMenuOpen: PropTypes.func.isRequired,
+  onCreateAlert: PropTypes.func,
+  canCreateAlerts: PropTypes.bool,
   globalDateRange: PropTypes.object,
   _isDragActive: PropTypes.bool,
   rowHeight: PropTypes.number,
@@ -762,6 +803,10 @@ export default function DashboardDetailView() {
   const { enqueueSnackbar } = useSnackbar();
 
   const { canUpdate, isReadOnly } = useCanEditDashboard();
+  const { role } = useAuthContext();
+  const canCreateAlerts = Boolean(
+    RolePermission.OBSERVABILITY[PERMISSIONS.ADD_TASKS_ALERTS][role],
+  );
 
   const {
     data: dashboard,
@@ -797,6 +842,7 @@ export default function DashboardDetailView() {
   const updateWidget = useUpdateWidget();
   const deleteWidget = useDeleteWidget();
   const deleteDashboard = useDeleteDashboard();
+  const exportDashboard = useExportDashboard();
   const reorderWidgets = useReorderWidgets();
   const duplicateWidget = useDuplicateWidget();
   const createWidget = useCreateWidget();
@@ -804,7 +850,7 @@ export default function DashboardDetailView() {
   // Global date filter — restore from URL so returning from widget editor
   // preserves the previously selected preset and, for a custom range, its
   // exact bounds.
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const [datePreset, setDatePreset] = useState(
     () => searchParams.get("timePreset") || null,
   );
@@ -813,6 +859,27 @@ export default function DashboardDetailView() {
   const [customDateRange, setCustomDateRange] = useState(() =>
     dashboardCustomDates(searchParams),
   );
+  const datePresetRef = useRef(datePreset);
+  const customDateRangeRef = useRef(customDateRange);
+  datePresetRef.current = datePreset;
+  customDateRangeRef.current = customDateRange;
+
+  const syncTimeSearchParams = (preset, range = customDateRangeRef.current) => {
+    const nextTimeParams = new URLSearchParams(
+      dashboardTimeSearch(preset, range),
+    );
+    setSearchParams?.(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        next.delete("timePreset");
+        next.delete("custom_start");
+        next.delete("custom_end");
+        nextTimeParams.forEach((value, key) => next.set(key, value));
+        return next;
+      },
+      { replace: true },
+    );
+  };
   const calendarDates = useMemo(
     () => dashboardDisplayDates(customDateRange),
     [customDateRange],
@@ -837,7 +904,9 @@ export default function DashboardDetailView() {
   useEffect(() => () => clearTimeout(presetTimerRef.current), []);
 
   const selectDatePreset = (preset) => {
+    datePresetRef.current = preset;
     setDatePreset(preset);
+    syncTimeSearchParams(preset);
     clearTimeout(presetTimerRef.current);
     presetTimerRef.current = setTimeout(
       () => setAppliedDatePreset(preset),
@@ -847,14 +916,18 @@ export default function DashboardDetailView() {
 
   const restoreSavedWindow = () => {
     clearTimeout(presetTimerRef.current);
+    datePresetRef.current = null;
     setDatePreset(null);
     setAppliedDatePreset(null);
+    syncTimeSearchParams(null);
   };
 
   const applyCustomDatePreset = () => {
     clearTimeout(presetTimerRef.current);
+    datePresetRef.current = "custom";
     setDatePreset("custom");
     setAppliedDatePreset("custom");
+    syncTimeSearchParams("custom", customDateRangeRef.current);
   };
 
   const globalDateRange = useMemo(
@@ -928,6 +1001,21 @@ export default function DashboardDetailView() {
   // The time filter only acts on widgets — hide the bar until one exists
   // (an interactive-but-inert bar on an empty dashboard reads as broken).
   const hasWidgets = widgets.length > 0;
+
+  const handleExportDashboard = useCallback(async () => {
+    if (exportDashboard.isPending || !dashboardId) return;
+    try {
+      const res = await exportDashboard.mutateAsync(dashboardId);
+      const payload = res?.data?.result;
+      if (!payload) {
+        throw new Error("Empty export payload");
+      }
+      downloadDashboardJson(payload, dashboard?.name);
+      enqueueSnackbar("Dashboard exported as JSON", { variant: "success" });
+    } catch {
+      enqueueSnackbar("Failed to export dashboard", { variant: "error" });
+    }
+  }, [dashboard?.name, dashboardId, enqueueSnackbar, exportDashboard]);
 
   const handleRefreshDashboard = useCallback(() => {
     const queryableWidgetIds = widgets
@@ -1161,9 +1249,13 @@ export default function DashboardDetailView() {
         width: w.width || 12,
       }));
 
-      reorderWidgets.mutate({ dashboardId, order: newOrder });
+      reorderWidgets.mutate({
+        dashboardId,
+        order: newOrder,
+        expectedUpdatedAt: dashboard?.updated_at,
+      });
     },
-    [dashboardId, widgets, rows, reorderWidgets],
+    [dashboardId, dashboard?.updated_at, widgets, rows, reorderWidgets],
   );
 
   const handleWidgetMenuOpen = useCallback((e, widget) => {
@@ -1171,6 +1263,14 @@ export default function DashboardDetailView() {
     setMenuAnchor(e.currentTarget);
     setMenuWidget(widget);
   }, []);
+
+  const handleCreateWidgetAlert = useCallback(
+    (widget) => {
+      if (!canCreateAlertFromWidget(widget)) return;
+      navigate(buildWidgetAlertCreateUrl(widget, dashboard));
+    },
+    [navigate, dashboard],
+  );
 
   const closeWidgetMenu = () => {
     setMenuAnchor(null);
@@ -1246,21 +1346,43 @@ export default function DashboardDetailView() {
 
   const handleWidthResize = useCallback(
     (leftId, leftWidth, rightId, rightWidth) => {
-      // Update both widgets' widths via reorder (preserves positions)
-      const newOrder = widgets.map((w) => {
-        if (w.id === leftId) return { id: w.id, width: leftWidth };
-        if (w.id === rightId) return { id: w.id, width: rightWidth };
-        return { id: w.id, width: w.width || 12 };
-      });
-      reorderWidgets.mutate({ dashboardId, order: newOrder });
+      // Patch only the two resized widgets so concurrent edits to other
+      // widgets are not overwritten from this tab's cached layout.
+      if (leftId) {
+        updateWidget.mutate({
+          dashboardId,
+          widgetId: leftId,
+          data: { width: leftWidth },
+        });
+      }
+      if (rightId && rightId !== leftId) {
+        updateWidget.mutate({
+          dashboardId,
+          widgetId: rightId,
+          data: { width: rightWidth },
+        });
+      }
     },
-    [dashboardId, widgets, reorderWidgets],
+    [dashboardId, updateWidget],
   );
+
+  const addingToRowRef = useRef(false);
+  const [isAddingRow, setIsAddingRow] = useState(false);
 
   const handleAddToRow = useCallback(
     async (rowIdx) => {
+      if (
+        addingToRowRef.current ||
+        createWidget.isPending ||
+        reorderWidgets.isPending
+      ) {
+        return;
+      }
       const row = rows[rowIdx];
       if (!row || row.length >= 4) return;
+
+      addingToRowRef.current = true;
+      setIsAddingRow(true);
 
       // Compute new widget width — redistribute evenly
       const newCount = row.length + 1;
@@ -1318,6 +1440,9 @@ export default function DashboardDetailView() {
         navigate(widgetEditorPath(dashboardId, newWidgetId, timeQuery));
       } catch (err) {
         // error handled silently
+      } finally {
+        addingToRowRef.current = false;
+        setIsAddingRow(false);
       }
     },
     [dashboardId, rows, createWidget, reorderWidgets, navigate, timeQuery],
@@ -1479,6 +1604,23 @@ export default function DashboardDetailView() {
               {isRefreshing ? "Refreshing" : "Refresh"}
             </Button>
           )}
+          <Tooltip title="Export dashboard as JSON">
+            <span>
+              <IconButton
+                size="small"
+                aria-label="Export dashboard as JSON"
+                onClick={handleExportDashboard}
+                disabled={exportDashboard.isPending}
+                sx={{ color: "text.secondary" }}
+              >
+                {exportDashboard.isPending ? (
+                  <CircularProgress size={16} color="inherit" />
+                ) : (
+                  <Iconify icon="solar:download-minimalistic-linear" width={18} />
+                )}
+              </IconButton>
+            </span>
+          </Tooltip>
           <Tooltip title="Share dashboard">
             <IconButton
               size="small"
@@ -1574,7 +1716,12 @@ export default function DashboardDetailView() {
               // Store the bounds as given, not as Dates: an unchanged
               // selection comes back with its exact wire bounds.
               if (filter?.[0] && filter?.[1]) {
-                setCustomDateRange([filter[0], filter[1]]);
+                const nextRange = [filter[0], filter[1]];
+                customDateRangeRef.current = nextRange;
+                setCustomDateRange(nextRange);
+                if (datePresetRef.current === "custom") {
+                  syncTimeSearchParams("custom", nextRange);
+                }
               }
             }}
             setDateOption={applyCustomDatePreset}
@@ -1770,11 +1917,18 @@ export default function DashboardDetailView() {
                       {/* Add-to-row button */}
                       {!activeWidget && row.length < 4 && !isReadOnly && (
                         <Tooltip title="Add widget to row" placement="left">
-                          <IconButton
-                            className="row-add-btn"
-                            size="small"
-                            onClick={() => handleAddToRow(rowIdx)}
-                            sx={{
+                          <span>
+                            <IconButton
+                              aria-label="Add widget to row"
+                              className="row-add-btn"
+                              size="small"
+                              disabled={Boolean(
+                                isAddingRow ||
+                                  createWidget.isPending ||
+                                  reorderWidgets.isPending,
+                              )}
+                              onClick={() => handleAddToRow(rowIdx)}
+                              sx={{
                               position: "absolute",
                               left: 6,
                               top: "50%",
@@ -1792,8 +1946,9 @@ export default function DashboardDetailView() {
                               },
                             }}
                           >
-                            <Iconify icon="solar:add-linear" width={13} />
-                          </IconButton>
+                              <Iconify icon="solar:add-linear" width={13} />
+                            </IconButton>
+                          </span>
                         </Tooltip>
                       )}
 
@@ -1818,6 +1973,8 @@ export default function DashboardDetailView() {
                               dashboardId={dashboardId}
                               navigate={navigate}
                               onMenuOpen={handleWidgetMenuOpen}
+                              onCreateAlert={handleCreateWidgetAlert}
+                              canCreateAlerts={canCreateAlerts}
                               globalDateRange={globalDateRange}
                               isDragActive={!!activeWidget}
                               rowHeight={rowHeight}
@@ -1917,6 +2074,21 @@ export default function DashboardDetailView() {
           </ListItemIcon>
           <ListItemText>Edit</ListItemText>
         </MenuItem>
+        {canCreateAlerts && canCreateAlertFromWidget(menuWidget) && (
+          <MenuItem
+            onClick={() => {
+              if (menuWidget) {
+                handleCreateWidgetAlert(menuWidget);
+              }
+              closeWidgetMenu();
+            }}
+          >
+            <ListItemIcon>
+              <Iconify icon="solar:bell-bing-linear" width={14} />
+            </ListItemIcon>
+            <ListItemText>Create alert</ListItemText>
+          </MenuItem>
+        )}
         <MenuItem onClick={handleDuplicateWidget}>
           <ListItemIcon>
             <Iconify icon="solar:copy-linear" width={14} />

@@ -13,10 +13,21 @@ vi.mock("@xyflow/react", () => ({
 
 vi.mock("src/components/svg-color", () => ({
   // eslint-disable-next-line react/prop-types
-  default: ({ src }) => <div data-testid="svg-color" data-src={src} />,
+  default: ({ src, sx }) => (
+    <div data-testid="svg-color" data-src={src} data-color={sx?.bgcolor} />
+  ),
+}));
+
+vi.mock("src/components/iconify", () => ({
+  // eslint-disable-next-line react/prop-types
+  default: ({ icon, sx }) => (
+    <div data-testid="iconify" data-icon={icon} data-color={sx?.color} />
+  ),
 }));
 
 import SubgraphGroupNode from "../SubgraphGroupNode";
+import { useNodeTemplateStore } from "src/sections/agent-playground/nodeKit/templateStore";
+import { AGENT_NODE } from "src/sections/agent-playground/utils/constants";
 
 const theme = createTheme({
   palette: {
@@ -74,18 +85,12 @@ describe("SubgraphGroupNode", () => {
     expect(screen.getByTestId("svg-color")).toBeInTheDocument();
   });
 
-  it("renders SvgColor with agent icon src from NODE_TYPE_CONFIG", () => {
+  it("takes the agent icon and colour from its palette entry", () => {
+    useNodeTemplateStore.setState({ templates: [], loaded: true });
     renderNode({ frontendNodeType: "agent" });
-    expect(screen.getByTestId("svg-color")).toHaveAttribute(
-      "data-src",
-      "/assets/icons/navbar/ic_agents.svg",
-    );
-  });
-
-  it("renders with fallback config for unknown frontendNodeType", () => {
-    renderNode({ frontendNodeType: "unknown_type" });
-    expect(screen.getByText("Agent 1")).toBeInTheDocument();
-    expect(screen.getByTestId("svg-color")).toBeInTheDocument();
+    const svg = screen.getByTestId("svg-color");
+    expect(svg).toHaveAttribute("data-src", AGENT_NODE.iconSrc);
+    expect(svg).toHaveAttribute("data-color", AGENT_NODE.color);
   });
 
   it("renders correctly when selected", () => {

@@ -21,11 +21,11 @@ import IntegrationsSection from "../IntegrationsSection";
 const KEY = "test-one-name-typed-key-0001";
 const CODE = "connector_mcp_turn_on_not_allowed";
 const ADMIN_LINE =
-  "You turn them on when you connect an app with a key, add a sign-in app, or save an app’s OAuth setup here. You do not need to sign in first.";
+  "Connect an app with a key, add a sign-in app or save an app’s OAuth setup to turn them on. No sign-in needed first.";
 const MEMBER_LINE =
   "Connectors are off for this organization. They turn on when an Owner or Admin connects an app.";
 const MEMBER_BANNER =
-  "An admin must turn connectors on. Connecting an app with a key, adding a sign-in app, or saving an app’s OAuth setup in the catalog turns them on.";
+  "An admin must turn connectors on. Connecting a key app, adding a sign-in app or saving an app’s OAuth setup does it.";
 const activates = (n) =>
   `This also enables ${n} saved ${n === 1 ? "server" : "servers"} in your organization's configuration.`;
 // Any wording of the switch as MCP, or a sentence in the drawer that the

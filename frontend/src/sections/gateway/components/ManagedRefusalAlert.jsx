@@ -1,10 +1,9 @@
 import React from "react";
 import PropTypes from "prop-types";
-import { Alert, AlertTitle, Link, Typography } from "@mui/material";
-
-import { RouterLink } from "src/routes/components";
+import { Alert, AlertTitle, Typography } from "@mui/material";
 
 import CopyReference from "./CopyReference";
+import PageLink from "./frame/PageLink";
 
 // A refusal never sends another request. Navigation opens an existing console
 // page; a remedy without a destination is instruction text, not a dead link.
@@ -58,9 +57,7 @@ export default function ManagedRefusalAlert({ refusal }) {
       {refusal.action && (
         <Typography typography="s2" component="div" sx={{ mt: 1 }}>
           {refusal.action.href ? (
-            <Link component={RouterLink} href={refusal.action.href}>
-              {refusal.action.label}
-            </Link>
+            <PageLink to={refusal.action.href}>{refusal.action.label}</PageLink>
           ) : (
             refusal.action.label
           )}

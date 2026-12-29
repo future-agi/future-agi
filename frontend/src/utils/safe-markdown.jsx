@@ -2,6 +2,10 @@
 import PropTypes from "prop-types";
 import { createContext, useContext } from "react";
 import ReactMarkdown from "react-markdown";
+import {
+  replayBlockPropsForUrl,
+  withoutUrlUserinfo,
+} from "src/utils/replay-block";
 
 // Shared react-markdown settings for text the app did not write itself:
 // model replies, trace and dataset values, eval explanations.
@@ -44,8 +48,12 @@ function parseUrl(value) {
   if (!trimmed) return null;
   const location = pageLocation();
   if (!location) return null;
+  const base =
+    typeof document !== "undefined" && document.baseURI
+      ? document.baseURI
+      : location.href;
   try {
-    return new URL(trimmed, location.href);
+    return new URL(trimmed, base);
   } catch {
     return null;
   }
@@ -130,11 +138,7 @@ export function safeInlineStyle(style) {
       .trim()
       .replace(/-([a-z])/g, (_, letter) => letter.toUpperCase());
     const value = String(rawValue ?? "").trim();
-    if (
-      STYLE_KEYS.includes(key) &&
-      value &&
-      !BLOCKED_STYLE_VALUE.test(value)
-    ) {
+    if (STYLE_KEYS.includes(key) && value && !BLOCKED_STYLE_VALUE.test(value)) {
       kept[key] = value;
     }
   });
@@ -145,14 +149,38 @@ export function safeInlineStyle(style) {
 // <a>: nested links are invalid HTML and the inner one would take the click.
 export const InsideLinkContext = createContext(false);
 
-function SafeLink({ node, href, target, rel, ping, children, ...rest }) {
+// A title that names a URL (any scheme, protocol-relative, or either form
+// percent-encoded): click breadcrumbs keep an element's title.
+const URL_IN_TITLE = /\/\/|%2f%2f|\b[a-z][a-z0-9+.-]*:\S/i;
+
+// True for a link that leaves the app: it resolves to another origin than
+// the page (mailto: included), or does not resolve.
+function isExternalLink(href) {
+  const url = parseUrl(href);
+  const location = pageLocation();
+  return !url || !location || url.origin !== location.origin;
+}
+
+// The title a rendered link keeps. Click breadcrumbs keep an element's
+// title, and an author can put anything in it (a URL in any encoding), so an
+// external link never keeps one; a same-origin link keeps one that names no
+// URL.
+function safeLinkTitle(href, title) {
+  if (typeof title !== "string" || isExternalLink(href)) return undefined;
+  return URL_IN_TITLE.test(title) ? undefined : title;
+}
+
+function SafeLink({ node, href, target, rel, ping, title, children, ...rest }) {
   if (!isAllowedLinkHref(href)) return <span>{children}</span>;
   // In-page anchors (e.g. GFM footnotes) stay in the same tab.
   const inPage = href.trim().startsWith("#");
+  const replayProps = replayBlockPropsForUrl(href, rest.className);
   return (
     <a
       {...rest}
-      href={href}
+      {...replayProps}
+      title={safeLinkTitle(href, title)}
+      href={withoutUrlUserinfo(href)}
       target={inPage ? undefined : "_blank"}
       rel="noopener noreferrer nofollow"
     >
@@ -169,40 +197,45 @@ SafeLink.propTypes = {
   target: PropTypes.string,
   rel: PropTypes.string,
   ping: PropTypes.string,
+  title: PropTypes.string,
   children: PropTypes.node,
 };
 
 function SafeImage({ src, alt, title, width, height, className }) {
   const insideLink = useContext(InsideLinkContext);
   if (isAllowedImageSrc(src)) {
+    const replayProps = replayBlockPropsForUrl(src, className);
     return (
       <img
-        src={src}
+        {...replayProps}
+        className={replayProps ? replayProps.className : className}
+        src={withoutUrlUserinfo(src)}
         alt={alt ?? ""}
         title={title}
         width={width}
         height={height}
-        className={className}
         loading="lazy"
       />
     );
   }
   // Inside a link, show text only so the outer link keeps the click.
   if (insideLink) {
-    const text = alt || (isWebUrl(src) ? src.trim() : "");
+    const text = alt || (isWebUrl(src) ? withoutUrlUserinfo(src.trim()) : "");
     return text ? <span>{text}</span> : null;
   }
-  // Show the image as a link: the browser fetches nothing until a click.
+  // Show the image as a link: the browser fetches nothing until a click. The
+  // URL is not copied into title, which click breadcrumbs keep.
   if (isWebUrl(src)) {
+    const href = withoutUrlUserinfo(src.trim());
     return (
       <a
-        href={src.trim()}
-        title={src}
+        {...replayBlockPropsForUrl(src)}
+        href={href}
         target="_blank"
         rel="noopener noreferrer nofollow"
         data-markdown-image-link=""
       >
-        {alt || src}
+        {alt || href}
       </a>
     );
   }

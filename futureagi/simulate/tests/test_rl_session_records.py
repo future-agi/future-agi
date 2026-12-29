@@ -680,6 +680,7 @@ class TestRlAccessScreen:
         body = read()
         assert body["rl_available"] is True
         assert body["reason"] is None
+        assert body["unavailable_reason"] is None
         serializer = RlAccessResponseSerializer(data=body)
         assert serializer.is_valid(), serializer.errors
         assert set(serializer.validated_data["lock"]) >= {
@@ -698,6 +699,7 @@ class TestRlAccessScreen:
         voice = read()
         assert voice["rl_available"] is False
         assert voice["reason"] == rl_sessions._VOICE_RL_REFUSAL
+        assert voice["unavailable_reason"] == "voice"
         monkeypatch.undo()
 
         # Computer-use / live-site environment refused with cua_rl_refusal reason.
@@ -712,6 +714,16 @@ class TestRlAccessScreen:
         cua = read()
         assert cua["rl_available"] is False
         assert cua["reason"] == cua_msg
+        assert cua["unavailable_reason"] == "live_site"
+        monkeypatch.undo()
+        monkeypatch.setattr(
+            rl_sessions.rl_built,
+            "cua_rl_refusal",
+            lambda _env: HostedHarnessError(
+                "environment_cua_uncertified", "not certified", status_code=409
+            ),
+        )
+        assert read()["unavailable_reason"] == "cua_uncertified"
         monkeypatch.undo()
 
         # Built (TREE_V1) lock refusal surfaced, matching _built_locks/_built_playable.
@@ -737,9 +749,41 @@ class TestRlAccessScreen:
         unbuilt = read()
         assert unbuilt["rl_available"] is False
         assert unbuilt["reason"] == not_built.message
+        assert unbuilt["unavailable_reason"] == "not_built"
         # Second read hits cache instead of calling rl_built.refusal again.
-        assert read()["rl_available"] is False
+        assert read()["unavailable_reason"] == "not_built"
         assert calls == 1
+        cache.clear()
+        compose = HostedHarnessError(
+            "environment_compose_unsupported", "a compose app", status_code=422
+        )
+        monkeypatch.setattr(rl_sessions.rl_built, "refusal", lambda _lock: compose)
+        assert read()["unavailable_reason"] == "compose_unsupported"
+        assert RlAccessResponseSerializer(data=read()).is_valid()
+        # A refusal the tab has no code for is "other", never its raw code.
+        cache.clear()
+        unknown = HostedHarnessError("pair_validating", "validating", status_code=409)
+        monkeypatch.setattr(rl_sessions.rl_built, "refusal", lambda _lock: unknown)
+        assert read()["unavailable_reason"] == "other"
+        assert RlAccessResponseSerializer(data=read()).is_valid()
+        # Every code the tab can return is one the contract lists, and every refusal a
+        # lock can be given has a code of its own.
+        import inspect
+        import re
+
+        listed = set(RlAccessResponseSerializer().fields["unavailable_reason"].choices)
+        assert {
+            *rl_sessions._UNAVAILABLE_REASONS.values(),
+            "voice",
+            "not_locked",
+            "other",
+        } == listed
+        raised = set(
+            re.findall(
+                r'"(environment_[a-z_]+)"', inspect.getsource(rl_sessions.rl_built)
+            )
+        ) - {"environment_unavailable"}
+        assert raised and raised <= set(rl_sessions._UNAVAILABLE_REASONS)
         # Retryable refusal and unexpected storage error are skipped on rl-access GET.
         cache.clear()
         transient = HostedHarnessError(
@@ -765,6 +809,8 @@ class TestRlAccessScreen:
         assert no_lock["lock"] is None
         assert no_lock["rl_available"] is False
         assert no_lock["reason"] == rl_sessions._UNLOCKED_RL_REFUSAL
+        assert no_lock["unavailable_reason"] == "not_locked"
+        assert RlAccessResponseSerializer(data=no_lock).is_valid()
 
         # Nullable serializer contracts accept null values.
         unlocked = RlAccessResponseSerializer(
@@ -777,11 +823,16 @@ class TestRlAccessScreen:
                 "environment_name": "env",
                 "active_lock": None,
                 "run": None,
+                "environment_run_count": 0,
             }
         )
         assert ws_row.is_valid(), ws_row.errors
         cmp_train = RlUiCompareTrainingSerializer(
-            data={"delta": None, "verdict": "not enough to tell"}
+            data={
+                "delta": None,
+                "verdict": "not enough to tell",
+                "verdict_reason": "too_few_scored",
+            }
         )
         assert cmp_train.is_valid(), cmp_train.errors
         cmp_head = RlUiCompareHeadlineSerializer(
@@ -789,8 +840,13 @@ class TestRlAccessScreen:
                 "basis": "training",
                 "baseline": "first",
                 "delta": None,
-                "verdict": "no_held_out",
-                "training": {"delta": None, "verdict": "not enough to tell"},
+                "verdict": None,
+                "verdict_reason": "reward_versions_differ",
+                "training": {
+                    "delta": None,
+                    "verdict": None,
+                    "verdict_reason": "reward_versions_differ",
+                },
             }
         )
         assert cmp_head.is_valid(), cmp_head.errors
@@ -1002,14 +1058,10 @@ class TestWeightedRewardRecords:
         assert view["grading"]["weighted_reward"] == block
 
     def test_record_call_logs_warning_when_opted_in_weighted_reward_unavailable(
-        self, lock, monkeypatch
+        self, lock
     ):
-        warnings = []
-        monkeypatch.setattr(
-            rl_sessions.logger,
-            "warning",
-            lambda event, **kw: warnings.append((event, kw)),
-        )
+        from structlog.testing import capture_logs
+
         session = self._session(lock, weighted_reward=rl_sessions.WEIGHTED_REWARD_V1)
         answer = self._finished_answer(
             {
@@ -1018,18 +1070,51 @@ class TestWeightedRewardRecords:
                 "reason": "computation_failed",
             }
         )
-        rl_sessions.record_call(
-            session.id,
-            b'{"name": "end_conversation"}',
-            _sse(("end", json.dumps(answer))),
-        )
-        assert (
-            "rl_weighted_reward_unavailable",
+        with capture_logs() as logs:
+            rl_sessions.record_call(
+                session.id,
+                b'{"name": "end_conversation"}',
+                _sse(("end", json.dumps(answer))),
+            )
+        matching = [
+            entry
+            for entry in logs
+            if entry.get("event") == "rl_weighted_reward_unavailable"
+            and entry.get("log_level") == "warning"
+        ]
+        assert matching == [
             {
+                "event": "rl_weighted_reward_unavailable",
+                "log_level": "warning",
                 "session_id": str(session.id),
                 "reason": "computation_failed",
-            },
-        ) in warnings
+            }
+        ]
+
+    def test_record_call_does_not_warn_when_weighted_reward_reason_is_ungraded(
+        self, lock
+    ):
+        from structlog.testing import capture_logs
+
+        session = self._session(lock, weighted_reward=rl_sessions.WEIGHTED_REWARD_V1)
+        answer = self._finished_answer(
+            {
+                "definition": rl_sessions.WEIGHTED_REWARD_V1,
+                "value": None,
+                "reason": "ungraded",
+            }
+        )
+        with capture_logs() as logs:
+            rl_sessions.record_call(
+                session.id,
+                b'{"name": "end_conversation"}',
+                _sse(("end", json.dumps(answer))),
+            )
+        assert not [
+            entry
+            for entry in logs
+            if entry.get("event") == "rl_weighted_reward_unavailable"
+        ]
 
     def test_record_call_strips_subgoal_role_weight_reason_for_ready_locks(
         self, lock, monkeypatch

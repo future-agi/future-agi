@@ -1,13 +1,22 @@
-import React, { useEffect, useId, useMemo, useRef, useState } from "react";
+import React, {
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import PropTypes from "prop-types";
 import {
   Alert,
+  AlertTitle,
   Autocomplete,
   Box,
   Button,
   Chip,
   Divider,
   InputAdornment,
+  ListSubheader,
   Radio,
   Skeleton,
   Stack,
@@ -20,6 +29,9 @@ import { LoadingButton } from "@mui/lab";
 import { useQuery } from "@tanstack/react-query";
 import { enqueueSnackbar } from "notistack";
 import { GatewayEmptyState } from "../components/frame";
+import { groupHeadingSx } from "../components/groupHeadingSx";
+import ConfirmDialog from "../components/ConfirmDialog";
+import { useUnsavedNavigationGuard } from "../connectors/hooks/useConnectorNavigationGuard";
 import { gatewayAdminWhere } from "../constants/gatewayAdmin";
 import {
   useGatewayConfig,
@@ -296,6 +308,8 @@ const AutoRoutingTab = ({
   const inputError = capError(draft.maxInput);
   const outputError = capError(draft.maxOutput);
   const dirty = !draftsEqual(draft, saved);
+  const handleDiscard = useCallback(() => setDraft(saved), [saved]);
+  const navGuard = useUnsavedNavigationGuard(dirty, handleDiscard);
   const managedOffered = Boolean(managedStatus?.available);
   const managedOff = managedOffered && !managedStatus?.enabled;
 
@@ -365,18 +379,17 @@ const AutoRoutingTab = ({
             severity="warning"
             action={
               <Button
+                variant="outlined"
                 color="inherit"
                 size="small"
                 disabled={disabled || dirty || !receiptMatches}
                 onClick={() => submitPatch(applyReceipt.auto)}
               >
-                Try applying again
+                Try again
               </Button>
             }
           >
-            <Typography typography="s2" fontWeight={600}>
-              {applyReceipt.warning}
-            </Typography>
+            <AlertTitle>{applyReceipt.warning}</AlertTitle>
             {dirty
               ? "Save or discard your edits before trying the stored change again."
               : !receiptMatches
@@ -451,21 +464,22 @@ const AutoRoutingTab = ({
             action={
               !providers.isLoading && (
                 <Button
+                  variant="outlined"
                   color="inherit"
                   size="small"
                   disabled={providers.isFetching}
                   onClick={() => providers.refetch()}
                 >
-                  Try loading providers again
+                  Try again
                 </Button>
               )
             }
           >
-            <Typography typography="s2" fontWeight={600}>
+            <AlertTitle>
               {providers.error
                 ? "Could not verify your provider models."
                 : "Checking provider models."}
-            </Typography>
+            </AlertTitle>
             Saved candidates are kept. An unverified provider read does not mean
             a model is no longer offered.
             {providerList != null &&
@@ -480,6 +494,18 @@ const AutoRoutingTab = ({
           value={draft.candidates}
           onChange={(_, value) => update("candidates", value)}
           groupBy={groupOf}
+          componentsProps={{ paper: { sx: { pt: 0 } } }}
+          ListboxProps={{ sx: { mx: "-4px", px: "4px" } }}
+          renderGroup={({ key, group, children }) => (
+            <li key={key}>
+              <ListSubheader component="div" sx={groupHeadingSx}>
+                {group}
+              </ListSubheader>
+              <Box component="ul" sx={{ p: 0 }}>
+                {children}
+              </Box>
+            </li>
+          )}
           disabled={disabled}
           renderOption={(props, id) => {
             const m = catalogById.get(id);
@@ -677,6 +703,16 @@ const AutoRoutingTab = ({
           Save changes
         </LoadingButton>
       </Box>
+      <ConfirmDialog
+        open={navGuard.open}
+        onClose={navGuard.keepEditing}
+        onConfirm={navGuard.discard}
+        title="Discard unsaved auto routing changes?"
+        message="You have unsaved changes to auto routing. Leaving this page will discard them."
+        cancelLabel="Keep editing"
+        confirmLabel="Discard changes"
+        confirmColor="error"
+      />
     </AutoSection>
   );
 };

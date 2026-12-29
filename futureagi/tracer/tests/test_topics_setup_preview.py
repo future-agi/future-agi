@@ -150,6 +150,7 @@ def test_a_preview_starts_with_the_projects_scope_and_reads_as_running(
     assert running.json()["result"] == {
         "status": "running",
         "kind": "setup",
+        "judged": False,
         "daily": [],
         "first_finding": None,
         "population": None,
@@ -178,6 +179,70 @@ def test_a_preview_reads_the_scope_it_is_given(auth_client, observe_project, sta
     assert [item["column_id"] for item in asked.scope_filters] == ["status"]
     # A preview saves no settings.
     assert not TopicConfig.objects.exists()
+
+
+PRODUCTION = {
+    "column_id": "deployment.environment",
+    "filter_config": {
+        "filter_type": "text",
+        "filter_op": "equals",
+        "filter_value": "production",
+        "col_type": "SPAN_ATTRIBUTE",
+    },
+}
+
+
+def test_a_preview_reads_only_the_saved_environment(
+    auth_client, observe_project, started
+):
+    TopicConfig.objects.create(
+        project=observe_project, scope_filters=[ERRORED], environment="production"
+    )
+
+    response = start(auth_client, observe_project)
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    preview_id = response.json()["result"]["preview_id"]
+    (asked,) = started
+    # The sample, and the counts read from the stored entry, both carry it.
+    assert asked.scope_filters == [ERRORED, PRODUCTION]
+    entry = setup_preview.get(preview_id)
+    assert entry["scope_filters"] == [ERRORED, PRODUCTION]
+    assert entry["environment"] == "production"
+
+
+def test_a_scope_given_with_the_request_keeps_the_saved_environment(
+    auth_client, observe_project, started
+):
+    TopicConfig.objects.create(project=observe_project, environment="production")
+
+    response = start(auth_client, observe_project, scope_filters=[ERRORED])
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    (asked,) = started
+    assert [item["column_id"] for item in asked.scope_filters] == [
+        "status",
+        "deployment.environment",
+    ]
+    assert asked.scope_filters[-1] == PRODUCTION
+
+
+def test_a_new_environment_starts_a_new_preview(auth_client, observe_project, started):
+    config = TopicConfig.objects.create(project=observe_project)
+    every = start(auth_client, observe_project).json()["result"]["preview_id"]
+
+    config.environment = "production"
+    config.save(update_fields=["environment"])
+    production = start(auth_client, observe_project).json()["result"]["preview_id"]
+    again = start(auth_client, observe_project).json()["result"]["preview_id"]
+
+    assert production != every
+    # Unchanged, the same preview is found again.
+    assert again == production
+    assert len(started) == 2
+    assert setup_preview.get(every)["environment"] == ""
+    assert setup_preview.get(production)["environment"] == "production"
+    assert started[1].scope_filters == [PRODUCTION]
 
 
 @pytest.mark.parametrize(
@@ -236,8 +301,11 @@ def test_a_done_preview_shows_its_topics_and_keeps_no_session_text(
     assert response.json()["result"] == {
         "status": "done",
         "kind": "setup",
+        # A project with no settings yet is read without a model: nothing in
+        # the preview says how a session ended.
+        "judged": False,
         "daily": [],
-        "first_finding": setup_preview.first_finding(setup_preview.get(preview_id)),
+        "first_finding": None,
         "population": 52_000,
         "sampled": 500,
         "topics": [
@@ -299,6 +367,109 @@ def test_a_failed_preview_shows_a_fixed_reason_and_leaves_topics_off(
     config = TopicConfig.objects.get(project=observe_project)
     assert config.status == TopicConfigStatus.OFF and config.enabled is False
     assert config.coverage_rate == 0.5
+
+
+@pytest.mark.requires_ee
+def test_a_preview_with_no_model_to_read_it_fails_at_once(
+    auth_client, observe_project, started, monkeypatch
+):
+    """Read with a model this install can never reach (the managed models
+    with no license key): the preview fails at once with the reason and its
+    code, and no workflow starts. Basic reading needs no model."""
+    from ee.agenthub.insights import llm
+
+    monkeypatch.setattr(
+        llm,
+        "setup_refusal",
+        lambda: llm.InsightModelSetupError("needs a license", llm.LICENSE),
+    )
+    config = TopicConfig.objects.create(project=observe_project)
+
+    response = start(auth_client, observe_project)
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    assert started == []
+    preview_id = response.json()["result"]["preview_id"]
+    result = read(auth_client, preview_id).json()["result"]
+    assert result["status"] == "failed"
+    assert result["error_code"] == "no_model"
+    assert result["error"] == setup_preview.FAILURES["no_model"]
+
+    config.basic_only = True
+    config.save()
+    assert start(auth_client, observe_project).status_code == status.HTTP_200_OK
+    assert len(started) == 1
+
+
+@pytest.mark.requires_ee
+def test_models_that_refuse_this_install_end_the_preview_without_a_retry(
+    auth_client, observe_project, started
+):
+    from temporalio.exceptions import ApplicationError
+
+    from ee.agenthub.insights.llm import LICENSE, InsightModelSetupError
+    from tfc.temporal.topics.activities import run_preview
+
+    TopicConfig.objects.create(project=observe_project)
+    start(auth_client, observe_project)
+    refused = discovering(error=InsightModelSetupError("needs a license", LICENSE))
+
+    with pytest.raises(ApplicationError) as raised:
+        run_preview(started[0], refused)
+
+    assert raised.value.details == ("no_model",)
+    assert raised.value.non_retryable is True
+
+
+# ─── New grouping's picks ────────────────────────────────────────────────────
+def test_new_grouping_picks_count_the_languages_and_what_previews_found(
+    observe_project, organization
+):
+    """The languages users wrote in (one with 1% of the units and 3 of them
+    is a group), and each grouping previewed lately, by its question, with
+    the groups (not Other) its sample found."""
+    from datetime import timedelta
+
+    from django.utils import timezone
+
+    from tracer.tests.test_topics_map_1_read import fact
+
+    now = timezone.now()
+    for i, language in enumerate(["en"] * 10 + ["de"] * 5 + ["es"] + [""] * 3):
+        fact(observe_project, f"u{i}", now - timedelta(days=1), language=language)
+    window = (now - timedelta(days=7), now)
+
+    picks = setup_preview.found_groupings(observe_project, "sessions", window)
+
+    assert picks == [
+        {"key": "language", "question": "", "groups": 2, "source": "readings"}
+    ]
+    preview_id = setup_preview.start(
+        organization_id=organization.id,
+        project_id=observe_project.id,
+        kind=setup_preview.LENS,
+        question="Which  product area is it about?",
+    )
+    found = {
+        "population": 100,
+        "sampled": 50,
+        "topics": [
+            {"lens": "preview", "name": name, "sessions": 10}
+            for name in ("Billing", "Shipping", "Other")
+        ],
+    }
+    setup_preview.finish(preview_id, found, sessions_per_month=None)
+
+    picks = setup_preview.found_groupings(observe_project, "sessions", window)
+
+    assert picks[1:] == [
+        {
+            "key": "",
+            "question": "which product area is it about",
+            "groups": 2,
+            "source": "preview",
+        }
+    ]
 
 
 def test_an_unknown_code_reads_as_a_failed_preview(auth_client, observe_project):

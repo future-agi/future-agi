@@ -319,7 +319,7 @@ describe("MCP errors stay errors", () => {
     await screen.findByText(UNREACHABLE_TITLE);
 
     for (const name of ["Servers", "Tools"]) {
-      const tile = await screen.findByRole("group", { name });
+      const tile = await screen.findByTestId(`mcp-kpi-${name}`);
       expect(within(tile).getByText("Unknown")).toBeInTheDocument();
       expect(tile).toHaveTextContent("Refresh needed");
     }

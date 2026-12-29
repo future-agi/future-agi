@@ -1,12 +1,6 @@
-import React, { useState, useEffect } from "react";
+import React, { useCallback, useState, useEffect } from "react";
 import PropTypes from "prop-types";
-import {
-  Typography,
-  Box,
-  Stack,
-  MenuItem,
-  Autocomplete,
-} from "@mui/material";
+import { Typography, Box, Stack, MenuItem, Autocomplete } from "@mui/material";
 import DsSection from "src/components/section";
 import {
   AdminButton as Button,
@@ -24,7 +18,10 @@ import {
 } from "../fallbacks/fallbackSwitches";
 import { useOrgConfig, useCreateOrgConfig } from "./hooks/useOrgConfig";
 import OrgConfigEditor from "../../gateway/settings/OrgConfigEditor";
+import ConfirmDialog from "../components/ConfirmDialog";
 import GatewayAdminOnly from "../components/GatewayAdminOnly";
+import { useUnsavedNavigationGuard } from "../connectors/hooks/useConnectorNavigationGuard";
+import { InfoHint } from "../components/frame";
 import { useGatewayAdmin } from "../hooks/useGatewayAdmin";
 import { PROVIDER_LOCK_FAILOVER_NOTE } from "../constants/routing";
 
@@ -46,6 +43,7 @@ const StatusCodeList = ({
     <Autocomplete
       multiple
       freeSolo
+      disableCloseOnSelect
       options={STATUS_CODE_OPTIONS}
       value={value}
       onChange={(_, val) => onChange(val)}
@@ -121,7 +119,8 @@ const RoutingConfigView = ({ config, gatewayId }) => {
     });
   };
 
-  useEffect(() => {
+  // Every field as it is stored.
+  const reset = useCallback(() => {
     setStrategy(routingStrategyChoice(routing));
     setStrategyDirty(false);
     setFailoverEnabled(failover?.enabled ?? false);
@@ -134,6 +133,8 @@ const RoutingConfigView = ({ config, gatewayId }) => {
     setRetryDirty(false);
     setDirty(false);
   }, [config]);
+  useEffect(reset, [reset]);
+  const navGuard = useUnsavedNavigationGuard(dirty, reset);
 
   const handleChange = (setter) => (value) => {
     setter(value);
@@ -186,11 +187,7 @@ const RoutingConfigView = ({ config, gatewayId }) => {
           enqueueSnackbar("Routing config updated", { variant: "success" });
           setDirty(false);
         },
-        onError: () => {
-          enqueueSnackbar("Failed to update routing config", {
-            variant: "error",
-          });
-        },
+        // useUpdateConfig toasts a failed save with the server's reason.
       },
     );
   };
@@ -255,7 +252,7 @@ const RoutingConfigView = ({ config, gatewayId }) => {
             <StatusCodeList
               testId="routing-failover-codes"
               label="Failover on status codes"
-              helper="Failures with these codes move a request to another of your providers that serves the model, and down its model fallback chain. Empty: 429, 500, 502, 503 and 504."
+              helper="Failures with these codes move a request to another of your providers, then down the model's fallback chain. Empty: 401 to 404, 429, 500, 502, 503 and 504."
               value={failoverCodes}
               onChange={handleChange(setFailoverCodes)}
               disabled={!canEdit || !failoverEnabled}
@@ -312,22 +309,6 @@ const RoutingConfigView = ({ config, gatewayId }) => {
         <InfoLine label="Enabled" value={rateLimit?.enabled ? "Yes" : "No"} />
       </Section>
 
-      {/* Save */}
-      {dirty && (
-        <Box display="flex" justifyContent="flex-end">
-          <GatewayAdminOnly allowed={canEdit}>
-            <Button
-              variant="contained"
-              color="primary"
-              onClick={handleSave}
-              disabled={updateConfig.isPending || !canEdit}
-            >
-              {updateConfig.isPending ? "Saving..." : "Save routing config"}
-            </Button>
-          </GatewayAdminOnly>
-        </Box>
-      )}
-
       {/* Advanced routing (per-org config) */}
       <Section
         title="Advanced routing"
@@ -345,10 +326,12 @@ const RoutingConfigView = ({ config, gatewayId }) => {
         }
       >
         <Typography typography="s1" color="text.secondary" mb={1.5}>
-          Per-organization routing features: complexity-based routing, adaptive
-          routing and provider locking. Scheduled completions, model access
-          groups and traffic mirroring do not run on this gateway: a new or
-          changed value is refused when saved.
+          Complexity-based routing, adaptive routing and provider locking for
+          your organization.
+          <InfoHint
+            label="About unsupported routing features"
+            title="Scheduled completions, model access groups and traffic mirroring do not run on this gateway: a new or changed value is refused when saved."
+          />
         </Typography>
         <Stack spacing={1}>
           <InfoLine
@@ -370,6 +353,63 @@ const RoutingConfigView = ({ config, gatewayId }) => {
         </Stack>
       </Section>
 
+      {/* The form is longer than most windows, so its save bar stays in view,
+          as on Fallbacks. */}
+      {dirty && (
+        <DsSection
+          variant="panel"
+          data-testid="routing-save-bar"
+          sx={{
+            position: "sticky",
+            bottom: 16,
+            borderColor: "primary.main",
+            zIndex: 1,
+          }}
+        >
+          <Stack
+            direction={{ xs: "column", sm: "row" }}
+            justifyContent="space-between"
+            alignItems={{ xs: "stretch", sm: "center" }}
+            gap={1}
+          >
+            <Typography typography="s1" fontWeight={500} aria-live="polite">
+              You have unsaved changes. The gateway routes as before until you
+              save.
+            </Typography>
+            <Stack direction="row" spacing={1} justifyContent="flex-end">
+              <Button
+                variant="outlined"
+                color="inherit"
+                onClick={reset}
+                disabled={updateConfig.isPending}
+              >
+                Discard
+              </Button>
+              <GatewayAdminOnly allowed={canEdit}>
+                <Button
+                  variant="contained"
+                  color="primary"
+                  onClick={handleSave}
+                  disabled={updateConfig.isPending || !canEdit}
+                >
+                  {updateConfig.isPending ? "Saving..." : "Save routing config"}
+                </Button>
+              </GatewayAdminOnly>
+            </Stack>
+          </Stack>
+        </DsSection>
+      )}
+      <ConfirmDialog
+        open={navGuard.open}
+        onClose={navGuard.keepEditing}
+        onConfirm={navGuard.discard}
+        title="Discard unsaved routing changes?"
+        message="You have unsaved changes to your routing settings. Leaving this page will discard them."
+        cancelLabel="Keep editing"
+        confirmLabel="Discard changes"
+        confirmColor="error"
+      />
+
       {/* Org Config Editor Dialog — opens to Routing tab */}
       <OrgConfigEditor
         open={editorOpen}
@@ -385,11 +425,7 @@ const RoutingConfigView = ({ config, gatewayId }) => {
 
 // A titled card on the gateway page surface.
 const Section = ({ title, action, testId, children }) => (
-  <DsSection
-    variant="panel"
-    component="section"
-    data-testid={testId}
-  >
+  <DsSection variant="panel" component="section" data-testid={testId}>
     <Stack
       direction="row"
       alignItems="center"

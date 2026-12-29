@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -76,6 +77,13 @@ func (r *requestSnapshots) put(snap *orgSnapshot) *orgSnapshot {
 	}
 	r.snaps = append(r.snaps, snap)
 	return snap
+}
+
+// HasNoKeyPolicy answers for models.RequestContext.KeyHasNoPolicy: whether the request
+// holds a complete snapshot of orgID in which no policy names keyID.
+func (r *requestSnapshots) HasNoKeyPolicy(orgID, keyID string) bool {
+	snap := r.get(orgID)
+	return snap != nil && !snap.incomplete && len(snap.guardrailConfig().KeyPoliciesFor(keyID)) == 0
 }
 
 // pinRequiredSnapshot keeps a pending inspection on the revision that
@@ -492,6 +500,11 @@ func (p *GuardrailPlugin) buildOrgSnapshot(orgID string, revision uint64, cfg *t
 		if p.engine != nil && p.engine.HasRule(name) {
 			continue
 		}
+		if math.IsNaN(check.ConfidenceThreshold) || math.IsInf(check.ConfidenceThreshold, 0) || check.ConfidenceThreshold < 0 || check.ConfidenceThreshold > 1 {
+			failed = append(failed, name)
+			snap.checks[name] = unbuiltOrgCheck{name: name}
+			continue
+		}
 		g, err := p.buildOrgCheck(orgID, name, check)
 		if err != nil {
 			failed = append(failed, name)
@@ -550,7 +563,10 @@ func (p *GuardrailPlugin) buildDynamicCheck(orgID, name string, cfg map[string]i
 // unbuiltOrgCheck stands in for a check whose factory failed, in a first
 // snapshot that has no published revision to fall back to. It fails as an
 // unavailable check, so the org's fail_open setting decides the request.
-type unbuiltOrgCheck struct{ name string }
+type unbuiltOrgCheck struct {
+	redactStandIn
+	name string
+}
 
 func (c unbuiltOrgCheck) Name() string { return c.name }
 func (c unbuiltOrgCheck) Stage() Stage { return StagePre }

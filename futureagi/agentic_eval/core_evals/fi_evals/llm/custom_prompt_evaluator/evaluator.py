@@ -1,6 +1,7 @@
 import hashlib
 import json
 import math
+import threading
 import time
 from typing import Any
 
@@ -60,17 +61,42 @@ SPACED_FIELD_POSITION_MESSAGE = (
 )
 
 
+_TEMPLATE_FALLBACK_LOG_INTERVAL_SECONDS = 300.0
+_TEMPLATE_FALLBACK_LOG_MAX_KEYS = 4096
+_TEMPLATE_FALLBACK_LOG_LOCK = threading.Lock()
+_TEMPLATE_FALLBACK_LOGGED_AT: dict[tuple[str, str, str], float] = {}
+
+
+def _reset_template_fallback_log_state() -> None:
+    """Clear the per-template fallback warning rate-limit state (for tests)."""
+    with _TEMPLATE_FALLBACK_LOG_LOCK:
+        _TEMPLATE_FALLBACK_LOGGED_AT.clear()
+
+
 def _log_template_fallback(template_str: str, part: str, reason: str) -> None:
-    """Log one ``judge_template_fallback`` warning for a template Jinja did not render.
+    """Log one ``judge_template_fallback`` warning per template per interval.
 
     Only a digest of the template, the part and a fixed reason are logged:
     template text and field values never belong in this event.
     """
+    digest = hashlib.sha256(template_str.encode("utf-8", "surrogatepass")).hexdigest()[
+        :16
+    ]
+    key = (digest, part, reason)
+    now = time.monotonic()
+    with _TEMPLATE_FALLBACK_LOG_LOCK:
+        last_logged = _TEMPLATE_FALLBACK_LOGGED_AT.get(key)
+        if (
+            last_logged is not None
+            and now - last_logged < _TEMPLATE_FALLBACK_LOG_INTERVAL_SECONDS
+        ):
+            return
+        if len(_TEMPLATE_FALLBACK_LOGGED_AT) >= _TEMPLATE_FALLBACK_LOG_MAX_KEYS:
+            _TEMPLATE_FALLBACK_LOGGED_AT.clear()
+        _TEMPLATE_FALLBACK_LOGGED_AT[key] = now
     logger.warning(
         "judge_template_fallback",
-        template_digest=hashlib.sha256(
-            template_str.encode("utf-8", "surrogatepass")
-        ).hexdigest()[:16],
+        template_digest=digest,
         template_part=part,
         reason=reason,
     )

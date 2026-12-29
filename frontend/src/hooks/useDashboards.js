@@ -7,8 +7,9 @@ import {
 } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import axios, { endpoints, readQuery } from "src/utils/axios";
+import { apiPath } from "src/api/contracts/api-surface";
 import { getFilterValueReadState } from "src/utils/queryReadState";
-import { accumulateUniqueListContinuations } from "src/sections/projects/LLMTracing/listCursorPagination";
+import { accumulateUniqueListContinuations } from "src/utils/listCursorPagination";
 import { truncateUtf8String } from "src/api/contracts/filter-contract";
 import {
   ANALYTICS_REQUEST_TIMEOUT_MS,
@@ -62,6 +63,7 @@ const DASHBOARD_KEYS = {
     role,
     pageSize,
     cacheScopeKey,
+    dashboardQuery,
   ) => [
     ...DASHBOARD_KEYS.all,
     "property-catalog-current-v2",
@@ -74,6 +76,7 @@ const DASHBOARD_KEYS = {
     role || "",
     pageSize,
     cacheScopeKey || "",
+    Boolean(dashboardQuery),
   ],
 };
 
@@ -467,6 +470,24 @@ export function useDeleteDashboard() {
   });
 }
 
+export function useExportDashboard() {
+  return useMutation({
+    mutationFn: (id) =>
+      axios.get(apiPath("/tracer/dashboard/{id}/export/", { id })),
+  });
+}
+
+export function useImportDashboard() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (payload) =>
+      axios.post(apiPath("/tracer/dashboard/import/"), payload),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: DASHBOARD_KEYS.list() });
+    },
+  });
+}
+
 export function useLegacyDashboardMetricsPaginated({
   category = "",
   source = "",
@@ -651,6 +672,7 @@ export function usePropertyCatalog({
   agentDefinitionId = "",
   perEvalConfig = false,
   role = "",
+  dashboardQuery = false,
   pageSize = PROPERTY_CATALOG_PAGE_SIZE,
   enabled = true,
   allowLegacyNotReadyFallback = false,
@@ -679,8 +701,10 @@ export function usePropertyCatalog({
     role,
     pageSize,
     cacheScopeKey,
+    dashboardQuery,
   );
   const query = useInfiniteQuery({
+    // eslint-disable-next-line @tanstack/query/exhaustive-deps -- catalogKey is DASHBOARD_KEYS.propertyCatalog(...) built from every queryFn param
     queryKey: catalogKey,
     queryFn: ({ pageParam, signal }) =>
       readQuery(endpoints.dashboard.metrics, {
@@ -700,6 +724,7 @@ export function usePropertyCatalog({
             : {}),
           ...(perEvalConfig ? { per_eval_config: true } : {}),
           ...(role ? { role } : {}),
+          ...(dashboardQuery ? { dashboard_query: true } : {}),
           ...(pageParam ? { cursor: pageParam } : {}),
         },
       }).then(({ data }) => data?.result || {}),
@@ -751,6 +776,7 @@ export function usePropertyCatalog({
         role,
         pageSize,
         cacheScopeKey,
+        dashboardQuery,
       ),
       exact: true,
     });
@@ -769,6 +795,7 @@ export function usePropertyCatalog({
     role,
     pageSize,
     cacheScopeKey,
+    dashboardQuery,
   ]);
 
   useEffect(() => {
@@ -889,13 +916,27 @@ export function useDeleteWidget() {
 export function useReorderWidgets() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: ({ dashboardId, order }) =>
-      axios.post(endpoints.dashboard.widgetReorder(dashboardId), { order }),
+    mutationFn: ({ dashboardId, order, expectedUpdatedAt }) =>
+      axios.post(endpoints.dashboard.widgetReorder(dashboardId), {
+        order,
+        ...(expectedUpdatedAt
+          ? { expected_updated_at: expectedUpdatedAt }
+          : {}),
+      }),
     onSuccess: (_, { dashboardId }) => {
       queryClient.invalidateQueries({
         queryKey: DASHBOARD_KEYS.detail(dashboardId),
       });
       queryClient.invalidateQueries({ queryKey: DASHBOARD_KEYS.list() });
+    },
+    onError: (error, { dashboardId }) => {
+      const status =
+        error?.response?.status ?? error?.statusCode ?? error?.status;
+      if (status === 409) {
+        queryClient.invalidateQueries({
+          queryKey: DASHBOARD_KEYS.detail(dashboardId),
+        });
+      }
     },
   });
 }
@@ -1001,6 +1042,20 @@ export function buildFilterValueRetryScope({
     attribute_type: attributeType || "",
   });
 }
+
+const DASHBOARD_FILTER_VALUE_SOURCES = new Set([
+  "traces",
+  "spans",
+  "sessions",
+  "users",
+  "voice_calls",
+  "prompts",
+  "datasets",
+  "dataset_column",
+  "simulation",
+  "both",
+  "all",
+]);
 
 export function useDashboardFilterValues({
   propertyId,
@@ -1179,7 +1234,10 @@ export function useDashboardFilterValues({
         ? undefined
         : nextCursor;
     },
-    enabled: enabled && Boolean(metricName),
+    enabled:
+      enabled &&
+      Boolean(metricName) &&
+      DASHBOARD_FILTER_VALUE_SOURCES.has(source),
     retry: false,
     staleTime: FILTER_VALUE_STALE_TIME_MS,
     gcTime: FILTER_VALUE_CACHE_TIME_MS,

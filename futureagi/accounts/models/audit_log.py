@@ -45,7 +45,14 @@ class AuditAction:
     GATEWAY_KEY_SECRET_ROTATED = "gateway_api_key.secret_rotated"
     GATEWAY_KEY_SECRET_GRACE_ENDED = "gateway_api_key.secret_grace_ended"
     GATEWAY_KEY_SECRET_GRACE_EXPIRED = "gateway_api_key.secret_grace_expired"
+    # A stored version of the gateway settings put back into use, and a guardrail
+    # policy that changed the version in use. Read by the settings history
+    # (agentcc/services/org_config_history.py). Not in CHOICES: `action` has no
+    # DB constraint, so no accounts migration is needed.
+    GATEWAY_SETTINGS_ACTIVATED = "gateway_settings.activated"
+    GATEWAY_SETTINGS_GUARDRAILS_CHANGED = "gateway_settings.guardrails_changed"
     USER_PRIVILEGED_CREATED = "user.privileged_created"
+    USER_PASSWORD_RESET = "user.password_reset"
     TRACES_DELETED = "traces.deleted"
     TRACES_DELETE_FAILED = "traces.delete_failed"
     TRACES_TAGGED = "traces.tagged"
@@ -53,6 +60,9 @@ class AuditAction:
     EXPORT_REQUESTED = "export.requested"
     OBSERVE_COMMENT_CREATED = "observe_comment.created"
     OTLP_FORWARDING_CHANGED = "otlp_forwarding.changed"
+    # Try a tool (agentcc/services/mcp_admin.py). Not in CHOICES: `action` has
+    # no DB constraint, so no migration is needed.
+    MCP_TOOL_RUN_STARTED = "mcp_tool.run_started"
     DATASET_VERSION_SAVED = "dataset.version_saved"
     DATASET_LABEL_MOVED = "dataset.label_moved"
     # Read by the dataset audit history (model_hub/services/dataset_audit.py).
@@ -65,11 +75,19 @@ class AuditAction:
     DATASET_ACCESS_CHANGED = "dataset.access_changed"
     DATASET_ACCESS_REQUESTED = "dataset.access_requested"
     WORKSPACE_SHARING_POLICY_CHANGED = "workspace.sharing_policy_changed"
+    # Public dataset links (model_hub/services/dataset_public_links.py).
+    # Not in CHOICES: `action` has no DB constraint, so no migration is needed.
+    DATASET_SHARE_LINK_CREATED = "dataset.share_link_created"
+    DATASET_SHARE_LINK_REVOKED = "dataset.share_link_revoked"
 
     # User eval template changes (model_hub/services/eval_template_audit.py).
     EVAL_TEMPLATE_CREATED = "eval_template.created"
     EVAL_TEMPLATE_UPDATED = "eval_template.updated"
     EVAL_TEMPLATE_DELETED = "eval_template.deleted"
+
+    # Eval task sampling config changes (tracer/views/eval_task.py, error_analysis.py).
+    # Not in CHOICES: `action` has no DB constraint, so no accounts migration is needed.
+    EVAL_TASK_SAMPLING_UPDATED = "eval_task.sampling_updated"
 
     # Omega product rollout changes (omega_rollout/audit.py). Not in CHOICES:
     # `action` is a CharField with no DB constraint, so no accounts migration is needed.

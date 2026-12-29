@@ -38,7 +38,9 @@ vi.mock("../context/useGatewayContext", () => ({
 }));
 vi.mock("../providers/hooks/useOrgConfig", () => ({
   useOrgConfig: () => ({
-    data: { guardrails: { fail_open: false, pipeline_mode: "parallel", checks: {} } },
+    data: {
+      guardrails: { fail_open: false, pipeline_mode: "parallel", checks: {} },
+    },
     isLoading: false,
   }),
   useCreateOrgConfig: () => ({ mutate: vi.fn(), isPending: false }),
@@ -80,7 +82,7 @@ describe("Guardrails page", () => {
   it("is one Future AGI page: an 18px semibold title and one rules view, no separate overview", async () => {
     renderPage(<GuardrailManagementSection />);
     const title = screen.getByRole("heading", { level: 1, name: "Guardrails" });
-    expect(window.getComputedStyle(title).fontSize).toBe("0.9375rem");
+    expect(window.getComputedStyle(title).fontSize).toBe("14px");
     expect(window.getComputedStyle(title).fontWeight).toBe("600");
     expect(screen.getAllByRole("tab").map((tab) => tab.textContent)).toEqual([
       "Rules",
@@ -120,14 +122,14 @@ describe("Guardrails page", () => {
     expect(screen.getByText(content)).toBeInTheDocument();
   });
 
-  it("exposes editable Fail Open and Save & Activate on /guardrails/configuration", async () => {
+  it("exposes editable Fail Open and Save and activate on /guardrails/configuration", async () => {
     const user = userEvent.setup();
     params.tab = "configuration";
     renderPage(<GuardrailManagementSection />);
     const toggle = screen.getByRole("checkbox", { name: "Fail Open" });
     await user.click(toggle);
     expect(
-      screen.getByRole("button", { name: "Save & Activate" }),
+      screen.getByRole("button", { name: "Save and activate" }),
     ).toBeInTheDocument();
   });
 

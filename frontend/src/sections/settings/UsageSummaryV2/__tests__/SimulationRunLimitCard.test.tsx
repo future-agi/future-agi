@@ -60,7 +60,13 @@ describe("SimulationRunLimitCard", () => {
     expect(await screen.findByText("Max credits per run")).toBeInTheDocument();
     expect(
       screen.getByText(
-        /The most one simulation run can use at standard rates\./,
+        /The most one environment run or voice simulation can use at standard rates\./,
+      ),
+    ).toBeInTheDocument();
+    // A server that does not say for which runs it holds the limit yet.
+    expect(
+      screen.getByText(
+        "Text simulations outside an environment are not limited.",
       ),
     ).toBeInTheDocument();
     expect(screen.queryByText(/list rates?/i)).toBeNull();
@@ -76,7 +82,7 @@ describe("SimulationRunLimitCard", () => {
     await user.clear(input);
     await user.type(input, "0");
     expect(screen.getByTestId("run-policy-error")).toHaveTextContent(
-      "Enter a number of credits from 0.01, with up to 2 decimals.",
+      "Enter at least 0.01 credits.",
     );
     expect(saveBtn).toBeDisabled();
 
@@ -95,6 +101,44 @@ describe("SimulationRunLimitCard", () => {
       { variant: "success" },
     );
   });
+
+  it.each([
+    [
+      ["environment", "voice"],
+      "The most one environment run or voice simulation can use at standard rates. Leave empty for no workspace limit.",
+      "Text simulations outside an environment are not limited.",
+    ],
+    [
+      ["environment"],
+      "The most one environment run can use at standard rates. Leave empty for no workspace limit.",
+      "Voice and text simulations outside an environment can go over it.",
+    ],
+    [
+      ["environment", "voice", "text"],
+      "The most one environment run, voice simulation or text simulation can use at standard rates. Leave empty for no workspace limit.",
+      null,
+    ],
+  ])(
+    "says for which runs the server holds the limit: %j",
+    async (limitedRuns, holds, doesNotHold) => {
+      mockGet.mockResolvedValueOnce({
+        data: {
+          max_run_credits: 5,
+          updated_at: null,
+          can_edit: true,
+          billing_active: true,
+          limited_runs: limitedRuns,
+        },
+      });
+      renderCard();
+      expect(await screen.findByText(holds as string)).toBeInTheDocument();
+      if (doesNotHold) {
+        expect(screen.getByText(doesNotHold as string)).toBeInTheDocument();
+      } else {
+        expect(screen.queryByText(/outside an environment/)).toBeNull();
+      }
+    },
+  );
 
   it("reads a stored limit sent as decimal text and saves a limit with cents", async () => {
     // Stored limits are decimals; the API can send them as "130.00".
@@ -127,7 +171,7 @@ describe("SimulationRunLimitCard", () => {
     await user.clear(input);
     await user.type(input, "1.234");
     expect(screen.getByTestId("run-policy-error")).toHaveTextContent(
-      "Enter a number of credits from 0.01, with up to 2 decimals.",
+      "Use at most 2 decimal places.",
     );
     expect(saveBtn).toBeDisabled();
 
@@ -203,5 +247,47 @@ describe("SimulationRunLimitCard", () => {
       ).not.toBeInTheDocument(),
     );
     expect(container.querySelector("[data-testid]")).toBeNull();
+  });
+
+  it("shows distinct validation messages and the dollar equivalent beside the credits field", async () => {
+    mockGet.mockResolvedValueOnce({
+      data: {
+        max_run_credits: null,
+        updated_at: null,
+        can_edit: true,
+        billing_active: true,
+      },
+    });
+    const user = userEvent.setup();
+    renderCard();
+
+    const input = await screen.findByTestId("run-policy-max-credits-input");
+    expect(screen.getByTestId("run-policy-usd-equivalent")).toHaveTextContent(
+      "1 credit = $1",
+    );
+
+    await user.type(input, "abc");
+    expect(screen.getByTestId("run-policy-error")).toHaveTextContent(
+      "Enter a valid number of credits.",
+    );
+
+    await user.clear(input);
+    await user.type(input, "1.234");
+    expect(screen.getByTestId("run-policy-error")).toHaveTextContent(
+      "Use at most 2 decimal places.",
+    );
+
+    await user.clear(input);
+    await user.type(input, "9999999999");
+    expect(screen.getByTestId("run-policy-error")).toHaveTextContent(
+      "Enter 2,147,483,647 credits or less.",
+    );
+
+    await user.clear(input);
+    await user.type(input, "250");
+    expect(screen.queryByTestId("run-policy-error")).toBeNull();
+    expect(screen.getByTestId("run-policy-usd-equivalent")).toHaveTextContent(
+      "≈ $250.00 (1 credit = $1)",
+    );
   });
 });

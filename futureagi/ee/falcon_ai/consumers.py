@@ -1492,6 +1492,9 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
             # Build ToolContext. Only the organization id of a bound
             # credential is passed on, never the credential.
             auth_scope = (getattr(self, "scope", None) or {}).get("auth_scope")
+            organization_wide = (
+                self.workspace is None and await self._has_global_workspace_access()
+            )
             tool_context = ToolContext(
                 user=self.user,
                 organization=self.organization,
@@ -1500,6 +1503,7 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
                     auth_scope.org_id if auth_scope is not None else None
                 ),
                 support_session=bool(getattr(self, "scope", {}).get("support_session")),
+                organization_wide=organization_wide,
             )
             cast(Any, tool_context).interactive_falcon_socket = True
 
@@ -2637,6 +2641,9 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
             from agentic_eval.core_evals.fi_utils.token_count_helper import (
                 calculate_total_cost,
             )
+            from agentic_eval.core_evals.run_prompt.model_pricing import (
+                platform_model_cost,
+            )
 
             cost_result = calculate_total_cost(
                 model_used,
@@ -2664,6 +2671,9 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
                     output_tokens=output_tokens,
                     fallback_cost_usd=actual_cost_usd,
                 )
+            # Gateway and catalogue give today's price; PLATFORM_AI_PRICES_AT may
+            # hold ours.
+            actual_cost_usd = platform_model_cost(model_used, actual_cost_usd)
 
             config = BillingConfig.get()
             credits = config.calculate_ai_credits(actual_cost_usd)

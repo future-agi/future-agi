@@ -34,6 +34,8 @@ export const CATALOGUE_FILTER_KEYS = [
   "sort",
 ];
 
+export const EVAL_ONLY_TIP = "You can test agents here, but not train on it";
+
 const FILTER_KEY_SET = new Set(CATALOGUE_FILTER_KEYS);
 const SORT_VALUES = new Set(CATALOGUE_SORT_OPTIONS.map((o) => o.value));
 
@@ -184,7 +186,20 @@ export function buildActiveFilterChips(filters, facets = {}) {
 export function formatCardMetaLine(entry) {
   if (!entry) return "";
   const parts = [];
-  if (typeof entry.tasks_count === "number") {
+  if (
+    typeof entry.backed_task_count === "number" &&
+    typeof entry.upstream_total_tasks === "number" &&
+    entry.upstream_total_tasks > 0 &&
+    entry.backed_task_count < entry.upstream_total_tasks
+  ) {
+    parts.push(
+      `${entry.backed_task_count.toLocaleString("en-US")} of ${entry.upstream_total_tasks.toLocaleString("en-US")} upstream`,
+    );
+  } else if (typeof entry.backed_task_count === "number") {
+    parts.push(
+      `${entry.backed_task_count.toLocaleString("en-US")} ${entry.backed_task_count === 1 ? "task" : "tasks"}`,
+    );
+  } else if (typeof entry.tasks_count === "number") {
     parts.push(
       `${entry.tasks_count} ${entry.tasks_count === 1 ? "task" : "tasks"}`,
     );
@@ -337,7 +352,8 @@ export function validateOpenEnvironmentLink(raw) {
       segments.length < 1 ||
       OPENREWARD_RESERVED_PATHS.has(segments[0].toLowerCase()) ||
       segments.some(
-        (seg) => !OPENREWARD_SEGMENT_RE.test(seg) || seg === "." || seg === "..",
+        (seg) =>
+          !OPENREWARD_SEGMENT_RE.test(seg) || seg === "." || seg === "..",
       )
     ) {
       return {

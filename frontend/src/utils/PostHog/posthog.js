@@ -44,6 +44,10 @@ import {
   currentOrganizationGroup,
   markOrganizationFlagsPending,
 } from "./organizationFlags";
+import { Events } from "src/utils/Mixpanel/EventNames";
+import { apiErrorEventProperties } from "src/utils/apiErrorProperties";
+import { currentApiErrorPageTemplate } from "src/utils/apiErrorTemplates";
+import { AUTH_OUTCOME_PROPERTIES } from "src/utils/authOutcomeEvents";
 
 // Read at call time: some test suites mock the config module without this value.
 const recordingEnabledByConfig = () => CURRENT_ENVIRONMENT !== "local";
@@ -493,11 +497,316 @@ const isFramePageAutocapture = (event) =>
   POSTHOG_AUTOCAPTURED_EVENTS.includes(event?.event) &&
   isEmbedFramePath(eventPathname(event));
 
+// Pages whose browser tab title includes a record name or identifier.
+// PostHog receives a fixed page name while the browser tab title stays as-is.
+const DYNAMIC_TITLE_ROUTES = [
+  { pattern: /^\/dashboard\/users\/[^/]+(?:\/|$)/, title: "User Details" },
+  {
+    pattern: /^\/dashboard\/observe\/[^/]+\/trace\/[^/]+(?:\/|$)/,
+    title: "Trace",
+  },
+  {
+    pattern: /^\/dashboard\/observe\/[^/]+\/voice\/[^/]+(?:\/|$)/,
+    title: "Voice call",
+  },
+  {
+    pattern: /^\/dashboard\/develop\/[^/]+(?:\/|$)/,
+    title: "Dataset",
+  },
+  {
+    pattern: /^\/dashboard\/models\/[^/]+\/datasets\/[^/]+(?:\/|$)/,
+    title: "Dataset Detail",
+  },
+  {
+    pattern: /^\/dashboard\/models\/[^/]+\/optimize\/[^/]+(?:\/|$)/,
+    title: "Optimize Detail",
+  },
+  {
+    pattern: /^\/dashboard\/agents\/connected\/[^/]+(?:\/|$)/,
+    title: "Agents",
+  },
+  { pattern: /^\/dashboard\/falcon-ai\/[^/]+(?:\/|$)/, title: "Falcon AI" },
+  { pattern: /^\/shared(?:\/|$)/, title: "Shared View" },
+];
+
+const DYNAMIC_TITLE_PATTERNS = [
+  { pattern: /^.+ - User Details$/, title: "User Details" },
+  { pattern: /^Trace — .+$/, title: "Trace" },
+  { pattern: /^Voice call — .+$/, title: "Voice call" },
+  {
+    pattern: /^(?:Row \d+|New row) · .+ · Future AGI$/,
+    title: "Dataset Row",
+  },
+  {
+    pattern: /^.+ · (?:Data|Experiments|Summary|Optimization) · Future AGI$/,
+    title: "Dataset",
+  },
+  { pattern: /^Compare · .+ · Future AGI$/, title: "Dataset" },
+  { pattern: /^.+ \| Chat$/, title: "Chat" },
+  {
+    pattern:
+      /^Shared (?:dataset|Trace|Dashboard|Project|Issue|Session|Chat|Voice Call) — .*$/,
+    title: "Shared View",
+  },
+  { pattern: /^.+ · Deployments$/, title: "Deployments" },
+  { pattern: /^.+ · Sandboxes$/, title: "Sandboxes" },
+  { pattern: /^Agent · .+$/, title: "Agent" },
+  { pattern: /^.+ · Models$/, title: "Model" },
+  { pattern: /^.+ \| Webhooks$/, title: "Webhooks" },
+  { pattern: /^.+ · Agents$/, title: "Agents" },
+];
+
+const MAX_SANITIZED_TITLE_CACHE = 100;
+// Remember raw record titles that were sanitized so multi-hop SPA redirects
+// (A -> B -> <Navigate replace> -> C) still strip A's stale document.title
+// even after $prev_pageview_pathname advances to B.
+const sanitizedTitleCache = new Map();
+
+const rememberSanitizedTitle = (rawTitle, fixedTitle) => {
+  if (!rawTitle || rawTitle === fixedTitle) return;
+  if (sanitizedTitleCache.has(rawTitle)) {
+    sanitizedTitleCache.delete(rawTitle);
+  } else if (sanitizedTitleCache.size >= MAX_SANITIZED_TITLE_CACHE) {
+    const oldestKey = sanitizedTitleCache.keys().next().value;
+    sanitizedTitleCache.delete(oldestKey);
+  }
+  sanitizedTitleCache.set(rawTitle, fixedTitle);
+};
+
+export const sanitizePageTitle = (title, pathname = "", prevPathname = "") => {
+  if (typeof title !== "string" || !title) return title;
+  const titleMatch = DYNAMIC_TITLE_PATTERNS.find(({ pattern }) =>
+    pattern.test(title),
+  );
+  if (titleMatch) {
+    rememberSanitizedTitle(title, titleMatch.title);
+    return titleMatch.title;
+  }
+  for (const candidate of [pathname, prevPathname]) {
+    if (typeof candidate === "string" && candidate) {
+      const routeMatch = DYNAMIC_TITLE_ROUTES.find(({ pattern }) =>
+        pattern.test(candidate),
+      );
+      if (routeMatch) {
+        rememberSanitizedTitle(title, routeMatch.title);
+        return routeMatch.title;
+      }
+    }
+  }
+  const cached = sanitizedTitleCache.get(title);
+  return cached ?? title;
+};
+
+export const withoutRecordTitles = (event) => {
+  if (!event || typeof event !== "object") return event;
+  const props = event.properties;
+  if (!props || typeof props !== "object") return event;
+  const hasTitle = typeof props.title === "string";
+  const hasDollarTitle = typeof props.$title === "string";
+  if (!hasTitle && !hasDollarTitle) return event;
+  const pathname = eventPathname(event);
+  const prevPathname =
+    typeof props.$prev_pageview_pathname === "string"
+      ? props.$prev_pageview_pathname
+      : "";
+  const nextTitle = hasTitle
+    ? sanitizePageTitle(props.title, pathname, prevPathname)
+    : props.title;
+  const nextDollarTitle = hasDollarTitle
+    ? sanitizePageTitle(props.$title, pathname, prevPathname)
+    : props.$title;
+  if (nextTitle === props.title && nextDollarTitle === props.$title) {
+    return event;
+  }
+  return {
+    ...event,
+    properties: {
+      ...props,
+      ...(hasTitle ? { title: nextTitle } : {}),
+      ...(hasDollarTitle ? { $title: nextDollarTitle } : {}),
+    },
+  };
+};
+
+const API_ERROR_SDK_PROPERTIES = [
+  // Actor and group attribution.
+  "distinct_id",
+  "$groups",
+  // Correlate the event with its device, session and browser tab.
+  "$device_id",
+  "$session_id",
+  "$window_id",
+  // Identify the emitting SDK/build, the insertion and its capture time.
+  "$lib",
+  "$lib_version",
+  "$insert_id",
+  "$time",
+];
+
+export const filterApiErrorPayload = (event) => {
+  if (event?.event !== Events.apiError) return event;
+  const source = event.properties ?? {};
+  const properties = apiErrorEventProperties(source);
+  // Copy PostHog project routing token via property access rather than a quoted
+  // key literal so posthog.js keeps no quoted one-time URL parameter names.
+  if (source.token !== undefined) properties.token = source.token;
+  for (const key of API_ERROR_SDK_PROPERTIES) {
+    if (Object.hasOwn(source, key)) properties[key] = source[key];
+  }
+  const processPersonProfile = source.$process_person_profile;
+  if (typeof processPersonProfile === "boolean") {
+    properties.$process_person_profile = processPersonProfile;
+  }
+  // Keep person updates off api_error. The SDK marks initial properties as sent
+  // before this hook, so dropping $set_once on the first event can lose attribution.
+  return {
+    event: event.event,
+    uuid: event.uuid,
+    timestamp: event.timestamp,
+    properties,
+  };
+};
+
+// This id belongs to this page load, not to PostHog persistence. In
+// particular, identify() must never see it as the browser's anonymous id.
+// That removes identifier linkage only: events sent on the persistent id at
+// the same moment (the legacy sign-in click and sign-up events) can still be
+// lined up by timestamp until those events are retired.
+let authOutcomePageId;
+function authOutcomeProperties(schema, source) {
+  const fields = schema(source);
+  if (!fields) return null;
+  authOutcomePageId ??=
+    globalThis.crypto?.randomUUID?.() ??
+    `${Math.random().toString(36).slice(2)}-${Math.random().toString(36).slice(2)}`;
+  return {
+    ...fields,
+    page: currentApiErrorPageTemplate(globalThis.location?.pathname),
+    distinct_id: `preauth-${authOutcomePageId}`,
+    $process_person_profile: false,
+  };
+}
+
+function filterAnalyticsPayload(event) {
+  const schema = AUTH_OUTCOME_PROPERTIES.get(event?.event);
+  if (!schema) return filterApiErrorPayload(event);
+  const fields = authOutcomeProperties(schema, event.properties);
+  if (!fields) return null;
+  // Rebuild both levels after SDK enrichment. Only project routing and the
+  // per-event envelope survive; person updates also occur outside properties.
+  return {
+    event: event.event,
+    uuid: event.uuid,
+    timestamp: event.timestamp,
+    properties: { ...fields, token: POSTHOG_KEY },
+  };
+}
+
+// The Skills library keeps text typed into its search box out of its page
+// URL, but an old link can still open the page with ?search=. PostHog sends
+// the page URL with every event, so `search` is removed from URL properties
+// that point at the library page. Opened while signed out, such a link first
+// reaches the sign-in page with the library URL in its returnTo parameter, so
+// on any page a parameter whose value is a library URL with `search` is
+// removed too. Every other page, parameter, property and event is sent
+// unchanged.
+const LIBRARY_PAGE = /^\/dashboard\/skills\/?$/;
+const LIBRARY_SEARCH_KEY = "search";
+const LIBRARY_URL_PROPERTIES = [
+  "$current_url",
+  "$pathname",
+  "$referrer",
+  "$initial_current_url",
+  "$initial_pathname",
+  "$initial_referrer",
+  "$session_entry_url",
+  "$session_entry_pathname",
+  "$session_entry_referrer",
+  "$prev_pageview_url",
+  "$prev_pageview_pathname",
+];
+
+// Whether a URL or path is the library page with `search` in its query.
+const isLibrarySearchUrl = (value) => {
+  if (!value.includes("?")) return false;
+  try {
+    const parsed = new URL(value, URL_BASE);
+    return (
+      LIBRARY_PAGE.test(decodeURIComponent(parsed.pathname)) &&
+      [...parsed.searchParams.keys()].some(
+        (key) => key.toLowerCase() === LIBRARY_SEARCH_KEY,
+      )
+    );
+  } catch {
+    return false;
+  }
+};
+
+export const scrubLibrarySearchUrl = (value) => {
+  if (typeof value !== "string" || !value.includes("?")) return value;
+  let parsed;
+  let library;
+  try {
+    parsed = new URL(value, URL_BASE);
+    library = LIBRARY_PAGE.test(decodeURIComponent(parsed.pathname));
+  } catch {
+    return value;
+  }
+  // `search` goes on the library page; on any page, so does a parameter such
+  // as returnTo whose value is a library URL with `search`.
+  const drop = ([key, inner]) =>
+    (library && key.toLowerCase() === LIBRARY_SEARCH_KEY) ||
+    isLibrarySearchUrl(inner);
+  const keys = [...parsed.searchParams].filter(drop).map(([key]) => key);
+  if (!keys.length) return value;
+  keys.forEach((key) => parsed.searchParams.delete(key));
+  // An empty query leaves no "?" behind.
+  parsed.search = parsed.searchParams.toString();
+  return /^[a-z][a-z\d+.-]*:/i.test(value) || value.startsWith("//")
+    ? parsed.href
+    : `${parsed.pathname}${parsed.search}${parsed.hash}`;
+};
+
+const scrubLibraryUrlProperties = (properties) => {
+  if (!properties || typeof properties !== "object") return properties;
+  let result = properties;
+  LIBRARY_URL_PROPERTIES.forEach((key) => {
+    if (!(key in properties)) return;
+    const value = scrubLibrarySearchUrl(properties[key]);
+    if (value !== properties[key]) result = { ...result, [key]: value };
+  });
+  return result;
+};
+
+// Drops the Skills library's search text from URL properties: returns the same
+// event when nothing changed.
+export const scrubLibrarySearch = (event) => {
+  if (!event || typeof event !== "object") return event;
+  let result = event;
+  ["properties", "$set", "$set_once"].forEach((key) => {
+    const value = scrubLibraryUrlProperties(event[key]);
+    if (value !== event[key]) result = { ...result, [key]: value };
+  });
+  return result;
+};
+
 // The before_send hook: stored values first, then the event itself.
 const beforeSend = (event) => {
   keepSharedTokensOutOfStoredValues();
   if (isFramePageAutocapture(event)) return null;
-  return withoutDocumentAddresses(withoutSharedTokens(event));
+  const filtered = filterAnalyticsPayload(event);
+  if (!filtered) return null;
+  if (
+    filtered.event === Events.apiError ||
+    AUTH_OUTCOME_PROPERTIES.has(filtered.event)
+  ) {
+    return filtered;
+  }
+  return scrubLibrarySearch(
+    withoutRecordTitles(
+      withoutDocumentAddresses(withoutSharedTokens(filtered)),
+    ),
+  );
 };
 
 const isReplayBlockedLocation = (href, pathname) => {
@@ -567,9 +876,10 @@ export const initPostHog = () => {
       // Session replay
       session_recording: {
         maskAllInputs: false,
-        // Never record network request/response bodies (e.g. one-time keys or
-        // provider credentials) in session replay.
+        // Never record network requests, headers, or bodies in session replay.
+        recordHeaders: false,
         recordBody: false,
+        maskNetworkRequestFn: () => null,
         // maskReplayInput decides per input value as it is recorded: passwords
         // everywhere, credential inputs carrying AUTH_REPLAY_MASK_CLASS, and
         // all values on replay-blocked pages (authentication, shared, and other
@@ -587,8 +897,11 @@ export const initPostHog = () => {
         // URL blocklist; kept for that setting.
         urlBlocklist: SESSION_REPLAY_URL_BLOCKLIST,
       },
-      // Capture performance / web vitals
-      capture_performance: true,
+      // Capture web vitals without recording network requests in session replay
+      capture_performance: {
+        network_timing: false,
+        web_vitals: true,
+      },
       capture_pageleave: true,
       // SPA: capture pageview on history change (pushState/replaceState)
       capture_pageview: "history_change",
@@ -715,11 +1028,27 @@ export const resetPostHogUser = () => {
  * Track custom event (for the few events you do want to track explicitly)
  */
 export const trackPostHogEvent = (eventName, properties = {}) => {
-  if (!initialized) return;
+  if (!initialized || !POSTHOG_KEY) return false;
   try {
-    posthog.capture(eventName, properties);
+    // The SDK consumes person and identity properties before before_send.
+    const schema = AUTH_OUTCOME_PROPERTIES.get(eventName);
+    if (schema) {
+      const fields = authOutcomeProperties(schema, properties);
+      if (!fields) return false;
+      // The SDK batches by endpoint, not distinct_id. Keep this request separate.
+      posthog.capture(eventName, fields, { send_instantly: true });
+      return true;
+    }
+    posthog.capture(
+      eventName,
+      eventName === Events.apiError
+        ? apiErrorEventProperties(properties)
+        : properties,
+    );
+    return true;
   } catch (error) {
     logger.error("PostHog track error:", error);
+    return false;
   }
 };
 

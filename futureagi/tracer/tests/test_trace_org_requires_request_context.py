@@ -8,6 +8,7 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
+from django.db.models import Q
 from rest_framework import status
 from rest_framework.test import APIRequestFactory, force_authenticate
 
@@ -263,9 +264,11 @@ class TestTracerHttpEndpointsFollowRequestOrganization:
         user = member_of_b_with_fk_a(org_a, ws_a, org_b, ws_b, still_in_a=False)
         trace_id = str(uuid.uuid4())
         captured_org_ids = []
+        captured_run_scope_qs = []
 
-        def fake_sim_context(*, organization_id, **_kwargs):
+        def fake_sim_context(*, organization_id, run_scope_q, **_kwargs):
             captured_org_ids.append(organization_id)
+            captured_run_scope_qs.append(run_scope_q)
             return {}
 
         monkeypatch.setattr(
@@ -292,6 +295,8 @@ class TestTracerHttpEndpointsFollowRequestOrganization:
 
         assert response.status_code == status.HTTP_200_OK, response.content
         assert captured_org_ids == [org_b.id]
+        assert len(captured_run_scope_qs) == 1
+        assert isinstance(captured_run_scope_qs[0], Q)
 
     def test_http_users_view_uses_working_org_and_denies_removed_legacy_org(self, orgs):
         org_a, ws_a, org_b, ws_b = orgs

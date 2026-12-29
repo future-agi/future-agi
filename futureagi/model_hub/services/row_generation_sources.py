@@ -76,22 +76,37 @@ def selected_rows(dataset, columns, ids):
     return result
 
 
-def indexed_passages(kb, file_ids):
+def _metadata(key: str) -> str:
+    return f"metadata.value[indexOf(metadata.key, '{key}')]"
+
+
+def indexed_passages(kb, file_ids: list[str] | None):
+    """Read up to MAX_PASSAGES passages of ``kb``.
+
+    ``file_ids`` limits them to those files. ``None`` reads a knowledge base
+    built from dataset rows: it has no files and its chunks carry row ids.
+    """
     from agentic_eval.core.database.ch_vector import ClickHouseVectorDB
 
+    params: dict[str, Any] = {"kb": str(kb.id), "org": str(kb.organization_id)}
+    file_filter = ""
+    if file_ids is not None:
+        file_filter = f"AND {_metadata('file_id')} IN %(files)s "
+        params["files"] = tuple(file_ids)
+    # Only the four values used are read: the whole metadata arrays also carry
+    # a second copy of the chunk text.
+    query = (
+        f"SELECT {_metadata('organization_id')}, {_metadata('file_id')}, "
+        f"{_metadata('chunk_id')}, {_metadata('chunk_text')} FROM syn FINAL "
+        "WHERE eval_id = %(kb)s AND deleted = 0 "
+        f"AND {_metadata('organization_id')} = %(org)s "
+        f"{file_filter}ORDER BY id LIMIT {MAX_PASSAGES}"
+    )
     db = ClickHouseVectorDB()
     try:
         records = db.execute_read(
-            "SELECT metadata.key, metadata.value FROM syn FINAL "
-            "WHERE eval_id = %(kb)s AND deleted = 0 "
-            "AND metadata.value[indexOf(metadata.key, 'organization_id')] = %(org)s "
-            "AND metadata.value[indexOf(metadata.key, 'file_id')] IN %(files)s "
-            "ORDER BY id LIMIT 20",
-            {
-                "kb": str(kb.id),
-                "org": str(kb.organization_id),
-                "files": tuple(file_ids),
-            },
+            query,
+            params,
             settings={"max_result_bytes": MAX_SOURCE_BYTES * 2},
             max_result_rows=MAX_PASSAGES,
         )
@@ -102,22 +117,26 @@ def indexed_passages(kb, file_ids):
     finally:
         db.close()
     result = []
-    for keys, values in records:
-        record = dict(zip(keys, values, strict=True))
+    for organization_id, file_id, chunk_id, chunk_text in records:
         if (
-            record.get("organization_id") != str(kb.organization_id)
-            or record.get("file_id") not in file_ids
-            or not record.get("chunk_text")
-            or not record.get("chunk_id")
+            organization_id != str(kb.organization_id)
+            or not file_id
+            or (file_ids is not None and file_id not in file_ids)
+            or not chunk_text
+            or not chunk_id
         ):
             raise ValidationError("Knowledge-base passage metadata is invalid.")
         result.append(
             {
-                "text": record["chunk_text"],
-                "citation": f"kb:{kb.id}/file:{record['file_id']}/chunk:{record['chunk_id']}",
+                "text": chunk_text,
+                "citation": f"kb:{kb.id}/file:{file_id}/chunk:{chunk_id}",
             }
         )
     return result
+
+
+def _encoded_size(result: dict[str, Any]) -> int:
+    return len(json.dumps(result, ensure_ascii=False).encode())
 
 
 def generation_sources(request, dataset, columns, config):
@@ -132,18 +151,28 @@ def generation_sources(request, dataset, columns, config):
             raise NotFound("Knowledge base not found")
         if kb.status != StatusType.COMPLETED.value:
             raise ValidationError("Wait for the knowledge base to finish indexing.")
-        file_ids = [
-            str(value)
-            for value in kb.files.filter(
-                deleted=False, status=StatusType.COMPLETED.value
-            ).values_list("id", flat=True)
-        ]
-        if not file_ids:
-            raise ValidationError("The knowledge base has no indexed files.")
-        result["passages"] = indexed_passages(kb, file_ids)
-        if not result["passages"]:
+        file_ids: list[str] | None = None
+        active_files = kb.files.filter(deleted=False)
+        # A knowledge base built from dataset rows has no files; read all of
+        # its passages (same rule as knowledge_base_has_indexed_content).
+        if active_files.exists():
+            file_ids = [
+                str(value)
+                for value in active_files.filter(
+                    status=StatusType.COMPLETED.value
+                ).values_list("id", flat=True)
+            ]
+            if not file_ids:
+                raise ValidationError("The knowledge base has no indexed files.")
+        passages = indexed_passages(kb, file_ids)
+        if not passages:
             raise ValidationError("The knowledge base has no indexed passages.")
-    if len(json.dumps(result, ensure_ascii=False).encode()) > MAX_SOURCE_BYTES:
+        result["passages"] = passages
+        # Long multi-byte passages (CJK, Thai) can fill the budget before
+        # MAX_PASSAGES; keep the leading ones that fit, in query order.
+        while len(passages) > 1 and _encoded_size(result) > MAX_SOURCE_BYTES:
+            passages.pop()
+    if _encoded_size(result) > MAX_SOURCE_BYTES:
         raise ValidationError(
             "References are too large. Select fewer or shorter examples."
         )

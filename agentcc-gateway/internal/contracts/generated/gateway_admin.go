@@ -57,6 +57,7 @@ type ProviderConfig struct {
 	Enabled            *bool    `json:"enabled,omitempty"`
 	MaxConcurrent      *int     `json:"max_concurrent,omitempty"`
 	ConnPoolSize       *int     `json:"conn_pool_size,omitempty"`
+	PassUnknownOptions *bool    `json:"pass_unknown_options,omitempty"`
 	AWSAccessKeyID     *string  `json:"aws_access_key_id,omitempty"`
 	AWSSecretAccessKey *string  `json:"aws_secret_access_key,omitempty"`
 	AWSRegion          *string  `json:"aws_region,omitempty"`
@@ -528,6 +529,7 @@ type BudgetLevelConfig struct {
 	IncludeByok     *bool              `json:"include_byok,omitempty"`
 	AlertThresholds []float64          `json:"alert_thresholds,omitempty"`
 	ThrottleRPM     *int               `json:"throttle_rpm,omitempty"`
+	RequestTags     *bool              `json:"request_tags,omitempty"`
 }
 
 type AdmissionCapIdentity = string
@@ -572,6 +574,7 @@ type BudgetsConfig struct {
 	Tags                 map[string]*BudgetLevelConfig  `json:"tags,omitempty"`
 	FailMode             *string                        `json:"fail_mode,omitempty"`
 	NoMaxTokens          *string                        `json:"no_max_tokens,omitempty"`
+	AdmissionEstimate    *bool                          `json:"admission_estimate,omitempty"`
 }
 
 type CustomPricing struct {
@@ -776,6 +779,7 @@ type MCPVirtualServerAccess struct {
 type MCPApprovalConfig struct {
 	Require    *string  `json:"require,omitempty"`
 	Tools      []string `json:"tools,omitempty"`
+	AlsoTools  []string `json:"also_tools,omitempty"`
 	Validity   *string  `json:"validity,omitempty"`
 	TTLSeconds *int     `json:"ttl_seconds,omitempty"`
 }
@@ -1277,6 +1281,7 @@ type OrgConfig struct {
 }
 
 type CreateKeyRequest struct {
+	KeyType             *string           `json:"key_type,omitempty"`
 	MetadataEnforcement *string           `json:"metadata_enforcement,omitempty"`
 	Name                string            `json:"name"`
 	Owner               *string           `json:"owner,omitempty"`
@@ -1284,6 +1289,7 @@ type CreateKeyRequest struct {
 	Providers           []string          `json:"providers,omitempty"`
 	Metadata            map[string]string `json:"metadata,omitempty"`
 	ExpiresAt           *string           `json:"expires_at,omitempty"`
+	AllowedIps          []string          `json:"allowed_ips,omitempty"`
 }
 
 type UpdateKeyRequest struct {
@@ -1293,6 +1299,7 @@ type UpdateKeyRequest struct {
 	Models              []string          `json:"models,omitempty"`
 	Providers           []string          `json:"providers,omitempty"`
 	Metadata            map[string]string `json:"metadata,omitempty"`
+	AllowedIps          []string          `json:"allowed_ips,omitempty"`
 }
 
 type KeyResponse struct {
@@ -1307,6 +1314,7 @@ type KeyResponse struct {
 	Providers        []string          `json:"providers,omitempty"`
 	AllowedModels    []string          `json:"allowed_models,omitempty"`
 	AllowedProviders []string          `json:"allowed_providers,omitempty"`
+	AllowedIps       []string          `json:"allowed_ips,omitempty"`
 	Metadata         map[string]string `json:"metadata,omitempty"`
 	CreatedAt        *string           `json:"created_at,omitempty"`
 	UpdatedAt        *string           `json:"updated_at,omitempty"`
@@ -1343,6 +1351,7 @@ type SyncedKey struct {
 	ExpiresAt            *string           `json:"expires_at,omitempty"`
 	PreviousKeyHash      *string           `json:"previous_key_hash,omitempty"`
 	PreviousKeyExpiresAt *string           `json:"previous_key_expires_at,omitempty"`
+	AllowedIps           []string          `json:"allowed_ips,omitempty"`
 }
 
 type ImportKeysRequest struct {

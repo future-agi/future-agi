@@ -110,8 +110,15 @@ class PairwiseJudgeRunner(EvaluationRunner):
         )
         return self._log
 
-    def format_output(self, result_data, row=None, eval_template=None):
-        return super().format_output(result_data, row=None, eval_template=eval_template)
+    def format_output(
+        self, result_data, row=None, eval_template=None, *, multi_choice=None
+    ):
+        return super().format_output(
+            result_data,
+            row=None,
+            eval_template=eval_template,
+            multi_choice=multi_choice,
+        )
 
     def _run_evaluation(self, row, mappings, config):
         from model_hub.utils.eval_input_validation import validate_eval_inputs

@@ -84,12 +84,13 @@ func (a *llamaGuardAdapter) parseResponse(body []byte) *guardrails.CheckResult {
 	}
 
 	if words := strings.Fields(lower); len(words) > 0 && words[0] == "unsafe" {
+		bounded := boundExternalDetail(output, maxExternalDetailBytes)
 		return &guardrails.CheckResult{
 			Pass:    false,
 			Score:   1.0,
-			Message: output,
+			Message: bounded,
 			Details: map[string]interface{}{
-				"classification": output,
+				"classification": bounded,
 			},
 		}
 	}

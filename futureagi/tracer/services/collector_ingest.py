@@ -45,13 +45,10 @@ def _parse_bool_flag(value: Any) -> bool | None:
     return None
 
 
-def collector_grants_enabled() -> bool:
-    """Whether managed provider call-log export into Observe is enabled.
+def _configured_collector_grants() -> bool | None:
+    """The configured ``COLLECTOR_SERVICE_GRANTS_ENABLED`` value, None when unset.
 
-    Reads ``COLLECTOR_SERVICE_GRANTS_ENABLED`` from Django settings first,
-    then the process environment. When unset, Cloud deployments enable
-    managed provider export automatically while self-hosted installs default
-    to off until ``COLLECTOR_SERVICE_GRANTS_ENABLED=true`` is configured.
+    Django settings win over the process environment.
     """
     raw: Any = None
     try:
@@ -69,14 +66,39 @@ def collector_grants_enabled() -> bool:
     if parsed is not None:
         return parsed
 
-    env_parsed = _parse_bool_flag(os.getenv(_COLLECTOR_GRANTS_SETTING))
-    if env_parsed is not None:
-        return env_parsed
+    return _parse_bool_flag(os.getenv(_COLLECTOR_GRANTS_SETTING))
+
+
+def collector_grants_enabled() -> bool:
+    """Whether managed provider call-log export into Observe is enabled.
+
+    Reads ``COLLECTOR_SERVICE_GRANTS_ENABLED`` from Django settings first,
+    then the process environment. When unset, Cloud deployments enable
+    managed provider export automatically while self-hosted installs default
+    to off until ``COLLECTOR_SERVICE_GRANTS_ENABLED=true`` is configured.
+
+    This gates turning provider import on. Polling the providers that are
+    already on uses ``provider_import_poll_enabled``.
+    """
+    configured = _configured_collector_grants()
+    if configured is not None:
+        return configured
 
     from tfc.capabilities import service as capabilities_service
     from tfc.licensing.types import DeploymentLocation
 
     return capabilities_service.get_deployment_location() == DeploymentLocation.CLOUD
+
+
+def provider_import_poll_enabled() -> bool:
+    """Whether providers already turned on keep pulling calls into Observe.
+
+    Only ``COLLECTOR_SERVICE_GRANTS_ENABLED=false`` stops them. When the flag
+    is unset, a self-hosted install that enabled a provider before the flag
+    existed keeps importing its calls after an upgrade, as it did before.
+    Turning import on for a provider still needs ``collector_grants_enabled``.
+    """
+    return _configured_collector_grants() is not False
 
 
 class ExportCredentials(NamedTuple):

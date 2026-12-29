@@ -1,5 +1,6 @@
 import PropTypes from "prop-types";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { v4 as uuidv4 } from "uuid";
 import {
   Autocomplete,
   Box,
@@ -46,6 +47,7 @@ const STATUS_OPTIONS = [
 const CUSTOM_FIELD_VALUE = "__custom_attribute__";
 
 const emptyMapping = () => ({
+  id: uuidv4(),
   field: "attr:",
   column: "",
   enabled: true,
@@ -83,6 +85,7 @@ const fieldOptionDescription = (option) => {
 };
 
 const mappingFromField = (field) => ({
+  id: uuidv4(),
   field: field.id,
   column: isAttributeOption(field)
     ? displayAttributePath(
@@ -168,6 +171,7 @@ export default function ExportToDatasetDialog({ open, onClose, queueId }) {
         const column =
           entry.column || field?.column || customPathFromField(entry.field);
         return {
+          id: uuidv4(),
           field: entry.field,
           column: isAttributeOption(field)
             ? displayAttributePath(column)
@@ -241,10 +245,18 @@ export default function ExportToDatasetDialog({ open, onClose, queueId }) {
 
   const handleCustomPathChange = (index, path) => {
     const cleanPath = path.trimStart();
-    updateMapping(index, {
-      field: `attr:${cleanPath}`,
-      column: mapping[index]?.column || cleanPath,
-    });
+    setMapping((prev) =>
+      prev.map((entry, entryIndex) => {
+        if (entryIndex !== index) return entry;
+        const derived = displayAttributePath(customPathFromField(entry.field));
+        const followsPath = !entry.column || entry.column === derived;
+        return {
+          ...entry,
+          field: `attr:${cleanPath}`,
+          column: followsPath ? displayAttributePath(cleanPath) : entry.column,
+        };
+      }),
+    );
   };
 
   const handleAddColumn = () => {
@@ -554,7 +566,7 @@ export default function ExportToDatasetDialog({ open, onClose, queueId }) {
 
                     return (
                       <Stack
-                        key={`${item.field}-${index}`}
+                        key={item.id}
                         spacing={1}
                         data-testid="export-mapping-row"
                         sx={{

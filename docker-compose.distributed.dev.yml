@@ -242,11 +242,17 @@ services:
         condition: service_started
     restart: unless-stopped
 
-  # agentcc-gateway, serving, and code-executor are separate services we
-  # don't modify in local dev, so they are NOT built from source here —
-  # they inherit the pulled images from docker-compose.distributed.yml
-  # (futureagi/<svc>:${VERSION:-latest}). Only backend and frontend build
-  # from source. This also avoids pulling serving's private ECR base image.
+  # agentcc-gateway and serving are separate services we don't modify in
+  # local dev, so they are NOT built from source here — they inherit the
+  # pulled images from docker-compose.distributed.yml
+  # (futureagi/<svc>:${VERSION:-latest}). This also avoids pulling serving's
+  # private ECR base image.
+
+  # The code executor built from this checkout (./bin/dev builds it when
+  # missing; ./bin/dev rebuild executor rebuilds it), never a pulled release.
+  code-executor:
+    image: futureagi/code-executor:local
+    pull_policy: never
 
   worker:
     <<: *dev-worker

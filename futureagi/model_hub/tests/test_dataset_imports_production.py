@@ -533,3 +533,63 @@ def test_api_trace_new_target_preview_commit_and_subsequent_dedupe(actors, monke
     reimport_result = reimport_resp.json()["result"]
     assert reimport_result["summary"]["add"] == 0
     assert reimport_result["summary"]["skip_duplicates"] == 2
+
+
+def test_trace_and_session_output_wrappers_unwrap_only_for_output_columns():
+    from types import SimpleNamespace
+
+    from model_hub.services.dataset_imports import map_rows, unwrap_text
+
+    def _col(name, data_type="text"):
+        return SimpleNamespace(name=name, data_type=data_type)
+
+    trace_data = {"source": {"kind": "traces"}, "expected": "production_output"}
+    trace_rows = [
+        {
+            "input": {"prompt": "Hi"},
+            "output": {"answer": "Hello"},
+        }
+    ]
+    [record] = map_rows(
+        trace_rows,
+        [_col("input"), _col("output"), _col("expected_output")],
+        trace_data,
+    )
+    assert record == {
+        "input": "Hi",
+        "output": "Hello",
+        "expected_output": "Hello",
+    }
+
+    session_data = {"source": {"kind": "sessions"}, "expected": "production_output"}
+    session_rows = [
+        {
+            "session_id": "s-1",
+            "turns": [
+                {"input": {"question": "Where is it?"}, "output": {"response": "Here"}}
+            ],
+        }
+    ]
+    [session_record] = map_rows(
+        session_rows,
+        [_col("input"), _col("response"), _col("expected")],
+        session_data,
+    )
+    assert session_record == {
+        "input": "Where is it?",
+        "response": "Here",
+        "expected": "Here",
+    }
+
+    # Output-only keys must not unwrap on input columns; non-string or multi-key
+    # objects remain untouched.
+    assert unwrap_text({"answer": "x"}, "input") == {"answer": "x"}
+    assert unwrap_text({"output": "x"}, "input") == {"output": "x"}
+    assert unwrap_text({"output": 3}, "output") == {"output": 3}
+    assert unwrap_text({"output": "a", "extra": "b"}, "output") == {
+        "output": "a",
+        "extra": "b",
+    }
+    assert unwrap_text({"output": "Hello"}, "output") == "Hello"
+    assert unwrap_text({"response": "Hello"}, "expected_response") == "Hello"
+    assert unwrap_text({"question": "q"}, "question") == "q"

@@ -9,8 +9,10 @@ import { matchPath } from "react-router";
 
 export const TOKEN_PAGE_PATTERNS = [
   "/auth/jwt/invitation/accept/:uuid/:token",
+  "/auth/jwt/invitation/accept-existing/:token",
   "/auth/jwt/invitation/set-password/:uuid/:token",
   "/auth/jwt/verify/:uuid/:token",
+  "/shared/runs/:token",
   "/shared/:token",
 ];
 
@@ -129,6 +131,12 @@ export const PAGE_PARAMS = Object.freeze([
     // the session itself in ?access=&refresh=.
     matches: (segments) => isPath(segments, "sos"),
     params: ["access", "refresh", "code"],
+  },
+  {
+    id: "signin-unlock",
+    // The emailed sign-in unlock link opens with a one-time ?token=.
+    matches: (segments) => isPath(segments, "auth", "jwt", "unlock-account"),
+    params: ["token"],
   },
   {
     id: "mcp-authorization",

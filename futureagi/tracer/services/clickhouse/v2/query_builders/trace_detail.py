@@ -16,6 +16,7 @@ rewrite and ``_v2_rewrite_exclude`` stays empty.
 from __future__ import annotations
 
 import math
+from collections import Counter
 from typing import TYPE_CHECKING, Any, cast
 
 import structlog
@@ -35,7 +36,7 @@ from tracer.services.clickhouse.v2.trajectory_hydration import (
     CONTENT_UNAVAILABLE_KEY,
     content_unavailable_sides,
 )
-from tracer.services.eval_tiles import build_eval_rollup
+from tracer.services.eval_tiles import build_eval_rollup, latest_row_per_eval
 from tracer.utils.helper import _normalize_eval_output_type
 from tracer.utils.semantic_conventions import AttributeAliases
 from tracer.utils.skill_files_read import nonspan_attributes, stored_events
@@ -48,6 +49,7 @@ if TYPE_CHECKING:
 
     from tracer.services.clickhouse.query_service import AnalyticsQueryService
     from tracer.services.clickhouse.read_budget import ReadDeadline
+    from tracer.services.clickhouse.v2.span_reader import CHSpan, SpanScalarMetrics
     from tracer.views.trace import TraceView
 
 logger = structlog.get_logger(__name__)
@@ -155,6 +157,57 @@ def _cycle_cut_span_ids(parents: dict[str, str | None]) -> set[str]:
             cuts.add(span_id)
         done |= path
     return cuts
+
+
+def link_span_entries(
+    span_map: dict[str, dict[str, Any]],
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], set[str]]:
+    """Link flat span entries into ``(roots, orphans, cycle_cuts)``.
+
+    A span in a loop of parent links (its own parent, or a ring of spans)
+    would hang under no root and drop out of the tree; one span per loop is
+    cut and placed in ``orphans``.
+    """
+    cycle_cuts = _cycle_cut_span_ids(
+        {sid: entry["_parent_id"] for sid, entry in span_map.items()}
+    )
+    roots: list[dict[str, Any]] = []
+    orphans: list[dict[str, Any]] = []
+    for sid, entry in span_map.items():
+        parent_id = entry["_parent_id"]
+        if parent_id is None:
+            roots.append(entry)
+        elif parent_id in span_map and sid not in cycle_cuts:
+            span_map[parent_id]["children"].append(entry)
+        else:
+            orphans.append(entry)
+    return roots, orphans, cycle_cuts
+
+
+def trace_summary_from_spans(
+    spans: Sequence[CHSpan | SpanScalarMetrics],
+) -> dict[str, Any] | None:
+    """Compute the trace drawer's summary from flat spans.
+
+    Returns ``None`` when any span id appears more than once, matching the
+    drawer's fail-closed behavior (``ambiguous_span_identity``).
+    """
+    if any(n > 1 for n in Counter(s.id for s in spans).values()):
+        return None
+    span_map: dict[str, dict[str, Any]] = {
+        s.id: {
+            "observation_span": {
+                **vars(s),
+                "span_attributes": getattr(s, "attrs_string", None) or {},
+            },
+            "children": [],
+            "_parent_id": s.parent_span_id or None,
+        }
+        for s in spans
+    }
+    roots, orphans, _ = link_span_entries(span_map)
+    summary, _ = compute_trace_summary_and_graph(roots + orphans)
+    return summary
 
 
 # The keys of a span entry that are not a part attached to the span: the span
@@ -636,8 +689,6 @@ def retrieve_trace_detail_ch(
 
     # Build span tree
     span_map = {}  # id -> span data
-    root_spans = []
-    orphan_spans = []
 
     import json as _json
 
@@ -790,15 +841,11 @@ def retrieve_trace_detail_ch(
             for config_id, config in authorized_eval_configs.items()
             if config_id in authorized_eval_config_ids
         }
-        # Pivot into per-span map
         for row in eval_rows:
             sid = str(row.get("span_id") or "")
             cid = str(row.get("eval_config_id") or "")
             if not sid or sid not in span_map or cid not in config_lookup:
                 continue
-            if sid not in eval_map:
-                eval_map[sid] = []
-            info = config_lookup[cid]
             rollup_rows.append(
                 {
                     **row,
@@ -806,13 +853,19 @@ def retrieve_trace_detail_ch(
                     "span_name": span_map[sid]["observation_span"].get("name") or sid,
                 }
             )
+        # Pivot into per-span map: one shown row per eval, as the rollup does.
+        for display_row in latest_row_per_eval(rollup_rows):
+            sid = display_row["span_id"]
+            cid = str(display_row.get("eval_config_id") or "")
+            info = config_lookup[cid]
+            eval_map.setdefault(sid, [])
             # Score is type-dependent; the CH mirror coerces unused typed
             # columns to 0, so route by type (choices → str_list, Pass/Fail →
             # bool, percentage → float) instead of trusting a populated column.
-            output_float = row.get("output_float")
-            output_bool = row.get("output_bool")
-            output_str = row.get("output_str")
-            str_list = _parse_output_str_list(row.get("output_str_list"))
+            output_float = display_row.get("output_float")
+            output_bool = display_row.get("output_bool")
+            output_str = display_row.get("output_str")
+            str_list = _parse_output_str_list(display_row.get("output_str_list"))
 
             is_pass_fail = (
                 _normalize_eval_output_type(info.get("output_type")) == "PASS_FAIL"
@@ -831,11 +884,11 @@ def retrieve_trace_detail_ch(
             else:
                 score = None
 
-            explanation = row.get("eval_explanation", "")
+            explanation = display_row.get("eval_explanation", "")
             # Lifecycle status (pending/running/completed/errored/skipped) so the
             # drawer can render a loading / pending / skipped state per eval.
-            status = (row.get("status") or "").lower()
-            skipped_reason = row.get("skipped_reason")
+            status = (display_row.get("status") or "").lower()
+            skipped_reason = display_row.get("skipped_reason")
 
             # An errored or non-terminal row can carry stale/coerced output (the
             # CH mirror stores 0 for a NULL bool), so drop the fabricated
@@ -845,7 +898,9 @@ def retrieve_trace_detail_ch(
             # ``result_value`` — ``result`` is the CH query result in the outer
             # scope and must not be shadowed by this loop.)
             is_errored = (
-                bool(row.get("error")) or output_str == "ERROR" or status == "errored"
+                bool(display_row.get("error"))
+                or output_str == "ERROR"
+                or status == "errored"
             )
             is_non_terminal = status in ("pending", "running", "skipped")
             drop_derived = is_errored or is_non_terminal
@@ -884,10 +939,12 @@ def retrieve_trace_detail_ch(
                     ),
                     "status": status or None,
                     "error": is_errored,
-                    **_eval_error_fields(row, explanation, is_errored=is_errored),
+                    **_eval_error_fields(
+                        display_row, explanation, is_errored=is_errored
+                    ),
                     "skipped": status == "skipped",
                     "skipped_reason": skipped_reason,
-                    "target_type": row.get("target_type"),
+                    "target_type": display_row.get("target_type"),
                 }
             )
     except Exception:
@@ -941,22 +998,12 @@ def retrieve_trace_detail_ch(
     # Build tree: link children to parents. A span in a loop of parent links
     # (its own parent, or a ring of spans) would hang under no root and drop
     # out of the response; one span per loop is listed with the orphans.
-    cycle_cuts = _cycle_cut_span_ids(
-        {sid: entry["_parent_id"] for sid, entry in span_map.items()}
-    )
+    root_spans, orphan_spans, cycle_cuts = link_span_entries(span_map)
     if cycle_cuts:
         logger.warning(
             "trace_detail: parent-link loop listed as orphan",
             cut_spans=len(cycle_cuts),
         )
-    for sid, entry in span_map.items():
-        parent_id = entry["_parent_id"]
-        if parent_id is None:
-            root_spans.append(entry)
-        elif parent_id in span_map and sid not in cycle_cuts:
-            span_map[parent_id]["children"].append(entry)
-        else:
-            orphan_spans.append(entry)
 
     root_span_id = (
         str(root_spans[0]["observation_span"].get("id") or "") if root_spans else None

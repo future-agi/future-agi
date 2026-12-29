@@ -19,6 +19,7 @@ vi.mock("../topicsKeys", () => ({
   topicsKeys: {
     all: ["topics"],
     config: (pid) => ["topics", "config", pid],
+    org: (params) => ["topics", "org", params],
   },
   invalidateTopics: vi.fn(),
 }));
@@ -33,6 +34,7 @@ import axios from "src/utils/axios";
 import { invalidateTopics } from "../topicsKeys";
 import {
   SETUP_POLL_MS,
+  isConfigSorting,
   setupPollInterval,
   topicsModeFrom,
   unitWords,
@@ -104,6 +106,44 @@ describe("topicsModeFrom", () => {
     expect(
       topicsModeFrom({ configError: { statusCode: code }, hasReport: false }),
     ).toBe("bridge");
+  });
+});
+
+// On the live stack a split's rows went 10% to 55% while the toolbar kept
+// "Sorting 0%": the settings, where the toolbar reads it, were not read
+// again during a re-sort after an edit.
+describe("isConfigSorting", () => {
+  it("polls the settings while a re-sort after an edit runs", () => {
+    expect(
+      isConfigSorting({
+        status: "live",
+        lenses: [{ id: "want", sorting: null }],
+        coverage: { sorting: { done: 49, total: 512, pct: 0.1 } },
+      }),
+    ).toBe(true);
+    expect(
+      isConfigSorting({
+        status: "live",
+        lenses: [{ id: "want", sorting: null }],
+        coverage: { sorting: null },
+      }),
+    ).toBe(false);
+    expect(isConfigSorting({ status: "backfilling" })).toBe(true);
+  });
+
+  // Turned off or paused, a re-sort never finishes: its open progress must
+  // not keep the settings polling every few seconds.
+  it("stops polling a re-sort once Topics is off or paused", () => {
+    const sorting = { done: 49, total: 512, pct: 0.1 };
+    for (const status of ["off", "paused_credits", "previewing"]) {
+      expect(
+        isConfigSorting({
+          status,
+          lenses: [{ id: "want", sorting: null }],
+          coverage: { sorting },
+        }),
+      ).toBe(false);
+    }
   });
 });
 
@@ -242,6 +282,38 @@ describe("hooks", () => {
     });
     expect(axios[method]).toHaveBeenCalledWith(path, body);
     expect(answer).toEqual({ ok: 1 });
+  });
+
+  // Turning Topics off must not make the still-mounted live page re-read
+  // (each read answers 409 once Topics is off): the settings say off at
+  // once, and only they are read back.
+  it("says Topics is off at once after turning it off, re-reading nothing else", async () => {
+    vi.mocked(axios.post).mockResolvedValue({ data: { result: {} } });
+    const client = new QueryClient();
+    client.setQueryData(["topics", "config", "p1"], {
+      project_id: "p1",
+      status: "live",
+      enabled: true,
+    });
+    client.setQueryData(["topics", "org", { range: "7d" }], { rows: [] });
+    const Wrapper = ({ children }) =>
+      React.createElement(QueryClientProvider, { client }, children);
+    Wrapper.propTypes = { children: PropTypes.node };
+    const { result } = renderHook(() => useDisableTopics(), {
+      wrapper: Wrapper,
+    });
+    await act(async () => {
+      await result.current.mutateAsync({ project_id: "p1" });
+    });
+    expect(client.getQueryData(["topics", "config", "p1"])).toMatchObject({
+      status: "off",
+      enabled: false,
+    });
+    expect(invalidateTopics).not.toHaveBeenCalled();
+    // All projects counted this project: its reads load fresh.
+    expect(
+      client.getQueryState(["topics", "org", { range: "7d" }]).isInvalidated,
+    ).toBe(true);
   });
 
   it("refreshes Topics after turning it on", async () => {

@@ -753,7 +753,25 @@ standalone_skip_and_options() {
   expect_no_calls
   run_standalone --help
   expect_rc0
-  expect_out_has 'Usage: sudo bash bin/lib/sandbox-profile.sh [-y] [--skip-sandbox-profile]'
+  expect_out_has 'Usage: sudo bash bin/lib/sandbox-profile.sh [-y] [--skip-sandbox-profile] [--no-recreate]'
+}
+# Before ./bin/update apply (or deploy/setup.sh) the running code-executor is
+# the old release's: --no-recreate loads the profile and leaves it as it is, so
+# the release's compose files never run it with the old image.
+standalone_no_recreate_loads_and_leaves_the_running_executor() {
+  standalone_setup
+  run_executor old111 unconfined
+  run_standalone -y --no-recreate
+  expect_rc0
+  expect_calls "${CALLS_SUDO_N[@]}"
+  expect_out_has "Code sandbox security profile fa-code-executor loaded from $T; the kernel lists it in enforce mode"
+  expect_out_has 'Left any running code-executor as it is (--no-recreate)'
+  [[ -z "$(docker_calls)" ]] || fail "docker ran: $(docker_calls)"
+  # Not from the environment: only the option leaves it.
+  : > "$STUB_LOG"
+  SANDBOX_PROFILE_NO_RECREATE=1 run_standalone -y
+  expect_rc0
+  [[ "$(compose_calls)" == "$RECREATE" ]] || fail "compose ran: $(compose_calls)"
 }
 the_helper_changes_nothing_else() {
   local lib="$ROOT/bin/lib/sandbox-profile.sh"
@@ -1331,6 +1349,7 @@ for t in \
   standalone-runs-the-same-sequence \
   standalone-without-a-terminal-uses-sudo-n-even-without-dash-y \
   standalone-skip-and-options \
+  standalone-no-recreate-loads-and-leaves-the-running-executor \
   a-running-unconfined-executor-is-recreated-after-the-load \
   a-confined-executor-is-left-alone \
   no-running-executor-recreates-nothing \

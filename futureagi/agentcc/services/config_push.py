@@ -12,6 +12,7 @@ import sys
 import types
 import uuid
 from collections.abc import Iterable, Mapping
+from contextlib import nullcontext
 from typing import Any, NamedTuple, Union, get_args, get_origin
 
 import httpx
@@ -19,6 +20,7 @@ import structlog
 from django.conf import settings as django_settings
 from django.core.cache import cache
 from django.db import DatabaseError, transaction
+from django.db import Error as DjangoDatabaseError
 from pydantic import BaseModel, ValidationError
 from rest_framework.renderers import JSONRenderer
 from rest_framework.settings import api_settings
@@ -75,6 +77,14 @@ from agentcc.services.credential_manager import (
     secret_keys_in,
 )
 from agentcc.services.gateway_client import GatewayClientError, get_gateway_client
+from agentcc.services.org_budget import marked_org_budget
+from agentcc.services.provider_key_hint import KEY_HINT_FIELD
+from agentcc.services.request_tag_budgets import (
+    refuses_request_tags,
+    remember_older_gateway,
+    with_request_tags,
+    without_request_tags,
+)
 from agentcc.services.routing_policy_merge import apply_routing_policies
 from tfc.temporal.drop_in import temporal_activity
 from tfc.utils.general_methods import GeneralMethods
@@ -975,8 +985,8 @@ def _normalize_provider_extra_config(provider_name, extra_config):
             # Only ever a fallback for the encrypted credentials; see
             # _extra_config_secret_fallback.
             continue
-        if key in _MODEL_DISCOVERY_EXTRA_CONFIG_KEYS:
-            # Model Hub's stored model listing, never a gateway setting.
+        if key in _MODEL_DISCOVERY_EXTRA_CONFIG_KEYS or key == KEY_HINT_FIELD:
+            # Model Hub's stored model listing or server key hint, never a gateway setting.
             continue
         if key in _PROVIDER_INPUT_FIELDS:
             normalized[key] = value
@@ -1088,6 +1098,11 @@ def _provider_entry(provider_name, raw):
     A number that is not finite (a weight saved as "NaN" or 1e999 before such
     values were refused) cannot be rendered as JSON, and would fail the
     gateway's bulk sync. It is left out, so the gateway's default applies.
+
+    A setting without a value is left out too. That matters for one that is new in the
+    contract: a gateway of the release before refuses the push of an organization that
+    names a setting it does not know, and keeps what it had until it next fetches the
+    settings itself. So a new setting may be sent for those who use it, never for all.
     """
     try:
         entry = GatewayProviderConfig.model_validate(raw).model_dump(
@@ -1196,10 +1211,55 @@ def provider_row_error(cred):
     return None
 
 
+class ProviderLeftOut(ValueError):
+    def __init__(self, event, reason, **log_fields):
+        self.event = event
+        self.log_fields = log_fields
+        super().__init__(reason)
+
+
+def _pushed_provider_entry(cred):
+    from integrations.services.credentials import CredentialManager
+
+    try:
+        decrypted: object = CredentialManager.decrypt(bytes(cred.encrypted_credentials))
+    except Exception:
+        decrypted = None
+    if not isinstance(decrypted, dict):
+        raise ProviderLeftOut(
+            "provider_credential_decrypt_failed",
+            "the stored credential cannot be read",
+        )
+
+    raw, unsupported = _provider_raw(cred, decrypted)
+    if unsupported:
+        raise ProviderLeftOut(
+            "provider_credential_fields_unsupported",
+            f"unsupported credential field: {', '.join(unsupported)}",
+            fields=unsupported,
+        )
+    try:
+        return _provider_entry(cred.provider_name, raw)
+    except ProviderConfigRefused as e:
+        raise ProviderLeftOut(
+            "provider_config_refused",
+            "the gateway cannot accept the value of: "
+            f"{', '.join(e.fields) or 'its config'}",
+            fields=list(e.fields),
+        ) from None
+
+
+def provider_left_out_reason(cred):
+    try:
+        _pushed_provider_entry(cred)
+    except ProviderLeftOut as e:
+        return f"not pushed: {e}"
+    return None
+
+
 def _assemble_providers(org_id):
     """Build providers dict from AgentccProviderCredential rows for an org."""
     from agentcc.models.provider_credential import AgentccProviderCredential
-    from integrations.services.credentials import CredentialManager
 
     credentials = AgentccProviderCredential.no_workspace_objects.filter(
         organization_id=org_id,
@@ -1209,40 +1269,14 @@ def _assemble_providers(org_id):
     providers = {}
     for cred in credentials:
         try:
-            decrypted = CredentialManager.decrypt(bytes(cred.encrypted_credentials))
-        except Exception:
+            providers[cred.provider_name] = _pushed_provider_entry(cred)
+        except ProviderLeftOut as e:
             logger.warning(
-                "provider_credential_decrypt_failed",
+                e.event,
                 org_id=str(org_id),
                 provider=cred.provider_name,
+                **e.log_fields,
             )
-            continue
-
-        raw, unsupported = _provider_raw(cred, decrypted)
-        if unsupported:
-            # A credential name the gateway has no field for (api_secret, or
-            # another spelling of a key) may hold the row's only key, so the
-            # row is not sent without it. Its names only, never the values.
-            logger.warning(
-                "provider_credential_fields_unsupported",
-                org_id=str(org_id),
-                provider=cred.provider_name,
-                fields=unsupported,
-            )
-            continue
-        try:
-            providers[cred.provider_name] = _provider_entry(cred.provider_name, raw)
-        except ProviderConfigRefused as e:
-            # One row the contract refuses (one saved before its values were
-            # checked) is left out, so the organization's other providers
-            # still push.
-            logger.warning(
-                "provider_config_refused",
-                org_id=str(org_id),
-                provider=cred.provider_name,
-                fields=list(e.fields),
-            )
-            continue
     return providers
 
 
@@ -1356,39 +1390,199 @@ def _transform_budget_levels(levels):
     }
 
 
+_THROTTLE_RPM_KEYS = ("throttle_rpm", "throttleRpm", "throttleRPM")
+_WARN_THRESHOLD_KEYS = ("warn_threshold", "warnThreshold")
+_BUDGET_LEVEL_GROUPS = ("teams", "users", "keys", "tags")
+# The largest rate sent: past it the gateway could not read the config at all.
+_MAX_THROTTLE_RPM = 2**31 - 1
+# The gateway's own default (tenant DefaultBudgetWarnThreshold).
+_DEFAULT_WARN_THRESHOLD = 0.8
+
+
+def _is_fraction(value):
+    return (
+        isinstance(value, (int, float))
+        and not isinstance(value, bool)
+        and 0 < value <= 1
+    )
+
+
+def _throttle_rpm(entry):
+    """The entry's throttle rate, or None when it has none the gateway takes.
+
+    An unusable stored rate is left out, never sent: the contract would refuse
+    the whole config, and with it every organization in a bulk sync.
+    """
+    for key in _THROTTLE_RPM_KEYS:
+        value = entry.get(key)
+        if isinstance(value, float) and value.is_integer():
+            value = int(value)
+        if isinstance(value, int) and not isinstance(value, bool) and value >= 1:
+            return min(value, _MAX_THROTTLE_RPM)
+    return None
+
+
+def _budget_alert_fraction(entry):
+    """Set Budget's alert threshold, a percentage, as the gateway's fraction."""
+    percent = entry.get("alert_threshold", entry.get("alertThreshold"))
+    if not isinstance(percent, (int, float)) or isinstance(percent, bool):
+        return None
+    return percent / 100 if 0 < percent <= 100 else None
+
+
+def _apply_org_budget_action(result, entry):
+    """Set the organization budget's action from ``entry``, with the throttle
+    rate that belongs to it. False when the entry names no action."""
+    action = _extract_budget_action(entry)
+    if not action:
+        return False
+    result["action"] = action
+    result["hard_limit"] = action == "block"
+    rpm = _throttle_rpm(entry) if action == "throttle" else None
+    if rpm is not None:
+        for key in _THROTTLE_RPM_KEYS:
+            result.pop(key, None)
+        result["throttle_rpm"] = rpm
+    return True
+
+
+def _marked_org_period(budgets, level, entry):
+    """The period that the marked budget counts over: its own, else the one that
+    counted before it was saved. As for a Hard limit that stands alone, the
+    organization's ``org_period`` comes before a Hard limit's own."""
+    organization, hard, other = (
+        value.get("period") if isinstance(value, dict) else None
+        for value in (
+            budgets.get("organization") or budgets.get("org"),
+            budgets.get("hard_limit") if level != "hard_limit" else None,
+            budgets.get("org_limit") if level != "org_limit" else None,
+        )
+    )
+    flat = budgets.get("org_period") or budgets.get("orgPeriod")
+    own = entry.get("period")
+    if level == "hard_limit" and own:
+        return flat or own
+    return own or other or flat or hard or organization
+
+
+def _carried_org_action(budgets):
+    """The action, with its throttle rate, that an ``org_limit`` without one had
+    from the budgets beside it. Without it a Hard limit would stop to block."""
+    organization = budgets.get("organization") or budgets.get("org")
+    beside = [
+        entry
+        for entry in (organization, budgets.get("hard_limit"))
+        if isinstance(entry, dict)
+    ]
+    for entry in beside:
+        if action := _extract_budget_action(entry):
+            rpm = _throttle_rpm(entry) if action == "throttle" else None
+            return {"action": action, **({"throttle_rpm": rpm} if rpm else {})}
+    if _extract_budget_action(budgets):
+        return {}
+    # Only flags are left, the Hard limit's first; without one it blocks. A flat
+    # hard_limit stays in the section and counts by itself.
+    hard = budgets.get("hard_limit")
+    if isinstance(hard, dict):
+        return {"action": "block" if hard.get("hard", True) else "warn"}
+    if beside and "hard" in organization and hard is None:
+        return {"action": "block" if organization["hard"] else "warn"}
+    return {}
+
+
+def _with_only_org_budget(budgets, level, entry):
+    """``budgets`` with ``entry`` as the one organization budget."""
+    if period := _marked_org_period(budgets, level, entry):
+        entry = {**entry, "period": period}
+    if (
+        level == "org_limit"
+        and not _extract_budget_action(entry)
+        and "hard" not in entry
+    ):
+        entry = {**entry, **_carried_org_action(budgets)}
+    result = {
+        key: value
+        for key, value in budgets.items()
+        if key not in ("organization", "org", "orgLimit")
+    }
+    if isinstance(result.get("hard_limit"), dict):
+        del result["hard_limit"]
+    if (
+        level == "hard_limit"
+        and not _extract_budget_action(entry)
+        and "hard" not in entry
+    ):
+        entry = {**entry, "action": "block"}
+    result["org_limit"] = entry
+    return result
+
+
+def _apply_org_budget_alert(result, fraction):
+    """Warn at ``fraction`` of the organization budget, and nowhere else.
+
+    The gateway's one warn_threshold is also the default of every team, user,
+    key and tag budget, so those without their own keep the one they had.
+    """
+    default = _DEFAULT_WARN_THRESHOLD
+    for key in _WARN_THRESHOLD_KEYS:
+        stored = result.pop(key, None)
+        if default == _DEFAULT_WARN_THRESHOLD and _is_fraction(stored):
+            default = stored
+    result["warn_threshold"] = fraction
+    if fraction == default:
+        return
+    for group in _BUDGET_LEVEL_GROUPS:
+        levels = result.get(group)
+        if not isinstance(levels, dict):
+            continue
+        result[group] = {
+            name: (
+                {**entry, "alert_thresholds": [default]}
+                if isinstance(entry, dict)
+                and not (entry.get("alert_thresholds") or entry.get("alertThresholds"))
+                else entry
+            )
+            for name, entry in levels.items()
+        }
+
+
 def _transform_budgets(budgets):
     """Normalize control-plane budget action modes into gateway hard flags."""
     if not budgets or not isinstance(budgets, dict):
         return budgets
 
     result = {**budgets}
+    if marked := marked_org_budget(result):
+        result = _with_only_org_budget(result, *marked)
+    alert_fraction = None
 
     flat_org_budget = result.get("org_limit")
     if isinstance(flat_org_budget, dict):
+        alert_fraction = _budget_alert_fraction(flat_org_budget)
         if flat_org_budget.get("limit") is not None:
             result["org_limit"] = flat_org_budget["limit"]
         if flat_org_budget.get("period"):
             result["org_period"] = flat_org_budget["period"]
 
-        normalized_action = _extract_budget_action(flat_org_budget)
-        if normalized_action:
-            result["action"] = normalized_action
-            result["hard_limit"] = normalized_action == "block"
-        elif "hard" in flat_org_budget and "hard_limit" not in result:
+        if (
+            not _apply_org_budget_action(result, flat_org_budget)
+            and "hard" in flat_org_budget
+            and "hard_limit" not in result
+        ):
             result["hard_limit"] = bool(flat_org_budget["hard"])
 
     flat_hard_budget = result.get("hard_limit")
     if isinstance(flat_hard_budget, dict):
         if "org_limit" not in result and flat_hard_budget.get("limit") is not None:
             result["org_limit"] = flat_hard_budget["limit"]
+            alert_fraction = _budget_alert_fraction(flat_hard_budget)
         if "org_period" not in result and flat_hard_budget.get("period"):
             result["org_period"] = flat_hard_budget["period"]
 
-        normalized_action = _extract_budget_action(flat_hard_budget)
-        if normalized_action:
-            result["action"] = normalized_action
-            result["hard_limit"] = normalized_action == "block"
-        elif "hard" in flat_hard_budget:
+        if (
+            not _apply_org_budget_action(result, flat_hard_budget)
+            and "hard" in flat_hard_budget
+        ):
             result["hard_limit"] = bool(flat_hard_budget["hard"])
 
     for org_key in ("organization", "org"):
@@ -1401,19 +1595,21 @@ def _transform_budgets(budgets):
         if "org_period" not in result and org_budget.get("period"):
             result["org_period"] = org_budget["period"]
 
-        normalized_action = _extract_budget_action(org_budget)
-        if normalized_action:
-            result["action"] = normalized_action
-            result["hard_limit"] = normalized_action == "block"
-        elif "hard" in org_budget and "hard_limit" not in result:
+        if (
+            not _apply_org_budget_action(result, org_budget)
+            and "hard" in org_budget
+            and "hard_limit" not in result
+        ):
             result["hard_limit"] = bool(org_budget["hard"])
         break
 
     top_level = _normalize_budget_action(result, "hard_limit")
     if isinstance(top_level, dict):
         result = top_level
+    if alert_fraction is not None:
+        _apply_org_budget_alert(result, alert_fraction)
 
-    for level_key in ("teams", "users", "keys", "tags"):
+    for level_key in _BUDGET_LEVEL_GROUPS:
         result[level_key] = _transform_budget_levels(result.get(level_key))
 
     return result
@@ -1459,12 +1655,13 @@ def _build_key_policies(org_id, policies):
     )
     if not policies:
         return []
+    # Only the two columns used: every save reads all active keys of the org.
     keys = {
-        str(key.id): key.gateway_key_id
-        for key in AgentccAPIKey.no_workspace_objects.filter(
+        str(key_id): gateway_key_id
+        for key_id, gateway_key_id in AgentccAPIKey.no_workspace_objects.filter(
             organization_id=org_id, deleted=False, status=AgentccAPIKey.ACTIVE
-        )
-        if key.gateway_key_id
+        ).values_list("id", "gateway_key_id")
+        if gateway_key_id
     }
     result = []
     for policy in policies:
@@ -1864,10 +2061,10 @@ def resolve_org_log_storage_mode(org_id, privacy=None) -> str:
             if raw_mode is not None:
                 return _normalize_config_log_storage_mode(raw_mode)
 
-        # No explicit choice: the same default ingestion applies ("off" on Cloud).
+        # No explicit choice: the same default ingestion applies.
         from agentcc.services.log_ingestion import _default_log_storage_mode
 
-        return _default_log_storage_mode()
+        return _default_log_storage_mode(org_id)
     except Exception:  # noqa: BLE001 - fail closed to off so ZDR is never bypassed
         logger.exception(
             "gateway_log_storage_mode_config_push_lookup_failed",
@@ -1941,6 +2138,12 @@ def _assemble_mcp_credentials(org_id) -> dict[str, dict[str, Any]]:
     return mcp_credentials.assemble_for_push(org_id)
 
 
+def _takes_secret(reference: dict[str, Any]) -> bool:
+    """An active reference that names its grant revision. The gateway matches
+    a removal by the revision, so a secret is never sent without it."""
+    return reference.get("state") == "active" and bool(reference.get("revision"))
+
+
 def _mcp_payload(org_id, mcp):
     """Return org MCP config for push with vault secrets and group members resolved.
 
@@ -1949,6 +2152,8 @@ def _mcp_payload(org_id, mcp):
     ``virtual_servers[*].access``. Active shared static credentials from
     ``mcp_credentials.assemble_for_push`` and active workspace-group member user
     IDs are attached only on a copy of ``mcp``, leaving ``config.mcp`` untouched.
+    Each shared credential also carries its vault state, expiry and grant
+    revision (``_takes_secret``). A failed lookup raises: nothing is sent.
     """
     if not isinstance(mcp, dict):
         return mcp
@@ -1963,6 +2168,9 @@ def _mcp_payload(org_id, mcp):
         return mcp
     result = copy.deepcopy(mcp)
     if has_creds:
+        from agentcc.services import mcp_credentials
+
+        result = mcp_credentials.with_current_lifetimes(org_id, mcp)
         servers = result.get("servers")
         if isinstance(servers, dict):
             for server in servers.values():
@@ -1982,31 +2190,33 @@ def _mcp_payload(org_id, mcp):
                         entry.pop("secret", None)
                 managed_creds_maps.append(creds)
 
-        from agentcc.services import mcp_credentials
-
         secrets = _assemble_mcp_credentials(org_id)
         for server_id, secret in secrets.items():
             if mcp_credentials.is_managed(server_id):
                 for creds in managed_creds_maps:
                     entry = creds.get(server_id)
-                    if isinstance(entry, dict) and entry.get("state") == "active":
+                    if isinstance(entry, dict) and _takes_secret(entry):
                         entry["secret"] = secret
                         break
             elif isinstance(servers, dict):
                 server = servers.get(server_id)
                 cred = server.get("credential") if isinstance(server, dict) else None
-                if isinstance(cred, dict) and cred.get("state") == "active":
+                if isinstance(cred, dict) and _takes_secret(cred):
                     cred["secret"] = secret
     if has_groups:
         result = expand_virtual_server_group_access(org_id, result)
     return result
 
 
-def _build_payload(org_id, config, *, refuse_collisions=False):
+def _build_payload(org_id, config, *, refuse_collisions=False, with_upstream_keys=True):
     """Build the config payload for the gateway, assembling providers from credentials.
 
     A save passes ``refuse_collisions`` so a guardrails section naming one check
     twice is refused; stored data is built with the colliding entries merged.
+
+    A save also passes ``with_upstream_keys=False``, so save-time validation
+    never decrypts the org's managed upstream keys: they are added, and each
+    entry validated, only when a payload is pushed or served to the gateway.
     """
     properties = _load_metadata_properties(org_id)
     policies = _load_guardrail_policies(org_id)
@@ -2024,23 +2234,33 @@ def _build_payload(org_id, config, *, refuse_collisions=False):
         "providers": _assemble_providers(org_id),
         "guardrails": guardrails,
         # config.routing stays as saved; active policies apply only here.
-        "routing": apply_routing_policies(
-            config.routing, _load_routing_policies(org_id)
+        "routing": _pushed_rollout_managed_models(
+            org_id,
+            apply_routing_policies(config.routing, _load_routing_policies(org_id)),
+            floor_estimate=with_upstream_keys,
         ),
         "cache": normalize_cache_config(config.cache),
         "rate_limiting": config.rate_limiting,
-        "budgets": _transform_budgets(config.budgets),
+        "budgets": with_request_tags(config, _transform_budgets(config.budgets)),
         "cost_tracking": config.cost_tracking,
         "ip_acl": config.ip_acl,
         "alerting": _normalize_alerting(config.alerting),
         "privacy": _privacy_payload(org_id, config.privacy),
-        "tool_policy": config.tool_policy,
+        "tool_policy": _tool_policy_payload(config.tool_policy),
         "mcp": _mcp_payload(org_id, config.mcp),
         "a2a": config.a2a,
         "audit": config.audit,
         "model_database": config.model_database,
         "model_map": config.model_map,
     }
+    tools_payload = _tools_payload(config)
+    if tools_payload is not None:
+        payload["tools"] = tools_payload
+    managed_models = _managed_models_payload(
+        org_id, config, with_upstream_keys=with_upstream_keys
+    )
+    if managed_models is not None:
+        payload["managed_models"] = managed_models
     version = getattr(config, "version", None)
     if isinstance(version, int) and not isinstance(version, bool) and version > 0:
         from django.utils import timezone
@@ -2060,11 +2280,22 @@ def _build_payload(org_id, config, *, refuse_collisions=False):
             meta["config_id"] = str(config_id)
         payload["meta"] = meta
     if key_policies:
-        return _transport_key_configs(org_id, payload, key_policies)
-    return GatewayOrgConfig.model_validate(payload).model_dump(
-        by_alias=True,
-        exclude_none=True,
+        dumped = _transport_key_configs(org_id, payload, key_policies)
+    else:
+        dumped = GatewayOrgConfig.model_validate(payload).model_dump(
+            by_alias=True,
+            exclude_none=True,
+        )
+    # A stored version can hold its cache, a2a, audit and alerting secrets as
+    # ciphertext, which the gateway cannot read. Decrypt them in the dump, a
+    # copy: ``payload`` still shares its sections with ``config``, which a
+    # caller may save after this. Imported here: that module imports this one.
+    from agentcc.services.org_config_secrets import (
+        INLINE_SECTIONS,
+        decrypt_payload_secrets,
     )
+
+    return decrypt_payload_secrets(dumped, org_id=org_id, sections=INLINE_SECTIONS)
 
 
 class OrgPayloadUnbuildable(ValueError):
@@ -2325,6 +2556,33 @@ def lock_org_payload(org_id: object) -> None:
         cursor.execute("SELECT pg_advisory_xact_lock(%s)", [lock_id])
 
 
+def _duplicate_virtual_server_id_error(mcp) -> str | None:
+    """Return an error string if two virtual MCP servers in ``mcp`` share an id."""
+    if not isinstance(mcp, dict):
+        return None
+    vservers = mcp.get("virtual_servers")
+    if vservers is None:
+        vservers = mcp.get("virtualServers")
+    if not isinstance(vservers, dict):
+        return None
+    seen: dict[str, str] = {}
+    for slug in sorted(vservers, key=str):
+        entry = vservers[slug]
+        if not isinstance(entry, dict):
+            continue
+        vs_id = entry.get("id")
+        if not isinstance(vs_id, str) or not vs_id:
+            continue
+        prior = seen.get(vs_id)
+        if prior is not None:
+            return (
+                f"mcp.virtual_servers.{slug}.id duplicates "
+                f"mcp.virtual_servers.{prior}.id"
+            )
+        seen[vs_id] = str(slug)
+    return None
+
+
 def validate_org_config(config, *, stored_routing=None):
     """
     Raise OrgConfigRejected if the gateway cannot accept `config`.
@@ -2344,9 +2602,20 @@ def validate_org_config(config, *, stored_routing=None):
     """
     if reason := guardrail_check_config_error(config.guardrails):
         raise OrgConfigRejected(f"The gateway cannot accept this config: {reason}")
+    if reason := _duplicate_virtual_server_id_error(getattr(config, "mcp", None)):
+        raise OrgConfigRejected(f"The gateway cannot accept this config: {reason}")
+    from agentcc.services.model_fallback_bounds import validate_routing_fallbacks
+
+    try:
+        validate_routing_fallbacks(config.routing, stored=stored_routing)
+    except ValueError as e:
+        raise OrgConfigRejected(f"The gateway cannot accept this config: {e}") from None
     try:
         body = _build_payload(
-            str(config.organization_id), config, refuse_collisions=True
+            str(config.organization_id),
+            config,
+            refuse_collisions=True,
+            with_upstream_keys=False,
         )
     except ValidationError as e:
         fields = "; ".join(
@@ -2385,6 +2654,29 @@ def validate_org_config(config, *, stored_routing=None):
         raise OrgConfigRejected(budget_err)
 
 
+def _set_org_config(client, org_id, config, payload):
+    """Push payload and return whether the gateway applied it, not kept a newer
+    config of the org."""
+    plain = without_request_tags(payload)
+    older = False
+    try:
+        answer = client.set_org_config(org_id, payload)
+    except GatewayClientError as e:
+        if plain is None or not refuses_request_tags(e):
+            raise
+        # A gateway of the release before refuses the whole config for a name that it
+        # does not know. Its tag budgets hold what they held before.
+        answer, older = client.set_org_config(org_id, plain), True
+        logger.info("gateway_does_not_count_request_tags", org_id=org_id)
+    if plain is not None:
+        remember_older_gateway(org_id, older)
+    # A gateway from before this field leaves it out: it counts as applied.
+    if isinstance(answer, dict) and answer.get("applied") is False:
+        logger.warning("config_push_not_applied", org_id=org_id, version=config.version)
+        return False
+    return True
+
+
 def push_org_config(org_id, config, *, replica_only=False):
     """
     Push an org config to the gateway.
@@ -2393,21 +2685,28 @@ def push_org_config(org_id, config, *, replica_only=False):
         org_id: Organization UUID string
         config: AgentccOrgConfig instance
         replica_only: report whether the one replica the push reaches took
-            it, for a caller that then uses that replica only (the
-            playground). By default a push counts as synced unless the bulk
-            sync leaves the org out of what it sends every other replica.
+            it or already holds a newer config of the org, for a caller that
+            then uses that replica only (the playground). By default a push
+            counts as synced unless the replica kept a newer config of the
+            org, or the bulk sync leaves the org out of what it sends every
+            other replica.
 
     Returns:
         True on success, False on failure.
     """
     try:
         client = get_gateway_client()
-        built = _built_for_push(org_id, config)
+        # A caller that pushes in its save's transaction gets a savepoint: a
+        # database error here is answered with False, and the save stays usable.
+        in_transaction = transaction.get_connection().in_atomic_block
+        with transaction.atomic() if in_transaction else nullcontext():
+            built = _built_for_push(org_id, config)
         if built is None:
             return False
         payload, size = built
-        client.set_org_config(org_id, payload)
-        logger.info("config_push_success", org_id=org_id, version=config.version)
+        applied = _set_org_config(client, org_id, config, payload)
+        if applied:
+            logger.info("config_push_success", org_id=org_id, version=config.version)
         # The push reached one replica. Every other one loads the org from
         # the bulk sync, which leaves out an org over the per-org limit or
         # the shared response budget. Report not synced when the last bulk
@@ -2419,6 +2718,8 @@ def push_org_config(org_id, config, *, replica_only=False):
         # nothing says the org is left out.
         if replica_only:
             return True
+        if not applied:
+            return False
         if size > ORG_PAYLOAD_MAX_BYTES:
             log_org_config_unbuilt(org_id, "too_large")
             return False
@@ -2587,6 +2888,58 @@ def org_left_out_of_last_bulk(org_id: object) -> bool:
     if record is None:
         return False
     return str(org_id) in record.unbuilt
+
+
+CONFIG_LEFT_OUT_OF_SYNC = (
+    "The gateway's last sync left out this organization's active config, so "
+    "the gateway is not running it."
+)
+
+
+def org_config_delivery(org_id: uuid.UUID | str) -> dict:
+    """Whether the gateway skipped the org's active config, and why.
+
+    The gateway pulls every org's config through the bulk sync, which leaves
+    out an org whose config it cannot build and only logs it
+    (``org_config_bulk_org_skipped``). The Gateway overview reads this to
+    show that to the org.
+
+    ``skipped`` comes from the last bulk sync's record only: True when that
+    sync left the org out, False when it served the org or no record is
+    known. ``validate_org_config`` is stricter than the sync (it refuses a
+    check named twice, which the sync merges and serves), so it never decides
+    ``skipped``; it runs only for a skipped org, to word ``error``. Never
+    raises.
+    """
+    if not org_left_out_of_last_bulk(org_id):
+        return {"skipped": False, "error": None}
+    return {"skipped": True, "error": _skipped_config_reason(org_id)}
+
+
+def _skipped_config_reason(org_id: uuid.UUID | str) -> str:
+    """Why the bulk sync left out ``org_id``'s active config, for the banner.
+
+    The validation message, worded from field paths only, or a fixed sentence
+    when validation finds nothing or cannot run.
+    """
+    try:
+        # Its own savepoint, so a database error here leaves the caller's
+        # transaction usable.
+        with transaction.atomic():
+            config = AgentccOrgConfig.no_workspace_objects.filter(
+                organization_id=org_id, is_active=True, deleted=False
+            ).first()
+            if config is not None:
+                validate_org_config(config)
+    except OrgConfigRejected as e:
+        return str(e)
+    except Exception as e:  # noqa: BLE001 - documented never to raise
+        logger.warning(
+            "org_config_delivery_check_failed",
+            org_id=str(org_id),
+            **error_log_fields(e),
+        )
+    return CONFIG_LEFT_OUT_OF_SYNC
 
 
 def last_bulk_served_sizes(
@@ -2782,8 +3135,10 @@ def push_all_org_configs():
             if built is None:
                 failed += 1
                 continue
-            client.set_org_config(org_id, built[0])
-            success += 1
+            if _set_org_config(client, org_id, cfg, built[0]):
+                success += 1
+            else:
+                failed += 1
         except GatewayClientError as e:
             logger.warning("config_push_failed", org_id=org_id, **error_log_fields(e))
             failed += 1
@@ -2904,7 +3259,7 @@ def _section_present(section, names):
 
 def _managed_models_enabled(config):
     """True when the org, or its rollout candidate, opts in to managed models."""
-    managed_models = config.managed_models
+    managed_models = getattr(config, "managed_models", None)
     if isinstance(managed_models, dict) and managed_models.get("enabled") is True:
         return True
     routing = config.routing if isinstance(config.routing, dict) else {}
@@ -2916,6 +3271,230 @@ def _managed_models_enabled(config):
             if isinstance(overlay, dict) and overlay.get("enabled") is True:
                 return True
     return False
+
+
+_UPSTREAM_KEY_REQUIRED = ("api_key", "key_hash")
+_UPSTREAM_KEY_FIELDS = frozenset({*_UPSTREAM_KEY_REQUIRED, "label"})
+
+
+def _upstream_key_problem(provider_id, entry):
+    """Why one upstream key entry breaks the managed upstream key push
+    contract, or None. The reason names fields, never their values."""
+    if not isinstance(provider_id, str) or not provider_id:
+        return "provider id is not a non-empty string"
+    if not isinstance(entry, dict):
+        return "entry is not an object"
+    if not _UPSTREAM_KEY_FIELDS.issuperset(entry):
+        return "entry has fields other than api_key, key_hash and label"
+    for field in _UPSTREAM_KEY_REQUIRED:
+        value = entry.get(field)
+        if not isinstance(value, str) or not value:
+            return f"{field} is not a non-empty string"
+    if entry.get("label") is not None and not isinstance(entry["label"], str):
+        return "label is not a string"
+    return None
+
+
+def _valid_upstream_keys(org_id, upstream_keys):
+    """The entries that match the push contract. Each invalid one is dropped
+    and logged by provider id and reason, so a malformed key can neither
+    reach a log nor fail the org's whole config in the bulk sync."""
+    if not isinstance(upstream_keys, dict):
+        logger.warning(
+            "managed_upstream_keys_invalid",
+            org_id=str(org_id),
+            reason="result is not an object keyed by provider id",
+        )
+        return {}
+    valid = {}
+    for provider_id, entry in upstream_keys.items():
+        problem = _upstream_key_problem(provider_id, entry)
+        if problem is None:
+            valid[provider_id] = entry
+            continue
+        logger.warning(
+            "managed_upstream_key_dropped",
+            org_id=str(org_id),
+            provider_id=(
+                provider_id
+                if isinstance(provider_id, str)
+                else type(provider_id).__name__
+            ),
+            reason=problem,
+        )
+    return valid
+
+
+# Errors that say nothing about the org's keys: they propagate, so a push
+# fails and the bulk sync answers 503 (the gateway keeps its last config)
+# instead of sending the org's config without its keys.
+_UPSTREAM_KEYS_TRANSIENT = (DjangoDatabaseError, TimeoutError, ConnectionError)
+
+
+def _assemble_managed_upstream_keys(org_id):
+    """
+    Per-org managed upstream keys for the push payload, from the managed
+    upstream key vault, keyed by managed provider id.
+
+    Any other failure is logged and pushes no keys rather than failing the
+    push: the gateway then fails closed in per_org mode (503
+    managed_upstream_key_missing), and a raising service must not stop every
+    opted-in org's config from syncing. The failure is logged by its type
+    only, because the message could carry a key.
+    """
+    # Imported here: managed_upstream_keys imports this module.
+    from agentcc.services import managed_upstream_keys
+
+    try:
+        upstream_keys = managed_upstream_keys.assemble_for_push(org_id) or {}
+    except _UPSTREAM_KEYS_TRANSIENT:
+        raise
+    except Exception as e:  # noqa: BLE001 - logged by type only, never the text
+        logger.warning(
+            "managed_upstream_keys_assemble_failed",
+            org_id=str(org_id),
+            error_type=type(e).__name__,
+        )
+        return {}
+    return _valid_upstream_keys(org_id, upstream_keys)
+
+
+# The contract's minimum for managed_models.default_max_tokens_estimate.
+MANAGED_ESTIMATE_FLOOR = 1024
+_ESTIMATE_INPUTS = field_input_names(
+    GatewayManagedModelsConfig, "default_max_tokens_estimate"
+)
+
+
+def _floored_estimate(managed_models):
+    """managed_models as pushed: a default_max_tokens_estimate stored below
+    the contract's floor at MANAGED_ESTIMATE_FLOOR, so the contract still
+    accepts the org's config. A new dict when one changes."""
+    floored = None
+    for key in _section_present(managed_models, _ESTIMATE_INPUTS):
+        value = managed_models[key]
+        if (
+            isinstance(value, int)
+            and not isinstance(value, bool)
+            and value < MANAGED_ESTIMATE_FLOOR
+        ):
+            floored = floored if floored is not None else dict(managed_models)
+            floored[key] = MANAGED_ESTIMATE_FLOOR
+    return floored if floored is not None else managed_models
+
+
+def _pushed_rollout_managed_models(org_id, routing, *, floor_estimate):
+    """``routing`` as pushed, with its rollout candidate's managed_models
+    overlay cleaned as the org's own section is.
+
+    An upstream key stored in the overlay is never sent: the gateway would use
+    it for the candidate instead of the org's vault key. ``floor_estimate``
+    (a push, never a save-time validation, which refuses the value) raises a
+    stored estimate to the contract's floor. New dicts on the changed path
+    only, so the stored routing is never changed.
+    """
+    if not isinstance(routing, dict):
+        return routing
+    pushed = routing
+    for rollout_key in _section_present(routing, _ROLLOUT_INPUTS):
+        rollout = routing[rollout_key]
+        for managed_key in _section_present(rollout, _ROLLOUT_MANAGED_INPUTS):
+            overlay = rollout[managed_key]
+            if not isinstance(overlay, dict):
+                continue
+            stored_keys = _section_present(overlay, _UPSTREAM_KEYS_INPUTS)
+            cleaned = overlay
+            if stored_keys:
+                cleaned = {k: v for k, v in overlay.items() if k not in stored_keys}
+                logger.warning(
+                    "managed_upstream_keys_in_config_ignored",
+                    org_id=str(org_id),
+                    fields=[
+                        f"routing.{rollout_key}.{managed_key}.{k}" for k in stored_keys
+                    ],
+                )
+            if floor_estimate:
+                cleaned = _floored_estimate(cleaned)
+            if cleaned is not overlay:
+                pushed = {
+                    **pushed,
+                    rollout_key: {**pushed[rollout_key], managed_key: cleaned},
+                }
+    return pushed
+
+
+def _tool_policy_payload(tool_policy):
+    """Return ``tool_policy`` without legacy ``managed`` key forbidden by contract."""
+    if not isinstance(tool_policy, dict) or "managed" not in tool_policy:
+        return tool_policy
+    return {k: v for k, v in tool_policy.items() if k != "managed"}
+
+
+def _tools_payload(config):
+    """Return the ``tools`` section for the gateway payload, carrying legacy
+    ``tool_policy.managed`` forward when ``config.tools`` has no ``managed`` entry."""
+    stored_tools = getattr(config, "tools", None)
+    tools = copy.deepcopy(stored_tools) if isinstance(stored_tools, dict) else {}
+    tool_policy = getattr(config, "tool_policy", None)
+    if (
+        "managed" not in tools
+        and isinstance(tool_policy, dict)
+        and isinstance(tool_policy.get("managed"), dict)
+    ):
+        tools["managed"] = copy.deepcopy(tool_policy["managed"])
+    return tools or None
+
+
+def _managed_models_payload(org_id, config, *, with_upstream_keys=True):
+    """The managed_models section a push of ``config`` sends, or None.
+
+    Upstream keys are push-only: one stored in the section is never sent,
+    and the org's active keys from the vault are added only when
+    ``with_upstream_keys`` (a push or the bulk sync, never a save-time
+    validation) and the org or its rollout candidate opts in. The stored
+    section is never changed.
+
+    On a push, a stored section the contract refuses is left out and logged
+    by field location, so the org's other config still syncs (as it did
+    before this section was pushed); a save-time validation keeps it, so the
+    save is refused and names the field.
+    """
+    stored = getattr(config, "managed_models", None)
+    if stored is None:
+        stored = {}
+    if not isinstance(stored, dict):
+        return None
+    stored_keys = _section_present(stored, _UPSTREAM_KEYS_INPUTS)
+    section = {k: v for k, v in stored.items() if k not in stored_keys}
+    if stored_keys:
+        logger.warning(
+            "managed_upstream_keys_in_config_ignored",
+            org_id=str(org_id),
+            fields=[f"managed_models.{key}" for key in stored_keys],
+        )
+    section = _floored_estimate(section)
+    if not with_upstream_keys:
+        return section or None
+    try:
+        GatewayManagedModelsConfig.model_validate(section)
+    except ValidationError as e:
+        logger.warning(
+            "managed_models_section_dropped",
+            org_id=str(org_id),
+            fields=sorted(
+                {".".join(str(part) for part in err["loc"]) for err in e.errors()}
+            ),
+        )
+        return None
+    # The section can be empty here and still need keys: a rollout candidate
+    # that opts in reads the org's own upstream keys.
+    if not _managed_models_enabled(config):
+        return section or None
+    upstream_keys = _assemble_managed_upstream_keys(org_id)
+    if not upstream_keys:
+        return section or None
+    # A new dict: the keys must never reach the model instance that is saved.
+    return {**section, "upstream_keys": upstream_keys}
 
 
 def pushed_guardrails(config):
@@ -2948,6 +3527,16 @@ class SecretInConfig(OrgConfigRejected):
             "secrets (per-org managed upstream keys, the IdP client secret and "
             "delegated grants) are added at push time and never stored."
         )
+
+
+def refuse_new_routing_secrets(routing, stored_routing):
+    """Refuse a save that changes routing to one holding an upstream key in
+    its rollout candidate. One already stored does not block a save that
+    leaves routing alone: no push sends it."""
+    if routing == stored_routing:
+        return
+    if paths := push_only_secret_paths(routing=routing):
+        raise SecretInConfig(paths)
 
 
 class MCPCredentialPlacementRefused(OrgConfigRejected):

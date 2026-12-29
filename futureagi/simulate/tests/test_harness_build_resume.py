@@ -82,6 +82,7 @@ def _stub_job(
         environment_id=environment_id,
         agent_version_id=agent_version_id,
         agent_version=agent_version,
+        schema_version="futureagi.harness-job.v1",
         state=state,
         current_stage=stage,
         current_attempt_number=1,
@@ -2625,10 +2626,12 @@ class TestAtomicResumeTransactionsConflictsAndReverts:
             "build_still_stopping",
             409,
         )
+        assert resume_err.value.retryable is True
         assert (retry_err.value.code, retry_err.value.status_code) == (
             "build_still_stopping",
             409,
         )
+        assert retry_err.value.retryable is True
         mock_start.assert_not_called()
 
         # Case 2: Temporal describe unreachable -> 503 scheduler_unavailable.
@@ -2684,6 +2687,7 @@ class TestAtomicResumeTransactionsConflictsAndReverts:
             "build_still_stopping",
             409,
         )
+        assert cleanup_err.value.retryable is True
 
     def test_409_when_already_running_run_job_or_rounds_exceeded(self, user, workspace):
         running = _create_parked_db_job(

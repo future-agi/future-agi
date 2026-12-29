@@ -12,6 +12,8 @@ const CONFIG_ROUTE = '/dashboard/gateway/guardrails/configuration';
 const POLICIES = '/agentcc/guardrail-policies/';
 const CONFIGS = '/agentcc/org-configs/';
 const UPDATE_GUARDRAIL_PATH = '/update-guardrail/';
+// AgentccGatewayViewSet.update_config, where the Configuration tab saves.
+const UPDATE_CONFIG_PATH = '/update-config/';
 const UI_READY = 60_000;
 const PARTNER_RULE = 'lakera-guard';
 const PARTNER_LABEL = 'Lakera Guard';
@@ -110,7 +112,7 @@ test('GW-E2E-031: editing a guardrail rule beside a policy checks list preserves
       'seed an organization with a global policy-synced checks list and a credentialed partner rule beside it',
       'open Guardrails Rules, open the partner rule drawer, raise its match threshold and save',
       'verify in storage and active org config that the rule keeps _policy, stage and encrypted credentials and the policy checks list is unchanged',
-      'open Guardrails Configuration, toggle Fail Open, Save & Activate and reload',
+      'open Guardrails Configuration, toggle Fail Open, Save and activate and reload',
       'verify in storage and active org config that Fail Open persisted while the rule keeps its edited threshold, _policy, stage and encrypted credentials and the policy checks list is unchanged',
     ],
     backendChecks: [
@@ -257,10 +259,10 @@ test('GW-E2E-031: editing a guardrail rule beside a policy checks list preserves
       await toggle.check();
 
       const saved = page.waitForResponse(
-        (res) => res.url().endsWith(CONFIGS) && res.request().method() === 'POST',
+        (res) => res.url().includes(UPDATE_CONFIG_PATH) && res.request().method() === 'POST',
         { timeout: UI_READY },
       );
-      await page.getByRole('button', { name: 'Save & Activate', exact: true }).click();
+      await page.getByRole('button', { name: 'Save and activate', exact: true }).click();
       expect((await saved).status()).toBe(200);
 
       await page.reload({ waitUntil: 'domcontentloaded' });

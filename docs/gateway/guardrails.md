@@ -12,9 +12,9 @@ config version that had them. You need the organization role Owner or Admin.
 
 1. In the AI Gateway sidebar, open **Gateway settings**, then the
    **Org config** tab.
-2. Choose **View history**. **Config history** lists every version, newest
-   first; the one in use is marked **Active**. **View** shows what a version
-   holds.
+2. Choose **View history**. **Config history** lists the newest 20 versions;
+   **Load older versions** adds the next ones. The one in use is marked
+   **Active**. **View** shows what a version holds.
 3. On the version you want back, choose **Activate**.
 4. The confirm, **Activate vN (replaces vM)**, lists what changes against the
    active version. Choose **Activate vN**.

@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+
+	"github.com/futureagi/agentcc-gateway/internal/answer"
 )
 
 type wp03RoundTrip func(*http.Request) (*http.Response, error)
@@ -120,5 +122,23 @@ func TestWP03ErrorBodyNeverPublishesAmbiguousRPC(t *testing.T) {
 	rep, err := Post(context.Background(), Exchange{Client: client, URL: "https://synthetic.invalid/mcp", MaxBytes: 4096})
 	if err != nil || rep.Status != 400 || len(rep.Message) != 0 || !body.closed {
 		t.Fatalf("unsafe error body escaped or status lost: status=%d bytes=%d err=%v", rep.Status, len(rep.Message), err)
+	}
+}
+
+// Each large event of a stream takes one turn. A small event takes none, also after a
+// large one.
+func TestOnlyLargeEventsTakeATurn(t *testing.T) {
+	event := func(size int) string {
+		return `data: {"method":"notifications/message","params":"` + strings.Repeat("a", size) + "\"}\n\n"
+	}
+	text := event(answer.SmallText) + strings.Repeat(event(5), 20) + "data: {\"id\":1,\"result\":{}}\n\n"
+	turns, sent := 0, 0
+	ctx := answer.WithTurns(t.Context(), func(int) func() { turns++; return func() {} })
+	rep, err := answerOnStream(ctx, strings.NewReader(text), Exchange{ID: json.RawMessage(`1`), OnMessage: func([]byte) { sent++ }})
+	if err != nil || string(rep) != `{"id":1,"result":{}}` || sent != 21 {
+		t.Fatalf("answer = %s, %v after %d messages, want 21", rep, err, sent)
+	}
+	if turns != 1 {
+		t.Errorf("%d turns, want 1", turns)
 	}
 }

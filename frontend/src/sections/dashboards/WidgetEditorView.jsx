@@ -47,6 +47,9 @@ import { alpha } from "@mui/material/styles";
 import ReactApexChart from "react-apexcharts";
 import ChartLegend from "./ChartLegend";
 import WidgetPieCharts from "./WidgetPieCharts";
+import WidgetGroupByControl, {
+  buildWidgetGroupBy,
+} from "./WidgetGroupByControl";
 import WidgetScoreDistribution from "./WidgetScoreDistribution";
 import DashboardSkillValuePicker, {
   FilterValuePickerFrame,
@@ -102,6 +105,8 @@ import {
   useLegacyCursorAttributeInventory,
 } from "src/sections/projects/LLMTracing/useCursorAttributeInventory";
 import useCanEditDashboard from "./hooks/useCanEditDashboard";
+import WIDGET_TEMPLATES from "./widgetTemplates";
+import { buildSimAgentObsMap } from "./simAgentObsMap";
 import useClampedChartTooltips from "./hooks/useClampedChartTooltips";
 import { seriesColors } from "src/theme/data-colors";
 import {
@@ -129,9 +134,11 @@ import {
   DISTRIBUTION_CHART_TYPE,
   buildDistributionQueryConfig,
   escapeHtml,
+  formatUtcBucketTimestamp,
   formatValueWithConfig,
   fromAxisConfigPayload,
   getAggColumnLabel,
+  getBucketDateFormat,
   getAutoDecimals,
   getDistributionConfigError,
   getExactDashboardResult,
@@ -184,16 +191,13 @@ import {
 import { INTERACTIVE_REQUEST_TIMEOUT_MS } from "src/config/runtime_limits";
 import { useSkillTracesEnabled } from "src/sections/skills/runtime/skillTracesFlag";
 import { OBSERVE_SKILL_COPY } from "src/sections/projects/LLMTracing/skillFilters";
+import {
+  buildWidgetCopyTsv,
+  buildWidgetExportCsv,
+  buildWidgetTable,
+} from "./widgetExportFormat";
 
 const WIDGET_PREVIEW_REQUEST_TIMEOUT_MS = INTERACTIVE_REQUEST_TIMEOUT_MS;
-
-const escapeCsvField = (field) => {
-  const str = String(field ?? "");
-  if (str.includes(",") || str.includes('"') || str.includes("\n")) {
-    return `"${str.replace(/"/g, '""')}"`;
-  }
-  return str;
-};
 
 const SAVED_NAV_DELAY_MS = 400;
 const AXIS_LABEL_MAX_LENGTH = 50;
@@ -1065,6 +1069,8 @@ export function getWidgetMetricCatalogRequest({
     // "302 results" while rendering none and offer an effectively endless
     // Load more cursor through rows the picker intentionally hides.
     role: pickerMode === "metric" ? "metric" : "",
+    // Same reason: page and count only sources the dashboard query accepts.
+    dashboardQuery: pickerMode === "metric",
     pageSize: PROPERTY_CATALOG_SEARCH_PAGE_SIZE,
     // Only the legacy fallback reads this flag. The activated catalog always
     // includes custom attributes; the fallback must never rescan the large
@@ -2683,19 +2689,10 @@ function WidgetEditorBody() {
   const [previewFailed, setPreviewFailed] = useState(false);
 
   // Build a map: agent_definition_id → observability project for cross-source correlation
-  const simAgentObsMap = useMemo(() => {
-    const map = {};
-    simulationAgents.forEach((a) => {
-      if (a.observabilityProjectId) {
-        map[a.id] = {
-          projectId: a.observabilityProjectId,
-          projectName: a.observabilityProjectName,
-          agentName: a.name,
-        };
-      }
-    });
-    return map;
-  }, [simulationAgents]);
+  const simAgentObsMap = useMemo(
+    () => buildSimAgentObsMap(simulationAgents),
+    [simulationAgents],
+  );
 
   // Form state
   const [chartName, setChartName] = useState("");
@@ -2739,13 +2736,24 @@ function WidgetEditorBody() {
   };
 
   const [timePreset, setTimePreset] = useState(incomingTimePreset || "30D");
-  const [granularity, setGranularity] = useState("day");
+  const [granularity, setGranularity] = useState(
+    () => PRESET_DEFAULT_GRANULARITY[incomingTimePreset || "30D"] || "day",
+  );
   const [chartType, setChartType] = useState("line");
   const [metrics, setMetrics] = useState([]);
   const [filters, setFilters] = useState([]);
   // The widget's saved project bounds (query_config.project_ids).
   const [widgetProjectIds, setWidgetProjectIds] = useState([]);
   const [breakdowns, setBreakdowns] = useState([]);
+  const [groupByLimit, setGroupByLimit] = useState(null);
+  const supportsTopValues =
+    chartType !== DISTRIBUTION_CHART_TYPE &&
+    metrics.length > 0 &&
+    metrics.every(
+      (metric) =>
+        ["system", "system_metric", "custom_attribute"].includes(metric.type) &&
+        (!metric.source || metric.source === "traces"),
+    );
   const [rightTab, setRightTab] = useState(0);
   // Shared picker state: used for metric, filter, and breakdown pickers
   const [pickerOpen, setPickerOpen] = useState(false);
@@ -2768,6 +2776,32 @@ function WidgetEditorBody() {
   const [mfValueTarget, setMfValueTarget] = useState(null); // { metricIdx, filterIdx }
   const mfValueRefs = useRef({});
   const [initialized, setInitialized] = useState(false);
+  const [templateMenuAnchor, setTemplateMenuAnchor] = useState(null);
+
+  const applyWidgetTemplate = useCallback((template) => {
+    const qc = template.queryConfig || {};
+    const cc = template.chartConfig || {};
+    setChartName(template.name || "");
+    setChartDescription(template.description || "");
+    setTimePreset(qc.timeRange?.preset || "7D");
+    setCustomDateRange(null);
+    setGranularity(qc.granularity || "day");
+    setChartType(cc.chartType || "line");
+    setMetrics(
+      (qc.metrics || []).map((m) => ({
+        ...restoreWidgetQueryItem(m, m.source || "traces", "number"),
+        filters: [],
+      })),
+    );
+    setFilters([]);
+    setBreakdowns(
+      (qc.breakdowns || []).map((b) =>
+        restoreWidgetQueryItem(b, b.source || "traces", "string"),
+      ),
+    );
+    setTemplateMenuAnchor(null);
+    setInitialized(true);
+  }, []);
   // "chart" = chart only, "split-chart" = chart bigger, "split-table" = table bigger, "table" = table only
   const [viewMode, setViewMode] = useState("split-chart");
   const [chartHeight, setChartHeight] = useState(300);
@@ -2822,9 +2856,6 @@ function WidgetEditorBody() {
           return def;
         });
       }
-    } else {
-      const def = PRESET_DEFAULT_GRANULARITY[timePreset] || "day";
-      setGranularity(def);
     }
   }, [timePreset, customDays]);
 
@@ -2920,6 +2951,7 @@ function WidgetEditorBody() {
     source: baseWidgetCatalogRequest.source,
     search: baseWidgetCatalogRequest.search,
     role: baseWidgetCatalogRequest.role,
+    dashboardQuery: baseWidgetCatalogRequest.dashboardQuery,
     pageSize: baseWidgetCatalogRequest.pageSize,
     enabled: baseWidgetCatalogRequest.enabled,
     allowLegacyNotReadyFallback: true,
@@ -2931,6 +2963,7 @@ function WidgetEditorBody() {
     source: scopedWidgetCatalogRequest.source,
     search: scopedWidgetCatalogRequest.search,
     role: scopedWidgetCatalogRequest.role,
+    dashboardQuery: scopedWidgetCatalogRequest.dashboardQuery,
     pageSize: scopedWidgetCatalogRequest.pageSize,
     enabled: scopedWidgetCatalogRequest.enabled && scopedWidgetCatalogActive,
     allowLegacyNotReadyFallback: true,
@@ -2946,6 +2979,7 @@ function WidgetEditorBody() {
     source: allSearchWidgetCatalogRequest.source,
     search: allSearchWidgetCatalogRequest.search,
     role: allSearchWidgetCatalogRequest.role,
+    dashboardQuery: allSearchWidgetCatalogRequest.dashboardQuery,
     pageSize: allSearchWidgetCatalogRequest.pageSize,
     enabled: Boolean(
       allSearchWidgetCatalogRequest.enabled && trimmedDebouncedPickerSearch,
@@ -3337,10 +3371,25 @@ function WidgetEditorBody() {
         setFilters(restoreSavedFilters(qc.filters));
         // Restore breakdowns — saved format uses "name" as the key,
         // but the frontend picker/filter logic expects "id".
-        const savedBreakdowns = (qc.breakdowns || []).map((b) =>
+        const rawBreakdowns = qc.breakdowns?.length
+          ? qc.breakdowns
+          : qc.group_by
+            ? [
+                {
+                  name: qc.group_by.key,
+                  type:
+                    qc.group_by.type === "attribute"
+                      ? "custom_attribute"
+                      : "system_metric",
+                  source: "traces",
+                },
+              ]
+            : [];
+        const savedBreakdowns = rawBreakdowns.map((b) =>
           restoreWidgetQueryItem(b, fallbackSource, "string"),
         );
         setBreakdowns(savedBreakdowns);
+        setGroupByLimit(qc.group_by ? (qc.group_by.limit ?? 5) : null);
         setInitialized(true);
       }
     }
@@ -3557,7 +3606,11 @@ function WidgetEditorBody() {
 
   const buildQueryConfig = useCallback(() => {
     const timeRange = buildTimeRangePayload(timePreset, customDateRange);
+    const groupBy = supportsTopValues
+      ? buildWidgetGroupBy(breakdowns, groupByLimit)
+      : undefined;
     const queryConfig = {
+      ...(groupBy && { group_by: groupBy }),
       project_ids: widgetProjectIds,
       time_range: timeRange,
       granularity,
@@ -3581,6 +3634,8 @@ function WidgetEditorBody() {
     metrics,
     filters,
     breakdowns,
+    groupByLimit,
+    supportsTopValues,
     isDistributionChart,
   ]);
 
@@ -4706,7 +4761,7 @@ function WidgetEditorBody() {
             labels: {
               show: axisConfig.xAxis.visible,
               style: { colors: theme.palette.text.secondary, fontSize: "11px" },
-              datetimeUTC: false,
+              datetimeUTC: true,
               datetimeFormatter: {
                 year: "MMMM",
                 month: "MMMM",
@@ -4859,13 +4914,20 @@ function WidgetEditorBody() {
             theme: theme.palette.mode,
             style: { fontSize: "11px" },
             x: {
-              format: "MMM dd, yyyy",
+              formatter: (val) =>
+                formatUtcBucketTimestamp(
+                  val,
+                  getBucketDateFormat(previewResult?.granularity),
+                ),
             },
             y: {
               formatter: (val, { seriesIndex, dataPointIndex, w } = {}) =>
                 isAbsentChartPoint(w, seriesIndex, dataPointIndex)
                   ? "-"
-                  : formatVal(val),
+                  : escapeHtml(String(formatVal(val) ?? "")),
+              title: {
+                formatter: (seriesName) => escapeHtml(String(seriesName ?? "")),
+              },
             },
           }
         : {
@@ -4884,7 +4946,12 @@ function WidgetEditorBody() {
                   ? series[seriesIndex]?.[dataPointIndex - 1]
                   : null;
               const ts = w.globals.seriesX[seriesIndex]?.[dataPointIndex];
-              const dateStr = ts ? format(new Date(ts), "MMM dd, yyyy") : "";
+              const dateStr = ts
+                ? formatUtcBucketTimestamp(
+                    ts,
+                    getBucketDateFormat(previewResult?.granularity),
+                  )
+                : "";
               const fmtVal = formatVal(val);
               const bg = theme.palette.background.paper;
               const border = theme.palette.divider;
@@ -4930,6 +4997,7 @@ function WidgetEditorBody() {
     autoDecimals,
     isDark,
     leftAxisFormatConfig,
+    previewResult?.granularity,
   ]);
 
   // Horizontal bar / stacked bar: shared row builder
@@ -5188,6 +5256,51 @@ function WidgetEditorBody() {
           sx={{ color: "text.disabled", flexShrink: 0 }}
         />
 
+        {/* Starter template picker for new widgets */}
+        {!isEditing && !isReadOnly && (
+          <>
+            <Button
+              size="small"
+              variant="outlined"
+              startIcon={<Iconify icon="solar:widget-add-linear" width={15} />}
+              onClick={(e) => setTemplateMenuAnchor(e.currentTarget)}
+              sx={{ flexShrink: 0 }}
+            >
+              Start from template
+            </Button>
+            <Menu
+              anchorEl={templateMenuAnchor}
+              open={Boolean(templateMenuAnchor)}
+              onClose={() => setTemplateMenuAnchor(null)}
+              slotProps={{ paper: { sx: { width: 280, maxHeight: 360 } } }}
+            >
+              {WIDGET_TEMPLATES.map((tpl) => (
+                <MenuItem
+                  key={tpl.id}
+                  onClick={() => applyWidgetTemplate(tpl)}
+                  sx={{ py: 1, alignItems: "flex-start" }}
+                >
+                  <ListItemIcon sx={{ minWidth: 32, mt: 0.25 }}>
+                    <Iconify icon={tpl.icon} width={18} />
+                  </ListItemIcon>
+                  <ListItemText
+                    primary={tpl.name}
+                    secondary={tpl.description}
+                    primaryTypographyProps={{
+                      variant: "body2",
+                      fontWeight: "fontWeightMedium",
+                    }}
+                    secondaryTypographyProps={{
+                      variant: "caption",
+                      color: "text.secondary",
+                    }}
+                  />
+                </MenuItem>
+              ))}
+            </Menu>
+          </>
+        )}
+
         {/* Inline editable name */}
         {editingName ? (
           <TextField
@@ -5201,6 +5314,7 @@ function WidgetEditorBody() {
             size="small"
             variant="outlined"
             placeholder="Untitled widget"
+            inputProps={{ maxLength: 255 }}
             sx={{
               minWidth: 200,
               maxWidth: 350,
@@ -5381,7 +5495,7 @@ function WidgetEditorBody() {
                   (w) => w.id === widgetId,
                 );
                 const dupData = {
-                  name: `${chartName || "Untitled widget"} (copy)`,
+                  name: `${(chartName || "Untitled widget").slice(0, 255 - " (copy)".length)} (copy)`,
                   description: trimmedDescription,
                   // Carry the source widget's own layout and sit the copy next
                   // to it, as the backend's duplicate endpoint does. The
@@ -5422,29 +5536,20 @@ function WidgetEditorBody() {
             onClick={() => {
               setMoreMenuAnchor(null);
               if (!previewSeries.length) return;
-              const header = [
-                "Metric",
+              const { header, rows } = buildWidgetTable({
+                previewSeries,
                 aggColumnLabel,
-                // Distribution columns are score ranges, not dates.
-                ...(previewSeries[0]?.data || []).map((pt) =>
-                  isDistributionChart
-                    ? pt.x
-                    : format(new Date(pt.x), "yyyy-MM-dd"),
-                ),
-              ];
-              const rows = previewSeries.map((s) => {
-                // Agg column header is aggregation-derived, so the value must
-                // honour that aggregation too.
-                const avg = getSeriesScalar(s.data, s.aggregation);
-                return [
-                  s.name,
-                  avg == null ? "—" : avg.toFixed(2),
-                  ...s.data.map((pt) => (pt.y != null ? pt.y : "")),
-                ];
+                isDistributionChart,
+                formatBucket: (x) =>
+                  formatUtcBucketTimestamp(
+                    x,
+                    getBucketDateFormat(previewResult?.granularity, {
+                      variant: "export",
+                    }),
+                  ),
+                getSeriesScalar,
               });
-              const csv = [header, ...rows]
-                .map((r) => r.map(escapeCsvField).join(","))
-                .join("\n");
+              const csv = buildWidgetExportCsv(header, rows);
               const blob = new Blob([csv], { type: "text/csv" });
               const url = URL.createObjectURL(blob);
               const a = document.createElement("a");
@@ -5463,27 +5568,20 @@ function WidgetEditorBody() {
             onClick={async () => {
               setMoreMenuAnchor(null);
               if (!previewSeries.length) return;
-              const header = [
-                "Metric",
+              const { header, rows } = buildWidgetTable({
+                previewSeries,
                 aggColumnLabel,
-                // Distribution columns are score ranges, not dates.
-                ...(previewSeries[0]?.data || []).map((pt) =>
-                  isDistributionChart
-                    ? pt.x
-                    : format(new Date(pt.x), "yyyy-MM-dd"),
-                ),
-              ];
-              const rows = previewSeries.map((s) => {
-                // Agg column header is aggregation-derived, so the value must
-                // honour that aggregation too.
-                const avg = getSeriesScalar(s.data, s.aggregation);
-                return [
-                  s.name,
-                  avg == null ? "—" : avg.toFixed(2),
-                  ...s.data.map((pt) => (pt.y != null ? pt.y : "")),
-                ];
+                isDistributionChart,
+                formatBucket: (x) =>
+                  formatUtcBucketTimestamp(
+                    x,
+                    getBucketDateFormat(previewResult?.granularity, {
+                      variant: "export",
+                    }),
+                  ),
+                getSeriesScalar,
               });
-              const csv = [header, ...rows].map((r) => r.join("\t")).join("\n");
+              const csv = buildWidgetCopyTsv(header, rows);
               const ok = await copyToClipboard(csv);
               enqueueSnackbar(
                 ok ? "Copied to clipboard" : "Couldn't copy to clipboard",
@@ -5602,6 +5700,9 @@ function WidgetEditorBody() {
                       setIsDatePickerOpen(true);
                     } else {
                       setTimePreset(p.value);
+                      setGranularity(
+                        PRESET_DEFAULT_GRANULARITY[p.value] || "day",
+                      );
                     }
                   }}
                   sx={{
@@ -6282,14 +6383,10 @@ function WidgetEditorBody() {
                         // minute granularity, so empty buckets are dropped and
                         // the remainder capped (TH-7757).
                         const bucketPlan = getTableBucketPlan(chartSeries);
-                        const dateFmt =
-                          granularity === "minute"
-                            ? "HH:mm"
-                            : granularity === "hour"
-                              ? "MMM d, HH:mm"
-                              : granularity === "month"
-                                ? "MMM yyyy"
-                                : "MMM d";
+                        const dateFmt = getBucketDateFormat(
+                          previewResult?.granularity || granularity,
+                          { variant: "compact" },
+                        );
                         return (
                           <Box
                             sx={{
@@ -6422,7 +6519,10 @@ function WidgetEditorBody() {
                                           whiteSpace: "nowrap",
                                         }}
                                       >
-                                        {format(new Date(pt.x), dateFmt)}
+                                        {formatUtcBucketTimestamp(
+                                          pt.x,
+                                          dateFmt,
+                                        )}
                                       </td>
                                       {chartSeries.map((s, si) => {
                                         const val = s.data[ri]?.y;
@@ -6923,13 +7023,13 @@ function WidgetEditorBody() {
                               >
                                 {isDistributionChart
                                   ? pt.x
-                                  : format(
-                                      new Date(pt.x),
-                                      granularity === "minute"
-                                        ? "HH:mm"
-                                        : granularity === "hour"
-                                          ? "MMM d HH:mm"
-                                          : "MMM d",
+                                  : formatUtcBucketTimestamp(
+                                      pt.x,
+                                      getBucketDateFormat(
+                                        previewResult?.granularity ||
+                                          granularity,
+                                        { variant: "compact" },
+                                      ),
                                     )}
                               </th>
                             ))}
@@ -7065,7 +7165,11 @@ function WidgetEditorBody() {
           >
             {/* Tabs */}
             <Box sx={{ px: 2 }}>
-              <Tabs value={rightTab} onChange={(_, v) => setRightTab(v)}>
+              <Tabs
+                value={rightTab}
+                onChange={(_, v) => setRightTab(v)}
+                sx={{ boxShadow: "none" }}
+              >
                 <Tab label="Query" />
                 <Tab label="Chart" />
               </Tabs>
@@ -8383,6 +8487,16 @@ function WidgetEditorBody() {
                         )}
                     </Box>
                   ))}
+                  <Box sx={{ mt: 1 }}>
+                    <WidgetGroupByControl
+                      breakdowns={breakdowns}
+                      limit={groupByLimit}
+                      supported={supportsTopValues}
+                      selectAriaLabel="Add breakdown"
+                      onSelect={(event) => openPicker(event, "breakdown")}
+                      onChange={setGroupByLimit}
+                    />
+                  </Box>
                   {hasBreakdown &&
                     !queryMutation.isPending &&
                     hasCombinedTotalSeriesData &&

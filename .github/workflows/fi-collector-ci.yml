@@ -10,6 +10,8 @@ on:
     # Every base branch, so stacked PRs into feature branches get CI too.
     paths:
       - "fi-collector/**"
+      - "agentcc-gateway/internal/config/config.go"
+      - "futureagi/agentcc/permissions.py"
       - "futureagi/tracer/utils/normalization/**"
       - "scripts/sync_trace_normalization.py"
       - "docker-compose*.yml"
@@ -38,6 +40,8 @@ on:
     branches: [dev, main]
     paths:
       - "fi-collector/**"
+      - "agentcc-gateway/internal/config/config.go"
+      - "futureagi/agentcc/permissions.py"
       - "futureagi/tracer/utils/normalization/**"
       - "scripts/sync_trace_normalization.py"
       - "docker-compose*.yml"
@@ -147,6 +151,8 @@ jobs:
           # The pull request and push paths, then every CI definition.
           collector_paths=(
             'fi-collector/**'
+            'agentcc-gateway/internal/config/config.go'
+            'futureagi/agentcc/permissions.py'
             'futureagi/tracer/utils/normalization/**'
             'scripts/sync_trace_normalization.py'
             'docker-compose*.yml'
@@ -543,6 +549,8 @@ jobs:
           python-version: "3.11"
       - name: Compose and bootstrap contracts without running services
         run: python -m unittest discover -s deploy/tests -p 'test_observed_catalog_*.py' -v
+      - name: Installer Distributed start (schema migration watcher)
+        run: python -m unittest discover -s deploy/tests -p 'test_install_startup_wait.py' -v
       - name: Shell syntax
         run: |
           for script in bin/install bin/uninstall bin/dev bin/e2e bin/lib/*.sh deploy/standalone/bin/start deploy/standalone/bin/after-bootstrap; do

@@ -121,11 +121,16 @@ export default function DiagnosisPane({
   onRetry,
   onViewCalls,
 }) {
+  const hasExistingDiagnosis = Boolean(
+    (analysis.hasCompletedReport ?? analysis.status === "completed") &&
+      (analysis.status === "completed" || analysis.isWorking),
+  );
   if (
-    isLoading ||
-    isRequesting ||
-    analysis.isWorking ||
-    analysis.status === "not_requested"
+    !hasExistingDiagnosis &&
+    (isLoading ||
+      isRequesting ||
+      analysis.isWorking ||
+      analysis.status === "not_requested")
   ) {
     return <ThinkingLoader />;
   }
@@ -267,6 +272,7 @@ DiagnosisPane.propTypes = {
   analysis: PropTypes.shape({
     status: PropTypes.string,
     isWorking: PropTypes.bool,
+    hasCompletedReport: PropTypes.bool,
     errorMessage: PropTypes.string,
     refused: PropTypes.bool,
     retryBlockedBy: PropTypes.string,

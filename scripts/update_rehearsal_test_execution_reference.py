@@ -9,7 +9,12 @@ from pathlib import Path
 # By path, not as scripts.update_rehearsal_inventory: Backend CI runs this file
 # with runpy from futureagi/, where `scripts` is futureagi/scripts.
 _INVENTORY = runpy.run_path(str(Path(__file__).resolve().with_name('update_rehearsal_inventory.py')))
-shape_check, check_shapes = _INVENTORY['shape_check'], _INVENTORY['check_shapes']
+shape_check, check_shapes, check_written = (
+    _INVENTORY['shape_check'],
+    _INVENTORY['check_shapes'],
+    _INVENTORY['check_written'],
+)
+insert_check = _INVENTORY['insert_check']
 
 TEST_EXECUTION_REFERENCE_MODELS = {
     ("simulate", "TestExecution"): "simulate_test_execution"
@@ -54,6 +59,18 @@ TEST_EXECUTION_INVENTORY = check_shapes(
     }
 )
 TEST_EXECUTION_FIELDS = list(TEST_EXECUTION_INVENTORY["TestExecution"]["v1.66.0"])
+# The fields every row the seed inserts carries (measured from the seed's own
+# inserts); every other field of the model must be nullable or defaulted.
+TEST_EXECUTION_WRITTEN = check_written(TEST_EXECUTION_INVENTORY, {
+    "TestExecution": (
+        "id", "created_at", "updated_at", "deleted", "deleted_at", "run_test", "status",
+        "started_at", "completed_at", "total_scenarios", "scenario_ids", "trials",
+        "total_calls", "completed_calls", "failed_calls", "execution_metadata",
+        "picked_up_by_executor", "eval_explanation_summary",
+        "eval_explanation_summary_last_updated", "eval_explanation_summary_status",
+        "error_reason",
+    ),
+})
 COHORTS = ("completed", "failed", "cancelled")
 
 
@@ -182,6 +199,7 @@ def payloads(start,stop):
 
 COMMON = (
     ROWS
+    + insert_check("test_execution", TEST_EXECUTION_WRITTEN)
     + """
 from collections import Counter
 from django.apps import apps
@@ -202,7 +220,7 @@ def matching(kind,objects,expected):
     assert actual==expected, 'test_execution_reference: incompatible existing '+kind
 
 def instances(rows):
-    return {kind:[models[kind](**row) for row in data] for kind,data in rows.items()}
+    return {kind:[build(models[kind],**row) for row in data] for kind,data in rows.items()}
 
 def values(kind,objects):
     fields=value_fields(kind)
@@ -250,6 +268,8 @@ PREPARE = (
     + shape_check("test_execution")
     + "\nINVENTORY = "
     + repr(TEST_EXECUTION_INVENTORY)
+    + "\nWRITTEN = "
+    + repr(TEST_EXECUTION_WRITTEN)
     + """
 assert connection.vendor=='postgresql', 'test_execution_reference: PostgreSQL required'
 tables=dict(Scenario='simulate_scenarios',Run='simulate_run_test',Test='simulate_test_execution')
@@ -264,7 +284,7 @@ with connection.cursor() as cursor:
         mapped={f.column for f in fields}
         assert mapped<=columns, 'test_execution_reference: missing physical column '+kind
         if kind=='Test':
-            inventory_shape(model,INVENTORY['TestExecution'])
+            inventory_shape(model,INVENTORY['TestExecution'],WRITTEN['TestExecution'])
             assert mapped==columns, 'test_execution_reference: execution source inventory drift'
         constraints[kind]=connection.introspection.get_constraints(cursor,table)
         assert model._meta.pk.column in {c for key in constraints[kind].values() if key['primary_key'] for c in key['columns']}, 'test_execution_reference: physical pk drift '+kind
@@ -467,6 +487,20 @@ CALL_EXECUTION_INVENTORY = check_shapes(
     }
 )
 CALL_EXECUTION_FIELDS = list(CALL_EXECUTION_INVENTORY["CallExecution"]["v1.68.0"])
+# The fields every row the seed inserts carries (measured from the seed's own
+# inserts); every other field of the model must be nullable or defaulted.
+CALL_EXECUTION_WRITTEN = check_written(CALL_EXECUTION_INVENTORY, {
+    "CallExecution": (
+        "id", "created_at", "updated_at", "deleted", "deleted_at", "test_execution",
+        "simulation_call_type", "scenario", "phone_number", "service_provider_call_id",
+        "status", "started_at", "completed_at", "duration_seconds", "recording_url",
+        "cost_cents", "call_metadata", "error_message", "provider_call_data", "call_summary",
+        "ended_reason", "overall_score", "response_time_ms", "call_type", "ended_at",
+        "message_count", "transcript_available", "recording_available", "eval_outputs",
+        "avg_agent_latency_ms", "user_interruption_count", "talk_ratio",
+        "conversation_metrics_data",
+    ),
+})
 CALL_COHORTS = tuple(
     f"{kind}:{status}" for kind in ("voice", "text") for status in COHORTS
 )
@@ -569,6 +603,7 @@ def call_payloads(start,stop):
 
 CALL_COMMON = (
     CALL_ROWS
+    + insert_check("call_execution", CALL_EXECUTION_WRITTEN)
     + """
 from django.apps import apps
 from django.db import connection, transaction
@@ -587,7 +622,7 @@ def matching(kind,objects,expected):
     assert actual==expected, 'call_execution_reference: incompatible existing '+kind
 
 def instances(rows):
-    return {kind:[models[kind](**row) for row in data] for kind,data in rows.items()}
+    return {kind:[build(models[kind],**row) for row in data] for kind,data in rows.items()}
 
 def values(kind,objects):
     fields=value_fields(kind)
@@ -626,6 +661,8 @@ CALL_PREPARE = (
     + shape_check("call_execution")
     + "\nINVENTORY = "
     + repr(CALL_EXECUTION_INVENTORY)
+    + "\nWRITTEN = "
+    + repr(CALL_EXECUTION_WRITTEN)
     + """
 # Refuse a mismatched model, schema or missing parent fixture. Unlike the test
 # execution PREPARE, this program writes nothing.
@@ -642,7 +679,7 @@ with connection.cursor() as cursor:
         mapped={f.column for f in fields}
         assert mapped<=columns, 'call_execution_reference: missing physical column '+kind
         if kind=='Call':
-            inventory_shape(model,INVENTORY['CallExecution'])
+            inventory_shape(model,INVENTORY['CallExecution'],WRITTEN['CallExecution'])
             assert mapped==columns, 'call_execution_reference: call source inventory drift'
         constraints[kind]=connection.introspection.get_constraints(cursor,table)
         assert model._meta.pk.column in {c for key in constraints[kind].values() if key['primary_key'] for c in key['columns']}, 'call_execution_reference: physical pk drift '+kind

@@ -135,6 +135,46 @@ func TestSyncFromList_RowOlderThanTheHeldVersionKeepsTheKey(t *testing.T) {
 	}
 }
 
+// A key created here with an expiry takes the expiry its versioned row lists:
+// a later one or none lets it live on, and it stops at a passed one.
+func TestSyncFromList_VersionedRowChangesTheExpiryCreateSet(t *testing.T) {
+	ks := NewKeyStore(config.AuthConfig{})
+	set := time.Now().Add(time.Hour)
+	created, raw := ks.CreateExpiring("k", "", nil, nil, map[string]string{"org_id": "o", "user_id": "u"}, "off", &set)
+	if created == nil {
+		t.Fatal("the key was not created")
+	}
+	sync := func(version int64, expiresAt *time.Time) *APIKey {
+		t.Helper()
+		ks.syncFromList([]SyncedKey{{ID: created.ID, KeyHash: HashKey(raw), Name: "k", Version: version, ExpiresAt: expiresAt}}, time.Now())
+		key := ks.Snapshot(ks.Get(created.ID))
+		if key == nil {
+			t.Fatalf("version %d: the key is not held", version)
+		}
+		return key
+	}
+
+	later := set.Add(24 * time.Hour)
+	if key := sync(2, &later); key.ExpiresAt == nil || !key.ExpiresAt.Equal(later) {
+		t.Fatalf("listed with a later expiry: ExpiresAt %v, want %v", key.ExpiresAt, later)
+	}
+	if key := sync(3, nil); key.ExpiresAt != nil {
+		t.Fatalf("listed with the expiry removed: ExpiresAt %v, want none", key.ExpiresAt)
+	}
+
+	if ks.Authenticate(raw) == nil {
+		t.Fatal("the key does not work with no expiry")
+	}
+
+	// IsExpired reads the real clock, so an expiry already past stands for
+	// one that has run out.
+	past := time.Now().Add(-time.Second)
+	sync(4, &past)
+	if ks.Authenticate(raw) != nil {
+		t.Fatal("the key still works after its expiry")
+	}
+}
+
 // A revoked key stays revoked through any later list that still lists it,
 // whatever version the row carries.
 func TestSyncFromList_RevokedKeyStaysRevokedAtAnyVersion(t *testing.T) {
@@ -163,6 +203,47 @@ func TestSyncFromList_UnlistedKeyDropsItsVersion(t *testing.T) {
 	ks.mu.RUnlock()
 	if kept {
 		t.Fatal("a key the store no longer holds kept its version")
+	}
+}
+
+// expires_at and ttl_seconds are free names for a customer's own tags: only on
+// an ephemeral key (ephemeral=true) do they set its expiry.
+func TestCreate_TagsNamedLikeAnExpirySetNone(t *testing.T) {
+	for name, metadata := range map[string]map[string]string{
+		"ttl_seconds":     {"ttl_seconds": "3600"},
+		"expires_at":      {"expires_at": time.Now().Add(time.Hour).UTC().Format(time.RFC3339)},
+		"expires_at past": {"expires_at": "2020-01-01T00:00:00Z"},
+		"ephemeral=false": {"ttl_seconds": "3600", "ephemeral": "false"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ks := NewKeyStore(config.AuthConfig{})
+			key, raw := ks.Create("k", "", nil, nil, metadata)
+			if key.ExpiresAt != nil || key.Source != "sync" {
+				t.Fatalf("created with ExpiresAt = %v, Source = %q, want none and sync", key.ExpiresAt, key.Source)
+			}
+			if ks.Authenticate(raw) == nil {
+				t.Fatal("the new key does not authenticate")
+			}
+			for _, version := range []int64{0, 1} {
+				ks.syncFromList([]SyncedKey{{ID: key.ID, KeyHash: HashKey(raw), Name: "k", Version: version, Metadata: metadata}}, time.Now())
+				if got := ks.Snapshot(ks.Get(key.ID)).ExpiresAt; got != nil {
+					t.Fatalf("after a list row at version %d ExpiresAt = %v, want none", version, got)
+				}
+			}
+		})
+	}
+}
+
+// Such a tag does not hold a real expiry in place either: once a person
+// removes the key's expiry, a versioned row ends it here too.
+func TestSyncFromList_VersionedRowRemovesTheExpiryOfATaggedKey(t *testing.T) {
+	ks := NewKeyStore(config.AuthConfig{})
+	metadata := map[string]string{"ttl_seconds": "3600"}
+	created := time.Now().Add(time.Hour)
+	key, raw := ks.CreateExpiring("k", "", nil, nil, metadata, "off", &created)
+	ks.syncFromList([]SyncedKey{{ID: key.ID, KeyHash: HashKey(raw), Name: "k", Version: 1, Metadata: metadata}}, time.Now())
+	if got := ks.Snapshot(ks.Get(key.ID)).ExpiresAt; got != nil {
+		t.Fatalf("after the expiry was removed ExpiresAt = %v, want none", got)
 	}
 }
 

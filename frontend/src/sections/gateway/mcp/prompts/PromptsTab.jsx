@@ -3,7 +3,7 @@ import PropTypes from "prop-types";
 import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
-import CircularProgress from "@mui/material/CircularProgress";
+import Skeleton from "@mui/material/Skeleton";
 import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
 
@@ -14,6 +14,7 @@ import {
   GatewayGrid,
   GatewayStatusChip,
 } from "../../components/frame";
+import JsonBlock from "../components/JsonBlock";
 import KeyValueList from "../components/KeyValueList";
 import SectionTitle from "../components/SectionTitle";
 import { GATEWAY_MONO } from "../../utils/fonts";
@@ -23,6 +24,8 @@ import useCardLayout from "../../components/useCardLayout";
 import { useGetMCPPrompt, useMCPPrompts } from "../hooks/useMCPConfig";
 import { emptyListText } from "../utils";
 import RuntimeNotice from "../runtimeNotice";
+import { useGatewayAdmin } from "../../hooks/useGatewayAdmin";
+import AdminReadsOnly from "../components/AdminReadsOnly";
 
 const ROW_HEIGHT = 40;
 
@@ -51,10 +54,11 @@ function renderMessageContent(content) {
 // The prompt templates the org's MCP servers expose (prompts/list through the
 // gateway), with an interactive prompts/get preview drawer.
 const PromptsTab = ({ gatewayId, runtimeOff = false }) => {
-  const { data, isLoading, isError } = useMCPPrompts(gatewayId, {
+  const { data, isLoading, isError, refetch } = useMCPPrompts(gatewayId, {
     enabled: !runtimeOff,
   });
   const getPrompt = useGetMCPPrompt();
+  const { canEdit: canRead } = useGatewayAdmin();
   const cards = useCardLayout();
   const [search, setSearch] = useState("");
   const [open, setOpen] = useState(null);
@@ -79,7 +83,7 @@ const PromptsTab = ({ gatewayId, runtimeOff = false }) => {
   }, [getPrompt]);
 
   const handleRenderPrompt = useCallback(() => {
-    if (!open || !gatewayId || runtimeOff) return;
+    if (!open || !gatewayId || runtimeOff || !canRead) return;
     const missing = (open.arguments || [])
       .filter((a) => a.required && !String(argValues[a.name] ?? "").trim())
       .map((a) => a.name);
@@ -99,10 +103,11 @@ const PromptsTab = ({ gatewayId, runtimeOff = false }) => {
     }
     getPrompt.mutate({
       gatewayId,
-      name: open.name,
+      // Two servers can list the same name; `ref` names this one.
+      name: open.ref || open.name,
       arguments: payloadArgs,
     });
-  }, [argValues, gatewayId, getPrompt, open, runtimeOff]);
+  }, [argValues, gatewayId, getPrompt, open, runtimeOff, canRead]);
 
   const prompts = useMemo(() => data || [], [data]);
   const shown = useMemo(() => {
@@ -153,9 +158,12 @@ const PromptsTab = ({ gatewayId, runtimeOff = false }) => {
   if (isError && !runtimeOff) {
     return (
       <GatewayEmptyState
+        variant="error"
         icon="inbox"
         title={emptyListText(true, [], "prompts")}
         description="Nothing is shown until the gateway answers."
+        actionLabel="Try again"
+        onAction={() => refetch?.()}
       />
     );
   }
@@ -189,7 +197,7 @@ const PromptsTab = ({ gatewayId, runtimeOff = false }) => {
       {!isLoading && shown.length === 0 ? (
         <GatewayEmptyState
           variant={search ? "no-results" : "no-data"}
-          title="No prompts in this view."
+          title="No prompts in this view"
           description={
             runtimeOff && prompts.length === 0
               ? "No previously loaded prompts are available."
@@ -284,18 +292,13 @@ const PromptsTab = ({ gatewayId, runtimeOff = false }) => {
                         showIcon={false}
                       />
                     )}
-                    {arg.description && (
-                      <Typography typography="s2" color="text.secondary">
-                        {arg.description}
-                      </Typography>
-                    )}
                   </Box>
                   <TextField
                     size="small"
                     fullWidth
                     label={arg.name}
                     required={Boolean(arg.required)}
-                    placeholder={arg.description || `Enter ${arg.name}`}
+                    helperText={arg.description || undefined}
                     value={argValues[arg.name] ?? ""}
                     onChange={(e) => {
                       setValidationError("");
@@ -313,12 +316,15 @@ const PromptsTab = ({ gatewayId, runtimeOff = false }) => {
                 variant="contained"
                 color="primary"
                 size="small"
-                disabled={runtimeOff || getPrompt.isPending || !gatewayId}
+                disabled={
+                  runtimeOff || !canRead || getPrompt.isPending || !gatewayId
+                }
                 onClick={handleRenderPrompt}
               >
-                {getPrompt.isPending ? "Rendering..." : "Render prompt"}
+                {getPrompt.isPending ? "Rendering…" : "Render prompt"}
               </Button>
             </Box>
+            {!canRead && <AdminReadsOnly />}
             {runtimeOff && (
               <Alert severity="info">
                 Rendering prompts requires a connected MCP runtime.
@@ -328,12 +334,11 @@ const PromptsTab = ({ gatewayId, runtimeOff = false }) => {
               <Alert severity="warning">{validationError}</Alert>
             )}
             {getPrompt.isPending && (
-              <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
-                <CircularProgress size={16} />
-                <Typography typography="s2" color="text.secondary">
-                  Rendering prompt...
-                </Typography>
-              </Box>
+              <Skeleton
+                variant="rounded"
+                height={120}
+                aria-label="Rendering prompt"
+              />
             )}
             {promptError && <Alert severity="error">{promptError}</Alert>}
             {!getPrompt.isPending && !promptError && promptResult && (
@@ -357,10 +362,6 @@ const PromptsTab = ({ gatewayId, runtimeOff = false }) => {
                         display: "flex",
                         flexDirection: "column",
                         gap: 0.75,
-                        p: 1.5,
-                        border: "1px solid",
-                        borderColor: "divider",
-                        borderRadius: 1,
                       }}
                     >
                       <Box>
@@ -370,21 +371,10 @@ const PromptsTab = ({ gatewayId, runtimeOff = false }) => {
                           showIcon={false}
                         />
                       </Box>
-                      <Box
-                        component="pre"
-                        sx={{
-                          m: 0,
-                          p: 1,
-                          borderRadius: 1,
-                          bgcolor: "action.hover",
-                          fontFamily: GATEWAY_MONO,
-                          fontSize: "0.8125rem",
-                          whiteSpace: "pre-wrap",
-                          wordBreak: "break-word",
-                        }}
-                      >
-                        {renderMessageContent(msg.content)}
-                      </Box>
+                      <JsonBlock
+                        value={renderMessageContent(msg.content)}
+                        label={`${msg.role || "message"} message`}
+                      />
                     </Box>
                   ))
                 )}

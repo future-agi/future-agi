@@ -100,7 +100,7 @@ describe("Add provider dialog, required fields and Add model", () => {
     expect(key).toHaveAttribute("aria-invalid", "false");
   });
 
-  it("makes Add model the filled primary action once an ID is typed", () => {
+  it("keeps Add model outlined once an ID is typed (Add provider stays the one primary)", () => {
     renderDialog();
     const addModel = screen.getByRole("button", { name: "Add model" });
     expect(addModel).toBeDisabled();
@@ -108,7 +108,7 @@ describe("Add provider dialog, required fields and Add model", () => {
       target: { value: "gpt-4o" },
     });
     expect(addModel).toBeEnabled();
-    expect(addModel.className).toMatch(/MuiButton-contained/);
+    expect(addModel.className).toMatch(/MuiButton-outlined/);
   });
 });
 

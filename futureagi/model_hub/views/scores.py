@@ -1,36 +1,55 @@
 import uuid
 from collections.abc import Mapping, Sequence
+from datetime import timedelta
 from typing import Any, cast
 
 import structlog
-from django.db import transaction
+from django.core import signing
+from django.core.exceptions import ValidationError
+from django.db import IntegrityError, transaction
 from django.db.models import Q
+from django.urls import reverse
 from django.utils import timezone
 from drf_yasg.utils import swagger_auto_schema
 from rest_framework import status, viewsets
 from rest_framework.decorators import action
-from rest_framework.permissions import IsAuthenticated
+from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 
 from model_hub.models.annotation_queues import QueueItem
-from model_hub.models.choices import QueueItemStatus
+from model_hub.models.choices import (
+    AnnotationQueueStatusChoices,
+    AnnotationTypeChoices,
+    AnnotatorRole,
+    QueueItemStatus,
+    ScoreSource,
+)
 from model_hub.models.develop_annotations import AnnotationsLabels
 from model_hub.models.score import SCORE_SOURCE_FK_MAP, Score
 from model_hub.serializers.scores import (
     BulkCreateScoresResponseSerializer,
     BulkCreateScoresSerializer,
     CreateScoreSerializer,
+    FeedbackAcceptedResponseSerializer,
+    FeedbackTokenResponseSerializer,
+    FeedbackTokenSerializer,
     ScoreDeleteResponseSerializer,
     ScoreForSourceQuerySerializer,
     ScoreForSourceResponseSerializer,
     ScoreListQuerySerializer,
     ScoreResponseSerializer,
     ScoreSerializer,
+    SubmitFeedbackSerializer,
     UpdateScoreSerializer,
 )
 from model_hub.utils.annotation_queue_helpers import (
     DEFAULT_QUEUE_ARCHIVED_MESSAGE,
+    MADE_BY_ANSWER,
     DefaultQueueArchived,
+    attach_unlinked_scores,
+    get_or_create_source_queue_item,
+    hold_queue_item,
+    keep_added_items,
     pinned_source_project_ids,
     resolve_default_queue_item_for_source,
     resolve_source_object,
@@ -41,6 +60,7 @@ from model_hub.utils.annotation_queue_helpers import (
 )
 from model_hub.utils.score_recording_gate import ScoreRecordingGate, ScoreTarget
 from tfc.constants.roles import OrganizationRoles
+from tfc.middleware.workspace_context import workspace_context
 from tfc.utils.api_contracts import ExplicitQueryAutoSchema, validated_request
 from tfc.utils.api_errors import ApiErrorCode
 from tfc.utils.api_serializers import ApiTextErrorResponseSerializer
@@ -53,6 +73,10 @@ from tracer.services.derived_metrics.pg_response_hooks import (
 )
 
 logger = structlog.get_logger(__name__)
+
+FEEDBACK_TOKEN_SALT = "model_hub.scores.end_user_feedback.v1"
+FEEDBACK_TOKEN_MAX_AGE = 7 * 24 * 60 * 60
+FEEDBACK_TOKEN_ERROR = "Invalid or expired feedback token."
 
 ERROR_RESPONSES = {
     400: ApiTextErrorResponseSerializer,
@@ -68,6 +92,70 @@ def _span_source_trace_id(source_type, source_obj):
     return span_source_trace_id(source_type, source_obj)
 
 
+class QueueItemAccessError(Exception):
+    """Raised when the caller cannot record a score on the requested queue item."""
+
+    def __init__(self, status_code: int, message: str):
+        self.status_code = status_code
+        self.message = message
+        super().__init__(message)
+
+
+def _check_explicit_queue_item_access(queue_item, user) -> None:
+    """Enforce queue archive, status, role, and rework checks on explicit items."""
+    from model_hub.views.annotation_queues import (
+        _has_queue_role,
+        _targeted_rework_denies_user,
+    )
+
+    queue = queue_item.queue
+    if queue.deleted:
+        if queue.is_default:
+            raise DefaultQueueArchived()
+        raise QueueItemAccessError(status.HTTP_404_NOT_FOUND, "Queue not found.")
+    if queue.is_default:
+        return
+
+    is_completed_skipped_retry = (
+        queue.status == AnnotationQueueStatusChoices.COMPLETED.value
+        and queue_item.status == QueueItemStatus.SKIPPED.value
+    )
+    is_completed_item_edit = (
+        queue.status == AnnotationQueueStatusChoices.COMPLETED.value
+        and queue_item.status == QueueItemStatus.COMPLETED.value
+    )
+    if (
+        queue.status != AnnotationQueueStatusChoices.ACTIVE.value
+        and not is_completed_skipped_retry
+        and not is_completed_item_edit
+    ):
+        raise QueueItemAccessError(
+            status.HTTP_400_BAD_REQUEST,
+            "Annotations can only be submitted when the queue is active.",
+        )
+
+    if not _has_queue_role(
+        queue.id,
+        user,
+        AnnotatorRole.ANNOTATOR.value,
+        AnnotatorRole.MANAGER.value,
+    ):
+        raise QueueItemAccessError(
+            status.HTTP_403_FORBIDDEN,
+            "Only queue annotators or managers can annotate items.",
+        )
+
+    if _targeted_rework_denies_user(
+        queue_item,
+        user,
+        allow_reviewer_override=True,
+    ):
+        raise QueueItemAccessError(
+            status.HTTP_403_FORBIDDEN,
+            "This item was sent back to a different annotator.",
+        )
+
+
 def _resolve_queue_item(queue_item_id, source_type, source_obj, organization, user):
     """Return a ``QueueItem`` to attribute a score to.
 
@@ -77,13 +165,24 @@ def _resolve_queue_item(queue_item_id, source_type, source_obj, organization, us
     """
     if queue_item_id:
         try:
-            queue_item = QueueItem.objects.get(
+            queue_item = QueueItem.objects.select_related("queue").get(
                 pk=queue_item_id,
                 organization=organization,
                 deleted=False,
             )
         except QueueItem.DoesNotExist:
-            return None
+            # An item that an answer made goes with that answer. Whoever gives
+            # it again names the item it stood on: it gets a new one.
+            if not QueueItem.all_objects.filter(
+                pk=queue_item_id,
+                organization=organization,
+                queue__is_default=True,
+                metadata=MADE_BY_ANSWER,
+            ).exists():
+                return None
+            return resolve_default_queue_item_for_source(
+                source_type, source_obj, organization, user
+            )
         fk_field = SCORE_SOURCE_FK_MAP.get(source_type)
         queue_item_source_id = (
             getattr(queue_item, f"{fk_field}_id", None) if fk_field else None
@@ -100,10 +199,32 @@ def _resolve_queue_item(queue_item_id, source_type, source_obj, organization, us
                 queue_item_source_id=str(queue_item_source_id),
             )
             return None
+        _check_explicit_queue_item_access(queue_item, user)
         return queue_item
     return resolve_default_queue_item_for_source(
         source_type, source_obj, organization, user
     )
+
+
+def _resolve_and_hold_queue_item(
+    queue_item_id, source_type, source_obj, organization, user
+):
+    """``_resolve_queue_item`` for a save, inside its transaction.
+
+    Taking the last answer back deletes an item that answers made. A default
+    queue's item is held, so that it stays until the save is done; one that
+    went before it was held is resolved again.
+    """
+    while True:
+        queue_item = _resolve_queue_item(
+            queue_item_id, source_type, source_obj, organization, user
+        )
+        if (
+            queue_item is None
+            or not queue_item.queue.is_default
+            or hold_queue_item(queue_item.pk)
+        ):
+            return queue_item
 
 
 def _score_project_conflict(
@@ -188,6 +309,7 @@ def _auto_complete_queue_items(source_type, source_obj, annotator):
     queue_items = QueueItem.objects.filter(
         **{f"{fk_field}_id": source_pk},
         deleted=False,
+        queue__deleted=False,
         status__in=[QueueItemStatus.PENDING.value, QueueItemStatus.IN_PROGRESS.value],
     ).select_related("queue")
 
@@ -214,21 +336,117 @@ def _auto_complete_queue_items(source_type, source_obj, annotator):
     ):
         required_by_queue[ql.queue_id].add(ql.label_id)
 
+    from model_hub.views.annotation_queues import (
+        _has_queue_role,
+        _item_has_required_label_coverage,
+        _scores_for_queue_item,
+    )
+
+    role_cache: dict[Any, bool] = {}
     for qi in queue_items:
         required_label_ids = required_by_queue.get(qi.queue_id, set())
         if not required_label_ids:
             continue
+        if not qi.queue.is_default:
+            if annotator is None:
+                continue
+            can_annotate = role_cache.get(qi.queue_id)
+            if can_annotate is None:
+                can_annotate = _has_queue_role(
+                    qi.queue_id,
+                    annotator,
+                    AnnotatorRole.ANNOTATOR.value,
+                    AnnotatorRole.MANAGER.value,
+                )
+                role_cache[qi.queue_id] = can_annotate
+            if not can_annotate:
+                continue
 
-        # If all required labels are scored *for this queue_item*, mark it complete
+        # If all required labels are scored *for this queue_item*, evaluate
+        # the queue's annotations_required and requires_review settings before
+        # transitioning status.
         if required_label_ids <= scored_by_item.get(qi.id, set()):
-            qi.status = QueueItemStatus.COMPLETED.value
-            qi.save(update_fields=["status", "updated_at"])
-            logger.info(
-                "queue_item_auto_completed",
-                queue_item_id=str(qi.id),
-                source_type=source_type,
-                annotator_id=str(annotator.id) if annotator else None,
+            required_count = max(int(qi.queue.annotations_required or 1), 1)
+            annotation_count = (
+                _scores_for_queue_item(qi).values("annotator").distinct().count()
             )
+            has_coverage = _item_has_required_label_coverage(qi, required_label_ids)
+            if annotation_count >= required_count and has_coverage:
+                if qi.queue.requires_review:
+                    qi.status = QueueItemStatus.IN_PROGRESS.value
+                    qi.review_status = "pending_review"
+                    qi.save(update_fields=["status", "review_status", "updated_at"])
+                else:
+                    qi.status = QueueItemStatus.COMPLETED.value
+                    qi.save(update_fields=["status", "updated_at"])
+                    logger.info(
+                        "queue_item_auto_completed",
+                        queue_item_id=str(qi.id),
+                        source_type=source_type,
+                        annotator_id=str(annotator.id) if annotator else None,
+                    )
+            elif qi.status != QueueItemStatus.IN_PROGRESS.value:
+                qi.status = QueueItemStatus.IN_PROGRESS.value
+                qi.save(update_fields=["status", "updated_at"])
+
+
+def _settle_default_queue_item(queue_item_id):
+    """Bring a default queue's item in line with an answer taken back from it.
+
+    An item that only an answer had made goes with its last one, unless somebody
+    was assigned to it, has it open to answer or wrote on it. Any other one is
+    work to do again, as far as its required labels lack an answer now.
+    """
+    from model_hub.models.annotation_queues import (
+        QueueItemNote,
+        QueueItemReviewThread,
+    )
+    from model_hub.views.annotation_queues import (
+        _item_has_required_label_coverage,
+        _queue_item_has_assignments,
+    )
+
+    item = (
+        QueueItem.no_workspace_objects.select_for_update(of=("self",), no_key=True)
+        .select_related("queue")
+        .filter(pk=queue_item_id, deleted=False, queue__is_default=True)
+        .first()
+    )
+    if item is None:
+        return
+    here = {"queue_item_id": item.pk, "deleted": False}
+    is_answered = Score.no_workspace_objects.filter(**here).exists()
+    now = timezone.now()
+    is_reserved = item.reserved_by_id is not None and (
+        item.reservation_expires_at is None or item.reservation_expires_at > now
+    )
+    if (
+        not is_answered
+        and item.metadata == MADE_BY_ANSWER
+        and not is_reserved
+        and not _queue_item_has_assignments(item)
+        and not QueueItemNote.no_workspace_objects.filter(**here).exists()
+        and not QueueItemReviewThread.no_workspace_objects.filter(**here).exists()
+    ):
+        item.deleted = True
+        item.deleted_at = now
+        item.save(update_fields=["deleted", "deleted_at", "updated_at"])
+        return
+    if item.status not in (
+        QueueItemStatus.COMPLETED.value,
+        QueueItemStatus.IN_PROGRESS.value,
+    ):
+        return
+    if is_answered and _item_has_required_label_coverage(item):
+        return
+    item.status = (
+        QueueItemStatus.IN_PROGRESS.value
+        if is_answered
+        else QueueItemStatus.PENDING.value
+    )
+    # What was up for review, or reviewed, is not there any more.
+    item.review_status = None
+    item.save(update_fields=["status", "review_status", "updated_at"])
 
 
 def _auto_create_queue_items_for_default_queues(
@@ -245,6 +463,7 @@ def _auto_create_queue_items_for_default_queues(
     several projects.
     """
     from model_hub.models.annotation_queues import (
+        PROJECT_SCOPED_QUEUE_FKS,
         SOURCE_TYPE_FK_MAP,
         AnnotationQueue,
     )
@@ -348,37 +567,41 @@ def _auto_create_queue_items_for_default_queues(
     ).distinct()
 
     for queue in default_queues:
-        item, _ = QueueItem.no_workspace_objects.get_or_create(
-            queue=queue,
-            source_type=source_type,
-            **{f"{fk_field}_id": source_obj.pk},
-            deleted=False,
-            defaults={
-                "organization": source_org,
-                "workspace": queue.workspace,
-                "project_id": (
-                    getattr(project, "id", None)
-                    or getattr(source_obj, "project_id", None)
-                ),
-                "status": QueueItemStatus.PENDING.value,
-            },
-        )
-        scores = Score.no_workspace_objects.filter(
-            source_type=source_type,
-            **{f"{fk_field}_id": source_obj.pk},
-            label_id__in=queue.queue_labels.filter(deleted=False).values_list(
-                "label_id", flat=True
-            ),
-            organization=source_org,
-            queue_item__isnull=True,
-            deleted=False,
-        )
-        if score_project_id is not None:
-            scores = scores.filter(
-                Q(tracer_project_id=score_project_id)
-                | Q(tracer_project_id__isnull=True)
+        # A tracer default queue is over the source's project; the item
+        # records it, as resolve_default_queue_item_for_source does. Other
+        # default queues have no project. A queue can hold a stamped and a
+        # legacy unknown-project row for one collector ID; the shared lookup
+        # picks one instead of raising MultipleObjectsReturned.
+        project_id = queue.project_id
+        if not project_id and fk_field in PROJECT_SCOPED_QUEUE_FKS:
+            project_id = getattr(project, "id", None) or getattr(
+                source_obj, "project_id", None
             )
-        scores.update(queue_item=item)
+        with cooperative_pg_response_writer(), transaction.atomic():
+            # As for a save: an item that went before it was held is made again.
+            while True:
+                item, _ = get_or_create_source_queue_item(
+                    queue,
+                    source_type,
+                    source_obj.pk,
+                    project_id=project_id,
+                    defaults={
+                        "organization": source_org,
+                        "workspace": queue.workspace,
+                        "status": QueueItemStatus.PENDING.value,
+                        "metadata": dict(MADE_BY_ANSWER),
+                    },
+                    manager=QueueItem.no_workspace_objects,
+                )
+                if hold_queue_item(item.pk):
+                    break
+            attach_unlinked_scores(
+                item,
+                queue.queue_labels.filter(deleted=False).values_list(
+                    "label_id", flat=True
+                ),
+                project_id=score_project_id,
+            )
 
 
 class _ScorePagination(ExtendedPageNumberPagination):
@@ -401,6 +624,208 @@ class ScoreViewSet(viewsets.ModelViewSet):
     serializer_class = ScoreSerializer
     pagination_class = _ScorePagination
     _gm = GeneralMethods()
+
+    @validated_request(
+        request_serializer=FeedbackTokenSerializer,
+        responses={200: FeedbackTokenResponseSerializer, **ERROR_RESPONSES},
+    )
+    @action(detail=False, methods=["post"], url_path="feedback-token")
+    def feedback_token(self, request):
+        """Mint a write-only, single-use capability for a trace/span feedback key.
+
+        Keys reuse an unambiguous project label by name. New keys get a numeric
+        label (ratings/thumbs can be numbers); structured values remain JSON.
+        Neither the API key nor any trace content is included in the token.
+        """
+        data = request.validated_data
+        organization = getattr(request, "organization", None)
+        if organization is None:
+            return self._gm.bad_request("Invalid feedback source or key.")
+        source_type = "observation_span" if data["source_type"] == "span" else "trace"
+        source = resolve_source_object(
+            source_type,
+            data["source_id"],
+            organization=organization,
+            workspace=getattr(request, "workspace", None),
+        )
+        if source is None:
+            return self._gm.bad_request("Invalid feedback source or key.")
+        project = source_project(source, organization)
+        if project is None:
+            return self._gm.bad_request("Invalid feedback source or key.")
+
+        try:
+            with cooperative_pg_response_writer(), transaction.atomic():
+                # Serialize our key provisioning within the project, avoiding
+                # competing get_or_create/full_clean calls for a brand-new key.
+                # The lock leaves foreign key checks free: a save that holds the
+                # item this waits for may add a note of the project.
+                type(project).no_workspace_objects.select_for_update(no_key=True).get(
+                    pk=project.pk
+                )
+                labels = list(
+                    AnnotationsLabels.objects.filter(
+                        organization=organization,
+                        project=project,
+                        name=data["key"],
+                        deleted=False,
+                    )[:2]
+                )
+                if len(labels) > 1:
+                    return self._gm.bad_request("Invalid feedback source or key.")
+                label = (
+                    labels[0]
+                    if labels
+                    else AnnotationsLabels.objects.create(
+                        name=data["key"],
+                        type=AnnotationTypeChoices.NUMERIC.value,
+                        settings={},
+                        allow_notes=True,
+                        organization=organization,
+                        workspace=project.workspace
+                        or getattr(request, "workspace", None),
+                        project=project,
+                    )
+                )
+                item = _resolve_and_hold_queue_item(
+                    None, source_type, source, organization, request.user
+                )
+                if item is None or str(item.project_id) != str(project.pk):
+                    raise ValidationError("No feedback queue for this project.")
+                # The token names this item: it does not go with an answer that
+                # somebody takes back before the feedback is given.
+                keep_added_items(item.queue, pk=item.pk)
+                payload = {
+                    "source_type": source_type,
+                    "source_id": str(getattr(source, "pk", None) or source.id),
+                    "key": data["key"],
+                    "label_id": str(label.pk),
+                    "organization_id": str(organization.pk),
+                    "workspace_id": (
+                        str(item.workspace_id) if item.workspace_id else None
+                    ),
+                    "project_id": str(project.pk),
+                    "queue_item_id": str(item.pk),
+                    "score_id": str(uuid.uuid4()),
+                    "expires_in": data["expires_in"],
+                }
+                token = signing.dumps(payload, salt=FEEDBACK_TOKEN_SALT)
+        except (ValidationError, IntegrityError, DefaultQueueArchived):
+            return self._gm.bad_request("Invalid feedback source or key.")
+        response = self._gm.success_response(
+            {
+                "token": token,
+                "url_path": reverse("scores-feedback"),
+                "expires_at": (
+                    timezone.now().replace(microsecond=0)
+                    + timedelta(seconds=data["expires_in"])
+                ).isoformat(),
+            }
+        )
+        response["Cache-Control"] = "no-store"
+        return response
+
+    @validated_request(
+        request_serializer=SubmitFeedbackSerializer,
+        responses={200: FeedbackAcceptedResponseSerializer, **ERROR_RESPONSES},
+    )
+    @action(
+        detail=False,
+        methods=["post"],
+        url_path="feedback",
+        authentication_classes=[],
+        permission_classes=[AllowAny],
+    )
+    def feedback(self, request):
+        """Accept only the signed capability; never return source or score data."""
+        data = request.validated_data
+        try:
+            payload = signing.loads(
+                data["token"], salt=FEEDBACK_TOKEN_SALT, max_age=FEEDBACK_TOKEN_MAX_AGE
+            )
+            # The shorter, per-token lifetime is itself signature-protected.
+            signing.loads(
+                data["token"], salt=FEEDBACK_TOKEN_SALT, max_age=payload["expires_in"]
+            )
+        except (signing.BadSignature, ValueError, TypeError, KeyError):
+            return self._gm.bad_request(FEEDBACK_TOKEN_ERROR)
+
+        source_type = payload["source_type"]
+        fk_field = SCORE_SOURCE_FK_MAP[source_type]
+        item = (
+            QueueItem.no_workspace_objects.select_related(
+                "organization", "workspace", "queue"
+            )
+            .filter(
+                pk=payload["queue_item_id"],
+                organization_id=payload["organization_id"],
+                workspace_id=payload["workspace_id"],
+                project_id=payload["project_id"],
+                queue__organization_id=payload["organization_id"],
+                queue__project_id=payload["project_id"],
+                queue__deleted=False,
+                source_type=source_type,
+                **{f"{fk_field}_id": payload["source_id"]},
+                deleted=False,
+            )
+            .first()
+        )
+        label = AnnotationsLabels.no_workspace_objects.filter(
+            pk=payload["label_id"],
+            name=payload["key"],
+            organization_id=payload["organization_id"],
+            project_id=payload["project_id"],
+            deleted=False,
+        ).first()
+        if item is None or label is None:
+            return self._gm.bad_request(FEEDBACK_TOKEN_ERROR)
+
+        # Scope all resolver/model hooks to the capability, not browser headers,
+        # cookies or an ambient authenticated workspace.
+        with workspace_context(item.workspace, organization=item.organization):
+            source = resolve_source_object(
+                source_type,
+                payload["source_id"],
+                organization=item.organization,
+                workspace=item.workspace,
+                project_id=payload["project_id"],
+            )
+            if source is None or str(source.project_id) != payload["project_id"]:
+                return self._gm.bad_request(FEEDBACK_TOKEN_ERROR)
+            value: Any
+            if "score" in data and "value" in data:
+                value = {"score": data["score"], "value": data["value"]}
+            else:
+                value = data.get("value", data.get("score"))
+                if not isinstance(value, dict):
+                    value = {"value": value}
+            trace_id = _span_source_trace_id(source_type, source)
+            try:
+                with cooperative_pg_response_writer(), transaction.atomic():
+                    # The item can have been removed since it was read.
+                    if not hold_queue_item(item.pk):
+                        return self._gm.bad_request(FEEDBACK_TOKEN_ERROR)
+                    # A token's random Score PK makes retries single-use, even
+                    # concurrently or after soft deletion. Different tokens can
+                    # collect independent anonymous feedback on the same key.
+                    Score.no_workspace_objects.create(
+                        id=payload["score_id"],
+                        source_type=source_type,
+                        **{f"{fk_field}_id": payload["source_id"]},
+                        **({"trace_id": trace_id} if trace_id else {}),
+                        label=label,
+                        queue_item=item,
+                        annotator=None,
+                        score_source=ScoreSource.END_USER.value,
+                        value=value,
+                        notes=data.get("comment", ""),
+                        organization=item.organization,
+                        workspace=item.workspace,
+                        tracer_project_id=payload["project_id"],
+                    )
+            except IntegrityError:
+                return self._gm.bad_request(FEEDBACK_TOKEN_ERROR)
+        return self._gm.success_response({"accepted": True})
 
     def get_queryset(self):
         qs = Score.objects.filter(
@@ -472,11 +897,13 @@ class ScoreViewSet(viewsets.ModelViewSet):
 
         # Tracer sources (trace / observation_span / trace_session) resolve
         # CH-native via the single boundary — the PG tracer tables are dropped.
+        # project_id pins the trace / span to the project it was opened from.
         source_obj = resolve_source_object(
             source_type,
             source_id,
             organization=request.organization,
             workspace=getattr(request, "workspace", None),
+            project_id=data.get("project_id"),
         )
         if not source_obj:
             return self._gm.not_found(f"Source not found: {source_type}={source_id}")
@@ -486,55 +913,62 @@ class ScoreViewSet(viewsets.ModelViewSet):
         except AnnotationsLabels.DoesNotExist:
             return self._gm.not_found(f"Label not found: {label_id}")
 
-        # Resolve the queue context the score belongs to. Every Score must
-        # have a non-null queue_item — caller may pass an explicit one
-        # (queue-flow annotation), otherwise we attribute it to the source's
-        # default queue (auto-created if missing). Per product decision:
-        # there is no truly "inline" score; everything lives in a queue.
-        try:
-            queue_item = _resolve_queue_item(
-                data.get("queue_item_id"),
-                source_type,
-                source_obj,
-                request.organization,
-                request.user,
-            )
-        except DefaultQueueArchived:
-            return self._gm.bad_request(DEFAULT_QUEUE_ARCHIVED_MESSAGE)
-        if queue_item is None:
-            return self._gm.bad_request(
-                "Cannot resolve a default annotation queue for this source. "
-                "Pass an explicit queue_item_id or score from a queue flow."
-            )
         tracer_project_id = tracer_project_id_for_source(source_type, source_obj)
-        conflict = _score_project_conflict(
-            queue_item,
-            tracer_project_id,
-            source_lookup={f"{fk_field}_id": source_obj.pk},
-            label_ids=[label.pk],
-            annotator_id=request.user.pk,
-        )
-        if conflict:
-            return self._gm.custom_error_response(
-                status.HTTP_409_CONFLICT,
-                conflict,
-                code=ApiErrorCode.SCORE_PROJECT_MISMATCH,
-            )
-
-        # Upsert: update if exists, create if not.
-        #
-        # WHY no_workspace_objects is used here:
-        # The default manager adds a LEFT JOIN on the nullable workspace FK
-        # for workspace-scoped filtering.  PostgreSQL's SELECT … FOR UPDATE
-        # (used internally by update_or_create) cannot be applied to the
-        # nullable side of an outer join, causing
-        # "FOR UPDATE cannot be applied to the nullable side of an outer join".
-        # Using no_workspace_objects bypasses that LEFT JOIN.  The workspace
-        # field is still populated automatically via the post-save signal
-        # (set_workspace_from_organization), so workspace-scoped reads
-        # continue to work correctly.
         source_trace_id = _span_source_trace_id(source_type, source_obj)
-        with transaction.atomic():
+        with cooperative_pg_response_writer(), transaction.atomic():
+            # Resolve the queue context the score belongs to. Every Score must
+            # have a non-null queue_item — caller may pass an explicit one
+            # (queue-flow annotation), otherwise we attribute it to the source's
+            # default queue (auto-created if missing). Per product decision:
+            # there is no truly "inline" score; everything lives in a queue.
+            try:
+                queue_item = _resolve_and_hold_queue_item(
+                    data.get("queue_item_id"),
+                    source_type,
+                    source_obj,
+                    request.organization,
+                    request.user,
+                )
+            except DefaultQueueArchived:
+                return self._gm.bad_request(DEFAULT_QUEUE_ARCHIVED_MESSAGE)
+            except QueueItemAccessError as exc:
+                return self._gm.custom_error_response(exc.status_code, exc.message)
+            if queue_item is None:
+                return self._gm.bad_request(
+                    "Cannot resolve a default annotation queue for this source. "
+                    "Pass an explicit queue_item_id or score from a queue flow."
+                )
+            conflict = _score_project_conflict(
+                queue_item,
+                tracer_project_id,
+                source_lookup={f"{fk_field}_id": source_obj.pk},
+                label_ids=[label.pk],
+                annotator_id=request.user.pk,
+            )
+            if conflict:
+                return self._gm.custom_error_response(
+                    status.HTTP_409_CONFLICT,
+                    conflict,
+                    code=ApiErrorCode.SCORE_PROJECT_MISMATCH,
+                )
+
+            if queue_item.queue.is_default:
+                # The answer this one replaces may belong to no item yet.
+                attach_unlinked_scores(
+                    queue_item, [label.pk], project_id=tracer_project_id
+                )
+            # Upsert: update if exists, create if not.
+            #
+            # WHY no_workspace_objects is used here:
+            # The default manager adds a LEFT JOIN on the nullable workspace FK
+            # for workspace-scoped filtering.  PostgreSQL's SELECT … FOR UPDATE
+            # (used internally by update_or_create) cannot be applied to the
+            # nullable side of an outer join, causing
+            # "FOR UPDATE cannot be applied to the nullable side of an outer join".
+            # Using no_workspace_objects bypasses that LEFT JOIN.  The workspace
+            # field is still populated automatically via the post-save signal
+            # (set_workspace_from_organization), so workspace-scoped reads
+            # continue to work correctly.
             score, created = Score.no_workspace_objects.update_or_create(
                 **{f"{fk_field}_id": source_obj.pk},
                 label_id=label.pk,
@@ -677,7 +1111,7 @@ class ScoreViewSet(viewsets.ModelViewSet):
                 return self._gm.success_response({"scores": [], "errors": []})
 
             try:
-                queue_item = _resolve_queue_item(
+                queue_item = _resolve_and_hold_queue_item(
                     data.get("queue_item_id"),
                     source_type,
                     source_obj,
@@ -686,6 +1120,8 @@ class ScoreViewSet(viewsets.ModelViewSet):
                 )
             except DefaultQueueArchived:
                 return self._gm.bad_request(DEFAULT_QUEUE_ARCHIVED_MESSAGE)
+            except QueueItemAccessError as exc:
+                return self._gm.custom_error_response(exc.status_code, exc.message)
             if queue_item is None:
                 return self._gm.bad_request(
                     "Cannot resolve a default annotation queue for this source. "
@@ -703,6 +1139,12 @@ class ScoreViewSet(viewsets.ModelViewSet):
                     status.HTTP_409_CONFLICT,
                     conflict,
                     code=ApiErrorCode.SCORE_PROJECT_MISMATCH,
+                )
+
+            if active_label_ids and queue_item.queue.is_default:
+                # As in create(): the answers these replace may have no item.
+                attach_unlinked_scores(
+                    queue_item, active_label_ids, project_id=tracer_project_id
                 )
 
             for score_data in data["scores"]:
@@ -762,24 +1204,48 @@ class ScoreViewSet(viewsets.ModelViewSet):
             from model_hub.models.annotation_queues import QueueItemNote
             from model_hub.views.annotation_queues import _user_exclusively_in_org
 
-            if span_notes_target is not None and _user_exclusively_in_org(
-                request.user, request.organization
+            if (
+                span_notes_target is not None
+                and span_notes_pk is not None
+                and _user_exclusively_in_org(request.user, request.organization)
             ):
-                if span_notes:
-                    SpanNotes.objects.update_or_create(
-                        span_id=span_notes_pk,
-                        created_by_user=request.user,
-                        defaults={
-                            "notes": span_notes,
-                            "created_by_annotator": request.user.email,
-                        },
+                note_project_id = (
+                    getattr(span_notes_target, "project_id", None) or tracer_project_id
+                )
+                existing_qs = SpanNotes.objects.filter(
+                    Q(organization=request.organization) | Q(organization__isnull=True),
+                    span_id=span_notes_pk,
+                    created_by_user=request.user,
+                )
+                if note_project_id is not None:
+                    existing_qs = existing_qs.filter(
+                        Q(project_id=note_project_id) | Q(project_id__isnull=True)
                     )
+                if span_notes:
+                    span_note = existing_qs.first()
+                    if span_note is not None:
+                        span_note.notes = span_notes
+                        span_note.created_by_annotator = request.user.email
+                        update_fields = ["notes", "created_by_annotator"]
+                        if span_note.organization_id is None:
+                            span_note.organization = request.organization
+                            update_fields.append("organization")
+                        if span_note.project_id is None and note_project_id is not None:
+                            span_note.project_id = note_project_id
+                            update_fields.append("project")
+                        span_note.save(update_fields=update_fields)
+                    else:
+                        SpanNotes.objects.create(
+                            span_id=span_notes_pk,
+                            created_by_user=request.user,
+                            organization=request.organization,
+                            project_id=note_project_id,
+                            notes=span_notes,
+                            created_by_annotator=request.user.email,
+                        )
                 else:
                     # User explicitly cleared the notes field — delete the SpanNote
-                    SpanNotes.objects.filter(
-                        span_id=span_notes_pk,
-                        created_by_user=request.user,
-                    ).delete()
+                    existing_qs.delete()
 
             if span_notes is not None and queue_item is not None:
                 if span_notes:
@@ -1159,5 +1625,10 @@ class ScoreViewSet(viewsets.ModelViewSet):
 
         score.deleted = True
         score.deleted_at = timezone.now()
-        score.save(update_fields=["deleted", "deleted_at", "updated_at"])
+        with cooperative_pg_response_writer(), transaction.atomic():
+            # The item before its answer, as every save on the item locks them.
+            if score.queue_item_id is not None:
+                hold_queue_item(score.queue_item_id)
+            score.save(update_fields=["deleted", "deleted_at", "updated_at"])
+            _settle_default_queue_item(score.queue_item_id)
         return self._gm.success_response({"deleted": True})

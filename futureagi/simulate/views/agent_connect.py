@@ -8,7 +8,11 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from accounts.authentication import viewer_denied
-from simulate.credential_validation import user_agent_env_names, user_env_choices
+from simulate.credential_validation import (
+    filter_user_environment_names,
+    user_agent_env_names,
+    user_env_choices,
+)
 from simulate.models import AgentDefinition, AgentScan
 from simulate.serializers.agent_reading import clean_entry_options
 from simulate.serializers.requests.agent_connect import (
@@ -363,7 +367,9 @@ class ConnectedAgentView(_ConnectView):
             "secret_refs": (
                 {
                     name: agent_version_secret_ref(name)
-                    for name in version_credential_names(runtime)
+                    for name in filter_user_environment_names(
+                        version_credential_names(runtime)
+                    )
                 }
                 if definition is not None and runtime is not None
                 else {}
@@ -377,6 +383,7 @@ class AgentConnectAvailabilityView(_ConnectView):
         responses={200: AgentConnectAvailabilityResponseSerializer},
     )
     def get(self, request, *args, **kwargs):
+        from integrations.services.github_app import github_app_configured
         from simulate.services.hosted_harness_ingress import (
             hosted_runner_preflight_blockers,
         )
@@ -386,6 +393,7 @@ class AgentConnectAvailabilityView(_ConnectView):
             AgentConnectAvailabilityResponseSerializer(
                 {
                     "reading_enabled": reading_enabled(),
+                    "github_app_configured": github_app_configured(),
                     "hosted_runner_ready": len(blockers) == 0,
                     "hosted_runner_blockers": blockers,
                 }

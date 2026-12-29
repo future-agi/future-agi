@@ -8,6 +8,7 @@ and environment locks continue to protect the underlying version writes.
 
 from __future__ import annotations
 
+import time
 from collections import Counter
 from dataclasses import dataclass, field
 from threading import Event, Thread
@@ -18,7 +19,8 @@ import structlog
 from django.db import connections, transaction
 from django.utils import timezone
 
-import simulate.models as _simulate_models
+from simulate.models import HarnessVersioningBackfillOutcome as Outcome
+from simulate.models import HarnessVersioningBackfillProgress as Progress
 from simulate.models import HostedHarnessJob
 from simulate.models.harness_versioning_backfill import BackfillState
 from simulate.services.harness_versioning import backfill
@@ -28,9 +30,6 @@ from simulate.services.harness_versioning.upgrade_state import (
     live_attempt,
 )
 from simulate.services.harness_versioning.versions import versioning_enabled
-
-Outcome: Any = getattr(_simulate_models, "HarnessVersioningBackfillOutcome", None)
-Progress: Any = getattr(_simulate_models, "HarnessVersioningBackfillProgress", None)
 
 logger = structlog.get_logger(__name__)
 
@@ -52,6 +51,7 @@ class RunReport:
     total: int = 0
     busy_organizations: int = 0
     off: bool = False
+    timed_out: bool = False
 
     @property
     def failed(self):
@@ -63,7 +63,7 @@ class RunReport:
     def state(self):
         if self.off:
             return "off"
-        if self.failed:
+        if self.failed or self.timed_out:
             return "failed"
         if self.busy_organizations:
             return "already_running"
@@ -304,12 +304,20 @@ def _one(job_id, *, automatic):
     return result
 
 
-def run_managed(job_ids=None, *, automatic=False, on_progress=None):
+def run_managed(job_ids=None, *, automatic=False, on_progress=None, max_seconds=None):
     """Run outside bootstrap; explicit off is a no-write automatic success.
 
     Exit-zero 'already_running' is not a completion claim. Manual invocations
     still run with the feature off, preserving the existing repair interface.
+    When ``max_seconds`` is set, stops cleanly before starting another
+    environment or organization once the budget elapses, finishing any open
+    claim as interrupted so a later run picks up what is left.
     """
+    if max_seconds is not None and max_seconds <= 0:
+        raise ValueError("max_seconds must be positive")
+    deadline = (
+        time.monotonic() + float(max_seconds) if max_seconds is not None else None
+    )
     report = RunReport()
     if automatic and not versioning_enabled():
         report.off = True
@@ -340,12 +348,23 @@ def run_managed(job_ids=None, *, automatic=False, on_progress=None):
         if on_progress is not None:
             on_progress(report.counts(running=True))
 
+    def expired() -> bool:
+        return deadline is not None and time.monotonic() >= deadline
+
     for organization_id, group_ids in groups.items():
+        if expired():
+            report.timed_out = True
+            break
         if organization_id is None:
             for job_id in group_ids:
+                if expired():
+                    report.timed_out = True
+                    break
                 result = _one(job_id, automatic=automatic)
                 completed[str(job_id)] = result
                 report.results.append(result)
+            if report.timed_out:
+                break
             continue
         claim = claim_organization(organization_id, total=len(group_ids))
         if claim is None:
@@ -361,6 +380,9 @@ def run_managed(job_ids=None, *, automatic=False, on_progress=None):
             emit()
             with Heartbeat(claim, on_tick=emit) as pulse:
                 for job_id in group_ids:
+                    if expired():
+                        report.timed_out = True
+                        break
                     pulse.check()
                     record_started(claim, job_id)
                     result = _one(job_id, automatic=automatic)
@@ -369,7 +391,9 @@ def run_managed(job_ids=None, *, automatic=False, on_progress=None):
                     completed[str(job_id)] = result
                     report.results.append(result)
                     emit()
-            finish_claim(claim)
+            finish_claim(claim, interrupted=report.timed_out)
+            if report.timed_out:
+                break
         except BaseException:
             # Cancellation leaves no success claim. If ownership changed, do
             # not touch the replacement's state. A DB outage reads stale later.
@@ -384,5 +408,7 @@ def run_managed(job_ids=None, *, automatic=False, on_progress=None):
             raise
     if on_progress is not None:
         on_progress(report.counts())
-    report.results = [completed[str(job_id)] for job_id in ids]
+    report.results = [
+        completed[str(job_id)] for job_id in ids if str(job_id) in completed
+    ]
     return report

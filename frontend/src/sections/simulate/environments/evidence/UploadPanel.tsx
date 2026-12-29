@@ -1,6 +1,5 @@
 import { useEffect, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import type { ComponentType, ReactNode } from "react";
 import {
   Alert,
   Box,
@@ -21,7 +20,7 @@ import {
 import Iconify from "src/components/iconify";
 import ContentSkeleton from "src/components/content-skeleton";
 import ErrorState from "src/components/error-state";
-import { Upload as UploadJs } from "src/components/upload";
+import { Upload } from "src/components/upload";
 import {
   MAX_TRANSCRIPTS,
   MAX_TRANSCRIPT_CHARS,
@@ -60,21 +59,6 @@ const FILE_ACCEPT = {
 interface Rejected {
   file: File;
 }
-
-// The drop zone is JS: these are the props this panel gives it.
-const Upload = UploadJs as unknown as ComponentType<{
-  multiple?: boolean;
-  hidePreview?: boolean;
-  showIllustration?: boolean;
-  showDropRejection?: boolean;
-  accept: Record<string, string[]>;
-  onDrop: (accepted: File[], rejected: Rejected[]) => void;
-  uploadIcon: ReactNode;
-  heading: string;
-  description: string[];
-  actionButton: ReactNode;
-  sx?: object;
-}>;
 
 // Upload transcript or file: transcripts become an import of their own; a
 // CSV or JSON of rows becomes a dataset, and the dataset panel takes over.
@@ -186,6 +170,7 @@ function TranscriptMode({
 
   const pastedName = name.trim() || EVIDENCE_COPY.pastedName;
   const pastedTooLong = !files.length && pasted.length > MAX_TRANSCRIPT_CHARS;
+  // A refused file was never added, so only what is here can stop Continue.
   const problem =
     fileProblem ||
     (pastedTooLong ? EVIDENCE_COPY.transcriptTooLong(pastedName) : "");
@@ -203,12 +188,16 @@ function TranscriptMode({
   }
 
   // Dropped or browsed files join the ones already added, up to the limit.
+  // A file of the wrong type is refused on its own: the others in the same
+  // drop are still added.
   const addFiles = async (picked: File[], rejected: Rejected[] = []) => {
-    if (rejected.length) {
-      setFileProblem(EVIDENCE_COPY.wrongType(rejected[0].file.name));
+    const refused = rejected.length
+      ? EVIDENCE_COPY.wrongType(rejected[0].file.name)
+      : "";
+    if (!picked.length) {
+      if (refused) setFileProblem(refused);
       return;
     }
-    if (!picked.length) return;
     if (files.length + picked.length > MAX_TRANSCRIPTS) {
       setFileProblem(EVIDENCE_COPY.transcriptsTooMany);
       return;
@@ -224,7 +213,7 @@ function TranscriptMode({
       setFileProblem(EVIDENCE_COPY.transcriptTooLong(long.name));
       return;
     }
-    setFileProblem("");
+    setFileProblem(refused);
     setFiles((current) => [
       ...current,
       ...read.map((one) => ({
@@ -310,7 +299,8 @@ function TranscriptMode({
               </Stack>
             ))}
             <Box>
-              <Button variant="outlined"
+              <Button
+                variant="outlined"
                 size="small"
                 color="inherit"
                 onClick={() => {
@@ -332,7 +322,10 @@ function TranscriptMode({
               size="small"
               fullWidth
               value={pasted}
-              onChange={(event) => setPasted(event.target.value)}
+              onChange={(event) => {
+                setPasted(event.target.value);
+                setFileProblem("");
+              }}
             />
             <Stack direction="row" spacing={1}>
               <TextField
@@ -409,7 +402,7 @@ function TranscriptMode({
           size="small"
           variant="contained"
           color="primary"
-          disabled={!transcripts.length || Boolean(problem)}
+          disabled={!transcripts.length || pastedTooLong}
           onClick={() => setStep("settings")}
         >
           {UPLOAD_COPY.continue(transcripts.length)}

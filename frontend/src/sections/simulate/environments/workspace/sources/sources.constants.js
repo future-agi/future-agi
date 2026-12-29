@@ -1,7 +1,14 @@
 // World & tools → Sources: the files an environment is built from, what each
 // is used as and who reads it in a run. Ids match the sources API.
 
+import { ROLES, isSaved } from "src/api/simulate-environments/sourceRoles";
 import { relativeTime } from "src/utils/format-time";
+
+export {
+  ROLES,
+  VISIBILITY,
+  isSaved,
+} from "src/api/simulate-environments/sourceRoles";
 
 export const missingSnapshotMessage = (generation) =>
   generation?.error === "source_world_snapshot_missing"
@@ -30,53 +37,8 @@ const DATA_MODES = {
   synthetic: "Synthetic data",
 };
 
-export const ROLES = [
-  {
-    id: "policy",
-    label: "Rules",
-    option: "Rules to grade against",
-    note: "Sentences like “refunds over $200 need approval” become rules checked on every run.",
-  },
-  {
-    id: "reference",
-    label: "Reference",
-    option: "Reference for the agent",
-    note: "The agent can look things up in it. Nothing is graded from it.",
-  },
-  {
-    id: "seed_records",
-    label: "Records",
-    option: "Records for the world",
-    note: "Its rows fill the world's tables, which is what the agent's tools return.",
-  },
-  {
-    id: "evaluation_reference",
-    label: "Grader answers",
-    option: "Answers for the grader",
-    note: "Expected answers. Hidden from the agent and the simulated customer.",
-  },
-];
-
 export const purposeLabel = (value) =>
   ROLES.find((role) => role.id === value)?.label || value || "—";
-
-export const VISIBILITY = [
-  {
-    id: "agent",
-    label: "The agent, directly",
-    note: "The agent reads the file itself, like a reference it can look up.",
-  },
-  {
-    id: "tool",
-    label: "Through tools only",
-    note: "The agent never sees the file, only what the world's tools return from it.",
-  },
-  {
-    id: "evaluator",
-    label: "Grader only",
-    note: "Used to grade. It never reaches the agent or the customer.",
-  },
-];
 
 // Connectors that aren't built yet: one quiet line in the Add source menu.
 export const UNAVAILABLE_CONNECTORS = [
@@ -89,10 +51,6 @@ export const UNAVAILABLE_CONNECTORS = [
 // The same import from code, as the Add source menu copies it.
 export const dataImportCommand = (envId, source) =>
   `fi api data import ./${source?.name || "orders.csv"} --environment ${envId || "<env>"} --role ${source?.role || "seed_records"} --visibility ${source?.visibility || "tool"} --preview`;
-
-// In the world once accepted; anything else is still waiting or can't be used.
-export const isSaved = (source) =>
-  source.status === "ready" || source.status === "rows_rejected";
 
 // What the file feeds once saved: rules from what reading it found, the
 // accepted scenarios that cite it, and its table. `count` is the Used by cell.

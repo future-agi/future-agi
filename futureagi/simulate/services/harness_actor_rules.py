@@ -604,10 +604,15 @@ def unresolved_points(environment_files: dict[str, bytes]) -> list[UnresolvedPoi
 
 def scenarios_using(documents: list[dict[str, Any]], actor_id: str) -> list[str]:
     return sorted(
-        str(scenario.get("scenario_key") or scenario.get("name") or "")
+        scenario_label(scenario)
         for scenario in documents
         if _takes_part(scenario, actor_id)
     )
+
+
+def scenario_label(scenario: Mapping[str, Any]) -> str:
+    """How an in-use refusal names a scenario."""
+    return str(scenario.get("scenario_key") or scenario.get("name") or "")
 
 
 def _takes_part(scenario: dict[str, Any], actor_id: str) -> bool:

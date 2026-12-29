@@ -2,6 +2,7 @@ import hmac
 import os
 
 import structlog
+from django.conf import settings
 from rest_framework.permissions import AllowAny
 from rest_framework.views import APIView
 
@@ -16,7 +17,18 @@ from tfc.utils.general_methods import GeneralMethods
 
 logger = structlog.get_logger(__name__)
 
-AGENTCC_WEBHOOK_SECRET = os.environ.get("AGENTCC_WEBHOOK_SECRET", "")
+_UNSET = object()
+AGENTCC_WEBHOOK_SECRET: object = _UNSET
+
+
+def _get_webhook_secret() -> str:
+    """Resolve the webhook shared secret at request time."""
+    if AGENTCC_WEBHOOK_SECRET is not _UNSET:
+        return str(AGENTCC_WEBHOOK_SECRET or "")
+    configured = getattr(settings, "AGENTCC_WEBHOOK_SECRET", None)
+    if configured is not None:
+        return str(configured)
+    return os.environ.get("AGENTCC_WEBHOOK_SECRET", "")
 
 
 class GatewayWebhookView(APIView):
@@ -29,16 +41,17 @@ class GatewayWebhookView(APIView):
         responses={
             200: WebhookIngestResponseSerializer,
             400: AgentccErrorResponseSerializer,
+            500: AgentccErrorResponseSerializer,
         },
         reject_unknown_fields=True,
     )
     def post(self, request):
-        expected_secret = AGENTCC_WEBHOOK_SECRET
-        if not expected_secret:
-            return self._gm.bad_request("Webhook secret not configured")
+        expected_secret = _get_webhook_secret()
         provided = request.headers.get("X-Webhook-Secret", "")
         # Compared as bytes: compare_digest refuses non-ASCII str input.
-        if not hmac.compare_digest(provided.encode(), expected_secret.encode()):
+        if not expected_secret or not hmac.compare_digest(
+            provided.encode(), expected_secret.encode()
+        ):
             return self._gm.bad_request("Invalid webhook secret")
 
         logs = request.validated_data.get("logs", [])
@@ -70,6 +83,11 @@ class GatewayWebhookView(APIView):
         try:
             count = ingest_request_logs(logs)
             return self._gm.success_response({"ingested": count})
+        except ValueError as e:
+            logger.warning("webhook_payload_rejected", error_type=type(e).__name__)
+            return self._gm.bad_request("Invalid webhook payload")
         except Exception as e:
-            logger.exception("webhook_ingestion_error", error=str(e))
-            return self._gm.bad_request(str(e))
+            logger.exception("webhook_ingestion_error", error_type=type(e).__name__)
+            return self._gm.internal_server_error_response(
+                "Failed to ingest request logs"
+            )

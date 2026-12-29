@@ -7,7 +7,7 @@ import Stack from "@mui/material/Stack";
 import Typography from "@mui/material/Typography";
 import Section from "src/components/section";
 
-import SvgColor from "src/components/svg-color";
+import Iconify from "src/components/iconify";
 
 import { DetailRow } from "../../components/frame/DetailRows";
 import { hasEnforcement } from "../enforcement";
@@ -108,11 +108,10 @@ export default function RecordedOnly({
               onClick={() => setOpen((value) => !value)}
               sx={{ flexShrink: 0 }}
             >
-              <SvgColor
-                src="/assets/icons/custom/lucide--chevron-down.svg"
+              <Iconify
+                icon="solar:alt-arrow-down-linear"
+                width={14}
                 sx={{
-                  width: 14,
-                  height: 14,
                   color: "text.secondary",
                   transform: open ? "rotate(180deg)" : "none",
                 }}

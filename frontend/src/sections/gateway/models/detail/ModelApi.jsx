@@ -260,7 +260,12 @@ function ModelApiContent({
           <Typography typography="s2">
             Set <Mono>{API_KEY_ENV}</Mono> to a gateway API key (starts with{" "}
             <Mono>sk-agentcc-</Mono>).{" "}
-            <Link component={RouterLink} href={CREATE_KEY_PATH}>
+            <Link
+              color="text.link"
+              underline="hover"
+              component={RouterLink}
+              href={CREATE_KEY_PATH}
+            >
               Create key
             </Link>
           </Typography>
@@ -272,8 +277,8 @@ function ModelApiContent({
               <Typography typography="s2" fontWeight={600}>
                 Type not reported
               </Typography>
-              Your provider did not report a model type. Choose a request kind
-              supported by the provider; compatibility has not been verified.
+              Your provider didn&apos;t report a model type; choose a request
+              kind it supports (compatibility has not been verified).
             </Alert>
             <TextField
               select

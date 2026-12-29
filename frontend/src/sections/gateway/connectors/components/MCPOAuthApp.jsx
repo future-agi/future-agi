@@ -14,7 +14,6 @@ import DialogActions from "@mui/material/DialogActions";
 import DialogContent from "@mui/material/DialogContent";
 import DialogTitle from "@mui/material/DialogTitle";
 import FormControlLabel from "@mui/material/FormControlLabel";
-import Link from "@mui/material/Link";
 import Radio from "@mui/material/Radio";
 import RadioGroup from "@mui/material/RadioGroup";
 import TextField from "@mui/material/TextField";
@@ -33,7 +32,7 @@ import {
   clientSecretProblem,
   urlVariableProblems,
 } from "../connect-request";
-import { useMCPOAuthApp } from "../hooks/useMCPOAuthApp";
+import { useMCPOAuthApp, vendorBusy } from "../hooks/useMCPOAuthApp";
 import { useReportConnectorDraft } from "../hooks/useConnectorNavigationGuard";
 import {
   REGISTER_AND_TURN_ON,
@@ -42,6 +41,7 @@ import {
   waitsForMCPSwitch,
 } from "../mcp-turn-on";
 import { DisclosureButton } from "./chips";
+import { PageLink } from "../../components/frame";
 
 const LOADING = "Loading sign-in setup…";
 const LOAD_FAILED = "We couldn't load sign-in setup. Try again.";
@@ -50,11 +50,24 @@ const UNKNOWN =
 const NO_REDIRECT =
   "We don't have a redirect URI to show. Check again before creating the OAuth app.";
 const DISCOVERY_FAILED =
-  "We couldn't find the sign-in settings. Check the server address and try again. If someone else manages this deployment, ask them to check certificate trust.";
+  "We couldn't find the sign-in settings. Check the server address, or ask whoever runs this deployment to check certificate trust.";
 const HOST_MISSING =
   "The vendor didn't report a registration address. Check again or use your organization's own OAuth app.";
 const HOST_CHANGED =
   "The vendor's registration address changed. Review the new address before registering.";
+const REGISTRATION_OFF =
+  "Some vendors can register Future AGI by themselves. That is off on this deployment; your operator can turn it on.";
+// Refusals of an automatic registration, the vendor's and this deployment's,
+// by the API's code.
+const REGISTRATION_REFUSALS = {
+  app_registration_off: () => REGISTRATION_OFF,
+  oauth_client_unavailable: (vendor) =>
+    `${vendor} didn't register Future AGI. It may admit only apps that it has approved. Use your organization's own OAuth app.`,
+  redirect_not_accepted: (vendor) =>
+    `${vendor} doesn't send people back to this deployment's address, so nobody could finish signing in. Vendors often accept public https addresses only. Ask whoever runs this deployment to give it one.`,
+  vendor_busy: (vendor) =>
+    `${vendor} isn't answering right now. Try again in a few minutes.`,
+};
 const MODE_HELP = {
   per_user: "Each person signs in with their own account.",
   shared: "An admin signs in one account for everyone allowed to use this app.",
@@ -110,6 +123,16 @@ function httpsLink(value) {
   }
 }
 
+// Where a vendor says how it approves apps, for a vendor that lets people
+// sign in only through approved ones; null for any other vendor, and once
+// Future AGI is approved there.
+function pendingApproval(provider) {
+  const approval = provider.auth?.clientApproval;
+  return approval?.required === true && !approval.approvedAt
+    ? { url: httpsLink(approval.url) }
+    : null;
+}
+
 function loopback(value) {
   // The hook validates the URI, and the original bytes are used in the field
   // and clipboard rather than converting it to a different Console URL.
@@ -143,12 +166,12 @@ function RedirectField({ uri, vendor }) {
       />
       {loopback(uri) && (
         <Typography typography="s2" color="text.secondary">
-          This address points to the machine running your browser. Use it only
-          for local testing; ask whoever runs this deployment for the correct
-          address if you are not testing locally.
+          This address only works on your own machine. Outside local testing,
+          ask whoever runs this deployment for the right one.
         </Typography>
       )}
       <Button
+        variant="outlined"
         size="small"
         aria-label="Copy redirect URI"
         onClick={async () => {
@@ -482,10 +505,15 @@ function OAuthSetup({
         activeReview.current = next;
         setReview(next);
       }
-    } catch {
+    } catch (error) {
       if (!current()) return;
-      setAdvanced(true);
-      setNotice({ text: DISCOVERY_FAILED });
+      const busy = vendorBusy(error);
+      if (!busy) setAdvanced(true);
+      setNotice({
+        text: busy
+          ? REGISTRATION_REFUSALS.vendor_busy(vendor)
+          : DISCOVERY_FAILED,
+      });
       setFocus("notice");
     } finally {
       if (current()) {
@@ -544,6 +572,12 @@ function OAuthSetup({
       } else if (outcome === "discovery_failed") {
         setNotice({ title: "OAuth app not saved.", text: DISCOVERY_FAILED });
         setFocus("notice");
+      } else if (Object.hasOwn(REGISTRATION_REFUSALS, outcome)) {
+        setNotice({
+          title: "OAuth app not saved.",
+          text: REGISTRATION_REFUSALS[outcome](vendor),
+        });
+        setFocus("notice");
       } else if (outcome !== "busy") {
         const authority = turnOnRefusal({ code: outcome });
         const text =
@@ -594,6 +628,7 @@ function OAuthSetup({
   const createApp =
     canManage && !configured && !automatic && helpUrl !== docs ? helpUrl : null;
   const help = showProviderHelp ? provider.credential?.help : null;
+  const approval = pendingApproval(provider);
   const switchDisclosure = !automatic ? switchNote(mcp) : null;
   const saveDescription = [switchDisclosure && switchId, problem && saveGuideId]
     .filter(Boolean)
@@ -668,18 +703,23 @@ function OAuthSetup({
             {setup.isError && (
               <Typography typography="s2">{LOAD_FAILED}</Typography>
             )}
-            <Button
-              variant="contained"
-              color="primary"
-              onClick={() => checkSetup()}
-            >
+            <Button variant="outlined" onClick={() => checkSetup()}>
               Check again
             </Button>
           </>
         ) : setup.isError && !isSaving ? (
           <Alert
             severity="error"
-            action={<Button onClick={() => checkSetup()}>Retry</Button>}
+            action={
+              <Button
+                variant="outlined"
+                color="inherit"
+                size="small"
+                onClick={() => checkSetup()}
+              >
+                Try again
+              </Button>
+            }
           >
             {LOAD_FAILED}
           </Alert>
@@ -715,11 +755,7 @@ function OAuthSetup({
                     Gateway confirmation is not available here.
                   </Typography>
                 ) : (
-                  <Button
-                    variant="contained"
-                    color="primary"
-                    onClick={() => checkSetup(true)}
-                  >
+                  <Button variant="outlined" onClick={() => checkSetup(true)}>
                     Check again
                   </Button>
                 )}
@@ -758,6 +794,18 @@ function OAuthSetup({
           canManage &&
           !setup.forbidden && (
             <>
+              {approval && (
+                <Alert severity="info">
+                  {vendor} lets people sign in only through apps that it has
+                  approved. Setting up sign-in here doesn&apos;t ask for that
+                  approval.{" "}
+                  {approval.url && (
+                    <PageLink color="text.link" href={approval.url}>
+                      How {vendor} approves apps
+                    </PageLink>
+                  )}
+                </Alert>
+              )}
               <Box component="section" aria-labelledby={registrationLabelId}>
                 <Typography
                   component="h4"
@@ -810,6 +858,11 @@ function OAuthSetup({
                       ? `${vendor} doesn't offer automatic registration for this connector. Use your organization's own OAuth app.`
                       : `Use the Client ID and client secret from the OAuth app your organization creates with ${vendor}.`}
                 </Typography>
+                {ownAppOnly && data.app_registration_off && (
+                  <Typography typography="s2" color="text.secondary">
+                    {REGISTRATION_OFF}
+                  </Typography>
+                )}
               </Box>
               {help && (
                 <Typography typography="s2" color="text.secondary">
@@ -819,24 +872,14 @@ function OAuthSetup({
               {(docs || createApp) && (
                 <Box sx={{ display: "flex", flexWrap: "wrap", gap: 1.5 }}>
                   {createApp && (
-                    <Link
-                      href={createApp}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      color="text.link"
-                    >
+                    <PageLink color="text.link" href={createApp}>
                       Create your {vendor} OAuth app
-                    </Link>
+                    </PageLink>
                   )}
                   {docs && (
-                    <Link
-                      href={docs}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      color="text.link"
-                    >
+                    <PageLink color="text.link" href={docs}>
                       Open {app.name} docs
-                    </Link>
+                    </PageLink>
                   )}
                 </Box>
               )}

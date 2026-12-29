@@ -1,9 +1,10 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import PropTypes from "prop-types";
 import {
+  Alert,
   Box,
   Button,
-  CircularProgress,
+  Skeleton,
   TextField,
   Typography,
 } from "@mui/material";
@@ -15,6 +16,7 @@ import { paths } from "src/routes/paths";
 import { RouterLink } from "src/routes/components";
 
 import GatewayNotFound from "../components/GatewayNotFound";
+import { GatewayPageFrame } from "../components/frame";
 import { copyText } from "../models/copyText";
 import { requestFailureFacts } from "../components/requestDiagnostics";
 import {
@@ -117,141 +119,139 @@ function PromptHandoff({ model, prompt, system }) {
 
   const busy = state.phase === "lookup" || state.phase === "creating";
   return (
-    <Box
-      sx={{
-        flex: 1,
-        display: "flex",
-        flexDirection: "column",
-        alignItems: "center",
-        justifyContent: "center",
-        gap: 1.5,
-        p: 2,
-        minHeight: 320,
-        width: "100%",
-        maxWidth: 720,
-        mx: "auto",
-      }}
+    <GatewayPageFrame
+      title="Open in Prompts"
+      documentTitle="Open in Prompts | Future AGI"
+      description={PROMPTS_EXECUTOR_NOTICE}
     >
-      <Box role="status" aria-live="polite" sx={{ textAlign: "center" }}>
-        {busy && <CircularProgress size={24} sx={{ mb: 1.5 }} />}
-        <Typography
-          typography="m3"
-          fontWeight="fontWeightMedium"
-          component="h1"
-        >
-          {state.phase === "lookup"
-            ? `Looking up ${model} in Prompts`
-            : state.phase === "creating"
-              ? "Creating your Prompts draft"
-              : state.phase === "lookup-failed"
-                ? "Could not look up the Prompts model"
-                : state.phase === "unknown"
-                  ? "Draft creation outcome unknown"
-                  : state.phase === "refused"
-                    ? "Prompts refused draft creation"
-                    : state.phase === "no-match"
-                      ? `${model} is not in the Prompts model list`
-                      : "Your model is available in Prompts"}
-        </Typography>
-      </Box>
-      <Typography
-        typography="s1"
-        color="text.secondary"
-        sx={{ textAlign: "center" }}
+      <Box
+        sx={{
+          display: "flex",
+          flexDirection: "column",
+          alignItems: "flex-start",
+          gap: 1.5,
+          width: "100%",
+        }}
       >
-        {PROMPTS_EXECUTOR_NOTICE}
-      </Typography>
-      {state.phase === "lookup-failed" && (
-        <>
-          <Typography typography="s1">
-            The Prompts model list could not be checked. No draft creation was
-            requested. Your original messages are below. Trying again only
-            checks the model list.
+        <Box role="status" aria-live="polite" sx={{ width: "100%" }}>
+          <Typography typography="m3" component="h2">
+            {state.phase === "lookup"
+              ? `Looking up ${model} in Prompts`
+              : state.phase === "creating"
+                ? "Creating your Prompts draft"
+                : state.phase === "lookup-failed"
+                  ? "Could not look up the Prompts model"
+                  : state.phase === "unknown"
+                    ? "Draft creation outcome unknown"
+                    : state.phase === "refused"
+                      ? "Prompts refused draft creation"
+                      : state.phase === "no-match"
+                        ? `${model} is not in the Prompts model list`
+                        : "Your model is available in Prompts"}
           </Typography>
+          {busy && (
+            <Skeleton
+              variant="rounded"
+              height={32}
+              sx={{ mt: 1, maxWidth: 320 }}
+              aria-hidden
+            />
+          )}
+        </Box>
+        {state.phase === "lookup-failed" && (
+          <Alert
+            severity="error"
+            sx={{ width: "100%" }}
+            action={
+              <Button
+                variant="outlined"
+                size="small"
+                color="inherit"
+                onClick={() => lookup(false)}
+              >
+                Try lookup again
+              </Button>
+            }
+          >
+            Couldn&apos;t check the Prompts model list, so no draft was created.
+            Trying again only checks the list.
+          </Alert>
+        )}
+        {state.phase === "unknown" && (
+          <Alert severity="warning" sx={{ width: "100%" }}>
+            A draft may already exist. Check existing Prompts before creating
+            another; this page won&apos;t retry on its own.
+          </Alert>
+        )}
+        {state.phase === "refused" && (
+          <Alert severity="error" sx={{ width: "100%" }}>
+            Prompts refused the draft. Your messages are below; check Prompts
+            before trying again.
+          </Alert>
+        )}
+        {state.phase === "no-match" && (
+          <>
+            <Typography typography="s1">
+              This creates a draft with no model; pick one and check its
+              provider key in Prompts before running it.
+            </Typography>
+            <Button variant="outlined" onClick={() => create(null)}>
+              Continue with model unselected
+            </Button>
+          </>
+        )}
+        {state.phase === "matched" && (
           <Button
             variant="contained"
             color="primary"
-            onClick={() => lookup(false)}
+            onClick={() => create(state.row)}
           >
-            Try lookup again
+            Create draft in Prompts
           </Button>
-        </>
-      )}
-      {state.phase === "unknown" && (
-        <Typography typography="s1">
-          A draft may already exist. Copy your messages and inspect existing
-          Prompts before creating another. The console will not create it again
-          automatically.
-        </Typography>
-      )}
-      {state.phase === "refused" && (
-        <Typography typography="s1">
-          The server returned a refusal. Your messages are kept below; inspect
-          Prompts before trying to create another draft.
-        </Typography>
-      )}
-      {state.phase === "no-match" && (
-        <>
-          <Typography typography="s1">
-            Continue only if you want a draft with no model selected. Choose a
-            model and check its provider key in Prompts before running it.
-          </Typography>
-          <Button variant="outlined" onClick={() => create(null)}>
-            Continue with model unselected
-          </Button>
-        </>
-      )}
-      {state.phase === "matched" && (
-        <Button
-          variant="contained"
-          color="primary"
-          onClick={() => create(state.row)}
-        >
-          Create draft in Prompts
-        </Button>
-      )}
-      {!busy && (
-        <>
-          <TextField
-            label="Original system message"
-            value={system}
-            InputProps={{ readOnly: true }}
-            multiline
-            fullWidth
-            size="small"
-          />
-          <TextField
-            label="Original user message"
-            value={prompt}
-            InputProps={{ readOnly: true }}
-            multiline
-            fullWidth
-            minRows={3}
-            size="small"
-          />
-          <Box sx={{ display: "flex", flexWrap: "wrap", gap: 1 }}>
-            <Button
-              variant="outlined"
-              onClick={() =>
-                copyText(
-                  copyableMessages({ prompt, system }),
-                  "Messages copied",
-                )
-              }
-            >
-              Copy messages
-            </Button>
-            <Button
-              component={RouterLink}
-              href={PROMPTS_LIST}
-              variant="outlined"
-            >
-              Inspect existing Prompts
-            </Button>
-          </Box>
-        </>
-      )}
-    </Box>
+        )}
+        {!busy && (
+          <>
+            <TextField
+              label="Original system message"
+              value={system}
+              InputProps={{ readOnly: true }}
+              multiline
+              fullWidth
+              size="small"
+            />
+            <TextField
+              label="Original user message"
+              value={prompt}
+              InputProps={{ readOnly: true }}
+              multiline
+              fullWidth
+              minRows={3}
+              size="small"
+            />
+            <Box sx={{ display: "flex", flexWrap: "wrap", gap: 1 }}>
+              <Button
+                variant="outlined"
+                onClick={() =>
+                  copyText(
+                    copyableMessages({ prompt, system }),
+                    "Messages copied",
+                  )
+                }
+              >
+                Copy messages
+              </Button>
+              <Button
+                component={RouterLink}
+                href={PROMPTS_LIST}
+                variant="outlined"
+              >
+                Inspect existing Prompts
+              </Button>
+            </Box>
+          </>
+        )}
+      </Box>
+    </GatewayPageFrame>
   );
 }
 PromptHandoff.propTypes = {

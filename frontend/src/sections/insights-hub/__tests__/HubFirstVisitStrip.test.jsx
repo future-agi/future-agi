@@ -26,6 +26,10 @@ const state = vi.hoisted(() => ({
   auth: { user: { id: "u1" }, authenticated: true },
 }));
 
+// The Topics pick page's All projects read: none live here.
+vi.mock("src/sections/topics/explore/live/customize/customizeApi", () => ({
+  useOrgOverview: () => ({ data: undefined }),
+}));
 vi.mock("src/api/project/project-detail", () => ({
   useGetProjectDetails: (id) =>
     state.details[id] ?? {
@@ -43,6 +47,10 @@ vi.mock("src/api/errorFeed/error-feed", () => ({
     ...state.projects,
     data: state.projects.data?.map((p) => ({ value: p.id, label: p.name })),
   }),
+}));
+// Reports' early reads are covered in insightsPrefetch.test.
+vi.mock("src/sections/projects/Insights/insightsPrefetch", () => ({
+  useEarlyReportsRead: () => {},
 }));
 // The header's picker toasts the project it opens.
 vi.mock("notistack", async (importOriginal) => ({
@@ -67,6 +75,11 @@ vi.mock("src/components/loading-screen", () => ({
 vi.mock("src/auth/hooks", () => ({
   useAuthContext: () => state.auth,
 }));
+// The pick page's cards measure nothing here (PickProject.test covers it).
+vi.mock("../orgHeadlines", async (importOriginal) => ({
+  ...(await importOriginal()),
+  useOrgHeadlines: () => ({ data: undefined }),
+}));
 
 import { Events, trackEvent } from "src/utils/Mixpanel";
 import InsightsHubPage from "../InsightsHubPage";
@@ -74,11 +87,12 @@ import PickProject from "../PickProject";
 import {
   HUB_STRIP_HIDE_TIP,
   resetHubFirstVisitStrip,
-} from "../HubFirstVisitStrip";
+  retireHubFirstVisitStrip,
+} from "../hubStripMemory";
 import { setTopicsTabOverride } from "src/sections/topics/topicsTabFlag";
 
 const theme = createTheme({ palette: palette("light") });
-const STRIP = "How Topics, Ask and Reports fit together";
+const STRIP = "How the Topics, Ask and Insights tabs fit together";
 const seenKey = (userId) => `insights-hub-strip-seen:${userId}`;
 
 // The router's navigate, for moves the hub's own controls don't make.
@@ -234,9 +248,7 @@ describe("the hub's first-visit strip", () => {
     const hide = within(strip()).getByRole("button", { name: "Hide" });
     fireEvent.mouseOver(hide);
     expect(await screen.findByText(HUB_STRIP_HIDE_TIP)).toBeInTheDocument();
-    expect(HUB_STRIP_HIDE_TIP).toBe(
-      "Hide. The ⓘ next to Insights brings it back.",
-    );
+    expect(HUB_STRIP_HIDE_TIP).toBe("Hide. The ⓘ by the title brings it back.");
 
     vi.mocked(trackEvent).mockClear();
     fireEvent.click(hide);
@@ -247,7 +259,7 @@ describe("the hub's first-visit strip", () => {
       screen.getByRole("button", { name: "How they fit together" }),
     );
     // Back on the same page, it stays hidden.
-    clickTab("Reports");
+    clickTab("Insights");
     clickTab("Ask");
     expect(location()).toBe("/dashboard/insights/p1/ask");
     expect(strip()).toBeNull();
@@ -256,7 +268,7 @@ describe("the hub's first-visit strip", () => {
   it("retires on a pathname change and stays gone on the way back", () => {
     renderHub("/dashboard/insights/p1/ask");
     expect(strip()).toBeInTheDocument();
-    clickTab("Reports");
+    clickTab("Insights");
     expect(location()).toBe("/dashboard/insights/p1/reports");
     expect(strip()).toBeNull();
     clickTab("Ask");
@@ -290,6 +302,22 @@ describe("the hub's first-visit strip", () => {
     expect(location()).toBe(
       "/dashboard/insights/p1/reports?report=r2&tab=insights",
     );
+    expect(strip()).toBeNull();
+  });
+
+  // Starting a run replaces ?new=1 with ?run=… on the same pathname: the
+  // viewer's own move, so the strip retires, where a page settling its URL
+  // keeps it (above).
+  it("retires when the viewer's own action replaces the URL in place", () => {
+    renderHub("/dashboard/insights/p1/ask?new=1");
+    expect(strip()).toBeInTheDocument();
+    act(() => {
+      retireHubFirstVisitStrip();
+    });
+    navigateTo("/dashboard/insights/p1/ask?run=t1", { replace: true });
+    expect(location()).toBe("/dashboard/insights/p1/ask?run=t1");
+    expect(strip()).toBeNull();
+    navigateTo("/dashboard/insights/p1/ask?run=t2");
     expect(strip()).toBeNull();
   });
 
@@ -328,7 +356,7 @@ describe("the hub's first-visit strip", () => {
     expect(links.map((link) => link.getAttribute("aria-label"))).toEqual([
       "Topics, What's happening?",
       "Ask, Is this happening?",
-      "Reports, Why is it happening?",
+      "Insights, Why is it happening?",
     ]);
     // On a project's page each one is live, to that project's tab.
     expect(links.map((link) => link.getAttribute("href"))).toEqual([
@@ -340,7 +368,21 @@ describe("the hub's first-visit strip", () => {
       expect(link).not.toHaveAttribute("aria-disabled");
     });
     expect(within(note).queryByRole("list", { name: "Hand-offs" })).toBeNull();
-    expect(within(note).queryByText("Checked on every row")).toBeNull();
+    expect(
+      within(note).queryByText("Your yes/no question, every session"),
+    ).toBeNull();
+  });
+
+  // The design moves each column's one-line description into its tooltip.
+  it("gives each column its description as its tooltip", async () => {
+    renderHub("/dashboard/insights/p1/ask");
+    const link = within(strip()).getByRole("link", {
+      name: "Ask, Is this happening?",
+    });
+    fireEvent.mouseOver(link);
+    expect(
+      await screen.findByText("Your yes/no question, every session"),
+    ).toBeInTheDocument();
   });
 
   it("stays within its word budget", () => {
@@ -363,7 +405,7 @@ describe("the hub's first-visit strip", () => {
     expect(window.localStorage.getItem(seenKey("u1"))).toBeNull();
   });
 
-  it("shows a voice project its three tabs, Topics, Ask and Reports", () => {
+  it("shows a voice project its three tabs, Topics, Ask and Insights", () => {
     state.details.p1 = {
       ...loaded(),
       data: { id: "p1", name: "Alpha", source: "simulator" },
@@ -379,7 +421,7 @@ describe("the hub's first-visit strip", () => {
     ).toEqual([
       ["Topics, What's happening?", "/dashboard/insights/p1/topics"],
       ["Ask, Is this happening?", "/dashboard/insights/p1/ask"],
-      ["Reports, Why is it happening?", "/dashboard/insights/p1/reports"],
+      ["Insights, Why is it happening?", "/dashboard/insights/p1/reports"],
     ]);
     expect(window.localStorage.getItem(seenKey("u1"))).toBe("1");
   });
@@ -397,7 +439,7 @@ describe("the hub's first-visit strip", () => {
 
   it("opens a tab from a column through the tab row's handler", () => {
     renderHub("/dashboard/insights/p1/ask");
-    fireEvent.click(within(strip()).getByRole("link", { name: /^Reports/ }));
+    fireEvent.click(within(strip()).getByRole("link", { name: /^Insights/ }));
     expect(location()).toBe("/dashboard/insights/p1/reports");
     expect(eventCalls(Events.insightsHubTabChanged)).toEqual([
       [
@@ -421,35 +463,34 @@ describe("the hub's first-visit strip", () => {
     expect(strip()).toBeInTheDocument();
   });
 
-  it("waits through the pick page, then shows on the first project picked with live links", () => {
+  // The design shows it on whichever hub screen comes first, the pick page
+  // included (it waited for the first project screen before): each column
+  // opens its tab's page, and picking a project retires it.
+  it("shows on the pick page when it comes first, then retires on the project picked", () => {
     renderHub("/dashboard/insights/topics");
     expect(screen.getByText("Pick a project")).toBeInTheDocument();
-    expect(strip()).toBeNull();
-    expect(window.localStorage.getItem(seenKey("u1"))).toBeNull();
-
-    fireEvent.mouseDown(screen.getByRole("combobox", { name: "Project" }));
-    fireEvent.click(screen.getByRole("option", { name: "Alpha" }));
-    expect(location()).toBe("/dashboard/insights/p1/topics");
-    expect(screen.getByText("topics page")).toBeInTheDocument();
     expect(strip()).toBeInTheDocument();
     const links = within(strip()).getAllByRole("link");
     expect(links.map((link) => link.getAttribute("href"))).toEqual([
-      "/dashboard/insights/p1/topics",
-      "/dashboard/insights/p1/ask",
-      "/dashboard/insights/p1/reports",
+      "/dashboard/insights/topics",
+      "/dashboard/insights/ask",
+      "/dashboard/insights/reports",
     ]);
     links.forEach((link) => {
       expect(link).not.toHaveAttribute("aria-disabled");
     });
     expect(window.localStorage.getItem(seenKey("u1"))).toBe("1");
 
-    // Back on the picker it does not show, nor on the project again.
+    fireEvent.mouseDown(screen.getByRole("combobox", { name: "Project" }));
+    fireEvent.click(screen.getByRole("option", { name: "Alpha" }));
+    expect(location()).toBe("/dashboard/insights/p1/topics");
+    expect(screen.getByText("topics page")).toBeInTheDocument();
+    expect(strip()).toBeNull();
+
+    // Back on the picker it does not show again.
     navigateTo(-1);
     expect(location()).toBe("/dashboard/insights/topics");
     expect(screen.getByText("Pick a project")).toBeInTheDocument();
-    expect(strip()).toBeNull();
-    navigateTo(1);
-    expect(location()).toBe("/dashboard/insights/p1/topics");
     expect(strip()).toBeNull();
   });
 
@@ -457,7 +498,6 @@ describe("the hub's first-visit strip", () => {
     ["while projects load", { data: undefined, isLoading: true }],
     ["when projects fail to load", { data: undefined, isError: true }],
     ["with no projects", { data: [] }],
-    ["with projects to pick", { data: [{ id: "p1", name: "Alpha" }] }],
   ])("is not shown, and records nothing, on the pick page %s", (_, list) => {
     state.projects = {
       isLoading: false,

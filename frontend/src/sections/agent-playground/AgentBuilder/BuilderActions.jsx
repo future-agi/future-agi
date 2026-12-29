@@ -19,7 +19,7 @@ import { validateGraphForSave } from "../utils/workflowValidation";
 import { enqueueSnackbar } from "src/components/snackbar";
 
 // Main BuilderActions Component
-export default function BuilderActions({ width, hasNodes = true }) {
+export default function BuilderActions({ hasNodes = true }) {
   const { runWorkflow, stopWorkflow, isRunning, isInitiating } =
     useWorkflowExecution();
   const { canEditAgent } = useCanEditAgent();
@@ -121,7 +121,8 @@ export default function BuilderActions({ width, hasNodes = true }) {
           position: "absolute",
           bottom:
             showOutput && !isLoadingTemplate ? outputPanelHeight + 20 : 20,
-          left: `calc(${width} + 40%)`,
+          // Centred on the canvas, which shrinks when the node drawer opens.
+          left: "50%",
           transform: "translateX(-50%)",
           transition: "bottom 0.2s ease-out",
           display: "flex",
@@ -260,6 +261,5 @@ export default function BuilderActions({ width, hasNodes = true }) {
 }
 
 BuilderActions.propTypes = {
-  width: PropTypes.string.isRequired,
   hasNodes: PropTypes.bool,
 };

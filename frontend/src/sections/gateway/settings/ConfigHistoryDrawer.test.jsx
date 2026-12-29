@@ -67,6 +67,58 @@ describe("ConfigHistoryDrawer", () => {
     };
   });
 
+  it("names who saved a version, and who put an older one back into use", () => {
+    const at = "2026-12-20T15:05:58Z";
+    mockHistoryReturn = {
+      data: [
+        {
+          id: "c3",
+          version: 3,
+          created_at: "2026-12-20T15:01:00Z",
+          created_by_name: "Ana",
+          last_activation: null,
+          last_guardrail_change: { at, by: "Cleo" },
+        },
+        {
+          id: "c2",
+          version: 2,
+          is_active: true,
+          created_at: "2026-12-20T14:53:00Z",
+          created_by: null,
+          created_by_name: null,
+          last_activation: { at, by: "Ben", from_version: 3 },
+        },
+        {
+          id: "c1",
+          version: 1,
+          created_at: "2026-12-20T14:50:00Z",
+          created_by: "u1",
+          created_by_name: null,
+          last_activation: { at, by: null, from_version: null },
+        },
+      ],
+      isLoading: false,
+    };
+    renderDrawer();
+    const [third, second, first] = screen.getAllByRole("listitem");
+    expect(third).toHaveTextContent("Saved by Ana");
+    expect(third).not.toHaveTextContent("Put back into use");
+    // A guardrail policy changed the version, which saves no new one.
+    expect(third).toHaveTextContent(
+      `Guardrails changed ${formatEventTime(at)} by Cleo`,
+    );
+    expect(second).not.toHaveTextContent("Guardrails changed");
+    expect(second).not.toHaveTextContent("Saved by");
+    expect(second).toHaveTextContent(
+      `Put back into use ${formatEventTime(at)} by Ben, after v3`,
+    );
+    // The reader may not see the names, and nothing was in use before.
+    expect(first).toHaveTextContent("Saved by a colleague");
+    expect(first.textContent).toContain(
+      `Put back into use ${formatEventTime(at)} by a colleagueView`,
+    );
+  });
+
   it("retries a first-read failure without showing empty history or activating a version", async () => {
     const refetch = vi.fn();
     const onClose = vi.fn();
@@ -143,7 +195,9 @@ describe("ConfigHistoryDrawer", () => {
       isFetching: true,
     };
     renderDrawer();
-    expect(screen.getByText(/Loading history/)).toBeInTheDocument();
+    expect(
+      screen.getByRole("status", { name: "Loading history" }),
+    ).toBeInTheDocument();
     expect(screen.queryByText(/No config history/)).not.toBeInTheDocument();
   });
 
@@ -162,8 +216,7 @@ describe("ConfigHistoryDrawer", () => {
       .flatMap((rule) =>
         Array.from(rule.cssRules)
           .filter(
-            (child) =>
-              child.selectorText && paper.matches(child.selectorText),
+            (child) => child.selectorText && paper.matches(child.selectorText),
           )
           .map((child) => ({
             media: rule.media.mediaText,
@@ -212,9 +265,7 @@ describe("ConfigHistoryDrawer", () => {
     renderDrawer();
 
     expect(screen.getByText("Active")).toBeInTheDocument();
-    expect(
-      screen.getByText(formatEventTime(createdAt)),
-    ).toBeInTheDocument();
+    expect(screen.getByText(formatEventTime(createdAt))).toBeInTheDocument();
     expect(
       screen.getByText("Update guardrail pii-detector"),
     ).toBeInTheDocument();
@@ -259,29 +310,54 @@ describe("ConfigHistoryDrawer", () => {
 
   it("R3-CONTROLS-08 inspects and copies all returned sections with masking", async () => {
     const user = userEvent.setup();
-    const writeText = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
-    mockHistoryReturn = { data: [{
-      id: "cfg-12", version: 12, is_active: true,
-      rate_limiting: { rpm: 42 }, cost_tracking: { enabled: true },
-      model_database: { custom: { input_cost: 0.01 } },
-      model_map: { fast: "provider-7" },
-      extra_section: { api_key: "fixture-hidden-value", limit: 3 },
-    }], isLoading: false };
+    const writeText = vi
+      .spyOn(navigator.clipboard, "writeText")
+      .mockResolvedValue();
+    mockHistoryReturn = {
+      data: [
+        {
+          id: "cfg-12",
+          version: 12,
+          is_active: true,
+          rate_limiting: { rpm: 42 },
+          cost_tracking: { enabled: true },
+          model_database: { custom: { input_cost: 0.01 } },
+          model_map: { fast: "provider-7" },
+          extra_section: { api_key: "fixture-hidden-value", limit: 3 },
+        },
+      ],
+      isLoading: false,
+    };
     renderDrawer();
     await user.click(screen.getByRole("button", { name: "View" }));
     const dialog = within(screen.getByRole("dialog", { name: "Config v12" }));
     const shown = dialog.getByTestId("history-config-json");
-    for (const section of ["rate_limiting", "cost_tracking", "model_database", "model_map", "extra_section"]) {
+    for (const section of [
+      "rate_limiting",
+      "cost_tracking",
+      "model_database",
+      "model_map",
+      "extra_section",
+    ]) {
       expect(shown).toHaveTextContent(section);
     }
     expect(shown).not.toHaveTextContent("fixture-hidden-value");
     await user.click(dialog.getByRole("button", { name: "Copy shown JSON" }));
-    expect(JSON.parse(writeText.mock.calls[0][0]).extra_section.api_key).toBe("••••••••");
+    expect(JSON.parse(writeText.mock.calls[0][0]).extra_section.api_key).toBe(
+      "••••••••",
+    );
     await user.click(dialog.getByLabelText("Section or field"));
     await user.click(screen.getByRole("option", { name: "model_map" }));
-    expect(JSON.parse(shown.textContent)).toEqual({ model_map: { fast: "provider-7" } });
-    await user.type(dialog.getByLabelText("Search returned configuration"), "does-not-exist");
-    expect(dialog.getByText("No matching fields in this view.")).toBeInTheDocument();
+    expect(JSON.parse(shown.textContent)).toEqual({
+      model_map: { fast: "provider-7" },
+    });
+    await user.type(
+      dialog.getByLabelText("Search returned configuration"),
+      "does-not-exist",
+    );
+    expect(
+      dialog.getByText("No matching fields in this view."),
+    ).toBeInTheDocument();
     expect(mockActivate).not.toHaveBeenCalled();
     expect(get).not.toHaveBeenCalled();
     writeText.mockRestore();
@@ -358,9 +434,7 @@ describe("ConfigHistoryDrawer", () => {
       mockActivate.mockImplementation((_, { onSuccess }) =>
         onSuccess({
           version: 2,
-          warnings: [
-            { code: "managed_models_change", from: true, to: false },
-          ],
+          warnings: [{ code: "managed_models_change", from: true, to: false }],
         }),
       );
       renderDrawer();

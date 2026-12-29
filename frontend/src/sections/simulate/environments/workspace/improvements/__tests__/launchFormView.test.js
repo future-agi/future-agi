@@ -27,7 +27,7 @@ import {
 import { heldBackOf } from "../epochBlockers";
 
 const LIMITS = {
-  budget_credits_max: 50000,
+  budget_credits_max: 500,
   max_minutes_max: 1440,
   scenarios_min: 1,
   cases_min: 1,
@@ -303,11 +303,11 @@ describe("review sentence", () => {
 
 describe("budget and time choices", () => {
   it("stay within the limits and include the default", () => {
-    expect(budgetSteps(1500, { ...LIMITS, budget_credits_max: 5000 })).toEqual([
-      500, 1000, 1500, 2500, 5000,
+    expect(budgetSteps(15, LIMITS)).toEqual([5, 10, 15, 25, 50, 100, 250, 500]);
+    expect(budgetSteps(15, { ...LIMITS, budget_credits_max: 50 })).toEqual([
+      5, 10, 15, 25, 50,
     ]);
-    expect(budgetSteps(1800, LIMITS)).toContain(1800);
-    expect(Math.max(...budgetSteps(1500, LIMITS))).toBe(50000);
+    expect(budgetSteps(18, LIMITS)).toContain(18);
     expect(minuteSteps(150, { ...LIMITS, max_minutes_max: 120 })).toEqual([
       15, 30, 60, 120,
     ]);

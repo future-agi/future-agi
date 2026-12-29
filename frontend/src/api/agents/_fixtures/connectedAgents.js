@@ -16,6 +16,7 @@ const HAND_WRITTEN = [
     source: "vapi",
     version_count: 5,
     environment_count: 2,
+    tested_by_environment: true,
     environments: [
       { id: "env-01", name: "Customer support line" },
       { id: "env-02", name: "Refund edge cases" },
@@ -35,6 +36,7 @@ const HAND_WRITTEN = [
     version_count: 2,
     observe_project: { id: "proj-uber-01", name: "uber-voice-prod" },
     environment_count: 1,
+    tested_by_environment: true,
     environments: [{ id: "env-03", name: "ride-voice-agent" }],
   },
   {
@@ -66,6 +68,7 @@ const HAND_WRITTEN = [
     source: "archive",
     version_count: 4,
     environment_count: 7,
+    tested_by_environment: true,
     environments: [
       { id: "env-04", name: "langgraph-otel-agent" },
       { id: "env-05", name: "Citation audit" },
@@ -102,6 +105,7 @@ const HAND_WRITTEN = [
     source: "vonage_sip",
     version_count: 3,
     environment_count: 1,
+    tested_by_environment: true,
     environments: [{ id: "env-09", name: "Late payments" }],
   },
   {
@@ -143,6 +147,7 @@ const GENERATED = Array.from({ length: 30 }, (_, i) => {
     source,
     version_count: versions,
     environment_count: envs,
+    tested_by_environment: envs > 0,
     environments: Array.from({ length: envs }, (__, k) => ({
       id: `env-${n}-${k}`,
       name: `Environment ${n}.${k + 1}`,

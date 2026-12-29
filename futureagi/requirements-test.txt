@@ -40,6 +40,7 @@ anyio==4.16.0
     #   google-genai
     #   httpx
     #   httpx-ws
+    #   httpx2
     #   mcp
     #   openai
     #   retell-sdk
@@ -88,6 +89,8 @@ botocore==1.44.3
     #   boto3
     #   s3transfer
     #   traceai-bedrock
+boxd==0.3.9
+    # via core-backend
 bracex==3.3
     # via wcmatch
 cbor2==5.9.0
@@ -348,8 +351,9 @@ granian==2.8.3
     # via core-backend
 grpc-google-iam-v1==0.14.3
     # via google-cloud-pubsub
-grpcio==1.76.0
+grpcio==1.80.1
     # via
+    #   boxd
     #   core-backend
     #   google-api-core
     #   google-cloud-pubsub
@@ -372,11 +376,12 @@ grpcio-tools==1.76.0
 h11==0.16.0
     # via
     #   httpcore
+    #   httpcore2
     #   uvicorn
     #   wsproto
 h2==4.4.1
     # via e2b
-hf-xet==1.8.2 ; platform_machine == 'AMD64' or platform_machine == 'aarch64' or platform_machine == 'amd64' or platform_machine == 'arm64' or platform_machine == 'x86_64'
+hf-xet==1.8.2 ; platform_machine == 'AMD64' or platform_machine == 'ARM64' or platform_machine == 'aarch64' or platform_machine == 'amd64' or platform_machine == 'arm64' or platform_machine == 'x86_64'
     # via huggingface-hub
 hpack==4.2.0
     # via h2
@@ -384,6 +389,8 @@ httpcore==1.0.9
     # via
     #   httpx
     #   httpx-ws
+httpcore2==2.18.1 ; sys_platform != 'emscripten'
+    # via httpx2
 httplib2==0.32.0
     # via
     #   google-api-python-client
@@ -391,11 +398,11 @@ httplib2==0.32.0
 httpx==0.28.1
     # via
     #   anthropic
+    #   boxd
     #   daytona
     #   e2b
     #   google-genai
     #   httpx-ws
-    #   huggingface-hub
     #   langchain-core
     #   langfuse
     #   langsmith
@@ -409,7 +416,11 @@ httpx-ws==0.7.2
     # via
     #   core-backend
     #   daytona
-huggingface-hub==1.33.0
+httpx2==2.18.1
+    # via huggingface-hub
+httpx2-jsfetch==1.0 ; python_full_version >= '3.12' and sys_platform == 'emscripten'
+    # via httpx2
+huggingface-hub==2.8.0
     # via tokenizers
 humanize==4.15.0
     # via core-backend
@@ -423,6 +434,7 @@ idna==3.22
     #   core-backend
     #   django-anymail
     #   httpx
+    #   httpx2
     #   requests
     #   tldextract
     #   yarl
@@ -483,7 +495,7 @@ levenshtein==0.27.3
     # via python-levenshtein
 librt==0.7.8 ; platform_python_implementation != 'PyPy'
     # via mypy
-litellm==1.100.4
+litellm==1.101.3
     # via
     #   core-backend
     #   traceai-litellm
@@ -763,6 +775,7 @@ proto-plus==1.27.0
     #   google-cloud-pubsub
 protobuf==6.33.6
     # via
+    #   boxd
     #   core-backend
     #   google-api-core
     #   google-cloud-pubsub
@@ -781,7 +794,7 @@ protobuf-py==0.6.0
     # via
     #   connectrpc
     #   e2b
-protobuf-py-ext==0.6.0 ; platform_machine == 'arm64' and platform_python_implementation == 'CPython' and sys_platform == 'darwin' or (platform_machine == 'aarch64' or platform_machine == 'x86_64') and platform_python_implementation == 'CPython' and sys_platform == 'linux' or (platform_machine == 'AMD64' or platform_machine == 'ARM64') and platform_python_implementation == 'CPython' and sys_platform == 'win32'
+protobuf-py-ext==0.6.0 ; (platform_machine == 'arm64' and platform_python_implementation == 'CPython' and sys_platform == 'darwin') or (platform_machine == 'aarch64' and platform_python_implementation == 'CPython' and sys_platform == 'linux') or (platform_machine == 'x86_64' and platform_python_implementation == 'CPython' and sys_platform == 'linux') or (platform_machine == 'AMD64' and platform_python_implementation == 'CPython' and sys_platform == 'win32') or (platform_machine == 'ARM64' and platform_python_implementation == 'CPython' and sys_platform == 'win32')
     # via protobuf-py
 psycopg==3.3.2
     # via core-backend
@@ -789,7 +802,7 @@ psycopg-binary==3.3.2 ; implementation_name != 'pypy'
     # via psycopg
 psycopg-pool==3.3.0
     # via psycopg
-pyarrow==23.0.1
+pyarrow==24.0.0
     # via
     #   chdb
     #   core-backend
@@ -806,6 +819,7 @@ pycryptodome==3.23.0
 pydantic==2.13.5
     # via
     #   anthropic
+    #   boxd
     #   core-backend
     #   daytona
     #   daytona-analytics-api-client
@@ -850,7 +864,7 @@ pyotp==2.9.0
     # via core-backend
 pyparsing==3.3.2
     # via httplib2
-pypdf==6.21.4
+pypdf==7.4.2
     # via core-backend
 pypdfium2==5.14.0
     # via pdfplumber
@@ -1065,6 +1079,10 @@ traceai-litellm==0.1.9
     # via core-backend
 traceai-openai==0.1.9
     # via core-backend
+truststore==0.10.5 ; sys_platform != 'emscripten'
+    # via
+    #   httpcore2
+    #   httpx2
 types-cffi==1.17.0.20250915
     # via types-pyopenssl
 types-protobuf==6.32.1.20251210
@@ -1096,6 +1114,7 @@ typing-extensions==4.16.0
     #   anyio
     #   beautifulsoup4
     #   bidict
+    #   boxd
     #   cron-descriptor
     #   daytona
     #   daytona-analytics-api-client
@@ -1111,6 +1130,7 @@ typing-extensions==4.16.0
     #   fi-instrumentation-otel
     #   google-genai
     #   grpcio
+    #   httpx2
     #   huggingface-hub
     #   langchain-core
     #   langchain-protocol

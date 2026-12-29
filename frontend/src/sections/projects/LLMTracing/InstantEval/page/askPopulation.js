@@ -413,15 +413,19 @@ const COUNTED_PRESETS = DATE_OPTIONS.map((option) => option.key).filter(
 
 /**
  * What each date preset would hold with the scope's filters (and a Users
- * search), as the server counts a question's rows: {"7D": "1,280"}. Read
- * only once `enabled`, so a date menu that is never opened costs nothing; a
- * count still being read, or that failed, is left out.
+ * search), as the server counts a question's rows: {"7D": "1,280"}. A
+ * topic's rows are counted within the topic. Read only once `enabled`, so a
+ * date menu that is never opened costs nothing, and never for rows handed
+ * over by id; a count still being read, or that failed, is left out.
  */
 export function usePresetCounts({ projectId, unit, scope, enabled }) {
   const users = unit === "users";
+  const topic = topicRef(scope);
+  const handed = Boolean(scope?.ids?.length) && !topic;
   const baseKey = JSON.stringify({
     filters: scope?.filters || [],
     search: users ? scope?.search || "" : "",
+    topic: topic || null,
   });
   // Each window is resolved now, as a pick of it would be, and is part of
   // its count's key: a count read before midnight is never shown for the
@@ -437,13 +441,14 @@ export function usePresetCounts({ projectId, unit, scope, enabled }) {
         baseKey,
         windows[index],
       ],
-      enabled: Boolean(enabled && projectId),
+      enabled: Boolean(enabled && projectId && !handed),
       queryFn: ({ signal }) => {
         const next = withDate(scope, key, windows[index]);
         return estimateAsk({
           projectId,
           unit,
           filters: scopeApiFilters(next),
+          topic: topic || undefined,
           search: users ? next.search || undefined : undefined,
           datePreset: datePresetOf(key),
           signal,

@@ -10,7 +10,9 @@ import React, {
   useState,
 } from "react";
 import PropTypes from "prop-types";
+import { ROW_HEIGHT } from "src/theme/sizes";
 import {
+  Alert,
   Box,
   Button,
   Chip,
@@ -18,7 +20,6 @@ import {
   Menu,
   MenuItem,
   Stack,
-  Tooltip,
   Typography,
 } from "@mui/material";
 import {
@@ -70,6 +71,8 @@ import {
 import { useKeyRevocation } from "./useKeyRevocation";
 import {
   canRotate,
+  KEY_CANNOT_BE_REPLACED,
+  KEY_CHANGED_MEANWHILE,
   ROTATE_DIALOG_MESSAGE,
   ROTATE_REVOCATION_COPY,
 } from "./rotate";
@@ -111,7 +114,7 @@ const MONO_CELL = {
 const ROW_ICON_BUTTON_SX = { width: 32, height: 32, borderRadius: "6px" };
 
 // A name or owner longer than its column wraps onto a second line inside the
-// 40px row; past two lines it ends in an ellipsis, and the whole value is on
+// two-line row (ROW_HEIGHT.twoLine); past two lines it ends in an ellipsis, and the whole value is on
 // hover.
 const TWO_LINE_SX = {
   display: "-webkit-box",
@@ -736,6 +739,14 @@ export default function KeyManagementSection() {
         });
       },
       onError: (err) => {
+        if (
+          err?.code === KEY_CANNOT_BE_REPLACED ||
+          err?.code === KEY_CHANGED_MEANWHILE
+        ) {
+          // Nothing changed. The dialog is still open: it says why, and stays.
+          setRotateTarget((open) => open && { ...open, refused: err });
+          return;
+        }
         enqueueSnackbar(
           getGatewayAuthenticationErrorMessage(err) ||
             `Rotation could not be confirmed: ${err?.message || "the new key could not be retrieved"}. Check the key list before you try again.`,
@@ -779,6 +790,11 @@ export default function KeyManagementSection() {
     },
     [canRevoke],
   );
+
+  // The server refused a new key for this one: a new secret is what is left.
+  const onlySecret =
+    rotateTarget?.refused?.code === KEY_CANNOT_BE_REPLACED &&
+    canRotateSecret(rotateTarget, canRevoke);
 
   const gridContext = useMemo(
     () => ({
@@ -924,6 +940,7 @@ export default function KeyManagementSection() {
   if (failed) {
     body = (
       <GatewayEmptyState
+        variant="error"
         icon="keys"
         title="Gateway keys could not be loaded"
         description={`The key list did not load${
@@ -941,7 +958,7 @@ export default function KeyManagementSection() {
         description={
           canCreate
             ? "Create a key for each app or service that calls the gateway, so its requests, spend and limits are tracked on their own."
-            : "No gateway keys have been created for this organization yet. Ask an organization Owner or Admin to create a key."
+            : "No gateway keys have been created for this organization yet."
         }
         // The header's Create key is hidden while the list is empty, so this
         // is the one Create key action.
@@ -1025,6 +1042,8 @@ export default function KeyManagementSection() {
             context={gridContext}
             stateKey="gateway-api-keys"
             getRowId={(p) => p.data.id}
+            // Names wrap to two lines, and the row menu is a 32px control.
+            rowHeight={ROW_HEIGHT.twoLine}
             onRowClicked={(event) => {
               // A click on the row menu is not a click on the row.
               if (fromControl(event)) return;
@@ -1073,25 +1092,12 @@ export default function KeyManagementSection() {
               startIcon={<FaIcon name="reload" />}
               onClick={handleSync}
               disabled={!canWrite || !gatewayId || syncMutation.isPending}
-              sx={{
-                color: "text.primary",
-                borderColor: "border.control",
-              }}
             >
               {syncMutation.isPending ? "Syncing..." : "Sync from gateway"}
             </Button>
           </GatewayAdminOnly>
-          {!noKeys &&
-            (viewerOnly ? (
-              // A disabled button fires no events: the tooltip sits on a span.
-              <Tooltip title={VIEWER_KEY_REASON}>
-                <span style={{ display: "inline-flex" }}>
-                  {createKeyButton}
-                </span>
-              </Tooltip>
-            ) : (
-              createKeyButton
-            ))}
+          {/* A Viewer's reason shows once, as the line under the header. */}
+          {!noKeys && createKeyButton}
         </>
       }
     >
@@ -1117,6 +1123,7 @@ export default function KeyManagementSection() {
           setRevokeWarning(null);
         }}
         gatewayId={gatewayId}
+        requestBaseUrl={requestEndpoint.url}
         revokeWarning={
           revokeWarning?.keyId === openId ? revokeWarning.message : null
         }
@@ -1168,13 +1175,23 @@ export default function KeyManagementSection() {
             ? `Rotate ${keyReferenceName(rotateTarget)}?`
             : "Rotate key"
         }
-        message={ROTATE_DIALOG_MESSAGE}
-        confirmLabel="Rotate key"
-        confirmColor="error"
+        message={rotateTarget?.refused ? undefined : ROTATE_DIALOG_MESSAGE}
+        confirmLabel={onlySecret ? "Rotate secret" : "Rotate key"}
         isLoading={rotateMutation.isPending}
-        onConfirm={confirmRotate}
+        onConfirm={
+          onlySecret
+            ? () => {
+                setRotateTarget(null);
+                requestRotateSecret(rotateTarget);
+              }
+            : confirmRotate
+        }
         showClose
-      />
+      >
+        {rotateTarget?.refused && (
+          <Alert severity="warning">{rotateTarget.refused.message}</Alert>
+        )}
+      </ConfirmDialog>
 
       <ConfirmDialog
         open={Boolean(revokeTarget)}

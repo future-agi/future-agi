@@ -100,7 +100,7 @@ const ANALYTICS_DATA = {
   by_api_key: [
     {
       api_key_id: "key-1",
-      api_key_name: "Primary Key",
+      name: "Primary Key",
       requests: 9,
       top_account_pool_id: "acct-b",
     },
@@ -153,12 +153,12 @@ describe("Connected Accounts balancing policy and aggregate View Logs", () => {
 
   it("shows every one of the 6 gateway balancing strategies and keeps an unknown one visible", async () => {
     const strategies = [
-      ["cache_sticky_balanced", "Cache-Sticky Round Robin"],
-      ["least_utilized", "Least Loaded"],
-      ["priority_fallback", "Priority Failover"],
-      ["round_robin", "Round Robin"],
-      ["prefix_sticky", "Prefix-Sticky"],
-      ["oauth_first_api_fallback", "OAuth First, API Fallback"],
+      ["cache_sticky_balanced", "Cache-sticky round robin"],
+      ["least_utilized", "Least loaded"],
+      ["priority_fallback", "Priority failover"],
+      ["round_robin", "Round robin"],
+      ["prefix_sticky", "Prefix-sticky"],
+      ["oauth_first_api_fallback", "OAuth first, API fallback"],
       ["custom_experimental_strategy", "custom_experimental_strategy"],
     ];
     for (const [value, label] of strategies) {

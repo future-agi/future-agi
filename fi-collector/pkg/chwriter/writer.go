@@ -82,6 +82,11 @@ type Config struct {
 	// without restarting the collector.
 	AuthMode  string `yaml:"auth_mode"`
 	TokenFile string `yaml:"token_file"`
+	// Optional PEM CA bundle for private-CA HTTPS ClickHouse endpoints (TLS
+	// verification and hostname checks stay enabled). Plain http to an external
+	// host is logged as a warning at startup unless AllowInsecureHTTP is set.
+	CACertFile        string `yaml:"ca_cert_file"`
+	AllowInsecureHTTP bool   `yaml:"allow_insecure_http"`
 	// Database + table. The exporter pins the table because schema is owned
 	// by the migration runner — runtime config can't change shape.
 	Database string `yaml:"database"`
@@ -189,6 +194,9 @@ type Writer struct {
 	// curatedDL is the curated dead-letter file, opened on first use and
 	// written under dlMu like dlFile.
 	curatedDL *os.File
+	// deletedCache remembers recently observed tombstoned traces so repeated
+	// retries of a deleted trace do not re-query ClickHouse.
+	deletedCache deletedTraceCache
 }
 
 // The per-row log lines about unencodable rows are rate-limited: at most
@@ -275,10 +283,13 @@ func New(cfg Config) (*Writer, error) {
 	if cfg.URL == "" {
 		return nil, fmt.Errorf("chwriter: URL is required")
 	}
-	// Fail here rather than on every batch. Leave the URL and the parse error
-	// out: url.Error echoes the URL verbatim, password included.
-	if _, err := url.Parse(cfg.URL); err != nil {
-		return nil, fmt.Errorf("chwriter: URL cannot be parsed (not shown: it may hold a password)")
+	externalHTTP, err := validateTransportURL(cfg.URL)
+	if err != nil {
+		return nil, err
+	}
+	transport, err := buildHTTPTransport(cfg.CACertFile)
+	if err != nil {
+		return nil, err
 	}
 	if err := validateAuthConfig(cfg.AuthMode, cfg.TokenFile); err != nil {
 		return nil, err
@@ -338,10 +349,14 @@ func New(cfg Config) (*Writer, error) {
 	w := &Writer{
 		cfg:       cfg,
 		log:       cfg.Logger,
-		client:    &http.Client{Timeout: cfg.RequestTimeout},
+		client:    &http.Client{Timeout: cfg.RequestTimeout, Transport: transport},
 		url:       cfg.URL + q,
 		strictURL: cfg.URL + q + "&input_format_skip_unknown_fields=0",
 		rng:       rand.New(rand.NewSource(time.Now().UnixNano())),
+	}
+	if externalHTTP && !cfg.AllowInsecureHTTP {
+		w.logger().Warn("chwriter: ClickHouse is an external host and its URL is plain http, so rows and the password travel unencrypted; " +
+			"use https, or set allow_insecure_http or FI_CH_ALLOW_INSECURE_HTTP=true to accept this")
 	}
 	w.restrictDeadLetterModes()
 	return w, nil

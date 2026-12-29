@@ -42,6 +42,7 @@ type runtimePolicyAudit struct {
 	mu        sync.Mutex
 	results   []models.GuardrailResult
 	usage     *models.Usage
+	flags     models.RequestFlags
 	finalized chan struct{}
 }
 
@@ -54,6 +55,7 @@ func (a *runtimePolicyAudit) ProcessResponse(_ context.Context, rc *models.Reque
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.results = append([]models.GuardrailResult(nil), rc.GuardrailResults...)
+	a.flags = rc.Flags
 	if rc.Response != nil && rc.Response.Usage != nil {
 		usage := *rc.Response.Usage
 		a.usage = &usage
@@ -75,7 +77,7 @@ func (a *runtimePolicyAudit) snapshot() ([]models.GuardrailResult, *models.Usage
 	return append([]models.GuardrailResult(nil), a.results...), a.usage
 }
 
-func runtimePolicyServer(t *testing.T, upstreamURL string, cfg *tenant.GuardrailConfig, static map[string]guardrails.Guardrail) (*Server, *runtimePolicyAudit) {
+func runtimePolicyServer(t *testing.T, upstreamURL string, cfg *tenant.GuardrailConfig, static map[string]guardrails.Guardrail, configure ...func(*config.Config)) (*Server, *runtimePolicyAudit) {
 	t.Helper()
 	c := config.DefaultConfig()
 	c.Auth.Enabled = true
@@ -89,6 +91,9 @@ func runtimePolicyServer(t *testing.T, upstreamURL string, cfg *tenant.Guardrail
 	c.Providers["gemini"] = config.ProviderConfig{BaseURL: upstreamURL, APIKey: "synthetic", APIFormat: "gemini", Models: []string{"gemini-3.8-flash"}}
 	// No static rules and no persistent/captured stream bodies.
 	c.Guardrails = config.GuardrailsConfig{Enabled: true, DefaultTimeout: time.Second}
+	for _, change := range configure {
+		change(c)
+	}
 	store := tenant.NewStore()
 	store.Set("org-runtime", &tenant.OrgConfig{Guardrails: cfg})
 	engine := guardrails.NewEngine(c.Guardrails, static)

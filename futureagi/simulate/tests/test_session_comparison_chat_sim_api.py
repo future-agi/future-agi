@@ -214,7 +214,8 @@ def completed_text_call_execution(
         row_id=dataset_row.id,
         conversation_metrics_data={
             "avg_latency_ms": 5000,
-            "output_tokens": 50,
+            "output_tokens": 30,
+            "total_tokens": 50,
             "turn_count": 1,
         },
     )
@@ -1489,3 +1490,44 @@ def test_transcripts_and_metrics_use_the_same_remap_survivor_session_id(
         ["hello survivor"],
         ["hi from survivor"],
     ]
+
+
+@pytest.mark.integration
+@pytest.mark.django_db
+def test_transcripts_cover_every_id_of_a_remapped_session(tracer_project):
+    from simulate.utils.session_comparison import fetch_base_session_transcripts
+
+    survivor_id, new_id, other_old_id, unrelated_id = (
+        str(uuid.uuid4()) for _ in range(4)
+    )
+    group = dict.fromkeys((survivor_id, new_id, other_old_id), survivor_id)
+    # Traces keep the session ID they were ingested with, before and after the
+    # session got its new ID.
+    for session_id, turn in (
+        (survivor_id, "first"),
+        (other_old_id, "second"),
+        (unrelated_id, "another session"),
+        (new_id, "third"),
+    ):
+        Trace.objects.create(
+            project=tracer_project,
+            session_id=uuid.UUID(session_id),
+            input=turn,
+            output=f"{turn} reply",
+        )
+
+    with patch("tracer.services.clickhouse.v2.get_reader") as get_reader:
+        reader = get_reader.return_value.__enter__.return_value
+        reader.remap_groups.return_value = group
+        for asked in (survivor_id, new_id, other_old_id):
+            transcripts = fetch_base_session_transcripts(
+                asked, project_id=str(tracer_project.pk)
+            )
+            assert [m["messages"][0] for m in transcripts] == [
+                "first",
+                "first reply",
+                "second",
+                "second reply",
+                "third",
+                "third reply",
+            ]

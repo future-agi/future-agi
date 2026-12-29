@@ -54,7 +54,9 @@ concurrency:
 jobs:
   contracts:
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    # test_every_selected_reference_table_has_a_seeder alone takes 8-11 min on
+    # a slow runner; 15 min cancelled PRs that had passed every test so far.
+    timeout-minutes: 25
     permissions:
       contents: read
     strategy:

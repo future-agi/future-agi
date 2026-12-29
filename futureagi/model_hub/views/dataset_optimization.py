@@ -11,6 +11,7 @@ from django.db.models import Avg, Count, Q
 from django.utils import timezone
 from rest_framework import serializers, status
 from rest_framework.decorators import action
+from rest_framework.exceptions import PermissionDenied
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.viewsets import ModelViewSet
@@ -34,6 +35,7 @@ from model_hub.serializers.dataset_optimization import (
 )
 from model_hub.utils.llm_providers import is_model_in_catalog
 from model_hub.utils.not_measured import not_measured_listing
+from model_hub.utils.workspace_scope import request_organization
 from model_hub.utils.dataset_optimization import (
     OPTIMIZATION_RUN_TABLE_CONFIG,
     TRIAL_TABLE_BASE_COLUMNS,
@@ -109,7 +111,9 @@ class DatasetOptimizationViewSet(BaseModelViewSetMixin, ModelViewSet):
         from tfc.licensing.types import DenialReason, DeploymentFlavor
 
         super().initial(request, *args, **kwargs)
-        org = getattr(request, "organization", None) or request.user.organization
+        org = request_organization(request)
+        if org is None:
+            raise PermissionDenied("Organization context is required.")
         check_ee_feature(EEFeature.OPTIMIZATION, org_id=str(org.id))
         if self.action == "create" and (
             capability_service.get_deployment_flavor() == DeploymentFlavor.OSS
@@ -123,10 +127,9 @@ class DatasetOptimizationViewSet(BaseModelViewSetMixin, ModelViewSet):
             )
 
     def get_queryset(self):
-        user_organization = (
-            getattr(self.request, "organization", None)
-            or self.request.user.organization
-        )
+        user_organization = request_organization(self.request)
+        if user_organization is None:
+            return OptimizeDataset.no_workspace_objects.none()
         # Filter by organization via column -> dataset relationship
         # Note: We don't call super().get_queryset() because BaseModelViewSetMixin
         # adds a deleted=False filter, but OptimizeDataset doesn't have that field
@@ -236,8 +239,10 @@ class DatasetOptimizationViewSet(BaseModelViewSetMixin, ModelViewSet):
             model_name = request.data.get("optimizer_model_id") or (
                 request.data.get("optimizer_config") or {}
             ).get("model_name")
-            org = getattr(request, "organization", None) or request.user.organization
-            org_id = org.id if org else None
+            org = request_organization(request)
+            if org is None:
+                return self._gm.forbidden_response("Organization context is required.")
+            org_id = org.id
             if model_name and not is_model_in_catalog(
                 model_name, organization_id=org_id
             ):

@@ -11,6 +11,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/answer"
 	"github.com/futureagi/agentcc-gateway/internal/netguard"
 )
 
@@ -190,10 +191,11 @@ func matchAllowedHostPattern(host, pattern string) bool {
 // IsAllowedProviderBaseURL validates a Connected Account base_url against SSRF
 // rules and the explicit per-provider official HTTPS host allowlist.
 //   - Empty base_url is always allowed (uses the provider's official default).
-//   - OAuth accounts NEVER allow custom base_url overrides (tokens must only
-//     ever go to the pinned official upstream).
+//   - OAuth accounts allow validated HTTPS base_url ONLY for custom/custom-oidc
+//     and official Azure hosts (azure/azure-entra). All other built-in OAuth
+//     providers stay strictly pinned to their official upstream.
 //   - Built-in providers only allow their official HTTPS hosts.
-//   - "custom" API-key providers still require strict HTTPS public-host SSRF validation.
+//   - "custom" providers still require strict HTTPS public-host SSRF validation.
 func IsAllowedProviderBaseURL(provider string, authType AuthType, oauthProvider, raw string) bool {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" {
@@ -210,11 +212,25 @@ func IsAllowedProviderBaseURL(provider string, authType AuthType, oauthProvider,
 	if allowInsecureLoopbackForTest.Load() && isLoopbackHostName(host) {
 		return true
 	}
-	// Never allow a custom base_url override on OAuth accounts.
+	prov := strings.ToLower(strings.TrimSpace(provider))
+	oauthProv := NormalizeOAuthProviderID(oauthProvider)
 	if IsOAuthAuthType(authType) {
+		if prov == "custom" || prov == "custom-oidc" || (prov == "" && oauthProv == "custom-oidc") {
+			return strings.EqualFold(u.Scheme, "https")
+		}
+		if prov == "azure" || prov == "azure-entra" || (prov == "" && oauthProv == "azure-entra") {
+			if !strings.EqualFold(u.Scheme, "https") {
+				return false
+			}
+			for _, pat := range officialProviderBaseURLHosts["azure"] {
+				if matchAllowedHostPattern(host, pat) {
+					return true
+				}
+			}
+			return false
+		}
 		return false
 	}
-	prov := strings.ToLower(strings.TrimSpace(provider))
 	if prov == "custom" || prov == "custom-oidc" {
 		// Still requires strict HTTPS public host via isSafeOAuthURL above.
 		return strings.EqualFold(u.Scheme, "https")
@@ -298,14 +314,14 @@ func newSSRFSafeHTTPClient(timeout time.Duration) *http.Client {
 	if timeout <= 0 {
 		timeout = 15 * time.Second
 	}
-	transport := &http.Transport{
+	transport := answer.Transport(&http.Transport{
 		DialContext:           ssrfSafeDialContext(),
 		ForceAttemptHTTP2:     true,
 		MaxIdleConns:          32,
 		IdleConnTimeout:       60 * time.Second,
 		TLSHandshakeTimeout:   10 * time.Second,
 		ExpectContinueTimeout: 1 * time.Second,
-	}
+	})
 	return &http.Client{
 		Timeout:       timeout,
 		Transport:     transport,

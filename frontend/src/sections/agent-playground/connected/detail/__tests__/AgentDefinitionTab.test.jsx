@@ -698,6 +698,7 @@ describe("AgentDefinitionTab", () => {
     await screen.findByText("Stored by SDK 0.2.3 on 14-10-2026");
     expect(axios.get).toHaveBeenCalledWith(
       `/simulate/agent-definitions/${CODE_AGENT_DETAIL.id}/versions/${CODE_VERSION_DETAIL.id}/agent/`,
+      { signal: expect.any(AbortSignal) },
     );
   });
 
@@ -1260,5 +1261,20 @@ describe("AgentDefinitionTab", () => {
       expect(screen.getAllByTestId("definition-row-skeleton")).toHaveLength(4),
     );
     expect(screen.queryByText(/Set by MODEL/)).toBeNull();
+  });
+
+  it("explains what the Tools section represents in one line", async () => {
+    serve(
+      CODE_AGENT_DETAIL,
+      { [CODE_VERSION_DETAIL.id]: CODE_VERSION_DETAIL },
+      { [CODE_VERSION_DETAIL.id]: STORED_AGENT },
+    );
+    renderAt(CODE_AGENT_DETAIL);
+    expect(await screen.findByText("Tools · 2")).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "External tools and APIs the agent can call during a run.",
+      ),
+    ).toBeInTheDocument();
   });
 });

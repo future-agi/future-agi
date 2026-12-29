@@ -52,6 +52,13 @@ class RunTestFilterSerializer(StrictInputSerializer):
             "nested run-test detail payload."
         ),
     )
+    environment_runs = serializers.BooleanField(
+        required=False,
+        default=False,
+        help_text=(
+            "When true, return only run tests owned by a hosted harness environment."
+        ),
+    )
 
     def validate(self, attrs: dict[str, Any]) -> dict[str, Any]:
         if self.initial_data.get("agent_type") == "":

@@ -1,5 +1,5 @@
 import React, { forwardRef } from "react";
-import { render } from "@testing-library/react";
+import { fireEvent, render } from "@testing-library/react";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -39,6 +39,38 @@ function cellKey(key, target = document.createElement("div")) {
     preventDefault,
   };
 }
+
+// A row's menu opened, and its drawer with it.
+describe("GatewayGrid clicks", () => {
+  const ICON = "<svg><path /></svg>";
+
+  // Clicks the icon of `tag` inside the grid. The click draws the icon anew, as
+  // Iconify does, and AG Grid tells of the click only after that.
+  function clickIcon(tag) {
+    const onRowClicked = vi.fn();
+    const { getByTestId } = renderGrid({ onRowClicked });
+    const around = document.createElement(tag);
+    around.innerHTML = ICON;
+    getByTestId("ag-grid").append(around);
+    let click;
+    around.addEventListener("click", (event) => {
+      click = event;
+      around.innerHTML = ICON;
+    });
+    fireEvent.click(around.querySelector("path"));
+    expect(around.contains(click.target)).toBe(false);
+    grid.props.onRowClicked({ event: click, data: { id: "r1" } });
+    return onRowClicked;
+  }
+
+  it("a click on a button is the button's, also when it redraws its icon", () => {
+    expect(clickIcon("button")).not.toHaveBeenCalled();
+  });
+
+  it("a click beside a button opens the row", () => {
+    expect(clickIcon("span")).toHaveBeenCalledTimes(1);
+  });
+});
 
 // Every gateway grid that opens a drawer on a
 // row click opens it from the keyboard too, as the Catalog alone did.
@@ -148,5 +180,24 @@ describe("GatewayGrid remembered column state", () => {
     expect(
       JSON.parse(window.localStorage.getItem("gateway-grid:t-user")),
     ).toEqual(STATE);
+  });
+});
+
+describe("GatewayGrid no-rows overlay", () => {
+  afterEach(() => {
+    grid.props = null;
+  });
+
+  it("suppresses AG Grid's built-in No Rows To Show overlay by default", () => {
+    renderGrid({ rowData: undefined });
+    expect(grid.props.suppressNoRowsOverlay).toBe(true);
+
+    renderGrid({ rowData: [] });
+    expect(grid.props.suppressNoRowsOverlay).toBe(true);
+  });
+
+  it("allows callers to opt back in via suppressNoRowsOverlay={false}", () => {
+    renderGrid({ rowData: [], suppressNoRowsOverlay: false });
+    expect(grid.props.suppressNoRowsOverlay).toBe(false);
   });
 });

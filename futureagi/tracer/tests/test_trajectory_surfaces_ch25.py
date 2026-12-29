@@ -26,6 +26,7 @@ import uuid
 from contextlib import ExitStack
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from time import sleep
 from types import SimpleNamespace
 
 import pytest
@@ -897,6 +898,281 @@ def test_rca_search_fails_closed_when_items_are_gone(ch, monkeypatch):
     assert caught.value.code == "logical_content_unavailable"
 
 
+# --------------------------------------------------------------------------- #
+# RD-10 cost: the RCA search reads only the searched traces past PREWHERE
+# --------------------------------------------------------------------------- #
+GROWN = "7c000000-0000-4000-8000-0000000c0575"
+# Spans per growth batch, each with its own scope and items. One batch's
+# items fill more than a granule (8192 rows), so the granule the searched
+# traces' items share is full after the first batch and stays the same.
+GROWN_SPANS = 4096
+GROWN_ITEMS = 3
+STAMP = "%Y-%m-%d %H:%M:%S.%f"
+
+
+class _QueryLoggedAnalytics(_Analytics):
+    """``_Analytics`` that runs every statement under a query id of its own,
+    to read the statement's query-log row afterwards."""
+
+    def __init__(self, native):
+        super().__init__(native)
+        self.query_ids: list[str] = []
+
+    def execute_ch_query(
+        self, sql, params=None, timeout_ms=None, settings=None, **_server_caps
+    ):
+        query_id = f"rca_cost_{uuid.uuid4().hex}"
+        self.query_ids.append(query_id)
+        self.statements.append(sql)
+        rows, columns = self.native.execute(
+            sql, params or None, with_column_types=True, query_id=query_id
+        )
+        names = [name for name, _type in columns]
+        return SimpleNamespace(
+            data=[dict(zip(names, row, strict=True)) for row in rows],
+            columns=names,
+        )
+
+
+def _rows_read_past_prewhere(native, query_ids):
+    """``RowsReadByMainReader`` summed over the statements: the rows each one
+    read after its PREWHERE filter, from every table it read."""
+    expected = set(query_ids)
+    for _attempt in range(50):
+        native.execute("SYSTEM FLUSH LOGS")
+        rows = native.execute(
+            "SELECT query_id, ProfileEvents['RowsReadByMainReader'] "
+            "FROM system.query_log "
+            "WHERE query_id IN %(ids)s AND type = 'QueryFinish'",
+            {"ids": sorted(expected)},
+        )
+        if {query_id for query_id, _n in rows} == expected:
+            return sum(n for _query_id, n in rows)
+        sleep(0.1)
+    pytest.fail(f"no query-log row for every RCA statement: {sorted(expected)}")
+
+
+def _statement_costs(native, query_ids):
+    """Per statement, in the order of ``query_ids``."""
+    expected = set(query_ids)
+    rows = []
+    for _attempt in range(50):
+        native.execute("SYSTEM FLUSH LOGS")
+        rows = native.execute(
+            "SELECT query_id, query_kind, "
+            "ProfileEvents['RowsReadByPrewhereReaders'], "
+            "ProfileEvents['RowsReadByMainReader'], "
+            "ProfileEvents['SelectedRows'], ProfileEvents['SelectedMarks'], "
+            "read_rows, read_bytes, leftUTF8(query, 300) "
+            "FROM system.query_log "
+            "WHERE query_id IN %(ids)s AND type = 'QueryFinish'",
+            {"ids": sorted(expected)},
+        )
+        if {row[0] for row in rows} == expected:
+            break
+        sleep(0.1)
+    order = {query_id: n for n, query_id in enumerate(query_ids)}
+    return sorted(rows, key=lambda row: order[row[0]])
+
+
+def _cost_line(label, row):
+    """One statement's counters on one line."""
+    _query_id, kind, prewhere, main, rows, marks, read_rows, read_bytes, text = row
+    return (
+        f"  {label} {kind}: prewhere={prewhere} main={main} "
+        f"selected_rows={rows} selected_marks={marks} "
+        f"read_rows={read_rows} read_bytes={read_bytes} | {' '.join(text.split())}"
+    )
+
+
+def _cost_report(native, read, control, search_ids, control_ids):
+    lines = [f"read={read} control={control}"]
+    try:
+        for batch, (ids, controls) in enumerate(
+            zip(search_ids, control_ids, strict=True), 1
+        ):
+            for row in _statement_costs(native, ids):
+                lines.append(_cost_line(f"batch {batch} search", row))
+            for row in _statement_costs(native, controls):
+                lines.append(_cost_line(f"batch {batch} control", row))
+    except Exception as exc:  # printed, never raised
+        lines.append(f"report failed: {type(exc).__name__}: {str(exc)[:300]!r}")
+    return "\n".join(lines)
+
+
+def _merge_items(native):
+    """Merge each trajectory_items partition into one part, and check it: an
+    OPTIMIZE that merged nothing would leave the granule layout to chance."""
+    for _attempt in range(20):
+        native.execute("OPTIMIZE TABLE trajectory_items FINAL")
+        (parts,) = native.execute(
+            "SELECT max(n) FROM (SELECT count() AS n FROM system.parts "
+            "WHERE database = currentDatabase() AND table = 'trajectory_items' "
+            "AND active GROUP BY partition_id)"
+        )
+        if parts[0] == 1:
+            return
+        sleep(0.1)
+    pytest.fail("trajectory_items did not merge to one part per partition")
+
+
+def _grown_rows(batch):
+    """``GROWN_SPANS`` compacted llm spans of GROWN outside the searched
+    traces, two days later (another partition), each with ``GROWN_ITEMS``
+    items in a scope of its own that sorts after the searched scopes."""
+    spans, items = [], []
+    day = T0 + timedelta(days=2)
+    for n in range(GROWN_SPANS):
+        scope = f"zz-{batch}-{n:06d}"
+        messages = [
+            {"role": "user", "content": f"filler {batch} {n} {k}"}
+            for k in range(GROWN_ITEMS)
+        ]
+        text, cuts = _conversation(messages)
+        gaps, hashes, pos = [], [], 0
+        for start, end, _project_scoped in cuts:
+            gaps.append(text[pos:start])
+            digest = payload_checksum(text[start:end])
+            hashes.append(digest)
+            items.append(
+                {
+                    "project_id": GROWN,
+                    "scope_id": scope,
+                    "item_hash": digest,
+                    "item_type": "message",
+                    "role": "",
+                    "content": text[start:end],
+                    "persisted_at": OLD,
+                }
+            )
+            pos = end
+        gaps.append(text[pos:])
+        template = {
+            "g": gaps,
+            "r": "m" * len(cuts),
+            "il": len(text),
+            "x": payload_checksum(text),
+        }
+        start_at = day + timedelta(seconds=n)
+        spans.append(
+            {
+                **{k: v for k, v in _BASE.items() if k not in ("input", "output")},
+                "project_id": GROWN,
+                "id": f"7d{batch:02d}{n:012d}",
+                "trace_id": f"7c7b{batch:04d}-0000-4000-8000-{n:012d}",
+                "parent_span_id": "",
+                "observation_type": "llm",
+                "name": "llm.filler",
+                "start_time": start_at.strftime(STAMP),
+                "end_time": (start_at + timedelta(seconds=1)).strftime(STAMP),
+                "created_at": OLD,
+                "trace_session_id": None,
+                "status": "UNSET",
+                "attrs_string": {"user.tag": "filler"},
+                "attributes_extra": json.dumps({"user.tag": "filler"}),
+                "input": PREVIEW,
+                "output": "filler answer",
+                "payload_encoding": "items_v1",
+                "payload_envelope": json.dumps({"v": 2, "in": template}),
+                "input_item_hashes": hashes,
+                "output_item_hashes": [],
+                "tool_def_hashes": [],
+                "item_scope_id": scope,
+            }
+        )
+    return spans, items
+
+
+def _relation_scoped_in_where(side, scope):
+    """The trace-scoped relation as the RCA search ran it before: the scope
+    in WHERE behind the project-only PREWHERE, and the referenced-items set
+    filtering the item read in WHERE."""
+    sql = trajectory_sql.logical_content_relation_sql(
+        side, project_sql="project_id = %(pid)s", span_scope_sql=scope
+    )
+    suffix = f"\n              AND ({scope})"
+    inline = f"AND NOT {trajectory_sql.side_is_inline_sql(side)}"
+    items = "(project_id, scope_id, toString(item_hash)) IN ("
+    typed = trajectory_sql._TYPED_ITEM_KEYS_OPEN
+    prewhere_items = f"PREWHERE (project_id = %(pid)s)\n                AND {typed}"
+    where_items = f"PREWHERE project_id = %(pid)s\n                WHERE {items}"
+    typed_close = f"\n                {trajectory_sql._TYPED_ITEM_KEYS_CLOSE}\n"
+    assert sql.count(suffix) == sql.count(inline) == 2
+    assert sql.count(prewhere_items) == sql.count(typed_close) == 1
+    sql = sql.replace(suffix, "").replace(inline, inline + suffix)
+    sql = sql.replace(typed_close, "\n                )\n")
+    return sql.replace(prewhere_items, where_items)
+
+
+def test_rca_search_reads_no_other_trace_past_prewhere(ch, monkeypatch):
+    """Grown by compacted spans and items outside the searched traces, the
+    project's RCA search reads no more rows past PREWHERE, and finds what
+    the inline spans give. The control is the relation as it was, with the
+    trace scope in WHERE: it reads the growth past PREWHERE, so the count
+    can see the cost the search had (it grew with the project's compacted
+    content, not with the traces searched)."""
+    from tracer.services.clickhouse import cluster_rca_spans
+
+    analytics = _QueryLoggedAnalytics(ch.native)
+    monkeypatch.setattr(cluster_rca_spans, "_analytics", analytics)
+    trace_ids = [T1, T2, T3, T4]
+    scope = cluster_rca_spans._RCA_TRACE_SCOPE
+    cte = cluster_rca_spans._RCA_TRACE_SCOPE_CTE
+
+    def search(project, state):
+        with pinned_read_state(state):
+            spans, span_counts = cluster_rca_spans.search_spans_in_traces(
+                project, trace_ids, "needle-early", limit=50
+            )
+            traces, trace_count = cluster_rca_spans.search_trace_ids(
+                project, trace_ids, "needle-early"
+            )
+        found = sorted((s["span_id"], s["input"], s["output"]) for s in spans)
+        return found, sorted(traces), (span_counts, trace_count)
+
+    expected = search(INLINE, NOT_READY)
+    assert expected[1]
+    span_rows, item_rows = _rows(COMPACT)
+    for table, rows in (("trajectory_items", item_rows), ("spans", span_rows)):
+        _insert(ch.http, table, [{**row, "project_id": GROWN} for row in rows])
+    read, control = [], []
+    search_ids, control_id_sets = [], []
+    for batch in (1, 2):
+        grown_spans, grown_items = _grown_rows(batch)
+        _insert(ch.http, "trajectory_items", grown_items)
+        _insert(ch.http, "spans", grown_spans)
+        # One items layout per measurement, whatever merges ran in between:
+        # the searched items' granule holds the first batch's items.
+        _merge_items(ch.native)
+        analytics.query_ids.clear()
+        assert search(GROWN, READY) == expected
+        read.append(_rows_read_past_prewhere(ch.native, analytics.query_ids))
+        search_ids.append(list(analytics.query_ids))
+        control_ids = []
+        for side in (trajectory_sql.INPUT_SIDE, trajectory_sql.OUTPUT_SIDE):
+            query_id = f"rca_cost_{uuid.uuid4().hex}"
+            relation = _relation_scoped_in_where(side, scope)
+            ch.native.execute(
+                f"{cte} SELECT count() FROM ({relation})",
+                {"pid": GROWN, "tids": trace_ids},
+                query_id=query_id,
+            )
+            control_ids.append(query_id)
+        control.append(_rows_read_past_prewhere(ch.native, control_ids))
+        control_id_sets.append(control_ids)
+    # The counter is live: the searched spans and their items are read.
+    assert read[0] > 0, read
+    # The second batch added GROWN_SPANS spans and GROWN_SPANS * GROWN_ITEMS
+    # items to the project, outside the searched traces: none is read past
+    # PREWHERE (the margin covers merges of the searched traces' small part).
+    assert read[1] - read[0] < GROWN_SPANS // 4, _cost_report(
+        ch.native, read, control, search_ids, control_id_sets
+    )
+    # With the scope in WHERE, every span of the second batch is read past
+    # PREWHERE (at least once per side): the count sees the old cost.
+    assert control[1] - control[0] >= GROWN_SPANS, control
+
+
 def test_rca_raw_reads_take_the_newest_version_and_drop_tombstones(ch, monkeypatch):
     """Two versions of two spans and a tombstoned span, in separate parts
     with merges stopped: every RCA raw read other than the text searches
@@ -997,6 +1273,111 @@ def test_rca_raw_reads_take_the_newest_version_and_drop_tombstones(ch, monkeypat
         ch.native.execute("SYSTEM START MERGES spans")
 
 
+def test_rca_trace_count_by_session_counts_each_trace_once(ch, monkeypatch):
+    """Traces whose session is stamped only on the root span count once under
+    that session (never also under '(none)'), and a trace with no session on
+    any span counts once under '(none)'."""
+    from tracer.services.clickhouse import cluster_rca_spans
+
+    monkeypatch.setattr(cluster_rca_spans, "_analytics", ch.analytics)
+    project = "7c000000-0000-4000-8000-00000000d0d6"
+    s1 = "7c5e0000-0000-4000-8000-0000000000d6"
+    s2 = "7c5e0000-0000-4000-8000-0000000000d7"
+    template = _rows(INLINE)[0][0]
+    base_time = template["start_time"]
+    tids = [f"7c100000-0000-4000-8000-00000000000{i}" for i in range(1, 6)]
+    spans = []
+    # 3 traces with session only on root and NULL on children (one ERROR child).
+    for idx, tid in enumerate(tids[:3], start=1):
+        spans.append(
+            {
+                **template,
+                "project_id": project,
+                "trace_id": tid,
+                "id": _span_id(f"s1-r{idx}"),
+                "parent_id": None,
+                "trace_session_id": s1,
+                "status": "OK",
+                "start_time": base_time,
+            }
+        )
+        spans.append(
+            {
+                **template,
+                "project_id": project,
+                "trace_id": tid,
+                "id": _span_id(f"s1-c{idx}a"),
+                "parent_id": _span_id(f"s1-r{idx}"),
+                "trace_session_id": None,
+                "status": "OK",
+                "start_time": base_time,
+            }
+        )
+        spans.append(
+            {
+                **template,
+                "project_id": project,
+                "trace_id": tid,
+                "id": _span_id(f"s1-c{idx}b"),
+                "parent_id": _span_id(f"s1-r{idx}"),
+                "trace_session_id": None,
+                "status": "ERROR",
+                "start_time": base_time,
+            }
+        )
+    # 1 trace with no session on any span.
+    spans.append(
+        {
+            **template,
+            "project_id": project,
+            "trace_id": tids[3],
+            "id": _span_id("none-r4"),
+            "parent_id": None,
+            "trace_session_id": None,
+            "status": "ERROR",
+            "start_time": base_time,
+        }
+    )
+    # 1 trace with root stamped s1 and a child stamped s2 -> earliest wins (s1).
+    spans.append(
+        {
+            **template,
+            "project_id": project,
+            "trace_id": tids[4],
+            "id": _span_id("mix-a-root"),
+            "parent_id": None,
+            "trace_session_id": s1,
+            "status": "OK",
+            "start_time": base_time,
+        }
+    )
+    spans.append(
+        {
+            **template,
+            "project_id": project,
+            "trace_id": tids[4],
+            "id": _span_id("mix-z-child"),
+            "parent_id": _span_id("mix-a-root"),
+            "trace_session_id": s2,
+            "status": "ERROR",
+            "start_time": base_time,
+        }
+    )
+    _insert(ch.http, "spans", spans)
+    buckets, total = cluster_rca_spans.aggregate_trace_field(
+        project, tids[:4], "session_id"
+    )
+    assert buckets == [{"key": s1, "count": 3}, {"key": "(none)", "count": 1}]
+    assert total == 4
+    assert sum(b["count"] for b in buckets) == total
+
+    mixed_buckets, mixed_total = cluster_rca_spans.aggregate_trace_field(
+        project, [tids[4]], "session_id"
+    )
+    assert mixed_buckets == [{"key": s1, "count": 1}]
+    assert mixed_total == 1
+
+
 # --------------------------------------------------------------------------- #
 # RD-9: instant-eval excerpt source
 # --------------------------------------------------------------------------- #
@@ -1008,7 +1389,7 @@ _FACET_IDS = {
 
 
 @pytest.mark.parametrize("row_type", ["traces", "sessions", "spans"])
-@pytest.mark.parametrize("cut", ["whole", "mid_code_point", "short"])
+@pytest.mark.parametrize("cut", ["whole", "ends_on_non_ascii", "short"])
 def test_instant_eval_row_excerpt_items_v1_equals_inline(
     ch, monkeypatch, cut, row_type
 ):
@@ -1017,8 +1398,8 @@ def test_instant_eval_row_excerpt_items_v1_equals_inline(
 
     limit = {
         "whole": 6000,
-        # Inside the two bytes of "é" in CONV3.
-        "mid_code_point": len(CONV3[0][: CONV3[0].index("é")].encode("utf-8")) + 1,
+        # Ends on the "é" of CONV3; a byte cut would split it.
+        "ends_on_non_ascii": CONV3[0].index("é") + 1,
         "short": 20,
     }[cut]
     monkeypatch.setattr(instant_eval_rows, "_RAW_INPUT_CHARS", limit)
@@ -1027,12 +1408,12 @@ def test_instant_eval_row_excerpt_items_v1_equals_inline(
     seen = {}
     for project, state in _each(ch):
         with pinned_read_state(state):
-            sql = instant_eval_rows._facet_sql(row_type).format(window=window)
+            sql = instant_eval_rows._facet_sql(row_type).format(window=window, hours="")
             rows = ch.analytics.execute_ch_query(
                 sql,
                 {
                     "pid": project,
-                    "ids": _FACET_IDS[row_type],
+                    "ids": list(_FACET_IDS[row_type]),
                     "raw": limit,
                     **window_params,
                 },
@@ -1048,8 +1429,9 @@ def test_instant_eval_row_excerpt_items_v1_equals_inline(
     assert seen[COMPACT], "the facet read returned no rows"
     if row_type == "traces":
         raw_t3 = seen[COMPACT][T3][0]
-        if cut == "mid_code_point":
-            assert isinstance(raw_t3, bytes) or "é" not in str(raw_t3)
+        if cut == "ends_on_non_ascii":
+            assert isinstance(raw_t3, str) and raw_t3.endswith("é")
+            assert "\ufffd" not in raw_t3
         if cut == "whole":
             assert raw_t3 == CONV3[0]
 
@@ -1061,12 +1443,12 @@ def _instant_eval_excerpt_rows(ch, monkeypatch, project, row_type, state):
 
     monkeypatch.setattr(query_service, "V2AnalyticsQueryService", lambda: ch.analytics)
     window, window_params = instant_eval_rows._facet_window(None, None)
-    sql = instant_eval_rows._facet_sql(row_type, state).format(window=window)
+    sql = instant_eval_rows._facet_sql(row_type, state).format(window=window, hours="")
     return ch.analytics.execute_ch_query(
         sql,
         {
             "pid": project,
-            "ids": _FACET_IDS[row_type],
+            "ids": list(_FACET_IDS[row_type]),
             "raw": instant_eval_rows._RAW_INPUT_CHARS,
             **window_params,
         },
@@ -1306,8 +1688,8 @@ def test_flag_off_surfaces_execute_without_040(pre040, monkeypatch):
         window, window_params = instant_eval_rows._facet_window(None, None)
         for row_type in ("sessions", "traces", "spans"):
             run(
-                instant_eval_rows._facet_sql(row_type).format(window=window),
-                {"pid": INLINE, "ids": (T1,), "raw": 6000, **window_params},
+                instant_eval_rows._facet_sql(row_type).format(window=window, hours=""),
+                {"pid": INLINE, "ids": [T1], "raw": 6000, **window_params},
             )
         cluster_rca_spans.search_spans_in_traces(INLINE, [T1], "needle")
         cluster_rca_spans.search_trace_ids(INLINE, [T1], "needle")

@@ -944,26 +944,26 @@ def test_check_creation_credentials_forwards_source_analysis_gate_and_envs(monke
         ],
         "info_notes": [],
         "env_vars": {
-            "required": ["CEREBRAS_API_KEY"],
+            "required": ["TAVILY_API_KEY"],
             "optional": ["LOG_LEVEL"],
             "either_or_groups": [["OPENAI_API_KEY", "ANTHROPIC_API_KEY"]],
             "all_names": [
-                "CEREBRAS_API_KEY",
+                "TAVILY_API_KEY",
                 "LOG_LEVEL",
                 "OPENAI_API_KEY",
                 "ANTHROPIC_API_KEY",
             ],
         },
         "missing_env_prompt": {
-            "required": ["CEREBRAS_API_KEY"],
+            "required": ["TAVILY_API_KEY"],
             "either_or_groups": [["OPENAI_API_KEY", "ANTHROPIC_API_KEY"]],
             "optional": ["LOG_LEVEL"],
-            "missing_required": ["CEREBRAS_API_KEY"],
+            "missing_required": ["TAVILY_API_KEY"],
             "unsatisfied_groups": [],
         },
     }
     source_analysis = _SourceAnalysis(
-        ([], [], 3, ["CEREBRAS_API_KEY"], [], []),
+        ([], [], 3, ["TAVILY_API_KEY"], [], []),
         prebuild_gate=gate,
         gate_required_envs=["GATE_ONLY_ENV"],
         gate_optional_envs=["LOG_LEVEL"],
@@ -1004,7 +1004,7 @@ def test_check_creation_credentials_forwards_source_analysis_gate_and_envs(monke
     assert exc_info.value.status_code == 422
     assert exc_info.value.details is not None
     failed_report = exc_info.value.details["preflight_report"]
-    assert "CEREBRAS_API_KEY" in failed_report["missing"]
+    assert "TAVILY_API_KEY" in failed_report["missing"]
     assert "GATE_ONLY_ENV" not in failed_report["missing"]
     assert failed_report["prebuild_gate"]["framework"] == "pipecat"
 
@@ -1017,12 +1017,12 @@ def test_check_creation_credentials_forwards_source_analysis_gate_and_envs(monke
                     "connector": "auto",
                     "config": {},
                     "secret_refs": {
-                        "CEREBRAS_API_KEY": "agent_version:CEREBRAS_API_KEY",
+                        "TAVILY_API_KEY": "agent_version:TAVILY_API_KEY",
                     },
                 },
             },
             SubmittedCredentials(
-                secret_set=CredentialSet(env={"CEREBRAS_API_KEY": "csk-test"}),
+                secret_set=CredentialSet(env={"TAVILY_API_KEY": "tvly-test"}),
                 provider_secrets={},
             ),
             source_analysis,
@@ -1042,7 +1042,7 @@ def test_check_creation_credentials_forwards_source_analysis_gate_and_envs(monke
             "connector": "auto",
             "config": {},
             "secret_refs": {
-                "CEREBRAS_API_KEY": "agent_version:CEREBRAS_API_KEY",
+                "TAVILY_API_KEY": "agent_version:TAVILY_API_KEY",
                 "OPENAI_API_KEY": "agent_version:OPENAI_API_KEY",
             },
         },
@@ -1052,7 +1052,7 @@ def test_check_creation_credentials_forwards_source_analysis_gate_and_envs(monke
         payload_full,
         SubmittedCredentials(
             secret_set=CredentialSet(
-                env={"CEREBRAS_API_KEY": "csk-test", "OPENAI_API_KEY": "sk-test"}
+                env={"TAVILY_API_KEY": "tvly-test", "OPENAI_API_KEY": "sk-test"}
             ),
             provider_secrets={},
         ),
@@ -1060,7 +1060,7 @@ def test_check_creation_credentials_forwards_source_analysis_gate_and_envs(monke
         workspace=SimpleNamespace(id="ws-1"),
     )
 
-    assert ok.required_variable_names == ["CEREBRAS_API_KEY", "OPENAI_API_KEY"]
+    assert ok.required_variable_names == ["OPENAI_API_KEY", "TAVILY_API_KEY"]
     assert ok.report["credential_choices"][0]["options"] == [
         ["ANTHROPIC_API_KEY"],
         ["OPENAI_API_KEY"],

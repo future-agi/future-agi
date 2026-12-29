@@ -9,6 +9,7 @@ import (
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/routing"
+	"github.com/futureagi/agentcc-gateway/internal/routing/eligibility"
 )
 
 // Provider failures as the client gets them (DX-ERRORS-1). An error a
@@ -35,17 +36,21 @@ const codeProviderAuthFailed = "provider_auth_failed"
 const codeProviderModelNotPermitted = "provider_model_not_permitted"
 
 // stampProvider records on err, a provider call's error, the ID of the
-// provider that was called, when err is that provider's own failure and no
+// provider that was called, and what the client is told if the model is gone there
+// (rc.Ended), when err is that provider's own failure and no
 // provider is recorded on it yet. It runs where the call was made, so the
 // answer names the provider that failed even after a fallback hop has moved
 // rc.Provider elsewhere. The error is the adapter's, made for this call and
 // not yet shared.
-func stampProvider(err error, providerID string) {
+func stampProvider(rc *models.RequestContext, err error, providerID string) {
 	var apiErr *models.APIError
 	if providerID == "" || !errors.As(err, &apiErr) || apiErr.Provider != "" || !isProviderFailure(apiErr) {
 		return
 	}
 	apiErr.Provider = providerID
+	if rc != nil && rc.Ended.Provider == providerID {
+		apiErr.ModelEnded = rc.Ended.Reason
+	}
 }
 
 // isProviderFailure reports whether e is a provider's failure: the
@@ -68,7 +73,56 @@ func providerFailure(rc *models.RequestContext, err error) error {
 	if name == "" && rc != nil {
 		name = rc.Provider
 	}
-	return attributeProviderFailure(apiErr, name, credentialOwner(rc))
+	out := attributeProviderFailure(apiErr, name, credentialOwner(rc))
+	sayModelEnded(rc, apiErr, name, out)
+	waitForAccount(rc, out)
+	return out
+}
+
+// sayModelEnded makes out, provider name's failure e as the client gets it, the 410
+// model_expired with the replacement when the provider answered that the model is gone
+// and its vendor's day for it is past. That is said of the model that e's attempt asked
+// for: by e itself where the call recorded it (stampProvider), by rc.Ended on a route
+// with one attempt. The provider's own answer stays in the metadata, and in e for
+// failover, retries and the log.
+func sayModelEnded(rc *models.RequestContext, e *models.APIError, name string, out *models.APIError) {
+	reason := e.ModelEnded
+	if e.Provider == "" && rc != nil && rc.Ended.Provider == name {
+		reason = rc.Ended.Reason
+	}
+	if reason == "" || !routing.IsModelGone(e) {
+		return
+	}
+	ended := (&Verdict{Code: eligibility.CodeModelExpired, Message: reason, Status: http.StatusGone}).apiError()
+	out.Status, out.Type, out.Code, out.Message = ended.Status, ended.Type, ended.Code, ended.Message
+	if meta, ok := out.Metadata.(map[string]any); ok {
+		meta["reason"] = ended.Code
+	}
+}
+
+// endedModelFailure is err, a job's: as the client gets it when the model is gone, as it
+// came otherwise.
+func endedModelFailure(rc *models.RequestContext, err error) error {
+	var failed *models.APIError
+	if errors.As(err, &failed) && failed.ModelEnded != "" && routing.IsModelGone(failed) {
+		return providerFailure(rc, err)
+	}
+	return err
+}
+
+// waitForAccount sets the wait of failure, a provider's as the client gets it,
+// when it is a connected account's 429: the next call can be served when the
+// account has rested, which is never as long as a provider can ask, or at once by
+// something else (metaAccountPoolWait). Call it after the outcome is recorded.
+func waitForAccount(rc *models.RequestContext, failure *models.APIError) {
+	meta, _ := failure.Metadata.(map[string]any)
+	if rc == nil || rc.Metadata[metaAccountPoolWait] == "" || meta["provider_status"] != http.StatusTooManyRequests {
+		return
+	}
+	if own, known := accountPoolOutcomeOwner(rc, rc.Metadata["account_pool_id"]); own || !known {
+		failure.RetryAfter = ""
+		failure.RetryAfterSec, _ = strconv.Atoi(rc.Metadata[metaAccountPoolWait])
+	}
 }
 
 // Whose credential a provider call was made with, for the message of a
@@ -106,19 +160,24 @@ func attributeProviderFailure(e *models.APIError, name, owner string) *models.AP
 	if status == 0 {
 		status = e.UpstreamStatus
 	}
-	providerMessage := models.RedactCredentials(e.Message)
+	// The provider's text reaches the caller here, in the message, the type,
+	// the code and the metadata, so it loses every value registered with
+	// models.AddConfigSecrets as well as its URL credentials here, where it is
+	// first copied, rather than only in the writer that sends it: a dialect's
+	// writer may not be the only one to redact it.
+	providerMessage := models.RedactForCaller(e.Message)
 	// UpstreamStatus can be the gateway's synthetic 502 (for example an
 	// empty stream). Only ProviderStatus proves an HTTP error from upstream.
 	meta := copyErrorMetadata(e.Metadata)
 	meta["provider"], meta["provider_status"], meta["provider_message"] = name, e.ProviderStatus, providerMessage
 	if e.ProviderStatus > 0 {
 		if e.Type != "" && !e.SynthesizedType {
-			meta["provider_type"] = e.Type
+			meta["provider_type"] = models.RedactForCaller(e.Type)
 		}
 		// An adapter that answered provider_error for a code of the
 		// gateway's (models.ReserveGatewayCode) kept the provider's own.
 		if _, kept := meta["provider_code"]; !kept && wellFormedProviderCode(e.Code) && !e.SynthesizedCode {
-			meta["provider_code"] = e.Code
+			meta["provider_code"] = models.RedactForCaller(e.Code)
 		}
 	}
 	if e.ProviderStatus > 0 {
@@ -128,12 +187,13 @@ func attributeProviderFailure(e *models.APIError, name, owner string) *models.AP
 	}
 	out := &models.APIError{
 		Status:        e.Status,
-		Type:          e.Type,
-		Code:          e.Code,
+		Type:          models.RedactForCaller(e.Type),
+		Code:          models.RedactForCaller(e.Code),
 		Param:         e.Param,
 		Metadata:      meta,
 		RetryAfter:    sanitizeRetryAfter(e.RetryAfter),
 		RetryAfterSec: e.RetryAfterSec,
+		DetailCode:    e.DetailCode,
 	}
 	// A provider's answer never reaches the client with one of the gateway's
 	// own refusal codes, whichever adapter built it; its code is kept in
@@ -151,7 +211,9 @@ func attributeProviderFailure(e *models.APIError, name, owner string) *models.AP
 		return out
 	}
 
-	if status == http.StatusUnauthorized || status == http.StatusForbidden {
+	if status == http.StatusUnauthorized || status == http.StatusForbidden ||
+		(status == http.StatusBadRequest && isBadRequestAuthFailure(e)) {
+		meta["error_class"] = routing.ClientClassProviderAuth
 		out.Status, out.Type, out.Code = http.StatusBadGateway, models.ErrTypeUpstream, codeProviderAuthFailed
 		out.Message = providerAuthMessage(name, owner, status)
 		out.RetryAfter = ""
@@ -182,6 +244,31 @@ func attributeProviderFailure(e *models.APIError, name, owner string) *models.AP
 	return out
 }
 
+// isBadRequestAuthFailure reports whether an upstream HTTP 400 response is a
+// provider API key rejection (for example Google's INVALID_ARGUMENT with
+// "API key not valid. Please pass a valid API key.").
+func isBadRequestAuthFailure(e *models.APIError) bool {
+	if e == nil {
+		return false
+	}
+	if strings.EqualFold(strings.TrimSpace(e.Code), "api_key_invalid") {
+		return true
+	}
+	msg := strings.ToLower(e.Message)
+	for _, phrase := range []string{
+		"api key not valid",
+		"please pass a valid api key",
+		"api_key_invalid",
+		"api key expired",
+		"api key is expired",
+	} {
+		if strings.Contains(msg, phrase) {
+			return true
+		}
+	}
+	return false
+}
+
 // withErrorClass is e as a stream's error event carries it: a provider's
 // failure gets its metadata.error_class (when it has one and e has none yet).
 // The result is a copy; e itself is never modified.
@@ -190,6 +277,9 @@ func withErrorClass(e *models.APIError) *models.APIError {
 		return e
 	}
 	class := routing.ClientErrorClass(e, e.ProviderStatus)
+	if class == "" && e.ProviderStatus == http.StatusBadRequest && isBadRequestAuthFailure(e) {
+		class = routing.ClientClassProviderAuth
+	}
 	if class == "" {
 		return e
 	}
@@ -213,7 +303,7 @@ func providerAuthMessage(name, owner string, status int) string {
 		if name != "" {
 			yours = fmt.Sprintf("Your connected %q OAuth account", name)
 		}
-		if status == http.StatusUnauthorized {
+		if status == http.StatusUnauthorized || status == http.StatusBadRequest {
 			return fmt.Sprintf("%s was rejected by the provider (HTTP %d). Re-authenticate or refresh this account on the Connected Accounts page; your gateway API key is valid.", yours, status)
 		}
 		return fmt.Sprintf("%s does not have permission for this request (HTTP %d). Check the account's plan, scopes, or permissions on the Connected Accounts page; your gateway API key is valid.", yours, status)

@@ -21,7 +21,7 @@ import { Card, LineSkeleton, Pill } from "./bits";
 import { agentDetailPath } from "./agentDetailTabs";
 import { MONO } from "./format";
 import useAgentRoute from "./useAgentRoute";
-import usePinnedVersions from "./usePinnedVersions";
+import usePinnedVersions from "src/sections/common/agents/usePinnedVersions";
 import {
   ORIGIN_LABEL,
   canDiscard,
@@ -33,7 +33,7 @@ import {
   environmentsLabel,
   failureText,
   isReadingFailure,
-} from "./versionLabels";
+} from "src/sections/common/agents/versionLabels";
 
 // The row is a button too; keys pressed on an action stay with the action.
 const actionProps = (onClick) => ({
@@ -150,9 +150,7 @@ export default function AgentVersionsTab() {
   const isCode = agent?.agentKind === "source" || codeVersions.length > 0;
   const comparableVersions = useMemo(
     () =>
-      isCode
-        ? codeVersions
-        : [...versions].sort((a, b) => b.number - a.number),
+      isCode ? codeVersions : [...versions].sort((a, b) => b.number - a.number),
     [isCode, codeVersions, versions],
   );
   const olderThan = (v) =>
@@ -204,10 +202,17 @@ export default function AgentVersionsTab() {
     retry.mutate(
       { versionId: v.id },
       {
-        onSuccess: () =>
-          enqueueSnackbar(`${v.label} is being checked again`, {
-            variant: "info",
-          }),
+        onSuccess: (response) => {
+          const settled = response?.data?.message === "Connector settled";
+          enqueueSnackbar(
+            settled
+              ? `${v.label} connector updated`
+              : `${v.label} is being checked again`,
+            {
+              variant: settled ? "success" : "info",
+            },
+          );
+        },
         onError: (e) =>
           enqueueSnackbar(errorMessage(e), {
             variant: "error",

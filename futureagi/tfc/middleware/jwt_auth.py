@@ -44,6 +44,7 @@ User = get_user_model()
 # refused, so the client must not retry it. 1011 means authentication could
 # not be completed (database or cache unavailable); the client may retry.
 INVALID_TOKEN_CLOSE_CODE = 4003
+LIVE_RUN_INVALID_TOKEN_CLOSE_CODE = 4401
 AUTH_UNAVAILABLE_CLOSE_CODE = 1011
 # The token is valid but belongs to another user than the browser tab shows
 # (another account signed in from a different tab). The browser client names
@@ -77,6 +78,7 @@ AUTH_PATHS = {
     "/ws/prompt-stream/",
     "/ws/simulation-updates/",
 }
+LIVE_RUN_WS_PATH_PREFIX = "/ws/simulate/runs/"
 # Emitted once per handshake that authenticates with ``?token=`` when legacy
 # query-token auth is explicitly enabled. Carries the path only, never the token.
 QUERY_TOKEN_AUTH_EVENT = "ws_query_token_auth"
@@ -113,7 +115,11 @@ class JWTAuthMiddleware:
         # A browser can only see our application-specific close codes after
         # acceptance. An unavailable auth check must not open a socket;
         # browsers surface that handshake failure as an ordinary network drop.
-        if code in (INVALID_TOKEN_CLOSE_CODE, ACCOUNT_SWITCHED_CLOSE_CODE):
+        if code in (
+            INVALID_TOKEN_CLOSE_CODE,
+            LIVE_RUN_INVALID_TOKEN_CLOSE_CODE,
+            ACCOUNT_SWITCHED_CLOSE_CODE,
+        ):
             await send({"type": "websocket.accept"})
 
         await send(
@@ -229,8 +235,16 @@ class JWTAuthMiddleware:
 
         reply = send
         offered_user_id = None
-        if path in AUTH_PATHS and AUTH_PROTOCOL in protocols:
-            # Browsers require a selected protocol even to receive a 4003 close.
+        is_live_run_path = path.startswith(LIVE_RUN_WS_PATH_PREFIX)
+        uses_subprotocol_auth = path in AUTH_PATHS or is_live_run_path
+        # Live-run sockets close refused credentials with their own code.
+        invalid_token_close_code = (
+            LIVE_RUN_INVALID_TOKEN_CLOSE_CODE
+            if is_live_run_path
+            else INVALID_TOKEN_CLOSE_CODE
+        )
+        if uses_subprotocol_auth and AUTH_PROTOCOL in protocols:
+            # Browsers require a selected protocol even to receive a 4003/4401 close.
             async def select_protocol(message):
                 if message["type"] == "websocket.accept":
                     message = {**message, "subprotocol": AUTH_PROTOCOL}
@@ -241,11 +255,11 @@ class JWTAuthMiddleware:
         if "token" in query_params and not _allow_query_token_auth():
             logger.warning(QUERY_TOKEN_REFUSED_EVENT, path=path)
             await self.close_connection(
-                reply, INVALID_TOKEN_CLOSE_CODE, "Invalid token provided"
+                reply, invalid_token_close_code, "Invalid token provided"
             )
             return
 
-        if path in AUTH_PATHS and AUTH_PROTOCOL in protocols:
+        if uses_subprotocol_auth and AUTH_PROTOCOL in protocols:
             token = None
             # Exactly [fi.auth.v1, bearer.<token>] or, with the tab's user id,
             # [fi.auth.v1, bearer.<token>, uid.<id>]; anything else is refused.
@@ -260,6 +274,9 @@ class JWTAuthMiddleware:
                 # An empty user id offer is malformed, not absent.
                 if offered_user_id != "":
                     token = unquote(protocols[1].removeprefix(BEARER_PREFIX))
+        elif is_live_run_path:
+            # Live-run sockets accept only fi.auth.v1 subprotocol credentials.
+            token = None
         elif _allow_query_token_auth():
             # Explicit legacy opt-in for environments still transitioning off
             # query-string tokens. Refused by default above.
@@ -281,12 +298,12 @@ class JWTAuthMiddleware:
                 return
             if auth_result is None:
                 await self.close_connection(
-                    reply, INVALID_TOKEN_CLOSE_CODE, "Invalid token provided"
+                    reply, invalid_token_close_code, "Invalid token provided"
                 )
                 return
         else:
             await self.close_connection(
-                reply, INVALID_TOKEN_CLOSE_CODE, "Invalid token provided"
+                reply, invalid_token_close_code, "Invalid token provided"
             )
             return
 

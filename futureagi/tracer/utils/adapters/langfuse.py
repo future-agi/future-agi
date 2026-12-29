@@ -38,7 +38,7 @@ from tracer.utils.adapters.langfuse_skills import normalize_langfuse_skills
 from tracer.utils.adapters.skill_reads import langfuse_skill_read
 from tracer.utils.attribute_text import text_attribute
 from tracer.utils.nonfinite_floats import DROPPED_TOKEN_COUNT_KEY
-from tracer.utils.otel import SpanAttributes, _as_count
+from tracer.utils.otel import SpanAttributes, _as_count, total_or_sum
 
 # Langfuse observation type → fi.span.kind
 _TYPE_MAP = {
@@ -194,13 +194,11 @@ class LangfuseAdapter(BaseTraceAdapter):
                 total_raw = first_finite_not_none(
                     usage.get("total_tokens"), usage.get("total")
                 )
-                total_val = _as_count("total_tokens", total_raw)
+                total_val = total_or_sum(
+                    _as_count("total_tokens", total_raw), prompt_val, comp_val
+                )
                 if total_val is not None:
                     attributes[SpanAttributes.LLM_TOKEN_COUNT_TOTAL] = total_val
-                elif prompt_val is not None and comp_val is not None:
-                    computed = _as_count("total_tokens", prompt_val + comp_val)
-                    if computed is not None:
-                        attributes[SpanAttributes.LLM_TOKEN_COUNT_TOTAL] = computed
 
                 saw_prompt = any(v is not None for v in prompt_candidates)
                 saw_comp = any(v is not None for v in comp_candidates)

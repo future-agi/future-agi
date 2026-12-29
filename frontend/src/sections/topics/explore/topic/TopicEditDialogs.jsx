@@ -29,8 +29,8 @@ import OutcomeBar from "../OutcomeBars";
 // keeps the dialog open (the page says why).
 
 const MAX_NAME = 255;
-export const MIN_PARTS = 2;
-export const MAX_PARTS = 6;
+const MIN_PARTS = 2;
+const MAX_PARTS = 6;
 const tabular = { fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap" };
 
 // A submit that stays pending until the change answers, and closes on
@@ -91,7 +91,7 @@ export function RenameDialog({ topic, units = "sessions", onClose, onSubmit }) {
             onKeyDown={(event) => {
               if (event.key === "Enter") save();
             }}
-            helperText={`Renamed everywhere. ${formatCount(topic.sessions ?? 0)} ${units} stay put.`}
+            helperText={`Renamed in Insights and in its alerts. An eval or a dataset made from it keeps its own name. ${formatCount(topic.sessions ?? 0)} ${units} stay put.`}
           />
         </Stack>
       </DialogContent>
@@ -328,7 +328,7 @@ export function SplitDialog({
       <DialogContent>
         <Stack spacing={1} pt={0.5}>
           <Typography variant="s1" color="text.secondary">
-            Along its sub-topics
+            From its sub-topics
           </Typography>
           {subtopics.map((sub) => (
             <Box
@@ -371,7 +371,7 @@ export function SplitDialog({
           ))}
           <Typography variant="s1" color="text.secondary">
             {fits
-              ? `${parts.length} new topics. They sort the last 30 days, and “${topic.name}” is hidden.`
+              ? `${parts.length} new topics. They sort the last 30 days; “${topic.name}” stays until they finish.`
               : `Pick ${MIN_PARTS} to ${MAX_PARTS} sub-topics.`}
           </Typography>
         </Stack>

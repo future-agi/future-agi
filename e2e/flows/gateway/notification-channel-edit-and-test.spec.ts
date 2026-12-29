@@ -31,9 +31,9 @@ test('GW-E2E-034: a gateway admin edits a notification channel in place and send
     userGoal: 'A gateway admin can change a notification channel without deleting it and re-linking its rules, and can check that it delivers',
     steps: [
       'seed an organization config with a log channel and a rule that notifies it',
-      'open Gateway Monitoring > Channels and click Edit on the channel',
+      "open Gateway Monitoring > Channels and choose Edit in the channel's Actions menu",
       'rename the channel and save',
-      'click Send test on the renamed channel',
+      "choose Send test in the renamed channel's Actions menu",
       'ask for a test of a channel that does not exist through the API',
     ],
     backendChecks: [
@@ -88,9 +88,17 @@ test('GW-E2E-034: a gateway admin edits a notification channel in place and send
   try {
     await expect.poll(async () => (await pushedAlerting())?.channels.map(c => c.name), POLL.ASYNC_JOB).toEqual([original]);
 
+    // AlertsSection.jsx CardActions: each row has one menu button, named after the
+    // channel, and the menu holds Edit, Send test and Delete.
+    const actions = (channel: string) => page.getByRole('button', { name: `Actions for ${channel}`, exact: true });
+    const choose = async (channel: string, action: string) => {
+      await actions(channel).click({ timeout: UI_READY });
+      await page.getByRole('menu').getByRole('menuitem', { name: action, exact: true }).click();
+    };
+
     await page.goto(CHANNELS_ROUTE);
-    await page.getByRole('button', { name: `Edit channel ${original}` }).click({ timeout: UI_READY });
-    const dialog = page.getByRole('dialog');
+    await choose(original, 'Edit');
+    const dialog = page.getByRole('dialog', { name: `Edit channel ${original}`, exact: true });
     await expect(dialog.getByText('1 rule notifies this channel.', { exact: false })).toBeVisible();
     const name = dialog.getByLabel(/Channel name/);
     await name.fill(renamed);
@@ -98,7 +106,8 @@ test('GW-E2E-034: a gateway admin edits a notification channel in place and send
     await dialog.getByRole('button', { name: 'Save changes' }).click();
     expect((await saved).status()).toBe(200);
     await expect(page.getByRole('dialog')).toHaveCount(0);
-    await expect(page.getByRole('button', { name: `Edit channel ${renamed}` })).toBeVisible({ timeout: UI_READY });
+    await expect(actions(renamed)).toBeVisible({ timeout: UI_READY });
+    await expect(actions(original)).toHaveCount(0);
 
     const active = await actor.api.get<Envelope>(`${CONFIGS}active/`);
     expect(active.result.alerting.channels.map(c => c.name)).toEqual([renamed]);
@@ -109,7 +118,7 @@ test('GW-E2E-034: a gateway admin edits a notification channel in place and send
     }, POLL.ASYNC_JOB).toEqual({ channels: [renamed], notifies: [renamed] });
 
     const tested = page.waitForResponse(res => res.url().endsWith(TEST_CHANNEL) && res.request().method() === 'POST', { timeout: UI_READY });
-    await page.getByRole('button', { name: `Send test to channel ${renamed}` }).click();
+    await choose(renamed, 'Send test');
     const testResponse = await tested;
     expect(testResponse.status()).toBe(200);
     const body = (await testResponse.json()) as TestResult;

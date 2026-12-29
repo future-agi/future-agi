@@ -40,7 +40,8 @@ class WebhookEndpointInput(WebhookSerializer):
         child=s.CharField(max_length=64),
         required=False,
         max_length=len(EVENT_TYPES) + 4,
-        help_text="Defaults to every supported type: " + ", ".join(sorted(EVENT_TYPES)),
+        help_text="Defaults to skill.label.moved. Supported events: "
+        + ", ".join(sorted(EVENT_TYPES)),
     )
 
 

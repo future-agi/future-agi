@@ -265,15 +265,26 @@ def emit_request(request):
     if request.report is None or is_oss():
         return
     from ee.usage.models.usage import UsageEventLog
-    from simulate.services.harness_usage import _emit_authoring_records
+    from simulate.services.harness_usage import (
+        _emit_authoring_records,
+        authoring_is_uncharged,
+    )
 
     key = request.key
+    if key.attempt_id and key.attempt.cleanup_verified_at is None:
+        # How the attempt ends decides whether its authoring is charged, so nothing is
+        # sent before: the seal that follows its cleanup replays its requests.
+        return
     event_key = uuid5(key.id, request.request_id)
     event_id = uuid5(event_key, "authoring:gateway-authoring")
     if (
         not any(record["credits"] for record in request.report["records"])
         or UsageEventLog.objects.filter(event_id=event_id).exists()
+        or (key.attempt_id and authoring_is_uncharged(key.attempt))
     ):
+        # Settled: nothing to charge, charged already, or free because the attempt ended
+        # through our own fault. The evidence stays, so a replay after a late result that
+        # clears that fault still charges it.
         request.billed_at = timezone.now()
         request.save(update_fields=["billed_at", "updated_at"])
         return
@@ -289,19 +300,30 @@ def emit_request(request):
         },
     )
     request.last_emitted_at = timezone.now()
-    request.save(update_fields=["last_emitted_at", "updated_at"])
+    request.billed_at = None  # Until the usage log has the event, the sweep resends it.
+    request.save(update_fields=["last_emitted_at", "billed_at", "updated_at"])
 
 
 def replay_requests(*, attempt_id=None):
-    requests = HarnessAuthoringRequest.no_workspace_objects.select_related("key__job")
+    requests = HarnessAuthoringRequest.no_workspace_objects.select_related(
+        "key__job"
+    ).prefetch_related("key__attempt")
     if attempt_id is not None:
         requests = requests.filter(key__attempt_id=attempt_id)
     else:
         from django.db.models import F
 
-        requests = requests.filter(billed_at__isnull=True).order_by(
-            F("last_emitted_at").asc(nulls_first=True)
-        )[:500]
+        # Priced requests of an attempt still running wait for its seal (emit_request);
+        # here they would only crowd out the ones to resend.
+        requests = (
+            requests.filter(billed_at__isnull=True)
+            .exclude(
+                report__isnull=False,
+                key__attempt__isnull=False,
+                key__attempt__cleanup_verified_at__isnull=True,
+            )
+            .order_by(F("last_emitted_at").asc(nulls_first=True))[:500]
+        )
     for request in requests.iterator(chunk_size=200):
         _price_request(request)
         if request.report is None:
@@ -315,27 +337,59 @@ def audit_guest_spend(attempt):
     from simulate.services.harness_usage import priced_authoring_records
 
     requests = HarnessAuthoringRequest.no_workspace_objects.filter(key__attempt=attempt)
-    measured = sum(
-        record["credits"]
+    # A request that is not billable has no record, one not yet priced no report.
+    served = [
+        record
         for report in requests.exclude(report__isnull=True).values_list(
             "report", flat=True
         )
         if report is not None
         for record in report["records"]
-    )
+    ]
+    billed = sum(record["credits"] for record in served)
     metadata = (attempt.job.payload or {}).get("metadata") or {}
     spend = ((metadata.get("harness_spend") or {}).get("attempts") or {}).get(
         str(attempt.attempt_number)
     ) or {}
-    records, _ = priced_authoring_records(spend, at=attempt.created_at)
-    reported = sum(record["credits"] for record in records)
+    ledger, _ = priced_authoring_records(spend, at=attempt.created_at)
+    # The question is whether the ledger reported the tokens served, so both
+    # sides are summed per model and priced by one function at one instant: the
+    # gateway's own per-request rates and roundings would differ from the
+    # ledger's by price alone. The billed total stays in the line.
+    measured = _credits_per_model(served, at=attempt.created_at)
+    reported = _credits_per_model(ledger, at=attempt.created_at)
     if measured > reported + 0.000001:
         logger.warning(
-            "authoring_usage_discrepancy attempt=%s measured_credits=%s reported_credits=%s",
+            "authoring_usage_discrepancy attempt=%s measured_credits=%s "
+            "reported_credits=%s billed_credits=%s",
             attempt.id,
             measured,
             reported,
+            billed,
         )
+
+
+def _credits_per_model(records, *, at):
+    """Credits of `records`' tokens summed per model, each sum priced once at `at`.
+
+    Through the ledger's own pricing, which catches: a model with no price at
+    `at` drops out of the sum instead of raising where the audit runs.
+    """
+    from simulate.services.harness_usage import priced_authoring_records
+
+    totals: dict[str, dict[str, int]] = {}
+    for record in records:
+        counts = totals.setdefault(
+            record["model"], {"tokens_in": 0, "tokens_out": 0, "tokens_cached": 0}
+        )
+        for field in counts:
+            counts[field] += record[field]
+    stages = [
+        {"stage": f"model-{index}", "models": [model], **counts}
+        for index, (model, counts) in enumerate(sorted(totals.items()))
+    ]
+    priced, _ = priced_authoring_records({"stages": stages}, at=at)
+    return sum(record["credits"] for record in priced)
 
 
 def revoke_attempt_keys(attempt_id):
@@ -411,10 +465,16 @@ def consumption_for(job_id):
     requests = HarnessAuthoringRequest.no_workspace_objects.filter(key__job_id=job_id)
     if requests.filter(report__isnull=True).exists():
         return identities, None
+    from simulate.services.harness_usage import authoring_is_uncharged
+
     credits = sum(
         record["credits"]
-        for report in requests.values_list("report", flat=True)
-        if report is not None
-        for record in report["records"]
+        for request in requests.select_related("key").prefetch_related("key__attempt")
+        if request.report is not None
+        and not (
+            request.key.attempt is not None
+            and authoring_is_uncharged(request.key.attempt)
+        )
+        for record in request.report["records"]
     )
     return identities, credits

@@ -240,7 +240,7 @@ describe("RequestDetailDrawer, request explorer v2", () => {
     openDrawer();
     expect(screen.queryByRole("list", { name: "Attempts" })).toBeNull();
     await user.click(
-      screen.getByRole("button", { name: "Attempt details (2)" }),
+      screen.getByRole("button", { name: "Show attempt details" }),
     );
     const list = screen.getByRole("list", { name: "Attempts" });
     const rows = within(list).getAllByRole("listitem");
@@ -264,7 +264,7 @@ describe("RequestDetailDrawer, request explorer v2", () => {
     );
     expect(within(timeline).queryByText(/openrouter/)).toBeNull();
     await user.click(
-      screen.getByRole("button", { name: "Attempt details (2)" }),
+      screen.getByRole("button", { name: "Show attempt details" }),
     );
     const attempts = screen.getByRole("list", { name: "Attempts" });
     expect(within(attempts).getAllByText(/openrouter/).length).toBe(2);
@@ -277,7 +277,7 @@ describe("RequestDetailDrawer, request explorer v2", () => {
       billing: { ...OLD_LOG.billing, mode: "byok" },
     };
     openDrawer();
-    expect(screen.getByText("· openrouter")).toBeInTheDocument();
+    expect(screen.getByText("· OpenRouter")).toBeInTheDocument();
   });
 
   it("shows readable agent context without printing the agent reference", async () => {
@@ -420,9 +420,9 @@ describe("RequestDetailDrawer, request explorer v2", () => {
       },
     };
     openDrawer();
-    const summary = screen
-      .getAllByRole("listitem")
-      .find((li) => li.firstChild?.textContent === "Cost");
+    const summary = within(screen.getByRole("group", { name: "Summary" }))
+      .getByText("Cost")
+      .closest("dl > div");
     expect(summary).toHaveTextContent(/^Cost—No price found$/);
     const billing = section("Billing");
     // The Price source row right under it names why.

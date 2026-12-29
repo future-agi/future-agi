@@ -118,6 +118,7 @@ vi.mock("../../../hooks/useSimulationAccess", () => ({
 
 const { default: LockedVersionCard } = await import("../LockedVersionCard");
 const { versionLine } = await import("../overview.constants");
+const { lockFromApi } = await import("src/api/simulate-environments/versions");
 
 const piece = (id: string, label: string): PieceRow => ({
   id,
@@ -250,7 +251,7 @@ describe("LockedVersionCard", () => {
     ).toBeInTheDocument();
     expect(
       within(dialog).getByText(
-        "The scenarios, their train and test splits and the scorer environment freeze. Each scenario keeps its split in every later lock. Edits make a new, unlocked version.",
+        "The scenarios, their train and test splits and the scorer environment freeze. Each scenario keeps its split in every later lock. Edits make a new, unlocked version. A locked environment cannot be deleted until an admin unlocks it.",
       ),
     ).toBeInTheDocument();
     await userEvent.click(
@@ -493,6 +494,28 @@ describe("LockedVersionCard", () => {
     ).toBeInTheDocument();
   });
 
+  it("folds earlier locks past the latest three until asked for all", async () => {
+    const earlierLocks = (count: number) =>
+      Array.from({ length: count }, (_, index) => ({
+        ...LOCKED_VERSION,
+        id: `rel-${index}`,
+        label: `2026.10.${count - index}`,
+        suite_version_id: `suite-old-${index}`,
+      }));
+    state.server = answer({ lockedVersions: earlierLocks(3) });
+    const { rerender } = render(<LockedVersionCard envId="env" />);
+    expect(screen.getAllByText(/^Lock 2026\.10/)).toHaveLength(3);
+    expect(screen.queryByRole("button", { name: /^Show more/ })).toBeNull();
+
+    state.server = answer({ lockedVersions: earlierLocks(5) });
+    rerender(<LockedVersionCard envId="env" />);
+    expect(screen.getAllByText(/^Lock 2026\.10/)).toHaveLength(3);
+    await userEvent.click(
+      screen.getByRole("button", { name: "Show more · 5 still locked" }),
+    );
+    expect(screen.getAllByText(/^Lock 2026\.10/)).toHaveLength(5);
+  });
+
   it("reads the preview from its own read, and the history from the versions read", () => {
     render(<LockedVersionCard envId="env" />);
 
@@ -609,7 +632,9 @@ it("shows partial Test coverage without claiming comparable scores, including ol
   });
   render(<LockedVersionCard envId="env" />);
   const line = screen.getByTestId("lock-comparison");
-  expect(line).toHaveTextContent("45/70 Train · 18/30 Test scenarios runnable");
+  expect(line).toHaveTextContent(
+    "This environment: Train 45 · Test 18. Ready environment: Train 70 · Test 30.",
+  );
   expect(within(line).getByText("Not comparable")).toBeInTheDocument();
 });
 
@@ -649,7 +674,9 @@ describe("LockedVersionCard read errors, pending states, and viewer hint", () =>
     const user = userEvent.setup();
     render(<LockedVersionCard envId="env-bg-err" />);
 
-    expect(screen.queryByTestId("locked-version-error")).not.toBeInTheDocument();
+    expect(
+      screen.queryByTestId("locked-version-error"),
+    ).not.toBeInTheDocument();
     expect(
       screen.getByRole("button", { name: /^unlock$/i }),
     ).toBeInTheDocument();
@@ -711,5 +738,37 @@ describe("LockedVersionCard read errors, pending states, and viewer hint", () =>
     render(<LockedVersionCard envId="env-viewer" />);
 
     expect(screen.getByTestId("lock-viewer-hint")).toBeInTheDocument();
+  });
+
+  it("keeps an absent lock preview as null instead of a blocked preview", () => {
+    expect(lockFromApi(null)).toBeNull();
+    expect(lockFromApi(undefined)).toBeNull();
+    expect(lockFromApi({})).toBeNull();
+  });
+
+  it("shows Failed instead of Not proved when the reference check failed", () => {
+    state.server = answer({
+      lock: {
+        proved: false,
+        can_lock: false,
+        refusal: {
+          code: "lock_reference_failed",
+          message: "The reference solution failed one or more scenarios.",
+        },
+      },
+    });
+
+    render(<LockedVersionCard envId="env-ref-fail" />);
+
+    expect(screen.getByText("Failed")).toBeInTheDocument();
+    expect(screen.queryByText("Not proved")).not.toBeInTheDocument();
+  });
+
+  it("renders Lock versions as an outlined secondary action so Run simulation stays primary", () => {
+    render(<LockedVersionCard envId="env-ds" />);
+
+    const lockBtn = screen.getByRole("button", { name: "Lock versions" });
+    expect(lockBtn.className).toContain("MuiButton-outlined");
+    expect(lockBtn.className).not.toContain("MuiButton-containedPrimary");
   });
 });

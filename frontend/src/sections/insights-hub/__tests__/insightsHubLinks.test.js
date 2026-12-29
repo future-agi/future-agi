@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { paths } from "src/routes/paths";
 import {
+  HUB_TAB_LABELS,
   HUB_TABS,
   PROJECT_KIND_LABELS,
   defaultHubTab,
@@ -8,6 +9,7 @@ import {
   hubTabsFor,
   isHubTab,
   projectKindLabel,
+  projectUnitWord,
   topicsTabSearch,
 } from "../insightsHubLinks";
 
@@ -50,6 +52,13 @@ describe("Insights hub links", () => {
     expect(isHubTab("p1")).toBe(false);
   });
 
+  it("names the third tab Insights and keeps its address", () => {
+    expect(
+      hubTabsFor("observe", true).map((tab) => HUB_TAB_LABELS[tab]),
+    ).toEqual(["Topics", "Ask", "Insights"]);
+    expect(HUB_TABS.REPORTS).toBe("reports");
+  });
+
   it("puts Topics first, and opens on it, only with its flag on", () => {
     expect(hubTabsFor("observe", true)).toEqual(["topics", "ask", "reports"]);
     expect(defaultHubTab("observe", true)).toBe(HUB_TABS.TOPICS);
@@ -74,34 +83,70 @@ describe("Insights hub links", () => {
       cohort: "c1",
       example: "u1",
     });
-    expect(topicsTabSearch("want", `?${topicPage}`)).toBe(
+    const now = Date.parse("2026-12-14T23:30:00Z");
+    expect(topicsTabSearch("want", `?${topicPage}`, now)).toBe(
       "lens=want&days=14&cohort=c1",
+    );
+    // A page left open past the hour still goes back to the past 14 days.
+    const leftOpen = Date.parse("2026-12-15T01:05:00Z");
+    expect(topicsTabSearch("want", `?${topicPage}`, leftOpen)).toBe(
+      "lens=want&days=14&cohort=c1",
+    );
+    // Weeks on they are not the past 14 days: they go back by their dates.
+    const weeksOn = Date.parse("2026-12-28T10:00:00Z");
+    expect(topicsTabSearch("want", `?${topicPage}`, weeksOn)).toBe(
+      "lens=want&start=2026-12-01T00%3A00%3A00.000Z&end=2026-12-15T00%3A00%3A00.000Z&cohort=c1",
     );
     // A ?days the page already holds wins over its start and end.
     expect(topicsTabSearch("short", "?days=30&start=x&end=y")).toBe(
       "lens=short&days=30",
     );
+    // Past 3M goes back too.
+    expect(topicsTabSearch("want", "?days=90")).toBe("lens=want&days=90");
     expect(topicsTabSearch("short", "")).toBe("lens=short");
     expect(topicsTabSearch("short")).toBe("lens=short");
   });
 
-  it("leaves out a period the Topics tab does not offer", () => {
+  it("hands Today and Yesterday back by name", () => {
+    const now = Date.parse("2026-12-17T09:30:00Z");
+    const today =
+      "?start=2026-12-17T00:00:00.000Z&end=2026-12-17T09:30:00.000Z";
+    expect(topicsTabSearch("want", today, now)).toBe("lens=want&days=today");
+    const yesterday =
+      "?start=2026-12-16T00:00:00.000Z&end=2026-12-17T00:00:00.000Z";
+    expect(topicsTabSearch("want", yesterday, now)).toBe(
+      "lens=want&days=yesterday",
+    );
+  });
+
+  it("hands back by its dates a period the Topics tab does not offer", () => {
     expect(topicsTabSearch("want", "?days=5")).toBe("lens=want");
     expect(
       topicsTabSearch(
         "want",
         "?start=2026-12-01T00:00:00.000Z&end=2026-12-04T00:00:00.000Z",
       ),
-    ).toBe("lens=want");
+    ).toBe(
+      "lens=want&start=2026-12-01T00%3A00%3A00.000Z&end=2026-12-04T00%3A00%3A00.000Z",
+    );
     expect(
       topicsTabSearch(
         "want",
-        "?start=2026-12-07T00:00:00.000Z&end=2026-12-08T00:00:00.000Z",
+        "?start=2026-12-07T10:00:00.000Z&end=2026-12-08T10:00:00.000Z",
+        Date.parse("2026-12-08T09:30:00Z"),
       ),
     ).toBe("lens=want&days=1");
     expect(topicsTabSearch("want", "?start=bad&end=2026-12-08")).toBe(
       "lens=want",
     );
+  });
+
+  it("calls a voice project's units calls, an agent's runs, and others sessions", () => {
+    expect(projectUnitWord("voice", "simulator")).toBe("call");
+    expect(projectUnitWord(null, "simulator")).toBe("call");
+    expect(projectUnitWord("agent", "observe")).toBe("run");
+    expect(projectUnitWord("chat", "observe")).toBe("session");
+    expect(projectUnitWord(undefined, undefined)).toBe("session");
   });
 
   it("names each kind the server gives", () => {

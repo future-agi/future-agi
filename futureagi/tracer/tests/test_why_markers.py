@@ -623,6 +623,11 @@ def test_a_marker_needs_a_time_in_range_a_name_and_text_metadata(
         )
         assert response.status_code == status.HTTP_400_BAD_REQUEST, bad
     assert not _rows(observe_project).exists()
+    # A name too long says its limit once.
+    response = client.post(MARKERS, {**body, "name": "x" * 129}, format="json")
+    message = response.json()["message"]
+    assert message.count("128") == 1, message
+    assert "Must be at most 128 characters." in message
 
 
 def test_the_list_shows_a_projects_hundred_newest_live_markers(
@@ -972,7 +977,12 @@ def test_only_markers_inside_the_window_are_events(
     start, end = _window()
     _marker(observe_project, name="before", at=start - timedelta(seconds=1))
     later = _marker(observe_project, name="v2", at=start + timedelta(hours=5))
-    first = _marker(observe_project, name="v1", at=start)
+    first = _marker(
+        observe_project,
+        name="v1",
+        at=start,
+        metadata={"url": "https://ci.example.com/v1", "commit": "abc123"},
+    )
     _marker(observe_project, name="at-end", at=end)
     _marker(observe_project, name="removed", at=start + timedelta(hours=2)).delete()
     other = _project_in(organization, workspace, "Another project")
@@ -991,13 +1001,25 @@ def test_only_markers_inside_the_window_are_events(
         "origin": agent.FROM_MARKERS,
         "ref": str(first.id),
         "diff": None,
+        # What CI sent with the marker, for the release's notes and link.
+        "metadata": {"url": "https://ci.example.com/v1", "commit": "abc123"},
+        # Marked by hand ("ui"); one CI sent reads "api", the page's "sent
+        # from CI".
+        "sent": SOURCE_UI,
     }
+    # A marker sent with nothing more carries no notes.
+    assert found[1]["metadata"] == {}
+    sent = _marker(
+        observe_project, name="v3", at=start + timedelta(hours=6), source=SOURCE_API
+    )
+    found = agent.collect(observe_project, start, end, None)[1]
+    assert next(e for e in found if e["ref"] == str(sent.id))["sent"] == SOURCE_API
 
     result = events.collect(observe_project, start, end, run=lambda *_: [])
     states = {row["source"]: row for row in result["sources"]}
     assert states["agent"]["state"] == lanes.CONNECTED
     assert states["agent"]["origin"] == agent.FROM_MARKERS
-    assert [event["label"] for event in result["events"]] == ["v1", "v2"]
+    assert [event["label"] for event in result["events"]] == ["v1", "v2", "v3"]
 
 
 def test_too_many_markers_in_the_window_make_the_lane_unavailable(

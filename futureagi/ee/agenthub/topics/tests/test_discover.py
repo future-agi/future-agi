@@ -11,6 +11,7 @@ import json
 import re
 import zlib
 from datetime import UTC, datetime
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -20,7 +21,7 @@ from ee.agenthub.insights.facets import OUTCOMES
 from ee.agenthub.insights.llm import InsightModelError, InsightModelSetupError
 from ee.agenthub.insights.tests import seeded_support as seed
 from ee.agenthub.insights.units import UnitText
-from ee.agenthub.topics import discover, summarise
+from ee.agenthub.topics import design, discover, summarise
 from tracer.services import instant_eval_rows as rows
 
 pytestmark = pytest.mark.unit
@@ -94,7 +95,9 @@ def _failed(i: int) -> bool:
 def _content(i: int) -> str:
     agent = REFUSAL if _failed(i) else "All done for you."
     return (
-        f"[Turn 1] User: Please help me {WANTS[i % 4]} (case {i}).\nAssistant: {agent}"
+        f"[Turn 1] User: Please help me {WANTS[i % 4]} (case {i}).\n"
+        f"Assistant: {agent}\n\n"
+        f"[Turn 2] User: I am {FEELS[i % 3]}.\nAssistant: Noted."
     )
 
 
@@ -128,6 +131,8 @@ def _reply(i: int) -> dict:
         "signals": {},
         "no_tool": False,
         "silent_failure": False,
+        "feeling": ("satisfied", "frustrated", "confused")[i % 3],
+        "feeling_quote": f"I am {FEELS[i % 3]}.",
     }
 
 
@@ -199,6 +204,8 @@ class World:
         self.cutoff = None
         self.cutoff_asked = []
         self.arrival = lambda i: None
+        # Sessions whose full content the loader could not read.
+        self.unavailable: set[int] = set()
         monkeypatch.setattr(rows, "count_population", self.count_population)
         monkeypatch.setattr(rows, "pick_rows", self.pick_rows)
         monkeypatch.setattr(discover, "_organization_id", self.organization_id)
@@ -214,6 +221,9 @@ class World:
             monkeypatch.setattr(units, "_user_labels", lambda ids: {})
         monkeypatch.setattr(summarise, "chat_json", self.summarise_reply)
         monkeypatch.setattr(clustering, "chat_json", _clustering_reply)
+        # Topics are not designed here but grouped by their vectors, as when
+        # the model can't take the whole sample (``test_design`` covers it).
+        monkeypatch.setattr(design, "chat_json", self.no_model)
         monkeypatch.setattr(clustering, "vectorise", self.never)
         monkeypatch.setattr(eval_clustering, "embed_texts", self.embed_texts)
         if serving is not None:
@@ -222,6 +232,10 @@ class World:
     @staticmethod
     def never(*args, **kwargs):
         raise AssertionError("TF-IDF vectorising was used")
+
+    @staticmethod
+    def no_model(*args, **kwargs):
+        raise InsightModelError("The model could not be used", unavailable=True)
 
     def count_population(self, project_id, unit, filters, **kwargs):
         self.counted.append((project_id, unit, copy.deepcopy(filters)))
@@ -246,7 +260,9 @@ class World:
         self.load_options.append(kwargs)
         # Handed back out of order: the sample's order is what counts.
         return {
-            sid: UnitText(
+            sid: UnitText(unit_id=sid, content_unavailable=True)
+            if int(sid[1:]) in self.unavailable
+            else UnitText(
                 unit_id=sid,
                 session_id=sid,
                 content=_content(int(sid[1:])),
@@ -333,6 +349,18 @@ class TestTopicsPerLens:
         assert set(lenses) == {"want", "short", "feel", "c_plan"}
         assert lenses == sorted(lenses, key=["want", "short", "feel", "c_plan"].index)
 
+    def test_the_result_says_how_its_sample_was_read(self, world, monkeypatch):
+        from ee.agenthub.topics import basic
+
+        def read(text, lenses, **_):
+            return basic.basic_reading(text, lenses), "basic"
+
+        assert _run(sample_size=16)["reading_mode"] == "model"
+        # The models refuse this install, found out by the read itself: each
+        # unit is left to Basic reading, with no error.
+        monkeypatch.setattr(discover, "_reader", lambda: read)
+        assert _run(sample_size=16)["reading_mode"] == "basic"
+
     def test_what_users_want_is_organised_under_top_level_topics(self, world):
         want = _lens(_run(), "want")
 
@@ -366,7 +394,8 @@ class TestTopicsPerLens:
             if i != 1:
                 return _reply(i)
             # A refusal reading, quoting text this session does not hold.
-            out = {**_reply(5), "lenses": _reply(1)["lenses"]}
+            own = {k: _reply(1)[k] for k in ("lenses", "feeling", "feeling_quote")}
+            out = {**_reply(5), **own}
             out["lenses"]["short"] = {
                 "answer": f"Agent {SHORTS[0]} when asked (case 1)",
                 "label": SHORTS[0].capitalize(),
@@ -459,7 +488,7 @@ class TestTopicsPerLens:
         language = "Write every name and description in German."
         assert contexts
         assert all(c.startswith("Agent: A parcel helper\n") for c in contexts)
-        assert all(c.endswith(language) for c in contexts)
+        assert all(f"\n{language}\n" in c for c in contexts)
         assert any(
             "Report question: What are users trying to do?" in c for c in contexts
         )
@@ -524,9 +553,17 @@ class TestRedactedText:
             # values, and the cuts are still clear of them.
             monkeypatch.setattr(pii_scrubber, "find_pii", presidio)
         lead = "Please help me track an order (case 0)."
-        ask = _straddling(lead, CARD, units.TURN_CHARS - 1)
-        field_end = units.STEP_CHARS - 1 - len('{"note": "')
-        order = {"note": _straddling("Order details:", EMAIL, field_end)}
+        # A message longer than the whole budget is cut in its middle, here
+        # after 2,000 characters and before its last 1,000.
+        monkeypatch.setattr(units, "_message_limit", lambda *_: 3000)
+        rest = (f"{CARD} " + "ccc ddd " * 200)[:1008] + "."
+        ask = " ".join(
+            [_straddling(lead, CARD, 2000), *["aaa bbb"] * 3000, rest],
+        )
+        assert len(ask) > units.SESSION_CHARS
+        field_end = units.TIGHT_STEP_CHARS - len('{"note": "')
+        details = _straddling("Order details:", EMAIL, field_end)
+        order = {"note": details + " ccc ddd" * 20}
         image = "data:image/png;base64," + "A" * 900
         head = json.dumps({"img": image, "note": ""})[:-2]
         read_end = units.STEP_READ_CHARS - len(head)
@@ -536,15 +573,16 @@ class TestRedactedText:
         reader = seed.FakeReader({"s000": [turn]})
         world = World(monkeypatch, reader=reader)
         read = next(step for step in reader.steps if step["name"] == "read_card")
-        # A cut falls inside each value: the turn's, a tool field's, and the
-        # end of what was read of a longer field.
+        # A cut falls inside each value: the turn's two, a tool field's, and
+        # the end of what was read of a longer field.
         assert len(read["output"]) < read["output_chars"]
-        for text, cut, value in [
-            (ask, units.TURN_CHARS - 1, CARD),
-            (json.dumps(order), units.STEP_CHARS - 1, EMAIL),
-            (json.dumps(card), len(read["output"]), CARD),
+        for at, cut, value in [
+            (ask.index(CARD), 2000, CARD),
+            (ask.rindex(CARD), len(ask) - 1000, CARD),
+            (json.dumps(order).index(EMAIL), units.TIGHT_STEP_CHARS, EMAIL),
+            (json.dumps(card).index(CARD), len(read["output"]), CARD),
         ]:
-            assert text.index(value) < cut < text.index(value) + len(value)
+            assert at < cut < at + len(value)
 
         _run(lenses=[LENSES[3]], sample_size=1, redact_pii=True)
 
@@ -554,7 +592,8 @@ class TestRedactedText:
         assert f"[Turn 1] User: {lead}" in prompt
         assert 'Tool lookup_order {} -> {"note": "Order details:' in prompt
         assert f'Tool read_card {{}} -> {{"img": "{units.IMAGE_NOTE}' in prompt
-        assert "4111" not in prompt
+        assert len(units.CUT_NOTE.findall(prompt.split("</content>")[0])) == 3
+        assert "4111" not in prompt and "1111" not in prompt
         assert "jane.doe" not in prompt
 
 
@@ -820,6 +859,36 @@ class TestRetention:
         kept = set(_all_ids()[150:])
         for topic in result["topics"]:
             assert set(topic["session_ids"]) <= kept
+
+    def test_a_session_whose_content_cannot_be_read_is_counted_not_expired(
+        self, world, monkeypatch
+    ):
+        logged: list[tuple[str, dict]] = []
+        monkeypatch.setattr(
+            discover,
+            "logger",
+            SimpleNamespace(
+                info=lambda event, **fields: logged.append((event, fields)),
+                warning=lambda event, **fields: None,
+            ),
+        )
+        world.cutoff = CUTOFF
+        world.arrival = lambda i: END
+        # Lost or corrupt deduplicated items: no text and no arrival.
+        world.unavailable = set(range(10))
+
+        result = _run()
+
+        assert sorted(world.prompts) == list(range(10, 500))
+        assert result["summarised"] == 490
+        [fields] = [f for event, f in logged if event == "topics_discovered"]
+        # Why the sample fell out of summarised, by count and reason.
+        assert fields["sampled"] == 500
+        assert fields["content_unavailable"] == 10
+        assert fields["expired"] == 0
+        assert fields["not_loaded"] == 0 and fields["no_text"] == 0
+        assert fields["summarised"] == 490
+        assert not any("case" in repr(f) for _, f in logged)
 
     def test_without_a_retention_limit_an_unknown_arrival_is_read(self, world):
         result = _run()

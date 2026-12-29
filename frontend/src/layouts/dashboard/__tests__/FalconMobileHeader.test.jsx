@@ -70,7 +70,7 @@ vi.mock("../nav-vertical", () => ({ default: () => null }));
 vi.mock("../nav-mini", () => ({ default: () => null }));
 vi.mock("../nav-horizontal", () => ({ default: () => null }));
 vi.mock("src/components/two-factor-enforcement/TwoFactorBanner", () => ({
-  default: () => null,
+  default: () => <div data-testid="two-factor-notice" />,
 }));
 vi.mock("src/components/no-workspace-access/NoWorkspaceAccessBanner", () => ({
   default: () => null,
@@ -154,4 +154,20 @@ describe("Phone-width Chat launcher in mobile header", () => {
     mountAt("/dashboard/evaluations");
     expect(screen.queryByTestId("falcon-mobile-header-btn")).toBeNull();
   });
+});
+
+// The main region is as tall as the window under the bar, and only it scrolls:
+// a notice above it pushed the end of every page out of reach.
+describe("The two-factor notice", () => {
+  afterEach(cleanup);
+
+  it.each(["/dashboard/evaluations", "/dashboard/settings/profile-settings"])(
+    "scrolls with the page on %s",
+    (path) => {
+      mountAt(path);
+      const main = screen.getByRole("main");
+      expect(within(main).getByTestId("two-factor-notice")).toBeVisible();
+      expect(screen.getAllByTestId("two-factor-notice")).toHaveLength(1);
+    },
+  );
 });

@@ -8,7 +8,7 @@ import { ENV_SHAPE, ENV_STATE_SHAPE } from "../../workspace/overview/overview.co
 import WorkspacePanels from "../../workspace/WorkspacePanels";
 import { gapsByTab, counts as countsFor } from "../../workspace/helpers/workspaceGaps";
 import { DERIVING_LABEL, BUILDING_TABS } from "../build.constants";
-import { pipelineStatus } from "../buildPipeline.constants";
+import { buildFailureHeadline, pipelineStatus } from "../buildPipeline.constants";
 import DerivingAnimation from "./DerivingAnimation";
 import PipelineChecks from "./PipelineChecks";
 import { DESIGN_STEPS, designProgress } from "src/pages/dashboard/harness/harnessShared";
@@ -118,7 +118,9 @@ export default function BuildingPane({
         <DerivingAnimation
           label={
             failure
-              ? (failure.canceled ? DERIVING_LABEL.canceled : DERIVING_LABEL.failed)
+              ? failure.canceled
+                ? DERIVING_LABEL.canceled
+                : buildFailureHeadline(failure, timeline, DERIVING_LABEL.failed)
               : workingLabel
           }
           source={source}

@@ -42,7 +42,7 @@ SETUP_SECRET_NAMES = (
     "PEERDB_UI_PASSWORD", "PEERDB_UI_NEXTAUTH_SECRET",
     "PROPERTY_CATALOG_API_PASSWORD",
     "PROPERTY_CATALOG_CONSUMER_PASSWORD", "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GOOGLE_API_KEY",
-    "INTEGRATION_ENCRYPTION_KEY", "EE_LICENSE_KEY", "RECAPTCHA_SECRET_KEY", "MAILGUN_API_KEY",
+    "INTEGRATION_ENCRYPTION_KEY", "GATEWAY_POOL_MASTER_KEY", "EE_LICENSE_KEY", "RECAPTCHA_SECRET_KEY", "MAILGUN_API_KEY",
     "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "FUTURE_AGI_CLOUD_API_KEY",
     "GOOGLE_APPLICATION_CREDENTIALS", "CODE_EXECUTOR_API_TOKEN", "FI_COLLECTOR_ADMIN_TOKEN",
 )
@@ -540,7 +540,9 @@ class Installation:
         try:
             compose = self.production and list(args[: len(self.compose)]) == self.compose
             context = (
-                admin_environment(self.env_file, env) if compose else nullcontext(env)
+                admin_environment(self.env_file, env, installed=True)
+                if compose
+                else nullcontext(env)
             )
             with context as selected:
                 # The projection directory of this call, for config() (see stable_config).
@@ -982,6 +984,8 @@ class Installation:
                 "started_at": state.get("StartedAt", ""),
                 "command": [*((record.get("Config") or {}).get("Entrypoint") or []),
                             *((record.get("Config") or {}).get("Cmd") or [])],
+                # Configured port bindings, as `docker inspect` gives them (host_binds reads them).
+                "published": (record.get("HostConfig") or {}).get("PortBindings") or {},
             }
             if labels.get("com.docker.compose.oneoff") == "True":
                 container["oneoff"] = True

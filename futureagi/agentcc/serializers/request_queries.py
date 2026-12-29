@@ -32,6 +32,10 @@ class GatewayOverviewQuerySerializer(serializers.Serializer):
     end = serializers.DateTimeField(required=False)
     granularity = serializers.CharField(required=False)
     api_key_id = _api_key_id_field()
+    cache_savings = serializers.BooleanField(
+        required=False,
+        help_text="Answer only what the answers served from the cache had cost, without the other figures.",
+    )
 
 
 class _StatusCodeListField(serializers.CharField):
@@ -89,6 +93,31 @@ class GatewayRequestLogQuerySerializer(GatewayRequestLogStatusQuerySerializer):
             )
         return value
 
+    error_category = serializers.CharField(
+        required=False,
+        help_text=(
+            "Comma-separated error categories (denied, budget, rate_limit, provider)."
+        ),
+    )
+    credential_type = serializers.CharField(
+        required=False, help_text="Comma-separated credential types (managed, byok)."
+    )
+    agent_id = serializers.CharField(
+        required=False, help_text="Comma-separated agent ids."
+    )
+    run_id = serializers.CharField(
+        required=False, help_text="Comma-separated agent run ids."
+    )
+    step = serializers.CharField(
+        required=False, help_text="Comma-separated agent steps."
+    )
+    policy_variant = serializers.CharField(
+        required=False,
+        help_text="Comma-separated routing policy variants (stable, candidate).",
+    )
+    env = serializers.CharField(
+        required=False, help_text="Comma-separated agent environments."
+    )
     request_id = serializers.CharField(required=False, allow_blank=True)
     model = serializers.CharField(
         required=False, help_text="Comma-separated model names."

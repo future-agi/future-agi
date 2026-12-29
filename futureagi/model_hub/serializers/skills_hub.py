@@ -403,6 +403,10 @@ class SkillLibraryQuery(LibraryQuery):
         return attrs
 
 
+class SkillLibrarySearchRequest(SkillLibraryQuery):
+    """POST /model-hub/skills/search/ body: the library query with typed text."""
+
+
 class SelectorQuery(HubSerializer):
     label = s.CharField(required=False)  # type: ignore[assignment]  # DRF removes field declarations.
     version = s.IntegerField(min_value=1, required=False)

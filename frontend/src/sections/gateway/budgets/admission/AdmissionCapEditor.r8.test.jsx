@@ -12,6 +12,7 @@ vi.mock("src/utils/axios", () => ({
   default: { get, post },
   endpoints: {
     gateway: {
+      updateConfig: (id) => `/agentcc/gateways/${id}/update-config/`,
       orgConfig: {
         active: "/agentcc/org-configs/active/",
         create: "/agentcc/org-configs/",
@@ -54,7 +55,7 @@ beforeEach(() => {
 function panel() {
   return render(
     <QueryClientProvider client={queryClient}>
-      <AdmissionCapEditor />
+      <AdmissionCapEditor gatewayId="gw-1" />
     </QueryClientProvider>,
   );
 }
@@ -66,7 +67,7 @@ describe("admission policy panel error state", () => {
     panel();
     const error = await screen.findByTestId("admission-error");
     expect(error).toHaveTextContent(
-      "Couldn't load the admission policy for this organization.",
+      "Couldn't load the admission policy. Check the selected organization",
     );
     expect(error.textContent).not.toMatch(/mismatch|Policy could not/i);
     expect(
@@ -94,7 +95,7 @@ describe("admission policy panel error state", () => {
     panel();
     const error = await screen.findByTestId("admission-error");
     expect(error).toHaveTextContent(
-      "Couldn't load the admission policy for this organization.",
+      "Couldn't load the admission policy. Check the selected organization",
     );
     expect(error.textContent).not.toMatch(/upstream_unavailable/);
     expect(

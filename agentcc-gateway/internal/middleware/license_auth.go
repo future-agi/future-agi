@@ -28,6 +28,11 @@ import (
 type licenseAuthContextKey struct{}
 type licenseClaimsContextKey struct{}
 
+// withLicenseClaims returns ctx for a request of the license claims.
+func withLicenseClaims(ctx context.Context, claims *licenseClaims) context.Context {
+	return withProviderCaller(context.WithValue(ctx, licenseClaimsContextKey{}, claims))
+}
+
 type licenseClaims struct {
 	Type                 string   `json:"typ"`
 	Issuer               string   `json:"iss"`
@@ -77,7 +82,7 @@ func LicenseAuth(cfg config.LicenseAuthConfig, store *redisstate.LicenseStore, k
 				return
 			}
 			if len(keys) == 0 {
-				models.WriteError(w, models.ErrServiceUnavailable("license verification unavailable"))
+				writeKeyError(w, r, models.ErrServiceUnavailable("license verification unavailable"))
 				return
 			}
 
@@ -100,7 +105,7 @@ func LicenseAuth(cfg config.LicenseAuthConfig, store *redisstate.LicenseStore, k
 			}
 			if rawToken == "" {
 				if isManagedEndpoint(r) {
-					models.WriteError(w, models.ErrUnauthorized("Missing managed service token"))
+					writeKeyError(w, r, models.ErrUnauthorized("Missing managed service token"))
 					return
 				}
 				next.ServeHTTP(w, r)
@@ -112,7 +117,7 @@ func LicenseAuth(cfg config.LicenseAuthConfig, store *redisstate.LicenseStore, k
 			// the pipeline auth plugin.
 			if !looksLikeJWT(rawToken) {
 				if isManagedEndpoint(r) && !allowNonJWT {
-					models.WriteError(w, models.ErrUnauthorized("Invalid or missing managed service token"))
+					writeKeyError(w, r, models.ErrUnauthorized("Invalid or missing managed service token"))
 					return
 				}
 				next.ServeHTTP(w, r)
@@ -121,18 +126,18 @@ func LicenseAuth(cfg config.LicenseAuthConfig, store *redisstate.LicenseStore, k
 
 			claims, err := verifyLicenseToken(rawToken, keys, cfg)
 			if err != nil {
-				models.WriteError(w, models.ErrUnauthorized("Invalid managed service token"))
+				writeKeyError(w, r, models.ErrUnauthorized("Invalid managed service token"))
 				return
 			}
 
 			if err := authorizeManagedRequest(r, claims); err != nil {
-				models.WriteError(w, models.ErrForbidden(err.Error()))
+				writeKeyError(w, r, models.ErrForbidden(err.Error()))
 				return
 			}
 
 			resv, apiErr := authorizeRuntimeState(claims, cfg, store)
 			if apiErr != nil {
-				models.WriteError(w, apiErr)
+				writeKeyError(w, r, apiErr)
 				return
 			}
 
@@ -148,8 +153,8 @@ func LicenseAuth(cfg config.LicenseAuthConfig, store *redisstate.LicenseStore, k
 				}
 			}()
 
-			ctx := context.WithValue(r.Context(), licenseAuthContextKey{}, true)
-			ctx = context.WithValue(ctx, licenseClaimsContextKey{}, claims)
+			ctx := context.WithValue(WithBodyAlreadyRead(r.Context()), licenseAuthContextKey{}, true)
+			ctx = withLicenseClaims(ctx, claims)
 
 			meter := &usageMeterResponseWriter{ResponseWriter: w}
 			next.ServeHTTP(meter, r.WithContext(ctx))
@@ -259,9 +264,11 @@ func (w *usageMeterResponseWriter) Write(b []byte) (int, error) {
 }
 
 func (w *usageMeterResponseWriter) Flush() {
-	if flusher, ok := w.ResponseWriter.(http.Flusher); ok {
-		flusher.Flush()
-	}
+	_ = w.FlushError()
+}
+
+func (w *usageMeterResponseWriter) FlushError() error {
+	return http.NewResponseController(w.ResponseWriter).Flush()
 }
 
 func IsLicenseAuthorized(ctx context.Context) bool {

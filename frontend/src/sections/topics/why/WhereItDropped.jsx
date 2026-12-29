@@ -1,8 +1,16 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useId, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import PropTypes from "prop-types";
 import { enqueueSnackbar } from "notistack";
-import { Box, Button, Stack, Tooltip, Typography } from "@mui/material";
+import {
+  Box,
+  Button,
+  Menu,
+  MenuItem,
+  Stack,
+  Tooltip,
+  Typography,
+} from "@mui/material";
 import ContentSkeleton from "src/components/content-skeleton";
 import Iconify from "src/components/iconify";
 import Section from "src/components/section";
@@ -17,6 +25,7 @@ import {
   formatWhen,
   isAccessRefusal,
   isFinalError,
+  keptWhereModel,
   ownSplitKeys,
   pickedWhereModel,
   segmentWord,
@@ -29,9 +38,10 @@ import {
 // Where in the traffic the change sits: the saved split by service, its
 // answer in numbers ("checkout −37 · overall −31", or "Even across
 // services"), and up to four rows, each a dumbbell on one shared scale
-// (hollow dot before, filled dot after) and the row's change. Only the
-// worst row of an uneven split carries colour. The full name, the before
-// and after values and the counts sit in each row's tooltip; each row is
+// (hollow dot before, filled dot after, as the line above them says) and the
+// row's change. Only the worst row of an uneven split carries colour. The
+// full name, the before and after values and the counts sit in each row's
+// tooltip; each row is
 // named by its value and its change, for the keyboard and screen readers.
 // "Split by: Auto" on the right picks another key: the page reads that
 // split once, over the same windows, and draws it instead; Auto goes back
@@ -95,15 +105,44 @@ function rowTip(row, unit) {
   return [row.label, values, n, range].filter(Boolean).join(" · ");
 }
 
+// The two dots: hollow before, filled after.
+const DOT_SX = { width: DOT, height: DOT, borderRadius: "50%" };
+const hollow = (color) => ({
+  ...DOT_SX,
+  border: "1.5px solid",
+  borderColor: color,
+  bgcolor: "background.paper",
+});
+const filled = (color) => ({ ...DOT_SX, bgcolor: color });
+
+/** What the dots of the rows below it are. */
+function DotLegend() {
+  return (
+    <Stack
+      direction="row"
+      gap={1.5}
+      data-testid="why-where-legend"
+      sx={{ mb: 0.5, color: "text.secondary" }}
+    >
+      {[
+        ["Before", hollow],
+        ["After", filled],
+      ].map(([name, dot]) => (
+        <Stack key={name} direction="row" alignItems="center" gap={0.5}>
+          <Box aria-hidden sx={dot("text.secondary")} />
+          <Typography variant="s3">{name}</Typography>
+        </Stack>
+      ))}
+    </Stack>
+  );
+}
+
 function Dumbbell({ row, x, color }) {
-  const dot = (value) => ({
+  const at = (value) => ({
     position: "absolute",
     top: 1,
     left: `${x(value)}%`,
     transform: "translateX(-50%)",
-    width: DOT,
-    height: DOT,
-    borderRadius: "50%",
   });
   const both = row.before !== null && row.after !== null;
   const from = both ? Math.min(x(row.before), x(row.after)) : 0;
@@ -126,16 +165,11 @@ function Dumbbell({ row, x, color }) {
         />
       )}
       {row.before !== null && (
-        <Box
-          sx={{
-            ...dot(row.before),
-            border: "1.5px solid",
-            borderColor: color,
-            bgcolor: "background.paper",
-          }}
-        />
+        <Box sx={{ ...at(row.before), ...hollow(color) }} />
       )}
-      {row.after !== null && <Box sx={{ ...dot(row.after), bgcolor: color }} />}
+      {row.after !== null && (
+        <Box sx={{ ...at(row.after), ...filled(color) }} />
+      )}
     </Box>
   );
 }
@@ -180,12 +214,15 @@ Shell.propTypes = {
 function Rows({ model, request = null }) {
   const x = scaleOf(model.rows, model.unit);
   if (!x || !model.rows.length) return null;
-  return (
+  const list = (
     <Stack role="list" aria-label={model.title}>
       {model.rows.map((row) => {
         // The worst row's colour is its own change, read for the metric: the
         // row that moved most can have risen while the whole number dropped.
-        const hot = hotColor(changeIsWorse(request, row.change));
+        // A gap that is no real change has none, and its figures are grey.
+        const hot = model.grey
+          ? "text.secondary"
+          : hotColor(changeIsWorse(request, row.change));
         const color = row.worst ? hot : "text.secondary";
         return (
           <Tooltip
@@ -231,7 +268,7 @@ function Rows({ model, request = null }) {
                   textAlign: "right",
                   fontVariantNumeric: "tabular-nums",
                   fontWeight: row.worst ? 500 : 400,
-                  color: row.worst ? hot : "text.primary",
+                  color: row.worst || model.grey ? hot : "text.primary",
                 }}
               >
                 {row.changeText}
@@ -242,6 +279,12 @@ function Rows({ model, request = null }) {
       })}
     </Stack>
   );
+  return (
+    <>
+      <DotLegend />
+      {list}
+    </>
+  );
 }
 
 Rows.propTypes = {
@@ -249,6 +292,7 @@ Rows.propTypes = {
     title: PropTypes.string.isRequired,
     rows: PropTypes.array.isRequired,
     unit: PropTypes.string,
+    grey: PropTypes.bool,
   }).isRequired,
   /** The explanation's request, whose metric says which way is worse. */
   request: PropTypes.object,
@@ -330,12 +374,144 @@ function pickedView({ query, explanation, pick }) {
   };
 }
 
+// "Split by: Auto ▾" over the splits the run itself kept (a topic's
+// explanation: its attributes, scored by how unevenly the change sits
+// across them). Picking one draws it from the snapshot, with no read;
+// picking the one drawn says so.
+function KeptSplitPicker({ options, auto, value, onPick }) {
+  const [anchorEl, setAnchorEl] = useState(null);
+  const menuId = useId();
+  const shown = value ?? auto;
+  const choose = (key) => {
+    setAnchorEl(null);
+    if (key === shown) {
+      enqueueSnackbar(`Already split by ${segmentWord(key)}`, {
+        variant: "info",
+      });
+      return;
+    }
+    onPick(key === auto ? null : key);
+  };
+  return (
+    <>
+      <Tooltip title={`Auto: by ${segmentWord(auto)}`} describeChild>
+        <Button
+          size="small"
+          color="inherit"
+          aria-haspopup="menu"
+          aria-controls={anchorEl ? menuId : undefined}
+          aria-expanded={Boolean(anchorEl)}
+          data-testid="why-where-kept-picker"
+          endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={13} />}
+          onClick={(event) => setAnchorEl(event.currentTarget)}
+        >
+          {`Split by: ${value ? segmentWord(value) : "Auto"}`}
+        </Button>
+      </Tooltip>
+      <Menu
+        id={menuId}
+        anchorEl={anchorEl}
+        open={Boolean(anchorEl)}
+        onClose={() => setAnchorEl(null)}
+        MenuListProps={{ dense: true }}
+      >
+        {options.map((key) => (
+          <MenuItem
+            key={key}
+            selected={key === shown}
+            onClick={() => choose(key)}
+          >
+            {key === auto ? `Auto (${segmentWord(key)})` : segmentWord(key)}
+          </MenuItem>
+        ))}
+      </Menu>
+    </>
+  );
+}
+
+KeptSplitPicker.propTypes = {
+  options: PropTypes.arrayOf(PropTypes.string).isRequired,
+  auto: PropTypes.string.isRequired,
+  value: PropTypes.string,
+  onPick: PropTypes.func.isRequired,
+};
+
+// "3 more splits: even": the other attributes the run scored with no value
+// that stands out, so the reader knows they were looked at ("no clear gap"
+// where their values did not move alike either). As the design's line does,
+// it opens to name each one ("channel: even").
+function MoreEven({ count, names = [], word = "even" }) {
+  const [open, setOpen] = useState(false);
+  const listId = useId();
+  if (!count) return null;
+  const line = `${count} more split${count === 1 ? "" : "s"}: ${word}`;
+  if (!names.length) {
+    return (
+      <Typography
+        variant="s3"
+        component="p"
+        data-testid="why-where-more-even"
+        sx={{ color: "text.tertiary", mt: 1 }}
+      >
+        {line}
+      </Typography>
+    );
+  }
+  return (
+    <Box sx={{ mt: 1 }}>
+      <Button
+        size="small"
+        color="inherit"
+        aria-expanded={open}
+        aria-controls={listId}
+        onClick={() => setOpen((was) => !was)}
+        startIcon={
+          <Iconify
+            icon="solar:alt-arrow-down-linear"
+            width={13}
+            sx={{
+              transform: open ? "rotate(180deg)" : "none",
+              transition: "transform 0.15s",
+            }}
+          />
+        }
+        data-testid="why-where-more-even"
+        sx={{ color: "text.tertiary", px: 0.5 }}
+      >
+        {line}
+      </Button>
+      {open && (
+        <Box
+          component="ul"
+          id={listId}
+          data-testid="why-where-even-list"
+          sx={{ m: 0, mt: 0.5, pl: 3.5, color: "text.secondary" }}
+        >
+          {names.map((name) => (
+            <Typography key={name} component="li" variant="s3">
+              {name}: {word}
+            </Typography>
+          ))}
+        </Box>
+      )}
+    </Box>
+  );
+}
+
+MoreEven.propTypes = {
+  count: PropTypes.number,
+  names: PropTypes.arrayOf(PropTypes.string),
+  word: PropTypes.string,
+};
+
 // The section once there is a saved split to show. The picker stays in
 // place whatever is picked, so the focus returns to it after a pick.
 function WhereSection({ model, explanation, projectId }) {
   const queryClient = useQueryClient();
   // The key picked in "Split by", or null for Auto: the saved split.
   const [pick, setPick] = useState(null);
+  // A split the run kept, picked in the topic's "Split by".
+  const [kept, setKept] = useState(null);
   const pickable = Boolean(splitRequest(explanation, projectId, SERVICE_SPLIT));
   // Set once the project, or Insights, is refused to this person: nothing is
   // read again, and no split read before is kept or shown.
@@ -374,10 +550,27 @@ function WhereSection({ model, explanation, projectId }) {
   }
   // Whether the fork chart draws the leading change's comparison.
   const drawn = (forkChartModel(explanation?.result)?.forkLines ?? []).length;
+  // The key Auto stands for, listed once, as Auto: the saved one.
+  const drawnKey = model.key ?? null;
+  const rowless = model.rows.length === 0;
   const choose = (key) => {
     // The saved key is Auto only when its saved split has rows to show.
-    const saved = key === model.key && model.rows.length > 0;
-    if (key === null || saved) setPick(null);
+    const saved = key === model.key && !rowless;
+    const shown = pick ?? model.key;
+    const again = (key ?? model.key) === shown;
+    if (again && pick === null && rowless) {
+      // Auto again on a saved split with no rows: one that had no values
+      // says so, as nothing can redraw; one that could not be read is
+      // read again.
+      if (model.reason === "no_segments") {
+        enqueueSnackbar(model.answer, { variant: "info" });
+      } else setPick(model.key);
+    } else if (again) {
+      // Picking the split already drawn says so, as the topic's picker does.
+      enqueueSnackbar(`Already split by ${segmentWord(shown) || shown}`, {
+        variant: "info",
+      });
+    } else if (key === null || saved) setPick(null);
     else if (ownSplitKeys(explanation?.result).includes(key)) {
       // A split by the change's own attribute would only draw the change
       // again: the chart already does, when it draws its comparison.
@@ -392,8 +585,19 @@ function WhereSection({ model, explanation, projectId }) {
         projectId={projectId}
         value={pick}
         autoWord={model.by}
+        drawnKey={drawnKey}
         onPick={choose}
         onRefused={catalogRefused}
+      />
+    );
+  } else if (model.options?.length > 1) {
+    // The splits the run kept: picked from the snapshot, with no read.
+    actions = (
+      <KeptSplitPicker
+        options={model.options}
+        auto={model.key}
+        value={kept}
+        onPick={setKept}
       />
     );
   } else if (model.by) {
@@ -404,15 +608,31 @@ function WhereSection({ model, explanation, projectId }) {
       </Typography>
     );
   }
+  const keptModel = kept ? keptWhereModel(explanation?.result, kept) : null;
   // A picked split names its own title, from its own change; Auto names the
   // saved one's.
   const { title, answer, body } =
     pickable && pick !== null
       ? pickedView({ query, explanation, pick })
-      : {
-          answer: model.answer,
-          body: <Rows model={model} request={explanation?.request} />,
-        };
+      : keptModel
+        ? {
+            title: keptModel.title,
+            answer: keptModel.answer,
+            body: <Rows model={keptModel} request={explanation?.request} />,
+          }
+        : {
+            answer: model.answer,
+            body: (
+              <>
+                <Rows model={model} request={explanation?.request} />
+                <MoreEven
+                  count={model.moreEven}
+                  names={model.evenSplits}
+                  word={model.evenWord}
+                />
+              </>
+            ),
+          };
   return (
     <Shell title={title ?? model.title} answer={answer} actions={actions}>
       {body}

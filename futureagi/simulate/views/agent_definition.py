@@ -11,7 +11,7 @@ from drf_yasg.utils import swagger_auto_schema
 from pydantic import ValidationError as PydanticValidationError
 from rest_framework import serializers, status
 from rest_framework.decorators import action
-from rest_framework.exceptions import APIException, NotFound
+from rest_framework.exceptions import APIException, NotFound, PermissionDenied
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -19,6 +19,8 @@ from rest_framework.viewsets import ModelViewSet
 
 from accounts.authentication import viewer_denied
 from common.utils.page_limits import enforce_page_size
+from model_hub.utils.workspace_scope import request_organization
+from simulate.constants.agent_filters import AGENT_OPTIONS_VIEW
 from simulate.models import AgentDefinition, AgentVersion, HarnessAgentVersionRuntime
 from simulate.serializers.agent_definition import AgentDefinitionSerializer
 from simulate.serializers.harness_job import CONNECTOR_ALIASES
@@ -41,6 +43,7 @@ from simulate.serializers.response.agent_definition import (
     AgentDefinitionEditResponseSerializer,
     AgentDefinitionListPaginatedResponseSerializer,
     AgentDefinitionListResponseSerializer,
+    AgentDefinitionOptionResponseSerializer,
     AgentDefinitionResponseSerializer,
     AgentRunsResponseSerializer,
     FetchAssistantResponseSerializer,
@@ -74,6 +77,7 @@ from simulate.services.agent_overview import (
 )
 from simulate.services.agent_tracing_pr import agent_tracing_setup
 from simulate.services.agent_versions import (
+    connect_kind,
     connected_payload,
     document_prompt,
     endpoint_version,
@@ -81,7 +85,7 @@ from simulate.services.agent_versions import (
     store_provider_document,
 )
 from simulate.services.configured_agent import ensure_configured_document
-from simulate.services.connected_agent_config import is_chat_endpoint
+from simulate.services.connected_agent_config import chat_transport_of, is_chat_endpoint
 from simulate.services.harness_agent_changes import poll_interval_seconds
 from simulate.services.harness_agent_versions import (
     configured_prompt,
@@ -112,6 +116,7 @@ from simulate.services.provider_profile import (
 from simulate.services.types.agent_definition import ProviderCredentialsInput
 from simulate.services.voice_binding import CURRENT
 from simulate.services.voice_binding_writer import edit_binding, lock_request_agent
+from simulate.throttles import ChatEndpointCheckThrottle
 from simulate.utils.safe_errors import AgentOperation, unexpected_error_response
 from tfc.ee_stub import _ee_stub
 
@@ -262,19 +267,14 @@ def _endpoint_of(agent) -> tuple[str, str, str]:
 
 
 def _connected_kind(validated) -> str | None:
-    provider = _text(validated.get("provider"))
-    voice = validated.get("agent_type") == AgentDefinition.AgentTypeChoices.VOICE
-    if reads_at_connect(
-        provider, _text(validated.get("assistant_id")), _text(validated.get("api_key"))
-    ):
-        return "retell_chat" if provider == "retell" and not voice else provider
-    connector = configured_connector(validated)
+    connector = connect_kind(validated)
     if connector:
         return connector
     if is_chat_endpoint(
         validated.get("provider"),
         validated.get("agent_type"),
         validated.get("websocket_url"),
+        chat_transport_of(validated.get("chat_transport") or {}),
     ):
         return "http"
     return None
@@ -352,7 +352,7 @@ def _reconnected(agent, validated, user) -> Response:
     try:
         version = manual_version(agent, prompt=prompt, user=user)
     except HostedHarnessError as exc:
-        if exc.code == "prompt_in_source":
+        if exc.code in ("prompt_in_source", "managed_by_environment"):
             return _already_connected(
                 agent,
                 "This agent is already connected; its system prompt was left unchanged",
@@ -412,6 +412,7 @@ def _connect_version(request, agent, validated, connector, creds_input, document
             prompt=description,
             livekit_url=_text(validated.get("livekit_url")),
             model=_text(validated.get("model")),
+            chat_transport=validated.get("chat_transport") or None,
         ),
         secret_values=_connect_secrets(connector, validated) or None,
         trigger=HarnessAgentVersionRuntime.Trigger.CONNECT,
@@ -472,9 +473,7 @@ class AgentDefinitionView(APIView):
         """
         try:
             enforce_page_size(request.query_params.get("limit"))
-            user_organization = (
-                getattr(request, "organization", None) or request.user.organization
-            )
+            user_organization = request_organization(request)
 
             if not user_organization:
                 return self._gm.not_found("Organization not found for the user.")
@@ -484,6 +483,7 @@ class AgentDefinitionView(APIView):
             required_agent_id = validated.get("agent_definition_id", None)
 
             workspace = request_workspace(request)
+            options_only = validated.get("view") == AGENT_OPTIONS_VIEW
             agents = filter_agent_queryset(
                 limit_without_workspace(
                     AgentDefinition.objects.filter(
@@ -493,7 +493,14 @@ class AgentDefinitionView(APIView):
                 ),
                 validated,
                 workspace=workspace,
-            ).select_related("observability_provider__project", "production_project")
+            )
+            agents = (
+                agents.only("id", "agent_name")
+                if options_only
+                else agents.select_related(
+                    "observability_provider__project", "production_project"
+                )
+            )
             placeholder_ids = public_benchmark_placeholder_ids(
                 user_organization, workspace=workspace
             )
@@ -537,6 +544,10 @@ class AgentDefinitionView(APIView):
             paginator = ExtendedPageNumberPagination()
             result_page = paginator.paginate_queryset(agents, request)
 
+            if options_only:
+                return paginator.get_paginated_response(
+                    AgentDefinitionOptionResponseSerializer(result_page, many=True).data
+                )
             env_refs, _ = hydrate_agent_rows(result_page or [], workspace=workspace)
             serializer = AgentDefinitionListResponseSerializer(
                 result_page,
@@ -569,8 +580,11 @@ class AgentDefinitionView(APIView):
         try:
             agent_ids = request.validated_data["agent_ids"]
 
+            organization = request_organization(request)
+            if not organization:
+                return self._gm.not_found("Organization not found for the user.")
             updated_agents, updated_versions, skipped = delete_agents(
-                getattr(request, "organization", None) or request.user.organization,
+                organization,
                 agent_ids,
             )
 
@@ -620,11 +634,14 @@ class CreateAgentDefinitionView(APIView):
         assistant, or a LiveKit agent name and URL, already connected in the
         workspace answers its agent instead.
         """
+        if request.validated_data.get("check_connection"):
+            # Outside the create path's error handling, so a throttle refusal stays a 429.
+            return self._check_connection(request, request.validated_data)
         try:
             validated = request.validated_data
-            organization = (
-                getattr(request, "organization", None) or request.user.organization
-            )
+            organization = request_organization(request)
+            if not organization:
+                return self._gm.not_found("Organization not found for the user.")
             workspace = getattr(request, "workspace", None) or getattr(
                 request.user, "workspace", None
             )
@@ -683,8 +700,14 @@ class CreateAgentDefinitionView(APIView):
                         agent_type=validated["agent_type"],
                     )
                 if project_selection.has_any:
-                    _refuse_environment_owned(found, project_selection)
                     with transaction.atomic():
+                        lock_org_project_links(found.organization_id)
+                        if project_selection.project_id is not None:
+                            lock_project_row(
+                                found.organization_id, project_selection.project_id
+                            )
+                        found.refresh_from_db()
+                        _refuse_environment_owned(found, project_selection)
                         apply_production_project_selection(
                             agent_definition=found,
                             selection=project_selection,
@@ -805,6 +828,44 @@ class CreateAgentDefinitionView(APIView):
                 "Failed to create agent definition"
             )
 
+    def _check_connection(self, request, validated):
+        """Two turns against a chat endpoint before it is saved; nothing is stored. Each
+        check calls an outside URL from this worker, so it draws on a per-user and
+        per-organization budget, and every turn has a total deadline and a size cap."""
+        from simulate.services.chat_endpoint_check import check_chat_endpoint
+
+        chat_transport = validated.get("chat_transport") or {}
+        if _connected_kind(validated) != "http":
+            return self._gm.bad_request(
+                {"websocket_url": "Only a chat endpoint's connection can be checked"}
+            )
+        throttle = ChatEndpointCheckThrottle()
+        if not throttle.allow_request(request, self):
+            wait = throttle.wait() or 1
+            refusal = throttle.refusal(wait)
+            if refusal is not None:
+                raise refusal
+            self.throttled(request, wait)
+        config = {
+            "url": _text(validated.get("websocket_url")),
+            **(
+                {"model": _text(validated["model"])}
+                if _text(validated.get("model"))
+                else {}
+            ),
+            **chat_transport,
+        }
+        result = check_chat_endpoint(
+            config,
+            api_key=_text(validated.get("api_key")),
+            # What the hosted run sends as the target's system prompt.
+            system_prompt=_text(validated.get("description")),
+        )
+        return Response(
+            {"message": "Connection checked", "connection_check": result},
+            status=status.HTTP_200_OK,
+        )
+
     def _create_agent(
         self,
         request,
@@ -916,6 +977,9 @@ class AgentDefinitionDetailView(APIView):
         """
         try:
             workspace = request_workspace(request)
+            organization = request_organization(request)
+            if not organization:
+                return self._gm.not_found("Organization not found for the user.")
             agent = (
                 limit_without_workspace(AgentDefinition.objects.all(), request)
                 .select_related(
@@ -925,8 +989,7 @@ class AgentDefinitionDetailView(APIView):
                 )
                 .get(
                     id=agent_id,
-                    organization=getattr(request, "organization", None)
-                    or request.user.organization,
+                    organization=organization,
                     deleted=False,
                 )
             )
@@ -1029,11 +1092,13 @@ class AgentRunsView(APIView):
         reject_unknown_fields=True,
     )
     def get(self, request, agent_id, *args, **kwargs):
+        organization = request_organization(request)
+        if not organization:
+            return self._gm.not_found("Agent definition not found")
         agents = limit_without_workspace(AgentDefinition.objects.all(), request)
         agent = agents.filter(
             id=agent_id,
-            organization=getattr(request, "organization", None)
-            or request.user.organization,
+            organization=organization,
             deleted=False,
         ).first()
         if agent is None:
@@ -1074,9 +1139,11 @@ class AgentDefinitionOperationsViewSet(BaseModelViewSetMixinWithUserOrg, ModelVi
         return super().create(request, *args, **kwargs)
 
     def perform_create(self, serializer):
+        organization = request_organization(self.request)
+        if not organization:
+            raise PermissionDenied("Organization context is required.")
         serializer.save(
-            organization=getattr(self.request, "organization", None)
-            or self.request.user.organization,
+            organization=organization,
             workspace=getattr(self.request, "workspace", None)
             or getattr(self.request.user, "workspace", None),
         )
@@ -1159,10 +1226,13 @@ class AgentDefinitionOperationsViewSet(BaseModelViewSetMixinWithUserOrg, ModelVi
             prompt = ""
             name = ""
 
+            organization = request_organization(request)
+            if not organization:
+                return self._gm.not_found("Organization not found for the user.")
+
             if is_masked(api_key):
                 api_key = resolve_stored_api_key(
-                    organization=getattr(request, "organization", None)
-                    or request.user.organization,
+                    organization=organization,
                     workspace=getattr(request, "workspace", None),
                     agent_id=validated.get("agent_id"),
                     provider=provider,
@@ -1175,12 +1245,9 @@ class AgentDefinitionOperationsViewSet(BaseModelViewSetMixinWithUserOrg, ModelVi
             if provider == ProviderChoices.VAPI:
                 from tfc.ee_gating import EEFeature, check_ee_feature
 
-                org = (
-                    getattr(request, "organization", None) or request.user.organization
-                )
                 check_ee_feature(
                     EEFeature.VOICE_SIM,
-                    org_id=str(org.id) if org else None,
+                    org_id=str(organization.id),
                 )
                 vapi_service = VapiService(api_key=api_key)
                 assistant_json = vapi_service.get_assistant(assistant_id=assistant_id)
@@ -1323,9 +1390,9 @@ class EditAgentDefinitionView(APIView):
         try:
             validated = dict(request.validated_data)
             project_selection = extract_project_selection(validated, request.data)
-            request_org = (
-                getattr(request, "organization", None) or request.user.organization
-            )
+            request_org = request_organization(request)
+            if not request_org:
+                return self._gm.not_found("Organization not found for the user.")
             with transaction.atomic():
                 if (
                     project_selection.has_any
@@ -1505,10 +1572,12 @@ class DeleteAgentDefinitionView(APIView):
         Soft delete an agent definition.
         """
         try:
+            organization = request_organization(request)
+            if not organization:
+                return self._gm.not_found("Organization not found for the user.")
             agent = AgentDefinition.objects.get(
                 id=agent_id,
-                organization=getattr(request, "organization", None)
-                or request.user.organization,
+                organization=organization,
                 deleted=False,
             )
 

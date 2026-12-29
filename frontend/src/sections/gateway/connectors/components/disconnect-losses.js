@@ -2,7 +2,7 @@ import { isSignInServer } from "../catalog-model";
 
 export const ORG_REMOVAL_SCOPE = "This affects everyone in your organization.";
 export const FRESH_SETUP_REMINDER =
-  "This starts a fresh setup. If this app's setup was removed before, connecting it again does not restore old sign-ins or tool rules.";
+  "This starts a fresh setup. Sign-ins and tool rules from a removed setup are not restored.";
 
 export function reconnectSetupText({ signIn, key } = {}) {
   const prefix = "Connecting again starts a fresh setup.";
@@ -143,7 +143,7 @@ export function orgRemovalScope(app, { rawApp, ownRead, oauthSetup } = {}) {
   if (key) {
     const vendor = app.vendor?.name || app.name;
     examples.push(
-      `Future AGI removes the stored key. This does not revoke it at ${vendor}. To revoke it, use your ${vendor} account settings.`,
+      `Future AGI removes the stored key but doesn't revoke it. Revoke it in your ${vendor} account settings.`,
     );
   }
   return {

@@ -46,6 +46,7 @@ from simulate.services.test_executor import TestExecutor
 from simulate.utils.scenario_completeness import check_scenarios_incomplete
 from simulate.views.run_test import (
     _bounded_run_test_list_read,
+    _default_workspace_id,
     _run_test_read_queryset,
     _run_test_response_data,
 )
@@ -130,7 +131,10 @@ class PromptSimulationListCreateView(APIView):
                         ),
                         request,
                         organization=user_organization,
-                    )
+                    ),
+                    default_workspace_id=_default_workspace_id(
+                        request, user_organization
+                    ),
                 )
                 .annotate(last_run_at=Max("executions__created_at"))
                 .order_by("-created_at")
@@ -349,6 +353,7 @@ class PromptSimulationListCreateView(APIView):
                                     ),
                                     model=eval_config_data.get("model", None),
                                     eval_group=eval_group,
+                                    kb_id_id=eval_config_data.get("kb_id") or None,
                                 )
                             except EvalTemplate.DoesNotExist:
                                 continue
@@ -424,7 +429,10 @@ class PromptSimulationDetailView(APIView):
                         ),
                         request,
                         organization=user_organization,
-                    )
+                    ),
+                    default_workspace_id=_default_workspace_id(
+                        request, user_organization
+                    ),
                 ),
                 id=run_test_id,
             )
@@ -717,6 +725,9 @@ class ExecutePromptSimulationView(APIView):
                         "status": result["status"],
                         "total_scenarios": result["total_scenarios"],
                         "total_calls": result["total_calls"],
+                        "skipped_dataset_row_count": result.get(
+                            "skipped_dataset_row_count", 0
+                        ),
                         "scenario_ids": final_scenario_ids,
                     }
                 )

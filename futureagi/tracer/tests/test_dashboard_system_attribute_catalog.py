@@ -88,8 +88,9 @@ def _install_reader(monkeypatch, project_ids, *pages):
     monkeypatch.setattr(
         dashboard_view,
         "PropertyCatalogValueReader",
+        # No deleted span holds a value listed here.
         lambda **kwargs: PropertyCatalogValueReader(
-            SimpleNamespace(execute=execute), **kwargs
+            SimpleNamespace(execute=execute), trace_execute=lambda *_: [], **kwargs
         ),
     )
     monkeypatch.setattr(

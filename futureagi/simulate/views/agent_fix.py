@@ -42,6 +42,7 @@ from simulate.selectors.agent_fix_outside import (
     cases_readable,
     coding_agent_brief,
     epoch_cases,
+    fix_runs_for_verdict,
     hidden_launch_options,
     run_held_back,
 )
@@ -301,6 +302,21 @@ class AgentFixRunViewSet(viewsets.ViewSet):
         if same_reader and (reader := coding_agent_reader(request)) is not None:
             fix_runs = fix_runs.filter(request__outside_candidate__reader=reader)
         return fix_runs_for_read(fix_runs).select_related("environment").first()
+
+    def _fix_run_for_verdict(self, request, pk):
+        """Slim lookup for the verdict poll: enforces the same environment and reader
+        scope as ``_fix_run(..., same_reader=True)`` without loading spend, check runs,
+        or full Epoch annotations."""
+        try:
+            run_id = UUID(str(pk))
+        except (TypeError, ValueError):
+            return None
+        fix_runs = AgentFixRun.no_workspace_objects.filter(
+            id=run_id, environment__in=self._jobs(request)
+        )
+        if (reader := coding_agent_reader(request)) is not None:
+            fix_runs = fix_runs.filter(request__outside_candidate__reader=reader)
+        return fix_runs_for_verdict(fix_runs).first()
 
     def _hiding(self, request) -> dict:
         """How an Epoch read hides held-back cases for this caller. A person's session
@@ -616,7 +632,7 @@ class AgentFixRunViewSet(viewsets.ViewSet):
     def verdict(self, request, pk=None):
         """An outside attempt's verdict: each tier's status, the static and target tiers'
         detail, and its must-pass regressions, none on a held-back case."""
-        fix_run = self._fix_run(request, pk, same_reader=True)
+        fix_run = self._fix_run_for_verdict(request, pk)
         if fix_run is None:
             return _not_found()
         return Response(AgentFixAttemptVerdictSerializer(attempt_verdict(fix_run)).data)

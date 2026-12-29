@@ -100,6 +100,27 @@ describe("stepIssues", () => {
     ).toEqual([]);
   });
 
+  it("asks for the expected column the server requires, never an optional one", () => {
+    const issuesOf = (config) =>
+      evaluationIssues({ userEvalMetrics: [{ name: "BLEU", config }] });
+    expect(
+      issuesOf({ mapping: { hypothesis: "output", reference: null } }),
+    ).toEqual(["BLEU: choose a column for reference"]);
+    expect(issuesOf({ mapping: { reference: "c1" } })).toEqual([]);
+    expect(
+      issuesOf({
+        optional_keys: ["reference_answer"],
+        mapping: { output: "output", reference_answer: null },
+      }),
+    ).toEqual([]);
+    // Added from the list: the card doesn't know reference_answer is optional.
+    expect(
+      issuesOf({ mapping: { expected: "c1", reference_answer: null } }),
+    ).toEqual([]);
+    // Other inputs are the server's to check.
+    expect(issuesOf({ mapping: { input: null } })).toEqual([]);
+  });
+
   it("requires an evaluation and valid settings", () => {
     expect(evaluationIssues({ userEvalMetrics: [] })).toEqual([
       "Add at least one evaluation",

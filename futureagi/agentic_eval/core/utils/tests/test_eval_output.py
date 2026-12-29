@@ -188,14 +188,16 @@ class TestComputeChoicesFailure:
         assert result is False
 
     def test_multi_with_scores_mean_below_threshold(self):
+        choices = ["Passed", "Partial", "Failed"]
+        scores = {"Passed": 1.0, "Partial": 0.2, "Failed": 0.0}
         result = compute_choices_failure(
-            ["Passed", "Failed", "Failed"],
-            self.CHOICES,
-            self.SCORES,
+            ["Passed", "Partial", "Failed"],
+            choices,
+            scores,
             0.5,
             multi_choice=True,
         )
-        assert result is True  # (1+0+0)/3 = 0.333 < 0.5
+        assert result is True  # (1.0+0.2+0.0)/3 = 0.4 < 0.5
 
     def test_multi_with_scores_unknown_labels_skipped(self):
         result = compute_choices_failure(

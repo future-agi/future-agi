@@ -1,0 +1,94 @@
+eval_id: 236
+name: cost_efficiency
+display_name: "Cost Efficiency"
+description: Scores trace resource efficiency from token usage and tool call counts against configurable budgets.
+criteria: Measures how efficiently a run uses tokens and tool calls relative to target budgets.
+eval_tags:
+- Agent
+- Trace
+- Efficiency
+visible_ui: false
+permissions:
+  allow_edit: false
+  allow_copy: true
+output_type_normalized: percentage
+pass_threshold: 0.5
+config:
+  required_keys:
+  - output
+  output: score
+  eval_type_id: CustomCodeEval
+  config:
+    token_budget: 4000
+    tool_call_budget: 10
+  config_params_desc:
+    output: Trace metadata JSON object (or injected via _trace_data) with total_tokens and tool_calls.
+    token_budget: Target token budget for full efficiency score.
+    tool_call_budget: Target tool call count for full efficiency score.
+  code: |
+    def evaluate(input, output, expected, context, **kwargs):
+        import json
+
+        raw = kwargs.get("_trace_data")
+        if raw is None:
+            raw = output
+        if isinstance(raw, str):
+            text = raw.strip()
+            if not text:
+                raw = None
+            else:
+                try:
+                    raw = json.loads(text)
+                except (json.JSONDecodeError, ValueError) as exc:
+                    raise ValueError(f"Cannot parse trace metadata JSON: {exc}") from exc
+        if not isinstance(raw, dict):
+            return {
+                "score": None,
+                "status": "skipped",
+                "reason": "Skipped (N/A): no trace metadata provided",
+            }
+
+        tokens = raw.get("total_tokens")
+        if tokens is None:
+            prompt_t = raw.get("prompt_tokens")
+            comp_t = raw.get("completion_tokens")
+            if prompt_t is not None or comp_t is not None:
+                tokens = (prompt_t or 0) + (comp_t or 0)
+        tool_calls = raw.get("tool_calls")
+        if isinstance(tool_calls, list):
+            tool_calls = len(tool_calls)
+
+        if tokens is None and tool_calls is None:
+            return {
+                "score": None,
+                "status": "skipped",
+                "reason": "Skipped (N/A): trace metadata lacks token and tool_calls fields",
+            }
+
+        token_budget = float(kwargs.get("token_budget", 4000))
+        tool_budget = float(kwargs.get("tool_call_budget", 10))
+        if token_budget <= 0 or tool_budget <= 0:
+            raise ValueError("token_budget and tool_call_budget must be positive")
+
+        components = []
+        details = []
+        if tokens is not None:
+            t_val = float(tokens)
+            if t_val < 0:
+                raise ValueError("total_tokens must be non-negative")
+            t_score = 1.0 if t_val <= token_budget else max(0.0, token_budget / t_val)
+            components.append(t_score)
+            details.append(f"tokens={int(t_val)}/{int(token_budget)}")
+        if tool_calls is not None:
+            c_val = float(tool_calls)
+            if c_val < 0:
+                raise ValueError("tool_calls must be non-negative")
+            c_score = 1.0 if c_val <= tool_budget else max(0.0, tool_budget / c_val)
+            components.append(c_score)
+            details.append(f"tool_calls={int(c_val)}/{int(tool_budget)}")
+
+        score = sum(components) / len(components)
+        return {
+            "score": round(score, 4),
+            "reason": f"Cost efficiency score {score:.2%} ({', '.join(details)})",
+        }

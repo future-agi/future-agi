@@ -17,7 +17,8 @@ from django.test import override_settings
 from pydantic import ValidationError
 from redis import exceptions as redis_errors
 from rest_framework import status
-from rest_framework.test import APIClient
+from rest_framework.request import Request
+from rest_framework.test import APIClient, APIRequestFactory
 
 from accounts.models import Organization
 from agentcc.contracts.gateway_admin import ProviderConfig
@@ -566,6 +567,11 @@ class TestOrgConfigBulk:
         assert checks["pii-detection"]["action"] == "warn"
 
 
+def _get_from_the_view():
+    """The view's own answer, without the middleware, which also uses the cache."""
+    return bulk.OrgConfigBulkView().get(Request(APIRequestFactory().get(BULK_URL)))
+
+
 @contextmanager
 def _warning_pipeline():
     # Both the marker pipeline and the last-unbuilt write use this Redis client.
@@ -599,7 +605,7 @@ def test_one_pipeline_for_build_and_budget_warnings(db, count):
         patch.object(bulk, "BULK_RESULT_MAX_BYTES", 0),
     ):
         pipe.execute.return_value = [True] * count
-        response = bulk.OrgConfigBulkView().get(None)
+        response = _get_from_the_view()
 
     # The ones over the budget are named unbuilt too.
     unbuilt = configs
@@ -648,7 +654,7 @@ def test_mixed_claims_warn_only_for_new_markers(db):
             return [replies_by_key[cmd.args[0]] for cmd in pipe.set.call_args_list]
 
         pipe.execute.side_effect = execute
-        response = bulk.OrgConfigBulkView().get(None)
+        response = _get_from_the_view()
 
     pipe.execute.assert_called_once_with()
     assert response.status_code == status.HTTP_200_OK
@@ -701,7 +707,7 @@ def test_cache_failure_warns_for_every_unbuilt_org(db, reply, record_reply):
     ):
         pipe.execute.side_effect = [reply]
         client.set.side_effect = [record_reply]
-        response = bulk.OrgConfigBulkView().get(None)
+        response = _get_from_the_view()
 
     pipe.execute.assert_called_once_with()
     client.set.assert_called_once()
@@ -743,7 +749,7 @@ def test_last_unbuilt_record_is_written_after_warning_markers(db):
         override_settings(CACHES=cache_settings),
         patch.object(bulk, "_build_payload", side_effect=ValueError),
     ):
-        response = bulk.OrgConfigBulkView().get(None)
+        response = _get_from_the_view()
         assert response.status_code == status.HTTP_200_OK
         assert response.data["unbuilt_org_ids"] == sorted(str(org.id) for org in orgs)
         assert all(org_left_out_of_last_bulk(org.id) for org in orgs)
@@ -809,7 +815,7 @@ def test_concurrent_syncs_claim_one_warning(organization):
 
     def sync():
         try:
-            return bulk.OrgConfigBulkView().get(None)
+            return _get_from_the_view()
         finally:
             connections.close_all()
 

@@ -1,12 +1,15 @@
 import contextlib
 import contextvars
 import copy
+import ipaddress
 import re
 import secrets
+import string
 import time
 import uuid
 from collections import Counter
 from collections.abc import Iterable, Iterator, Mapping
+from functools import lru_cache
 from typing import Any, NamedTuple, TypeVar
 
 from django.db.models import Q
@@ -21,8 +24,10 @@ from agentcc.guardrail_config_validation import (
     BUILTIN_CONFIG_NAMES,
     canonical_check_name,
     check_collision_error,
+    go_pattern_error,
     guardrail_check_collisions,
     guardrail_check_config_error,
+    guardrails_empty_pattern_error,
     guardrails_remediation_error,
     mask_guardrail_config_secrets,
     redact_action_error,
@@ -35,6 +40,7 @@ from agentcc.guardrail_settings import (
 from agentcc.mcp_settings import masked_mcp_settings
 from agentcc.models import AgentccAPIKey, AgentccGuardrailPolicy, AgentccOrgConfig
 from agentcc.org_config_defaults import (
+    cache_default_ttl_error,
     cache_semantic_threshold_error,
     default_cache_config,
     default_cost_tracking_config,
@@ -44,10 +50,18 @@ from agentcc.org_config_defaults import (
 from agentcc.serializers.guardrail_policy import AgentccGuardrailPolicySerializer
 from agentcc.services import guardrail_urls
 from agentcc.services.budget_validation import (
+    active_org_keys,
+    budget_hard_limit_error,
     budget_keys_validation_error,
+    budget_limits_error,
     match_budget_keys,
 )
-from agentcc.services.config_push import field_input_names
+from agentcc.services.config_push import (
+    SecretInConfig,
+    field_input_names,
+    push_only_secret_paths,
+)
+from agentcc.services.guardrail_mistakes import guardrail_notes, new_check_error
 from agentcc.services.org_config_secrets import (
     MASKED_SECTIONS,
     mask_guardrail_secrets,
@@ -55,6 +69,7 @@ from agentcc.services.org_config_secrets import (
 )
 from agentcc.services.outbound_settings import (
     ENCRYPTED_SENTINEL,
+    alert_rule_windows_error,
     alerting_settings_error,
     guardrail_settings_error,
 )
@@ -71,6 +86,7 @@ _Identity = TypeVar("_Identity")
 # Keep in step with agentcc-gateway (mcpServerIDPattern / serverIDPattern)
 # and the console dialog validator.
 _MCP_SERVER_ID = re.compile(r"^[a-z0-9][a-z0-9_-]{0,47}$")
+_ALERT_CHANNEL_TYPES = frozenset(("webhook", "slack", "teams", "log"))
 
 
 def mcp_server_id_error(mcp: object, *, stored_mcp: object = None) -> str | None:
@@ -95,6 +111,88 @@ def mcp_server_id_error(mcp: object, *, stored_mcp: object = None) -> str | None
     return None
 
 
+def privacy_patterns_error(
+    privacy: object, *, remedy: str = "Correct it or remove it."
+) -> str | None:
+    """Return an error naming the first redaction pattern the gateway cannot run.
+
+    Checked only while the patterns are in use, so redaction with a bad pattern
+    stored can still be turned off or moved to another mode.
+    """
+    if not isinstance(privacy, dict):
+        return None
+    try:
+        enabled = _ENABLED.validate_python(privacy.get("enabled"))
+    except ValueError:
+        # Null is off; the gateway contract refuses any other value.
+        enabled = False
+    if not enabled or privacy.get("mode") not in (None, "", "patterns"):
+        return None
+    for key in ("redact_patterns", "redactPatterns"):
+        entries = privacy.get(key)
+        if not isinstance(entries, list):
+            continue
+        for number, entry in enumerate(entries, 1):
+            pattern = entry.get("pattern") if isinstance(entry, dict) else None
+            if not isinstance(pattern, str):
+                continue
+            if reason := go_pattern_error(pattern):
+                name = entry.get("name")
+                label = f"'{str(name)[:64]}'" if name else f"number {number}"
+                return (
+                    f"Redaction pattern {label} cannot run on the gateway: "
+                    f"{reason}. {remedy}"
+                )
+    return None
+
+
+def _gateway_reads_ip(entry: object) -> bool:
+    """Whether the gateway's IP list parser (ipacl.go parseCIDROrIP) reads ``entry``."""
+    if not isinstance(entry, str):
+        return False
+    address, slash, prefix = entry.strip(string.whitespace).partition("/")
+    # Python also reads an IPv6 zone and a netmask after the slash; Go does not.
+    if "%" in address or (slash and not (prefix.isascii() and prefix.isdigit())):
+        return False
+    try:
+        ipaddress.ip_network(f"{address}{slash}{prefix}", strict=False)
+    except ValueError:
+        return False
+    return True
+
+
+def ip_acl_error(
+    ip_acl: object,
+    *,
+    remedy: str = "Remove it, or enter it like 203.0.113.7 or 203.0.113.0/24.",
+) -> str | None:
+    """Return an error naming the first entry the gateway cannot use.
+
+    A list that is turned off is not checked: it blocks nothing, and one stored
+    with a bad entry must stay possible to turn off.
+    """
+    if not isinstance(ip_acl, dict):
+        return None
+    try:
+        enabled = _ENABLED.validate_python(ip_acl.get("enabled"))
+    except ValueError:
+        # Null is off; the gateway contract refuses any other value.
+        enabled = False
+    if not enabled:
+        return None
+    for key in ("allow", "deny"):
+        entries = ip_acl.get(key)
+        if not isinstance(entries, list):
+            continue
+        for entry in entries:
+            if not _gateway_reads_ip(entry):
+                return (
+                    f"The IP {key} list has an entry that is not an IP address or "
+                    f"CIDR range: '{str(entry)[:64]}'. {remedy}"
+                )
+    return None
+
+
 class MissingEvalId(serializers.ValidationError):
     default_code = "missing_eval_id"
     default_detail = (
@@ -105,6 +203,15 @@ class MissingEvalId(serializers.ValidationError):
     def __init__(self, path: str) -> None:
         self.field = f"{path}.config.eval_ids"
         super().__init__({self.field: self.default_detail})
+
+
+class MissingGuardrailCredentials(serializers.ValidationError):
+    default_code = "missing_guardrail_credentials"
+
+    def __init__(self, path: str, field_key: str, label: str) -> None:
+        self.field = f"{path}.config.{field_key}"
+        detail = f"{label} is required to enable this guardrail check."
+        super().__init__({self.field: detail})
 
 
 class InvalidKeyPolicy(serializers.ValidationError):
@@ -295,6 +402,289 @@ def _inline_policy_checks(
                 yield (*key, occurrences[key]), check
 
 
+_PROVIDER_REQUIRED_CREDENTIALS: dict[str, tuple[tuple[str, str], ...]] = {
+    "futureagi": (("api_key", "API key"), ("secret_key", "Secret key")),
+    "llama_guard": (("endpoint", "Endpoint URL"), ("api_key", "API key")),
+    "azure_content_safety": (("endpoint", "Endpoint URL"), ("api_key", "API key")),
+    "presidio": (("endpoint", "Endpoint URL"),),
+    "lakera": (("api_key", "API key"),),
+    "bedrock_guardrails": (
+        ("access_key", "Access key"),
+        ("secret_key", "Secret key"),
+    ),
+    "hiddenlayer": (("api_key", "API key"),),
+    "aporia": (("api_key", "API key"),),
+    "pangea": (("token", "Pangea token"),),
+    "dynamoai": (("api_key", "API key"),),
+    "enkrypt": (("api_key", "API key"),),
+    "ibm_ai": (("api_key", "API key"),),
+    "grayswan": (("api_key", "API key"),),
+    "lasso": (("api_key", "API key"),),
+    "crowdstrike": (
+        ("client_id", "Client ID"),
+        ("client_secret", "Client secret"),
+    ),
+    "zscaler": (("api_key", "API key"),),
+}
+
+_CHECK_NAME_DEFAULT_PROVIDER: dict[str, str] = {
+    "futureagi-eval": "futureagi",
+    "llama-guard": "llama_guard",
+    "azure-content-safety": "azure_content_safety",
+    "presidio-pii": "presidio",
+    "lakera-guard": "lakera",
+    "bedrock-guardrails": "bedrock_guardrails",
+    "hiddenlayer-guard": "hiddenlayer",
+    "aporia-guard": "aporia",
+    "pangea-guard": "pangea",
+    "dynamoai-guard": "dynamoai",
+    "enkrypt-guard": "enkrypt",
+    "ibm-ai-detector": "ibm_ai",
+    "grayswan-guard": "grayswan",
+    "lasso-guard": "lasso",
+    "crowdstrike-aidr": "crowdstrike",
+    "zscaler-guard": "zscaler",
+}
+
+
+class _ProviderCheck(NamedTuple):
+    provider: str
+    enabled: bool
+    path: str
+    row: dict[str, Any]
+    config: dict[str, Any]
+    policy_backed: bool
+
+
+def _has_credential_value(value: object, *, allow_sentinel: bool) -> bool:
+    if not isinstance(value, str):
+        return False
+    stripped = value.strip()
+    if not stripped:
+        return False
+    if stripped == ENCRYPTED_SENTINEL:
+        return allow_sentinel
+    return True
+
+
+def _check_credential_value(check: _ProviderCheck, key: str) -> bool:
+    allow_sentinel = check.policy_backed
+    if key in check.config:
+        return _has_credential_value(
+            check.config.get(key), allow_sentinel=allow_sentinel
+        )
+    return _has_credential_value(check.row.get(key), allow_sentinel=allow_sentinel)
+
+
+def _provider_checks(
+    guardrails: object,
+    *,
+    attaching_policy: bool = False,
+    inline_path: str | None = None,
+    prefix: str = "guardrails.",
+) -> dict[str, _ProviderCheck]:
+    if not isinstance(guardrails, dict):
+        return {}
+    checks = guardrails.get("checks")
+    entries: Iterable[tuple[Any, Any, str]]
+    if isinstance(checks, dict) and checks:
+        is_map = True
+        map_prefix = inline_path or "guardrails"
+        entries = ((k, v, f"{map_prefix}.checks.{k}") for k, v in checks.items())
+    else:
+        is_map = False
+        field = "checks" if isinstance(checks, list) and checks else "rules"
+        rules = guardrails.get(field)
+        if not isinstance(rules, list):
+            return {}
+        entries = (
+            (r.get("name", ""), r, f"{prefix}{field}[{i}]")
+            for i, r in enumerate(rules)
+            if isinstance(r, dict)
+        )
+
+    result: dict[str, _ProviderCheck] = {}
+    for name, row, path in entries:
+        if not isinstance(name, str) or not isinstance(row, dict):
+            continue
+        result.pop(name, None)
+        if name in _BUILTINS and not (
+            inline_path is not None and name in BUILTIN_CONFIG_ALIASES
+        ):
+            continue
+        cfg = row.get("config")
+        config = cfg if isinstance(cfg, dict) else {}
+        default_provider = _CHECK_NAME_DEFAULT_PROVIDER.get(name)
+        raw_provider = config.get("provider", row.get("provider", default_provider))
+        policy_backed = attaching_policy or bool(row.get("_policy"))
+        if raw_provider == ENCRYPTED_SENTINEL and policy_backed:
+            raw_provider = default_provider
+        provider = raw_provider if isinstance(raw_provider, str) else ""
+        if provider not in _PROVIDER_REQUIRED_CREDENTIALS:
+            continue
+        try:
+            enabled = _ENABLED.validate_python(row.get("enabled", not is_map))
+        except ValueError:
+            enabled = False
+        result[name] = _ProviderCheck(
+            provider=provider,
+            enabled=enabled,
+            path=path,
+            row=row,
+            config=config,
+            policy_backed=policy_backed,
+        )
+    return result
+
+
+def _futureagi_targets_local_platform(config: dict[str, Any]) -> bool:
+    from django.conf import settings as django_settings
+
+    from agentcc.services.config_push import (
+        _platform_eval_base_url,
+        _urls_match_local,
+    )
+
+    raw_base_url = str(config.get("base_url") or "").strip()
+    if not raw_base_url:
+        return True
+    platform_base = _platform_eval_base_url()
+    return _urls_match_local(
+        raw_base_url, getattr(django_settings, "BASE_URL", "")
+    ) or _urls_match_local(raw_base_url, platform_base)
+
+
+def _org_has_inherited_fi_credentials(organization_id: Any) -> bool:
+    if not organization_id:
+        return False
+    from accounts.models.user import OrgApiKey
+
+    org_key = OrgApiKey.no_workspace_objects.filter(
+        organization_id=organization_id,
+        type="system",
+        enabled=True,
+        deleted=False,
+    ).first()
+    return bool(org_key and org_key.api_key and org_key.secret_key)
+
+
+def _validate_provider_check_map(
+    previous_map: dict[str, _ProviderCheck],
+    current_map: dict[str, _ProviderCheck],
+    *,
+    organization_id: Any = None,
+) -> None:
+    inherited_fi: bool | None = None
+    for name, check in current_map.items():
+        if not check.enabled:
+            continue
+        required = _PROVIDER_REQUIRED_CREDENTIALS[check.provider]
+        missing = [
+            (key, label)
+            for key, label in required
+            if not _check_credential_value(check, key)
+        ]
+        if not missing:
+            continue
+
+        if check.provider == "futureagi":
+            has_api = _check_credential_value(check, "api_key")
+            has_secret = _check_credential_value(check, "secret_key")
+            if (
+                not has_api
+                and not has_secret
+                and _futureagi_targets_local_platform(check.config)
+            ):
+                if inherited_fi is None:
+                    inherited_fi = _org_has_inherited_fi_credentials(organization_id)
+                if inherited_fi:
+                    continue
+
+        old = previous_map.get(name)
+        if (
+            old is not None
+            and old.policy_backed
+            and old.provider == check.provider
+            and all(
+                (
+                    check.config.get(key) == ENCRYPTED_SENTINEL
+                    and old.config.get(key) == ENCRYPTED_SENTINEL
+                )
+                or (
+                    check.row.get(key) == ENCRYPTED_SENTINEL
+                    and old.row.get(key) == ENCRYPTED_SENTINEL
+                )
+                for key, _ in missing
+            )
+        ):
+            continue
+        if old is not None and old.enabled and old.provider == check.provider:
+            old_missing = {
+                key for key, _ in required if not _check_credential_value(old, key)
+            }
+            new_missing = {key for key, _ in missing}
+            if new_missing <= old_missing and all(
+                check.config.get(key) == old.config.get(key)
+                and check.row.get(key) == old.row.get(key)
+                for key, _ in required
+            ):
+                continue
+
+        missing_key, missing_label = missing[0]
+        raise MissingGuardrailCredentials(check.path, missing_key, missing_label)
+
+
+def validate_guardrail_credentials(
+    previous: object,
+    guardrails: object,
+    *,
+    organization_id: Any = None,
+    attaching_policy: bool = False,
+) -> None:
+    """Require provider credentials on enabled AI-powered guardrail checks."""
+    _validate_provider_check_map(
+        _provider_checks(previous),
+        _provider_checks(guardrails, attaching_policy=attaching_policy),
+        organization_id=organization_id,
+    )
+    if not isinstance(guardrails, dict):
+        return
+    field = "key_policies" if "key_policies" in guardrails else "keyPolicies"
+    policies = guardrails.get(field)
+    if not isinstance(policies, list):
+        return
+    raw_prev = previous.get(field) if isinstance(previous, dict) else None
+    prev_policies_raw: list[Any] = raw_prev if isinstance(raw_prev, list) else []
+    prev_by_id = {
+        p["id"]: p
+        for p in prev_policies_raw
+        if isinstance(p, dict) and isinstance(p.get("id"), str)
+    }
+    for index, policy in enumerate(policies):
+        if not isinstance(policy, dict):
+            continue
+        pid = policy.get("id")
+        prev_policy = (
+            prev_by_id.get(pid)
+            if isinstance(pid, str) and pid in prev_by_id
+            else (prev_policies_raw[index] if index < len(prev_policies_raw) else None)
+        )
+        inline_path = f"guardrails.{field}[{index}]"
+        _validate_provider_check_map(
+            _provider_checks(
+                prev_policy,
+                inline_path=inline_path,
+                prefix=f"{inline_path}.",
+            ),
+            _provider_checks(
+                policy,
+                inline_path=inline_path,
+                prefix=f"{inline_path}.",
+            ),
+            organization_id=organization_id,
+        )
+
+
 def prepare_inline_policy_eval_ids(
     previous: dict[str, Any], result: dict[str, Any], *, rewrite: bool = True
 ) -> None:
@@ -390,7 +780,11 @@ def validate_inline_key_policies(
     policies = guardrails.get(field)
     if not isinstance(policies, list):
         return
-    context = {"organization": organization, "lookups": lookups}
+    context = {
+        "organization": organization,
+        "lookups": lookups,
+        "policy_in_settings": True,
+    }
     for index, policy in enumerate(policies):
         if isinstance(policy, dict):
             _validate_inline_key_policy(policy, f"guardrails.{field}[{index}]", context)
@@ -612,6 +1006,11 @@ def prepare_global_policy_eval_ids(
 
 
 class AgentccOrgConfigSerializer(serializers.ModelSerializer):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        # A list of versions reads the organization's keys once.
+        self._keys_of = lru_cache(maxsize=None)(active_org_keys)
+
     def to_representation(self, instance):
         data = super().to_representation(instance)
         data["cost_tracking"] = normalize_cost_tracking_config(
@@ -659,6 +1058,10 @@ class AgentccOrgConfigSerializer(serializers.ModelSerializer):
         data["guardrail_remediation_error"] = guardrails_remediation_error(
             data["guardrails"]
         )
+        # Read-only too: the rules and patterns with a mistake, and what comes of it.
+        data["guardrail_notes"] = guardrail_notes(
+            data["guardrails"], org_id=getattr(instance, "organization_id", None)
+        )
         # Mask any guardrail secrets (both nested config.* and one-level-up
         # fields) on all org-config reads and gateway config responses.
         data["guardrails"] = mask_guardrail_secrets(data["guardrails"])
@@ -667,6 +1070,7 @@ class AgentccOrgConfigSerializer(serializers.ModelSerializer):
         data["budget_key_matches"] = match_budget_keys(
             getattr(instance, "organization", None),
             data.get("budgets"),
+            self._keys_of,
         )
         return data
 
@@ -711,6 +1115,92 @@ class AgentccOrgConfigSerializer(serializers.ModelSerializer):
         ]
 
 
+class OrgConfigActivationSerializer(serializers.Serializer):
+    at = serializers.DateTimeField()
+    by = serializers.CharField(
+        allow_null=True,
+        help_text="The person's name, or the email of an account without one. "
+        "Null for readers who are no Owner or Admin, and when the account no "
+        "longer exists.",
+    )
+    from_version = serializers.IntegerField(
+        allow_null=True, help_text="The version that was in use before."
+    )
+
+
+class OrgConfigGuardrailChangeSerializer(serializers.Serializer):
+    at = serializers.DateTimeField()
+    by = serializers.CharField(
+        allow_null=True, help_text="Who it was, by the same rule as last_activation.by."
+    )
+
+
+class OrgConfigVersionSerializer(AgentccOrgConfigSerializer):
+    """A version as the history lists it (org_config_history.with_history)."""
+
+    created_by_name = serializers.CharField(
+        read_only=True,
+        allow_null=True,
+        help_text="Who saved the version, by the same rule as last_activation.by.",
+    )
+    last_activation = OrgConfigActivationSerializer(
+        read_only=True,
+        allow_null=True,
+        help_text="The last time the version was put back into use, null when it "
+        "never was.",
+    )
+    last_guardrail_change = OrgConfigGuardrailChangeSerializer(
+        read_only=True,
+        allow_null=True,
+        help_text="The last time a guardrail policy changed the checks of the "
+        "version while it was in use, which saves no new one. Null when none did.",
+    )
+
+    class Meta(AgentccOrgConfigSerializer.Meta):
+        fields = [
+            *AgentccOrgConfigSerializer.Meta.fields,
+            "created_by_name",
+            "last_activation",
+            "last_guardrail_change",
+        ]
+
+
+ORG_CONFIG_LIST_MAX_PAGE_SIZE = 100
+
+
+class OrgConfigListQuerySerializer(serializers.Serializer):
+    limit = serializers.IntegerField(
+        required=False,
+        min_value=1,
+        max_value=ORG_CONFIG_LIST_MAX_PAGE_SIZE,
+        help_text="Most versions to return in one page, newest first. Without "
+        "it, every version is returned in one answer.",
+    )
+    before_version = serializers.IntegerField(
+        required=False,
+        min_value=1,
+        help_text="Return the versions older than this one: the "
+        "next_before_version of the page before. Needs limit.",
+    )
+
+    def validate(self, attrs):
+        if "before_version" in attrs and "limit" not in attrs:
+            raise serializers.ValidationError(
+                {"limit": "limit is required with before_version."}
+            )
+        return attrs
+
+
+class OrgConfigListResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField()
+    result = OrgConfigVersionSerializer(many=True)
+    next_before_version = serializers.IntegerField(
+        required=False,
+        help_text="The before_version of the next page. Sent only with limit, "
+        "while older versions remain.",
+    )
+
+
 class AgentccOrgConfigWriteSerializer(serializers.Serializer):
     """Serializer for creating a new org config version."""
 
@@ -749,6 +1239,10 @@ class AgentccOrgConfigWriteSerializer(serializers.Serializer):
             raise serializers.ValidationError(reason)
         if reason := guardrails_remediation_error(value):
             raise serializers.ValidationError(reason)
+        if reason := guardrails_empty_pattern_error(value) or new_check_error(
+            value, self.context.get("organization")
+        ):
+            raise serializers.ValidationError(reason)
         validate_inline_key_policies(
             value, organization=self.context.get("organization"), lookups=lookups
         )
@@ -760,6 +1254,11 @@ class AgentccOrgConfigWriteSerializer(serializers.Serializer):
     def validate_routing(self, value):
         if not isinstance(value, dict):
             raise serializers.ValidationError("routing must be a JSON object")
+        paths = push_only_secret_paths(routing=value)
+        if paths:
+            raise serializers.ValidationError(
+                str(SecretInConfig(paths)), code=SECRET_IN_CONFIG
+            )
         return value
 
     def validate_cache(self, value):
@@ -774,6 +1273,8 @@ class AgentccOrgConfigWriteSerializer(serializers.Serializer):
             raise serializers.ValidationError(
                 "cache.semantic.enabled must be a boolean"
             )
+        if reason := cache_default_ttl_error(value):
+            raise serializers.ValidationError(reason)
         if reason := cache_semantic_threshold_error(value):
             raise serializers.ValidationError(reason)
         return normalize_cache_config(value)
@@ -830,9 +1331,15 @@ class AgentccOrgConfigWriteSerializer(serializers.Serializer):
                             raise serializers.ValidationError(
                                 f"budgets.{level_key}.{name}.per_model.{model_name} must be a number"
                             ) from None
+        if reason := budget_limits_error(value):
+            raise serializers.ValidationError(reason)
+        if reason := budget_hard_limit_error(value, self.context.get("stored_budgets")):
+            raise serializers.ValidationError(reason)
         org = self.context.get("organization")
         if org is not None:
-            key_error = budget_keys_validation_error(org, value)
+            key_error = budget_keys_validation_error(
+                org, value, self.context.get("stored_budgets")
+            )
             if key_error:
                 raise serializers.ValidationError({"keys": key_error})
         return value
@@ -845,19 +1352,45 @@ class AgentccOrgConfigWriteSerializer(serializers.Serializer):
     def validate_ip_acl(self, value):
         if not isinstance(value, dict):
             raise serializers.ValidationError("ip_acl must be a JSON object")
+        if reason := ip_acl_error(value):
+            raise serializers.ValidationError(reason)
         return value
 
     def validate_alerting(self, value):
         if not isinstance(value, dict):
             raise serializers.ValidationError("alerting must be a JSON object")
+        channels = value.get("channels")
+        entries: Iterable[tuple[object, object]]
+        if isinstance(channels, dict):
+            entries = channels.items()
+        elif isinstance(channels, list):
+            entries = enumerate(channels)
+        else:
+            entries = ()
+        for key, channel in entries:
+            if not isinstance(channel, dict):
+                continue
+            channel_type = channel.get("type", "webhook")
+            if (
+                not isinstance(channel_type, str)
+                or channel_type not in _ALERT_CHANNEL_TYPES
+            ):
+                raise serializers.ValidationError(
+                    f"alerting.channels[{key}].type must be one of: "
+                    f"{', '.join(sorted(_ALERT_CHANNEL_TYPES))}"
+                )
         lookups = self.context.get("lookups")
-        if reason := alerting_settings_error(value, lookups=lookups):
+        reason = alerting_settings_error(value, lookups=lookups)
+        reason = reason or alert_rule_windows_error(value)
+        if reason:
             raise serializers.ValidationError(reason)
         return value
 
     def validate_privacy(self, value):
         if not isinstance(value, dict):
             raise serializers.ValidationError("privacy must be a JSON object")
+        if reason := privacy_patterns_error(value):
+            raise serializers.ValidationError(reason)
         return value
 
     def validate_tool_policy(self, value):
@@ -1022,8 +1555,6 @@ _MCP_PART_VALUES_MAX = 8
 CONNECTOR_PART_VALUES_LOCKED = "connector_part_values_locked"
 
 _MCP_VIRTUAL_SERVER_SLUG = re.compile(r"^[a-z0-9][a-z0-9-]{0,62}$")
-
-_MCP_VIRTUAL_SERVER_ID = re.compile(r"^vs_[0-9A-HJKMNP-TV-Z]{26}$")
 
 _MCP_MANAGED_GLOB = re.compile(
     r"^(fagi\.[a-z0-9*][a-z0-9_.*-]*|[a-z*][a-z0-9_.*]*)/[^/\s]+$"
@@ -1326,7 +1857,7 @@ def _go_glob(pattern):
     escapes. None for a malformed pattern, which path.Match matches nothing
     with. Python's fnmatch differs (a literal \\, [!...] negation), so it is
     not used for a glob the gateway also reads."""
-    out = []
+    pieces = [""]  # what stands between the stars
     i = 0
     while i < len(pattern):
         char = pattern[i]
@@ -1335,17 +1866,24 @@ def _go_glob(pattern):
             if parsed is None:
                 return None
             regex, i = parsed
-            out.append(regex)
+            pieces[-1] += regex
             continue
         if char == "\\":
             i += 1
             if i == len(pattern):
                 return None
-            out.append(re.escape(pattern[i]))
+            pieces[-1] += re.escape(pattern[i])
+        elif char == "*":
+            pieces.append("")
         else:
-            out.append({"*": "[^/]*", "?": "[^/]"}.get(char) or re.escape(char))
+            pieces[-1] += "[^/]" if char == "?" else re.escape(char)
         i += 1
-    return re.compile("".join(out), re.DOTALL)
+    regex, *others = pieces
+    if others:
+        # Compared from left to right, as path.Match does.
+        *between, end = others
+        regex += "".join(f"(?>[^/]*?{piece})" for piece in between) + f"[^/]*{end}"
+    return re.compile(regex, re.DOTALL)
 
 
 def _go_glob_class(pattern, i):
@@ -1830,6 +2368,28 @@ def refuse_misplaced_oauth_kind(value, stored=None):
         )
 
 
+def changed_mcp_server_error(value, stored) -> str | None:
+    """Why a server that ``value`` (an mcp section) adds or changes would, once
+    it is stored, block every save of the others, or None. update-config and
+    POST org-configs/ ask this, because they do not run enforce_mcp_write, which
+    checks the whole section on each save of one server. A bad one that is
+    stored already is left alone, so a request can still change or remove
+    another one."""
+    held = _section_servers(stored if isinstance(stored, Mapping) else {})
+    for server_id, entry in _section_servers(value).items():
+        if server_id in held and entry == held[server_id]:
+            continue
+        section = {"servers": {server_id: entry}}
+        try:
+            refuse_misplaced_oauth_kind(section)
+            # Against itself: as the next save of another server finds it.
+            _checked_mcp(section, section)
+        except serializers.ValidationError as exc:
+            detail = exc.detail
+            return str(detail[0] if isinstance(detail, list) else detail)
+    return None
+
+
 def _credential_entries(mcp) -> dict:
     """``{server_id: credential}`` for each server entry with a credential."""
     servers = mcp.get("servers") if isinstance(mcp, dict) else None
@@ -2119,30 +2679,30 @@ def _validate_managed_tool_globs(managed_tools):
 def _with_virtual_server_ids(virtual_servers, stored, *, issued=frozenset()):
     """Every virtual server with its id: the stored one for an existing slug,
     a new one for a new slug. A client-set id is refused unless it is the
-    slug's stored id. ``issued`` are ids this request already assigned (the
-    writer's rerun of an id validate_mcp gave a new slug): such an id is kept
-    for a slug still new, and replaced by the stored one when a concurrent
-    write stored the slug first."""
+    slug's stored id. A stored slug or id that does not have today's form is
+    kept, so it does not block a write to another server. ``issued`` are ids
+    this request already assigned (the writer's rerun of an id validate_mcp
+    gave a new slug): such an id is kept for a slug still new, and replaced by
+    the stored one when a concurrent write stored the slug first."""
     if not isinstance(virtual_servers, dict):
         raise serializers.ValidationError("mcp.virtual_servers must be a JSON object")
     stored = stored if isinstance(stored, dict) else {}
     out = {}
+    seen_ids: dict[str, str] = {}
     for slug, entry in virtual_servers.items():
         path = f"mcp.virtual_servers.{slug}"
-        if not _MCP_VIRTUAL_SERVER_SLUG.fullmatch(slug):
+        if slug not in stored and not _MCP_VIRTUAL_SERVER_SLUG.fullmatch(slug):
             raise serializers.ValidationError(
                 f"{path}: a virtual server slug must match "
                 f"{_MCP_VIRTUAL_SERVER_SLUG.pattern}"
             )
         stored_entry = stored.get(slug)
         stored_id = stored_entry.get("id") if isinstance(stored_entry, dict) else None
-        if not (
-            isinstance(stored_id, str) and _MCP_VIRTUAL_SERVER_ID.fullmatch(stored_id)
-        ):
+        if not isinstance(stored_id, str) or not stored_id:
             stored_id = None
         if not isinstance(entry, dict):
             raise serializers.ValidationError(f"{path} must be a JSON object")
-        sent_id = entry.get("id")
+        sent_id = entry.get("id") or None
         if sent_id is not None and sent_id in issued:
             sent_id = None if stored_id else sent_id
         if sent_id is not None and sent_id != stored_id and sent_id not in issued:
@@ -2152,8 +2712,36 @@ def _with_virtual_server_ids(virtual_servers, stored, *, issued=frozenset()):
                 "change an existing one's.",
                 code=VS_ID_IMMUTABLE,
             )
-        out[slug] = {**entry, "id": stored_id or sent_id or _new_virtual_server_id()}
+        vs_id = stored_id or sent_id
+        if vs_id is None:
+            vs_id = _new_virtual_server_id()
+            while vs_id in seen_ids:
+                vs_id = _new_virtual_server_id()
+        elif vs_id in seen_ids:
+            prior_slug = seen_ids[vs_id]
+            raise serializers.ValidationError(
+                f"{path}.id duplicates mcp.virtual_servers.{prior_slug}.id",
+                code="virtual_server_id_duplicate",
+            )
+        seen_ids[vs_id] = slug
+        out[slug] = {**entry, "id": vs_id}
     return out
+
+
+def mcp_with_virtual_server_ids(value, stored):
+    """``value`` (an mcp section) with every virtual server's id, for
+    update-config, which does not run enforce_mcp_write. Call it under the org
+    lock with the active version's section."""
+    if not isinstance(value, dict) or value.get("virtual_servers") is None:
+        return value
+    stored = stored if isinstance(stored, dict) else {}
+    try:
+        servers = _with_virtual_server_ids(
+            value["virtual_servers"], stored.get("virtual_servers")
+        )
+    finally:
+        _ISSUED_VS_IDS.set(frozenset())
+    return {**value, "virtual_servers": servers}
 
 
 def _new_virtual_server_id() -> str:

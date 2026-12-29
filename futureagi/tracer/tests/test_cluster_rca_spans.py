@@ -555,8 +555,10 @@ _DEV_SEARCH_SCAN = (
     "AND trace_id IN %(tids)s WHERE "
 )
 _LOGICAL_SEARCH_SCAN = (
-    "FROM spans WHERE project_id = %(pid)s AND is_deleted = 0 "
-    "AND trace_id IN (SELECT rca_trace_id FROM rca_traces) AND ("
+    "FROM (SELECT *, trace_name FROM spans "
+    "PREWHERE project_id = %(pid)s "
+    "AND trace_id IN (SELECT rca_trace_id FROM rca_traces) "
+    "WHERE is_deleted = 0) AS rca_rows "
 )
 # traces_in_session bounds its dedup by the spans any version stamps with
 # the session (the rows the dev read touched), never by whole traces.

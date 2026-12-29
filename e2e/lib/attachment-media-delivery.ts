@@ -315,7 +315,7 @@ export function isRefreshTriggerRead(url: URL): boolean {
 /** ONE explicit 401 fault injection, not natural expiry. Trigger must drive the
  * actual app's ordinary Observe read (navigation/reload/UI), not a parallel auth
  * client. Refresh is never intercepted, fetched, fulfilled or installed here.
- * The application sends {refresh,recaptcha_response}, empty Authorization and
+ * The application sends only {refresh}, empty Authorization and
  * JSON, consumes the real response and replays its read through its interceptor.
  */
 export async function exerciseAppRefresh(page: Page, trigger: () => Promise<unknown>) {
@@ -390,7 +390,7 @@ export async function exerciseAppRefresh(page: Page, trigger: () => Promise<unkn
       .every(error => error === null), 'refresh/read replay did not complete');
     const headers = await refreshRequest.allHeaders();
     const data = refreshRequest.postDataJSON() as Record<string, unknown>;
-    requireThat(Object.keys(data).sort().join(',') === 'recaptcha_response,refresh'
+    requireThat(Object.keys(data).sort().join(',') === 'refresh'
       && data.refresh === before.refresh && (headers.authorization ?? '') === ''
       && headers['content-type']?.split(';')[0] === 'application/json', 'actual refresh request contract changed');
     const body = await refresh.json() as { access: string };

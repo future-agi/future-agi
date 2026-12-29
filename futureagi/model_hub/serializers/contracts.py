@@ -6,6 +6,7 @@ from drf_yasg import openapi
 from drf_yasg.inspectors import FieldInspector, NotHandled
 from rest_framework import serializers
 
+from agent_playground.templates.code_execution import CODE_LANGUAGES, MAX_CODE_CHARS
 from model_hub.constants import (
     MAX_DATASET_COLUMN_CONCURRENCY,
     MAX_EMPTY_DATASET_ROWS,
@@ -13,12 +14,16 @@ from model_hub.constants import (
 from model_hub.models.ai_model import AIModel
 from model_hub.models.choices import ModelTypes
 from model_hub.serializers.experiments import _ExtraFieldsMixin
+from model_hub.serializers.manual_dataset import ManualDatasetSchemaRequestSerializer
 from model_hub.serializers.optimize_dataset import (
     OptimizeDatasetKbSerializer,
     OptimizeDatasetSerializer,
 )
 from model_hub.serializers.performance_report import PerformanceReportSerializer
-from model_hub.services.ai_eval_writer_service import OUTPUT_FORMAT_PROMPTS
+from model_hub.services.ai_eval_writer_service import (
+    MAX_INPUT_VARIABLES,
+    OUTPUT_FORMAT_PROMPTS,
+)
 from model_hub.services.dataset_validators import MAX_PAGE_SIZE as DATASET_MAX_PAGE_SIZE
 from model_hub.utils.SQL_queries import EVAL_TEMPLATE_SORT_COLUMNS
 from tfc.utils.api_errors import API_ERROR_TYPE_CHOICES
@@ -274,6 +279,9 @@ class EvalSummaryTemplateDeleteResponseSerializer(serializers.Serializer):
     result = EvalSummaryTemplateDeleteResponseResultSerializer()
 
 
+_CODE_ONLY_FIELDS = ("language", "input_variables", "current_code")
+
+
 class AIEvalWriterRequestSerializer(serializers.Serializer):
     description = serializers.CharField()
     output_format = serializers.ChoiceField(
@@ -283,6 +291,37 @@ class AIEvalWriterRequestSerializer(serializers.Serializer):
         required=False,
         default="prompt",
     )
+    # output_format="code" only: the code node's language, its input names
+    # with sample values, and the current code when asking for changes.
+    language = serializers.ChoiceField(choices=list(CODE_LANGUAGES), required=False)
+    # Sample values are any JSON (including null), not only strings.
+    input_variables = serializers.DictField(
+        child=JsonValueField(allow_null=True), required=False
+    )
+    current_code = serializers.CharField(
+        required=False, allow_blank=True, max_length=MAX_CODE_CHARS
+    )
+
+    def validate_input_variables(self, value: dict) -> dict:
+        if len(value) > MAX_INPUT_VARIABLES:
+            raise serializers.ValidationError(
+                f"At most {MAX_INPUT_VARIABLES} input variables."
+            )
+        return value
+
+    def validate(self, attrs: dict) -> dict:
+        if attrs.get("output_format") == "code":
+            if "language" not in attrs:
+                raise serializers.ValidationError(
+                    {"language": "Required when output_format is 'code'."}
+                )
+            return attrs
+        extra = [field for field in _CODE_ONLY_FIELDS if field in attrs]
+        if extra:
+            raise serializers.ValidationError(
+                dict.fromkeys(extra, "Only allowed when output_format is 'code'.")
+            )
+        return attrs
 
 
 class AIEvalWriterResultSerializer(serializers.Serializer):
@@ -290,11 +329,13 @@ class AIEvalWriterResultSerializer(serializers.Serializer):
     #   prompt    -> instruction text (string)
     #   messages  -> LLM-as-a-Judge messages (list of {role, content})
     #   test_data -> generated test data (object of variable -> value)
+    #   code      -> a code node's code (string)
     prompt = serializers.CharField(required=False, allow_null=True)
     messages = serializers.ListField(
         child=serializers.DictField(), required=False, allow_null=True
     )
     test_data = serializers.DictField(required=False, allow_null=True)
+    code = serializers.CharField(required=False, allow_null=True)
 
 
 class AIEvalWriterResponseSerializer(serializers.Serializer):
@@ -324,8 +365,9 @@ class _TokenPriceField(serializers.FloatField):
 
 
 class CustomAIModelPriceRequestSerializer(serializers.Serializer):
-    """A new effective-dated price, USD per 1M tokens. A null cache rate uses
-    the input rate and a null reasoning rate the output rate."""
+    """A new effective-dated price, USD per 1M tokens. Cache-read, cache-write,
+    and reasoning rates are stored on the price entry but are not yet applied
+    to trace span costs."""
 
     effective_from = serializers.DateTimeField()
     input_token_cost = _TokenPriceField()
@@ -1432,7 +1474,7 @@ class ExtractEntitiesRequestSerializer(
 ):
     column_id = serializers.UUIDField()
     instruction = serializers.CharField()
-    language_model_id = serializers.CharField(required=False, default="gpt-4")
+    language_model_id = serializers.CharField(required=False, default="gpt-4o")
     concurrency = serializers.IntegerField(required=False, default=5)
     new_column_name = serializers.CharField(required=False, allow_blank=True)
 
@@ -1471,9 +1513,17 @@ APPROVED_HUGGINGFACE_EMBEDDING_MODELS = frozenset(
 )
 
 
+RERUN_OPERATION_SCOPES = ("all", "failed", "failed_only")
+
+
 class RerunOperationRequestSerializer(serializers.Serializer):
     operation_type = serializers.CharField()
     config = serializers.JSONField(required=False)
+    scope = serializers.ChoiceField(
+        choices=RERUN_OPERATION_SCOPES,
+        required=False,
+        default="all",
+    )
 
 
 class OperationConfigResultSerializer(serializers.Serializer):
@@ -1581,6 +1631,8 @@ class DatasetColumnDetailItemSerializer(serializers.Serializer):
     name = serializers.CharField()
     data_type = serializers.CharField(required=False, allow_blank=True, allow_null=True)
     source = serializers.CharField(required=False, allow_blank=True, allow_null=True)  # type: ignore[assignment]  # shadows Field.source
+    # What the column is marked as (DATASET_COLUMN_ROLES); left out without one.
+    role = serializers.CharField(required=False)
 
 
 class DatasetColumnDetailResultSerializer(serializers.Serializer):
@@ -3376,6 +3428,12 @@ class LegacyEvalTemplatesRequestSerializer(serializers.Serializer):
 
 class HuggingFaceDatasetConfigRequestSerializer(serializers.Serializer):
     dataset_path = serializers.CharField()
+    revision = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        max_length=200,
+        help_text="Hub branch, tag or commit to read; send the resolved commit.",
+    )
 
 
 class HuggingFaceDatasetListRequestSerializer(serializers.Serializer):
@@ -3394,6 +3452,12 @@ class HuggingFaceDatasetCreateRequestSerializer(serializers.Serializer):
     huggingface_dataset_name = serializers.CharField()
     huggingface_dataset_config = serializers.CharField(required=False, allow_blank=True)
     huggingface_dataset_split = serializers.CharField()
+    revision = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        max_length=200,
+        help_text="Hub branch, tag or commit to read; send the resolved commit.",
+    )
 
 
 class HuggingFaceAddRowsRequestSerializer(serializers.Serializer):
@@ -3401,6 +3465,12 @@ class HuggingFaceAddRowsRequestSerializer(serializers.Serializer):
     huggingface_dataset_name = serializers.CharField()
     huggingface_dataset_config = serializers.CharField()
     huggingface_dataset_split = serializers.CharField()
+    revision = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        max_length=200,
+        help_text="Hub branch, tag or commit to read; send the resolved commit.",
+    )
 
 
 class CompareDatasetStatsRequestSerializer(serializers.Serializer):
@@ -3531,14 +3601,8 @@ class CreateEmptyDatasetRequestSerializer(serializers.Serializer):
         return canonical
 
 
-class ManualDatasetCreateRequestSerializer(serializers.Serializer):
-    dataset_name = serializers.CharField()
-    number_of_rows = serializers.IntegerField(required=False, min_value=1, default=1)
-    number_of_columns = serializers.IntegerField(
-        required=False,
-        min_value=1,
-        default=1,
-    )
+class ManualDatasetCreateRequestSerializer(ManualDatasetSchemaRequestSerializer):
+    pass
 
 
 class DatasetAddColumnsRequestSerializer(serializers.Serializer):
@@ -3627,6 +3691,15 @@ class DatasetUpdateColumnNameRequestSerializer(serializers.Serializer):
 
 class DatasetBehaviorRequestSerializer(serializers.Serializer):
     dataset_name = serializers.CharField(required=False, allow_blank=True)
+    # Same limits as the Dataset settings dialog. Omitted means unchanged.
+    description = serializers.CharField(
+        required=False, allow_blank=True, max_length=500
+    )
+    tags = serializers.ListField(
+        child=serializers.RegexField(r"^[a-z0-9][a-z0-9._-]{0,29}$"),
+        required=False,
+        max_length=20,
+    )
     column_order = serializers.ListField(
         child=serializers.UUIDField(),
         required=False,

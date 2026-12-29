@@ -81,7 +81,9 @@ from pathlib import Path
 # By path, not as scripts.update_rehearsal_inventory: Backend CI runs this file
 # with runpy from futureagi/, where `scripts` is futureagi/scripts.
 _INVENTORY = runpy.run_path(str(Path(__file__).resolve().with_name('update_rehearsal_inventory.py')))
-shape_check, check_shapes = _INVENTORY['shape_check'], _INVENTORY['check_shapes']
+shape_check, check_shapes, check_written = (
+    _INVENTORY['shape_check'], _INVENTORY['check_shapes'], _INVENTORY['check_written'])
+insert_check = _INVENTORY['insert_check']
 
 
 INVESTIGATION_REFERENCE_MODELS = {
@@ -635,16 +637,85 @@ PLAIN_TABLES = {
 # (scripts/update_rehearsal_inventory.py). Every source on the plain path has
 # already run 0118, so these are the shapes of the seedable releases and dev.
 # Labels are the first release with each shape (measured). The payload writes
-# only the fields every shape shares, the pre-0117 set kept in SOURCE_FIELDS;
-# 0152 added three nullable finding fields in v1.68.0. A dev change adds a shape.
+# only the fields every shape shares, the pre-0117 set the backfill's
+# SOURCE_FIELDS also lists; 0152 added three nullable finding fields in v1.68.0.
+# Written out, not built from SOURCE_FIELDS: a released shape is never edited,
+# and editing the backfill's list must not edit one. A dev change adds a shape.
 INVESTIGATION_REFERENCE_INVENTORY = check_shapes({
-    'TraceInvestigationJob': {'v1.42.0': tuple(SOURCE_FIELDS['Job'].split())},
-    'TraceInvestigationAttempt': {'v1.40.0': tuple(SOURCE_FIELDS['Attempt'].split())},
-    'TraceInvestigationReport': {'v1.51.0': tuple(SOURCE_FIELDS['Report'].split())},
-    'TraceInvestigationFinding': {'v1.40.0': tuple(SOURCE_FIELDS['Finding'].split()),
-        'v1.68.0': tuple(SOURCE_FIELDS['Finding'].split()) + ('severity', 'title', 'rca')},
+    'TraceInvestigationJob': {
+        'v1.42.0': (
+            'id', 'created_at', 'updated_at', 'deleted', 'deleted_at', 'organization', 'workspace',
+            'project', 'workload_type', 'test_execution', 'call_execution', 'trace_id',
+            'root_span_id', 'root_end_time', 'generation', 'state', 'not_before', 'current_report',
+        ),
+    },
+    'TraceInvestigationAttempt': {
+        'v1.40.0': (
+            'id', 'created_at', 'updated_at', 'deleted', 'deleted_at', 'job', 'generation',
+            'worker_id', 'engine_version', 'status', 'lease_token_digest', 'lease_expires_at',
+            'read_cutoff', 'memory_snapshot_id', 'memory_digest', 'memory', 'limits',
+            'completed_at', 'cancellation_reason',
+        ),
+    },
+    'TraceInvestigationReport': {
+        'v1.51.0': (
+            'id', 'created_at', 'updated_at', 'deleted', 'deleted_at', 'organization', 'workspace',
+            'project', 'source', 'test_execution', 'workload_type', 'trace_id', 'source_record_id',
+            'source_version', 'recorded_at', 'is_current', 'error_message', 'turn_count',
+            'has_issues', 'grouping_gate', 'job', 'attempt', 'idempotency_key', 'result_digest',
+            'contract_version', 'evidence_digest', 'execution_status', 'outcome', 'coverage_scope',
+            'observed_span_count', 'observed_call_count', 'read_complete', 'future_arrivals_known',
+            'model_calls', 'input_tokens', 'output_tokens', 'cost_usd', 'cost_status',
+            'grouping_status',
+        ),
+    },
+    'TraceInvestigationFinding': {
+        'v1.40.0': (
+            'id', 'created_at', 'updated_at', 'deleted', 'deleted_at', 'report', 'finding_id',
+            'ordinal', 'kind', 'statement', 'recovery', 'source_finding_id', 'category',
+            'group_label', 'fix_layer', 'confidence', 'requirement', 'cluster',
+        ),
+        'v1.68.0': (
+            'id', 'created_at', 'updated_at', 'deleted', 'deleted_at', 'report', 'finding_id',
+            'ordinal', 'kind', 'statement', 'recovery', 'source_finding_id', 'category',
+            'group_label', 'fix_layer', 'confidence', 'requirement', 'cluster', 'severity', 'title',
+            'rca',
+        ),
+    },
 })
-PLAIN = '\nPLAIN_TABLES = ' + repr(PLAIN_TABLES) + '\n' + """
+
+# The fields every row the seed inserts carries (measured from the seed's own
+# inserts); every other field of the model must be nullable or defaulted.
+INVESTIGATION_REFERENCE_WRITTEN = check_written(INVESTIGATION_REFERENCE_INVENTORY, {
+    'TraceInvestigationJob': (
+        'id', 'created_at', 'updated_at', 'deleted', 'deleted_at', 'organization', 'workspace',
+        'project', 'workload_type', 'test_execution', 'call_execution', 'trace_id',
+        'root_span_id', 'root_end_time', 'generation', 'state', 'not_before', 'current_report',
+    ),
+    'TraceInvestigationAttempt': (
+        'id', 'created_at', 'updated_at', 'deleted', 'deleted_at', 'job', 'generation',
+        'worker_id', 'engine_version', 'status', 'lease_token_digest', 'lease_expires_at',
+        'read_cutoff', 'memory_snapshot_id', 'memory_digest', 'memory', 'limits',
+        'completed_at', 'cancellation_reason',
+    ),
+    'TraceInvestigationReport': (
+        'id', 'created_at', 'updated_at', 'deleted', 'deleted_at', 'organization', 'workspace',
+        'project', 'source', 'test_execution', 'workload_type', 'trace_id', 'source_record_id',
+        'source_version', 'recorded_at', 'is_current', 'error_message', 'turn_count',
+        'has_issues', 'grouping_gate', 'job', 'attempt', 'idempotency_key', 'result_digest',
+        'contract_version', 'evidence_digest', 'execution_status', 'outcome', 'coverage_scope',
+        'observed_span_count', 'observed_call_count', 'read_complete', 'future_arrivals_known',
+        'model_calls', 'input_tokens', 'output_tokens', 'cost_usd', 'cost_status',
+        'grouping_status',
+    ),
+    'TraceInvestigationFinding': (
+        'id', 'created_at', 'updated_at', 'deleted', 'deleted_at', 'report', 'finding_id',
+        'ordinal', 'kind', 'statement', 'recovery', 'source_finding_id', 'category',
+        'group_label', 'fix_layer', 'confidence', 'requirement', 'cluster',
+    ),
+})
+PLAIN = ('\nPLAIN_TABLES = ' + repr(PLAIN_TABLES) + '\n'
+    + insert_check('investigation', INVESTIGATION_REFERENCE_WRITTEN)) + """
 def plain_models():
     # Insertion order follows the foreign keys.
     return (('Job',Job),('Attempt',Attempt),('Report',Report),('Finding',Finding))
@@ -684,7 +755,8 @@ def plain_matching(model,rows):
     assert actual==expected, 'investigation_reference: incompatible existing '+model.__name__
 """
 
-PLAIN_SCHEMA_CHECK = shape_check('investigation') + ('\nINVENTORY = ' + repr(INVESTIGATION_REFERENCE_INVENTORY) + '\n') + """
+PLAIN_SCHEMA_CHECK = shape_check('investigation') + ('\nINVENTORY = ' + repr(INVESTIGATION_REFERENCE_INVENTORY)
+    + '\nWRITTEN = ' + repr(INVESTIGATION_REFERENCE_WRITTEN) + '\n') + """
 # Fail closed before any write, on the source's own models.
 assert connection.vendor=='postgresql', 'investigation_reference: PostgreSQL required'
 for name,model in plain_models():
@@ -697,7 +769,7 @@ for name,model in plain_models():
         assert model._meta.get_field(field).get_internal_type()==kind, (
             'investigation_reference: history field drift')
     # Exactly one reviewed shape; fields outside the shared set are nullable or defaulted.
-    inventory_shape(model,INVENTORY[model.__name__])
+    inventory_shape(model,INVENTORY[model.__name__],WRITTEN[model.__name__])
 # The chain the chunks write, including the job's current report link.
 for model,name,target in [(Finding,'report',Report),(Report,'job',Job),
         (Report,'attempt',Attempt),(Attempt,'job',Job),(Job,'current_report',Report),
@@ -771,7 +843,7 @@ with transaction.atomic():
         for name,model in plain_models():
             # Jobs precede their reports, so current_report starts NULL and is
             # set below once the reports exist.
-            model.all_objects.bulk_create([model(**(dict(row,current_report_id=None)
+            model.all_objects.bulk_create([build(model,**(dict(row,current_report_id=None)
                 if name=='Job' else row)) for row in rows[name]],batch_size=500)
             # auto_now(_add) applies during bulk_create; restore fixture history.
             model.all_objects.filter(pk__in=[row['id'] for row in rows[name]]).update(

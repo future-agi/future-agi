@@ -2328,3 +2328,85 @@ def test_detail_tracing_setup_returns_entry_packages_and_github_access(
         assert cache.get(_repositories_key("42")) is None
 
     cache.clear()
+
+
+def _metadata_only_build(agent, minutes, **fields):
+    job = _environment(agent, minutes)
+    HostedHarnessJob.all_objects.filter(id=job.id).update(
+        run_test=None,
+        agent_version=None,
+        state=HostedHarnessJob.State.FAILED,
+        payload={
+            "source": {"kind": "github"},
+            "metadata": {"agent_definition_id": str(agent.id)},
+        },
+        **fields,
+    )
+    job.refresh_from_db()
+    return job
+
+
+def _tab_ids(auth_client, workspace, agent):
+    response = auth_client.get(
+        ENVIRONMENTS,
+        {"agent_definition_id": str(agent.id), "limit": 50},
+        HTTP_X_WORKSPACE_ID=str(workspace.id),
+    )
+    assert response.status_code == status.HTTP_200_OK, response.content
+    return {row["id"] for row in response.json()["results"]}
+
+
+@pytest.mark.django_db
+def test_agents_page_counts_only_the_same_tenant_build_with_no_version(
+    auth_client, organization, workspace
+):
+    agent = _agent(organization, workspace, "Northwind")
+    other_org = Organization.objects.create(name="Other Tenant Org")
+    sibling = Workspace.objects.create(organization=organization, name="Sibling")
+    _metadata_only_build(agent, 1, organization=other_org, workspace=None)
+    _metadata_only_build(agent, 2, workspace=sibling)
+    own = _metadata_only_build(agent, 3)
+
+    row = _rows(auth_client)["Northwind"]
+
+    assert row["environment_count"] == 1
+    assert {env["id"] for env in row["environments"]} == {str(own.id)}
+    assert _tab_ids(auth_client, workspace, agent) == {str(own.id)}
+    assert "Northwind" in _names(auth_client, environments="with")
+    assert "Northwind" not in _names(auth_client, environments="without")
+
+
+@pytest.mark.django_db
+def test_agents_page_counts_a_build_with_no_version_as_its_tab_lists_it(
+    auth_client, organization, workspace
+):
+    agent = _agent(organization, workspace, "Northwind")
+    failed = _metadata_only_build(agent, 1)
+    pinned = _pinned_environment(agent, 2)
+
+    row = _rows(auth_client)["Northwind"]
+
+    tab = _tab_ids(auth_client, workspace, agent)
+    assert tab == {str(failed.id), str(pinned.id)}
+    assert row["environment_count"] == len(tab)
+    assert {env["id"] for env in row["environments"]} == tab
+    assert "Northwind" in _names(auth_client, environments="with")
+    assert "Northwind" not in _names(auth_client, environments="without")
+
+
+@pytest.mark.django_db
+def test_build_with_no_version_alone_still_lets_the_agent_be_deleted(
+    auth_client, organization, workspace
+):
+    agent = _agent(organization, workspace, "Northwind")
+    failed = _metadata_only_build(agent, 1)
+
+    row = _rows(auth_client)["Northwind"]
+
+    assert row["environment_count"] == 1
+    assert {env["id"] for env in row["environments"]} == {str(failed.id)}
+    assert row["tested_by_environment"] is False
+    deleted = auth_client.delete(f"{AGENTS}{agent.id}/delete/")
+    assert deleted.status_code == status.HTTP_200_OK, deleted.content
+    agent.refresh_from_db()
+    assert agent.deleted is True

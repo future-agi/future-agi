@@ -17,6 +17,7 @@ from agentcc.guardrail_config_validation import canonical_check_name
 from agentcc.guardrail_settings import same_destination
 from agentcc.models import AgentccOrgConfig
 from agentcc.models.guardrail_policy import AgentccGuardrailPolicy
+from agentcc.services.org_config_history import record_guardrail_change
 from agentcc.services.outbound_settings import ENCRYPTED_SENTINEL, SENSITIVE_KEYS
 
 logger = structlog.get_logger(__name__)
@@ -616,6 +617,51 @@ def _find_live_guardrail_entry(
     return None
 
 
+def policy_owner_for_check(
+    org: Any,
+    guardrails: object,
+    check_name: str,
+    *,
+    target_field: str | None = None,
+) -> tuple[str, str] | None:
+    """Return ``(policy_id, policy_name)`` if owned by a live named policy.
+
+    Returns ``None`` when the check has no owning policy, belongs only to the
+    internal ``__ui_guardrails__`` quick-editor mirror policy, or points at a
+    missing or deleted policy row.
+    """
+    found = _find_live_guardrail_entry(
+        guardrails, check_name, target_field=target_field
+    )
+    if found is None:
+        return None
+    _, entry = found
+    pid = _parse_uuid(entry.get("_policy"))
+    if pid is None:
+        return None
+    raw_name = entry.get("_policy_name")
+    if raw_name == UI_GUARDRAILS_POLICY_NAME:
+        return None
+    policy = (
+        AgentccGuardrailPolicy.no_workspace_objects.filter(
+            id=pid,
+            organization=org,
+            deleted=False,
+        )
+        .exclude(name=UI_GUARDRAILS_POLICY_NAME)
+        .only("id", "name")
+        .first()
+    )
+    if policy is None:
+        return None
+    resolved_name = (
+        raw_name.strip()
+        if isinstance(raw_name, str) and raw_name.strip()
+        else str(policy.name or "").strip()
+    )
+    return str(policy.id), resolved_name
+
+
 def lock_ui_guardrails_policy(
     org: Any, *, create: bool = False
 ) -> tuple[AgentccGuardrailPolicy | None, bool]:
@@ -815,7 +861,8 @@ def sync_guardrail_policies(org, user=None, *, push=True):
     """
     Collect all active guardrail policies for the org, merge their checks
     into a single guardrail config, update the active org config version, and
-    push to the gateway.
+    push to the gateway. The settings history names ``user`` when that changed
+    the checks of the version.
 
     Returns:
         True on successful gateway push, False on failure or skip.
@@ -913,10 +960,13 @@ def sync_guardrail_policies(org, user=None, *, push=True):
             # creating a new version. This prevents unbounded version
             # accumulation — only explicit user saves from the org config UI
             # should create new versions.
+            before = copy.deepcopy(active_config.guardrails)
             active_config.guardrails = _with_synced_checks(
                 active_config.guardrails, checks
             )
             active_config.save(update_fields=["guardrails", "updated_at"])
+            if user is not None and active_config.guardrails != before:
+                record_guardrail_change(org, user, active_config)
             if push:
                 # Checked as every other org-config save is, before the commit,
                 # so a config the gateway cannot take is not kept. A caller

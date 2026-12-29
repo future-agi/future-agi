@@ -10,6 +10,7 @@ from django.db.models import QuerySet
 from rest_framework.test import APIClient
 
 from accounts.models import Organization
+from accounts.models.user import OrgApiKey
 from agentcc.models import AgentccAPIKey, AgentccGuardrailPolicy, AgentccOrgConfig
 from agentcc.services.config_push import _build_payload, _transform_guardrails
 
@@ -25,6 +26,17 @@ MESSAGE = (
     "Select at least one Protect Template for this Future AGI guardrail "
     "(config.eval_ids or config.eval_id)."
 )
+
+
+@pytest.fixture(autouse=True)
+def _inherited_fi_system_key(organization: Organization) -> None:
+    OrgApiKey.no_workspace_objects.create(
+        organization=organization,
+        api_key="fi-system-key",
+        secret_key="fi-system-secret",
+        type="system",
+        enabled=True,
+    )
 
 
 def _seed(organization: Organization, guardrails: dict) -> None:

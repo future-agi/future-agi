@@ -61,7 +61,7 @@ describe("RL-1009 cached tool inspection", () => {
       within(detail).getByText(/"destructiveHint": false/),
     ).toBeInTheDocument();
     expect(
-      within(detail).getByText(/not a current live list/),
+      within(detail).getByText(/may be out of date/),
     ).toBeInTheDocument();
     expect(within(detail).queryByText("Input schema")).toBeNull();
     expect(

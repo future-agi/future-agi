@@ -6663,23 +6663,19 @@ export const simulationAgentccJourneys = [
         "Gateway request-log CSV export did not include all seeded rows.",
       );
 
-      const jsonExport = await client.get(
+      const jsonRows = await client.get(
         apiPath("/agentcc/request-logs/export/"),
         {
           query: { api_key_id: apiKeyId, export_format: "json" },
         },
       );
-      const jsonRows = String(jsonExport)
-        .trim()
-        .split("\n")
-        .filter(Boolean)
-        .map((line) => JSON.parse(line));
       assert(
-        jsonRows.length === 3 &&
+        Array.isArray(jsonRows) &&
+          jsonRows.length === 3 &&
           jsonRows.some((row) => row.request_id === success.request_id) &&
           jsonRows.some((row) => row.request_id === error.request_id) &&
           jsonRows.some((row) => row.request_id === stream.request_id),
-        "Gateway request-log NDJSON export did not include all seeded rows.",
+        "Gateway request-log JSON export did not include all seeded rows.",
       );
 
       const emptyExportError = await expectApiError(
@@ -6716,7 +6712,7 @@ export const simulationAgentccJourneys = [
           )?.request_count || 0,
         ),
         csv_export_bytes: csvExport.length,
-        ndjson_export_rows: jsonRows.length,
+        json_export_rows: jsonRows.length,
         cleanup_remaining_count: cleanupAudit.remaining_count,
       });
     },
@@ -8161,6 +8157,7 @@ export const simulationAgentccJourneys = [
             username: `api_journey_${suffix}`,
             password: initialPassword,
             api_key: initialApiKey,
+            from_email: "api-journey-alerts@example.com",
           },
           is_active: false,
           cooldown_minutes: 17,

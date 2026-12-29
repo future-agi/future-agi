@@ -123,6 +123,39 @@ test("local-container mode still requires JWKS and route policy and rejects unli
   );
 });
 
+test("local-container mode takes a public address and an Omega EE on another machine over https", (t) => {
+  const base = {
+    OMEGA_GATEWAY_MODE: "local-container",
+    OMEGA_REMOTE_BASE_URL: "https://omega.example.com",
+    OMEGA_SESSION_EXCHANGE_URL:
+      "http://host.docker.internal:8000/accounts/omega/session-exchange/",
+    OMEGA_ALLOWED_ORIGINS: "https://futureagi.example.com",
+    OMEGA_ASSERTION_JWKS_FILE: writeJwks(t),
+    OMEGA_GATEWAY_ROUTE_POLICY_FILE: SELFHOST_POLICY_FILE,
+  };
+  const config = loadConfig(base);
+  assert.equal(config.remoteBaseUrl, "https://omega.example.com");
+  assert.deepEqual(config.allowedOrigins, ["https://futureagi.example.com"]);
+
+  // Plain http to another machine is a decision of the operator's.
+  for (const plain of [
+    { OMEGA_ALLOWED_ORIGINS: "http://192.0.2.10:3000" },
+    { OMEGA_REMOTE_BASE_URL: "http://192.0.2.10:8787" },
+  ]) {
+    assert.throws(
+      () => loadConfig({ ...base, ...plain }),
+      /must use https, or .*OMEGA_GATEWAY_LOCAL_HOSTS/,
+    );
+    assert.doesNotThrow(() =>
+      loadConfig({
+        ...base,
+        ...plain,
+        OMEGA_GATEWAY_LOCAL_HOSTS: "app,omega-ee,192.0.2.10",
+      }),
+    );
+  }
+});
+
 test("nginx.conf.example preserves /omega/console prefix on its own origin and lowers /omega/api error_log to crit", () => {
   const nginx = fs.readFileSync(NGINX_FILE, "utf8");
   assert.doesNotMatch(

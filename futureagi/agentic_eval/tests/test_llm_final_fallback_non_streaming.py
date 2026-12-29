@@ -14,8 +14,7 @@ def _make_llm():
     llm.provider = "openai"
     llm._refuse_fallback_on_managed_route = MagicMock()
     llm._validate_judge_choice = MagicMock()
-    llm._update_token_usage = MagicMock()
-    llm._update_cost = MagicMock()
+    llm._record_call = MagicMock()
     return llm
 
 

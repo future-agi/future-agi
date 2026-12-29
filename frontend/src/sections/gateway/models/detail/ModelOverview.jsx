@@ -1,14 +1,11 @@
 import React from "react";
 import PropTypes from "prop-types";
+import MetricStrip from "src/components/metric-strip";
 import { Box, Button, Chip, Link, Tooltip, Typography } from "@mui/material";
 import { RouterLink } from "src/routes/components";
 import { paths } from "src/routes/paths";
 
-import {
-  CAPABILITIES,
-  formatPerMillion,
-  formatTokenCount,
-} from "../catalog";
+import { CAPABILITIES, formatPerMillion, formatTokenCount } from "../catalog";
 import { ACCESS, plainDescription } from "../catalogRows";
 import { MANAGED_MODE_LABEL, OWN_KEY_LABEL } from "../../utils/providerLabel";
 import ModelHealth from "./ModelHealth";
@@ -81,23 +78,28 @@ function resolveModelPricingPerMillion(row) {
   const outputPrice =
     finitePositiveOrZero(m.output_per_mtok) ??
     finitePositiveOrZero(m.pricing?.output_per_m_tokens) ??
-    (m.prices?.completion != null && Number.isFinite(Number(m.prices.completion))
+    (m.prices?.completion != null &&
+    Number.isFinite(Number(m.prices.completion))
       ? Number(m.prices.completion) * 1e6
       : null) ??
     finitePositiveOrZero(row?.output);
   return { inputPrice, outputPrice };
 }
 
+const priceText = (n) =>
+  `$${Number(n ?? 0)
+    .toFixed(2)
+    .replace(/\.00$/, "")}`;
+
 function HeroCard({ row, onTryInPlayground }) {
   const m = row.model || {};
-  const badges = capabilityBadges(row);
   const { inputPrice, outputPrice } = resolveModelPricingPerMillion(row);
   const priceDisplay =
     inputPrice != null || outputPrice != null
-      ? `$${Number(inputPrice ?? 0).toFixed(2).replace(/\.00$/, "")} / $${Number(outputPrice ?? 0).toFixed(2).replace(/\.00$/, "")}`
+      ? `${priceText(inputPrice)} / ${priceText(outputPrice)}`
       : DASH;
-
-  const contextTokens = row.context ?? m.context_length ?? m.context_window ?? null;
+  const contextTokens =
+    row.context ?? m.context_length ?? m.context_window ?? null;
   const maxOutputTokens = row.maxOutput ?? m.max_output_tokens ?? null;
   const measuredTtft =
     m.median_ttft_ms != null &&
@@ -108,7 +110,7 @@ function HeroCard({ row, onTryInPlayground }) {
 
   const kpis = [
     {
-      label: "Context Window",
+      label: "Context window",
       value: contextTokens ? `${formatTokenCount(contextTokens)} tokens` : DASH,
       sub: !contextTokens
         ? "Not reported"
@@ -117,12 +119,14 @@ function HeroCard({ row, onTryInPlayground }) {
           : "Reported by provider catalog",
     },
     {
-      label: "Max Output",
-      value: maxOutputTokens ? `${formatTokenCount(maxOutputTokens)} tokens` : DASH,
+      label: "Max output",
+      value: maxOutputTokens
+        ? `${formatTokenCount(maxOutputTokens)} tokens`
+        : DASH,
       sub: maxOutputTokens ? "Maximum completion tokens" : "Not reported",
     },
     {
-      label: "Input / Output (per 1M)",
+      label: "Input / output (per 1M)",
       value: priceDisplay,
       sub:
         inputPrice != null || outputPrice != null
@@ -145,17 +149,12 @@ function HeroCard({ row, onTryInPlayground }) {
     <Box
       data-testid="model-overview-hero"
       sx={{
-        p: 2.5,
-        borderRadius: 2,
-        border: "1px solid",
-        borderColor: "divider",
-        bgcolor: "background.paper",
         display: "flex",
         flexDirection: "column",
         gap: 2,
       }}
     >
-      {(m.description || badges.length > 0 || onTryInPlayground) && (
+      {(m.description || onTryInPlayground) && (
         <Box
           sx={{
             display: "flex",
@@ -165,33 +164,31 @@ function HeroCard({ row, onTryInPlayground }) {
             gap: 2,
           }}
         >
-          <Box sx={{ display: "flex", alignItems: "flex-start", gap: 1.5, minWidth: 0 }}>
+          <Box
+            sx={{
+              display: "flex",
+              alignItems: "flex-start",
+              gap: 1.5,
+              minWidth: 0,
+            }}
+          >
             <ProviderLogoBadge
               vendor={row.vendorName || row.model?.provider}
               modelId={row.id}
               size={40}
             />
-            <Box sx={{ display: "flex", flexDirection: "column", gap: 1, minWidth: 0 }}>
+            <Box
+              sx={{
+                display: "flex",
+                flexDirection: "column",
+                gap: 1,
+                minWidth: 0,
+              }}
+            >
               {m.description && (
-                <Typography typography="s2" color="text.secondary" sx={{ maxWidth: 740 }}>
+                <Typography typography="s2" color="text.secondary">
                   {plainDescription(m.description)}
                 </Typography>
-              )}
-              {/* Capability pills (strictly from reported catalog capabilities) */}
-              {badges.length > 0 && (
-                <Box
-                  data-testid="model-hero-capabilities"
-                  sx={{ display: "flex", flexWrap: "wrap", gap: 0.75 }}
-                >
-                  {badges.map((b) => (
-                    <Chip
-                      key={b.key || b.label}
-                      size="small"
-                      variant="outlined"
-                      label={b.label}
-                    />
-                  ))}
-                </Box>
               )}
             </Box>
           </Box>
@@ -211,44 +208,15 @@ function HeroCard({ row, onTryInPlayground }) {
         </Box>
       )}
 
-      {/* 4 KPI Cards */}
-      <Box
-        sx={{
-          display: "grid",
-          gap: 1.5,
-          gridTemplateColumns: {
-            xs: "repeat(2, minmax(0, 1fr))",
-            md: "repeat(4, minmax(0, 1fr))",
-          },
-        }}
-      >
-        {kpis.map((k) => (
-          <Box
-            key={k.label}
-            sx={{
-              p: 1.5,
-              borderRadius: 1.5,
-              border: "1px solid",
-              borderColor: "divider",
-              bgcolor: "background.paper",
-            }}
-          >
-            <Typography typography="s3" color="text.secondary" fontWeight={500}>
-              {k.label}
-            </Typography>
-            <Typography
-              typography="m2"
-              fontWeight={600}
-              sx={{ mt: 0.25, fontVariantNumeric: "tabular-nums" }}
-            >
-              {k.value}
-            </Typography>
-            <Typography typography="s3" color="text.secondary" noWrap>
-              {k.sub}
-            </Typography>
-          </Box>
-        ))}
-      </Box>
+      <MetricStrip
+        wrap
+        items={kpis.map((k) => ({
+          key: k.label,
+          label: k.label,
+          value: k.value,
+          hint: k.sub,
+        }))}
+      />
     </Box>
   );
 }
@@ -359,7 +327,9 @@ function routeColumns(row) {
           <FactText>{value}</FactText>
           {!data.on && (
             <FactText sx={{ color: "warning.main" }}>
-              {data.managed ? "Off for your organization" : data.statusReason || "Not synced to the gateway"}
+              {data.managed
+                ? "Off for your organization"
+                : data.statusReason || "Not synced to the gateway"}
             </FactText>
           )}
         </Box>
@@ -378,7 +348,7 @@ function RouteCards({ row, routes }) {
       renderTitle={(route) => route.label}
       renderMeta={(route) => [
         <>
-          Send model <Mono sx={{ fontSize: 11 }}>{route.sendAs}</Mono>
+          Send model <Mono>{route.sendAs}</Mono>
         </>,
         routeBilling(route),
         route.managed
@@ -390,8 +360,7 @@ function RouteCards({ row, routes }) {
           <Box
             component="span"
             sx={{
-              fontSize: 11,
-              fontWeight: 500,
+              typography: "s2",
               color: "warning.main",
               maxWidth: 140,
               textAlign: "right",
@@ -427,7 +396,12 @@ function Routes({ row, routes }) {
         <Typography typography="s2" color="text.secondary">
           {row.accessReason} To call it, add a provider that serves it with your
           own key under{" "}
-          <Link component={RouterLink} href={paths.dashboard.gateway.providers}>
+          <Link
+            color="text.link"
+            underline="hover"
+            component={RouterLink}
+            href={paths.dashboard.gateway.providers}
+          >
             Providers
           </Link>
           .
@@ -535,11 +509,25 @@ export default function ModelOverview({ row, onTryInPlayground }) {
           alignItems: "start",
         }}
       >
-        <Box sx={{ display: "flex", flexDirection: "column", gap: 1.5, minWidth: 0 }}>
+        <Box
+          sx={{
+            display: "flex",
+            flexDirection: "column",
+            gap: 1.5,
+            minWidth: 0,
+          }}
+        >
           <Pricing row={row} />
           <Capabilities row={row} />
         </Box>
-        <Box sx={{ display: "flex", flexDirection: "column", gap: 1.5, minWidth: 0 }}>
+        <Box
+          sx={{
+            display: "flex",
+            flexDirection: "column",
+            gap: 1.5,
+            minWidth: 0,
+          }}
+        >
           <Routes row={row} routes={routes} />
           <ModelHealth routes={routes} modelId={row.id} />
         </Box>

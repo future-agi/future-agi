@@ -41,7 +41,6 @@ export default function KeyValueList({ rows, labelWidth = 150 }) {
               minWidth: 0,
               overflowWrap: "anywhere",
               fontFamily: row.mono ? GATEWAY_MONO : undefined,
-              fontSize: row.mono ? 13 : undefined,
             }}
           >
             {row.value}

@@ -1,4 +1,8 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+  MutationCache,
+  QueryClient,
+  QueryClientProvider,
+} from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import useSimulationAccess from "../../../hooks/useSimulationAccess";
 import { WORKSPACE_COPY } from "../../workspace.constants";
@@ -9,6 +13,7 @@ import {
   userEvent,
   waitFor,
 } from "src/utils/test-utils";
+import { handleError } from "src/utils/queryErrorHandler";
 
 const navigate = vi.fn();
 vi.mock("react-router-dom", async () => {
@@ -16,6 +21,10 @@ vi.mock("react-router-dom", async () => {
   return { ...actual, useNavigate: () => navigate };
 });
 
+vi.mock("notistack", async () => {
+  const actual = await vi.importActual("notistack");
+  return { ...actual, enqueueSnackbar: vi.fn() };
+});
 vi.mock("src/api/harness/releases", () => ({
   useHarnessAdaptationDesign: vi.fn(),
   approveHarnessAdaptation: vi.fn(),
@@ -42,6 +51,7 @@ const {
   createHarnessAdaptation,
 } = await import("src/api/harness/releases");
 const { cancelHarnessJob } = await import("src/api/harness/harness");
+const { enqueueSnackbar } = await import("notistack");
 const { default: ReviewTheDesign } = await import("../ReviewTheDesign");
 
 const DESIGN = {
@@ -98,10 +108,12 @@ const DESIGN = {
 const CHAT = { turns: [], running: false, send: vi.fn() };
 
 const render = (props = {}) => {
+  // The app's own mutation cache handler, which toasts what no page reports.
   const client = new QueryClient({
+    mutationCache: new MutationCache({ onError: handleError }),
     defaultOptions: { queries: { retry: false } },
   });
-  baseRender(
+  return baseRender(
     <QueryClientProvider client={client}>
       <ReviewTheDesign jobId="adapt-job" chat={CHAT} {...props} />
     </QueryClientProvider>,
@@ -112,6 +124,7 @@ const approve = () => screen.getByRole("button", { name: "Approve and build" });
 
 beforeEach(() => {
   navigate.mockReset();
+  enqueueSnackbar.mockReset();
   approveHarnessAdaptation.mockReset();
   cancelHarnessJob.mockReset();
   vi.mocked(useSimulationAccess).mockReturnValue({
@@ -239,6 +252,27 @@ describe("Review the design", () => {
     await waitFor(() => expect(navigate).toHaveBeenCalled());
     // The cancel's reason is a code the contract checks, so no free text is sent.
     expect(cancelHarnessJob.mock.calls[0]).toEqual(["adapt-job"]);
+  });
+
+  it("says once why the adaptation can't be stopped", async () => {
+    cancelHarnessJob.mockRejectedValue({
+      message: "This adaptation already finished.",
+      result: "This adaptation already finished.",
+      statusCode: 409,
+    });
+    render();
+
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    fireEvent.click(screen.getByRole("button", { name: "Stop adaptation" }));
+
+    await waitFor(() =>
+      expect(enqueueSnackbar).toHaveBeenCalledWith(
+        "This adaptation already finished.",
+        { variant: "error" },
+      ),
+    );
+    expect(enqueueSnackbar).toHaveBeenCalledTimes(1);
+    expect(navigate).not.toHaveBeenCalled();
   });
 
   it("keeps an adaptation whose cancel isn't confirmed", async () => {
@@ -578,6 +612,56 @@ it("shows a failed adaptation's reason and retries it with the same agent and pa
     idempotency_key: "retry:adapt-job",
   });
 });
+
+it.each([
+  {
+    action: "cancel",
+    design: DESIGN,
+    request: cancelHarnessJob,
+    press: () => {
+      fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+      fireEvent.click(screen.getByRole("button", { name: "Stop adaptation" }));
+    },
+  },
+  {
+    action: "change of mapping",
+    design: RECOVERY,
+    request: cancelHarnessJob,
+    press: () =>
+      fireEvent.click(
+        screen.getByRole("button", { name: "Change mapping or agent" }),
+      ),
+  },
+  {
+    action: "retry",
+    design: STALLED,
+    request: createHarnessAdaptation,
+    press: () => fireEvent.click(screen.getByRole("button", { name: "Retry" })),
+  },
+])(
+  "doesn't move someone who left before the $action was answered",
+  async ({ design, request, press }) => {
+    useHarnessAdaptationDesign.mockReturnValue({ data: design });
+    let answer;
+    request.mockReset();
+    request.mockReturnValue(
+      new Promise((resolve) => {
+        answer = resolve;
+      }),
+    );
+    const { unmount } = render();
+    press();
+    await waitFor(() => expect(request).toHaveBeenCalled());
+
+    unmount();
+    answer({ job: { job_id: "adapt-job-2" } });
+    await new Promise((resolve) => {
+      setTimeout(resolve, 20);
+    });
+
+    expect(navigate).not.toHaveBeenCalled();
+  },
+);
 
 it("offers no Retry to someone who can't edit", () => {
   vi.mocked(useSimulationAccess).mockReturnValue({

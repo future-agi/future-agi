@@ -24,6 +24,7 @@ from simulate.constants.hosted_harness import (
     blocked_hosts_from,
     egress_blocked_message,
 )
+from simulate.held_back_metadata import HELD_BACK_METADATA_KEY as HELD_BACK_METADATA_KEY
 from simulate.models import HostedHarnessExecution, HostedHarnessJob
 from simulate.models.harness_versioning import HarnessLockedVersion
 from simulate.pydantic_schemas.agent_fix import (
@@ -44,13 +45,11 @@ from simulate.services.hosted_harness_gateway import (
 from simulate.services.hosted_harness_ingestion import graded_call_receipt
 from simulate.services.run_compare import trial_verdict
 
-# The environment payload metadata key; never copied to a run's payload.
-HELD_BACK_METADATA_KEY = "verify_held_back"
 # A verify run's payload metadata key: the locked version whose test split it held
 # back. A verify without one held back a sample.
 VERIFY_LOCKED_VERSION_KEY = "held_back_locked_version_id"
 # A verify run's payload metadata key: how many of the lock's test split it left out
-# because a coding agent had read them before the lock.
+# because a scoped agent read them or a full-access read stamp covered them.
 VERIFY_READ_LEFT_OUT_KEY = "held_back_read_left_out"
 # A verify run's payload metadata key: total held-back cases available before capping
 # to one run's execution cap, set only when the held-back set exceeded that cap.
@@ -79,25 +78,45 @@ class HeldBack:
     locked_version_id: UUID | None
 
 
-def held_back(environment: HostedHarnessJob) -> HeldBack | None:
-    """The environment's held-back cases, or ``None`` before any were chosen."""
-    payload = environment.payload
-    if not isinstance(payload, Mapping):
-        return None
-    metadata = payload.get("metadata")
-    if not isinstance(metadata, Mapping):
-        return None
-    stored = metadata.get(HELD_BACK_METADATA_KEY)
-    if not isinstance(stored, Mapping):
-        return None
-    locked_version_id = stored.get("locked_version_id")
-    return HeldBack(
-        suite_version_id=UUID(str(stored["suite_version_id"])),
-        scenario_keys=tuple(stored["scenario_keys"]),
-        seen_keys=tuple(stored.get("seen_keys") or ()),
-        read_keys=tuple(stored.get("read_keys") or ()),
-        locked_version_id=UUID(str(locked_version_id)) if locked_version_id else None,
+def malformed_held_back() -> HostedHarnessError:
+    return HostedHarnessError(
+        "held_back_invalid",
+        "Cannot read or verify these cases because the stored held-back set is malformed.",
+        status_code=409,
     )
+
+
+def held_back(environment: HostedHarnessJob) -> HeldBack | None:
+    """The environment's held-back cases, or ``None`` before any were chosen.
+
+    Strict: a stored set that is not a mapping, or whose keys are not lists of
+    strings, raises ``held_back_invalid``. It is never read as absent or coerced,
+    so no caller samples, carries or marks a replacement over it."""
+    metadata = (environment.payload or {}).get("metadata", {})
+    try:
+        if not isinstance(metadata, Mapping):
+            raise ValueError("invalid metadata")
+        if HELD_BACK_METADATA_KEY not in metadata:
+            return None
+        stored = metadata[HELD_BACK_METADATA_KEY]
+        if not isinstance(stored, Mapping):
+            raise ValueError("invalid set")
+        for field in ("scenario_keys", "seen_keys", "read_keys"):
+            keys = stored.get(field, [])
+            if not isinstance(keys, list) or not all(isinstance(k, str) for k in keys):
+                raise ValueError("invalid case keys")
+        locked_version_id = stored.get("locked_version_id")
+        return HeldBack(
+            suite_version_id=UUID(str(stored["suite_version_id"])),
+            scenario_keys=tuple(stored["scenario_keys"]),
+            seen_keys=tuple(stored.get("seen_keys", [])),
+            read_keys=tuple(stored.get("read_keys", [])),
+            locked_version_id=(
+                UUID(str(locked_version_id)) if locked_version_id else None
+            ),
+        )
+    except (KeyError, ValueError) as exc:
+        raise malformed_held_back() from exc
 
 
 def coding_agent_key(request: Any) -> OrgApiKey | None:
@@ -458,6 +477,47 @@ def coding_agent_failure_message(failure: Mapping[str, Any]) -> str:
 
 
 _VALIDATION_LOCATION = re.compile(r"ValidationError: ([\w.*-]+): ([a-z_]+)\b")
+_BARE_ERROR_CLASS = re.compile(
+    r"^(?:[A-Za-z_][A-Za-z0-9_]*\.)*[A-Z][A-Za-z0-9_]*"
+    r"(?:Error|Exception|Warning|Fault):?\s*$"
+)
+_TRAILING_BARE_ERROR_CLASS = re.compile(
+    r"(?:^|[\s:;.-]+)(?:[A-Za-z_][A-Za-z0-9_]*\.)*[A-Z][A-Za-z0-9_]*"
+    r"(?:Error|Exception|Warning|Fault):\s*$"
+)
+_STAGE_LABELS = {
+    "provisioning": "provisioning the environment",
+    "installing_dependencies": "installing dependencies",
+    "generating_environment": "building the environment",
+    "building_environment": "building the environment",
+    "generating_scenarios": "generating scenarios",
+    "validating_scenarios": "validating scenarios",
+    "validating_environment": "validating the environment",
+    "running": "running the agent",
+}
+
+
+def _clean_failure_detail(message: str) -> str:
+    """Strip bare exception class names (such as ``BundleAuthorError:``) with no detail."""
+    cleaned = message.strip()
+    if not cleaned or _BARE_ERROR_CLASS.match(cleaned):
+        return ""
+    cleaned = _TRAILING_BARE_ERROR_CLASS.sub("", cleaned).strip(" :;-")
+    if not cleaned or _BARE_ERROR_CLASS.match(cleaned):
+        return ""
+    return cleaned
+
+
+def _stage_label(failure: Mapping[str, Any]) -> str | None:
+    stage = str(failure.get("stage") or "").strip().lower()
+    return _STAGE_LABELS.get(stage)
+
+
+def _is_retryable_platform_failure(failure: Mapping[str, Any]) -> bool:
+    return (
+        failure.get("domain") == "infrastructure"
+        and failure.get("retryable") is not False
+    )
 
 
 def person_failure_message(
@@ -495,15 +555,33 @@ def person_failure_message(
             else:
                 remedy = f"Check the {location} field in the job"
             return f"{remedy} before building the environment ({location}: {reason})."
+    stage_name = _stage_label(failure)
     if failure_cause(failure) is None:
         if failure.get("code") == START_TIMEOUT_CODE:
             return START_TIMEOUT_LINE
         if has_plain_words(failure):
+            if stage_name:
+                return (
+                    f"Stopped while {stage_name} — a temporary platform issue "
+                    "occurred. Run it again; it doesn't count against the agent."
+                )
             return (
                 "Stopped — an issue occurred while running this. Run it again; "
                 "it doesn't count against the agent."
             )
-        return str(failure.get("message") or "")
+        cleaned = _clean_failure_detail(str(failure.get("message") or ""))
+        if not cleaned and stage_name:
+            if _is_retryable_platform_failure(failure):
+                return (
+                    f"Build failed while {stage_name} due to a temporary "
+                    "platform issue. Run it again; it doesn't count against "
+                    "the agent."
+                )
+            return (
+                f"Build failed while {stage_name}. Check your agent "
+                "configuration and logs, then try again."
+            )
+        return cleaned
     words = coding_agent_failure_message(failure)
     message = str(failure.get("message") or "")
     label = _FAILURE_LABELS.get(str(failure.get("code") or ""))
@@ -511,6 +589,14 @@ def person_failure_message(
         message = message[len(label) + 2 :]
     elif message == label:
         message = ""
+    message = _clean_failure_detail(message)
+    if not message and failure_cause(failure) == UNKNOWN_FAILURE_CAUSE and stage_name:
+        if _is_retryable_platform_failure(failure):
+            return (
+                f"Failed while {stage_name} due to a temporary platform issue. "
+                "Run it again; it doesn't count against the agent."
+            )
+        return f"Failed while {stage_name}. {words}"
     return f"{words} {message}" if message else words
 
 

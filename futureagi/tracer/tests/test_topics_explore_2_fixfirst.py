@@ -7,7 +7,7 @@ TopicRows, the report sample of the bridge), so no database is needed.
 from __future__ import annotations
 
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
@@ -104,6 +104,39 @@ def test_kind_table(kind, fix, chip, action):
     assert (out["action"]["id"], out["action"]["label"]) == action
 
 
+@pytest.mark.parametrize(
+    ("value", "project_value", "hib", "below"),
+    [
+        (0.4, 0.44, True, True),
+        (0.44, 0.44, True, False),
+        (0.6, 0.44, True, False),
+        (0.6, 0.44, False, True),
+        (None, 0.44, True, False),
+        (0.4, None, True, False),
+    ],
+)
+def test_below_average_is_only_said_of_a_topic_that_is(
+    value, project_value, hib, below
+):
+    # The last kind of fix also takes topics with nothing to compare, and every
+    # falls-short topic: "low" alone does not say it is below the average.
+    row = {**topic_row("t", "Documents", unresolved=5), "measure": {"value": value}}
+    assert fixfirst.is_below(row, project_value, hib=hib) is below
+    out = fixfirst.item_for(row, "low", unit_many="sessions", below=below)
+    assert out["chips"] == (["always_low"] if below else [])
+
+
+def test_a_small_topic_is_no_high_volume():
+    row = topic_row("t", "Compliance documents", unresolved=1)
+    chips = {
+        n: fixfirst.item_for({**row, "sessions": n}, "volume", unit_many="sessions")[
+            "chips"
+        ]
+        for n in (6, 29, 30)
+    }
+    assert chips == {6: [], 29: [], 30: ["high_volume"]}
+
+
 def test_silent_failure_asks_and_adds_its_chip():
     row = topic_row("t", "Promo code", unresolved=10, chips=["silent_failure"])
     out = fixfirst.item_for(row, "low", unit_many="sessions")
@@ -127,10 +160,10 @@ def test_rank_leaves_expected_handoffs_out():
         item("b", "Refund status", 300),
         item("z", "Nothing lost", 0),
     ]
-    out, extra = fixfirst.rank(items, hidden_lost=200)
+    out, extra = fixfirst.rank(items, other_lost=200)
     ranked = [i for i in out if i["ranked"]]
     assert [i["topic_id"] for i in ranked] == ["a", "b"]
-    assert extra["total_lost"] == 1000  # 500 + 300 + 200 hidden, no hand-off
+    assert extra["total_lost"] == 1000  # 500 + 300 + 200 in no topic, no hand-off
     greyed = [i for i in out if not i["ranked"]]
     assert [i["topic_id"] for i in greyed] == ["h"]
     assert greyed[0]["running_share"] is None
@@ -139,11 +172,11 @@ def test_rank_leaves_expected_handoffs_out():
     assert out.index(greyed[0]) > out.index(ranked[-1])
 
 
-def test_running_share_is_monotone_and_ends_short_of_the_hidden_part():
+def test_running_share_is_monotone_and_ends_short_of_those_in_no_topic():
     items = [
         item(str(i), f"T{i}", lost) for i, lost in enumerate([400, 300, 200, 100, 50])
     ]
-    out, extra = fixfirst.rank(items, hidden_lost=150)
+    out, extra = fixfirst.rank(items, other_lost=150)
     shares = [i["running_share"] for i in out]
     assert shares == sorted(shares)
     total = extra["total_lost"]
@@ -178,10 +211,11 @@ def test_answer_names_a_topic_that_is_45_percent_or_more():
     items = ranked(
         ("Refund status", 2132), ("Promo code", 1000), ("Track an order", 968)
     )
-    # "lost", not "unresolved": the total counts no-tool escalations too.
+    # The design's word is "unresolved" (explore.js:835-837); lost_note says
+    # the total counts no-tool escalations too.
     assert (
         fixfirst.answer_for(items, 4100, "want")["text"]
-        == "Refund status · 52% of 4.1k lost"
+        == "Refund status · 52% of 4.1k unresolved"
     )
 
 
@@ -190,7 +224,7 @@ def test_answer_top_two_on_falls_short():
         ("Tool failed", 1500), ("No tool", 1000), ("Wrong answer", 800), ("Looped", 800)
     )
     out = fixfirst.answer_for(items, 4100, "short")
-    assert out["text"] == "Top 2 · 61% of 4.1k lost"
+    assert out["text"] == "Top 2 · 61% of 4.1k unresolved"
 
 
 def test_answer_top_three():
@@ -202,14 +236,28 @@ def test_answer_top_three():
         ("Track", 300),
     )
     out = fixfirst.answer_for(items, 4100, "want")
-    assert out["text"] == "Top 3 · 62% of 4.1k lost"
+    assert out["text"] == "Top 3 · 62% of 4.1k unresolved"
     assert out["tone"] == "neutral"
     assert out["value"] == 4100
 
 
 def test_answer_with_nothing_lost():
-    # The total is called "lost", and the window may be a day or a month.
-    assert fixfirst.answer_for([], 0, "want")["text"] == "Nothing lost in this window"
+    # The window may be a day or a month.
+    assert (
+        fixfirst.answer_for([], 0, "want")["text"]
+        == "Nothing unresolved in this window"
+    )
+
+
+def test_answer_when_every_lost_unit_is_in_no_topic():
+    out = fixfirst.answer_for([], 18, "want", many="runs")
+    assert out["text"] == "Other · 18 runs unresolved"
+    assert out["value"] == 18
+
+
+def test_the_rule_sits_under_the_rows_the_answer_adds_up():
+    assert fixfirst.rule_k("short") == 2
+    assert fixfirst.rule_k("want") == 3
 
 
 def test_compact():
@@ -276,8 +324,7 @@ def test_compute_live(monkeypatch):
             "rows": rows,
             "project_value": 0.8,
             "hib": True,
-            "hidden_lost": 300,
-            "hidden_count": 2,
+            "other_lost": 300,
             "sessions": 60000,
         },
     )
@@ -307,17 +354,22 @@ def test_compute_live(monkeypatch):
     assert items["h"]["ranked"] is False
     extra = out["extra"]
     assert extra["total_lost"] == 5232 + 3920 + 3200 + 2400 + 2200 + 300
-    # The two parts of "lost": unresolved (hidden topics' too) and the
+    # The two parts of "lost": unresolved (those in no topic too) and the
     # escalations on the no-tool topic.
     assert extra["total_unresolved"] == 5232 + 3920 + 2700 + 2400 + 2200 + 300
     assert extra["total_no_tool_escalated"] == 500
-    assert extra["lost_note"] == fixfirst.LOST_NOTE
+    assert extra["lost_note"] == (
+        "Unresolved here: ended unresolved, plus escalated where the agent has no"
+        " tool. Other holds only those that ended unresolved"
+    )
     assert extra["not_ranked"] == [{"topic_id": "h", "name": "Talk to a human"}]
     assert extra["not_ranked_note"] == "Not ranked: Talk to a human (hand-off expected)"
-    assert extra["hidden_count"] == 2
+    assert extra["other_lost"] == 300
     assert extra["sessions"] == 60000
+    assert extra["rule_k"] == 3
+    assert extra["rule_share"] == round((5232 + 3920 + 3200) / extra["total_lost"], 4)
     lost = f"{extra['total_lost']:,}"
-    assert out["scope_tag"] == f"What users want · {lost} sessions lost"
+    assert out["scope_tag"] == f"What users want · {lost} sessions unresolved"
     assert out["answer"]["text"].startswith("Top 3 · ")
     assert all("expected_handoff" not in i for i in out["items"])
 
@@ -339,8 +391,7 @@ def test_a_hand_off_marked_between_reads_drops_out(monkeypatch):
             ],
             "project_value": 0.8,
             "hib": True,
-            "hidden_lost": 0,
-            "hidden_count": 0,
+            "other_lost": 0,
             "sessions": 2000,
         }
 
@@ -452,7 +503,9 @@ def test_bridge_ranks_a_report_sample(monkeypatch):
     assert items["c6"]["fix_kind"] == "eval"  # 20% is below it
     assert {i["fix_kind"] for i in out["items"]} <= {"new", "route", "eval"}
     assert out["extra"]["sample"] == {"n": 30, "run_id": str(run.id)}
-    assert out["extra"]["hidden_lost"] == 0
+    # The sample's own Other category: five unresolved, beside the 12 above.
+    assert out["extra"]["other_lost"] == 5
+    assert out["extra"]["total_lost"] == 17
 
 
 def test_bridge_without_a_run_cannot_draw(monkeypatch):
@@ -470,3 +523,198 @@ def test_bridge_without_a_run_cannot_draw(monkeypatch):
     )
     assert out["state"] == "cannot_draw"
     assert out["note"] == "No finished report to rank"
+
+
+@pytest.mark.django_db
+def test_everything_unresolved_holds_the_sessions_in_no_topic(observe_project):
+    # The live read, not faked. Most of what real traffic leaves unresolved can
+    # sit in no topic: unsorted, in a hidden topic or in one still sorting.
+    from tracer.models.topics import TopicStatus
+    from tracer.tests._topics import live, topic
+    from tracer.tests.test_topics_overview_2_reads import fact
+
+    project = observe_project
+    live(project)
+    refunds = topic(project, "Refunds", first_seen_at=WEEK[0])
+    hidden = topic(project, "Old topic", status=TopicStatus.HIDDEN)
+    sorting = topic(
+        project,
+        "Just added",
+        status=TopicStatus.CANDIDATE,
+        sort_progress={"started_at": "2026-12-05T00:00:00Z", "done": 1, "total": 9},
+    )
+    at = WEEK[0] + (WEEK[1] - WEEK[0]) / 2
+    for owner, outcomes in (
+        (refunds, ["unresolved"] * 2 + ["resolved"] * 3),
+        (hidden, ["unresolved", "abandoned", "resolved"]),
+        (sorting, ["unresolved"]),
+        (None, ["unresolved"] * 4 + ["abandoned"] + ["resolved"] * 9),
+    ):
+        for outcome in outcomes:
+            fact(project, owner, at, outcome=outcome)
+    for _ in range(2):
+        fact(project, None, at, outcome="escalated", no_tool=True)
+
+    out = fixfirst.compute(
+        project,
+        lens="want",
+        window=WEEK,
+        compare="prev7",
+        measure_id="resolution_rate",
+        unit_ids=None,
+        topic_id=None,
+        params={},
+        source="live",
+    )
+    (item,) = out["items"]
+    assert (item["name"], item["lost"]) == ("Refunds", 2)
+    assert item["running_share"] == 0.2
+    extra = out["extra"]
+    # Not the two handed over for want of a tool, as the note under it says.
+    assert extra["other_lost"] == 8 and extra["total_lost"] == 10
+    assert extra["lost_note"] == fixfirst.LOST_NOTE_WITH_OTHER
+    assert extra["top3_share"] == extra["rule_share"] == 0.2
+    assert extra["sessions"] == 25
+    assert out["scope_tag"] == "What users want · 10 sessions unresolved"
+    assert out["answer"]["text"] == "Top 3 · 20% of 10 unresolved"
+
+
+# --------------------------------------------------------------------------
+# Hub filters reach the compare window
+# --------------------------------------------------------------------------
+
+KEEP_ALL = {"column_id": "environment", "filter_config": {"filter_value": "prod"}}
+
+
+def test_compute_passes_request_filters_to_gather_live(monkeypatch):
+    seen = []
+
+    def gather(*args):
+        seen.append(args)
+        return {
+            "rows": [],
+            "project_value": None,
+            "hib": True,
+            "other_lost": 0,
+            "sessions": 0,
+        }
+
+    config = SimpleNamespace(status="live", unit="sessions", lenses=[])
+    monkeypatch.setattr(fixfirst, "load_config", lambda project: config)
+    monkeypatch.setattr(fixfirst, "gather_live", gather)
+    kwargs = {
+        "lens": "want",
+        "window": WEEK,
+        "compare": "prev7",
+        "measure_id": "resolution_rate",
+        "unit_ids": {"u1"},
+        "topic_id": None,
+        "source": "live",
+    }
+    fixfirst.compute(project(), params={"filters": [KEEP_ALL]}, **kwargs)
+    fixfirst.compute(project(), params={}, **kwargs)
+
+    assert seen[0][6] == [KEEP_ALL]
+    assert seen[1][6] == []
+
+
+@pytest.mark.django_db
+def test_gather_live_hands_the_filters_to_topic_rows_in_a_lean_read(
+    monkeypatch, observe_project
+):
+    asked = []
+
+    def topic_rows(*args, **kwargs):
+        asked.append(kwargs)
+        return []
+
+    monkeypatch.setattr(fixfirst, "analytics", SimpleNamespace(topic_rows=topic_rows))
+    config = SimpleNamespace(status="live", unit="sessions", lenses=[])
+
+    fixfirst.gather_live(
+        observe_project, config, "want", WEEK, "prev7", {"u1"}, [KEEP_ALL]
+    )
+    fixfirst.gather_live(observe_project, config, "want", WEEK, "prev7", None)
+
+    assert asked[0]["filters"] == [KEEP_ALL]
+    assert asked[0]["unit_ids"] == {"u1"}
+    assert asked[0]["_context"]["lean"] is True
+    assert asked[1]["filters"] == []
+
+
+@pytest.mark.django_db
+def test_got_worse_survives_a_filter_that_keeps_every_session(
+    monkeypatch, observe_project
+):
+    # A hub filter that keeps every session must not empty the compare week:
+    # the topic that got worse stays "Got worse" with its Simulate fix.
+    from django.utils import timezone
+
+    from tracer.models.topics import TopicAssignment, TopicSessionFact
+    from tracer.services.topics import scope
+    from tracer.tests._topics import live, topic
+
+    now = timezone.now().replace(microsecond=0)
+    window = (now - timedelta(days=7), now)
+    project = observe_project
+    live(project)
+    refunds = topic(project, "Refunds")
+
+    def seed(n, resolved, at):
+        for i in range(n):
+            fact = TopicSessionFact.objects.create(
+                project=project,
+                unit="sessions",
+                unit_id=str(uuid.uuid4()),
+                started_at=at,
+                last_seen_at=at,
+                read_at=at,
+                outcome="resolved" if i < resolved else "unresolved",
+            )
+            TopicAssignment.objects.create(
+                project=project,
+                lens="want",
+                fact=fact,
+                unit_id=fact.unit_id,
+                started_at=at,
+                topic=refunds,
+                assigned_by="centroid",
+                taxonomy_version=1,
+            )
+
+    seed(100, 61, now - timedelta(hours=2))
+    seed(100, 92, now - timedelta(days=8))
+
+    windows = []
+
+    def matching(project_id, unit, filters, win, limit=None):
+        windows.append(tuple(win))
+        return set(
+            TopicSessionFact.objects.filter(
+                project=project, started_at__gte=win[0], started_at__lt=win[1]
+            ).values_list("unit_id", flat=True)
+        )
+
+    monkeypatch.setattr(scope, "matching_unit_ids", matching)
+    current = matching(str(project.id), "sessions", [KEEP_ALL], window)
+    windows.clear()
+    kwargs = {
+        "lens": "want",
+        "window": window,
+        "compare": "prev7",
+        "measure_id": "resolution_rate",
+        "topic_id": None,
+        "source": "live",
+    }
+
+    plain = fixfirst.compute(project, unit_ids=None, params={}, **kwargs)
+    filtered = fixfirst.compute(
+        project, unit_ids=current, params={"filters": [KEEP_ALL]}, **kwargs
+    )
+
+    for out in (plain, filtered):
+        (row,) = [i for i in out["items"] if i["topic_id"] == str(refunds.id)]
+        assert row["fix_kind"] == "prompt"
+        assert row["chips"][0] == "got_worse"
+        assert row["action"]["id"] == "simulate_fix"
+    assert (window[0] - timedelta(days=7), window[0]) in windows

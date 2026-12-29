@@ -41,6 +41,10 @@ def test_a_row_runs_for_the_organizations_id(on_request):
             request,
         )
 
-    assert prompt.call_args.kwargs["organization_id"] == organization.id
     defaults: dict = cell.objects.update_or_create.call_args.kwargs["defaults"]
-    assert defaults["value"] == "synthetic reply"
+    if on_request:
+        assert prompt.call_args.kwargs["organization_id"] == organization.id
+        assert defaults["value"] == "synthetic reply"
+    else:
+        prompt.assert_not_called()
+        assert defaults["status"] == run_prompt.CellStatus.ERROR.value

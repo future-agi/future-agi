@@ -8,8 +8,14 @@ in it, then records the refit and starts the map layout when the map is on:
    status) and the lenses. A model-gate denial does not stop the night: new
    topics are then named from their words instead of by the model.
 2. per lens, ``topics_refit_lens`` then, except for the map-only lens,
-   ``topics_emerging_lens``.
-3. ``topics_refit_finish``: ``last_refit_at``, then one layout per lens when
+   ``topics_emerging_lens``. From the first of them that runs, not while it
+   waits for its turn, the project's pages stay as they are
+   (``tracer.services.topics.night``); a night that goes on for longer than 45
+   minutes has them built anew once every time that has passed.
+3. ``topics_refit_end``, however the lenses went: the topics the night made
+   appear, the sessions it sorted go to their topics, and then the pages follow,
+   all together. Hand-overs are marked then.
+4. ``topics_refit_finish``: ``last_refit_at``, then one layout per lens when
    the map is on.
 
 The schedule ``refit-topics-nightly`` fires ``topics_refit_nightly``, which
@@ -39,10 +45,28 @@ LICENSE_SKIP = "license"
 OFF_SKIP = "off"
 NOT_LIVE_SKIP = "not_live"
 MISSING_SKIP = "missing"
+# The step that ends the night (``topics_refit_end``), which moves what the
+# night sorted first, and how long of its END_TIMEOUT it may count hours then.
+NIGHT_PATCH = "topics-refit-ends-the-night-v1"
+END_TIMEOUT = timedelta(minutes=20)
+COUNT_HOURS_S = 300
 PLAN_TIMEOUT = timedelta(minutes=2)
 LENS_TIMEOUT = timedelta(minutes=30)
 HEARTBEAT_TIMEOUT = timedelta(minutes=2)
-FINISH_TIMEOUT = timedelta(minutes=2)
+# Finish stamps the refit and starts the layouts: quick, yet under load it
+# waits for a database connection, and two minutes cancelled every attempt.
+# It heartbeats while it runs, so a lost worker is still noticed in two.
+FINISH_TIMEOUT = timedelta(minutes=10)
+FINISH_RETRY = RetryPolicy(
+    initial_interval=timedelta(seconds=5),
+    maximum_interval=timedelta(minutes=1),
+    maximum_attempts=5,
+    backoff_coefficient=2.0,
+)
+# How often one step plans a lens whose topics change while it plans. Another
+# lens refitted tonight can move the project to a new embedding model, and
+# until this one has centroids in it too, no new unit is placed in it.
+REFIT_TRIES = 3
 PLAN_RETRY = RetryPolicy(maximum_attempts=3)
 LENS_RETRY = RetryPolicy(
     initial_interval=timedelta(seconds=30),
@@ -55,6 +79,7 @@ _EE_MODULES = frozenset(
         "ee.agenthub",
         "ee.agenthub.topics",
         "ee.agenthub.topics.refit",
+        "ee.agenthub.topics.grow",
         "ee.agenthub.topics.emerging",
     }
 )
@@ -160,12 +185,15 @@ def plan(project_id, organization_id) -> dict:
 
 
 def _ee(module: str):
-    """``ee.agenthub.topics.<module>``. A missing optional package on an
-    OSS build is a refusal; any other import failure is a fault."""
+    """``ee.agenthub.topics.<module>`` (refit, grow or emerging). A missing
+    optional package on an OSS build is a refusal; any other import failure is
+    a fault."""
     loaded: ModuleType
     try:
         if module == "refit":
             from ee.agenthub.topics import refit as loaded
+        elif module == "grow":
+            from ee.agenthub.topics import grow as loaded
         else:
             from ee.agenthub.topics import emerging as loaded
     except ModuleNotFoundError as exc:
@@ -213,12 +241,44 @@ def recheck(project_id) -> tuple[str | None, str | None]:
     return organization_id, None
 
 
+def _step_of_the_night(project_id):
+    """The context a step that writes runs in (``night.running``): the
+    project's pages stay as they are for it. What a night left behind that was
+    not ended is ended first: one that died, or this one, when the step waited
+    so long for its turn that nobody said any more that it is under way."""
+    from tracer.services.topics import night
+
+    if night.left_behind([project_id]):
+        end_night(project_id)
+    return night.running(project_id, LENS_TIMEOUT.total_seconds())
+
+
 def run_refit_lens(project_id, lens: str) -> dict:
-    _, skip = recheck(project_id)
+    """The refit, then the topics the lens lacks (``grow``), so what is left
+    unsorted is all the suggestions that follow look at. Both share the
+    LENS_TIMEOUT that began with this step. The lens is refitted again from
+    its topics as they are now when a person's change to them left the refit
+    out, at most ``REFIT_TRIES`` times in all. After the last, the next night
+    refits it."""
+    from time import monotonic
+
+    began = monotonic()
+    organization_id, skip = recheck(project_id)
     if skip:
         return {"skipped": skip}
-    refitted: dict = _ee("refit").refit(project_id, lens)
-    return refitted
+    refitted: dict = {}
+    with _step_of_the_night(project_id):
+        for tried in range(REFIT_TRIES):
+            if tried:
+                organization_id, skip = recheck(project_id)
+                if skip:
+                    return {"skipped": skip}
+            refitted = _ee("refit").refit(project_id, lens)
+            if not refitted.get("skipped"):
+                break
+        allowed = _model_allowed(organization_id)
+        grown = _ee("grow").grow(project_id, lens, model_allowed=allowed, began=began)
+    return {**refitted, "grown": grown}
 
 
 def run_emerging_lens(project_id, lens: str) -> dict:
@@ -228,8 +288,70 @@ def run_emerging_lens(project_id, lens: str) -> dict:
     # A model-gate denial names new topics from their words; it never stops
     # the night (CONTRACT §2.3).
     allowed = _model_allowed(organization_id)
-    items = _ee("emerging").find_emerging(project_id, lens, model_allowed=allowed)
+    with _step_of_the_night(project_id):
+        items = _ee("emerging").find_emerging(project_id, lens, model_allowed=allowed)
     return {"items": len(items)}
+
+
+def end_night(project_id) -> dict:
+    """The topics the night made come in sight, the sessions it sorted go to
+    their topics (``night.settle``) and the hours they are in are counted
+    (``_count_hours``), while the pages still are as they were; then those
+    follow (``night.end``). A step that is tried again goes on where the last
+    one stopped."""
+    from tracer.services.topics import night
+
+    with night.ending(project_id, END_TIMEOUT.total_seconds()):
+        night.settle(project_id)
+        handoffs = _handoffs(project_id)
+        _count_hours(project_id)
+        return {"topics": night.end(project_id, handoffs)}
+
+
+def _handoffs(project_id) -> list[str]:
+    """The topics the night finds to be hand-overs (``refit.handoffs_of``), in
+    every grouping it refits. Worked out now, not kept from the steps before:
+    it is right however long the night took, and whatever became of them. A
+    fault leaves them to the next night: this one is to end."""
+    from tracer.models.topics import TopicConfig
+
+    try:
+        _, skip = recheck(project_id)
+        if skip:
+            return []
+        saved = TopicConfig.no_workspace_objects.filter(project_id=project_id)
+        lenses = enabled_lens_ids(saved.values_list("lenses", flat=True).first())
+        found: list[str] = _ee("refit").handoffs_of(
+            project_id, [*lenses, MAP_ONLY_LENS]
+        )
+        return found
+    except Exception:  # noqa: BLE001
+        logger.exception("topics_refit_handoffs_unread", project_id=str(project_id))
+        return []
+
+
+def _count_hours(project_id) -> None:
+    """Recounts the hours the night changed (``hour_counts.roll_up``), for
+    COUNT_HOURS_S at most. All pages are built again once it is over: read from
+    the sessions of two weeks instead of their counts, together, they kept a
+    large project's database busy for minutes. Nothing without a night that is
+    still to be ended."""
+    from time import monotonic, sleep
+
+    from tracer.services.topics import hour_counts, night
+
+    if night.mark_of(project_id) is None:
+        return
+    until = monotonic() + COUNT_HOURS_S
+    try:
+        while (left := until - monotonic()) > 0:
+            done = hour_counts.roll_up(project_id, seconds=left)
+            if done["left"] not in ("busy", "writers"):
+                break
+            # The scheduled pass has them, or a transaction is not over.
+            sleep(min(5.0, left))
+    except Exception:  # noqa: BLE001 - the pages read them from the sessions
+        logger.exception("topics_refit_hours_uncounted", project_id=str(project_id))
 
 
 def _awaited_sync(started):
@@ -304,6 +426,11 @@ async def topics_emerging_lens(input: dict) -> dict:
 
 
 @activity.defn
+async def topics_refit_end(input: dict) -> dict:
+    return await _in_thread(end_night, input["project_id"])
+
+
+@activity.defn
 async def topics_refit_finish(input: dict) -> dict:
     return await _in_thread(
         finish,
@@ -314,6 +441,12 @@ async def topics_refit_finish(input: dict) -> dict:
 
 
 # ─── Workflow ────────────────────────────────────────────────────────────────
+def _ends_the_night() -> bool:
+    """Whether this run ends its night with a step of its own: one that began
+    before there was one replays without it."""
+    return not workflow.in_workflow() or workflow.patched(NIGHT_PATCH)
+
+
 @workflow.defn
 class TopicRefitWorkflow:
     @workflow.run
@@ -326,6 +459,34 @@ class TopicRefitWorkflow:
         )
         if planned.get("skip"):
             return {}
+        try:
+            results = await self._lenses(input, planned)
+        finally:
+            # Also when a lens failed: what the others found appears now, and
+            # the pages are not held until the mark lapses.
+            if _ends_the_night():
+                await workflow.execute_activity(
+                    "topics_refit_end",
+                    {"project_id": input["project_id"]},
+                    start_to_close_timeout=END_TIMEOUT,
+                    heartbeat_timeout=HEARTBEAT_TIMEOUT,
+                    retry_policy=FINISH_RETRY,
+                )
+        await workflow.execute_activity(
+            "topics_refit_finish",
+            {
+                "project_id": input["project_id"],
+                "organization_id": input["organization_id"],
+                "layout_lenses": list(planned.get("layout_lenses") or []),
+            },
+            start_to_close_timeout=FINISH_TIMEOUT,
+            heartbeat_timeout=HEARTBEAT_TIMEOUT,
+            retry_policy=FINISH_RETRY,
+        )
+        return results
+
+    async def _lenses(self, input: dict, planned: dict) -> dict:
+        """Refits each lens and looks for possible new topics in it."""
         results: dict = {}
         emerging = set(planned.get("emerging_lenses") or [])
         for lens in planned.get("lenses") or []:
@@ -349,16 +510,6 @@ class TopicRefitWorkflow:
                 )
                 outcome["items"] = int((found or {}).get("items") or 0)
             results[lens] = outcome
-        await workflow.execute_activity(
-            "topics_refit_finish",
-            {
-                "project_id": input["project_id"],
-                "organization_id": input["organization_id"],
-                "layout_lenses": list(planned.get("layout_lenses") or []),
-            },
-            start_to_close_timeout=FINISH_TIMEOUT,
-            retry_policy=PLAN_RETRY,
-        )
         return results
 
 

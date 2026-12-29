@@ -17,7 +17,7 @@ export default function PendingRevisions({ rows, pins, disabled, onChoose }) {
       key={server}
       spacing={2}
     >
-      <Typography component="h4" variant="subtitle2">
+      <Typography component="h4" typography="s1" fontWeight="fontWeightMedium">
         Server: {server}
       </Typography>
       {serverRows.map((row) => (
@@ -35,7 +35,7 @@ export default function PendingRevisions({ rows, pins, disabled, onChoose }) {
             overflowWrap: "anywhere",
           }}
         >
-          <Typography component="h5" variant="subtitle2">
+          <Typography component="h5" typography="s1">
             {row.tool} ·{" "}
             {row.reason === "new" ? "New tool" : "Changed definition"}
           </Typography>
@@ -50,8 +50,7 @@ export default function PendingRevisions({ rows, pins, disabled, onChoose }) {
           <RevisionDiff row={row} />
           <Stack direction="row" spacing={1} useFlexGap flexWrap="wrap">
             <Button
-              variant="contained"
-              color="primary"
+              variant="outlined"
               disabled={disabled || row.status !== "pending"}
               onClick={() => onChoose("approve", row)}
             >
@@ -59,7 +58,6 @@ export default function PendingRevisions({ rows, pins, disabled, onChoose }) {
             </Button>
             <Button
               variant="outlined"
-              color="error"
               disabled={disabled || row.status !== "pending"}
               onClick={() => onChoose("reject", row)}
             >

@@ -68,6 +68,9 @@ param(
   [switch]$NoTelemetry
 )
 
+# Disable statement tracing so .env values and generated credentials are
+# never echoed when invoked from a session with Set-PSDebug -Trace active.
+Set-PSDebug -Trace 0
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version 3.0
 
@@ -79,6 +82,8 @@ Set-Location $Root
 . (Join-Path $PSScriptRoot 'lib/ports.ps1')
 . (Join-Path $PSScriptRoot 'lib/summary.ps1')
 . (Join-Path $PSScriptRoot 'lib/build-local.ps1')
+. (Join-Path $PSScriptRoot 'lib/startup.ps1')
+. (Join-Path $PSScriptRoot 'lib/object-store.ps1')
 
 $timestamp = (Get-Date -Format 'yyyyMMdd-HHmmss')
 $LogFile = Join-Path $Root "install-$timestamp.log"
@@ -179,8 +184,38 @@ if (-not (Test-Path '.env.example')) {
   Die ".env.example missing -- are you running this from the repo root?"
 }
 
+$envPath = Join-Path (Get-Location) '.env'
+$envItem = Get-Item -LiteralPath $envPath -Force -ErrorAction SilentlyContinue
+$envLinkTarget = $null
+if ($null -ne [System.IO.FileInfo].GetProperty('LinkTarget')) {
+  $envLinkTarget = ([System.IO.FileInfo]::new($envPath)).LinkTarget
+}
+$envIsLink = ($null -ne $envLinkTarget) -or ($null -ne $envItem -and $null -ne $envItem.LinkType)
+if ($envIsLink) {
+  if ([System.IO.Directory]::Exists($envPath)) {
+    Die ".env points to a directory, not a file; remove or fix it and re-run .\bin\install.ps1"
+  }
+  $envProbeStream = $null
+  try {
+    $envProbeStream = [System.IO.File]::OpenRead($envPath)
+  } catch {
+    $envProbeEx = $_.Exception
+    if ($null -ne $envProbeEx.InnerException) { $envProbeEx = $envProbeEx.InnerException }
+    if ($envProbeEx -is [System.IO.FileNotFoundException] -or $envProbeEx -is [System.IO.DirectoryNotFoundException]) {
+      Die ".env is a broken symlink; remove or fix it and re-run .\bin\install.ps1"
+    }
+    if ([System.IO.Directory]::Exists($envPath)) {
+      Die ".env points to a directory, not a file; remove or fix it and re-run .\bin\install.ps1"
+    }
+  } finally {
+    if ($null -ne $envProbeStream) { $envProbeStream.Dispose() }
+  }
+} elseif ($null -ne $envItem -and $envItem.PSIsContainer) {
+  Die ".env is a directory, not a file; remove or rename it and re-run .\bin\install.ps1"
+}
+
 if (-not (Test-Path '.env')) {
-  # Written through Write-EnvLines (no inherited BOM, owner-only on Linux and macOS).
+  # Written through Write-EnvLines (no inherited BOM, owner-only permissions).
   Write-EnvLines ([System.IO.File]::ReadAllLines((Join-Path (Get-Location) '.env.example')))
   Ok "Created .env from .env.example"
 } else {
@@ -616,6 +651,48 @@ if (-not (Test-Path $ComposePath)) {
   Die "$ComposePath missing -- are you running this from a complete checkout?"
 }
 
+# ---- source image tags (-FromSource) ----
+# They reach the telemetry notice through the environment: a compose override
+# can compute a project name or a telemetry setting from them (name:
+# ${FUTURE_AGI_VERSION:-futureagi}), so the render the notice reads and the
+# project check see the configuration the stack will start with. They are
+# written to .env only once the build has succeeded, so a failed build or an
+# interrupt (Ctrl+C at the account prompt) leaves .env's tags as they were. A
+# tag the shell already sets wins, as it does for Compose.
+$SourceTagKeys = @()
+if ($FromSource) {
+  $SourceTagKeys = @('FUTURE_AGI_VERSION', 'CODE_EXECUTOR_VERSION')
+  if ($IsDistributed) {
+    # The distributed stack tags these images separately.
+    $SourceTagKeys += @('FRONTEND_VERSION', 'AGENTCC_GATEWAY_VERSION', 'FI_COLLECTOR_VERSION')
+  }
+  # Refuse now, not after the build, when .env cannot take a tag.
+  foreach ($key in $SourceTagKeys) {
+    $refusal = Get-EnvWriteRefusal $key
+    if ($refusal) { Die "Cannot write $key to .env: $refusal" }
+  }
+}
+
+# Runs Command with each source tag set to `local` in the environment, unless
+# the shell sets it already; those are removed again when Command ends.
+function Invoke-WithSourceTags {
+  param([scriptblock]$Command)
+  $added = @()
+  try {
+    foreach ($key in $SourceTagKeys) {
+      if ($null -eq [Environment]::GetEnvironmentVariable($key)) {
+        [Environment]::SetEnvironmentVariable($key, 'local')
+        $added += $key
+      }
+    }
+    & $Command
+  } finally {
+    foreach ($key in $added) {
+      Remove-Item -LiteralPath "Env:$key" -ErrorAction SilentlyContinue
+    }
+  }
+}
+
 # ---- the configuration Compose will use ----
 # Rendered as the final `up` will see it: this directory, the shell and .env,
 # and the stack chosen above (COMPOSE_FILE from the shell when it is set
@@ -625,7 +702,7 @@ if (-not (Test-Path $ComposePath)) {
 # so a pending wipe stops here.
 $renderComposeFile = ''
 if ($null -eq $shellComposeFile) { $renderComposeFile = $newComposeSetting }
-$installRender = Get-ComposeRender $renderComposeFile
+$installRender = Invoke-WithSourceTags { Get-ComposeRender $renderComposeFile }
 if ($null -ne $installRender.Records) {
   if ($installRender.Project -cne $projectName) {
     Die "Docker Compose would run this install as project $($installRender.Project), but the installer checked project $projectName for existing volumes and secrets (COMPOSE_PROJECT_NAME from your shell or .env, else futureagi). Nothing was wiped and no secrets were written. Set COMPOSE_PROJECT_NAME in .env to the project you mean (a name: in a compose override also renames it), then re-run $(Get-InstallRetryCommand)"
@@ -703,6 +780,9 @@ if ($WipeVolumes) {
 # what each kind of install gets).
 $freshInstall = ($existingVolumes.Count -eq 0) -or $wipe
 Write-Secrets $freshInstall $IsDistributed $projectName
+# An upgraded install keeps the UI and LLM gateway on every interface when
+# they listen there now (bin/lib/ports.ps1).
+if (-not $freshInstall) { Set-UpgradeWideBinds $projectName }
 
 # The code sandbox security profile is an AppArmor profile, which bin/install
 # loads on a Linux host; Windows has none to load.
@@ -812,46 +892,6 @@ if ($vmProbeRan) {
 # Every preflight check passed, so -Distributed can be recorded now.
 Save-Mode
 
-# ---- source image tags (-FromSource) ----
-# They reach the telemetry notice through the environment: a compose override
-# can compute a project name or a telemetry setting from them (name:
-# ${FUTURE_AGI_VERSION:-futureagi}), so the render the notice reads and the
-# project check see the configuration the stack will start with. They are
-# written to .env only once the build has succeeded, so a failed build or an
-# interrupt (Ctrl+C at the account prompt) leaves .env's tags as they were. A
-# tag the shell already sets wins, as it does for Compose.
-$SourceTagKeys = @()
-if ($FromSource) {
-  $SourceTagKeys = @('FUTURE_AGI_VERSION', 'CODE_EXECUTOR_VERSION')
-  if ($IsDistributed) {
-    # The distributed stack tags these images separately.
-    $SourceTagKeys += @('FRONTEND_VERSION', 'AGENTCC_GATEWAY_VERSION', 'FI_COLLECTOR_VERSION')
-  }
-  # Refuse now, not after the build, when .env cannot take a tag.
-  foreach ($key in $SourceTagKeys) {
-    $refusal = Get-EnvWriteRefusal $key
-    if ($refusal) { Die "Cannot write $key to .env: $refusal" }
-  }
-}
-
-# Runs Command with each source tag set to `local` in the environment, unless
-# the shell sets it already; those are removed again when Command ends.
-function Invoke-WithSourceTags {
-  param([scriptblock]$Command)
-  $added = @()
-  try {
-    foreach ($key in $SourceTagKeys) {
-      if ($null -eq [Environment]::GetEnvironmentVariable($key)) {
-        [Environment]::SetEnvironmentVariable($key, 'local')
-        $added += $key
-      }
-    }
-    & $Command
-  } finally {
-    foreach ($key in $added) { [Environment]::SetEnvironmentVariable($key, $null) }
-  }
-}
-
 # ---- collect first-user creds (up-front so the rest runs unattended) ----
 # The telemetry notice comes first: the first account's email is part of the
 # registration.
@@ -956,18 +996,31 @@ Step "Pulling images"
 # services with a `build:` section, in its order.
 $serviceImages = @()
 $buildableServices = @()
-$inServices = $false
-$service = $null
-foreach ($line in @(Invoke-Probe { & $DcCmd @DcArgs config })) {
-  if ($line -match '^services:') { $inServices = $true; continue }
-  if ($line -match '^\S') { $inServices = $false }
-  if (-not $inServices) { continue }
-  if ($line -match '^  ([^\s:][^:]*):\s*$') {
-    $service = $matches[1]
-  } elseif ($service -and $line -match '^    image: (.+)$') {
-    $serviceImages += [pscustomobject]@{ Service = $service; Image = $matches[1].Trim().Trim('"') }
-  } elseif ($service -and $line -match '^    build:') {
-    $buildableServices += $service
+if ($null -ne $installRender.Records) {
+  foreach ($record in @($installRender.Records)) {
+    $fields = "$record" -split ' '
+    if ($fields.Count -lt 4 -or $fields[0] -cne 'S') { continue }
+    # A build-only service has no image to pull.
+    if ($fields[2] -cne '-') {
+      $serviceImages += [pscustomobject]@{ Service = $fields[1]; Image = $fields[2] }
+    }
+    if ($fields[3] -ceq '1') { $buildableServices += $fields[1] }
+  }
+}
+if ($serviceImages.Count -eq 0 -and $buildableServices.Count -eq 0) {
+  $inServices = $false
+  $service = $null
+  foreach ($line in @(Invoke-Probe { & $DcCmd @DcArgs config })) {
+    if ($line -match '^services:') { $inServices = $true; continue }
+    if ($line -match '^\S') { $inServices = $false }
+    if (-not $inServices) { continue }
+    if ($line -match '^  ([^\s:][^:]*):\s*$') {
+      $service = $matches[1]
+    } elseif ($service -and $line -match '^    image: (.+)$') {
+      $serviceImages += [pscustomobject]@{ Service = $service; Image = $matches[1].Trim().Trim('"') }
+    } elseif ($service -and $line -match '^    build:') {
+      $buildableServices += $service
+    }
   }
 }
 
@@ -1053,9 +1106,36 @@ if ($appEntry -and $VmArch) {
   }
 }
 
+# An integer setting from .env (Default when unset) within [Min,Max]; anything
+# else stops the install, naming the setting.
+function Get-BoundedEnvInt {
+  param(
+    [string]$Var,
+    [int]$Default,
+    [int]$Min,
+    [int]$Max
+  )
+  $raw = Get-EnvValue $Var
+  if (-not $raw) { $raw = [string]$Default }
+  $value = 0
+  if (-not [int]::TryParse($raw, [ref]$value) -or $value -lt $Min -or $value -gt $Max) {
+    Die "$Var must be an integer in [$Min,$Max] (got '$raw')"
+  }
+  return $value
+}
+
+# ---- legacy object store check ----
+if (-not $IsDistributed) {
+  $standaloneImage = if ($appEntry) { $appEntry.Image } else { '' }
+  Assert-StandaloneLegacyObjectStore -AppImage $standaloneImage -ProjectName $projectName -RetryCommand (Get-InstallRetryCommand)
+}
+
 # ---- bring up ----
 Step "Starting the stack"
 if ($IsDistributed) {
+  # How long the schema migrations (postgres-schema-bootstrap) may run: an
+  # upgrade of a large database applies them for longer than any fixed wait.
+  $migrationTimeout = Get-BoundedEnvInt 'INSTALL_MIGRATION_TIMEOUT_SECONDS' 14400 600 86400
   # --build rebuilds fi-collector from this checkout, so a stale image tag
   # doesn't carry old source into a new install. A pinned fi-collector was
   # pulled above, so every other service with `build:` is built by name first
@@ -1071,8 +1151,11 @@ if ($IsDistributed) {
   # One attempt, as in bin/e2e: replaying compose up can rerun an exited schema
   # or mirror job after an uncertain write. Inspect retained state before resuming.
   # Preserve services omitted by an upgrade; legacy retirement is an explicit step.
-  Invoke-Compose up -d $buildFlag --wait --wait-timeout 1200
-  if ($LASTEXITCODE -ne 0) {
+  # That one `up` runs in the background while lib/startup.ps1 reports the
+  # schema migrations' progress: they may run INSTALL_MIGRATION_TIMEOUT_SECONDS,
+  # and the rest of the stack then has 1200 s to report running/healthy.
+  $started = Start-DistributedStack -BuildFlag $buildFlag -MigrationTimeout $migrationTimeout -ReadyTimeout 1200
+  if (-not ($started -is [bool] -and $started)) {
     Die "docker compose startup failed or timed out; partial state retained, no automatic retry. Inspect 'docker compose ps -a' and 'docker compose logs' before explicitly resuming."
   }
 } else {
@@ -1099,22 +1182,6 @@ if ($IsDistributed) {
   Step "Waiting for the application and property catalog to become ready"
 } else {
   Step "Waiting for the application to become ready"
-}
-
-function Get-BoundedEnvInt {
-  param(
-    [string]$Var,
-    [int]$Default,
-    [int]$Min,
-    [int]$Max
-  )
-  $raw = Get-EnvValue $Var
-  if (-not $raw) { $raw = [string]$Default }
-  $value = 0
-  if (-not [int]::TryParse($raw, [ref]$value) -or $value -lt $Min -or $value -gt $Max) {
-    Die "$Var must be an integer in [$Min,$Max] (got '$raw')"
-  }
-  return $value
 }
 
 function Get-ComposeServiceSnapshot {
@@ -1478,6 +1545,56 @@ while ($true) {
 # that keeps telemetry on was told so before it started.
 if ($TelemetryRenderState -ne 'on') {
   Show-TelemetryContainersNotice $projectName
+}
+
+# ---- harness versions backfill ----
+# Once, now that the stack is up: give existing environments their harness
+# versions. It runs as the one-shot operator command, like the bootstrap
+# (SERVICE_TYPE=bootstrap, STARTUP_DB_MUTATION_MODE=operator). Only the state
+# and counts of its last result line are printed. A failure warns and the
+# install goes on: the stack stays up, and the command can be run again.
+Step "Backfilling harness versions"
+$backfillRerun = "$DcText exec -T -e SERVICE_TYPE=bootstrap -e STARTUP_DB_MUTATION_MODE=operator $AppService python manage.py harness_versions_backfill --auto"
+$backfillOut = @()
+$backfillRc = 0
+$backfillLine = ''
+$backfillState = ''
+$backfillCounts = ''
+$backfillProcessed = ''
+# As for create_user below: stderr is not an error here. It is not printed;
+# only stdout is read.
+$savedPreference = $ErrorActionPreference
+$ErrorActionPreference = 'Continue'
+try {
+  $backfillOut = @(& $DcCmd @DcArgs exec -T -e SERVICE_TYPE=bootstrap -e STARTUP_DB_MUTATION_MODE=operator $AppService python manage.py harness_versions_backfill --auto 2>$null)
+  $backfillRc = $LASTEXITCODE
+} finally {
+  $ErrorActionPreference = $savedPreference
+}
+foreach ($backfillEntry in $backfillOut) {
+  if ([string]$backfillEntry -cmatch '^Harness versions backfill: state=') { $backfillLine = [string]$backfillEntry }
+}
+if ($backfillLine -cmatch 'state=([a-z_]+)') { $backfillState = $Matches[1] }
+foreach ($backfillKey in @('total', 'processed', 'succeeded', 'failed', 'skipped', 'busy_organizations')) {
+  if (" $backfillLine " -cmatch "\s$backfillKey=(\d+)\s") {
+    $backfillCounts += " $backfillKey=$($Matches[1])"
+    if ($backfillKey -ceq 'processed') { $backfillProcessed = $Matches[1] }
+  }
+}
+if ($backfillRc -eq 0 -and $backfillState -ceq 'complete') {
+  $backfillDone = if ($backfillProcessed) { $backfillProcessed } else { '0' }
+  Ok "Harness versions backfilled ($backfillDone environments)"
+} elseif ($backfillRc -eq 0 -and $backfillState -ceq 'off') {
+  Say "  Harness versioning is off (HARNESS_VERSIONING_ENABLED=false); no backfill"
+} elseif ($backfillRc -eq 0 -and $backfillState -ceq 'already_running') {
+  Say "  A backfill is already running; check versioning status for progress."
+} elseif ($backfillRc -eq 0 -and -not $backfillState) {
+  Warn "The harness versions backfill printed no result. Run it again with: $backfillRerun"
+} elseif ($backfillRc -eq 0) {
+  Warn "The harness versions backfill ended with state=$backfillState$backfillCounts. Run it again with: $backfillRerun"
+} else {
+  $backfillDetail = if ($backfillState) { ", state=$backfillState$backfillCounts" } else { '' }
+  Warn "Harness versions backfill failed (exit $backfillRc$backfillDetail). The stack is up. It is a one-shot command in the $AppService service; its service log: $DcText logs $AppService. Run it again with: $backfillRerun"
 }
 
 # ---- create user ----

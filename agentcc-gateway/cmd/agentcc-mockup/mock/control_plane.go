@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"maps"
 	"net/http"
 	"strings"
 	"sync"
@@ -30,6 +31,8 @@ import (
 //	                                    names it in retired
 //	GET    /__control-plane/keys        what is registered and retired, and
 //	                                    how many lists the gateway fetched
+//	POST   /__control-plane/org-configs {"org_configs": {"<org>": {...}}}:
+//	                                    register (or replace) org configs
 //
 // The list is authoritative (snapshot.complete, issued_ever the number of
 // keys ever registered), so a gateway drops a key it made that is not
@@ -39,9 +42,14 @@ import (
 // and is always present (an empty list when none), as the 733 app answers:
 // without it a 733 gateway keeps its deployment seeds pending.
 //
-// The mock does not serve /agentcc/org-configs/bulk/: any answer would
-// replace the org configs a scenario pushes (PUT /-/orgs/{id}/config), so the
-// gateway's org sync fails and keeps them. Neither bulk path is an upstream
+// GET /agentcc/org-configs/bulk/ answers 404 until a scenario registers org
+// configs with POST /__control-plane/org-configs ({"org_configs": {"<org>":
+// {...}}}, which may be empty), and lists what is registered from then on. A
+// list is every org there is: at its next sync the gateway drops each org
+// config the list leaves out, also one a scenario pushed (PUT
+// /-/orgs/{id}/config), so register those too. Until a first list the
+// gateway's org sync fails, it keeps the pushed configs, and its /readyz
+// answers 503 (/healthz does not wait). Neither bulk path is an upstream
 // call, so /__received leaves both out (isInspectionPath). POST /__reset
 // keeps the registered keys: they stand for the app's database, not for what
 // the mock was sent.
@@ -77,6 +85,9 @@ type controlPlane struct {
 	retired map[string]cpRetired
 	order   []string // ids in first-registration order, for a stable list
 	fetches int
+	// orgConfigs is what the org config list holds, by org; nil until a
+	// scenario registers some, and the list is not served before that.
+	orgConfigs map[string]json.RawMessage
 }
 
 func newControlPlane() *controlPlane {
@@ -89,6 +100,39 @@ func (s *Server) controlPlaneRoutes() {
 	s.mux.HandleFunc("POST /__control-plane/keys", cp.handleRegister)
 	s.mux.HandleFunc("DELETE /__control-plane/keys/{id}", cp.handleRetire)
 	s.mux.HandleFunc("GET /__control-plane/keys", cp.handleView)
+	s.mux.HandleFunc("GET "+orgConfigListPath, cp.handleOrgConfigList)
+	s.mux.HandleFunc("POST /__control-plane/org-configs", cp.handleRegisterOrgConfigs)
+}
+
+func (cp *controlPlane) handleRegisterOrgConfigs(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		OrgConfigs map[string]json.RawMessage `json:"org_configs"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.OrgConfigs == nil {
+		writeOpenAIError(w, http.StatusBadRequest, "invalid_body", `body must be {"org_configs": {"<org>": {...}}}`)
+		return
+	}
+	cp.mu.Lock()
+	if cp.orgConfigs == nil {
+		cp.orgConfigs = map[string]json.RawMessage{}
+	}
+	maps.Copy(cp.orgConfigs, body.OrgConfigs)
+	n := len(cp.orgConfigs)
+	cp.mu.Unlock()
+	writeJSON(w, http.StatusOK, map[string]any{"registered": len(body.OrgConfigs), "org_configs": n})
+}
+
+// handleOrgConfigList answers the gateway's org config sync with every
+// registered org in one page.
+func (cp *controlPlane) handleOrgConfigList(w http.ResponseWriter, _ *http.Request) {
+	cp.mu.Lock()
+	orgConfigs := maps.Clone(cp.orgConfigs)
+	cp.mu.Unlock()
+	if orgConfigs == nil {
+		writeOpenAIError(w, http.StatusNotFound, "not_found", "no org configs are registered (POST /__control-plane/org-configs)")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"status": true, "result": orgConfigs, "unbuilt_org_ids": []string{}})
 }
 
 // registration is one key of POST /__control-plane/keys.

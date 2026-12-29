@@ -137,6 +137,13 @@ def test_unfiltered_metrics_use_their_qualified_source(observe_type, metric_id):
     response, analytics = _trace_graph(metric_id, [WINDOW], observe_type=observe_type)
 
     assert response["query_status"] == "complete", response
+    if response["query_provenance"] == "materialized_rollup":
+        # The hourly states count deleted spans, so that route first asks which
+        # hours hold any.
+        assert "is_deleted = 1" in analytics.statements.pop(0)
+        if observe_type == "trace":
+            # They hold no traces either: the bars are read beside them.
+            assert "uniqExact(trace_id)" in analytics.statements.pop()
     assert len(analytics.statements) == 1
     if metric_id == "cost":
         assert _is_raw_span_statement(analytics.statements[0])

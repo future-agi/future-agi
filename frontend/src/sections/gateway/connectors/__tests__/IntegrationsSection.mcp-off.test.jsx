@@ -15,7 +15,7 @@ import IntegrationsSection from "../IntegrationsSection";
 // page's own hook, from Django's mcp-status answer.
 const CATALOG = "/agentcc/connectors/catalog/";
 const STATUS = "/agentcc/gateways/gw-1/mcp-status/";
-const OFF_TITLE = "Connectors are not available in this deployment.";
+const OFF_TITLE = "Connectors aren't available in this deployment";
 const SETUP_GUIDE =
   "https://github.com/future-agi/future-agi/blob/55cb111a056ddf520e89ffb5a576ce1a7ff449ce/docs/gateway/mcp.md#run-it-on-your-own-gateway";
 const PAGE_SUMMARY = "Connect the apps your agents call through the gateway.";
@@ -94,7 +94,7 @@ function expectEndUserOffState() {
     "/dashboard/gateway",
   );
   expect(
-    screen.getByRole("link", { name: "Open gateway setup guide" }),
+    screen.getByRole("link", { name: "Open setup guide" }),
   ).toHaveAttribute("href", SETUP_GUIDE);
   expect(screen.queryByRole("button", { name: /Copy link/ })).toBeNull();
   expect(screen.getByTestId("integrations-page")).not.toHaveTextContent(
@@ -191,9 +191,7 @@ describe("the Integrations page with MCP off for the deployment", () => {
       screen.getByRole("menuitem", { name: "Custom MCP server" }),
     ).toBeTruthy();
     expect(api.gets).toEqual(expect.arrayContaining([STATUS, CATALOG]));
-    expect(
-      screen.queryByRole("link", { name: "Open gateway setup guide" }),
-    ).toBeNull();
+    expect(screen.queryByRole("link", { name: "Open setup guide" })).toBeNull();
     expect(screen.queryByTestId("connectors-off-state")).toBeNull();
   });
 
@@ -204,9 +202,7 @@ describe("the Integrations page with MCP off for the deployment", () => {
     renderPage();
     expect(await screen.findByTestId("row-acme-docs")).toBeTruthy();
     expect(api.gets).toEqual(expect.arrayContaining([STATUS, CATALOG]));
-    expect(
-      screen.queryByRole("link", { name: "Open gateway setup guide" }),
-    ).toBeNull();
+    expect(screen.queryByRole("link", { name: "Open setup guide" })).toBeNull();
     expect(screen.queryByTestId("connectors-off-state")).toBeNull();
     fireEvent.click(screen.getByTestId("connectors-more-actions-btn"));
     expect(
@@ -239,7 +235,7 @@ describe("the Integrations page with MCP off for the deployment", () => {
       await new Promise((resolve) => setTimeout(resolve, 0));
       expect(screen.queryByText("No apps to connect yet")).toBeNull();
       expect(
-        screen.queryByRole("link", { name: "Open gateway setup guide" }),
+        screen.queryByRole("link", { name: "Open setup guide" }),
       ).toBeNull();
       expect(screen.queryByTestId("connectors-off-state")).toBeNull();
       expect(screen.queryByText(OFF_TITLE)).toBeNull();

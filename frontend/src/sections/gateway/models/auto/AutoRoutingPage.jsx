@@ -25,8 +25,12 @@ import {
   GatewayPageFrame,
 } from "../../components/frame";
 import StackedRowCards from "../../components/StackedRowCards";
+import CopyReferenceButton from "../../components/CopyReferenceButton";
+import RequestLoggingOffBanner from "../../components/RequestLoggingOffBanner";
+import { seriesColor } from "src/theme/data-colors";
 import useCardLayout from "../../components/useCardLayout";
 import EventTime from "../../components/EventTime";
+import { useGatewayContext } from "../../context/useGatewayContext";
 import { useGatewayAdmin } from "../../hooks/useGatewayAdmin";
 import {
   eventTimeIso,
@@ -34,6 +38,8 @@ import {
   formatFreshness,
 } from "../../utils/eventTime";
 import { localZoneName } from "../../logs/logDates";
+import { isRequestLoggingOff } from "../../onboarding/requestCounter";
+import { useGatewayConfig } from "../../providers/hooks/useGatewayConfig";
 import { BASE_URL_UNAVAILABLE } from "../../utils/snippetBaseUrl";
 import { requestBaseUrl } from "../../utils/gatewayEndpoint";
 import AutoRoutingTab from "../AutoRoutingTab";
@@ -42,7 +48,6 @@ import { useCatalogRows } from "../hooks/useCatalogRows";
 import { modelPath } from "../modelLinks";
 import { autoSnippets } from "../snippets";
 import { formatLatency } from "../detail/modelFacts";
-import { copyText } from "../copyText";
 import { CopyButton, Mono, Section } from "../detail/Section";
 import {
   candidatePageId,
@@ -138,7 +143,7 @@ function ChosenMostOften({ decisions }) {
                   sx={{
                     height: "100%",
                     width: pct(s.share),
-                    bgcolor: "primary.main",
+                    bgcolor: (theme) => seriesColor(theme, 0),
                   }}
                 />
               </Box>
@@ -163,7 +168,12 @@ ChosenMostOften.propTypes = { decisions: PropTypes.array.isRequired };
 function CandidateModel({ model, href }) {
   if (!href) return <Mono>{model}</Mono>;
   return (
-    <Link component={RouterLink} href={href} underline="hover">
+    <Link
+      color="text.link"
+      component={RouterLink}
+      href={href}
+      underline="hover"
+    >
       <Mono>{model}</Mono>
     </Link>
   );
@@ -209,12 +219,7 @@ function Candidates({ decision, pageHref }) {
           </Button>
         )}
         {decision.requestId && (
-          <Button
-            variant="text"
-            onClick={() => copyText(decision.requestId, "Reference copied")}
-          >
-            Copy reference
-          </Button>
+          <CopyReferenceButton value={decision.requestId} />
         )}
       </Box>
       <Box sx={{ overflowX: "auto" }}>
@@ -353,6 +358,11 @@ export default function AutoRoutingPage() {
   // (useGatewayAdmin, the backend's is_gateway_admin).
   const { canEdit: canWrite } = useGatewayAdmin();
   const data = useCatalogRows();
+  const { isLoading: gatewayLoading } = useGatewayContext();
+  const gatewayConfig = useGatewayConfig(data.gatewayId);
+  const logging = gatewayConfig.data?.logging;
+  const storageMode = gatewayConfig.data?.gateway_log_storage_mode;
+  const loggingSettingLoading = gatewayLoading || gatewayConfig.isLoading;
   const logs = useAutoDecisions();
   const decisions = useMemo(
     () => decisionsFromLogs(logs.data?.results),
@@ -430,7 +440,10 @@ export default function AutoRoutingPage() {
   };
 
   let recent;
-  if (logs.isLoading) {
+  if (
+    logs.isLoading ||
+    (logs.data && !decisions.length && loggingSettingLoading)
+  ) {
     recent = <Skeleton variant="rounded" height={200} />;
   } else if (logs.error && !logs.data) {
     recent = (
@@ -441,6 +454,16 @@ export default function AutoRoutingPage() {
         description={logs.error.message || "The request logs did not answer."}
         actionLabel="Try again"
         onAction={() => logs.refetch()}
+        sx={COMPACT_EMPTY_SX}
+      />
+    );
+  } else if (!decisions.length && isRequestLoggingOff(logging, storageMode)) {
+    recent = (
+      <GatewayEmptyState
+        icon="routing"
+        title="No auto decisions to show"
+        titleComponent="h3"
+        description="This list is built from request logs. While logging is off, auto-routed requests can't show up here."
         sx={COMPACT_EMPTY_SX}
       />
     );
@@ -526,11 +549,17 @@ export default function AutoRoutingPage() {
       <Box
         sx={{ display: "flex", flexDirection: "column", gap: 3, minWidth: 0 }}
       >
+        <RequestLoggingOffBanner logging={logging} storageMode={storageMode} />
         {catalogMissing && (
           <Alert
             severity="warning"
             action={
-              <Button color="inherit" size="small" onClick={retryCatalog}>
+              <Button
+                variant="outlined"
+                color="inherit"
+                size="small"
+                onClick={retryCatalog}
+              >
                 Try again
               </Button>
             }
@@ -594,9 +623,21 @@ export default function AutoRoutingPage() {
           }
         >
           {logs.error && logs.data && (
-            <Alert severity="warning">
-              Could not refresh decisions. Showing the last loaded sample; use
-              Refresh decisions to try again.
+            <Alert
+              severity="warning"
+              action={
+                <Button
+                  variant="outlined"
+                  color="inherit"
+                  size="small"
+                  disabled={logs.isFetching}
+                  onClick={() => logs.refetch()}
+                >
+                  Try again
+                </Button>
+              }
+            >
+              Could not refresh decisions. Showing the last loaded sample.
             </Alert>
           )}
           {recent}
@@ -615,11 +656,12 @@ export default function AutoRoutingPage() {
               action={
                 !data.deploymentModeConfirmed && data.retryDeploymentMode ? (
                   <Button
+                    variant="outlined"
                     color="inherit"
                     size="small"
                     onClick={() => data.retryDeploymentMode()}
                   >
-                    Try deployment mode again
+                    Try again
                   </Button>
                 ) : undefined
               }

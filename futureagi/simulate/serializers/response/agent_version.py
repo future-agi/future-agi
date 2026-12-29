@@ -97,6 +97,7 @@ class VersionCheckFields(serializers.Serializer):
     environments_count = serializers.SerializerMethodField()
     reading_environment = serializers.SerializerMethodField()
     no_code_changes_from = serializers.SerializerMethodField()
+    can_settle_connector = serializers.SerializerMethodField()
 
     def _runtime(self, obj):
         return (self.context.get("runtimes") or {}).get(obj.id)
@@ -169,6 +170,10 @@ class VersionCheckFields(serializers.Serializer):
         """The environment still reading this version; nothing is built from it until the read finishes."""
         return (self.context.get("reading_environments") or {}).get(str(obj.id))
 
+    def get_can_settle_connector(self, obj) -> bool:
+        """Whether a passed auto-connector version can settle its voice provider via retry."""
+        return bool((self.context.get("can_settle_connector") or {}).get(obj.id, False))
+
 
 class AgentVersionResponseSerializer(VersionCheckFields, serializers.ModelSerializer):
     """
@@ -218,6 +223,7 @@ class AgentVersionResponseSerializer(VersionCheckFields, serializers.ModelSerial
             "environments_count",
             "reading_environment",
             "no_code_changes_from",
+            "can_settle_connector",
             "created_at",
             "updated_at",
         ]
@@ -371,6 +377,7 @@ class AgentVersionListResponseSerializer(
             "environments_count",
             "reading_environment",
             "no_code_changes_from",
+            "can_settle_connector",
             "source",
             "library_skills",
             "created_at",

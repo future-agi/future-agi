@@ -138,6 +138,8 @@ type ProviderConfig struct {
 	Enabled       bool     `json:"enabled"`
 	MaxConcurrent int      `json:"max_concurrent,omitempty"`
 	ConnPoolSize  int      `json:"conn_pool_size,omitempty"`
+	// PassUnknownOptions is config.ProviderConfig's; nil leaves the node's.
+	PassUnknownOptions *bool `json:"pass_unknown_options,omitempty"`
 
 	// AWS Bedrock credentials (per-org, pushed from Django).
 	AWSAccessKeyID     string `json:"aws_access_key_id,omitempty"`
@@ -146,8 +148,10 @@ type ProviderConfig struct {
 	AWSSessionToken    string `json:"aws_session_token,omitempty"`
 	ServiceAccountJSON string `json:"service_account_json,omitempty"`
 
-	ZDRAttested bool   `json:"zdr_attested,omitempty"`
-	DataRegion  string `json:"data_region,omitempty"`
+	ZDRAttested bool              `json:"zdr_attested,omitempty"`
+	DataRegion  string            `json:"data_region,omitempty"`
+	OAuthBearer bool              `json:"-"`
+	Headers     map[string]string `json:"-"`
 }
 
 // HasCredentials returns true if the provider has any form of authentication configured.
@@ -604,8 +608,8 @@ type GCSCacheConfig struct {
 // SemanticCacheConfig holds L2 semantic/vector cache settings.
 type SemanticCacheConfig struct {
 	Enabled    bool            `json:"enabled"`
-	Backend    string          `json:"backend,omitempty"` // "qdrant", "weaviate", "pinecone"
-	Threshold  float64         `json:"threshold,omitempty"`
+	Backend    string          `json:"backend,omitempty"`   // "qdrant", "weaviate", "pinecone"
+	Threshold  float64         `json:"threshold,omitempty"` // accepted, has no effect
 	Dimensions int             `json:"dimensions,omitempty"`
 	MaxEntries int             `json:"max_entries,omitempty"`
 	Qdrant     *QdrantConfig   `json:"qdrant,omitempty"`
@@ -651,11 +655,9 @@ const (
 	RateLimitScopeModel    = "model"
 	RateLimitScopeProvider = "provider"
 
-	// DefaultTPMOutputCap caps the output-token estimate reserved before a
-	// provider answers when the caller omits max_tokens/max_completion_tokens.
-	DefaultTPMOutputCap = 4096
-	// FallbackTPMOutputTokens is the output-token estimate used when both the
-	// caller and the model database omit an output ceiling.
+	// FallbackTPMOutputTokens is the output-token estimate used, when an org
+	// sets default_output_tokens, for a request and model that both omit an
+	// output ceiling (never more than default_output_tokens itself).
 	FallbackTPMOutputTokens = 1024
 )
 
@@ -829,12 +831,64 @@ func (c *RateLimitConfig) ResolveBucket(scope string, lookupKeys ...string) Rate
 }
 
 // EffectiveDefaultOutputTokens returns the org's configured default output-token
-// reservation cap, or DefaultTPMOutputCap (4096) when unset.
+// reservation cap, or 0 when unset: a request that sets no max_tokens then
+// reserves its prompt only, as token limits did before default_output_tokens
+// existed, so configs saved before it keep their meaning.
 func (c *RateLimitConfig) EffectiveDefaultOutputTokens() int {
 	if c != nil && c.DefaultOutputTokens > 0 {
 		return c.DefaultOutputTokens
 	}
-	return DefaultTPMOutputCap
+	return 0
+}
+
+// AdmitsByEstimate reports whether a call has to fit under each limit of tokens per minute
+// before it goes out. The organization has chosen so with default_output_tokens. Without it
+// such a limit acts on what was used, as it did before that setting existed.
+func (c *RateLimitConfig) AdmitsByEstimate() bool {
+	return c != nil && c.Enabled && c.DefaultOutputTokens > 0
+}
+
+// ForEmbeddings is the limits that count /v1/embeddings: those that came when it was first
+// counted (of a team, a key, a user, a model or a provider by name or by default, requests
+// per second, and requests at the same time). The ones from before were set when embeddings
+// did not count toward them, and still do not.
+func (c *RateLimitConfig) ForEmbeddings() *RateLimitConfig {
+	if c == nil {
+		return nil
+	}
+	own := *c
+	own.GlobalRPM, own.GlobalTPM, own.PerModelRPM, own.PerUserRPM = 0, 0, 0, 0
+	own.PerKeyRPM, own.PerKeyTPM, own.PerKeyMaxParallel = 0, 0, 0
+	return &own
+}
+
+// ForRoutesNotCounted is the limits that count a route which the section does not name: none.
+// It keeps the names of the keys, by which the limits of a key itself are counted, so that
+// one count holds whatever the key calls.
+func (c *RateLimitConfig) ForRoutesNotCounted() *RateLimitConfig {
+	if c == nil {
+		return nil
+	}
+	none := &RateLimitConfig{Enabled: c.Enabled, DefaultOutputTokens: c.DefaultOutputTokens}
+	if len(c.Keys) > 0 {
+		none.Keys = make(map[string]*RateLimitBucket, len(c.Keys))
+		for name := range c.Keys {
+			none.Keys[name] = &RateLimitBucket{}
+		}
+	}
+	return none
+}
+
+// LimitsModelsByName reports whether a limit of a model is set beside per_model_rpm. Then the
+// names of one model have one count (gpt-4o and openai/gpt-4o).
+func (c *RateLimitConfig) LimitsModelsByName() bool {
+	return c != nil && (len(c.Models) > 0 || c.Defaults != nil && c.Defaults.Model != nil)
+}
+
+// LimitsUsersByName reports whether a limit of a user is set beside per_user_rpm. Then each
+// route reads the user from the request's headers too.
+func (c *RateLimitConfig) LimitsUsersByName() bool {
+	return c != nil && (len(c.Users) > 0 || c.Defaults != nil && c.Defaults.User != nil)
 }
 
 // HasAnyLimits reports whether the org has rate limiting enabled with at least
@@ -921,6 +975,7 @@ type BudgetsConfig struct {
 	OrgLimit             float64                        `json:"org_limit,omitempty"`      // org-wide spend limit in USD (flat, backward compat)
 	OrgPeriod            string                         `json:"org_period,omitempty"`     // overrides default_period for org
 	HardLimit            bool                           `json:"hard_limit,omitempty"`     // block when exceeded vs warn
+	AlertThresholds      []float64                      `json:"alert_thresholds,omitempty"`
 	// Action "throttle" holds the org budget past its limit to ThrottleRPM
 	// requests a minute (read through OrgBudgetAction, OrgThrottleRPM).
 	Action      string `json:"action,omitempty"`
@@ -958,6 +1013,12 @@ type BudgetLevelConfig struct {
 	// requests a minute (read through LevelAction, LevelThrottleRPM).
 	Action      string `json:"action,omitempty"`
 	ThrottleRPM int    `json:"throttle_rpm,omitempty"`
+
+	// RequestTags, on a tag budget: it holds every request that carries the
+	// tag, in x-agentcc-tags or in its metadata (HoldsRequestTags). A tag
+	// budget from before tags were counted that way does not have it, and
+	// holds only requests with a metadata entry "tag:<name>", as it did.
+	RequestTags bool `json:"request_tags,omitempty"`
 }
 
 // CostTrackingConfig holds per-org cost tracking settings.
@@ -1013,7 +1074,7 @@ type AlertRuleFilter struct {
 // AlertChannelConfig configures an alert notification channel.
 type AlertChannelConfig struct {
 	Name    string            `json:"name"`
-	Type    string            `json:"type"` // "webhook", "slack", "log"
+	Type    string            `json:"type"` // "webhook", "slack", "teams", "log"
 	URL     string            `json:"url,omitempty"`
 	Headers map[string]string `json:"headers,omitempty"`
 }

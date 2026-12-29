@@ -290,6 +290,7 @@ export default function AgentBuilder() {
               })}
             >
               {renderCanvasContent()}
+              <BuilderActions hasNodes={hasNodes} />
             </Box>
             <NodeDrawer
               open={isDrawerOpen && !isLoadingTemplate}
@@ -305,7 +306,6 @@ export default function AgentBuilder() {
                 setGlobalVariablesDrawerOpen={setGlobalVariablesDrawerOpen}
               />
             )}
-            <BuilderActions width={SELECTION_PANEL_WIDTH} hasNodes={hasNodes} />
             {/* Run Agent Panel - Shows output after workflow run */}
             {hasNodes && showOutput && !isLoadingTemplate && (
               <RunAgentPanel

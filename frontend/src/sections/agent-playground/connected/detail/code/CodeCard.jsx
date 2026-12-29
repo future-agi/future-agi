@@ -16,6 +16,8 @@ import FileViewer from "./FileViewer";
 import { MIN_CODE_HEIGHT } from "./editorOptions";
 
 const TEMPLATE = "minmax(180px, 260px) minmax(0, 1fr)";
+const AGENT_CODE_SUBTITLE =
+  "The agent's own source files stored for this version.";
 
 /**
  * The files of a version, a viewer, and the diff against the previous
@@ -70,7 +72,7 @@ export default function CodeCard({ agentId, versionId, versionLabel }) {
 
   if (tree.isLoading) {
     return (
-      <Card title="Files">
+      <Card title="Agent code" subtitle={AGENT_CODE_SUBTITLE}>
         <Box sx={{ px: 2, py: 1.5 }}>
           <LineSkeleton width={160} />
         </Box>
@@ -79,7 +81,7 @@ export default function CodeCard({ agentId, versionId, versionLabel }) {
   }
   if (tree.isError) {
     return (
-      <Card title="Files">
+      <Card title="Agent code" subtitle={AGENT_CODE_SUBTITLE}>
         <Typography
           sx={{ px: 2, py: 1.5, typography: "s2", color: "text.secondary" }}
         >
@@ -90,7 +92,7 @@ export default function CodeCard({ agentId, versionId, versionLabel }) {
   }
   if (!tree.data) {
     return (
-      <Card title="Files">
+      <Card title="Agent code" subtitle={AGENT_CODE_SUBTITLE}>
         <Typography
           sx={{ px: 2, py: 1.5, typography: "s2", color: "text.secondary" }}
           data-testid="code-empty"
@@ -106,7 +108,8 @@ export default function CodeCard({ agentId, versionId, versionLabel }) {
   return (
     <Box ref={cardRef} sx={{ scrollMarginTop: 8, minWidth: 0 }}>
       <Card
-        title={`Files · ${count} file${count === 1 ? "" : "s"} · ${versionLabel}`}
+        title={`Agent code · ${count} file${count === 1 ? "" : "s"} · ${versionLabel}`}
+        subtitle={AGENT_CODE_SUBTITLE}
         action={
           <Stack direction="row" alignItems="center" spacing={1}>
             {changes.data?.against && (

@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/futureagi/agentcc-gateway/internal/billing"
 	"github.com/futureagi/agentcc-gateway/internal/models"
+	costplugin "github.com/futureagi/agentcc-gateway/internal/plugins/cost"
 	"github.com/futureagi/agentcc-gateway/internal/requestview"
 )
 
@@ -64,6 +66,7 @@ func TestStreamCutShortIsPricedFromItsOutput(t *testing.T) {
 		claudeChatRoute.name:     {PromptTokens: 5, CompletionTokens: 3},
 		geminiChatRoute.name:     {PromptTokens: geminiPrompt, CompletionTokens: 1}, // "hi"
 		geminiMessagesRoute.name: {PromptTokens: geminiPrompt, CompletionTokens: 1},
+		completionsRoute.name:    {PromptTokens: hiPrompt, CompletionTokens: 1}, // "hi"
 	}
 	finished := map[string]models.Usage{
 		chatRoute.name:           {PromptTokens: 5, CompletionTokens: 2},
@@ -73,8 +76,9 @@ func TestStreamCutShortIsPricedFromItsOutput(t *testing.T) {
 		claudeChatRoute.name:     {PromptTokens: 5, CompletionTokens: 2},
 		geminiChatRoute.name:     {PromptTokens: 4, CompletionTokens: 2},
 		geminiMessagesRoute.name: {PromptTokens: 4, CompletionTokens: 2},
+		completionsRoute.name:    {PromptTokens: 5, CompletionTokens: 2},
 	}
-	for _, route := range []streamRoute{chatRoute, translatedRoute, nativeRoute, responsesRoute, claudeChatRoute, geminiChatRoute, geminiMessagesRoute} {
+	for _, route := range []streamRoute{chatRoute, translatedRoute, nativeRoute, responsesRoute, claudeChatRoute, geminiChatRoute, geminiMessagesRoute, completionsRoute} {
 		for _, tc := range []struct {
 			end       upstreamEnd
 			want      models.Usage
@@ -107,6 +111,76 @@ func TestStreamCutShortIsPricedFromItsOutput(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// A stream that its caller leaves is priced the same way: the provider bills
+// what it had sent.
+func TestStreamItsCallerLeavesIsPricedFromItsOutput(t *testing.T) {
+	for _, route := range []streamRoute{chatRoute, translatedRoute, nativeRoute, responsesRoute, claudeChatRoute, completionsRoute} {
+		t.Run(route.name, func(t *testing.T) {
+			capture := &capturePlugin{}
+			upstream, _ := streamingUpstream(t, upstreamStalls)
+			gateway := streamingGateway(t, upstream.URL, capture)
+
+			ctx, leave := context.WithCancel(context.Background())
+			defer leave()
+			resp, err := http.DefaultClient.Do(streamRequest(t, gateway, route, nil).WithContext(ctx))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer resp.Body.Close()
+			var got strings.Builder
+			for buf := make([]byte, 4096); !strings.Contains(got.String(), "hi") && !strings.Contains(got.String(), "hello there"); {
+				n, err := resp.Body.Read(buf)
+				got.Write(buf[:n])
+				if err != nil {
+					t.Fatalf("the stream ended before its first words: %v\n%s", err, got.String())
+				}
+			}
+			leave()
+
+			for end := time.Now().Add(10 * time.Second); capture.runs.Load() == 0; time.Sleep(5 * time.Millisecond) {
+				if time.Now().After(end) {
+					t.Fatal("the request did not end after its caller had left")
+				}
+			}
+			usage := capture.usage.Load()
+			if usage == nil || usage.PromptTokens == 0 || usage.CompletionTokens == 0 {
+				t.Fatalf("usage = %+v, want the prompt and what had arrived", usage)
+			}
+			if !capture.estimated.Load() {
+				t.Error("usage_estimated is not set")
+			}
+		})
+	}
+}
+
+// A provider that sends no usage is no reason to count nothing: the stream is
+// priced on the estimate, and a caller that asked for usage gets it.
+func TestStreamWithoutUsageIsPricedFromItsOutput(t *testing.T) {
+	const answer = "Hello! How can I help you?" // startMockOpenAI's stream, with no usage chunk
+	for _, route := range []streamRoute{
+		{"chat", "/v1/chat/completions", `{"model":"gpt-4o","stream":true,"stream_options":{"include_usage":true},"messages":[{"role":"user","content":"hello there"}]}`},
+		{"completions", "/v1/completions", `{"model":"gpt-4o","stream":true,"stream_options":{"include_usage":true},"prompt":"hello there"}`},
+	} {
+		t.Run(route.name, func(t *testing.T) {
+			mock := startMockOpenAI(t)
+			t.Cleanup(mock.Close)
+			mdb, probe := testModelDBPtr(), &costProbe{}
+			_, body := postStream(t, streamingGateway(t, mock.URL, costplugin.New(true, mdb.Load, nil, nil), probe), route, nil)
+
+			run, output := probe.last(t, 1), (len(answer)+3)/4
+			if run.usage == nil || run.usage.PromptTokens == 0 || run.usage.CompletionTokens != output {
+				t.Fatalf("usage = %+v, want the prompt and %d output tokens", run.usage, output)
+			}
+			if run.usageEstimated != "true" || run.cost == "" {
+				t.Errorf("usage_estimated %q, cost %q, want a marked estimate with its cost", run.usageEstimated, run.cost)
+			}
+			if want := fmt.Sprintf(`"completion_tokens":%d`, output); strings.Count(body, want) != 1 {
+				t.Errorf("the stream does not end with the usage it is priced on (%s):\n%s", want, body)
+			}
+		})
 	}
 }
 

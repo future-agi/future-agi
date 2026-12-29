@@ -23,8 +23,16 @@ import {
 import { palette } from "src/theme/palette";
 import axios, { endpoints } from "src/utils/axios";
 
-const fakes = vi.hoisted(() => ({ estimate: vi.fn(), project: vi.fn() }));
+const fakes = vi.hoisted(() => ({
+  estimate: vi.fn(),
+  project: vi.fn(),
+  snackbar: vi.fn(),
+}));
 
+vi.mock("notistack", async (importOriginal) => ({
+  ...(await importOriginal()),
+  enqueueSnackbar: (...args) => fakes.snackbar(...args),
+}));
 vi.mock("src/components/iconify", () => ({ default: () => null }));
 vi.mock("src/components/custom-datepicker/DatePicker", () => ({
   default: () => null,
@@ -147,7 +155,7 @@ const STATUS = {
 };
 
 // The page's part: it keeps the scope, and "Narrow" adds a filter to it.
-function Stateful({ unit, onAsk }) {
+function Stateful({ unit, onAsk, seed }) {
   const [scope, setScope] = useState(SCOPES[unit]);
   return (
     <>
@@ -160,6 +168,7 @@ function Stateful({ unit, onAsk }) {
       <AskComposer
         projectId="project-1"
         unit={unit}
+        seed={seed}
         scope={scope}
         onScopeChange={setScope}
         onAsk={onAsk}
@@ -201,6 +210,7 @@ function renderComposer({
   onAsk = vi.fn(),
   serverHolds = false,
   recount,
+  seed,
 }) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
@@ -208,7 +218,7 @@ function renderComposer({
   const composer = serverHolds ? (
     <ServerHeld onAsk={onAsk} recount={recount} />
   ) : (
-    <Stateful unit={unit} onAsk={onAsk} />
+    <Stateful unit={unit} onAsk={onAsk} seed={seed} />
   );
   render(
     <AuthContext.Provider
@@ -268,6 +278,7 @@ beforeEach(() => {
   fakes.estimate.mockResolvedValue(SMALL);
   fakes.project.mockReset();
   fakes.project.mockReturnValue({ data: undefined });
+  fakes.snackbar.mockReset();
 });
 
 describe("date preset counts", () => {
@@ -458,6 +469,52 @@ describe("Users date preset counts", () => {
   });
 });
 
+// A question about the whole project names the project, as the design's
+// "184,230 sessions in support-agent" does.
+describe("the scope's count in the hub", () => {
+  it("names the project, not the view, for a question about the whole project", async () => {
+    fakes.project.mockReturnValue({
+      data: { name: "support-agent", source: "observe" },
+    });
+    renderComposer({ hub: true });
+    expect(
+      await screen.findByText("4 sessions in support-agent"),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/in the Sessions view/)).toBeNull();
+  });
+
+  it("keeps the view's name on Observe", async () => {
+    fakes.project.mockReturnValue({ data: { name: "support-agent" } });
+    renderComposer({ hub: false });
+    expect(
+      await screen.findByText(/4 sessions in the Sessions view/),
+    ).toBeInTheDocument();
+  });
+});
+
+// As the design: the first box shows an example, the ones added after it
+// ask more about the same rows, and only those can be removed.
+describe("more questions in one pass, in the hub", () => {
+  it("words each box's placeholder and lets only the added ones go", async () => {
+    renderComposer({ hub: true });
+    await screen.findByRole("button", { name: HUB_ASK });
+    const first = screen.getByRole("textbox", { name: "Question 1" });
+    expect(first.getAttribute("placeholder")).toMatch(/^For example: /);
+    fireEvent.click(
+      screen.getByRole("button", { name: "Add another question" }),
+    );
+    const second = screen.getByRole("textbox", { name: "Question 2" });
+    expect(second.getAttribute("placeholder")).toBe(
+      "Another question about the same sessions",
+    );
+    expect(
+      screen.queryByRole("button", { name: "Remove question 1" }),
+    ).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Remove question 2" }));
+    expect(screen.queryByRole("textbox", { name: "Question 2" })).toBeNull();
+  });
+});
+
 describe("Categories label presets", () => {
   it("fill a hub question turned to Categories, as chips that can be removed", async () => {
     renderComposer({ hub: true });
@@ -471,10 +528,10 @@ describe("Categories label presets", () => {
         screen.getByRole("button", { name: `Remove ${label}` }),
       ).toBeInTheDocument();
     });
-    // Each keeps its definition.
+    // As the design draws them: chips in a row, no definition beside each.
     expect(
-      screen.getByRole("textbox", { name: "Definition of Abandoned" }),
-    ).toBeInTheDocument();
+      screen.queryByRole("textbox", { name: "Definition of Abandoned" }),
+    ).toBeNull();
     expect(
       screen.getByRole("textbox", { name: "Add a label" }),
     ).toHaveAttribute("placeholder", "Add a label, then Enter");
@@ -516,9 +573,10 @@ describe("a run past the confirm size", () => {
       }),
     ).toBeInTheDocument();
     expect(within(drawer).getByText(/about 1,000 credits/)).toBeInTheDocument();
+    // The design's words for the sample offered instead.
     expect(
       within(drawer).getByText(
-        "A sample of 1,000: about 50 credits · about 4 min. You can pause or stop it while it runs.",
+        /A random sample of 1,000 gives the same shares within a few points for about 50 credits\.$/,
       ),
     ).toBeInTheDocument();
     // No inline confirm beside the drawer.
@@ -536,13 +594,23 @@ describe("a run past the confirm size", () => {
     });
   });
 
-  it("starts a sample from the drawer instead", async () => {
+  it("switches to a sample from the drawer, which Ask then starts", async () => {
     const onAsk = renderComposer({ hub: true });
     await askForEveryRow();
     const drawer = await screen.findByTestId("ask-confirm-drawer");
     fireEvent.click(
-      within(drawer).getByRole("button", { name: "Read a sample" }),
+      within(drawer).getByRole("button", { name: "Read a sample of 1,000" }),
     );
+    // As the design does: the drawer closes on the sample, nothing starts.
+    await waitFor(() =>
+      expect(screen.queryByTestId("ask-confirm-drawer")).toBeNull(),
+    );
+    expect(onAsk).not.toHaveBeenCalled();
+    expect(fakes.snackbar).toHaveBeenCalledWith(
+      "Switched to a random sample of 1,000.",
+      expect.anything(),
+    );
+    await clickAsk(HUB_ASK);
     expect(onAsk).toHaveBeenCalledTimes(1);
     expect(onAsk.mock.calls[0][0]).toMatchObject({
       sampleSize: 1000,
@@ -559,25 +627,28 @@ describe("a run past the confirm size", () => {
     const drawer = await screen.findByTestId("ask-confirm-drawer");
     expect(
       within(drawer).getByText(
-        "A sample of 500: about 25 credits · about 2 min. You can pause or stop it while it runs.",
+        /A random sample of 500 gives the same shares within a few points for about 25 credits\.$/,
       ),
     ).toBeInTheDocument();
     fireEvent.click(
-      within(drawer).getByRole("button", { name: "Read a sample" }),
+      within(drawer).getByRole("button", { name: "Read a sample of 500" }),
     );
-    expect(onAsk).toHaveBeenCalledTimes(1);
-    expect(onAsk.mock.calls[0][0]).toMatchObject({
-      sampleSize: 500,
-      confirm: false,
-      rows: 500,
-    });
+    await waitFor(() =>
+      expect(screen.queryByTestId("ask-confirm-drawer")).toBeNull(),
+    );
+    expect(onAsk).not.toHaveBeenCalled();
+    expect(fakes.snackbar).toHaveBeenCalledWith(
+      "Switched to a random sample of 500.",
+      expect.anything(),
+    );
   });
 
   it("goes back without starting", async () => {
     const onAsk = renderComposer({ hub: true });
     await askForEveryRow();
     const drawer = await screen.findByTestId("ask-confirm-drawer");
-    fireEvent.click(within(drawer).getByRole("button", { name: "Back" }));
+    // The design's drawer closes from its header.
+    fireEvent.click(within(drawer).getByRole("button", { name: "Close" }));
     await waitFor(() =>
       expect(screen.queryByTestId("ask-confirm-drawer")).toBeNull(),
     );
@@ -621,10 +692,14 @@ describe("a run the server counts past the confirm size at its start", () => {
     expect(
       within(drawer).getByRole("heading", { name: "Read all 6,000 sessions?" }),
     ).toBeInTheDocument();
-    expect(within(drawer).getByText("about 300 credits")).toBeInTheDocument();
     expect(
       within(drawer).getByText(
-        "A sample of 1,000: about 50 credits · about 4 min. You can pause or stop it while it runs.",
+        "Reads every one of the 6,000 sessions. That is about 300 credits.",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      within(drawer).getByText(
+        /A random sample of 1,000 gives the same shares within a few points for about 50 credits\.$/,
       ),
     ).toBeInTheDocument();
     // Not the inline confirm Observe shows.
@@ -646,7 +721,7 @@ describe("a run the server counts past the confirm size at its start", () => {
     await askForEveryRow();
     const drawer = await screen.findByTestId("ask-confirm-drawer");
     fireEvent.click(
-      within(drawer).getByRole("button", { name: "Read a sample" }),
+      within(drawer).getByRole("button", { name: "Read a sample of 1,000" }),
     );
     expect(onAsk).toHaveBeenCalledTimes(2);
     expect(onAsk.mock.calls[1][0]).toMatchObject({
@@ -659,7 +734,9 @@ describe("a run the server counts past the confirm size at its start", () => {
     );
   });
 
-  it("offers a sample of the server's count when the estimate saw fewer", async () => {
+  // A sample of 3 does not give the same shares within a few points, so
+  // the drawer offers only to read every one.
+  it("offers no sample too small to give the same shares", async () => {
     // One session within a confirm size of 3, started unconfirmed; the
     // server counts 4 at the start.
     fakes.estimate.mockResolvedValue({
@@ -684,27 +761,20 @@ describe("a run the server counts past the confirm size at its start", () => {
     expect(
       within(drawer).getByRole("heading", { name: "Read all 4 sessions?" }),
     ).toBeInTheDocument();
+    expect(within(drawer).queryByText(/within a few points/)).toBeNull();
     expect(
-      within(drawer).getByText(
-        "A sample of 3: about 10 s. You can pause or stop it while it runs.",
-      ),
+      within(drawer).queryByRole("button", { name: /^Read a sample of/ }),
+    ).toBeNull();
+    expect(
+      within(drawer).getByRole("button", { name: "Read all 4" }),
     ).toBeInTheDocument();
-    fireEvent.click(
-      within(drawer).getByRole("button", { name: "Read a sample" }),
-    );
-    expect(onAsk).toHaveBeenCalledTimes(2);
-    expect(onAsk.mock.calls[1][0]).toMatchObject({
-      sampleSize: 3,
-      confirm: false,
-      rows: 3,
-    });
   });
 
   it("goes back without starting", async () => {
     const onAsk = renderComposer({ hub: true, serverHolds: true });
     await askForEveryRow();
     const drawer = await screen.findByTestId("ask-confirm-drawer");
-    fireEvent.click(within(drawer).getByRole("button", { name: "Back" }));
+    fireEvent.click(within(drawer).getByRole("button", { name: "Close" }));
     await waitFor(() =>
       expect(screen.queryByTestId("ask-confirm-drawer")).toBeNull(),
     );
@@ -733,18 +803,23 @@ describe("what Jev reads", () => {
     fireEvent.click(await screen.findByRole("option", { name }));
   };
 
-  it("is worded for a call in a hub voice project, with the same payload", async () => {
+  // The design offers a call two reads, the whole call first. The whole
+  // call is its trace tree (every turn's steps); the other is the call's own
+  // input and output, worded as that, since it needn't be the transcript.
+  it("offers a hub voice project's calls whole, or their input and output", async () => {
     fakes.project.mockReturnValue({ data: { source: "simulator" } });
     const onAsk = renderComposer({ hub: true, unit: "traces" });
     await screen.findByRole("button", { name: HUB_ASK });
     expect(fakes.project).toHaveBeenCalledWith("project-1", true);
-    // Its steps, not the whole call: the steps needn't hold the transcript.
     fireEvent.mouseDown(readsSelect(true));
+    const options = await screen.findAllByRole("option");
+    expect(options).toHaveLength(2);
+    expect(options[0]).toHaveTextContent(/The whole call/);
+    expect(options[1]).toHaveTextContent(/The call's input and output/);
     expect(
-      await screen.findByRole("option", { name: /The call's steps/ }),
-    ).toBeInTheDocument();
-    expect(screen.queryByRole("option", { name: /The whole call/ })).toBeNull();
-    fireEvent.click(screen.getByRole("option", { name: /The call's steps/ }));
+      screen.queryByRole("option", { name: /The call's steps/ }),
+    ).toBeNull();
+    fireEvent.click(options[0]);
     await typeQuestion();
     await clickAsk(HUB_ASK);
     expect(onAsk.mock.calls[0][0].reads).toBe("trace_tree");
@@ -766,6 +841,49 @@ describe("what Jev reads", () => {
     await typeQuestion();
     await clickAsk(HUB_ASK);
     expect(onAsk.mock.calls[0][0].reads).toBe("trace_tree");
+  });
+
+  // A run's "Ask on 1,000" asks for this toast; it names the whole count.
+  it("says the sample it was handed is of all N once it has counted", async () => {
+    fakes.estimate.mockResolvedValue({ ...SMALL, population: 55269 });
+    renderComposer({
+      hub: true,
+      unit: "sessions",
+      seed: { unit: "sessions", sampleNotice: 1000 },
+    });
+    await waitFor(() =>
+      expect(fakes.snackbar).toHaveBeenCalledWith(
+        "Same question, on a random 1,000 of all 55,269 sessions. Check it and press Ask.",
+      ),
+    );
+    expect(fakes.snackbar).toHaveBeenCalledTimes(1);
+  });
+
+  it("gives no sample toast for a view no larger than the sample", async () => {
+    fakes.estimate.mockResolvedValue({ ...SMALL, population: 400 });
+    renderComposer({
+      hub: true,
+      unit: "sessions",
+      seed: { unit: "sessions", sampleNotice: 1000 },
+    });
+    await waitFor(() => expect(fakes.estimate).toHaveBeenCalled());
+    await settle();
+    expect(fakes.snackbar).not.toHaveBeenCalledWith(
+      expect.stringMatching(/^Same question, on a random/),
+    );
+  });
+
+  // The design's tip on the "Reads" label says what Jev looks at.
+  it("says on the Reads label what Jev looks at in each unit", async () => {
+    renderComposer({ hub: true, unit: "sessions" });
+    await screen.findByRole("button", { name: HUB_ASK });
+    // The label first (an outlined field repeats it in its notch).
+    fireEvent.mouseOver(screen.getAllByText("Reads")[0]);
+    expect(
+      await screen.findByText(
+        "What the AI reviewer (Jev) looks at in each session",
+      ),
+    ).toBeInTheDocument();
   });
 
   it("offers a voice session's transcript only", async () => {

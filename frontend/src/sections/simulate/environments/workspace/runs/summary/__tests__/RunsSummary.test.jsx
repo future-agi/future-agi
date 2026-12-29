@@ -21,6 +21,15 @@ const lastChart = () => chartProps.mock.calls.at(-1)[0];
 
 // Feed the summary a fixed run list with inline scores (a mock run), so
 // useRunsSummary reads scores directly and makes no kpis fetch.
+vi.mock("src/hooks/useCapabilities", async (importOriginal) => ({
+  ...(await importOriginal()),
+  useFeatureAllowed: () => ({
+    allowed: false,
+    isLoading: false,
+    isError: false,
+  }),
+}));
+
 vi.mock("src/api/simulate-environments/runs", async (importOriginal) => {
   const actual = await importOriginal();
   return {

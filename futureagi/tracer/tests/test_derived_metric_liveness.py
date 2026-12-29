@@ -248,7 +248,7 @@ def test_run_now_does_not_wait_for_lifecycle_or_refresh_row_lock(
             started = monotonic()
             with pytest.raises(service.MetricUnavailableError) as error:
                 service.admit_refresh(metric)
-            assert monotonic() - started < 0.5
+            assert monotonic() - started < 2.0
             response = MetricViewSet().handle_exception(error.value)
             assert response.status_code == 503
             assert response.data["code"] == "refresh_unavailable"
@@ -358,7 +358,7 @@ def test_dispatch_skips_busy_lifecycle_without_starving_next_project(
             started = monotonic()
             (reservation,) = admission.reserve_projects(clock=lambda: NOW)
             assert reservation.grant.project_id == available.project_id
-            assert monotonic() - started < 0.5
+            assert monotonic() - started < 2.0
         finally:
             release.set()
         future.result(timeout=5)

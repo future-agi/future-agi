@@ -1,6 +1,12 @@
 import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "src/utils/test-utils";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "src/utils/test-utils";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { HelmetProvider } from "react-helmet-async";
 import IntegrationsSection from "../IntegrationsSection";
@@ -117,7 +123,7 @@ describe("the catalogue UI under the catalog, vault and virtual server switches"
         expect(screen.queryByTestId("catalogue-grid")).toBeNull();
         expect(screen.queryByText("catalogue filters")).toBeNull();
         expect(
-          screen.getByText("Connectors are not available in this deployment."),
+          screen.getByText("Connectors aren't available in this deployment"),
         ).toBeVisible();
         expect(screen.getByRole("link", { name: "Go back" })).toBeVisible();
         expect(

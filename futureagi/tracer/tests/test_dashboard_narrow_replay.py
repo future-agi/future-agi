@@ -152,11 +152,14 @@ def test_replay_leg_never_reads_an_attribute_map(recipe, granularity, breakdown)
     assert "%(" not in sql % escape_params(params, context=DRIVER_CONTEXT)
 
 
+@pytest.mark.parametrize("metric", ["latency", "time_to_first_token"])
 @pytest.mark.parametrize("recipe, granularity, breakdown", RECIPES)
 def test_winner_carries_every_map_key_the_outer_statement_reads(
-    recipe, granularity, breakdown
+    recipe, granularity, breakdown, metric
 ):
-    _, sql, params = _build(_config(granularity=granularity, breakdown=breakdown))
+    _, sql, params = _build(
+        _config(granularity=granularity, breakdown=breakdown, metric=metric)
+    )
     candidate, _, outer = _legs(sql)
 
     narrowed = re.search(
@@ -198,6 +201,38 @@ def test_winner_carries_every_map_key_the_outer_statement_reads(
             or match.group("index_map")
         )
         == "attrs_string"
+    )
+
+
+def test_ttft_system_filter_keeps_the_unit_key_on_the_winner():
+    config = _config()
+    config["metrics"] = [
+        {
+            "id": "call.total_turns",
+            "name": "call.total_turns",
+            "type": "custom_attribute",
+            "attribute_key": "call.total_turns",
+            "attribute_type": "number",
+            "source": "traces",
+            "aggregation": "avg",
+        }
+    ]
+    config["filters"].append(
+        {
+            "metric_type": "system_metric",
+            "metric_name": "time_to_first_token",
+            "operator": "less_than",
+            "value": 500,
+        }
+    )
+    builder = DashboardQueryBuilderV2(config)
+
+    keys = builder._exact_replay_attribute_keys([])
+
+    assert keys is not None
+    assert "traceai.timing.server_ttft.unit" in keys
+    assert "traceai.timing.server_ttft.unit" not in (
+        DashboardQueryBuilderV2(_config())._exact_replay_attribute_keys([]) or ()
     )
 
 

@@ -1,5 +1,6 @@
 /* eslint-disable react/prop-types */
 import React, { useState, useMemo, useCallback } from "react";
+import { visuallyHidden } from "@mui/utils";
 import PropTypes from "prop-types";
 import { Box, Typography } from "@mui/material";
 import { useTheme } from "@mui/material/styles";
@@ -12,6 +13,7 @@ import useCardLayout from "../components/useCardLayout";
 import EventTime from "../components/EventTime";
 import ChartPanel, { AnalyticsQueryState } from "./ChartPanel";
 import { buildLogsDrilldown } from "./logsDrilldown";
+import { unstoredGroupNote } from "./unstoredNote";
 import Link from "@mui/material/Link";
 import GroupByToggle from "./GroupByToggle";
 import { EMPTY } from "../utils/formatters";
@@ -163,15 +165,7 @@ function buildErrorTrendOptions(theme, time) {
     colors: [theme.palette.error.main],
     dataLabels: { enabled: false },
     stroke: { curve: "smooth", width: 2 },
-    fill: {
-      type: "gradient",
-      gradient: {
-        shadeIntensity: 1,
-        opacityFrom: 0.4,
-        opacityTo: 0.05,
-        stops: [0, 100],
-      },
-    },
+    fill: { type: "solid", opacity: 0.15 },
     xaxis: localTimeAxis({
       color: theme.palette.text.secondary,
       fontSize: "11px",
@@ -369,6 +363,7 @@ const ErrorAnalytics = ({
       const label = link.scoped ? "View requests" : "View range";
       return (
         <Link
+          color="text.link"
           href={link.href}
           aria-label={`${label} for ${groupLabel(groupBy, row?.name)}`}
           title={
@@ -407,6 +402,18 @@ const ErrorAnalytics = ({
       setGroupBy(newValue);
     }
   };
+  const note =
+    isLoading || isPlaceholderData
+      ? null
+      : unstoredGroupNote({
+          count: data?.unstored_errors,
+          noun: "error",
+          groupBy,
+          // Only the groups with the most errors are listed.
+          groupName: breakdown.some((item) => item.name === API_UNKNOWN_GROUP)
+            ? groupLabel(groupBy, API_UNKNOWN_GROUP)
+            : null,
+        });
 
   return (
     <AnalyticsQueryState
@@ -417,9 +424,10 @@ const ErrorAnalytics = ({
       onRetry={() => refetch()}
     >
       {(isFetching || isPlaceholderData) && (
-        <Typography role="status" typography="s2" color="text.secondary">
-          Updating Errors…
-        </Typography>
+        // Read out, not shown: the panel's figures say it is loading.
+        <Box role="status" sx={visuallyHidden}>
+          Updating errors…
+        </Box>
       )}
       <Box
         sx={{
@@ -448,6 +456,12 @@ const ErrorAnalytics = ({
           />
         </Box>
       </Box>
+
+      {note && (
+        <Typography typography="s2" color="text.secondary">
+          {note}
+        </Typography>
+      )}
 
       <Box
         sx={{
@@ -489,6 +503,7 @@ const ErrorAnalytics = ({
         title="Top errors"
         loading={isLoading || isPlaceholderData}
         height={200}
+        bare
       >
         {stacked && breakdown.length > 0 ? (
           <StackedRowCards
@@ -514,8 +529,6 @@ const ErrorAnalytics = ({
             getRowId={(params) => String(params.data.name)}
             domLayout="autoHeight"
             height="auto"
-            rowHeight={36}
-            headerHeight={36}
             emptyState={{
               icon: "inbox",
               title: "No errors in this range",

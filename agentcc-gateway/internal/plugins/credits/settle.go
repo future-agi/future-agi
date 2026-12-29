@@ -33,7 +33,8 @@ const UsageDispatchedWithoutUsage = "dispatched_without_usage"
 // finishManaged ends a managed request's billing after the cost plugin priced it: SETTLE
 // at rc.Billing.BilledMicros, or VOID when nothing was billed (an error, a
 // cache hit, a short-circuit). An attempt dispatched without usage is charged
-// at its hold (chargeAtHold). It reports whether the request was billed to
+// at its hold (chargeAtHold). A call whose provider tells its cost later waits
+// for it (waitForCost). It reports whether the request was billed to
 // its org, so a managed key is never charged for it too.
 func (p *Plugin) finishManaged(rc *models.RequestContext) bool {
 	org := orgIDOf(rc)
@@ -48,19 +49,48 @@ func (p *Plugin) finishManaged(rc *models.RequestContext) bool {
 		}
 		return true
 	}
+	logOverrun(rc)
 	switch {
 	case rc.Flags.CacheHit:
 		p.void(rc, org, "cache_hit")
 	case len(rc.Billing.InclusiveOutcomes) > 0:
 		p.settle(rc, org) // explicit provider cost zero is a spend, not a void
-	case p.chargeAtHold(rc):
+	default:
+		p.settleOrWait(rc, org)
+	}
+	return true
+}
+
+// settleOrWait settles or voids a request that is not billed as a whole by its
+// provider's receipt, or lets it wait for the cost of its last attempt.
+func (p *Plugin) settleOrWait(rc *models.RequestContext, org string) {
+	atHold := p.chargeAtHold(rc)
+	switch {
+	case p.waitForCost(rc, org):
+	case atHold:
 		p.settle(rc, org) // dispatched without usage: its hold, never a void
 	case rc.Billing.BilledMicros <= 0:
 		p.void(rc, org, "not_billed")
 	default:
 		p.settle(rc, org)
 	}
-	return true
+}
+
+// logOverrun reports an answer more than 1% above the output limit that the
+// call was sent with: its hold was too small. The call is charged in full.
+func logOverrun(rc *models.RequestContext) {
+	attempts := rc.AttemptsSnapshot()
+	if rc.Request == nil || rc.Flags.CacheHit || len(attempts) == 0 {
+		return
+	}
+	a := attempts[len(attempts)-1]
+	limit := billing.OutputCap(rc.Request, rc.Billing.OutputLimit) * billing.Choices(rc.Request)
+	if a.CredentialType != models.CredentialManaged || limit <= 0 || !reportedUsage(a.Usage) || a.Usage.CompletionTokens*100 <= limit*101 {
+		return
+	}
+	slog.Warn("managed credits: an answer went above its output limit",
+		"request_id", rc.RequestID, "provider", a.Provider, "model", a.Model,
+		"output_limit", limit, "output_tokens", a.Usage.CompletionTokens)
 }
 
 // chargeAtHold charges every managed attempt the gateway sent that ended
@@ -84,7 +114,8 @@ func (p *Plugin) finishManaged(rc *models.RequestContext) bool {
 // markup the hold was reserved with (admittedEstimate's
 // p.settings.markupBps(); the attempt's pricing snapshot does not carry it),
 // the relation billing.RecoveryRecord applies at 5% (missing*100/105).
-// rc.Billing and the request's cost metadata are rewritten before the one
+// rc.Billing (with Charge, which the caller is told) and the request's cost
+// metadata are rewritten before the one
 // SETTLE, so the settlement record, the spend guard's window (it reads
 // BilledMicros after this plugin) and the request log carry the same amount.
 // The cost source is catalog_max, as for every other charge at a hold, when
@@ -99,45 +130,73 @@ func (p *Plugin) chargeAtHold(rc *models.RequestContext) bool {
 	}
 	attempts := rc.AttemptsSnapshot()
 	latest := len(attempts) - 1
-	for latest >= 0 && (attempts[latest].Outcome == models.OutcomeSkipped || attempts[latest].Outcome == models.OutcomeCircuitOpen) {
+	for latest >= 0 && attempts[latest].NeverSent() {
 		latest--
 	}
 	marked := rc.Metadata[metaUsageUnreadable] == UsageDispatchedWithoutUsage
+	latestHold := models.NewAttemptPricing(b).WithoutUsage()
+	return p.chargeInstead(rc, func(i int, a *models.Attempt) int64 { return attemptHold(a, i == latest, marked, latestHold) })
+}
+
+// chargeInstead charges each of rc's attempts what charge returns for it instead of its
+// price, as chargeAtHold describes. An attempt with 0 keeps its price.
+func (p *Plugin) chargeInstead(rc *models.RequestContext, charge func(i int, a *models.Attempt) int64) bool {
+	b, attempts := &rc.Billing, rc.AttemptsSnapshot()
 	markupBps := p.settings.markupBps()
-	charged, mixed := false, false
+	charged, mixed, unknown := false, false, false
 	for i := range attempts {
 		a := &attempts[i]
-		hold := attemptHold(a, i == latest, marked, b.AttemptHoldMicros)
+		hold := charge(i, a)
 		if hold <= 0 {
 			mixed = mixed || (a.Billable && a.CostSource != models.CostSourceCatalogMax)
+			unknown = unknown || a.ChargeUnknown
 			continue
 		}
 		upstream := hold * 10000 / int64(10000+markupBps)
 		b.BilledMicros += hold - a.BilledCostMicros
 		b.UpstreamMicros += upstream - a.UpstreamCostMicros
 		b.LandedMicros += upstream - a.LandedCostMicros
+		b.Charge.Micros += hold - a.BilledCostMicros
 		rc.UpdateAttempt(a.AttemptID, func(x *models.Attempt) {
 			x.Billable, x.UsageEstimated, x.CostSource = true, true, models.CostSourceCatalogMax
 			x.BilledCostMicros, x.UpstreamCostMicros, x.LandedCostMicros = hold, upstream, upstream
+			x.ChargeUnknown = false
 		})
 		charged = true
+		held := b.AttemptHoldMicros
+		if a.Pricing != nil && a.Pricing.HoldMicros > 0 {
+			held = a.Pricing.HoldMicros
+		}
+		slog.Info("managed credits: charged a call that got no answer",
+			"request_id", rc.RequestID, "attempt_id", a.AttemptID, "provider", a.Provider, "model", a.Model,
+			"hold_micros", held, "charged_micros", hold)
 	}
 	if !charged {
 		return false
 	}
 	b.MarkupMicros, b.MarkupBps = b.BilledMicros-b.UpstreamMicros, markupBps
 	b.UsageEstimated = true
+	// What the caller is told follows: such a call was charged, at an amount that is known.
+	b.Charge.Billable, b.Charge.Known = true, !unknown
 	source := models.CostSourceMixed
 	if !mixed {
 		source = models.CostSourceCatalogMax
 		b.CostSource = source
 	}
+	publishCost(rc, source)
+	return true
+}
+
+// publishCost writes rc's billing on its cost metadata.
+func publishCost(rc *models.RequestContext, source models.CostSource) {
+	b := &rc.Billing
 	rc.Metadata["cost"] = microsUSD(b.BilledMicros)
 	rc.Metadata["cost_base"] = microsUSD(b.UpstreamMicros)
-	rc.Metadata["cost_markup_percent"] = strconv.FormatFloat(float64(markupBps)/100, 'f', -1, 64)
-	rc.Metadata["cost_source"] = string(source)
-	rc.Metadata["usage_estimated"] = "true"
-	return true
+	rc.Metadata["cost_markup_percent"] = strconv.FormatFloat(float64(b.MarkupBps)/100, 'f', -1, 64)
+	rc.Metadata["cost_source"] = string(models.PublicCostSource(source))
+	if b.UsageEstimated {
+		rc.Metadata["usage_estimated"] = "true"
+	}
 }
 
 // attemptHold is the hold chargeAtHold charges a at, 0 when a is not charged
@@ -145,7 +204,9 @@ func (p *Plugin) chargeAtHold(rc *models.RequestContext) bool {
 // request's latest attempt, latest, on a marked request), not rejected by the
 // provider, without reported usage. It is the hold snapshotted on a, or, for
 // the latest attempt without a snapshot, the request's latest hold
-// (latestHold).
+// (latestHold). A hold raised for a price that may not have applied, or for the
+// gateway's own output limit, is charged at its lower amount
+// (models.AttemptPricing.WithoutUsage).
 func attemptHold(a *models.Attempt, latest, marked bool, latestHold int64) int64 {
 	if !a.DispatchedWithoutUsage && !(latest && marked) {
 		return 0
@@ -154,7 +215,7 @@ func attemptHold(a *models.Attempt, latest, marked bool, latestHold int64) int64
 		return 0
 	}
 	if a.Pricing != nil && a.Pricing.HoldMicros > 0 {
-		return a.Pricing.HoldMicros
+		return a.Pricing.WithoutUsage()
 	}
 	if latest {
 		return latestHold
@@ -193,49 +254,71 @@ func (p *Plugin) settle(rc *models.RequestContext, org string) {
 }
 
 func (p *Plugin) settleRecord(rc *models.RequestContext, org string, rec billing.Settlement) {
+	rec.Marked = endMark(rc)
 	res, err := p.orgLedger.Settle(context.Background(), org, rc.RequestID, rec)
 	if err != nil {
 		res, err = p.orgLedger.Settle(context.Background(), org, rc.RequestID, rec)
 	}
 	rc.Billing.Reserved = false
 	if err != nil {
-		slog.Error("managed credits: settlement acknowledgement failed; inclusive liability remains recovery-owned",
+		if q := p.settlementQueue(); q != nil {
+			q.Enqueue(org, rc.RequestID, rec, err)
+		}
+		slog.Error("managed credits: settlement acknowledgement failed; queued for durable replay",
 			"request_id", rc.RequestID, "org_id", org, "billed_micros", rec.BilledMicros, "error", err)
 		return
 	}
+	settledLater(rc, res)
 	if res.Applied && !res.AccountMissing {
 		p.recordRemaining(rc, res.Account)
 	}
 }
 
-// void releases the request's hold and writes a void record, once.
+// void releases the request's hold and writes a void record, once. A void that
+// fails is sent again: until the hold expires (pendingVoids), and that of a call with a
+// mark for as long as a settlement, or the mark would charge the call.
 func (p *Plugin) void(rc *models.RequestContext, org, reason string) {
 	if rc.Billing.InclusiveDispatched {
 		p.settleInclusiveOnExit(rc, org)
 		return
 	}
 	rc.Billing.Reserved = false
-	res, err := p.orgLedger.Void(context.Background(), org, rc.RequestID, settlementOf(rc, org))
+	rec := settlementOf(rc, org)
+	rec.Marked = endMark(rc)
+	res, err := p.orgLedger.Void(context.Background(), org, rc.RequestID, rec)
 	if err != nil {
-		slog.Error("managed credits: void failed; the hold expires on its own", "request_id", rc.RequestID,
+		q := p.voidQueue()
+		if rec.Marked {
+			q, rec = p.settlementQueue(), rec.AsVoid()
+		} else if rc.Billing.HoldUnconfirmed && q.PendingCount() >= maxWaitingVoids/2 {
+			slog.Error("managed credits: void of an unconfirmed hold failed and too many wait; the hold, if there is one, expires",
+				"request_id", rc.RequestID, "org_id", org, "error", err)
+			return
+		}
+		q.Enqueue(org, rc.RequestID, rec, err)
+		slog.Error("managed credits: void failed; it is sent again", "request_id", rc.RequestID,
 			"org_id", org, "reason", reason, "error", err)
 		return
 	}
+	settledLater(rc, res)
 	if res.Applied && !res.AccountMissing {
 		p.recordRemaining(rc, res.Account)
 	}
 }
 
-// voidOnExit is the request finalizer: it voids a hold that nothing settled
-// or voided (a panic, a timeout, an exit path without post-plugins). It runs
-// on its own context, as the request's may be done.
+// voidOnExit is the request finalizer: it ends a hold that nothing settled or voided (a
+// panic, an exit path without post-plugins). A call that was sent is charged
+// (chargeMarked), any other hold is voided. It runs on its own context, as the
+// request's may be done.
 func (p *Plugin) voidOnExit(rc *models.RequestContext, org string) {
 	if rc.Billing.Reserved {
 		if rc.Billing.InclusiveDispatched {
 			p.settleInclusiveOnExit(rc, org)
 			return
 		}
-		p.void(rc, org, "finalizer")
+		if !p.chargeMarked(rc, org) {
+			p.void(rc, org, "finalizer")
+		}
 	}
 }
 

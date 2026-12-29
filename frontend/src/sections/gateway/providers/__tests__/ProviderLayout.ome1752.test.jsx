@@ -159,15 +159,9 @@ describe("OME-1752: Gateway Providers decluttered layout", () => {
     expect(screen.queryByText("Encrypted at Rest")).not.toBeInTheDocument();
     expect(screen.queryByTestId("byok-popular-strip")).not.toBeInTheDocument();
 
-    // ProviderList renders BEFORE ByokOverviewStrip.
-    const firstRow = screen.getAllByTestId("ag-row")[0];
-    const kpiStrip = screen.getByTestId("byok-kpi-strip");
-    expect(
-      Boolean(
-        firstRow.compareDocumentPosition(kpiStrip) &
-          Node.DOCUMENT_POSITION_FOLLOWING,
-      ),
-    ).toBe(true);
+    // No KPI cards repeating the row count once providers exist.
+    expect(screen.queryByTestId("byok-kpi-strip")).not.toBeInTheDocument();
+    expect(screen.getAllByTestId("ag-row").length).toBeGreaterThan(0);
   });
 
   it("lets an Owner reach Reload config from the keyboard", async () => {

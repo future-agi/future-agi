@@ -130,9 +130,9 @@ describe("GetStartedView setup steps", () => {
     const client = makeClient();
     client.setQueryData(
       ["get-started", "first-checks", "org-1", "ws-1"],
-      status({ keys: true }),
+      status({ observe: true }),
     );
-    getTabs.mockResolvedValue(status({ keys: true }));
+    getTabs.mockResolvedValue(status({ observe: true }));
     renderView(client);
     expect(await screen.findByTestId("setup-steps")).toHaveTextContent(
       "tab:createFirstDataset",
@@ -142,7 +142,7 @@ describe("GetStartedView setup steps", () => {
 
   it("opens the first incomplete step once the status loads", async () => {
     const client = makeClient();
-    getTabs.mockResolvedValue(status({ keys: true, dataset: true }));
+    getTabs.mockResolvedValue(status({ observe: true, dataset: true }));
     renderView(client);
     expect(await screen.findByTestId("setup-steps")).toHaveTextContent(
       "tab:createFirstEvaluation",
@@ -159,7 +159,7 @@ describe("GetStartedView setup steps", () => {
     getTabs.mockResolvedValue(status());
     const view = renderView(client);
     expect(await screen.findByTestId("setup-steps")).toHaveTextContent(
-      "tab:addKeys",
+      "tab:SetupObsabilityInApplication",
     );
     act(() => pickTab("inviteTeamMembers"));
     view.rerender(
@@ -195,7 +195,7 @@ describe("GetStartedView setup steps", () => {
     getTabs
       .mockRejectedValueOnce({ statusCode: 503 })
       .mockRejectedValueOnce({ transportCode: "ERR_NETWORK" })
-      .mockResolvedValueOnce(status({ keys: true }));
+      .mockResolvedValueOnce(status({ observe: true }));
 
     renderView(client);
 
@@ -294,7 +294,7 @@ describe("GetStartedView setup steps", () => {
     fireEvent.click(retryBtn);
     expect(getTabs).toHaveBeenCalledTimes(5);
 
-    act(() => resolveRetry(status({ keys: true })));
+    act(() => resolveRetry(status({ observe: true })));
 
     expect(await screen.findByTestId("setup-steps")).toHaveTextContent(
       "tab:createFirstDataset",
@@ -310,20 +310,22 @@ describe("GetStartedView setup steps", () => {
   it("scopes the query to org and workspace and refetches on workspace switch", async () => {
     const client = makeClient();
     getTabs
-      .mockResolvedValueOnce(status({ keys: false }))
-      .mockResolvedValueOnce(status({ keys: true, dataset: true }));
+      .mockResolvedValueOnce(status({ observe: false }))
+      .mockResolvedValueOnce(status({ observe: true, dataset: true }));
 
     const view = renderView(client);
     expect(await screen.findByTestId("setup-steps")).toHaveTextContent(
-      "tab:addKeys",
+      "tab:SetupObsabilityInApplication",
     );
     expect(getTabs).toHaveBeenCalledTimes(1);
 
     workspaceState.currentWorkspaceId = "ws-2";
     view.rerender(
-      <QueryClientProvider client={client}>
-        <GetStartedView />
-      </QueryClientProvider>,
+      <MemoryRouter>
+        <QueryClientProvider client={client}>
+          <GetStartedView />
+        </QueryClientProvider>
+      </MemoryRouter>,
     );
 
     expect(await screen.findByTestId("setup-steps")).toHaveTextContent(

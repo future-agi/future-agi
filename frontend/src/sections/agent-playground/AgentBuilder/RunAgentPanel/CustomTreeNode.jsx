@@ -4,7 +4,7 @@ import Typography from "@mui/material/Typography";
 import { Stack, IconButton } from "@mui/material";
 import PropTypes from "prop-types";
 import SvgColor from "src/components/svg-color";
-import { getNodeConfig } from "./common";
+import NodeTypeIcon from "../../nodeKit/NodeTypeIcon";
 import { formatMs } from "src/utils/utils";
 import Iconify from "src/components/iconify";
 
@@ -30,7 +30,6 @@ export const CustomTreeNode = ({
   onToggle,
 }) => {
   const { type, name, duration } = node || {};
-  const config = getNodeConfig(type) || {};
 
   return (
     <Box
@@ -74,14 +73,7 @@ export const CustomTreeNode = ({
           zIndex: 1,
         }}
       >
-        <SvgColor
-          src={config.iconSrc}
-          sx={{
-            width: 14,
-            height: 14,
-            bgcolor: config.color,
-          }}
-        />
+        <NodeTypeIcon type={type} />
       </Box>
 
       {/* Node Name and Metadata */}

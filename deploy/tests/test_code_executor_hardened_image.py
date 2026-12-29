@@ -179,7 +179,7 @@ class HardenedExecutorImageTest(unittest.TestCase):
         cls.url = f"http://127.0.0.1:{port}"
         for _ in range(60):
             try:
-                if cls.request("GET", "/health").get("nsjail") is True:
+                if cls.request("GET", "/health").get("status") == "ok":
                     return
             except (OSError, ValueError):
                 pass
@@ -187,7 +187,7 @@ class HardenedExecutorImageTest(unittest.TestCase):
             if running.stdout.strip() != "true":
                 break
             time.sleep(1)
-        raise AssertionError("executor did not answer /health with nsjail: " + cls.logs())
+        raise AssertionError("executor did not answer /health with status ok: " + cls.logs())
 
     @classmethod
     def remove(cls) -> None:

@@ -5,7 +5,7 @@ import Button from "@mui/material/Button";
 import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
 import Alert from "@mui/material/Alert";
-import { GatewayStatusChip } from "../../components/frame";
+import { GatewayStatusChip, InfoHint } from "../../components/frame";
 import SectionTitle from "../components/SectionTitle";
 import { limitsPatch, limitsRows } from "./toolLimits";
 
@@ -67,10 +67,11 @@ export default function ToolLimitsFields({
         />
       </Box>
       <Typography typography="s2" color="text.secondary">
-        Blank means no limit; zero blocks calls. Rates use a shared 60-second
-        window. Run counts require a run id or budget scope and clear once the
-        run is idle for its budget scope TTL (24 hours by default). Redis
-        unavailable means configured calls are refused.
+        Blank means no limit; 0 blocks calls.
+        <InfoHint
+          label="About tool limits"
+          title="Rates use a shared 60-second window. Run counts need a run id or budget scope and clear once the run is idle for its budget scope TTL (24 hours by default). If Redis is unavailable, limited calls are refused."
+        />
       </Typography>
       <TextField
         disabled={disabled}
@@ -97,6 +98,7 @@ export default function ToolLimitsFields({
             gap: 1,
             border: "1px solid",
             borderColor: "divider",
+            borderRadius: 1,
             p: 1.5,
           }}
         >

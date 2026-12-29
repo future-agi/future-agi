@@ -62,7 +62,7 @@
     "fullNamePlaceholder": "Jane Cooper",
     "emailLabel": "Adresse e-mail",
     "emailPlaceholder": "vous@entreprise.com",
-    "emailPasswordHelp": "Nous vous enverrons un mot de passe par e-mail pour terminer votre inscription.",
+    "emailPasswordHelp": "Nous vous enverrons par e-mail un lien pour définir votre mot de passe.",
     "passwordLabel": "Mot de passe",
     "passwordPlaceholder": "Saisissez votre mot de passe",
     "setPasswordLabel": "Définir le mot de passe",

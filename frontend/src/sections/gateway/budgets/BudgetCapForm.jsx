@@ -57,10 +57,8 @@ export default function BudgetCapForm({
           </Typography>
           <Alert severity="info">{target.notice}</Alert>
           <Typography variant="body2" color="text.secondary">
-            Raise-only adjustment; this form does not activate admission caps.
-            Use Org config &gt; Budgets &gt; Admission cap activation to
-            activate, edit-and-activate or deactivate agent/key caps and the run
-            ceiling.
+            Raise-only: to turn caps on or off, use Org config &gt; Budgets &gt;
+            Admission cap activation.
           </Typography>
           {target.inactive && (
             <Alert severity="warning">

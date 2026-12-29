@@ -17,6 +17,10 @@ Returned dict keys:
 - ``heatmap``: numeric histograms per ``(label, user)``
 - ``annotator_performance``: per-user ``(user_id, name, avg_time, annotations)``
 - ``dataset_annot_summary``: dataset-wide ``(not_deleted_rows, fully_annotated_rows)``
+
+``row_ids`` narrows every frame, including the row count, to one population
+(for example a split). ``None`` means every live row; an empty list is an
+empty population, never the whole dataset.
 """
 
 from __future__ import annotations
@@ -125,7 +129,7 @@ def _bucket_edges(min_val: float, max_val: float) -> List[tuple]:
 
 
 def get_annotation_summary_data(
-    dataset_id, organization_id=None
+    dataset_id, organization_id=None, row_ids=None
 ) -> Dict[str, pd.DataFrame]:
     """Build the 6 DataFrames the AnnotationSummaryView expects, from Score.
 
@@ -144,6 +148,8 @@ def get_annotation_summary_data(
     )
     if organization_id is not None:
         base_filter["organization_id"] = organization_id
+    if row_ids is not None:
+        base_filter["dataset_row_id__in"] = list(row_ids)
 
     scores = Score.objects.filter(**base_filter).select_related(
         "label", "annotator", "dataset_row"
@@ -194,7 +200,9 @@ def get_annotation_summary_data(
         "graph": _graph(rows, label_meta),
         "heatmap": _heatmap(rows, label_meta),
         "annotator_performance": _annotator_performance(rows, annotator_names),
-        "dataset_annot_summary": _dataset_annot_summary(rows, dataset_id),
+        "dataset_annot_summary": _dataset_annot_summary(
+            rows, dataset_id, row_ids=row_ids
+        ),
     }
 
 
@@ -399,14 +407,17 @@ def _annotator_performance(rows, annotator_names) -> pd.DataFrame:
     return grouped[columns]
 
 
-def _dataset_annot_summary(rows, dataset_id) -> pd.DataFrame:
+def _dataset_annot_summary(rows, dataset_id, row_ids=None) -> pd.DataFrame:
     """Single-row DataFrame with ``not_deleted_rows`` and ``fully_annotated_rows``.
 
     Adapted from legacy semantics: ``num_required`` becomes the count of
     distinct labels used anywhere in the dataset's Score rows; a row is
     "fully annotated" when it has a Score for every such label.
     """
-    not_deleted = Row.objects.filter(dataset_id=dataset_id, deleted=False).count()
+    live_rows = Row.objects.filter(dataset_id=dataset_id, deleted=False)
+    if row_ids is not None:
+        live_rows = live_rows.filter(pk__in=list(row_ids))
+    not_deleted = live_rows.count()
 
     if not rows:
         return pd.DataFrame(

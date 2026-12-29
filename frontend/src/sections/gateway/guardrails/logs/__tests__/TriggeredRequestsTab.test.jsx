@@ -86,12 +86,12 @@ describe("Guardrails > Logs", () => {
   it("shows the rule, what it did and why, for blocks and warnings alike", async () => {
     renderPage(<TriggeredRequestsTab gatewayId="gw-1" />);
     const blocked = await screen.findByTestId("row-029f80a9");
-    // Show the catalog name and keep the recorded ID behind the copy control.
+    // Show the catalog name; the recorded ID is copied from the drawer.
     expect(within(blocked).getByText("Keyword blocklist")).toBeInTheDocument();
     expect(within(blocked).queryByText("keyword-blocklist")).toBeNull();
     expect(
-      within(blocked).getByRole("button", { name: "Copy rule ID" }),
-    ).toBeVisible();
+      within(blocked).queryByRole("button", { name: "Copy rule ID" }),
+    ).toBeNull();
     expect(within(blocked).getByText("Blocked")).toBeInTheDocument();
     expect(within(blocked).getByText("403")).toBeInTheDocument();
     expect(

@@ -28,6 +28,7 @@ of each span (``spans FINAL``), never every physical version a merge has not
 replaced yet. Every statement ends with ``_LIVE_SPANS_SETTINGS``.
 """
 
+import calendar
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -85,6 +86,15 @@ _LATEST_SPAN_COLUMNS = (
 
 # The exact event-time window, applied to the newest version of each span.
 _EXACT_WINDOW = "start_time >= %(start_time)s AND start_time < %(end_time)s"
+
+# Metrics whose historical stats are taken over buckets of the range.
+_BUCKETED_HISTORICAL_METRICS: tuple[str, ...] = (
+    MonitorMetricTypeChoices.COUNT_OF_ERRORS,
+    MonitorMetricTypeChoices.TOKEN_USAGE,
+    MonitorMetricTypeChoices.DAILY_TOKENS_SPENT,
+    MonitorMetricTypeChoices.MONTHLY_TOKENS_SPENT,
+    MonitorMetricTypeChoices.DAILY_COST,
+)
 
 # Settings every monitor statement states for its ``spans FINAL`` read, in the
 # statement's own trailing SETTINGS clause (the v2 boundary merges its own
@@ -157,6 +167,10 @@ class MonitorMetricsQueryBuilder(BaseQueryBuilder):
             (only needed for ``EVALUATION_METRICS``).
         threshold_metric_value: The threshold metric value from the monitor
             (used for PASS_FAIL and CHOICES eval types).
+        provider_error_free: For SERVICE_PROVIDER_ERROR_RATES, measure the
+            share of providers with no errors, the meaning the numbers of a
+            monitor saved before the threshold update are in. By default the
+            share of providers with at least one error.
     """
 
     def __init__(
@@ -166,6 +180,7 @@ class MonitorMetricsQueryBuilder(BaseQueryBuilder):
         eval_config_id: str | None = None,
         eval_output_type: str | None = None,
         threshold_metric_value: str | None = None,
+        provider_error_free: bool = False,
         **kwargs: Any,
     ) -> None:
         super().__init__(project_id, **kwargs)
@@ -173,6 +188,7 @@ class MonitorMetricsQueryBuilder(BaseQueryBuilder):
         self.eval_config_id = eval_config_id
         self.eval_output_type = eval_output_type
         self.threshold_metric_value = threshold_metric_value
+        self.provider_error_free = provider_error_free
 
         # Translate monitor filters to CH WHERE fragments. ``_filter_clause`` is
         # all of them; the statements use the split: key-column predicates run
@@ -182,6 +198,10 @@ class MonitorMetricsQueryBuilder(BaseQueryBuilder):
         self._row_filter_clause = ""
         self._filter_params: dict[str, Any] = {}
         self._translate_filters()
+
+    def _counted_providers(self) -> str:
+        """Which providers the service-provider error rate counts."""
+        return "error_count = 0" if self.provider_error_free else "error_count > 0"
 
     @staticmethod
     def _eval_choice_match_expr(param_name: str = "choice_val") -> str:
@@ -369,7 +389,7 @@ class MonitorMetricsQueryBuilder(BaseQueryBuilder):
             query = f"""
                 SELECT
                     CASE WHEN uniq(provider) = 0 THEN NULL
-                         ELSE uniqIf(provider, error_count = 0) / uniq(provider)
+                         ELSE uniqIf(provider, {self._counted_providers()}) / uniq(provider)
                     END AS value
                 FROM (
                     SELECT
@@ -503,6 +523,7 @@ class MonitorMetricsQueryBuilder(BaseQueryBuilder):
         start_time: datetime,
         end_time: datetime,
         interval_kind: str | None = None,
+        bucket_seconds: int | None = None,
     ) -> tuple[str, dict[str, Any]]:
         """Build a query that returns mean and stddev for historical analysis.
 
@@ -511,6 +532,14 @@ class MonitorMetricsQueryBuilder(BaseQueryBuilder):
         minute/hour/day/month, sample stddev — parity with the old
         ``Trunc`` + ``statistics.stdev`` path).
 
+        ``bucket_seconds`` is the length of one evaluation window (the caller
+        decides which metrics use it, see ``get_baseline_bucket_seconds``).
+        When set, the bucketed metrics use whole windows that end at
+        ``end_time`` instead of calendar buckets, so the mean is per window
+        like the value it is compared with. The range is cut to whole windows (at least one):
+        a range shorter than one window is widened back to one window, which
+        reads data from before ``start_time``.
+
         Returns:
             A ``(query_string, params_dict)`` tuple with ``mean`` and ``stddev`` columns.
         """
@@ -518,6 +547,23 @@ class MonitorMetricsQueryBuilder(BaseQueryBuilder):
         params.update(self._filter_params)
         params["start_time"] = _parse_dt(start_time)
         params["end_time"] = _parse_dt(end_time)
+        window_buckets = (
+            bool(bucket_seconds)
+            and params["start_time"] is not None
+            and params["end_time"] is not None
+            and metric_type in _BUCKETED_HISTORICAL_METRICS
+        )
+        if window_buckets:
+            # Before the scan bounds below are derived, so they follow the
+            # clamped range. Naive UTC in, naive UTC out.
+            seconds = int(bucket_seconds or 0)
+            end = params["end_time"].replace(microsecond=0)
+            span = int((end - params["start_time"]).total_seconds())
+            windows = max(1, span // seconds)
+            params["end_time"] = end
+            params["start_time"] = end - timedelta(seconds=windows * seconds)
+            params["bucket_end_epoch"] = calendar.timegm(end.timetuple())
+            params["bucket_seconds"] = seconds
         # Bound for the filter builder's date-scoped subqueries (span/score
         # membership) — see _translate_filters.
         params["start_date"] = params["start_time"]
@@ -562,13 +608,17 @@ class MonitorMetricsQueryBuilder(BaseQueryBuilder):
 
         elif metric_type == MonitorMetricTypeChoices.SERVICE_PROVIDER_ERROR_RATES:
             spans = live(("status", "provider"))
+            if self.provider_error_free:
+                indicator, with_errors, without = "is_error_free", "0.0", "1.0"
+            else:
+                indicator, with_errors, without = "is_error", "1.0", "0.0"
             query = f"""
                 SELECT
-                    ifNotFinite(avg(is_error_free), NULL) AS mean,
-                    ifNotFinite(stddevPop(is_error_free), NULL) AS stddev
+                    ifNotFinite(avg({indicator}), NULL) AS mean,
+                    ifNotFinite(stddevPop({indicator}), NULL) AS stddev
                 FROM (
                     SELECT
-                        CASE WHEN countIf(status = 'ERROR') > 0 THEN 0.0 ELSE 1.0 END AS is_error_free
+                        CASE WHEN countIf(status = 'ERROR') > 0 THEN {with_errors} ELSE {without} END AS {indicator}
                     FROM {spans}
                     WHERE provider != ''
                     GROUP BY provider
@@ -609,20 +659,24 @@ class MonitorMetricsQueryBuilder(BaseQueryBuilder):
         elif metric_type == MonitorMetricTypeChoices.EVALUATION_METRICS:
             query, params = self._build_eval_stats_query(params)
 
-        elif metric_type in (
-            MonitorMetricTypeChoices.COUNT_OF_ERRORS,
-            MonitorMetricTypeChoices.TOKEN_USAGE,
-            MonitorMetricTypeChoices.DAILY_TOKENS_SPENT,
-            MonitorMetricTypeChoices.MONTHLY_TOKENS_SPENT,
-            MonitorMetricTypeChoices.DAILY_COST,
-        ):
+        elif metric_type in _BUCKETED_HISTORICAL_METRICS:
             # Stats over calendar-aligned buckets. Empty result collapses to
             # (0, 0), a single bucket to (value, 0), and no-token / no-cost
             # buckets are skipped (v2 total_tokens and cost are non-Nullable) —
             # matching the old Python path. Buckets are on start_time (event
             # time), the same axis as the window — no out-of-window trailing
             # bucket.
-            bucket_fn = self.time_bucket_expr(interval_kind or "hour")
+            if window_buckets:
+                # Window index counted back from the end of the range: bucket
+                # 0 is [end - window, end), the same shape as the evaluated
+                # window [now - alert_frequency, now).
+                bucket_sql = (
+                    "intDiv(%(bucket_end_epoch)s - 1 - toUnixTimestamp(start_time),"
+                    " %(bucket_seconds)s)"
+                )
+            else:
+                bucket_fn = self.time_bucket_expr(interval_kind or "hour")
+                bucket_sql = f"{bucket_fn}(start_time)"
             if metric_type == MonitorMetricTypeChoices.COUNT_OF_ERRORS:
                 agg = "countIf(status = 'ERROR')"
                 spans = live(("status",))
@@ -641,7 +695,7 @@ class MonitorMetricsQueryBuilder(BaseQueryBuilder):
                     coalesce(ifNotFinite(stddevSamp(bucket_value), 0), 0) AS stddev
                 FROM (
                     SELECT
-                        {bucket_fn}(start_time) AS bucket_ts,
+                        {bucket_sql} AS bucket_ts,
                         {agg} AS bucket_value
                     FROM {spans}
                     GROUP BY bucket_ts
@@ -839,7 +893,7 @@ class MonitorMetricsQueryBuilder(BaseQueryBuilder):
                 SELECT
                     timestamp,
                     CASE WHEN uniq(provider) = 0 THEN 0
-                         ELSE uniqIf(provider, error_count = 0) / uniq(provider)
+                         ELSE uniqIf(provider, {self._counted_providers()}) / uniq(provider)
                     END AS value
                 FROM (
                     SELECT
@@ -957,8 +1011,8 @@ class MonitorMetricsQueryBuilder(BaseQueryBuilder):
         its index pruning, and yields the ``(trace_id, id, _version)`` hashes
         of the matching physical rows; the tuple carries whether the row FINAL
         kept is one of them. The set holds one UInt64 per matching physical
-        row in the window, so the monitor ``max_bytes_in_set`` caps how many
-        rows a filter may match (tens of millions).
+        row in the window, so the statement's ``max_memory_usage`` caps how many
+        rows a filter may match.
 
         Exposes ``id``, ``start_time`` and ``columns`` (from
         ``_LATEST_SPAN_COLUMNS``) of live spans whose newest version starts in
@@ -1017,11 +1071,18 @@ class MonitorMetricsQueryBuilder(BaseQueryBuilder):
     def _eval_rows_source(self, *, include_span_start_time: bool = False) -> str:
         """Return bounded, latest-live eval rows for the monitor's span window.
 
-        The span JOIN preserves event-time semantics and avoids materialising a
-        production-sized ``IN`` set. Physical eval versions are collapsed only
-        after config, partition and project/window pruning. Live/error/status
-        predicates are deliberately outside that collapse so a newer tombstone
-        or failed row cannot resurrect an older successful value.
+        The span JOIN preserves event-time semantics. Physical eval versions are
+        collapsed only after config, partition and project/window pruning.
+        Live/error/status predicates are deliberately outside that collapse so
+        a newer tombstone or failed row cannot resurrect an older successful
+        value.
+
+        The join builds its table from the span side, so that side is narrowed
+        first to the span ids the scanned eval rows name. A span outside that
+        set joins no eval row, so the result is the same, and the statement
+        holds spans that were evaluated rather than every span of the window.
+        ``id`` is a sorting-key column, shared by every version of a span, so
+        the narrowing may run before the FINAL merge.
         """
         eval_table, _ = eval_logger_source()
         _, live_predicate = eval_logger_source(
@@ -1032,13 +1093,23 @@ class MonitorMetricsQueryBuilder(BaseQueryBuilder):
         span_projection = (
             ", sp.start_time AS span_start_time" if include_span_start_time else ""
         )
+        # The same rows as ``eval_scan`` below.
+        evaluated_spans = f"""id IN (
+                        SELECT candidate_eval.observation_span_id
+                        FROM {eval_table} AS candidate_eval
+                        PREWHERE candidate_eval.custom_eval_config_id =
+                            toUUID(%(eval_config_id)s)
+                          AND candidate_eval.created_at >=
+                            %(start_time)s - INTERVAL 1 DAY
+                    )"""
+        spans = self._bounded_spans_subquery(span_cols, key_where=evaluated_spans)
         return f"""
             (
                 SELECT *
                 FROM (
                     SELECT eval_scan.*{span_projection}
                     FROM {eval_table} AS eval_scan
-                    INNER JOIN ({self._bounded_spans_subquery(span_cols)}) AS sp
+                    INNER JOIN ({spans}) AS sp
                         ON eval_scan.observation_span_id = sp.id
                     PREWHERE eval_scan.custom_eval_config_id =
                         toUUID(%(eval_config_id)s)
@@ -1054,11 +1125,15 @@ class MonitorMetricsQueryBuilder(BaseQueryBuilder):
             ) AS monitor_eval_rows
         """
 
-    def _bounded_spans_subquery(self, select_cols: str = "id") -> str:
+    def _bounded_spans_subquery(
+        self, select_cols: str = "id", *, key_where: str = ""
+    ) -> str:
         """Metric-window-bounded spans subquery for eval membership.
 
         Reads the newest live version of each span (``spans FINAL``), so a
         tombstoned span no longer admits its evals and a span counts once
-        however many versions it has.
+        however many versions it has. ``key_where`` is passed to
+        ``_live_spans_source`` and must hold only what it allows there.
         """
-        return f"SELECT {select_cols} FROM {self._live_spans_source()}"
+        source = self._live_spans_source(key_where=key_where)
+        return f"SELECT {select_cols} FROM {source}"

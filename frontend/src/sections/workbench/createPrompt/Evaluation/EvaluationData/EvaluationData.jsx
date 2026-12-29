@@ -16,8 +16,12 @@ import {
   getColumnConfig,
   calculateRowHeight,
   CELL_STATE,
+  isEvalStatusInProgress,
   isUnsavedRow,
+  markEvaluationCellRunning,
   mergeUnsavedRows,
+  normalizeEvaluationEntries,
+  restoreEvaluationCell,
 } from "../common";
 import { OriginTypes } from "src/sections/common/DevelopCellRenderer/CellRenderers/cellRendererHelper";
 import axios, { endpoints } from "src/utils/axios";
@@ -55,8 +59,9 @@ const EvaluationData = () => {
   const rowFocusTimeoutRef = useRef(null);
   const getPromptStreamUrl = usePromptStreamUrl();
   const activeSocketsRef = useRef({});
+  const optimisticEvalCellsRef = useRef(new Map());
 
-  const { data: evaluationData } = useQuery({
+  const { data: evaluationData, dataUpdatedAt } = useQuery({
     queryKey: [
       "evaluations-workbench",
       showPrompts,
@@ -98,9 +103,7 @@ const EvaluationData = () => {
             .filter(Boolean),
         ];
         // check if anything is NotStarted or Running
-        isEvalIncomplete = mergedStatuses.some((status) =>
-          ["Running", "NotStarted", "Not Started"].includes(status),
-        );
+        isEvalIncomplete = mergedStatuses.some(isEvalStatusInProgress);
       }
 
       return isEvalIncomplete ? 5000 : false;
@@ -108,9 +111,12 @@ const EvaluationData = () => {
     refetchOnMount: "always",
     select: (data) => {
       const result = data?.data?.result;
+      if (!result) return result;
+      const normalizedResult = { ...result };
       for (let i = 0; i < versions.length; i++) {
         const element = versions[i];
-        const evalData = result[element] || {};
+        const evalData = result[element];
+        if (!evalData) continue;
         const {
           eval_output: evalOutput,
           eval_status: evalStatus,
@@ -119,60 +125,24 @@ const EvaluationData = () => {
 
         // Get the length of output array to determine how many dummy entries to create
         const outputLength = output?.length || 1;
-
-        // Iterate through each evaluation ID in evalOutput
-        Object.keys(evalOutput).forEach((evalId) => {
-          const outputArray = evalOutput[evalId];
-
-          // Check if the output array is empty or all entries are blank
-          if (!outputArray || outputArray.length === 0) {
-            // Get the status from evalStatus
-            const status = evalStatus[evalId];
-
-            if (status) {
-              // Add dummy status entries based on output length
-              evalOutput[evalId] = Array.from({ length: outputLength }, () => ({
-                status: status,
-                value: null,
-                output: null,
-                meta: {
-                  reason: `Status: ${status}`,
-                  failure: false,
-                },
-              }));
-            }
-          } else {
-            // Check if any entry in the array has blank/null values
-            outputArray.forEach((entry, index) => {
-              if (!entry.status && evalStatus[evalId]) {
-                outputArray[index] = {
-                  ...entry,
-                  status: evalStatus[evalId],
-                };
-              }
-            });
-          }
-        });
+        normalizedResult[element] = {
+          ...evalData,
+          eval_output: normalizeEvaluationEntries(
+            evalOutput,
+            evalStatus,
+            outputLength,
+          ),
+        };
       }
-      return result;
+      return normalizedResult;
     },
     // A new prompt (/create/new) has no backend template to evaluate yet.
     enabled: Boolean(id) && id !== "new",
   });
 
-  const { mutate: runEval } = useRunEvalMutation(
+  const { mutateAsync: runEvalAsync } = useRunEvalMutation(
     id,
-    () => {
-      queryClient.invalidateQueries({
-        queryKey: [
-          "evaluations-workbench",
-          showPrompts,
-          showVariables,
-          id,
-          versions,
-        ],
-      });
-    },
+    undefined,
     "workbench",
   );
 
@@ -382,13 +352,58 @@ const EvaluationData = () => {
       // }
 
       switch (originType) {
-        case OriginTypes.EVALUATION:
-          runEval({
+        case OriginTypes.EVALUATION: {
+          const cellField = `${evalTemplateId}-${version}`;
+          const cellKey = `${index}:${cellField}`;
+          // The grid has no sorting or filtering, so displayed row index matches rows[index].
+          const previousCellValue =
+            api?.getDisplayedRowAtIndex?.(index)?.data?.[cellField];
+          const optimisticEntry = {
+            rowIndex: index,
+            field: cellField,
+            settled: false,
+          };
+          optimisticEvalCellsRef.current.set(cellKey, optimisticEntry);
+          setRows((prev) =>
+            markEvaluationCellRunning(prev, index, evalTemplateId, version),
+          );
+          // Use mutateAsync so every overlapping cell rerun settles independently;
+          // React Query v5 mutate() per-call callbacks only fire for the latest call.
+          runEvalAsync({
             version_to_run: [version],
             run_index: index,
             prompt_eval_config_ids: [evalTemplateId],
-          });
+          })
+            .then(() => {
+              optimisticEntry.settled = true;
+              queryClient.invalidateQueries({
+                queryKey: [
+                  "evaluations-workbench",
+                  showPrompts,
+                  showVariables,
+                  id,
+                  versions,
+                ],
+              });
+            })
+            .catch(() => {
+              if (
+                optimisticEvalCellsRef.current.get(cellKey) === optimisticEntry
+              ) {
+                optimisticEvalCellsRef.current.delete(cellKey);
+              }
+              setRows((prev) =>
+                restoreEvaluationCell(
+                  prev,
+                  index,
+                  evalTemplateId,
+                  version,
+                  previousCellValue,
+                ),
+              );
+            });
           break;
+        }
         default:
           if (!emptyField) {
             // saveOrRunPromptTemplate(runPromptPayload);
@@ -402,7 +417,16 @@ const EvaluationData = () => {
           break;
       }
     },
-    [evaluationData, id, runEval, runPromptTemplate, showVariables],
+    [
+      evaluationData,
+      id,
+      queryClient,
+      runEvalAsync,
+      runPromptTemplate,
+      showPrompts,
+      showVariables,
+      versions,
+    ],
   );
 
   // Memoize the data processing functions
@@ -616,6 +640,46 @@ const EvaluationData = () => {
       }
     };
   }, [evaluationData, processRowData]);
+
+  useEffect(() => {
+    // After a rerun POST settles, a deep-equal refetch advances dataUpdatedAt
+    // without changing evaluationData's reference. Patch only the settled
+    // optimistic cells so unrelated in-grid edits, streamed outputs, and
+    // still-in-flight optimistic Running cells are left untouched.
+    if (!evaluationData || optimisticEvalCellsRef.current.size === 0) {
+      return;
+    }
+    const settledEntries = [];
+    optimisticEvalCellsRef.current.forEach((entry, key) => {
+      if (entry.settled) {
+        settledEntries.push([key, entry]);
+      }
+    });
+    if (settledEntries.length === 0) {
+      return;
+    }
+    const next = processRowData(evaluationData);
+    settledEntries.forEach(([key]) => {
+      optimisticEvalCellsRef.current.delete(key);
+    });
+    setRows((prev) => {
+      if (!Array.isArray(prev) || prev.length === 0) return prev;
+      let changed = false;
+      const updated = prev.map((row, idx) => {
+        let nextRow = row;
+        for (const [, entry] of settledEntries) {
+          if (entry.rowIndex !== idx) continue;
+          const serverCell = next?.[idx]?.[entry.field];
+          if (nextRow?.[entry.field] !== serverCell) {
+            nextRow = { ...nextRow, [entry.field]: serverCell };
+            changed = true;
+          }
+        }
+        return nextRow;
+      });
+      return changed ? updated : prev;
+    });
+  }, [dataUpdatedAt, evaluationData, processRowData]);
 
   useEffect(() => {
     return () => {

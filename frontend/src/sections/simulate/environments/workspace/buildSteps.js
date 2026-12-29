@@ -454,6 +454,11 @@ export const landedOf = (env, step, { versions = false } = {}) => ({
   versions: Boolean(versions),
 });
 
+/**
+ * @param {import("./shell/workspaceShell.types").BuildStep | null | undefined} step
+ * @param {{ stopped?: boolean, reason?: string | null, landed?: Partial<ReturnType<typeof landedOf>> }} [options]
+ * @returns {import("./shell/workspaceShell.types").TabWaits}
+ */
 export function tabWaits(
   step,
   { stopped = false, reason = null, landed = {} } = {},
@@ -487,8 +492,14 @@ export function stopCase(status, step) {
   const publicAttribution = status?.public_failure?.attribution;
   if (publicAttribution) return publicAttribution;
   const summaryOwner = status?.failure_summary?.owner;
+  const summaryCode = status?.failure_summary?.code;
   if (summaryOwner === "agent_code") return "agentCode";
-  if (summaryOwner === "agent_config") return "agentConfig";
+  if (
+    summaryOwner === "agent_config" ||
+    summaryCode === "node_native_addon_unsupported"
+  ) {
+    return "agentConfig";
+  }
   const failure = status?.failure || {};
   if (failure.domain === "infrastructure") return "ours";
   if (step?.phase === "agent") return "agent";

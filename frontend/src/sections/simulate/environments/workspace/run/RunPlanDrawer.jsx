@@ -25,7 +25,9 @@ export default function RunPlanDrawer({
   open,
   request,
   heading,
+  title,
   subtitle,
+  banner = null,
   footer,
   busy = false,
   locked = false,
@@ -213,7 +215,7 @@ export default function RunPlanDrawer({
               component="h2"
               sx={{ typography: "m2", fontWeight: "fontWeightSemiBold" }}
             >
-              {heading || COPY.title}
+              {heading || title || COPY.title}
             </Typography>
             {subtitle && (
               <Typography
@@ -245,15 +247,37 @@ export default function RunPlanDrawer({
         >
           {children(close)}
         </Stack>
+        {banner && (
+          <Box
+            data-testid="run-plan-drawer-banner"
+            sx={{
+              pl: 2,
+              // Clear of the app's floating assistant button at bottom-right.
+              pr: 9,
+              py: 1.5,
+              flexShrink: 0,
+              borderTop: "1px solid",
+              borderColor: "divider",
+              bgcolor: "background.paper",
+            }}
+          >
+            {banner}
+          </Box>
+        )}
         <Stack
           direction="row"
           spacing={1}
           justifyContent="flex-end"
+          data-testid="run-plan-drawer-footer"
           sx={{
-            px: 3,
-            py: 2,
+            pl: 3,
+            // Clear of the app's floating assistant button at bottom-right.
+            pr: 9,
+            py: 1.5,
+            flexShrink: 0,
             borderTop: "1px solid",
             borderColor: "divider",
+            bgcolor: "background.paper",
           }}
         >
           {footer(close)}
@@ -269,7 +293,9 @@ RunPlanDrawer.propTypes = {
   request: PropTypes.number,
   // The visible title; the drawer's accessible name stays "Run plan".
   heading: PropTypes.string,
+  title: PropTypes.string,
   subtitle: PropTypes.string,
+  banner: PropTypes.node,
   // (close) -> the buttons, and the body; close slides it shut first.
   footer: PropTypes.func.isRequired,
   // Work goes on while it is collapsed, e.g. a fix.

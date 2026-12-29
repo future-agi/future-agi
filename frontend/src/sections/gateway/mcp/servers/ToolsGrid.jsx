@@ -227,7 +227,7 @@ export default function ToolsGrid({
           {!isLoading && shown.length === 0 ? (
             <GatewayEmptyState
               variant={search || serverId ? "no-results" : "no-data"}
-              title="No tools in this view."
+              title="No tools in this view"
               description={
                 runtimeOff && (tools || []).length === 0
                   ? "No previously loaded tools are available."

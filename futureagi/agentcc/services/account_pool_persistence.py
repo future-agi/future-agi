@@ -2,6 +2,7 @@
 
 import structlog
 from cryptography.fernet import InvalidToken
+from django.utils import timezone
 
 from agentcc.models import (
     AgentccAccountPoolOAuthConfig,
@@ -148,13 +149,20 @@ def persist_account_record(
 
 
 def update_persisted_account(org_id, gateway_account_id, patch):
-    rec = AgentccAccountPoolRecord.objects.filter(
+    connected = AgentccAccountPoolRecord.objects.filter(
         organization_id=org_id,
         gateway_account_id=str(gateway_account_id),
         deleted=False,
-    ).first()
+    )
+    rec = connected.first()
     if rec is None:
         return None
+    changed = {}
+
+    def put(field, value):
+        setattr(rec, field, value)
+        changed[field] = value
+
     for field in (
         "label",
         "scope",
@@ -170,38 +178,50 @@ def update_persisted_account(org_id, gateway_account_id, patch):
                 raw_scope = patch[field]
                 if raw_scope is None or not str(raw_scope).strip():
                     continue
-                setattr(rec, field, str(raw_scope).strip())
+                put(field, str(raw_scope).strip())
             else:
-                setattr(rec, field, patch[field])
+                put(field, patch[field])
     models_changed = False
     if isinstance(patch.get("user_models"), list):
-        rec.user_models = _normalize_model_ids(patch["user_models"])
+        put("user_models", _normalize_model_ids(patch["user_models"]))
         models_changed = True
     elif isinstance(patch.get("models"), list):
         # Explicit PATCH models are user-chosen and kept separate from discovery.
-        rec.user_models = _normalize_model_ids(patch["models"])
+        put("user_models", _normalize_model_ids(patch["models"]))
         models_changed = True
     if isinstance(patch.get("discovered_models"), list):
-        rec.discovered_models = _normalize_model_ids(patch["discovered_models"])
-        rec.models_verified = (
+        put("discovered_models", _normalize_model_ids(patch["discovered_models"]))
+        put(
+            "models_verified",
             bool(patch["models_verified"])
             if "models_verified" in patch
-            else len(rec.discovered_models) > 0
+            else len(rec.discovered_models) > 0,
         )
         models_changed = True
     elif "models_verified" in patch:
-        rec.models_verified = bool(patch["models_verified"])
+        put("models_verified", bool(patch["models_verified"]))
     if models_changed:
-        rec.models_list = _merge_model_ids(rec.user_models, rec.discovered_models)
+        put(
+            "models_list",
+            _merge_model_ids(rec.user_models, rec.discovered_models),
+        )
     if isinstance(patch.get("credentials"), dict) and patch["credentials"]:
-        rec.encrypted_credentials = _encrypt_payload(patch["credentials"])
-    rec.save()
+        put("encrypted_credentials", _encrypt_payload(patch["credentials"]))
+    # Only while the account is still connected: somebody can disconnect it
+    # between the read above and this write, for example while the gateway
+    # sends a renewed sign-in. Saving the whole row would connect it again.
+    if not connected.update(updated_at=timezone.now(), **changed):
+        return None
     return rec
 
 
 def soft_delete_persisted_account(
     org_id, gateway_account_id, *, caller_user_id="", role="admin"
 ):
+    """Disconnect an account and empty its stored sign-in in the same write.
+
+    The row stays without it, so that the account is known as disconnected.
+    """
     qs = AgentccAccountPoolRecord.objects.filter(
         organization_id=org_id,
         gateway_account_id=str(gateway_account_id),
@@ -211,7 +231,14 @@ def soft_delete_persisted_account(
         if not caller_user_id:
             return 0
         qs = qs.filter(owner_user_id=str(caller_user_id))
-    return qs.update(deleted=True)
+    disconnected = qs.update(deleted=True, encrypted_credentials=b"")
+    if disconnected:
+        # An older server can still run beside this one for a while and leave a
+        # stored sign-in on what it disconnects.
+        AgentccAccountPoolRecord.all_objects.filter(
+            organization_id=org_id, deleted=True
+        ).exclude(encrypted_credentials=b"").update(encrypted_credentials=b"")
+    return disconnected
 
 
 def list_persisted_accounts(org_id, *, caller_user_id="", role="member"):
@@ -448,12 +475,16 @@ def rehydrate_org_accounts_to_gateway(client, org_id, headers, existing_ids=None
             "models_verified": bool(getattr(rec, "models_verified", False)),
             "paused": rec.paused,
             "oauth_provider": rec.oauth_provider,
+            "oauth_scopes": list(getattr(rec, "oauth_scopes", None) or []),
             "priority": rec.priority,
             "weight": rec.weight,
             "daily_token_cap": rec.daily_token_cap,
             "monthly_usd_cap": rec.monthly_usd_cap,
             "credentials": _decrypt_payload(rec.encrypted_credentials),
         }
+        base_url = str(getattr(rec, "base_url", "") or "").strip()
+        if base_url:
+            payload["base_url"] = base_url
         try:
             gw_status, _ = client.account_pools_request(
                 "POST",
@@ -541,25 +572,30 @@ def export_internal_rehydration_state() -> dict[str, list[dict]]:
         effective_models = _merge_model_ids(
             user_models, discovered_models, getattr(rec, "models_list", None)
         )
+        account_payload = {
+            "id": rec.gateway_account_id,
+            "provider": rec.provider,
+            "label": rec.label,
+            "auth_type": rec.auth_type,
+            "scope": (rec.scope or "").strip() or "personal",
+            "models": effective_models,
+            "paused": bool(rec.paused),
+            "oauth_provider": rec.oauth_provider,
+            "oauth_scopes": list(getattr(rec, "oauth_scopes", None) or []),
+            "priority": rec.priority,
+            "weight": rec.weight,
+            "daily_token_cap": rec.daily_token_cap,
+            "monthly_usd_cap": rec.monthly_usd_cap,
+            "credentials": creds,
+        }
+        base_url = str(getattr(rec, "base_url", "") or "").strip()
+        if base_url:
+            account_payload["base_url"] = base_url
         accounts.append(
             {
                 "workspace_id": str(rec.organization_id),
                 "owner_user_id": str(rec.owner_user_id or ""),
-                "account": {
-                    "id": rec.gateway_account_id,
-                    "provider": rec.provider,
-                    "label": rec.label,
-                    "auth_type": rec.auth_type,
-                    "scope": (rec.scope or "").strip() or "personal",
-                    "models": effective_models,
-                    "paused": bool(rec.paused),
-                    "oauth_provider": rec.oauth_provider,
-                    "priority": rec.priority,
-                    "weight": rec.weight,
-                    "daily_token_cap": rec.daily_token_cap,
-                    "monthly_usd_cap": rec.monthly_usd_cap,
-                    "credentials": creds,
-                },
+                "account": account_payload,
             }
         )
     return {"policies": policies, "accounts": accounts}

@@ -4,14 +4,10 @@ import {
   buildAgentDefinitionFileName,
   buildDefinitionDocument,
   classifySaveChanges,
-  countLineChanges,
   definitionToJson,
-  flattenGraphVersions,
+  describeConfigChange,
   pairNodesByName,
-  pickBaselineVersion,
 } from "../saveAgentDiff";
-import { buildVersionPayload } from "../versionPayloadUtils";
-import { NODE_TYPES, VERSION_STATUS } from "../constants";
 
 function node(id, name, extra = {}) {
   return {
@@ -135,74 +131,40 @@ describe("classifySaveChanges", () => {
     expect(result.entries[0].status).toBe(CHANGE_STATUS.UNCHANGED);
   });
 
-  it("treats an unedited prompt node as unchanged across GET vs payload shapes", () => {
-    const previous = snapshot(
-      [
+  it("treats an unedited prompt node as unchanged across two version details", () => {
+    const detailNode = (id, promptVersionId, templateVersion) => ({
+      id,
+      name: "Prompt node",
+      type: "atomic",
+      node_template_id: "tpl-prompt",
+      config: {},
+      ports: [
         {
-          id: "old-prompt",
-          name: "Prompt node",
-          type: "atomic",
-          node_template_id: "tpl-prompt",
-          prompt_template: {
-            model: "gpt-4",
-            messages: [
-              { role: "system", content: "You are a helpful assistant" },
-            ],
-            template_format: "f-string",
-            variable_names: [],
-            metadata: {},
-            is_draft: false,
-            template_version: 1,
-            response_schema: null,
-            response_format: "text",
-          },
+          id: `${id}-out`,
+          key: "response",
+          display_name: "response",
+          direction: "output",
+          data_schema: {},
         },
       ],
-      [],
-    );
-    const currentPayload = buildVersionPayload(
-      [
-        {
-          id: "new-prompt",
-          type: NODE_TYPES.LLM_PROMPT,
-          position: { x: 0, y: 0 },
-          data: {
-            label: "Prompt node",
-            node_template_id: "tpl-prompt",
-            config: {
-              modelConfig: {
-                model: "gpt-4",
-                modelDetail: {
-                  modelName: "GPT-4",
-                  logoUrl: "",
-                  providers: "openai",
-                  isAvailable: true,
-                },
-                responseFormat: "text",
-                toolChoice: "auto",
-                tools: [],
-              },
-              messages: [
-                {
-                  id: "msg-0",
-                  role: "system",
-                  content: [
-                    { type: "text", text: "You are a helpful assistant" },
-                  ],
-                },
-              ],
-            },
-          },
-        },
-      ],
-      [],
-    );
-    const result = classifySaveChanges({
-      previousSnapshot: previous,
-      currentSnapshot: {
-        nodes: currentPayload.nodes,
-        connections: currentPayload.node_connections,
+      prompt_template: {
+        prompt_version_id: promptVersionId,
+        model: "gpt-4",
+        messages: [{ role: "system", content: "You are a helpful assistant" }],
+        template_format: "mustache",
+        variable_names: [],
+        metadata: {},
+        is_draft: false,
+        template_version: templateVersion,
+        response_schema: null,
+        response_format: "text",
+        tool_choice: null,
+        frequency_penalty: null,
       },
+    });
+    const result = classifySaveChanges({
+      previousSnapshot: { nodes: [detailNode("old", "pv-1", 1)] },
+      currentSnapshot: { nodes: [detailNode("new", "pv-2", 2)] },
     });
     expect(result.entries).toHaveLength(1);
     expect(result.entries[0].status).toBe(CHANGE_STATUS.UNCHANGED);
@@ -247,50 +209,6 @@ describe("classifySaveChanges", () => {
   });
 });
 
-describe("pickBaselineVersion", () => {
-  const versions = [
-    { id: "draft-1", status: VERSION_STATUS.DRAFT, created_at: "2026-09-04" },
-    { id: "active-1", status: VERSION_STATUS.ACTIVE, created_at: "2026-09-03" },
-    { id: "old-1", status: VERSION_STATUS.INACTIVE, created_at: "2026-09-01" },
-  ];
-
-  it("uses the latest non-draft when the current version is a draft", () => {
-    const baseline = pickBaselineVersion(versions, {
-      version_id: "draft-1",
-      is_draft: true,
-    });
-    expect(baseline.id).toBe("active-1");
-  });
-
-  it("uses the current version when it is already saved", () => {
-    const baseline = pickBaselineVersion(versions, {
-      version_id: "active-1",
-      is_draft: false,
-    });
-    expect(baseline.id).toBe("active-1");
-  });
-
-  it("returns null for a first-ever draft", () => {
-    const baseline = pickBaselineVersion(
-      [{ id: "draft-1", status: VERSION_STATUS.DRAFT }],
-      { version_id: "draft-1", is_draft: true },
-    );
-    expect(baseline).toBeNull();
-  });
-});
-
-describe("flattenGraphVersions", () => {
-  it("flattens infinite-query pages", () => {
-    const flat = flattenGraphVersions({
-      pages: [
-        { data: { result: { versions: [{ id: "v1" }] } } },
-        { data: { result: { versions: [{ id: "v2" }] } } },
-      ],
-    });
-    expect(flat.map((v) => v.id)).toEqual(["v1", "v2"]);
-  });
-});
-
 describe("definition document", () => {
   it("uses names instead of remapped ids in connections", () => {
     const doc = buildDefinitionDocument(
@@ -319,10 +237,337 @@ describe("buildAgentDefinitionFileName", () => {
   });
 });
 
-describe("countLineChanges", () => {
-  it("counts added and removed lines", () => {
-    const { added, removed } = countLineChanges("a\nb\n", "a\nc\n");
-    expect(added).toBe(1);
-    expect(removed).toBe(1);
+describe("line counts", () => {
+  const count = (rows, type) => rows.filter((row) => row.type === type).length;
+  const sum = (rows, key) => rows.reduce((total, row) => total + row[key], 0);
+
+  it("totals equal the highlighted rows and the per-node plus other counts", () => {
+    const result = classifySaveChanges({
+      previousSnapshot: snapshot(
+        [
+          node("a", "Alpha", { prompt: "old" }),
+          node("b", "Beta"),
+          node("c", "Gamma"),
+          node("d", "Delta"),
+        ],
+        [
+          { source_node_id: "a", target_node_id: "b" },
+          { source_node_id: "b", target_node_id: "c" },
+        ],
+      ),
+      currentSnapshot: snapshot(
+        [
+          node("a2", "Alpha", { prompt: "brand new prompt" }),
+          node("b2", "Beta"),
+          node("c2", "Gamma"),
+          node("z2", "Zeta"),
+        ],
+        [
+          { source_node_id: "a2", target_node_id: "c2" },
+          { source_node_id: "b2", target_node_id: "z2" },
+        ],
+      ),
+    });
+    const { totals, aligned, perNode, connectionLines } = result;
+    expect(totals.added).toBe(count(aligned.right, "added"));
+    expect(totals.removed).toBe(count(aligned.left, "removed"));
+    expect(totals.added).toBe(sum(perNode, "added") + connectionLines.added);
+    expect(totals.removed).toBe(
+      sum(perNode, "removed") + connectionLines.removed,
+    );
+    expect(connectionLines.added).toBeGreaterThan(0);
+  });
+
+  it("counts a created or deleted node's own lines, with no connection lines", () => {
+    const bodyLines = (doc, name) =>
+      definitionToJson(doc.nodes.find((body) => body.name === name))
+        .trimEnd()
+        .split("\n").length;
+    const rows = (result) =>
+      Object.fromEntries(result.perNode.map((row) => [row.name, row]));
+
+    const created = classifySaveChanges({
+      previousSnapshot: snapshot([node("a", "Alpha")]),
+      currentSnapshot: snapshot([node("a2", "Alpha"), node("z2", "Zeta")]),
+    });
+    expect(rows(created).Zeta).toMatchObject({
+      added: bodyLines(created.currentDocument, "Zeta"),
+      removed: 0,
+    });
+    expect(rows(created).Alpha).toMatchObject({ added: 0, removed: 0 });
+    expect(created.connectionLines).toEqual({ added: 0, removed: 0 });
+
+    const deleted = classifySaveChanges({
+      previousSnapshot: snapshot([node("a", "Alpha"), node("d", "Delta")]),
+      currentSnapshot: snapshot([node("a2", "Alpha")]),
+    });
+    expect(rows(deleted).Delta).toMatchObject({
+      added: 0,
+      removed: bodyLines(deleted.previousDocument, "Delta"),
+    });
+    expect(rows(deleted).Alpha).toMatchObject({ added: 0, removed: 0 });
+    expect(deleted.connectionLines).toEqual({ added: 0, removed: 0 });
+  });
+
+  it("does not highlight a line that only gains a trailing comma", () => {
+    const result = classifySaveChanges({
+      previousSnapshot: snapshot([node("a", "Alpha")]),
+      currentSnapshot: snapshot([node("a2", "Alpha"), node("z2", "Zeta")]),
+    });
+    const index = result.aligned.right.findIndex(
+      (row) => row.text === "    },",
+    );
+    expect(index).toBeGreaterThan(-1);
+    expect(result.aligned.right[index].type).toBe("unchanged");
+    expect(result.aligned.left[index]).toMatchObject({
+      text: "    }",
+      type: "unchanged",
+    });
+  });
+
+  it("gives unchanged and rerouted nodes no line changes", () => {
+    const result = classifySaveChanges({
+      previousSnapshot: snapshot(
+        [node("a", "Alpha"), node("b", "Beta")],
+        [{ source_node_id: "a", target_node_id: "b" }],
+      ),
+      currentSnapshot: snapshot([
+        node("a2", "Alpha"),
+        node("b2", "Beta"),
+        node("z2", "Zeta"),
+      ]),
+    });
+    const byName = Object.fromEntries(
+      result.perNode.map((row) => [row.name, row]),
+    );
+    expect(byName.Alpha.status).toBe(CHANGE_STATUS.REROUTED);
+    expect(byName.Alpha).toMatchObject({ added: 0, removed: 0 });
+    expect(byName.Beta).toMatchObject({ added: 0, removed: 0 });
+    expect(byName.Zeta.added).toBeGreaterThan(0);
+  });
+});
+
+// Generic nodes as the version detail API serves them.
+function genericNode(id, name, config, ports = []) {
+  return { id, name, type: "atomic", config, prompt_template: null, ports };
+}
+
+const branchPort = (name) => ({
+  id: `p-${name}`,
+  key: name,
+  display_name: name,
+  direction: "output",
+  data_schema: {},
+});
+
+describe("generic node config", () => {
+  it("marks a config-only edit as updated and names the changed paths", () => {
+    const previous = snapshot([
+      genericNode("a", "Router", { branches: [{ id: "b1", label: "Refund" }] }),
+    ]);
+    const current = snapshot([
+      genericNode("z", "Router", { branches: [{ id: "b1", label: "Return" }] }),
+    ]);
+    const result = classifySaveChanges({
+      previousSnapshot: previous,
+      currentSnapshot: current,
+    });
+    expect(result.entries[0].status).toBe(CHANGE_STATUS.UPDATED);
+    expect(result.entries[0].description).toMatch(/^Config changed: /);
+    expect(result.entries[0].description).toContain("label");
+    expect(result.currentJson).toContain('"Return"');
+    expect(result.previousJson).toContain('"Refund"');
+  });
+
+  it("keeps an unchanged config as no changes", () => {
+    const config = { timeout_ms: 1000 };
+    const result = classifySaveChanges({
+      previousSnapshot: snapshot([genericNode("a", "Code", config)]),
+      currentSnapshot: snapshot([genericNode("b", "Code", { ...config })]),
+    });
+    expect(result.entries[0].status).toBe(CHANGE_STATUS.UNCHANGED);
+  });
+
+  it("skips ports for nodes the injected predicate marks as derived", () => {
+    const result = classifySaveChanges({
+      previousSnapshot: snapshot([
+        genericNode("a", "Router", { n: 2 }, [branchPort("refund")]),
+      ]),
+      currentSnapshot: snapshot([
+        genericNode("b", "Router", { n: 2 }, [
+          branchPort("refund"),
+          branchPort("else"),
+        ]),
+      ]),
+      derivesPorts: (n) => n.name === "Router",
+    });
+    expect(result.entries[0].status).toBe(CHANGE_STATUS.UNCHANGED);
+    expect(result.currentJson).not.toContain('"else"');
+  });
+
+  it("compares ports by default", () => {
+    const result = classifySaveChanges({
+      previousSnapshot: snapshot([
+        genericNode("a", "Router", { n: 2 }, [branchPort("refund")]),
+      ]),
+      currentSnapshot: snapshot([
+        genericNode("b", "Router", { n: 2 }, [branchPort("else")]),
+      ]),
+    });
+    expect(result.entries[0].status).toBe(CHANGE_STATUS.UPDATED);
+    expect(result.entries[0].description).toBe("Ports changed");
+  });
+
+  it("keeps prompt node bodies free of config", () => {
+    const result = classifySaveChanges({
+      previousSnapshot: snapshot([{ ...node("a", "P"), config: { x: 1 } }]),
+      currentSnapshot: snapshot([{ ...node("b", "P"), config: { x: 2 } }]),
+    });
+    expect(result.entries[0].status).toBe(CHANGE_STATUS.UNCHANGED);
+  });
+});
+
+describe("prompt settings", () => {
+  it("counts a penalty change as a model settings change", () => {
+    const withPenalty = (value) => ({
+      model: "gpt-4",
+      messages: [{ role: "system", content: "hi" }],
+      frequency_penalty: value,
+    });
+    const result = classifySaveChanges({
+      previousSnapshot: snapshot([
+        node("a", "P", { prompt_template: withPenalty(0) }),
+      ]),
+      currentSnapshot: snapshot([
+        node("b", "P", { prompt_template: withPenalty(0.5) }),
+      ]),
+    });
+    expect(result.entries[0].status).toBe(CHANGE_STATUS.UPDATED);
+    expect(result.entries[0].description).toBe("Model settings changed");
+  });
+});
+
+describe("per-change list", () => {
+  it("lists every change of an updated node, its summary first", () => {
+    const previous = snapshot(
+      [
+        node("a", "P", {
+          prompt_template: {
+            model: "gpt-4",
+            messages: [{ role: "system", content: "old" }],
+            temperature: 0.2,
+          },
+        }),
+        node("b", "Q"),
+      ],
+      [{ source_node_id: "a", target_node_id: "b" }],
+    );
+    const current = snapshot([
+      node("a2", "P", {
+        prompt_template: {
+          model: "gpt-5",
+          messages: [{ role: "system", content: "new" }],
+          temperature: 0.7,
+        },
+      }),
+      node("b2", "Q"),
+    ]);
+    const result = classifySaveChanges({
+      previousSnapshot: previous,
+      currentSnapshot: current,
+    });
+    const p = result.entries.find((entry) => entry.name === "P");
+    expect(p.changes).toEqual([
+      "Prompt instructions changed",
+      "Model changed",
+      "Model settings changed",
+      "Connections changed",
+    ]);
+    expect(p.description).toBe(p.changes[0]);
+    const q = result.entries.find((entry) => entry.name === "Q");
+    expect(q.status).toBe(CHANGE_STATUS.REROUTED);
+    expect(q.changes).toEqual(["Connections changed"]);
+  });
+
+  it("gives created, deleted and unchanged nodes no change list", () => {
+    const result = classifySaveChanges({
+      previousSnapshot: snapshot([node("a", "Kept"), node("b", "Gone")]),
+      currentSnapshot: snapshot([node("a2", "Kept"), node("c", "New")]),
+    });
+    result.entries.forEach((entry) => expect(entry.changes).toEqual([]));
+  });
+
+  it("carries each node's editor type for the row icon", () => {
+    const http = {
+      ...node("h", "Fetch"),
+      prompt_template: undefined,
+      node_template_name: "http_request",
+      config: { url: "https://example.com" },
+    };
+    const result = classifySaveChanges({
+      previousSnapshot: snapshot([]),
+      currentSnapshot: snapshot([
+        http,
+        { ...node("p", "Prompt"), node_template_name: "llm_prompt" },
+        { ...node("s", "Sub"), type: "subgraph", prompt_template: undefined },
+      ]),
+    });
+    const typeOf = (name) =>
+      result.entries.find((entry) => entry.name === name).nodeType;
+    expect(typeOf("Fetch")).toBe("http_request");
+    expect(typeOf("Prompt")).toBe("llm_prompt");
+    expect(typeOf("Sub")).toBe("agent");
+  });
+});
+
+describe("describeConfigChange", () => {
+  it("returns null for equal configs", () => {
+    expect(describeConfigChange({ a: 1 }, { a: 1 })).toBeNull();
+  });
+
+  it("lists at most three paths", () => {
+    expect(describeConfigChange({}, { a: 1, b: 2, c: 3, d: 4, e: 5 })).toBe(
+      "Config changed: a, b, c and 2 more",
+    );
+  });
+});
+
+describe("editor normalisation", () => {
+  it("ignores an added empty system message, unset tools and port order", () => {
+    const ports = [
+      { key: "response", display_name: "response", direction: "output" },
+      { key: "custom", display_name: "customer", direction: "input" },
+    ];
+    const saved = {
+      ...node("a", "greeter"),
+      ports,
+      prompt_template: {
+        model: "gpt-4",
+        messages: [{ role: "user", content: "Greet {{customer}}" }],
+        tools: null,
+        tool_choice: null,
+      },
+    };
+    const edited = {
+      ...node("b", "greeter"),
+      ports: [...ports].reverse(),
+      prompt_template: {
+        model: "gpt-4",
+        messages: [
+          { role: "system", content: [{ type: "text", text: "" }] },
+          {
+            role: "user",
+            content: [{ type: "text", text: "Greet {{customer}}" }],
+          },
+        ],
+        tools: [],
+        tool_choice: "auto",
+      },
+    };
+    const result = classifySaveChanges({
+      previousSnapshot: snapshot([saved]),
+      currentSnapshot: snapshot([edited]),
+    });
+    expect(result.entries[0].status).toBe(CHANGE_STATUS.UNCHANGED);
   });
 });

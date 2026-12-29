@@ -111,7 +111,10 @@ describe("PolicyDialog", () => {
             expect.objectContaining({
               name: "pii-detection",
               action: "log",
-              config: { remediation: "redact" },
+              config: {
+                international_formats: true, // as each new PII check
+                remediation: "redact",
+              },
             }),
           ],
         }),
@@ -163,7 +166,7 @@ describe("PolicyDialog", () => {
 
   const monitorNote = "Monitor mode only logs, so content is not redacted.";
   const enforceNote =
-    "On pass-through routes such as /v1/responses, the redaction is written into the forwarded request, or the request is refused if it cannot be. Native /v1/completions still forwards the prompt unchanged.";
+    "Pass-through routes such as /v1/responses and /v1/completions get the redaction or are refused.";
   const modeNote = () => screen.getByTestId("pii-remediation-mode-note");
 
   it("says in an enabled PII Detection row, with its Remediation select, that Monitor mode does not redact", async () => {
@@ -217,7 +220,12 @@ describe("PolicyDialog", () => {
       ],
     };
     render(
-      <PolicyDialog open onClose={vi.fn()} gatewayId="gateway" policy={policy} />,
+      <PolicyDialog
+        open
+        onClose={vi.fn()}
+        gatewayId="gateway"
+        policy={policy}
+      />,
     );
 
     // The action and the remediation are separate settings; the warning
@@ -283,7 +291,12 @@ describe("PolicyDialog", () => {
       ],
     };
     render(
-      <PolicyDialog open onClose={onClose} gatewayId="gateway" policy={policy} />,
+      <PolicyDialog
+        open
+        onClose={onClose}
+        gatewayId="gateway"
+        policy={policy}
+      />,
     );
 
     // Edits to the name and to another check leave the Mask check as stored.
@@ -343,7 +356,12 @@ describe("PolicyDialog", () => {
       ],
     };
     render(
-      <PolicyDialog open onClose={vi.fn()} gatewayId="gateway" policy={policy} />,
+      <PolicyDialog
+        open
+        onClose={vi.fn()}
+        gatewayId="gateway"
+        policy={policy}
+      />,
     );
 
     expect(
@@ -401,7 +419,12 @@ describe("PolicyDialog", () => {
       checks: [{ name: "deployed-custom", enabled: false, action: "mask" }],
     };
     render(
-      <PolicyDialog open onClose={vi.fn()} gatewayId="gateway" policy={policy} />,
+      <PolicyDialog
+        open
+        onClose={vi.fn()}
+        gatewayId="gateway"
+        policy={policy}
+      />,
     );
     await userEvent.click(screen.getByRole("button", { name: "Save policy" }));
     expect(
@@ -462,6 +485,8 @@ describe("PolicyDialog", () => {
     // Route enforceability disclosure is visible in the dialog
     expect(
       screen.getByTestId("policy-route-enforceability-note"),
-    ).toHaveTextContent(/Not enforceable on plain pass-through content routes/i);
+    ).toHaveTextContent(
+      "On the routes for images, rerank, transcription, translation, files and batches, a check set to Block in an Enforce policy refuses every request, even one without a match.",
+    );
   });
 });

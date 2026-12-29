@@ -60,12 +60,7 @@ export default function CustomAnalyticsRangeDialog({
       maxWidth="sm"
       aria-labelledby="custom-analytics-title"
     >
-      <DialogTitle
-        id="custom-analytics-title"
-        sx={{ fontSize: 14, fontWeight: 600 }}
-      >
-        Custom interval
-      </DialogTitle>
+      <DialogTitle id="custom-analytics-title">Custom interval</DialogTitle>
       <DialogContent>
         <Stack spacing={1.5} sx={{ pt: 0.5 }}>
           <Typography typography="s2" color="text.secondary">

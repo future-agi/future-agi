@@ -35,6 +35,7 @@ import {
   useTheme,
 } from "@mui/material";
 import Iconify from "src/components/iconify";
+import { escapeHtml } from "src/sections/dashboards/widgetUtils";
 import BoundedCursorPaginationControl from "src/components/BoundedCursorPaginationControl";
 import ReactApexChart from "react-apexcharts";
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
@@ -49,6 +50,7 @@ import { isValid, parseISO } from "date-fns";
 import _ from "lodash";
 import SkillVersionGraph, { skillVersionSeries } from "./SkillVersionGraph";
 import { hasSkillFilter, OBSERVE_SKILL_COPY } from "../skillFilters";
+import { useSkillTracesEnabled } from "src/sections/skills/runtime/skillTracesFlag";
 import GraphSkeleton from "./GraphSkeleton";
 import CustomDateRangePicker from "src/components/custom-datepicker/DatePicker";
 import { observePresetDateFilter } from "../../timeWindowPresets";
@@ -61,6 +63,7 @@ import {
   QUERY_FAILED_RETRY_MESSAGE,
   createAggregationPollController,
   getAggregationRefreshState,
+  getChartRefusalMessage,
   getExactAggregationReadState,
   getQueryCompletedAt,
   getRenderableGraphData,
@@ -407,6 +410,9 @@ const PrimaryGraph = ({
   observeType,
   // Voice population only: the Voice list's "exclude simulation calls" toggle.
   removeSimulationCalls = false,
+  // Optional: the topic the list under it is narrowed to
+  // ("<lens>:<topic id>"), so the chart is of the same rows.
+  topic,
 }) => {
   const { observeId } = useParams();
   const excludeSimulationCalls =
@@ -550,6 +556,7 @@ const PrimaryGraph = ({
     return result;
   }, [metricGroups, pickerSearch]);
 
+  const skillTracesEnabled = useSkillTracesEnabled();
   const combinedFilters = useMemo(
     () =>
       combineGraphFilters({
@@ -561,9 +568,14 @@ const PrimaryGraph = ({
       }),
     [filters, extraFilters, metricFilters, dateFilter, hasEvalFilter],
   );
+  // Mirror useObserveListScope: when skill traces are off and a SKILL filter
+  // is present, pause the graph instead of widening to unfiltered traces.
+  const skillFilterBlocked =
+    !skillTracesEnabled && hasSkillFilter(combinedFilters);
 
   const [splitRequested, setSplitRequested] = useState(false);
   const splitAvailable =
+    skillTracesEnabled &&
     allowSkillSplit &&
     hasSkillFilter(combinedFilters) &&
     (!metricDef.apiType || metricDef.apiType === "SYSTEM_METRIC") &&
@@ -664,6 +676,7 @@ const PrimaryGraph = ({
     data: graphData,
     isLoading,
     isError: rawGraphError,
+    error: graphReadError,
     refetch,
   } = useQuery({
     queryKey: [
@@ -684,6 +697,7 @@ const PrimaryGraph = ({
       observeType,
       excludeSimulationCalls,
       ...(splitEnabled ? ["skill_version"] : []),
+      ...(topic ? [{ topic }] : []),
     ],
     queryFn: async ({ queryKey, signal }) => {
       const refresh = forceRefreshRef.current;
@@ -717,6 +731,7 @@ const PrimaryGraph = ({
                 ...(excludeSimulationCalls && {
                   remove_simulation_calls: true,
                 }),
+                ...(topic && { topic }),
               },
               {
                 params: refresh ? { refresh: true } : undefined,
@@ -738,7 +753,7 @@ const PrimaryGraph = ({
       recordAggregationResponse(result);
       return result;
     },
-    enabled: !!effectiveObserveId && !!metricDef.id,
+    enabled: !!effectiveObserveId && !!metricDef.id && !skillFilterBlocked,
     staleTime: Infinity,
     // Rolling presets now keep one window for an hour, so an in-app revisit
     // has the same key. Ask the server anyway: it serves the cached exact
@@ -793,6 +808,7 @@ const PrimaryGraph = ({
         combinedFilters,
         apiEndpoint,
         splitEnabled,
+        topic,
       ]),
     [
       apiEndpoint,
@@ -801,6 +817,7 @@ const PrimaryGraph = ({
       effectiveObserveId,
       selectedInterval,
       selectedMetric,
+      topic,
     ],
   );
   const [lastExactSnapshot, setLastExactSnapshot] = useState(null);
@@ -948,8 +965,10 @@ const PrimaryGraph = ({
     (Boolean(graphData) &&
       graphReadState !== "complete" &&
       graphReadState !== "pending");
-  const graphStatusMessage = graphReadFailed
-    ? QUERY_FAILED_RETRY_MESSAGE
+  const graphStatusMessage = skillFilterBlocked
+    ? OBSERVE_SKILL_COPY.skillsUnavailable
+    : graphReadFailed
+    ? getChartRefusalMessage(graphReadError) || QUERY_FAILED_RETRY_MESSAGE
     : aggregationPollingPaused
       ? AGGREGATION_POLLING_PAUSED_MESSAGE
       : !displaySnapshot &&
@@ -1042,6 +1061,27 @@ const PrimaryGraph = ({
     [lineSeriesName, metricData, trafficData, trafficSeriesName],
   );
 
+  // A line needs two points: one that stands alone between gaps is a dot.
+  const lonePoints = useMemo(
+    () =>
+      metricData.flatMap(({ y }, dataPointIndex) =>
+        y != null &&
+        metricData[dataPointIndex - 1]?.y == null &&
+        metricData[dataPointIndex + 1]?.y == null
+          ? [
+              {
+                seriesIndex: 0,
+                dataPointIndex,
+                size: 3,
+                fillColor: lineColor,
+                strokeColor: lineColor,
+              },
+            ]
+          : [],
+      ),
+    [lineColor, metricData],
+  );
+
   // A drag across the chart applies the selected span as a custom range. Its
   // bounds are written as UTC ISO strings, so the range covers the same
   // instants in every timezone.
@@ -1087,6 +1127,7 @@ const PrimaryGraph = ({
         width: [1.8, 0],
         curve: "smooth",
       },
+      markers: { size: 0, discrete: lonePoints },
       plotOptions: {
         bar: {
           columnWidth: "50%",
@@ -1164,6 +1205,12 @@ const PrimaryGraph = ({
         theme: theme.palette.mode,
         x: { format: "dd MMM yyyy HH:mm" },
         y: {
+          title: {
+            formatter: (name) =>
+              name != null && String(name) !== ""
+                ? `${escapeHtml(String(name))}: `
+                : "",
+          },
           formatter: (v, { seriesIndex, dataPointIndex }) => {
             const coverage = metricData[dataPointIndex]?.cost_coverage;
             if (seriesIndex === 0 && isIncompleteCost(coverage))
@@ -1190,6 +1237,7 @@ const PrimaryGraph = ({
       trafficLabel,
       trafficSeriesName,
       metricData,
+      lonePoints,
     ],
   );
 
@@ -1529,6 +1577,7 @@ const PrimaryGraph = ({
                   metric={metricDef}
                   filters={combinedFilters}
                   interval={selectedInterval}
+                  topic={topic}
                 />
               </React.Suspense>
             )}
@@ -1562,7 +1611,7 @@ const PrimaryGraph = ({
       </Box>
 
       {/* Chart */}
-      {graphStatusMessage && displaySnapshot ? (
+      {!skillFilterBlocked && graphStatusMessage && displaySnapshot ? (
         <Typography
           role="status"
           sx={{ px: 1, fontSize: 11, color: "text.secondary" }}
@@ -1572,7 +1621,21 @@ const PrimaryGraph = ({
       ) : null}
       {/* Only the chart area loads: the header stays mounted because an open
           filter panel is anchored to its Filter button. */}
-      {isColdGraphLoading ? (
+      {skillFilterBlocked ? (
+        <Box
+          role="status"
+          sx={{
+            height: CHART_HEIGHT,
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+          }}
+        >
+          <Typography variant="caption" color="text.disabled">
+            {OBSERVE_SKILL_COPY.skillsUnavailable}
+          </Typography>
+        </Box>
+      ) : isColdGraphLoading ? (
         <Box
           role="status"
           aria-label={GRAPH_LOADING_MESSAGE}
@@ -1627,6 +1690,7 @@ PrimaryGraph.propTypes = {
   onFilterToggle: PropTypes.func,
   observeType: PropTypes.oneOf(["trace", "voice"]),
   removeSimulationCalls: PropTypes.bool,
+  topic: PropTypes.string,
 };
 
 export default React.memo(PrimaryGraph);

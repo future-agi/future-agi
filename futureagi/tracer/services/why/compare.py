@@ -29,7 +29,12 @@ from typing import TypedDict
 
 from model_hub.models.run_prompt import PromptVersion
 from tracer.services.clickhouse.v2.query_builders import why_compare
-from tracer.services.clickhouse.v2.query_builders.why_compare import DAY, MODEL, PROMPT
+from tracer.services.clickhouse.v2.query_builders.why_compare import (
+    DAY,
+    MODEL,
+    PROMPT,
+    RELEASE,
+)
 from tracer.services.why import events, series
 from tracer.services.why.collectors.prompt import _template_scope
 from tracer.services.why.lanes import utc
@@ -88,6 +93,11 @@ OTHER_MEASURES = (
 GRID_LEVELS = 2
 # What each group's own days are read from.
 DAILY_SUMS = ("traces", "m_sum", "y_sum")
+# Wall-time cap of the comparison's one statement. It reads every span of
+# the window to find what each trace ran, so on a project of a few hundred
+# thousand traces over two weeks it takes 10-20 s on a quiet cluster, about
+# the lanes' cap (events.READ_CAP_MS). It runs only when asked for.
+READ_CAP_MS = 45_000
 
 
 class DailyPoint(TypedDict):
@@ -107,8 +117,10 @@ class SessionsOnly(Exception):
 
 
 def other_lane(kind) -> str:
-    """The lane a candidate of ``kind`` is not on."""
-    return MODEL if kind == PROMPT else PROMPT
+    """The lane a candidate of ``kind`` is balanced on: the model for a
+    prompt version or a release (a release can ship a prompt version, so
+    balancing on that would hide the release), else the prompt version."""
+    return MODEL if kind in (PROMPT, RELEASE) else PROMPT
 
 
 def default_balance(kind) -> list[str]:
@@ -451,20 +463,30 @@ def side_sets(kind, rows, sums) -> dict:
     }
 
 
-def compare(project, metric, start, end, candidate, balance_on, run=None) -> dict:
-    """``{with, without, effect, p, share, balance, reweighted_effect,
-    also_moved, interaction_grid, sides, days, unit, skipped_session_rows}``.
+def compare(
+    project, metric, start, end, candidate, balance_on, run=None, after=None
+) -> dict:
+    """``{with, without, effect, p, share, later_share, balance,
+    reweighted_effect, also_moved, interaction_grid, sides, days, unit,
+    skipped_session_rows}``.
 
     ``candidate`` is ``{kind, value}``, plus ``peers`` for a prompt version
-    (the other versions of its template). Each side's ``value`` is the mean
-    of its items on the same days, ``n`` its traces and ``items`` the eval
-    rows or spans the value is the mean of. ``effect`` is with minus without
+    (the other versions of its template), ``replaces`` for a model that took
+    another's place, with the models that came after it (``successors``), and
+    ``later``, what was first seen after a candidate of its kind: a trace on
+    one of those is in neither group, as it says nothing of what the
+    candidate changed. Where only what came after it ran, the candidate held
+    none of the metric. Each side's ``value``
+    is the mean of its items on the same days, ``n`` its traces and ``items``
+    the eval rows or spans the value is the mean of. ``effect`` is with minus without
     in the metric's points inside each day, weighted by the with group's
     items, and ``share`` the with group's items over all the metric's items
-    on the same days, in or out of either group: ``effect * share`` is the
-    change's part of the whole metric. ``reweighted_effect`` is the gap
-    inside each day and level of the balance dimensions; it is None when
-    balance is not checked.
+    on the same days, in or out of either group. ``later_share`` is the same
+    share while the metric held the level it moved to, over the stretches of
+    time in ``after`` (``_later_share``): ``effect * later_share`` is the
+    change's part of the move. It is None without ``after``.
+    ``reweighted_effect`` is the gap inside each day and level of the balance
+    dimensions; it is None when balance is not checked.
 
     ``p`` and both sides' ``ci`` describe ``reweighted_effect`` when
     ``balanced`` is False and ``effect`` otherwise; when that gap is None so
@@ -502,13 +524,56 @@ def compare(project, metric, start, end, candidate, balance_on, run=None) -> dic
     """
     run = run or events.connected_rows
     dims = list(balance_on)
-    read = run(
-        *why_compare.compare_query(project.id, metric, start, end, candidate, dims)
-    )
+    with events.read_cap(READ_CAP_MS):
+        read = run(
+            *why_compare.compare_query(project.id, metric, start, end, candidate, dims)
+        )
     skipped = round(sum(float(row["m_sum"]) for row in read if row["session_row"]))
     rows = [row for row in read if not row["session_row"]]
     if skipped and not rows:
         raise SessionsOnly
+    found = summarise(metric, rows, candidate["kind"], dims, after)
+    found["skipped_session_rows"] = skipped
+    return found
+
+
+def _held(rows, since: datetime, until: datetime) -> float | None:
+    """The with group's items over all the metric's items in the hours from
+    ``since`` up to ``until``. None when nothing of the change's own lane had
+    an item there (``own_hours``: the change, what it took the place of or
+    what came after it): what it held was not read, which is not the same as
+    none."""
+    lo, hi = since.timestamp(), until.timestamp()
+
+    def items(row, key) -> float:
+        hours, counts = row.get(key) or ((), ())
+        pairs = zip(hours, counts, strict=True)
+        return sum(float(count) for hour, count in pairs if lo <= hour < hi)
+
+    if not sum(items(row, "own_hours") for row in rows):
+        return None
+    ran = [row for row in rows if row["member"] and row["had"]]
+    held = sum(items(row, "item_hours") for row in ran)
+    return held / sum(items(row, "item_hours") for row in rows)
+
+
+def _later_share(rows, after) -> float | None:
+    """The most of the metric the with group held over one of the stretches of
+    time ``after``, each ``(since, until)``; None when none was read. Its items
+    are counted by the hour, so a change that reached every session at once
+    holds all of them whatever the hour it shipped."""
+    shares = [_held(rows, since, until) for since, until in after or ()]
+    return max((share for share in shares if share is not None), default=None)
+
+
+def summarise(metric, rows, kind, dims, after=None) -> dict:
+    """``compare``'s result, but ``skipped_session_rows``, from cells already
+    read: each row one cell of a UTC ``day``, ``had`` (whether its items ran
+    the change), ``member`` (whether they are in either group at all) and the
+    levels of ``dims``, with the SUMS of its traces and items and, for
+    ``later_share``, its items by hour (``item_hours``, ``own_hours``). A
+    topic's comparison builds such cells from its sessions
+    (``topic_compare``)."""
     members = [row for row in rows if row["member"]]
     days = _same_days(members)
     kept = [row for row in members if _day(row) in days] if days else members
@@ -523,6 +588,7 @@ def compare(project, metric, start, end, candidate, balance_on, run=None) -> dic
     effect: float | None = None
     p: float | None = None
     share: float | None = None
+    later_share: float | None = None
     balance: dict = {"dimension": [], "balanced": None}
     reweighted: float | None = None
     also_moved: list[dict] = []
@@ -537,6 +603,7 @@ def compare(project, metric, start, end, candidate, balance_on, run=None) -> dic
         effect = by_day["gap"] if by_day else None
         whole = sum(float(row["m_sum"]) for row in rows if _day(row) in days)
         share = sums[True]["m_sum"] / whole
+        later_share = _later_share(rows, after)
         if dims:
             checked = [_dimension(dimension, kept) for dimension in dims]
             balanced = _balanced(checked, sums[True]["traces"], sums[False]["traces"])
@@ -550,14 +617,17 @@ def compare(project, metric, start, end, candidate, balance_on, run=None) -> dic
             p = p_value(tested["gap"], tested["ci_with"], tested["ci_without"])
             got["ci"], other["ci"] = tested["ci_with"], tested["ci_without"]
         also_moved = _also_moved(metric, sums)
-        grid = interaction_grid(candidate["kind"], kept, dims)
-        ran = side_sets(candidate["kind"], kept, sums)
+        grid = interaction_grid(kind, kept, dims)
+        # Cells built from sessions carry no sets per trace.
+        if "side_levels" in kept[0]:
+            ran = side_sets(kind, kept, sums)
     return {
         "with": got,
         "without": other,
         "effect": effect,
         "p": p,
         "share": share,
+        "later_share": later_share,
         "balance": balance,
         "reweighted_effect": reweighted,
         "also_moved": also_moved,
@@ -565,5 +635,4 @@ def compare(project, metric, start, end, candidate, balance_on, run=None) -> dic
         "sides": ran,
         "days": len(days),
         "unit": UNIT,
-        "skipped_session_rows": skipped,
     }

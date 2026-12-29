@@ -6,19 +6,25 @@ import {
   IconButton,
   Link,
   Stack,
+  Tooltip,
   Typography,
 } from "@mui/material";
 import Iconify from "src/components/iconify";
 import SideDrawer from "../components/SideDrawer";
-import { T12, T13, T14 } from "../buildDrawer/drawerStyles";
+import { T12, T13, T14, focusRing } from "../buildDrawer/drawerStyles";
 import { readyEnvironmentFrom } from "../buildDrawer/readyEnvironments";
 import ReadyEnvironmentPanel from "../buildDrawer/starts/ReadyEnvironmentPanel";
 import { StartCard } from "../buildDrawer/starts/startBits";
 import { worldItem } from "../buildDrawer/starts/startItems";
 import InterestAction from "./InterestAction";
+import LicenseBadge, { formatBackedTaskCount } from "./LicenseBadge";
 import ReleasePublishingPanel from "./ReleasePublishingPanel";
 import SupportTag from "./SupportTag";
-import { formatCardMetaLine, formatSplitLabel } from "./catalogueParams";
+import {
+  EVAL_ONLY_TIP,
+  formatCardMetaLine,
+  formatSplitLabel,
+} from "./catalogueParams";
 
 const ENTRY_DRAWER_WIDTH = { xs: "100vw", md: 760 };
 
@@ -67,7 +73,13 @@ DetailRow.propTypes = {
 
 const formatTasksAndSplits = (entry) => {
   const parts = [];
-  if (typeof entry.tasks_count === "number") {
+  const backedSummary = formatBackedTaskCount(
+    entry.backed_task_count,
+    entry.upstream_total_tasks,
+  );
+  if (backedSummary) {
+    parts.push(backedSummary);
+  } else if (typeof entry.tasks_count === "number") {
     parts.push(
       `${entry.tasks_count} ${entry.tasks_count === 1 ? "task" : "tasks"}`,
     );
@@ -134,11 +146,15 @@ export default function CatalogueEntryDrawer({
     onClose();
   };
 
+  const evalOnlyLabel =
+    entry?.rl_access === "eval_only" ? entry.rl_access_label : null;
   const subtitle = entry
     ? [
         entry.source_host || entry.source_label,
         entry.release_version,
-        formatCardMetaLine(entry),
+        formatCardMetaLine(
+          evalOnlyLabel ? { ...entry, rl_access_label: null } : entry,
+        ),
       ]
         .filter(Boolean)
         .join(" · ")
@@ -186,19 +202,55 @@ export default function CatalogueEntryDrawer({
                   status={entry.support_status}
                   label={entry.support_label}
                 />
+                {entry.license_spdx && (
+                  <LicenseBadge
+                    spdx={entry.license_spdx}
+                    commercialUse={Boolean(entry.commercial_use)}
+                    attribution={entry.attribution}
+                  />
+                )}
               </Stack>
-              {subtitle && (
-                <Typography
-                  noWrap
-                  sx={{
-                    ...T12,
-                    color: "text.secondary",
-                    mt: 0.25,
-                    fontVariantNumeric: "tabular-nums",
-                  }}
+              {(subtitle || evalOnlyLabel) && (
+                <Stack
+                  direction="row"
+                  sx={{ color: "text.secondary", mt: 0.25 }}
                 >
-                  {subtitle}
-                </Typography>
+                  <Typography
+                    noWrap
+                    sx={{
+                      ...T12,
+                      minWidth: 0,
+                      fontVariantNumeric: "tabular-nums",
+                    }}
+                  >
+                    {subtitle}
+                  </Typography>
+                  {evalOnlyLabel && (
+                    <Typography
+                      sx={{ ...T12, flexShrink: 0, whiteSpace: "pre" }}
+                    >
+                      {subtitle && " · "}
+                      <Tooltip arrow describeChild title={EVAL_ONLY_TIP}>
+                        <Box
+                          component="span"
+                          tabIndex={0}
+                          sx={{
+                            cursor: "help",
+                            borderRadius: 0.5,
+                            textDecoration: "underline dotted",
+                            textUnderlineOffset: "3px",
+                            "&:focus-visible": (t) => ({
+                              ...focusRing(t),
+                              outlineOffset: 0,
+                            }),
+                          }}
+                        >
+                          {evalOnlyLabel}
+                        </Box>
+                      </Tooltip>
+                    </Typography>
+                  )}
+                </Stack>
               )}
             </Box>
             <IconButton
@@ -278,12 +330,24 @@ export default function CatalogueEntryDrawer({
                           sx={LINK_OUT_SX}
                         >
                           View on source
-                          <Iconify icon="solar:arrow-right-up-linear" width={12} />
+                          <Iconify
+                            icon="solar:arrow-right-up-linear"
+                            width={12}
+                          />
                         </Link>
                       )}
                     </Stack>
                   </DetailRow>
                   <DetailRow label="Support">{entry.support_label}</DetailRow>
+                  {entry.license_spdx && (
+                    <DetailRow label="License">
+                      <LicenseBadge
+                        spdx={entry.license_spdx}
+                        commercialUse={Boolean(entry.commercial_use)}
+                        attribution={entry.attribution}
+                      />
+                    </DetailRow>
+                  )}
                   {entry.rl_access_label && (
                     <DetailRow label="RL access">
                       {entry.rl_access_label}
@@ -323,7 +387,6 @@ export default function CatalogueEntryDrawer({
                     </DetailRow>
                   )}
                 </StartCard>
-
 
                 <Stack
                   direction="row"

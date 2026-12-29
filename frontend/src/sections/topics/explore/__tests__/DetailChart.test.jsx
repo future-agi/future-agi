@@ -1,5 +1,5 @@
 import React from "react";
-import { render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
 import { describe, expect, it, vi } from "vitest";
 import { palette } from "src/theme/palette";
@@ -7,7 +7,8 @@ import { typography } from "src/theme/typography";
 
 vi.mock("../useRunUnits", () => ({ useRunUnits: () => ({}) }));
 
-import { DetailChart, rateAxis } from "../TopicDetailSummary";
+import { DetailChart } from "../TopicDetailSummary";
+import { rateAxis } from "../topicDetailData";
 
 const theme = createTheme({ palette: palette("light"), typography });
 // Nov 30 to Dec 13: 91% for a week, then 61%.
@@ -86,6 +87,56 @@ describe("DetailChart", () => {
     expect(container.querySelector("svg path").getAttribute("d")).toMatch(/C/);
   });
 
+  it("reads a day's change against the day before at the cursor", () => {
+    draw();
+    const slider = screen.getByRole("slider");
+    // The last day: 61%, as the day before. Under half a point says
+    // nothing, as the design's chart tip does.
+    expect(slider.getAttribute("aria-valuetext")).toMatch(/ · 61% resolved$/);
+    // Back to the first day of the fall: 30 points down.
+    for (let i = 0; i < 6; i += 1)
+      fireEvent.keyDown(slider, { key: "ArrowLeft" });
+    expect(slider.getAttribute("aria-valuetext")).toMatch(
+      / · 61% resolved · −30 pts vs the day before$/,
+    );
+    // The first day has no day before.
+    fireEvent.keyDown(slider, { key: "Home" });
+    expect(slider.getAttribute("aria-valuetext")).not.toMatch(/day before/);
+  });
+
+  it("says one point, not one pts", () => {
+    const close = series.map((point, i) => ({
+      ...point,
+      resolution: i === 13 ? 0.62 : 0.61,
+    }));
+    draw({ series: close });
+    expect(screen.getByRole("slider").getAttribute("aria-valuetext")).toMatch(
+      / · 62% resolved · \+1 pt vs the day before$/,
+    );
+  });
+
+  it("shows the day at the crosshair in a card beside it, keeping the header", () => {
+    draw({ period });
+    const slider = screen.getByRole("slider");
+    expect(screen.queryByTestId("detail-chart-tip")).toBeNull();
+    fireEvent.focus(slider);
+    for (let i = 0; i < 6; i += 1)
+      fireEvent.keyDown(slider, { key: "ArrowLeft" });
+    const tip = screen.getByTestId("detail-chart-tip");
+    // Dec 7, the first day of the fall: its rate, its change and its volume.
+    expect(tip).toHaveTextContent("Dec 7");
+    expect(within(tip).getByText("Resolved")).toBeInTheDocument();
+    expect(within(tip).getByText("61%")).toBeInTheDocument();
+    expect(within(tip).getByText("−30 pts vs the day before")).toBeTruthy();
+    expect(within(tip).getByText("900")).toBeInTheDocument();
+    // The header keeps the period's figures while a day is read.
+    expect(screen.getByTestId("detail-chart-period")).toHaveTextContent(
+      "92% → 61%",
+    );
+    fireEvent.blur(slider);
+    expect(screen.queryByTestId("detail-chart-tip")).toBeNull();
+  });
+
   it("reads as before without the live options", () => {
     const { container } = draw();
     expect(screen.queryByTestId("detail-chart-period")).toBeNull();
@@ -94,5 +145,24 @@ describe("DetailChart", () => {
     const path = container.querySelector("svg path").getAttribute("d");
     expect(path).toMatch(/^M/);
     expect(path).not.toMatch(/C/);
+  });
+
+  it("names any rate it draws, and an alert's dashed line", () => {
+    draw({
+      period,
+      fit: true,
+      title: "Ended badly over time",
+      lineName: "Ended",
+      threshold: { value: 0.45, label: "Alert below 45%" },
+    });
+    expect(
+      screen.getByRole("region", { name: "Ended badly over time" }),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Ended")).toBeInTheDocument();
+    expect(screen.getByTestId("detail-chart-threshold")).toHaveTextContent(
+      "Alert below 45%",
+    );
+    // The fitted axis reaches down to the alert's line.
+    expect(screen.getByText("40%")).toBeInTheDocument();
   });
 });

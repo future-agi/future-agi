@@ -169,6 +169,9 @@ class FeedListRowSerializer(serializers.Serializer):
     cluster_id = serializers.CharField()
     source = serializers.CharField()
     modality = serializers.CharField()
+    voice_provider = serializers.CharField(
+        allow_null=True, required=False, default=None
+    )
     error = ErrorNameSerializer()
     status = serializers.CharField()
     severity = serializers.CharField()
@@ -192,8 +195,14 @@ class FeedListRowSerializer(serializers.Serializer):
     external_issue_id = serializers.CharField(allow_null=True)
 
 
+class FeedListItemSerializer(FeedListRowSerializer):
+    """List row: `trends` holds 7 UTC days and `events_7d` is their sum."""
+
+    events_7d = serializers.IntegerField(min_value=0)
+
+
 class FeedListResponseSerializer(serializers.Serializer):
-    data = FeedListRowSerializer(many=True)
+    data = FeedListItemSerializer(many=True)
     total = serializers.IntegerField()
     limit = serializers.IntegerField()
     offset = serializers.IntegerField()
@@ -241,6 +250,9 @@ class RcaTrailStepSerializer(serializers.Serializer):
     synthesis = serializers.CharField(required=False, allow_null=True, allow_blank=True)
     fix = serializers.CharField(required=False, allow_null=True, allow_blank=True)
     confidence = serializers.CharField(required=False, allow_null=True)
+    suggested_questions = serializers.ListField(
+        child=serializers.CharField(), required=False
+    )
 
 
 class RcaSummarySerializer(serializers.Serializer):
@@ -252,7 +264,24 @@ class RcaSummarySerializer(serializers.Serializer):
     )
     analyzed_at = serializers.DateTimeField(allow_null=True, required=False)
     failures_at_run = serializers.IntegerField(allow_null=True, required=False)
-    trace = RcaTrailStepSerializer(many=True, required=False)
+    # Optional in schema for contract compatibility; omitted on core detail
+    # responses where the trail is fetched lazily via /rca-trace/.
+    trace = RcaTrailStepSerializer(many=True, required=False, allow_null=True)
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        if data.get("trace") is None:
+            data.pop("trace", None)
+        return data
+
+
+class RcaTraceResponseSerializer(serializers.Serializer):
+    trace = RcaTrailStepSerializer(many=True)
+
+
+class RcaTraceApiResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField(default=True)
+    result = RcaTraceResponseSerializer()
 
 
 class FeedDetailCoreSerializer(serializers.Serializer):
@@ -376,6 +405,9 @@ class OverviewResponseSerializer(serializers.Serializer):
     pattern_summary = PatternSummarySerializer()
     representative_traces = RepresentativeTraceSerializer(many=True)
     representative_total = serializers.IntegerField(default=0)
+    voice_provider = serializers.CharField(
+        allow_null=True, required=False, default=None
+    )
 
 
 class OverviewApiResponseSerializer(serializers.Serializer):
@@ -451,8 +483,8 @@ class TrendMetricSerializer(serializers.Serializer):
 
 class ScoreTrendSerializer(serializers.Serializer):
     label = serializers.CharField()
-    current = serializers.FloatField()
-    prev = serializers.FloatField()
+    current = serializers.FloatField(allow_null=True)
+    prev = serializers.FloatField(allow_null=True)
     sparkline = serializers.ListField(child=serializers.FloatField())
 
 

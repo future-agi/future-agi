@@ -66,6 +66,9 @@ license.json
 /update.conf
 /.futureagi-updates/
 
+# Omega key files (services/omega-gateway/scripts/init-keys.sh)
+/.futureagi-omega/
+
 # ----------------------------------------------------------------------------
 # Python
 # ----------------------------------------------------------------------------

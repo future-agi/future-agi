@@ -5,6 +5,7 @@ from model_hub.models.choices import (
     EXCLUDED_SCENARIO_SOURCES,
     DataTypeChoices,
 )
+from model_hub.utils.workspace_scope import request_organization
 from simulate.models import Scenarios
 from simulate.serializers.requests.query_params import (
     MAX_JSON_ARRAY_QUERY_ITEMS,
@@ -13,6 +14,8 @@ from simulate.serializers.requests.query_params import (
 )
 from simulate.utils.script_url import script_url_error
 from tracer.serializers.filters import StrictInputSerializer
+
+SCENARIO_ROWS_MAX = 20000
 
 
 def validate_usable_persona_ids(request, value):
@@ -122,7 +125,7 @@ class ScenarioCreateRequestSerializer(serializers.Serializer):
     agent_definition_version_id = serializers.UUIDField(required=False, allow_null=True)
     custom_instruction = serializers.CharField(required=False, allow_blank=True)
     no_of_rows = serializers.IntegerField(
-        required=False, default=20, min_value=10, max_value=20000
+        required=False, default=20, min_value=10, max_value=SCENARIO_ROWS_MAX
     )
     generate_graph = serializers.BooleanField(required=False, default=False)
     graph = serializers.JSONField(required=False, allow_null=True)
@@ -186,11 +189,7 @@ class ScenarioCreateRequestSerializer(serializers.Serializer):
         if value is None:
             return value
         request = self.context.get("request")
-        organization = None
-        if request is not None:
-            organization = getattr(request, "organization", None) or getattr(
-                getattr(request, "user", None), "organization", None
-            )
+        organization = request_organization(request) if request is not None else None
         problem = script_url_error(value, getattr(organization, "id", None))
         if problem:
             raise serializers.ValidationError(problem)
@@ -208,12 +207,14 @@ class ScenarioCreateRequestSerializer(serializers.Serializer):
             raise serializers.ValidationError("Request context is required.")
         from model_hub.models.develop_dataset import Dataset
 
+        organization = request_organization(request)
+        if organization is None:
+            raise serializers.ValidationError("Dataset not found or not accessible.")
         try:
             Dataset.objects.get(
                 id=value,
                 deleted=False,
-                organization=getattr(request, "organization", None)
-                or request.user.organization,
+                organization=organization,
             )
             return value
         except Dataset.DoesNotExist as e:
@@ -229,12 +230,16 @@ class ScenarioCreateRequestSerializer(serializers.Serializer):
             raise serializers.ValidationError("Request context is required.")
         from simulate.models import AgentDefinition
 
+        organization = request_organization(request)
+        if organization is None:
+            raise serializers.ValidationError(
+                "Agent definition not found or not accessible."
+            )
         try:
             AgentDefinition.objects.get(
                 id=value,
                 deleted=False,
-                organization=getattr(request, "organization", None)
-                or request.user.organization,
+                organization=organization,
             )
             return value
         except AgentDefinition.DoesNotExist as e:
@@ -250,12 +255,16 @@ class ScenarioCreateRequestSerializer(serializers.Serializer):
             raise serializers.ValidationError("Request context is required.")
         from model_hub.models.run_prompt import PromptTemplate
 
+        organization = request_organization(request)
+        if organization is None:
+            raise serializers.ValidationError(
+                "Prompt template not found or not accessible."
+            )
         try:
             filters = {
                 "id": value,
                 "deleted": False,
-                "organization": getattr(request, "organization", None)
-                or request.user.organization,
+                "organization": organization,
             }
             request_workspace = getattr(request, "workspace", None) or getattr(
                 request.user, "workspace", None
@@ -277,14 +286,16 @@ class ScenarioCreateRequestSerializer(serializers.Serializer):
             raise serializers.ValidationError("Request context is required.")
         from model_hub.models.run_prompt import PromptVersion
 
+        organization = request_organization(request)
+        if organization is None:
+            raise serializers.ValidationError(
+                "Prompt version not found or not accessible."
+            )
         try:
             filters = {
                 "id": value,
                 "deleted": False,
-                "original_template__organization": getattr(
-                    request, "organization", None
-                )
-                or request.user.organization,
+                "original_template__organization": organization,
             }
             request_workspace = getattr(request, "workspace", None) or getattr(
                 request.user, "workspace", None
@@ -385,12 +396,16 @@ class ScenarioCreateRequestSerializer(serializers.Serializer):
             request = self.context.get("request")
             from model_hub.models.develop_dataset import Column, Dataset, Row
 
+            organization = (
+                request_organization(request) if request is not None else None
+            )
+            if organization is None:
+                return data
             try:
                 source_dataset = Dataset.objects.get(
                     id=data["dataset_id"],
                     deleted=False,
-                    organization=getattr(request, "organization", None)
-                    or request.user.organization,
+                    organization=organization,
                 )
             except Dataset.DoesNotExist:
                 # Already validated in validate_dataset_id; skip DB checks
@@ -494,16 +509,21 @@ class ScenarioAddRowsRequestSerializer(serializers.Serializer):
 
     num_rows = serializers.IntegerField(
         min_value=10,
-        max_value=20000,
-        help_text="Number of rows to generate for the dataset scenario (minimum 10, maximum 20000).",
+        max_value=SCENARIO_ROWS_MAX,
+        help_text=(
+            "Number of rows to generate for the dataset scenario "
+            f"(minimum 10, maximum {SCENARIO_ROWS_MAX})."
+        ),
     )
     description = serializers.CharField(required=False, allow_blank=True)
 
     def validate_num_rows(self, value):
         if value < 10:
             raise serializers.ValidationError("Number of rows must be at least 10.")
-        if value > 20000:
-            raise serializers.ValidationError("Number of rows cannot exceed 20000.")
+        if value > SCENARIO_ROWS_MAX:
+            raise serializers.ValidationError(
+                f"Number of rows cannot exceed {SCENARIO_ROWS_MAX}."
+            )
         return value
 
 

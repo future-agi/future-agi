@@ -102,7 +102,7 @@ describe("focused cap editor", () => {
   });
   it("never renders a save button for a live-run ledger", () => {
     open("level=agent_run&id=run%3Ascope-1");
-    screen.getByText(/cannot raise an existing run/i);
+    screen.getByText(/can't raise an existing run/i);
     expect(screen.queryByRole("button", { name: "Raise cap" })).toBeNull();
   });
 });

@@ -22,6 +22,8 @@ SHORT_CHARS = 200
 UNRESOLVED = "unresolved"
 UNCLEAR = "unclear"
 NONE = "none"
+# What a failed step is called when its name and message hold no words.
+FAILED_STEP = "failed step"
 
 _USER = re.compile(r"^[ \t]*(?:\[Turn \d+\] )?User: (.*)$", re.MULTILINE)
 _NAME = r'(?:"(?:[^"\\]|\\.)*"|\S+)'
@@ -160,8 +162,11 @@ def local_reading(unit_text, lenses, *, redact_pii: bool = False) -> dict:
         )
 
     reading["summary"] = terms(reading["summary"])
-    for lens in reading["lenses"].values():
+    for lens_id, lens in reading["lenses"].items():
         lens["answer"] = terms(lens["answer"])
+        if lens_id == "short" and reading["failure_present"]:
+            # Never blank beside a failure: blank is what "No problem" counts.
+            lens["answer"] = lens["answer"] or FAILED_STEP
     if reading["failure_mode"] != NONE:
         reading["failure_mode"] = terms(reading["failure_mode"])
     return reading

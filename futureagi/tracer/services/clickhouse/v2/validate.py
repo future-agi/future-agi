@@ -220,12 +220,16 @@ def layer_a_counts(
             )
 
     status = "pass" if not diffs else "fail"
+    # Buckets with missing spans come first (day order otherwise): ch25_doctor
+    # --fix heals the short buckets it finds in this capped list, so buckets
+    # with extra spans must not push them out of it.
+    examples = sorted(diffs, key=lambda d: d["delta"] >= 0)
     return {
         "status": status,
         "buckets_checked": len(all_keys),
         "buckets_matched": len(all_keys) - len(diffs),
         "buckets_diff": len(diffs),
-        "diff_examples": diffs[:max_diff_examples],
+        "diff_examples": examples[:max_diff_examples],
     }
 
 

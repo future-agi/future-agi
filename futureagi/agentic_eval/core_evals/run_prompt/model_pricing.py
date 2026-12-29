@@ -25,7 +25,10 @@ _SNAPSHOT_SUFFIX_RE = re.compile(
     r"|-\d{8}-v\d+:\d+"
     r"|-v\d+(?::\d+)?"
     r"|@\d{3}"
-    r"|-(?:preview(?:-[a-z0-9-]+)?|exp(?:-[a-z0-9-]+)?|beta)"
+    # Preview/exp suffixes allow optional date stamps only, so modality suffixes
+    # such as -preview-tts never hijack a base chat model.
+    r"|-(?:preview|exp)(?:-(?:\d{4}-\d{2}-\d{2}|\d{2}-\d{4}|\d{2}-\d{2}|\d{4}|\d{8}))?"
+    r"|-beta"
     r"|:(?:free|beta|exacto|nitro|floor|thinking|extended)"
     r")$"
 )
@@ -349,6 +352,10 @@ def get_model_info(model_name: str) -> dict | None:
     Returns:
         Full model configuration dict or None if not found
     """
+    # By its exact name only, so that no other name finds a retired model.
+    for model in _RETIRED_MODELS:
+        if model["model_name"] == model_name:
+            return model
     return _resolve_model_info(model_name, AVAILABLE_MODELS)
 
 
@@ -417,11 +424,28 @@ def _resolve_model_info(model_name: str, models: list[Any]) -> dict | None:
     return _find_best_match(models, requested_norm=requested_norm, provider_hint=None)
 
 
+try:
+    from ee.prompts.additional_models import EE_ONLY_PRICING_MODELS
+except ImportError:
+    _EE_ONLY_PRICING_MODELS: list[dict[str, Any]] = []
+else:
+    _EE_ONLY_PRICING_MODELS = EE_ONLY_PRICING_MODELS
+
+
+try:
+    from agentic_eval.core_evals.run_prompt.available_models import RETIRED_MODELS
+except ImportError:  # a catalogue put in place of the real one may have none
+    _RETIRED_MODELS: list[dict[str, Any]] = []
+else:
+    _RETIRED_MODELS = RETIRED_MODELS
+
+
 # A known price does not add a model to the list available for inference.
 # Historical/retired models kept here still price saved references and logs
 # without appearing in new-choice pickers.
 _PRICING_MODELS = [
     *AVAILABLE_MODELS,
+    *_EE_ONLY_PRICING_MODELS,
     # The Fast variant is its own, dearer price, not a version of the standard.
     {
         "model_name": "azure_ai/claude-opus-5-5-fast",
@@ -471,6 +495,48 @@ _PRICING_MODELS = [
         "model_name": "vertex_ai/gemini-2.5-flash-preview-05-20",
         "providers": "vertex_ai",
         "pricing": {"input_per_1M_tokens": 0.35, "output_per_1M_tokens": 1.05},
+    },
+    # Platform-configured models priced per token without adding them to pickers.
+    {
+        "model_name": "perplexity/sonar-pro",
+        "providers": "perplexity",
+        "pricing": {"input_per_1M_tokens": 3.0, "output_per_1M_tokens": 15.0},
+    },
+    {
+        "model_name": "vertex_ai/gemini-3-pro-preview",
+        "providers": "vertex_ai",
+        "pricing": {
+            "input_per_1M_tokens": 2.0,
+            "cached_input_per_1M_tokens": 0.2,
+            "output_per_1M_tokens": 12.0,
+        },
+    },
+    {
+        "model_name": "vertex_ai/gemini-2.5-pro",
+        "providers": "vertex_ai",
+        "pricing": {
+            "input_per_1M_tokens": 1.25,
+            "cached_input_per_1M_tokens": 0.125,
+            "output_per_1M_tokens": 10.0,
+        },
+    },
+    {
+        "model_name": "vertex_ai/gemini-2.5-flash",
+        "providers": "vertex_ai",
+        "pricing": {
+            "input_per_1M_tokens": 0.3,
+            "cached_input_per_1M_tokens": 0.03,
+            "output_per_1M_tokens": 2.5,
+        },
+    },
+    {
+        "model_name": "vertex_ai/gemini-2.5-flash-lite",
+        "providers": "vertex_ai",
+        "pricing": {
+            "input_per_1M_tokens": 0.1,
+            "cached_input_per_1M_tokens": 0.01,
+            "output_per_1M_tokens": 0.4,
+        },
     },
     # Retired catalog models retained for historical pricing only (not selectable in pickers).
     {
@@ -544,6 +610,85 @@ _PRICING_MODELS = [
         "model_name": "openrouter/mistralai/mistral-large",
         "providers": "openrouter",
         "pricing": {"input_per_1M_tokens": 2.0, "output_per_1M_tokens": 6.0},
+    },
+    # Platform-fixed fallback models retained for pricing only (not selectable in pickers).
+    {
+        "model_name": "claude-sonnet-4-20250514",
+        "providers": "anthropic",
+        "pricing": {
+            "input_per_1M_tokens": 3.0,
+            "cached_input_per_1M_tokens": 0.3,
+            "output_per_1M_tokens": 15.0,
+        },
+    },
+    {
+        "model_name": "gpt-5.1",
+        "providers": "openai",
+        "pricing": {
+            "input_per_1M_tokens": 1.25,
+            "cached_input_per_1M_tokens": 0.125,
+            "output_per_1M_tokens": 10.0,
+        },
+    },
+    {
+        "model_name": "anthropic.claude-3-5-sonnet-20240620-v1:0",
+        "providers": "bedrock",
+        "pricing": {
+            "input_per_1M_tokens": 3.0,
+            "cached_input_per_1M_tokens": 0.3,
+            "output_per_1M_tokens": 15.0,
+        },
+    },
+    # Retired Groq models kept for historical usage pricing only.
+    {
+        "model_name": "groq/llama3-8b-8192",
+        "providers": "groq",
+        "pricing": {"input_per_1M_tokens": 0.5, "output_per_1M_tokens": 0.5},
+    },
+    {
+        "model_name": "groq/llama3-70b-8192",
+        "providers": "groq",
+        "pricing": {"input_per_1M_tokens": 0.5, "output_per_1M_tokens": 0.5},
+    },
+    {
+        "model_name": "groq/gemma2-9b-it",
+        "providers": "groq",
+        "pricing": {"input_per_1M_tokens": 0.2, "output_per_1M_tokens": 0.2},
+    },
+    {
+        "model_name": "groq/distil-whisper-large-v3-en",
+        "providers": "groq",
+        "pricing": {"input_per_1M_tokens": 0.4, "output_per_1M_tokens": 0.4},
+    },
+    {
+        "model_name": "groq/meta-llama/llama-4-maverick-17b-128e-instruct",
+        "providers": "groq",
+        "pricing": {"input_per_1M_tokens": 0.2, "output_per_1M_tokens": 0.6},
+    },
+    {
+        "model_name": "groq/compound-beta",
+        "providers": "groq",
+        "pricing": {"input_per_1M_tokens": 1.0, "output_per_1M_tokens": 1.0},
+    },
+    {
+        "model_name": "groq/playai-tts-arabic",
+        "providers": "groq",
+        "pricing": {"input_per_1M_tokens": 0.6, "output_per_1M_tokens": 0.6},
+    },
+    {
+        "model_name": "groq/compound-beta-mini",
+        "providers": "groq",
+        "pricing": {"input_per_1M_tokens": 0.4, "output_per_1M_tokens": 0.4},
+    },
+    {
+        "model_name": "groq/playai-tts",
+        "providers": "groq",
+        "pricing": {"input_per_1M_tokens": 0.5, "output_per_1M_tokens": 0.5},
+    },
+    {
+        "model_name": "groq/deepseek-r1-distill-llama-70b",
+        "providers": "groq",
+        "pricing": {"input_per_1M_tokens": 1.5, "output_per_1M_tokens": 1.5},
     },
 ]
 
@@ -636,6 +781,24 @@ def _load_price_schedule(text: str | bytes) -> dict[str, tuple[_ScheduleRow, ...
 
 
 _PRICE_SCHEDULE = _load_price_schedule(_SCHEDULE_PATH.read_bytes())
+
+# These catalogue rows priced per 1k characters, so token usage cost nothing on
+# them. Their token prices apply from this instant; usage before it keeps the
+# old pricing, so nothing already used is priced again.
+TOKEN_PRICES_FROM = datetime(2027, 2, 1, tzinfo=UTC)
+_PRICES_BEFORE: dict[str, dict[str, float]] = {
+    f"gemini/{name}": {
+        "input_per_1k_characters": input_rate,
+        "output_per_1k_characters": output_rate,
+    }
+    for name, input_rate, output_rate in (
+        ("gemini-2.5-pro", 0.000125, 0.001),
+        ("gemini-2.5-flash", 3.5e-05, 0.00014),
+        ("gemini-2.5-flash-lite", 1e-05, 4e-05),
+        ("gemini-2.0-flash", 1e-05, 4e-05),
+        ("gemini-2.0-flash-lite", 1e-05, 4e-05),
+    )
+}
 
 
 def _utcnow() -> datetime:
@@ -791,6 +954,8 @@ def get_model_pricing(model_name: str, at: datetime | None = None) -> dict | Non
     if resolved is None:
         return None
     resolved_name, catalogue_pricing = resolved
+    if instant < TOKEN_PRICES_FROM and resolved_name in _PRICES_BEFORE:
+        return dict(_PRICES_BEFORE[resolved_name])
     pricing = catalogue_pricing.copy()  # Return a copy to prevent mutations
     schedule_key = _schedule_key(model_name, resolved_name)
     rates = _row_in_force(schedule_key, instant) if schedule_key is not None else None
@@ -802,11 +967,42 @@ def get_model_pricing(model_name: str, at: datetime | None = None) -> dict | Non
     return pricing
 
 
+def platform_price_instant(at: datetime | None = None) -> datetime | None:
+    """The instant the platform's own AI features are priced at: ``at`` (None
+    is the clock), but never after ``settings.PLATFORM_AI_PRICES_AT``.
+
+    With that setting, the default on Cloud, a later row of the schedule does
+    not change what customers pay for these features. The gateway, trace costs
+    and a customer's own prompt runs do not call this.
+    """
+    from django.conf import settings
+
+    held = getattr(settings, "PLATFORM_AI_PRICES_AT", None)
+    return at if held is None else min(_pricing_instant(at), held)
+
+
+def platform_model_cost(model_name: str, gateway_cost: float) -> float:
+    """``gateway_cost``, what the gateway says a call just made cost, at the
+    rates of ``platform_price_instant``: the gateway prices at those of now."""
+    held = platform_price_instant()
+    if held is None:
+        return gateway_cost
+    then, now = get_model_pricing(model_name, at=held), get_model_pricing(model_name)
+    if not then or not now or then == now:
+        return gateway_cost
+    # A call's token mix is not known here. One step moves all rates alike
+    # (tests check); if a later one does not, take the lowest.
+    factor: float = min(
+        then[field] / now[field] for field, _ in _PER_1M_FROM_ROW if field in now
+    )
+    return gateway_cost * factor
+
+
 def price_changes(model_name: str) -> tuple[datetime, ...]:
-    """The instants at which ``model_name``'s scheduled price rows begin, in
-    order: its price is the catalogue's before the first, and each row's from
-    its own start (inclusive) to the next. Empty for a model priced only from
-    the catalogue.
+    """The instants at which ``model_name``'s price changes, in order: the
+    starts of its scheduled rows, and of token prices that replace older
+    catalogue pricing. Each price holds from its start (inclusive) to the
+    next. Empty for a model priced the same at every instant.
 
     Found as get_model_pricing finds the rows (a model the catalogue lacks is
     looked up by its exact id, as scheduled_rates does), so a caller summing
@@ -820,9 +1016,12 @@ def price_changes(model_name: str) -> tuple[datetime, ...]:
     key: str | None = (
         model_name if resolved is None else _schedule_key(model_name, resolved[0])
     )
-    if key is None:
-        return ()
-    return tuple(start for start, _rates in _PRICE_SCHEDULE.get(key, ()))
+    starts = set()
+    if resolved is not None and resolved[0] in _PRICES_BEFORE:
+        starts.add(TOKEN_PRICES_FROM)
+    if key is not None:
+        starts.update(start for start, _rates in _PRICE_SCHEDULE.get(key, ()))
+    return tuple(sorted(starts))
 
 
 def list_available_models(

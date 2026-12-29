@@ -52,7 +52,7 @@ When the MCP endpoint is enabled, the gateway provides these behaviors:
 | Request authentication                 | With request auth on and MCP client sign-in disabled, a missing or unrecognized key gets the model path's 401 before MCP; with MCP enabled and both `mcp.client_oauth_enabled` and `mcp.oauth.enabled` true, the gate forwards it to MCP authentication (section 4.2). |
 | IP rules                               | An address refused by the gateway's or org's `ip_acl`, or the key's `allowed_ips`, gets the model path's 403.                                                                                                                                                          |
 | Sessions                               | Bound to the caller and virtual server; an unknown session gets a 404 with no body.                                                                                                                                                                                    |
-| Key synchronization                    | Creation reaches another replica at its next key sync; revocation is broadcast.                                                                                                                                                                                        |
+| Key synchronization                    | With Redis, another replica reads a new key there when first sent it, else at its next key sync; revocation is broadcast.                                                                                                                                              |
 | Startup readiness                      | A replica with control-plane key sync waits for its first key list before `/readyz` succeeds.                                                                                                                                                                          |
 | MCP disabled                           | The router answers the `url` with a 404.                                                                                                                                                                                                                               |
 | Denials and metering                   | In-band denials include `tool_denied`; every result and denial carries `_meta["io.futureagi/tool_call"]`.                                                                                                                                                              |
@@ -109,38 +109,46 @@ Two different credentials meet here, and they are not interchangeable.
   `agent_key_id` and the time it minted the key. EE's store names one
   **current** key per workspace: every client EE builds, and every ensure it
   sends, uses that key.
-- **A new key reaches the other gateway replicas only on their next key
-  sync.** The provisioning API mints it through Django's key service, which creates it through
-  one gateway base URL (`futureagi/agentcc/services/auth_bridge.py:120-127`,
-  `futureagi/agentcc/services/gateway_client.py:293-297`), so on one replica:
-  `POST /-/keys` adds it to that replica's own key store
-  (`GW:server/admin_keys.go:99`, `GW:auth/keystore.go:333-366`), and a replica
-  authenticates only from its own store. Each other replica loads
-  the key on its next key sync, which pulls `/agentcc/api-keys/bulk/` every
-  `control_plane.sync_interval` (`GW:auth/sync.go:28`,
-  `agentcc-gateway/cmd/agentcc/main.go:627`): 60 s in docker-compose and Helm
-  (`deploy/env-reference.toml:1524-1527`). At the gateway's own default of 0
-  there is no periodic sync at all (`GW:tenant/spend_sync.go:92-94`), so more
-  than one replica needs an interval set. Creation is not broadcast;
-  revocation is, over Redis, to every replica at once
-  (`GW:server/admin_keys.go:212-216`, `GW:redisstate/revocation.go:11-16`).
-  Until a replica has synced, its key gate answers the new key with 401
-  `invalid_api_key` (section 4.2). A sync that fails, while the app is down,
-  leaves a replica's keys as they were, so the window below is a bound EE
-  keeps, not a promise the gateway makes. `check.sh` fails if key creation
-  starts being broadcast, so this section is revisited then.
+- **A new key reaches the other gateway replicas through Redis, or else on
+  their next key sync.** The provisioning API mints it through Django's key
+  service, which creates it through one gateway base URL
+  (`futureagi/agentcc/services/auth_bridge.py` `provision_key`,
+  `futureagi/agentcc/services/gateway_client.py` `create_key`): `POST /-/keys`
+  adds it to that replica's own key store (`GW:server/admin_keys.go:287`). A
+  gateway with Redis also saves the key's hash and settings there, never the raw
+  key, for at most 15 minutes (`GW:server/admin_keys.go:310`,
+  `GW:redisstate/shared_keys.go`), and a replica that does not hold a key looks
+  for that copy first (`GW:auth/keystore.go:591`). Without
+  Redis, or when the copy cannot be saved or read, another replica loads the key
+  on its next key sync, which pulls `/agentcc/api-keys/bulk/` every
+  `control_plane.sync_interval` (`GW:auth/sync.go:75`,
+  `agentcc-gateway/cmd/agentcc/main.go:878`): 60 s in docker-compose and Helm
+  (`deploy/env-reference.toml:3057`), and with a control plane set never more
+  than 60 s, also when the setting is 0 or unset (`GW:config/config.go:2037`).
+  Creation is not broadcast; revocation is, over Redis, to every replica at once
+  (`GW:server/admin_keys.go:516-538`, `GW:redisstate/revocation.go:55`). Until
+  a replica has the key, its key gate answers it with 401 `invalid_api_key`, or
+  with 503 `gateway_starting` while it is starting (section 4.2). A sync that
+  fails, while the app is down, leaves a replica's keys as they were, so the
+  window below is a bound EE keeps, not a promise the gateway makes. `check.sh`
+  fails if key creation starts being broadcast or stops saving that copy, so
+  this section is revisited then.
 - **A replica that starts knows no synced key until its startup sync has
   loaded them.** A rollout, a scale-out or a restart starts a replica that
   serves only its `config.yaml` keys until its startup sync has loaded the
   keys from the app (`GW:tenant/startup_sync.go:27-31`). That sync runs in a
   goroutine started before the server
-  (`agentcc-gateway/cmd/agentcc/main.go:627,671`) and retries from 2 s,
+  (`agentcc-gateway/cmd/agentcc/main.go:878,941`) and retries from 2 s,
   doubling to 30 s, for as long as the app does not answer, which on a first
   boot can be minutes of migrations (`startup_sync.go:13-21`). Helm and
   docker-compose turn it on (`deploy/helm/futureagi/templates/_env.tpl:412`,
   `docker-compose.yml:220`); without it, a replica loads keys only at its
   first periodic sync, one interval after it starts (`startup_sync.go:129-133`,
   `GW:tenant/spend_sync.go:103-113`).
+  Until its first key list is applied, and for at most 5 minutes from its
+  start, a replica answers a key it does not hold with 503 `gateway_starting`
+  instead of 401 (`GW:auth/key_sync_state.go:150`, `GW:middleware/auth.go:166`),
+  except where MCP client sign-in handles the endpoint (section 4.2).
   A gateway whose control plane syncs keys answers `/readyz` 503
   ("waiting for the first key sync from the control plane") until its key
   store has loaded a key list from the app, or the app reports that it has no
@@ -148,17 +156,17 @@ Two different credentials meet here, and they are not interchangeable.
   `agentcc-gateway/internal/auth/keystore.go` `KeyListLoaded`). Behind Helm's
   readiness probe, a new pod takes no traffic before it knows the app's keys.
   `check.sh` fails when readiness stops waiting for that sync. EE's rule
-  (section 4.2) does not rely on it: a key minted after a replica's last sync
-  is still unknown there until its next one, and not every deployment routes
-  by `/readyz`.
+  (section 4.2) does not rely on it: without the shared copy above, a key minted
+  after a replica's last sync is unknown there until its next one, and not every
+  deployment routes by `/readyz`.
 - **The window.** Two sync intervals: an EE setting, because EE cannot read
-  the gateway's configuration, 120 s by default (twice the 60 s interval). An
-  operator who raises `control_plane.sync_interval` raises EE's setting with
-  it, to at least twice the interval. Two windows apply to a key. Its
+  the gateway's configuration, 120 s by default (twice the 60 s interval, the
+  longest a gateway with a control plane uses). Two windows apply to a key. Its
   **minting window** runs from when EE minted it. Its **401 window** runs from
   the first key-gate 401 for it since a request with it last succeeded: a
-  replica that has just started refuses a long-current key (above), which the
-  minting window alone would miss. While either is open, the key gate's 401
+  starting replica can still refuse a long-current key (above: after 5 minutes
+  without a key list, or where MCP client sign-in handles the endpoint), which
+  the minting window alone would miss. While either is open, the key gate's 401
   for the current key is transient (section 4.2). A change's window runs from
   an ensure that created a virtual server or changed its `servers` or
   `agent_key_id`; inside it, a replica that has not read the change answers
@@ -239,11 +247,12 @@ server. Ensure answers 200 only once the gateway accepted the virtual server
    `agent_key_invalid`.
    An authenticated gateway key can carry a person identity: the MCP key
    principal copies UserID from the key store. The key store supplies it only
-   for control-plane-issued (sync) or verified delegated keys whose reserved
+   for control-plane-issued keys (synced, or a short-lived `ephemeral` run key
+   made through the admin API) or verified delegated keys whose reserved
    user_id is a canonical UUID. Config seeds and keys with absent, malformed or
    untrusted user_id carry no user identity; a caller header or an owner label
    does not establish one.
-   (`GW:mcp/principal.go:120-137`; `GW:auth/keystore.go:325-353`).
+   (`GW:mcp/principal.go:140`; `GW:auth/keystore.go:479`).
    These identity rules do not change provisioning-key eligibility. Ensure
    refuses, with 400 `agent_key_invalid`:
 
@@ -251,30 +260,31 @@ server. Ensure answers 200 only once the gateway accepted the virtual server
      records the workspace it minted a key for, and refuses the key for any
      other (fixture `provision/error-agent-key-other-workspace.response.json`).
      Access lists match keys, agents and users, with no workspace dimension
-     for keys (`GW:mcp/vserver/access.go:11-28`), so a key that two
+     for keys (`GW:mcp/vserver/access.go:17-36`), so a key that two
      workspaces' virtual servers both named could address both, and only EE's
      routing would keep the workspaces apart.
    - **A key the provisioning API did not mint**, such as one an admin made in the console:
      EE's credential can revoke only the keys it minted (section 3.7), so
      ensure binds no other.
-   - **A legacy id**, `key_<n>`. Static config keys get one
-     (`GW:auth/keystore.go:196-197`), and gateways before random key ids
-     reissued ids after a restart
-     (`futureagi/agentcc/services/auth_bridge.py:88-98`), so an access list
-     could come to name another key. The provisioning API never mints one.
+   - **A legacy id**, `key_<n>`. Gateways before random key ids reissued such
+     ids after a restart (`futureagi/agentcc/services/auth_bridge.py`), so an
+     access list could come to name another key. A static config key's id is
+     `cfg_<n>` (`GW:auth/keystore.go:344`). The provisioning API never mints
+     either form.
 
    **IP rules.** The key gate checks the caller's address before the MCP layer
    sees the call (section 5.3): the gateway's `ip_acl`, the org's `ip_acl`
    (also with the gateway-wide rule off, on a gateway that receives org
    configs and resolves client IPs: `agentcc-gateway/internal/server/keygate_ipacl.go`
    `keyGateIPACL`) and the key's `allowed_ips`
-   (`GW:middleware/auth.go:56-63,81-86`, `GW:plugins/ipacl/ipacl.go:82-101`).
+   (`GW:middleware/auth.go:131,217`, `GW:plugins/ipacl/ipacl.go:91`).
    The provisioning API mints the agent key with no `allowed_ips` (section 3.7), and the org's
-   `ip_acl` must admit hosted EE's egress addresses. Only a static
-   config key carries `allowed_ips` at the gateway; Django's `allowed_ips`
-   setting is not applied to a synced key (`GW:auth/keystore.go:215,550-560`;
-   `GW:middleware/clientip.go:128-129`), so today EE meets the 403 only from an
-   `ip_acl`.
+   `ip_acl` must admit hosted EE's egress addresses. A synced key carries the
+   `allowed_ips` Django holds for it
+   (`futureagi/agentcc/services/auth_bridge.py` `gateway_key_payload`,
+   `GW:auth/keystore.go:1360`), so a list added to the agent key in the console
+   must admit those addresses too: EE meets the 403 from an `ip_acl` or from
+   such a list.
 
 4. **Names stay safe for EE.** The virtual server uses `naming: prefixed` and
    no `overrides.*.name`. A flat or overridden name keeps whatever first
@@ -285,7 +295,7 @@ server. Ensure answers 200 only once the gateway accepted the virtual server
    `approval.require: none` and no deny rule of its own; an update never
    resets what an admin set since (rule 1).
 6. **Access.** In agent mode, `access.keys = [agent_key_id]`, so every other
-   key gets the same 404 (`GW:mcp/vserver/access.go:20-28`). Today's gateway
+   key gets the same 404 (`GW:mcp/vserver/access.go:28-36`). Today's gateway
    access rules have no workspace or membership dimension. User-mode
    compatibility requires workspace-aware authorization: admission of an OAuth
    principal requires FutureAGI's live membership to confirm that the person
@@ -310,7 +320,7 @@ server. Ensure answers 200 only once the gateway accepted the virtual server
    stands, and EE calls ensure again with backoff, which pushes it again
    (rule 1). A 200 means only that one gateway replica has the virtual
    server: the others read it on their next sync, every 60 s by default
-   (`control_plane.sync_interval`, `deploy/env-reference.toml:1524-1527`). So
+   (`control_plane.sync_interval`, `deploy/env-reference.toml:3057`). So
    inside the change's window (section 3.1), a replica may answer the virtual
    server's 404, on any request, `initialize` included (which then opens no
    session), and section 5.3 retries it.
@@ -490,7 +500,10 @@ gateway drops them only at its next key sync); rotating it revokes no key.
 
 - **Scope.** It may call the virtual servers (the gateway's MCP endpoint and
   everything under it) and the model endpoints `POST /v1/chat/completions`,
-  `POST /v1/embeddings` and `POST /v1/responses`, and nothing else. Any other
+  `POST /v1/embeddings` and `POST /v1/responses`. The gateway's `models` scope
+  also admits `POST /v1/messages` and `POST /v1/messages/count_tokens`, which
+  answer an error in Anthropic's shape and which this contract does not have EE
+  use (section 8, item 12). The key may call nothing else. Any other
   gateway route, key-gated or not (`/v1/models`, the admin routes, the
   Gemini routes under `/v1beta` with `x-goog-api-key` or `?key=`), answers 403
   `key_scope_denied` before a handler runs (fixture
@@ -563,10 +576,9 @@ gateway drops them only at its next key sync); rotating it revokes no key.
   days before expiry leaves room for a gateway outage. An old key left live
   counts against the cap until it is revoked or expires. An admin cannot
   remove an agent key's expiry or move it later in the console. Django holds
-  the expiry; the gateway enforces it from its next key sync (60 s by
-  default), which carries the expiry and drops a key past it, because the
-  gateway's key create takes no expiry. With key sync off the gateway never
-  learns it. Legacy agent keys receive an expiry 90 days from their mint through
+  the expiry; the gateway takes it with the key's create, refuses the key once
+  it passes (`GW:server/admin_keys.go:287`), and gets it again with every key
+  sync. Legacy agent keys receive an expiry 90 days from their mint through
   the expiry migration.
 - **Audit.** Every mint, rotation (an ensure that moves a virtual server to
   another key), cap refusal, scope refusal and budget refusal is in the org's
@@ -645,11 +657,12 @@ The model-path error object is `{"error": {message,
 type: "authentication_error", param: null, code: "invalid_api_key"}}`,
 not JSON-RPC (`GW:middleware/auth.go:119-152`; fixture
 `protocol/401-invalid-api-key.json`). Unknown includes a key the
-answering replica has not loaded yet: one minted since its last key sync, or
-any synced key on a replica that has just started and is waiting for its
-startup sync (section 3.1). With request auth off or the MCP client sign-in handoff enabled as above,
+answering replica has not loaded yet: one minted since its last key sync that
+it cannot read from Redis, or any synced key on a replica that has run 5
+minutes without loading a key list (section 3.1). With request auth off or the MCP client sign-in handoff enabled as above,
 the MCP layer answers refused keys with JSON-RPC -32001 and `data.code`
-`invalid_api_key` or `key_expired` (`GW:mcp/principal.go:27-38`), and EE handles that the same way.
+`invalid_api_key` or `key_expired` (`GW:mcp/principal.go:27-38`; an expired key
+is answered `invalid_api_key`), and EE handles that the same way.
 EE handles this 401 in order:
 
 1. **A key that is no longer current.** If the key EE sent is not the
@@ -671,8 +684,8 @@ EE handles this 401 in order:
      gateway as unavailable, not as refused; EE keeps backing off and
      retrying, and asks ensure again once per window. If ensure has answered
      200 for a whole window and the 401 goes on, a replica is not loading keys
-     at all (for example, more than one replica at `control_plane.sync_interval`
-     0, section 3.1): EE also flags the connection for an admin, still as the
+     at all (for example, one whose key syncs keep failing, section 3.1): EE
+     also flags the connection for an admin, still as the
      gateway unavailable and never as Refused, and keeps retrying once per
      window.
    - No answer, or a 5xx (`gateway_sync_failed` included): the app is down,
@@ -700,6 +713,15 @@ inside the windows and an ensure response before reporting a refusal.
 An address the IP rules refuse gets the same gate's 403, `{"error": {...,
 type: "permission_error", code: "permission_denied"}}` (fixture
 `protocol/403-ip-not-allowed.json`; section 3.3, rule 3).
+
+The gate answers 503 when it cannot judge a key yet: `gateway_starting` with
+`Retry-After: 5` while a replica is starting (section 3.1), and
+`auth_store_unavailable` with `Retry-After: 1` when the key's revocation state
+cannot be read (`GW:middleware/auth_errors.go` `ErrGatewayStarting`,
+`ErrAuthStoreUnavailable`). The MCP layer answers the second as JSON-RPC -32603
+with `data.code` `auth_store_unavailable`, not as a 401
+(`GW:mcp/principal.go:189`). Both are transient: EE may retry with the same key
+after that time or fail the call, and neither makes a connection Refused.
 
 ### 4.3 User mode
 
@@ -858,18 +880,18 @@ These additional codes are outside the typed-result list above. EE treats each a
 tool call unless its row says otherwise, and never retries a gateway refusal
 it cannot clear.
 
-| Code                                                                                                                      | Component                    | EE handling                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
-| ------------------------------------------------------------------------------------------------------------------------- | ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `tool_denied`                                                                                                             | access rules                 | Final: a gateway rule refused this caller (`metadata.rule`). Show that the organization's gateway policy blocked it. A tool an access rule denies is also left out of `tools/list` (`GW:mcp/hook_list_filter.go:29`), so EE, which calls only tools it discovered, meets this when a rule changed after its discovery                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
-| `tool_quarantined`                                                                                                        | tool-definition review       | The tool's definition changed and an admin must approve it. Do not retry                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
-| `invalid_arguments`                                                                                                       | argument validation          | Return the errors to the model                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
-| `approval_mismatch`                                                                                                       | approvals                    | The arguments changed after the approval; ask again                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
-| `tool_call_depth_exceeded`, `agent_run_stopped`                                                                           | tool budgets and rate limits | Stop the run                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| Code                                                                                                                      | Component                    | EE handling                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| ------------------------------------------------------------------------------------------------------------------------- | ---------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `tool_denied`                                                                                                             | access rules                 | Final: a gateway rule refused this caller (`metadata.rule`). Show that the organization's gateway policy blocked it. A tool an access rule denies is also left out of `tools/list` (`GW:mcp/hook_list_filter.go:29`), so EE, which calls only tools it discovered, meets this when a rule changed after its discovery                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| `tool_quarantined`                                                                                                        | tool-definition review       | The tool's definition changed and an admin must approve it. Do not retry                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| `invalid_arguments`                                                                                                       | argument validation          | Return the errors to the model                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| `approval_mismatch`                                                                                                       | approvals                    | The arguments changed after the approval; ask again                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| `tool_call_depth_exceeded`, `agent_run_stopped`                                                                           | tool budgets and rate limits | Stop the run                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | `agent_envelope_exceeded`, `agent_run_paused`                                                                             | run envelope                 | Do not automatically retry the refused call. This refusal did not create an approval, and the Approvals page cannot release the run. An Owner or Admin can resume a paused run in Gateway > MCP > Tool calls, or with `POST /agentcc/mcp/runs/<run scope>/resume/`; resume reopens the run with a fresh tool-call allowance and does not clear its model or tool budgets. `agent_run_paused` carries no `approve_url`; if an older gateway sends one, ignore it. Or, if the limit is above zero, start a new run with a fresh budget scope, or a fresh run ID if no budget scope is sent. A runtime token must be reissued for a fresh effective scope. An Owner or Admin can also raise `routing.agents.envelopes.defaults.max_calls` in Gateway > Settings > Run guard in the Console, or through the org-config API. Once the gateway applies a limit above the run's counted calls, later calls in the same run can be admitted |
-| `managed_tools_disabled`, `managed_tool_over_cap`, `managed_spend_velocity`, `managed_spend_paused`, `key_limit_exceeded` | managed billing              | A failed tool call                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
-| `tool_call_blocked`, `tool_result_blocked`                                                                                | guardrails                   | A guardrail refused the arguments or the result                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
-| `upstream_error`                                                                                                          | upstream transport           | The vendor failed (`metadata.attribution`); `executed` may be true                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
-| `policy_unavailable`                                                                                                      | policy lookup                | Retry later                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| `managed_tools_disabled`, `managed_tool_over_cap`, `managed_spend_velocity`, `managed_spend_paused`, `key_limit_exceeded` | managed billing              | A failed tool call                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| `tool_call_blocked`, `tool_result_blocked`                                                                                | guardrails                   | A guardrail refused the arguments or the result                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| `upstream_error`                                                                                                          | upstream transport           | The vendor failed (`metadata.attribution`); `executed` may be true. With `gateway`, the gateway could not take the answer; the vendor may have done the work                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| `policy_unavailable`                                                                                                      | policy lookup                | Retry later                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 
 Every run-guard refusal (`agent_run_stopped`, `agent_envelope_exceeded`, `agent_run_paused`) has error type `payment_required`, including a paused run, which used to be `permission_error`.
 
@@ -877,9 +899,9 @@ Every run-guard refusal (`agent_run_stopped`, `agent_envelope_exceeded`, `agent_
 
 | HTTP | Body                                                                                                                                                                                                                                                       | Meaning                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        | EE handling                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | ---- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| 401  | The model path's error object `{"error": {message, type: "authentication_error", param: null, code: "invalid_api_key", metadata: {reason}}}`, not JSON-RPC; header `WWW-Authenticate: Bearer realm="agentcc-gateway"`                                      | The gateway's key gate, with request auth on and MCP client sign-in disabled (section 4.2): no key, or one it does not know or that was revoked or has expired (`GW:auth/keystore.go:152-154`) (`GW:middleware/auth.go:69-79`, `GW:models/errors.go:64-66,125-126`). A key the answering replica has not loaded yet is one it does not know: one minted since its last key sync, or any synced key on a replica that has just started and whose startup sync has not loaded keys (section 3.1) | Agent mode, in order (section 4.2): a key that is no longer the workspace's current key, rebuild the client from the current key and retry; while the key's minting window or its 401 window is open (section 3.1), back off and retry; after them, call ensure with the current `agent_key_id`, whose answer decides: 400 `agent_key_invalid`, Refused; 200, no answer or a 5xx, show the gateway as unavailable and keep backing off (after a whole window of 200s, also flag it for an admin); any other error, an admin is needed. This 401 alone never makes a connection Refused                                                                                                                                                                                                                 |
+| 401  | The model path's error object `{"error": {message, type: "authentication_error", param: null, code: "invalid_api_key", metadata: {reason}}}`, not JSON-RPC; header `WWW-Authenticate: Bearer realm="agentcc-gateway"`                                      | The gateway's key gate, with request auth on and MCP client sign-in disabled (section 4.2): no key, or one it does not know or that was revoked or has expired (`GW:auth/keystore.go:152-154`) (`GW:middleware/auth.go:69-79`, `GW:models/errors.go:64-66,125-126`). A key the answering replica has not loaded yet is one it does not know: one minted since its last key sync, and not read from Redis, or any synced key on a replica that has run 5 minutes with no key list (section 3.1) | Agent mode, in order (section 4.2): a key that is no longer the workspace's current key, rebuild the client from the current key and retry; while the key's minting window or its 401 window is open (section 3.1), back off and retry; after them, call ensure with the current `agent_key_id`, whose answer decides: 400 `agent_key_invalid`, Refused; 200, no answer or a 5xx, show the gateway as unavailable and keep backing off (after a whole window of 200s, also flag it for an admin); any other error, an admin is needed. This 401 alone never makes a connection Refused                                                                                                                                                                                                                 |
 | 401  | JSON-RPC -32001, `id` null, `data.code` one of `missing_credentials`, `invalid_api_key`, `key_expired`, `ip_not_allowed`, `invalid_token`; header `WWW-Authenticate: Bearer realm="agentcc-gateway"`, with `resource_metadata` for OAuth resource metadata | The MCP layer's own check, for a credential the key gate let through (`GW:mcp/principal.go:24-33,258-275`; `GW:mcp/http_auth.go:53`). With MCP enabled and both `mcp.client_oauth_enabled` and `mcp.oauth.enabled` true, the key gate forwards missing or unrecognized credentials to MCP authentication; with sign-in disabled and request auth on, the gate refuses them first (sections 4.2 and 4.3)                                                                                        | User mode: refresh once (section 4.3). Agent mode, with request auth off or the MCP client sign-in handoff enabled as in section 4.2, `invalid_api_key` or `key_expired`: as the key gate's 401 above (section 4.2)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
-| 403  | The model path's error object `{"error": {message, type: "permission_error", param: null, code: "permission_denied"}}`, not JSON-RPC; no `WWW-Authenticate`                                                                                                | The key gate's IP rules refuse the caller's address: the gateway's `ip_acl`, the org's `ip_acl` (including when the gateway-wide rule is off; section 3.3) or the key's `allowed_ips` (`GW:middleware/auth.go:56-63,81-86`, `GW:plugins/ipacl/ipacl.go:82-101`; section 3.3, rule 3)                                                                                                                                                                                                           | Show that the organization's IP rules block hosted EE, and ask an admin to admit EE's egress addresses. Do not retry                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| 403  | The model path's error object `{"error": {message, type: "permission_error", param: null, code: "permission_denied"}}`, not JSON-RPC; no `WWW-Authenticate`                                                                                                | The key gate's IP rules refuse the caller's address: the gateway's `ip_acl`, the org's `ip_acl` (including when the gateway-wide rule is off; section 3.3) or the key's `allowed_ips` (`GW:middleware/auth.go:131,217`, `GW:plugins/ipacl/ipacl.go:91`; section 3.3, rule 3)                                                                                                                                                                                                                   | Show that the organization's IP rules block hosted EE, and ask an admin to admit EE's egress addresses. Do not retry                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | 403  | The model path's error object `{"error": {message, type: "permission_error", param: null, code: "key_scope_denied"}}`, not JSON-RPC; no `WWW-Authenticate`                                                                                                 | the agent key on a route outside its scope (section 3.7; fixture `protocol/403-key-scope-denied.json`)                                                                                                                                                                                                                                                                                                                                                                                         | A defect in EE: it sent the agent key where it may not go (section 8, item 12). Do not retry; fix the caller                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | 402  | `gateway_key_budget_error`: the model path's error object in error-402-v1's shape, though not in its code list: `code: "agent_key_budget_exhausted"`, `metadata.limit_source: "agentcc_key_limit"`, `scope: "key:<agent_key_id>"`, `resets_at`             | a model call once the key's budget for the period is spent (section 3.7; fixture `protocol/402-agent-key-budget-exhausted.json`)                                                                                                                                                                                                                                                                                                                                                               | Fail the call, show the workspace's agent budget as spent until `resets_at`, and ask an admin to raise it. Never mint another key to get around it                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 | 403  | `insufficient_scope`                                                                                                                                                                                                                                       | The token lacks a scope                                                                                                                                                                                                                                                                                                                                                                                                                                                                        | Authorize again with the scope                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
@@ -887,6 +909,8 @@ Every run-guard refusal (`agent_run_stopped`, `agent_envelope_exceeded`, `agent_
 | 404  | JSON-RPC -32600, `virtual server not found`, no `data`                                                                                                                                                                                                     | The replica that answered has no such virtual server for this caller (`GW:mcp/hook_vserver.go:74-77`). It can come on any request, `initialize` included, which then opens no session (`GW:mcp/hook_vserver.go`, refuseUnservedVirtualServer). Inside a change's window (section 3.1) it can be a replica that has not read the change (a new virtual server, rule 9, or a rotation's new key), and after a rotation, a client still on the old key (section 3.1, step 5)                      | In order. Agent mode: if the client's key is not the workspace's current key, rebuild the client from the current key and retry. Otherwise call ensure again, in agent mode with the workspace's current `agent_key_id` from EE's store and never the key the client was built with (rule 1), and read its answer as section 4.2 does: 400 `agent_key_invalid`, Refused; no answer or a 5xx, the app is down, so show the gateway as unavailable and keep backing off; 200, initialize again and retry, with backoff, for up to one window (2 minutes by default) from the first such 404, or until the change's window ends if that is later. If ensure keeps answering 200 and the 404 persists, mark the connection as needing an admin to reconnect it, and stop. Never detach on it (section 3.4) |
 | 404  | The model path's error object `{"error": {message: "Unknown endpoint: <path>.", type: "not_found", param: null, code: "not_found"}}`, not JSON-RPC                                                                                                         | That gateway does not serve its MCP endpoint: with `mcp.enabled` off, no MCP route is registered and the key gate does not cover the path, so the router answers whatever the key (`GW:server/routes_mcp.go:73-77`, `GW:server/router.go:165`; fixture `protocol/404-mcp-not-served.json`). MCP availability depends on the deployment configuration                                                                                                                                           | Fail the call and show that the gateway's MCP endpoint is not available. Never call ensure or detach for it, and do not retry                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | 503  | JSON-RPC -32603, `session store unavailable`                                                                                                                                                                                                               | The gateway could not read or write its session store (`GW:mcp/method_initialize.go:162-167`)                                                                                                                                                                                                                                                                                                                                                                                                  | Retry the same request on the same session after a short wait                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| 503  | The model path's error object, `type: "server_error"`, `code: "gateway_starting"` or `"auth_store_unavailable"`, with `Retry-After`                                                                                                                        | The key gate cannot judge the key yet: the replica is starting (section 3.1), or the key's revocation state cannot be read (`GW:middleware/auth_errors.go`)                                                                                                                                                                                                                                                                                                                                    | Transient: retry with the same key after `Retry-After`, or fail the call. Never mark the connection Refused for it                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| 503  | JSON-RPC -32603, `data.code` `auth_store_unavailable`, with `Retry-After`                                                                                                                                                                                  | The MCP layer could not read the key's revocation state (`GW:mcp/principal.go:189`)                                                                                                                                                                                                                                                                                                                                                                                                            | As for the key gate's 503                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 
 **Telling the three 404s apart.** Only the body does: a JSON-RPC body with
 -32600 is the virtual server's, an empty body is the session's, and a
@@ -961,7 +985,7 @@ never bills a tool call separately on hosted. Customer-connected servers are
 11. **Mint a new agent key on its own after a revocation**, or bind a key the provisioning API
     did not mint for that workspace (sections 3.3, rule 3, and 4.2).
 12. **Send an agent key anywhere but the virtual servers and the three model
-    endpoints** (section 3.7): every other route answers 403
+    endpoints** (section 3.7): every route outside the key's scope answers 403
     `key_scope_denied`, which is a defect in EE, not a state to retry.
 13. **Mint a new agent key to get around a spent budget or the cap**
     (section 3.7). A rotation mints one new key and revokes the old one.
@@ -1010,9 +1034,10 @@ It:
 - checks that the gateway and Django code the fixtures copy still says the
   same thing: the `_meta` keys, the field names, the name rule, the 401 and
   404 shapes, the key and tool-call id formats, how keys reach the replicas (a
-  new key is not broadcast, a revocation is, and a starting replica is not
-  ready before its startup sync has loaded keys), how Django's key service
-  mints and revokes, and the error envelope;
+  new key is saved to the shared store and not broadcast, a revocation is
+  broadcast, and a starting replica is not ready before its startup sync has
+  loaded keys), how Django's key service mints and revokes, and the error
+  envelope;
 - compares section 5.1 with the pinned reference names;
 - runs the repository's `secrets-lint.sh` over the fixtures and this page.
 
@@ -1027,7 +1052,7 @@ package, which must then agree with the bundled validator on every fixture.
 **Pinning.** Consumers pin the public contract by version and set digest.
 
 <!-- prettier-ignore -->
-Contract: `omega-ee-attach/v1`. Set digest: `sha256:84caf76e2a9a5b803bdd4903fe69460bf9d4973c3218c8691b609acf7bb9836e`
+Contract: `omega-ee-attach/v1`. Set digest: `sha256:a7faa03e78bcc0f7ec1125905994c85126afc88c8d8597edb08ca8f0c254b687`
 (the sha256 of `SHA256SUMS`).
 
 The protocol fixtures match the gateway error helpers. The key gate uses
@@ -1086,7 +1111,18 @@ tightens what EE must send. Its inclusion in `v1` requires the only consumer
 to adopt idempotent minting before making calls under this gateway contract.
 Compatible EE and gateway builds must use the same mint protocol: deploy them together.
 An EE build without the required header gets 400 on every mint. This change
-moves the set digest from `sha256:2ddbacd0…d718d` to the one above.
+moved the set digest from `sha256:2ddbacd0…d718d` to `sha256:317a7cae…fd9a8`.
+
+The fourth change (2026-12): the 503 `feature_unavailable` answer every
+provisioning route gives while provisioning is off
+(`provision/error-unavailable.response.json`), and the key gate's 401 with its
+current message and `metadata.reason`. The other fixture edits are the two
+`tool_denied` fixtures, which follow the gateway's current message, the final
+period in the MCP-not-served 404 message, and the example agent key id. No
+field, status or code EE reads is removed or renamed, and EE sends nothing new. It
+moves the set digest from `sha256:317a7cae…fd9a8` to the one above. The digest
+`sha256:84caf76e…b9836e`, which this page named for a time, did not match the
+fixtures it was published with, so no consumer can pin it.
 
 ## 12. Integration requirements and constraints
 

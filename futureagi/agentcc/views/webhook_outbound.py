@@ -4,6 +4,7 @@ import json
 
 import requests as http_requests
 import structlog
+from django.db import IntegrityError
 from django.utils import timezone
 from rest_framework.decorators import action
 from rest_framework.permissions import SAFE_METHODS, IsAuthenticated
@@ -13,11 +14,13 @@ from accounts.permissions import RefusesSupportSession
 from agentcc.models.webhook import AgentccWebhook, AgentccWebhookEvent
 from agentcc.permissions import GatewaySettingsWritePermissionMixin
 from agentcc.serializers.webhook import (
+    WEBHOOK_NAME_TAKEN,
     AgentccWebhookEventSerializer,
     AgentccWebhookSerializer,
 )
 from agentcc.services.url_safety import (
     WEBHOOK_PRIVATE_URL_ERROR,
+    WEBHOOK_UNRESOLVABLE_URL_ERROR,
     build_ssrf_safe_session,
     ensure_public_http_url,
 )
@@ -28,7 +31,11 @@ from agentcc.services.webhook_credential_access import (
 from agentcc.services.webhook_credential_storage import (
     WebhookCredentialStorageError,
 )
-from agentcc.services.webhook_delivery import fixed_webhook_error
+from agentcc.services.webhook_delivery import (
+    fixed_webhook_error,
+    retry_webhook_event,
+    shown_delivery_error,
+)
 from tfc.utils.base_viewset import BaseModelViewSetMixinWithUserOrg
 from tfc.utils.general_methods import GeneralMethods
 
@@ -86,12 +93,17 @@ class AgentccWebhookViewSet(
         )
 
         try:
-            serializer = AgentccWebhookSerializer(data=request.data)
+            serializer = AgentccWebhookSerializer(
+                data=request.data, context={"organization": org}
+            )
             if not serializer.is_valid():
                 return self._gm.bad_request(serializer.errors)
 
             webhook = serializer.save(organization=org)
             return self._gm.success_response(AgentccWebhookSerializer(webhook).data)
+        except IntegrityError:
+            # Taken by another request since the check above.
+            return self._gm.bad_request({"name": [WEBHOOK_NAME_TAKEN]})
         except Exception as e:
             logger.exception("webhook_create_error", error=str(e))
             return self._gm.bad_request(str(e))
@@ -106,6 +118,8 @@ class AgentccWebhookViewSet(
                 return self._gm.bad_request(serializer.errors)
             webhook = serializer.save()
             return self._gm.success_response(AgentccWebhookSerializer(webhook).data)
+        except IntegrityError:
+            return self._gm.bad_request({"name": [WEBHOOK_NAME_TAKEN]})
         except Exception as e:
             logger.exception("webhook_update_error", error=str(e))
             return self._gm.bad_request(str(e))
@@ -169,8 +183,15 @@ class AgentccWebhookViewSet(
                 ).hexdigest()
                 headers["X-Agentcc-Signature"] = f"sha256={sig}"
 
-            ensure_public_http_url(instance.url, WEBHOOK_PRIVATE_URL_ERROR)
-            http = build_ssrf_safe_session(WEBHOOK_PRIVATE_URL_ERROR)
+            ensure_public_http_url(
+                instance.url,
+                WEBHOOK_PRIVATE_URL_ERROR,
+                unresolvable_message=WEBHOOK_UNRESOLVABLE_URL_ERROR,
+            )
+            http = build_ssrf_safe_session(
+                WEBHOOK_PRIVATE_URL_ERROR,
+                unresolvable_message=WEBHOOK_UNRESOLVABLE_URL_ERROR,
+            )
             try:
                 resp = http.post(
                     instance.url,
@@ -215,16 +236,16 @@ class AgentccWebhookViewSet(
                     {
                         "status_code": None,
                         "success": False,
-                        "error": fixed_err,
+                        "error": shown_delivery_error(fixed_err),
                     }
                 )
             finally:
                 http.close()
         except (ConnectionError, ValueError) as e:
-            return self._gm.bad_request(fixed_webhook_error(e))
+            return self._gm.bad_request(shown_delivery_error(fixed_webhook_error(e)))
         except Exception as e:
             logger.exception("webhook_test_error", error=str(e))
-            return self._gm.bad_request(fixed_webhook_error(e))
+            return self._gm.bad_request(shown_delivery_error(fixed_webhook_error(e)))
 
 
 class AgentccWebhookEventViewSet(
@@ -283,22 +304,8 @@ class AgentccWebhookEventViewSet(
         """Manually retry a failed webhook event delivery."""
         try:
             instance = self.get_object()
-            if instance.status == AgentccWebhookEvent.DELIVERED:
+            if not retry_webhook_event(instance):
                 return self._gm.bad_request("Event already delivered")
-
-            instance.status = AgentccWebhookEvent.PENDING
-            instance.attempts = 0
-            instance.next_retry_at = None
-            instance.last_error = ""
-            instance.save(
-                update_fields=[
-                    "status",
-                    "attempts",
-                    "next_retry_at",
-                    "last_error",
-                    "updated_at",
-                ]
-            )
 
             return self._gm.success_response(
                 AgentccWebhookEventSerializer(instance).data

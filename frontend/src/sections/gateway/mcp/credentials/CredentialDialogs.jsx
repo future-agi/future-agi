@@ -43,6 +43,7 @@ function SecretField({ label, value, onChange, disabled = false }) {
   return (
     <TextField
       label={label}
+      required
       type="password"
       disabled={disabled}
       autoComplete="new-password"
@@ -120,6 +121,7 @@ export function AddCredentialDialog({
           <TextField
             select
             label="Server"
+            required
             disabled={!canEdit}
             size="small"
             value={form.serverId}
@@ -182,7 +184,9 @@ export function AddCredentialDialog({
         </DialogContent>
       )}
       <DialogActions>
-        <Button onClick={onClose}>Cancel</Button>
+        <Button variant="text" color="inherit" onClick={onClose}>
+          Cancel
+        </Button>
         <Button
           variant="contained"
           color="primary"
@@ -279,7 +283,9 @@ export function RotateCredentialDialog({ credential, onClose }) {
         </DialogContent>
       )}
       <DialogActions>
-        <Button onClick={onClose}>Cancel</Button>
+        <Button variant="text" color="inherit" onClick={onClose}>
+          Cancel
+        </Button>
         <Button
           variant="contained"
           color="primary"

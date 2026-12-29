@@ -4,17 +4,17 @@ import {
   benchmarkReleaseFromApi,
   upstreamUpdateFromApi,
 } from "src/api/harness/publicBenchmarks.adapters";
-import { environmentName } from "src/pages/dashboard/harness/harnessShared";
+import { environmentName } from "src/api/simulate-environments/harnessJob";
 import {
   SOURCE_LED_STAGES,
   buildStatusFor,
   envStatusFor,
-} from "src/sections/simulate/environments/helpers/harnessJobToRow";
+} from "src/api/simulate-environments/harnessJobToRow";
 import {
   AWAITING_USER_INPUT_STAGE,
   BUILD_STATUS,
   ENV_STATUS,
-} from "src/sections/simulate/environments/myEnvironments.constants";
+} from "src/api/simulate-environments/environmentStatus";
 
 /**
  * §6 environment-detail adapter.
@@ -218,11 +218,15 @@ export function harnessDetailToEnvironment(detail) {
             : BUILD_STATUS.BUILDING,
     awaitingApproval: resolvedStatus === ENV_STATUS.AWAITING_APPROVAL,
     contractReady: Boolean(contract),
-    tools: derivedWorld.tools,
-    rules: derivedWorld.rules,
+    // Once the contract is read its lists are authoritative, so an emptied one stays empty over the job poll's.
+    tools: contract ? tools || [] : undefined,
+    rules: contract ? rules || [] : undefined,
+    // The contract's own objective; `description` falls back to the overview's.
+    objective: contract?.one_liner ?? null,
     seed: derivedWorld.seed,
     evalPreset: contract?.chosen_evals || undefined,
     testSubject: overview.agent ?? null,
+    agentVersion: overview.agent_version ?? null,
     agentPolicy: overview.agent_policy ?? null,
     platform: {
       runTestId: overview.run?.run_test_id,

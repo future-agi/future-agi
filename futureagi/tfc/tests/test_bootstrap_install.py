@@ -252,6 +252,7 @@ def test_migrate_and_seed_order_and_prompt_label_hook(
     assert [name for name, _ in ran] == [
         "migrate",
         "seed_system_evals",
+        "seed_system_personas",
         "seed_ready_environments",
     ]
     assert ran[0][1] == {"interactive": False, "verbosity": 1}
@@ -288,6 +289,29 @@ def test_migrate_and_seed_reports_a_failed_ready_environments_seed(
     monkeypatch.setattr(command, "call", call)
 
     assert command.migrate_and_seed(lambda _: None) == ["seed_ready_environments"]
+
+
+def test_migrate_and_seed_stops_when_seed_system_personas_fails(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ran: list[str] = []
+
+    def call(name, log, **options):
+        ran.append(name)
+        if name == "seed_system_personas":
+            raise CommandError("0 of 5 system personas present")
+
+    monkeypatch.setattr(command, "call", call)
+
+    with pytest.raises(CommandError, match="0 of 5 system personas present"):
+        command.migrate_and_seed(lambda _: None)
+
+    assert ran == [
+        "createcachetable",
+        "migrate",
+        "seed_system_evals",
+        "seed_system_personas",
+    ]
 
 
 def test_ready_environments_refused_authorization_is_fatal(

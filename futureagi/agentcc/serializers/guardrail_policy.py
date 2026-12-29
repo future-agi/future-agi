@@ -8,11 +8,12 @@ from rest_framework import serializers
 
 from agentcc.guardrail_config_validation import (
     BUILTIN_CONFIG_NAMES,
-    bounded_go_pattern_error,
     builtin_config_error,
     can_redact,
     colliding_check_names,
     duplicate_check_identity,
+    go_pattern_error,
+    guardrails_empty_pattern_error,
     guardrails_remediation_error,
     is_pairs_list_config,
     mask_policy_check_secrets,
@@ -29,6 +30,7 @@ from agentcc.guardrail_settings import (
 from agentcc.models import AgentccAPIKey
 from agentcc.models.guardrail_policy import AgentccGuardrailPolicy
 from agentcc.services.api_key_scope import scope_api_keys_for_request
+from agentcc.services.guardrail_mistakes import guardrail_notes, new_check_error
 from agentcc.services.org_config_secrets import (
     OrgConfigTextRefused,
     refuse_control_characters,
@@ -73,7 +75,7 @@ def _blocklist_terms_error(config):
     if not _nonblank_strings(patterns):
         return "patterns must be an array of non-blank regex strings"
     for index, pattern in enumerate(patterns):
-        if reason := bounded_go_pattern_error(pattern):
+        if reason := go_pattern_error(pattern):
             return f"patterns[{index}]: {reason}"
     if not patterns and not words:
         return "words or patterns must hold at least one entry"
@@ -221,6 +223,11 @@ class AgentccGuardrailPolicySerializer(serializers.ModelSerializer):
         data["guardrail_remediation_error"] = guardrails_remediation_error(
             {"checks": data.get("checks")}, path="checks"
         )
+        # Read-only too: the rules and patterns with a mistake, and what comes of it.
+        data["guardrail_notes"] = guardrail_notes(
+            {"checks": data.get("checks")},
+            on_a_key=data.get("scope") == AgentccGuardrailPolicy.SCOPE_KEY,
+        )
         if "checks" in data:
             data["checks"] = mask_policy_check_secrets(data["checks"])
         return data
@@ -321,6 +328,7 @@ class AgentccGuardrailPolicySerializer(serializers.ModelSerializer):
         self._validate_stored_checks_before_running(attrs)
         self._validate_one_entry_per_global_check(attrs)
         if "checks" in attrs:
+            self._validate_submitted_patterns(attrs)
             self._validate_builtin_checks_before_running(attrs, attrs["checks"])
         if self.instance is not None and not ({"scope", "applied_keys"} & attrs.keys()):
             # A change that leaves scope and keys alone (Active, mode, checks)
@@ -340,6 +348,36 @@ class AgentccGuardrailPolicySerializer(serializers.ModelSerializer):
             )
         # Project policies are persisted but not evaluated by the gateway yet.
         return attrs
+
+    def _organization(self):
+        """Whose policy this is: the stored one's, else the one of the request."""
+        if self.instance is not None and self.instance.organization_id:
+            return self.instance.organization
+        return self.context.get("organization")
+
+    def _validate_submitted_patterns(self, attrs):
+        # Only checks this save sends: a stored empty pattern does not stop a
+        # rename or another change.
+        active = attrs.get(
+            "is_active", self.instance.is_active if self.instance else True
+        )
+        if not active or self._is_org_config_row():
+            return
+        section = {"checks": attrs["checks"]}
+        scope = attrs.get("scope", self.instance.scope if self.instance else None)
+        reason = guardrails_empty_pattern_error(section, "checks")
+        # A policy that the settings hold was judged with them, where it is known
+        # whether a push takes it along.
+        if not reason and not self.context.get("policy_in_settings"):
+            reason = new_check_error(
+                section,
+                self._organization(),
+                "checks",
+                on_a_key=scope == AgentccGuardrailPolicy.SCOPE_KEY,
+                was=self.instance.checks if self.instance else None,
+            )
+        if reason:
+            raise serializers.ValidationError({"checks": reason})
 
     def _validate_reserved_transition(self, attrs):
         instance = self.instance

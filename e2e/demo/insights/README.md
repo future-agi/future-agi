@@ -18,7 +18,7 @@ For a shorter run, choose `--project=walkthrough` or `--project=explore`. The in
 
 ## Evidence and limits
 
-- **Walkthrough** seeds two completed 14-day reports. The report statistics, comparison and saved explanations are calculated from the fixture’s sessions. The browser opens Observe → Insights, chooses the project on the Topics tab, compares prompts and checks the heatmap, map and examples. Check every session opens the Ask tab with the selected topic. The sample label opens the exact run in Reports. Project changes opens the weekly list and the saved explanation. Video starts after sign-in.
+- **Walkthrough** seeds two completed 14-day reports. The report statistics, comparison and saved explanations are calculated from the fixture’s sessions. The browser opens Observe → Insights, chooses the project on the Topics tab, compares prompts and checks the heatmap, map and examples. Check every session opens the Ask tab with the selected topic. The sample label opens the exact run in the Insights tab. Project changes opens the weekly list and the saved explanation. Video starts after sign-in.
 - **Explore** reconciles the time controls and CSV with PostgreSQL counts and covers the empty lens, field picker, search, daily trends, system theme and phone layouts.
 - **Filter** selects a real session through the Observe field picker, checks the server’s match against PostgreSQL, then checks the CSV, map and reset.
 - **Source traces** use the test collector when `E2E_INSIGHTS_TRACES=1`. The walkthrough checks each ClickHouse session ID against the saved sample. Without that option the report is still visible, while Ask has no corresponding Observe population.
@@ -91,7 +91,7 @@ The steps below write each command as `topics_fault <arguments>`; pass those arg
 
 1. Open the landing (Past 7D).
 2. Run `topics_fault changes --seconds 120 --project <id>`.
-3. Pick Past 14D, a period not opened in this tab. The table loads, and Worth your attention shows "Couldn't read what changed." with Retry instead of a lead card. A period read before keeps its cards silently.
+3. Pick Past 30D, a period not opened in this tab. The table loads, and Worth your attention shows "Couldn't read what changed." with Retry instead of a lead card. A period read before keeps its cards silently.
 4. Run `topics_fault --clear changes`, then click Retry. The lead card returns.
 
 **An Explore view that could not be drawn**

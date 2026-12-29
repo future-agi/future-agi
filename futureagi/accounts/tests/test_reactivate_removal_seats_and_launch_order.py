@@ -135,6 +135,8 @@ def test_reactivate_filters_workspace_seats_by_removal_timestamp():
         user_id="user-2",
         is_active=False,
         deleted=False,
+        removed_at=removal_ts,
+        created_at=removal_ts,
         updated_at=removal_ts,
         role="member",
         level=3,
@@ -145,8 +147,14 @@ def test_reactivate_filters_workspace_seats_by_removal_timestamp():
         user_id="admin-1",
         is_active=True,
         deleted=False,
+        created_at=removal_ts,
         level_or_legacy=8,
     )
+    lookup = MagicMock()
+    lookup.filter.return_value.order_by.return_value.first.return_value = (
+        target_membership
+    )
+    lookup.exists.return_value = False
     ws_qs = MagicMock()
     ws_qs.filter.return_value = ws_qs
     ws_qs.update.return_value = 1
@@ -162,8 +170,8 @@ def test_reactivate_filters_workspace_seats_by_removal_timestamp():
         patch.object(rbac_views, "_revocable_workspace_ids", return_value=None),
         patch.object(
             rbac_views.OrganizationMembership.all_objects,
-            "get",
-            return_value=target_membership,
+            "filter",
+            return_value=lookup,
         ),
         patch.object(
             rbac_views.OrganizationMembership.all_objects,

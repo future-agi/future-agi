@@ -29,6 +29,10 @@ from tracer.serializers.topics_map import (
     TopicMapQuerySerializer,
     TopicMapResponseSerializer,
 )
+from tracer.services.filter_principal_context import (
+    FilterPrincipalContextError,
+    bind_request_my_annotations_principal,
+)
 from tracer.services.topics.gate import topics_gated
 from tracer.services.topics.map_gate import map_gated
 from tracer.views._license import TopicsLicenseRequired
@@ -45,7 +49,6 @@ MAPPED_BUILTIN = ("want", "short", "feel")
 MAP_ONLY = "did"
 WINDOW_DAYS = 7
 FILTER_DAYS = 14
-FILTER_LIMIT = 50000
 UNMAPPED_LENS = "This grouping isn't on the map yet."
 
 
@@ -59,14 +62,20 @@ def _first_label(filters: list[dict]) -> str:
     return "this field"
 
 
-def _matching(project, config, filters: list[dict], end):
+def _matching(request, project, config, filters: list[dict], end):
     """(unit ids that match the filters, or None; a note when they could not
-    be resolved). No filters narrow nothing."""
+    be resolved). No filters narrow nothing. A "My annotations" filter is the
+    caller's own: left unbound it matches nothing, on a map drawn beside a
+    list it narrows to the caller's sessions."""
     if not filters:
         return None, None
     from tracer.services.instant_eval_rows import PopulationUnavailable
 
     note = f"Filter on {_first_label(filters)} isn't drawn on the map yet"
+    try:
+        filters = bind_request_my_annotations_principal(request, filters)
+    except FilterPrincipalContextError:
+        return None, note
     try:
         from tracer.services.topics import scope
     except ImportError:
@@ -83,7 +92,6 @@ def _matching(project, config, filters: list[dict], end):
             unit,
             filters,
             (end - timedelta(days=FILTER_DAYS), end),
-            limit=FILTER_LIMIT,
         )
     except unavailable:
         logger.info("topics_map_filters_unavailable", project_id=str(project.id))
@@ -124,7 +132,7 @@ class TopicMapView(TopicsLicenseRequired, APIView):
         end = data.get("end") or timezone.now()
         start = data.get("start") or end - timedelta(days=WINDOW_DAYS)
         unit_ids, filter_note = _matching(
-            project, config, data.get("filters") or [], end
+            request, project, config, data.get("filters") or [], end
         )
 
         from tracer.services.topics import map_read

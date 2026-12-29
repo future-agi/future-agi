@@ -3,7 +3,9 @@ package server
 import (
 	"encoding/json"
 	"net/http"
+	"slices"
 	"strings"
+	"time"
 
 	authpkg "github.com/futureagi/agentcc-gateway/internal/auth"
 	"github.com/futureagi/agentcc-gateway/internal/catalog"
@@ -21,7 +23,7 @@ import (
 // model, as before.
 func (h *Handlers) ListModels(w http.ResponseWriter, r *http.Request) {
 	if key, orgCfg, scoped := h.modelsScope(r); scoped {
-		writeModelList(w, h.mergeAccountPoolModels(r, h.orgModelObjects(key, orgCfg), key))
+		writeModelList(w, h.filterActiveModels(orgCfg, h.mergeAccountPoolModels(r, h.orgModelObjects(key, orgCfg), key)))
 		return
 	}
 
@@ -41,11 +43,50 @@ func (h *Handlers) ListModels(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	key := h.lookupHeaderKey(r)
+	orgCfg := h.orgConfigForKey(key)
 	enriched := h.unscopedModelObjects(r)
 
 	enriched = append(enriched, h.extraModelObjects(r, enriched)...)
-	enriched = h.mergeAccountPoolModels(r, enriched, h.lookupHeaderKey(r))
+	enriched = h.filterActiveModels(orgCfg, h.mergeAccountPoolModels(r, enriched, key))
 	writeModelList(w, enriched)
+}
+
+func (h *Handlers) orgConfigForKey(key *authpkg.APIKey) *tenant.OrgConfig {
+	if key == nil || h.tenantStore == nil {
+		return nil
+	}
+	orgID := key.Metadata["org_id"]
+	if orgID == "" {
+		return nil
+	}
+	return h.tenantStore.Get(orgID)
+}
+
+func (h *Handlers) deprecationNow() time.Time {
+	if h.catalog != nil {
+		return h.catalog.Now()
+	}
+	return time.Now()
+}
+
+func (h *Handlers) isModelShutDown(orgCfg *tenant.OrgConfig, providerID, model string) bool {
+	_, gone := h.endedModel(orgCfg, providerID, model)
+	return gone
+}
+
+func (h *Handlers) filterActiveModels(orgCfg *tenant.OrgConfig, list []models.EnrichedModelObject) []models.EnrichedModelObject {
+	if h.deprecations == nil || len(list) == 0 {
+		return list
+	}
+	out := make([]models.EnrichedModelObject, 0, len(list))
+	for _, m := range list {
+		if h.isModelShutDown(orgCfg, m.OwnedBy, m.ID) {
+			continue
+		}
+		out = append(out, m)
+	}
+	return out
 }
 
 func writeModelList(w http.ResponseWriter, data []models.EnrichedModelObject) {
@@ -87,6 +128,18 @@ func enrichModelObject(em *models.EnrichedModelObject, info *modeldb.ModelInfo) 
 	}
 }
 
+// enrichStatedFreePricing sets explicit $0 pricing on em when em has no
+// monetary pricing yet and db records the model as stated-free for
+// (model, provider, table).
+func enrichStatedFreePricing(em *models.EnrichedModelObject, db *modeldb.ModelDB, model, provider, table string) {
+	if em.Pricing != nil || db == nil {
+		return
+	}
+	if db.StatedFree(model, provider, table) {
+		em.Pricing = &models.ModelPricingAPI{}
+	}
+}
+
 // modelsScope reports whether the request's key is limited to its org's
 // providers, as the request path decides it (orgProvidersOnly, the same
 // decision capabilityRoutes.reachable makes), with the key and its org's
@@ -122,7 +175,9 @@ func (h *Handlers) unscopedModelObjects(r *http.Request) []models.EnrichedModelO
 	db := h.ModelDB()
 	quote := h.discoveryQuote(r)
 
+	var orgCfg *tenant.OrgConfig
 	if r != nil {
+		orgCfg = h.orgConfigForKey(h.lookupHeaderKey(r))
 		if scopedModels, ok := h.orgScopedModels(r, allModels); ok {
 			allModels = mergeModelObjects(allModels, scopedModels)
 		}
@@ -130,6 +185,15 @@ func (h *Handlers) unscopedModelObjects(r *http.Request) []models.EnrichedModelO
 
 	enriched := make([]models.EnrichedModelObject, 0, len(allModels))
 	for _, m := range allModels {
+		if h.isModelShutDown(orgCfg, m.OwnedBy, m.ID) {
+			// Another provider of the name can go on.
+			others := h.registry.ProvidersFor(m.ID)
+			i := slices.IndexFunc(others, func(id string) bool { return !h.isModelShutDown(orgCfg, id, m.ID) })
+			if i < 0 {
+				continue
+			}
+			m.OwnedBy = others[i]
+		}
 		em := models.EnrichedModelObject{
 			ID:      m.ID,
 			Object:  m.Object,
@@ -142,6 +206,7 @@ func (h *Handlers) unscopedModelObjects(r *http.Request) []models.EnrichedModelO
 			if info, ok := db.Get(key); ok {
 				enrichModelObject(&em, db.WithSourcedPricing(info, key, m.ID, m.OwnedBy, table))
 			}
+			enrichStatedFreePricing(&em, db, m.ID, m.OwnedBy, table)
 		}
 		enriched = append(enriched, em)
 	}
@@ -199,7 +264,6 @@ func (h *Handlers) orgModelObjectsForID(orgID string, key *authpkg.APIKey, orgCf
 				if seen[displayID] {
 					continue
 				}
-				seen[displayID] = true
 				owner := providerID
 				// A prefixed model like "anthropic/claude-sonnet-5-5" routes to
 				// the servable org provider whose prefix matches and lists it.
@@ -218,14 +282,19 @@ func (h *Handlers) orgModelObjectsForID(orgID string, key *authpkg.APIKey, orgCf
 						}
 					}
 				}
+				if h.isModelShutDown(orgCfg, owner, m) {
+					continue
+				}
+				seen[displayID] = true
 				em := models.EnrichedModelObject{ID: displayID, Object: "model", OwnedBy: owner}
 				var base *modeldb.ModelInfo
+				var table string
 				if db != nil {
 					lookupOrgID := orgID
 					if lookupOrgID == "" && key != nil {
 						lookupOrgID = key.Metadata["org_id"]
 					}
-					table := h.priceTableName(lookupOrgID, owner)
+					table = h.priceTableName(lookupOrgID, owner)
 					priceKey := db.PriceKey(m, owner, table)
 					if table != "" {
 						base, _ = db.Get(priceKey)
@@ -239,6 +308,7 @@ func (h *Handlers) orgModelObjectsForID(orgID string, key *authpkg.APIKey, orgCf
 				if info, _ := orgdb.Info(orgCfg, owner, m, base, true); info != nil {
 					enrichModelObject(&em, info)
 				}
+				enrichStatedFreePricing(&em, db, m, owner, table)
 				out = append(out, em)
 			}
 		}
@@ -366,7 +436,7 @@ func (h *Handlers) GetModel(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if key, orgCfg, scoped := h.modelsScope(r); scoped {
-		orgModels := h.mergeAccountPoolModels(r, h.orgModelObjects(key, orgCfg), key)
+		orgModels := h.filterActiveModels(orgCfg, h.mergeAccountPoolModels(r, h.orgModelObjects(key, orgCfg), key))
 		for _, m := range orgModels {
 			if m.ID == modelID {
 				w.Header().Set("Content-Type", "application/json")
@@ -387,9 +457,19 @@ func (h *Handlers) GetModel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	orgCfg := h.orgConfigForKey(h.lookupHeaderKey(r))
 	allModels := h.registry.ListAllModels()
 	if scopedModels, ok := h.orgScopedModels(r, allModels); ok {
 		allModels = mergeModelObjects(allModels, scopedModels)
+	}
+	if h.deprecations != nil {
+		active := make([]models.ModelObject, 0, len(allModels))
+		for _, m := range allModels {
+			if !h.isModelShutDown(orgCfg, m.OwnedBy, m.ID) {
+				active = append(active, m)
+			}
+		}
+		allModels = active
 	}
 	db := h.ModelDB()
 	quote := h.discoveryQuote(r)
@@ -406,6 +486,7 @@ func (h *Handlers) GetModel(w http.ResponseWriter, r *http.Request) {
 			if info, ok := db.Get(key); ok {
 				enrichModelObject(&em, db.WithSourcedPricing(info, key, m.ID, m.OwnedBy, table))
 			}
+			enrichStatedFreePricing(&em, db, m.ID, m.OwnedBy, table)
 		}
 		return em
 	}
@@ -448,7 +529,7 @@ func (h *Handlers) managedModelObjects(orgs ...*tenant.OrgConfig) []models.Enric
 		for _, m := range snap.Sorted() {
 			listing := catalog.Listing{ProviderID: snap.ProviderID, Source: snap.CatalogSource, Model: m}
 			verdict, ok := managedOffer(listing, org, h.catalog.Now(), len(orgs) == 0, h)
-			if !ok {
+			if !ok || h.isModelShutDown(org, snap.ProviderID, m.ID) {
 				continue
 			}
 			price := cheapestOfferPrices(offerEndpoints(listing, &verdict))
@@ -615,17 +696,23 @@ func keyAllowsProvider(key *authpkg.APIKey, provider string) bool {
 }
 
 // resolveAllowedModelID returns the externally visible model ID permitted by
-// key's AllowedModels list using exact ACL matching (supporting either bare or
-// exact provider-qualified form).
+// key's AllowedModels rules (supporting exact IDs, '*' wildcards, and leading
+// '-' excludes across bare or provider-qualified forms).
 func resolveAllowedModelID(key *authpkg.APIKey, providerID, modelID string) (string, bool) {
-	if key == nil || len(key.AllowedModels) == 0 || key.CanAccessModel(modelID) {
+	if key == nil || len(key.AllowedModels) == 0 {
 		return modelID, true
 	}
-	if providerID == "" || strings.HasPrefix(modelID, providerID+"/") {
+	qualified := ""
+	if providerID != "" && !strings.HasPrefix(modelID, providerID+"/") {
+		qualified = providerID + "/" + modelID
+	}
+	if key.IsModelExcluded(modelID) || (qualified != "" && key.IsModelExcluded(qualified)) {
 		return "", false
 	}
-	qualified := providerID + "/" + modelID
-	if key.CanAccessModel(qualified) {
+	if key.CanAccessModel(modelID) {
+		return modelID, true
+	}
+	if qualified != "" && key.CanAccessModel(qualified) {
 		return qualified, true
 	}
 	return "", false

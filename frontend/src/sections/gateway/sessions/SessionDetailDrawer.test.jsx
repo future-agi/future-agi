@@ -113,11 +113,9 @@ describe("SessionDetailDrawer", () => {
     }));
     renderDrawer();
     expect(
-      screen.getByText(/Showing latest 100 of 250 requests/),
-    ).toHaveTextContent("oldest first within this subset");
-    expect(
-      screen.getByRole("link", { name: "View all in Logs" }),
-    ).toHaveAttribute(
+      screen.getByText(/Showing the latest 100 requests/),
+    ).toHaveTextContent("oldest first");
+    expect(screen.getByRole("link", { name: "Open in Logs" })).toHaveAttribute(
       "href",
       "/dashboard/gateway/logs?session_id=gateway-session-1",
     );
@@ -137,7 +135,20 @@ describe("SessionDetailDrawer", () => {
     ).getAllByRole("listitem");
     expect(managed).toHaveTextContent("· Future AGI");
     expect(managed).not.toHaveTextContent("openrouter");
-    expect(own).toHaveTextContent("· openrouter");
+    expect(own).toHaveTextContent("· OpenRouter");
+  });
+
+  it.each([
+    [true, "Cost not known yet"],
+    [undefined, "No price found"],
+  ])("names why a cost is unknown (cost_pending %s)", (cost_pending, text) => {
+    const [request] = queries.requests.data;
+    const metadata = { cost_source: "unpriced", cost_pending };
+    queries.requests.data = [{ ...request, cost: "0.000000", metadata }];
+    renderDrawer();
+    expect(
+      screen.getByRole("list", { name: "Requests in this session" }),
+    ).toHaveTextContent(`42 tokens · ${text}`);
   });
 
   it.each([400, 401, 403, 500, 503, 504, undefined])(
@@ -153,7 +164,7 @@ describe("SessionDetailDrawer", () => {
         screen.queryByText(/Session not found|may have been deleted/),
       ).not.toBeInTheDocument();
       expect(
-        screen.getByRole("button", { name: "Try details again" }),
+        screen.getByRole("button", { name: "Try again loading details" }),
       ).toBeEnabled();
       expect(
         screen.getByRole("list", { name: "Requests in this session" }),
@@ -182,7 +193,7 @@ describe("SessionDetailDrawer", () => {
       screen.queryByText("Session details could not be loaded"),
     ).not.toBeInTheDocument();
     expect(
-      screen.getByRole("button", { name: "Try details again" }),
+      screen.getByRole("button", { name: "Try again loading details" }),
     ).toBeEnabled();
     expect(
       screen.getByRole("list", { name: "Requests in this session" }),
@@ -225,7 +236,7 @@ describe("SessionDetailDrawer", () => {
     ).toBeInTheDocument();
     expect(screen.queryByText("Session not found")).not.toBeInTheDocument();
     expect(
-      screen.getByRole("button", { name: "Try details again" }),
+      screen.getByRole("button", { name: "Try again loading details" }),
     ).toBeEnabled();
   });
 
@@ -238,10 +249,10 @@ describe("SessionDetailDrawer", () => {
     ).toBeInTheDocument();
     expect(screen.queryByText("Session not found")).not.toBeInTheDocument();
     expect(
-      screen.getByRole("button", { name: "Try requests again" }),
+      screen.getByRole("button", { name: "Try again loading requests" }),
     ).toBeEnabled();
     expect(
-      screen.getByRole("list", { name: "Session summary" }),
+      screen.getByRole("group", { name: "Session summary" }),
     ).toBeInTheDocument();
   });
 
@@ -256,10 +267,10 @@ describe("SessionDetailDrawer", () => {
       screen.queryByText("No requests in this session yet."),
     ).not.toBeInTheDocument();
     expect(
-      screen.getByRole("button", { name: "Try requests again" }),
+      screen.getByRole("button", { name: "Try again loading requests" }),
     ).toBeEnabled();
     expect(
-      screen.getByRole("list", { name: "Session summary" }),
+      screen.getByRole("group", { name: "Session summary" }),
     ).toBeInTheDocument();
   });
 
@@ -283,7 +294,7 @@ describe("SessionDetailDrawer", () => {
       ).toBeInTheDocument();
       expect(screen.queryByText("Session not found")).not.toBeInTheDocument();
       expect(
-        screen.getByRole("list", { name: "Session summary" }),
+        screen.getByRole("group", { name: "Session summary" }),
       ).toBeInTheDocument();
     },
   );
@@ -295,7 +306,7 @@ describe("SessionDetailDrawer", () => {
       screen.getByText("No requests in this session yet."),
     ).toBeInTheDocument();
     expect(
-      screen.queryByRole("button", { name: "Try requests again" }),
+      screen.queryByRole("button", { name: "Try again loading requests" }),
     ).not.toBeInTheDocument();
   });
 });

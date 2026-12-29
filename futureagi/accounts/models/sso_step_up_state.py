@@ -19,6 +19,7 @@ class SsoStepUpState(models.Model):
         settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="+"
     )
     provider = models.CharField(max_length=32)
+    reason = models.CharField(max_length=64, null=True, blank=True)
     started_at = models.DateTimeField()
     expires_at = models.DateTimeField(db_index=True)
     # SHA-256 (hex) of the random binding the starting browser holds in an

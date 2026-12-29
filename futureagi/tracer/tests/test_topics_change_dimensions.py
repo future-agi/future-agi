@@ -7,6 +7,7 @@ from uuid import uuid4
 
 import pytest
 
+from tracer.services.clickhouse.v2.query_builders.why_series import EVAL_COUNTED
 from tracer.services.topics import change_dimensions as dims
 from tracer.services.topics import unit_data
 from tracer.services.why import deployment_sample
@@ -257,7 +258,7 @@ def test_eval_sample_versions_and_trace_scope(monkeypatch, settings, output, tab
     def read(sql, params):
         assert params["config_id"] == cid and params["cap"] == 11 and cid not in sql
         assert sql.index("LIMIT 1 BY id") < sql.index(
-            "WHERE row_live AND row_scored AND row_completed"
+            f"WHERE row_live AND {EVAL_COUNTED[output]}"
         )
         assert ("_peerdb_is_deleted" in sql) == (table == "tracer_eval_logger")
         assert (
@@ -306,8 +307,8 @@ def test_eval_sample_versions_and_trace_scope(monkeypatch, settings, output, tab
     ]
 
 
-def test_overfull_eval_join_never_returns_a_prefix(monkeypatch):
-    metric = {"type": "eval_metric", "id": str(uuid4()), "output": "PASS_FAIL"}
+@pytest.fixture
+def evals_of_501_traces(monkeypatch):
     monkeypatch.setattr(deployment_sample.eval_lane, "_configs", lambda p, c: {c: {}})
     monkeypatch.setattr(
         deployment_sample.eval_lane, "_has_hash_column", lambda *a: False
@@ -315,14 +316,45 @@ def test_overfull_eval_join_never_returns_a_prefix(monkeypatch):
     monkeypatch.setattr(
         deployment_sample.events,
         "connected_rows",
-        lambda *a: [{"trace_key": str(i)} for i in range(501)],
+        lambda *a: [
+            {"trace_key": f"t{i:03d}", "observed_at": START, "failed": i % 2}
+            for i in range(501)
+        ],
     )
+    return {"type": "eval_metric", "id": str(uuid4()), "output": "PASS_FAIL"}
+
+
+def test_evals_of_many_traces_are_joined_a_batch_at_a_time(
+    monkeypatch, evals_of_501_traces
+):
+    asked, deadlines = [], set()
+
+    def batch(project, ids, window, deadline):
+        assert window == (START - timedelta(days=1), END)
+        asked.append(ids)
+        deadlines.add(id(deadline))
+        return {trace: {"model": trace} for trace in ids}
+
+    monkeypatch.setattr(deployment_sample, "trace_batch", batch)
+    records = deployment_sample.sample_eval(
+        SimpleNamespace(pk=uuid4()), evals_of_501_traces, START, END, 501
+    )
+    assert [len(ids) for ids in asked] == [500, 1]
+    # One deadline for the whole comparison, not one a batch.
+    assert len(deadlines) == 1
+    assert [r["attrs"]["model"] for r in records] == [f"t{i:03d}" for i in range(501)]
+
+
+def test_overfull_eval_join_never_returns_a_prefix(monkeypatch, evals_of_501_traces):
+    # The second batch can't be read whole: nothing is compared.
     monkeypatch.setattr(
-        deployment_sample, "trace_batch", lambda *a: pytest.fail("partial read")
+        deployment_sample,
+        "trace_batch",
+        lambda project, ids, *a: {} if len(ids) == 500 else None,
     )
-    with pytest.raises(ValueError, match="Too many traces"):
+    with pytest.raises(ValueError, match="incomplete"):
         deployment_sample.sample_eval(
-            SimpleNamespace(pk=uuid4()), metric, START, END, 501
+            SimpleNamespace(pk=uuid4()), evals_of_501_traces, START, END, 501
         )
 
 

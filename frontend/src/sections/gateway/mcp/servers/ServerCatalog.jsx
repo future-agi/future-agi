@@ -3,6 +3,7 @@ import PropTypes from "prop-types";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
 import ButtonBase from "@mui/material/ButtonBase";
+import Chip from "@mui/material/Chip";
 import Typography from "@mui/material/Typography";
 
 import { GatewayStatusChip } from "../../components/frame";
@@ -12,20 +13,7 @@ import { GATEWAY_MONO } from "../../utils/fonts";
 
 function Meta({ children }) {
   return (
-    <Typography
-      component="span"
-      typography="s2"
-      color="text.secondary"
-      sx={{
-        px: 0.75,
-        borderRadius: 0.75,
-        border: "1px solid",
-        borderColor: "divider",
-        whiteSpace: "nowrap",
-      }}
-    >
-      {children}
-    </Typography>
+    <Chip component="span" size="small" variant="outlined" label={children} />
   );
 }
 
@@ -67,7 +55,6 @@ function CardActions({ row, canEdit, onEdit, onRemove }) {
       <GatewayAdminOnly allowed={canEdit}>
         <Button
           variant="outlined"
-          color="error"
           aria-label={`Remove ${row.id}`}
           disabled={!canEdit}
           onClick={() => onRemove(row)}

@@ -43,6 +43,7 @@ from simulate.services.harness_agent_versions import (
     agent_definition_owner,
     create_agent_version,
     environment_owned,
+    lent_side_row,
     next_version_number,
     queue_check,
     requested_here,
@@ -60,6 +61,8 @@ from simulate.services.harness_github import (
     safe_ref,
     safe_repository,
     short_ref,
+    take_workspace_read,
+    waiting_until_for_read,
 )
 from simulate.services.hosted_harness import HostedHarnessError
 
@@ -134,12 +137,13 @@ class HeadResult:
 
 
 def _facts(environment: HostedHarnessJob) -> Any:
-    """The facts the environment's default agent version stands for in its runs."""
+    """The facts the environment's default agent version stands for in its runs; a
+    row a build recorded is none unless this is the build made from it."""
     from simulate.services.harness_versioning.backfill import effective_runtime
 
     return effective_runtime(
         environment,
-        _side_row(environment.agent_version_id),
+        lent_side_row(environment, _side_row(environment.agent_version_id)),
         version=environment.agent_version,
     )
 
@@ -568,7 +572,8 @@ def _seed(environment: HostedHarnessJob, watched: WatchedSource, head: str) -> b
     repository may have moved long before versioning watched it."""
     if _seen(environment):
         return False
-    default = _side_row(environment.agent_version_id)
+    # A row a build recorded is none unless this is the build made from it.
+    default = lent_side_row(environment, _side_row(environment.agent_version_id))
     if (
         default is not None
         and default.preflight_status != Status.LEGACY
@@ -577,11 +582,13 @@ def _seed(environment: HostedHarnessJob, watched: WatchedSource, head: str) -> b
         # A first version made with versioning on: nothing before it to skip.
         return False
     lineage = _default_lineage(environment)
-    statuses = list(
-        HarnessAgentVersionRuntime.no_workspace_objects.filter(
+    statuses = [
+        one.preflight_status
+        for one in HarnessAgentVersionRuntime.no_workspace_objects.filter(
             agent_version_id__in=lineage
-        ).values_list("preflight_status", flat=True)
-    )
+        ).only("id", "preflight_status", "agent_payload")
+        if lent_side_row(environment, one) is not None
+    ]
     if len(statuses) == len(lineage) and Status.LEGACY not in statuses:
         return False
     recorded = _record_metadata(
@@ -747,12 +754,14 @@ def _observe_one(
 def _parent_facts(environment: HostedHarnessJob, parent: AgentVersion | None) -> Any:
     """The facts ``parent`` stands for in ``environment``'s runs, or None. A shared
     legacy row records the first environment's facts: this reads the environment's
-    own."""
+    own. A row a build recorded is none unless this is the build made from it."""
     from simulate.services.harness_versioning.backfill import effective_runtime
 
     if parent is None:
         return None
-    return effective_runtime(environment, _side_row(parent.id), version=parent)
+    return effective_runtime(
+        environment, lent_side_row(environment, _side_row(parent.id)), version=parent
+    )
 
 
 def _parent_source_access(
@@ -1063,6 +1072,7 @@ def validate_github_source(
     workspace_id: Any = None,
     lookup: bool = True,
     required: bool = False,
+    charge_workspace_read: bool = False,
 ) -> int | None:
     """Refuse a new environment on a GitHub repository the watcher could not read:
     a private one needs its installation, and a public one must exist. A public
@@ -1098,6 +1108,17 @@ def validate_github_source(
         return None
     found = None
     if safe_repository(repository):
+        if charge_workspace_read:
+            reset_at = waiting_until_for_read(
+                organization_id, workspace_id, allow_public=True
+            )
+            if reset_at is not None:
+                refused = read_refused("rate_limited", reset_at)
+                if required and refused is not None:
+                    raise refused
+                logger.info("harness_github_check_skipped reason=rate_limited")
+                return None
+            take_workspace_read(workspace_id, organization_id=organization_id)
         with read_credential(
             organization_id, workspace_id, allow_public=True
         ) as credential:

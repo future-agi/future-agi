@@ -50,7 +50,8 @@ describe("custom property delete dialog (D4)", () => {
       </HelmetProvider>,
     );
     window.matchMedia = original;
-    fireEvent.click(getByRole("button", { name: "Delete priority" }));
+    fireEvent.click(getByRole("button", { name: "Actions for priority" }));
+    fireEvent.click(getByRole("menuitem", { name: "Delete" }));
     const dialog = getByRole("dialog", { name: "Delete priority?" });
     expect(dialog).toHaveTextContent(/this cannot be undone/);
     expect(within(dialog).getByRole("button", { name: "Close" })).toBeTruthy();

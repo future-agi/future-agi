@@ -10,15 +10,16 @@ from math import isfinite
 from numbers import Real
 from threading import BoundedSemaphore, Lock, Thread
 from time import monotonic
-from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
 
 import structlog
 from django.conf import settings
 from django.db import DatabaseError, connection, transaction
+from django.db.models import F
 from django.http import Http404
 from django.utils import timezone
+from django.utils.dateparse import parse_datetime
 from rest_framework import serializers, status
 from rest_framework.decorators import action
 from rest_framework.permissions import IsAuthenticated
@@ -39,8 +40,14 @@ from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.dashboard import Dashboard, DashboardWidget
 from tracer.models.project import Project
 from tracer.serializers.dashboard import (
+    DASHBOARD_EXPORT_SCHEMA_VERSION,
+    DASHBOARD_GRANULARITIES,
+    DASHBOARD_METRIC_SOURCES,
     DashboardCreateUpdateSerializer,
+    DashboardDetailResponseSerializer,
     DashboardDetailSerializer,
+    DashboardExportPayloadSerializer,
+    DashboardExportResponseSerializer,
     DashboardFilterValuesQuerySerializer,
     DashboardFilterValuesResponseSerializer,
     DashboardMetricsCatalogQuerySerializer,
@@ -89,6 +96,10 @@ from tracer.services.clickhouse.dashboard_read_density import (
     observe_completed_read,
     probe_candidate_estimates,
 )
+from tracer.services.clickhouse.filter_value_counts import (
+    count_system_filter_values,
+    with_value_counts,
+)
 from tracer.services.clickhouse.filter_value_reads import (
     SYSTEM_FILTER_VALUE_METRICS,
     gate_end_user_filter_values,
@@ -104,6 +115,7 @@ from tracer.services.clickhouse.list_cursor import (
     decode_list_cursor,
     encode_list_cursor,
 )
+from tracer.services.clickhouse.query_builders.base import long_window_interval
 from tracer.services.clickhouse.query_builders.dashboard import (
     DISTRIBUTION_QUERY_MODE,
     GRANULARITY_TO_CH,
@@ -173,6 +185,7 @@ from tracer.services.dashboard_metrics_catalog import (
     resolve_property_catalog_agent_scope,
     resolve_property_catalog_project_scope,
 )
+from tracer.services.dashboard_result import with_series_shown
 from tracer.services.dataset_choice_values import (
     InvalidChoiceCell,
     evaluation_choice_labels,
@@ -203,8 +216,10 @@ from tracer.utils.property_registry import (
 )
 from tracer.utils.skill_files_read import RESERVED_KEY_MESSAGE, reserved_value_key
 from tracer.utils.workspace_scope import (
+    deleted_project_ids_for_stored_workspace,
     get_request_organization,
     project_queryset_for_request,
+    project_queryset_for_stored_workspace,
     project_workspace_scope_q,
 )
 from tracer.views.span_attributes import (
@@ -277,6 +292,28 @@ def _read_property_catalog_value_page(request, query_params, *, deadline):
     )
 
 
+def _catalog_value_counts(query_params, values, deadline) -> dict:
+    """Each listed value's sessions this week, for a System field whose
+    values the property catalog lists (Model); {} for any other property, a
+    workspace-wide read, or when the count can't be read."""
+    if query_params.get("_property_kind") != "system_attribute":
+        return {}
+    project_ids = [str(pid) for pid in query_params.get("project_ids") or []]
+    if not project_ids or not values:
+        return {}
+    try:
+        decoded = parse_property_registry_id(query_params.get("property_id"))
+        return count_system_filter_values(
+            V2AnalyticsQueryService(),
+            project_ids=project_ids,
+            metric_name=str(decoded.get("metric_name") or ""),
+            values=[option.get("value") for option in values],
+            deadline=deadline,
+        )
+    except Exception:  # noqa: BLE001 - counts are extra; the values stand
+        return {}
+
+
 class DashboardExactReadError(RuntimeError):
     """A dashboard refresh did not produce every requested exact metric."""
 
@@ -345,6 +382,9 @@ def _dashboard_query_attribute_keys(query_config: Any) -> Iterator[Any]:
         if isinstance(breakdown, dict):
             yield breakdown.get("name")
             yield breakdown.get("attribute_key")
+    group_by = query_config.get("group_by")
+    if isinstance(group_by, dict) and group_by.get("type") == "attribute":
+        yield group_by.get("key")
     filters: list[Any] = []
     top_level_filters = query_config.get("filters")
     if isinstance(top_level_filters, list):
@@ -395,13 +435,7 @@ class DashboardBoundedReadError(RuntimeError):
 def _project_queryset_for_dashboard_scope(workspace):
     """Return the canonical project scope used by dashboard cache and worker reads."""
 
-    organization = workspace.organization
-    scope_request = SimpleNamespace(
-        organization=organization,
-        workspace=workspace,
-        user=SimpleNamespace(organization=organization, workspace=workspace),
-    )
-    return project_queryset_for_request(scope_request)
+    return project_queryset_for_stored_workspace(workspace)
 
 
 def _materialize_dashboard_query_scope(
@@ -441,7 +475,10 @@ def _materialize_dashboard_query_scope(
             project_ids = sorted(
                 str(value) for value in project_queryset.values_list("id", flat=True)
             )
-        if requested_project_ids and len(project_ids) != len(requested_project_ids):
+        missing = set(requested_project_ids) - set(project_ids)
+        if missing and missing - deleted_project_ids_for_stored_workspace(
+            workspace, missing
+        ):
             raise DashboardQueryScopeError(
                 "One or more project_ids do not belong to this workspace"
             )
@@ -1597,6 +1634,27 @@ def _dashboard_rollup_expression(metric):
     return None
 
 
+# Widest window the widget editor offers at minute (7 days); an unaligned 7-day
+# window spans one extra partial minute bucket.
+_DASHBOARD_MAX_TIME_BUCKETS = int(timedelta(days=7) / timedelta(minutes=1)) + 1
+_DASHBOARD_GRANULARITY_ORDER = DASHBOARD_GRANULARITIES  # minute..month
+
+
+def _dashboard_bounded_granularity(
+    granularity: str, window_start: datetime, window_end: datetime
+) -> str | None:
+    """Finest allowed granularity at or above the requested one within the ceiling."""
+    order = _DASHBOARD_GRANULARITY_ORDER
+    start = order.index(granularity) if granularity in order else order.index("day")
+    for candidate in order[start:]:
+        buckets = _generate_time_buckets(
+            window_start, window_end, candidate, limit=_DASHBOARD_MAX_TIME_BUCKETS
+        )
+        if len(buckets) <= _DASHBOARD_MAX_TIME_BUCKETS:
+            return candidate
+    return None
+
+
 def _dashboard_resolved_config(query_config):
     """Freeze a rolling preset once and enforce the public point ceiling."""
 
@@ -1741,20 +1799,32 @@ def _read_dashboard_snapshot(
     query_config, cache_identity, *, namespace, refresh, schedule_on_miss=True
 ):
     expected = cache_identity.get("eval_snapshot_semantics")
+    requested_granularity = None
+    if cache_identity.get("trace_snapshot_semantics") is not None:
+        raw_gran = (cache_identity.get("query_config") or {}).get("granularity")
+        if raw_gran in {"week", "month"}:
+            requested_granularity = raw_gran
 
     def accepts_version(payload):
-        return (
-            isinstance(payload, dict)
-            and payload.get("eval_snapshot_semantics") == expected
-        )
+        if not isinstance(payload, dict):
+            return False
+        if expected is not None and payload.get("eval_snapshot_semantics") != expected:
+            return False
+        if (
+            requested_granularity is not None
+            and payload.get("granularity") != requested_granularity
+        ):
+            return False
+        return True
 
+    needs_guard = expected is not None or requested_granularity is not None
     return read_or_schedule_exact_snapshot(
         namespace,
         cache_identity,
         refresh=refresh,
         pending_payload=_pending_dashboard_payload(query_config),
         schedule_on_miss=schedule_on_miss,
-        accept_snapshot=accepts_version if expected is not None else None,
+        accept_snapshot=accepts_version if needs_guard else None,
     )
 
 
@@ -1850,7 +1920,7 @@ def _read_dashboard_rollup_fast_path(
     project_ids = frozen_config.get("project_ids", [])
     builder = DashboardQueryBuilderV2(frozen_config)
     if not project_ids:
-        metric_results = []
+        metric_results: list[tuple[dict[str, Any], list[dict[str, Any]]]] = []
         for item in prepared:
             metric_info = builder.metric_info(item["metric"])
             metric_info.update(
@@ -1894,7 +1964,7 @@ def _read_dashboard_rollup_fast_path(
             refresh_state=refresh_state,
         )
 
-    grouped = {}
+    grouped: dict[str, list[dict[str, Any]]] = {}
     for item in prepared:
         grouped.setdefault(item["source"], []).append(item)
     if len(grouped) > _DASHBOARD_ROLLUP_MAX_QUERIES:
@@ -1914,7 +1984,9 @@ def _read_dashboard_rollup_fast_path(
             error_code="read_budget_exceeded",
             refresh_state=refresh_state,
         )
-    rows_by_index = {item["index"]: [] for item in prepared}
+    rows_by_index: dict[int, list[dict[str, Any]]] = {
+        item["index"]: [] for item in prepared
+    }
     started = monotonic()
     query_count = 0
     rows_returned = 0
@@ -2149,7 +2221,7 @@ def _read_public_dashboard_query(
 def _complete_empty_metric_results(builder, source):
     """Return exact empty rows for a concrete resource scope with no members."""
 
-    results = []
+    results: list[tuple[dict[str, Any], list[dict[str, Any]]]] = []
     for metric in builder.metrics:
         metric_info = builder.metric_info(metric)
         metric_info.update(
@@ -2377,7 +2449,7 @@ class DashboardReadQuerySerializer(DashboardReadFilterQuerySerializer):
                 )
 
             if isinstance(metrics, list):
-                metric_errors = [{} for _metric in metrics]
+                metric_errors: list[dict[str, list[str]]] = [{} for _metric in metrics]
                 has_metric_filter_error = False
                 for index, metric in enumerate(metrics):
                     if (
@@ -2957,6 +3029,11 @@ class DashboardViewSet(BaseModelViewSetMixin, ModelViewSet):
                         "level": query_params.get("level", ""),
                         "property_kind": "",
                         "role": query_params.get("role", ""),
+                        "sources": (
+                            DASHBOARD_METRIC_SOURCES
+                            if query_params.get("dashboard_query")
+                            else ()
+                        ),
                         "per_eval_config": query_params.get("per_eval_config", False),
                         "search": query_params.get("search", ""),
                     },
@@ -3597,10 +3674,15 @@ class DashboardViewSet(BaseModelViewSetMixin, ModelViewSet):
                 }
                 for row in catalog_page.values
             ]
+            values = with_value_counts(
+                values,
+                _catalog_value_counts(query_params, values, filter_value_deadline),
+            )
             # This is a successful page of observed suggestions, not a claim
             # that every historical value or current source type was indexed.
             # A page that left out a value holding a URL whose verdict was not
-            # reached reads as degraded; a value its verdict withholds is left
+            # reached, or a deleted span's value not proven to have no live
+            # span, reads as degraded; a value its verdict withholds is left
             # out with no mark.
             complete = catalog_page.complete is True
             return self._gm.success_response(
@@ -4027,10 +4109,14 @@ class DashboardViewSet(BaseModelViewSetMixin, ModelViewSet):
 
                 def system_value_options(raw_values):
                     if metric_name == "session":
+                        from tracer.services.attachments import session_deletion
                         from tracer.services.clickhouse.v2.trace_session_dict_reader import (
                             resolve_session_fields,
                         )
 
+                        deleted_ids = session_deletion.deleted_survivor_ids(
+                            project_ids, raw_values, deadline=filter_value_deadline
+                        )
                         session_fields = resolve_session_fields(
                             raw_values,
                             project_ids=project_ids,
@@ -4038,6 +4124,8 @@ class DashboardViewSet(BaseModelViewSetMixin, ModelViewSet):
                         )
                         options = []
                         for value in raw_values:
+                            if value in deleted_ids:
+                                continue
                             fields = session_fields.get(value, {})
                             display_name = fields.get("display_name")
                             external_id = fields.get("external_session_id")
@@ -4079,7 +4167,19 @@ class DashboardViewSet(BaseModelViewSetMixin, ModelViewSet):
                             }
                             for value in raw_values
                         ]
-                    return [{"value": value, "label": value} for value in raw_values]
+                    options = [{"value": value, "label": value} for value in raw_values]
+                    # Beside each value, the sessions that carried it this
+                    # week (fields read straight from spans; none on failure).
+                    return with_value_counts(
+                        options,
+                        count_system_filter_values(
+                            analytics,
+                            project_ids=project_ids,
+                            metric_name=metric_name,
+                            values=raw_values,
+                            deadline=filter_value_deadline,
+                        ),
+                    )
 
                 label_backed_system_metric = metric_name in {"project", "session"}
 
@@ -6478,6 +6578,106 @@ class DashboardViewSet(BaseModelViewSetMixin, ModelViewSet):
             }
         )
 
+    @validated_request(
+        responses={
+            200: DashboardExportResponseSerializer,
+            400: ApiErrorResponseSerializer,
+            404: ApiErrorResponseSerializer,
+        },
+    )
+    @action(detail=True, methods=["get"], url_path="export")
+    def export(self, request, pk=None):
+        """Export a workspace dashboard and its widgets as versioned JSON."""
+        try:
+            instance = self.get_object()
+        except Http404:
+            return self._gm.not_found("Dashboard not found.")
+
+        from tracer.sql_workbench.service import live_sql_widget_presentation
+
+        widgets = list(
+            instance.widgets.filter(deleted=False).order_by("position", "created_at")
+        )
+        shown = live_sql_widget_presentation(widgets)
+        exported_widgets = [
+            {
+                "name": shown[str(widget.id)][0],
+                "description": widget.description,
+                "position": widget.position,
+                "width": widget.width,
+                "height": widget.height,
+                "query_config": stored_dashboard_query_for_read(
+                    deepcopy(widget.query_config or {})
+                ),
+                "chart_config": deepcopy(shown[str(widget.id)][1] or {}),
+            }
+            for widget in widgets
+        ]
+        payload = {
+            "schema_version": DASHBOARD_EXPORT_SCHEMA_VERSION,
+            "exported_at": timezone.now().isoformat(),
+            "dashboard": {
+                "name": instance.name,
+                "description": instance.description,
+                "widgets": exported_widgets,
+            },
+        }
+        return self._gm.success_response(payload)
+
+    @validated_request(
+        request_serializer=DashboardExportPayloadSerializer,
+        responses={
+            201: DashboardDetailResponseSerializer,
+            400: ApiErrorResponseSerializer,
+            403: ApiErrorResponseSerializer,
+        },
+        reject_unknown_fields=True,
+    )
+    @action(detail=False, methods=["post"], url_path="import")
+    def import_dashboard(self, request):
+        """Import a versioned dashboard JSON definition into the active workspace."""
+        workspace = getattr(request, "workspace", None)
+        if workspace is None or has_no_workspace_access(request):
+            return self._gm.forbidden_response(
+                "An active workspace is required to import a dashboard."
+            )
+
+        dashboard_data = request.validated_data["dashboard"]
+        widgets_data = dashboard_data.get("widgets", [])
+
+        with transaction.atomic():
+            dashboard = Dashboard.objects.create(
+                workspace=workspace,
+                name=dashboard_data["name"],
+                description=dashboard_data.get("description", ""),
+                created_by=request.user,
+                updated_by=request.user,
+            )
+            if widgets_data:
+                DashboardWidget.objects.bulk_create(
+                    [
+                        DashboardWidget(
+                            dashboard=dashboard,
+                            name=widget_data["name"],
+                            description=widget_data.get("description", ""),
+                            position=widget_data.get("position", index),
+                            width=widget_data.get("width", 12),
+                            height=widget_data.get("height", 4),
+                            query_config=deepcopy(widget_data.get("query_config", {})),
+                            chart_config=deepcopy(widget_data.get("chart_config", {})),
+                            created_by=request.user,
+                        )
+                        for index, widget_data in enumerate(widgets_data)
+                    ]
+                )
+
+        response_serializer = DashboardDetailSerializer(
+            dashboard, context={"request": request}
+        )
+        return self._gm.success_response(
+            response_serializer.data, status=status.HTTP_201_CREATED
+        )
+
 
 class DashboardWidgetViewSet(BaseModelViewSetMixin, ModelViewSet):
     _gm = GeneralMethods()
@@ -6493,6 +6693,17 @@ class DashboardWidgetViewSet(BaseModelViewSetMixin, ModelViewSet):
             dashboard__workspace=self.request.workspace,
             dashboard__deleted=False,
         )
+
+    def get_serializer_context(self):
+        context = super().get_serializer_context()
+        if getattr(self, "action", None) == "list" and not getattr(
+            self, "swagger_fake_view", False
+        ):
+            from tracer.sql_workbench.service import live_sql_widget_presentation
+
+            widgets = list(self.get_queryset().select_related("dashboard__workspace"))
+            context["sql_widgets"] = live_sql_widget_presentation(widgets)
+        return context
 
     def _get_trace_query_timeout_ms(self, trace_config):
         return DashboardViewSet._get_trace_query_timeout_ms(self, trace_config)
@@ -6580,38 +6791,59 @@ class DashboardWidgetViewSet(BaseModelViewSetMixin, ModelViewSet):
             dashboard_id = self.kwargs.get("dashboard_pk") or self.kwargs.get(
                 "dashboard_id"
             )
-            dashboard = Dashboard.objects.get(
-                id=dashboard_id, workspace=request.workspace
-            )
             order = request.data.get("order", [])
             if not isinstance(order, list):
                 return self._gm.bad_request("order must be a list of widget IDs.")
 
-            widgets = DashboardWidget.objects.filter(dashboard=dashboard, deleted=False)
-            widget_map = {str(w.id): w for w in widgets}
+            expected_raw = request.data.get("expected_updated_at")
+            expected_dt = None
+            if expected_raw is not None and expected_raw != "":
+                expected_dt = parse_datetime(str(expected_raw))
+                if expected_dt is None:
+                    return self._gm.bad_request(
+                        "Invalid expected_updated_at timestamp."
+                    )
+                if timezone.is_naive(expected_dt):
+                    expected_dt = timezone.make_aware(expected_dt, UTC)
 
-            updates = []
-            update_fields = {"position"}
-            for idx, item in enumerate(order):
-                # Support both plain IDs and {id, width} objects
-                if isinstance(item, dict):
-                    widget_id = item.get("id")
-                    width = item.get("width")
-                else:
-                    widget_id = item
-                    width = None
-                widget = widget_map.get(str(widget_id))
-                if widget:
-                    widget.position = idx
-                    if width is not None:
-                        widget.width = max(1, min(12, int(width)))
-                        update_fields.add("width")
-                    updates.append(widget)
+            with transaction.atomic():
+                dashboard = Dashboard.objects.select_for_update().get(
+                    id=dashboard_id, workspace=request.workspace
+                )
+                if expected_dt is not None and dashboard.updated_at != expected_dt:
+                    return self._gm.custom_error_response(
+                        status.HTTP_409_CONFLICT,
+                        "Dashboard layout was updated elsewhere. "
+                        "Reloading latest layout.",
+                    )
 
-            if updates:
-                DashboardWidget.objects.bulk_update(updates, list(update_fields))
-                dashboard.updated_by = request.user
-                dashboard.save(update_fields=["updated_by", "updated_at"])
+                widgets = DashboardWidget.objects.filter(
+                    dashboard=dashboard, deleted=False
+                )
+                widget_map = {str(w.id): w for w in widgets}
+
+                updates = []
+                update_fields = {"position"}
+                for idx, item in enumerate(order):
+                    # Support both plain IDs and {id, width} objects
+                    if isinstance(item, dict):
+                        widget_id = item.get("id")
+                        width = item.get("width")
+                    else:
+                        widget_id = item
+                        width = None
+                    widget = widget_map.get(str(widget_id))
+                    if widget:
+                        widget.position = idx
+                        if width is not None:
+                            widget.width = max(1, min(12, int(width)))
+                            update_fields.add("width")
+                        updates.append(widget)
+
+                if updates:
+                    DashboardWidget.objects.bulk_update(updates, list(update_fields))
+                    dashboard.updated_by = request.user
+                    dashboard.save(update_fields=["updated_by", "updated_at"])
 
             return self._gm.success_response("Widgets reordered.")
         except Dashboard.DoesNotExist:
@@ -6625,18 +6857,27 @@ class DashboardWidgetViewSet(BaseModelViewSetMixin, ModelViewSet):
         """Duplicate a widget."""
         try:
             instance = self.get_object()
-            new_widget = DashboardWidget.objects.create(
-                dashboard=instance.dashboard,
-                name=f"{instance.name} (Copy)",
-                position=instance.position + 1,
-                width=instance.width,
-                height=instance.height,
-                query_config=instance.query_config,
-                chart_config=instance.chart_config,
-                created_by=request.user,
-            )
-            instance.dashboard.updated_by = request.user
-            instance.dashboard.save(update_fields=["updated_by", "updated_at"])
+            with transaction.atomic():
+                DashboardWidget.objects.filter(
+                    dashboard=instance.dashboard,
+                    deleted=False,
+                    position__gt=instance.position,
+                ).update(position=F("position") + 1)
+                max_len = DashboardWidget._meta.get_field("name").max_length or 255
+                suffix = " (Copy)"
+                new_widget = DashboardWidget.objects.create(
+                    dashboard=instance.dashboard,
+                    name=f"{instance.name[: max_len - len(suffix)]}{suffix}",
+                    description=instance.description,
+                    position=instance.position + 1,
+                    width=instance.width,
+                    height=instance.height,
+                    query_config=instance.query_config,
+                    chart_config=instance.chart_config,
+                    created_by=request.user,
+                )
+                instance.dashboard.updated_by = request.user
+                instance.dashboard.save(update_fields=["updated_by", "updated_at"])
             return self._gm.success_response(DashboardWidgetSerializer(new_widget).data)
         except Http404:
             return self._gm.not_found("Widget not found.")
@@ -6645,6 +6886,30 @@ class DashboardWidgetViewSet(BaseModelViewSetMixin, ModelViewSet):
             return self._gm.bad_request("Failed to duplicate widget.")
 
     def _execute_ch_query_config(
+        self,
+        query_config,
+        workspace,
+        *,
+        refresh=False,
+        _exact_worker=False,
+        cache_identity_override=None,
+        _read_deadline=None,
+    ):
+        """Execute a query_config; every result, cached or fresh, leaves here."""
+        response = self._execute_ch_query_config_inner(
+            query_config,
+            workspace,
+            refresh=refresh,
+            _exact_worker=_exact_worker,
+            cache_identity_override=cache_identity_override,
+            _read_deadline=_read_deadline,
+        )
+        data = getattr(response, "data", None)
+        if isinstance(data, dict) and "result" in data:
+            data["result"] = with_series_shown(data["result"])
+        return response
+
+    def _execute_ch_query_config_inner(
         self,
         query_config,
         workspace,
@@ -6743,6 +7008,25 @@ class DashboardWidgetViewSet(BaseModelViewSetMixin, ModelViewSet):
         except DashboardQueryScopeError as exc:
             return self._gm.bad_request(str(exc))
 
+        if query_config.get("group_by"):
+            from tracer.services.dashboard_group_by import bind_dashboard_group_by
+
+            try:
+                query_config = bind_dashboard_group_by(
+                    query_config,
+                    organization_id=str(workspace.organization_id),
+                    workspace_id=str(workspace.id),
+                    deadline=read_deadline,
+                )
+            except ValueError as exc:
+                return self._gm.bad_request(str(exc))
+            except PropertyCatalogUnavailable:
+                return self._gm.custom_error_response(
+                    status.HTTP_503_SERVICE_UNAVAILABLE,
+                    "Group-by attribute catalog is temporarily unavailable. Please retry.",
+                    code="service_unavailable",
+                )
+
         try:
             query_config = _bind_dashboard_annotation_completeness(
                 query_config,
@@ -6762,6 +7046,7 @@ class DashboardWidgetViewSet(BaseModelViewSetMixin, ModelViewSet):
             deepcopy(cache_identity_override)
             if cache_identity_override is not None
             else {
+                "organization_id": str(workspace.organization_id),
                 "workspace_id": str(workspace.id),
                 "query_config": deepcopy(query_config),
             }
@@ -6771,8 +7056,10 @@ class DashboardWidgetViewSet(BaseModelViewSetMixin, ModelViewSet):
             # The worker receives this same identity; no cache TTL is relaxed.
             # v3: eval breakdown labels join on the eval row's recorded
             # project and trace id, so v2 snapshots are not served.
+            # v4: Month on windows over 90 days is no longer coarsened to
+            # weekly buckets, so v3 snapshots are not served.
             cache_identity["trace_snapshot_semantics"] = (
-                "physical-latest-complete-series-v3"
+                "physical-latest-complete-series-v4"
             )
 
         semantics = eval_snapshot_semantics(query_config)
@@ -6871,11 +7158,19 @@ class DashboardWidgetViewSet(BaseModelViewSetMixin, ModelViewSet):
                 "custom_end": window_end.isoformat(),
             },
         }
-        long_trace_window = window_end - window_start > timedelta(
-            days=settings.DASHBOARD_WEEKLY_AGGREGATION_AFTER_DAYS
-        )
-        if trace_metrics and long_trace_window:
-            query_config["granularity"] = "week"
+        if trace_metrics:
+            query_config["granularity"] = long_window_interval(
+                query_config.get("granularity", "day"), window_start, window_end
+            )
+        if query_config.get("query_mode") != DISTRIBUTION_QUERY_MODE:
+            bounded = _dashboard_bounded_granularity(
+                query_config.get("granularity", "day"), window_start, window_end
+            )
+            if bounded is None:
+                return self._gm.bad_request(
+                    "time_range is too long for any granularity."
+                )
+            query_config["granularity"] = bounded
 
         ch_client = None
         legacy_analytics = None
@@ -7106,6 +7401,9 @@ class DashboardWidgetViewSet(BaseModelViewSetMixin, ModelViewSet):
                     trace_results,
                     organization=getattr(workspace, "organization", None),
                     deadline=read_deadline,
+                    # Only the snapshot worker fails on an errored URL lookup,
+                    # so a transient failure is retried, not cached complete.
+                    degrade_on_lookup_error=_exact_worker,
                 )
                 for idx, gated_result in zip(
                     present_trace_indices, gated_trace_results, strict=True

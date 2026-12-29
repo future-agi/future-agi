@@ -15,6 +15,7 @@ import {
   useAgentEnvironments,
   useAgentRuns,
   useAgentVersion,
+  useAgentVersionDetail,
   useDeleteAgent,
   useRetryVersion,
   useSetObservability,
@@ -172,6 +173,7 @@ describe("toVersion", () => {
       checkFailure: null,
       environmentsCount: 0,
       noCodeChangesFrom: null,
+      canSettleConnector: false,
       readingEnvironment: null,
       source: null,
       librarySkills: [],
@@ -182,9 +184,12 @@ describe("toVersion", () => {
     const raw = {
       ...HOSTED_AGENT_DETAIL.versions[0],
       preflight_status: "passed",
+      can_settle_connector: true,
       reading_environment: { id: "env-1", name: "Checkout read" },
     };
-    expect(toVersion(raw).readingEnvironment).toEqual({
+    const mapped = toVersion(raw);
+    expect(mapped.canSettleConnector).toBe(true);
+    expect(mapped.readingEnvironment).toEqual({
       id: "env-1",
       name: "Checkout read",
     });
@@ -369,7 +374,10 @@ describe("hooks", () => {
   it("useAgentDetail reads the agent detail", async () => {
     axios.get.mockResolvedValue({ data: HOSTED_AGENT_DETAIL });
     const a = await run(() => useAgentDetail("bf8f"));
-    expect(axios.get).toHaveBeenCalledWith("/simulate/agent-definitions/bf8f/");
+    expect(axios.get).toHaveBeenCalledWith(
+      "/simulate/agent-definitions/bf8f/",
+      { signal: expect.any(AbortSignal) },
+    );
     expect(a.name).toBe("Northwind Pharmacy");
   });
 
@@ -379,6 +387,43 @@ describe("hooks", () => {
     expect(a.name).toBe("Northwind Pharmacy");
   });
 
+  it.each([
+    [true, null],
+    [false, "reading"],
+  ])(
+    "useAgentDetail looks again while its first version is checked, when asked (%s)",
+    async (pollCheck, after) => {
+      const read = (check) => ({
+        data: {
+          ...CODE_AGENT_DETAIL,
+          versions: [
+            { id: "v1", version_number: 1, check_step: "reading", ...check },
+          ],
+        },
+      });
+      axios.get.mockReset();
+      axios.get
+        .mockResolvedValueOnce(read({ preflight_status: "pending" }))
+        .mockResolvedValue(read({ preflight_status: "passed" }));
+      vi.useFakeTimers();
+      try {
+        const { result, unmount } = renderHook(
+          () => useAgentDetail("a1", { pollCheck }),
+          { wrapper: makeWrapper().Wrapper },
+        );
+        await act(() => vi.advanceTimersByTimeAsync(10));
+        expect(result.current.data.initialCheckStep).toBe("reading");
+        // Once it is ready there is nothing more to wait for.
+        await act(() => vi.advanceTimersByTimeAsync(4 * CHECK_POLL_MS));
+        expect(result.current.data.initialCheckStep).toBe(after);
+        expect(axios.get).toHaveBeenCalledTimes(pollCheck ? 2 : 1);
+        unmount();
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
+
   it("useAgentRuns reads the agent's recent runs with the limit", async () => {
     axios.get.mockResolvedValue({
       data: { results: [ENVIRONMENT_RUN, SIMULATE_RUN] },
@@ -386,7 +431,7 @@ describe("hooks", () => {
     const runs = await run(() => useAgentRuns("a1", { limit: 15 }));
     expect(axios.get).toHaveBeenCalledWith(
       "/simulate/agent-definitions/a1/runs/",
-      { params: { limit: 15 } },
+      { params: { limit: 15 }, signal: expect.any(AbortSignal) },
     );
     expect(runs).toEqual([toRun(ENVIRONMENT_RUN), toRun(SIMULATE_RUN)]);
   });
@@ -396,18 +441,44 @@ describe("hooks", () => {
     const v = await run(() => useAgentVersion("a1", "v2-id"));
     expect(axios.get).toHaveBeenCalledWith(
       "/simulate/agent-definitions/a1/versions/v2-id/",
+      { signal: expect.any(AbortSignal) },
     );
     expect(v.apiKey).toBe("sk-a...9f2c");
+  });
+
+  it("useAgentVersionDetail shares its read with useAgentVersion", async () => {
+    axios.get.mockResolvedValue({ data: HOSTED_VERSION_DETAIL });
+    const both = await run(() => {
+      const raw = useAgentVersionDetail("a1", "v2-id");
+      const mapped = useAgentVersion("a1", "v2-id");
+      return { ...mapped, data: mapped.data && [raw.data, mapped.data] };
+    });
+    expect(axios.get).toHaveBeenCalledTimes(1);
+    expect(both).toEqual([
+      HOSTED_VERSION_DETAIL,
+      mapVersionDetail(HOSTED_VERSION_DETAIL),
+    ]);
+  });
+
+  it("cancels a version read nobody waits for any more", async () => {
+    axios.get.mockReturnValue(new Promise(() => {}));
+    const { unmount } = renderHook(() => useAgentVersion("a1", "v2-id"), {
+      wrapper: makeWrapper().Wrapper,
+    });
+    await waitFor(() => expect(axios.get).toHaveBeenCalledTimes(1));
+    const [, { signal }] = axios.get.mock.calls[0];
+    expect(signal.aborted).toBe(false);
+    unmount();
+    expect(signal.aborted).toBe(true);
   });
 
   it("useAgentEnvironments lists only this agent's environments", async () => {
     listHarnessEnvironments.mockResolvedValue(AGENT_ENVIRONMENTS);
     const envs = await run(() => useAgentEnvironments("a1"));
-    expect(listHarnessEnvironments).toHaveBeenCalledWith({
-      agentDefinitionId: "a1",
-      page: 1,
-      limit: 100,
-    });
+    expect(listHarnessEnvironments).toHaveBeenCalledWith(
+      { agentDefinitionId: "a1", page: 1, limit: 100 },
+      { signal: expect.any(AbortSignal) },
+    );
     expect(envs).toEqual([
       {
         id: "e5391b8a",
@@ -451,6 +522,7 @@ describe("hooks", () => {
     const s = await run(() => useStoredAgent("a1", "v1", { enabled: true }));
     expect(axios.get).toHaveBeenCalledWith(
       "/simulate/agent-definitions/a1/versions/v1/agent/",
+      { signal: expect.any(AbortSignal) },
     );
     expect(s.setupStale).toBe(false);
     expect(s.agent.name).toBe("uber_voice_agent");

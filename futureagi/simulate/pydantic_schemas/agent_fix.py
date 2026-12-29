@@ -42,6 +42,9 @@ LOCKED_PATHS_MAX = 200
 BUDGET_CREDIT_UNIT_KEY = "budget_credit_unit"
 BUDGET_CREDIT_UNIT_USD = "usd_1"
 LEGACY_CENTS_PER_CREDIT = 100
+# The request maximum when 1 credit was $0.01. A request budget above
+# BUDGET_CREDITS_MAX and up to this can only be in those units.
+LEGACY_BUDGET_CREDITS_MAX = 50_000
 
 
 def legacy_cent_credits_to_usd_credits(value: Any) -> int:
@@ -573,6 +576,7 @@ class CandidateUpdate(BaseModel):
     candidate_id: UUID
     outcome: CandidateOutcome
     verdict: CandidateVerdict | None = None
+    pr_title: str | None = Field(default=None, max_length=200)
 
 
 class FixPlan(BaseModel):
@@ -613,6 +617,7 @@ class EngineReport(BaseModel):
     candidates: list[CandidateUpdate] = Field(default_factory=list)
     ending: Ending | None = None
     summary: str = ""
+    pr_title: str | None = Field(default=None, max_length=200)
     # With the failed ending: what failed and who can fix it.
     failure: CheckFailure | None = None
     winner_candidate_id: UUID | None = None

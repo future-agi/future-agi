@@ -297,7 +297,11 @@ EE_ONLY_AVAILABLE_MODELS = [
             "free": {"requests_per_minute": None, "requests_per_day": 50000},
         },
         "latency": 900,
-        "pricing": {"input_per_1M_tokens": 1.25, "output_per_1M_tokens": 10},
+        "pricing": {
+            "input_per_1M_tokens": 1.25,
+            "cached_input_per_1M_tokens": 0.125,
+            "output_per_1M_tokens": 10.0,
+        },
     },
     {
         "model_name": "vertex_ai/gemini-3.6-flash",
@@ -479,5 +483,15 @@ EE_ONLY_AVAILABLE_MODELS = [
         "speed": "very fast",
         "notes": "FutureAGI Protect Flash — single-model all-in-one safety detection for toxicity, "
         "bias, privacy, and prompt injection.",
+    },
+]
+
+# EE-only internal model aliases retained for pricing without adding them to pickers.
+EE_ONLY_PRICING_MODELS = [
+    {
+        "model_name": "protect",
+        "providers": "futureagi",
+        "mode": "moderation",
+        "pricing": {"input_per_1M_tokens": 0.02, "output_per_1M_tokens": 0.02},
     },
 ]

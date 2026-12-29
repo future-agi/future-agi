@@ -872,3 +872,13 @@ describe("Improvements tab", () => {
     expect(screen.getByText("improvements-body")).toBeInTheDocument();
   });
 });
+
+describe("WorkspacePanels scroll clearance", () => {
+  it("reserves bottom padding on the scrollable body so trailing content clears the fixed bottom-right assistant", () => {
+    renderPanels({ tab: "overview" });
+    const scrollContainer = screen.getByTestId("workspace-panel-scroll");
+    const styles = window.getComputedStyle(scrollContainer);
+    expect(styles.overflow).toBe("auto");
+    expect(parseInt(styles.paddingBottom, 10)).toBeGreaterThanOrEqual(124);
+  });
+});

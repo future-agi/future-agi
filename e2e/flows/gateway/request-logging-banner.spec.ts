@@ -44,7 +44,7 @@ test(
       steps: [
         'list gateways via GET /agentcc/gateways/ for the isolated organization',
         'read GET /agentcc/gateways/{id}/config/, successful request log count, analytics overview, and API keys to establish ground-truth logging and request-counter state',
-        'open /dashboard/gateway and confirm Overview matches the reported logging-off banner and gateway request counter state',
+        'open /dashboard/gateway and confirm Overview matches the reported logging-off banner, and its Requests figure or key-activity note matches the counters',
       ],
       backendChecks: [
         'GET /agentcc/gateways/ returns 200 with at least one gateway entry',
@@ -141,10 +141,24 @@ test(
         response.request().method() === 'GET',
       { timeout: UI_READY },
     );
+    const overviewRead = page.waitForResponse(
+      (response) =>
+        new URL(response.url()).pathname.endsWith(
+          '/agentcc/analytics/overview/',
+        ) && response.request().method() === 'GET',
+      { timeout: UI_READY },
+    );
 
     await page.goto('/dashboard/gateway', { waitUntil: 'domcontentloaded' });
     expect((await configRead).status()).toBe(200);
     expect((await logsRead).status()).toBe(200);
+    const shownOverview = await overviewRead;
+    expect(shownOverview.status()).toBe(200);
+    const shownRequests = metricValue(
+      ((await shownOverview.json()) as { result?: OverviewKpisResult }).result
+        ?.total_requests,
+    );
+    expect(shownRequests).toBeGreaterThanOrEqual(totalRequests);
 
     await expect(
       page.getByRole('heading', { level: 1, name: 'Overview' }),
@@ -160,11 +174,21 @@ test(
       );
     }
 
-    const effectiveCount = Math.max(successfulLogCount, totalRequests);
+    // The Requests figure (GatewayOverviewPage.jsx Kpis) carries the count, and
+    // the header beside it says "API key activity detected" only when nothing
+    // was counted.
+    await expect(
+      page
+        .getByTestId('overview-kpis')
+        .locator('dl > div')
+        .filter({ has: page.getByText('Requests', { exact: true }) }),
+    ).toHaveText(`Requests${shownRequests.toLocaleString('en-US')}`, {
+      timeout: UI_READY,
+    });
+    const effectiveCount = Math.max(successfulLogCount, shownRequests);
     const counter = page.getByTestId('gateway-request-counter');
     if (effectiveCount > 0) {
-      await expect(counter).toBeVisible({ timeout: UI_READY });
-      await expect(counter).toContainText(/requests? observed/i);
+      await expect(counter).toHaveCount(0);
     } else if (hasKeyActivity) {
       await expect(counter).toBeVisible({ timeout: UI_READY });
       await expect(counter).toContainText(/API key activity detected/i);

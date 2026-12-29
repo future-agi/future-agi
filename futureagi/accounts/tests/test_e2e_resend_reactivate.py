@@ -2327,7 +2327,12 @@ class TestResendAccountIdentity:
         assert signup.json()["result"]["error_code"] == "SIGNUP_CLOSED"
         with (
             patch("accounts.views.signup.is_oss", return_value=True),
-            patch.dict("os.environ", {"OSS_ALLOW_PUBLIC_SIGNUP": "true"}),
+            # The values are checked for every address, so say that any
+            # domain is accepted: example.com is not a work address.
+            patch.dict(
+                "os.environ",
+                {"OSS_ALLOW_PUBLIC_SIGNUP": "true", "ALLOW_ANY_EMAIL": "true"},
+            ),
         ):
             open_signup = _anonymous().post(
                 "/accounts/signup/",
@@ -3168,8 +3173,12 @@ class TestAcceptedInviteRecordsTheAccount:
         assert invite.status == InviteStatus.ACCEPTED
         assert invite.accepted_by_id == former_member.id
 
-    def test_signing_in_records_the_account(self, org, default_ws):
-        # Signing in accepts a pending invite to another organization.
+    def test_explicit_existing_user_accept_records_the_account(self, org, default_ws):
+        # Signing in leaves a pending invite to another organization untouched;
+        # accepting via /accounts/organization/invite/accept/ marks it accepted
+        # and records the account.
+        from accounts.invite_tokens import make_existing_user_invite_token
+
         member = _make_user(
             org, "signin_accept@test.com", "Member", Level.MEMBER, default_ws
         )
@@ -3183,6 +3192,16 @@ class TestAcceptedInviteRecordsTheAccount:
         resp = _sign_in(member)
 
         assert resp.status_code == status.HTTP_200_OK, resp.content
+        invite.refresh_from_db()
+        assert invite.status == InviteStatus.PENDING
+
+        token = make_existing_user_invite_token(member, invite)
+        authed = _anonymous()
+        authed.credentials(HTTP_AUTHORIZATION=f"Bearer {resp.json()['access']}")
+        accept_resp = authed.post(
+            "/accounts/organization/invite/accept/", {"token": token}, format="json"
+        )
+        assert accept_resp.status_code == status.HTTP_200_OK, accept_resp.content
         invite.refresh_from_db()
         assert invite.status == InviteStatus.ACCEPTED
         assert invite.accepted_by_id == member.id

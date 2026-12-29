@@ -3,6 +3,7 @@ package routing
 import (
 	"fmt"
 	"math"
+	"slices"
 	"sort"
 	"strings"
 
@@ -37,7 +38,11 @@ type AutoCandidate struct {
 	ProviderID          string             // the provider that would serve it
 	Info                *modeldb.ModelInfo // nil when nothing is known about the model
 	Health              *ProviderHealth    // nil when the provider has no history
+	Ended               bool               // past a day of its vendor: may be gone, so the plan gets one more try for it
 	ComputerUseBindings []models.NativeRouteBinding
+	// OnlyAlone is a model that is left out of the choice as long as another
+	// candidate fits the request (AutoOnlyWhenNamedReason).
+	OnlyAlone bool
 }
 
 // AutoPolicy is the org's tuning, merged with the request's override.
@@ -112,6 +117,9 @@ type AutoDecision struct {
 	Ranked     []AutoRanked    `json:"ranked"`
 	Rejected   []AutoRejection `json:"rejected,omitempty"`
 	Fallbacks  []string        `json:"fallbacks,omitempty"`
+	// More is tried after Fallbacks: a model without a day for each one of the plan that
+	// is past its day.
+	More []string `json:"more,omitempty"`
 }
 
 // Reason is a one-line account of the decision for headers and logs.
@@ -170,6 +178,9 @@ const autoDefaultOutputTokens = 500
 // maxAutoFallbacks is how many runners-up become the fallback chain.
 const maxAutoFallbacks = 2
 
+// AutoOnlyWhenNamedReason is why an AutoCandidate with OnlyAlone was left out.
+const AutoOnlyWhenNamedReason = "a new model, which auto takes only when routing.auto.candidates names it, when the organization has a price of its own for it, or when no other model fits the request"
+
 // ChooseAuto picks the model for req among candidates.
 func ChooseAuto(req *models.ChatCompletionRequest, candidates []AutoCandidate, policy AutoPolicy) (*AutoDecision, error) {
 	pref := policy.Preference
@@ -186,12 +197,14 @@ func ChooseAuto(req *models.ChatCompletionRequest, candidates []AutoCandidate, p
 		Considered: len(candidates),
 	}
 
-	inTokens := tokenizer.EstimateTokens(req.Messages)
+	inTokens := tokenizer.EstimateTokens(req.RequiredMessages())
 	outTokens := requestedOutputTokens(req)
 
 	type eligible struct {
 		AutoRanked
 		blendedPerMTok float64
+		ended          bool
+		onlyAlone      bool
 	}
 	var pool []eligible
 	seen := make(map[string]bool, len(candidates))
@@ -213,6 +226,8 @@ func ChooseAuto(req *models.ChatCompletionRequest, candidates []AutoCandidate, p
 				EstCostUSD: float64(inTokens)*p.InputPerToken + float64(outTokens)*p.OutputPerToken,
 			},
 			blendedPerMTok: (3*p.InputPerToken + p.OutputPerToken) / 4 * 1_000_000,
+			ended:          c.Ended,
+			onlyAlone:      c.OnlyAlone,
 		}
 		if c.Health != nil {
 			e.LatencyMs = c.Health.LatencyEWMAMs
@@ -224,6 +239,14 @@ func ChooseAuto(req *models.ChatCompletionRequest, candidates []AutoCandidate, p
 	}
 	if len(pool) == 0 {
 		return nil, &NoAutoCandidateError{Needs: d.Needs, Required: d.Required, Rejected: d.Rejected}
+	}
+	if slices.ContainsFunc(pool, func(e eligible) bool { return !e.onlyAlone }) {
+		pool = slices.DeleteFunc(pool, func(e eligible) bool {
+			if e.onlyAlone {
+				d.Rejected = append(d.Rejected, AutoRejection{Model: e.Model, Reason: AutoOnlyWhenNamedReason})
+			}
+			return e.onlyAlone
+		})
 	}
 
 	// Place each model on the tier scale by log price among the eligible.
@@ -271,11 +294,21 @@ func ChooseAuto(req *models.ChatCompletionRequest, candidates []AutoCandidate, p
 	}
 	d.Model = pool[0].Model
 	d.ProviderID = pool[0].ProviderID
-	for _, e := range pool[1:] {
-		if len(d.Fallbacks) == maxAutoFallbacks {
-			break
+	// A day changes nothing in the plan: the vendor can still serve the model, and only
+	// it knows. It adds a try for each model that may be gone.
+	mayBeGone := 0
+	for i, e := range pool {
+		switch inPlan := i <= maxAutoFallbacks; {
+		case inPlan && e.ended:
+			mayBeGone++
+			fallthrough
+		case inPlan:
+			if i > 0 {
+				d.Fallbacks = append(d.Fallbacks, e.Model)
+			}
+		case !e.ended && len(d.More) < mayBeGone:
+			d.More = append(d.More, e.Model)
 		}
-		d.Fallbacks = append(d.Fallbacks, e.Model)
 	}
 	return d, nil
 }
@@ -299,6 +332,9 @@ func ineligible(c AutoCandidate, req *models.ChatCompletionRequest, policy AutoP
 		return "no price or capability data"
 	}
 	if info.Mode != "" && info.Mode != modeldb.ModeChat {
+		return "not a chat model"
+	}
+	if modeldb.IsSafetyClassifierModel(c.Model) {
 		return "not a chat model"
 	}
 	if !info.Pricing.HasPricing() {
@@ -367,7 +403,7 @@ func requestNeeds(req *models.ChatCompletionRequest) []string {
 	if len(req.Tools) > 0 {
 		needs = append(needs, "tools")
 	}
-	if req.ResponseFormat != nil && req.ResponseFormat.Type == "json_schema" {
+	if format := req.RequiredFormat(); format != nil && format.Type == "json_schema" {
 		needs = append(needs, "structured output")
 	}
 	probe := modeldb.CapabilityFlags{FunctionCalling: true, ResponseSchema: true}

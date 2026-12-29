@@ -12,7 +12,8 @@ Expand-contract phases:
 - post-rollout (safe after new pods are live or when API is stopped): runs
   at-rest secret encryption backfills (such as legacy plaintext
   UserAlertMonitor delivery webhook URLs when EncryptedDeliveryField is
-  active) in atomic lock-safe batches.
+  active, and gateway webhook headers and signing secrets) in atomic
+  lock-safe batches.
 - all (default for Standalone local upgrades where the API is stopped behind
   the bootstrap starting page): runs both expand and post-rollout.
 
@@ -539,6 +540,56 @@ def reconcile_model_hub_credentials(
     }
 
 
+def reconcile_webhook_credentials(using: str = DEFAULT_DB_ALIAS) -> dict[str, Any]:
+    """Idempotently encrypt gateway webhook headers and signing secrets saved in clear.
+
+    Runs in the post-rollout (or standalone ``all``) phase: v1.68.0 and earlier
+    read and write only the clear columns, so an edit an old pod made to a
+    converted row would not be seen. Returns counts only, never a value.
+    """
+    from agentcc.services.webhook_credential_backfill import (
+        encrypt_legacy_webhook_credentials,
+        encrypted_columns_present,
+        key_problem,
+        legacy_rows,
+    )
+    from model_hub.services.key_at_rest import EPHEMERAL_KEY, NO_KEY
+
+    if not encrypted_columns_present(using=using):
+        return {"webhooks_encrypted": 0, "status": "skipped_schema_not_migrated"}
+
+    pending = legacy_rows(using=using).count()
+    if not pending:
+        return {"webhooks_encrypted": 0, "status": "clean"}
+
+    problem = key_problem()
+    if problem is not None:
+        status = {
+            NO_KEY: "skipped_no_key",
+            EPHEMERAL_KEY: "skipped_ephemeral_key",
+        }.get(problem, "skipped_invalid_key")
+        logger.warning(
+            "webhook_credentials_encrypt_skipped", reason=status, pending_rows=pending
+        )
+        return {"webhooks_encrypted": 0, "pending_rows": pending, "status": status}
+
+    counts = encrypt_legacy_webhook_credentials(using=using)
+    left = counts["failed"] + counts["skipped_no_address"]
+    if left:
+        logger.warning(
+            "webhook_credentials_encrypt_partial",
+            failed_rows=counts["failed"],
+            rows_without_address=counts["skipped_no_address"],
+        )
+    return {
+        "webhooks_encrypted": counts["converted"],
+        "needs_reentry": counts["needs_reentry"],
+        "rows_without_address": counts["skipped_no_address"],
+        "failed_rows": counts["failed"],
+        "status": "partial" if left else "encrypted",
+    }
+
+
 def reconcile_org_api_keys(*, using: str = DEFAULT_DB_ALIAS) -> dict[str, Any]:
     """Idempotently seal legacy plaintext OrgApiKey secrets once persistent keys exist."""
     from accounts import api_secrets
@@ -788,6 +839,7 @@ def reconcile_all(
     if effective_phase in ("all", "post-rollout"):
         summary["monitors"] = reconcile_monitor_delivery_credentials(using=using)
         summary["model_hub_credentials"] = reconcile_model_hub_credentials(using=using)
+        summary["webhook_credentials"] = reconcile_webhook_credentials(using=using)
         summary["org_api_keys"] = reconcile_org_api_keys(using=using)
         summary["mcp_usage"] = reconcile_mcp_usage(using=using)
 

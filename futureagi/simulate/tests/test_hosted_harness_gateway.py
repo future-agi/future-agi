@@ -1138,6 +1138,31 @@ def test_provider_egress_uses_selected_simulator_audio_provider():
     assert domains == {"api.deepgram.com"}
 
 
+def test_provider_egress_keeps_default_deepgram_stt_when_only_tts_provider_is_set():
+    domains = _provider_egress_domains(
+        {
+            "SIMULATOR_DEEPGRAM_API_KEY": "configured",
+            "SIMULATOR_CARTESIA_API_KEY": "configured",
+            "SIMULATOR_TTS_PROVIDER": "cartesia",
+        }
+    )
+
+    assert domains == {"api.deepgram.com", "api.cartesia.ai"}
+
+
+def test_provider_egress_excludes_deepgram_when_both_stt_and_tts_select_cartesia():
+    domains = _provider_egress_domains(
+        {
+            "SIMULATOR_DEEPGRAM_API_KEY": "configured",
+            "SIMULATOR_CARTESIA_API_KEY": "configured",
+            "SIMULATOR_STT_PROVIDER": "cartesia",
+            "SIMULATOR_TTS_PROVIDER": "cartesia",
+        }
+    )
+
+    assert domains == {"api.cartesia.ai"}
+
+
 def test_provider_egress_uses_selected_simulator_llm_provider():
     domains = _provider_egress_domains(
         {
@@ -3180,6 +3205,148 @@ def test_multi_provider_selector_with_one_hard_provider_elsewhere_requires_only_
         nullable_source_api_keys=nullable_required,
     )
     assert without_openai["missing"] == ["OPENAI_API_KEY"]
+
+
+def test_multi_provider_selector_with_one_hard_provider_elsewhere_ignores_agent_scan_alternatives():
+    """When an agent scan lists every model provider from a multi-provider selector repo
+    alongside one hard-required provider (agent-service-toolkit shape), selector
+    alternatives must stay optional instead of re-entering missing credentials."""
+    from simulate.services.harness_provider import _connector_credential_readiness
+
+    archive = _source_tarball(
+        {
+            "src/core/llm.py": (
+                "def get_model(provider):\n"
+                '    if provider == "anthropic":\n'
+                '        return ChatAnthropic(model="claude-sonnet-4-20250514")\n'
+                '    if provider == "azure":\n'
+                '        return AzureChatOpenAI(azure_deployment="gpt-4o")\n'
+                '    if provider == "google":\n'
+                '        return ChatGoogleGenerativeAI(model="gemini-2.5-flash", vertexai=True)\n'
+                '    if provider == "groq":\n'
+                '        return ChatGroq(model="llama-3.3-70b-versatile")\n'
+                '    return ChatOpenAI(model="gpt-4o")\n'
+            ),
+            "src/core/settings.py": (
+                "from pydantic import SecretStr\n"
+                "from pydantic_settings import BaseSettings\n"
+                "class Settings(BaseSettings):\n"
+                "    OPENAI_API_KEY: SecretStr | None = None\n"
+                "    ANTHROPIC_API_KEY: SecretStr | None = None\n"
+                "    AZURE_OPENAI_API_KEY: SecretStr | None = None\n"
+                "    GROQ_API_KEY: SecretStr | None = None\n"
+            ),
+            "scripts/create_chroma_db.py": (
+                'import os\nkey = os.environ["OPENAI_API_KEY"]\n'
+            ),
+        }
+    )
+    required, optional, nullable_required = detect_source_api_key_reads(archive)
+    assert required == [
+        "ANTHROPIC_API_KEY",
+        "AZURE_OPENAI_API_KEY",
+        "GROQ_API_KEY",
+        "OPENAI_API_KEY",
+    ]
+    assert nullable_required == [
+        "ANTHROPIC_API_KEY",
+        "AZURE_OPENAI_API_KEY",
+        "GROQ_API_KEY",
+    ]
+
+    scan_required = [
+        "ANTHROPIC_API_KEY",
+        "AZURE_OPENAI_API_KEY",
+        "GROQ_API_KEY",
+        "OPENAI_API_KEY",
+    ]
+    with_openai = _connector_credential_readiness(
+        {
+            "source": {"kind": "archive", "archive_artifact_id": "src-1"},
+            "agent": {
+                "connector": "auto",
+                "config": {},
+                "secret_refs": {
+                    "OPENAI_API_KEY": {
+                        "manager": "platform-vault",
+                        "key": "openai",
+                        "purpose": "target_provider",
+                    }
+                },
+            },
+        },
+        source_api_keys=required,
+        optional_source_api_keys=optional,
+        nullable_source_api_keys=nullable_required,
+        scan_required_envs=scan_required,
+    )
+    assert with_openai["missing"] == []
+    assert with_openai["report"]["credential_choices"] == []
+    req_by_name = {
+        item["environment_name"]: (item["required"], item["status"])
+        for item in with_openai["report"]["requirements"]
+        if item["environment_name"] in scan_required
+    }
+    assert req_by_name == {
+        "ANTHROPIC_API_KEY": (False, "optional"),
+        "AZURE_OPENAI_API_KEY": (False, "optional"),
+        "GROQ_API_KEY": (False, "optional"),
+        "OPENAI_API_KEY": (True, "configured"),
+    }
+
+    without_openai = _connector_credential_readiness(
+        {
+            "source": {"kind": "archive", "archive_artifact_id": "src-1"},
+            "agent": {"connector": "auto", "config": {}, "secret_refs": {}},
+        },
+        source_api_keys=required,
+        optional_source_api_keys=optional,
+        nullable_source_api_keys=nullable_required,
+        scan_required_envs=scan_required,
+    )
+    assert without_openai["missing"] == ["OPENAI_API_KEY"]
+
+
+def test_js_nullable_llm_key_beside_hard_model_key_stays_required_when_scan_names_it():
+    """JS/TS plain process.env reads are classified as nullable even when unconditional.
+    When an agent throws on missing OPENAI_API_KEY and always initializes Anthropic from
+    process.env.ANTHROPIC_API_KEY, and the agent scan names ANTHROPIC_API_KEY as the lone
+    nullable model key, preflight must keep ANTHROPIC_API_KEY required."""
+    from simulate.services.harness_provider import _connector_credential_readiness
+
+    archive = _source_tarball(
+        {
+            "src/agent.ts": (
+                'if (!process.env.OPENAI_API_KEY) throw new Error("missing openai");\n'
+                "const llm = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY });\n"
+            ),
+        }
+    )
+    required, optional, nullable_required = detect_source_api_key_reads(archive)
+    assert required == ["ANTHROPIC_API_KEY", "OPENAI_API_KEY"]
+    assert nullable_required == ["ANTHROPIC_API_KEY"]
+
+    readiness = _connector_credential_readiness(
+        {
+            "source": {"kind": "archive", "archive_artifact_id": "src-1"},
+            "agent": {
+                "connector": "auto",
+                "config": {},
+                "secret_refs": {
+                    "OPENAI_API_KEY": {
+                        "manager": "platform-vault",
+                        "key": "openai",
+                        "purpose": "target_provider",
+                    }
+                },
+            },
+        },
+        source_api_keys=required,
+        optional_source_api_keys=optional,
+        nullable_source_api_keys=nullable_required,
+        scan_required_envs=["ANTHROPIC_API_KEY", "OPENAI_API_KEY"],
+    )
+    assert readiness["missing"] == ["ANTHROPIC_API_KEY"]
 
 
 def test_source_scan_keeps_single_provider_sdk_file_hard_required():
@@ -7648,6 +7815,14 @@ def test_stop_and_retryable_cleanup_cancel_the_run_in_either_order(
 ):
     attempt = _delivered_run(organization, "stop-retry-cleanup", receipts=0)
     job = attempt.job
+    sandbox_payload = {
+        **job.payload,
+        "agent": {**(job.payload.get("agent") or {}), "connector": "auto"},
+    }
+    HostedHarnessJob.no_workspace_objects.filter(id=job.id).update(
+        payload=sandbox_payload
+    )
+    job.payload = sandbox_payload
     attempt.terminal_stage = "failed"
     attempt.save(update_fields=["terminal_stage"])
     if stop_first:
@@ -8028,7 +8203,8 @@ def test_offline_replay_on_a_stop_ends_with_its_window(monkeypatch, slow):
         f"{ingestion}.ingest_artifact", lambda *_args, digest, **_kwargs: ran(digest)
     )
     monkeypatch.setattr(
-        f"{ingestion}.ingest_event_batch", lambda _attempt, batch: ran(len(batch))
+        f"{ingestion}.ingest_event_batch",
+        lambda _attempt, batch, **_kwargs: ran(len(batch)),
     )
     monkeypatch.setattr(
         f"{ingestion}.ingest_result_receipt",
@@ -9156,6 +9332,8 @@ def test_a_result_landing_after_cleanup_keeps_its_call_out_of_the_retry(
     assert gateway.reconcile_completed(first).state == (
         HostedHarnessJob.State.RETRY_WAIT
     )
+    first.job.refresh_from_db()
+    assert first.job.credentials_revoked_through == 0
     # Cleanup found no result in, so the retry was to run both calls.
     assert _dispatched(first.job) == ["scenario-1:0", "scenario-2:0"]
     # The first call's result lands after cleanup, before the retry registers.
@@ -14649,7 +14827,14 @@ def test_website_job_launch_skips_source_acquirer_and_uses_provider_only_egress(
 ):
     """P0-3 & P1-20: website jobs must launch cleanly without archive_source_not_configured
     and receive provider-only authoring egress (never github/pypi or target host)."""
+    from simulate.constants.remote_browser import (
+        PROVIDER_EGRESS_DOMAINS,
+        RemoteBrowserProvider,
+    )
     from simulate.constants.url_gym import URL_GYM_DEFAULT_PROVIDER_EGRESS_DOMAINS
+    from simulate.services.url_gym import authoring_egress
+
+    monkeypatch.setenv("ALK_BROWSERBASE_API_KEY", "test-bb-key")
 
     payload = _payload()
     payload["source"] = {
@@ -14718,13 +14903,15 @@ def test_website_job_launch_skips_source_acquirer_and_uses_provider_only_egress(
         "target_is_test_tenant": False,
         "authorization_attested": True,
     }
-    assert URL_GYM_DEFAULT_PROVIDER_EGRESS_DOMAINS <= sandbox_domains
+    browserbase_domains = PROVIDER_EGRESS_DOMAINS[RemoteBrowserProvider.BROWSERBASE]
+    assert browserbase_domains <= sandbox_domains
     assert "docs.example.com" not in sandbox_domains
     assert "cdn.example.com" not in sandbox_domains
     assert "github.com" not in sandbox_domains
     assert "pypi.org" not in sandbox_domains
-    assert not (URL_GYM_DEFAULT_PROVIDER_EGRESS_DOMAINS & agent_egress)
+    assert not (browserbase_domains & agent_egress)
     assert "docs.example.com" not in agent_egress
+    assert authoring_egress(payload) == URL_GYM_DEFAULT_PROVIDER_EGRESS_DOMAINS
 
 
 def test_website_job_chat_sandbox_skips_source_acquirer_and_uses_provider_only_egress(
@@ -16240,6 +16427,7 @@ class _FakeEphemeralGatewayAdminClient:
         self.minted_ids: list[str] = []
         self.revoked_ids: list[str] = []
         self.created_calls: list[dict] = []
+        self.updated_calls: list[tuple[str, dict]] = []
         self._seq = 0
 
     def create_key(self, **kwargs):
@@ -16249,6 +16437,10 @@ class _FakeEphemeralGatewayAdminClient:
         self.created_calls.append(kwargs)
         return {"id": key_id, "key": f"sk-{key_id}"}
 
+    def update_key(self, key_id: str, **kwargs) -> dict:
+        self.updated_calls.append((key_id, kwargs))
+        return {"id": key_id}
+
     def revoke_key(self, key_id: str) -> None:
         self.revoked_ids.append(key_id)
 
@@ -16256,6 +16448,7 @@ class _FakeEphemeralGatewayAdminClient:
         self.minted_ids.clear()
         self.revoked_ids.clear()
         self.created_calls.clear()
+        self.updated_calls.clear()
 
 
 def _ephemeral_simulator_material() -> dict[str, str]:
@@ -18273,3 +18466,65 @@ def test_renew_chat_idle_window_fences_expired_and_reclaimed_leases(
     assert lease.state == HostedHarnessConversationLease.State.ACTIVE
     assert lease.provider_ref == "sbx-successor-ref"
     assert slot_renewals == []
+
+
+@pytest.mark.django_db
+def test_renew_chat_idle_window_extends_ephemeral_sandbox_key_expiry(
+    organization, monkeypatch
+):
+    from django.core.cache import cache
+
+    from simulate.models import HostedHarnessConversationLease
+    from simulate.services.hosted_harness_conversation import ensure_conversation
+    from simulate.services.sandbox_ephemeral_key import (
+        _ACTIVE_KEY_IDS,
+        remember_ephemeral_sandbox_key_alias,
+    )
+
+    _ACTIVE_KEY_IDS.clear()
+    cache.clear()
+
+    job, _ = create_hosted_job(
+        organization,
+        _remote_launch_payload(),
+        idempotency_key="chat-renew-extends-key-expiry",
+    )
+    HostedHarnessJob.no_workspace_objects.filter(id=job.id).update(
+        state=HostedHarnessJob.State.COMPLETED
+    )
+    job.refresh_from_db()
+    conversation = ensure_conversation(job)
+    lease = HostedHarnessConversationLease.no_workspace_objects.create(
+        conversation=conversation,
+        provider_ref="sbx-chat-key-extend",
+        state=HostedHarnessConversationLease.State.ACTIVE,
+        token_hash="t" * 64,
+        fence_hash="f" * 64,
+        expires_at=timezone.now() + timedelta(minutes=5),
+        heartbeat_at=timezone.now(),
+    )
+
+    admin = _FakeEphemeralGatewayAdminClient()
+    remember_ephemeral_sandbox_key_alias(lease.provider_ref, "ek-chat-renew", 600)
+    monkeypatch.setattr(f"{_GATEWAY}.renew_slot_lease", lambda _ref, _ttl: 1)
+
+    client = _Daytona()
+    gateway = _make_gateway_with_client(client)
+
+    with patch(
+        "simulate.services.sandbox_ephemeral_key._build_gateway_admin_client",
+        return_value=admin,
+    ):
+        before = timezone.now()
+        assert gateway._renew_chat_idle_window(lease) is True
+        assert len(admin.updated_calls) == 1
+        key_id, kwargs = admin.updated_calls[0]
+        assert key_id == "ek-chat-renew"
+        assert kwargs["expires_at"] > before
+
+        # Once released, a late renewal does not extend the gateway key expiry.
+        HostedHarnessConversationLease.no_workspace_objects.filter(id=lease.id).update(
+            state=HostedHarnessConversationLease.State.RELEASED
+        )
+        assert gateway._renew_chat_idle_window(lease) is False
+        assert len(admin.updated_calls) == 1

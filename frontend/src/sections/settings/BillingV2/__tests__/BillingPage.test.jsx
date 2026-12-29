@@ -33,6 +33,10 @@ vi.mock("src/utils/axios", () => ({
   },
 }));
 
+vi.mock("src/contexts/OrganizationContext", () => ({
+  useOrganization: () => ({ orgLevel: 15 }),
+}));
+
 vi.mock("src/utils/format-number", () => ({
   fCurrency: (val, compact) => `$${Number(val || 0).toFixed(compact ? 4 : 2)}`,
 }));
@@ -468,7 +472,7 @@ describe("BillingPageV2", () => {
       expect(banner).toHaveTextContent(/Suggested monthly spend limit/i);
       expect(banner).toHaveTextContent(/\$700\.00/);
 
-      const capInput = screen.getByLabelText("Monthly hard cap (USD)");
+      const capInput = screen.getByLabelText("Monthly spend limit (USD)");
       expect(capInput).toHaveValue("700");
 
       fireEvent.click(
@@ -477,7 +481,7 @@ describe("BillingPageV2", () => {
 
       await waitFor(() => {
         expect(mockPut).toHaveBeenCalledWith("/usage/v2/spend-limit/", {
-          hard_cap_usd: 700,
+          hard_cap_usd: "700",
         });
       });
     } finally {
@@ -606,5 +610,16 @@ describe("BillingPageV2", () => {
     expect(
       formatInvoiceLineDescription({ description: "rl_environment_model_usd" }),
     ).toBe("RL Environments");
+  });
+});
+
+describe("formatBillingPeriod", () => {
+  it("formats YYYY-MM strings into month and year and guards invalid values", async () => {
+    const { formatBillingPeriod } = await import("../BillingPage");
+    expect(formatBillingPeriod("2026-12")).toBe("December 2026");
+    expect(formatBillingPeriod("2026-04")).toBe("April 2026");
+    expect(formatBillingPeriod("2026-13")).toBe("2026-13");
+    expect(formatBillingPeriod("")).toBe("");
+    expect(formatBillingPeriod(null)).toBe("");
   });
 });

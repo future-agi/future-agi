@@ -456,7 +456,7 @@ func TestStdioTransportHandlesLargeResponses(t *testing.T) {
 	command, args := stdioHelperCommand()
 	transport := NewStdioTransport(command, args)
 
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), raceSlowdown*5*time.Second)
 	defer cancel()
 	if err := transport.Start(ctx); err != nil {
 		t.Fatalf("start stdio transport: %v", err)
@@ -581,7 +581,7 @@ func TestStdioFramingLimit(t *testing.T) {
 	line, _ := json.Marshal(resp)
 	call := func(tr *StdioTransport) (*Message, error) {
 		params, _ := json.Marshal(ToolCallParams{Name: "big", Arguments: map[string]interface{}{"bytes": text}})
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), raceSlowdown*5*time.Second)
 		defer cancel()
 		return tr.Send(ctx, &Message{JSONRPC: "2.0", ID: json.RawMessage(`1`), Method: MethodToolsCall, Params: params})
 	}
@@ -615,26 +615,36 @@ func TestStdioStderrOperatorRedactorAndCutCount(t *testing.T) {
 		StderrMaxLineBytes: 64,
 		StderrRedactor:     privacy.New(privacy.ModePatterns, []privacy.PatternConfig{{Name: "email", Pattern: `[a-z]+@example\.com`}}),
 	})
+	waitLogLineCount := func(want string, wantCount int) []logRecord {
+		for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+			recs := logs()
+			count := 0
+			for _, r := range recs {
+				if strings.Contains(r.attrs["line"], want) {
+					count++
+				}
+			}
+			if count >= wantCount {
+				return recs
+			}
+		}
+		t.Fatalf("%s never logged %d times", want, wantCount)
+		return nil
+	}
+	if _, err := callText(t, c, "stderr", map[string]interface{}{"lines": []string{"stderr-ready"}}); err != nil {
+		t.Fatalf("stderr barrier: %v", err)
+	}
+	waitLogLineCount("stderr-done", 1)
+	before := c.StderrLinesCut()
+
 	if _, err := callText(t, c, "stderr", map[string]interface{}{
 		"lines":      []string{"user ana@example.com logged in"},
 		"long_bytes": 1000,
 	}); err != nil {
 		t.Fatalf("stderr tool: %v", err)
 	}
-	waitLog := func() []logRecord {
-		for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
-			recs := logs()
-			for _, r := range recs {
-				if r.attrs["line"] == "stderr-done" {
-					return recs
-				}
-			}
-		}
-		t.Fatal("stderr-done never logged")
-		return nil
-	}
 	sawEmail := false
-	for _, r := range waitLog() {
+	for _, r := range waitLogLineCount("stderr-done", 2) {
 		if r.msg != "mcp stdio stderr" {
 			continue
 		}
@@ -651,8 +661,8 @@ func TestStdioStderrOperatorRedactorAndCutCount(t *testing.T) {
 	if !sawEmail {
 		t.Error("no redacted email line logged")
 	}
-	if got := c.StderrLinesCut(); got != 1 {
-		t.Errorf("StderrLinesCut = %d, want 1", got)
+	if got := c.StderrLinesCut() - before; got != 1 {
+		t.Errorf("StderrLinesCut delta = %d, want 1", got)
 	}
 }
 

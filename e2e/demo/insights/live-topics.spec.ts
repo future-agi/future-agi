@@ -151,15 +151,16 @@ test('Discover live topics from raw conversations and classify a later batch', a
     await info.attach(`discovery-${n}`,{body:JSON.stringify(row),contentType:'application/json'});
   };
   const button=(name:string)=>page.getByRole('button',{name,exact:true});
-  // Refresh, New topics and Settings sit in the page's ⋯ menu, at the right
-  // end of the hub's tab row.
+  // New topics and Settings sit in the page's ⋯ menu, at the right end of
+  // the hub's tab row. The design's menu has no Refresh, so a fresh read is
+  // a reload of the page.
   const more=button('More topic actions');
   const fromMenu=async (item:string|RegExp) => {
     await more.click();
     await page.getByRole('menuitem',{name:item}).click();
     await expect(page.getByRole('menu')).toBeHidden();
   };
-  const refresh=()=>fromMenu('Refresh');
+  const refresh=()=>page.reload();
   const statusLine=page.getByTestId('topics-status');
   const choose=async (label:string,next:string|RegExp) => {
     await page.getByRole('button',{name:new RegExp(`^${label}: `)}).click();
@@ -174,19 +175,28 @@ test('Discover live topics from raw conversations and classify a later batch', a
   await test.step('Sign in, open the project and enable Basic sorting', async()=>{
     await signInThroughPage(page,actor);
     await openProjectTopics(page, project.id, project.name);
-    await button('Set up live Topics').click();
-    const form=page.getByRole('dialog',{name:'Live Topics'});
-    await expect(form.getByRole('radio',{name:'Basic'})).toBeChecked();
-    await form.getByRole('spinbutton',{name:'Quiet time (minutes)'}).fill('1');
+    // The empty state reads a sample; Set up Topics walks what is read,
+    // the preview and Turn on, Basic by default.
+    await expect(page.getByText('What users want, where your AI falls short.')).toBeVisible();
+    await button('Set up Topics').click();
+    await button('Next: preview topics').click();
+    await expect(button('Next: turn on')).toBeEnabled({timeout:60_000});
+    await button('Next: turn on').click();
+    await expect(page.getByRole('radio',{name:'Basic'})).toBeChecked();
     if (recording) finishMovie = await recordJourney(page, info);
     await snapshot('01-live-setup');
     const enabled=page.waitForResponse(r=>r.request().method()==='POST'&&
       new URL(r.url()).pathname==='/tracer/topics/setup/enable/');
-    await button('Turn on Topics').click();
+    await button('Turn on').click();
     expect((await enabled).status()).toBe(200);
-    await expect(form).toBeHidden();
     await expect(more).toBeVisible();
     await expect(statusLine).toBeVisible();
+    // A minute's wait after the last message, so the sweep sorts soon.
+    await fromMenu('Settings');
+    const form=page.getByRole('dialog',{name:'Topics settings'});
+    await form.getByRole('spinbutton',{name:'Minutes'}).fill('1');
+    await form.getByRole('button',{name:'Save',exact:true}).click();
+    await expect(form).toBeHidden();
   });
   await test.step('Verify persisted assignments and the live overview', async()=>{
     await discover(initial);
@@ -249,8 +259,9 @@ test('Discover live topics from raw conversations and classify a later batch', a
     await panel.getByRole('button',{name:'Close cluster'}).click();
     await choose('View',/^(Session|Outcome) bars$/);
     await fromMenu(/^New topics/);
-    await expect(page.getByRole('dialog',{name:'Review suggestions'})).toBeVisible();
-    await button('Done').click();
+    const review=page.getByRole('dialog',{name:/^Review new topics/});
+    await expect(review).toBeVisible();
+    await review.getByRole('button',{name:'Close',exact:true}).click();
   });
   await test.step('The periodic sweep ingests later sessions exactly once',async()=>{
     await discover(initial+incremental);

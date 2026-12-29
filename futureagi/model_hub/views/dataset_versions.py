@@ -48,7 +48,6 @@ from model_hub.services.dataset_version_service import (
 from model_hub.services.dataset_version_table import require_dataset_versioning
 from model_hub.utils.json_parser import BoundedJSONParser
 from model_hub.utils.workspace_scope import (
-    request_organization,
     request_workspace,
     scoped_dataset_queryset,
 )
@@ -85,8 +84,8 @@ def _item_count_annotation():
 def _scoped_version_queryset(request, dataset_id, *, include_counts=True):
     """Return non-deleted versions for a dataset visible to this tenant."""
 
-    if request_organization(request) is None:
-        return DatasetVersion.objects.none()
+    if getattr(request, "organization", None) is None:
+        return DatasetVersion.no_workspace_objects.none()
     return (
         DatasetVersion.objects.filter(
             dataset__in=scoped_dataset_queryset(request).filter(id=dataset_id),
@@ -150,7 +149,7 @@ class DatasetVersionListView(APIView):
     )
     @primary_required
     def post(self, request: Request, dataset_id: UUID):
-        if request_organization(request) is None:
+        if getattr(request, "organization", None) is None:
             return _gm.not_found("Dataset not found")
         dataset = scoped_dataset_queryset(request).filter(id=dataset_id).first()
         if dataset is None:
@@ -222,7 +221,7 @@ class DatasetVersionListView(APIView):
         },
     )
     def get(self, request, dataset_id):
-        if request_organization(request) is None:
+        if getattr(request, "organization", None) is None:
             return _gm.not_found("Dataset not found")
         dataset = scoped_dataset_queryset(request).filter(id=dataset_id).first()
         if dataset is None:

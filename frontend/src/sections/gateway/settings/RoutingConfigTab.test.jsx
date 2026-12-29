@@ -91,7 +91,7 @@ describe("RoutingConfigTab, settings this gateway does not run", () => {
       expect(screen.queryByText(new RegExp(text))).toBeNull();
     }
     expect(screen.getByTestId("routing-stored-not-run")).toHaveTextContent(
-      "This configuration also stores routing settings this gateway does not run (default model, conditional or scheduled routes, race mode). A save keeps them unchanged.",
+      "This config also stores routing settings this gateway doesn't run (default model, conditional or scheduled routes, race mode); saving keeps them.",
     );
   });
 
@@ -189,7 +189,9 @@ describe("BP-14 org routing chain editing", () => {
     render(<Draft chains={{ A: ["B"] }} />);
     const add = screen.getByRole("button", { name: "Add fallback" });
     expect(add).toBeDisabled();
-    expect(screen.getByText(/Only added models are saved/)).toBeInTheDocument();
+    expect(
+      screen.getByText(/It is saved at the end of its chain/),
+    ).toBeInTheDocument();
     add.click();
     expect(onChange).not.toHaveBeenCalled();
     await userEvent.click(

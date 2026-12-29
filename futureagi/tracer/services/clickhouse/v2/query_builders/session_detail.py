@@ -7,6 +7,7 @@ ID, or a tombstone must still participate in FINAL before membership is tested.
 """
 
 from tracer.services.clickhouse.query_builders.trace_usage import (
+    deterministic_sum_sql,
     source_summary_sql,
     usage_aggregate_sql,
     usage_coverage_sql,
@@ -20,9 +21,12 @@ _AGGREGATE_SPAN_COLUMNS = (
 
 _TRACES_SPAN_COLUMNS = (
     "trace_id, id, start_time, parent_span_id, name, observation_type, "
-    "service_name, latency_ms, cost, total_tokens, prompt_tokens, "
+    "service_name, status, latency_ms, cost, total_tokens, prompt_tokens, "
     "completion_tokens, input, output"
 )
+
+# So many names of a trace's failed tools go out with its row.
+FAILED_TOOL_NAMES = 3
 
 _TRACES_SPAN_COLUMNS_WITH_TRAJ = (
     _TRACES_SPAN_COLUMNS + ", input_item_hashes, output_item_hashes, tool_def_hashes, "
@@ -103,7 +107,7 @@ def build_session_detail_aggregate_query(project_id, session_group_ids):
             min(trace_start) AS session_start,
             max(trace_end) AS session_end,
             if(countIf(isNull(usage_cost)) > 0,
-               CAST(NULL, 'Nullable(Float64)'), sum(usage_cost)) AS total_cost,
+               CAST(NULL, 'Nullable(Float64)'), {deterministic_sum_sql("usage_cost")}) AS total_cost,
             sum(usage_total_tokens) AS total_tokens,
             count() AS total_traces,
             toString(argMaxIfMerge(user_state)) AS end_user_id,
@@ -153,6 +157,10 @@ def build_session_detail_traces_query(
     content. When it carries none, the first LLM span with content supplies
     them instead: OpenRouter Broadcast sends an empty root whose generation
     child holds the prompt and completion.
+
+    Each row also says how many tools the trace called, how many of those
+    failed and the first names of them in the alphabet, and whether its root
+    failed. They are counted over the spans this query reads anyway.
     """
     if type(limit) is not int or limit <= 0 or type(offset) is not int or offset < 0:
         raise ValueError(
@@ -216,6 +224,10 @@ def build_session_detail_traces_query(
             trace_messages.1 AS input,
             trace_messages.2 AS output{traj_outer},
             root_latency_ms,
+            tool_count,
+            failed_tool_count,
+            failed_tools,
+            run_failed,
             usage_metrics.2 AS total_cost,
             trace_min_start_time,
             usage_metrics.3 AS total_tokens,
@@ -244,6 +256,18 @@ def build_session_detail_traces_query(
             ) AS trace_messages,
             min(CASE WHEN parent_span_id IS NULL OR parent_span_id = ''
                      THEN latency_ms ELSE NULL END) AS root_latency_ms,
+            countIf(observation_type = 'tool') AS tool_count,
+            countIf(observation_type = 'tool' AND status = 'ERROR')
+                AS failed_tool_count,
+            arraySlice(
+                arraySort(groupUniqArrayIf(
+                    name,
+                    observation_type = 'tool' AND status = 'ERROR' AND name != ''
+                )), 1, {FAILED_TOOL_NAMES}
+            ) AS failed_tools,
+            countIf(
+                (parent_span_id IS NULL OR parent_span_id = '') AND status = 'ERROR'
+            ) > 0 AS run_failed,
             {usage_aggregate_sql(prefix="live_session_spans.", coverage="live_session_spans.usage_coverage", materialized=True)},
             min(start_time) AS trace_min_start_time
         FROM ({live_trace_spans}) AS live_session_spans

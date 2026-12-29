@@ -9,7 +9,7 @@ import (
 )
 
 // Perplexity serves two APIs from one host. Its Sonar models ("sonar",
-// "sonar-pro", ...) answer /v1/chat/completions. Its Agent API models, named
+// "sonar-pro", ...) answer chat completions. Its Agent API models, named
 // "<vendor>/<model>" ("openai/gpt-5.5", "perplexity/glm-5.3") or
 // "preset/<name>", answer only /v1/responses: on chat completions Perplexity
 // returns 404, which reads as a provider outage. The price table agrees: every
@@ -29,6 +29,14 @@ const perplexityAPIHost = "api.perplexity.ai"
 // dashboard provider records no type).
 func (p *Provider) isPerplexity() bool {
 	return strings.EqualFold(p.configType, "perplexity") || p.baseURLHost == perplexityAPIHost
+}
+
+// KeepsModelPrefix reports whether a model that is named with the provider in
+// front must be sent whole, also when the provider lists it without:
+// Perplexity's Agent API knows "perplexity/sonar" and answers 400 to "sonar"
+// (its page on the move from Sonar, read on 25 December 2026).
+func (p *Provider) KeepsModelPrefix() bool {
+	return p.isPerplexity()
 }
 
 // perplexityAgentModel reports whether model names one of Perplexity's Agent
@@ -64,14 +72,11 @@ func (p *Provider) UnsupportedChatRoute(req *models.ChatCompletionRequest) *mode
 // completions call for model. Perplexity answers 404, with no OpenAI error
 // body, for a model it does not serve on chat completions; that is the
 // request's route, not an outage, so it is a 400 rather than a 502.
-func (p *Provider) chatProviderError(model string, status int, retryAfter string, body []byte) *models.APIError {
-	apiErr := p.parseError(status, retryAfter, body)
+func (p *Provider) chatProviderError(model string, status int, retryAfter string, body []byte, secrets ...string) *models.APIError {
+	apiErr := p.parseError(status, retryAfter, body, secrets...)
 	if status != http.StatusNotFound || apiErr.Status != http.StatusBadGateway || !p.isPerplexity() {
 		return apiErr
 	}
-	routeErr := models.ErrBadRequest("route_not_supported_upstream", fmt.Sprintf(
-		"Perplexity does not serve model %q on /v1/chat/completions (it answered 404). If it is an Agent API model, call /v1/responses.", model))
-	routeErr.UpstreamStatus = status
-	routeErr.UpstreamStatusVisible = true
-	return routeErr
+	return routeNotSupportedUpstream(status, fmt.Sprintf(
+		"Perplexity does not serve model %q on chat completions (it answered 404). If it is an Agent API model, call /v1/responses.", model))
 }

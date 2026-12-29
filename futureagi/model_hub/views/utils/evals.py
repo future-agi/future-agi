@@ -3,6 +3,7 @@ import json
 import re
 import time
 import uuid
+from collections.abc import Mapping
 from decimal import Decimal
 from typing import Any
 
@@ -18,13 +19,20 @@ from agentic_eval.core_evals.fi_utils.exceptions import (
     CodeEvalUserScriptError,
     MediaNotAccessibleError,
 )
-from agentic_eval.core_evals.fi_utils.token_count_helper import known_total_cost
+from agentic_eval.core_evals.fi_utils.token_count_helper import (
+    cost_is_unknown,
+)
 from agentic_eval.core_evals.run_prompt.litellm_models import (
     MissingProviderKeyError,
     UnavailableModelError,
 )
 from evaluations.api_call_log import record_eval_call_error
 from evaluations.constants import FUTUREAGI_EVAL_TYPES
+from evaluations.engine.billing import (
+    OWN_KEY_EVENT_PROPERTIES,
+    eval_llm_cost,
+    paid_with_own_key,
+)
 from evaluations.engine.formatting import MissingEvalResult, extract_raw_result
 from evaluations.usage_step import (
     UsageStep,
@@ -48,6 +56,7 @@ from model_hub.utils.eval_metadata import (
     read_evaluation_workspace,
 )
 from model_hub.utils.eval_usage_log_config import merge_under_server_fields
+from model_hub.utils.function_eval_params import inputs_kept_over_params
 from model_hub.views.eval_runner import (
     EvaluationRunner,
     _extract_column_id_and_path,
@@ -193,6 +202,25 @@ def _resolve_preview_examples_for_run(
         return examples
     sanitized: list[dict[str, Any]] = without_urls(examples)
     return sanitized
+
+
+def _resolve_test_output_type(config: Any, template: Any) -> str:
+    """Resolve the configured output format for ``test=True`` evaluation runs."""
+    if isinstance(config, dict):
+        top_output = config.get("output")
+        if isinstance(top_output, str) and top_output:
+            return top_output
+        nested_config = config.get("config")
+        if isinstance(nested_config, dict):
+            nested_output = nested_config.get("output")
+            if isinstance(nested_output, str) and nested_output:
+                return nested_output
+    template_config = getattr(template, "config", None)
+    if isinstance(template_config, dict):
+        template_output = template_config.get("output")
+        if isinstance(template_output, str) and template_output:
+            return template_output
+    return "choices"
 
 
 def _canonical_playground_output(
@@ -407,6 +435,20 @@ def build_eval_instance(
         actor_user_id=actor_user_id,
     )
     return eval_instance
+
+
+def _reports_tokens(token_usage: Any) -> bool:
+    """Whether a usage dict counts at least one prompt or completion token (the
+    two keys the token pricing reads)."""
+    if not isinstance(token_usage, Mapping):
+        return False
+    return any(
+        isinstance(count, (int, float)) and not isinstance(count, bool) and count > 0
+        for count in (
+            token_usage.get("prompt_tokens"),
+            token_usage.get("completion_tokens"),
+        )
+    )
 
 
 def run_eval_func(
@@ -727,7 +769,21 @@ def run_eval_func(
                 safe_config.get("params", {}) if isinstance(safe_config, dict) else {}
             )
             if isinstance(code_eval_params, dict):
-                _run_kwargs.update(code_eval_params)
+                # The evaluator page sends "" for a field left blank: that is
+                # not an input, so the param's default still applies. In a real
+                # run "" is the mapped value. A child of a composite reads the
+                # mapping all children share, so the value set on that child
+                # stays its own.
+                test_page = str(source).startswith("eval_playground")
+                kept = {
+                    key
+                    for key in inputs_kept_over_params(template, _run_kwargs)
+                    if not kwargs.get("composite_child")
+                    and not (test_page and _run_kwargs[key] == "")
+                }
+                _run_kwargs.update(
+                    {k: v for k, v in code_eval_params.items() if k not in kept}
+                )
         if row_context is not None:
             _run_kwargs["row_context"] = row_context
         if span_context is not None:
@@ -787,7 +843,7 @@ def run_eval_func(
             "output": (
                 template.config.get("output", "score")
                 if not kwargs.get("test", False)
-                else config.get("output", "choices")
+                else _resolve_test_output_type(config, template)
             ),
         }
         if partial_input_warning:
@@ -878,8 +934,10 @@ def run_eval_func(
             if BillingConfig is not None:
                 billing_config = BillingConfig.get()
             eval_cost = getattr(eval_instance, "cost", None) or {}
-            raw_llm_cost = eval_cost.get("total_cost")
-            llm_cost = known_total_cost(eval_cost, model=model, template=template.name)
+            own_key = paid_with_own_key(eval_instance)
+            llm_cost, _ = eval_llm_cost(
+                eval_cost, eval_instance, model=model, template=template.name
+            )
             per_run_fee = billing_config.get_eval_per_run_fee() if billing_config else 0
             actual_cost: float | Decimal = llm_cost + per_run_fee
             _token_usage = getattr(eval_instance, "token_usage", {})
@@ -888,7 +946,7 @@ def run_eval_func(
             # Composite children can return token usage with a zero `cost`;
             # in that case, charge model token pricing plus the per-run fee.
             _fallback_cost = 0
-            _pricing_source = eval_cost.get("pricing_source", "")
+            _fallback_priced: dict | None = None
             try:
                 from agentic_eval.core_evals.fi_utils.token_count_helper import (
                     calculate_total_cost,
@@ -906,12 +964,9 @@ def run_eval_func(
                 )
                 _fallback = calculate_total_cost(pricing_model, _token_usage)
                 _fallback_cost = _fallback.get("total_cost") or 0
-                if not _pricing_source:
-                    _pricing_source = _fallback.get("pricing_source", "")
+                _fallback_priced = _fallback
             except Exception:
                 pass
-
-            cost_unknown = raw_llm_cost is None and _pricing_source == "unknown"
 
             is_composite_source = source in {
                 "composite_eval",
@@ -919,25 +974,44 @@ def run_eval_func(
                 "composite_eval_dataset",
                 "tracer_composite",
             }
-            cost_properties = {}
-            if is_composite_source and not llm_cost and _fallback_cost:
+            # The unknown-price flag is read from the cost the amount came from.
+            # A composite child that reports no amount but used tokens is priced
+            # here from its tokens, so the lookup above is that cost (and "no
+            # price" from it is a real unknown price). Otherwise it is the
+            # evaluator's own cost: one it never collected is not unknown.
+            _amount_cost: dict = eval_cost
+            # A run on the customer's own key is never priced from its tokens.
+            prices_from_tokens = is_composite_source and not own_key and not llm_cost
+            if (
+                prices_from_tokens
+                and _fallback_priced is not None
+                and _reports_tokens(_token_usage)
+            ):
+                _amount_cost = _fallback_priced
+            cost_unknown = not own_key and cost_is_unknown(_amount_cost)
+            cost_properties = dict(OWN_KEY_EVENT_PROPERTIES) if own_key else {}
+            if prices_from_tokens and _fallback_cost:
                 actual_cost = Decimal(str(_fallback_cost)) + Decimal(str(per_run_fee))
                 cost_properties = {
                     "llm_cost_usd": str(_fallback_cost),
                     "reported_llm_cost_usd": str(llm_cost),
                     "llm_cost_source": "token_pricing",
-                    "pricing_source": _pricing_source,
+                    "pricing_source": _amount_cost.get("pricing_source", ""),
                 }
 
             logger.info(
                 "eval_cost_breakdown",
                 template=template.name,
                 model=model,
-                llm_cost=cost_properties.get("llm_cost_usd", llm_cost),
+                llm_cost=cost_properties.get(
+                    "llm_cost_usd",
+                    eval_cost.get("total_cost") if own_key else llm_cost,
+                ),
                 per_run_fee=per_run_fee,
                 actual_cost=actual_cost,
                 fallback_calculated_cost=_fallback_cost,
                 llm_cost_source=cost_properties.get("llm_cost_source"),
+                eval_charge=cost_properties.get("eval_charge"),
                 token_usage=getattr(eval_instance, "token_usage", {}),
             )
 
@@ -947,6 +1021,21 @@ def run_eval_func(
                 else 0
             )
 
+            raw_usage_properties = kwargs.get("usage_properties")
+            extra_usage_properties = (
+                {
+                    str(prop_key): (
+                        str(prop_value)
+                        if isinstance(prop_value, uuid.UUID)
+                        else prop_value
+                    )
+                    for prop_key, prop_value in raw_usage_properties.items()
+                    if prop_value is not None and prop_value != ""
+                }
+                if isinstance(raw_usage_properties, Mapping)
+                else {}
+            )
+
             billed: float | None = 0
             if (
                 emit is not None
@@ -954,14 +1043,23 @@ def run_eval_func(
                 and BillingEventType is not None
             ):
                 step_id = step_event_id(usage_step)
-                billed = _emit_jev_usage_billed(
-                    eval_instance,
-                    org_id=str(org.id),
-                    run_id=step_id or str(api_call_log_row.log_id),
-                )
+                if extra_usage_properties:
+                    billed = _emit_jev_usage_billed(
+                        eval_instance,
+                        org_id=str(org.id),
+                        run_id=step_id or str(api_call_log_row.log_id),
+                        extra_properties=extra_usage_properties,
+                    )
+                else:
+                    billed = _emit_jev_usage_billed(
+                        eval_instance,
+                        org_id=str(org.id),
+                        run_id=step_id or str(api_call_log_row.log_id),
+                    )
                 if billed is None:
                     billed = credits
                     event_props = {
+                        **extra_usage_properties,
                         "source": source,
                         "source_id": str(template.id),
                         **cost_properties,
@@ -1236,7 +1334,10 @@ def process_eval_for_single_row(
             and isinstance(runtime_config, dict)
             and isinstance(runtime_config.get("params"), dict)
         ):
-            eval_inputs.update(runtime_config["params"])
+            kept = inputs_kept_over_params(eval_template, eval_inputs)
+            eval_inputs.update(
+                {k: v for k, v in runtime_config["params"].items() if k not in kept}
+            )
 
         eval_result = eval_instance.run(**eval_inputs)
 

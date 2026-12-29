@@ -72,6 +72,7 @@ const DEFAULT_ROUTING = {
 };
 
 let hookReturn;
+let gatewayConfig;
 
 vi.mock("./hooks/useFallbackConfig", () => ({
   useFallbackConfig: () => hookReturn,
@@ -101,12 +102,14 @@ const mockProviderHealth = {
 };
 
 vi.mock("../providers/hooks/useGatewayConfig", () => ({
+  useGatewayConfig: () => ({ data: gatewayConfig }),
   useProviderHealth: () => providerQuery,
   useReloadConfig: () => ({ mutateAsync: mockReloadConfig, isPending: false }),
 }));
 
 beforeEach(() => {
   mockOrgLevel = 8;
+  gatewayConfig = undefined;
   mockSaveRouting.mockReset();
   mockRefetch.mockReset();
   mockProviderRefetch.mockReset();
@@ -389,6 +392,32 @@ describe("FallbacksSection", () => {
       });
     });
 
+    it("shows and resets to the failover codes the gateway runs when none are set", async () => {
+      mockSaveRouting.mockResolvedValue({});
+      hookReturn = {
+        ...hookReturn,
+        routing: { ...DEFAULT_ROUTING, failover: { enabled: true } },
+      };
+      render(<FallbacksSection />);
+      await userEvent.click(
+        screen.getByRole("button", { name: "Provider failover" }),
+      );
+      const failover = within(screen.getByTestId("fallbacks-section-failover"));
+      const defaults = [401, 402, 403, 404, 429, 500, 502, 503, 504];
+      defaults.forEach((code) =>
+        expect(failover.getByText(`${code}`)).toBeInTheDocument(),
+      );
+      await userEvent.click(
+        failover.getByRole("button", { name: "Reset defaults" }),
+      );
+      await userEvent.click(
+        screen.getByRole("button", { name: /Save & apply/ }),
+      );
+      expect(mockSaveRouting.mock.calls[0][0].failover.on_status_codes).toEqual(
+        defaults,
+      );
+    });
+
     it("reads each switch as the gateway runs it", () => {
       render(<FallbacksSection />);
       const sw = (name) => screen.getByRole("checkbox", { name });
@@ -435,6 +464,59 @@ describe("FallbacksSection", () => {
       expect(screen.getByText("o1: 300s")).toBeInTheDocument();
       expect(screen.getByText("gpt-4o: 60s")).toBeInTheDocument();
     });
+
+    it("names what ends a call before its model's timeout does", async () => {
+      gatewayConfig = {
+        gateway: { max_request_timeout_ms: 240_000 },
+        providers: {
+          openai: { models: ["gpt-4o", "o1"], default_timeout: 45 },
+        },
+      };
+      render(<FallbacksSection />);
+      await userEvent.click(screen.getByText("Model timeouts"));
+      for (const text of [
+        "o1: openai still stops after 45 s: its own timeout is shorter. Raise it in Providers.",
+        "o1: This gateway stops every request after 4 min.",
+        "gpt-4o: openai still stops after 45 s: its own timeout is shorter. Raise it in Providers.",
+      ]) {
+        expect(screen.getByText(text)).toBeInTheDocument();
+      }
+      expect(screen.queryByText(/^gpt-4o: This gateway/)).toBeNull();
+    });
+
+    it("does not add a time the gateway cannot read", async () => {
+      render(<FallbacksSection />);
+      await userEvent.click(screen.getByText("Model timeouts"));
+      const section = within(screen.getByTestId("fallbacks-section-timeouts"));
+      await userEvent.click(section.getByRole("combobox", { name: "Model" }));
+      await userEvent.click(screen.getAllByRole("option")[0]);
+      const field = section.getByLabelText("Timeout");
+      await userEvent.type(field, "60");
+      expect(field).toHaveAccessibleDescription(
+        "Use a time with a unit, like 30s or 500ms.",
+      );
+      expect(section.getByRole("button", { name: "Add" })).toBeDisabled();
+      await userEvent.type(field, "s");
+      expect(section.getByRole("button", { name: "Add" })).toBeEnabled();
+    });
+  });
+
+  it("refuses to save a time with no unit and names the field", async () => {
+    render(<FallbacksSection />);
+    const cooldown = screen.getByLabelText("Cooldown");
+    await userEvent.clear(cooldown);
+    await userEvent.type(cooldown, "30");
+
+    const save = screen.getByRole("button", { name: /Save & apply/ });
+    expect(cooldown).toBeInvalid();
+    expect(save).toBeDisabled();
+    expect(
+      screen.getByText(/Fix the time in: Cooldown \(Circuit breaker\)/),
+    ).toBeInTheDocument();
+
+    await userEvent.type(cooldown, "s");
+    expect(cooldown).toBeValid();
+    expect(save).toBeEnabled();
   });
 
   // ---- Save & Discard ----
@@ -580,7 +662,7 @@ describe("FallbacksSection", () => {
         .forEach((header) => expect(header).not.toHaveAttribute("role"));
     });
 
-    it("keeps each fallback step (arrow, #n, model, remove) on one line", () => {
+    it("keeps each fallback step (arrow, number, model, remove) on one line", () => {
       render(<FallbacksSection />);
       const steps = screen.getAllByTestId("fallback-step");
       // gpt-4o has two fallbacks, claude-sonnet-4 one.
@@ -591,11 +673,9 @@ describe("FallbacksSection", () => {
         expect(
           within(step).getByRole("button", { name: /^Remove fallback/ }),
         ).toBeInTheDocument();
-        // Seen at 390 px: the #2 chip was squeezed to "#...". The arrow, the
-        // number and the x keep their size; the model select gives way.
-        expect(
-          within(step).getByText(/^#\d$/).closest(".MuiChip-root"),
-        ).toHaveStyle({ flexShrink: "0" });
+        expect(within(step).getByText(/^\d+$/)).toHaveStyle({
+          flexShrink: "0",
+        });
         expect(
           within(step).getByRole("button", { name: /^Remove fallback/ }),
         ).toHaveStyle({ flexShrink: "0" });
@@ -706,8 +786,19 @@ describe("FallbacksSection", () => {
       expect(screen.queryByText("No models to fall back to yet")).toBeNull();
       providerQuery = {
         ...providerQuery,
+        isFetching: false,
+        failureReason: new Error("offline"),
+      };
+      view.rerender(<FallbacksSection />);
+      expect(
+        screen.getByText(/Couldn.t load available models/),
+      ).toBeInTheDocument();
+      expect(screen.queryByText(/Loading available models/)).toBeNull();
+      providerQuery = {
+        ...providerQuery,
         isPending: false,
         isFetching: false,
+        failureReason: null,
         error: new Error("offline"),
       };
       view.rerender(<FallbacksSection />);

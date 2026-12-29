@@ -54,6 +54,7 @@ export const ATTEMPT_REASONS = {
   content_filter: "Content filtered",
   network: "Network error",
   skipped_insufficient_credits: "Insufficient credits",
+  skipped_budget: "No room in the budget",
   retry_budget: "Retry budget spent",
   attempt_budget: "Attempt budget spent",
   deadline: "Deadline reached",

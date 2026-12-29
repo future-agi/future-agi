@@ -13,17 +13,20 @@ import requests
 import structlog
 from django.db import close_old_connections
 
-from model_hub.models.api_key import ApiKey
+from evaluations.usage_step import activity_event_id, scheduled_activity
 from model_hub.models.choices import (
     CellStatus,
     DataTypeChoices,
     StatusType,
 )
 from model_hub.models.develop_dataset import Cell, Column, Dataset
-from model_hub.utils.utils import load_hf_dataset_with_retries
-from tfc.settings.settings import (
-    HUGGINGFACE_API_TOKEN,
+from model_hub.services.huggingface_access import (
+    HubAccessTokenNeeded,
+    hub_headers,
+    needs_access_status,
+    organization_hub_token,
 )
+from model_hub.utils.utils import load_hf_dataset_with_retries
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.storage import (
     upload_audio_to_s3_duration,
@@ -128,15 +131,9 @@ def get_huggingface_dataset_info(dataset_path, organization_id):
     if not organization_id:
         raise Exception("Organization not found")
 
-    auth_token = ApiKey.objects.filter(
-        organization_id=organization_id, provider="huggingface"
-    ).first()
-    auth_token = (
-        auth_token._actual_key
-        if auth_token and auth_token._actual_key
-        else HUGGINGFACE_API_TOKEN
-    )
-    headers = {"Authorization": f"Bearer {auth_token}"}
+    # The organization's own saved Hugging Face key, or no token.
+    auth_token = organization_hub_token(organization_id)
+    headers = hub_headers(auth_token)
     API_URL = f"https://datasets-server.huggingface.co/info?dataset={dataset_path}"
     response = requests.get(
         API_URL,
@@ -144,6 +141,8 @@ def get_huggingface_dataset_info(dataset_path, organization_id):
         timeout=_HUGGINGFACE_DATASET_INFO_TIMEOUT_SECONDS,
     )
     if response.status_code != 200:
+        if needs_access_status(response.status_code, auth_token):
+            raise HubAccessTokenNeeded()
         raise HuggingFaceDatasetInfoError(response.status_code)
     response = response.json()
 
@@ -193,12 +192,22 @@ def _extract_row_dict(data_dict):
     return {}
 
 
-def _build_huggingface_cell_fields(row_data, dataset, column, rows, index):
-    """Build Cell field values for one (row, column), uploading media when needed."""
+def _build_huggingface_cell_fields(
+    row_data, dataset, column, rows, index, usage_scope=None
+):
+    """Build Cell field values for one (row, column), uploading media when needed.
+
+    ``usage_scope`` is the scheduled activity of the import, which the threads that
+    build the cells do not see."""
     col_key = str(column.name)
     value = row_data[col_key] if col_key in row_data else ""
     cell_value_infos = {}
     column_metadata = {}
+
+    def usage_event_id() -> str | None:
+        return activity_event_id(
+            usage_scope, "huggingface_media", dataset.id, column.id, index
+        )
 
     if column.data_type == DataTypeChoices.IMAGE.value:
         try:
@@ -208,6 +217,7 @@ def _build_huggingface_cell_fields(row_data, dataset, column, rows, index):
                 os.getenv("S3_FOR_DATA"),
                 image_key,
                 org_id=str(dataset.organization_id),
+                usage_event_id=usage_event_id(),
             )
             cell_value = image_url
             cell_status = CellStatus.PASS.value
@@ -230,6 +240,7 @@ def _build_huggingface_cell_fields(row_data, dataset, column, rows, index):
                 os.getenv("S3_FOR_DATA"),
                 audio_key,
                 org_id=str(dataset.organization_id),
+                usage_event_id=usage_event_id(),
             )
             cell_value = audio_url
             cell_status = CellStatus.PASS.value
@@ -253,6 +264,7 @@ def _build_huggingface_cell_fields(row_data, dataset, column, rows, index):
                 bucket_name=os.getenv("S3_FOR_DATA"),
                 object_key=document_key,
                 org_id=str(dataset.organization_id),
+                usage_event_id=usage_event_id(),
             )
             cell_value = document_url
             cell_value_infos["document_url"] = document_url
@@ -280,10 +292,14 @@ def _build_huggingface_cell_fields(row_data, dataset, column, rows, index):
     }
 
 
-def _build_huggingface_cell_safe(row_data, dataset, column, rows, index):
+def _build_huggingface_cell_safe(
+    row_data, dataset, column, rows, index, usage_scope=None
+):
     try:
         close_old_connections()
-        fields = _build_huggingface_cell_fields(row_data, dataset, column, rows, index)
+        fields = _build_huggingface_cell_fields(
+            row_data, dataset, column, rows, index, usage_scope
+        )
         return Cell(dataset_id=dataset.id, column_id=column.id, **fields)
     except Exception as e:
         traceback.print_exc()
@@ -397,6 +413,7 @@ def process_huggingface_dataset(
     column_order,
     rows,
     imported_column_ids=None,
+    revision=None,
 ):
     columns = None
     seen_feature_names: set[str] = set()
@@ -409,6 +426,7 @@ def process_huggingface_dataset(
             huggingface_dataset_config,
             huggingface_dataset_split,
             organization_id,
+            **({"revision": revision} if revision else {}),
         )
         seen_feature_names.update(_extract_hf_feature_names(hug_dataset))
         dataset = Dataset.objects.get(id=dataset_id)
@@ -427,6 +445,7 @@ def process_huggingface_dataset(
                 any_chunk_flushed = True
             chunk_rows = 0
 
+        usage_scope = scheduled_activity()
         with ThreadPoolExecutor(max_workers=10) as executor:
             try:
                 if num_rows > 0:
@@ -442,6 +461,7 @@ def process_huggingface_dataset(
                                     column,
                                     rows,
                                     i,
+                                    usage_scope,
                                 )
                                 futures.append(future)
                             submitted_row_indices.add(i)
@@ -471,7 +491,11 @@ def process_huggingface_dataset(
             else StatusType.FAILED.value
         )
         cell_value_infos = {
-            "reason": get_error_message("FAILED_TO_GET_DATA_FROM_HUGGINGFACE")
+            "reason": (
+                str(e)
+                if isinstance(e, HubAccessTokenNeeded)
+                else get_error_message("FAILED_TO_GET_DATA_FROM_HUGGINGFACE")
+            )
         }
         cell_status = CellStatus.ERROR.value
         if columns is None:

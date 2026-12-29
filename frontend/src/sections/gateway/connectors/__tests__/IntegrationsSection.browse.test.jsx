@@ -326,7 +326,7 @@ describe("badges come only from quality", () => {
       api.catalog.results = clone(listed);
       const { client } = renderPage();
       await rowsLoaded();
-      const summary = "All shown apps are Not reviewed.";
+      const summary = "All shown apps are not reviewed.";
       const explanation =
         "Future AGI has not reviewed how these apps work with agents.";
       expect(screen.getAllByText(summary)).toHaveLength(1);
@@ -524,7 +524,7 @@ describe("Microsoft not available in this release", () => {
           ),
         ).toBeVisible();
         expect(confirm).not.toHaveTextContent(
-          "Future AGI removes the stored key.",
+          "Future AGI removes the stored key",
         );
       }
     },
@@ -601,7 +601,7 @@ describe("Microsoft not available in this release", () => {
 
 describe("Access control says no key can reach the tools only where the calls are refused", () => {
   const KEY_ACCESS =
-    "Keys reach this connector's tools through its own virtual server, which applies its approvals, and never through the organization default. Copy the endpoint from MCP > Virtual servers.";
+    "Keys reach this connector's tools only through its own virtual server, which applies its approvals. Copy the endpoint from MCP > Virtual servers.";
   const HELD =
     "No key can reach this connector's tools: connections to this app are not available in this release.";
   const accessControl = (drawer) =>
@@ -712,7 +712,7 @@ describe("only what works today", () => {
     expect(screen.queryByRole("textbox", { name: "Search apps" })).toBeNull();
     expect(screen.queryByRole("group", { name: "Category" })).toBeNull();
     api.get.mockResolvedValueOnce({ data: clone(noneAdded) });
-    await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await userEvent.click(screen.getByRole("button", { name: "Try again" }));
     await rowsLoaded();
     expect(rowIds()).toHaveLength(noneAdded.results.length);
   });
@@ -988,7 +988,7 @@ describe("catalog gate and switch precedence", () => {
       page.refresh();
       expect(
         await screen.findByRole("heading", {
-          name: "Connectors are not available in this deployment.",
+          name: "Connectors aren't available in this deployment",
         }),
       ).toBeVisible();
       expect(screen.getByRole("link", { name: "Go back" })).toHaveAttribute(
@@ -996,7 +996,7 @@ describe("catalog gate and switch precedence", () => {
         "/dashboard/gateway",
       );
       expect(
-        screen.queryByRole("link", { name: "Open gateway setup guide" }),
+        screen.queryByRole("link", { name: "Open setup guide" }),
       ).toBeNull();
       expect(screen.queryByRole("textbox", { name: "Search apps" })).toBeNull();
       expect(screen.queryByTestId("integrations-count")).toBeNull();
@@ -1035,7 +1035,7 @@ describe("catalog gate and switch precedence", () => {
       expect(
         screen.queryByRole("link", { name: "Custom MCP server" }),
       ).toBeNull();
-      await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+      await userEvent.click(screen.getByRole("button", { name: "Try again" }));
       expect(pending.refetch).toHaveBeenCalledTimes(1);
       expect(axios.post).not.toHaveBeenCalled();
       runtime.status = {
@@ -1703,7 +1703,9 @@ describe("connector addresses", () => {
       await waitFor(() =>
         expect(window.location.search).toContain("app=verified"),
       );
-      expect(await screen.findByText("Loading app details…")).toBeVisible();
+      expect(
+        await screen.findByRole("status", { name: "Loading app details" }),
+      ).toBeVisible();
       expect(addressedRead).toHaveBeenCalledTimes(1);
       const loading = within(screen.getByRole("dialog"));
       for (const word of ["Connected", "Ready", "Try a tool", "Sign in"]) {
@@ -2295,7 +2297,7 @@ describe("viewer-scoped catalog views", () => {
         }),
       ).toBeVisible();
       assertNotEmpty();
-      await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+      await userEvent.click(screen.getByRole("button", { name: "Try again" }));
       if (read === "status") {
         expect(goodStatus.refetch).toHaveBeenCalledTimes(1);
         runtime.status = goodStatus;

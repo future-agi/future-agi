@@ -3,40 +3,102 @@
 A nullable run relation is not authority for its target. Graphs have their own
 organization and inherit workspace from their scenario. Callers supply an
 already-authorized organization/workspace, never a tenant inferred from a graph.
+
+Workspaces follow the managers' rule (``tfc.utils.tenant_scope.workspace_scope_q``):
+rows with no workspace predate workspaces and belong with the organization's
+default workspace, so the two read each other. An organization has at most one
+default workspace (``unique_default_workspace_per_org``); no other workspace
+widens, and a missing workspace is never a wildcard.
 """
 
 from copy import copy
 
-from django.db.models import F, FilteredRelation, OuterRef, Q, Subquery
+from django.db.models import Exists, F, FilteredRelation, OuterRef, Q, Subquery
 
+from accounts.models.workspace import Workspace
 from simulate.models import CallExecution, Scenarios
 from simulate.models.scenario_graph import ScenarioGraph
 
 _RUN_RELATIONS = frozenset({"agent_definition", "simulator_agent"})
 
 
-def with_owned_run_relation(queryset, relation, *, fields=None):
+def organization_default_workspace_id(organization_id):
+    """The organization's default workspace id, or None."""
+    if organization_id is None:
+        return None
+    return (
+        Workspace._base_manager.filter(organization_id=organization_id, is_default=True)
+        .values_list("pk", flat=True)
+        .first()
+    )
+
+
+def workspace_admits(workspace_id, target_workspace_id, *, organization_id, cache):
+    """Whether a reader in ``workspace_id`` reads a row in ``target_workspace_id``.
+
+    The same workspace always matches, with no query. Otherwise a missing
+    workspace on either side stands for the organization's default workspace,
+    never for every workspace. ``cache`` keeps each organization's default id.
+    """
+    if workspace_id == target_workspace_id:
+        return True
+    if organization_id not in cache:
+        cache[organization_id] = organization_default_workspace_id(organization_id)
+    default_id = cache[organization_id]
+    if default_id is None:
+        return False
+    reader = default_id if workspace_id is None else workspace_id
+    target = default_id if target_workspace_id is None else target_workspace_id
+    return reader == target
+
+
+def workspace_rule_q(field, workspace_id, *, organization_id):
+    """Queryset form of :func:`workspace_admits` for a workspace id ``field``.
+
+    The organization's default workspace is read inside the same query.
+    """
+    default_ids = Workspace._base_manager.filter(
+        organization_id=organization_id, is_default=True
+    ).values("pk")
+    missing = Q(**{f"{field}__isnull": True})
+    if workspace_id is None:
+        return missing | Q(**{f"{field}__in": default_ids})
+    return Q(**{field: workspace_id}) | (
+        missing & Q(Exists(default_ids.filter(pk=workspace_id)))
+    )
+
+
+def with_owned_run_relation(
+    queryset, relation, *, fields=None, default_workspace_id=None
+):
     """LEFT JOIN an owned nullable target in the same query as its run.
 
     Runs with a workspace require that exact workspace; legacy workspace-less
-    runs still require organization equality. A foreign target becomes NULL,
-    not an absent run. Historical soft-deleted local targets retain their old
-    read semantics. ``fields`` projects list-card scalars without hydrating the
-    target or selecting its large/private fields (and permits root ``only``).
+    runs still require organization equality. A run in the organization's
+    default workspace, passed as ``default_workspace_id`` because a join
+    condition cannot read the workspace table, also owns a legacy target with
+    no workspace. A foreign target becomes NULL, not an absent run. Historical
+    soft-deleted local targets retain their old read semantics. ``fields``
+    projects list-card scalars without hydrating the target or selecting its
+    large/private fields (and permits root ``only``).
     """
     if relation not in _RUN_RELATIONS:
         raise ValueError("Unsupported run relation")
     alias = f"_owned_{relation}"
+    workspace_match = Q(workspace_id__isnull=True) | Q(
+        **{f"{relation}__workspace_id": F("workspace_id")}
+    )
+    if default_workspace_id is not None:
+        workspace_match |= Q(workspace_id=default_workspace_id) & Q(
+            **{f"{relation}__workspace_id__isnull": True}
+        )
     queryset = queryset.annotate(
         **{
             alias: FilteredRelation(
                 relation,
                 condition=(
                     Q(**{f"{relation}__organization_id": F("organization_id")})
-                    & (
-                        Q(workspace_id__isnull=True)
-                        | Q(**{f"{relation}__workspace_id": F("workspace_id")})
-                    )
+                    & workspace_match
                 ),
             )
         }
@@ -74,7 +136,13 @@ def owned_run_for_serialization(run, *relations):
                     pk=related_id, organization_id=run.organization_id
                 )
                 if run.workspace_id is not None:
-                    query = query.filter(workspace_id=run.workspace_id)
+                    query = query.filter(
+                        workspace_rule_q(
+                            "workspace_id",
+                            run.workspace_id,
+                            organization_id=run.organization_id,
+                        )
+                    )
                 related = query.first()
         setattr(result, relation, related)
     return result
@@ -100,16 +168,19 @@ def owned_call_scenario_map(call_ids, *, caller_tenant=None):
     The call's own run organization is always the ownership floor. Public readers
     must authorize roots first, then supply (organization_id, workspace_id). Their
     default-workspace root guard admits legacy NULL-workspace runs; those runs
-    still require exact caller scenario scope here. Without caller scope, a NULL
-    run workspace requires a NULL scenario workspace, never a wildcard. Missing
-    entries are authoritative NULL projections, not permission to follow a raw
-    scenario FK. Historical same-tenant scenarios remain readable; no FK changes.
+    still require the caller's scenario scope here. Without caller scope, a NULL
+    run workspace requires a NULL or default-workspace scenario, never a
+    wildcard, and a default-workspace run also owns a scenario with no
+    workspace. Missing entries are authoritative NULL projections, not
+    permission to follow a raw scenario FK. Historical same-tenant scenarios
+    remain readable; no FK changes.
     """
     if not call_ids:
         return {}
+    run_organization = F("test_execution__run_test__organization_id")
     calls = CallExecution._base_manager.filter(
         pk__in=call_ids,
-        scenario__organization_id=F("test_execution__run_test__organization_id"),
+        scenario__organization_id=run_organization,
     )
     legacy_workspace = Q(test_execution__run_test__workspace_id__isnull=True)
     if caller_tenant is not None:
@@ -117,14 +188,28 @@ def owned_call_scenario_map(call_ids, *, caller_tenant=None):
         if organization_id is None:
             return {}
         calls = calls.filter(
+            workspace_rule_q(
+                "scenario__workspace_id",
+                workspace_id,
+                organization_id=organization_id,
+            ),
             scenario__organization_id=organization_id,
-            scenario__workspace_id=workspace_id,
         )
     else:
         legacy_workspace &= Q(scenario__workspace_id__isnull=True)
+    default_run = Q(
+        test_execution__run_test__workspace__is_default=True,
+        test_execution__run_test__workspace__organization_id=run_organization,
+    )
+    default_scenario = Q(
+        scenario__workspace__is_default=True,
+        scenario__workspace__organization_id=run_organization,
+    )
     calls = calls.filter(
         Q(scenario__workspace_id=F("test_execution__run_test__workspace_id"))
         | legacy_workspace
+        | (Q(scenario__workspace_id__isnull=True) & default_run)
+        | (Q(test_execution__run_test__workspace_id__isnull=True) & default_scenario)
     )
     return {
         str(call_id): {"id": str(scenario_id), "name": name}
@@ -137,16 +222,20 @@ def owned_call_scenario_map(call_ids, *, caller_tenant=None):
 def owned_scenario_graphs(*, organization_id, workspace_id):
     """Unhydrated graphs owned by both their scenario and the caller's tenant.
 
-    ``workspace_id=None`` means exact NULL, never all workspaces. A missing
-    organization fails closed. This deliberately leaves active/latest selection
-    to the reader: the scenario task's existing ``get`` semantics are retained.
+    ``workspace_id=None`` stands for the default workspace, never all
+    workspaces, and the default workspace also reads scenarios with no
+    workspace. A missing organization fails closed. This deliberately leaves
+    active/latest selection to the reader: the scenario task's existing ``get``
+    semantics are retained.
     """
     if organization_id is None:
         return ScenarioGraph.objects.none()
     return ScenarioGraph.objects.filter(
+        workspace_rule_q(
+            "scenario__workspace_id", workspace_id, organization_id=organization_id
+        ),
         organization_id=F("scenario__organization_id"),
         scenario__organization_id=organization_id,
-        scenario__workspace_id=workspace_id,
         deleted=False,
     )
 

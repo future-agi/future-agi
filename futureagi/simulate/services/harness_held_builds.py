@@ -73,7 +73,8 @@ def is_held(job: HostedHarnessJob) -> bool:
 def ended_at_hold(job: HostedHarnessJob) -> bool:
     """A build ended while it was held, by its check or by a stop: its version
     never passed its check."""
-    if (job.failure or {}).get("stage") == HOLD_STAGE:
+    failure = job.failure if isinstance(job.failure, dict) else {}
+    if failure.get("stage") == HOLD_STAGE:
         return True
     return (
         job.state == HostedHarnessJob.State.CANCELED

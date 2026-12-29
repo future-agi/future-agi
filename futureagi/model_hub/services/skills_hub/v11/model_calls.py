@@ -118,8 +118,8 @@ def _model_spec(model_id: str, at: datetime | None = None) -> dict:
 def frozen_pricing_instant(value: str | None) -> datetime | None:
     """The pricing instant a plan froze beside its connections, or None for
     a plan kept before it was frozen (resolved at the clock). One that cannot
-    be read as an aware time is a changed plan."""
-    if not value:
+    be read as an aware time is a changed plan, an empty one included."""
+    if value is None:
         return None
     try:
         at = datetime.fromisoformat(value)

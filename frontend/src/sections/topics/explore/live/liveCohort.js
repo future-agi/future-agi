@@ -1,10 +1,10 @@
 import { useOutletContext } from "react-router-dom";
 import { buildApiFilterFromPanelRow } from "src/api/contracts/filter-contract";
 
-// Scoped to one mounted workspace and project. Neither filter values nor panel
-// rows are placed in links, history.state, localStorage or sessionStorage.
-// A copied link, reload, workspace change or eviction must never silently
-// broaden an investigation to every session.
+// Scoped to one viewer, workspace and project, in this tab's memory. Neither
+// filter values nor panel rows are placed in links, history.state, localStorage
+// or sessionStorage. A copied link, reload, workspace change or eviction must
+// never silently broaden an investigation to every session.
 const EMPTY = Object.freeze([]);
 const NONE = Object.freeze({ rows: EMPTY, filters: EMPTY });
 const KEEP = 12;
@@ -25,12 +25,27 @@ function token() {
   return Array.from(bytes, (n) => n.toString(16).padStart(2, "0")).join("");
 }
 
-export function createLiveCohorts(projectId, workspaceId, userId) {
+// `carried`: the panel rows a switch from another project brought along
+// ({rows, from}), in memory only. Topics takes them once, keeps the ones
+// this project has, and says which it removed.
+export function createLiveCohorts(
+  projectId,
+  workspaceId,
+  userId,
+  carried = null,
+) {
   const saved = new Map();
+  let carry = carried?.rows?.length ? carried : null;
   return {
     projectId,
     workspaceId,
     userId,
+    peekCarried: () => carry,
+    takeCarried() {
+      const taken = carry;
+      carry = null;
+      return taken;
+    },
     save(rows) {
       if (!rows?.length) return null;
       // The panel can continue editing its drafts after applying. Keep the
@@ -49,6 +64,42 @@ export function createLiveCohorts(projectId, workspaceId, userId) {
   };
 }
 
+// The store of the hub page shown last, so browser Back to it from Datasets or
+// Tasks finds the selection its address names. One alone: another project's,
+// workspace's or viewer's takes its place.
+let kept = null;
+export function keepLiveCohorts(store) {
+  kept = store;
+}
+
+/**
+ * The selections of a hub page: those it had when it was left, where it is
+ * opened again, else none but the rows `carried` from another project.
+ */
+export function liveCohortsFor(projectId, workspaceId, userId, carried = null) {
+  const again =
+    !carried &&
+    userId != null &&
+    kept?.projectId === projectId &&
+    kept.workspaceId === workspaceId &&
+    kept.userId === userId;
+  return again
+    ? kept
+    : createLiveCohorts(projectId, workspaceId, userId, carried);
+}
+
+/**
+ * An address's query without its selection: "?period=7", or "". For a way
+ * back that may be followed after a reload, when the selection is gone: it
+ * opens everything, which the page that leads there has to say.
+ */
+export function withoutCohort(search) {
+  const params = new URLSearchParams(search);
+  params.delete("cohort");
+  const query = params.toString();
+  return query ? `?${query}` : "";
+}
+
 export function useLiveCohort(projectId, cohort) {
   const outlet = useOutletContext();
   const store = outlet?.liveCohorts;
@@ -59,5 +110,21 @@ export function useLiveCohort(projectId, cohort) {
     rows: entry?.rows ?? EMPTY,
     filters: entry?.filters ?? EMPTY,
     save: current?.save,
+    store: current,
   };
+}
+
+/**
+ * The project and selection a hub page shows now, kept from render to
+ * render, so a project switch can carry the selection's rows to the next
+ * project's store: same workspace and viewer only, never across them.
+ */
+export function carriedFrom(before, { projectId, workspaceId, userId }) {
+  if (!before || before.projectId === projectId) return null;
+  if (before.workspaceId !== workspaceId || before.userId !== userId)
+    return null;
+  const entry = before.cohort ? before.store?.get(before.cohort) : null;
+  return entry?.rows?.length
+    ? { rows: entry.rows, from: before.projectId }
+    : null;
 }

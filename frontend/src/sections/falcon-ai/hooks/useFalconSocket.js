@@ -11,6 +11,7 @@ import {
   AUTH_REJECTED_CLOSE_CODE,
   MAX_AUTH_FAILURES,
   getCurrentAccessToken,
+  notifyAccountSwitchedClose,
   refreshRejectedSocketToken,
 } from "src/components/websocket/socket-auth";
 import useFalconStore from "../store/useFalconStore";
@@ -454,6 +455,9 @@ export const useFalconSocket = ({
 
       // Refusals - do NOT retry; end any active client stream before returning
       if (FALCON_NO_RETRY_CLOSE_CODES.has(event.code)) {
+        if (mountedRef.current) {
+          notifyAccountSwitchedClose(event);
+        }
         setStreaming(false);
         return;
       }
@@ -584,7 +588,22 @@ export const useFalconSocket = ({
     }
   }, []);
 
-  return { sendChat, sendStop, sendFeedback, sendActivateSkill };
+  const sendReconnect = useCallback((conversationId) => {
+    if (!conversationId) return false;
+    if (socketRef.current && socketRef.current.readyState === WebSocket.OPEN) {
+      socketRef.current.send(
+        JSON.stringify({
+          type: "reconnect",
+          conversation_id: conversationId,
+          last_seq: lastSeqByConversationRef.current[conversationId] || 0,
+        }),
+      );
+      return true;
+    }
+    return false;
+  }, []);
+
+  return { sendChat, sendStop, sendFeedback, sendActivateSkill, sendReconnect };
 };
 
 export default useFalconSocket;

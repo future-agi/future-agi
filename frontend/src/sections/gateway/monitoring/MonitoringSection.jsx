@@ -11,11 +11,11 @@ import AnalyticsReadLabel from "../analytics/AnalyticsReadLabel";
 import { formatEventRange } from "../utils/eventTime";
 import PropTypes from "prop-types";
 import Box from "@mui/material/Box";
-import ButtonBase from "@mui/material/ButtonBase";
 import Skeleton from "@mui/material/Skeleton";
 import Typography from "@mui/material/Typography";
 
-import { RouterLink } from "src/routes/components";
+import MetricStrip from "src/components/metric-strip";
+import Section from "src/components/section";
 import { paths } from "src/routes/paths";
 
 import { useGatewayContext } from "../context/useGatewayContext";
@@ -24,11 +24,8 @@ import {
   useGatewayConfig,
   useProviderHealth,
 } from "../providers/hooks/useGatewayConfig";
-import {
-  GatewayEmptyState,
-  GatewayGrid,
-  GatewayPageFrame,
-} from "../components/frame";
+import { ROW_HEIGHT, TABLE_HEADER_HEIGHT } from "src/theme/sizes";
+import { GatewayGrid, GatewayPageFrame } from "../components/frame";
 import { formatMs } from "../logs/logStatus";
 import CostTotal from "../components/CostTotal";
 import { overviewCost, perRequest, val } from "../utils/analyticsHelpers";
@@ -90,69 +87,18 @@ const METRICS = [
   },
 ];
 
-function Metric({ label, value, href, loading }) {
-  return (
-    <Box component="li" sx={{ minWidth: 0 }}>
-      <ButtonBase
-        component={RouterLink}
-        href={href}
-        sx={{
-          width: "100%",
-          display: "block",
-          textAlign: "left",
-          p: 1.25,
-          borderRadius: 0.5,
-          "&:hover": { bgcolor: "action.hover" },
-        }}
-      >
-        <Typography
-          component="span"
-          typography="s3"
-          color="text.secondary"
-          sx={{ display: "block" }}
-        >
-          {label}
-        </Typography>
-        {loading ? (
-          <Skeleton width="60%" height={24} />
-        ) : (
-          <Typography
-            component="span"
-            typography="m3"
-            sx={{ display: "block", fontVariantNumeric: "tabular-nums" }}
-          >
-            {value}
-          </Typography>
-        )}
-      </ButtonBase>
-    </Box>
-  );
-}
-
-Metric.propTypes = {
-  label: PropTypes.string.isRequired,
-  value: PropTypes.node,
-  href: PropTypes.string.isRequired,
-  loading: PropTypes.bool,
-};
-
-function ErrorRate({ value }) {
-  const n = Number(value);
-  let color = "text.primary";
-  if (n > 10) color = "error.main";
-  else if (n > 2) color = "warning.main";
-  return (
-    <Box component="span" sx={{ color }}>
-      {pct(value)}
-    </Box>
-  );
-}
-
-ErrorRate.propTypes = { value: PropTypes.any };
-
 function ProviderName({ data }) {
   return (
-    <Box sx={{ minWidth: 0, lineHeight: 1.3, py: 0.5 }}>
+    <Box
+      sx={{
+        minWidth: 0,
+        height: "100%",
+        display: "flex",
+        flexDirection: "column",
+        justifyContent: "center",
+        lineHeight: 1.3,
+      }}
+    >
       <Typography typography="s1" noWrap>
         {data.display_name || data.name}
       </Typography>
@@ -223,7 +169,7 @@ const PROVIDER_COLUMNS = [
     minWidth: 188,
     flex: 0.8,
     valueGetter: measured("error_rate"),
-    cellRenderer: ({ value }) => <ErrorRate value={value} />,
+    valueFormatter: ({ value }) => pct(value),
   },
 ];
 
@@ -304,6 +250,12 @@ export default function MonitoringSection() {
     health.refetch?.();
   };
   const providers = useMemo(() => providerRows(health.data), [health.data]);
+  // One line per row unless a provider shows its id under its display name.
+  const providerRowHeight = providers.some(
+    (row) => row.display_name && row.display_name !== row.name,
+  )
+    ? ROW_HEIGHT.twoLine
+    : ROW_HEIGHT.default;
   const retainedOverview = overview.data != null && !overview.isPlaceholderData;
 
   return (
@@ -328,34 +280,25 @@ export default function MonitoringSection() {
       <Typography
         typography="s2"
         color="text.secondary"
-        sx={{ overflowWrap: "anywhere" }}
+        sx={{ overflowWrap: "anywhere", mb: 1 }}
       >
-        {formatEventRange(range.start, range.end)}
+        {`${formatEventRange(range.start, range.end)} · `}
+        <span aria-label="Overview freshness">
+          <AnalyticsReadLabel
+            query={overview}
+            lastSuccessfulAt={
+              lastOverview.current.gatewayId === gatewayId
+                ? lastOverview.current.at
+                : 0
+            }
+            suffix="."
+          />
+        </span>
       </Typography>
-      <Typography
-        typography="s2"
-        color="text.secondary"
-        aria-label="Overview freshness"
-      >
-        <AnalyticsReadLabel
-          query={overview}
-          lastSuccessfulAt={
-            lastOverview.current.gatewayId === gatewayId
-              ? lastOverview.current.at
-              : 0
-          }
-          prefix="Overview · "
-          suffix="."
-        />
-      </Typography>
-      {(overview.isFetching || overview.isPlaceholderData) && (
-        <Typography role="status" typography="s2">
-          Updating overview…
-        </Typography>
-      )}
       {overview.error && retainedOverview && (
         <Alert
           severity="warning"
+          sx={{ mb: 1 }}
           action={
             <Button
               variant="outlined"
@@ -371,140 +314,123 @@ export default function MonitoringSection() {
         </Alert>
       )}
       {overview.error && !retainedOverview ? (
-        <GatewayEmptyState
-          icon="alertCircle"
-          title="The last 24 hours could not be loaded"
-          description={
-            overview.error.message || "The gateway API did not answer."
+        <Alert
+          severity="error"
+          action={
+            <Button
+              variant="outlined"
+              color="inherit"
+              onClick={() => overview.refetch?.()}
+            >
+              Try again
+            </Button>
           }
-          actionLabel="Try again"
-          onAction={() => overview.refetch?.()}
-        />
+        >
+          The last 24 hours could not be loaded.{" "}
+          {overview.error.message || "The gateway API did not answer."}
+        </Alert>
       ) : (
         <Box
-          component="ul"
+          role="group"
           aria-label="Last 24 hours"
-          sx={{
-            m: 0,
-            p: 0.5,
-            listStyle: "none",
-            display: "grid",
-            gridTemplateColumns: {
-              xs: "repeat(2, minmax(0, 1fr))",
-              sm: "repeat(3, minmax(0, 1fr))",
-              md: "repeat(5, minmax(0, 1fr))",
-            },
-            gap: 0.5,
-            border: "1px solid",
-            borderColor: "divider",
-            borderRadius: 1,
-          }}
+          aria-busy={
+            overview.isFetching || overview.isPlaceholderData || undefined
+          }
         >
-          {METRICS.map((m) => (
-            <Metric
-              key={m.key}
-              label={m.label}
-              value={
-                m.render
-                  ? m.render(overview.data)
-                  : m.format(
-                      m.measured
-                        ? perRequest(
-                            overview.data?.total_requests,
-                            val(overview.data?.[m.key]),
-                          )
-                        : val(overview.data?.[m.key]),
-                    )
-              }
-              href={analyticsTab(
-                m.tab,
-                overview.error && lastOverview.current.gatewayId === gatewayId
-                  ? lastOverview.current.range
-                  : range,
-              )}
-              loading={overview.isLoading || overview.isPlaceholderData}
-            />
-          ))}
+          <MetricStrip
+            wrap
+            items={METRICS.map((m) => ({
+              key: m.key,
+              label: m.label,
+              value:
+                overview.isLoading || overview.isPlaceholderData ? (
+                  <Skeleton width="60%" />
+                ) : m.render ? (
+                  m.render(overview.data)
+                ) : (
+                  m.format(
+                    m.measured
+                      ? perRequest(
+                          overview.data?.total_requests,
+                          val(overview.data?.[m.key]),
+                        )
+                      : val(overview.data?.[m.key]),
+                  )
+                ),
+              onClick: () =>
+                navigate(
+                  analyticsTab(
+                    m.tab,
+                    overview.error &&
+                      lastOverview.current.gatewayId === gatewayId
+                      ? lastOverview.current.range
+                      : range,
+                  ),
+                ),
+            }))}
+          />
         </Box>
       )}
 
-      <Box
-        sx={{
-          display: "flex",
-          flexWrap: "wrap",
-          alignItems: "baseline",
-          justifyContent: "space-between",
-          gap: 1,
-          mt: 1,
-        }}
-      >
-        <Typography
-          component="h2"
-          typography="s1"
-          fontWeight="fontWeightMedium"
-        >
-          Your own provider keys
-        </Typography>
-        {/* The rows are the organization's own provider keys; the totals
-            above count every request, managed credit included. */}
-        <Typography typography="s2" color="text.secondary">
-          Measured by the gateway over the last 24 hours.
-          {managedOffered
+      {/* The rows are the organization's own provider keys; the totals
+          above count every request, managed credit included. */}
+      <Section
+        title="Your own provider keys"
+        description={`Measured by the gateway over the last 24 hours.${
+          managedOffered
             ? " Requests on managed credit count in the totals above."
-            : ""}
-        </Typography>
-      </Box>
-      <Typography
-        typography="s2"
-        color="text.secondary"
-        aria-label="Provider freshness"
+            : ""
+        }`}
+        aria-busy={health.isFetching || undefined}
+        sx={{ mt: 2 }}
       >
-        <AnalyticsReadLabel
-          query={health}
-          prefix="Providers · "
-          suffix=". Provider reads refresh independently; they do not refresh the Analytics window above."
-        />
-      </Typography>
-      {health.isFetching && (
-        <Typography role="status" typography="s2">
-          Updating providers…
-        </Typography>
-      )}
-      {health.error ? (
-        <GatewayEmptyState
-          icon="alertCircle"
-          title="Providers could not be loaded"
-          description="Try again to load your providers and their traffic for the last 24 hours."
-          actionLabel="Try again"
-          onAction={() => health.refetch?.()}
-        />
-      ) : stacked && health.isLoading ? (
-        <StackedCardsSkeleton />
-      ) : stacked &&
-        !health.isLoading &&
-        health.data &&
-        providers.length > 0 ? (
-        <ProviderCards rows={providers} />
-      ) : (
-        <GatewayGrid
-          rowData={health.isLoading || !health.data ? undefined : providers}
-          loading={health.isLoading}
-          columnDefs={PROVIDER_COLUMNS}
-          stateKey="gateway-monitoring-providers"
-          getRowId={(params) => String(params.data.id || params.data.name)}
-          height={Math.min(520, 52 + Math.max(providers.length, 3) * 48)}
-          rowHeight={48}
-          headerHeight={36}
-          emptyState={{
-            icon: "providers",
-            title: "No providers yet",
-            description:
-              "Add a provider on the Providers page; its traffic shows up here.",
-            actionLabel: "Open Providers",
-            onAction: () => navigate(paths.dashboard.gateway.providers),
-          }}
-        />
-      )}
+        {health.error ? (
+          <Alert
+            severity="error"
+            action={
+              <Button
+                variant="outlined"
+                color="inherit"
+                onClick={() => health.refetch?.()}
+              >
+                Try again
+              </Button>
+            }
+          >
+            Providers could not be loaded. Try again to load your providers and
+            their traffic for the last 24 hours.
+          </Alert>
+        ) : stacked && health.isLoading ? (
+          <StackedCardsSkeleton />
+        ) : stacked &&
+          !health.isLoading &&
+          health.data &&
+          providers.length > 0 ? (
+          <ProviderCards rows={providers} />
+        ) : (
+          <GatewayGrid
+            rowData={health.isLoading || !health.data ? undefined : providers}
+            loading={health.isLoading}
+            columnDefs={PROVIDER_COLUMNS}
+            stateKey="gateway-monitoring-providers"
+            getRowId={(params) => String(params.data.id || params.data.name)}
+            height={Math.min(
+              520,
+              TABLE_HEADER_HEIGHT.default +
+                Math.max(providers.length, 3) * providerRowHeight,
+            )}
+            rowHeight={providerRowHeight}
+            emptyState={{
+              icon: "providers",
+              title: "No providers yet",
+              description:
+                "Add a provider on the Providers page; its traffic shows up here.",
+              actionLabel: "Open Providers",
+              onAction: () => navigate(paths.dashboard.gateway.providers),
+            }}
+          />
+        )}
+      </Section>
     </GatewayPageFrame>
   );
 }

@@ -17,7 +17,7 @@ from itertools import chain
 
 import structlog
 from django.db import transaction
-from django.db.models import Case, CharField, Value, When
+from django.db.models import Case, CharField, QuerySet, Value, When
 from django.utils import timezone
 
 from tfc.routers import primary_required
@@ -200,7 +200,15 @@ def _apply_resolved(
     if before == 0:
         result = ReconcileResult(created=created, skipped=tally.skipped)
     else:
-        requeued, dropped = _requeue_and_drop(task, resolved=resolved)
+        delta = not resolved.full_state
+        dropped_removed = (
+            drop_pending_entries(removed_eval_pending(task)) if delta else 0
+        )
+        requeued, dropped = _requeue_and_drop(
+            task, resolved=resolved, scope_to_candidates=delta
+        )
+        dropped += dropped_removed
+        requeued += _requeue_spend_skipped(task, resolved=resolved)
         result = ReconcileResult(
             created=created,
             requeued=requeued,
@@ -224,7 +232,8 @@ def _stamp_last_run(task: EvalTask, now: datetime) -> None:
     if not isinstance(task, EvalTask):
         return
     task.last_run = now
-    EvalTask.objects.filter(id=task.id).update(last_run=now)
+    task.updated_at = now
+    EvalTask.objects.filter(id=task.id).update(last_run=now, updated_at=now)
 
 
 def _stamp_reclassified_revision(task: EvalTask) -> None:
@@ -261,12 +270,77 @@ def _advance_continuous_cursor(task: EvalTask, now: datetime) -> None:
     EvalTask.objects.filter(id=task.id).update(continuous_cursor=parked)
 
 
+def _requeue_spend_skipped(task: EvalTask, *, resolved: ResolvedRowSet) -> int:
+    """Put the entries the weekly spend limit skipped back to pending once it
+    no longer blocks the task: the limit was removed or raised above this
+    week's recorded spend, or a new week began. An entry skipped because the
+    week's spend was unknown was never evaluated either, so it comes back too.
+    Entries skipped for any other reason stay skipped, and so do entries of an
+    eval no longer on the task or of a row this pass proved out of scope:
+    requeueing those would pay for work the task no longer wants."""
+    from tracer.services.eval_tasks.gates import spend_gate
+
+    if spend_gate(task) is not None:
+        return 0
+    desired = set(resolved.matched_ids)
+    candidates = set(resolved.candidate_ids)
+    ids = []
+    for entry in spend_skipped_entries(task).iterator():
+        identity = _entry_identity(entry, task.row_type)
+        in_scope = (
+            identity in desired
+            if resolved.full_state
+            else identity in desired or identity not in candidates
+        )
+        if in_scope:
+            ids.append(entry.id)
+    return _flip_spend_skipped(ids)
+
+
+def spend_skipped_entries(task: EvalTask) -> QuerySet[EvalLogger]:
+    """The task's entries the weekly spend limit skipped, of its current evals."""
+    from tracer.services.eval_tasks.gates import SPEND_SKIP_REASONS
+
+    return EvalLogger.objects.using("default").filter(
+        eval_task_id=str(task.id),
+        status=EvalEntryStatus.SKIPPED,
+        skipped_reason__in=SPEND_SKIP_REASONS,
+        custom_eval_config_id__in=[cfg.id for cfg in task.evals.all()],
+    )
+
+
+def _flip_spend_skipped(ids: list) -> int:
+    """Put spend-skipped entries back to pending; others are left as they are."""
+    from tracer.services.eval_tasks.gates import SPEND_SKIP_REASONS
+
+    requeued = 0
+    for chunk_start in range(0, len(ids), _REQUEUE_CHUNK):
+        requeued += EvalLogger.objects.filter(
+            id__in=ids[chunk_start : chunk_start + _REQUEUE_CHUNK],
+            status=EvalEntryStatus.SKIPPED,
+            skipped_reason__in=SPEND_SKIP_REASONS,
+        ).update(
+            status=EvalEntryStatus.PENDING,
+            next_attempt_at=None,
+            error=False,
+            error_message=None,
+            skipped_reason=None,
+        )
+    return requeued
+
+
 def _live_count(task: EvalTask) -> int:
     # Primary, on the reconcile transaction's own connection: the count must
     # include the entries this pass just inserted (uncommitted) and any a
     # lagging replica has not applied, or ``created`` and the requeue branch
     # are decided from a stale zero.
     return EvalLogger.objects.using("default").filter(eval_task_id=str(task.id)).count()
+
+
+def removed_eval_pending(task: EvalTask) -> QuerySet[EvalLogger]:
+    return EvalLogger.objects.filter(
+        eval_task_id=str(task.id), status=EvalEntryStatus.PENDING
+    ).exclude(custom_eval_config_id__in=task.evals.values_list("id", flat=True))
 
 
 def _requeue_and_drop(
@@ -297,6 +371,7 @@ def _requeue_and_drop(
             RowType.SPANS: "observation_span_id",
             RowType.TRACES: "trace_id",
             RowType.SESSIONS: "trace_session_id",
+            RowType.VOICE_CALLS: "observation_span_id",
         }[RowType(task.row_type)]
         entries = entries.filter(**{f"{field}__in": candidates})
     for entry in entries.iterator():

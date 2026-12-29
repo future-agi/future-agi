@@ -20,6 +20,7 @@ import {
   useUpdateConfig,
 } from "../providers/hooks/useGatewayConfig";
 import { GatewayIcon } from "../shell/gateway-icons";
+import { fieldRowSx } from "../components/frame/fieldRow";
 import {
   holdsStoredSecret,
   maskUrl,
@@ -75,6 +76,8 @@ const CreateChannelDialog = ({
   );
   const urlKept = Boolean(savedUrl) && !url.trim();
   const hasUrl = Boolean(url.trim()) || urlKept;
+  const teamsUrlInvalid =
+    type === "teams" && hasUrl && !urlKept && !/^https:\/\//i.test(url.trim());
   const urlChanged =
     editing &&
     (savedUrl ? !urlKept : url.trim() !== (channel.url || "").trim());
@@ -106,6 +109,7 @@ const CreateChannelDialog = ({
     !headersRenamedWithoutValue &&
     !blankNewHeader &&
     !typeChangedWithSavedUrl &&
+    !teamsUrlInvalid &&
     !pending;
 
   const resetForm = () => {
@@ -161,11 +165,7 @@ const CreateChannelDialog = ({
           reportAlertingSaved(result, `Channel "${trimmedName}" created`);
           handleClose();
         },
-        onError: () => {
-          enqueueSnackbar("The channel could not be created", {
-            variant: "error",
-          });
-        },
+        // useUpdateConfig toasts a failed save with the server's reason.
       },
     );
   };
@@ -269,23 +269,28 @@ const CreateChannelDialog = ({
               required={!savedUrl}
               value={url}
               onChange={(e) => setUrl(e.target.value)}
+              error={teamsUrlInvalid}
               placeholder={
                 savedUrl
                   ? "Saved URL kept"
                   : type === "slack"
                     ? "https://hooks.slack.com/..."
-                    : "Endpoint URL"
+                    : type === "teams"
+                      ? "https://..."
+                      : "Endpoint URL"
               }
               helperText={
-                savedUrl
-                  ? `Saved URL (${maskUrl(savedUrl)}) is kept. Enter a new URL to replace it.`
-                  : undefined
+                teamsUrlInvalid
+                  ? "Microsoft Teams webhook URLs must use https."
+                  : savedUrl
+                    ? `Saved URL (${maskUrl(savedUrl)}) is kept. Enter a new URL to replace it.`
+                    : undefined
               }
             />
           )}
           {type === "webhook" && (
             <Stack spacing={1}>
-              <Typography typography="s2" fontWeight={600}>
+              <Typography typography="label_md" color="text.primary">
                 Headers
               </Typography>
               {headers.map((header, index) => (
@@ -293,7 +298,8 @@ const CreateChannelDialog = ({
                   key={index}
                   direction="row"
                   spacing={1}
-                  alignItems="flex-start"
+                  alignItems="center"
+                  sx={fieldRowSx}
                 >
                   <TextField
                     label="Header name"
@@ -323,7 +329,6 @@ const CreateChannelDialog = ({
                       onClick={() =>
                         setHeaders((rows) => rows.filter((_, i) => i !== index))
                       }
-                      sx={{ mt: 0.5 }}
                     >
                       <GatewayIcon name="trash" size={16} />
                     </IconButton>
@@ -344,6 +349,7 @@ const CreateChannelDialog = ({
               )}
               <Button
                 size="small"
+                variant="outlined"
                 sx={{ alignSelf: "flex-start" }}
                 startIcon={<GatewayIcon name="plus" size={14} />}
                 onClick={() =>

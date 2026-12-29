@@ -31,7 +31,7 @@ describe("AddProviderDialog AWS Access Key ID replay masking", () => {
       </QueryClientProvider>,
     );
 
-    const accessKeyInput = screen.getByLabelText(/AWS Access Key ID/i);
+    const accessKeyInput = screen.getByLabelText(/Access key ID/i);
     expect(accessKeyInput.getAttribute("autocomplete")).toBe("off");
     expect(accessKeyInput.closest(`.${AUTH_REPLAY_MASK_CLASS}`)).not.toBeNull();
     expect(maskReplayInput("AKIAEXAMPLE123456", accessKeyInput)).toBe(

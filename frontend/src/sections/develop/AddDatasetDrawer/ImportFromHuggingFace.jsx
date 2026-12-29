@@ -20,6 +20,7 @@ import { HuggingFaceDatasetValidationSchema } from "./validation";
 import { useNavigate } from "react-router";
 import FormTextFieldV2 from "src/components/FormTextField/FormTextFieldV2";
 import { getRequestErrorMessage } from "src/utils/errorUtils";
+import { hfRequestFields } from "src/sections/huggingface/hfLaunchModel";
 
 const ImportFromHuggingFace = ({ open, onClose, refreshGrid }) => {
   const [searchText, setSearchText] = useState("");
@@ -119,6 +120,8 @@ const ImportFromHuggingFace = ({ open, onClose, refreshGrid }) => {
     // @ts-ignore
     createHuggingFaceDataset({
       ...data,
+      // Import the commit the subset and split options were read from.
+      ...hfRequestFields(loadedDataset?.data?.result),
       huggingface_dataset_name: searchText,
     });
   };

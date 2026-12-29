@@ -12,7 +12,7 @@ export default function AdvancedDetails({ children }) {
     <Box>
       <Button
         size="small"
-        variant="text"
+        variant="outlined"
         aria-expanded={open}
         aria-controls={id}
         onClick={() => setOpen((value) => !value)}

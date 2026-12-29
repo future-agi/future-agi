@@ -22,7 +22,7 @@ function Harness({ action }) {
 Harness.propTypes = { action: PropTypes.func.isRequired };
 
 describe("draft removal confirm", () => {
-  it("names the thing, states one consequence and names the verb on the red button", async () => {
+  it("names the thing, states one consequence and names the verb on the action button", async () => {
     const action = vi.fn();
     render(<Harness action={action} />);
     await userEvent.click(screen.getByRole("button", { name: "Open" }));
@@ -33,7 +33,7 @@ describe("draft removal confirm", () => {
     expect(within(dialog).queryByText(/from the draft\?/)).toBeNull();
     expect(within(dialog).getByRole("button", { name: "Close" })).toBeVisible();
     expect(within(dialog).getByRole("button", { name: "Cancel" })).toHaveClass(
-      "MuiButton-outlined",
+      "MuiButton-text",
     );
     await userEvent.click(
       within(dialog).getByRole("button", { name: "Remove from draft" }),

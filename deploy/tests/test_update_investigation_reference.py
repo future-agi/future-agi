@@ -1162,7 +1162,7 @@ class InvestigationReferencePathTests(unittest.TestCase):
                     'TARGET_ONLY_MEMBER_COLUMNS', 'membership uniqueness drift', 'in models_in_order()'):
                 self.assertNotIn(text, program)
         # Only the plain PREPARE checks the plain models' reviewed shapes.
-        self.assertIn("inventory_shape(model,INVENTORY[model.__name__])", PLAIN_PROGRAMS[0])
+        self.assertIn("inventory_shape(model,INVENTORY[model.__name__],WRITTEN[model.__name__])", PLAIN_PROGRAMS[0])
         for program in PLAIN_PROGRAMS[1:]:
             self.assertNotIn('inventory_shape(', program)
         # 0118 does not run on this target, so the target check reads nothing.
@@ -1277,35 +1277,32 @@ class InvestigationReferencePathTests(unittest.TestCase):
         self.assertEqual(set(inventory), {'TraceInvestigationJob', 'TraceInvestigationAttempt',
             'TraceInvestigationReport', 'TraceInvestigationFinding'})
         first_write = m.PLAIN_PREPARE.index('transaction.atomic()')
-        self.assertLess(m.PLAIN_PREPARE.index("inventory_shape(model,INVENTORY[model.__name__])"),
+        self.assertLess(m.PLAIN_PREPARE.index("inventory_shape(model,INVENTORY[model.__name__],WRITTEN[model.__name__])"),
             first_write)
         env = {}
-        not_provided = object()
-        fields_module = SimpleNamespace(NOT_PROVIDED=not_provided)
         execute(env, m.PLAIN_SCHEMA_CHECK[:m.PLAIN_SCHEMA_CHECK.index('# Fail closed before any write')])
         self.assertEqual(env['INVENTORY'], inventory)
 
         def model(name, names, null=()):
-            fields = [SimpleNamespace(name=field, null=field in null, has_default=lambda: False,
-                db_default=not_provided) for field in names]
+            fields = [SimpleNamespace(name=field, null=field in null, has_default=lambda: False)
+                for field in names]
             return type(name, (), {'_meta': SimpleNamespace(concrete_fields=fields)})
-        with mock.patch.dict('sys.modules', {'django.db.models.fields': fields_module}):
-            for name, shapes in inventory.items():
-                common = set.intersection(*(set(names) for names in shapes.values()))
-                for label, names in shapes.items():
-                    with self.subTest(model=name, shape=label):
-                        self.assertEqual(env['inventory_shape'](model(name, names, set(names) - common),
-                            shapes), label)
-                last = list(shapes.values())[-1]
-                with self.assertRaisesRegex(AssertionError,
-                        'investigation_reference: field inventory drift '+name+'$'):
-                    env['inventory_shape'](model(name, last + ('unreviewed',)), shapes)
-            # A shape-only field that is required on the source refuses as well.
-            shapes = inventory['TraceInvestigationFinding']
-            if len(shapes) > 1:
-                last = list(shapes.values())[-1]
-                with self.assertRaisesRegex(AssertionError, 'unwritten field without default'):
-                    env['inventory_shape'](model('TraceInvestigationFinding', last), shapes)
+        for name, shapes in inventory.items():
+            common = set.intersection(*(set(names) for names in shapes.values()))
+            for label, names in shapes.items():
+                with self.subTest(model=name, shape=label):
+                    self.assertEqual(env['inventory_shape'](model(name, names, set(names) - common),
+                        shapes), label)
+            last = list(shapes.values())[-1]
+            with self.assertRaisesRegex(AssertionError,
+                    'investigation_reference: field inventory drift '+name+'$'):
+                env['inventory_shape'](model(name, last + ('unreviewed',)), shapes)
+        # A shape-only field that is required on the source refuses as well.
+        shapes = inventory['TraceInvestigationFinding']
+        if len(shapes) > 1:
+            last = list(shapes.values())[-1]
+            with self.assertRaisesRegex(AssertionError, 'unwritten field without default'):
+                env['inventory_shape'](model('TraceInvestigationFinding', last), shapes)
         # The payload writes only fields every shape shares.
         env = payload_env()
         rows = env['payloads'](fixture_context(env), 0, m.GROUP_SIZE)
@@ -1388,8 +1385,18 @@ class InvestigationInventoryTests(unittest.TestCase):
     def test_every_seedable_release_main_and_dev_is_a_reviewed_shape(self):
         from deploy.tests.reference_inventory_sources import inventory_mismatches
         models = {name: ('tracer', name) for name in m.INVESTIGATION_REFERENCE_INVENTORY}
-        problems = inventory_mismatches(m.INVESTIGATION_REFERENCE_INVENTORY, models)
+        problems = inventory_mismatches(m.INVESTIGATION_REFERENCE_INVENTORY, models,
+                                        name='INVESTIGATION_REFERENCE_INVENTORY')
         self.assertFalse(problems, '\n'.join(problems))
+
+    def test_the_plain_path_shapes_are_literals_not_the_backfill_list(self):
+        # A released shape is never edited, so editing the backfill's
+        # SOURCE_FIELDS must not change one: each shape is written out.
+        tree = ast.parse((ROOT / 'scripts/update_rehearsal_investigation_reference.py').read_text())
+        [call] = [node.value for node in tree.body if isinstance(node, ast.Assign)
+                  and [ast.unparse(t) for t in node.targets] == ['INVESTIGATION_REFERENCE_INVENTORY']]
+        self.assertEqual(ast.unparse(call.func), 'check_shapes')
+        self.assertEqual(ast.literal_eval(call.args[0]), m.INVESTIGATION_REFERENCE_INVENTORY)
 
 
 if __name__ == '__main__':

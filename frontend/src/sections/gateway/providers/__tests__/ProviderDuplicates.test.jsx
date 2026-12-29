@@ -226,7 +226,7 @@ describe("Providers: a model id more than one provider lists", () => {
       'A plain "gpt-4o" reaches flaky-upstream, the provider whose id sorts first.',
     );
     expect(notice).toHaveTextContent(
-      'To pick a provider, send "<provider>/<model>" (for example "openai/gpt-4o"), or add an entry under Gateway settings › Org config › Model Map.',
+      'To pick a provider, send "<provider>/<model>" (for example "openai/gpt-4o"), or add an entry under Gateway settings › Org config › Model map.',
     );
     // Both providers stay listed.
     expect(
@@ -240,7 +240,7 @@ describe("Providers: a model id more than one provider lists", () => {
     expect(
       await screen.findByTestId("duplicate-model-notice"),
     ).toHaveTextContent(
-      'Your Model Map entry sends a plain "gpt-4o" to openai.',
+      'Your model map entry sends a plain "gpt-4o" to openai.',
     );
   });
 

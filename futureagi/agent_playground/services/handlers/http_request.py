@@ -122,5 +122,21 @@ class HttpRequestHandler(NodePortHandler):
                 data_schema={},
             ).save(skip_validation=skip_validation)
 
+    def validate_draft_config(self, node: Node) -> None:
+        # A new node has no URL yet: the http draft rule allows that.
+        validate_http_request_config(node.config or {}, complete=False)
+
+    def handle_update(
+        self,
+        node: Node,
+        data: dict[str, Any],
+        user: Any,
+        organization: Any,
+        workspace: Any,
+    ) -> None:
+        if "config" in data:
+            reconcile_http_input_ports(node, node.config or {})
+        super().handle_update(node, data, user, organization, workspace)
+
 
 register_handler(HttpRequestHandler(), template_name=HTTP_REQUEST_TEMPLATE_NAME)

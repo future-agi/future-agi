@@ -68,13 +68,19 @@ def topics_gated(handler):
 
     For a view method: wrap ``validated_request`` from outside, so it runs
     after authentication and the licence check and before the request is
-    validated or a project is looked up.
+    validated or a project is looked up. Every Topics view is gated, so the
+    request also reads under ``pg_memory.parallel_fallback``: a query the
+    database has no shared memory for is read again with parallel workers
+    off rather than failing the request.
     """
 
     @wraps(handler)
     def gated(self, request, *args, **kwargs):
         if not topics_enabled(request):
             return GeneralMethods(request).not_found("Not found")
-        return handler(self, request, *args, **kwargs)
+        from tracer.services.topics import pg_memory
+
+        with pg_memory.parallel_fallback():
+            return handler(self, request, *args, **kwargs)
 
     return gated

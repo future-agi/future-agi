@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/answer"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
@@ -22,9 +24,38 @@ func retryConsumesHold(rc *models.RequestContext) bool {
 			continue
 		}
 		inclusive := a.Pricing != nil && a.Pricing.ReservePrice != nil && a.Pricing.ReservePrice.Inclusive != nil
-		return a.CredentialType == models.CredentialManaged && (inclusive || a.DispatchedWithoutUsage || a.PromptTokens+a.CompletionTokens > 0 || (a.Usage != nil && a.Usage.Cost != nil && *a.Usage.Cost > 0))
+		return a.BilledByUsage() || a.CredentialType == models.CredentialManaged && (inclusive || a.DispatchedWithoutUsage)
 	}
 	return false
+}
+
+// waitForStreamStart is waitForManagedStreamStart for a call that began at started, whose
+// stream runs in live. Limits that only begin has, like that of the model, do not count
+// the time for which the gateway let the stream wait for memory. longer reports that
+// begin had ended before the stream began or failed.
+func waitForStreamStart(begin, live context.Context, started time.Time, chunks <-chan models.StreamChunk, errs <-chan error, anyForm bool, received ...models.StreamChunk) (chunk *models.StreamChunk, prefixes []models.StreamChunk, longer bool, err error) {
+	chunk, prefixes, err = waitForManagedStreamStart(begin, chunks, errs, anyForm, received...)
+	until, limited := begin.Deadline()
+	for limited && err == context.DeadlineExceeded && live.Err() == nil {
+		waits := models.StreamIsPaused(live) // first: a wait that ends now is in Waited then
+		left := time.Until(until) + answer.Waited(live, started)
+		if waits {
+			left = max(left, 50*time.Millisecond) // then it looks again
+		}
+		if left <= 0 {
+			break
+		}
+		longer = true
+		more, end := context.WithTimeout(live, left)
+		chunk, prefixes, err = waitForManagedStreamStart(more, chunks, errs, anyForm, prefixes...)
+		end()
+	}
+	if err == context.DeadlineExceeded && models.StreamIsPaused(live) {
+		waited := models.ErrGatewayTimeout("upstream provider request timed out")
+		waited.WaitedForMemory = true
+		err = waited
+	}
+	return chunk, prefixes, longer, err
 }
 
 // waitForManagedStreamStart does not confuse HTTP acceptance or role-only
@@ -35,14 +66,17 @@ func retryConsumesHold(rc *models.RequestContext) bool {
 // attempt's credential type, so preserving BYOK usage does not add a managed fee.
 // Adapters enqueue their terminal error before closing chunks. Read chunks
 // first so buffered output/usage cannot lose a select race to that error.
+// With anyForm a second chunk with a choice shows that the model works, in whatever
+// form it does: the limit on a stream's first words is met then (models.StreamStarted).
 const maxStreamPrefixChunks = 128
 const maxStreamPrefixBytes = 64 * 1024
 
-func waitForManagedStreamStart(ctx context.Context, chunks <-chan models.StreamChunk, errs <-chan error, _ bool, admitted ...models.StreamChunk) (*models.StreamChunk, []models.StreamChunk, error) {
+func waitForManagedStreamStart(ctx context.Context, chunks <-chan models.StreamChunk, errs <-chan error, anyForm bool, admitted ...models.StreamChunk) (*models.StreamChunk, []models.StreamChunk, error) {
 	var pending models.StreamChunk
 	var prefixes []models.StreamChunk
 	requiredChunks, requiredBytes := 0, 0
 	metadataChunks, metadataBytes := 0, 0
+	seen := false
 	for {
 		var chunk models.StreamChunk
 		var ok bool
@@ -55,13 +89,30 @@ func waitForManagedStreamStart(ctx context.Context, chunks <-chan models.StreamC
 			select {
 			case chunk, ok = <-chunks:
 			case <-ctx.Done():
-				if outcome := closedStreamOutcome(ctx, errs); outcome.err != nil {
-					return &pending, nil, outcome.err
+				// As in awaitCanonicalStreamStart: a chunk queued at the same
+				// moment as the cancel is read, so the stream starts (and its
+				// usage is kept) whichever of the two this select saw first.
+				// A closed channel is still the cancel, not an upstream error.
+				queued := false
+				select {
+				case next, more := <-chunks:
+					if more {
+						chunk, ok, queued = next, true, true
+					}
+				default:
 				}
-				return &pending, nil, ctx.Err()
+				if !queued {
+					return &pending, prefixes, closedStreamOutcome(ctx, errs).err
+				}
 			}
 		}
 		if !ok {
+			// A close read after the request ended is the request's end (the
+			// adapter stops on it): answer it exactly as the ctx.Done case
+			// does, whichever of the two the select above saw first.
+			if ctx.Err() != nil {
+				return &pending, nil, closedStreamOutcome(ctx, errs).err
+			}
 			select {
 			case err := <-errs:
 				if err != nil {
@@ -71,8 +122,15 @@ func waitForManagedStreamStart(ctx context.Context, chunks <-chan models.StreamC
 			}
 			return &pending, nil, models.ErrUpstreamProvider(http.StatusBadGateway, "upstream stream closed before model output")
 		}
+		if chunkShowsWork(chunk) || anyForm && seen && len(chunk.Choices) > 0 {
+			models.StreamStarted(ctx) // also by reasoning that is only kept for later here
+		}
+		seen = true
 		if chunk.Usage != nil {
 			pending.Usage = models.MergeUsage(pending.Usage, chunk.Usage)
+		}
+		if tier := chunk.AnsweredTier(); tier != "" {
+			pending.ServiceTier = tier
 		}
 		identity := models.GenerationFromResponse(&pending)
 		identity.Observe(models.GenerationFromResponse(&chunk))

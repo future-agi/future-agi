@@ -285,3 +285,203 @@ def test_member_reactivation_preserves_other_org_sessions(
     assert cache.get(f"access_token_{org_b_token.id}") == str(member.id)
     assert cache.get(f"access_token_{unscoped_token.id}") == str(member.id)
     assert cache.get(f"user_org_{member.id}") is None
+
+
+@pytest.mark.django_db
+def test_org_member_removal_keeps_user_and_other_org_sessions(
+    django_capture_on_commit_callbacks,
+):
+    """Removing a member from one organization keeps their account, their other
+    organization membership, and sessions scoped to the other organization."""
+    owner = User.objects.create_user(
+        email="owner-org-rm@futureagi.com",
+        password="ownerpass123",
+        name="Owner Org Remove",
+    )
+    member = User.objects.create_user(
+        email="member-org-rm@futureagi.com",
+        password="memberpass123",
+        name="Dual Org Member",
+    )
+
+    org_a, [ws_a1] = _make_org_and_workspaces("RemoveA", owner, ["WS1"])
+    org_b, [ws_b1] = _make_org_and_workspaces("RemoveB", owner, ["WS1"])
+
+    owner.organization = org_a
+    owner.organization_role = OrganizationRoles.OWNER
+    owner.save(update_fields=["organization", "organization_role"])
+    OrganizationMembership.no_workspace_objects.create(
+        user=owner,
+        organization=org_a,
+        role=OrganizationRoles.OWNER,
+        level=Level.OWNER,
+        is_active=True,
+    )
+
+    member.organization = org_b
+    member.organization_role = OrganizationRoles.MEMBER
+    member.save(update_fields=["organization", "organization_role"])
+    member_org_a = OrganizationMembership.no_workspace_objects.create(
+        user=member,
+        organization=org_a,
+        role=OrganizationRoles.MEMBER,
+        level=Level.MEMBER,
+        is_active=True,
+    )
+    WorkspaceMembership.no_workspace_objects.create(
+        workspace=ws_a1,
+        user=member,
+        organization_membership=member_org_a,
+        role=OrganizationRoles.WORKSPACE_MEMBER,
+        level=Level.WORKSPACE_MEMBER,
+        is_active=True,
+    )
+    member_org_b = OrganizationMembership.no_workspace_objects.create(
+        user=member,
+        organization=org_b,
+        role=OrganizationRoles.MEMBER,
+        level=Level.MEMBER,
+        is_active=True,
+    )
+    WorkspaceMembership.no_workspace_objects.create(
+        workspace=ws_b1,
+        user=member,
+        organization_membership=member_org_b,
+        role=OrganizationRoles.WORKSPACE_MEMBER,
+        level=Level.WORKSPACE_MEMBER,
+        is_active=True,
+    )
+
+    org_a_token, org_b_token, unscoped_token = _issue_session_tokens(
+        member, org_a, org_b
+    )
+
+    client = APIClient()
+    client.force_authenticate(user=owner)
+    with (
+        patch("sockets.membership.revalidate_user_sockets"),
+        django_capture_on_commit_callbacks(execute=True),
+    ):
+        response = client.delete(
+            "/accounts/organization/members/remove/",
+            {"user_id": str(member.id)},
+            format="json",
+            HTTP_X_ORGANIZATION_ID=str(org_a.id),
+        )
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    member.refresh_from_db()
+    assert member.is_active is True
+
+    member_org_a.refresh_from_db()
+    member_org_b.refresh_from_db()
+    assert member_org_a.is_active is False
+    assert member_org_b.is_active is True
+
+    org_a_token.refresh_from_db()
+    org_b_token.refresh_from_db()
+    unscoped_token.refresh_from_db()
+    assert org_a_token.is_active is False
+    assert unscoped_token.is_active is False
+    assert org_b_token.is_active is True
+
+    assert cache.get(f"access_token_{org_a_token.id}") is None
+    assert cache.get(f"access_token_{unscoped_token.id}") is None
+    assert cache.get(f"access_token_{org_b_token.id}") == str(member.id)
+    assert cache.get(f"user_org_{member.id}") is None
+
+
+@pytest.mark.django_db
+def test_deactivate_and_invited_team_delete_preserve_other_org_sessions(
+    django_capture_on_commit_callbacks,
+):
+    """Deactivating or removing an invited member from one organization keeps
+    their user account and sessions scoped to their other organization."""
+    owner = User.objects.create_user(
+        email="owner-deact@futureagi.com",
+        password="ownerpass123",
+        name="Owner Deact",
+    )
+    member = User.objects.create_user(
+        email="member-deact@futureagi.com",
+        password="memberpass123",
+        name="Member Deact",
+    )
+
+    org_a, [ws_a1] = _make_org_and_workspaces("DeactA", owner, ["WS1"])
+    org_b, [ws_b1] = _make_org_and_workspaces("DeactB", owner, ["WS1"])
+
+    owner.organization = org_a
+    owner.organization_role = OrganizationRoles.OWNER
+    owner.save(update_fields=["organization", "organization_role"])
+    OrganizationMembership.no_workspace_objects.create(
+        user=owner,
+        organization=org_a,
+        role=OrganizationRoles.OWNER,
+        level=Level.OWNER,
+        is_active=True,
+    )
+
+    member.organization = org_b
+    member.organization_role = OrganizationRoles.MEMBER
+    member.save(update_fields=["organization", "organization_role"])
+    member_org_a = OrganizationMembership.no_workspace_objects.create(
+        user=member,
+        organization=org_a,
+        role=OrganizationRoles.MEMBER,
+        level=Level.MEMBER,
+        is_active=True,
+    )
+    WorkspaceMembership.no_workspace_objects.create(
+        workspace=ws_a1,
+        user=member,
+        organization_membership=member_org_a,
+        role=OrganizationRoles.WORKSPACE_MEMBER,
+        level=Level.WORKSPACE_MEMBER,
+        is_active=True,
+    )
+    member_org_b = OrganizationMembership.no_workspace_objects.create(
+        user=member,
+        organization=org_b,
+        role=OrganizationRoles.MEMBER,
+        level=Level.MEMBER,
+        is_active=True,
+    )
+    WorkspaceMembership.no_workspace_objects.create(
+        workspace=ws_b1,
+        user=member,
+        organization_membership=member_org_b,
+        role=OrganizationRoles.WORKSPACE_MEMBER,
+        level=Level.WORKSPACE_MEMBER,
+        is_active=True,
+    )
+
+    org_a_token, org_b_token, unscoped_token = _issue_session_tokens(
+        member, org_a, org_b
+    )
+
+    client = APIClient()
+    client.force_authenticate(user=owner)
+    with (
+        patch("sockets.membership.revalidate_user_sockets"),
+        django_capture_on_commit_callbacks(execute=True),
+    ):
+        response = client.delete(
+            f"/accounts/team/users/{member.id}/",
+            HTTP_X_ORGANIZATION_ID=str(org_a.id),
+        )
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    member.refresh_from_db()
+    assert member.is_active is True
+    assert OrganizationMembership.no_workspace_objects.filter(
+        user=member, organization=org_b, is_active=True
+    ).exists()
+
+    org_a_token.refresh_from_db()
+    org_b_token.refresh_from_db()
+    unscoped_token.refresh_from_db()
+    assert org_a_token.is_active is False
+    assert unscoped_token.is_active is False
+    assert org_b_token.is_active is True
+    assert cache.get(f"access_token_{org_b_token.id}") == str(member.id)

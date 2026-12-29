@@ -21,6 +21,7 @@ from drf_yasg.utils import swagger_auto_schema
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.views import APIView
 
+from model_hub.utils.workspace_scope import request_organization
 from simulate.models import AgentDefinition, AgentVersion
 from simulate.serializers.response.agent_version_diff import (
     AgentChangelogItemSerializer,
@@ -37,7 +38,7 @@ logger = structlog.get_logger(__name__)
 
 
 def _get_org(request):
-    return getattr(request, "organization", None) or request.user.organization
+    return request_organization(request)
 
 
 def _is_uuid(value) -> bool:

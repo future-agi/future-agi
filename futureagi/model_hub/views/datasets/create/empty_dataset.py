@@ -19,6 +19,7 @@ from model_hub.serializers.develop_dataset import DatasetSerializer
 from model_hub.serializers.develop_dataset_contracts import (
     DatasetCreateStartedResponseSerializer,
 )
+from model_hub.utils.workspace_scope import request_organization
 from model_hub.validators.dataset_validators import (
     validate_dataset_name_unique,
 )
@@ -58,9 +59,9 @@ class CreateEmptyDatasetView(APIView):
             data = request.validated_data
             dataset_name = data.get("new_dataset_name")
             model_type = data.get("model_type")
-            organization = (
-                getattr(request, "organization", None) or request.user.organization
-            )
+            organization = request_organization(request)
+            if organization is None:
+                return self._gm.forbidden_response("Organization context is required.")
             is_sdk = data.get("is_sdk", False)
 
             try:

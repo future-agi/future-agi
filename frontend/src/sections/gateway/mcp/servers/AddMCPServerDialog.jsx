@@ -3,6 +3,7 @@ import FormControlLabel from "@mui/material/FormControlLabel";
 import Switch from "@mui/material/Switch";
 import PropTypes from "prop-types";
 import Alert from "@mui/material/Alert";
+import AlertTitle from "@mui/material/AlertTitle";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
 import CircularProgress from "@mui/material/CircularProgress";
@@ -18,7 +19,6 @@ import { ClosableDialog } from "src/components/custom-dialog";
 
 import { isSavedButNotApplied } from "../../providers/hooks/useGatewayConfig";
 
-import { GatewayStatusChip } from "../../components/frame";
 import { apiErrorMessage } from "../api";
 import { useUpdateMCPServer } from "../hooks/useMCPConfig";
 import { useMCPProbe } from "../hooks/useMCPProbe";
@@ -33,6 +33,7 @@ import {
 import {
   SERVER_ID_MAX_LENGTH,
   SERVER_ID_RULE,
+  SERVER_ID_TAKEN,
   isServerIdAllowed,
   isServerIdRefusal,
 } from "./serverIdRule";
@@ -72,6 +73,7 @@ const AddMCPServerDialog = ({
   runtimeOff = false,
   canEdit = true,
   prefill = null,
+  takenIds = [],
 }) => {
   const isEditing = Boolean(editServer);
   // A new server's values from a registry entry ("Use this server"); an edit
@@ -111,6 +113,8 @@ const AddMCPServerDialog = ({
   const typedServerId = form.server_id.trim();
   const serverIdBroken =
     !isEditing && typedServerId !== "" && !isServerIdAllowed(typedServerId);
+  // Saving under an ID that is in use would replace that server.
+  const serverIdTaken = !isEditing && takenIds.includes(typedServerId);
 
   // Set by a blocked submit, so the field that blocked it says why in place.
   const [submitTried, setSubmitTried] = useState(false);
@@ -118,7 +122,8 @@ const AddMCPServerDialog = ({
   // focus went to Cancel or Close: the dialog is being dismissed.
   const [touched, setTouched] = useState({});
   const touch = (field) => (e) => {
-    if (e?.relatedTarget?.closest?.("[data-dismiss], [aria-label='Close']")) return;
+    if (e?.relatedTarget?.closest?.("[data-dismiss], [aria-label='Close']"))
+      return;
     setTouched((prev) => (prev[field] ? prev : { ...prev, [field]: true }));
   };
   // A refused submit is explained inside the dialog: a toast would sit on
@@ -198,7 +203,7 @@ const AddMCPServerDialog = ({
       // The field shows why, inline.
       return;
     }
-    if (serverIdBroken) {
+    if (serverIdBroken || serverIdTaken) {
       // The field shows why, inline.
       return;
     }
@@ -268,6 +273,7 @@ const AddMCPServerDialog = ({
         gatewayId,
         serverId: form.server_id.trim(),
         config: serverConfig,
+        ...(isEditing ? {} : { addOnly: true }),
       },
       {
         onSuccess: (result) => {
@@ -306,7 +312,7 @@ const AddMCPServerDialog = ({
       PaperProps={{ sx: { maxWidth: 720 } }}
       fullWidth
     >
-      <DialogTitle sx={{ fontSize: 14, fontWeight: 600 }}>
+      <DialogTitle>
         {isEditing
           ? `Edit ${form.server_id || "MCP server"}`
           : "Add MCP server"}
@@ -331,14 +337,16 @@ const AddMCPServerDialog = ({
             required
             fullWidth
             size="small"
-            error={serverIdBroken || serverIdMissing}
+            error={serverIdBroken || serverIdMissing || serverIdTaken}
             inputProps={{ maxLength: SERVER_ID_MAX_LENGTH }}
             helperText={
               serverIdMissing
                 ? "Server ID is required"
-                : isEditing
-                  ? "A server's ID does not change; its tools are named <id>__<tool>."
-                  : `A short name, for example github or crm. ${SERVER_ID_RULE} Its tools are named <id>__<tool>.`
+                : serverIdTaken
+                  ? SERVER_ID_TAKEN
+                  : isEditing
+                    ? "A server's ID does not change; its tools are named <id>__<tool>."
+                    : `A short name, for example github or crm. ${SERVER_ID_RULE} Its tools are named <id>__<tool>.`
             }
           />
 
@@ -449,7 +457,7 @@ const AddMCPServerDialog = ({
             helperText={
               ttlError
                 ? TTL_RULE
-                : "How often the gateway re-reads this server's tools, resources and prompts, besides when the server reports a change. Empty or 0 is 300 seconds."
+                : "How often the gateway re-reads this server's tools, resources and prompts. Empty or 0 is 300 seconds."
             }
           />
 
@@ -480,30 +488,16 @@ const AddMCPServerDialog = ({
             </Typography>
           )}
           {!runtimeOff && probeResult && (
-            <Box
+            <Alert
               role="status"
-              sx={{
-                display: "flex",
-                gap: 1,
-                alignItems: "flex-start",
-                p: 1.25,
-                borderRadius: 1,
-                border: "1px solid",
-                borderColor: "divider",
-                bgcolor: "background.neutral",
-              }}
+              severity={probeResult.ok ? "success" : "error"}
+              sx={{ overflowWrap: "anywhere" }}
             >
-              <GatewayStatusChip
-                tone={probeResult.ok ? "healthy" : "error"}
-                label={probeResult.ok ? "Test passed" : "Test failed"}
-              />
-              <Typography
-                typography="s2"
-                sx={{ pt: "2px", overflowWrap: "anywhere" }}
-              >
-                {probeResult.text}
-              </Typography>
-            </Box>
+              <AlertTitle>
+                {probeResult.ok ? "Test passed" : "Test failed"}
+              </AlertTitle>
+              {probeResult.text}
+            </Alert>
           )}
 
           {notice && <Alert severity="warning">{notice}</Alert>}
@@ -537,7 +531,7 @@ const AddMCPServerDialog = ({
           Test connection
         </Button>
         <Box sx={{ display: "flex", flexWrap: "nowrap", gap: 1, ml: "auto" }}>
-          <Button onClick={onClose} data-dismiss>
+          <Button variant="text" color="inherit" onClick={onClose} data-dismiss>
             Cancel
           </Button>
           <Button
@@ -548,7 +542,7 @@ const AddMCPServerDialog = ({
             sx={{ whiteSpace: "nowrap" }}
           >
             {updateMutation.isPending
-              ? "Saving..."
+              ? "Saving…"
               : isEditing
                 ? "Save"
                 : probeResult?.ok && !runtimeOff
@@ -581,6 +575,7 @@ AddMCPServerDialog.propTypes = {
     registryName: PropTypes.string,
     version: PropTypes.string,
   }),
+  takenIds: PropTypes.arrayOf(PropTypes.string),
 };
 
 export default AddMCPServerDialog;

@@ -184,7 +184,7 @@ export default function AuthProxyPanel({ sandbox, caps = null }) {
           >
             {enforced
               ? "Active: outbound sandbox HTTPS traffic is routed through the auth proxy and these rules are enforced."
-              : "Not enforced on live container egress: rules saved here are held in server memory only (cleared on restart) and are not applied to or injected into outbound container traffic on this runtime."}
+              : "Not enforced on live container egress: rules are saved with this sandbox and stay after a restart, but this runtime does not apply them to outbound traffic."}
           </Alert>
         )}
 

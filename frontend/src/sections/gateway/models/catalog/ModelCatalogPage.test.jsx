@@ -222,10 +222,7 @@ describe("Models catalog page", () => {
       "audio",
     ]);
     await userEvent.click(
-      within(screen.getByRole("region", { name: "Filters" })).getByRole(
-        "button",
-        { name: "Clear filters" },
-      ),
+      screen.getByRole("button", { name: "Clear filters" }),
     );
     expect(visibleIds()).toHaveLength(3);
     expect(new URLSearchParams(location.search).getAll("parameter")).toEqual(
@@ -239,7 +236,7 @@ describe("Models catalog page", () => {
       level: 1,
       name: "Models",
     });
-    expect(window.getComputedStyle(title).fontSize).toBe("0.9375rem");
+    expect(window.getComputedStyle(title).fontSize).toBe("14px");
     expect(window.getComputedStyle(title).fontWeight).toBe("600");
   });
 
@@ -458,10 +455,7 @@ describe("Models catalog page", () => {
     expect(count("Provider", "Google")).toBe(0);
 
     await userEvent.click(
-      within(screen.getByRole("region", { name: "Filters" })).getByRole(
-        "button",
-        { name: "Clear filters" },
-      ),
+      screen.getByRole("button", { name: "Clear filters" }),
     );
     expect(visibleIds()).toHaveLength(11);
     expect(option("Provider", "Google")).not.toBeChecked();
@@ -479,7 +473,7 @@ describe("Models catalog page", () => {
     );
     // The filter bar's chip and the empty state's button both clear.
     const clear = screen.getAllByRole("button", { name: "Clear filters" });
-    expect(clear).toHaveLength(3);
+    expect(clear).toHaveLength(2);
     await userEvent.click(clear.at(-1));
     await waitForRows();
     expect(visibleIds()).toHaveLength(11);
@@ -640,7 +634,7 @@ describe("Models catalog page", () => {
       expect(screen.queryByRole("button", { name: "Add provider" })).toBeNull();
       if (state === "error")
         expect(
-          screen.getByRole("button", { name: "Try provider access again" }),
+          screen.getByRole("button", { name: "Try again" }),
         ).toBeInTheDocument();
     },
   );
@@ -650,19 +644,19 @@ describe("Models catalog page", () => {
       "catalog",
       "agentcc-managed-models-catalog",
       endpoints.gateway.managedModelsCatalog,
-      "Try catalog again",
+      "Try again",
     ],
     [
       "provider",
       "agentcc-provider-health",
       endpoints.gateway.providers("default"),
-      "Try provider access again",
+      "Try again",
     ],
     [
       "status",
       "agentcc-managed-models",
       endpoints.gateway.managedModels,
-      "Try model status again",
+      "Try again",
     ],
   ])(
     "keeps rows, search, facets, sort and the mounted grid after a %s refresh fails",
@@ -1321,6 +1315,10 @@ describe("filter panel", () => {
       await screen.findByRole("region", { name: "Filters" }),
     ).toBeInTheDocument();
     expect(screen.getByRole("dialog", { name: "Filters" })).toBeInTheDocument();
+    // The page behind stays readable, as on the environment screens.
+    expect(
+      document.querySelector(".MuiBackdrop-root").style.backgroundColor,
+    ).toBe("transparent");
     await userEvent.click(option("Type", "Embeddings"));
     await userEvent.click(screen.getByRole("button", { name: "Show 1 model" }));
     await waitFor(() =>

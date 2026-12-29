@@ -2,7 +2,7 @@
 // notification from its row; the page shows what the destination answered.
 import React from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { HelmetProvider } from "react-helmet-async";
@@ -18,6 +18,16 @@ import {
 } from "../logs/__tests__/gridFit";
 
 vi.mock("ag-grid-react", () => import("../logs/__tests__/fakeAgGrid"));
+
+// Row actions live in each row's ⋯ menu; open it and pick one.
+const rowAction = (name, label) => {
+  fireEvent.click(
+    screen.getByRole("button", { name: `Actions for ${name}`, hidden: true }),
+  );
+  return within(screen.getAllByRole("menu").at(-1)).getByRole("menuitem", {
+    name: label,
+  });
+};
 const state = vi.hoisted(() => ({
   config: null,
   level: 8,
@@ -100,9 +110,7 @@ describe("notification channel edit and test", () => {
   it("opens the channel in an edit dialog and saves through update-alert-channel", async () => {
     const user = userEvent.setup();
     render(view());
-    await user.click(
-      screen.getByRole("button", { name: "Edit channel teams" }),
-    );
+    await user.click(rowAction("teams", "Edit"));
     const dialog = within(screen.getByRole("dialog"));
     expect(dialog.getByText("Edit channel teams")).toBeInTheDocument();
     expect(
@@ -138,9 +146,7 @@ describe("notification channel edit and test", () => {
       response_body: "",
     });
     render(view());
-    await user.click(
-      screen.getByRole("button", { name: "Send test to channel teams" }),
-    );
+    await user.click(rowAction("teams", "Send test"));
 
     expect(state.testMutate).toHaveBeenCalledWith(
       { gatewayId: "default", name: "teams" },
@@ -164,9 +170,7 @@ describe("notification channel edit and test", () => {
       response_body: "",
     });
     render(view());
-    await user.click(
-      screen.getByRole("button", { name: "Send test to channel teams" }),
-    );
+    await user.click(rowAction("teams", "Send test"));
 
     const result = await screen.findByTestId("gateway-channel-test-result");
     expect(result).toHaveTextContent(
@@ -181,9 +185,7 @@ describe("notification channel edit and test", () => {
     const user = userEvent.setup();
     answer({ channel: "teams", delivered: true, status_code: 200 });
     render(view());
-    await user.click(
-      screen.getByRole("button", { name: "Send test to channel teams" }),
-    );
+    await user.click(rowAction("teams", "Send test"));
 
     const result = await screen.findByTestId("gateway-channel-test-result");
     expect(result).not.toHaveTextContent(/Alerting is switched off/);
@@ -200,9 +202,7 @@ describe("notification channel edit and test", () => {
       response_body: "Webhook message delivery failed",
     });
     render(view());
-    await user.click(
-      screen.getByRole("button", { name: "Send test to channel teams" }),
-    );
+    await user.click(rowAction("teams", "Send test"));
 
     const result = await screen.findByTestId("gateway-channel-test-result");
     expect(result).toHaveTextContent(
@@ -223,9 +223,7 @@ describe("notification channel edit and test", () => {
       response_body: "",
     });
     render(view());
-    await user.click(
-      screen.getByRole("button", { name: "Send test to channel teams" }),
-    );
+    await user.click(rowAction("teams", "Send test"));
 
     const result = await screen.findByTestId("gateway-channel-test-result");
     expect(result).toHaveTextContent(/The gateway refused to send the test/);
@@ -241,9 +239,7 @@ describe("notification channel edit and test", () => {
       options.onSettled?.();
     });
     render(view());
-    await user.click(
-      screen.getByRole("button", { name: "Send test to channel teams" }),
-    );
+    await user.click(rowAction("teams", "Send test"));
 
     const result = await screen.findByTestId("gateway-channel-test-result");
     expect(result).toHaveTextContent(/no channel named 'teams'/);
@@ -251,19 +247,18 @@ describe("notification channel edit and test", () => {
 
   it("does not offer a test for a channel that is off", () => {
     render(view());
-    expect(
-      screen.getByRole("button", { name: "Send test to channel off" }),
-    ).toBeDisabled();
+    expect(rowAction("off", "Send test")).toHaveAttribute(
+      "aria-disabled",
+      "true",
+    );
   });
 
   it("keeps Edit and Send test from a non-admin", () => {
     state.level = 1;
     render(view());
+    // Below Admin the row menu itself is disabled.
     expect(
-      screen.getByRole("button", { name: "Edit channel teams" }),
-    ).toBeDisabled();
-    expect(
-      screen.getByRole("button", { name: "Send test to channel teams" }),
+      screen.getByRole("button", { name: "Actions for teams" }),
     ).toBeDisabled();
   });
 });

@@ -54,10 +54,11 @@ describe("custom property delete dialog buttons (D4)", () => {
       </HelmetProvider>
     );
     const { getByRole, rerender } = render(tree());
-    fireEvent.click(getByRole("button", { name: "Delete priority" }));
+    fireEvent.click(getByRole("button", { name: "Actions for priority" }));
+    fireEvent.click(getByRole("menuitem", { name: "Delete" }));
     let dialog = getByRole("dialog", { name: "Delete priority?" });
     expect(within(dialog).getByRole("button", { name: "Cancel" })).toHaveClass(
-      "MuiButton-outlined",
+      "MuiButton-text",
     );
     del.isPending = true;
     rerender(tree());

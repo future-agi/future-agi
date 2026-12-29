@@ -40,8 +40,8 @@ export default function CopyField({ value, label }) {
         sx={{
           flex: 1,
           minWidth: 0,
+          typography: "s1",
           fontFamily: GATEWAY_MONO,
-          fontSize: 11,
           color: "text.primary",
           overflow: "hidden",
           textOverflow: "ellipsis",

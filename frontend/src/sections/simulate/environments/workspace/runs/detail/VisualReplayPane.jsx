@@ -1,5 +1,5 @@
 import PropTypes from "prop-types";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import {
   Alert,
   Box,
@@ -18,6 +18,14 @@ import {
 } from "@mui/material";
 import Iconify from "src/components/iconify";
 import { TruncTooltip } from "../../scenarios/ScenarioTableCells";
+import DocumentGradePanel from "./DocumentGradePanel";
+import DocumentLayersPanel from "./DocumentLayersPanel";
+import GeoReplayPanel from "./GeoReplayPanel";
+import ProofTracePanel from "./ProofTracePanel";
+import AestheticVerdictPanel from "./AestheticVerdictPanel";
+import { formatCallTime } from "./live/stages/callTimeline";
+import { createPlaybackClock } from "./playbackClock";
+import PlaybackTime from "./PlaybackTime";
 
 const SPEEDS = [0.5, 1, 2];
 
@@ -127,14 +135,6 @@ function stepTimeSec(step) {
   if (typeof step.t_ms === "number" && Number.isFinite(step.t_ms)) return step.t_ms / 1000;
   if (typeof step.at === "number" && Number.isFinite(step.at)) return step.at;
   return null;
-}
-
-function formatClock(sec) {
-  if (typeof sec !== "number" || !Number.isFinite(sec) || sec < 0) return "0:00";
-  const total = Math.floor(sec);
-  const mins = Math.floor(total / 60);
-  const secs = total % 60;
-  return `${mins}:${String(secs).padStart(2, "0")}`;
 }
 
 function unescapePyString(raw) {
@@ -348,6 +348,7 @@ function inferFrameRole(shot, matchedStep) {
   return null;
 }
 
+/** Key it by the call and attempt, so each trial's replay starts afresh. */
 export default function VisualReplayPane({
   visualEvidence,
   turns = [],
@@ -357,27 +358,15 @@ export default function VisualReplayPane({
   const seekingFromStepRef = useRef(false);
   const ignoreTimeUpdateUntilRef = useRef(0);
   const showStepKeyframeRef = useRef(false);
-  const [selectedIdx, setSelectedIdx] = useState(0);
+  const [pickedIdx, setSelectedIdx] = useState(0);
   const [selectedShotKey, setSelectedShotKey] = useState(null);
   const [playing, setPlaying] = useState(false);
   const [speedIdx, setSpeedIdx] = useState(1);
   const [showStepKeyframe, setShowStepKeyframe] = useState(false);
   const [frameDims, setFrameDims] = useState(null);
-  const [videoTime, setVideoTime] = useState(0);
+  const [videoClock] = useState(createPlaybackClock);
   const [videoDuration, setVideoDuration] = useState(null);
   const [viewMode, setViewMode] = useState("screen");
-
-  useEffect(() => {
-    setSelectedIdx(0);
-    setSelectedShotKey(null);
-    setPlaying(false);
-    setShowStepKeyframe(false);
-    showStepKeyframeRef.current = false;
-    setFrameDims(null);
-    setVideoTime(0);
-    setVideoDuration(null);
-    setViewMode("screen");
-  }, [visualEvidence]);
 
   const headlessActions = useMemo(
     () => extractHeadlessActions(turns, visualEvidence),
@@ -389,6 +378,8 @@ export default function VisualReplayPane({
     () => (Array.isArray(visualEvidence?.steps) ? visualEvidence.steps : []),
     [visualEvidence],
   );
+  // Evidence read again can hold fewer steps than were picked from.
+  const selectedIdx = Math.min(pickedIdx, Math.max(0, steps.length - 1));
   const screenshots = useMemo(
     () =>
       Array.isArray(visualEvidence?.screenshots)
@@ -605,7 +596,7 @@ export default function VisualReplayPane({
   const syncVideoClock = (el) => {
     if (!el) return;
     if (Number.isFinite(el.currentTime) && el.currentTime >= 0) {
-      setVideoTime(el.currentTime);
+      videoClock.set(el.currentTime);
     }
     if (Number.isFinite(el.duration) && el.duration > 0) {
       setVideoDuration(el.duration);
@@ -665,7 +656,7 @@ export default function VisualReplayPane({
       const clamped = Math.min(el.duration, Math.max(0, targetTime));
       seekingFromStepRef.current = true;
       ignoreTimeUpdateUntilRef.current = Date.now() + 500;
-      setVideoTime(clamped);
+      videoClock.set(clamped);
       try {
         el.currentTime = clamped;
       } catch {
@@ -1161,7 +1152,12 @@ export default function VisualReplayPane({
                 poster={posterUrl}
                 preload="metadata"
                 playsInline
-                onLoadedMetadata={(e) => syncVideoClock(e.currentTarget)}
+                onLoadedMetadata={(e) => {
+                  // Loading a video puts its rate back to 1.
+                  e.currentTarget.playbackRate = SPEEDS[speedIdx];
+                  syncVideoClock(e.currentTarget);
+                }}
+                onEmptied={() => setPlaying(false)}
                 onDurationChange={(e) => syncVideoClock(e.currentTarget)}
                 onSeeked={(e) => syncVideoClock(e.currentTarget)}
                 onPlay={() => {
@@ -1432,7 +1428,7 @@ export default function VisualReplayPane({
               data-testid="replay-video-clock"
               sx={{ color: "grey.400", fontFamily: "monospace", whiteSpace: "nowrap" }}
             >
-              {formatClock(videoTime)} / {formatClock(videoDuration)}
+              <PlaybackTime clock={videoClock} /> / {formatCallTime(videoDuration)}
             </Typography>
           )}
 
@@ -1847,6 +1843,36 @@ export default function VisualReplayPane({
           </Table>
         </Box>
       )}
+
+      {/* Document layers & final render */}
+      {(visualEvidence.document_layers || visualEvidence.final_render_url) && (
+        <DocumentLayersPanel
+          documentLayers={visualEvidence.document_layers}
+          finalRenderUrl={visualEvidence.final_render_url}
+        />
+      )}
+
+      {/* DesignWorld graded layers */}
+      {visualEvidence.document_grade && (
+        <DocumentGradePanel documentGrade={visualEvidence.document_grade} />
+      )}
+
+      {/* Street Geolocation replay */}
+      {visualEvidence.geo_replay && (
+        <GeoReplayPanel geoReplay={visualEvidence.geo_replay} />
+      )}
+
+      {/* Math / Lean proof trace */}
+      {visualEvidence.proof_trace && (
+        <ProofTracePanel proofTrace={visualEvidence.proof_trace} />
+      )}
+
+      {/* Watercolour aesthetic verdict */}
+      {visualEvidence.aesthetic_verdict && (
+        <AestheticVerdictPanel
+          aestheticVerdict={visualEvidence.aesthetic_verdict}
+        />
+      )}
     </Stack>
   );
 }
@@ -1905,6 +1931,15 @@ VisualReplayPane.propTypes = {
     surface_measurement_status: PropTypes.string,
     measurement_status: PropTypes.string,
     bot_challenge_step: PropTypes.number,
+    document_layers: PropTypes.oneOfType([
+      PropTypes.object,
+      PropTypes.arrayOf(PropTypes.object),
+    ]),
+    final_render_url: PropTypes.string,
+    document_grade: PropTypes.object,
+    geo_replay: PropTypes.object,
+    proof_trace: PropTypes.object,
+    aesthetic_verdict: PropTypes.object,
   }),
   turns: PropTypes.arrayOf(PropTypes.object),
   onOpenProviderReplay: PropTypes.func,

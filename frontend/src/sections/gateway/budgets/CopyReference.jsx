@@ -10,6 +10,7 @@ export default function CopyReference({ value, label }) {
   return (
     <Button
       size="small"
+      variant="outlined"
       aria-label={label ? `Copy reference for ${label}` : "Copy reference"}
       onClick={() => copyText(String(value), "Reference copied")}
       sx={{ minWidth: 0, px: 0.75 }}

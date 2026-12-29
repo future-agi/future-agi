@@ -664,6 +664,113 @@ def test_usage_keeps_publish_values_that_fit_their_schema(mcp_session):
         assert stored[key] == value
 
 
+def test_schema_accepts_caches_validator_compilation_per_schema(monkeypatch):
+    from types import SimpleNamespace
+
+    from jsonschema import Draft7Validator
+
+    from mcp_server import usage_helpers
+
+    usage_helpers._compiled_property_validator.cache_clear()
+    calls = 0
+    real_check_schema = Draft7Validator.check_schema
+
+    def counting_check_schema(schema):
+        nonlocal calls
+        calls += 1
+        return real_check_schema(schema)
+
+    monkeypatch.setattr(
+        Draft7Validator, "check_schema", staticmethod(counting_check_schema)
+    )
+    tool = SimpleNamespace(
+        input_schema={
+            "properties": {
+                "note": {"type": "string", "maxLength": 20},
+                "broken": {"type": 5},
+            }
+        }
+    )
+    monkeypatch.setattr(registry, "get", lambda name: tool)
+
+    assert usage_helpers._schema_accepts("publish_skill", "note", "ok") is True
+    assert usage_helpers._schema_accepts("publish_skill", "note", "x" * 21) is False
+    assert usage_helpers._schema_accepts("publish_skill", "note", "still ok") is True
+    assert calls == 1
+
+    # Malformed schemas are also cached and fail closed without re-running check_schema.
+    assert usage_helpers._schema_accepts("publish_skill", "broken", "v") is False
+    assert usage_helpers._schema_accepts("publish_skill", "broken", "v2") is False
+    assert calls == 2
+
+    # Replacing the tool schema compiles the new schema rather than returning a stale result.
+    updated = SimpleNamespace(
+        input_schema={"properties": {"note": {"type": "string", "maxLength": 5}}}
+    )
+    monkeypatch.setattr(registry, "get", lambda name: updated)
+    assert usage_helpers._schema_accepts("publish_skill", "note", "toolong") is False
+    assert calls == 3
+
+
+def test_schema_accepts_enforces_nested_uuid_formats(monkeypatch):
+    from types import SimpleNamespace
+
+    from mcp_server import usage_helpers
+
+    usage_helpers._compiled_property_validator.cache_clear()
+    valid_id = str(uuid.uuid4())
+    tool = SimpleNamespace(
+        input_schema={
+            "properties": {
+                "nullable_id": {
+                    "anyOf": [
+                        {"type": "string", "format": "uuid"},
+                        {"type": "null"},
+                    ]
+                },
+                "run_ids": {
+                    "type": "array",
+                    "items": {"type": "string", "format": "uuid"},
+                },
+                "meta": {
+                    "type": "object",
+                    "properties": {"ref_id": {"$ref": "#/definitions/UuidRef"}},
+                },
+            },
+            "definitions": {
+                "UuidRef": {"type": "string", "format": "uuid"},
+            },
+        }
+    )
+    monkeypatch.setattr(registry, "get", lambda name: tool)
+
+    assert (
+        usage_helpers._schema_accepts("publish_skill", "nullable_id", valid_id) is True
+    )
+    assert usage_helpers._schema_accepts("publish_skill", "nullable_id", None) is True
+    assert (
+        usage_helpers._schema_accepts("publish_skill", "nullable_id", "not-a-uuid")
+        is False
+    )
+
+    assert usage_helpers._schema_accepts("publish_skill", "run_ids", [valid_id]) is True
+    assert (
+        usage_helpers._schema_accepts(
+            "publish_skill", "run_ids", [valid_id, "not-a-uuid"]
+        )
+        is False
+    )
+
+    assert (
+        usage_helpers._schema_accepts("publish_skill", "meta", {"ref_id": valid_id})
+        is True
+    )
+    assert (
+        usage_helpers._schema_accepts("publish_skill", "meta", {"ref_id": "not-a-uuid"})
+        is False
+    )
+
+
 def test_minimal_dataset_request_has_a_valid_model_type():
     serializer = CreateEmptyDatasetRequestSerializer(
         data={"new_dataset_name": "MCP dataset"}

@@ -12,10 +12,16 @@ type GlobalBudgetBackend interface {
 	RecordSpend(org, level, key, period, model string, cost float64) (float64, bool)
 }
 
+// LateSpendBackend is an optional extension of GlobalBudgetBackend for the call id, which
+// waited for its cost: it counts once, whichever gateways book it and however often.
+type LateSpendBackend interface {
+	RecordLateSpend(id, org, level, key, period, model string, cost float64) (ok bool)
+}
+
 // GlobalBudgetHoldBackend is an optional extension of GlobalBudgetBackend that
 // coordinates atomic cross-replica pre-flight budget holds with bounded TTLs.
 type GlobalBudgetHoldBackend interface {
-	ReserveHold(org, level, key, period, model, holdID string, amount, limit, modelLimit float64, ttl time.Duration) (total float64, allowed, ok bool)
+	ReserveHold(org, level, key, period, model, holdID string, amount, limit, modelLimit float64, ttl time.Duration, admitLone bool) (total float64, allowed, ok bool)
 	ReleaseHold(org, level, key, period, model, holdID string) bool
 }
 
@@ -90,7 +96,9 @@ func (t *Tracker) effectiveSpendFromSnapshot(lb *levelBudget, shared float64, sh
 	total = lb.counter.totalSpend
 	if sharedOK {
 		for m, v := range sharedModels {
-			if v > perModel[m] {
+			// An older gateway keeps some spend under a longer name. The larger
+			// amount counts: a sum would count spend seeded from the logs twice.
+			if m = NodeModel(m); v > perModel[m] {
 				perModel[m] = v
 			}
 		}
@@ -128,7 +136,7 @@ func (t *Tracker) VideoScopes(team, user, key, model string, tags map[string]str
 			if lb.limit > 0 {
 				s.Limit = lb.limit
 			}
-			if n := lb.perModel[model]; n > 0 {
+			if n := lb.perModel[NodeModel(model)]; n > 0 {
 				s.ModelLimit = n
 			}
 		}

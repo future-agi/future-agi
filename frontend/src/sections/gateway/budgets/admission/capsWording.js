@@ -5,7 +5,7 @@ export const CAPS_OFF_MESSAGE =
   "Daily caps can't be turned on in this release. Budgets in Gateway > Budgets still limit spend.";
 
 export const CAPS_ON_MESSAGE =
-  "Daily caps are on. A key under a cap can make only non-streaming chat requests, and its requests over the day's cap are refused. Streaming and Gemini requests from capped keys are refused, and native message and response requests are refused for every key while daily caps are on.";
+  "Daily caps are on. Capped keys can make only non-streaming, non-Gemini chat requests up to the day's cap; native message and response requests are refused for every key.";
 
 // Under the agent caps list, only while caps are on and an agent has one.
 export const UNBOUND_KEY_MESSAGE =
@@ -20,7 +20,7 @@ export const DEACTIVATE_MESSAGE =
 // Restoring a config version never switches daily caps on: over caps off, a
 // version with caps on is restored as a new version with caps off.
 export const RESTORE_CAPS_OFF_MESSAGE =
-  "This version has daily caps on. Daily caps can't be turned on in this release. Restore it with daily caps off?";
+  "This version has daily caps on, which this release can't turn on. Restore it with daily caps off?";
 
 export const RESTORE_STOPS_CAPS_MESSAGE =
   "This version has daily caps off. Restoring it stops daily cap enforcement.";

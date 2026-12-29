@@ -76,6 +76,11 @@ def ephemeral_gateway(monkeypatch):
     monkeypatch.setattr(
         sandbox_ephemeral_key, "_build_gateway_admin_client", lambda: fake
     )
+    monkeypatch.setattr(
+        sandbox_ephemeral_key,
+        "_resolve_platform_org_id",
+        lambda: "00000000-0000-4000-8000-00000000f100",
+    )
     monkeypatch.delenv("AGENTCC_SANDBOX_EPHEMERAL_KEYS", raising=False)
     yield fake
     sandbox_ephemeral_key._ACTIVE_KEY_IDS.clear()

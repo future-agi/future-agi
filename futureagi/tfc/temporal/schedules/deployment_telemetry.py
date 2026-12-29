@@ -17,7 +17,11 @@ from tfc.temporal.schedules.config import ScheduleConfig
 # collect the counters (re-querying ClickHouse and Postgres) on top of the
 # replay, which dogpiles under a receiver outage and can produce two heartbeat
 # rows for the same window from one cycle. Leave at 0.
-@temporal_activity(time_limit=60, queue="default", max_retries=0)
+#
+# With no retry, the limit must cover a whole slow cycle: three ClickHouse usage
+# reads of up to 15 s each, the Postgres counts, and the registration and
+# heartbeat POSTs with their own retries.
+@temporal_activity(time_limit=180, queue="default", max_retries=0)
 def send_deployment_telemetry_heartbeat():
     return run_telemetry_cycle()
 

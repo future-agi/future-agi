@@ -1,3 +1,4 @@
+import { isCancel } from "axios";
 import { getSafeActionErrorMessage } from "src/utils/errorUtils";
 
 export const getSyntheticDefaultValues = (editData) => {
@@ -93,3 +94,16 @@ export const getSyntheticActionErrorMessage = (error, fallback) => {
   }
   return message;
 };
+
+export const SYNTHETIC_REQUEST_CANCELED_MESSAGE =
+  "Request cancelled. If the dataset was already created, generation may still be running; check the datasets list.";
+
+export const isSyntheticGenerationCanceled = (error) =>
+  Boolean(
+    error &&
+      (isCancel(error) ||
+        error.code === "ERR_CANCELED" ||
+        error.transportCode === "ERR_CANCELED" ||
+        error.name === "CanceledError" ||
+        error.name === "AbortError"),
+  );

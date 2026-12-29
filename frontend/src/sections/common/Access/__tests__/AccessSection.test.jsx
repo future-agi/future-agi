@@ -102,7 +102,7 @@ describe("AccessSection", () => {
     expect(screen.getByText("Everyone in Support Agents can")).toBeTruthy();
     expect(
       screen.getByText(
-        "Workspace admins always have full access. Viewers get download only when you grant it.",
+        "Workspace admins always have full access. Viewers can view and download unless you set access to View.",
       ),
     ).toBeTruthy();
     fireEvent.mouseDown(

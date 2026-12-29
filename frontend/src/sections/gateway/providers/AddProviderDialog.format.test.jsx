@@ -148,7 +148,7 @@ describe("provider format transitions", () => {
           ),
         );
         await userEvent.click(
-          await screen.findByRole("button", { name: "Select all" }),
+          await screen.findByRole("button", { name: /^Select all \d+$/ }),
         );
       }
       await waitFor(() =>
@@ -313,7 +313,7 @@ describe("speech and router presets", () => {
     });
     await waitFor(() => expect(fetchMutate).toHaveBeenCalled());
     await userEvent.click(
-      await screen.findByRole("button", { name: "Select all" }),
+      await screen.findByRole("button", { name: /^Select all \d+$/ }),
     );
     await waitFor(() =>
       expect(

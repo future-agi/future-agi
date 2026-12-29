@@ -162,7 +162,7 @@ test('SET-E2E-015: org admin views gateway key audit history via deep link, filt
 
     const gatewayEntry = page
       .getByTestId('org-audit-entry')
-      .filter({ hasText: 'gateway_api_key.created' })
+      .filter({ hasText: 'Created gateway API key' })
       .first();
     await gatewayEntry.getByRole('button').click();
     await ui(gatewayEntry.getByTestId('org-audit-entry-details')).toContainText(

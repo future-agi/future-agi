@@ -176,22 +176,22 @@ func TestValidateArgsAgainstSchema_Unit(t *testing.T) {
 	schema := json.RawMessage(`{"type":"object","required":["q"],"properties":{"q":{"type":"string"},"limit":{"type":"integer"}}}`)
 
 	// Missing required.
-	if msg := validateArgsAgainstSchema(schema, map[string]interface{}{"limit": 10.0}); msg == "" {
+	if msg := ValidateArgsAgainstSchema(schema, map[string]interface{}{"limit": 10.0}); msg == "" {
 		t.Error("expected error for missing 'q'")
 	}
 
 	// All valid.
-	if msg := validateArgsAgainstSchema(schema, map[string]interface{}{"q": "hello", "limit": 5.0}); msg != "" {
+	if msg := ValidateArgsAgainstSchema(schema, map[string]interface{}{"q": "hello", "limit": 5.0}); msg != "" {
 		t.Errorf("expected pass, got: %s", msg)
 	}
 
 	// Wrong type for 'limit' (float with decimal is not integer).
-	if msg := validateArgsAgainstSchema(schema, map[string]interface{}{"q": "hello", "limit": 5.5}); msg == "" {
+	if msg := ValidateArgsAgainstSchema(schema, map[string]interface{}{"q": "hello", "limit": 5.5}); msg == "" {
 		t.Error("expected error for float limit (not integer)")
 	}
 
 	// Integer as whole float should pass.
-	if msg := validateArgsAgainstSchema(schema, map[string]interface{}{"q": "hello", "limit": 5.0}); msg != "" {
+	if msg := ValidateArgsAgainstSchema(schema, map[string]interface{}{"q": "hello", "limit": 5.0}); msg != "" {
 		t.Errorf("expected pass for 5.0 as integer, got: %s", msg)
 	}
 }

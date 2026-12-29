@@ -55,7 +55,7 @@ Renders nothing when the values are consistent.
 {{- $errors = append $errors "objectStorage.external.endpoint is required with objectStorage.backend=minio" -}}
 {{- end -}}
 {{- if and (eq $v.objectStorage.backend "gcs") (not ($v.objectStorage.privateBucket | toString | trim)) (not (has (lower (trim (toString (dig "extraEnv" "ALLOW_INSECURE_GCS_SINGLE_BUCKET" "" $v.config)))) (list "1" "true" "yes" "on"))) -}}
-{{- $errors = append $errors "objectStorage.privateBucket is required with objectStorage.backend=gcs: GCS cannot deny anonymous reads by prefix on a public upload bucket" -}}
+{{- $errors = append $errors "objectStorage.privateBucket is required with objectStorage.backend=gcs: GCS cannot deny anonymous reads by prefix on a public upload bucket; provision a private bucket or set config.extraEnv.ALLOW_INSECURE_GCS_SINGLE_BUCKET=true only as a temporary break-glass override" -}}
 {{- end -}}
 {{- end -}}
 {{- if not (has $v.config.envType (list "production" "local")) -}}
@@ -295,8 +295,8 @@ empty is no storageClassName (the cluster default), "-" is storageClassName
 {{- $errors = append $errors (printf "global.compatibility.openshift.adaptSecurityContext must be auto, force or disabled (got %q)" $adapt) -}}
 {{- end -}}
 {{- $proxy := $v.global.proxy | default dict -}}
-{{- if and $proxy.noProxy (not (or $proxy.httpProxy $proxy.httpsProxy)) -}}
-{{- $errors = append $errors "global.proxy.noProxy is set without global.proxy.httpProxy or httpsProxy" -}}
+{{- if and $proxy.noProxy (not (or $proxy.httpProxy $proxy.httpsProxy $proxy.existingSecret)) -}}
+{{- $errors = append $errors "global.proxy.noProxy is set without global.proxy.httpProxy, httpsProxy, or existingSecret" -}}
 {{- end -}}
 {{- range $name := list "httpProxy" "httpsProxy" -}}
 {{- with get $proxy $name -}}
@@ -385,6 +385,15 @@ gate key and the seen store), which turns both on: never as a side effect. */ -}
 {{- if and (ne $trajMode "off") (eq $v.redis.mode "external") $v.redis.external.tls (ne (dig "acceptCollectorRedisMetering" false $traj | toString) "true") -}}
 {{- $errors = append $errors (printf "fiCollector.trajectory.dedupMode=%s with redis.external.tls gives the collector a Redis connection, which also turns on its quota enforcement and usage metering (off on this install today): set fiCollector.trajectory.acceptCollectorRedisMetering=true to accept that" $trajMode) -}}
 {{- end -}}
+{{- /* The seen store's own Redis password comes only from its Secret: never a
+plain value, whether through fiCollector.extraEnv or as user info in the
+address. */ -}}
+{{- if hasKey ($v.fiCollector.extraEnv | default dict) "FI_TRAJECTORY_SEEN_REDIS_PASSWORD" -}}
+{{- $errors = append $errors "fiCollector.extraEnv.FI_TRAJECTORY_SEEN_REDIS_PASSWORD would render the seen store's Redis password as a plain value: put it in a Secret and set fiCollector.trajectory.seenRedis.existingSecret and passwordKey" -}}
+{{- end -}}
+{{- if regexMatch "^([A-Za-z][A-Za-z0-9+.-]*:)?(//)?[^/?#]*@" (dig "seenRedis" "address" "" $traj | toString | trim) -}}
+{{- $errors = append $errors "fiCollector.trajectory.seenRedis.address carries a user or password (an @ before the host), which would render as a plain value: keep only the host, port and database there and put the password in the Secret named by fiCollector.trajectory.seenRedis.existingSecret" -}}
+{{- end -}}
 {{- if and (eq $trajMode "off") (dig "trajectoryStore" "canaryReportProjects" "" ($v.backend | default dict) | toString | trim) -}}
 {{- $errors = append $errors "backend.trajectoryStore.canaryReportProjects needs fiCollector.trajectory.dedupMode canary or on: with dedup off there is no collector /healthz to read, so every hourly report would alert" -}}
 {{- end -}}
@@ -392,10 +401,10 @@ gate key and the seen store), which turns both on: never as a side effect. */ -}
 {{- if and $gwCloudVal (ne (include "futureagi.gateway.redis" .) "true") (not (hasKey ($gw.extraEnv | default dict) "AGENTCC_REDIS_ADDRESS")) (not (dig "redis" "address" "" ($gw.config | default dict))) (not $poolMounted) -}}
 {{- $errors = append $errors "hosted/cloud gateway requires a durable Connected Accounts store: enable agentccGateway.redis, set AGENTCC_REDIS_ADDRESS, or enable agentccGateway.poolStore.persistence" -}}
 {{- end -}}
-{{- if and $v.secrets.existingSecret (not $v.secrets.gatewayPoolMasterKey) (not (hasKey ($gw.extraEnv | default dict) "GATEWAY_POOL_MASTER_KEY")) -}}
+{{- if and $gwCloudVal $v.secrets.existingSecret (not $v.secrets.gatewayPoolMasterKey) (not (hasKey ($gw.extraEnv | default dict) "GATEWAY_POOL_MASTER_KEY")) -}}
 {{- $liveAppSecret := lookup "v1" "Secret" $.Release.Namespace $v.secrets.existingSecret -}}
 {{- if and $liveAppSecret (not (hasKey ($liveAppSecret.data | default dict) "GATEWAY_POOL_MASTER_KEY")) -}}
-{{- $errors = append $errors (printf "secrets.existingSecret %q is missing GATEWAY_POOL_MASTER_KEY; add a 32-byte key to the Secret or set secrets.gatewayPoolMasterKey" $v.secrets.existingSecret) -}}
+{{- $errors = append $errors (printf "secrets.existingSecret %q is missing GATEWAY_POOL_MASTER_KEY (required when CLOUD_DEPLOYMENT=%s); add a 32-byte key to the Secret or set secrets.gatewayPoolMasterKey" $v.secrets.existingSecret $gwCloudVal) -}}
 {{- end -}}
 {{- end -}}
 {{- $gwCfg := $v.agentccGateway.config | default dict -}}

@@ -22,6 +22,7 @@ from agentcc.models.provider_credential import AgentccProviderCredential
 from agentcc.serializers.provider_credential import (
     DEFAULT_API_PATH_PREFIX,
     MASKED_PLACEHOLDER,
+    holds_saved_credentials,
     normalized_api_path_prefix,
 )
 from agentcc.services.config_push import (
@@ -29,6 +30,7 @@ from agentcc.services.config_push import (
     clear_last_bulk_sync,
     remember_last_bulk_sync,
 )
+from agentcc.services.provider_key_hint import public_key_hint, strip_key_hint
 from integrations.services.credentials import CredentialManager
 
 pytestmark = [pytest.mark.integration, pytest.mark.api]
@@ -392,7 +394,8 @@ def test_gateway_config_read_shows_the_saved_destination_and_no_secret(
 
     response, entry = _config_entry(auth_client, seed["provider_name"])
 
-    assert entry == {
+    has_api_key = holds_saved_credentials(cred)
+    expected = {
         "id": str(cred.id),
         "name": seed["provider_name"],
         "display_name": seed["provider_name"],
@@ -404,7 +407,11 @@ def test_gateway_config_read_shows_the_saved_destination_and_no_secret(
         "default_timeout": 60,
         "max_concurrent": 100,
         "conn_pool_size": 100,
+        "has_api_key": has_api_key,
     }
+    if has_api_key:
+        expected["key_hint"] = public_key_hint(cred)
+    assert entry == expected
     body = response.content.decode()
     for secret in seed["secrets"]:
         assert secret not in body
@@ -686,7 +693,7 @@ def test_new_credentials_drop_the_old_secrets_the_push_reads(
     assert response.status_code == 200, response.json()
     saved = _saved(cred)
     assert saved["credentials"] == {"api_key": NEW_KEY}
-    assert saved["extra_config"] == {"weight": 2}
+    assert strip_key_hint(saved["extra_config"]) == {"weight": 2}
     pushed = _pushed(gateway, organization, name)
     assert pushed["api_key"] == NEW_KEY
     assert "aws_access_key_id" not in pushed

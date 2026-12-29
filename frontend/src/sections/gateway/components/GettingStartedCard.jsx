@@ -1,9 +1,9 @@
 import React from "react";
 import PropTypes from "prop-types";
-import { Typography, Stack, Link } from "@mui/material";
-import { useNavigate } from "react-router-dom";
+import { Button, Typography, Stack } from "@mui/material";
 import Iconify from "src/components/iconify";
 import Section from "src/components/section";
+import PageLink from "./frame/PageLink";
 
 const STORAGE_KEY = "agentcc_getting_started_dismissed";
 
@@ -53,7 +53,6 @@ function dismiss() {
 }
 
 const GettingStartedCard = ({ completionState, onDismiss }) => {
-  const navigate = useNavigate();
   const [dismissed, setDismissed] = React.useState(isDismissed);
 
   const allComplete = STEPS.every((s) => completionState[s.key]);
@@ -77,15 +76,14 @@ const GettingStartedCard = ({ completionState, onDismiss }) => {
           <Typography sx={{ fontSize: 11, color: "text.tertiary" }}>
             {completedCount}/{STEPS.length}
           </Typography>
-          <Link
-            component="button"
-            variant="caption"
-            underline="hover"
-            color="text.secondary"
+          <Button
+            variant="outlined"
+            color="inherit"
+            size="small"
             onClick={handleDismiss}
           >
             Dismiss
-          </Link>
+          </Button>
         </>
       }
     >
@@ -117,30 +115,9 @@ const GettingStartedCard = ({ completionState, onDismiss }) => {
                 {step.label}
               </Typography>
               {!done && step.cta && (
-                <Link
-                  component="button"
-                  type="button"
-                  underline="always"
-                  onClick={() => {
-                    if (step.href) {
-                      window.open(step.href, "_blank", "noopener");
-                    } else if (step.path) {
-                      navigate(step.path);
-                    }
-                  }}
-                  sx={{
-                    display: "inline-flex",
-                    alignItems: "center",
-                    gap: 0.5,
-                    fontSize: 11,
-                    whiteSpace: "nowrap",
-                  }}
-                >
+                <PageLink to={step.path} href={step.href} sx={{ fontSize: 11 }}>
                   {step.cta}
-                  {step.href && (
-                    <Iconify icon="solar:arrow-right-up-linear" width={13} />
-                  )}
-                </Link>
+                </PageLink>
               )}
             </Stack>
           );

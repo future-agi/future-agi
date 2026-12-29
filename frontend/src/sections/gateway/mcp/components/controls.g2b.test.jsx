@@ -6,11 +6,11 @@ import { renderMcp } from "../testing/renderMcp";
 import FilterSelect from "./FilterSelect";
 import MCPStatusBanner from "../MCPStatusBanner";
 
-// G2b (A3/A4): page-level controls are 32 px high. Only a
-// dense table's cells use the compact 28 px size.
+// G2b (A3/A4): a page-level filter uses the theme's small field, never a
+// restyled height. Only a dense table's cells use the compact size.
 
 describe("MCP page controls (G2b)", () => {
-  it("makes a filter select 32 px high", () => {
+  it("keeps a filter select at the theme small size", () => {
     const { container } = renderMcp(
       <FilterSelect
         label="Outcome"
@@ -20,7 +20,7 @@ describe("MCP page controls (G2b)", () => {
       />,
     );
     const root = container.querySelector(".MuiOutlinedInput-root");
-    expect(getComputedStyle(root).height).toBe("32px");
+    expect(root.className).toMatch(/MuiInputBase-sizeSmall/);
   });
 
   it("does not shrink a page-level button to the compact size", () => {

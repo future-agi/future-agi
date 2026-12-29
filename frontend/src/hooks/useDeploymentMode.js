@@ -24,8 +24,12 @@ export const deploymentInfoQueryOptions = () => ({
   retry: 1,
 });
 
+const KNOWN_DEPLOYMENT_MODES = ["cloud", "oss", "ee"];
+
 export function useDeploymentMode() {
-  const { data, isLoading, isSuccess } = useQuery(deploymentInfoQueryOptions());
+  const { data, isLoading, isSuccess, refetch } = useQuery(
+    deploymentInfoQueryOptions(),
+  );
 
   const mode = data?.mode || "oss";
 
@@ -45,6 +49,8 @@ export function useDeploymentMode() {
     isEE: mode === "ee",
     isLoading,
     isSuccess,
+    isConfirmed: isSuccess && KNOWN_DEPLOYMENT_MODES.includes(data?.mode),
+    refetch,
   };
 }
 

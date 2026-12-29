@@ -393,7 +393,8 @@ def test_run_paths_otel_enabled_preserves_span_store_behavior(
     auth_client, organization, workspace, user, monkeypatch
 ):
     """With OTEL_ENABLED=True, RunPathsView reads spans from the authorized
-    span store and returns 503 when ClickHouse misses or lacks project scope."""
+    span store, leaves out attempts whose trace ClickHouse misses, and returns
+    503 when a read answers outside the project scope."""
     _, version, examples = _create_dataset_and_examples(
         organization, workspace, user, name="run-paths-otel-on"
     )
@@ -479,8 +480,8 @@ def test_run_paths_otel_enabled_preserves_span_store_behavior(
     assert ok_body["result"]["attempts"] == 2
     assert ok_body["result"]["paths"][0]["id"] == "otel.llm.call"
 
-    # When ClickHouse misses an OTel-enabled trace (no recorded_trace fallback),
-    # RunPathsView must still return 503 rather than partial paths.
+    # A trace absent from ClickHouse (no recorded_trace fallback) cannot appear
+    # on a retry: the attempt is left out (scored, not an attempt), never a 503.
     def _missing_trace_detail(**_kwargs):
         raise TraceDetailNotFound("missing")
 
@@ -489,8 +490,12 @@ def test_run_paths_otel_enabled_preserves_span_store_behavior(
         _missing_trace_detail,
     )
     missing_resp = auth_client.get(_paths_url(run.id))
-    assert missing_resp.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
-    assert missing_resp.json()["code"] == "service_unavailable"
+    assert missing_resp.status_code == status.HTTP_200_OK
+    missing_body = missing_resp.json()
+    assert RunPathsResponseSerializer(data=missing_body).is_valid()
+    assert missing_body["result"]["scored"] == 2
+    assert missing_body["result"]["attempts"] == 0
+    assert missing_body["result"]["paths"] == []
 
     # Unauthorized project id in ClickHouse response must still fail with 503.
     def _foreign_project_detail(*, trace_id, **_kwargs):
@@ -504,6 +509,128 @@ def test_run_paths_otel_enabled_preserves_span_store_behavior(
     )
     foreign_resp = auth_client.get(_paths_url(run.id))
     assert foreign_resp.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
+
+
+@pytest.mark.django_db
+@override_settings(OTEL_ENABLED=True)
+def test_run_paths_leaves_out_unjoined_attempts_but_keeps_the_rest(
+    auth_client, organization, workspace, user, monkeypatch
+):
+    """One attempt whose trace is missing, or whose root names another run,
+    is left out; the run's other attempts still give their paths. A transient
+    span store failure with no recorded fallback is still a 503."""
+    _, version, examples = _create_dataset_and_examples(
+        organization, workspace, user, name="run-paths-not-joined"
+    )
+    binding = _binding()
+    run = _create_run(version, examples, binding, ordinal=1)
+    project = Project.no_workspace_objects.create(
+        name="run-paths-not-joined-project",
+        organization=organization,
+        workspace=workspace,
+        model_type="Numeric",
+        trace_type="observe",
+    )
+    span_by_trace = {}
+    trace_ids = []
+    for idx, example in enumerate(examples, start=1):
+        trace_id = str(uuid.uuid4())
+        root_span_id = f"joinroot{idx:08d}"
+        ExperimentRunItem.no_workspace_objects.create(
+            run=run,
+            example_id=example.example_id,
+            trial_number=1,
+            status=ExperimentRunItem.Status.COMPLETED,
+            trace_id=trace_id,
+            root_span_id=root_span_id,
+            score_refs=[
+                {
+                    "metric_id": binding["metric_id"],
+                    "evaluator_version_id": binding["evaluator_version_id"],
+                    "status": "assessed",
+                    "value": 0.85,
+                }
+            ],
+            metadata={},
+        )
+        trace_ids.append(trace_id)
+        span_by_trace[trace_id] = [
+            {
+                "id": root_span_id,
+                "parent_span_id": None,
+                "name": "experiment.trial",
+                "observation_type": "chain",
+                "start_time": "2026-12-19T00:00:00+00:00",
+                "latency_ms": 50.0,
+                "span_attributes": {
+                    "fi.experiment.run_id": str(run.id),
+                    "fi.experiment.example_id": str(example.example_id),
+                    "fi.experiment.trial": 1,
+                },
+            },
+            {
+                "id": f"joinstep{idx:08d}",
+                "parent_span_id": root_span_id,
+                "name": "otel.llm.call",
+                "observation_type": "generation",
+                "start_time": "2026-12-19T00:00:01+00:00",
+                "latency_ms": 40.0,
+                "total_tokens": 25,
+                "cost": 0.0005,
+                "span_attributes": {},
+            },
+        ]
+
+    monkeypatch.setattr(
+        "tracer.services.clickhouse.v2.query_service.V2AnalyticsQueryService",
+        lambda: object(),
+    )
+
+    def _read(*, trace_id, project_ids, **_kwargs):
+        assert str(project.id) in project_ids
+        if trace_id not in span_by_trace:
+            raise TraceDetailNotFound("missing")
+        return SimpleNamespace(
+            project_id=str(project.id), spans=span_by_trace[trace_id]
+        )
+
+    monkeypatch.setattr(
+        "tracer.services.clickhouse.v2.trace_detail_reads.read_trace_detail",
+        _read,
+    )
+
+    # The second attempt's trace was deleted from the span store.
+    missing_spans = span_by_trace.pop(trace_ids[1])
+    resp = auth_client.get(_paths_url(run.id))
+    assert resp.status_code == status.HTTP_200_OK
+    body = resp.json()
+    assert RunPathsResponseSerializer(data=body).is_valid()
+    assert body["result"]["scored"] == 2
+    assert body["result"]["attempts"] == 1
+    assert body["result"]["paths"][0]["id"] == "otel.llm.call"
+    assert body["result"]["paths"][0]["example_rows"] == [str(examples[0].example_id)]
+
+    # The second attempt's trace root names another run: never shown as ours.
+    missing_spans[0]["span_attributes"]["fi.experiment.run_id"] = str(uuid.uuid4())
+    span_by_trace[trace_ids[1]] = missing_spans
+    resp = auth_client.get(_paths_url(run.id))
+    assert resp.status_code == status.HTTP_200_OK
+    body = resp.json()
+    assert body["result"]["scored"] == 2
+    assert body["result"]["attempts"] == 1
+    assert body["result"]["paths"][0]["example_rows"] == [str(examples[0].example_id)]
+
+    # A span store outage can pass, so it stays a retryable 503.
+    def _ch_down(**_kwargs):
+        raise TraceDetailReadUnavailable("clickhouse_down")
+
+    monkeypatch.setattr(
+        "tracer.services.clickhouse.v2.trace_detail_reads.read_trace_detail",
+        _ch_down,
+    )
+    down_resp = auth_client.get(_paths_url(run.id))
+    assert down_resp.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
+    assert down_resp.json()["code"] == "service_unavailable"
 
 
 @pytest.mark.django_db
@@ -596,6 +723,21 @@ def test_run_paths_otel_disabled_fails_closed_on_mismatched_or_missing_recorded_
     ).update(metadata={})
     missing_meta_resp = auth_client.get(_paths_url(run.id))
     assert missing_meta_resp.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
+
+    # Recorded metadata whose span attributes name another run is our own
+    # data disagreeing with itself: still 503, never a silently dropped try.
+    foreign_attrs = _recorded_trace_payload(
+        run_id=run.id,
+        example_id=examples[0].example_id,
+        trace_id=trace_id,
+        root_span_id=root_span_id,
+        attributes={"fi.experiment.run_id": str(uuid.uuid4())},
+    )
+    ExperimentRunItem.no_workspace_objects.filter(
+        run=run, example_id=examples[0].example_id
+    ).update(metadata={RECORDED_TRACE_METADATA_KEY: foreign_attrs})
+    foreign_attrs_resp = auth_client.get(_paths_url(run.id))
+    assert foreign_attrs_resp.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
 
 
 @pytest.mark.django_db

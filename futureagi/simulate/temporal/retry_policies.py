@@ -25,6 +25,7 @@ DB_RETRY_POLICY = RetryPolicy(
     # Don't retry on validation errors
     non_retryable_error_types=[
         "ValueError",
+        "JudgeTemplateRenderError",
         # A catalog miss and a missing provider key are ValueError
         # subclasses; the names match exactly.
         "ModelNotInCatalog",
@@ -45,6 +46,7 @@ FINALIZE_DB_RETRY_POLICY = RetryPolicy(
     backoff_coefficient=2.0,
     non_retryable_error_types=[
         "ValueError",
+        "JudgeTemplateRenderError",
         "ModelNotInCatalog",
         "MissingProviderKeyError",
         "ValidationError",
@@ -72,6 +74,7 @@ PROVIDER_RETRY_POLICY = RetryPolicy(
         "ProviderValidationError",
         "InsufficientBalanceError",
         "ValueError",
+        "JudgeTemplateRenderError",
         # A catalog miss and a missing provider key are ValueError
         # subclasses; the names match exactly.
         "ModelNotInCatalog",
@@ -110,7 +113,7 @@ EVAL_RETRY_POLICY = RetryPolicy(
     # Exponential backoff
     backoff_coefficient=2.0,
     # Don't retry on evaluation logic errors
-    non_retryable_error_types=["EvalConfigurationError"],
+    non_retryable_error_types=["EvalConfigurationError", "JudgeTemplateRenderError"],
 )
 
 
@@ -138,6 +141,29 @@ NO_RETRY_POLICY = RetryPolicy(
     # Single attempt - for activities that handle their own retries
     # or where retries don't make sense (e.g., monitoring loops)
     maximum_attempts=1,
+)
+
+# =============================================================================
+# Hosted Simulation Runner Activities
+# =============================================================================
+
+HOSTED_RUNNER_RETRY_POLICY = RetryPolicy(
+    # Retry transient worker restarts or deploys (e.g., heartbeat timeout) while
+    # bounding total attempts so persistent failures do not loop indefinitely.
+    maximum_attempts=3,
+    initial_interval=timedelta(seconds=5),
+    maximum_interval=timedelta(seconds=30),
+    backoff_coefficient=2.0,
+    non_retryable_error_types=[
+        "ValueError",
+        "HostedRunnerBuildError",
+        "hosted_run_budget_missing",
+        "hosted_run_invalid_job_storage_key",
+        "hosted_run_invalid_job_payload",
+        "did_lease_required",
+        "inbound_originator_requires_leased_did",
+        "leased_slot_requires_room",
+    ],
 )
 
 

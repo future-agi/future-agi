@@ -6,9 +6,11 @@ import {
   InputAdornment,
   MenuItem,
   TextField,
+  Typography,
 } from "@mui/material";
 import Iconify from "src/components/iconify";
 import ListToolbar from "src/components/list-toolbar";
+import OverflowTooltip from "src/components/tooltip/OverflowTooltip";
 import { useDebounce } from "src/hooks/use-debounce";
 import { useConnectedAgents } from "src/api/agents/connectedAgents";
 import {
@@ -16,6 +18,7 @@ import {
   hasActiveFilters,
 } from "src/api/simulate-environments/environmentListParams";
 import { NOT_PROVIDED } from "../myEnvironments.constants";
+import { SEARCH_DEBOUNCE_MS, compactInputSx } from "./filterInput.constants";
 
 // The list endpoint's own status values; "completed" reads as Ready.
 const STATUS_OPTIONS = [
@@ -39,15 +42,11 @@ const AGENT_TYPE_OPTIONS = [
   { value: "computer", label: "Computer use" },
 ];
 
-const SEARCH_DEBOUNCE_MS = 300;
 const MENU_MAX_HEIGHT = 320;
 // The Agent menu lists the first page of connected agents.
 const AGENT_OPTIONS_LIMIT = 100;
+const AGENT_OPTIONS_STALE_MS = 5 * 60 * 1000;
 
-const compactInputSx = {
-  "& .MuiInputBase-root": { typography: "s2", height: 32 },
-  "& .MuiOutlinedInput-input": { py: 0 },
-};
 const selectSx = {
   ...compactInputSx,
   minWidth: 170,
@@ -60,11 +59,42 @@ const countSx = {
   pl: 1.5,
 };
 
-const labelOf = (options, all) => (value) =>
-  options.find((o) => o.value === value)?.label || all;
+export function FilterCount({ children }) {
+  return (
+    <Box component="span" sx={countSx}>
+      {children}
+    </Box>
+  );
+}
+FilterCount.propTypes = { children: PropTypes.node };
+
+function SelectedLabel({ label }) {
+  return (
+    <OverflowTooltip title={label}>
+      <Typography
+        component="span"
+        noWrap
+        sx={{ display: "block", font: "inherit" }}
+      >
+        {label}
+      </Typography>
+    </OverflowTooltip>
+  );
+}
+SelectedLabel.propTypes = { label: PropTypes.string.isRequired };
 
 // One single-value select, "All …" sending nothing.
-function FilterSelect({ label, all, value, options, onChange, count }) {
+export function FilterSelect({
+  label,
+  all,
+  value,
+  options,
+  onChange,
+  count,
+  onOpen,
+  notice,
+  sx,
+}) {
   return (
     <TextField
       select
@@ -73,12 +103,17 @@ function FilterSelect({ label, all, value, options, onChange, count }) {
       onChange={(e) => onChange(e.target.value)}
       SelectProps={{
         displayEmpty: true,
-        renderValue: labelOf(options, all),
+        renderValue: (selected) => (
+          <SelectedLabel
+            label={options.find((o) => o.value === selected)?.label || all}
+          />
+        ),
         SelectDisplayProps: { "aria-label": label },
+        ...(onOpen && { onOpen }),
         // A long list (dozens of agents) scrolls inside the menu.
         MenuProps: { PaperProps: { sx: { maxHeight: MENU_MAX_HEIGHT } } },
       }}
-      sx={selectSx}
+      sx={{ ...selectSx, ...sx }}
     >
       <MenuItem value="" sx={{ typography: "s2" }}>
         <Box component="span">{all}</Box>
@@ -90,6 +125,11 @@ function FilterSelect({ label, all, value, options, onChange, count }) {
           {count?.(o.value)}
         </MenuItem>
       ))}
+      {notice && (
+        <MenuItem disabled sx={{ typography: "s2" }}>
+          {notice}
+        </MenuItem>
+      )}
     </TextField>
   );
 }
@@ -103,6 +143,9 @@ FilterSelect.propTypes = {
   ).isRequired,
   onChange: PropTypes.func.isRequired,
   count: PropTypes.func,
+  onOpen: PropTypes.func,
+  notice: PropTypes.string,
+  sx: PropTypes.object,
 };
 
 /**
@@ -115,11 +158,29 @@ export default function EnvironmentFilters({
   onChange,
   statusCounts,
   shown,
+  trailing = null,
 }) {
-  const { data: agents } = useConnectedAgents({
-    page: 0,
-    pageSize: AGENT_OPTIONS_LIMIT,
-  });
+  const [agentMenuOpened, setAgentMenuOpened] = useState(false);
+  const {
+    data: agents,
+    isLoading: agentsLoading,
+    isError: agentsFailed,
+    refetch: refetchAgents,
+  } = useConnectedAgents(
+    { page: 0, pageSize: AGENT_OPTIONS_LIMIT, optionsOnly: true },
+    {
+      enabled: agentMenuOpened || Boolean(value.agentId),
+      staleTime: AGENT_OPTIONS_STALE_MS,
+    },
+  );
+  const agentsNotice =
+    (agentsLoading && "Loading agents…") ||
+    (agentsFailed && !agents && "Couldn't load agents. Reopen to try again.") ||
+    null;
+  const openAgentMenu = () => {
+    setAgentMenuOpened(true);
+    if (agentsFailed) refetchAgents();
+  };
   const agentOptions = (agents?.items || []).map((a) => ({
     value: a.id,
     label: a.name,
@@ -157,11 +218,7 @@ export default function EnvironmentFilters({
 
   const statusCount = (status) => {
     if (!counts) return null;
-    return (
-      <Box component="span" sx={countSx}>
-        {status ? counts[status] ?? 0 : total}
-      </Box>
-    );
+    return <FilterCount>{status ? counts[status] ?? 0 : total}</FilterCount>;
   };
 
   const filtering = hasActiveFilters(value);
@@ -209,6 +266,8 @@ export default function EnvironmentFilters({
         value={value.agentId}
         options={agentOptions}
         onChange={set("agentId")}
+        onOpen={openAgentMenu}
+        notice={agentsNotice}
       />
       {filtering && (
         <Button
@@ -222,6 +281,12 @@ export default function EnvironmentFilters({
         >
           {clearLabel}
         </Button>
+      )}
+      {trailing && (
+        <>
+          <Box sx={{ flex: 1 }} />
+          {trailing}
+        </>
       )}
     </ListToolbar>
   );
@@ -237,4 +302,5 @@ EnvironmentFilters.propTypes = {
   onChange: PropTypes.func.isRequired,
   statusCounts: PropTypes.oneOfType([PropTypes.object, PropTypes.symbol]),
   shown: PropTypes.number,
+  trailing: PropTypes.node,
 };

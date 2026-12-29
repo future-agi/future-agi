@@ -46,7 +46,10 @@ from tracer.serializers.topics_review_extra import (
     TopicReviewDecisionV2ResponseSerializer,
     TopicReviewListV2ResponseSerializer,
 )
+from tracer.services.topics import night
+from tracer.services.topics.erasure import example_text
 from tracer.services.topics.gate import topics_gated
+from tracer.services.topics.store import lock_project
 from tracer.views._license import TopicsLicenseRequired
 from tracer.views.topics._common import (
     ERROR_RESPONSES,
@@ -75,7 +78,6 @@ DAILY_DAYS = 14
 # Accepted topics carry up to three of the suggestion's quotes as examples,
 # the seed text the resort sorts the last 30 days with.
 EXAMPLES_KEPT = 3
-EXAMPLE_CHARS = 120
 # Following merges stops here, so a cycle can't loop.
 MAX_MERGE_HOPS = 10
 RESORT_NONE = "none"
@@ -223,7 +225,7 @@ def _examples(item: TopicReviewItem) -> list[str]:
     topic's examples."""
     kept = []
     for quote in item.quotes or []:
-        text = " ".join(_quote(quote)["quote"].split())[:EXAMPLE_CHARS]
+        text = example_text(quote)
         if text:
             kept.append(text)
         if len(kept) == EXAMPLES_KEPT:
@@ -253,15 +255,17 @@ class TopicReviewListView(TopicsLicenseRequired, APIView):
         responses={200: TopicReviewListV2ResponseSerializer, **ERROR_RESPONSES},
     )
     def get(self, request):
-        """The possible new topics still waiting for a decision, largest
-        first: of one lens, or of every lens when none is named."""
+        """The possible new topics still waiting for a decision, the largest
+        first, of one lens, or of every lens when none is named."""
         data = request.validated_query_data
         project = scoped_project(request, data["project_id"])
         if project is None:
             return self._gm.not_found("Project not found")
-        items = TopicReviewItem.objects.filter(
+        opened = TopicReviewItem.objects.filter(
             project=project, state=TopicReviewState.OPEN
-        ).exclude(lens=MAP_ONLY_LENS)
+        )
+        # Those a nightly run under way has found are listed at its end.
+        items = night.from_before(project, opened).exclude(lens=MAP_ONLY_LENS)
         if data.get("lens"):
             items = items.filter(lens=data["lens"])
         items = items.select_related("merge_suggestion").order_by(
@@ -297,10 +301,13 @@ class TopicReviewDecisionView(TopicsLicenseRequired, APIView):
                 )
             version = next_version(project, lens)
             topic_id = target.id
+            # The names, so Topic list history can say what went where.
             payload = {
                 "review_id": str(item.id),
                 "action": action,
                 "topic_id": str(topic_id),
+                "name": item.proposed_name,
+                "into_name": target.name,
             }
         else:
             named = (data.get("name") or "").strip()
@@ -341,7 +348,8 @@ class TopicReviewDecisionView(TopicsLicenseRequired, APIView):
 
     def _revert_absorbed(self, item: TopicReviewItem, target_id, merge_version):
         """Sends the units the nightly refit moved into the merge target
-        back to Other: only rows the refit wrote under the merge's version.
+        back to Other: only rows the refit wrote under the merge's version,
+        also those of a refit under way, which wait to go there (``night``).
         A person's rows are never touched."""
         if not target_id or not merge_version:
             return 0
@@ -350,7 +358,9 @@ class TopicReviewDecisionView(TopicsLicenseRequired, APIView):
         except ImportError:
             # Without the store nothing was ever moved.
             return 0
-        moved = assignments(item.project, item.lens, topic_ids=[str(target_id)])
+        project, lens = item.project, item.lens
+        holding = [str(target_id), *night.waiting_for(project, lens, target_id)]
+        moved = assignments(project, lens, topic_ids=holding)
         ids = list(
             moved.filter(
                 assigned_by=REFIT_ASSIGNED, taxonomy_version=merge_version
@@ -359,7 +369,7 @@ class TopicReviewDecisionView(TopicsLicenseRequired, APIView):
         if not ids:
             return 0
         return moved.model._base_manager.filter(id__in=ids).update(
-            topic=None, distance=None
+            topic=None, sub_topic=None, distance=None
         )
 
     def _reopen(self, request, item: TopicReviewItem):
@@ -374,9 +384,12 @@ class TopicReviewDecisionView(TopicsLicenseRequired, APIView):
             )
         if item.state == TopicReviewState.ACCEPTED:
             raise _Refused(
+                # An added topic is a topic of the list now: Edit topics
+                # hides it, which is the way back that exists.
                 _conflict(
                     self._gm,
-                    "Undo an added topic from Topic list history.",
+                    "An added topic is part of your topic list now. Hide it "
+                    "in Edit topics if you don't want it.",
                     CANNOT_REOPEN,
                 )
             )
@@ -465,6 +478,31 @@ class TopicReviewDecisionView(TopicsLicenseRequired, APIView):
             return RESORT_NONE
         return RESORT_QUEUED
 
+    def _start_absorb(self, project, lens: str, edit_id) -> str:
+        """Moves a merged suggestion's sessions into its target now: a
+        re-sort that asks for no topic moves the sessions of suggestions
+        merged lately (``refit.absorb_merged``). Without the starter, or when
+        it fails, they move at the nightly refit."""
+        try:
+            from tfc.temporal.topics.starters import start_resort
+        except ImportError:
+            logger.info("topics_review_absorb_unavailable", project_id=str(project.id))
+            return RESORT_NONE
+        try:
+            _awaited(
+                start_resort(
+                    str(project.id),
+                    str(project.organization_id),
+                    lens,
+                    [],
+                    str(edit_id),
+                )
+            )
+        except Exception:  # noqa: BLE001 - moving is best effort
+            logger.exception("topics_review_absorb_failed", project_id=str(project.id))
+            return RESORT_NONE
+        return RESORT_QUEUED
+
     @topics_gated
     @validated_request(
         request_serializer=TopicReviewDecisionV2RequestSerializer,
@@ -481,12 +519,20 @@ class TopicReviewDecisionView(TopicsLicenseRequired, APIView):
         data = request.validated_data
         action = data["action"]
         accepted = None
+        merged = None
         topic_id = None
         try:
             with transaction.atomic():
+                asked = TopicReviewItem.objects.filter(
+                    id=item_id, project__in=scoped_projects(request)
+                )
+                # The item's project before the item: a removal holds the
+                # project while it drops quotes from the item, and saving the
+                # decision takes the project again.
+                for project_id in asked.values_list("project_id", flat=True):
+                    lock_project(project_id)
                 item = (
-                    TopicReviewItem.objects.select_for_update(of=("self",))
-                    .filter(id=item_id, project__in=scoped_projects(request))
+                    asked.select_for_update(of=("self",))
                     .select_related("project")
                     .first()
                 )
@@ -504,11 +550,18 @@ class TopicReviewDecisionView(TopicsLicenseRequired, APIView):
                     topic_id, version, edit = self._decide(request, item, data)
                     if action == "accept":
                         accepted = (item.project, item.lens, topic_id, edit.id)
+                    elif action == "merge":
+                        merged = (item.project, item.lens, edit.id)
         except _Refused as refused:
             return refused.response
         except IntegrityError:
             return edit_conflict(self._gm)
-        resort = self._start_resort(*accepted) if accepted else RESORT_NONE
+        if accepted:
+            resort = self._start_resort(*accepted)
+        elif merged:
+            resort = self._start_absorb(*merged)
+        else:
+            resort = RESORT_NONE
         return self._gm.success_response(
             {"topic_id": topic_id, "taxonomy_version": version, "resort": resort}
         )

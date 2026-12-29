@@ -17,6 +17,7 @@ from uuid import UUID
 
 from agent_playground.models.choices import NodeType, PortDirection
 from agent_playground.services.engine.exceptions import GraphValidationError
+from agent_playground.templates.conditional import is_conditional_node
 
 if TYPE_CHECKING:
     from agent_playground.models import Edge, Node, Port
@@ -353,6 +354,7 @@ class GraphAnalyzer:
             for port in ports.values()
             if port.direction == PortDirection.OUTPUT
             and port.id not in connected_output_ports
+            and not is_conditional_node(nodes.get(port.node_id))
         ]
 
         return GraphTopology(

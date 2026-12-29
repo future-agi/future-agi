@@ -2239,6 +2239,14 @@ def _score_and_finish(
                 "updated_at",
             ]
         )
+        from simulate.services.live_view_flag import live_view_enabled
+
+        if live_view_enabled(org=getattr(locked, "organization_id", None)):
+            from simulate.selectors.live_epoch import (
+                invalidate_live_snapshots_for_fix_run,
+            )
+
+            invalidate_live_snapshots_for_fix_run(locked.id)
         schedule_epoch_update(locked, event="state_changed")
     notify_fix_run_completed(fix_run.id)
     logger.info(

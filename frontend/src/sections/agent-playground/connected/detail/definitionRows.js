@@ -1,7 +1,10 @@
-import { frameworkLabel } from "../../connect/frameworkLabels";
-import { isLiveKitProvider } from "src/sections/agents/constants";
+import { frameworkLabel } from "src/sections/common/agents/frameworkLabels";
+import { isLiveKitProvider } from "src/api/agents/agentConstants";
 import { TOOL_SHAPES_DOCS_HREF } from "src/sections/simulate/environments/workspace/workspace.constants";
-import { humanize, sourceLabel } from "../connectedAgentLabels";
+import {
+  humanize,
+  sourceLabel,
+} from "src/sections/common/agents/connectedAgentLabels";
 import { FLOW_NOT_DESCRIBED } from "./agentFlow";
 
 export { TOOL_SHAPES_DOCS_HREF };

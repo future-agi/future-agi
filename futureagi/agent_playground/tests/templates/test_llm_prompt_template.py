@@ -2,7 +2,6 @@
 
 import jsonschema
 import pytest
-from django.core.exceptions import ValidationError
 
 from agent_playground.models import Node, NodeTemplate
 from agent_playground.models.choices import NodeType, PortMode
@@ -22,13 +21,25 @@ REQUIRED_FIELDS = {
     "config_schema",
 }
 
+_STORED_FIELDS = {k: v for k, v in LLM_PROMPT_TEMPLATE.items() if k != "ui"}
+
 
 @pytest.mark.unit
 class TestLLMPromptDefinitionStructure:
     """Tests for the template definition structure."""
 
     def test_has_all_required_fields(self):
-        assert set(LLM_PROMPT_TEMPLATE.keys()) == REQUIRED_FIELDS
+        assert set(LLM_PROMPT_TEMPLATE.keys()) == REQUIRED_FIELDS | {"ui"}
+
+    def test_ui_presentation_only(self):
+        assert LLM_PROMPT_TEMPLATE["ui"] == {
+            "presentation": {
+                "icon": "prompt",
+                "color": "warning",
+                "palette_order": 10,
+                "output_handles": "single",
+            }
+        }
 
     def test_registered_in_registry(self):
         templates = get_all_templates()
@@ -84,7 +95,7 @@ class TestLLMPromptDBIntegration:
 
     def test_db_creation_and_clean(self, db):
         """Creating a NodeTemplate from the definition and calling clean() passes."""
-        template = NodeTemplate.no_workspace_objects.create(**LLM_PROMPT_TEMPLATE)
+        template = NodeTemplate.no_workspace_objects.create(**_STORED_FIELDS)
         template.clean()
         assert template.name == "llm_prompt"
         assert template.input_mode == PortMode.DYNAMIC
@@ -92,7 +103,7 @@ class TestLLMPromptDBIntegration:
 
     def test_node_with_empty_config_validates(self, db, graph_version):
         """A Node with empty config validates since config comes from PromptVersion."""
-        template = NodeTemplate.no_workspace_objects.create(**LLM_PROMPT_TEMPLATE)
+        template = NodeTemplate.no_workspace_objects.create(**_STORED_FIELDS)
         node = Node.no_workspace_objects.create(
             graph_version=graph_version,
             node_template=template,

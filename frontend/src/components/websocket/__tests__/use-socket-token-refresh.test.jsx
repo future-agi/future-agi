@@ -344,12 +344,16 @@ describe("WebSocketProvider token handling", () => {
     });
     await flushSocket();
 
-    // This socket is accepted for real: the server answers a frame.
+    // This socket is accepted for real: the server answers a frame and stays
+    // open past the stability window.
     const good = lastSocket();
     await act(async () => {
       good.readyState = FakeWebSocket.OPEN;
       good.emit("open");
       good.emit("message", { data: JSON.stringify({ type: "pong" }) });
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5000);
     });
     const before = sockets().length;
 
@@ -364,6 +368,42 @@ describe("WebSocketProvider token handling", () => {
     await flushSocket();
 
     expect(sockets().length).toBe(before + 1);
+  });
+
+  it("does not reset the rejection budget when a short-lived socket receives a message before 4003", async () => {
+    signIn("token-1");
+    localStorage.setItem("accessToken", "token-1");
+    let n = 1;
+    mocks.get.mockImplementation(async () => {
+      n += 1;
+      localStorage.setItem("accessToken", `token-${n}`);
+      return { data: {} };
+    });
+
+    renderProvider();
+    await flushSocket();
+
+    for (let i = 0; i < 3; i += 1) {
+      const current = lastSocket();
+      await act(async () => {
+        current.readyState = FakeWebSocket.OPEN;
+        current.emit("open");
+        current.emit("message", { data: JSON.stringify({ type: "pong" }) });
+        current.readyState = FakeWebSocket.CLOSED;
+        current.emit("close", { code: 4003 });
+      });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(60000);
+      });
+      await flushSocket();
+    }
+
+    const totalSockets = sockets().length;
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(120000);
+    });
+    expect(sockets().length).toBe(totalSockets);
+    expect(totalSockets).toBe(3);
   });
 
   it("retries a handshake refusal masked by the browser as 1006", async () => {

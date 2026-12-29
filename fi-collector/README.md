@@ -229,6 +229,20 @@ before writing spans. Set `off` only on an operator's explicit decision: it
 turns redaction off for every project. Without authentication there is no
 project setting to enforce; the collector binary requires authentication to start.
 
+`FI_PII_PHONE_MATCHER=superset|parity` chooses how redaction finds phone
+numbers, once for the whole process. The default, `superset` (also when the
+variable is unset), masks every 7–15 digit phone shape without checking that
+the number exists anywhere. It masks more than the Python scrubber, never
+less, and is what production runs. `parity` ports python-phonenumbers' matcher
+onto `github.com/nyaruka/phonenumbers` v1.5.0, so a number that the Python
+scrubber would not mask is stored as sent; the collector logs a warning at
+start-up when it is selected. Its metadata comes from that library (last
+updated in its v1.4.4) and is older than the Python scrubber's phonenumbers
+9.0.26, its parser differs in places, and the national-prefix check is the
+collector's own port because the library's never fails; see
+[pkg/piiscrub/DIVERGENCES.md](pkg/piiscrub/DIVERGENCES.md). Any other value
+stops the collector at start-up, like an unknown `FI_PII_SCRUB` value.
+
 Settings are read from the **Postgres primary** (`auth.pg_write`), not a read
 replica. A setting becomes stale at `auth.pii_max_age` (default 30 seconds),
 measured from the start of the last successful read. Active projects refresh
@@ -255,10 +269,12 @@ search, not the number of distinct strings. Separately, the collector admits
 up to 80,000 candidate findings per export attempt and 10,000 per text value, before
 deduplication. At 16 MiB that is about one candidate per 210 bytes. The
 near-limit coding-batch regression fixture needs 65,536 candidates just for
-namespace separators and phone-shaped numeric log fields, before any contact
+namespace separators and phone numbers in log fields, before any contact
 details. Denser batches can still hit the limit even without personal data.
-Only candidates submitted for validation or anonymization cost a unit. A
-candidate-free scan costs nothing. A cache hit reuses the result at no cost,
+Only candidates submitted for validation or anonymization cost a unit. With
+the default phone matcher each phone range left after other entities costs a
+unit; with `parity` a phone candidate costs one unit however many default
+regions parse it. A candidate-free scan costs nothing. A cache hit reuses the result at no cost,
 even after exhaustion. This includes a cached marker for an identical value
 that exceeded the per-value cap; each occurrence still counts as masked.
 Across all projects, an attempt caches at most 65,536 entries and 16 MiB of
@@ -603,8 +619,9 @@ following process-wide series have no labels:
 | `fi_collector_auth_grpc_refused_invalid_key_total` | counter | always: gRPC calls refused with UNAUTHENTICATED, as for HTTP |
 | `fi_collector_auth_grpc_refused_expired_key_total` | counter | always: gRPC calls refused with UNAUTHENTICATED because the API key has expired |
 | `fi_collector_auth_grpc_refused_missing_credentials_total` | counter | always: gRPC calls refused with UNAUTHENTICATED because the API key or the secret is missing, whether the call was refused before it was accepted or by the auth interceptor |
-| `fi_collector_usage_events_dropped_total` | counter | usage events enabled: dropped before Redis (queue full, wait deadline passed, or shutting down) |
-| `fi_collector_usage_events_failed_total` | counter | usage events enabled: Redis write failed |
+| `fi_collector_usage_events_dropped_total` | counter | usage events enabled: dropped before Redis (queue full, 10,000 events already waiting, wait deadline passed, or shutting down) |
+| `fi_collector_usage_events_failed_total` | counter | usage events enabled: lost after a Redis write that failed: given up at shutdown, given up because Redis refused the event three times while it took others, no room among the 10,000 that wait, or a write that is not tried again |
+| `fi_collector_usage_events_kept` | gauge | usage events enabled: not taken by Redis, waiting in memory to be sent again. At most 10,000; beyond that new ones are dropped, and a collector that is killed loses them |
 | `fi_collector_usage_events_written_total` | counter | usage events enabled: written to Redis |
 | `fi_collector_usage_queue_depth` | gauge | usage events enabled: events waiting to be written |
 
@@ -646,10 +663,12 @@ While usage events are enabled, the collector also checks those counters every
 with the message `usage loss` and the fields `dropped_total`, `failed_total`,
 `dropped_delta`, `failed_delta` and `interval_seconds`.
 
-A claimed storage usage event (written with its billed claim) is never
-discarded before a write is attempted, but it is not retried or spooled: when
-Redis is unavailable or refuses the write it is lost, as ordinary usage is.
-Such a failure is in `failed_total` and is also logged as a `usage loss` line
+A claimed storage usage event (written with its billed claim) waits in memory
+and is sent again as ordinary usage is when the worker could not write it. It is
+lost when 10,000 events already wait, when Redis refused it three times while it
+took others, when the collector stops while Redis is away, or when its caller had
+to write it (the queue was full) and that write failed.
+Such a loss is in `failed_total` and is also logged as a `usage loss` line
 with a `reason` (`claimed_batch_write_failed`, `claimed_inline_write_failed` or
 `claimed_close_write_failed`, for the worker batch, the caller's synchronous
 write, or the write at the shutdown deadline) and the fields
@@ -776,6 +795,10 @@ like the collector, and:
   ones: the rollup views on `spans` would count a re-inserted row twice.
   Span inserts are sent once, never retried: a failed batch goes to the
   remainder, whose replay checks again;
+- stamps each span it inserts with a new `_version`, the time of the replay.
+  Continuous evaluation tasks and live sampling policies find new spans by
+  that clock and have passed the time of the failed insert, so the replayed
+  spans are evaluated like newly arrived ones. Curated rows keep theirs;
 - keeps in the remainder (`trace_deleted`) the spans and `traces` rows of a
   trace with a tombstoned span, so a trace a user deleted is not brought back;
 - refuses rows older than `--max-age` (120 days by default), which retention
@@ -803,7 +826,9 @@ inserts.
 
 By hand, use `clickhouse-client`, setting both input settings explicitly
 rather than relying on the server's or the user profile's defaults, and
-reconcile the file against the table first (see below):
+reconcile the file against the table first (see below). Spans inserted this
+way keep their old `_version`, so continuous evaluation tasks do not pick them
+up; use the tool when they should be evaluated:
 
 ```bash
 clickhouse-client --database "$FI_CH_DATABASE" \

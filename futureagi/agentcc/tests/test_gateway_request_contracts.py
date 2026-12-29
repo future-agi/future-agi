@@ -13,7 +13,6 @@ from agentcc.serializers.contracts import (
 )
 from tfc.utils.serializer_fields import JsonValueField
 
-
 REQUESTS = [
     (
         GatewayBudgetSetRequestSerializer,

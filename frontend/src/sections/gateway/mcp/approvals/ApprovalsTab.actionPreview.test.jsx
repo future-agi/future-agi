@@ -191,6 +191,31 @@ describe("approval action preview", () => {
     expect(preview().queryByText(/Send an email/)).not.toBeInTheDocument();
   });
 
+  it.each([
+    [
+      "a quoted local part followed by an angle-bracketed address",
+      '"user"@other.example.test <ann@walk.example.test>',
+    ],
+    ["an address with a quoted local part", '"ann, a."@walk.example.test'],
+    [
+      "a quoted display name containing an address",
+      '"user@other.example.test" <ann@walk.example.test>',
+    ],
+    [
+      "multiple angle-bracketed addresses in one recipient",
+      "Ann <ann@walk.example.test> <bob@walk.example.test>",
+    ],
+  ])(
+    "falls back to exact raw fields when a recipient uses %s",
+    (_label, rawRecipient) => {
+      state.rows = [approval(MAILGUN, [field("body.to[0]", rawRecipient)])];
+      render(page());
+      expect(preview().queryByText(/Send an email/)).not.toBeInTheDocument();
+      expect(preview().getByText("body.to[0]")).toBeVisible();
+      expect(preview().getByText(JSON.stringify(rawRecipient))).toBeVisible();
+    },
+  );
+
   it("does not reduce separate create and delete mutations to one action", () => {
     state.rows = [
       shopifyApproval(

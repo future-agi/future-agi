@@ -165,6 +165,8 @@ class DirectEvaluator:
     5. Return aggregated score
     """
 
+    actor_user_id: str | None = None
+
     def __init__(
         self,
         user_eval_configs: List[Any],  # List of SimulateEvalConfig or similar
@@ -177,6 +179,7 @@ class DirectEvaluator:
         max_parallel_evals: int = 5,
         api_key: str | dict | None = None,
         api_key_provider: str | None = None,
+        actor_user_id: str | None = None,
     ):
         self.user_eval_configs = user_eval_configs or []
         self.execution_model = execution_model
@@ -188,6 +191,7 @@ class DirectEvaluator:
         self.max_parallel_evals = max_parallel_evals
         self.api_key = api_key
         self.api_key_provider = api_key_provider
+        self.actor_user_id = str(actor_user_id) if actor_user_id is not None else None
 
         logger.info(
             "DirectEvaluator initialized",
@@ -718,6 +722,7 @@ class DirectEvaluator:
                 model=model,
                 workspace=self.workspace,
                 source=self.eval_source,
+                actor_user_id=getattr(self, "actor_user_id", None),
                 on_evaluator=evaluators_run.append,
                 **run_kwargs,
             )
@@ -793,6 +798,16 @@ class DirectEvaluator:
             # A stored config never sets who an agent evaluator's tools run as.
             for identity_key in ("user_id", "organization_id", "workspace_id"):
                 config.pop(identity_key, None)
+            if eval_type_id == "AgentEvaluator":
+                organization = getattr(self, "organization", None)
+                workspace = getattr(self, "workspace", None)
+                actor_user_id = getattr(self, "actor_user_id", None)
+                if organization is not None:
+                    config["organization_id"] = str(organization.id)
+                if workspace is not None:
+                    config["workspace_id"] = str(workspace.id)
+                if actor_user_id is not None:
+                    config["user_id"] = actor_user_id
             eval_instance = eval_class(**config)
             result = eval_instance.run(**mapping)
 

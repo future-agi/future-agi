@@ -8,9 +8,10 @@ Strategy:
 - Unfiltered queries read ``spans``'s own hourly aggregate states through
   ``hourly_aggregate_state_source`` and combine them with ``countMerge`` /
   ``sumMerge`` / ``quantilesTDigestMerge``. The states live in projections
-  maintained inside ``spans``, per physical part: unmerged row versions and
-  retained ``is_deleted`` tombstones are counted, so the result is an
-  approximation of the latest live rows and is published as inexact.
+  maintained inside ``spans``, per physical part: unmerged row versions are
+  counted, so the result is an approximation of the latest live rows and is
+  published as inexact. Hours holding a deleted span (``exact_hours``) are read
+  from the latest live rows instead.
 - When attribute filters are present, scans the v2 ``spans`` table directly.
 
 Both branches therefore read one physical table. The unfiltered branch used to
@@ -22,6 +23,7 @@ answered "All" at a multiple of the sum of its own filtered parts; see
 
 import math
 import re
+from dataclasses import replace
 from datetime import datetime, timedelta
 from typing import Any, Literal, TypedDict
 
@@ -34,11 +36,13 @@ from tracer.services.clickhouse.query_builders.graph_monetary_usage import (
 )
 from tracer.services.clickhouse.query_builders.hourly_aggregate_states import (
     ERROR_RATE_MERGE_EXPRESSION,
+    deleted_hours_query,
     hourly_aggregate_state_source,
 )
 from tracer.services.clickhouse.query_builders.trace_usage import usage_coverage_sql
 
 _SAFE_CLUSTER_NAME_RE = re.compile(r"\A[A-Za-z0-9_-]+\Z")
+_IS_TRACE_ROOT = "(parent_span_id IS NULL OR parent_span_id = '')"
 
 
 class GraphCostCoverage(TypedDict):
@@ -168,10 +172,20 @@ class TimeSeriesQueryBuilder(BaseQueryBuilder):
     # aggregate-state read target it; only the shape of the aggregates differs.
     RAW_TABLE = "spans"
 
-    # Request-window bounds that may carry sub-second precision. Hour-rounded
-    # replacement-key scan bounds and the +/-1 day witness band keep dev text.
+    # Request-window bounds that may carry sub-second precision: the output
+    # window, a span partition's contribution window and the raw trace lane's
+    # +/-1 day witness band (it decides trace membership, so a truncated band
+    # would admit or drop a witness in the sub-second tail at either end).
+    # Hour-rounded replacement-key scan bounds keep their whole-hour text.
     _EXACT_REQUEST_BOUND_PARAMS = frozenset(
-        {"start_date", "end_date", "graph_contribution_start", "graph_contribution_end"}
+        {
+            "start_date",
+            "end_date",
+            "graph_contribution_start",
+            "graph_contribution_end",
+            "graph_witness_start_date",
+            "graph_witness_end_date",
+        }
     )
 
     def __init__(
@@ -206,6 +220,9 @@ class TimeSeriesQueryBuilder(BaseQueryBuilder):
             raise ValueError("observe_type must be trace or span")
         self.start_date = start_date
         self.end_date = end_date
+        # Hours the unfiltered query reads from the latest live spans instead of
+        # the hourly states (``hours_to_replay``), as naive UTC datetimes.
+        self.exact_hours: tuple[datetime, ...] = ()
         self.annotation_label_ids = (
             None if annotation_label_ids is None else tuple(annotation_label_ids)
         )
@@ -301,6 +318,7 @@ class TimeSeriesQueryBuilder(BaseQueryBuilder):
             compile_exact_graph_row_predicates,
         )
         from tracer.services.clickhouse.query_builders.filters import (
+            SKILL_COHORT_KEY_LIMIT,
             SkillEvidenceWindow,
             resolve_skill_cohort_catalog,
         )
@@ -314,8 +332,12 @@ class TimeSeriesQueryBuilder(BaseQueryBuilder):
             self.start_date, self.end_date = self.parse_time_range(self.filters)
         self.params.update(start_date=self.start_date, end_date=self.end_date)
         assert self.start_date is not None and self.end_date is not None
-        window = SkillEvidenceWindow.from_bounds(
-            self.start_date, self.end_date, self.filters
+        # The cohort source and every skill filter take their key limit from here.
+        window = replace(
+            SkillEvidenceWindow.from_bounds(
+                self.start_date, self.end_date, self.filters
+            ),
+            max_load_keys=SKILL_COHORT_KEY_LIMIT,
         )
         self.params.update(window.params)
         catalog = resolve_skill_cohort_catalog([str(self.project_id)])
@@ -361,6 +383,9 @@ class TimeSeriesQueryBuilder(BaseQueryBuilder):
             f"tupleElement(cohort_span_state, {index}) AS {name}"
             for index, name in enumerate(scalar_columns, start=1)
         )
+        # An explicit PREWHERE stops ClickHouse from moving WHERE conditions into
+        # it. Name the cohort there, so the wide columns that filters read are
+        # decoded only where a member has a span, not for the whole project.
         source = f"""(
             SELECT project_id, trace_id, id, {projections}
             FROM (
@@ -368,9 +393,9 @@ class TimeSeriesQueryBuilder(BaseQueryBuilder):
                     argMax(tuple({", ".join(scalar_values)}), _version) AS cohort_span_state
                 FROM spans
                 PREWHERE {self.project_filter_sql()}
-                WHERE (project_id, trace_id) IN (
-                    SELECT project_id, trace_id FROM skill_cohorts
-                )
+                    AND (project_id, trace_id) IN (
+                        SELECT project_id, trace_id FROM skill_cohorts
+                    )
                 GROUP BY project_id, trace_id, id
             )
             WHERE cohort_span_state.1 = 0
@@ -437,6 +462,8 @@ class TimeSeriesQueryBuilder(BaseQueryBuilder):
         self,
         rows: list[tuple] | list[dict[str, Any]],
         columns: list[str],
+        *,
+        gaps: bool = False,
     ) -> dict[str, Any]:
         """Post-process raw ClickHouse rows into the standard response dict.
 
@@ -446,6 +473,8 @@ class TimeSeriesQueryBuilder(BaseQueryBuilder):
         Args:
             rows: Rows returned by ClickHouse.
             columns: Column name list.
+            gaps: Give the averages no value where a bucket holds nothing, as
+                the Observe charts draw them, instead of 0.
 
         Returns:
             Dict with keys ``latency``, ``tokens``, ``cost``, ``traffic``.
@@ -551,7 +580,8 @@ class TimeSeriesQueryBuilder(BaseQueryBuilder):
                 return r.get(key, default)
             return r[idx] if len(r) > idx else default
 
-        # Zero-fill missing buckets for each metric
+        # Fill missing buckets for each metric
+        of_nothing = None if gaps else 0
         latency_data = self.format_time_series(
             rows=[(_get(r, "time_bucket", 0), _get(r, "avg_latency", 1)) for r in rows],
             columns=["time_bucket", "value", "latency"],
@@ -559,6 +589,7 @@ class TimeSeriesQueryBuilder(BaseQueryBuilder):
             start_date=self.start_date,
             end_date=self.end_date,
             value_keys=["value", "latency"],
+            fill=of_nothing,
         )
         tokens_data = self.format_time_series(
             rows=[
@@ -577,6 +608,7 @@ class TimeSeriesQueryBuilder(BaseQueryBuilder):
             start_date=self.start_date,
             end_date=self.end_date,
             value_keys=["value", "cost"],
+            fill=of_nothing,
         )
         traffic_data = self.format_time_series(
             rows=[
@@ -618,6 +650,7 @@ class TimeSeriesQueryBuilder(BaseQueryBuilder):
             start_date=self.start_date,
             end_date=self.end_date,
             value_keys=["value"],
+            fill=of_nothing,
         )
 
         coverage = graph_cost_coverage_series(
@@ -660,9 +693,15 @@ class TimeSeriesQueryBuilder(BaseQueryBuilder):
         Those states are rebuilt with the parts they belong to, so replayed
         deliveries stop counting once merged, which the separate hourly rollup
         this replaced never did. They are still per part, not latest-live:
-        see ``hourly_aggregate_states``.
+        see ``hourly_aggregate_states``. The hours in ``exact_hours`` come from
+        the latest live spans; with none, the statement is the states alone.
         """
         bucket_fn = self.time_bucket_expr(self.interval)
+        params = self.params
+        exact_hours_param = ""
+        if self.exact_hours:
+            exact_hours_param = "exact_hours"
+            params = {**params, exact_hours_param: self.exact_hours}
 
         # quantilesTDigestMerge returns a Tuple; index [1] is the 0.5 (median).
         # The stored states hold 3 quantiles (0.5, 0.95, 0.99) vs the legacy 4
@@ -685,12 +724,22 @@ class TimeSeriesQueryBuilder(BaseQueryBuilder):
             hourly_aggregate_state_source(
                 self.project_filter_sql(),
                 table=self.RAW_TABLE,
+                exact_hours_param=exact_hours_param,
             )
         }
         GROUP BY time_bucket
         ORDER BY time_bucket
         """
-        return query, self.params
+        return query, params
+
+    def build_deleted_hours_query(self) -> tuple[str, dict[str, Any]]:
+        """List the hours of the built window that hold a deleted span.
+
+        ``build`` sets the window; ``hours_to_replay`` turns the rows into
+        ``exact_hours``.
+        """
+        query = deleted_hours_query(self.project_filter_sql(), table=self.RAW_TABLE)
+        return query, dict(self.params)
 
     def _build_raw_query(self, extra_where: str) -> tuple[str, dict[str, Any]]:
         """Build a query against the raw ``spans`` table with filters applied."""
@@ -951,6 +1000,8 @@ class TimeSeriesQueryBuilder(BaseQueryBuilder):
             "status",
         ]
         scalar_columns.append(f"{graph_cost_flags_sql()} AS graph_cost_flags")
+        if self.observe_type == "trace":
+            scalar_columns.append("parent_span_id")
         if with_version:
             scalar_columns.append("_version")
         scalar_columns.extend(
@@ -1248,18 +1299,14 @@ class TimeSeriesQueryBuilder(BaseQueryBuilder):
         contribution_condition = " AND ".join(
             f"({predicate})" for predicate in contribution_terms
         )
+        from tracer.services.clickhouse.query_builders.exact_graph_predicates import (
+            match_condition_terms,
+        )
+
         row_filter = " AND ".join(
-            (
-                f"graph_row_match_{group[0][0]} = {1 if group[0][1] else 0}"
-                if len(group) == 1
-                else "("
-                + " OR ".join(
-                    f"graph_row_match_{index} = {1 if required else 0}"
-                    for index, required in group
-                )
-                + ")"
+            match_condition_terms(
+                exact_filter_plan.match_condition_groups, "graph_row_match_"
             )
-            for group in exact_filter_plan.match_condition_groups
         )
         filters = [contribution_condition]
         if row_filter:
@@ -1401,18 +1448,12 @@ class TimeSeriesQueryBuilder(BaseQueryBuilder):
                 f"AS graph_match_{index}"
                 for index in range(len(row_predicates))
             )
+            from tracer.services.clickhouse.query_builders.exact_graph_predicates import (
+                match_condition_terms,
+            )
+
             match_having = "\n              AND ".join(
-                (
-                    f"graph_match_{group[0][0]} = {1 if group[0][1] else 0}"
-                    if len(group) == 1
-                    else "("
-                    + " OR ".join(
-                        f"graph_match_{index} = {1 if required else 0}"
-                        for index, required in group
-                    )
-                    + ")"
-                )
-                for group in match_condition_groups
+                match_condition_terms(match_condition_groups, "graph_match_")
             )
             sentinel_bucket = (
                 f"{bucket_fn}(toDateTime64('1970-01-01 00:00:00', 6, 'UTC'))"
@@ -1440,12 +1481,20 @@ class TimeSeriesQueryBuilder(BaseQueryBuilder):
 
             if root_contribution:
                 row_count = f"toUInt64(countIf({contribution_condition}) > 0)"
+                # The population is one root per trace already.
+                trace_count = row_count
                 error_count = (
                     f"toUInt64(upper({contributed('status')})"
                     " IN ('ERROR', 'ERRORED', 'FAILED'))"
                 )
             else:
                 row_count = f"countIf({contribution_condition})"
+                # The averages divide by spans; the bars count the traces that
+                # began in the bucket, as the Traffic chart does.
+                trace_count = (
+                    f"toUInt64(countIf(({contribution_condition})"
+                    f" AND {_IS_TRACE_ROOT}) > 0)"
+                )
                 error_count = f"""countIf(
                             ({contribution_condition})
                             AND upper(status) IN ('ERROR', 'ERRORED', 'FAILED')
@@ -1469,7 +1518,8 @@ class TimeSeriesQueryBuilder(BaseQueryBuilder):
                             graph_error_count,
                             graph_cost_known_subtotal,
                             graph_known_cost_fact_count,
-                            graph_unknown_cost_fact_count
+                            graph_unknown_cost_fact_count,
+                            graph_trace_count
                         ),
                         graph_in_output_window = 1 AND graph_row_count > 0
                     ) AS graph_output_buckets
@@ -1494,6 +1544,7 @@ class TimeSeriesQueryBuilder(BaseQueryBuilder):
                         {contributed("toInt64(completion_tokens)")}
                             AS graph_completion_tokens_sum,
                         {error_count} AS graph_error_count,
+                        {trace_count} AS graph_trace_count,
                         {contributed("if(graph_cost_flags.1, cost, 0)")} AS graph_cost_known_subtotal,
                         {contributed("toUInt64(graph_cost_flags.1)")} AS graph_known_cost_fact_count,
                         {contributed("toUInt64(graph_cost_flags.2)")} AS graph_unknown_cost_fact_count,
@@ -1516,7 +1567,7 @@ class TimeSeriesQueryBuilder(BaseQueryBuilder):
             sum(tupleElement(graph_output_bucket, 4))
                 / greatest(sum(tupleElement(graph_output_bucket, 5)), 1)
                 AS avg_cost,
-            sum(tupleElement(graph_output_bucket, 5)) AS traffic_count,
+            sum(tupleElement(graph_output_bucket, 12)) AS traffic_count,
             sum(tupleElement(graph_output_bucket, 6)) AS prompt_tokens,
             sum(tupleElement(graph_output_bucket, 7)) AS completion_tokens,
             sum(tupleElement(graph_output_bucket, 8)) * 100.0
@@ -1531,18 +1582,12 @@ class TimeSeriesQueryBuilder(BaseQueryBuilder):
         """
             return query, self.params
 
+        from tracer.services.clickhouse.query_builders.exact_graph_predicates import (
+            match_condition_terms,
+        )
+
         row_filter = " AND ".join(
-            (
-                f"graph_row_match_{group[0][0]} = {1 if group[0][1] else 0}"
-                if len(group) == 1
-                else "("
-                + " OR ".join(
-                    f"graph_row_match_{index} = {1 if required else 0}"
-                    for index, required in group
-                )
-                + ")"
-            )
-            for group in match_condition_groups
+            match_condition_terms(match_condition_groups, "graph_row_match_")
         )
         filters = [contribution_condition]
         if row_filter:
@@ -1554,13 +1599,21 @@ class TimeSeriesQueryBuilder(BaseQueryBuilder):
             scan_start_param="start_date",
             scan_end_param="end_date",
         )
+        # The averages divide by spans; the bars of a trace graph count the traces
+        # that began in the bucket. A contribution predicate here leaves out
+        # dates, not child spans.
+        traffic_count = (
+            f"uniqExactIf(trace_id, {_IS_TRACE_ROOT})"
+            if self.observe_type == "trace"
+            else "count()"
+        )
         query = f"""
         SELECT
             {bucket_fn}(start_time) AS time_bucket,
             avg(latency_ms) AS avg_latency,
             sum(total_tokens) AS total_tokens,
             avg(cost) AS avg_cost,
-            count() AS traffic_count,
+            {traffic_count} AS traffic_count,
             sum(prompt_tokens) AS prompt_tokens,
             sum(completion_tokens) AS completion_tokens,
             countIf(upper(status) IN ('ERROR', 'ERRORED', 'FAILED'))

@@ -1,6 +1,7 @@
 import React from "react";
 import { describe, expect, it, vi } from "vitest";
 import { render, screen } from "src/utils/test-utils";
+import { GatewayContext } from "../../context/GatewayContext";
 import CacheStatusView from "../../providers/CacheStatusView";
 import CacheConfigTab from "../CacheConfigTab";
 
@@ -71,12 +72,18 @@ describe("Gateway response cache setup notice and real doc links", () => {
     ],
     [
       { gateway: { status: "unreachable" } },
-      /only takes effect when the gateway's own response cache is on/,
+      /works only when the gateway's response cache is on/,
     ],
   ])(
     "CacheStatusView links the enable steps and names the config key: %j",
     (config, lead) => {
-      render(<CacheStatusView gatewayId="default" config={config} />);
+      render(
+        <GatewayContext.Provider
+          value={{ hosted: false, deploymentModeConfirmed: true }}
+        >
+          <CacheStatusView gatewayId="default" config={config} />
+        </GatewayContext.Provider>,
+      );
       const notice = screen.getByTestId("gateway-cache-setup-notice");
       expect(notice).toHaveTextContent(lead);
       expect(notice).toHaveTextContent("cache.enabled: true");

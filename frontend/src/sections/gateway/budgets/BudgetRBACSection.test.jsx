@@ -68,7 +68,15 @@ vi.mock("../providers/hooks/useGatewayConfig", () => ({
 // never the stored "spent" above.
 vi.mock("./hooks/useBudgetSpend", () => ({
   useBudgetSpend: () => ({
-    data: { monthly: { total_spend: 125, per_user: {}, per_key: {} } },
+    data: {
+      monthly: {
+        total_spend: 125,
+        // What a member reads of the whole organization.
+        organization_spend: 125,
+        per_user: {},
+        per_key: {},
+      },
+    },
     isLoading: false,
     isError: false,
   }),
@@ -138,7 +146,9 @@ describe("BudgetRBACSection", () => {
         screen.getByText(amountsPair("$125.00 / $1,000.00")),
       ).toBeInTheDocument();
       expectAdminOnly(screen.getByRole("button", { name: "Set budget" }));
-      expectAdminOnly(screen.getByRole("button", { name: /remove budget/i }));
+      expectAdminOnly(
+        screen.getByRole("button", { name: /actions for budget/i }),
+      );
       mockOrgLevel = 8;
     },
   );
@@ -147,7 +157,7 @@ describe("BudgetRBACSection", () => {
     mockOrgLevel = level;
     renderPage();
     expectEditable(screen.getByRole("button", { name: "Set budget" }));
-    expectEditable(screen.getByRole("button", { name: /remove budget/i }));
+    expectEditable(screen.getByRole("button", { name: /actions for budget/i }));
     mockOrgLevel = 8;
   });
 });

@@ -823,6 +823,157 @@ def test_trace_store_failure_is_retryable_not_empty_success(
     assert "Traces are temporarily unavailable" in str(response.json())
 
 
+def second_traced_trial(comparison, trace_store, *, padding=""):
+    """Trial 2 of the first row on ``run``, with its own joined trace."""
+    from datetime import UTC, datetime
+
+    _, _, run, _, examples = comparison
+    project, store, _ = trace_store
+    plan = run.metadata["_futureagi_run_write"]["plan"]["identities"]
+    plan.append({"example_id": str(examples[0].example_id), "trial_number": 2})
+    plan.sort(key=lambda item: (item["example_id"], item["trial_number"]))
+    run.metadata["_futureagi_run_write"]["plan"]["plan_hash"] = _digest(plan)
+    run.save(update_fields=["metadata"])
+    trace_id = str(uuid.uuid4())
+    ExperimentRunItem.no_workspace_objects.create(
+        run=run,
+        example_id=examples[0].example_id,
+        trial_number=2,
+        status="completed",
+        output="second answer",
+        score_refs=[],
+        trace_id=trace_id.replace("-", ""),
+        root_span_id="root2",
+    )
+    root = {
+        "id": "root2",
+        "parent_span_id": "",
+        "trace_id": trace_id,
+        "project_id": str(project.id),
+        "name": "trial",
+        "start_time": datetime(2020, 1, 1, tzinfo=UTC),
+        "attrs_string": {
+            "fi.experiment.run_id": str(run.id),
+            "fi.experiment.example_id": str(examples[0].example_id),
+        },
+        "attrs_number": {"fi.experiment.trial": 2.0},
+    }
+    store[trace_id] = [
+        root,
+        {
+            **root,
+            "id": "reply2",
+            "parent_span_id": "root2",
+            "name": "answer",
+            "observation_type": "llm",
+            "output": '"second answer' + padding + '"',
+        },
+    ]
+    return trace_id
+
+
+@pytest.mark.parametrize("picked", [1, 2])
+def test_spent_read_budget_costs_other_trials_their_steps_not_the_page(
+    auth_client,
+    comparison,
+    trace_store,
+    monkeypatch,
+    picked,
+):
+    from model_hub.services import task_trace_steps as service
+
+    first = recorded_trace(comparison, trace_store)
+    second = second_traced_trial(comparison, trace_store)
+    monkeypatch.setattr(service, "MAX_TRACE_READS", 1)
+    _, dataset, run, other, examples = comparison
+    response = auth_client.get(
+        task_url(dataset),
+        {**query(run, other, examples[0]), "trials": f"{run.id}:{picked}"},
+    )
+    assert response.status_code == 200
+    lane = response.json()["result"]["lanes"][0]
+    assert lane["selected_trial"] == picked
+    trials = {trial["trial"]: trial for trial in lane["trials"]}
+    shown, skipped = trials[picked], trials[3 - picked]
+    assert shown["trace_id"] == (first if picked == 1 else second)
+    assert shown["steps"]
+    assert shown["no_trace_reason"] is None
+    assert skipped["steps"] == []
+    assert skipped["story"] == []
+    assert skipped["no_trace_reason"] == service.TOO_MANY_TRACES
+    assert skipped["trace_id"] == (second if picked == 1 else first)
+
+
+def test_oversized_trace_costs_only_its_trial_its_steps(
+    auth_client,
+    comparison,
+    trace_store,
+    monkeypatch,
+):
+    import json
+
+    from model_hub.services import task_trace_steps as service
+
+    recorded_trace(comparison, trace_store)
+    second = second_traced_trial(comparison, trace_store, padding="x" * 4096)
+    _, store, _ = trace_store
+    first = next(tid for tid in store if tid != second)
+    small = len(json.dumps(store[first], default=str).encode())
+    large = len(json.dumps(store[second], default=str).encode())
+    assert large > small
+    monkeypatch.setattr(service, "MAX_TRACE_BYTES", large - 1)
+    _, dataset, run, other, examples = comparison
+    # The large selected trial is read first and refused, uncounted, so the
+    # smaller trial after it still shows its steps.
+    response = auth_client.get(
+        task_url(dataset),
+        {**query(run, other, examples[0]), "trials": f"{run.id}:2"},
+    )
+    assert response.status_code == 200
+    trials = {t["trial"]: t for t in response.json()["result"]["lanes"][0]["trials"]}
+    assert trials[2]["steps"] == []
+    assert trials[2]["no_trace_reason"] == service.TRACE_TOO_LARGE
+    assert trials[1]["steps"]
+    assert trials[1]["no_trace_reason"] is None
+
+
+@pytest.mark.parametrize(
+    ("code", "reason"),
+    [
+        ("span_limit_exceeded", "TRACE_TOO_LARGE"),
+        ("deadline_exceeded", "TOO_MANY_TRACES"),
+    ],
+)
+def test_trace_over_a_request_limit_costs_only_its_trial_its_steps(
+    auth_client,
+    comparison,
+    trace_store,
+    monkeypatch,
+    code,
+    reason,
+):
+    from model_hub.services import task_trace_steps as service
+    from tracer.services.clickhouse.v2.trace_detail_reads import (
+        TraceDetailReadUnavailable,
+    )
+
+    trace_id = recorded_trace(comparison, trace_store)
+    # A read that ran out of time counts against the page's budget only once
+    # that shared budget is spent; before that it stays a retryable 503.
+    monkeypatch.setattr(service.TaskTraces, "spent", lambda self: True)
+    _, dataset, run, other, examples = comparison
+    with patch(
+        "model_hub.services.task_trace_steps.read_trace_detail",
+        side_effect=TraceDetailReadUnavailable(code),
+    ):
+        response = auth_client.get(task_url(dataset), query(run, other, examples[0]))
+    assert response.status_code == 200
+    trial = response.json()["result"]["lanes"][0]["trials"][0]
+    assert trial["trace_id"] == trace_id
+    assert trial["steps"] == []
+    assert trial["no_trace_reason"] == getattr(service, reason)
+
+
 @pytest.mark.parametrize("hidden_by", ["organization", "workspace", "deleted"])
 def test_trace_expansion_uses_only_readable_projects(
     auth_client,
@@ -967,6 +1118,23 @@ def test_session_lane_and_review_use_recorded_row_source(
         assert auth_client.get(task_url(dataset, review), params).status_code == 404
     response = auth_client.post(task_url(dataset, True), payload, format="json")
     assert response.status_code == 404
+
+
+def test_session_lane_never_shows_a_partial_session(
+    auth_client,
+    comparison,
+    session_source,
+    monkeypatch,
+):
+    from model_hub.services import task_trace_steps as service
+
+    _, sid = session_source
+    monkeypatch.setattr(service, "MAX_TRACE_READS", 0)
+    _, dataset, run, _, examples = comparison
+    params = {"row": str(examples[0].example_id), "runs": f"{run.id},{sid}"}
+    response = auth_client.get(task_url(dataset), params)
+    assert response.status_code == 503
+    assert "exceeds the read limit" in str(response.json())
 
 
 def test_matching_expected_columns_does_not_change_input_hash(auth_client, comparison):

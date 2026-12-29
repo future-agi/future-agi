@@ -15,6 +15,8 @@ import {
   deleteHarnessEnvironment,
   getHarnessEnvironment,
   runHarnessEnvironment,
+  getRunByIdempotencyKey,
+  patchHarnessEnvironmentBlockerField,
   renameHarnessEnvironment,
   deleteAppliedEvaluation,
   updateAppliedEvaluation,
@@ -93,7 +95,9 @@ describe("getHarnessEnvironment", () => {
 
   it("GETs the environment detail by id (path already contracted)", async () => {
     await getHarnessEnvironment("env-6");
-    expect(axios.get).toHaveBeenCalledWith(`${BASE}env-6/`);
+    expect(axios.get).toHaveBeenCalledWith(`${BASE}env-6/`, {
+      signal: undefined,
+    });
   });
 });
 
@@ -259,5 +263,53 @@ describe("addRunEvaluation", () => {
       `${BASE}env-1/runs/ex-1/evaluations/`,
       { name: "no_misselling" },
     );
+  });
+});
+
+describe("getRunByIdempotencyKey", () => {
+  beforeEach(() => axios.get.mockClear());
+
+  it("GETs the submitted run by idempotency key query parameter", async () => {
+    axios.get.mockResolvedValueOnce({
+      data: {
+        run_test_id: "rt-1",
+        test_execution_id: "ex-1",
+        status: "running",
+      },
+    });
+    const result = await getRunByIdempotencyKey("env-1", "idem-123");
+    expect(axios.get).toHaveBeenCalledWith(
+      `${BASE}env-1/runs/by-idempotency-key/`,
+      { params: { key: "idem-123" } },
+    );
+    expect(result).toEqual({
+      run_test_id: "rt-1",
+      test_execution_id: "ex-1",
+      status: "running",
+    });
+  });
+});
+
+describe("patchHarnessEnvironmentBlockerField", () => {
+  beforeEach(() => axios.patch.mockClear());
+
+  it("PATCHes only the single blocker field onto the environment endpoint", async () => {
+    await patchHarnessEnvironmentBlockerField(
+      "env-1",
+      "start_command",
+      "python -m agent.server",
+    );
+    expect(axios.patch).toHaveBeenCalledWith(`${BASE}env-1/`, {
+      start_command: "python -m agent.server",
+    });
+
+    await patchHarnessEnvironmentBlockerField(
+      "env-1",
+      "session_id",
+      "session_id",
+    );
+    expect(axios.patch).toHaveBeenCalledWith(`${BASE}env-1/`, {
+      session_id: "session_id",
+    });
   });
 });

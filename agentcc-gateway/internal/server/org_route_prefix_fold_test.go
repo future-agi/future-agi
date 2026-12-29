@@ -43,7 +43,7 @@ func TestOrgPrefixProviderFoldsLikeEqualFold(t *testing.T) {
 				t.Fatalf("strings.EqualFold(%q, %q) = %t, want %t", r.provider, prefix, got, r.byok)
 			}
 			org := orgRouteConfig(map[string][]string{r.provider: {"m1"}})
-			p, id, upstream, _, err := h.orgRouteFor("org-route", org, r.model)
+			p, id, upstream, _, err := h.orgRouteFor(nil, "org-route", org, r.model)
 			if err != nil {
 				t.Fatalf("orgRouteFor(%q) error %v", r.model, err)
 			}
@@ -61,7 +61,7 @@ func TestOrgPrefixProviderFoldsLikeEqualFold(t *testing.T) {
 			}
 			// The model part is exact: another case of m1 is not the org's.
 			upper := prefix + "/M1"
-			if p, id, _, _, _ := h.orgRouteFor("org-route", org, upper); p != nil || id != "" {
+			if p, id, _, _, _ := h.orgRouteFor(nil, "org-route", org, upper); p != nil || id != "" {
 				t.Fatalf("orgRouteFor(%q) = %q; want no org route (the model part is exact)", upper, id)
 			}
 		})

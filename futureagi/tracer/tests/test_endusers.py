@@ -286,6 +286,7 @@ class TestUsersViewAPI(APITestCase):
         ]
         mock_get_spans.side_effect = [
             _dimension_exists_result(),
+            _empty_enrichment_result(),
             _make_user_list_result(mock_rows),
             _empty_enrichment_result(),
             _empty_enrichment_result(),
@@ -397,6 +398,7 @@ class TestUsersViewAPI(APITestCase):
         ]
         mock_get_spans.side_effect = [
             _dimension_exists_result(),
+            _empty_enrichment_result(),
             _make_user_list_result(mock_rows),
             _empty_enrichment_result(),
             _empty_enrichment_result(),
@@ -441,6 +443,7 @@ class TestUsersViewAPI(APITestCase):
         ]
         mock_get_spans.side_effect = [
             _dimension_exists_result(),
+            _empty_enrichment_result(),
             _make_user_list_result(mock_rows),
             _empty_enrichment_result(),
             _empty_enrichment_result(),
@@ -461,6 +464,7 @@ class TestUsersViewAPI(APITestCase):
         """Unknown legacy sort columns remain ignored for wire compatibility."""
         mock_get_spans.side_effect = [
             _dimension_exists_result(),
+            _empty_enrichment_result(),
             _make_user_list_result([]),
         ]
         data = {
@@ -473,7 +477,7 @@ class TestUsersViewAPI(APITestCase):
         response = self.client.get(self.url, data)
 
         self.assertEqual(response.status_code, status.HTTP_200_OK)
-        self.assertEqual(mock_get_spans.call_count, 2)
+        self.assertEqual(mock_get_spans.call_count, 3)
 
 
 @pytest.mark.integration

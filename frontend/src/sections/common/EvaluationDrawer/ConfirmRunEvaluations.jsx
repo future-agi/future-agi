@@ -45,9 +45,19 @@ const ConfirmRunEvaluations = ({
     }
   };
 
+  const handleSelectOnly = (evalItem) => {
+    setEvalsToRun([evalItem]);
+  };
+
+  const handleResetAll = () => {
+    setEvalsToRun(selectedUserEvalList || []);
+  };
+
   const handleConfirm = () => {
     onConfirm(evalsToRun);
   };
+  const totalCount = selectedUserEvalList?.length || 0;
+  const canResetAll = totalCount > evalsToRun.length;
   // Read from the current list, so removing an eval also drops its note.
   const note = getNote ? getNote(evalsToRun) : null;
   return (
@@ -104,12 +114,27 @@ const ConfirmRunEvaluations = ({
         }}
       >
         <Divider />
+        {canResetAll && (
+          <Box
+            display="flex"
+            justifyContent="space-between"
+            alignItems="center"
+            mt={theme.spacing(1)}
+          >
+            <Typography variant="caption" color="text.secondary">
+              {evalsToRun.length} of {totalCount} selected
+            </Typography>
+            <Button variant="text" size="small" onClick={handleResetAll}>
+              Select all
+            </Button>
+          </Box>
+        )}
         <Stack
           spacing={theme.spacing(1)}
           sx={{
             maxHeight: 160,
             overflowY: "auto",
-            mt: theme.spacing(1.5),
+            mt: theme.spacing(canResetAll ? 0.75 : 1.5),
             "&::-webkit-scrollbar": {
               width: "4px",
             },
@@ -135,18 +160,28 @@ const ConfirmRunEvaluations = ({
                 {evalItem.name}
               </Typography>
               {evalsToRun.length > 1 && (
-                <IconButton
-                  aria-label="remove-eval"
-                  onClick={() => handleRemoveEval(evalItem.id)}
-                  sx={{ width: 16, p: 0 }}
-                >
-                  <Iconify
-                    icon="solar:close-linear"
-                    color="text.primary"
-                    width={14}
-                    height={14}
-                  />
-                </IconButton>
+                <Stack direction="row" spacing={0.5} alignItems="center">
+                  <Button
+                    variant="text"
+                    size="small"
+                    aria-label={`Run only ${evalItem.name}`}
+                    onClick={() => handleSelectOnly(evalItem)}
+                  >
+                    Only
+                  </Button>
+                  <IconButton
+                    aria-label="remove-eval"
+                    onClick={() => handleRemoveEval(evalItem.id)}
+                    sx={{ width: 16, p: 0 }}
+                  >
+                    <Iconify
+                      icon="solar:close-linear"
+                      color="text.primary"
+                      width={14}
+                      height={14}
+                    />
+                  </IconButton>
+                </Stack>
               )}
             </Box>
           ))}

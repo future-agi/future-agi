@@ -6,7 +6,7 @@ from tracer.services.clickhouse.eval_logger_table import (
     eval_logger_version_column,
 )
 from tracer.services.clickhouse.query_builders.base import _unix_microseconds
-from tracer.services.clickhouse.query_builders.eval_metrics import PASS_FAIL, SCORE
+from tracer.services.clickhouse.query_builders.eval_metrics import PASS_FAIL
 from tracer.services.clickhouse.read_budget import ReadDeadline
 from tracer.services.clickhouse.v2.query_builders.why_compare import TRACE_LOOKBACK
 from tracer.services.clickhouse.v2.query_builders.why_events import (
@@ -14,6 +14,7 @@ from tracer.services.clickhouse.v2.query_builders.why_events import (
     STATEMENT_BOUNDS,
     bounded_params,
 )
+from tracer.services.clickhouse.v2.query_builders.why_series import EVAL_COUNTED
 from tracer.services.topics.change_dimensions import (
     canonical_dimensions,
     deployment_query,
@@ -22,6 +23,9 @@ from tracer.services.topics.change_dimensions import (
 )
 from tracer.services.why import events, lanes
 from tracer.services.why.collectors import eval as eval_lane
+
+# The traces one statement may name (``deployment_query``).
+TRACES_PER_READ = 500
 
 
 def sample(project, start, end, filters, limit):
@@ -43,14 +47,13 @@ def _eval_query(metric, start, end, limit):
         raise ValueError("Invalid deployment sample size")
     table, live = eval_logger_source(include_cdc_tombstone_guard=True)
     version = eval_logger_version_column(table)
-    if metric["output"] == PASS_FAIL:
-        scored = "output_bool IS NOT NULL"
-        failed = "output_bool = 0"
-    elif metric["output"] == SCORE:
-        scored = "output_float IS NOT NULL AND isFinite(output_float)"
-        failed = "CAST(NULL, 'Nullable(UInt8)')"
-    else:
+    if metric["output"] not in EVAL_COUNTED:
         raise ValueError("Unsupported eval output")
+    failed = (
+        "output_bool = 0"
+        if metric["output"] == PASS_FAIL
+        else "CAST(NULL, 'Nullable(UInt8)')"
+    )
     # Newer installations record the definition that actually scored the
     # row. Never fill historical rows from today's template version.
     definition = (
@@ -63,7 +66,7 @@ def _eval_query(metric, start, end, limit):
             failed, definition_hash
         FROM (
             SELECT id, trace_id, created_at, ({failed}) AS failed,
-                ({live}) AS row_live, ({scored}) AS row_scored,
+                output_bool, output_float, ({live}) AS row_live,
                 ({eval_completed_predicate(table)}) AS row_completed,
                 {definition} AS definition_hash
             FROM {table}
@@ -73,7 +76,7 @@ def _eval_query(metric, start, end, limit):
             ORDER BY {version} DESC
             LIMIT 1 BY id
         )
-        WHERE row_live AND row_scored AND row_completed
+        WHERE row_live AND {EVAL_COUNTED[metric["output"]]}
         ORDER BY created_at DESC, id
         LIMIT %(cap)s
         {STATEMENT_BOUNDS}, max_result_bytes = 16777216
@@ -103,13 +106,15 @@ def sample_eval(project, metric, start, end, limit):
     deadline = ReadDeadline.start(events.READ_CAP_MS)
     rows = events.connected_rows(*_eval_query(metric, start, end, limit))
     ids = sorted({str(r["trace_key"]) for r in rows if r.get("trace_key")})
-    if len(ids) > 500:
-        raise ValueError("Too many traces for one deployment comparison")
-    linked = {}
-    if ids:
-        linked = trace_batch(project.pk, ids, (start - TRACE_LOOKBACK, end), deadline)
-        if linked is None:
+    linked: dict = {}
+    window = (start - TRACE_LOOKBACK, end)
+    # Every batch shares the one deadline: read them all, or compare nothing.
+    for first in range(0, len(ids), TRACES_PER_READ):
+        batch = ids[first : first + TRACES_PER_READ]
+        found = trace_batch(project.pk, batch, window, deadline)
+        if found is None:
             raise ValueError("The deployment trace comparison was incomplete")
+        linked.update(found)
     result = []
     for row in rows:
         trace = linked.get(str(row.get("trace_key") or ""), {})

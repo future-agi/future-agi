@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/config"
+	"github.com/futureagi/agentcc-gateway/internal/mcp"
 	"github.com/futureagi/agentcc-gateway/internal/toolrouter"
 )
 
@@ -128,6 +130,14 @@ func TestGatewayToolsRoutesListSearchExecute(t *testing.T) {
 	if liveBody.OK || liveBody.Code != "execution_not_supported" {
 		t.Fatalf("dry_run=false got %+v, want OK=false Code=execution_not_supported", liveBody)
 	}
+	if strings.Contains(liveBody.Error, "/mcp") {
+		t.Errorf("dry_run=false names /mcp on a gateway without MCP: %q", liveBody.Error)
+	}
+	withMCP := httptest.NewRecorder()
+	(&Server{cfg: config.DefaultConfig(), mcp: &mcp.Server{}}).handleExecuteTool(withMCP, httptest.NewRequest(http.MethodPost, "/v1/tools/execute", strings.NewReader(`{"tool":"gmail__get_message","dry_run":false}`)))
+	if !strings.Contains(withMCP.Body.String(), "/mcp") {
+		t.Errorf("dry_run=false on a gateway with MCP does not name /mcp: %s", withMCP.Body.String())
+	}
 
 	// 5. Truthfulness: unverified connectors must never be reported as verified,
 	// and unserved vendor_mcp-only connectors (slack, github, stripe) expose 0 REST tools.
@@ -171,5 +181,68 @@ func TestGatewayToolsRoutesListSearchExecute(t *testing.T) {
 		if b.TotalMatched != 0 {
 			t.Fatalf("GET /v1/tools?connector=%s total_matched = %d, want 0", slug, b.TotalMatched)
 		}
+	}
+}
+
+// Through the routes, with the key of an organization that has one server with one
+// tool: the list and the search have the tool first, a search without a match has an
+// empty list, and execute says where to call the tool.
+func TestToolsRoutesHaveTheOrganizationsOwnTools(t *testing.T) {
+	srv := newCrossOrgServer(t)
+	ask := func(method, path, body string, status int) (string, map[string]json.RawMessage) {
+		t.Helper()
+		w := serve(srv, method, path, body, "Bearer key-org-a")
+		var fields map[string]json.RawMessage
+		if err := json.Unmarshal(w.Body.Bytes(), &fields); w.Code != status || err != nil {
+			t.Fatalf("%s %s %s = %d %.300s (%v), want %d", method, path, body, w.Code, w.Body.String(), err, status)
+		}
+		return w.Body.String(), fields
+	}
+	type entry struct {
+		FullName string `json:"full_name"`
+		Callable bool   `json:"callable"`
+	}
+	own := entry{FullName: "github__search", Callable: true}
+	entries := func(raw json.RawMessage) (out []entry) {
+		t.Helper()
+		if err := json.Unmarshal(raw, &out); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	number := func(raw json.RawMessage) (n int) {
+		t.Helper()
+		if err := json.Unmarshal(raw, &n); err != nil {
+			t.Fatalf("%s: %v", raw, err)
+		}
+		return n
+	}
+
+	_, list := ask(http.MethodGet, "/v1/tools?limit=2", "", http.StatusOK)
+	if data := entries(list["data"]); len(data) != 2 || data[0] != own || data[1].Callable {
+		t.Errorf("the list begins with %+v, want the organization's tool and then one of the catalog", data)
+	}
+	if n := number(list["own_tool_count"]); n != 1 {
+		t.Errorf("own_tool_count = %d", n)
+	}
+	if all, catalog := number(list["total_matched"]), number(list["tool_count"]); all != catalog+1 {
+		t.Errorf("total_matched = %d with a catalog of %d", all, catalog)
+	}
+	if list["own_tools_unknown"] != nil {
+		t.Error("the list says that the organization's tools could not be read")
+	}
+
+	_, found := ask(http.MethodPost, "/v1/tools/search", `{"query":"github__search"}`, http.StatusOK)
+	if hits := entries(found["results"]); len(hits) == 0 || hits[0] != own {
+		t.Errorf("the search found %+v, want the organization's tool first", hits)
+	}
+	for _, body := range []string{`{"query":"qqqq"}`, `{"query":"qqqq","vertical":"finance"}`} {
+		if _, none := ask(http.MethodPost, "/v1/tools/search", body, http.StatusOK); string(none["results"]) != "[]" {
+			t.Errorf("%s: results = %s, want []", body, none["results"])
+		}
+	}
+
+	if text, _ := ask(http.MethodPost, "/v1/tools/execute", `{"tool":"github__search","arguments":{}}`, http.StatusNotFound); !strings.Contains(text, "is a tool of your organization") || !strings.Contains(text, "/mcp") {
+		t.Errorf("execute says %s", text)
 	}
 }

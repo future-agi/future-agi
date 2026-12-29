@@ -148,6 +148,7 @@ export const dagreTransformAndLayout = (
     ranksep = 200,
     edgesep = 200,
     nodesep = 100,
+    edgeWidth = 300,
   } = options;
   const g = new Dagre.graphlib.Graph().setDefaultEdgeLabel(() => ({}));
   g.setGraph({
@@ -157,27 +158,31 @@ export const dagreTransformAndLayout = (
     nodesep,
   });
 
-  const nodes = incomingNodes?.map((node) => {
+  const seenIds = new Set();
+  const nodes = (incomingNodes || []).reduce((acc, node) => {
     let extraDataToUse = nodeExtraData;
     if (typeof nodeExtraData === "function") {
       extraDataToUse = nodeExtraData(node);
     }
     const transformedNode = transformNode(node, extraDataToUse);
+    if (seenIds.has(transformedNode.id)) return acc;
+    seenIds.add(transformedNode.id);
     g.setNode(transformedNode.id, {
       width: nodeWidth,
       height: nodeHeight,
     });
 
-    return transformedNode;
-  });
-  const edges = incomingEdges?.map((edge) => {
+    acc.push(transformedNode);
+    return acc;
+  }, []);
+  const edges = (incomingEdges || []).map((edge) => {
     let extraDataToUse = edgeExtraData;
     if (typeof edgeExtraData === "function") {
       extraDataToUse = edgeExtraData(edge);
     }
     const transformedEdge = transformEdge(edge, extraDataToUse);
     g.setEdge(transformedEdge.source, transformedEdge.target, {
-      width: 300,
+      width: edgeWidth,
     });
     return transformedEdge;
   });
@@ -187,7 +192,10 @@ export const dagreTransformAndLayout = (
 
     return {
       ...node,
-      position: { x: position.x, y: position.y },
+      position: {
+        x: position.x - nodeWidth / 2,
+        y: position.y - nodeHeight / 2,
+      },
     };
   });
 

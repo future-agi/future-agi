@@ -40,6 +40,8 @@
 # alias. `update-manifest` moves no tag, so it runs for any release, from that
 # release's tag. `bump` runs on its own, once everything it pins is
 # published; without `components` a dispatch is that deployment bump retry.
+# A dispatch of only `bump`, `docs` or `update-manifest` builds no image and
+# skips the full backend suite; every tag push and every other dispatch runs it.
 # The explicit `bootstrap` dispatch input may be combined only with
 # `components=update-manifest` to publish the first uncertified/manual signed
 # manifest; ordinary tag pushes and dispatches never opt into it.
@@ -103,6 +105,8 @@ jobs:
       channel: ${{ steps.v.outputs.channel }}
       # JSON list of the components this run builds: all of them on a tag push.
       components: ${{ steps.v.outputs.components }}
+      # `not-needed` only for a dispatch that builds nothing, else `required`.
+      backend_gate: ${{ steps.v.outputs.backend_gate }}
     steps:
       - id: v
         shell: bash
@@ -234,6 +238,17 @@ jobs:
           # shellcheck disable=SC2086
           components=$(printf '%s\n' $selected | jq -R . | jq -sc .)
           echo "components=$components" >> "$GITHUB_OUTPUT"
+          # The full backend suite gates everything this workflow builds. The
+          # names here build nothing (a dispatched bump only verifies published
+          # images); any other name, a new one included, keeps the suite.
+          backend_gate=required
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+            backend_gate=not-needed
+            for c in $selected; do
+              case "$c" in bump | docs | update-manifest) ;; *) backend_gate=required ;; esac
+            done
+          fi
+          echo "backend_gate=$backend_gate" >> "$GITHUB_OUTPUT"
           echo "components: $components"
 
   # The one review of a release run: every other job waits on it. The image
@@ -242,11 +257,15 @@ jobs:
     # Release gate (OME-1646): the full backend suite at the tag SHA. Calls
     # Backend CI with scope full, which never narrows (ci_scope.py
     # CI_FORCE_SCOPE) and uploads backend-certification-<sha>. Every build
-    # and publishing job needs it and requires its success: a failed,
-    # cancelled or skipped run blocks the release. There is no bypass; fix
-    # and re-tag. It runs after the production approval, like every job
-    # but the guard, so an unapproved tag spends no runner time.
+    # and publishing job needs it. Every job that builds an image requires its
+    # success: a failed, cancelled or skipped run blocks it. There is no
+    # bypass; fix and re-tag. It runs after the production approval, like
+    # every job but the guard, so an unapproved tag spends no runner time.
+    # Only a dispatch that builds nothing (guard's backend_gate) skips it, and
+    # only the bump, docs and update-manifest jobs accept that skip, together
+    # with the guard's `not-needed`. An empty guard output runs the suite.
     needs: [guard, approve]
+    if: github.event_name == 'push' || needs.guard.outputs.backend_gate != 'not-needed'
     permissions:
       contents: read
       actions: read
@@ -400,6 +419,17 @@ jobs:
           # shellcheck disable=SC2086
           components=$(printf '%s\n' $selected | jq -R . | jq -sc .)
           echo "components=$components" >> "$GITHUB_OUTPUT"
+          # The full backend suite gates everything this workflow builds. The
+          # names here build nothing (a dispatched bump only verifies published
+          # images); any other name, a new one included, keeps the suite.
+          backend_gate=required
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+            backend_gate=not-needed
+            for c in $selected; do
+              case "$c" in bump | docs | update-manifest) ;; *) backend_gate=required ;; esac
+            done
+          fi
+          echo "backend_gate=$backend_gate" >> "$GITHUB_OUTPUT"
           echo "components: $components"
 
   build:
@@ -895,7 +925,8 @@ jobs:
   release-worker:
     needs: [guard, approve, backend_tests, build, backend, code-executor]
     if: >-
-      always() && needs.approve.result == 'success' && needs.backend_tests.result == 'success' &&
+      always() && needs.approve.result == 'success' &&
+      (needs.backend_tests.result == 'success' || (needs.guard.outputs.backend_gate == 'not-needed' && needs.backend_tests.result == 'skipped')) &&
       contains(needs.guard.outputs.components, '"bump"') &&
       (github.event_name == 'workflow_dispatch' ||
         (needs.build.result == 'success' && needs.backend.result == 'success' &&
@@ -953,7 +984,8 @@ jobs:
   release-insights-agent:
     needs: [guard, approve, backend_tests, build, backend, code-executor]
     if: >-
-      always() && needs.approve.result == 'success' && needs.backend_tests.result == 'success' &&
+      always() && needs.approve.result == 'success' &&
+      (needs.backend_tests.result == 'success' || (needs.guard.outputs.backend_gate == 'not-needed' && needs.backend_tests.result == 'skipped')) &&
       contains(needs.guard.outputs.components, '"bump"') &&
       vars.INSIGHTS_AGENT_RELEASE_REF != '' &&
       (github.event_name == 'workflow_dispatch' ||
@@ -1014,7 +1046,7 @@ jobs:
 
   dispatch-docs:
     needs: [guard, approve, backend_tests, build, backend, code-executor, update-manifest]
-    if: ${{ !cancelled() && !failure() && needs.approve.result == 'success' && needs.backend_tests.result == 'success' && contains(needs.guard.outputs.components, '"docs"') }}
+    if: ${{ !cancelled() && !failure() && needs.approve.result == 'success' && (needs.backend_tests.result == 'success' || (needs.guard.outputs.backend_gate == 'not-needed' && needs.backend_tests.result == 'skipped')) && contains(needs.guard.outputs.components, '"docs"') }}
     runs-on: ubuntu-latest
     steps:
       - name: Checkout promotion gate verifier
@@ -1123,7 +1155,7 @@ jobs:
       - backend
       - standalone
       - simulation-runner
-    if: ${{ !cancelled() && !failure() && needs.approve.result == 'success' && needs.backend_tests.result == 'success' && contains(needs.guard.outputs.components, '"update-manifest"') }}
+    if: ${{ !cancelled() && !failure() && needs.approve.result == 'success' && (needs.backend_tests.result == 'success' || (needs.guard.outputs.backend_gate == 'not-needed' && needs.backend_tests.result == 'skipped')) && contains(needs.guard.outputs.components, '"update-manifest"') }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -1273,7 +1305,7 @@ jobs:
       # Standalone install becomes ready: a failed smoke makes `failure()`
       # true below, and a run that does not publish Standalone skips it.
       - standalone-release-smoke
-    if: ${{ !cancelled() && !failure() && needs.approve.result == 'success' && needs.backend_tests.result == 'success' && contains(needs.guard.outputs.components, '"update-manifest"') }}
+    if: ${{ !cancelled() && !failure() && needs.approve.result == 'success' && (needs.backend_tests.result == 'success' || (needs.guard.outputs.backend_gate == 'not-needed' && needs.backend_tests.result == 'skipped')) && contains(needs.guard.outputs.components, '"update-manifest"') }}
     permissions:
       contents: write # Release assets
       id-token: write # cosign keyless
@@ -1366,7 +1398,7 @@ jobs:
     if: >-
       always() &&
       needs.guard.result == 'success' &&
-      needs.backend_tests.result == 'success' &&
+      (needs.backend_tests.result == 'success' || (needs.guard.outputs.backend_gate == 'not-needed' && needs.backend_tests.result == 'skipped')) &&
       needs.release-worker.result == 'success' &&
       (
         needs.update-manifest.result == 'success' ||

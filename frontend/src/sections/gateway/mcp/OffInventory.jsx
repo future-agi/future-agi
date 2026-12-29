@@ -1,7 +1,6 @@
 import React from "react";
 import PropTypes from "prop-types";
 import Box from "@mui/material/Box";
-import Link from "@mui/material/Link";
 import Skeleton from "@mui/material/Skeleton";
 import Typography from "@mui/material/Typography";
 import { useNavigate } from "react-router-dom";
@@ -19,6 +18,7 @@ import {
 import ToolsGrid from "./servers/ToolsGrid";
 import RuntimeNotice from "./runtimeNotice";
 import { MCP_SAVED_SERVERS, MCP_SAVED_SERVER_NOTICE } from "./runtimeStrings";
+import { PageLink } from "../components/frame";
 
 // The off overview deliberately has no live stats, virtual endpoints, catalogue
 // or call-history components/hooks. W07/W14 capabilities cannot expand it.
@@ -89,16 +89,12 @@ export function SavedOverview({ gatewayId }) {
           ))}
         </>
       )}
-      <Link
-        component="button"
-        type="button"
-        underline="always"
-        typography="s2"
+      <PageLink
         onClick={() => navigate(`${paths.dashboard.gateway.mcp}?tab=servers`)}
         sx={{ alignSelf: "flex-start" }}
       >
         All servers
-      </Link>
+      </PageLink>
     </Box>
   );
 }
