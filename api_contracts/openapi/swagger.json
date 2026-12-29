@@ -428811,56 +428811,18 @@
             }
         },
         "AgentccAPIKeyLimitsResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
             "type": "object",
             "properties": {
-                "object": {
-                    "title": "Object",
-                    "type": "string"
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
                 },
-                "key_id": {
-                    "title": "Key id",
-                    "type": "string"
-                },
-                "rate_limits": {
-                    "title": "Rate limits",
-                    "type": "object",
-                    "additionalProperties": {
-                        "type": "string",
-                        "x-nullable": true
-                    }
-                },
-                "budgets": {
-                    "type": "array",
-                    "items": {
-                        "type": "object",
-                        "additionalProperties": {
-                            "type": "string",
-                            "x-nullable": true
-                        }
-                    }
-                },
-                "credits": {
-                    "title": "Credits",
-                    "type": "object",
-                    "additionalProperties": {
-                        "type": "string",
-                        "x-nullable": true
-                    }
-                },
-                "account_pools": {
-                    "type": "array",
-                    "items": {
-                        "type": "object",
-                        "additionalProperties": {
-                            "type": "string",
-                            "x-nullable": true
-                        }
-                    }
-                },
-                "resets_at": {
-                    "title": "Resets at",
-                    "type": "string",
-                    "x-nullable": true
+                "result": {
+                    "$ref": "#/definitions/AgentccAPIKeyLimitsResult"
                 }
             }
         },
@@ -428912,6 +428874,60 @@
                 },
                 "last_updated_at": {
                     "title": "Last updated at",
+                    "type": "string",
+                    "x-nullable": true
+                }
+            }
+        },
+        "AgentccAPIKeyLimitsResult": {
+            "type": "object",
+            "properties": {
+                "object": {
+                    "title": "Object",
+                    "type": "string"
+                },
+                "key_id": {
+                    "title": "Key id",
+                    "type": "string"
+                },
+                "rate_limits": {
+                    "title": "Rate limits",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "x-nullable": true
+                    }
+                },
+                "budgets": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "additionalProperties": {
+                            "type": "string",
+                            "x-nullable": true
+                        }
+                    }
+                },
+                "credits": {
+                    "title": "Credits",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "x-nullable": true
+                    }
+                },
+                "account_pools": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "additionalProperties": {
+                            "type": "string",
+                            "x-nullable": true
+                        }
+                    }
+                },
+                "resets_at": {
+                    "title": "Resets at",
                     "type": "string",
                     "x-nullable": true
                 }
