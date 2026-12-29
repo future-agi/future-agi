@@ -104,6 +104,7 @@ function useCrossCell(scope, pair) {
       pair?.col.topic_id ?? null,
       scope.start,
       scope.end,
+      JSON.stringify(scope.filters ?? []),
     ],
     queryFn: ({ signal }) =>
       post(apiPath("/tracer/topics/cross/cell/"), body, signal),

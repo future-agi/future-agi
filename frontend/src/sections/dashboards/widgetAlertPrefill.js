@@ -1,5 +1,6 @@
 import { paths } from "src/routes/paths";
 import { AllowedEvalSpanTypes } from "src/utils/constant";
+import { isUUID } from "src/utils/utils";
 import { TRACE_METRIC_SOURCES } from "./widgetUtils";
 
 const KNOWN_SPAN_TYPES = new Set(
@@ -103,9 +104,16 @@ export function mapWidgetMetricToAlertPrefill(metric) {
   ).trim();
 
   if (rawType === "eval_metric" || rawType === "evalmetric") {
+    const evalId = typeof metric.id === "string" ? metric.id.trim() : "";
+    if (!isUUID(evalId)) {
+      notices.push(
+        "The widget's evaluation could not be carried over; choose a metric below.",
+      );
+      return { metricType: "evaluation_metrics", metric: "", notices };
+    }
     return {
       metricType: "evaluation_metrics",
-      metric: displayLabel,
+      metric: evalId,
       notices,
     };
   }

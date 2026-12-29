@@ -280,9 +280,9 @@ func (a runAs) itemContext(ctx context.Context) context.Context {
 // callerRejection before it starts, so the items of a key revoked (or a
 // delegation withdrawn) after the submit do not run. The batch records the
 // caller's key id and kind only. The replica that accepted it holds the caller
-// and runs it; a replica that takes it over holds no caller for it, and answers
-// its unstarted items with callerUnavailableMessage instead of running them
-// without one.
+// and runs it. A matching delegated retry can attach that caller to a
+// replica that claims the batch. A takeover without a caller answers its
+// unstarted items with callerUnavailableMessage.
 func (p *Processor) SubmitWithKeyAs(ctx context.Context, caller Caller, key, traceID string, requests []*models.ChatCompletionRequest, maxConc int) (*Batch, error) {
 	return p.submitWithKey(ctx, p.ownerOf(caller), key, runAs{caller: caller, traceID: traceID}, requests, maxConc)
 }
@@ -316,15 +316,7 @@ func (p *Processor) Repeats(caller Caller, key string) bool {
 // ErrNotFound. A batch is never run without its submitter's identity. It holds the
 // room that it has here since its submit, and else none.
 func (p *Processor) ResumeAs(ctx context.Context, caller Caller, batchID, traceID string) (*Batch, error) {
-	if p.replicated == nil {
-		return nil, ErrNotFound
-	}
-	kind := caller.storedKind()
-	if kind == callerKindInternal || caller.KeyID == "" {
-		return nil, ErrNotFound
-	}
-	owner := keyOwner(caller.OrgID, caller.KeyID)
-	if owner == "" {
+	if p.replicated == nil || caller.storedKind() == callerKindInternal || caller.KeyID == "" {
 		return nil, ErrNotFound
 	}
 	if !p.beginWork() {
@@ -336,7 +328,14 @@ func (p *Processor) ResumeAs(ctx context.Context, caller Caller, batchID, traceI
 	if err != nil {
 		return nil, err
 	}
-	if !m.Accepted || m.Owner != owner || m.KeyID != caller.KeyID || (m.KeyPrint != "" && m.KeyPrint != caller.keyPrint) || m.CallerKind == "" || m.CallerKind != kind {
+	return p.resumeAs(ctx, m, runAs{caller: caller, traceID: traceID}, nil)
+}
+
+// resumeAs is shared by ResumeAs and matching keyed submissions. A keyed
+// retry can transfer its room only after acquiring the lease.
+func (p *Processor) resumeAs(ctx context.Context, m *Meta, as runAs, kept *bool) (*Batch, error) {
+	caller := as.caller
+	if !m.Accepted || m.Owner != p.ownerOf(caller) || m.KeyID != caller.KeyID || (m.KeyPrint != "" && m.KeyPrint != caller.keyPrint) || m.CallerKind != caller.storedKind() {
 		return nil, ErrNotFound
 	}
 	if reason := p.callerRejection(withCaller(ctx, caller)); reason != "" {
@@ -346,22 +345,64 @@ func (p *Processor) ResumeAs(ctx context.Context, caller Caller, batchID, traceI
 		return p.view(ctx, m, true)
 	}
 
-	as := runAs{
-		caller:    caller,
-		traceID:   traceID,
-		accepted:  time.Now(),
-		createdNs: m.CreatedAt.UnixNano(),
+	var lease Lease
+	var err error
+	if kept != nil {
+		if _, running := p.local.Load(m.ID); running {
+			return p.snapshot(m), nil
+		}
+		lease, err = p.replicated.Claim(ctx, m.ID, p.replicaID, p.leaseTTL)
+		if errors.Is(err, ErrLeaseHeld) {
+			return p.snapshot(m), nil
+		}
+		if err != nil && !errors.Is(err, ErrNotFound) {
+			return nil, &UnknownOutcomeError{ID: m.ID}
+		}
+		// Recheck the record the lease names. The batch could have finished
+		// or its id could have been reused while the retry was in flight.
+		latest, readErr := p.replicated.Meta(ctx, m.ID)
+		if readErr != nil || !latest.CreatedAt.Equal(m.CreatedAt) {
+			if err == nil {
+				p.releaseResumeLease(lease)
+			}
+			return nil, &UnknownOutcomeError{ID: m.ID}
+		}
+		if latest.CompletedAt != nil || latest.CancelRequested {
+			if err == nil {
+				p.releaseResumeLease(lease)
+			}
+			return p.view(ctx, latest, false)
+		}
+		if err != nil {
+			return nil, &UnknownOutcomeError{ID: m.ID}
+		}
 	}
-	prev, _ := p.runAsFor(m)
-	as.caller.room = prev.caller.room
+
+	as.accepted, as.createdNs = time.Now(), m.CreatedAt.UnixNano()
+	if prev, _ := p.runAsFor(m); kept == nil || prev.caller.room != nil {
+		as.caller.room = prev.caller.room
+	} else {
+		*kept = true
+	}
 	if old, replaced := p.callers.Swap(m.ID, as); replaced && old.(runAs).createdNs != as.createdNs {
-		old.(runAs).caller.giveRoomBack() // of a batch under the same id that is no longer stored
+		old.(runAs).caller.giveRoomBack()
 	}
 	p.unheldSince.Delete(m.ID)
-	if lease, err := p.replicated.Claim(ctx, m.ID, p.replicaID, p.leaseTTL); err == nil {
+	if kept == nil {
+		lease, err = p.replicated.Claim(ctx, m.ID, p.replicaID, p.leaseTTL)
+	}
+	if err == nil {
 		p.work.Go(func() { p.runShared(lease) })
 	}
 	return p.view(ctx, m, true)
+}
+
+// releaseResumeLease hands back a lease acquired by a retry that has no work
+// to start. It can release the lease even when the request has ended.
+func (p *Processor) releaseResumeLease(lease Lease) {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	_ = p.replicated.Release(ctx, lease)
 }
 
 func (p *Processor) submitWithKey(ctx context.Context, owner, key string, as runAs, requests []*models.ChatCompletionRequest, maxConc int) (*Batch, error) {
@@ -400,10 +441,9 @@ func (p *Processor) submitWithKey(ctx context.Context, owner, key string, as run
 		KeyID: as.caller.KeyID, CallerKind: as.caller.storedKind(), KeyPrint: as.caller.keyPrint}
 	if err := p.replicated.Create(ctx, m, requests, p.maxAge); err != nil {
 		if key != "" && (errors.Is(err, ErrBatchExists) || errors.Is(err, ErrBatchIDUsed)) {
-			// Submitted before under this key: never create or run a second one.
-			return p.existingKeyedBatch(ctx, owner, as.caller.keyPrint, id, hash, err)
+			return p.existingKeyedBatch(ctx, owner, as, id, hash, err, &kept)
 		}
-		return p.unconfirmedSubmitFailed(ctx, owner, as.caller.keyPrint, key, hash, m.ID, err)
+		return p.unconfirmedSubmitFailed(ctx, owner, as, key, hash, m.ID, err)
 	}
 	// Only this replica holds the caller, and it holds it before the batch can
 	// be claimed (confirm), so its own reaper never finds the batch without it.
@@ -416,7 +456,7 @@ func (p *Processor) submitWithKey(ctx context.Context, owner, key string, as run
 	}
 	if err := p.register(m.ID); err != nil {
 		p.forgetCaller(m.ID)
-		return p.unconfirmedSubmitFailed(ctx, owner, as.caller.keyPrint, key, hash, m.ID, err)
+		return p.unconfirmedSubmitFailed(ctx, owner, as, key, hash, m.ID, err)
 	}
 	// Until this succeeds no replica can claim the batch, so a failure anywhere
 	// above (even one whose write was applied and whose reply was lost, with the
@@ -443,11 +483,10 @@ func (p *Processor) submitWithKey(ctx context.Context, owner, key string, as run
 }
 
 // existingKeyedBatch answers a keyed submit whose id the store refused to create:
-// the batch submitted before under the key. Nothing is created, confirmed or
-// run here. An accepted batch is returned as it is now; one that is not (yet)
-// accepted is an *UnknownOutcomeError with its id, as for the first submit,
-// so the caller reads it first.
-func (p *Processor) existingKeyedBatch(ctx context.Context, owner, keyPrint, id, hash string, createErr error) (*Batch, error) {
+// the batch submitted before under the key. A matching delegated retry can
+// resume an accepted batch with work remaining. An unaccepted batch returns
+// an *UnknownOutcomeError with its id.
+func (p *Processor) existingKeyedBatch(ctx context.Context, owner string, as runAs, id, hash string, createErr error, kept *bool) (*Batch, error) {
 	m, err := p.replicated.Meta(ctx, id)
 	switch {
 	case errors.Is(err, ErrNotFound):
@@ -459,11 +498,17 @@ func (p *Processor) existingKeyedBatch(ctx context.Context, owner, keyPrint, id,
 	case err != nil:
 		return nil, &UnknownOutcomeError{ID: id}
 	}
-	if m.Owner != owner || m.RequestHash != hash || (m.KeyPrint != "" && m.KeyPrint != keyPrint) {
+	caller := as.caller
+	if m.Owner != owner || m.RequestHash != hash || (m.KeyPrint != "" && m.KeyPrint != caller.keyPrint) {
 		return nil, ErrIdempotencyKeyReused
 	}
 	if !m.Accepted {
 		return nil, &UnknownOutcomeError{ID: id}
+	}
+	if kept != nil && caller.storedKind() == callerKindDelegated &&
+		m.CallerKind == callerKindDelegated && m.KeyID == caller.KeyID &&
+		m.CompletedAt == nil && !m.CancelRequested {
+		return p.resumeAs(ctx, m, as, kept)
 	}
 	b, err := p.view(ctx, m, false)
 	if err != nil {
@@ -482,14 +527,14 @@ func (p *Processor) existingKeyedBatch(ctx context.Context, owner, keyPrint, id,
 // batch may be accepted, running or finished on any replica. So
 // the plain error, which tells the caller to resubmit, is returned only when
 // the discard was applied: the batch under the id then ended without ever being
-// accepted and never runs. Otherwise the key's batch is read and answered as a
-// resubmit would be: the accepted batch itself, ErrIdempotencyKeyReused, or an
-// *UnknownOutcomeError with the id when it cannot be read or is not accepted.
-func (p *Processor) unconfirmedSubmitFailed(ctx context.Context, owner, keyPrint, key, hash, id string, err error) (*Batch, error) {
+// accepted and never runs. Otherwise the key's batch is read: the accepted
+// batch itself, ErrIdempotencyKeyReused, or an *UnknownOutcomeError with the id
+// when it cannot be read or is not accepted.
+func (p *Processor) unconfirmedSubmitFailed(ctx context.Context, owner string, as runAs, key, hash, id string, err error) (*Batch, error) {
 	if p.discard(id) || key == "" {
 		return nil, err
 	}
-	return p.existingKeyedBatch(ctx, owner, keyPrint, id, hash, err)
+	return p.existingKeyedBatch(ctx, owner, as, id, hash, err, nil)
 }
 
 // discard ends an unacknowledged batch that was never accepted, and removes it
@@ -829,8 +874,8 @@ func (p *Processor) runShared(l Lease) {
 		cancel()
 	}
 	// Each item runs as the batch's submitter. A batch submitted by a key is
-	// run only by the replica that accepted it, which holds its caller; any
-	// other replica answers its unstarted items without running them.
+	// run only by a replica holding its caller. A replica without the caller
+	// answers its unstarted items without running them.
 	as, held := p.runAsFor(m)
 	ctx := as.itemContext(runCtx)
 
@@ -920,9 +965,8 @@ func (p *Processor) runShared(l Lease) {
 
 // runAsFor is who the items of the batch m run as on this replica, and whether
 // they may run here. An internal batch runs as before, with no caller. A batch
-// submitted by a key runs only with the caller this replica stored when it
-// accepted that same batch record. Any other batch, one whose record names no
-// kind included, does not run here.
+// submitted by a key runs only with the caller this replica stored for that
+// record at acceptance or on resume.
 func (p *Processor) runAsFor(m *Meta) (runAs, bool) {
 	if m.CallerKind == callerKindInternal {
 		return runAs{}, true

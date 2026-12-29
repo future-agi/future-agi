@@ -28,7 +28,7 @@ from agentcc.services.settings_errors import SettingsRefused, log_failure
 
 logger = structlog.get_logger(__name__)
 
-CHANNEL_TYPES = ("webhook", "slack", "log")
+CHANNEL_TYPES = ("webhook", "slack", "teams", "log")
 EDITABLE_FIELDS = frozenset({"name", "type", "url", "headers"})
 
 CHANNEL_NOT_FOUND = (
@@ -92,7 +92,7 @@ def _checked_changes(changes):
         raise SettingsRefused("channel.name is required.")
     kind = changes.get("type", "webhook")
     if kind not in CHANNEL_TYPES:
-        raise SettingsRefused("channel.type must be webhook, slack or log.")
+        raise SettingsRefused("channel.type must be webhook, slack, teams or log.")
     url = changes.get("url")
     if url is not None and not isinstance(url, str):
         raise SettingsRefused("channel.url must be text.")
@@ -106,7 +106,9 @@ def _checked_changes(changes):
     ):
         raise SettingsRefused("channel.headers must map header names to text.")
     if kind != "log" and not (url or "").strip():
-        raise SettingsRefused("channel.url is required for a webhook or Slack channel.")
+        raise SettingsRefused(
+            "channel.url is required for a webhook, Slack or Teams channel."
+        )
     return name.strip(), kind, (url or "").strip(), headers or {}
 
 
@@ -117,7 +119,7 @@ def edit_alert_channel(alerting, original_name, changes):
     holds the channel's new name, type, url and headers, as the edit form
     sends them: a URL or header value holding the sentinel keeps the stored
     value. Fields the form does not edit (``enabled``, ``severity_filter``)
-    are kept. A webhook keeps its headers; a Slack or log channel sends none,
+    are kept. A webhook keeps its headers; a Slack, Teams or log channel sends none,
     so it stores none, and a log channel stores no URL.
 
     Raises SettingsRefused, or OrgConfigSecretMissing (or its subclass) for

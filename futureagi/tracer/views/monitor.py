@@ -2,11 +2,13 @@ import math
 import traceback
 from copy import copy
 from datetime import datetime, timedelta
+from uuid import UUID
 
 import structlog
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import transaction
 from django.db.models import (
+    CharField,
     Count,
     Exists,
     ExpressionWrapper,
@@ -18,7 +20,7 @@ from django.db.models import (
     Q,
     Value,
 )
-from django.db.models.functions import Extract, Floor
+from django.db.models.functions import Cast, Extract, Floor, Lower
 from django.http import Http404
 from django.utils import timezone
 from drf_yasg.utils import swagger_auto_schema
@@ -106,7 +108,13 @@ def _parse_page_params(query_params, default_size: int = 30) -> tuple[int, int]:
 
 
 def _apply_monitor_list_filters(
-    queryset, *, search_text, project_ids, status_filters, metric_types
+    queryset,
+    *,
+    search_text,
+    project_ids,
+    status_filters,
+    metric_types,
+    eval_template_id: UUID | None = None,
 ):
     """Filters shared by the alerts list and its ``select_all`` bulk actions."""
     if search_text:
@@ -126,6 +134,23 @@ def _apply_monitor_list_filters(
 
     if metric_types:
         queryset = queryset.filter(metric_type__in=metric_types)
+
+    if eval_template_id:
+        # ``metric`` holds the config id as text; match it to a live config
+        # of this template in the monitor's own project.
+        template_configs = (
+            CustomEvalConfig.objects.filter(
+                eval_template_id=eval_template_id,
+                project_id=OuterRef("project_id"),
+                deleted=False,
+            )
+            .annotate(id_text=Cast("id", CharField()))
+            .filter(id_text=Lower(OuterRef("metric")))
+        )
+        queryset = queryset.filter(
+            Exists(template_configs),
+            metric_type=MonitorMetricTypeChoices.EVALUATION_METRICS.value,
+        )
 
     return queryset
 
@@ -224,12 +249,16 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             self.request, "validated_query_data", self.request.query_params
         )
         page_number, page_size = _parse_page_params(page_params)
+        # Only list_monitors validates eval_template_id as a UUID; the root
+        # list has no query serializer and ignores it.
+        validated_query = getattr(self.request, "validated_query_data", {})
         query_Set = _apply_monitor_list_filters(
             query_Set,
             search_text=search_text,
             project_ids=self.request.query_params.getlist("project_id"),
             status_filters=self.request.query_params.getlist("status"),
             metric_types=self.request.query_params.getlist("metric_type"),
+            eval_template_id=validated_query.get("eval_template_id"),
         )
 
         total_count = query_Set.count()

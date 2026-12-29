@@ -239,6 +239,12 @@ def test_only_means_of_the_sessions_are_compared():
     assert not topic_compare.supported({"id": "thumbs_down_rate"})
 
 
+def test_a_thumbs_annotation_id_is_not_compared():
+    """Measures reads it as a mean, but it is the thumbs-down rate's own id."""
+    assert not topic_compare.supported({"id": "thumbs:annotation.thumbs"})
+    assert not topic_compare.supported({"id": "thumbs_down_rate"})
+
+
 def _stored(story, event):
     """An open explanation of the topic whose series, change and events are
     read, as the stages before compare keep them."""

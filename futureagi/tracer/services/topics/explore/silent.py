@@ -242,7 +242,7 @@ def shape_silent(
                 strong(lead["name"]),
                 " · ",
                 strong(f"{pct(lead['signal_rate'])} {signal_noun(labels[chosen])}"),
-                " · 0 errors",
+                f" · {lead['errors']} error{'' if lead['errors'] == 1 else 's'}",
             ],
             value=lead["signal_rate"],
             tone="bad",

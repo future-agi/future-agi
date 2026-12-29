@@ -20,7 +20,16 @@ export function badCheckTimeout(guardrails, saved) {
 
 /** A channel that is on and has nowhere to send an alert. */
 export const lacksUrl = (channel) =>
-  isOn(channel) && ["webhook", "slack"].includes(channel.type) && !channel.url;
+  isOn(channel) &&
+  ["webhook", "slack", "teams"].includes(channel.type) &&
+  !channel.url;
+
+export const invalidTeamsUrl = (channel) =>
+  isOn(channel) &&
+  channel?.type === "teams" &&
+  Boolean(channel.url) &&
+  !String(channel.url).includes("__encrypted__") &&
+  !/^https:\/\//i.test(String(channel.url).trim());
 
 const channelsOf = (alerting) => extractChannels({ alerting }).filter(Boolean);
 const liveChannels = (alerting) =>
@@ -50,12 +59,26 @@ function alertingProblem(alerting, saved) {
   );
   if (nowhere)
     return `Give the alert channel "${nowhere.name}" in Alerting a URL, or remove it.`;
+  const invalidTeams = channels.find(
+    (ch) =>
+      invalidTeamsUrl(ch) &&
+      !before.some(
+        (old) =>
+          old.name === ch.name && old.type === ch.type && old.url === ch.url,
+      ),
+  );
+  if (invalidTeams)
+    return (
+      `Give the alert channel "${invalidTeams.name}" an https URL ` +
+      "for Microsoft Teams."
+    );
   const twice = channels.find(
     ({ name }) =>
       differentOnes(channels, name) > Math.max(1, differentOnes(before, name)),
   );
   return twice
-    ? `Two alert channels in Alerting have the name "${twice.name}", and only one would get alerts. Remove one.`
+    ? `Two alert channels in Alerting have the name "${twice.name}", ` +
+      "and only one would get alerts. Remove one."
     : null;
 }
 
