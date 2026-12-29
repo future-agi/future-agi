@@ -84,6 +84,15 @@ def _refuse_reserved_attribute_keys(keys: Iterable[str]) -> None:
         raise serializers.ValidationError({"attribute_keys": RESERVED_KEY_MESSAGE})
 
 
+def validate_attribute_keys(keys: Iterable[str] | None) -> list[str]:
+    """De-duplicate requested attribute keys and refuse an over-budget or
+    reserved list."""
+    attribute_keys = tuple(dict.fromkeys(keys or ()))
+    _refuse_attribute_keys_over_budget(attribute_keys)
+    _refuse_reserved_attribute_keys(attribute_keys)
+    return list(attribute_keys)
+
+
 class TraceSerializer(serializers.ModelSerializer):
     project = serializers.PrimaryKeyRelatedField(queryset=Project.objects.none())
     project_version = serializers.PrimaryKeyRelatedField(
@@ -287,10 +296,7 @@ class TraceObserveListQuerySerializer(StrictInputSerializer):
 
     def validate(self, attrs):
         attrs = super().validate(attrs)
-        attribute_keys = tuple(dict.fromkeys(attrs.get("attribute_keys") or ()))
-        _refuse_attribute_keys_over_budget(attribute_keys)
-        _refuse_reserved_attribute_keys(attribute_keys)
-        attrs["attribute_keys"] = list(attribute_keys)
+        attrs["attribute_keys"] = validate_attribute_keys(attrs.get("attribute_keys"))
         if attrs.get("sort_params"):
             from tracer.services.clickhouse.query_builders.base import BaseQueryBuilder
             from tracer.services.clickhouse.query_builders.trace_usage import (
@@ -426,6 +432,7 @@ class TraceObserveColumnConfigSerializer(serializers.Serializer):
     property_id = serializers.CharField(required=False, allow_null=True)
     property_kind = serializers.CharField(required=False, allow_null=True)
     property_source = serializers.CharField(required=False, allow_null=True)
+    sortable = serializers.BooleanField(required=False)
 
 
 class TraceBookmarkUpdateSerializer(serializers.Serializer):
@@ -592,6 +599,10 @@ class TracePropertiesResponseSerializer(serializers.Serializer):
 class TraceEvalNamesQuerySerializer(serializers.Serializer):
     project_id = serializers.UUIDField()
     eval_id = serializers.UUIDField(required=False)
+    eval_ref = serializers.UUIDField(
+        required=False,
+        help_text="A CustomEvalConfig id or an EvalTemplate id.",
+    )
     name = serializers.CharField(
         required=False, allow_blank=True, trim_whitespace=False
     )
@@ -701,17 +712,24 @@ class TraceExportQuerySerializer(StrictInputSerializer):
             "columns. Comma-separated simple keys remain supported."
         ),
     )
+    bookmarked = serializers.BooleanField(
+        required=False,
+        allow_null=True,
+        default=None,
+        help_text=(
+            "true lists only traces bookmarked in the project, false only "
+            "non-bookmarked traces; omit for all traces."
+        ),
+    )
 
     def validate(self, attrs):
         attrs = super().validate(attrs)
-        attribute_keys = tuple(dict.fromkeys(attrs.get("attribute_keys") or ()))
-        _refuse_attribute_keys_over_budget(attribute_keys)
-        _refuse_reserved_attribute_keys(attribute_keys)
-        attrs["attribute_keys"] = list(attribute_keys)
+        attrs["attribute_keys"] = validate_attribute_keys(attrs.get("attribute_keys"))
         return attrs
 
 
 class TraceVoiceCallListQuerySerializer(TraceExportQuerySerializer):
+    bookmarked = None  # type: ignore[assignment]  # DRF: None drops the inherited field
     page = serializers.IntegerField(
         required=False,
         default=1,
@@ -1200,6 +1218,28 @@ class TraceAgentGraphQuerySerializer(StrictInputSerializer):
             "every trace of that topic in the window."
         ),
     )
+    observe_type = serializers.ChoiceField(
+        choices=["trace", "span"],
+        required=False,
+        default="trace",
+        help_text=(
+            "Grain of the grid the filters come from: trace (Traces tab) or "
+            "span (Spans tab)"
+        ),
+    )
+
+    def validate(self, attrs):
+        attrs = super().validate(attrs)
+        # A topic unit can be a session id only the root carries, so it is
+        # never conjoined per span.
+        if (
+            attrs.get("observe_type") == "span"
+            and str(attrs.get("topic") or "").strip()
+        ):
+            raise serializers.ValidationError(
+                {"topic": "Requires observe_type 'trace'."}
+            )
+        return attrs
 
 
 class TraceAgentGraphNodeSerializer(serializers.Serializer):
@@ -1313,7 +1353,6 @@ class UsersQuerySerializer(StrictInputSerializer):
     def validate(self, attrs):
         attrs = super().validate(attrs)
         requested_columns = tuple(dict.fromkeys(attrs.get("requested_columns") or ()))
-        attribute_keys = tuple(dict.fromkeys(attrs.get("attribute_keys") or ()))
         if len(requested_columns) > 100 or any(
             len(column) > 128 for column in requested_columns
         ):
@@ -1324,8 +1363,7 @@ class UsersQuerySerializer(StrictInputSerializer):
                     )
                 }
             )
-        _refuse_attribute_keys_over_budget(attribute_keys)
-        _refuse_reserved_attribute_keys(attribute_keys)
+        attribute_keys = validate_attribute_keys(attrs.get("attribute_keys"))
         unsupported_projection_keys = unsupported_user_attribute_keys(attribute_keys)
         if unsupported_projection_keys:
             raise serializers.ValidationError(
@@ -1357,7 +1395,7 @@ class UsersQuerySerializer(StrictInputSerializer):
         ):
             raise serializers.ValidationError({"filters": RESERVED_KEY_MESSAGE})
         attrs["requested_columns"] = list(requested_columns)
-        attrs["attribute_keys"] = list(attribute_keys)
+        attrs["attribute_keys"] = attribute_keys
         return validate_cursor_exclusivity(
             self,
             attrs,

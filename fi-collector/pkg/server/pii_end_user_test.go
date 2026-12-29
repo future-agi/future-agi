@@ -687,3 +687,26 @@ func TestPIISameDigitsUnderTwoUserIDTypes(t *testing.T) {
 		}
 	}
 }
+
+func TestPIIEndUserIdentityGRPC(t *testing.T) {
+	td := piiTraces("pii-off")
+	rs := td.ResourceSpans().At(0)
+	rs.Resource().Attributes().PutStr("project_type", "observe")
+	rs.ScopeSpans().At(0).Spans().At(0).Attributes().PutStr("user.id", "grpc-user")
+	ch, writer := newCHBodies(t)
+	s, resp := piiAcceptedExport(t, "grpc", td, func(s *Server) {
+		s.writer, s.curated = writer, curatedwriter.New(writer)
+	})
+	if resp.PartialSuccess().RejectedSpans() != 0 {
+		t.Fatalf("rejected spans = %d", resp.PartialSuccess().RejectedSpans())
+	}
+	s.drainNow(t.Context())
+	spans, users := piiWrittenRows(t, ch, "spans"), piiWrittenRows(t, ch, "end_users")
+	if len(spans) != 1 || len(users) != 1 {
+		t.Fatalf("wrote %d spans and %d end users, want one each", len(spans), len(users))
+	}
+	want := detid.EndUserID(piiOffProject, calOrg, "grpc-user", "").String()
+	if spans[0]["end_user_id"] != want || users[0]["end_user_id"] != want || users[0]["user_id"] != "grpc-user" {
+		t.Fatalf("gRPC identity rows = %#v / %#v, want %s and grpc-user", spans[0]["end_user_id"], users[0]["end_user_id"], want)
+	}
+}

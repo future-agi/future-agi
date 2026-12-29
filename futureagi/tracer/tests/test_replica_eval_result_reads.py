@@ -40,7 +40,7 @@ from tracer.models.observation_span import (
     EvalLogger,
     ObservationSpan,
 )
-from tracer.tests.eval_task_factories import make_fresh_span, make_row
+from tracer.tests.eval_task_factories import make_fresh_span, make_row, make_task
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -237,6 +237,31 @@ def test_d27_feedback_refused_once_result_is_retired_after_freeze(
         .exists()
     )
     assert no_embeddings.stored == []
+
+
+def test_feedback_on_span_with_results_from_two_tasks(
+    lagging_replica,  # noqa: F811
+    no_embeddings,
+    auth_client,
+    trace,
+    observation_span,
+    custom_eval_config,
+    eval_task,
+):
+    copy = make_task(project=eval_task.project, name="Copy of the task")
+    copy.evals.add(custom_eval_config)  # Duplicate task re-sends the config
+    lagging_replica.freeze()
+    for task in (eval_task, copy):
+        _result(trace, observation_span, custom_eval_config, eval_task_id=str(task.id))
+
+    response = _submit_feedback(auth_client, observation_span, custom_eval_config)
+
+    assert response.status_code == 200, response.data
+    feedback = Feedback.objects.using("default").get(
+        source_id=observation_span.id, custom_eval_config_id=custom_eval_config.id
+    )
+    assert str(feedback.pk) == str(response.data["result"]["feedback_id"])
+    assert len(no_embeddings.stored) == 1
 
 
 def test_d28_recalculate_result_created_after_freeze(

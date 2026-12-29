@@ -102,6 +102,37 @@ func TestInFlightBodyGate(t *testing.T) {
 	check("a large body after the release", 80<<10, http.StatusBadRequest, "missing_model")
 }
 
+// The gate knows the time of the call, so a short one ends the wait.
+func TestInFlightBodyGateKnowsTheTimeOfTheCall(t *testing.T) {
+	cfg := config.DefaultConfig()
+	cfg.Server.MaxInFlightBodyBytes = 4 << 20
+	registry, err := providers.NewRegistry(cfg)
+	if err != nil {
+		t.Fatalf("NewRegistry: %v", err)
+	}
+	srv := New(cfg, "", registry, pipeline.NewEngine(), auth.NewKeyStore(cfg.Auth), nil, nil, metrics.NewRegistry(), testModelDBPtr(), tenant.NewStore(), nil)
+	releaseTestServer(t, srv)
+	send := func(size int64, timeout string) (int, time.Duration) {
+		req := httptest.NewRequest(http.MethodPost, "/v1/test/hold-body", http.NoBody)
+		req.ContentLength = size
+		req.Header.Set("x-agentcc-timeout", timeout)
+		rr, start := httptest.NewRecorder(), time.Now()
+		srv.httpServer.Handler.ServeHTTP(rr, req)
+		return rr.Code, time.Since(start)
+	}
+	var beside sync.Once
+	srv.router.Handle(http.MethodPost, "/v1/test/hold-body", func(http.ResponseWriter, *http.Request) {
+		beside.Do(func() {
+			if code, took := send(3<<20, "200ms"); code != http.StatusRequestTimeout || took > 10*time.Second {
+				t.Errorf("a waiting body with 200 ms = %d after %v, want 408", code, took)
+			}
+		})
+	})
+	if code, _ := send(4<<20, "60s"); code != http.StatusOK {
+		t.Errorf("the first body = %d, want 200", code)
+	}
+}
+
 // The configuration's maximum for one organization reaches the gate.
 func TestInFlightBodyGateOneOrgLeavesRoom(t *testing.T) {
 	cfg := config.DefaultConfig()

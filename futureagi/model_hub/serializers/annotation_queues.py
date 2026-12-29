@@ -1137,6 +1137,11 @@ class BulkRemoveItemsSerializer(StrictInputSerializer):
         child=serializers.UUIDField(),
         min_length=1,
     )
+    dry_run = serializers.BooleanField(
+        required=False,
+        default=False,
+        help_text="Only count the items and answers a removal takes; remove nothing.",
+    )
 
 
 class EmptyRequestSerializer(StrictInputSerializer):
@@ -1691,6 +1696,10 @@ class AutomationRuleEvaluateResultSerializer(serializers.Serializer):
     duplicates = serializers.IntegerField()
     truncated = serializers.BooleanField(required=False)
     error = serializers.CharField(required=False, allow_blank=True)
+    sampled = serializers.IntegerField(required=False)
+    failed = serializers.IntegerField(required=False)
+    deferred = serializers.IntegerField(required=False)
+    outcome = serializers.ChoiceField(choices=["complete", "partial"], required=False)
 
 
 class AutomationRuleEvaluateResponseSerializer(serializers.Serializer):
@@ -1703,6 +1712,13 @@ class QueueExportToDatasetResultSerializer(serializers.Serializer):
     dataset_name = serializers.CharField()
     rows_created = serializers.IntegerField()
     columns = serializers.ListField(child=serializers.CharField())
+    rows_refused = serializers.IntegerField(
+        help_text=(
+            "Items not written because their full input or output is "
+            "unavailable (only a preview is stored)."
+        )
+    )
+    refused_item_ids = serializers.ListField(child=serializers.UUIDField())
 
 
 class QueueExportToDatasetResponseSerializer(serializers.Serializer):
@@ -1801,6 +1817,12 @@ class QueueAddItemsResponseSerializer(serializers.Serializer):
 
 class QueueBulkRemoveItemsResultSerializer(serializers.Serializer):
     removed = serializers.IntegerField()
+    answers_removed = serializers.IntegerField(
+        help_text="Answers given in this queue, which go with their items."
+    )
+    answers_kept = serializers.IntegerField(
+        help_text="Answers that stay on their trace, session or row."
+    )
 
 
 class QueueBulkRemoveItemsResponseSerializer(serializers.Serializer):

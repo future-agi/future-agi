@@ -2,6 +2,7 @@ import React from "react";
 import {
   act,
   cleanup,
+  configure,
   fireEvent,
   render,
   screen,
@@ -21,6 +22,7 @@ import { ThemeProvider, alpha, createTheme } from "@mui/material/styles";
 import { enqueueSnackbar } from "notistack";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { palette } from "src/theme/palette";
+import { roomAtEnd } from "src/sections/common/ux/__tests__/roomAtEnd";
 import { readHandoff } from "src/sections/projects/observeHandoff";
 import { createLiveCohorts } from "../../live/liveCohort";
 import { liveTopicPath } from "../../live/liveModel";
@@ -527,6 +529,9 @@ const walkOf =
       show: () => {},
     };
   };
+// The address follows an opened conversation, and the page is drawn again with
+// it: longer than a second on a busy machine.
+configure({ asyncUtilTimeout: 10_000 });
 const conversation = () => screen.getByRole("dialog", { name: "Conversation" });
 // What the page handed the screen last.
 const handed = () => h.screen.mock.calls.at(-1)[0];
@@ -609,7 +614,14 @@ describe("the topic page's state previews", () => {
 });
 
 describe("live topic page header", () => {
+  it("ends above the chat button, whose top is 124 px above the bottom", () => {
+    mount();
+    const crumb = screen.getByRole("navigation", { name: "Breadcrumb" });
+    expect(roomAtEnd(crumb)).toBeGreaterThanOrEqual(124);
+  });
+
   it("shows the Topics / lens / topic crumb with both levels linked", () => {
+    clockAt(range.end);
     mount();
     const crumb = screen.getByRole("navigation", { name: "Breadcrumb" });
     const topics = within(crumb).getByRole("link", { name: "Topics" });
@@ -2211,9 +2223,9 @@ describe("live topic metric strip", () => {
     const chip = within(strip).getByText("↑ 0.30");
     // Nothing tests a score, whatever a kept answer says of it.
     expect(chip.closest(".MuiChip-root")).toHaveClass("MuiChip-colorDefault");
-    // Its chart names the server's 14 days, whatever the time range.
+    // Its chart names the days it draws, whatever the time range.
     expect(
-      screen.getByRole("heading", { name: "Sentiment · last 14 days" }),
+      screen.getByRole("heading", { name: "Sentiment · Nov 18 to Dec 1" }),
     ).toBeVisible();
   });
 
@@ -2393,6 +2405,22 @@ describe("live topic chart", () => {
     expect(h.chart.mock.calls.at(-1)[0].threshold).toBeNull();
   });
 
+  it("draws no alert line for another measure's alert", () => {
+    h.detail.mockReturnValue({
+      data: detail({
+        alert: {
+          id: "a1",
+          threshold: 0.85,
+          measure: "satisfied_share",
+          kind: "measure_below",
+          status: "on",
+        },
+      }),
+    });
+    mount();
+    expect(h.chart.mock.calls.at(-1)[0].threshold).toBeNull();
+  });
+
   it("draws any rate over time, not only the resolution rate", () => {
     h.detail.mockReturnValue({
       data: detail({
@@ -2415,11 +2443,11 @@ describe("live topic chart", () => {
     expect(storyOrder("default", "want")[0]).toBe("time");
   });
 
-  it("labels the chart with the server's days, whatever the time range", () => {
+  it("names the days the chart draws, whatever the time range", () => {
     h.detail.mockReturnValue({ data: detail({ series_days: 14 }) });
     mount({ start: "2026-12-01T00:00:00.000Z" });
     expect(screen.getByTestId("topic-chart-span")).toHaveTextContent(
-      "Daily · last 14 days",
+      "Daily, Nov 18 to Dec 1, whatever the time range",
     );
     expect(h.chart.mock.calls.at(-1)[0].series).toHaveLength(14);
   });
@@ -2754,6 +2782,10 @@ describe("live topic breakdown", () => {
     expect(within(card).getByText("Re-asked")).toBeVisible();
     expect(within(card).getByText("+7")).toBeVisible();
     expect(within(card).getByText("±0")).toBeVisible();
+    // A bar is drawn in red, so the key says what red is.
+    expect(
+      within(card).getByText("Topic, 5 or more points above average"),
+    ).toBeVisible();
     fireEvent.click(within(card).getByRole("button", { name: "Falls short" }));
     expect(
       within(card).getByText("Said it was done but the tool failed"),
@@ -2841,8 +2873,34 @@ describe("live topic conversations", () => {
     expect(
       within(section).getByRole("button", { name: "All 12.5k" }),
     ).toBeVisible();
+  });
+
+  // The page is drawn again when the address changes, for seconds on a large
+  // topic: nothing showed until then.
+  it("shows a conversation at once, and names it in the address after", async () => {
+    h.examples = EXAMPLES;
+    mount();
+    const section = screen.getByRole("region", { name: "Conversations" });
     fireEvent.click(within(section).getByText("Where is my refund?"));
-    expect(search().get("example")).toBe("u1");
+    expect(conversation()).toHaveAttribute("data-id", "u1");
+    expect(search().has("example")).toBe(false);
+    await waitFor(() => expect(search().get("example")).toBe("u1"));
+    expect(conversation()).toHaveAttribute("data-id", "u1");
+    pressIn("Close");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(search().has("example")).toBe(false);
+  });
+
+  it("stays closed when it is closed before the address names it", async () => {
+    h.examples = EXAMPLES;
+    mount();
+    const section = screen.getByRole("region", { name: "Conversations" });
+    fireEvent.click(within(section).getByText("Where is my refund?"));
+    pressIn("Close");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    await act(() => new Promise((resolve) => setTimeout(resolve, 400)));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(search().has("example")).toBe(false);
   });
 
   // On a phone the drawer covers the page, and Back is how one closes it.
@@ -2902,13 +2960,17 @@ describe("live topic conversations", () => {
     });
     expect(body).not.toHaveProperty("into");
     const moved = await within(section).findByTestId("topic-card-moved");
-    expect(within(moved).getByText("Moved out")).toBeVisible();
+    expect(within(moved).getByText("Removed")).toBeVisible();
     expect(within(section).queryByText("Where is my refund?")).toBeNull();
     expect(enqueueSnackbar).toHaveBeenCalledWith(
-      "Moved out. Topics learns from this.",
-      expect.objectContaining({ variant: "success" }),
+      "Removed from Refund status. Future sorting learns from this.",
+      expect.objectContaining({ variant: "success", autoHideDuration: 20000 }),
     );
     fireEvent.click(within(moved).getByRole("button", { name: "Undo" }));
+    // It says so until the server answers, and is pressed once.
+    const undoing = within(moved).getByRole("button", { name: "Undoing…" });
+    expect(undoing).toBeDisabled();
+    fireEvent.click(undoing);
     await waitFor(() =>
       expect(h.undo).toHaveBeenCalledWith({
         project_id: "p1",
@@ -2920,6 +2982,7 @@ describe("live topic conversations", () => {
       expect(within(section).queryByTestId("topic-card-moved")).toBeNull(),
     );
     expect(within(section).getByText("Where is my refund?")).toBeVisible();
+    expect(h.undo).toHaveBeenCalledTimes(1);
   });
 
   it("offers no × to someone who can't change topics", () => {
@@ -3092,7 +3155,7 @@ describe("live topic conversations", () => {
     });
   });
 
-  it("goes through the list of those that ended badly when opened from it", () => {
+  it("goes through the list of those that ended badly when opened from it", async () => {
     h.examples = EXAMPLES;
     h.sessions.mockImplementation((pid, topicId, opts) =>
       opts?.kind === "examples"
@@ -3104,7 +3167,7 @@ describe("live topic conversations", () => {
     const all = screen.getByRole("dialog", { name: "All conversations" });
     fireEvent.click(within(all).getByRole("button", { name: "Ended badly" }));
     fireEvent.click(within(all).getByText("Where is my refund?"));
-    expect(search().get("example")).toBe("u1");
+    await waitFor(() => expect(search().get("example")).toBe("u1"));
     expect(h.walk).toHaveBeenLastCalledWith(
       expect.objectContaining({ id: "u1", only: "badly" }),
     );
@@ -3239,7 +3302,7 @@ describe("live topic conversations", () => {
   });
 
   // The page behind the screen stays alive.
-  it("goes through all of them again when a card opens another one", () => {
+  it("goes through all of them again when a card opens another one", async () => {
     h.examples = EXAMPLES;
     h.sessions.mockImplementation((pid, topicId, opts) =>
       opts?.kind === "examples"
@@ -3254,7 +3317,7 @@ describe("live topic conversations", () => {
     expect(h.walk).toHaveBeenLastCalledWith(
       expect.objectContaining({ id: "u1", only: "badly" }),
     );
-    expect(search().get("only")).toBe("badly");
+    await waitFor(() => expect(search().get("only")).toBe("badly"));
     const cards = screen.getByRole("region", {
       name: "Conversations",
       hidden: true,
@@ -3302,6 +3365,12 @@ describe("live topic conversations", () => {
     expect(url.searchParams.get("topicBack")).toContain(
       `/dashboard/insights/p1/topics/want/${TID}`,
     );
+    // In the page's period, so the list holds as many as the link says.
+    const dates = JSON.parse(url.searchParams.get("sessionDateFilter"));
+    expect(dates.dateFilter.map((d) => new Date(d).toISOString())).toEqual([
+      range.start,
+      range.end,
+    ]);
   });
 
   // Partly was a mint close to white here, and another green than the list's.
@@ -3392,6 +3461,7 @@ describe("live topic conversations", () => {
 
 describe("live topic scope controls", () => {
   it("shows the window as a time range and moves it", () => {
+    clockAt(range.end);
     mount();
     fireEvent.click(
       screen.getByRole("button", { name: "Time range: Past 14D" }),
@@ -3414,8 +3484,9 @@ describe("live topic scope controls", () => {
   it("ends a new window on the next whole hour, so a repeat read is the server's copy", () => {
     clockAt("2026-12-17T10:20:31.250Z");
     mount();
+    // Two weeks that ended on Dec 2 are not the past 14 days any more.
     fireEvent.click(
-      screen.getByRole("button", { name: "Time range: Past 14D" }),
+      screen.getByRole("button", { name: "Time range: Nov 18 – Dec 1" }),
     );
     fireEvent.click(screen.getByRole("menuitem", { name: "Past 7D" }));
     const next = search();
@@ -3424,6 +3495,7 @@ describe("live topic scope controls", () => {
   });
 
   it("drops the list's goal when the window moves, as it was set for the old one", () => {
+    clockAt(range.end);
     mount({ goal: 0.9 });
     expect(h.plan.mock.calls.at(-1)[0].goal).toBe(0.9);
     fireEvent.click(
@@ -3495,6 +3567,7 @@ describe("live topic scope controls", () => {
   });
 
   it("keeps the server's goal when the window moves", () => {
+    clockAt(range.end);
     h.detail.mockReturnValue({ data: detail({ goal: 0.85 }) });
     mount({ goal: 0.9 });
     fireEvent.click(
@@ -3507,9 +3580,41 @@ describe("live topic scope controls", () => {
 
   it("names a window that matches no preset by its dates", () => {
     mount({ start: "2026-11-20T00:00:00.000Z" });
+    // It ends as Dec 2 begins, so Dec 1 is its last day.
     expect(
-      screen.getByRole("button", { name: "Time range: Nov 20 – Dec 2" }),
+      screen.getByRole("button", { name: "Time range: Nov 20 – Dec 1" }),
     ).toBeVisible();
+    // The way back keeps those dates: it opened Past 7D before.
+    const crumb = screen.getByRole("navigation", { name: "Breadcrumb" });
+    const back = within(crumb).getByRole("link", { name: "Topics" });
+    const to = new URL(back.getAttribute("href"), "https://x.invalid");
+    expect(to.searchParams.get("start")).toBe("2026-11-20T00:00:00.000Z");
+    expect(to.searchParams.get("end")).toBe(range.end);
+    expect(to.searchParams.has("days")).toBe(false);
+  });
+
+  it("keeps its preset, and the way back to it, on a page left open past the hour", () => {
+    clockAt("2026-12-02T01:05:00.000Z");
+    mount();
+    expect(
+      screen.getByRole("button", { name: "Time range: Past 14D" }),
+    ).toBeVisible();
+    const crumb = screen.getByRole("navigation", { name: "Breadcrumb" });
+    const back = within(crumb).getByRole("link", { name: "Topics" });
+    const to = new URL(back.getAttribute("href"), "https://x.invalid");
+    expect(to.searchParams.get("days")).toBe("14");
+    expect(to.searchParams.has("start")).toBe(false);
+  });
+
+  it("goes back by its dates from two weeks that ended since", () => {
+    clockAt("2026-12-28T10:00:00.000Z");
+    mount();
+    const crumb = screen.getByRole("navigation", { name: "Breadcrumb" });
+    const back = within(crumb).getByRole("link", { name: "Topics" });
+    const to = new URL(back.getAttribute("href"), "https://x.invalid");
+    expect(to.searchParams.get("start")).toBe(range.start);
+    expect(to.searchParams.get("end")).toBe(range.end);
+    expect(to.searchParams.has("days")).toBe(false);
   });
 
   it("applies new filters as an opaque selection", () => {
@@ -3551,6 +3656,7 @@ describe("live topic scope controls", () => {
   });
 
   it("keeps the scope controls while the topic loads", () => {
+    clockAt(range.end);
     h.detail.mockReturnValue({ isLoading: true });
     mount();
     expect(
@@ -3665,7 +3771,7 @@ describe("live topic why it happens", () => {
         name: "Open the conversation quoted as #2",
       }),
     );
-    expect(search().get("example")).toBe("u2");
+    expect(conversation()).toHaveAttribute("data-id", "u2");
   });
 
   it("gives the focus back to the quote a conversation was opened from", async () => {

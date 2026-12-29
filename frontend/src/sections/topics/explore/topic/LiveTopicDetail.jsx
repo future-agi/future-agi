@@ -10,7 +10,11 @@ import {
   useParams,
   useSearchParams,
 } from "react-router-dom";
-import { SIMULATOR_SOURCE } from "src/sections/insights-hub/insightsHubLinks";
+import { FAB_CLEARANCE_PB } from "src/sections/common/ux/useFabGutter";
+import {
+  SIMULATOR_SOURCE,
+  periodOfWindow,
+} from "src/sections/insights-hub/insightsHubLinks";
 import { HUB_DATE_PILL_WIDTH } from "src/sections/insights-hub/hubContext";
 import {
   Alert,
@@ -65,7 +69,6 @@ import {
   DEFAULT_PERIOD,
   PERIODS,
   liveTopicPath,
-  periodOfWindow,
   readingsOf,
   reportWindow,
   settledDays,
@@ -73,10 +76,11 @@ import {
 import { useLiveCohort, withoutCohort } from "../live/liveCohort";
 import {
   deltaText,
+  drawnDays,
   greyTip,
   metric,
-  shortDay,
   signedChange,
+  windowDays,
 } from "../exploreModel";
 import { isTested } from "../measures";
 import { panel, titleStyle } from "../TopicAttention";
@@ -100,7 +104,7 @@ import TopicSortingCard from "./TopicSortingCard";
 import TopicMenu from "./TopicMenu";
 import TopicMap from "./TopicMap";
 import Breakdown from "./TopicBreakdownCard";
-import TopicTranscript from "./TopicTranscript";
+import OpenedConversation from "./OpenedConversation";
 import WhyItHappens from "./WhyItHappens";
 import TopicExploreFold from "./TopicExploreFold";
 import TopicAlertView from "./TopicAlertView";
@@ -128,6 +132,9 @@ const DAY = 86400000;
 const HOUR = 3600000;
 // A little longer than a drawer's closing slide.
 const DRAWER_CLOSE_MS = 320;
+// How long the address waits once a conversation is opened: until its drawer
+// is painted, a few frames.
+const FOLLOW_MS = 50;
 // Fix plan, in the page's header and in a conversation: Close the loop comes
 // into view, and the keyboard goes on from there.
 function goToPlan() {
@@ -587,8 +594,8 @@ export default function LiveTopicDetail() {
     filters,
     ...(compare && { compare }),
   };
-  // The preset whose window this is (Yesterday, not Past 24h, for a whole
-  // day before today).
+  // The preset whose window this is (Yesterday, not Past 24h, for the whole
+  // day before today); a window that has ended since shows its dates.
   const shownPeriod = periodOfWindow(start, end);
   const current = PERIODS.find((period) => period.id === shownPeriod);
   const periods = current
@@ -596,7 +603,7 @@ export default function LiveTopicDetail() {
     : [
         {
           id: "custom",
-          label: `${shortDay(start)} – ${shortDay(end)}`,
+          label: windowDays(start, end),
           disabled: true,
         },
         ...PERIODS,
@@ -847,6 +854,17 @@ function ScopedTopic({
   const [moved, setMoved] = useState({});
   // Where the open conversation was opened from (`open` below).
   const [readFrom, setReadFrom] = useState({ row: null, times: 0 });
+  // Shows one before the address names it, and the wait until it does.
+  const opener = useRef(null);
+  const latestOpen = useRef(null);
+  const following = useRef(null);
+  useEffect(() => () => clearTimeout(following.current), []);
+  // A step was added to the history for one, and this page is not drawn with
+  // its address yet: Next replaces that step, and closing takes it back.
+  const stepping = useRef(false);
+  useEffect(() => {
+    stepping.current = false;
+  }, [openExample]);
   // The read-only alert view the Alert on chip opens.
   const [alertView, setAlertView] = useState(false);
   // The Track drawer Alert me and Edit alert open.
@@ -856,6 +874,10 @@ function ScopedTopic({
   const days = (Date.parse(range.end) - Date.parse(range.start)) / DAY;
   const backPeriod = periodOfWindow(range.start, range.end);
   if (backPeriod) backParams.set("days", backPeriod);
+  else {
+    backParams.set("start", range.start);
+    backParams.set("end", range.end);
+  }
   const back =
     paths.dashboard.insightsHub.overview(projectId) + "?" + backParams;
   const lensName =
@@ -966,6 +988,7 @@ function ScopedTopic({
       topicId: id,
       name,
       back: path(topicId),
+      range,
     });
   const allSessions = sessionsOf(topic.id, topic.name);
   const openAll = allSessions
@@ -986,6 +1009,7 @@ function ScopedTopic({
       name: topic.name,
       back: path(topicId),
       slice,
+      range,
     });
   const openValue = (property, item) => {
     const slice =
@@ -1079,8 +1103,6 @@ function ScopedTopic({
       ? data.compare.label
       : null;
   const against = againstOf(data.compare, compare);
-  // The series always spans the server's 14 days, whatever the time range.
-  const seriesDays = Number.isFinite(data.series_days) ? data.series_days : 14;
   const value =
     data.metrics?.find((m) => m.id === "measure") ??
     data.metrics?.find((m) => m.id === measure);
@@ -1097,7 +1119,14 @@ function ScopedTopic({
   // from the page adds a step to the history, going on to the next replaces
   // it, and closing takes it back. One opened by its own link has none.
   const open = (id, part = ALL) => {
-    const stepped = location.state?.conversation;
+    const stepped = location.state?.conversation || stepping.current;
+    if (!id) {
+      clearTimeout(following.current);
+      opener.current?.(null);
+      // Closed before the address names it.
+      if (!example && !stepping.current) return;
+      stepping.current = false;
+    }
     if (!id && stepped) {
       navigate(-1);
       return;
@@ -1111,16 +1140,31 @@ function ScopedTopic({
     next.delete("trace");
     const adds = Boolean(id) && !example;
     setParams(next, {
-      replace: !adds,
+      replace: !adds || stepping.current,
       state: adds ? { ...location.state, conversation: true } : location.state,
     });
+    if (adds) stepping.current = true;
   };
   // Opened from the page, also while another one is open: Next goes through all
   // of them, but from the list of those that ended badly through that one.
   // `row`: what the card or list it is opened from knows of it.
+  // It is on the screen first and the address follows: this page is drawn
+  // again with it, for seconds on a large topic, and nothing showed until then.
+  latestOpen.current = open;
   const openFromPage = (id, row, { endedBadly = false } = {}) => {
-    setReadFrom((was) => ({ row: row ?? null, times: was.times + 1 }));
-    open(id, endedBadly ? BADLY : ALL);
+    const only = endedBadly ? BADLY : ALL;
+    const times = readFrom.times + 1;
+    const follow = () => {
+      setReadFrom({ row: row ?? null, times });
+      latestOpen.current(id, only);
+    };
+    if (example || !opener.current) {
+      follow();
+      return;
+    }
+    clearTimeout(following.current);
+    opener.current({ id, only, row: row ?? null, openedTimes: times });
+    following.current = setTimeout(follow, FOLLOW_MS);
   };
   // Where Ask and Reports lead back to, and the question Ask starts with.
   const backToTopic = {
@@ -1390,7 +1434,7 @@ function ScopedTopic({
   const alertable =
     canRun && !cohort && (topic.sessions > 0 || Boolean(data.alert));
   // Moving a conversation out keeps the cards in place (their read is left
-  // as it is) so its card can say "Moved out" while the counts refresh.
+  // as it is) so its card can say "Removed" while the counts refresh.
   const forget = (unitId) =>
     setMoved((current) => {
       const next = { ...current };
@@ -1401,7 +1445,8 @@ function ScopedTopic({
     edit(
       { op: "move_session", unit_ids: [item.unit_id] },
       {
-        message: "Moved out. Topics learns from this.",
+        message: `Removed from ${topic.name}. Future sorting learns from this.`,
+        lasting: true,
         skip: ["sessions"],
         onDone: (result) =>
           setMoved((current) => ({
@@ -1413,8 +1458,8 @@ function ScopedTopic({
     );
   const undoMove = (unitId) => {
     const editId = moved[unitId];
-    if (typeof editId !== "string") return;
-    undoTopicChange({
+    if (typeof editId !== "string") return null;
+    return undoTopicChange({
       client,
       projectId,
       lens,
@@ -1573,7 +1618,7 @@ function ScopedTopic({
   const alertLine =
     alertOn(data.alert) &&
     data.alert.kind === "measure_below" &&
-    (data.alert.measure ?? measure) === measure &&
+    data.alert.measure === measure &&
     Number.isFinite(data.alert.threshold)
       ? {
           value: data.alert.threshold,
@@ -1630,7 +1675,7 @@ function ScopedTopic({
             smooth
           />
           <Box sx={{ ...subtitle, mt: 0.75 }} data-testid="topic-chart-span">
-            Daily · last {seriesDays} days
+            {`Daily, ${drawnDays(dailyResolution[0].day, dailyResolution.at(-1).day)}, whatever the time range`}
             {thinDays &&
               ` · days of fewer than ${FEW_ROWS} ${fewOf} are too few for a rate`}
           </Box>
@@ -1639,8 +1684,7 @@ function ScopedTopic({
         entries.length > 1 && (
           <Box sx={panel}>
             <Typography component="h3" sx={{ ...titleStyle, px: 2, pt: 2 }}>
-              {value?.label || measure.replaceAll("_", " ")} · last {seriesDays}{" "}
-              days
+              {`${value?.label || measure.replaceAll("_", " ")} · ${drawnDays(entries[0].date, entries.at(-1).date)}`}
             </Typography>
             <TopicTimeline
               topics={series}
@@ -1804,7 +1848,10 @@ function ScopedTopic({
   const order = storyOrder(data.story, lens);
   const changed = strip.some((item) => item.hint);
   return (
-    <Stack spacing={2} sx={{ px: { xs: 1.5, sm: 3 }, py: 2 }}>
+    <Stack
+      spacing={2}
+      sx={{ px: { xs: 1.5, sm: 3 }, pt: 2, pb: FAB_CLEARANCE_PB }}
+    >
       <Stack {...row}>
         <Crumbs
           back={back}
@@ -2091,32 +2138,33 @@ function ScopedTopic({
           )}
         </>
       )}
-      {example && (
-        <TopicTranscript
-          projectId={projectId}
-          lens={lens}
-          id={example}
-          open={open}
-          close={() => open(null)}
-          topicId={topicId}
-          topicName={topic.name}
-          range={range}
-          known={readFrom.row?.unit_id === example ? readFrom.row : null}
-          turn={exampleTurn}
-          trace={exampleTrace}
-          only={examplePart}
-          openedTimes={readFrom.times}
-          unitOne={data.unit_label?.one || "session"}
-          labels={data.outcome_labels}
-          canEdit={canRun}
-          onRemove={removeConversation}
-          moved={moved}
-          onUndo={undoMove}
-          listName={listName}
-          openAll={openAll}
-          fixPlan={fixPlan}
-        />
-      )}
+      <OpenedConversation
+        opener={opener}
+        addressed={{
+          id: example,
+          only: examplePart,
+          row: readFrom.row,
+          openedTimes: readFrom.times,
+        }}
+        projectId={projectId}
+        lens={lens}
+        open={open}
+        close={() => open(null)}
+        topicId={topicId}
+        topicName={topic.name}
+        range={range}
+        turn={exampleTurn}
+        trace={exampleTrace}
+        unitOne={data.unit_label?.one || "session"}
+        labels={data.outcome_labels}
+        canEdit={canRun}
+        onRemove={removeConversation}
+        moved={moved}
+        onUndo={undoMove}
+        listName={listName}
+        openAll={openAll}
+        fixPlan={fixPlan}
+      />
       {alertView && (
         <TopicAlertView
           projectId={projectId}

@@ -187,7 +187,10 @@ func (p *GuardrailPlugin) runKeyPolicies(ctx context.Context, rc *models.Request
 		if len(result.Triggered) > 0 {
 			p.addKeyPolicyMetadata(rc, result)
 		}
-		if writesWire || len(result.Triggered) > 0 {
+		// A remediation can rewrite the forwarded payload below its reporting threshold.
+		if writesWire || len(result.Triggered) > 0 || slices.ContainsFunc(outcomes, func(cr *CheckResult) bool {
+			return cr != nil && cr.WireRewritten
+		}) {
 			refreshInspection(rc, stage, wasComplete)
 		}
 	}

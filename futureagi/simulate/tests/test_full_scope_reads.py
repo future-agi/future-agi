@@ -15,6 +15,7 @@ import pytest
 from django.db import connection, router, transaction
 from django.db.models.functions import Now
 from django.utils import timezone
+from rest_framework.exceptions import APIException
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
@@ -32,6 +33,9 @@ from simulate.models import (
     HostedHarnessScenario,
 )
 from simulate.selectors.held_back import verify_result
+from simulate.services.agent_versions import set_environment_policy
+from simulate.services.evidence_import import _record_add
+from simulate.services.harness_agent_versions import POLICY_PINNED
 from simulate.services.harness_verify import (
     _unread_selection,
     ensure_held_back,
@@ -444,6 +448,196 @@ def test_malformed_existing_set_still_gets_stamped(user, workspace, malformed):
     assert _stamp(job) is not None and _stamp(good) is not None
     job.refresh_from_db()
     assert job.payload["metadata"][HELD_BACK_METADATA_KEY] == malformed
+
+
+def _stored_row(job):
+    return HostedHarnessJob.no_workspace_objects.values_list(
+        "payload", "updated_at"
+    ).get(pk=job.pk)
+
+
+def _store_payload(job, payload):
+    HostedHarnessJob.no_workspace_objects.filter(pk=job.pk).update(payload=payload)
+
+
+def _assert_full_access_call_refused(user, workspace):
+    handler = Mock()
+    match = SimpleNamespace(func=handler, args=(), kwargs={})
+    with (
+        patch("mcp_server.api_executor.resolve", return_value=match),
+        pytest.raises(APIException) as refused,
+    ):
+        executor.execute_sync(
+            registry.get("list_datasets"), {}, _context(user, workspace)
+        )
+    handler.assert_not_called()
+    assert refused.value.status_code == 503
+    assert refused.value.get_codes() == "read_accounting_unavailable"
+
+
+def _assert_every_case_counts_as_read(environment, temporal):
+    with pytest.raises(HostedHarnessError, match="session with full access") as refused:
+        start_verify(environment, agent_version_id=uuid4(), trials=1)
+    assert refused.value.code == "held_back_empty"
+    temporal.usage.assert_not_called()
+    temporal.start.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"source": {}, "metadata": "not a mapping"},
+        {"source": {}, "metadata": ""},
+        {"source": {}, "metadata": ["scenario_keys", "hidden"]},
+        {"source": {}, "metadata": []},
+        {"source": {}, "metadata": 123},
+        {"source": {}, "metadata": 0},
+        {"source": {}, "metadata": True},
+        {"source": {}, "metadata": False},
+        "not a mapping",
+        ["metadata"],
+        [],
+    ],
+    ids=[
+        "string-metadata",
+        "empty-string-metadata",
+        "list-metadata",
+        "empty-list-metadata",
+        "int-metadata",
+        "zero-metadata",
+        "true-metadata",
+        "false-metadata",
+        "string-payload",
+        "list-payload",
+        "empty-list-payload",
+    ],
+)
+def test_full_access_call_is_refused_while_a_job_cannot_hold_a_stamp(
+    user, workspace, payload
+):
+    job = _job(workspace)
+    _store_payload(job, payload)
+    sibling = _seeded(workspace)
+    before = [_stored_row(row) for row in (job, sibling)]
+
+    with patch("simulate.services.harness_verify.logger.warning") as warning:
+        _assert_full_access_call_refused(user, workspace)
+
+    assert [_stored_row(row) for row in (job, sibling)] == before
+    warning.assert_called_once_with(
+        "malformed_environment_metadata", environment=str(job.pk)
+    )
+
+
+def test_result_is_withheld_if_a_job_stops_holding_a_stamp_during_the_call(
+    user, workspace
+):
+    job = _seeded(workspace)
+    replaced = {"source": {}, "metadata": []}
+
+    def handler(request):
+        _store_payload(job, replaced)
+        return Response({"returned": True})
+
+    match = SimpleNamespace(func=handler, args=(), kwargs={})
+    with (
+        patch("mcp_server.api_executor.resolve", return_value=match),
+        pytest.raises(APIException) as refused,
+    ):
+        executor.execute_sync(
+            registry.get("list_datasets"), {}, _context(user, workspace)
+        )
+    assert refused.value.get_codes() == "read_accounting_unavailable"
+    assert _stored_row(job)[0] == replaced
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"source": {}},
+        {"source": {}, "metadata": None},
+        {"source": {}, "metadata": {}},
+        {"source": {}, "metadata": {"name": "example"}},
+        {
+            "source": {},
+            "metadata": {
+                HELD_BACK_METADATA_KEY: {
+                    "suite_version_id": "00000000-0000-0000-0000-000000000001",
+                    "scenario_keys": ["hidden"],
+                    "seen_keys": ["shown"],
+                }
+            },
+        },
+        {"source": {}, "metadata": {HELD_BACK_METADATA_KEY: "not a set"}},
+        {"source": {}, "metadata": {HELD_BACK_METADATA_KEY: ["hidden"]}},
+        {"source": {}, "metadata": {HELD_BACK_METADATA_KEY: None}},
+    ],
+    ids=[
+        "absent-metadata",
+        "null-metadata",
+        "empty-metadata",
+        "other-fields",
+        "held-back-set",
+        "string-set",
+        "list-set",
+        "null-set",
+    ],
+)
+def test_full_scope_mark_keeps_stored_fields_beside_the_stamp(workspace, payload):
+    job = _job(workspace)
+    _store_payload(job, payload)
+
+    mark_full_scope_read(workspace.organization_id)
+
+    stored, _ = _stored_row(job)
+    stamp = stored["metadata"][FULL_SCOPE_READ_AT]
+    assert datetime.fromisoformat(stamp).utcoffset() is not None
+    assert stored == {
+        **payload,
+        "metadata": {**(payload.get("metadata") or {}), FULL_SCOPE_READ_AT: stamp},
+    }
+
+
+def _pin_agent_version(environment, user):
+    set_environment_policy(environment, policy=POLICY_PINNED, user=user)
+
+
+def _record_evidence_add(environment, user):
+    _record_add(environment.pk, SimpleNamespace(id=uuid4()), {"case"}, True, "add")
+
+
+@pytest.mark.parametrize("write", [_pin_agent_version, _record_evidence_add])
+def test_read_of_null_metadata_stays_recorded_through_a_later_write(
+    user, workspace, environment, temporal, write
+):
+    _store_payload(environment, {**environment.payload, "metadata": None})
+    executor.execute_sync(registry.get("whoami"), {}, _context(user, workspace))
+    stamp = _stamp(environment)
+    assert stamp is not None
+
+    write(environment, user)
+
+    assert _stamp(environment) == stamp
+    _assert_every_case_counts_as_read(environment, temporal)
+
+
+@pytest.mark.parametrize("write", [_pin_agent_version, _record_evidence_add])
+@pytest.mark.parametrize("metadata", [[], ""], ids=["empty-list", "empty-string"])
+def test_no_read_goes_unrecorded_when_a_write_makes_metadata_a_mapping_again(
+    user, workspace, environment, temporal, metadata, write
+):
+    _store_payload(environment, {**environment.payload, "metadata": metadata})
+    _assert_full_access_call_refused(user, workspace)
+    with pytest.raises(HostedHarnessError) as refused:
+        start_verify(environment, agent_version_id=uuid4(), trials=1)
+    assert (refused.value.code, refused.value.status_code) == ("held_back_invalid", 409)
+
+    write(environment, user)
+
+    # The first call served since then is the first read, and it leaves its stamp.
+    executor.execute_sync(registry.get("whoami"), {}, _context(user, workspace))
+    assert _stamp(environment) is not None
+    _assert_every_case_counts_as_read(environment, temporal)
 
 
 @pytest.mark.parametrize(
@@ -945,6 +1139,23 @@ def test_mcp_key_rest_closes_after_a_case_returning_view(
         assert read.status_code == 200
         assert {row["scenario_key"] for row in read.json()} == set(KEYS)
         assert _stamp(environment) > opened
+
+
+def test_mcp_key_rest_is_refused_while_a_job_cannot_hold_a_stamp(
+    api_client, user, workspace, environment, closing_middleware
+):
+    payload = {**environment.payload, "metadata": []}
+    _store_payload(environment, payload)
+    key = _api_key(user, workspace, "mcp")
+    path = (
+        f"/simulate/api/harness-environments/{environment.pk}/versions/suite/"
+        f"{environment.suite_version_id}/members/"
+    )
+    read = _as(api_client, key, "get", path)
+    assert read.status_code == 503
+    assert read.json()["code"] == "read_accounting_unavailable"
+    assert all(case.encode() not in read.content for case in KEYS)
+    assert _stored_row(environment)[0] == payload
 
 
 @pytest.mark.parametrize("basic", [False, True])

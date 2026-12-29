@@ -355,3 +355,9 @@ describe("fix 9 · the sandbox form", () => {
     ).toBeNull();
   });
 });
+
+describe("list prices", () => {
+  it("gemini-2.5-pro is at the Gemini API's price", () => {
+    expect(MODEL_PRICES["gemini-2.5-pro"]).toEqual([1.5, 7.5]);
+  });
+});

@@ -157,6 +157,7 @@ const OtlpForwardingSettings = ({ projectId }) => {
         {hasHeaders && !headersTouched && (
           <Typography typography="s3" color="text.secondary">
             N/A - saved headers hidden. Add headers below to replace them.
+            Changing the endpoint URL needs the headers again.
           </Typography>
         )}
         {rows.map((row, index) => (

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
+	"github.com/futureagi/agentcc-gateway/internal/streaming"
 )
 
 // ttftTiming is the rc.Timings key of a streamed request's time to first
@@ -116,6 +117,17 @@ type firstTokenWatch struct {
 
 func newFirstTokenWatch(rc *models.RequestContext, isToken func(data []byte) bool) *firstTokenWatch {
 	return &firstTokenWatch{rc: rc, isToken: isToken}
+}
+
+// event takes the next event of a Messages stream, where a text delta is model output
+// (anthropicFirstToken).
+func (w *firstTokenWatch) event(ev streaming.Event) {
+	if ev.TextDelta && len(ev.Raw) <= maxSSELineBytes {
+		w.record(w.rc)
+		w.line = nil
+		return
+	}
+	w.Write(ev.Raw)
 }
 
 // Write takes the next bytes of the relayed stream, which split lines

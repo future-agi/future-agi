@@ -41,6 +41,13 @@ var overflowKeyPrefixes = []string{
 	"raw_log",
 }
 
+// Scalar keys that match an overflow prefix but stay typed, checked first.
+// Must match _TYPED_KEY_EXCEPTIONS in
+// futureagi/tracer/services/clickhouse/v2/adapter.py.
+var typedKeyExceptions = map[string]struct{}{
+	"llm.prompt_template.version": {},
+}
+
 // Float64-safe integer range. Larger ints get demoted to overflow rather
 // than silently losing precision.
 const (
@@ -203,6 +210,9 @@ func OverflowToJSON(overflow map[string]any) string {
 // hasOverflowPrefix walks the prefix list with explicit early-exit. Hot path
 // per attribute — keep it allocation-free.
 func hasOverflowPrefix(key string) bool {
+	if _, ok := typedKeyExceptions[key]; ok {
+		return false
+	}
 	if key == "raw_log" || strings.HasPrefix(key, "raw_log.") {
 		return true
 	}

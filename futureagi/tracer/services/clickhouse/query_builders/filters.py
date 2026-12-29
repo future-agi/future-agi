@@ -15,7 +15,7 @@ from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, replace
 from datetime import datetime
 from itertools import islice
-from typing import Any, NamedTuple
+from typing import Any, Literal, NamedTuple
 
 from tfc.settings.skill_load_via import (
     ALL_WORKSPACES,
@@ -388,31 +388,45 @@ def resolve_failed_skill_names(
     ]
 
 
-def _scoped_file_versions(project_ids, version_ids):
+def _visible_cohort_versions(
+    project_ids: list[str],
+) -> tuple[list[tuple[uuid.UUID, uuid.UUID]], list[Any]]:
+    """Visible (project, workspace) pairs and one cohort queryset per org."""
     from django.db.models import F
 
-    from model_hub.models.skills_hub import HubSkillVersion
+    from model_hub.selectors.skills_hub_v12 import cohort_skill_versions
     from tracer.models.project import Project
 
-    projects = list(
+    rows = list(
         Project.no_workspace_objects.filter(
             id__in=project_ids,
             deleted=False,
             workspace__organization_id=F("organization_id"),
-        ).values_list("id", "workspace_id")
+        ).values_list("id", "workspace_id", "organization_id")
     )
-    versions = (
-        HubSkillVersion.objects.filter(
-            pk__in=version_ids,
-            skill__workspace_id__in={workspace for _, workspace in projects},
-            skill__organization_id=F("skill__workspace__organization_id"),
-            skill__deleted=False,
-            skill__kind="skill",
-        )
-        .select_related("skill")
-        .order_by("id")
+    workspaces_by_org: dict[uuid.UUID, set[uuid.UUID]] = {}
+    for _, workspace, organization in rows:
+        workspaces_by_org.setdefault(organization, set()).add(workspace)
+    projects = [(project, workspace) for project, workspace, _ in rows]
+    return projects, [
+        cohort_skill_versions(organization_id=org, workspace_ids=list(workspaces))
+        for org, workspaces in workspaces_by_org.items()
+    ]
+
+
+def _scoped_file_versions(
+    project_ids: list[str], version_ids: Iterable[str]
+) -> tuple[list[tuple[uuid.UUID, uuid.UUID]], list[Any]]:
+    projects, cohorts = _visible_cohort_versions(project_ids)
+    versions = sorted(
+        (
+            version
+            for cohort in cohorts
+            for version in cohort.filter(pk__in=version_ids).select_related("skill")
+        ),
+        key=lambda version: version.id,
     )
-    return projects, list(versions)
+    return projects, versions
 
 
 def skill_file_cohort_labels(project_ids, keys):
@@ -671,27 +685,21 @@ def resolve_skill_cohort_catalog(project_ids: list[str]) -> dict:
     let people find reported identities and mismatched content. Aggregates,
     however, exclude unverified content and cross-workspace claims by default.
     """
-    from django.db.models import F
-
-    from model_hub.models.skills_hub import HubSkillVersion
-    from tracer.models.project import Project
-
-    projects = list(
-        Project.no_workspace_objects.filter(
-            id__in=project_ids,
-            deleted=False,
-            workspace__organization_id=F("organization_id"),
-        ).values_list("id", "workspace_id")
-    )
-    versions = list(
-        HubSkillVersion.objects.filter(
-            skill__workspace_id__in=[workspace for _, workspace in projects],
-            skill__organization_id=F("skill__workspace__organization_id"),
-            skill__deleted=False,
-        ).values_list(
-            "id", "skill_id", "digest", "number", "skill__name", "skill__workspace_id"
-        )[:10001]
-    )
+    projects, cohorts = _visible_cohort_versions(project_ids)
+    versions: list[tuple] = []
+    for cohort in cohorts:
+        versions.extend(
+            cohort.values_list(
+                "id",
+                "skill_id",
+                "digest",
+                "number",
+                "skill__name",
+                "skill__workspace_id",
+            )[: 10001 - len(versions)]
+        )
+        if len(versions) > 10000:
+            break
     if len(versions) > 10000:
         raise _unsupported_filter_shape(
             "Skill cohort catalog is too large for this read"
@@ -988,6 +996,17 @@ def build_literal_text_predicate(
     return f"{function}({haystack}, {needle})"
 
 
+def build_null_test_predicate(expression: str, filter_op: str | None) -> str | None:
+    """``IS NULL`` / ``IS NOT NULL`` for a presence op; None for any other op."""
+
+    normalized_op = normalize_filter_op(filter_op)
+    if normalized_op == "is_null":
+        return f"{expression} IS NULL"
+    if normalized_op == "is_not_null":
+        return f"{expression} IS NOT NULL"
+    return None
+
+
 def build_numeric_filter_predicate(
     expression: str,
     filter_op: str | None,
@@ -1003,12 +1022,11 @@ def build_numeric_filter_predicate(
     shapes fail closed instead of emitting malformed ClickHouse SQL.
     """
 
-    normalized_op = normalize_filter_op(filter_op)
-    if normalized_op == "is_null":
-        return f"{expression} IS NULL"
-    if normalized_op == "is_not_null":
-        return f"{expression} IS NOT NULL"
+    null_test = build_null_test_predicate(expression, filter_op)
+    if null_test is not None:
+        return null_test
 
+    normalized_op = normalize_filter_op(filter_op)
     if normalized_op in RANGE_OPS:
         if not isinstance(filter_value, (list, tuple)) or len(filter_value) != 2:
             return "0 = 1"
@@ -1637,11 +1655,21 @@ class ClickHouseFilterBuilder:
     # These are string fields on the curated EndUser dimension (v2 `end_users`),
     # not columns on spans. Route them centrally here so trace/span/session/voice
     # views do not each rewrite user filters differently.
-    _ENDUSER_STRING_COLUMNS: dict[str, str] = {
+    _ENDUSER_STRING_COLUMNS: dict[
+        str, Literal["user_id", "user_id_type", "user_id_hash"]
+    ] = {
         "user_id": "user_id",
         "user": "user_id",
         "user_id_type": "user_id_type",
+        "user_id_hash": "user_id_hash",
     }
+    # Optional dimension columns (stored as '' or NULL when absent): is_null /
+    # is_not_null test the user's value, not whether the span has an end user.
+    _ENDUSER_OPTIONAL_COLUMNS: frozenset[str] = frozenset({"user_id_hash"})
+
+    @staticmethod
+    def _enduser_column_present(enduser_column: str) -> str:
+        return f"notEmpty(ifNull({enduser_column}, ''))"
 
     # Filter operation -> SQL operator
     OP_MAP: dict[str, str] = {
@@ -2654,6 +2682,7 @@ class ClickHouseFilterBuilder:
         of (skill, version, digest) triples named by ``verified_identities_param``
         when provided. Catalogue matching only applies to successful loads.
         No value obtained from ClickHouse is interpolated back into SQL.
+        Except build_loaded_version_ids' _UUID_TEXT-checked loaded_version_found.
         """
         if not self.project_ids or self.table != "spans":
             raise ValueError("Skill load paging requires project-scoped spans")
@@ -3674,12 +3703,6 @@ class ClickHouseFilterBuilder:
 
         return col_type
 
-    _ENDUSER_STRING_COLUMNS = {
-        "user_id": "user_id",
-        "user": "user_id",
-        "user_id_type": "user_id_type",
-    }
-
     # End-user dimension source for the user/user_id filter subquery. v1 reads
     # the legacy peerdb CDC `tracer_enduser` (id + _peerdb_is_deleted/deleted);
     # ClickHouseFilterBuilderV2 overrides these for the v2 `end_users` RMT.
@@ -3888,6 +3911,25 @@ class ClickHouseFilterBuilder:
     ) -> str | None:
         """Resolve an end-user string field (user_id / user_id_type) on the
         curated ``end_users`` RMT, then map to end_user_id on spans."""
+
+        if (
+            filter_op in NO_VALUE_OPS
+            and enduser_column in self._ENDUSER_OPTIONAL_COLUMNS
+        ):
+            present = self._enduser_column_present(enduser_column)
+            dimension_ids = self._enduser_dimension_id_subquery(
+                f"{self._project_scope_predicate()} AND {present}"
+            )
+            outer_op = "NOT IN" if filter_op == "is_null" else "IN"
+            return (
+                f"trace_id {outer_op} ("
+                f"SELECT trace_id FROM {self.table} "
+                f"WHERE end_user_id IN ("
+                f"{dimension_ids}"
+                f") AND _peerdb_is_deleted = 0{self._span_membership_date_filter()}"
+                f"{self._strict_span_project_filter()}"
+                f"{self._candidate_trace_filter()})"
+            )
 
         if filter_op in NO_VALUE_OPS:
             comparison_op = "=" if filter_op == "is_null" else "!="

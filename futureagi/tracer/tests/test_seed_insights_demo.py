@@ -609,8 +609,8 @@ def test_refund_explanation_names_the_prompt_and_the_report_cites_units(
     # The report comparing the release's topic by version reads that topic
     # only, so its findings are the release's story: each about the topic
     # or one of its subtopics, number first in a finding's few words, and
-    # the topic's unresolved rate among the differences, higher on the
-    # release.
+    # the unresolved rate of the topic, or of the subtopic that carries it,
+    # among the differences, higher on the release.
     from tracer.management.commands import _insights_demo_compare as compare
 
     release = seed.SUPPORT.release
@@ -629,7 +629,7 @@ def test_refund_explanation_names_the_prompt_and_the_report_cites_units(
     unresolved = [
         d
         for d in compared.result["contrast"]["differences"]
-        if d["id"] == f"unresolved:{topic}"
+        if d.get("rate") == "unresolved" and d["category_id"] in topic_ids
     ]
     assert unresolved, compared.result["contrast"]["differences"]
     assert unresolved[0]["a"]["value"] > unresolved[0]["b"]["value"]

@@ -61,8 +61,8 @@ class CanDeleteProjectTraces(BasePermission):
     outside it), and the caller must be allowed to delete its traces.
 
     Stricter than the public API delete on purpose: Viewer is read-only by
-    role, so an organization Viewer, or a Member who is a Viewer of the
-    project's workspace, is refused here (``can_delete_traces``).
+    role, so a Viewer of the project's workspace (or, for a project with no
+    workspace, an organization Viewer) is refused here (``can_delete_traces``).
     """
 
     message = TRACE_DELETE_ROLE_MESSAGE

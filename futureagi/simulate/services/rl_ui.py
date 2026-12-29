@@ -20,6 +20,7 @@ from simulate.models import (
     HostedHarnessExecution,
     HostedHarnessJob,
     HostedHarnessScenario,
+    RlEvaluation,
     RlSession,
     RlTrainingRun,
 )
@@ -168,7 +169,7 @@ def _resolve_run_filter(
 def delete_run(
     request, run_ref: str, *, environment_id=None, suite_release_id=None
 ) -> None:
-    """Hide a named training run that is not running. Its attempts, held-out results and
+    """Hide a named training run that is not running or being tested. Its attempts, held-out results and
     credits are kept, and shown nowhere; the trainer can use the name again."""
     target = _resolve_target(
         request,
@@ -196,6 +197,14 @@ def delete_run(
             raise HostedHarnessError(
                 "run_running",
                 "This training run is still running. Finish or cancel it first.",
+                status_code=409,
+            )
+        if RlEvaluation.no_workspace_objects.filter(
+            training_run=run, state__in=rl_evaluations.UNFINISHED_STATES
+        ).exists():
+            raise HostedHarnessError(
+                "held_out_running",
+                "This run's held-out test is still running. Delete the run once it ends.",
                 status_code=409,
             )
         run.delete()
