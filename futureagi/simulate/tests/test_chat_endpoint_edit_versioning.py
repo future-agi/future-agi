@@ -15,7 +15,11 @@ from simulate.services.agent_version_diff import (
     compare_agent_versions,
     compute_parameter_diff,
 )
-from simulate.services.agent_versions import _endpoint_parent
+from simulate.services.agent_versions import (
+    _endpoint_parent,
+    credentials_version,
+    manual_version,
+)
 from simulate.services.harness_agent_versions import (
     _changed_settings,
     _own_snapshot_facts,
@@ -499,36 +503,133 @@ def _targets(definition):
     return [(target.server_url, target.api_key) for target in targets]
 
 
+def _checked(version, preflight_status):
+    HarnessAgentVersionRuntime.no_workspace_objects.filter(
+        agent_version=version
+    ).update(preflight_status=preflight_status)
+
+
+def _rewritten_in_place(definition):
+    version = _versions(definition)[0]
+    AgentVersion.objects.filter(id=version.id).update(
+        configuration_snapshot={
+            **version.configuration_snapshot,
+            "websocket_url": NEW_URL,
+        }
+    )
+    ProviderCredentials.objects.update_or_create(
+        agent_version=version, defaults={"provider_type": "vapi", "api_key": NEW_KEY}
+    )
+    AgentDefinition.objects.filter(id=definition.id).update(websocket_url=NEW_URL)
+    return AgentDefinition.objects.get(id=definition.id)
+
+
 @pytest.mark.django_db
 @pytest.mark.usefixtures("_no_preflight")
 class TestEndpointKeyFollowsTheEditedVersion:
     @pytest.mark.parametrize("how", ["put", "patch"])
     @pytest.mark.parametrize(
-        ("saved", "edit", "edited"),
+        ("saved", "edit", "live_key", "edited"),
         [
-            ({"api_key": OLD_KEY}, {"api_key": NEW_KEY}, (OLD_URL, NEW_KEY)),
+            ({"api_key": OLD_KEY}, {"api_key": NEW_KEY}, NEW_KEY, (OLD_URL, NEW_KEY)),
+            (
+                {"api_key": OLD_KEY},
+                {"websocket_url": SAME_HOST_URL, "api_key": NEW_KEY},
+                NEW_KEY,
+                (SAME_HOST_URL, NEW_KEY),
+            ),
             (
                 {"api_key": OLD_KEY},
                 {"websocket_url": NEW_URL, "api_key": NEW_KEY},
+                OLD_KEY,
                 (NEW_URL, NEW_KEY),
             ),
-            ({}, {"api_key": NEW_KEY}, (OLD_URL, NEW_KEY)),
+            ({}, {"api_key": NEW_KEY}, NEW_KEY, (OLD_URL, NEW_KEY)),
+            (
+                {},
+                {"websocket_url": NEW_URL, "api_key": NEW_KEY},
+                "",
+                (NEW_URL, NEW_KEY),
+            ),
             (
                 {"api_key": OLD_KEY},
                 {"websocket_url": SAME_HOST_URL},
+                OLD_KEY,
                 (SAME_HOST_URL, OLD_KEY),
             ),
         ],
-        ids=["same_host_new_key", "new_host_new_key", "first_key", "url_only"],
+        ids=[
+            "same_host_new_key",
+            "new_path_new_key",
+            "new_host_new_key",
+            "first_key",
+            "new_host_first_key",
+            "url_only",
+        ],
     )
-    def test_an_edit_reaches_the_new_version_and_leaves_the_live_one(
-        self, auth_client, how, saved, edit, edited
+    def test_the_live_version_keeps_its_url_and_takes_a_key_for_its_own_host(
+        self, auth_client, how, saved, edit, live_key, edited
     ):
         definition = _live_endpoint(auth_client, **saved)
 
         _edit(auth_client, definition, how, **edit)
 
-        assert _targets(definition) == [(OLD_URL, saved.get("api_key", "")), edited]
+        assert _targets(definition) == [(OLD_URL, live_key), edited]
+
+    def test_a_key_for_the_moved_endpoint_never_reaches_the_live_version(
+        self, auth_client
+    ):
+        definition = _live_endpoint(auth_client, api_key=OLD_KEY)
+        _edit(auth_client, definition, websocket_url=NEW_URL, api_key="first-new-key")
+
+        _edit(auth_client, definition, api_key=NEW_KEY)
+
+        targets = _targets(definition)
+        assert targets[0] == (OLD_URL, OLD_KEY)
+        assert targets[-1] == (NEW_URL, NEW_KEY)
+
+    def test_a_prompt_edit_after_a_failed_move_keeps_the_new_endpoint(
+        self, auth_client
+    ):
+        definition = _live_endpoint(auth_client, api_key=OLD_KEY)
+        _edit(auth_client, definition, websocket_url=NEW_URL, api_key=NEW_KEY)
+        _checked(_versions(definition)[1], "failed")
+        definition = AgentDefinition.objects.get(id=definition.id)
+
+        version = manual_version(definition, prompt="Answer in one sentence.")
+
+        config = HarnessAgentVersionRuntime.no_workspace_objects.get(
+            agent_version=version
+        ).agent_payload["config"]
+        assert config["url"] == NEW_URL
+        assert config["target_system_prompt"] == "Answer in one sentence."
+        assert version.description == "Answer in one sentence."
+        assert _targets(definition) == [
+            (OLD_URL, OLD_KEY),
+            (NEW_URL, NEW_KEY),
+            (NEW_URL, NEW_KEY),
+        ]
+
+    def test_a_prompt_edit_after_moving_production_back_keeps_its_endpoint(
+        self, auth_client
+    ):
+        definition = _live_endpoint(auth_client, api_key=OLD_KEY)
+        _edit(auth_client, definition, websocket_url=NEW_URL, api_key=NEW_KEY)
+        _checked(_versions(definition)[1], "passed")
+        definition = AgentDefinition.objects.get(id=definition.id)
+
+        manual_version(definition, prompt="Answer in one sentence.")
+
+        assert _targets(definition)[-1] == (OLD_URL, OLD_KEY)
+
+    def test_a_copy_of_a_version_rewritten_in_place_keeps_its_url_beside_its_key(
+        self, auth_client
+    ):
+        definition = _rewritten_in_place(_live_endpoint(auth_client, api_key=OLD_KEY))
+
+        credentials_version(definition, secret_values={"ORDERS_TOKEN": "orders-token"})
+
+        assert _targets(definition) == [(NEW_URL, NEW_KEY), (NEW_URL, NEW_KEY)]
 
     @pytest.mark.parametrize("url", [OLD_URL, NEW_URL], ids=["same_host", "new_host"])
     def test_a_cleared_key_leaves_the_new_version_without_one(self, auth_client, url):

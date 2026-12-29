@@ -1844,6 +1844,25 @@ def _store_provider_credentials(
     row.save()
 
 
+def _url_edited_in_place(
+    parent: AgentVersion | None, base: Mapping[str, Any], payload: Mapping[str, Any]
+) -> str:
+    """The endpoint URL ``parent`` is reached at when an older edit wrote it on its
+    snapshot alone, beside the key on its row: a version that leaves the endpoint as
+    it is keeps both, so the key never reaches the URL in ``config``."""
+    from simulate.services.agent_definition import config_endpoint
+    from simulate.services.harness_releases import HTTP_CHAT_CONNECTORS
+
+    url = str(
+        (getattr(parent, "configuration_snapshot", None) or {}).get("websocket_url")
+        or ""
+    ).strip()
+    stored = config_endpoint(base)
+    if payload.get("connector") not in HTTP_CHAT_CONNECTORS or url == stored:
+        return ""
+    return url if stored and config_endpoint(payload) == stored else ""
+
+
 def store_endpoint_key(version: AgentVersion, name: str, key: str) -> None:
     row = _own_provider_row(version.id) or ProviderCredentials(
         agent_version=version,
@@ -2669,6 +2688,8 @@ def create_agent_version(
                 source_facts,
                 payload.get("config"),
             )
+            if url := _url_edited_in_place(parent, base, payload):
+                version.configuration_snapshot["websocket_url"] = url
             version.save(update_fields=["configuration_snapshot", "updated_at"])
             runtime.agent_version = version
             runtime.summary = summary

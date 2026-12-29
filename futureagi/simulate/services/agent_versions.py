@@ -8,7 +8,7 @@ import tarfile
 from collections.abc import Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
 import structlog
@@ -75,6 +75,9 @@ from simulate.services.hosted_runner import TARGET_API_KEY_ENV
 from simulate.services.voice_binding import CURRENT, MARKER, logical
 from simulate.services.voice_binding_writer import edit_binding
 from tracer.models.observability_provider import ObservabilityProvider
+
+if TYPE_CHECKING:
+    from simulate.services.harness_agent_changes import AgentEdit
 
 logger = structlog.get_logger(__name__)
 
@@ -1118,8 +1121,34 @@ def edit_endpoint(
         endpoint_version(definition, user=user, key_sent="api_key" in values)
 
 
+def _endpoint_awaits_a_version(
+    definition: AgentDefinition, runtime: HarnessAgentVersionRuntime
+) -> bool:
+    """Whether the agent's endpoint URL was changed and no version with it has passed
+    its check yet, so ``runtime`` (production) still has the one before. False once
+    one passed: production was then moved back by hand."""
+    url = str(definition.websocket_url or "").strip()
+    if _endpoint_parent(definition) is None or url == config_endpoint(
+        runtime.agent_payload
+    ):
+        return False
+    newest = (
+        HarnessAgentVersionRuntime.no_workspace_objects.filter(
+            agent_definition_id=definition.id, agent_payload__config__url=url
+        )
+        .order_by("-agent_version__version_number")
+        .values_list("preflight_status", flat=True)
+        .first()
+    )
+    return newest != HarnessAgentVersionRuntime.PreflightStatus.PASSED
+
+
 def endpoint_version(
-    definition: AgentDefinition, *, user: Any = None, key_sent: bool = False
+    definition: AgentDefinition,
+    *,
+    user: Any = None,
+    key_sent: bool = False,
+    edit: AgentEdit | None = None,
 ) -> AgentVersion | None:
     resolved = _endpoint_parent(definition)
     if resolved is None:
@@ -1127,7 +1156,7 @@ def endpoint_version(
     parent, runtime = resolved
     payload = dict(runtime.agent_payload or {})
     config = {
-        **(payload.get("config") or {}),
+        **((edit.config if edit else None) or payload.get("config") or {}),
         "url": str(definition.websocket_url or "").strip(),
         "model": str(definition.model or "").strip(),
     }
@@ -1149,7 +1178,8 @@ def endpoint_version(
         },
         secret_values={TARGET_API_KEY_ENV: key} if key else None,
         remove_names=(TARGET_API_KEY_ENV,) if key_dropped else (),
-        trigger=Trigger.AGENT_PAYLOAD,
+        prompt=edit.prompt if edit else None,
+        trigger=edit.trigger if edit else Trigger.AGENT_PAYLOAD,
         user=user,
     )
     if key or key_dropped:
@@ -1276,6 +1306,8 @@ def manual_version(
     )
     if not edit.changed and (runtime is not None or _has_runtime_version(definition)):
         return parent
+    if runtime is not None and _endpoint_awaits_a_version(definition, runtime):
+        return endpoint_version(definition, user=user, edit=edit) or parent
     changes: dict[str, Any] = {}
     if runtime is None:
         changes["source"] = {}

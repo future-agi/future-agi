@@ -23,6 +23,7 @@ from simulate.services.agent_definition import (
     is_masked,
     pinned_endpoint,
     refuse_moved_endpoint_key,
+    same_endpoint,
 )
 from simulate.services.types.agent_definition import ProviderCredentialsInput
 from simulate.services.voice_binding import (
@@ -844,6 +845,16 @@ def provider_change_clears(before, after) -> bool:
     return old != new and not (old in STORAGE and new in STORAGE)
 
 
+def _keyed_in_place(agent, version, values, url_before) -> bool:
+    """Whether a key typed in a save that makes a new version also replaces the one
+    ``version`` holds, for the run tests tied to it: only while ``version`` is
+    reached at the endpoint the key was typed for."""
+    if version is None or not fresh_endpoint_key(values):
+        return False
+    url = (version.configuration_snapshot or {}).get("websocket_url")
+    return same_endpoint(url or url_before, agent.websocket_url)
+
+
 def keys_typed_in(values):
     """The keys typed in this save: the API key, or a LiveKit API key."""
     typed = {fresh_endpoint_key(values)}
@@ -911,9 +922,13 @@ def edit_binding(
             organization_id=agent.organization_id,
             workspace=workspace,
         )
-    if version is not None and (plan.successor is not None or not defer):
+    if version is not None and (
+        plan.successor is not None
+        or not defer
+        or _keyed_in_place(agent, version, values, url_before)
+    ):
         plan.apply(version)
-        if plan.successor is None:
+        if plan.successor is None and not defer:
             snapshot = dict(version.configuration_snapshot or {})
             changed_snapshot = False
             synced = ["provider", "agent_type"]
