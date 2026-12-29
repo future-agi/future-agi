@@ -405,6 +405,10 @@ func endUserRow(eu EndUser, now time.Time) map[string]any {
 // metadata: that row gets the Unix epoch, so it creates the user when no row
 // exists but never replaces a stored row and erases its values (the RMT keeps
 // whole rows). Mirrors curated_writer._curated_end_user_to_row.
+//
+// TODO: a later-batch row carrying only one of hash / metadata still replaces
+// the stored row and blanks the other field; that needs a per-field owner
+// (per-field versions or an aggregate table), shared with the Python writer.
 func endUserVersion(eu EndUser, now time.Time) time.Time {
 	if eu.carriesHash() || eu.carriesMetadata() {
 		return now

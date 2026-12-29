@@ -189,6 +189,10 @@ def _metadata_to_text(v: Any) -> str:
 # Version of a live end_users row that carries neither a hash nor metadata: it
 # creates the user when no row exists but never replaces a stored row, so a span
 # without those attributes cannot erase them (end_users is a whole-row RMT).
+# TODO: a later-batch span carrying only one of hash / metadata still replaces
+# the stored row and blanks the other field; that needs a per-field owner
+# (per-field versions or an aggregate table) — see the strict xfail in
+# tracer/tests/test_end_users_keep_hash_metadata.py.
 _IDENTITY_ONLY_VERSION = datetime(1970, 1, 1, tzinfo=UTC)
 
 
