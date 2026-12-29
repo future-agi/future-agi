@@ -27,6 +27,7 @@ from typing import Any
 
 from tracer.services.clickhouse.query_builders.dashboard import (
     AGGREGATIONS,
+    SYSTEM_METRICS,
     DashboardQueryBuilder,
     _sanitize_attr_key,
 )
@@ -37,6 +38,7 @@ from tracer.services.clickhouse.query_builders.latest_filter_predicates import (
     compile_span_attribute_row_predicate,
     compile_span_filter_plans,
 )
+from tracer.services.clickhouse.query_builders.ttft import TTFT_UNIT_ATTRIBUTE
 from tracer.services.clickhouse.v2.adapter import (
     _ENVIRONMENT_ATTR_KEYS,
     _RELEASE_ATTR_KEYS,
@@ -425,6 +427,7 @@ class DashboardQueryBuilderV2(V2RewriteMixin, DashboardQueryBuilder):
         )
         attribute_keys = self._exact_replay_attribute_keys(
             per_metric_filters,
+            metric_name=metric_name,
             env_rel_dims=env_rel_dims,
         )
         if attribute_keys is None:
@@ -575,22 +578,22 @@ class DashboardQueryBuilderV2(V2RewriteMixin, DashboardQueryBuilder):
         except UnsupportedFilterShapeError:
             return None
 
-    def _exact_replay_environment_release_dimensions(
+    def _exact_replay_system_metric_names(
         self,
         metric_name: str | None,
         per_metric_filters: list[dict],
     ) -> frozenset[str]:
-        """Return whichever of ``environment`` / ``release`` this query reads."""
+        """Lower-cased system metric names the metric, breakdowns and filters read."""
 
-        dims: set[str] = set()
-        if metric_name and metric_name.lower() in {"environment", "release"}:
-            dims.add(metric_name.lower())
+        names: set[str] = set()
+        if metric_name:
+            names.add(metric_name.lower())
         for breakdown in self.breakdowns:
             if breakdown.get("type", "system_metric") != "system_metric":
                 continue
             for raw_name in (breakdown.get("name"), breakdown.get("id")):
-                if raw_name and str(raw_name).lower() in {"environment", "release"}:
-                    dims.add(str(raw_name).lower())
+                if raw_name:
+                    names.add(str(raw_name).lower())
         for item in self.global_filters + (per_metric_filters or []):
             item_type = item.get("metric_type") or item.get("type", "")
             if item_type and item_type != "system_metric":
@@ -600,14 +603,26 @@ class DashboardQueryBuilderV2(V2RewriteMixin, DashboardQueryBuilder):
                 item.get("name"),
                 item.get("id"),
             ):
-                if raw_name and str(raw_name).lower() in {"environment", "release"}:
-                    dims.add(str(raw_name).lower())
-        return frozenset(dims)
+                if raw_name:
+                    names.add(str(raw_name).lower())
+        return frozenset(names)
+
+    def _exact_replay_environment_release_dimensions(
+        self,
+        metric_name: str | None,
+        per_metric_filters: list[dict],
+    ) -> frozenset[str]:
+        """Return whichever of ``environment`` / ``release`` this query reads."""
+
+        return self._exact_replay_system_metric_names(
+            metric_name, per_metric_filters
+        ) & {"environment", "release"}
 
     def _exact_replay_attribute_keys(
         self,
         per_metric_filters: list[dict],
         *,
+        metric_name: str | None = None,
         env_rel_dims: frozenset[str] = frozenset(),
     ) -> tuple[str, ...] | None:
         """Every ``attrs_string`` key the outer statement can read, or None.
@@ -650,6 +665,15 @@ class DashboardQueryBuilderV2(V2RewriteMixin, DashboardQueryBuilder):
             keys.extend(_EXACT_REPLAY_ENVIRONMENT_ATTR_KEYS)
         if "release" in env_rel_dims:
             keys.extend(_EXACT_REPLAY_RELEASE_ATTR_KEYS)
+        if any(
+            TTFT_UNIT_ATTRIBUTE in SYSTEM_METRICS[name][1]
+            for name in self._exact_replay_system_metric_names(
+                metric_name, per_metric_filters
+            )
+            if name in SYSTEM_METRICS
+        ):
+            # A system metric expression reads the TTFT unit from attrs_string.
+            keys.append(TTFT_UNIT_ATTRIBUTE)
         try:
             # This optimized source inlines keys into a Map expression below.
             # Arbitrary UTF-8 keys remain supported by the untouched FINAL
@@ -1089,7 +1113,7 @@ class DashboardQueryBuilderV2(V2RewriteMixin, DashboardQueryBuilder):
         breakdown_state = ""
         breakdown_select = ""
         breakdown_live_predicate = ""
-        dimensions = [f"{bucket_fn}(start_time) AS time_bucket"]
+        dimensions = [self._time_bucket_select(bucket_fn, "start_time")]
         group_columns = ["time_bucket"]
         live_columns = ["start_time", "metric_value"]
         if breakdown_map is not None:
@@ -1162,9 +1186,8 @@ class DashboardQueryBuilderV2(V2RewriteMixin, DashboardQueryBuilder):
             + ", ".join([*dimensions, f"{aggregate} AS value"])
             + "\nFROM ("
             + scalar_source
-            + ") AS custom_metric_rows"
-            + "\nGROUP BY "
-            + ", ".join(group_columns)
+            + ") AS custom_metric_rows\n"
+            + self._group_by(group_columns)
             + "\nORDER BY "
             + ", ".join(group_columns)
             + "\nSETTINGS optimize_move_to_prewhere=0, optimize_move_to_prewhere_if_final=0"
@@ -1226,7 +1249,10 @@ class DashboardQueryBuilderV2(V2RewriteMixin, DashboardQueryBuilder):
             aliases.append(alias_match.group("alias"))
         if not aliases or aliases[0] != "time_bucket":
             return None
-        if aliases[1:] not in ([], ["breakdown_value"]):
+        # The period flag rides along as a dimension; its expression stays in
+        # the grouping key, so only identically grouped statements combine.
+        ordinary_aliases = [a for a in aliases if a != "is_period_aggregate"]
+        if ordinary_aliases[1:] not in ([], ["breakdown_value"]):
             return None
         return (
             dimensions,
@@ -1375,7 +1401,11 @@ class DashboardQueryBuilderV2(V2RewriteMixin, DashboardQueryBuilder):
                     params=dict(params),
                     metrics=tuple(prepared[index][0] for index in indices),
                     value_columns=columns,
-                    has_breakdown=len(dimensions) == 2,
+                    has_breakdown=any(
+                        (match := _SELECT_ALIAS_RE.search(expression)) is not None
+                        and match.group("alias") == "breakdown_value"
+                        for expression in dimensions
+                    ),
                 )
             plans.append((tuple(indices), plan))
         return plans
@@ -1481,6 +1511,8 @@ class DashboardQueryBuilderV2(V2RewriteMixin, DashboardQueryBuilder):
                     "time_bucket": row["time_bucket"],
                     "value": row[value_column],
                 }
+                if "is_period_aggregate" in row:
+                    metric_row["is_period_aggregate"] = row["is_period_aggregate"]
                 if plan.has_breakdown:
                     metric_row["breakdown_value"] = row.get("breakdown_value")
                 metric_rows.append(metric_row)
@@ -1499,7 +1531,11 @@ class DashboardQueryBuilderV2(V2RewriteMixin, DashboardQueryBuilder):
         # keeps the v2 default.
         sql = _append_v2_settings(
             rewrite_v1_sql_to_v2(sql),
-            aggregation_in_order=_EXACT_REPLAY_CANDIDATE_CTE not in sql,
+            # Grouping sets do not use in-order aggregation.
+            aggregation_in_order=(
+                "is_period_aggregate" not in sql
+                and _EXACT_REPLAY_CANDIDATE_CTE not in sql
+            ),
         )
         sql = _restore_usage_cdc_columns(sql)
         # Mixed-table query: rewrite already fixed spans refs, now restore

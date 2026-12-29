@@ -7,6 +7,8 @@ loopback, link-local, RFC1918, or metadata targets or follow open redirects.
 
 from __future__ import annotations
 
+import ipaddress
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from urllib.parse import urlsplit, urlunsplit
@@ -20,6 +22,8 @@ METADATA_LIMIT = 256 * 1024
 DISCOVERY_TIMEOUT_SECONDS = 8.0
 CALLBACK_PATH = "/agentcc/mcp/connect/callback/"
 CONFIDENTIAL_AUTH_METHODS = ("client_secret_basic", "client_secret_post")
+_CANONICAL_PORT = re.compile(r"^[1-9][0-9]{0,4}$")
+_HEX_LABEL = re.compile(r"^0x[0-9a-f]+$")
 
 
 class ConnectRefused(Exception):
@@ -135,18 +139,92 @@ def authorization_server_metadata(issuer: str) -> dict[str, object]:
     return meta
 
 
+def is_canonical_endpoint_url(
+    value: object,
+    *,
+    allow_http: bool = False,
+    allow_query: bool = True,
+) -> bool:
+    """Whether ``value`` is a canonical http(s) URL with an ASCII DNS or IP
+    authority, no backslash or fragment, no userinfo, and no whitespace or
+    control characters."""
+    if not isinstance(value, str) or not value:
+        return False
+    if (
+        "\\" in value
+        or "#" in value
+        or any(ord(ch) <= 0x20 or ord(ch) == 0x7F for ch in value)
+    ):
+        return False
+    try:
+        parts = urlsplit(value)
+        port = parts.port
+    except ValueError:
+        return False
+    scheme = parts.scheme.lower()
+    if scheme != "https" and not (scheme == "http" and allow_http):
+        return False
+    prefix = f"{scheme}://"
+    if value[: len(prefix)].lower() != prefix:
+        return False
+    after = value[len(prefix) :]
+    if not after or after[0] in ("/", "\\", "?", "#"):
+        return False
+    if not allow_query and parts.query:
+        return False
+    netloc = parts.netloc
+    if not netloc or not netloc.isascii() or "%" in netloc or "@" in netloc:
+        return False
+    if port is not None and not (1 <= port <= 65535):
+        return False
+    if netloc.startswith("["):
+        if "]" not in netloc:
+            return False
+        raw_host, _, rest = netloc[1:].partition("]")
+        if rest and (not rest.startswith(":") or not _CANONICAL_PORT.match(rest[1:])):
+            return False
+        try:
+            ipaddress.IPv6Address(raw_host)
+        except ValueError:
+            return False
+        return True
+    raw_host, sep, raw_port = netloc.partition(":")
+    if sep and not _CANONICAL_PORT.match(raw_port):
+        return False
+    if not raw_host:
+        return False
+    try:
+        ipaddress.IPv4Address(raw_host)
+        return True
+    except ValueError:
+        pass
+    stripped = raw_host.lower().removesuffix(".")
+    if not stripped or not mcp_safe_fetch._HOST_NAME.match(stripped):
+        return False
+    last_label = stripped.rsplit(".", 1)[-1]
+    return not (last_label.isdigit() or _HEX_LABEL.match(last_label))
+
+
 def endpoint_of(
     meta: Mapping[str, object], name: str, issuer: str, *, required: bool = False
 ) -> str:
-    """Extract and scheme-validate an OAuth metadata endpoint URL."""
+    """Extract and validate an OAuth metadata endpoint URL."""
     value = meta.get(name)
     if value is None and not required:
         return ""
     if not isinstance(value, str):
         raise _discovery(f"the authorization server's {name} is missing")
-    scheme = urlsplit(value).scheme
-    if scheme != "https" and not (scheme == "http" and issuer.startswith("http://")):
+    allow_http = issuer.startswith("http://")
+    try:
+        scheme = urlsplit(value).scheme.lower()
+    except ValueError:
+        raise _discovery(
+            f"the authorization server's {name} is not a valid URL"
+        ) from None
+    if scheme != "https" and not (scheme == "http" and allow_http):
         raise _discovery(f"the authorization server's {name} is not https")
+    if not is_canonical_endpoint_url(value, allow_http=allow_http):
+        raise _discovery(f"the authorization server's {name} is not a valid URL")
     return value
 
 
@@ -174,9 +252,9 @@ def _protected_resource(server_url: str) -> tuple[dict[str, object], bool]:
 
 
 def _authorization_server(issuer: str) -> dict[str, object]:
-    parts = urlsplit(issuer)
-    if parts.scheme not in ("https", "http") or not parts.netloc or parts.query:
+    if not is_canonical_endpoint_url(issuer, allow_http=True, allow_query=False):
         raise _discovery("the authorization server's issuer is not a URL")
+    parts = urlsplit(issuer)
     root = urlunsplit((parts.scheme, parts.netloc, "", "", ""))
     path = parts.path.rstrip("/")
     for url in (

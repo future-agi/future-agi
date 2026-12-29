@@ -512,22 +512,23 @@ func TestEventsModeEmittedBeforeDrain(t *testing.T) {
 	pod := e.pod(t, auth.NewUsageEmitter(e.rdb, nil, e.log, 1000), storageCfg())
 	postTrajOTLP(t, pod, trajTestOID, trajTestPID, billingTrace(t, 0xa0, 0x01, withQuestion("q"), "r", nil))
 	before := e.stream(t)
-	if len(before) != 1 || before[0].Values["event_type"] != "tracing_event" || before[0].Values["amount"] != "2" {
-		t.Fatalf("want one tracing_event of 2 units before the drain, got %v", before)
+	if len(before) != 2 || before[0].Values["event_type"] != "tracing_event" || before[0].Values["amount"] != "1" ||
+		before[1].Values["event_type"] != "tracing_event" || before[1].Values["amount"] != "1" {
+		t.Fatalf("want a tracing_event for the span and one for the trace before the drain, got %v", before)
 	}
 	// dev's events-mode properties: the traces and source fields plus the
 	// accepted body size as byte telemetry (payload_bytes == raw_bytes).
 	var props map[string]any
 	if s, _ := before[0].Values["properties"].(string); json.Unmarshal([]byte(s), &props) != nil ||
-		props["traces"] != float64(2) || props["source"] != "fi-collector" {
+		props["traces"] != float64(1) || props["source"] != "fi-collector" {
 		t.Fatalf("events properties changed: %v", before[0].Values["properties"])
 	}
 	if pb, _ := props["payload_bytes"].(float64); pb <= 0 || props["raw_bytes"] != props["payload_bytes"] {
 		t.Fatalf("events byte telemetry changed: %v", before[0].Values["properties"])
 	}
 	pod.drainNow(context.Background())
-	if after := e.stream(t); len(after) != 1 {
-		t.Fatalf("the drain emitted %d more events", len(after)-1)
+	if after := e.stream(t); len(after) != 2 {
+		t.Fatalf("the drain emitted %d more events", len(after)-2)
 	}
 	if e.seenFields(t) == 0 {
 		t.Fatal("events-mode items must be recorded after the items insert")
@@ -535,7 +536,7 @@ func TestEventsModeEmittedBeforeDrain(t *testing.T) {
 }
 
 // TestEventsModeStreamIdenticalAcrossTrajectoryFlags: for an events-mode
-// org the usage:events entry (all fields but the timestamp) is the same
+// org the usage:events entries (all fields but the timestamp) are the same
 // under every trajectory configuration as with the feature off.
 func TestEventsModeStreamIdenticalAcrossTrajectoryFlags(t *testing.T) {
 	e := newBillingEnv(t)
@@ -549,12 +550,15 @@ func TestEventsModeStreamIdenticalAcrossTrajectoryFlags(t *testing.T) {
 		postTrajOTLP(t, srv, trajTestOID, trajTestPID, body)
 		srv.drainNow(context.Background())
 		entries := e.stream(t)
-		if len(entries) != 1 {
-			t.Fatalf("events %d, want 1", len(entries))
+		if len(entries) != 2 {
+			t.Fatalf("events %d, want one for the span and one for the trace", len(entries))
 		}
-		v := entries[0].Values
-		delete(v, "timestamp")
-		b, _ := json.Marshal(v)
+		var all []map[string]any
+		for _, m := range entries {
+			delete(m.Values, "timestamp")
+			all = append(all, m.Values)
+		}
+		b, _ := json.Marshal(all)
 		return string(b)
 	}
 	usage := auth.NewUsageEmitter(e.rdb, nil, e.log, 1000)
@@ -585,24 +589,24 @@ func TestEventsModeStreamIdenticalAcrossTrajectoryFlags(t *testing.T) {
 	}
 }
 
-// TestChunk2ItemsOfSameTraceAreNotCreditedLater: a second export chunk of
-// trace T carries T's event_id, which the consumer drops, so the new items
-// it stored were never billed. They must not be recorded: a later trace
-// that sends them writes and bills them again. Before the fix they were
-// recorded under T's token and credited to the later trace. Chunk 1 claims
-// T's event_id whatever it stored: items, nothing extractable (dev's path),
+// TestItemsOfAResentChunkAreNotCreditedLater: a chunk sent again (the same
+// spans) carries the first one's event_id, which the consumer drops, so new
+// items it stored were never billed. They must not be recorded: a later trace
+// that sends them writes and bills them again. Another chunk of the same trace
+// has its own event, so its items are billed and credited later. Chunk 1 claims
+// its event_id whatever it stored: items, nothing extractable (dev's path),
 // or nothing because its items insert failed. The claims do not depend on
 // the seen store sharing Redis: with seen_redis off (pod-local seen store)
 // the same holds, and a billed chunk's items are still credited later on the
 // pod. Before claims were decoupled from the seen store, seen_redis off
 // recorded every item as unbilled and the control case reused nothing.
-func TestChunk2ItemsOfSameTraceAreNotCreditedLater(t *testing.T) {
+func TestItemsOfAResentChunkAreNotCreditedLater(t *testing.T) {
 	big := "Chunk two question " + strings.Repeat("c", 2000)
 	noContent := func(sp ptrace.Span) {
 		sp.Attributes().Remove("input.value")
 		sp.Attributes().Remove("output.value")
 	}
-	run := func(t *testing.T, seenRedis string, chunk2Trace byte, chunk1 string) (chunk2, later streamProps) {
+	run := func(t *testing.T, seenRedis string, chunk2Trace, chunk2Span byte, chunk1 string) (chunk2, later streamProps) {
 		e := newBillingEnv(t)
 		var seen *trajectory.SeenStore
 		if seenRedis == trajectory.SeenRedisOff {
@@ -632,7 +636,7 @@ func TestChunk2ItemsOfSameTraceAreNotCreditedLater(t *testing.T) {
 			e.clock.Advance(trajectory.DefaultBreakerHold + time.Second)
 		}
 		h2 := append(append([]map[string]any{}, h...), map[string]any{"role": "user", "content": big})
-		postTrajOTLP(t, pod, trajTestOID, trajTestPID, billingTrace(t, chunk2Trace, 0x02, h2, "r2", nil))
+		postTrajOTLP(t, pod, trajTestOID, trajTestPID, billingTrace(t, chunk2Trace, chunk2Span, h2, "r2", nil))
 		pod.drainNow(context.Background())
 		h3 := append(append([]map[string]any{}, h2...), map[string]any{"role": "user", "content": "later"})
 		postTrajOTLP(t, pod, trajTestOID, trajTestPID, billingTrace(t, 0xc9, 0x01, h3, "r3", nil))
@@ -654,19 +658,21 @@ func TestChunk2ItemsOfSameTraceAreNotCreditedLater(t *testing.T) {
 	for _, seenRedis := range []string{trajectory.SeenRedisOn, trajectory.SeenRedisOff} {
 		t.Run("seen_redis "+seenRedis, func(t *testing.T) {
 			for _, chunk1 := range []string{"items", "no content", "items insert failed"} {
-				t.Run("same trace, chunk 1 "+chunk1, func(t *testing.T) {
-					_, later := run(t, seenRedis, 0xc0, chunk1)
+				t.Run("same spans, chunk 1 "+chunk1, func(t *testing.T) {
+					_, later := run(t, seenRedis, 0xc0, 0x01, chunk1)
 					if later.NewItemBytes < int64(len(big)) {
 						t.Fatalf("the later trace must write and bill chunk 2's item again: new_item_bytes %d < %d", later.NewItemBytes, len(big))
 					}
 				})
 			}
-			t.Run("control: chunk 2 its own trace", func(t *testing.T) {
-				_, later := run(t, seenRedis, 0xc1, "items")
-				if later.NewItemBytes >= int64(len(big)) {
-					t.Fatalf("a billed chunk's items are credited later: new_item_bytes %d", later.NewItemBytes)
-				}
-			})
+			for name, trace := range map[string]byte{"another chunk of the trace": 0xc0, "its own trace": 0xc1} {
+				t.Run("billed: chunk 2 is "+name, func(t *testing.T) {
+					_, later := run(t, seenRedis, trace, 0x02, "items")
+					if later.NewItemBytes >= int64(len(big)) {
+						t.Fatalf("a billed chunk's items are credited later: new_item_bytes %d", later.NewItemBytes)
+					}
+				})
+			}
 		})
 	}
 }
@@ -722,7 +728,7 @@ func TestOverRedisBudgetKeepsClaimsAndPodLocalReuse(t *testing.T) {
 // TestUsageStatsCountJobs: while the store is active the /healthz ingest
 // section reports the usage queue and what the usage jobs did: events
 // written, events not written (their items stay unrecorded) and events whose
-// event_id was already claimed (a later chunk of the same trace). A dormant
+// event_id was already claimed (the same chunk sent again). A dormant
 // collector's section is unchanged.
 func TestUsageStatsCountJobs(t *testing.T) {
 	e := newBillingEnv(t)
@@ -731,7 +737,7 @@ func TestUsageStatsCountJobs(t *testing.T) {
 	postTrajOTLP(t, pod, trajTestOID, trajTestPID, billingTrace(t, 0xe0, 0x01, h, "r1", nil))
 	pod.drainNow(context.Background())
 	h2 := append(append([]map[string]any{}, h...), map[string]any{"role": "user", "content": "chunk two"})
-	postTrajOTLP(t, pod, trajTestOID, trajTestPID, billingTrace(t, 0xe0, 0x02, h2, "r2", nil))
+	postTrajOTLP(t, pod, trajTestOID, trajTestPID, billingTrace(t, 0xe0, 0x01, h2, "r2", nil))
 	pod.drainNow(context.Background())
 	if dormant := e.pod(t, &recordingTrajUsage{}, trajectory.Config{}.Normalize()); dormant.IngestStats().Usage != nil {
 		t.Fatal("a dormant collector's /healthz must not carry the usage section")
@@ -801,8 +807,8 @@ func TestDeferredDrainClaimedWriteFailureReportedAsLoss(t *testing.T) {
 }
 
 // TestRecordingUsageHonoursClaims: the shared test emitter answers claims as
-// the real one does, so tests built on it see a later chunk of a trace as
-// not first and its items as unrecorded.
+// the real one does, so tests built on it see a chunk sent again as not first
+// and its items as unrecorded.
 func TestRecordingUsageHonoursClaims(t *testing.T) {
 	e := newBillingEnv(t)
 	u := &recordingTrajUsage{}
@@ -812,7 +818,7 @@ func TestRecordingUsageHonoursClaims(t *testing.T) {
 	pod.drainNow(context.Background())
 	before := e.seenFields(t)
 	h2 := append(append([]map[string]any{}, h...), map[string]any{"role": "user", "content": "chunk two " + strings.Repeat("z", 500)})
-	postTrajOTLP(t, pod, trajTestOID, trajTestPID, billingTrace(t, 0xe8, 0x02, h2, "r2", nil))
+	postTrajOTLP(t, pod, trajTestOID, trajTestPID, billingTrace(t, 0xe8, 0x01, h2, "r2", nil))
 	pod.drainNow(context.Background())
 	u.mu.Lock()
 	first := append([]bool(nil), u.first...)
@@ -821,7 +827,7 @@ func TestRecordingUsageHonoursClaims(t *testing.T) {
 		t.Fatalf("first per event %v, want [true false]", first)
 	}
 	if after := e.seenFields(t); after != before {
-		t.Fatalf("a not-first chunk recorded %d items", after-before)
+		t.Fatalf("a not-first request recorded %d items", after-before)
 	}
 }
 
@@ -948,6 +954,7 @@ func (u *payloadUsage) EmitIngestion(_ string, _, _ int, b int64, _ string) {
 func TestRawBytesMeasuredAfterNormalizationEqualsDev(t *testing.T) {
 	e := newBillingEnv(t)
 	body := billingTrace(t, 0xf0, 0x01, withQuestion("q"), "r", func(sp ptrace.Span) {
+		sp.Attributes().PutStr("fi.normalization.profile", "test")
 		ev := sp.Events().AppendEmpty()
 		ev.SetName("note")
 		ev.Attributes().PutStr("custom.dropped_by_normalization", strings.Repeat("z", 800))
@@ -985,7 +992,7 @@ func TestDefaultConfigNeverBillsDedupedStorage(t *testing.T) {
 }
 
 // TestServerClaimsIsolatedByOrgSameTraceID verifies that two organisations
-// sending the same client-chosen trace id produce distinct event_ids and
+// sending the same client-chosen trace and span ids produce distinct event_ids and
 // distinct Redis billed claims, and neither organisation's duplicate affects
 // the other.
 func TestServerClaimsIsolatedByOrgSameTraceID(t *testing.T) {
@@ -998,7 +1005,7 @@ func TestServerClaimsIsolatedByOrgSameTraceID(t *testing.T) {
 	)
 	pod := e.pod(t, auth.NewUsageEmitter(e.rdb, nil, e.log, 1000), storageCfg())
 	postTrajOTLP(t, pod, orgA, pidA, billingTrace(t, 0xaa, 0x01, billingHistory(), "reply A", nil))
-	postTrajOTLP(t, pod, orgB, pidB, billingTrace(t, 0xaa, 0x02, billingHistory(), "reply B", nil))
+	postTrajOTLP(t, pod, orgB, pidB, billingTrace(t, 0xaa, 0x01, billingHistory(), "reply B", nil))
 	pod.drainNow(context.Background())
 
 	entries := e.stream(t)

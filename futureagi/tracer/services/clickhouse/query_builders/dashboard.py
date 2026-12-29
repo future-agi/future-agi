@@ -21,6 +21,7 @@ from collections.abc import Mapping
 from datetime import UTC, date, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 from uuid import UUID
+from zoneinfo import ZoneInfo
 
 from django.conf import settings
 
@@ -50,11 +51,15 @@ from tracer.services.clickhouse.query_builders.base import (
 from tracer.services.clickhouse.query_builders.expressions import (
     annotation_numeric_value_expr,
     nullable_score_project_expr,
+    period_aggregate_group_by,
+    period_aggregate_select,
+    prompt_version_label_expr,
 )
 from tracer.services.clickhouse.query_builders.filters import (
     BooleanMetaFilterShapeError,
     ClickHouseFilterBuilder,
     boolean_meta_presence_condition,
+    build_null_test_predicate,
     resolve_annotation_label_output_type,
     resolve_boolean_meta_value,
     resolve_eval_filter_metadata,
@@ -64,6 +69,7 @@ from tracer.services.clickhouse.query_builders.latest_filter_predicates import (
     _validate_attribute_key,
     compile_span_attribute_row_predicate,
 )
+from tracer.services.clickhouse.query_builders.ttft import TTFT_FILTER_EXPRESSION
 from tracer.services.clickhouse.trace_project_scope import (
     latest_live_project_traces_sql,
 )
@@ -205,6 +211,9 @@ _AGENT_TALK_PERCENTAGE_ROOT_EXPR = (
     ]
 )
 
+# Derived numeric metrics that use NULL, not the empty string, for "no value".
+_NULL_ABSENT_METRICS = frozenset({"agent_talk_percentage", "time_to_first_token"})
+
 SYSTEM_METRICS: dict[str, tuple[str, str]] = {
     "project": ("spans", "project_id"),
     "latency": ("spans", "latency_ms"),
@@ -222,10 +231,8 @@ SYSTEM_METRICS: dict[str, tuple[str, str]] = {
         f"if(isFinite({_AGENT_TALK_PERCENTAGE_ROOT_EXPR}), "
         f"{_AGENT_TALK_PERCENTAGE_ROOT_EXPR}, null)",
     ),
-    "time_to_first_token": (
-        "spans",
-        "span_attr_num['gen_ai.server.time_to_first_token']",
-    ),
+    # NULL when the span carries no TTFT; seconds-unit spans read in ms.
+    "time_to_first_token": ("spans", TTFT_FILTER_EXPRESSION),
     "cost": ("spans", "cost"),
     "session_count": (
         "spans",
@@ -565,6 +572,40 @@ PRESET_RANGES: dict[str, timedelta | None] = {
     "12M": timedelta(days=365),
 }
 
+# Presets that cover a calendar day rather than a rolling span.
+CALENDAR_PRESETS: tuple[str, ...] = ("today", "yesterday")
+
+
+def calendar_preset_day(
+    preset: str, tz_name: str | None, now: datetime
+) -> tuple[datetime, datetime]:
+    """Return UTC bounds of the whole local day ``today``/``yesterday`` names.
+
+    ``tz_name`` is an IANA zone; ``None`` keeps UTC days. The day ends 1 µs
+    before the next local midnight, so a DST day spans 23 h or 25 h.
+    """
+    local_now = now.astimezone(ZoneInfo(tz_name or "UTC"))
+    day_start = local_now.replace(hour=0, minute=0, second=0, microsecond=0, fold=0)
+    if preset != "today":
+        day_start -= timedelta(days=1)
+    next_start = day_start + timedelta(days=1)
+    return (
+        day_start.astimezone(UTC),
+        next_start.astimezone(UTC) - timedelta(microseconds=1),
+    )
+
+
+def resolve_calendar_preset(
+    preset: str, tz_name: str | None, now: datetime
+) -> tuple[datetime, datetime]:
+    """Return UTC bounds of ``today``/``yesterday`` as a local day in ``tz_name``.
+
+    Today ends at ``now``; yesterday is the whole local day before it.
+    """
+    start, end = calendar_preset_day(preset, tz_name, now)
+    return (start, now) if preset == "today" else (start, end)
+
+
 GRANULARITY_TO_CH: dict[str, str] = {
     "minute": "toStartOfMinute",
     "hour": "toStartOfHour",
@@ -870,6 +911,11 @@ class DashboardQueryBuilder:
     # physical-window provenance explicitly.
     _latest_state_spans_required: bool = False
 
+    # Adds one whole-window row per series (``is_period_aggregate = 1``) to the
+    # bucketed metric statements; ``format_results`` publishes it as the
+    # series' ``aggregate_value``.
+    include_period_aggregate: bool = False
+
     _DIRECT_USER_METRIC_EXPRESSIONS = {
         # Preserve the dictionary path's missing-label fallback: a live span
         # with an unresolved curated row still counts by its stable user UUID.
@@ -1008,14 +1054,8 @@ class DashboardQueryBuilder:
         if custom_start and custom_end:
             return _parse_dt(custom_start), _parse_dt(custom_end)
 
-        if preset == "today":
-            return now.replace(hour=0, minute=0, second=0, microsecond=0), now
-        if preset == "yesterday":
-            yesterday = now - timedelta(days=1)
-            return (
-                yesterday.replace(hour=0, minute=0, second=0, microsecond=0),
-                yesterday.replace(hour=23, minute=59, second=59, microsecond=999999),
-            )
+        if preset in CALENDAR_PRESETS:
+            return resolve_calendar_preset(preset, tr.get("timezone"), now)
 
         delta = PRESET_RANGES.get(preset)
         if delta:
@@ -1027,6 +1067,14 @@ class DashboardQueryBuilder:
     # ------------------------------------------------------------------
     # Single-metric query
     # ------------------------------------------------------------------
+
+    def _time_bucket_select(self, bucket_fn: str, column: str) -> str:
+        return f"{bucket_fn}({column}) AS time_bucket" + period_aggregate_select(
+            self.include_period_aggregate
+        )
+
+    def _group_by(self, columns: list[str]) -> str:
+        return period_aggregate_group_by(columns, self.include_period_aggregate)
 
     def build_metric_query(self, metric: dict) -> tuple[str, dict]:
         """Build ClickHouse SQL for a single metric.
@@ -1953,6 +2001,31 @@ class DashboardQueryBuilder:
             return self._qualify_span_expression(expression, alias)
         return expression
 
+    def _system_metric_presence_predicate(
+        self,
+        metric_name: str,
+        expression: str,
+        op: str,
+        *,
+        is_string: bool,
+    ) -> str:
+        """is_set / is_not_set on a system metric already resolved to SQL.
+
+        Numeric metrics get a null test. On CH25 ``spans`` the latency, token
+        and cost columns are non-Nullable ``DEFAULT 0``, so there the test is
+        constant: every span is set and none is not set.
+        """
+        if metric_name == "environment":
+            if op == "is_set":
+                return f"({expression} != '' AND {expression} != 'default')"
+            return f"({expression} = '' OR {expression} = 'default')"
+        if is_string:
+            return f"{expression} {FILTER_OPERATORS[op]}"
+        return (
+            build_null_test_predicate(expression, _PRESENCE_FILTER_OP_ALIAS[op])
+            or "0 = 1"
+        )
+
     def _breakdown_column_expression(self, breakdown_name: str) -> str | None:
         if (
             self._direct_end_users_available
@@ -1991,10 +2064,7 @@ class DashboardQueryBuilder:
         buckets = (
             math.ceil((end - start).total_seconds() / seconds[self.granularity]) + 2
         )
-        include_period_aggregate = bool(
-            getattr(self, "include_period_aggregate", False)
-        )
-        row_bound = (buckets + int(include_period_aggregate)) * (
+        row_bound = (buckets + int(self.include_period_aggregate)) * (
             int(group_by["limit"]) + 1
         )
         max_result_rows = int(
@@ -2036,9 +2106,7 @@ class DashboardQueryBuilder:
             params=params,
             limit=int(group_by["limit"]),
             max_rows=self._group_by_row_bound(),
-            include_period_aggregate=bool(
-                getattr(self, "include_period_aggregate", False)
-            ),
+            include_period_aggregate=self.include_period_aggregate,
         )
         return str(sql), dict(bound_params)
 
@@ -2085,7 +2153,7 @@ class DashboardQueryBuilder:
         if metric_name in _RATE_INDICATOR_METRICS:
             agg_expr = rescale_rate_to_percent(agg_expr, aggregation)
 
-        select_parts = [f"{bucket_fn}(start_time) AS time_bucket"]
+        select_parts = [self._time_bucket_select(bucket_fn, "start_time")]
         group_parts = ["time_bucket"]
         order_parts = ["time_bucket"]
 
@@ -2096,9 +2164,9 @@ class DashboardQueryBuilder:
         )
         if metric_name == "latency":
             where_clauses.append("(parent_span_id IS NULL OR parent_span_id = '')")
-        elif metric_name == "agent_talk_percentage":
-            # count() ignores its operand: restrict this metric's population
-            # to finite canonical conversation-root values, including zero.
+        elif metric_name in _NULL_ABSENT_METRICS:
+            # count() ignores its operand: restrict the population to spans
+            # that carry a value, including zero.
             where_clauses.append(f"isNotNull({col_expr})")
 
         spans_flat = self._spans_source(
@@ -2202,19 +2270,19 @@ class DashboardQueryBuilder:
                 )
                 join_str = "\n".join(join_clauses)
                 query = (
-                    f"SELECT {bucket_fn}(s.start_time) AS time_bucket,\n"
+                    f"SELECT {self._time_bucket_select(bucket_fn, 's.start_time')},\n"
                     f"       {bd_select},\n"
                     f"       {agg_with_alias} AS value\n"
                     f"FROM {spans_joined}\n"
                     f"{join_str}\n"
                     f"WHERE {where_str}\n"
-                    f"GROUP BY time_bucket, breakdown_value\n"
+                    f"{self._group_by(['time_bucket', 'breakdown_value'])}\n"
                     f"ORDER BY time_bucket, breakdown_value"
                 )
             else:
                 flat_where = [*all_where, *flat_presence_predicates]
                 select_parts_with_bd = [
-                    f"{bucket_fn}(start_time) AS time_bucket",
+                    self._time_bucket_select(bucket_fn, "start_time"),
                     bd_select,
                     f"{agg_expr} AS value",
                 ]
@@ -2222,7 +2290,7 @@ class DashboardQueryBuilder:
                     f"SELECT {', '.join(select_parts_with_bd)}\n"
                     f"FROM {spans_flat}\n"
                     f"WHERE {' AND '.join(flat_where)}\n"
-                    f"GROUP BY time_bucket, breakdown_value\n"
+                    f"{self._group_by(['time_bucket', 'breakdown_value'])}\n"
                     f"ORDER BY time_bucket, breakdown_value"
                 )
         else:
@@ -2231,7 +2299,7 @@ class DashboardQueryBuilder:
                 f"SELECT {', '.join(select_parts)}\n"
                 f"FROM {spans_flat}\n"
                 f"WHERE {' AND '.join(flat_where)}\n"
-                f"GROUP BY {', '.join(group_parts)}\n"
+                f"{self._group_by(group_parts)}\n"
                 f"ORDER BY {', '.join(order_parts)}"
             )
         return query, params
@@ -2510,6 +2578,9 @@ class DashboardQueryBuilder:
                 )
             agg_expr = AGGREGATIONS.get(aggregation, "avg({col})").format(col=col_expr)
 
+        # No whole-window row: evals are elected once per bucket (LIMIT 1 BY
+        # bucket), so a grouping set over them is not the window value.
+        # TODO: elect evals over the whole window to publish aggregate_value.
         select_parts = [f"{bucket_fn}(e.created_at) AS time_bucket"]
         group_parts = ["time_bucket"]
         order_parts = ["time_bucket"]
@@ -2584,41 +2655,18 @@ class DashboardQueryBuilder:
 
             elif bd_name in SYSTEM_METRICS:
                 need_spans_join = True
-                span_expr = self._system_metric_expression(bd_name, alias="s")
-                bd_expr = f"if(ifNull(s.trace_id, '') = '', '(not set)', toString({span_expr}))"
-
-            elif bd_name in (
-                "model",
-                "status",
-                "service_name",
-                "span_kind",
-                "provider",
-                "session",
-                "user",
-                "tag",
-                "prompt_name",
-                "prompt_version",
-                "prompt_label",
-            ):
-                need_spans_join = True
-                # Map common names to spans columns
-                _span_col_map = {
-                    "model": "model",
-                    "status": "status",
-                    "service_name": "service_name",
-                    "span_kind": "observation_type",
-                    "provider": "provider",
-                    "session": "trace_session_id",
-                    "user": "end_user_id",
-                    "tag": "tags",
-                    "prompt_name": "prompt_name",
-                    "prompt_version": "prompt_version",
-                    "prompt_label": "prompt_label",
-                }
-                scol = _span_col_map.get(bd_name, bd_name)
-                bd_expr = (
-                    f"if(ifNull(s.trace_id, '') = '', '(not set)', toString(s.{scol}))"
+                # The tag map entry is an arrayJoin, which would fan out eval rows.
+                label_expr = (
+                    None
+                    if bd_name == "tag"
+                    else self._breakdown_column_expression(bd_name)
                 )
+                span_expr = (
+                    self._qualify_span_expression(label_expr, "s")
+                    if label_expr is not None
+                    else self._system_metric_expression(bd_name, alias="s")
+                )
+                bd_expr = f"if(ifNull(s.trace_id, '') = '', '(not set)', toString({span_expr}))"
 
             elif bd_type == "eval_metric":
                 ev_tid = bd.get("config_id") or bd.get("label_id") or bd_name
@@ -2740,7 +2788,10 @@ class DashboardQueryBuilder:
                 raise InvalidMetricCombinationError(
                     f"Unsupported eval dashboard filter operation: {op}"
                 )
-            if is_presence and f_type != "eval_metric":
+            if is_presence and not (
+                f_type == "eval_metric"
+                or (f_type == "system_metric" and f_name.lower() in SYSTEM_METRICS)
+            ):
                 # Legacy no-value span filters have no scalar operand. The
                 # canonical attribute and presence adapters ran above.
                 continue
@@ -2755,7 +2806,17 @@ class DashboardQueryBuilder:
                     if string_expression is not None
                     else self._system_metric_expression(metric_key, alias="s")
                 )
-                if is_range:
+                if is_presence:
+                    filter_on_span = True
+                    where_parts.append(
+                        self._system_metric_presence_predicate(
+                            metric_key,
+                            span_expr,
+                            op,
+                            is_string=string_expression is not None,
+                        )
+                    )
+                elif is_range:
                     filter_on_span = True
                     lo_key = f"_evf_{i}_lo"
                     hi_key = f"_evf_{i}_hi"
@@ -3079,7 +3140,7 @@ class DashboardQueryBuilder:
             col_expr = annotation_numeric_value_expr(alias="a", nullable=True)
             agg_expr = AGGREGATIONS.get(aggregation, "avg({col})").format(col=col_expr)
 
-        select_parts = [f"{bucket_fn}(a.created_at) AS time_bucket"]
+        select_parts = [self._time_bucket_select(bucket_fn, "a.created_at")]
         group_parts = ["time_bucket"]
         order_parts = ["time_bucket"]
         select_parts.append(f"{agg_expr} AS value")
@@ -3363,16 +3424,27 @@ class DashboardQueryBuilder:
                     expression = f"s.{attribute_map}[%({key_param})s]"
                     is_string_filter = attribute_type not in ("number", "boolean")
 
-                if (
-                    filter_type == "system_metric"
-                    and filter_name.lower() == "environment"
-                    and operation in ("is_set", "is_not_set")
+                if filter_type == "system_metric" and operation in (
+                    "is_set",
+                    "is_not_set",
                 ):
                     span_predicates.append(
-                        f"({expression} != '' AND {expression} != 'default')"
-                        if operation == "is_set"
-                        else f"({expression} = '' OR {expression} = 'default')"
+                        self._system_metric_presence_predicate(
+                            metric_key,
+                            expression,
+                            operation,
+                            is_string=is_string_filter,
+                        )
                     )
+                    continue
+
+                if (
+                    filter_type == "system_metric"
+                    and filter_name.lower() in _NULL_ABSENT_METRICS
+                    and operation in ("is_set", "is_not_set")
+                ):
+                    null_test = "IS NOT NULL" if operation == "is_set" else "IS NULL"
+                    span_predicates.append(f"{expression} {null_test}")
                     continue
 
                 if operation in (
@@ -3463,7 +3535,7 @@ class DashboardQueryBuilder:
             f"FROM model_hub_score AS a FINAL\n"
             f"{' '.join(join for join in joins if join)}\n"
             f"WHERE {' AND '.join(where_parts)}\n"
-            f"GROUP BY {', '.join(group_parts)}\n"
+            f"{self._group_by(group_parts)}\n"
             f"ORDER BY {', '.join(order_parts)}"
         )
         return query, params
@@ -3513,7 +3585,7 @@ class DashboardQueryBuilder:
 
         agg_expr = AGGREGATIONS.get(aggregation, "avg({col})").format(col=col_expr)
 
-        select_parts = [f"{bucket_fn}(start_time) AS time_bucket"]
+        select_parts = [self._time_bucket_select(bucket_fn, "start_time")]
         group_parts = ["time_bucket"]
         order_parts = ["time_bucket"]
 
@@ -3602,7 +3674,7 @@ class DashboardQueryBuilder:
             f"SELECT {', '.join(select_parts)}\n"
             f"FROM {spans_flat}\n"
             f"WHERE {' AND '.join(all_where)}\n"
-            f"GROUP BY {', '.join(group_parts)}\n"
+            f"{self._group_by(group_parts)}\n"
             f"ORDER BY {', '.join(order_parts)}"
         )
         return query, params
@@ -3766,6 +3838,16 @@ class DashboardQueryBuilder:
         project_ids = [str(project) for project in self.project_ids if project]
         active_memo: dict[Any, Any] = memo if memo is not None else {}
         gated_results: list[tuple[dict, list[dict]]] = []
+        # Per metric: its slot lookups and parsed rows, or None when it holds
+        # no URL row. Collected first so the lookups can split one walk budget.
+        plans: list[
+            tuple[
+                dict[tuple[int, str, str], list[str]],
+                list[tuple[dict, bool, list[str] | None]],
+                bool,
+            ]
+            | None
+        ] = []
 
         for metric_info, rows in metric_results:
             if not any(
@@ -3773,7 +3855,7 @@ class DashboardQueryBuilder:
                 and value_holds_a_url(row.get("breakdown_value"))
                 for row in rows
             ):
-                gated_results.append((metric_info, rows))
+                plans.append(None)
                 continue
 
             metric_type = self._metric_type_for_info(metric_info)
@@ -3806,7 +3888,27 @@ class DashboardQueryBuilder:
                     else:
                         row_checkable = False
                 parsed_rows.append((row, True, parts if row_checkable else None))
+            plans.append((needed, parsed_rows, widen_on_miss))
 
+        from tracer.services.clickhouse.filter_value_reads import (
+            system_metric_url_source_spec,
+        )
+
+        # Only the slots that run a lookup share the walk budget.
+        lookup_count = sum(
+            1
+            for plan in plans
+            if plan is not None
+            for _slot_idx, slot_kind, slot_key in plan[0]
+            if slot_kind != "system_metric"
+            or system_metric_url_source_spec(slot_key) is not None
+        )
+        lookup_index = 0
+        for (metric_info, rows), plan in zip(metric_results, plans, strict=True):
+            if plan is None:
+                gated_results.append((metric_info, rows))
+                continue
+            needed, parsed_rows, widen_on_miss = plan
             served_by_slot: dict[int, frozenset[str]] = {}
             lookup_errored = False
             for (slot_idx, slot_kind, slot_key), candidates in needed.items():
@@ -3820,10 +3922,6 @@ class DashboardQueryBuilder:
                     value_sql = "toString(tags)"
                     held_sql = "tags != '' AND tags != '[]'"
                 else:
-                    from tracer.services.clickhouse.filter_value_reads import (
-                        system_metric_url_source_spec,
-                    )
-
                     spec = system_metric_url_source_spec(slot_key)
                     if spec is None:
                         continue
@@ -3843,7 +3941,11 @@ class DashboardQueryBuilder:
                     deadline=deadline,
                     trace_execute=trace_execute,
                     memo=active_memo,
+                    slice_window=True,
+                    lookup_index=lookup_index,
+                    lookup_count=lookup_count,
                 )
+                lookup_index += 1
                 served_by_slot[slot_idx] = verdicts.served
                 lookup_errored = lookup_errored or verdicts.errored
 
@@ -3964,6 +4066,10 @@ class DashboardQueryBuilder:
             # Group rows by breakdown value if present
             # Use a dict of {iso_timestamp: value} for easy merging
             series_data: dict[str, dict[str, Any]] = {}
+            # Whole-window values, only from rows the statement marked as such.
+            has_period_aggregate = any(row.get("is_period_aggregate") for row in rows)
+            period_values: dict[str, Any] = {}
+            period_sources: dict[str, set[str]] = {}
             for row in rows:
                 raw_breakdown = row.get("breakdown_value", "total")
                 if user_breakdown_indices and _is_missing_user_breakdown(
@@ -3996,6 +4102,12 @@ class DashboardQueryBuilder:
                         breakdown_key = project_name_map.get(
                             breakdown_key, breakdown_key
                         )
+                if row.get("is_period_aggregate"):
+                    period_values[breakdown_key] = _finite_rounded(row.get("value"))
+                    period_sources.setdefault(breakdown_key, set()).add(
+                        str(raw_breakdown)
+                    )
+                    continue
                 if breakdown_key not in series_data:
                     series_data[breakdown_key] = {}
                 ts = row.get("time_bucket", "")
@@ -4014,19 +4126,36 @@ class DashboardQueryBuilder:
 
             if not series_data:
                 series_data["total"] = {}
+            # Exact window values are not additive: a label shared by several
+            # raw breakdown values keeps the bucket fallback instead.
+            for name, sources in period_sources.items():
+                if len(sources) > 1:
+                    period_values.pop(name, None)
 
             if self.group_by:
                 from tracer.services.dashboard_group_by import group_by_series_label
 
                 # SQL already bounded and reaggregated Other. A second cap
                 # would silently discard that bucket (or one of the top values).
-                series_data = {
-                    group_by_series_label(name): data
-                    for name, data in series_data.items()
+                # SQL rows arrive by name, so rank here with Other last.
+                period_values = {
+                    group_by_series_label(name): value
+                    for name, value in period_values.items()
                 }
+                series_data = rank_series(
+                    {
+                        group_by_series_label(name): data
+                        for name, data in series_data.items()
+                    },
+                    period_values=period_values if has_period_aggregate else None,
+                    last="other",
+                )
                 series_total = len(series_data)
             else:
-                series_data, series_total = rank_and_cap_series(series_data)
+                series_data, series_total = rank_and_cap_series(
+                    series_data,
+                    period_values=period_values if has_period_aggregate else None,
+                )
 
             # Preserve the ranked order from ``series_data``.
             series = []
@@ -4041,7 +4170,10 @@ class DashboardQueryBuilder:
                             else None,
                         }
                     )
-                series.append({"name": name, "data": filled})
+                formatted_series: dict[str, Any] = {"name": name, "data": filled}
+                if has_period_aggregate and name in period_values:
+                    formatted_series["aggregate_value"] = period_values[name]
+                series.append(formatted_series)
 
             formatted_metric = {
                 "id": metric_info.get("id", ""),
@@ -4143,7 +4275,7 @@ class DashboardQueryBuilder:
         ),
         "user_id_type": "dictGetOrDefault('end_users_dict', 'user_id_type', end_user_id, '')",
         "prompt_name": "dictGetOrDefault('prompt_dict', 'prompt_name', ifNull(prompt_version_id, toUUID('00000000-0000-0000-0000-000000000000')), '')",
-        "prompt_version": "concat(dictGetOrDefault('prompt_dict', 'prompt_name', ifNull(prompt_version_id, toUUID('00000000-0000-0000-0000-000000000000')), ''), ' v', dictGetOrDefault('prompt_dict', 'template_version', ifNull(prompt_version_id, toUUID('00000000-0000-0000-0000-000000000000')), ''))",
+        "prompt_version": prompt_version_label_expr("prompt_version_id"),
         "prompt_label": "dictGetOrDefault('prompt_label_dict', 'name', ifNull(prompt_label_id, toUUID('00000000-0000-0000-0000-000000000000')), '')",
         "tag": "arrayJoin(JSONExtract(tags, 'Array(String)'))",
     }
@@ -4168,7 +4300,7 @@ class DashboardQueryBuilder:
         "user": "dictGetOrDefault('end_users_dict', 'user_id', end_user_id, toString(end_user_id))",
         "user_id_type": "dictGetOrDefault('end_users_dict', 'user_id_type', end_user_id, '')",
         "prompt_name": "dictGetOrDefault('prompt_dict', 'prompt_name', ifNull(prompt_version_id, toUUID('00000000-0000-0000-0000-000000000000')), '')",
-        "prompt_version": "concat(dictGetOrDefault('prompt_dict', 'prompt_name', ifNull(prompt_version_id, toUUID('00000000-0000-0000-0000-000000000000')), ''), ' v', dictGetOrDefault('prompt_dict', 'template_version', ifNull(prompt_version_id, toUUID('00000000-0000-0000-0000-000000000000')), ''))",
+        "prompt_version": prompt_version_label_expr("prompt_version_id"),
         "prompt_label": "dictGetOrDefault('prompt_label_dict', 'name', ifNull(prompt_label_id, toUUID('00000000-0000-0000-0000-000000000000')), '')",
         "tag": "arrayJoin(JSONExtract(tags, 'Array(String)'))",
     }
@@ -4638,23 +4770,16 @@ class DashboardQueryBuilder:
                     logger.warning("Skipping unknown filter metric: %s", f_name)
                     continue
 
-                # This derived numeric value represents absence with NULL,
-                # not the empty string used by legacy system dimensions.
-                if f_name == "agent_talk_percentage" and op in ("is_set", "is_not_set"):
-                    null_test = "IS NOT NULL" if op == "is_set" else "IS NULL"
-                    clauses.append(f"{col} {null_test}")
-                    continue
-
-                if f_name == "environment" and op in ("is_set", "is_not_set"):
+                if op in ("is_set", "is_not_set"):
                     clauses.append(
-                        f"({col} != '' AND {col} != 'default')"
-                        if op == "is_set"
-                        else f"({col} = '' OR {col} = 'default')"
+                        self._system_metric_presence_predicate(
+                            f_name, col, op, is_string=is_string_filter
+                        )
                     )
                     continue
 
                 # No-value operators
-                if op in ("is_set", "is_not_set", "is_numeric", "is_not_numeric"):
+                if op in ("is_numeric", "is_not_numeric"):
                     op_tpl = FILTER_OPERATORS.get(op)
                     if op_tpl:
                         clauses.append(f"{col} {op_tpl}")
@@ -5236,10 +5361,12 @@ def _generate_time_buckets(
     *,
     limit: int | None = None,
 ) -> list[str]:
-    """Generate all time bucket ISO strings between *start* and *end*.
+    """Generate the time bucket ISO strings covering ``[start, end)``.
 
-    Mirrors the ClickHouse ``toStartOf*`` bucketing so that the response
-    includes every expected bucket — even those with no data (filled with null).
+    Mirrors the ClickHouse ``toStartOf*`` bucketing and the SQL's exclusive end
+    so that the response includes every expected bucket — even those with no
+    data (filled with null). A partial last bucket before a non-aligned end is
+    kept.
     """
     buckets: list[str] = []
     if granularity == "minute":
@@ -5266,7 +5393,7 @@ def _generate_time_buckets(
 
     stop_at = limit + 1 if limit is not None else None
     if granularity == "month":
-        while cur <= end:
+        while cur < end:
             buckets.append(cur.isoformat())
             if stop_at is not None and len(buckets) >= stop_at:
                 break
@@ -5276,13 +5403,13 @@ def _generate_time_buckets(
             else:
                 cur = cur.replace(month=cur.month + 1)
     elif granularity == "year":
-        while cur <= end:
+        while cur < end:
             buckets.append(cur.isoformat())
             if stop_at is not None and len(buckets) >= stop_at:
                 break
             cur = cur.replace(year=cur.year + 1)
     else:
-        while cur <= end:
+        while cur < end:
             buckets.append(cur.isoformat())
             if stop_at is not None and len(buckets) >= stop_at:
                 break
@@ -5291,15 +5418,37 @@ def _generate_time_buckets(
     return buckets
 
 
+def _finite_rounded(value: Any) -> Any:
+    """Round a float like the bucket values; NaN/inf (empty avg/quantile) -> None."""
+    if isinstance(value, float):
+        return round(value, 6) if math.isfinite(value) else None
+    return value
+
+
+def _finite_rank_value(value: Any) -> float | None:
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    return number if math.isfinite(number) else None
+
+
 def rank_and_cap_series(
     series_data: dict[str, dict[str, Any]],
+    period_values: dict[str, Any] | None = None,
 ) -> tuple[dict[str, dict[str, Any]], int]:
-    """Order breakdown series by summed value, largest first, and cap the count.
+    """Order breakdown series largest first, and cap the count.
 
     A breakdown groups by an attribute whose distinct-value count the request
     does not bound, and every returned series carries every time bucket, so the
     response grows as ``series x buckets`` with nothing to stop it. Bound the
     published series count here.
+
+    A series ranks by its whole-window value when the read returned a finite
+    one (summed bucket averages, percentiles or distinct counts rank a series
+    by how many buckets it spans), otherwise by its summed buckets.
 
     Returns the ordered mapping together with the number of distinct series
     before the cap, so the response can say that it was truncated.
@@ -5312,12 +5461,31 @@ def rank_and_cap_series(
     # of that name) is a sentinel collision, and must still be capped.
     if set(series_data) == {"total"}:
         return series_data, total
-    ranked = sorted(
-        series_data.items(),
-        key=lambda kv: sum(v for v in kv[1].values() if v is not None),
-        reverse=True,
-    )
+
+    ranked = list(rank_series(series_data, period_values).items())
     return dict(ranked[: settings.DASHBOARD_BREAKDOWN_MAX_SERIES]), total
+
+
+def rank_series(
+    series_data: dict[str, dict[str, Any]],
+    period_values: dict[str, Any] | None = None,
+    last: str | None = None,
+) -> dict[str, dict[str, Any]]:
+    """Order series largest first, without capping; ``last`` (if present) goes last.
+
+    The whole-window value ranks a series when finite, otherwise its summed
+    buckets do. The client keeps this order to pick its default visible series.
+    """
+
+    def rank(item: tuple[str, dict[str, Any]]) -> tuple[bool, float]:
+        name, values = item
+        if period_values is not None:
+            period_value = _finite_rank_value(period_values.get(name))
+            if period_value is not None:
+                return name != last, period_value
+        return name != last, float(sum(v for v in values.values() if v is not None))
+
+    return dict(sorted(series_data.items(), key=rank, reverse=True))
 
 
 def _get_operator_symbol(op: str) -> str | None:

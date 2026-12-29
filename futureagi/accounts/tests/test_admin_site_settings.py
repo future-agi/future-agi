@@ -6,6 +6,7 @@ Users and authenticator secrets are created per test and are synthetic.
 import importlib
 import time
 import uuid
+from datetime import timedelta
 from io import StringIO
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
@@ -15,6 +16,7 @@ import pytest
 from django.apps import apps
 from django.contrib import admin
 from django.contrib.auth import SESSION_KEY, get_user
+from django.contrib.auth.hashers import make_password
 from django.core.exceptions import ImproperlyConfigured
 from django.core.management import call_command
 from django.db import OperationalError, ProgrammingError, connection
@@ -22,6 +24,7 @@ from django.http import HttpRequest
 from django.test import Client, override_settings
 from django.test.utils import CaptureQueriesContext
 from django.urls import NoReverseMatch, clear_url_caches, resolve, reverse
+from django.utils import timezone
 from structlog.testing import capture_logs
 
 from accounts.admin import (
@@ -91,7 +94,10 @@ def _make_user(organization, label, **flags):
 def _confirm_authenticator(user):
     """Give ``user`` a confirmed authenticator app; returns its secret."""
     _device, _uri, secret = create_totp_device(user)
-    assert confirm_totp_device(user, pyotp.TOTP(secret).now())
+    totp = pyotp.TOTP(secret)
+    setup_time = timezone.now() - timedelta(seconds=30)
+    with patch("accounts.services.totp_service.timezone.now", return_value=setup_time):
+        assert confirm_totp_device(user, totp.at(setup_time))
     return secret
 
 
@@ -366,6 +372,27 @@ class TestSecondFactorOn:
 
         assert _location(response) == (LOGIN_URL, INDEX_URL)
         assert SESSION_KEY not in client.session
+        assert PENDING_SESSION_KEY not in client.session
+        assert not _session_user(client).is_authenticated
+
+    @pytest.mark.parametrize("step", ["open", "code"])
+    def test_a_pending_sign_in_with_an_older_password_restarts_the_sign_in(
+        self, staff, staff_secret, step
+    ):
+        """Also when the cache was not told to end the open sign-ins."""
+        client = Client()
+        _password_login(client, staff)
+        challenge_id = client.session[PENDING_SESSION_KEY]["challenge_id"]
+        User.objects.filter(pk=staff.pk).update(password=make_password("Other-pass-2"))
+        assert validate_challenge(challenge_id, count_attempt=False) is not None
+
+        response = (
+            client.get(VERIFY_URL, {"next": INDEX_URL})
+            if step == "open"
+            else _verify(client, staff_secret)
+        )
+
+        assert _location(response) == (LOGIN_URL, INDEX_URL)
         assert PENDING_SESSION_KEY not in client.session
         assert not _session_user(client).is_authenticated
 

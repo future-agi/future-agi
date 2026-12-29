@@ -8,6 +8,7 @@ All py_webauthn verification functions are mocked since we cannot perform real
 browser attestation in tests.
 """
 
+import base64
 import json
 import uuid
 from dataclasses import dataclass
@@ -66,6 +67,41 @@ def _fake_authentication_options():
     mock_options = MagicMock()
     mock_options.challenge = FAKE_CHALLENGE
     return mock_options
+
+
+def _fake_client_data_json(registration=False):
+    client_data = {
+        "type": "webauthn.create" if registration else "webauthn.get",
+        "challenge": FAKE_CHALLENGE_B64,
+        "origin": "http://localhost:3031",
+    }
+    encoded = base64.urlsafe_b64encode(json.dumps(client_data).encode())
+    return encoded.decode().rstrip("=")
+
+
+def _fake_registration_credential():
+    return {
+        "id": FAKE_CREDENTIAL_ID_B64,
+        "rawId": FAKE_CREDENTIAL_ID_B64,
+        "type": "public-key",
+        "response": {
+            "clientDataJSON": _fake_client_data_json(registration=True),
+            "attestationObject": "dGVzdA",
+        },
+    }
+
+
+def _fake_authentication_credential(credential_id=FAKE_CREDENTIAL_ID_B64):
+    return {
+        "id": credential_id,
+        "rawId": credential_id,
+        "type": "public-key",
+        "response": {
+            "authenticatorData": "dGVzdA",
+            "clientDataJSON": _fake_client_data_json(),
+            "signature": "dGVzdA",
+        },
+    }
 
 
 def _fake_options_to_json(options):
@@ -242,7 +278,7 @@ class TestPasskeyRegisterVerify:
         response = signed_in_client.post(
             "/accounts/passkey/register/verify/",
             {
-                "credential": {"id": "test", "type": "public-key"},
+                "credential": _fake_registration_credential(),
                 "name": "My Laptop Key",
             },
             format="json",
@@ -274,7 +310,7 @@ class TestPasskeyRegisterVerify:
 
         response = signed_in_client.post(
             "/accounts/passkey/register/verify/",
-            {"credential": {"id": "test", "type": "public-key"}, "name": "Key 1"},
+            {"credential": _fake_registration_credential(), "name": "Key 1"},
             format="json",
         )
         assert response.status_code == 201
@@ -287,7 +323,7 @@ class TestPasskeyRegisterVerify:
         # Don't set up a challenge — simulate expiry
         response = signed_in_client.post(
             "/accounts/passkey/register/verify/",
-            {"credential": {"id": "test", "type": "public-key"}},
+            {"credential": _fake_registration_credential()},
             format="json",
         )
         assert response.status_code == 400
@@ -308,7 +344,7 @@ class TestPasskeyRegisterVerify:
 
         response = signed_in_client.post(
             "/accounts/passkey/register/verify/",
-            {"credential": {"id": "bad", "type": "public-key"}},
+            {"credential": _fake_registration_credential()},
             format="json",
         )
         assert response.status_code == 400
@@ -331,7 +367,7 @@ class TestPasskeyRegisterVerify:
         response = signed_in_client.post(
             "/accounts/passkey/register/verify/",
             {
-                "credential": {"id": "test", "type": "public-key"},
+                "credential": _fake_registration_credential(),
                 "name": "My Laptop Key",
                 "deviceName": "legacy camel alias",
             },
@@ -344,7 +380,7 @@ class TestPasskeyRegisterVerify:
         client = APIClient()
         response = client.post(
             "/accounts/passkey/register/verify/",
-            {"credential": {"id": "test", "type": "public-key"}},
+            {"credential": _fake_registration_credential()},
             format="json",
         )
         assert response.status_code in (401, 403)
@@ -589,11 +625,7 @@ class TestPasskeyAuthenticateVerify:
                     "id": passkey.credential_id,
                     "rawId": passkey.credential_id,
                     "type": "public-key",
-                    "response": {
-                        "authenticatorData": "dGVzdA",
-                        "clientDataJSON": "dGVzdA",
-                        "signature": "dGVzdA",
-                    },
+                    "response": _fake_authentication_credential()["response"],
                 },
             },
             format="json",
@@ -628,11 +660,7 @@ class TestPasskeyAuthenticateVerify:
                     "id": passkey.credential_id,
                     "rawId": passkey.credential_id,
                     "type": "public-key",
-                    "response": {
-                        "authenticatorData": "dGVzdA",
-                        "clientDataJSON": "dGVzdA",
-                        "signature": "dGVzdA",
-                    },
+                    "response": _fake_authentication_credential()["response"],
                 },
             },
             format="json",
@@ -654,6 +682,7 @@ class TestPasskeyAuthenticateVerify:
                     "id": FAKE_CREDENTIAL_ID_B64,
                     "rawId": FAKE_CREDENTIAL_ID_B64,
                     "type": "public-key",
+                    "response": _fake_authentication_credential()["response"],
                 },
             },
             format="json",
@@ -683,6 +712,7 @@ class TestPasskeyAuthenticateVerify:
                     "id": FAKE_CREDENTIAL_ID_B64,
                     "rawId": FAKE_CREDENTIAL_ID_B64,
                     "type": "public-key",
+                    "response": _fake_authentication_credential()["response"],
                 },
                 "sessionId": "legacy camel alias",
             },
@@ -712,11 +742,7 @@ class TestPasskeyAuthenticateVerify:
                     "id": passkey.credential_id,
                     "rawId": passkey.credential_id,
                     "type": "public-key",
-                    "response": {
-                        "authenticatorData": "dGVzdA",
-                        "clientDataJSON": "dGVzdA",
-                        "signature": "dGVzdA",
-                    },
+                    "response": _fake_authentication_credential()["response"],
                 },
             },
             format="json",
@@ -920,11 +946,7 @@ class TestPasskey2FAVerify:
             "id": passkey.credential_id,
             "rawId": passkey.credential_id,
             "type": "public-key",
-            "response": {
-                "authenticatorData": "dGVzdA",
-                "clientDataJSON": "dGVzdA",
-                "signature": "dGVzdA",
-            },
+            "response": _fake_authentication_credential()["response"],
         }
 
         client = APIClient()
@@ -966,11 +988,7 @@ class TestPasskey2FAVerify:
                     "id": passkey.credential_id,
                     "rawId": passkey.credential_id,
                     "type": "public-key",
-                    "response": {
-                        "authenticatorData": "dGVzdA",
-                        "clientDataJSON": "dGVzdA",
-                        "signature": "dGVzdA",
-                    },
+                    "response": _fake_authentication_credential()["response"],
                 },
             },
             format="json",
@@ -1004,11 +1022,7 @@ class TestPasskey2FAVerify:
                     "id": passkey.credential_id,
                     "rawId": passkey.credential_id,
                     "type": "public-key",
-                    "response": {
-                        "authenticatorData": "dGVzdA",
-                        "clientDataJSON": "dGVzdA",
-                        "signature": "dGVzdA",
-                    },
+                    "response": _fake_authentication_credential()["response"],
                 },
             },
             format="json",

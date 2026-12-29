@@ -1139,9 +1139,9 @@ type ServerConfig struct {
 	// use a quarter more. One body larger than the cap counts as the whole
 	// cap, so it runs when nothing else does. Long lists of short entries count for
 	// the memory they take (middleware.RoomForEntries), and a batch counts until it ends
-	// (middleware.BatchRoom). A request waits up to 30 s for room first. Defaults
-	// to DefaultMaxInFlightBodyBytes(); 0 or less turns the total body-byte gate
-	// off, and the per-org one with it unless that is set.
+	// (middleware.BatchRoom). A request waits for room first, for up to half of its
+	// time. Defaults to DefaultMaxInFlightBodyBytes(); 0 or less turns the total
+	// body-byte gate off, and the per-org one with it unless that is set.
 	// AGENTCC_MAX_IN_FLIGHT_BODY_BYTES overrides it.
 	MaxInFlightBodyBytes int64 `yaml:"max_in_flight_body_bytes" json:"max_in_flight_body_bytes"`
 	// maxInFlightBodyBytesSet: the file or the environment gave it, also when it
@@ -1159,7 +1159,7 @@ type ServerConfig struct {
 	// maxOrgInFlightBodyBytesSet: the file or the environment gave it.
 	maxOrgInFlightBodyBytesSet bool
 	// MaxWaitingBodies is how many large request bodies of model calls wait for
-	// their turn to be decoded, for up to 10 s, and at most half of
+	// their turn to be decoded, for up to half of their time, and at most half of
 	// MaxInFlightCeiling. As many as the CPUs less one, at least one, are decoded at
 	// once, so that the checks of the other calls stay fast. The next one gets 503
 	// with Retry-After: 1, or takes the place of an organization that has more
@@ -1293,6 +1293,13 @@ type ProviderConfig struct {
 	// what the request cost (OpenRouter, Perplexity and xAI at their official
 	// hosts). An org instance built from this entry inherits it.
 	IgnoreProviderCost bool `yaml:"ignore_provider_cost" json:"ignore_provider_cost"`
+
+	// ZDRAttested and DataRegion describe the operator's own contract with
+	// this provider. They judge calls served on the operator's credentials;
+	// an organization's own provider attestations apply only to calls that
+	// use the organization's credentials.
+	ZDRAttested bool   `yaml:"zdr_attested" json:"zdr_attested,omitempty"`
+	DataRegion  string `yaml:"data_region" json:"data_region,omitempty"`
 
 	// AWS Bedrock credentials (per-provider, overrides env vars).
 	AWSAccessKeyID     string `yaml:"aws_access_key_id" json:"-"`
@@ -1921,10 +1928,12 @@ type AlertRuleConfig struct {
 
 // AlertChannelConfig defines an alert delivery channel.
 type AlertChannelConfig struct {
-	Name    string            `yaml:"name" json:"name"`
-	Type    string            `yaml:"type" json:"type"` // webhook, slack, log
-	URL     string            `yaml:"url" json:"url,omitempty"`
-	Headers map[string]string `yaml:"headers" json:"headers,omitempty"`
+	Name          string            `yaml:"name" json:"name"`
+	Type          string            `yaml:"type" json:"type"` // webhook, slack, teams, google_chat, pagerduty or log
+	URL           string            `yaml:"url" json:"url,omitempty"`
+	Headers       map[string]string `yaml:"headers" json:"headers,omitempty"`
+	SigningSecret string            `yaml:"signing_secret" json:"-"`
+	RoutingKey    string            `yaml:"routing_key" json:"-"`
 }
 
 type AdminConfig struct {
@@ -2161,7 +2170,7 @@ func DefaultMaxInFlight() int {
 // of a flood of refused connections, and five times its body for a chat request
 // in progress. Five times the limit and the quarter that organizations may use
 // past it leave a tenth of the rest free. caches is the memory the response
-// caches may fill. The answers of models get their part first, see allAnswerBytes. It stops at
+// caches may fill. The answers get their part first, see allAnswerBytes. It stops at
 // maxDefaultInFlightBodyBytes. 0, no gate, without such a limit.
 func DefaultMaxInFlightBodyBytes(caches int64) int64 {
 	free, ok := freeMemory(caches)
@@ -2177,13 +2186,23 @@ func freeMemory(caches int64) (free int64, ok bool) {
 	return limit - idleMemory - caches, limit != math.MaxInt64
 }
 
-// answerBytes is a fifth of free, and enough for one whole answer of the largest size
-// beside others.
+// answerBytes is a fifth of free for the large answers, and enough for one whole answer of
+// the largest size beside others.
 func answerBytes(free int64) int64 { return max(free/5, 120<<20) }
 
-// allAnswerBytes is answerBytes, and a quarter of it more for the small answers, which are
-// not counted.
-func allAnswerBytes(free int64) int64 { return answerBytes(free) / 4 * 5 }
+// smallAnswerBytes is a tenth of free, beside answerBytes: small is for answers that are
+// not large, and begun for what has arrived of the large ones before they get their place.
+func smallAnswerBytes(free int64) (small, begun int64) {
+	free = max(free, 0)
+	return free / 35, free / 14
+}
+
+// allAnswerBytes is answerBytes, and a quarter of it more for the smallest answers, which
+// are not counted, and smallAnswerBytes.
+func allAnswerBytes(free int64) int64 {
+	small, begun := smallAnswerBytes(free)
+	return answerBytes(free)/4*5 + small + begun
+}
 
 // AnswerBytes is the memory that the answers of models may take together while the
 // gateway reads them, works on them and sends them, 0 for no limit. bodies is the memory
@@ -2195,6 +2214,26 @@ func (c *Config) AnswerBytes() (own, bodies int64) {
 		return 0, 0
 	}
 	return answerBytes(free), DefaultMaxInFlightBodyBytes(caches) * 5
+}
+
+// SmallAnswerBytes is the memory that AnswerBytes leaves out, see smallAnswerBytes.
+func (c *Config) SmallAnswerBytes() (small, begun int64) {
+	free, ok := freeMemory(c.Cache.memoryBytes())
+	if !ok {
+		return 0, 0
+	}
+	return smallAnswerBytes(free)
+}
+
+// HeldStreamBytes is what the streams that are held for a check may take together before
+// the gateway packs more of them, 0 for no limit. With a quarter of what is free, as
+// measured, streams of the usual length are not packed, and many long ones fit at once.
+func (c *Config) HeldStreamBytes() int64 {
+	free, ok := freeMemory(c.Cache.memoryBytes())
+	if !ok {
+		return 0
+	}
+	return max(free/4, 16<<20)
 }
 
 // What DefaultMaxInFlightBodyBytes plans for a gateway without requests, and for each
@@ -3175,6 +3214,24 @@ var managedAPIFormats = map[string]bool{
 	"openai": true, "azure": true, "anthropic": true, "gemini": true, "google": true, "cohere": true, "bedrock": true,
 }
 
+func validateAlertingChannels(alerting AlertingConfig) error {
+	if !alerting.Enabled {
+		return nil
+	}
+	for i, channel := range alerting.Channels {
+		secure := channel.Type == "google_chat" || channel.Type == "pagerduty" ||
+			(channel.Type == "webhook" && channel.SigningSecret != "")
+		if !secure {
+			continue
+		}
+		u, err := url.Parse(channel.URL)
+		if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil {
+			return fmt.Errorf("alerting.channels[%d].url must be an https URL without credentials", i)
+		}
+	}
+	return nil
+}
+
 // Validate resolves provider preset defaults and checks that the config is valid.
 func (c *Config) Validate() error {
 	// Resolve presets before any check, so the hosted transport policy and the
@@ -3188,6 +3245,9 @@ func (c *Config) Validate() error {
 	}
 	if v := strings.TrimSpace(c.ControlPlane.LogsWebhookURL); v != "" && !validServiceURL(v) {
 		return fmt.Errorf("control_plane.logs_webhook_url must be an http(s) URL with a host and no credentials, query or fragment")
+	}
+	if err := validateAlertingChannels(c.Alerting); err != nil {
+		return err
 	}
 	// Delegated batch membership/revocation snapshots must refresh within
 	// the release's bound, including a configured "disabled" interval.

@@ -5068,6 +5068,19 @@ export interface EndUserConnectionsRevokedResponseApi {
   result: EndUserConnectionsRevokedApi;
 }
 
+/**
+ * Whether the gateway skipped the organization's active config.
+ */
+export interface GatewayConfigDeliveryApi {
+  /** Whether the gateway's last config sync left out the organization's active config, so the gateway is not running it. */
+  skipped: boolean;
+  /**
+   * Why the config was skipped, or null.
+   * @minLength 1
+   */
+  error: string;
+}
+
 export interface GatewaySummaryResultApi {
   /** @minLength 1 */
   id: string;
@@ -5083,6 +5096,7 @@ export interface GatewaySummaryResultApi {
   model_count?: number;
   /** Whether this console can submit a batch job through the gateway. */
   delegated_batch_available?: boolean;
+  config_delivery?: GatewayConfigDeliveryApi;
 }
 
 export interface GatewayListResponseApi {
@@ -5737,6 +5751,16 @@ export interface GatewayMutationResultApi {
   /** Saved checks with a mistake, and what each does all the same. */
   guardrail_notes?: string[];
   budget?: string;
+  /**
+   * The key budgets that no gateway API key matches: not in force.
+   * @minLength 1
+   */
+  budget_warning?: string;
+  /**
+   * Period that the saved Organization or Hard limit counts over. One that is sent without a period keeps the one that counted before.
+   * @minLength 1
+   */
+  period?: string;
   server?: string;
   enabled?: boolean;
 }
@@ -5949,6 +5973,9 @@ export type GatewayAlertChannelFieldsApiType =
 export const GatewayAlertChannelFieldsApiType = {
   webhook: "webhook",
   slack: "slack",
+  teams: "teams",
+  google_chat: "google_chat",
+  pagerduty: "pagerduty",
   log: "log",
 } as const;
 
@@ -5963,6 +5990,8 @@ export interface GatewayAlertChannelFieldsApi {
   type: GatewayAlertChannelFieldsApiType;
   url?: string;
   headers?: GatewayAlertChannelFieldsApiHeaders;
+  signing_secret?: string;
+  routing_key?: string;
 }
 
 export interface GatewayAlertChannelUpdateRequestApi {
@@ -6110,6 +6139,16 @@ export interface GatewayMCPServerUpdateResultApi {
   /** Saved checks with a mistake, and what each does all the same. */
   guardrail_notes?: string[];
   budget?: string;
+  /**
+   * The key budgets that no gateway API key matches: not in force.
+   * @minLength 1
+   */
+  budget_warning?: string;
+  /**
+   * Period that the saved Organization or Hard limit counts over. One that is sent without a period keeps the one that counted before.
+   * @minLength 1
+   */
+  period?: string;
   server?: string;
   enabled?: boolean;
   config_saved: boolean;
@@ -6685,6 +6724,18 @@ export interface ManagedCreditEntriesResponseApi {
   result: ManagedCreditEntriesPageApi;
 }
 
+/**
+ * Wallet bucket to credit: promo (default), commit (contract commit), or topup (purchased/prepaid credit).
+ */
+export type ManagedCreditGrantRequestApiBucket =
+  (typeof ManagedCreditGrantRequestApiBucket)[keyof typeof ManagedCreditGrantRequestApiBucket];
+
+export const ManagedCreditGrantRequestApiBucket = {
+  promo: "promo",
+  commit: "commit",
+  topup: "topup",
+} as const;
+
 export interface ManagedCreditGrantRequestApi {
   /** The org to credit. Required with the gateway admin token; a staff user defaults to the organization the request acts in. */
   org_id?: string;
@@ -6703,6 +6754,10 @@ export interface ManagedCreditGrantRequestApi {
    * @maxLength 128
    */
   idempotency_key: string;
+  /** Wallet bucket to credit: promo (default), commit (contract commit), or topup (purchased/prepaid credit). */
+  bucket?: ManagedCreditGrantRequestApiBucket;
+  /** Optional UTC expiry timestamp for promo or commit credit grants. */
+  expires_at?: string;
 }
 
 export interface ManagedCreditRefundRequestApi {
@@ -8957,6 +9012,17 @@ export interface VendorConnectResponseApi {
   connect_url: string;
 }
 
+export interface EffectiveOrgBudgetApi {
+  /** @minLength 1 */
+  level: string;
+  limit: number;
+  /** @minLength 1 */
+  period: string;
+  /** @minLength 1 */
+  action: string;
+  throttle_rpm?: number;
+}
+
 /**
  * The last time the version was put back into use, null when it never was.
  */
@@ -9019,6 +9085,7 @@ export interface OrgConfigVersionApi {
   cache?: OrgConfigVersionApiCache;
   rate_limiting?: OrgConfigVersionApiRateLimiting;
   budgets?: OrgConfigVersionApiBudgets;
+  effective_org_budget?: EffectiveOrgBudgetApi;
   cost_tracking?: OrgConfigVersionApiCostTracking;
   ip_acl?: OrgConfigVersionApiIpAcl;
   alerting?: OrgConfigVersionApiAlerting;
@@ -9094,6 +9161,7 @@ export interface AgentccOrgConfigApi {
   cache?: AgentccOrgConfigApiCache;
   rate_limiting?: AgentccOrgConfigApiRateLimiting;
   budgets?: AgentccOrgConfigApiBudgets;
+  effective_org_budget?: EffectiveOrgBudgetApi;
   cost_tracking?: AgentccOrgConfigApiCostTracking;
   ip_acl?: AgentccOrgConfigApiIpAcl;
   alerting?: AgentccOrgConfigApiAlerting;
@@ -14147,6 +14215,9 @@ export interface QueueExportToDatasetResultApi {
   dataset_name: string;
   rows_created: number;
   columns: string[];
+  /** Items not written because their full input or output is unavailable (only a preview is stored). */
+  rows_refused: number;
+  refused_item_ids: string[];
 }
 
 export interface QueueExportToDatasetResponseApi {
@@ -14398,7 +14469,7 @@ export interface AutomationRuleScopeApi {
 }
 
 export type AutomationRuleConditionsApiFilterItemFilterConfig = {
-  /** Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. */
+  /** Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id. */
   filter_type: string;
   /** Canonical operator from api_contracts/filter_contract.json, for example equals, not_equals, in, not_in, between, not_between, is_null, or is_not_null. */
   filter_op: string;
@@ -14483,12 +14554,24 @@ export interface AutomationRuleApi {
   readonly created_at?: string;
 }
 
+export type AutomationRuleEvaluateResultApiOutcome =
+  (typeof AutomationRuleEvaluateResultApiOutcome)[keyof typeof AutomationRuleEvaluateResultApiOutcome];
+
+export const AutomationRuleEvaluateResultApiOutcome = {
+  complete: "complete",
+  partial: "partial",
+} as const;
+
 export interface AutomationRuleEvaluateResultApi {
   matched: number;
   added: number;
   duplicates: number;
   truncated?: boolean;
   error?: string;
+  sampled?: number;
+  failed?: number;
+  deferred?: number;
+  outcome?: AutomationRuleEvaluateResultApiOutcome;
 }
 
 export interface AutomationRuleEvaluateResponseApi {
@@ -14801,7 +14884,7 @@ export const SelectionApiFilterItemFilterConfigAttributeValueTypesItem = {
 } as const;
 
 export type SelectionApiFilterItemFilterConfig = {
-  /** Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. */
+  /** Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id. */
   filter_type: string;
   /** Canonical operator from api_contracts/filter_contract.json, for example equals, not_equals, in, not_in, between, not_between, is_null, or is_not_null. */
   filter_op: string;
@@ -15012,10 +15095,16 @@ export interface QueueAssignItemsResponseApi {
 export interface BulkRemoveItemsApi {
   /** @minItems 1 */
   item_ids: string[];
+  /** Only count the items and answers a removal takes; remove nothing. */
+  dry_run?: boolean;
 }
 
 export interface QueueBulkRemoveItemsResultApi {
   removed: number;
+  /** Answers given in this queue, which go with their items. */
+  answers_removed: number;
+  /** Answers that stay on their trace, session or row. */
+  answers_kept: number;
 }
 
 export interface QueueBulkRemoveItemsResponseApi {
@@ -16320,6 +16409,16 @@ export interface CustomAIModelApi {
    * @maxLength 255
    */
   user_model_id: string;
+  /**
+   * @maxLength 200
+   * @pattern ^(?:[^\s?\[\]*][^\s?\[\]]*)?$
+   */
+  match_pattern?: string;
+  /**
+   * @minimum -2147483648
+   * @maximum 2147483647
+   */
+  match_priority?: number;
   deleted?: boolean;
   /**
    * @minLength 1
@@ -16352,6 +16451,16 @@ export interface CustomAIModelCreateRequestApi {
   output_token_cost?: number;
   config_json?: CustomAIModelCreateRequestApiConfigJson;
   key?: string;
+  /**
+   * @maxLength 200
+   * @pattern ^(?:[^\s?\[\]*][^\s?\[\]]*)?$
+   */
+  match_pattern?: string;
+  /**
+   * @minimum -2147483648
+   * @maximum 2147483647
+   */
+  match_priority?: number;
 }
 
 export interface CustomAIModelCreateResponseDataApi {
@@ -16389,6 +16498,8 @@ export interface CustomAIModelEditResultApi {
   model_provider: string;
   key?: CustomAIModelEditResultApiKey;
   config_json?: CustomAIModelEditResultApiConfigJson;
+  match_pattern: string;
+  match_priority: number;
 }
 
 export interface CustomAIModelEditResponseApi {
@@ -16405,6 +16516,16 @@ export interface CustomAIModelEditRequestApi {
   output_token_cost?: number;
   config_json?: CustomAIModelEditRequestApiConfigJson;
   key?: string;
+  /**
+   * @maxLength 200
+   * @pattern ^(?:[^\s?\[\]*][^\s?\[\]]*)?$
+   */
+  match_pattern?: string;
+  /**
+   * @minimum -2147483648
+   * @maximum 2147483647
+   */
+  match_priority?: number;
 }
 
 export interface CustomAIModelBaselineRequestApi {
@@ -16760,6 +16881,8 @@ export interface DatasetColumnDetailItemApi {
   name: string;
   data_type?: string;
   source?: string;
+  /** @minLength 1 */
+  role?: string;
 }
 
 export interface DatasetColumnDetailResultApi {
@@ -22639,6 +22762,8 @@ export interface DatasetTableMetadataApi {
   /** @minLength 1 */
   experiment_name?: string;
   total_rows?: number;
+  /** How many rows there will be, only while more are on their way. */
+  expected_rows?: number;
   total_pages?: number;
   /** Row limit used for this page. */
   page_size?: number;
@@ -22722,7 +22847,7 @@ export const DatasetRowDataRequestApiFiltersItemFilterConfigAttributeValueTypesI
   } as const;
 
 export type DatasetRowDataRequestApiFiltersItemFilterConfig = {
-  /** Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. */
+  /** Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id. */
   filter_type: string;
   /** Canonical operator from api_contracts/filter_contract.json, for example equals, not_equals, in, not_in, between, not_between, is_null, or is_not_null. */
   filter_op: string;
@@ -23177,7 +23302,9 @@ export const ExperimentPreviewApiOutputType = {
 
 export type ExperimentPreviewApiOutput = { [key: string]: unknown };
 
-export type ExperimentPreviewApiMessagesItem = { [key: string]: string };
+export type ExperimentPreviewApiMessagesItem = {
+  [key: string]: { [key: string]: unknown };
+};
 
 export interface ExperimentPreviewApi {
   dataset_id: string;
@@ -28906,7 +29033,7 @@ export const EvalMetricRequestApiFiltersItemFilterConfigAttributeValueTypesItem 
   } as const;
 
 export type EvalMetricRequestApiFiltersItemFilterConfig = {
-  /** Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. */
+  /** Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id. */
   filter_type: string;
   /** Canonical operator from api_contracts/filter_contract.json, for example equals, not_equals, in, not_in, between, not_between, is_null, or is_not_null. */
   filter_op: string;
@@ -32014,6 +32141,8 @@ export interface CreateScoreApi {
   notes?: string;
   score_source?: CreateScoreApiScoreSource;
   queue_item_id?: string;
+  /** Tracer project the trace / span was opened from. The same id can exist in several projects; when supplied, the score is written to that project's copy. */
+  project_id?: string;
 }
 
 export interface ScoreResponseApi {
@@ -32066,9 +32195,14 @@ export interface BulkCreateScoresApi {
   project_id?: string;
 }
 
+export type BulkCreateScoresResultApiFailedReasons = { [key: string]: string };
+
 export interface BulkCreateScoresResultApi {
   scores: ScoreApi[];
   errors: string[];
+  failed_labels: string[];
+  failed_reasons: BulkCreateScoresResultApiFailedReasons;
+  success_labels: string[];
 }
 
 export interface BulkCreateScoresResponseApi {
@@ -42691,6 +42825,13 @@ export type AgentDefinitionCreateRequestApiWebsocketHeaders = {
   [key: string]: unknown;
 };
 
+/**
+ * How a chat endpoint is talked to: transport (http, sse, websocket or process) and its mapping: request_template, response_path, sse or frames (completion and text rules), session_path. Omit for plain HTTP.
+ */
+export type AgentDefinitionCreateRequestApiChatTransport = {
+  [key: string]: unknown;
+};
+
 export type AgentDefinitionCreateRequestApiLivekitConfigJson = {
   [key: string]: unknown;
 };
@@ -42734,6 +42875,10 @@ export interface AgentDefinitionCreateRequestApi {
   model_details?: AgentDefinitionCreateRequestApiModelDetails;
   websocket_url?: string;
   websocket_headers?: AgentDefinitionCreateRequestApiWebsocketHeaders;
+  /** How a chat endpoint is talked to: transport (http, sse, websocket or process) and its mapping: request_template, response_path, sse or frames (completion and text rules), session_path. Omit for plain HTTP. */
+  chat_transport?: AgentDefinitionCreateRequestApiChatTransport;
+  /** Chat endpoints only: run the two-turn connection check against the endpoint and return its result as connection_check, without saving. */
+  check_connection?: boolean;
   replay_session_id?: string;
   /** @maxLength 500 */
   livekit_url?: string;
@@ -42749,6 +42894,13 @@ export interface AgentDefinitionCreateRequestApi {
   /** @maxLength 500 */
   vapi_public_key?: string;
 }
+
+/**
+ * Only with check_connection: the two-turn session continuity result (passed, method, transport, turns) and the capability report (start, one_turn, multi_turn, streaming, cancel). Nothing is saved.
+ */
+export type AgentDefinitionCreateResponseApiConnectionCheck = {
+  [key: string]: unknown;
+};
 
 export type AgentDefinitionResponseApiAgentType =
   (typeof AgentDefinitionResponseApiAgentType)[keyof typeof AgentDefinitionResponseApiAgentType];
@@ -42976,6 +43128,8 @@ export interface AgentDefinitionCreateResponseApi {
   readonly message?: string;
   agent?: AgentDefinitionResponseApi;
   readonly exists?: boolean;
+  /** Only with check_connection: the two-turn session continuity result (passed, method, transport, turns) and the capability report (start, one_turn, multi_turn, streaming, cancel). Nothing is saved. */
+  readonly connection_check?: AgentDefinitionCreateResponseApiConnectionCheck;
 }
 
 export type ProductionProjectConflictResponseApiType =
@@ -50092,8 +50246,8 @@ export interface HarnessScenarioTagsChangeResultApi {
 
 export interface HarnessScenarioTagsApi {
   /**
-   * The scenario's tags; an empty list clears them.
-   * @maxItems 20
+   * The scenario's tags; an empty list clears them. A scenario can have at most 20; one that already has more can only lose tags.
+   * @maxItems 100
    */
   tags: string[];
 }
@@ -51308,6 +51462,8 @@ export interface HarnessEnvironmentSelectedEvalApi {
   runnable: boolean;
   editable: boolean;
   required: boolean;
+  /** A failing score never fails the call: another evaluation is required and this one is not. */
+  optional: boolean;
   /**
    * @minimum 0
    * @maximum 1
@@ -54681,6 +54837,10 @@ export interface SimulateRunV3EvaluationResultApi {
   status: SimulateRunV3EvaluationResultApiStatus;
   /** Marked required on the environment: a failing score fails the call. */
   required: boolean;
+  /** A failing score never fails the call: another evaluation is required and this one is not. */
+  optional: boolean;
+  /** The score, 0-1, it had to reach; null when it is not judged by one. */
+  pass_threshold: number;
   /** @minLength 1 */
   subject?: string;
   subject_kind?: SimulateRunV3EvaluationResultApiSubjectKind;
@@ -54758,7 +54918,7 @@ export interface HarnessCompareCallApi {
   trial_index: number | null;
   attempt_number?: number;
   outcome: HarnessCompareCallApiOutcome;
-  /** Names of the required evaluations this call failed; any one fails the call. */
+  /** Names of the required evaluations that failed or could not score. One that failed fails the call; one that could not score leaves a passing call inconclusive. */
   required_evals_failed: string[];
   outcome_reason?: string | null;
   /** @minLength 1 */
@@ -56046,7 +56206,7 @@ export const HarnessEnvironmentEvalEditApiFiltersItemFilterConfigAttributeValueT
   } as const;
 
 export type HarnessEnvironmentEvalEditApiFiltersItemFilterConfig = {
-  /** Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. */
+  /** Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id. */
   filter_type: string;
   /** Canonical operator from api_contracts/filter_contract.json, for example equals, not_equals, in, not_in, between, not_between, is_null, or is_not_null. */
   filter_op: string;
@@ -56116,7 +56276,7 @@ export const SimulateEvalConfigResponseApiFiltersItemFilterConfigAttributeValueT
   } as const;
 
 export type SimulateEvalConfigResponseApiFiltersItemFilterConfig = {
-  /** Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. */
+  /** Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id. */
   filter_type: string;
   /** Canonical operator from api_contracts/filter_contract.json, for example equals, not_equals, in, not_in, between, not_between, is_null, or is_not_null. */
   filter_op: string;
@@ -56300,7 +56460,7 @@ export const EvidenceSelectionApiFilterItemFilterConfigAttributeValueTypesItem =
   } as const;
 
 export type EvidenceSelectionApiFilterItemFilterConfig = {
-  /** Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. */
+  /** Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id. */
   filter_type: string;
   /** Canonical operator from api_contracts/filter_contract.json, for example equals, not_equals, in, not_in, between, not_between, is_null, or is_not_null. */
   filter_op: string;
@@ -56349,6 +56509,24 @@ export interface EvidenceSelectionApi {
   cursor?: string;
   remove_simulation_calls?: boolean;
   is_voice_call?: boolean;
+}
+
+/**
+ * Session, call and trace imports: the Insights topic the sources were picked from, so its page finds the tests they become.
+ */
+export interface TopicSourceApi {
+  /** The topic, of the same project. */
+  topic_id: string;
+  /**
+   * What the topic page was narrowed to, in words; blank for the whole topic.
+   * @maxLength 300
+   */
+  filters?: string;
+  /**
+   * Which of the import's sources are the topic's, where others were picked beside them. Leave out when all are.
+   * @maxItems 2000
+   */
+  source_ids?: string[];
 }
 
 /**
@@ -56442,6 +56620,7 @@ export interface EvidenceImportCreateApi {
    */
   ids?: string[];
   selection?: EvidenceSelectionApi;
+  topic?: TopicSourceApi;
   /** Dataset imports: the dataset. */
   dataset_id?: string;
   /** Dataset imports: every row of the dataset, except ids. */
@@ -63566,6 +63745,25 @@ export interface RlUiHeldOutSummaryApi {
   per_harness?: RlUiHeldOutSummaryApiPerHarness;
 }
 
+export type RlUiCompareWithApiBasis =
+  (typeof RlUiCompareWithApiBasis)[keyof typeof RlUiCompareWithApiBasis];
+
+export const RlUiCompareWithApiBasis = {
+  previous: "previous",
+} as const;
+
+/**
+ * The run started just before it with the same kind on the same lock; null when there is none and for untagged attempts.
+ */
+export interface RlUiCompareWithApi {
+  /** @minLength 1 */
+  run_ref: string;
+  /** @minLength 1 */
+  name: string;
+  basis: RlUiCompareWithApiBasis;
+  lock_id: string | null;
+}
+
 export interface RlUiRunRowApi {
   /** @minLength 1 */
   run_ref: string;
@@ -63591,6 +63789,7 @@ export interface RlUiRunRowApi {
   held_out: RlUiHeldOutSummaryApi | null;
   /** The reward definitions its scored training attempts and its latest rated held-out trials name, as Compare lists them; empty when none names one. */
   reward_versions: string[];
+  compare_with: RlUiCompareWithApi;
   started_at: string;
   ended_at: string | null;
 }
@@ -63768,6 +63967,27 @@ export interface RlUiSupportApi {
   attribution?: string | null;
 }
 
+/**
+ * Every environment of the unfiltered list, whatever the page or filters.
+ */
+export interface RlUiWorkspaceEnvironmentApi {
+  environment_id: string | null;
+  suite_release_id: string | null;
+  /** @minLength 1 */
+  name: string;
+  /** All its named runs, whatever the filters. */
+  run_count: number;
+}
+
+/**
+ * Every named run of the workspace by state, whatever the filters.
+ */
+export interface RlUiWorkspaceRunStatusCountsApi {
+  running: number;
+  finished: number;
+  cancelled: number;
+}
+
 export interface RlUiWorkspaceRunRowApi {
   environment_id: string | null;
   suite_release_id?: string | null;
@@ -63775,13 +63995,79 @@ export interface RlUiWorkspaceRunRowApi {
   environment_name: string;
   active_lock: RlUiLockRefApi | null;
   run: RlUiRunRowApi | null;
+  /** Named runs of this environment that match the filters, on every page. */
+  environment_run_count: number;
 }
 
 export interface RlUiWorkspaceRunListApi {
   count: number;
   page: number;
   page_size: number;
+  /** Every environment of the unfiltered list, whatever the page or filters. */
+  environments: RlUiWorkspaceEnvironmentApi[];
+  status_counts: RlUiWorkspaceRunStatusCountsApi;
+  /** Named runs that match the filters, on every page. */
+  named_count: number;
+  /** Runs that match the filters and can be deleted, on every page. */
+  deletable_count: number;
   results: RlUiWorkspaceRunRowApi[];
+}
+
+/**
+ * The run's state.
+ */
+export type RlUiWorkspaceRunsDeleteRequestApiStatus =
+  (typeof RlUiWorkspaceRunsDeleteRequestApiStatus)[keyof typeof RlUiWorkspaceRunsDeleteRequestApiStatus];
+
+export const RlUiWorkspaceRunsDeleteRequestApiStatus = {
+  running: "running",
+  finished: "finished",
+  cancelled: "cancelled",
+} as const;
+
+export type RlUiWorkspaceRunsDeleteRequestApiTrains =
+  (typeof RlUiWorkspaceRunsDeleteRequestApiTrains)[keyof typeof RlUiWorkspaceRunsDeleteRequestApiTrains];
+
+export const RlUiWorkspaceRunsDeleteRequestApiTrains = {
+  model: "model",
+  agent: "agent",
+} as const;
+
+export interface RlUiWorkspaceRunsDeleteRequestApi {
+  /**
+   * Part of the run's name or the environment's name, any case.
+   * @maxLength 255
+   */
+  search?: string;
+  /** One built environment. */
+  environment_id?: string;
+  /** One ready-made environment; not together with environment_id. */
+  suite_release_id?: string;
+  /** The run's state. */
+  status?: RlUiWorkspaceRunsDeleteRequestApiStatus;
+  trains?: RlUiWorkspaceRunsDeleteRequestApiTrains;
+  /** Runs started at or after this time. */
+  started_after?: string;
+  /** Runs started before this time. */
+  started_before?: string;
+  /**
+   * The runs to delete; with select_all, the runs to keep.
+   * @maxItems 1000
+   */
+  run_refs?: string[];
+  /** Delete every run that matches the filters, except run_refs. */
+  select_all?: boolean;
+  /**
+   * Required with select_all: how many runs the caller agreed to delete. Any other number now matching is refused with runs_changed, deleting none.
+   * @minimum 0
+   */
+  expected_count?: number;
+}
+
+export interface RlUiWorkspaceRunsDeleteResponseApi {
+  deleted: number;
+  /** Asked for and kept: running, hosted, untagged or no longer listed. */
+  skipped: number;
 }
 
 export interface RlUiLockListItemApi {
@@ -65120,7 +65406,7 @@ export type EvalConfigDefinitionApiConfig = { [key: string]: unknown };
 export type EvalConfigDefinitionApiMapping = { [key: string]: unknown };
 
 export type EvalConfigDefinitionApiFiltersItemFilterConfig = {
-  /** Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. */
+  /** Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id. */
   filter_type: string;
   /** Canonical operator from api_contracts/filter_contract.json, for example equals, not_equals, in, not_in, between, not_between, is_null, or is_not_null. */
   filter_op: string;
@@ -65545,7 +65831,7 @@ export const EvalConfigUpdateRequestApiFiltersItemFilterConfigAttributeValueType
   } as const;
 
 export type EvalConfigUpdateRequestApiFiltersItemFilterConfig = {
-  /** Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. */
+  /** Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id. */
   filter_type: string;
   /** Canonical operator from api_contracts/filter_contract.json, for example equals, not_equals, in, not_in, between, not_between, is_null, or is_not_null. */
   filter_op: string;
@@ -67958,7 +68244,7 @@ export interface CallExecutionV3DetailResponseApi {
   sub_goals: string[];
   sub_goal_results: SubGoalResultApi[];
   outcome: CallExecutionV3DetailResponseApiOutcome;
-  /** Names of the required evaluations this call failed; any one fails the call. */
+  /** Names of the required evaluations that failed or could not score. One that failed fails the call; one that could not score leaves a passing call inconclusive. */
   required_evals_failed: string[];
   /** @minLength 1 */
   outcome_reason?: string;
@@ -69616,7 +69902,7 @@ export interface RunCallApi {
   trial_index: number;
   attempt_number?: number;
   outcome: RunCallApiOutcome;
-  /** Names of the required evaluations this call failed; any one fails the call. */
+  /** Names of the required evaluations that failed or could not score. One that failed fails the call; one that could not score leaves a passing call inconclusive. */
   required_evals_failed: string[];
   /** @minLength 1 */
   outcome_reason?: string;
@@ -70016,6 +70302,7 @@ export interface InsightConfigItemApi {
   created_at: string;
   latest_run: InsightRunSummaryApi;
   runs?: InsightRunSummaryApi[];
+  run_count?: number;
 }
 
 export interface InsightConfigListResultApi {
@@ -70175,6 +70462,8 @@ export interface RunInsightRunDetailApi {
   finished_at: string;
   previous_run_id: string;
   next_run_id: string;
+  run_number: number;
+  run_count: number;
   unread_count: number;
 }
 
@@ -71783,75 +72072,12 @@ export interface CustomEvalConfigListResponseApi {
   result: CustomEvalConfigApi[];
 }
 
-export type UserApiOrganizationRole =
-  (typeof UserApiOrganizationRole)[keyof typeof UserApiOrganizationRole];
-
-export const UserApiOrganizationRole = {
-  Owner: "Owner",
-  Admin: "Admin",
-  Member: "Member",
-  Operator: "Operator",
-  Viewer: "Viewer",
-  workspace_admin: "workspace_admin",
-  workspace_member: "workspace_member",
-  workspace_operator: "workspace_operator",
-  workspace_viewer: "workspace_viewer",
-} as const;
-
-export interface OrganizationApi {
+export interface SavedViewCreatorApi {
   readonly id?: string;
-  readonly created_at?: string;
-  /**
-   * @minLength 1
-   * @maxLength 255
-   */
-  name: string;
-  /** @maxLength 255 */
-  display_name?: string;
-  is_new?: boolean;
-  ws_enabled?: boolean;
-  /**
-   * @minLength 1
-   * @maxLength 16
-   */
-  region?: string;
-  require_2fa?: boolean;
-  /**
-   * @minimum 0
-   * @maximum 32767
-   */
-  require_2fa_grace_period_days?: number;
-  require_2fa_enforced_at?: string;
-}
-
-/**
- * List of user's goals for using the platform
- */
-export type UserApiGoals = { [key: string]: unknown };
-
-export interface UserApi {
-  readonly id?: string;
-  /**
-   * @minLength 1
-   * @maxLength 254
-   */
-  email: string;
-  /**
-   * @minLength 1
-   * @maxLength 255
-   */
-  name: string;
-  organization_role?: UserApiOrganizationRole;
-  organization?: OrganizationApi;
-  readonly created_at?: string;
-  readonly status?: string;
-  /**
-   * User's job role (e.g., Data Scientist, ML Engineer, or custom role)
-   * @maxLength 255
-   */
-  role?: string;
-  /** List of user's goals for using the platform */
-  goals?: UserApiGoals;
+  /** @minLength 1 */
+  readonly name?: string;
+  /** @minLength 1 */
+  readonly email?: string;
 }
 
 export interface DashboardApi {
@@ -71863,8 +72089,8 @@ export interface DashboardApi {
   name: string;
   description?: string;
   readonly workspace?: string;
-  created_by?: UserApi;
-  updated_by?: UserApi;
+  created_by?: SavedViewCreatorApi;
+  updated_by?: SavedViewCreatorApi;
   readonly created_at?: string;
   readonly updated_at?: string;
   readonly widget_count?: string;
@@ -72106,7 +72332,7 @@ export interface DashboardWidgetExportApi {
   width?: number;
   /**
    * @minimum 1
-   * @maximum 100
+   * @maximum 10000
    */
   height?: number;
   query_config?: DashboardWidgetExportApiQueryConfig;
@@ -72138,8 +72364,8 @@ export interface DashboardDetailApi {
   name: string;
   description?: string;
   readonly workspace?: string;
-  created_by?: UserApi;
-  updated_by?: UserApi;
+  created_by?: SavedViewCreatorApi;
+  updated_by?: SavedViewCreatorApi;
   readonly created_at?: string;
   readonly updated_at?: string;
   readonly widgets?: string;
@@ -72445,6 +72671,7 @@ export interface DashboardMetricsCatalogQueryApi {
   /** Filter by the active definition's source grain, before projection. */
   level?: DashboardMetricsCatalogQueryApiLevel;
   role?: DashboardMetricsCatalogQueryApiRole;
+  dashboard_query?: boolean;
   source?: DashboardMetricsCatalogQueryApiSource;
   /** @minimum 1 */
   page?: number;
@@ -72502,7 +72729,7 @@ export const DashboardQueryApiFiltersItemFilterConfigAttributeValueTypesItem = {
 } as const;
 
 export type DashboardQueryApiFiltersItemFilterConfig = {
-  /** Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. */
+  /** Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id. */
   filter_type: string;
   /** Canonical operator from api_contracts/filter_contract.json, for example equals, not_equals, in, not_in, between, not_between, is_null, or is_not_null. */
   filter_op: string;
@@ -72553,6 +72780,8 @@ export interface DashboardTimeRangeApi {
   preset?: DashboardTimeRangeApiPreset;
   custom_start?: string;
   custom_end?: string;
+  /** @minLength 1 */
+  timezone?: string;
 }
 
 export type DashboardMetricApiType =
@@ -72642,7 +72871,7 @@ export const DashboardMetricApiFiltersItemFilterConfigAttributeValueTypesItem =
   } as const;
 
 export type DashboardMetricApiFiltersItemFilterConfig = {
-  /** Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. */
+  /** Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id. */
   filter_type: string;
   /** Canonical operator from api_contracts/filter_contract.json, for example equals, not_equals, in, not_in, between, not_between, is_null, or is_not_null. */
   filter_op: string;
@@ -72839,6 +73068,7 @@ export interface DashboardQuerySeriesPointApi {
 export interface DashboardQuerySeriesApi {
   name: string;
   data: DashboardQuerySeriesPointApi[];
+  aggregate_value?: number;
 }
 
 export type DerivedMetricInputApiSource =
@@ -73169,6 +73399,8 @@ export interface DashboardQueryMetricResultApi {
   series_total?: number;
   series_truncated?: boolean;
   /** @minimum 0 */
+  series_shown?: number;
+  /** @minimum 0 */
   unscored_count?: number;
   query_complete?: boolean;
   query_sampled?: boolean;
@@ -73260,6 +73492,7 @@ export interface DashboardQueryResultApi {
   query_cached?: boolean;
   query_refresh_failed?: boolean;
   query_refreshing?: boolean;
+  query_queued?: boolean;
   /** @minimum 1 */
   query_snapshot_version_ceiling?: number;
   /** @minimum 0 */
@@ -73279,7 +73512,7 @@ export interface DashboardQueryApiResponseApi {
 export type DashboardWidgetApiQueryConfig = { [key: string]: unknown };
 
 /**
- * Chart presentation. chart_type must be one of line, stacked_line, column, stacked_column, bar, stacked_bar, pie, table, metric, or distribution (a score histogram for a query_config with query_mode distribution).
+ * Chart presentation. chart_type must be one of line, stacked_line, column, stacked_column, bar, stacked_bar, pie, table, metric, distribution (a score histogram for a query_config with query_mode distribution), or topics (for a query_config with source topics).
  */
 export type DashboardWidgetApiChartConfig = { [key: string]: unknown };
 
@@ -73302,13 +73535,13 @@ export interface DashboardWidgetApi {
    */
   width?: number;
   /**
-   * @minimum -2147483648
-   * @maximum 2147483647
+   * @minimum 1
+   * @maximum 10000
    */
   height?: number;
   /** Saved query in the same shape as the dashboard query request: time_range and metrics are required once any metric is set, with optional workflow, project_ids, granularity, filters, and breakdowns. */
   query_config?: DashboardWidgetApiQueryConfig;
-  /** Chart presentation. chart_type must be one of line, stacked_line, column, stacked_column, bar, stacked_bar, pie, table, metric, or distribution (a score histogram for a query_config with query_mode distribution). */
+  /** Chart presentation. chart_type must be one of line, stacked_line, column, stacked_column, bar, stacked_bar, pie, table, metric, distribution (a score histogram for a query_config with query_mode distribution), or topics (for a query_config with source topics). */
   chart_config?: DashboardWidgetApiChartConfig;
   readonly created_by?: string;
   readonly created_at?: string;
@@ -73407,7 +73640,7 @@ export const DatasetSourcePreviewApiFiltersItemFilterConfigAttributeValueTypesIt
   } as const;
 
 export type DatasetSourcePreviewApiFiltersItemFilterConfig = {
-  /** Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. */
+  /** Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id. */
   filter_type: string;
   /** Canonical operator from api_contracts/filter_contract.json, for example equals, not_equals, in, not_in, between, not_between, is_null, or is_not_null. */
   filter_op: string;
@@ -75049,7 +75282,7 @@ export type EvalTaskApiFilters = {
      */
     group?: number;
     filter_config: {
-      /** Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. */
+      /** Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id. */
       filter_type: string;
       /** Canonical operator from api_contracts/filter_contract.json, for example equals, not_equals, in, not_in, between, not_between, is_null, or is_not_null. */
       filter_op: string;
@@ -75079,7 +75312,7 @@ export type EvalTaskApiFilters = {
      */
     group?: number;
     filter_config: {
-      /** Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. */
+      /** Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id. */
       filter_type: string;
       /** Canonical operator from api_contracts/filter_contract.json, for example equals, not_equals, in, not_in, between, not_between, is_null, or is_not_null. */
       filter_op: string;
@@ -75319,6 +75552,43 @@ export interface SamplingPolicyApi {
   prn_start?: number;
 }
 
+export type RunConditionApiOperator =
+  (typeof RunConditionApiOperator)[keyof typeof RunConditionApiOperator];
+
+export const RunConditionApiOperator = {
+  gt: "gt",
+  lt: "lt",
+  eq: "eq",
+  fail: "fail",
+} as const;
+
+export type RunConditionApiValue = { [key: string]: unknown };
+
+export interface RunConditionApi {
+  eval_config_id: string;
+  operator: RunConditionApiOperator;
+  value?: RunConditionApiValue;
+  task_id: string;
+}
+
+export type WebhookConditionApiOperator =
+  (typeof WebhookConditionApiOperator)[keyof typeof WebhookConditionApiOperator];
+
+export const WebhookConditionApiOperator = {
+  gt: "gt",
+  lt: "lt",
+  eq: "eq",
+  fail: "fail",
+} as const;
+
+export type WebhookConditionApiValue = { [key: string]: unknown };
+
+export interface WebhookConditionApi {
+  eval_config_id: string;
+  operator: WebhookConditionApiOperator;
+  value?: WebhookConditionApiValue;
+}
+
 export interface EvalTaskApi {
   readonly id?: string;
   project: string;
@@ -75356,6 +75626,11 @@ export interface EvalTaskApi {
   failed_spans?: EvalTaskApiFailedSpans;
   readonly progress?: string;
   reuse_existing?: boolean;
+  run_condition?: RunConditionApi;
+  /** @maxLength 2048 */
+  webhook_url?: string;
+  webhook_condition?: WebhookConditionApi;
+  readonly webhook_configured?: boolean;
 }
 
 /**
@@ -75584,7 +75859,7 @@ export const EvalTaskDetailsResultApiRowType = {
 } as const;
 
 export type EvalTaskDetailsResultApiFiltersAppliedFiltersItemFilterConfig = {
-  /** Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. */
+  /** Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id. */
   filter_type: string;
   /** Canonical operator from api_contracts/filter_contract.json, for example equals, not_equals, in, not_in, between, not_between, is_null, or is_not_null. */
   filter_op: string;
@@ -75618,7 +75893,7 @@ export type EvalTaskDetailsResultApiFiltersAppliedFiltersItem = {
 
 export type EvalTaskDetailsResultApiFiltersAppliedSpanAttributesFiltersItemFilterConfig =
   {
-    /** Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. */
+    /** Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id. */
     filter_type: string;
     /** Canonical operator from api_contracts/filter_contract.json, for example equals, not_equals, in, not_in, between, not_between, is_null, or is_not_null. */
     filter_op: string;
@@ -75675,6 +75950,14 @@ export type EvalTaskDetailsResultApiFiltersApplied = {
   span_attributes_filters?: EvalTaskDetailsResultApiFiltersAppliedSpanAttributesFiltersItem[];
 };
 
+export type EvalTaskDetailsResultApiRunCondition = {
+  [key: string]: unknown;
+} | null;
+
+export type EvalTaskDetailsResultApiWebhookCondition = {
+  [key: string]: unknown;
+} | null;
+
 export interface EvalTaskDetailsResultApi {
   id: string;
   name: string | null;
@@ -75692,6 +75975,10 @@ export interface EvalTaskDetailsResultApi {
   last_run: string | null;
   run_type: EvalTaskDetailsResultApiRunType | null;
   row_type: EvalTaskDetailsResultApiRowType;
+  weekly_spend_limit_usd: string | null;
+  run_condition: EvalTaskDetailsResultApiRunCondition;
+  webhook_configured: boolean;
+  webhook_condition: EvalTaskDetailsResultApiWebhookCondition;
 }
 
 export interface EvalTaskDetailsResponseApi {
@@ -75728,6 +76015,9 @@ export interface EvalTaskLogsResultApi {
   warnings_count: number;
   total_count: number;
   target_count: number;
+  counts_sampled: boolean;
+  /** @minimum 1 */
+  counts_row_limit: number;
   error_groups: EvalTaskLogsErrorGroupApi[];
   warning_groups: EvalTaskLogsWarningGroupApi[];
   error_groups_truncated: boolean;
@@ -76184,7 +76474,7 @@ export const SamplingPreviewRequestApiFiltersFiltersItemFilterConfigAttributeVal
   } as const;
 
 export type SamplingPreviewRequestApiFiltersFiltersItemFilterConfig = {
-  /** Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. */
+  /** Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id. */
   filter_type: string;
   /** Canonical operator from api_contracts/filter_contract.json, for example equals, not_equals, in, not_in, between, not_between, is_null, or is_not_null. */
   filter_op: string;
@@ -76228,7 +76518,7 @@ export const SamplingPreviewRequestApiFiltersSpanAttributesFiltersItemFilterConf
 
 export type SamplingPreviewRequestApiFiltersSpanAttributesFiltersItemFilterConfig =
   {
-    /** Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. */
+    /** Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id. */
     filter_type: string;
     /** Canonical operator from api_contracts/filter_contract.json, for example equals, not_equals, in, not_in, between, not_between, is_null, or is_not_null. */
     filter_op: string;
@@ -76405,7 +76695,7 @@ export type EvalTaskUpdateRequestApiFilters = {
      */
     group?: number;
     filter_config: {
-      /** Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. */
+      /** Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id. */
       filter_type: string;
       /** Canonical operator from api_contracts/filter_contract.json, for example equals, not_equals, in, not_in, between, not_between, is_null, or is_not_null. */
       filter_op: string;
@@ -76435,7 +76725,7 @@ export type EvalTaskUpdateRequestApiFilters = {
      */
     group?: number;
     filter_config: {
-      /** Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. */
+      /** Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id. */
       filter_type: string;
       /** Canonical operator from api_contracts/filter_contract.json, for example equals, not_equals, in, not_in, between, not_between, is_null, or is_not_null. */
       filter_op: string;
@@ -76527,6 +76817,10 @@ export interface EvalTaskUpdateRequestApi {
   status?: EvalTaskUpdateRequestApiStatus;
   evals?: string[];
   eval_config_updates?: EvalConfigUpdateItemApi[];
+  run_condition?: RunConditionApi;
+  /** @maxLength 2048 */
+  webhook_url?: string;
+  webhook_condition?: WebhookConditionApi;
   edit_type: EvalTaskUpdateRequestApiEditType;
   eval_task_id: string;
 }
@@ -76636,6 +76930,7 @@ export interface ExportScheduleReadApi {
   destination?: ExportDestinationReadApi;
   readonly interval?: ExportScheduleReadApiInterval;
   readonly last_run_at?: string;
+  readonly last_status?: string;
   readonly enabled?: boolean;
   readonly created_at?: string;
   readonly updated_at?: string;
@@ -76933,10 +77228,10 @@ export interface LinearTeamsResponseApi {
   result: LinearTeamsResultApi;
 }
 
-export type FeedListRowApiStatusOrigin =
-  (typeof FeedListRowApiStatusOrigin)[keyof typeof FeedListRowApiStatusOrigin];
+export type FeedListItemApiStatusOrigin =
+  (typeof FeedListItemApiStatusOrigin)[keyof typeof FeedListItemApiStatusOrigin];
 
-export const FeedListRowApiStatusOrigin = {
+export const FeedListItemApiStatusOrigin = {
   system: "system",
   manual: "manual",
   legacy_unknown: "legacy_unknown",
@@ -76971,10 +77266,10 @@ export interface FeedEscalationApi {
 /**
  * Why the latest automatic escalation check failed; null when it succeeded.
  */
-export type FeedListRowApiEscalationError =
-  (typeof FeedListRowApiEscalationError)[keyof typeof FeedListRowApiEscalationError];
+export type FeedListItemApiEscalationError =
+  (typeof FeedListItemApiEscalationError)[keyof typeof FeedListItemApiEscalationError];
 
-export const FeedListRowApiEscalationError = {
+export const FeedListItemApiEscalationError = {
   evidence_unavailable: "evidence_unavailable",
   calculation_failed: "calculation_failed",
 } as const;
@@ -76990,6 +77285,108 @@ export interface TrendPointApi {
   value: number;
   users: number;
 }
+
+export interface FeedListItemApi {
+  status_origin?: FeedListItemApiStatusOrigin;
+  status_revision?: number;
+  status_changed_at?: string;
+  escalation?: FeedEscalationApi;
+  /** Why the latest automatic escalation check failed; null when it succeeded. */
+  escalation_error?: FeedListItemApiEscalationError;
+  /** @minLength 1 */
+  severity_assessment_status?: string;
+  /** @minLength 1 */
+  severity_source?: string;
+  severity_reason?: string;
+  /** @minLength 1 */
+  cluster_id: string;
+  /** @minLength 1 */
+  source: string;
+  /** @minLength 1 */
+  modality: string;
+  /** @minLength 1 */
+  voice_provider?: string;
+  error: ErrorNameApi;
+  /** @minLength 1 */
+  status: string;
+  /** @minLength 1 */
+  severity: string;
+  occurrences: number;
+  trace_count: number;
+  /** @minLength 1 */
+  fix_layer: string;
+  users_affected: number;
+  sessions: number;
+  first_seen: string;
+  last_seen: string;
+  trends: TrendPointApi[];
+  assignees: string[];
+  /** @minLength 1 */
+  model: string;
+  /** @minLength 1 */
+  model_version: string;
+  /** @minLength 1 */
+  project: string;
+  /** @minLength 1 */
+  project_id: string;
+  /** @minLength 1 */
+  environment: string;
+  eval_score: number;
+  /** @minLength 1 */
+  trace_id: string;
+  /** @minLength 1 */
+  external_issue_url: string;
+  /** @minLength 1 */
+  external_issue_id: string;
+  /** @minimum 0 */
+  events_7d: number;
+}
+
+export interface FeedListResponseApi {
+  data: FeedListItemApi[];
+  total: number;
+  limit: number;
+  offset: number;
+}
+
+export interface FeedListApiResponseApi {
+  status?: boolean;
+  result: FeedListResponseApi;
+}
+
+export interface FeedStatsApi {
+  total_errors: number;
+  escalating: number;
+  for_review: number;
+  reopened: number;
+  acknowledged: number;
+  resolved: number;
+}
+
+export interface FeedStatsApiResponseApi {
+  status?: boolean;
+  result: FeedStatsApi;
+}
+
+export type FeedListRowApiStatusOrigin =
+  (typeof FeedListRowApiStatusOrigin)[keyof typeof FeedListRowApiStatusOrigin];
+
+export const FeedListRowApiStatusOrigin = {
+  system: "system",
+  manual: "manual",
+  legacy_unknown: "legacy_unknown",
+} as const;
+
+/**
+ * Why the latest automatic escalation check failed; null when it succeeded.
+ */
+export type FeedListRowApiEscalationError =
+  (typeof FeedListRowApiEscalationError)[keyof typeof FeedListRowApiEscalationError];
+
+export const FeedListRowApiEscalationError = {
+  evidence_unavailable: "evidence_unavailable",
+  calculation_failed: "calculation_failed",
+} as const;
 
 export interface FeedListRowApi {
   status_origin?: FeedListRowApiStatusOrigin;
@@ -77045,33 +77442,6 @@ export interface FeedListRowApi {
   external_issue_id: string;
 }
 
-export interface FeedListResponseApi {
-  data: FeedListRowApi[];
-  total: number;
-  limit: number;
-  offset: number;
-}
-
-export interface FeedListApiResponseApi {
-  status?: boolean;
-  result: FeedListResponseApi;
-}
-
-export interface FeedStatsApi {
-  total_errors: number;
-  escalating: number;
-  for_review: number;
-  reopened: number;
-  acknowledged: number;
-  resolved: number;
-  affected_users: number;
-}
-
-export interface FeedStatsApiResponseApi {
-  status?: boolean;
-  result: FeedStatsApi;
-}
-
 export interface TracePreviewApi {
   /** @minLength 1 */
   trace_id: string;
@@ -77099,6 +77469,7 @@ export interface RcaTrailStepApi {
   fix?: string;
   /** @minLength 1 */
   confidence?: string;
+  suggested_questions?: string[];
 }
 
 export interface RcaSummaryApi {
@@ -77313,6 +77684,7 @@ export interface OverviewResponseApi {
   pattern_summary: PatternSummaryApi;
   representative_traces: RepresentativeTraceApi[];
   representative_total?: number;
+  users_in_window?: number;
   /** @minLength 1 */
   voice_provider?: string;
 }
@@ -77464,6 +77836,7 @@ export interface TracesTabResponseApi {
   aggregates: TracesAggregatesApi;
   traces: TracesListRowApi[];
   total: number;
+  total_exact: boolean;
 }
 
 export interface TracesTabApiResponseApi {
@@ -77499,6 +77872,8 @@ export interface TrendsTabResponseApi {
   events_over_time: EventsOverTimePointApi[];
   score_trends: ScoreTrendApi[];
   activity_heatmap: HeatmapCellApi[][];
+  /** @minLength 1 */
+  time_zone: string;
 }
 
 export interface TrendsTabApiResponseApi {
@@ -77576,6 +77951,7 @@ export interface TriggerAnalysisApi {
   trace_id: string;
   project_id: string;
   widgets: WidgetAnalysisApi[];
+  rerun?: boolean;
 }
 
 export type InsightConfigPatchApiLens =
@@ -77909,6 +78285,8 @@ export interface InsightRunDetailApi {
   finished_at: string;
   previous_run_id: string;
   next_run_id: string;
+  run_number: number;
+  run_count: number;
 }
 
 export interface InsightRunResponseApi {
@@ -78127,7 +78505,7 @@ export const InstantEvalEstimateRequestApiFiltersItemFilterConfigAttributeValueT
   } as const;
 
 export type InstantEvalEstimateRequestApiFiltersItemFilterConfig = {
-  /** Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. */
+  /** Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id. */
   filter_type: string;
   /** Canonical operator from api_contracts/filter_contract.json, for example equals, not_equals, in, not_in, between, not_between, is_null, or is_not_null. */
   filter_op: string;
@@ -78605,7 +78983,7 @@ export const InstantEvalStartRequestApiFiltersItemFilterConfigAttributeValueType
   } as const;
 
 export type InstantEvalStartRequestApiFiltersItemFilterConfig = {
-  /** Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. */
+  /** Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id. */
   filter_type: string;
   /** Canonical operator from api_contracts/filter_contract.json, for example equals, not_equals, in, not_in, between, not_between, is_null, or is_not_null. */
   filter_op: string;
@@ -78727,11 +79105,14 @@ export interface InstantEvalStartRequestApi {
   /** @minimum 0 */
   confirmed_rows?: number;
   origin?: InstantEvalOriginApi;
+  reuse_existing?: boolean;
 }
 
 export interface InstantEvalStartApi {
   /** @minLength 1 */
   task_id: string;
+  reused: boolean;
+  config_ids: string[];
   /** @minLength 1 */
   unit: string;
   population: number;
@@ -80348,6 +80729,7 @@ export type AddObservationSpanAnnotationsApiAnnotationValues = {
 export interface AddObservationSpanAnnotationsApi {
   observation_span_id?: string;
   trace_id?: string;
+  project_id?: string;
   annotation_values: AddObservationSpanAnnotationsApiAnnotationValues;
   notes?: string;
 }
@@ -80391,7 +80773,7 @@ export const ObserveGraphDataRequestApiFiltersItemFilterConfigAttributeValueType
   } as const;
 
 export type ObserveGraphDataRequestApiFiltersItemFilterConfig = {
-  /** Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. */
+  /** Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id. */
   filter_type: string;
   /** Canonical operator from api_contracts/filter_contract.json, for example equals, not_equals, in, not_in, between, not_between, is_null, or is_not_null. */
   filter_op: string;
@@ -80916,6 +81298,8 @@ export interface SpanObserveListQueryApi {
   cursor_mode?: boolean;
   /** Omit for backward-compatible complete bounded pages, which may label total_rows as a lower bound. Send false to require an exact total, or true to opt in explicitly to lower-bound totals. */
   allow_sampled?: boolean;
+  /** JSON-encoded list of span attribute keys to serve on each row; only these keys are returned, and [] returns none. Omit to return every attribute. */
+  attribute_keys?: string;
 }
 
 export type RootSpansResponseApiResult = { [key: string]: string };
@@ -81066,7 +81450,7 @@ export const ObserveFilterCountRequestApiFiltersItemFilterConfigAttributeValueTy
   } as const;
 
 export type ObserveFilterCountRequestApiFiltersItemFilterConfig = {
-  /** Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. */
+  /** Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id. */
   filter_type: string;
   /** Canonical operator from api_contracts/filter_contract.json, for example equals, not_equals, in, not_in, between, not_between, is_null, or is_not_null. */
   filter_op: string;
@@ -81691,7 +82075,7 @@ export const ProjectUserGraphDataRequestApiFiltersItemFilterConfigAttributeValue
   } as const;
 
 export type ProjectUserGraphDataRequestApiFiltersItemFilterConfig = {
-  /** Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. */
+  /** Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id. */
   filter_type: string;
   /** Canonical operator from api_contracts/filter_contract.json, for example equals, not_equals, in, not_in, between, not_between, is_null, or is_not_null. */
   filter_op: string;
@@ -81774,7 +82158,7 @@ export const ProjectUserMetricsRequestApiFiltersItemFilterConfigAttributeValueTy
   } as const;
 
 export type ProjectUserMetricsRequestApiFiltersItemFilterConfig = {
-  /** Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. */
+  /** Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id. */
   filter_type: string;
   /** Canonical operator from api_contracts/filter_contract.json, for example equals, not_equals, in, not_in, between, not_between, is_null, or is_not_null. */
   filter_op: string;
@@ -81825,7 +82209,7 @@ export const ProjectUsersAggregateGraphDataRequestApiFiltersItemFilterConfigAttr
   } as const;
 
 export type ProjectUsersAggregateGraphDataRequestApiFiltersItemFilterConfig = {
-  /** Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. */
+  /** Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id. */
   filter_type: string;
   /** Canonical operator from api_contracts/filter_contract.json, for example equals, not_equals, in, not_in, between, not_between, is_null, or is_not_null. */
   filter_op: string;
@@ -81912,6 +82296,7 @@ export interface ProjectIdListItemApi {
 
 export interface ProjectIdListResultApi {
   projects: ProjectIdListItemApi[];
+  has_more?: boolean;
 }
 
 export interface ProjectIdListResponseApi {
@@ -83670,11 +84055,110 @@ export const CreateReplaySessionApiReplayType = {
   trace: "trace",
 } as const;
 
+export type CreateReplaySessionApiFiltersItemFilterConfigAttributeValueTypesItem =
+  (typeof CreateReplaySessionApiFiltersItemFilterConfigAttributeValueTypesItem)[keyof typeof CreateReplaySessionApiFiltersItemFilterConfigAttributeValueTypesItem];
+
+export const CreateReplaySessionApiFiltersItemFilterConfigAttributeValueTypesItem =
+  {
+    string: "string",
+    number: "number",
+    boolean: "boolean",
+  } as const;
+
+export type CreateReplaySessionApiFiltersItemFilterConfig = {
+  /** Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id. */
+  filter_type: string;
+  /** Canonical operator from api_contracts/filter_contract.json, for example equals, not_equals, in, not_in, between, not_between, is_null, or is_not_null. */
+  filter_op: string;
+  /** Scalar, list, range tuple, boolean, or null depending on filter_op and filter_type. */
+  filter_value?: unknown;
+  /** Column family such as SYSTEM_METRIC, SPAN_ATTRIBUTE, EVAL_METRIC, METRIC_FIELD, ANNOTATION, SKILL, or NORMAL. METRIC_FIELD uses the active version and requires an authorized native-list context. */
+  col_type?: string;
+  /** Optional storage-family provenance aligned one-for-one with filter_value for mixed SPAN_ATTRIBUTE in/not_in filters. Null entries retain filter_type semantics for manually entered values. */
+  attribute_value_types?: CreateReplaySessionApiFiltersItemFilterConfigAttributeValueTypesItem[];
+};
+
+export type CreateReplaySessionApiFiltersItem = {
+  /** Column or attribute id to filter on. Metric fields retain their stable metric_field:<uuid> identity in both column_id and optional property_id. */
+  column_id: string;
+  /** Optional stable namespaced Property Registry identity. */
+  property_id?: string;
+  /** Optional UI label for chips and saved views. */
+  display_name?: string;
+  /** Optional source surface for mixed-source filters, for example traces, datasets, or simulation. */
+  source?: string;
+  /** Optional metric output type metadata used by eval and annotation filters. */
+  output_type?: string;
+  /**
+   * SKILL row-correlation group; omitted means 0. Groups are ANDed.
+   * @minimum 0
+   * @maximum 2147483647
+   */
+  group?: number;
+  filter_config: CreateReplaySessionApiFiltersItemFilterConfig;
+};
+
 export interface CreateReplaySessionApi {
   project_id: string;
   replay_type?: CreateReplaySessionApiReplayType;
+  /** The picked ids; with select_all, the rows left out of the selection. */
   ids?: string[];
   select_all?: boolean;
+  /** On trace, span, session, graph, and eval-task bounded reads, created_at/start_time datetime filters support equals, greater_than, greater_than_or_equal, less_than, less_than_or_equal, between, not_equals, not_between, is_null, and is_not_null. Missing bounds retain the finite default window: 30 days ago for the lower bound and request-time now for the upper bound. Between and not_between use half-open [start, end) ranges; not_equals excludes one DateTime64(6) microsecond. Because the physical created_at/start_time field is non-null, is_null returns an exact empty result without a ClickHouse read and is_not_null preserves the base window. Valid contradictions also return an exact empty result. */
+  filters?: CreateReplaySessionApiFiltersItem[];
+}
+
+export type CreateReplaySessionResponseApiReplayType =
+  (typeof CreateReplaySessionResponseApiReplayType)[keyof typeof CreateReplaySessionResponseApiReplayType];
+
+export const CreateReplaySessionResponseApiReplayType = {
+  session: "session",
+  trace: "trace",
+} as const;
+
+export type CreateReplaySessionResponseApiIds = { [key: string]: unknown };
+
+export type CreateReplaySessionResponseApiCurrentStep =
+  (typeof CreateReplaySessionResponseApiCurrentStep)[keyof typeof CreateReplaySessionResponseApiCurrentStep];
+
+export const CreateReplaySessionResponseApiCurrentStep = {
+  init: "init",
+  generating: "generating",
+  completed: "completed",
+} as const;
+
+export type ReplaySessionSuggestionsApiOriginalVoiceConfig = {
+  [key: string]: string;
+};
+
+export interface ReplaySessionSuggestionsApi {
+  /** @minLength 1 */
+  agent_name: string;
+  agent_description: string;
+  /** @minLength 1 */
+  agent_type: string;
+  /** @minLength 1 */
+  scenario_name: string;
+  /** @minLength 1 */
+  version_name: string;
+  original_voice_config?: ReplaySessionSuggestionsApiOriginalVoiceConfig;
+  agent_editable?: boolean;
+}
+
+export interface CreateReplaySessionResponseApi {
+  readonly id?: string;
+  project: string;
+  replay_type: CreateReplaySessionResponseApiReplayType;
+  ids?: CreateReplaySessionResponseApiIds;
+  select_all?: boolean;
+  current_step?: CreateReplaySessionResponseApiCurrentStep;
+  readonly agent_definition_id?: string;
+  readonly agent_definition_latest_version_id?: string;
+  readonly scenario_id?: string;
+  readonly run_test_id?: string;
+  readonly selected_count?: number;
+  exists: boolean;
+  suggestions: ReplaySessionSuggestionsApi;
 }
 
 export type ReplaySessionApiReplayType =
@@ -83812,13 +84296,46 @@ export interface GenerateScenarioApi {
   agent_type?: GenerateScenarioApiAgentType;
   /**
    * @minimum 1
-   * @maximum 1000
+   * @maximum 20000
    */
   no_of_rows?: number;
   personas?: string[];
   custom_columns?: GenerateScenarioApiCustomColumnsItem[];
   graph?: GenerateScenarioApiGraph;
   generate_graph?: boolean;
+}
+
+export type ReplaySessionResponseApiReplayType =
+  (typeof ReplaySessionResponseApiReplayType)[keyof typeof ReplaySessionResponseApiReplayType];
+
+export const ReplaySessionResponseApiReplayType = {
+  session: "session",
+  trace: "trace",
+} as const;
+
+export type ReplaySessionResponseApiIds = { [key: string]: unknown };
+
+export type ReplaySessionResponseApiCurrentStep =
+  (typeof ReplaySessionResponseApiCurrentStep)[keyof typeof ReplaySessionResponseApiCurrentStep];
+
+export const ReplaySessionResponseApiCurrentStep = {
+  init: "init",
+  generating: "generating",
+  completed: "completed",
+} as const;
+
+export interface ReplaySessionResponseApi {
+  readonly id?: string;
+  project: string;
+  replay_type: ReplaySessionResponseApiReplayType;
+  ids?: ReplaySessionResponseApiIds;
+  select_all?: boolean;
+  current_step?: ReplaySessionResponseApiCurrentStep;
+  readonly agent_definition_id?: string;
+  readonly agent_definition_latest_version_id?: string;
+  readonly scenario_id?: string;
+  readonly run_test_id?: string;
+  readonly selected_count?: number;
 }
 
 export type SQLSavedApiVisibility =
@@ -83843,6 +84360,8 @@ export interface SQLSavedApi {
   readonly window_hours?: number;
   readonly created_at?: string;
   readonly created_by_id?: string;
+  readonly is_owner?: boolean;
+  readonly can_manage?: boolean;
 }
 
 export interface SQLSavedListApi {
@@ -83941,14 +84460,6 @@ export const SavedViewListApiVisibility = {
   personal: "personal",
   project: "project",
 } as const;
-
-export interface SavedViewCreatorApi {
-  readonly id?: string;
-  /** @minLength 1 */
-  readonly name?: string;
-  /** @minLength 1 */
-  readonly email?: string;
-}
 
 export type SavedViewListApiConfig = { [key: string]: unknown };
 
@@ -84344,6 +84855,14 @@ export interface SavedViewDuplicateApi {
   name?: string;
 }
 
+export type ScoreAnalyticsResponseApiTrendStep =
+  (typeof ScoreAnalyticsResponseApiTrendStep)[keyof typeof ScoreAnalyticsResponseApiTrendStep];
+
+export const ScoreAnalyticsResponseApiTrendStep = {
+  day: "day",
+  week: "week",
+} as const;
+
 export interface ScoreAnalyticsLabelApi {
   id: string;
   /** @minLength 1 */
@@ -84378,16 +84897,29 @@ export interface ScoreAnalyticsCategoryApi {
   count: number;
 }
 
+/**
+ * One entry per bucket, in the same order.
+ */
+export interface ScoreItemCountsApi {
+  traces: number;
+  spans: number;
+  sessions: number;
+}
+
 export interface ScoreAnalyticsDistributionApi {
   label: ScoreAnalyticsLabelApi;
   kind: ScoreAnalyticsDistributionApiKind;
   n: number;
-  mean: number;
-  min: number;
-  max: number;
+  mean: number | null;
+  min: number | null;
+  max: number | null;
   buckets: ScoreAnalyticsBucketApi[];
   categories: ScoreAnalyticsCategoryApi[];
   categories_truncated: boolean;
+  /** One entry per bucket, in the same order. */
+  bucket_items: ScoreItemCountsApi[];
+  /** One entry per category, in the same order. */
+  category_items: ScoreItemCountsApi[];
 }
 
 export interface ScoreAnalyticsRatioApi {
@@ -84399,8 +84931,18 @@ export interface ScoreAnalyticsRatioApi {
 export interface ScoreAnalyticsTrendPointApi {
   date: string;
   n: number;
-  mean: number;
+  mean: number | null;
   ratios: ScoreAnalyticsRatioApi[];
+  start: string;
+  end: string;
+  items: ScoreItemCountsApi;
+  /** Whether the average, or the share of the headline's category, is further from the other points than chance would explain. */
+  unusual: boolean;
+}
+
+export interface ScoreScaleApi {
+  min: number | null;
+  max: number | null;
 }
 
 export type ScoreAnalyticsAgreementApiKind =
@@ -84424,35 +84966,421 @@ export const ScoreAnalyticsAgreementApiStatus = {
 export interface ScoreAnalyticsPointApi {
   x: number;
   y: number;
+  trace_id: string | null;
+  span_id: string | null;
+}
+
+/**
+ * Of two categorical scores: the items that have both, those on which they differ first.
+ */
+export interface ScoreAnalyticsPairApi {
   /** @minLength 1 */
-  trace_id: string;
+  a: string;
   /** @minLength 1 */
-  span_id: string;
+  b: string;
+  trace_id: string | null;
+  span_id: string | null;
 }
 
 export interface ScoreAnalyticsAgreementApi {
   label: ScoreAnalyticsLabelApi;
+  scale: ScoreScaleApi;
   kind: ScoreAnalyticsAgreementApiKind;
   status: ScoreAnalyticsAgreementApiStatus;
   n: number;
   min_overlap: number;
-  pearson: number;
-  spearman: number;
-  kappa: number;
-  accuracy: number;
+  pearson: number | null;
+  spearman: number | null;
+  kappa: number | null;
+  accuracy: number | null;
   labels: string[];
   matrix: number[][];
   points: ScoreAnalyticsPointApi[];
   points_truncated: boolean;
+  /** Of two categorical scores: the items that have both, those on which they differ first. */
+  pairs: ScoreAnalyticsPairApi[];
+}
+
+/**
+ * The category given next most often, where chance alone could have put it first: neither stands out then.
+ */
+export interface ScoreSecondApi {
+  value: number;
+  /** @minLength 1 */
+  category: string;
+}
+
+export interface ScoreHeadlineApi {
+  value: number | null;
+  category: string | null;
+  second: ScoreSecondApi;
+}
+
+export interface ScoreFormApi {
+  /** The options of a categorical score. */
+  choices: string[];
+  multi_choice: boolean;
+  step: number;
+  allow_notes: boolean;
+}
+
+export interface ScoreBeforeApi {
+  n: number;
+  value: number | null;
+}
+
+export interface ScoreChangeApi {
+  delta: number;
+  /** Whether the change is larger than chance would explain. */
+  clear: boolean;
+  better: boolean | null;
+}
+
+/**
+ * The one that was given more or less often than before by more than chance explains, where ``change`` is not clear.
+ */
+export interface ScoreMovedAnswerApi {
+  /**
+   * The category, or the number of stars: 1, 2 and so on.
+   * @minLength 1
+   */
+  answer: string;
+  now: number;
+  before: number;
+  /** Set for the lowest and the highest star alone. */
+  better: boolean;
+}
+
+/**
+ * Set for a person whose answers are further from the others' on the same items than chance would explain.
+ */
+export interface ScoreApartApi {
+  /** How many items this person and others have scored. */
+  n: number;
+  /** How far this person's answers are from the others' on these. */
+  delta: number;
+}
+
+export interface ScoreGiverApi {
+  /** @minLength 1 */
+  score_source: string;
+  annotator_id: string | null;
+  name: string | null;
+  n: number;
+  value: number | null;
+  apart: ScoreApartApi;
+  items: ScoreItemCountsApi;
+  last_at: string;
+}
+
+/**
+ * Everyone who gave this score in the range, unfiltered.
+ */
+export interface ScoreGivenByApi {
+  /** @minLength 1 */
+  score_source: string;
+  annotator_id: string | null;
+  name: string | null;
+  n: number;
+}
+
+export type ScoreItemRefApiSourceType =
+  (typeof ScoreItemRefApiSourceType)[keyof typeof ScoreItemRefApiSourceType];
+
+export const ScoreItemRefApiSourceType = {
+  trace: "trace",
+  observation_span: "observation_span",
+  trace_session: "trace_session",
+} as const;
+
+export interface ScoreItemRefApi {
+  source_type: ScoreItemRefApiSourceType;
+  trace_id: string | null;
+  span_id: string | null;
+  session_id: string | null;
+  title: string | null;
+}
+
+export interface ScoreMajorityApi {
+  value: number;
+  values: string[];
+  n: number;
+}
+
+export interface ScoreReviewerAnswerApi {
+  id: string;
+  /** @minLength 1 */
+  score_source: string;
+  annotator_id: string | null;
+  name: string | null;
+  value: number | null;
+  values: string[];
+  comment: string | null;
+}
+
+/**
+ * Those without a majority first, then the furthest apart.
+ */
+export interface ScoreDifferenceApi {
+  item: ScoreItemRefApi;
+  at: string;
+  gap: number | null;
+  majority: ScoreMajorityApi;
+  answers: ScoreReviewerAnswerApi[];
+}
+
+export interface ScoreReviewersApi {
+  n: number;
+  items: ScoreItemCountsApi;
+  min_overlap: number;
+  agreed: number;
+  expected: number | null;
+  alpha: number | null;
+  /** Whether they agree more than chance would explain. */
+  beyond_chance: boolean;
+  typical_gap: number | null;
+  random_gap: number | null;
+  differ: number;
+  /** On how many of the items they differ on no answer was given by more than half of them: another answer settles those. */
+  tied: number;
+  /** Those without a majority first, then the furthest apart. */
+  differences: ScoreDifferenceApi[];
+}
+
+/**
+ * Where every reviewer gave one answer and the end user another.
+ */
+export interface ScoreOpposedApi {
+  reviewers: string[];
+  end_user: string[];
+  n: number;
+}
+
+export interface ScoreEndUsersApi {
+  n: number;
+  items: ScoreItemCountsApi;
+  /** On how many the reviewers and the end user all said the same. */
+  same: number;
+  differ: number;
+  /** On how many of the items they differ on no answer was given by more than half of them: another answer settles those. */
+  tied: number;
+  reviewers_mean: number | null;
+  end_users_mean: number | null;
+  /** Where every reviewer gave one answer and the end user another. */
+  opposed: ScoreOpposedApi[];
+  /** Those without a majority first, then the furthest apart. */
+  differences: ScoreDifferenceApi[];
+}
+
+export interface ScoreSaidMostApi {
+  /** @minLength 1 */
+  text: string;
+  n: number;
+  items: ScoreItemCountsApi;
+}
+
+export interface ScoreWrittenApi {
+  /** @minLength 1 */
+  text: string;
+  value: number | null;
+  values: string[];
+  /** @minLength 1 */
+  score_source: string;
+  name: string | null;
+  at: string;
+  item: ScoreItemRefApi;
+}
+
+export interface ScoreCompareWithApi {
+  id: string;
+  /** @minLength 1 */
+  name: string;
+  /** @minLength 1 */
+  type: string;
+  n: number | null;
+}
+
+export interface ScoreDetailsApi {
+  headline: ScoreHeadlineApi;
+  scale: ScoreScaleApi;
+  form: ScoreFormApi;
+  items: ScoreItemCountsApi;
+  before: ScoreBeforeApi | null;
+  before_window: ScoreAnalyticsWindowApi;
+  before_too_many: boolean;
+  /** The share of the answers of the period before for each star or category of the distribution, in the same order. Empty where there is no such answer, and for other kinds of score. */
+  before_shares: number[];
+  change: ScoreChangeApi | null;
+  moved_answer: ScoreMovedAnswerApi;
+  people: ScoreGiverApi[];
+  people_total: number;
+  /** Everyone who gave this score in the range, unfiltered. */
+  given_by: ScoreGivenByApi[];
+  reviewers: ScoreReviewersApi | null;
+  end_users: ScoreEndUsersApi | null;
+  said_most: ScoreSaidMostApi[];
+  written: ScoreWrittenApi[];
+  written_total: number;
+  compare_with: ScoreCompareWithApi[];
+  items_from: string | null;
+  last_at: string | null;
 }
 
 export interface ScoreAnalyticsResponseApi {
   labels: ScoreAnalyticsLabelApi[];
   labels_truncated: boolean;
   window: ScoreAnalyticsWindowApi;
-  distribution: ScoreAnalyticsDistributionApi;
+  distribution: ScoreAnalyticsDistributionApi | null;
   trend: ScoreAnalyticsTrendPointApi[];
-  agreement: ScoreAnalyticsAgreementApi;
+  trend_step: ScoreAnalyticsResponseApiTrendStep;
+  counted_from: string | null;
+  agreement: ScoreAnalyticsAgreementApi | null;
+  details: ScoreDetailsApi | null;
+}
+
+export interface ScoreSourceCountApi {
+  /** @minLength 1 */
+  score_source: string;
+  n: number;
+}
+
+export type ScoreOverviewRowApiKind =
+  (typeof ScoreOverviewRowApiKind)[keyof typeof ScoreOverviewRowApiKind];
+
+export const ScoreOverviewRowApiKind = {
+  numeric: "numeric",
+  categorical: "categorical",
+  text: "text",
+} as const;
+
+/**
+ * Of a text score: what was written most often, or the latest where nothing was written twice (``n`` is 1).
+ */
+export interface ScoreSaidApi {
+  /** @minLength 1 */
+  text: string;
+  n: number;
+}
+
+export interface ScoreSpreadBarApi {
+  value: string | null;
+  lower: number | null;
+  upper: number | null;
+  count: number;
+}
+
+export interface ScoreOverviewRowApi {
+  label: ScoreAnalyticsLabelApi;
+  kind: ScoreOverviewRowApiKind;
+  n: number;
+  headline: ScoreHeadlineApi;
+  said_most: ScoreSaidApi;
+  scale: ScoreScaleApi;
+  spread: ScoreSpreadBarApi[];
+  before: ScoreBeforeApi | null;
+  change: ScoreChangeApi | null;
+  moved_answer: ScoreMovedAnswerApi;
+  people: number;
+  /** On how many traces, spans and sessions the people who scored them gave different answers. */
+  differ: number;
+  /** On how many of the items they differ on no answer was given by more than half of them: another answer settles those. */
+  tied: number;
+  sources: ScoreSourceCountApi[];
+  last_at: string;
+}
+
+export interface ScoreOverviewResponseApi {
+  window: ScoreAnalyticsWindowApi;
+  before_window: ScoreAnalyticsWindowApi;
+  labels_truncated: boolean;
+  n: number;
+  items: ScoreItemCountsApi;
+  people: number;
+  sources: ScoreSourceCountApi[];
+  /** Everyone who gave a score in the range, unfiltered. */
+  given_by: ScoreGivenByApi[];
+  counted_from: string | null;
+  before_counted: boolean;
+  scores: ScoreOverviewRowApi[];
+  unscored: ScoreAnalyticsLabelApi[];
+  last_at: string | null;
+}
+
+/**
+ * Why nothing is sorted: the score is text, has too few answers about traces, or too many traces to read, or the read failed.
+ */
+export type ScoreWhereApiStatus =
+  (typeof ScoreWhereApiStatus)[keyof typeof ScoreWhereApiStatus];
+
+export const ScoreWhereApiStatus = {
+  ok: "ok",
+  no_result: "no_result",
+  too_few: "too_few",
+  too_many: "too_many",
+  unavailable: "unavailable",
+} as const;
+
+export interface ScoreWhereItemsApi {
+  /** Traces that were scored themselves. */
+  traces: number;
+  /** Traces of which a span was scored. */
+  of_spans: number;
+}
+
+export interface ScoreWhereValueApi {
+  /** @minLength 1 */
+  value: string;
+  now: ScoreBeforeApi;
+  before: ScoreBeforeApi;
+  rest: ScoreBeforeApi;
+  rest_before: ScoreBeforeApi;
+  /** Whether the result differs from that of the rest by more than chance explains, with all that were tried counted in. */
+  differs: boolean;
+  /** Whether it moved otherwise than the rest since the period before, in the same sense. */
+  moved: boolean;
+  items: ScoreWhereItemsApi;
+}
+
+/**
+ * The attribute with what stands out most first.
+ */
+export interface ScoreWhereKeyApi {
+  /** @minLength 1 */
+  key: string;
+  values: ScoreWhereValueApi[];
+}
+
+/**
+ * What stands out most, where anything does.
+ */
+export interface ScoreWhereTopApi {
+  /** @minLength 1 */
+  key: string;
+  /** @minLength 1 */
+  value: string;
+}
+
+export interface ScoreWhereApi {
+  /** Why nothing is sorted: the score is text, has too few answers about traces, or too many traces to read, or the read failed. */
+  status: ScoreWhereApiStatus;
+  /** How many comparisons were made: a finding has to be unlikely among all of them. */
+  tried: number;
+  /** The attribute with what stands out most first. */
+  keys: ScoreWhereKeyApi[];
+  top: ScoreWhereTopApi;
+  /** How many scored traces were sorted. */
+  traces?: number;
+  /** How many the range holds. More than ``traces`` where there are too many to read: the newest are sorted then. */
+  scored_traces?: number;
+  /** Since when the sorted ones were scored, where those are not all. */
+  counted_from?: string;
+  /** Whether the period before is not compared because both together are too many to read. */
+  before_left_out?: boolean;
+}
+
+export interface ScoreWrittenPageApi {
+  total: number;
+  written: ScoreWrittenApi[];
 }
 
 export type SharedLinkListApiResourceType =
@@ -84484,6 +85412,7 @@ export interface SharedLinkListApi {
   readonly resource_id?: string;
   /** @minLength 1 */
   readonly token?: string;
+  readonly token_revision?: number;
   readonly access_type?: SharedLinkListApiAccessType;
   readonly is_active?: boolean;
   readonly expires_at?: string;
@@ -84567,6 +85496,7 @@ export interface SharedLinkDetailApi {
   readonly resource_id?: string;
   /** @minLength 1 */
   readonly token?: string;
+  readonly token_revision?: number;
   readonly access_type?: SharedLinkDetailApiAccessType;
   readonly is_active?: boolean;
   readonly expires_at?: string;
@@ -84641,19 +85571,14 @@ export interface SharedLinkResolvedTraceApi {
 
 export interface SharedLinkResolvedSummaryApi {
   total_spans?: number;
+  total_duration_ms?: number;
+  total_tokens?: number;
+  total_cost?: number;
 }
 
 export type SharedLinkResolvedDataApiObservationSpansItem = {
   [key: string]: unknown;
 };
-
-export type SharedLinkResolvedDataApiMetadata = { [key: string]: unknown };
-
-export type SharedLinkResolvedDataApiConfig = { [key: string]: unknown };
-
-export type SharedLinkResolvedDataApiSessionConfig = { [key: string]: unknown };
-
-export type SharedLinkResolvedDataApiTags = { [key: string]: unknown };
 
 export type SharedLinkResolvedDataApiCreatedBy = { [key: string]: unknown };
 
@@ -84673,12 +85598,6 @@ export interface SharedLinkResolvedDataApi {
   trace_type?: string;
   /** @minLength 1 */
   model_type?: string;
-  metadata?: SharedLinkResolvedDataApiMetadata;
-  config?: SharedLinkResolvedDataApiConfig;
-  session_config?: SharedLinkResolvedDataApiSessionConfig;
-  tags?: SharedLinkResolvedDataApiTags;
-  /** @minLength 1 */
-  organization?: string;
   /** @minLength 1 */
   url_path?: string;
   description?: string;
@@ -85116,6 +86035,24 @@ export const TopicAlertRowApiStatus = {
 export interface TopicAlertSendToApi {
   slack: boolean;
   emails: string[];
+  other: boolean;
+}
+
+export interface TopicAlertLevelApi {
+  judged: boolean;
+  units: number;
+  needed: number;
+  days: number;
+  /** @minLength 1 */
+  judged_from: string;
+  line: number;
+  margin_over: number;
+  margin_under: number;
+}
+
+export interface TopicMakerApi {
+  id: string;
+  name: string;
 }
 
 export interface TopicAlertRowApi {
@@ -85138,6 +86075,8 @@ export interface TopicAlertRowApi {
   send_to: TopicAlertSendToApi;
   last_value: number;
   fires_now: boolean;
+  level: TopicAlertLevelApi;
+  made_by: TopicMakerApi;
   /** @minLength 1 */
   created_at: string;
 }
@@ -85192,6 +86131,63 @@ export interface TopicAlertApi {
 export interface TopicAlertResponseApi {
   status?: boolean;
   result: TopicAlertApi;
+}
+
+export type UserAlertMonitorEntitlementResponseApiType =
+  (typeof UserAlertMonitorEntitlementResponseApiType)[keyof typeof UserAlertMonitorEntitlementResponseApiType];
+
+export const UserAlertMonitorEntitlementResponseApiType = {
+  validation_error: "validation_error",
+  authentication_error: "authentication_error",
+  payment_required: "payment_required",
+  entitlement_error: "entitlement_error",
+  permission_error: "permission_error",
+  not_found: "not_found",
+  conflict: "conflict",
+  client_error: "client_error",
+  rate_limit: "rate_limit",
+  server_error: "server_error",
+  service_unavailable: "service_unavailable",
+  timeout: "timeout",
+  api_error: "api_error",
+} as const;
+
+export type UserAlertMonitorEntitlementResponseApiDetails = {
+  [key: string]: string[];
+};
+
+/**
+ * Any valid JSON value.
+ */
+export type UserAlertMonitorEntitlementResponseApiUpgradeCta = {
+  [key: string]: unknown;
+};
+
+export interface UserAlertMonitorEntitlementResponseApi {
+  status?: boolean;
+  type?: UserAlertMonitorEntitlementResponseApiType;
+  code?: string;
+  detail?: string;
+  result?: string;
+  message?: string;
+  error: ApiErrorObjectApi;
+  attr?: string;
+  details?: UserAlertMonitorEntitlementResponseApiDetails;
+  upgrade_required: boolean;
+  /** Any valid JSON value. */
+  upgrade_cta?: UserAlertMonitorEntitlementResponseApiUpgradeCta;
+}
+
+export interface TopicAlertNowApi {
+  value: number;
+  level: TopicAlertLevelApi;
+  goal: number;
+  behind: boolean;
+}
+
+export interface TopicAlertNowResponseApi {
+  status?: boolean;
+  result: TopicAlertNowApi;
 }
 
 export type TopicAlertUpdateRequestApiKind =
@@ -85353,6 +86349,8 @@ export interface OverviewTopicWhyRefApi {
   confidence: string;
   clickable: boolean;
   create?: OverviewTopicWhyRefApiCreate;
+  unchecked?: string[];
+  unread?: string[];
 }
 
 export interface TopicChangeCardApi {
@@ -85380,6 +86378,7 @@ export interface TopicChangesApi {
   /** @minLength 1 */
   hero_id: string;
   cards: TopicChangeCardApi[];
+  refreshing?: boolean;
 }
 
 export interface TopicChangesResponseApi {
@@ -85489,6 +86488,7 @@ export const TopicConfigV2ApiReadingMode = {
 export interface TopicBackfillApi {
   done: number;
   total: number;
+  capped: boolean;
   started_at: string;
 }
 
@@ -85499,7 +86499,7 @@ export interface TopicPipelineApi {
 }
 
 export type TopicConfigV2ApiScopeFiltersItemFilterConfig = {
-  /** Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. */
+  /** Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id. */
   filter_type: string;
   /** Canonical operator from api_contracts/filter_contract.json, for example equals, not_equals, in, not_in, between, not_between, is_null, or is_not_null. */
   filter_op: string;
@@ -85555,6 +86555,7 @@ export interface TopicConfigV2Api {
   environment: string;
   reading_model: TopicConfigV2ApiReadingModel;
   reading_mode: TopicConfigV2ApiReadingMode;
+  agent_description: string;
   backfill: TopicBackfillApi;
   topics_per_lens: TopicConfigV2ApiTopicsPerLens;
   pipeline: TopicPipelineApi;
@@ -85587,7 +86588,7 @@ export const TopicConfigUpdateV2ApiScopeFiltersItemFilterConfigAttributeValueTyp
   } as const;
 
 export type TopicConfigUpdateV2ApiScopeFiltersItemFilterConfig = {
-  /** Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. */
+  /** Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id. */
   filter_type: string;
   /** Canonical operator from api_contracts/filter_contract.json, for example equals, not_equals, in, not_in, between, not_between, is_null, or is_not_null. */
   filter_op: string;
@@ -85693,6 +86694,8 @@ export interface TopicConfigUpdateV2Api {
   environment?: string;
   reading_model?: TopicConfigUpdateV2ApiReadingModel;
   reading_mode?: TopicConfigUpdateV2ApiReadingMode;
+  /** @maxLength 500 */
+  agent_description?: string;
   /** @minimum 0 */
   credit_cap?: number;
 }
@@ -85708,7 +86711,7 @@ export const TopicCrossRequestApiFiltersItemFilterConfigAttributeValueTypesItem 
   } as const;
 
 export type TopicCrossRequestApiFiltersItemFilterConfig = {
-  /** Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. */
+  /** Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id. */
   filter_type: string;
   /** Canonical operator from api_contracts/filter_contract.json, for example equals, not_equals, in, not_in, between, not_between, is_null, or is_not_null. */
   filter_op: string;
@@ -85795,7 +86798,7 @@ export const TopicCrossCellRequestApiFiltersItemFilterConfigAttributeValueTypesI
   } as const;
 
 export type TopicCrossCellRequestApiFiltersItemFilterConfig = {
-  /** Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. */
+  /** Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id. */
   filter_type: string;
   /** Canonical operator from api_contracts/filter_contract.json, for example equals, not_equals, in, not_in, between, not_between, is_null, or is_not_null. */
   filter_op: string;
@@ -86149,7 +87152,7 @@ export const TopicGridRequestApiFiltersItemFilterConfigAttributeValueTypesItem =
   } as const;
 
 export type TopicGridRequestApiFiltersItemFilterConfig = {
-  /** Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. */
+  /** Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id. */
   filter_type: string;
   /** Canonical operator from api_contracts/filter_contract.json, for example equals, not_equals, in, not_in, between, not_between, is_null, or is_not_null. */
   filter_op: string;
@@ -86275,6 +87278,7 @@ export interface TopicGridCellApi {
   /** @minLength 1 */
   y: string;
   sessions: number;
+  measured?: number;
   value: number;
   worse: boolean;
   too_few: boolean;
@@ -86562,7 +87566,11 @@ export interface TopicMapMetaApi {
   min_dots: number;
   total: number;
   total_all: number;
+  /** @minLength 1 */
+  all_change?: string;
   days: string[];
+  /** @minLength 1 */
+  starts_at?: string;
   window: TopicMapWindowApi;
   releases: TopicMapReleaseApi[];
   highlights: TopicMapHighlightApi[];
@@ -86580,6 +87588,7 @@ export interface TopicMapMetaApi {
   state: TopicMapMetaApiState;
   sorting_pct: number;
   layout_queued: boolean;
+  refreshing?: boolean;
 }
 
 export type TopicMapPointApiAttrs = { [key: string]: unknown };
@@ -86737,6 +87746,7 @@ export interface TopicMapClusterApi {
   color_index: number;
   parts?: TopicMapPartApi[];
   subtopics?: TopicMapSubtopicApi[];
+  quiet?: number;
 }
 
 export interface TopicMapResultApi {
@@ -87152,6 +88162,7 @@ export const TopicsOrgFilterFieldApiType = {
 export interface TopicsOrgFilterValueApi {
   v: string;
   count: number;
+  approximate?: boolean;
 }
 
 export interface TopicsOrgFilterFieldApi {
@@ -87166,6 +88177,8 @@ export interface TopicsOrgFilterFieldApi {
 
 export interface TopicsOrgFilterFieldsResultApi {
   fields: TopicsOrgFilterFieldApi[];
+  stale?: boolean;
+  as_of?: string;
 }
 
 export interface TopicsOrgFilterFieldsResponseApi {
@@ -87234,6 +88247,7 @@ export interface OrgProjectRowApi {
   sessions: number;
   sessions_all: number;
   previous_sessions: number;
+  coverage_rate: number;
   daily: number[];
   outcomes: OrgOutcomesApi;
   measure: OrgMeasureApi;
@@ -87288,6 +88302,7 @@ export interface OrgMoverApi {
   to: number;
   delta: number;
   improved: boolean;
+  significant?: boolean;
   sparkline: number[];
   from: number;
 }
@@ -87297,6 +88312,7 @@ export interface TopicsOrgOverviewResultApi {
   total: OrgTotalApi;
   shared_topics: OrgSharedTopicApi[];
   movers: OrgMoverApi[];
+  refreshing?: boolean;
 }
 
 export interface TopicsOrgOverviewResponseApi {
@@ -87406,6 +88422,13 @@ export interface OverviewTopicSortingApi {
   pct: number;
 }
 
+export interface TopicMeasurePointApi {
+  /** @minLength 1 */
+  date: string;
+  value: number;
+  readings?: number;
+}
+
 export interface TopicRowApi {
   /** @minLength 1 */
   id: string;
@@ -87437,7 +88460,7 @@ export interface TopicRowApi {
   description?: string;
   /** @minLength 1 */
   first_seen_at?: string;
-  measure_daily?: TopicSparkPointApi[];
+  measure_daily?: TopicMeasurePointApi[];
   release?: OverviewTopicMarkerApi;
 }
 
@@ -87445,9 +88468,20 @@ export interface TopicOtherApi {
   sessions: number;
   /** @minLength 1 */
   label: string;
+  share: number;
+  users: number;
+  outcomes: OverviewTopicOutcomesApi;
+  feelings: TopicFeelingsApi;
+  measure: TopicRowMeasureApi;
+  cost: OverviewTopicCostApi;
 }
 
 export interface TopicNoProblemApi {
+  sessions: number;
+  share: number;
+}
+
+export interface TopicNoFeelingApi {
   sessions: number;
   share: number;
 }
@@ -87478,11 +88512,13 @@ export interface TopicOverviewApi {
   topics: TopicRowApi[];
   other: TopicOtherApi;
   no_problem: TopicNoProblemApi;
+  no_feeling?: TopicNoFeelingApi;
   feelings: TopicFeelingsApi;
   totals: TopicTotalsApi;
   filters_note: string;
   sorting: OverviewTopicSortingApi;
   updated_at: string;
+  refreshing?: boolean;
 }
 
 export interface TopicOverviewResponseApi {
@@ -87686,7 +88722,7 @@ export const TopicSetupPreviewRequestApiScopeFiltersItemFilterConfigAttributeVal
   } as const;
 
 export type TopicSetupPreviewRequestApiScopeFiltersItemFilterConfig = {
-  /** Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. */
+  /** Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id. */
   filter_type: string;
   /** Canonical operator from api_contracts/filter_contract.json, for example equals, not_equals, in, not_in, between, not_between, is_null, or is_not_null. */
   filter_op: string;
@@ -87789,6 +88825,7 @@ export interface TopicSetupPreviewV2Api {
   error: string;
   kind: TopicSetupPreviewV2ApiKind;
   daily: TopicDailyCountApi[];
+  judged: boolean;
   first_finding: TopicFirstFindingApi;
   error_code?: string;
 }
@@ -87811,6 +88848,10 @@ export interface TopicSimulationApi {
    */
   was: number;
   cases: number;
+  tried: number;
+  held: number;
+  /** @minLength 1 */
+  through: string;
   finished_at: string;
   fix_run_id: string;
   environment_id: string;
@@ -87879,7 +88920,7 @@ export const TopicSplitRequestApiFiltersItemFilterConfigAttributeValueTypesItem 
   } as const;
 
 export type TopicSplitRequestApiFiltersItemFilterConfig = {
-  /** Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. */
+  /** Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id. */
   filter_type: string;
   /** Canonical operator from api_contracts/filter_contract.json, for example equals, not_equals, in, not_in, between, not_between, is_null, or is_not_null. */
   filter_op: string;
@@ -87954,7 +88995,7 @@ export interface TopicSplitRequestApi {
   project_id: string;
   /**
    * @minLength 1
-   * @maxLength 64
+   * @pattern ^[a-z0-9][a-z0-9_-]{0,63}$
    */
   lens?: string;
   /** @maxLength 128 */
@@ -88028,6 +89069,7 @@ export interface SplitCellApi {
   /** @minLength 1 */
   v: string;
   sessions: number;
+  measured: number;
   value: number;
   worse: boolean;
   better: boolean;
@@ -88076,6 +89118,7 @@ export interface TopicSplitResultApi {
   note: string;
   values: SplitValueApi[];
   rows: SplitRowApi[];
+  other: SplitRowApi;
   quiet_count: number;
   sessions_total: number;
   floor: number;
@@ -88098,7 +89141,7 @@ export const SplitTopicSplitSuggestRequestApiFiltersItemFilterConfigAttributeVal
   } as const;
 
 export type SplitTopicSplitSuggestRequestApiFiltersItemFilterConfig = {
-  /** Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. */
+  /** Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id. */
   filter_type: string;
   /** Canonical operator from api_contracts/filter_contract.json, for example equals, not_equals, in, not_in, between, not_between, is_null, or is_not_null. */
   filter_op: string;
@@ -88142,7 +89185,7 @@ export interface SplitTopicSplitSuggestRequestApi {
   project_id: string;
   /**
    * @minLength 1
-   * @maxLength 64
+   * @pattern ^[a-z0-9][a-z0-9_-]{0,63}$
    */
   lens?: string;
   /** @maxLength 128 */
@@ -88419,6 +89462,7 @@ export const TopicTranscriptTimelineApiRole = {
   user: "user",
   agent: "agent",
   tool: "tool",
+  other: "other",
 } as const;
 
 export type TopicTranscriptTimelineApiStatus =
@@ -88443,6 +89487,7 @@ export const TopicTranscriptTurnApiRole = {
   user: "user",
   agent: "agent",
   tool: "tool",
+  other: "other",
 } as const;
 
 export type TopicTranscriptToolApiStatus =
@@ -88453,27 +89498,50 @@ export const TopicTranscriptToolApiStatus = {
   error: "error",
 } as const;
 
+export type TopicTranscriptToolApiKind =
+  (typeof TopicTranscriptToolApiKind)[keyof typeof TopicTranscriptToolApiKind];
+
+export const TopicTranscriptToolApiKind = {
+  tool: "tool",
+  step: "step",
+} as const;
+
 export interface TopicTranscriptToolApi {
   /** @minLength 1 */
   name: string;
   status: TopicTranscriptToolApiStatus;
+  kind?: TopicTranscriptToolApiKind;
+  step_kind?: string;
+  input?: string;
+  result?: string;
+  error?: string;
 }
+
+export type TopicTranscriptTurnApiRead =
+  (typeof TopicTranscriptTurnApiRead)[keyof typeof TopicTranscriptTurnApiRead];
+
+export const TopicTranscriptTurnApiRead = {
+  whole: "whole",
+  part: "part",
+  none: "none",
+} as const;
 
 export interface TopicTranscriptTurnApi {
   index: number;
   role: TopicTranscriptTurnApiRole;
   text: string;
-  tool: TopicTranscriptToolApi;
+  tool: TopicTranscriptToolApi | null;
   broke: boolean;
   turn?: number;
   omitted_before?: number;
+  steps_unlisted?: boolean;
+  read?: TopicTranscriptTurnApiRead;
+  cut?: number | null;
 }
 
 export interface TopicTranscriptLinksApi {
-  /** @minLength 1 */
-  session_url: string;
-  /** @minLength 1 */
-  trace_url: string;
+  session_url: string | null;
+  trace_url: string | null;
 }
 
 export interface TopicTranscriptReadingApi {
@@ -88482,15 +89550,99 @@ export interface TopicTranscriptReadingApi {
   quotes: string[];
 }
 
+export type TopicDiagnosisApiSignalsItem =
+  (typeof TopicDiagnosisApiSignalsItem)[keyof typeof TopicDiagnosisApiSignalsItem];
+
+export const TopicDiagnosisApiSignalsItem = {
+  reasked: "reasked",
+  corrected: "corrected",
+  asked_human: "asked_human",
+  left_mid: "left_mid",
+} as const;
+
+export interface TopicDiagnosisQuoteApi {
+  /** @minLength 1 */
+  text: string;
+  turn: number | null;
+  broke?: boolean | null;
+}
+
+export interface TopicDiagnosisMetricsApi {
+  turns: number | null;
+  duration_ms: number | null;
+  tokens: number | null;
+  cost_usd: number | null;
+  error_count: number | null;
+}
+
+export interface TopicDiagnosisEvalApi {
+  /** @minLength 1 */
+  name: string;
+  passed: boolean | null;
+  score: number | null;
+  label: string;
+}
+
+export type TopicVerdictApiVerdict =
+  (typeof TopicVerdictApiVerdict)[keyof typeof TopicVerdictApiVerdict];
+
+export const TopicVerdictApiVerdict = {
+  right: "right",
+  wrong: "wrong",
+} as const;
+
+export interface TopicVerdictPersonApi {
+  /** @minLength 1 */
+  id: string;
+  name: string;
+}
+
+export interface TopicVerdictApi {
+  verdict: TopicVerdictApiVerdict;
+  nothing_broke: boolean;
+  turn: number | null;
+  by: TopicVerdictPersonApi | null;
+  mine: boolean;
+  /** @minLength 1 */
+  at: string;
+}
+
+export interface TopicDiagnosisApi {
+  by_model: boolean;
+  failure_present: boolean;
+  title: string;
+  sentence: string;
+  mode: string;
+  wanted: string;
+  wanted_label: string;
+  did: string;
+  feeling: string;
+  feeling_words: string;
+  signals: TopicDiagnosisApiSignalsItem[];
+  quotes: TopicDiagnosisQuoteApi[];
+  broke_turn: number | null;
+  read_at: string | null;
+  metrics: TopicDiagnosisMetricsApi;
+  evals: TopicDiagnosisEvalApi[];
+  verdict?: TopicVerdictApi | null;
+}
+
+export interface TopicTranscriptExchangeApi {
+  turn: number;
+  started_at: string | null;
+  latency_ms: number | null;
+  trace_id: string;
+  trace_url: string | null;
+}
+
 export interface TopicTranscriptApi {
   /** @minLength 1 */
   unit_id: string;
   unit: TopicTranscriptApiUnit;
   unit_label: SessionsTopicUnitLabelApi;
-  /** @minLength 1 */
-  started_at: string;
+  started_at: string | null;
   outcome: TopicTranscriptApiOutcome;
-  topic: TopicTranscriptTopicApi;
+  topic: TopicTranscriptTopicApi | null;
   summary: string;
   chips: TopicExampleChipApi[];
   timeline: TopicTranscriptTimelineApi[];
@@ -88498,12 +89650,48 @@ export interface TopicTranscriptApi {
   links: TopicTranscriptLinksApi;
   text_missing?: boolean;
   content_unavailable?: boolean;
-  reading?: TopicTranscriptReadingApi;
+  reading?: TopicTranscriptReadingApi | null;
+  diagnosis?: TopicDiagnosisApi | null;
+  verdicts?: TopicVerdictApi[];
+  exchanges?: TopicTranscriptExchangeApi[];
 }
 
 export interface TopicTranscriptResponseApi {
   status?: boolean;
   result: TopicTranscriptApi;
+}
+
+export interface TopicVerdictsApi {
+  /** @minLength 1 */
+  unit_id: string;
+  /** @minLength 1 */
+  lens: string;
+  /** @minLength 1 */
+  read_at: string;
+  verdicts: TopicVerdictApi[];
+}
+
+export interface TopicVerdictsResponseApi {
+  status?: boolean;
+  result: TopicVerdictsApi;
+}
+
+export interface TopicVerdictRequestApi {
+  project_id: string;
+  /**
+   * @minLength 1
+   * @maxLength 128
+   */
+  unit_id: string;
+  /**
+   * @minLength 1
+   * @maxLength 64
+   */
+  lens: string;
+  read_at: string;
+  verdict: "right" | "wrong" | null;
+  nothing_broke?: boolean;
+  turn?: number | null;
 }
 
 export interface TopicTopicOutcomesApi {
@@ -88646,6 +89834,7 @@ export interface TopicSeriesPointApi {
   date: string;
   sessions: number;
   measure: number;
+  readings?: number;
   ended_badly?: number;
 }
 
@@ -88822,10 +90011,12 @@ export interface TopicDetailResultApi {
   goal?: number;
   /** @minLength 1 */
   goal_why?: string;
+  goal_behind?: boolean;
   count_goal?: TopicCountGoalApi;
   errors?: number;
   route?: TopicRouteApi;
   partial?: boolean;
+  refreshing?: boolean;
 }
 
 export interface TopicDetailResponseApi {
@@ -88853,6 +90044,91 @@ export interface TopicErrorsApi {
 export interface TopicErrorsResponseApi {
   status?: boolean;
   result: TopicErrorsApi;
+}
+
+export interface TopicLoopEvalApi {
+  id: string;
+  name: string;
+  /** @minLength 1 */
+  status: string;
+  question: string;
+  sampling_rate: number;
+  run_id: string;
+  answers_id: string;
+  shared: boolean;
+  answers: number;
+  issues: string[];
+  issue_count: number;
+  made_by: TopicMakerApi;
+  created_at: string;
+}
+
+export interface TopicLoopDatasetApi {
+  id: string;
+  /** @minLength 1 */
+  name: string;
+  rows: number;
+  expected_rows: number;
+  filling: boolean;
+  filters: string;
+  made_by: TopicMakerApi;
+  created_at: string;
+}
+
+export type TopicLoopEpochApiState =
+  (typeof TopicLoopEpochApiState)[keyof typeof TopicLoopEpochApiState];
+
+export const TopicLoopEpochApiState = {
+  running: "running",
+  won: "won",
+  no_fix: "no_fix",
+  ended: "ended",
+} as const;
+
+export interface TopicLoopEpochApi {
+  state: TopicLoopEpochApiState;
+  fix_run_id: string;
+  import_id: string;
+}
+
+export interface TopicLoopTestsApi {
+  environment_id: string;
+  /** @minLength 1 */
+  environment_name: string;
+  import_id: string;
+  sent: number;
+  waiting: number;
+  drafting: number;
+  to_review: number;
+  to_save: number;
+  added: number;
+  archived: number;
+  held_ids: string[];
+  left_ids: string[];
+  epoch: TopicLoopEpochApi;
+  created_at: string;
+}
+
+export interface TopicLoopSharedApi {
+  environment_id: string;
+  /** @minLength 1 */
+  environment_name: string;
+  session_ids: string[];
+  archived_ids: string[];
+  tests: number;
+  covers: boolean;
+}
+
+export interface TopicLoopApi {
+  eval: TopicLoopEvalApi;
+  dataset: TopicLoopDatasetApi;
+  tests: TopicLoopTestsApi[];
+  shared: TopicLoopSharedApi[];
+}
+
+export interface TopicLoopResponseApi {
+  status?: boolean;
+  result: TopicLoopApi;
 }
 
 export interface TopicRootCauseRequestApi {
@@ -88909,17 +90185,17 @@ export const TopicExampleCardApiOutcome = {
 export interface TopicExampleCardApi {
   /** @minLength 1 */
   unit_id: string;
-  /** @minLength 1 */
-  started_at: string;
+  started_at: string | null;
   outcome: TopicExampleCardApiOutcome;
   user_id: string;
   chips: TopicExampleChipApi[];
   ask: string;
   broke_reply: string;
-  broke_turn: number;
+  broke_turn: number | null;
   summary: string;
   moved_out: boolean;
   tool_failed?: boolean;
+  diagnosis?: TopicDiagnosisApi | null;
 }
 
 export interface TopicSessionsDayApi {
@@ -88928,13 +90204,27 @@ export interface TopicSessionsDayApi {
   this_week: boolean;
 }
 
+export interface TopicSessionsCheckedApi {
+  total: number;
+  right: number;
+}
+
+export interface TopicSessionsOutcomesApi {
+  resolved: number;
+  partial: number;
+  escalated: number;
+  unresolved: number;
+  unclear: number;
+}
+
 export interface TopicSessionsApi {
   total: number;
   rows: TopicExampleCardApi[];
-  /** @minLength 1 */
-  next_cursor: string;
-  daily: TopicSessionsDayApi[];
+  next_cursor: string | null;
+  daily: TopicSessionsDayApi[] | null;
   ids?: string[];
+  checked?: TopicSessionsCheckedApi | null;
+  outcomes?: TopicSessionsOutcomesApi;
 }
 
 export interface TopicSessionsResponseApi {
@@ -89136,7 +90426,7 @@ export const TraceSessionGraphDataRequestApiFiltersItemFilterConfigAttributeValu
   } as const;
 
 export type TraceSessionGraphDataRequestApiFiltersItemFilterConfig = {
-  /** Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. */
+  /** Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id. */
   filter_type: string;
   /** Canonical operator from api_contracts/filter_contract.json, for example equals, not_equals, in, not_in, between, not_between, is_null, or is_not_null. */
   filter_op: string;
@@ -89217,6 +90507,11 @@ export interface TraceSessionGraphDataRequestApi {
   /** Accepted for older clients and ignored for SYSTEM_METRIC graphs: each system metric has one statistic, named by the response's metric_statistic. Latency is always the mean (avg) span latency. */
   property?: string;
   req_data_config: TraceSessionGraphDataRequestApiReqDataConfig;
+  /**
+   * A topic from Insights › Topics as <lens>:<topic id>: the chart is of the sessions the session list shows for that topic.
+   * @maxLength 128
+   */
+  topic?: string;
 }
 
 export type ObserveGraphDataErrorResponseApiType =
@@ -89524,6 +90819,7 @@ export interface TraceObserveColumnConfigApi {
   property_kind?: string;
   /** @minLength 1 */
   property_source?: string;
+  sortable?: boolean;
 }
 
 /**
@@ -89580,6 +90876,8 @@ export interface TraceSessionListTopicQueryApi {
   interval?: string;
   /** Omit for backward-compatible complete bounded pages, which may label total_rows as a lower bound. Send false to require an exact total, or true to opt in explicitly to lower-bound totals. */
   allow_sampled?: boolean;
+  /** JSON-encoded list of custom attribute keys to hydrate. A key no root span of a session carries resolves to its latest live member span value by (start_time, span_id). */
+  attribute_keys?: string;
   /**
    * A topic from Insights › Topics as <lens>:<topic id>: the list shows that topic's newest 10,000 units in its window.
    * @maxLength 128
@@ -89587,6 +90885,9 @@ export interface TraceSessionListTopicQueryApi {
   topic?: string;
 }
 
+/**
+ * The facts of the session as a whole. With 'navigation=none' the first page also has 'total_evals': how many eval results the whole session has, those of its single traces not counted, or null when they could not be counted.
+ */
 export type TraceSessionDetailResultApiSessionMetadata = {
   [key: string]: unknown;
 };
@@ -89596,6 +90897,7 @@ export type TraceSessionDetailResultApiResponseItem = {
 };
 
 export interface TraceSessionDetailResultApi {
+  /** The facts of the session as a whole. With 'navigation=none' the first page also has 'total_evals': how many eval results the whole session has, those of its single traces not counted, or null when they could not be counted. */
   session_metadata: TraceSessionDetailResultApiSessionMetadata;
   cost_coverage?: CostCoverageApi;
   capture_coverage?: CaptureCoverageApi;
@@ -89608,9 +90910,23 @@ export interface TraceSessionDetailResponseApi {
   result: TraceSessionDetailResultApi;
 }
 
+/**
+ * What to say of the sessions before and after this one. 'list' adds them to the first page, 'none' leaves them out and does not look for them, 'only' returns the two and no traces.
+ */
+export type TraceSessionRetrieveQueryApiNavigation =
+  (typeof TraceSessionRetrieveQueryApiNavigation)[keyof typeof TraceSessionRetrieveQueryApiNavigation];
+
+export const TraceSessionRetrieveQueryApiNavigation = {
+  list: "list",
+  none: "none",
+  only: "only",
+} as const;
+
 export interface TraceSessionRetrieveQueryApi {
   /** JSON-encoded object. */
   navigation_context?: string;
+  /** What to say of the sessions before and after this one. 'list' adds them to the first page, 'none' leaves them out and does not look for them, 'only' returns the two and no traces. */
+  navigation?: TraceSessionRetrieveQueryApiNavigation;
   user_id?: string;
   /**
    * JSON-encoded canonical filter list.
@@ -89777,6 +91093,17 @@ export interface TraceAgentGraphResponseApi {
   result: TraceAgentGraphResultApi;
 }
 
+/**
+ * Grain of the grid the filters come from: trace (Traces tab) or span (Spans tab)
+ */
+export type TraceAgentGraphQueryApiObserveType =
+  (typeof TraceAgentGraphQueryApiObserveType)[keyof typeof TraceAgentGraphQueryApiObserveType];
+
+export const TraceAgentGraphQueryApiObserveType = {
+  trace: "trace",
+  span: "span",
+} as const;
+
 export interface TraceAgentGraphQueryApi {
   project_id: string;
   /**
@@ -89786,6 +91113,13 @@ export interface TraceAgentGraphQueryApi {
   filters?: string;
   /** Recompute and atomically replace the last exact graph snapshot. */
   refresh?: boolean;
+  /**
+   * A topic from Insights › Topics as <lens>:<topic id>: the graph is of every trace of that topic in the window.
+   * @maxLength 128
+   */
+  topic?: string;
+  /** Grain of the grid the filters come from: trace (Traces tab) or span (Spans tab) */
+  observe_type?: TraceAgentGraphQueryApiObserveType;
 }
 
 export type TraceEvalOptionApiOutputType =
@@ -89825,7 +91159,7 @@ export const TraceGraphDataRequestApiFiltersItemFilterConfigAttributeValueTypesI
   } as const;
 
 export type TraceGraphDataRequestApiFiltersItemFilterConfig = {
-  /** Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. */
+  /** Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id. */
   filter_type: string;
   /** Canonical operator from api_contracts/filter_contract.json, for example equals, not_equals, in, not_in, between, not_between, is_null, or is_not_null. */
   filter_op: string;
@@ -89943,6 +91277,11 @@ export interface TraceGraphDataRequestApi {
   remove_simulation_calls?: boolean;
   /** Controls visibility of simulated traces/calls in graph counts ('exclude', 'include', or 'only'). Defaults to 'exclude' for trace/span graphs and 'include' for voice graphs (preserving remove_simulation_calls). Takes precedence over remove_simulation_calls when set. */
   simulation_filter?: TraceGraphDataRequestApiSimulationFilter;
+  /**
+   * A topic from Insights › Topics as <lens>:<topic id>: the chart is of every trace of that topic in the window, however many the list shows.
+   * @maxLength 128
+   */
+  topic?: string;
 }
 
 export interface TracePropertiesResponseApi {
@@ -90108,6 +91447,7 @@ export interface TraceListTableRowApi {
   model?: string | null;
   provider?: string | null;
   user_id?: string | null;
+  session_id?: string | null;
   cost?: number | null;
   total_tokens?: number | null;
   prompt_tokens?: number | null;
@@ -90351,7 +91691,7 @@ export const TraceSkillsRequestApiFiltersItemFilterConfigAttributeValueTypesItem
   } as const;
 
 export type TraceSkillsRequestApiFiltersItemFilterConfig = {
-  /** Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. */
+  /** Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id. */
   filter_type: string;
   /** Canonical operator from api_contracts/filter_contract.json, for example equals, not_equals, in, not_in, between, not_between, is_null, or is_not_null. */
   filter_op: string;
@@ -90672,7 +92012,6 @@ export interface TraceBookmarkResponseApi {
 export type TraceTagsUpdateApiTagsItem = { [key: string]: unknown };
 
 export interface TraceTagsUpdateApi {
-  /** @maxItems 50 */
   tags: TraceTagsUpdateApiTagsItem[];
 }
 
@@ -90683,6 +92022,77 @@ export const UserAlertMonitorLogApiType = {
   critical: "critical",
   warning: "warning",
 } as const;
+
+export type UserApiOrganizationRole =
+  (typeof UserApiOrganizationRole)[keyof typeof UserApiOrganizationRole];
+
+export const UserApiOrganizationRole = {
+  Owner: "Owner",
+  Admin: "Admin",
+  Member: "Member",
+  Operator: "Operator",
+  Viewer: "Viewer",
+  workspace_admin: "workspace_admin",
+  workspace_member: "workspace_member",
+  workspace_operator: "workspace_operator",
+  workspace_viewer: "workspace_viewer",
+} as const;
+
+export interface OrganizationApi {
+  readonly id?: string;
+  readonly created_at?: string;
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  name: string;
+  /** @maxLength 255 */
+  display_name?: string;
+  is_new?: boolean;
+  ws_enabled?: boolean;
+  /**
+   * @minLength 1
+   * @maxLength 16
+   */
+  region?: string;
+  require_2fa?: boolean;
+  /**
+   * @minimum 0
+   * @maximum 32767
+   */
+  require_2fa_grace_period_days?: number;
+  require_2fa_enforced_at?: string;
+}
+
+/**
+ * List of user's goals for using the platform
+ */
+export type UserApiGoals = { [key: string]: unknown };
+
+export interface UserApi {
+  readonly id?: string;
+  /**
+   * @minLength 1
+   * @maxLength 254
+   */
+  email: string;
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  name: string;
+  organization_role?: UserApiOrganizationRole;
+  organization?: OrganizationApi;
+  readonly created_at?: string;
+  readonly status?: string;
+  /**
+   * User's job role (e.g., Data Scientist, ML Engineer, or custom role)
+   * @maxLength 255
+   */
+  role?: string;
+  /** List of user's goals for using the platform */
+  goals?: UserApiGoals;
+}
 
 export interface UserAlertMonitorLogApi {
   readonly id?: string;
@@ -90876,21 +92286,22 @@ export interface UserAlertMonitorApi {
   auto_threshold_time_window?: number;
   /** How the saved thresholds are judged: earlier for monitors saved before the threshold update and not edited since, current otherwise. */
   threshold_rule?: UserAlertMonitorApiThresholdRule;
-  /** Anomaly detection: how many standard deviations from the mean count as an anomaly. */
+  /**
+   * Anomaly detection: how many standard deviations from the mean count as an anomaly.
+   * @minimum 0.1
+   * @maximum 50
+   */
   anomaly_std_multiplier?: number;
   /**
    * Anomaly detection: how many past evaluation periods form the baseline.
-   * @minimum 0
-   * @maximum 2147483647
+   * @minimum 3
+   * @maximum 90
    */
   anomaly_history_periods?: number;
-  /**
-   * Anomaly detection: what the last check found (normal, anomaly or insufficient_history); empty before the first check.
-   * @maxLength 32
-   */
-  last_evaluation_state?: string;
+  /** Anomaly detection: what the last check found (normal, anomaly or insufficient_history); empty before the first check. */
+  readonly last_evaluation_state?: string;
   /** Anomaly detection: when the last check ran. */
-  last_evaluation_at?: string;
+  readonly last_evaluation_at?: string;
   /** The last time the monitor was checked for alerts. */
   readonly last_checked_at?: string;
   readonly last_derived_run_id?: string;
@@ -90909,51 +92320,6 @@ export interface UserAlertMonitorCreateResponseApi {
   status: true;
   /** @minLength 1 */
   result: string;
-}
-
-export type UserAlertMonitorEntitlementResponseApiType =
-  (typeof UserAlertMonitorEntitlementResponseApiType)[keyof typeof UserAlertMonitorEntitlementResponseApiType];
-
-export const UserAlertMonitorEntitlementResponseApiType = {
-  validation_error: "validation_error",
-  authentication_error: "authentication_error",
-  payment_required: "payment_required",
-  entitlement_error: "entitlement_error",
-  permission_error: "permission_error",
-  not_found: "not_found",
-  conflict: "conflict",
-  client_error: "client_error",
-  rate_limit: "rate_limit",
-  server_error: "server_error",
-  service_unavailable: "service_unavailable",
-  timeout: "timeout",
-  api_error: "api_error",
-} as const;
-
-export type UserAlertMonitorEntitlementResponseApiDetails = {
-  [key: string]: string[];
-};
-
-/**
- * Any valid JSON value.
- */
-export type UserAlertMonitorEntitlementResponseApiUpgradeCta = {
-  [key: string]: unknown;
-};
-
-export interface UserAlertMonitorEntitlementResponseApi {
-  status?: boolean;
-  type?: UserAlertMonitorEntitlementResponseApiType;
-  code?: string;
-  detail?: string;
-  result?: string;
-  message?: string;
-  error: ApiErrorObjectApi;
-  attr?: string;
-  details?: UserAlertMonitorEntitlementResponseApiDetails;
-  upgrade_required: boolean;
-  /** Any valid JSON value. */
-  upgrade_cta?: UserAlertMonitorEntitlementResponseApiUpgradeCta;
 }
 
 export type UserAlertMonitorBulkMuteRequestApiStatusItem =
@@ -90975,6 +92341,10 @@ export interface UserAlertMonitorBulkMuteRequestApi {
   exclude_ids?: string[];
 }
 
+export type UserAlertMonitorDuplicateApiDefinition = {
+  [key: string]: { [key: string]: unknown };
+};
+
 export interface UserAlertMonitorDuplicateApi {
   id: string;
   /**
@@ -90982,6 +92352,7 @@ export interface UserAlertMonitorDuplicateApi {
    * @maxLength 255
    */
   name: string;
+  definition?: UserAlertMonitorDuplicateApiDefinition;
 }
 
 export interface UserAlertMonitorDuplicateResultApi {
@@ -91012,6 +92383,23 @@ export const UserAlertMonitorListItemApiStatus = {
   needs_project: "needs_project",
 } as const;
 
+export type UserAlertMonitorListItemApiThresholdType =
+  (typeof UserAlertMonitorListItemApiThresholdType)[keyof typeof UserAlertMonitorListItemApiThresholdType];
+
+export const UserAlertMonitorListItemApiThresholdType = {
+  static: "static",
+  percentage_change: "percentage_change",
+  anomaly_detection: "anomaly_detection",
+} as const;
+
+export type UserAlertMonitorListItemApiThresholdRule =
+  (typeof UserAlertMonitorListItemApiThresholdRule)[keyof typeof UserAlertMonitorListItemApiThresholdRule];
+
+export const UserAlertMonitorListItemApiThresholdRule = {
+  earlier: "earlier",
+  current: "current",
+} as const;
+
 export interface UserAlertMonitorTrendApi {
   timestamp: string;
   /** @minimum 0 */
@@ -91034,6 +92422,8 @@ export interface UserAlertMonitorListItemApi {
   no_of_alerts: number;
   last_triggered: string;
   is_mute: boolean;
+  threshold_type: UserAlertMonitorListItemApiThresholdType;
+  threshold_rule: UserAlertMonitorListItemApiThresholdRule;
   trends: UserAlertMonitorTrendApi[];
 }
 
@@ -91193,21 +92583,22 @@ export interface UserAlertMonitorPreviewGraphApi {
   auto_threshold_time_window?: number;
   /** How the saved thresholds are judged: earlier for monitors saved before the threshold update and not edited since, current otherwise. */
   threshold_rule?: UserAlertMonitorPreviewGraphApiThresholdRule;
-  /** Anomaly detection: how many standard deviations from the mean count as an anomaly. */
+  /**
+   * Anomaly detection: how many standard deviations from the mean count as an anomaly.
+   * @minimum 0.1
+   * @maximum 50
+   */
   anomaly_std_multiplier?: number;
   /**
    * Anomaly detection: how many past evaluation periods form the baseline.
-   * @minimum 0
-   * @maximum 2147483647
+   * @minimum 3
+   * @maximum 90
    */
   anomaly_history_periods?: number;
-  /**
-   * Anomaly detection: what the last check found (normal, anomaly or insufficient_history); empty before the first check.
-   * @maxLength 32
-   */
-  last_evaluation_state?: string;
+  /** Anomaly detection: what the last check found (normal, anomaly or insufficient_history); empty before the first check. */
+  readonly last_evaluation_state?: string;
   /** Anomaly detection: when the last check ran. */
-  last_evaluation_at?: string;
+  readonly last_evaluation_at?: string;
   /** The last time the monitor was checked for alerts. */
   readonly last_checked_at?: string;
   readonly last_derived_run_id?: string;
@@ -93066,6 +94457,13 @@ export interface WhyChangePointsResponseApi {
   result: WhyChangePointsResultApi;
 }
 
+export type WhyChangesSummaryApiUncheckedItem =
+  (typeof WhyChangesSummaryApiUncheckedItem)[keyof typeof WhyChangesSummaryApiUncheckedItem];
+
+export const WhyChangesSummaryApiUncheckedItem = {
+  speech: "speech",
+} as const;
+
 export type WhyChangeEventApiKind =
   (typeof WhyChangeEventApiKind)[keyof typeof WhyChangeEventApiKind];
 
@@ -93087,8 +94485,9 @@ export interface WhyChangeEventApi {
   label: string;
   at: string;
   origin: string;
-  moved: boolean;
-  explanation_id: string;
+  replaces?: string;
+  moved?: boolean;
+  explanation_id?: string;
 }
 
 export interface WhyChangesSummaryApi {
@@ -93102,6 +94501,7 @@ export interface WhyChangesSummaryApi {
   text: string;
   /** @minLength 1 */
   tooltip: string;
+  unchecked: WhyChangesSummaryApiUncheckedItem[];
   events?: WhyChangeEventApi[];
 }
 
@@ -93284,6 +94684,7 @@ export interface WhyCompareResultApi {
   effect: number | null;
   p: number | null;
   share: number | null;
+  later_share: number | null;
   balance: WhyBalanceApi;
   reweighted_effect: number | null;
   also_moved: WhyAlsoMovedApi[];
@@ -93519,9 +94920,17 @@ export interface WhyEventApi {
   diff: WhyEventApiDiff;
 }
 
+export type WhyEventsResultApiUncheckedItem =
+  (typeof WhyEventsResultApiUncheckedItem)[keyof typeof WhyEventsResultApiUncheckedItem];
+
+export const WhyEventsResultApiUncheckedItem = {
+  speech: "speech",
+} as const;
+
 export interface WhyEventsResultApi {
   sources: WhySourceApi[];
   events: WhyEventApi[];
+  unchecked: WhyEventsResultApiUncheckedItem[];
 }
 
 export interface WhyEventsResponseApi {
@@ -93572,6 +94981,7 @@ export interface WhyExplanationSummaryApi {
   snapshot_at: string;
   saved_at: string;
   created_at: string;
+  topic_gone: boolean;
 }
 
 export interface WhyExplanationListResultApi {
@@ -93611,7 +95021,7 @@ export const WhyExplanationRequestApiTopicFiltersItemFilterConfigAttributeValueT
   } as const;
 
 export type WhyExplanationRequestApiTopicFiltersItemFilterConfig = {
-  /** Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. */
+  /** Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id. */
   filter_type: string;
   /** Canonical operator from api_contracts/filter_contract.json, for example equals, not_equals, in, not_in, between, not_between, is_null, or is_not_null. */
   filter_op: string;
@@ -93730,6 +95140,7 @@ export interface WhyExplanationRequestApi {
   topic_filters?: WhyExplanationRequestApiTopicFiltersItem[];
   filters_from?: string;
   split_at?: string;
+  before_end?: string;
 }
 
 export type WhyExplanationCreatedApiStatus =
@@ -93870,6 +95281,7 @@ export interface WhyExplanationDetailApi {
   snapshot_at: string;
   saved_at: string;
   created_at: string;
+  topic_gone: boolean;
   progress: WhyExplanationDetailApiProgress;
   request: WhyExplanationDetailApiRequest;
   result: WhyExplanationDetailApiResult;
@@ -93880,6 +95292,7 @@ export interface WhyExplanationDetailApi {
   change_context?: WhyExplanationDetailApiChangeContextItem[];
   prompt_restore?: WhyPromptRestoreApi;
   rescore?: WhyExplanationDetailApiRescore;
+  rescore_allowed?: boolean;
 }
 
 export interface WhyExplanationDetailResponseApi {
@@ -93988,6 +95401,27 @@ export const WhyRefApiDirection = {
   down: "down",
 } as const;
 
+export type WhyRefApiUncheckedItem =
+  (typeof WhyRefApiUncheckedItem)[keyof typeof WhyRefApiUncheckedItem];
+
+export const WhyRefApiUncheckedItem = {
+  speech: "speech",
+} as const;
+
+export type WhyRefApiUnreadItem =
+  (typeof WhyRefApiUnreadItem)[keyof typeof WhyRefApiUnreadItem];
+
+export const WhyRefApiUnreadItem = {
+  prompt: "prompt",
+  model: "model",
+  agent: "agent",
+  tool: "tool",
+  kb: "kb",
+  gateway: "gateway",
+  eval: "eval",
+  traffic: "traffic",
+} as const;
+
 export type WhyRefApiCreate = { [key: string]: unknown };
 
 export interface WhyRefApi {
@@ -94000,6 +95434,8 @@ export interface WhyRefApi {
   create: WhyRefApiCreate;
   /** @minimum 0 */
   fits: number;
+  unchecked: WhyRefApiUncheckedItem[];
+  unread: WhyRefApiUnreadItem[];
 }
 
 export type WhyLookupResultApiResults = { [key: string]: WhyRefApi };
@@ -94820,6 +96256,76 @@ export interface PricingCardDetailsResponseApi {
   result: PricingCardDetailsResultApi;
 }
 
+export type UsageRetentionDataTypeApiPendingChange = { [key: string]: unknown };
+
+export interface UsageRetentionDataTypeApi {
+  /** @minLength 1 */
+  data_type: string;
+  days: number;
+  included_days?: number;
+  options?: number[];
+  read_only?: boolean;
+  /** @minLength 1 */
+  read_only_reason?: string;
+  contract?: boolean;
+  extension_usd_per_gb_month?: number;
+  measured?: boolean;
+  stored_gb?: number;
+  extra_gb_month?: number;
+  monthly_cost_usd?: number;
+  pending_change?: UsageRetentionDataTypeApiPendingChange;
+}
+
+export interface GatewayLogStorageModeOptionApi {
+  /** @minLength 1 */
+  key: string;
+  /** @minLength 1 */
+  display_name?: string;
+  usd_per_gb?: number;
+}
+
+export interface GatewayLogStorageStatusApi {
+  /** @minLength 1 */
+  mode: string;
+  usd_per_gb?: number;
+  measured?: boolean;
+  gb_month?: number;
+  monthly_cost_usd?: number;
+  /** @minLength 1 */
+  mode_of_gateway_config?: string;
+  /** @minLength 1 */
+  mode_from_before?: string;
+  can_store_as_before?: boolean;
+}
+
+export interface UsageRetentionV2ResultApi {
+  /** @minLength 1 */
+  plan?: string;
+  included_days?: number;
+  options?: number[];
+  read_only?: boolean;
+  /** @minLength 1 */
+  read_only_code?: string;
+  /** @minLength 1 */
+  read_only_reason?: string;
+  contract_retention_days?: number;
+  data_types?: UsageRetentionDataTypeApi[];
+  /** @minLength 1 */
+  gateway_log_storage_mode?: string;
+  gateway_log_storage_modes?: GatewayLogStorageModeOptionApi[];
+  gateway_log_storage?: GatewayLogStorageStatusApi;
+  paid_gateway_log_storage_available?: boolean;
+  monthly_cost_usd?: number;
+  cost_complete?: boolean;
+  counts_toward_minimum?: boolean;
+  shorten_grace_days?: number;
+}
+
+export interface UsageRetentionV2ResponseApi {
+  status: boolean;
+  result: UsageRetentionV2ResultApi;
+}
+
 export type RetentionPolicyUpdateRequestApiRetentionDays = {
   [key: string]: unknown;
 };
@@ -95277,6 +96783,11 @@ export interface UsageInvoiceSummaryApi {
 
 export interface UsageInvoiceListResultApi {
   invoices: UsageInvoiceSummaryApi[];
+  incomplete?: boolean;
+  /** @minLength 1 */
+  missing?: string;
+  older_payments_left_out?: boolean;
+  older_invoices_left_out?: boolean;
 }
 
 export interface UsageInvoiceListResponseApi {
@@ -101751,6 +103262,11 @@ export type ModelHubScoresListParams = {
    * @maximum 1000
    */
   limit?: number;
+  /**
+   * @minimum 1
+   * @maximum 1000
+   */
+  page_size?: number;
   source_type?: ModelHubScoresListSourceType;
   source_id?: string;
   label_id?: string;
@@ -103688,6 +105204,7 @@ export const SimulateAgentDefinitionsListSourceItem = {
   bland: "bland",
   eleven_labs: "eleven_labs",
   phone: "phone",
+  chat_endpoint: "chat_endpoint",
 } as const;
 
 export type SimulateAgentDefinitionsListEnvironmentsItem =
@@ -105308,6 +106825,10 @@ export type SimulateApiRlUiReadyCompareListParams = {
   runs?: string;
   checkpoints?: string;
   run?: string;
+  /**
+   * Compare on this lock, active or not: its attempts, held-out scores and scenarios only.
+   */
+  lock?: string;
 };
 
 export type SimulateApiRlUiReadyHeldOutListParams = {
@@ -105372,6 +106893,32 @@ export type SimulateApiRlUiReadyScenariosListParams = {
 
 export type SimulateApiRlUiWorkspaceRunsListParams = {
   /**
+   * Part of the run's name or the environment's name, any case.
+   * @maxLength 255
+   */
+  search?: string;
+  /**
+   * One built environment.
+   */
+  environment_id?: string;
+  /**
+   * One ready-made environment; not together with environment_id.
+   */
+  suite_release_id?: string;
+  /**
+   * The run's state.
+   */
+  status?: SimulateApiRlUiWorkspaceRunsListStatus;
+  trains?: SimulateApiRlUiWorkspaceRunsListTrains;
+  /**
+   * Runs started at or after this time.
+   */
+  started_after?: string;
+  /**
+   * Runs started before this time.
+   */
+  started_before?: string;
+  /**
    * @minimum 1
    */
   page?: number;
@@ -105380,7 +106927,46 @@ export type SimulateApiRlUiWorkspaceRunsListParams = {
    * @maximum 200
    */
   page_size?: number;
+  /**
+   * Runs with no value come last either way, then environments with no run. held_out is the score the row shows. Without it, newest first.
+   */
+  ordering?: SimulateApiRlUiWorkspaceRunsListOrdering;
 };
+
+export type SimulateApiRlUiWorkspaceRunsListStatus =
+  (typeof SimulateApiRlUiWorkspaceRunsListStatus)[keyof typeof SimulateApiRlUiWorkspaceRunsListStatus];
+
+export const SimulateApiRlUiWorkspaceRunsListStatus = {
+  running: "running",
+  finished: "finished",
+  cancelled: "cancelled",
+} as const;
+
+export type SimulateApiRlUiWorkspaceRunsListTrains =
+  (typeof SimulateApiRlUiWorkspaceRunsListTrains)[keyof typeof SimulateApiRlUiWorkspaceRunsListTrains];
+
+export const SimulateApiRlUiWorkspaceRunsListTrains = {
+  model: "model",
+  agent: "agent",
+} as const;
+
+export type SimulateApiRlUiWorkspaceRunsListOrdering =
+  (typeof SimulateApiRlUiWorkspaceRunsListOrdering)[keyof typeof SimulateApiRlUiWorkspaceRunsListOrdering];
+
+export const SimulateApiRlUiWorkspaceRunsListOrdering = {
+  name: "name",
+  "-name": "-name",
+  started_at: "started_at",
+  "-started_at": "-started_at",
+  attempts: "attempts",
+  "-attempts": "-attempts",
+  training_pass_rate: "training_pass_rate",
+  "-training_pass_rate": "-training_pass_rate",
+  held_out: "held_out",
+  "-held_out": "-held_out",
+  status: "status",
+  "-status": "-status",
+} as const;
 
 export type SimulateApiRlUiAttemptsListParams = {
   /**
@@ -105402,6 +106988,10 @@ export type SimulateApiRlUiCompareListParams = {
   runs?: string;
   checkpoints?: string;
   run?: string;
+  /**
+   * Compare on this lock, active or not: its attempts, held-out scores and scenarios only.
+   */
+  lock?: string;
 };
 
 export type SimulateApiRlUiHeldOutListParams = {
@@ -106004,7 +107594,7 @@ export const TracerAlertsOptionsListKind = {
 
 export type TracerBulkExportsListParams = {
   project_id: string;
-  row_type: TracerBulkExportsListRowType;
+  row_type?: TracerBulkExportsListRowType;
   filters?: string;
 };
 
@@ -106155,6 +107745,7 @@ export type TracerDashboardMetricsParams = {
    */
   level?: TracerDashboardMetricsLevel;
   role?: TracerDashboardMetricsRole;
+  dashboard_query?: boolean;
   source?: TracerDashboardMetricsSource;
   /**
    * @minimum 1
@@ -106613,6 +108204,10 @@ export type TracerEvalTaskSamplingAuditParams = {
 
 export type TracerEvalTaskUnpauseEvalTaskParams = {
   eval_task_id: string;
+  /**
+   * For a continuous task: go on with what arrives from now on. What came while it was stopped, and what it had not answered before, stays unanswered and costs nothing. Without it a resumed task answers those too.
+   */
+  from_now?: boolean;
 };
 
 export type TracerExportSchedulesListParams = {
@@ -106746,6 +108341,10 @@ export type TracerFeedIssuesTracesListParams = {
    * @minimum 0
    */
   offset?: number;
+  /**
+   * @maxLength 200
+   */
+  search?: string;
 };
 
 export type TracerFeedIssuesTrendsListParams = {
@@ -106754,6 +108353,11 @@ export type TracerFeedIssuesTrendsListParams = {
    * @maximum 90
    */
   days?: number;
+  /**
+   * @minLength 1
+   * @maxLength 64
+   */
+  tz?: string;
 };
 
 export type TracerGetAnnotationLabelsListParams = {
@@ -107315,6 +108919,10 @@ export type TracerObservationSpanListSpansObserveParams = {
    * Omit for backward-compatible complete bounded pages, which may label total_rows as a lower bound. Send false to require an exact total, or true to opt in explicitly to lower-bound totals.
    */
   allow_sampled?: boolean;
+  /**
+   * JSON-encoded list of span attribute keys to serve on each row; only these keys are returned, and [] returns none. Omit to return every attribute.
+   */
+  attribute_keys?: string;
 };
 
 export type TracerObservationSpanRetrieveLoadingParams = {
@@ -107678,12 +109286,13 @@ export type TracerProjectGetUsersAggregateGraphDataParams = {
 };
 
 export type TracerProjectListProjectIdsParams = {
+  name?: string;
+  project_type?: string;
+  sort_by?: string;
+  sort_direction?: string;
   /**
-   * A page number within the paginated result set.
-   */
-  page?: number;
-  /**
-   * Number of results to return per page.
+   * @minimum 1
+   * @maximum 100
    */
   limit?: number;
 };
@@ -108419,10 +110028,22 @@ export type ScoreAnalyticsRetrieveParams = {
   source_type?: ScoreAnalyticsRetrieveSourceType;
   annotator_id?: string;
   /**
+   * Of a categorical score: the category the headline, the change, the people and the trend are about. Without it, or where the score has no such category, the one given most often.
+   * @minLength 1
+   * @maxLength 1000
+   */
+  category?: string;
+  /**
    * @minimum 1
    * @maximum 50
    */
   bins?: number;
+  /**
+   * IANA time zone the days of the trend are in, for example Asia/Kolkata. When left out, the UTC offset of start_date.
+   * @minLength 1
+   * @maxLength 64
+   */
+  timezone?: string;
 };
 
 export type ScoreAnalyticsRetrieveScoreSource =
@@ -108440,6 +110061,116 @@ export type ScoreAnalyticsRetrieveSourceType =
   (typeof ScoreAnalyticsRetrieveSourceType)[keyof typeof ScoreAnalyticsRetrieveSourceType];
 
 export const ScoreAnalyticsRetrieveSourceType = {
+  trace: "trace",
+  observation_span: "observation_span",
+  trace_session: "trace_session",
+} as const;
+
+export type ScoreAnalyticsOverviewParams = {
+  project_id: string;
+  start_date?: string;
+  end_date?: string;
+  score_source?: ScoreAnalyticsOverviewScoreSource;
+  source_type?: ScoreAnalyticsOverviewSourceType;
+  annotator_id?: string;
+};
+
+export type ScoreAnalyticsOverviewScoreSource =
+  (typeof ScoreAnalyticsOverviewScoreSource)[keyof typeof ScoreAnalyticsOverviewScoreSource];
+
+export const ScoreAnalyticsOverviewScoreSource = {
+  human: "human",
+  api: "api",
+  auto: "auto",
+  imported: "imported",
+  end_user: "end_user",
+} as const;
+
+export type ScoreAnalyticsOverviewSourceType =
+  (typeof ScoreAnalyticsOverviewSourceType)[keyof typeof ScoreAnalyticsOverviewSourceType];
+
+export const ScoreAnalyticsOverviewSourceType = {
+  trace: "trace",
+  observation_span: "observation_span",
+  trace_session: "trace_session",
+} as const;
+
+export type ScoreAnalyticsWhereParams = {
+  project_id: string;
+  label_id: string;
+  start_date?: string;
+  end_date?: string;
+  score_source?: ScoreAnalyticsWhereScoreSource;
+  source_type?: ScoreAnalyticsWhereSourceType;
+  annotator_id?: string;
+  /**
+   * Of a categorical score: the category the results are about.
+   * @minLength 1
+   * @maxLength 1000
+   */
+  category?: string;
+};
+
+export type ScoreAnalyticsWhereScoreSource =
+  (typeof ScoreAnalyticsWhereScoreSource)[keyof typeof ScoreAnalyticsWhereScoreSource];
+
+export const ScoreAnalyticsWhereScoreSource = {
+  human: "human",
+  api: "api",
+  auto: "auto",
+  imported: "imported",
+  end_user: "end_user",
+} as const;
+
+export type ScoreAnalyticsWhereSourceType =
+  (typeof ScoreAnalyticsWhereSourceType)[keyof typeof ScoreAnalyticsWhereSourceType];
+
+export const ScoreAnalyticsWhereSourceType = {
+  trace: "trace",
+  observation_span: "observation_span",
+  trace_session: "trace_session",
+} as const;
+
+export type ScoreAnalyticsWrittenParams = {
+  project_id: string;
+  label_id: string;
+  start_date?: string;
+  end_date?: string;
+  score_source?: ScoreAnalyticsWrittenScoreSource;
+  source_type?: ScoreAnalyticsWrittenSourceType;
+  annotator_id?: string;
+  /**
+   * Only answers or comments that contain this text.
+   * @maxLength 200
+   */
+  search?: string;
+  /**
+   * @minimum 0
+   * @maximum 10000
+   */
+  offset?: number;
+  /**
+   * @minimum 1
+   * @maximum 50
+   */
+  limit?: number;
+};
+
+export type ScoreAnalyticsWrittenScoreSource =
+  (typeof ScoreAnalyticsWrittenScoreSource)[keyof typeof ScoreAnalyticsWrittenScoreSource];
+
+export const ScoreAnalyticsWrittenScoreSource = {
+  human: "human",
+  api: "api",
+  auto: "auto",
+  imported: "imported",
+  end_user: "end_user",
+} as const;
+
+export type ScoreAnalyticsWrittenSourceType =
+  (typeof ScoreAnalyticsWrittenSourceType)[keyof typeof ScoreAnalyticsWrittenSourceType];
+
+export const ScoreAnalyticsWrittenSourceType = {
   trace: "trace",
   observation_span: "observation_span",
   trace_session: "trace_session",
@@ -108522,6 +110253,27 @@ export type TracerTopicsAlertsListParams = {
   project_id: string;
   topic_id?: string;
 };
+
+export type TracerTopicsAlertsLevelListParams = {
+  project_id: string;
+  topic_id: string;
+  kind: TracerTopicsAlertsLevelListKind;
+  /**
+   * @minLength 1
+   * @maxLength 128
+   */
+  measure?: string;
+  threshold?: number;
+};
+
+export type TracerTopicsAlertsLevelListKind =
+  (typeof TracerTopicsAlertsLevelListKind)[keyof typeof TracerTopicsAlertsLevelListKind];
+
+export const TracerTopicsAlertsLevelListKind = {
+  measure_below: "measure_below",
+  measure_above: "measure_above",
+  volume_below: "volume_below",
+} as const;
 
 export type TracerTopicsChangesListParams = {
   project_id: string;
@@ -108656,6 +110408,7 @@ export type TracerTopicsMeasuresListParams = {
 export type TracerTopicsOrgFilterFieldsListParams = {
   start?: string;
   end?: string;
+  retry?: boolean;
 };
 
 export type TracerTopicsOrgOverviewListParams = {
@@ -108796,6 +110549,22 @@ export type TracerTopicsTranscriptListParams = {
    * @maxLength 64
    */
   lens?: string;
+  words?: boolean;
+  all_traces?: boolean;
+};
+
+export type TracerTopicsVerdictsListParams = {
+  project_id: string;
+  /**
+   * @minLength 1
+   * @maxLength 128
+   */
+  unit_id: string;
+  /**
+   * @minLength 1
+   * @maxLength 64
+   */
+  lens: string;
 };
 
 export type TracerTopicsReadParams = {
@@ -108878,6 +110647,10 @@ export type TracerTopicsErrorsListParams = {
   end?: string;
 };
 
+export type TracerTopicsLoopListParams = {
+  project_id: string;
+};
+
 export type TracerTopicsSessionsListParams = {
   project_id: string;
   start?: string;
@@ -108900,6 +110673,14 @@ export type TracerTopicsSessionsListParams = {
    * @maximum 5000
    */
   limit?: number;
+  ended_badly?: boolean;
+  outcomes?: boolean;
+  /**
+   * @minimum 0
+   * @maximum 5000
+   */
+  offset?: number;
+  words?: boolean;
 };
 
 export type TracerTopicsSessionsListKind =
@@ -109056,6 +110837,15 @@ export type TracerTraceSessionGetTraceSessionExportDataParams = {
    * Omit for backward-compatible complete bounded pages, which may label total_rows as a lower bound. Send false to require an exact total, or true to opt in explicitly to lower-bound totals.
    */
   allow_sampled?: boolean;
+  /**
+   * JSON-encoded list of custom attribute keys to hydrate. A key no root span of a session carries resolves to its latest live member span value by (start_time, span_id).
+   */
+  attribute_keys?: string;
+  /**
+   * A topic from Insights › Topics as <lens>:<topic id>: the list shows that topic's newest 10,000 units in its window.
+   * @maxLength 128
+   */
+  topic?: string;
 };
 
 export type TracerTraceSessionListSessionsParams = {
@@ -109093,6 +110883,10 @@ export type TracerTraceSessionListSessionsParams = {
    */
   allow_sampled?: boolean;
   /**
+   * JSON-encoded list of custom attribute keys to hydrate. A key no root span of a session carries resolves to its latest live member span value by (start_time, span_id).
+   */
+  attribute_keys?: string;
+  /**
    * A topic from Insights › Topics as <lens>:<topic id>: the list shows that topic's newest 10,000 units in its window.
    * @maxLength 128
    */
@@ -109101,6 +110895,10 @@ export type TracerTraceSessionListSessionsParams = {
 
 export type TracerTraceSessionQueryParams = {
   navigation_context?: string;
+  /**
+   * What to say of the sessions before and after this one. 'list' adds them to the first page, 'none' leaves them out and does not look for them, 'only' returns the two and no traces.
+   */
+  navigation?: TracerTraceSessionQueryNavigation;
   user_id?: string;
   /**
    * @minLength 1
@@ -109120,6 +110918,15 @@ export type TracerTraceSessionQueryParams = {
    */
   page_size?: number;
 };
+
+export type TracerTraceSessionQueryNavigation =
+  (typeof TracerTraceSessionQueryNavigation)[keyof typeof TracerTraceSessionQueryNavigation];
+
+export const TracerTraceSessionQueryNavigation = {
+  list: "list",
+  none: "none",
+  only: "only",
+} as const;
 
 export type TracerTraceListParams = {
   /**
@@ -109157,11 +110964,32 @@ export type TracerTraceAgentGraphParams = {
    * Recompute and atomically replace the last exact graph snapshot.
    */
   refresh?: boolean;
+  /**
+   * A topic from Insights › Topics as <lens>:<topic id>: the graph is of every trace of that topic in the window.
+   * @maxLength 128
+   */
+  topic?: string;
+  /**
+   * Grain of the grid the filters come from: trace (Traces tab) or span (Spans tab)
+   */
+  observe_type?: TracerTraceAgentGraphObserveType;
 };
+
+export type TracerTraceAgentGraphObserveType =
+  (typeof TracerTraceAgentGraphObserveType)[keyof typeof TracerTraceAgentGraphObserveType];
+
+export const TracerTraceAgentGraphObserveType = {
+  trace: "trace",
+  span: "span",
+} as const;
 
 export type TracerTraceGetEvalNamesParams = {
   project_id: string;
   eval_id?: string;
+  /**
+   * A CustomEvalConfig id or an EvalTemplate id.
+   */
+  eval_ref?: string;
   name?: string;
 };
 
@@ -109194,6 +111022,15 @@ export type TracerTraceGetTraceExportDataParams = {
    * JSON-encoded list of custom attribute keys to include as CSV columns. Comma-separated simple keys remain supported.
    */
   attribute_keys?: string;
+  /**
+   * true lists only traces bookmarked in the project, false only non-bookmarked traces; omit for all traces.
+   */
+  bookmarked?: boolean;
+  /**
+   * A topic from Insights › Topics as <lens>:<topic id>: the list shows that topic's newest 10,000 units in its window.
+   * @maxLength 128
+   */
+  topic?: string;
 };
 
 export type TracerTraceGetTraceIdByIndexParams = {
@@ -109507,6 +111344,10 @@ export type TracerUserAlertsListMonitorsParams = {
   project_id?: string[];
   status?: TracerUserAlertsListMonitorsStatusItem[];
   metric_type?: string[];
+  /**
+   * Only evaluation monitors on a config of this eval template.
+   */
+  eval_template_id?: string;
   /**
    * @minLength 1
    */

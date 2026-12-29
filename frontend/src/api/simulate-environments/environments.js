@@ -25,8 +25,18 @@ import {
   addRunEvaluation,
 } from "src/api/simulate-environments/harnessEnvironments";
 import { harnessEnvironmentKey } from "src/api/simulate-environments/environment";
-import { refreshGradedRun } from "src/api/simulate-environments/runEvals";
-import { harnessEnvToRow } from "src/sections/simulate/environments/helpers/harnessJobToRow";
+import {
+  SIMULATE_ENVIRONMENTS_KEY,
+  myEnvironmentsListKey,
+  refreshEnvironmentViews,
+} from "src/api/simulate-environments/environmentViews";
+import { harnessJobKeys } from "src/api/simulate-environments/harnessJobKeys";
+import {
+  refreshEnvironmentRunVerdicts,
+  refreshGradedRun,
+} from "src/api/simulate-environments/runEvals";
+import { agentKeys } from "src/api/agents/agentKeys";
+import { harnessEnvToRow } from "src/api/simulate-environments/harnessJobToRow";
 import {
   AWAITING_APPROVAL_STAGE,
   AWAITING_USER_INPUT_STAGE,
@@ -36,7 +46,7 @@ import {
   LIVE_ENV_STATUSES,
   NOT_PROVIDED,
   PARKED_REFETCH_MS,
-} from "src/sections/simulate/environments/myEnvironments.constants";
+} from "src/api/simulate-environments/environmentStatus";
 import {
   EMPTY_ENV_FILTERS,
   buildEnvironmentListParams,
@@ -47,13 +57,7 @@ import {
   useEnvironmentStatusSocket,
 } from "src/hooks/useEnvironmentStatusSocket";
 
-export const SIMULATE_ENVIRONMENTS_KEY = ["simulate-environments"];
-// The prefix every page of the list shares — invalidating it refetches whatever
-// page is currently shown.
-export const myEnvironmentsListKey = () => [
-  ...SIMULATE_ENVIRONMENTS_KEY,
-  "list",
-];
+export { SIMULATE_ENVIRONMENTS_KEY, myEnvironmentsListKey };
 // Keyed by the request it makes, so a filtered page and the unfiltered one
 // are separate cache entries and the poll refetches with the same filters.
 export const myEnvironmentsQueryKey = (
@@ -128,9 +132,10 @@ export function useMyEnvironments({
 
   return useQuery({
     queryKey: myEnvironmentsQueryKey(page, pageSize, filters),
-    queryFn: () =>
+    queryFn: ({ signal }) =>
       listHarnessEnvironments(
         buildEnvironmentListParams({ page, pageSize, filters }),
+        { signal },
       ),
     select: toPage,
     enabled,
@@ -204,9 +209,18 @@ export function useListedEnvironmentsTotal() {
   return listed;
 }
 
-export const refreshAfterEnvironmentDelete = (queryClient) => {
-  queryClient.invalidateQueries({ queryKey: myEnvironmentsListKey() });
-  queryClient.invalidateQueries({ queryKey: ["agents", "connected"] });
+export const refreshAfterEnvironmentDelete = (queryClient, deletedIds = []) => {
+  const ids = Array.isArray(deletedIds)
+    ? deletedIds.filter(Boolean)
+    : [deletedIds].filter(Boolean);
+  ids.forEach((id) => {
+    queryClient.removeQueries({ queryKey: harnessEnvironmentKey(id) });
+    queryClient.removeQueries({ queryKey: harnessJobKeys.detail(id) });
+  });
+  refreshEnvironmentViews(queryClient);
+  queryClient.invalidateQueries({ queryKey: agentKeys.connected });
+  queryClient.invalidateQueries({ queryKey: agentKeys.allRuns });
+  queryClient.invalidateQueries({ queryKey: agentKeys.allVersionLists });
 };
 
 export function useDeleteEnvironment() {
@@ -214,34 +228,10 @@ export function useDeleteEnvironment() {
   return useMutation({
     // The caller shows its own error snackbar; suppress the global one.
     meta: { errorHandled: true },
-    mutationFn: (id) => deleteHarnessEnvironment(id),
+    mutationFn: (/** @type {string} */ id) => deleteHarnessEnvironment(id),
     // Refetch the visible page (its rows shift up from later pages), rather than
     // filtering one page in place — which server pagination can't do correctly.
-    onSuccess: () => refreshAfterEnvironmentDelete(queryClient),
-  });
-}
-
-export function useDeleteEnvironments() {
-  const queryClient = useQueryClient();
-  return useMutation({
-    meta: { errorHandled: true },
-    mutationFn: async (environments) => {
-      const results = await Promise.allSettled(
-        environments.map((env) => deleteHarnessEnvironment(env.id)),
-      );
-      const deleted = [];
-      const failed = [];
-      results.forEach((result, index) => {
-        const env = environments[index];
-        if (result.status === "fulfilled") {
-          deleted.push(env);
-        } else {
-          failed.push({ env, error: result.reason });
-        }
-      });
-      return { deleted, failed };
-    },
-    onSettled: () => refreshAfterEnvironmentDelete(queryClient),
+    onSuccess: (_data, id) => refreshAfterEnvironmentDelete(queryClient, [id]),
   });
 }
 
@@ -253,10 +243,12 @@ export function useRenameEnvironment() {
   const queryClient = useQueryClient();
   return useMutation({
     meta: { errorHandled: true },
-    mutationFn: ({ id, name }) => renameHarnessEnvironment(id, name),
+    mutationFn: (/** @type {{ id: string, name: string }} */ { id, name }) =>
+      renameHarnessEnvironment(id, name),
     onSuccess: (detail, { id }) => {
       if (detail) queryClient.setQueryData(harnessEnvironmentKey(id), detail);
-      queryClient.invalidateQueries({ queryKey: myEnvironmentsListKey() });
+      refreshEnvironmentViews(queryClient);
+      queryClient.invalidateQueries({ queryKey: agentKeys.allRuns });
     },
   });
 }
@@ -265,13 +257,30 @@ export function useUpdateEnvironmentEgressDomains() {
   const queryClient = useQueryClient();
   return useMutation({
     meta: { errorHandled: true },
-    mutationFn: ({ id, allowedEgressDomains }) =>
-      updateHarnessEnvironmentEgressDomains(id, allowedEgressDomains),
+    mutationFn: (
+      /** @type {{ id: string, allowedEgressDomains: string[] }} */
+      { id, allowedEgressDomains },
+    ) => updateHarnessEnvironmentEgressDomains(id, allowedEgressDomains),
     onSuccess: (detail, { id }) => {
       if (detail) queryClient.setQueryData(harnessEnvironmentKey(id), detail);
     },
   });
 }
+
+const runTestIdFor = (queryClient, id, detail) =>
+  detail?.overview?.run?.run_test_id ??
+  queryClient.getQueryData(harnessEnvironmentKey(id))?.overview?.run
+    ?.run_test_id;
+
+const refreshRunVerdicts = (queryClient, envId, runTestId) => {
+  queryClient.invalidateQueries({ queryKey: myEnvironmentsListKey() });
+  refreshEnvironmentRunVerdicts(queryClient, { envId, runTestId });
+  queryClient.invalidateQueries({ queryKey: agentKeys.allRuns });
+  queryClient.invalidateQueries({ queryKey: agentKeys.allEnvironments });
+};
+
+const isAppliedOrGone = (error) =>
+  !error || (error.statusCode ?? error.response?.status) === 404;
 
 // Remove an applied evaluation (soft delete → 204). Re-fetch the detail and
 // read `evaluations.selected` rather than dropping the row locally. The caller
@@ -291,13 +300,17 @@ export function useRemoveAppliedEvaluation() {
     // The global handler only fires on `error?.result`, which this endpoint's
     // `{"detail": …}` body never has — `EvalsStep` shows the message itself.
     meta: { errorHandled: true },
-    mutationFn: ({ id, evalConfigId }) =>
-      deleteAppliedEvaluation(id, evalConfigId),
-    onSettled: (_data, _error, { id }) => {
+    mutationFn: (
+      /** @type {{ id: string, evalConfigId: string }} */ { id, evalConfigId },
+    ) => deleteAppliedEvaluation(id, evalConfigId),
+    onSettled: (_data, error, { id }) => {
       queryClient.invalidateQueries({ queryKey: harnessEnvironmentKey(id) });
       queryClient.invalidateQueries({
         queryKey: [...SIMULATE_ENVIRONMENTS_KEY, "run-test"],
       });
+      if (isAppliedOrGone(error)) {
+        refreshRunVerdicts(queryClient, id, runTestIdFor(queryClient, id));
+      }
     },
   });
 }
@@ -318,8 +331,8 @@ export function useEnvironmentRunTest(runTestId, { enabled = true } = {}) {
     // The drawer shows this read's failures itself: a Retry when nothing has
     // loaded, a warning when a refresh fails.
     meta: { errorHandled: true },
-    queryFn: async () =>
-      (await axios.get(endpoints.runTests.detail(runTestId))).data,
+    queryFn: async ({ signal }) =>
+      (await axios.get(endpoints.runTests.detail(runTestId), { signal })).data,
     enabled: Boolean(runTestId) && enabled,
     select: (data) =>
       Array.isArray(data?.simulate_eval_configs_detail)
@@ -341,8 +354,10 @@ export function useEditAppliedEvaluation() {
   const queryClient = useQueryClient();
   return useMutation({
     meta: { errorHandled: true },
-    mutationFn: ({ id, evalConfigId, body }) =>
-      updateAppliedEvaluation(id, evalConfigId, body),
+    mutationFn: (
+      /** @type {{ id: string, evalConfigId: string, runTestId: string, body: object }} */
+      { id, evalConfigId, body },
+    ) => updateAppliedEvaluation(id, evalConfigId, body),
     onSuccess: (updated, { evalConfigId, runTestId }) => {
       queryClient.setQueryData(environmentRunTestKey(runTestId), (raw) =>
         Array.isArray(raw?.simulate_eval_configs_detail)
@@ -356,11 +371,14 @@ export function useEditAppliedEvaluation() {
           : raw,
       );
     },
-    onSettled: (_data, _error, { id }) => {
+    onSettled: (_data, error, { id, runTestId }) => {
       queryClient.invalidateQueries({ queryKey: harnessEnvironmentKey(id) });
       queryClient.invalidateQueries({
         queryKey: [...SIMULATE_ENVIRONMENTS_KEY, "run-test"],
       });
+      if (isAppliedOrGone(error)) {
+        refreshRunVerdicts(queryClient, id, runTestId);
+      }
     },
   });
 }
@@ -372,7 +390,9 @@ export function useAddRunTestEval() {
   const queryClient = useQueryClient();
   return useMutation({
     meta: { errorHandled: true },
-    mutationFn: ({ runTestId, body }) =>
+    mutationFn: (
+      /** @type {{ runTestId: string, body: object }} */ { runTestId, body },
+    ) =>
       axios.post(endpoints.runTests.addEvals(runTestId), {
         evaluations_config: [body],
       }),
@@ -398,8 +418,10 @@ export function useAddRunEvaluation() {
   const queryClient = useQueryClient();
   return useMutation({
     meta: { errorHandled: true },
-    mutationFn: ({ id, executionId, name }) =>
-      addRunEvaluation(id, executionId, name),
+    mutationFn: (
+      /** @type {{ id: string, executionId: string, name: string }} */
+      { id, executionId, name },
+    ) => addRunEvaluation(id, executionId, name),
     onSuccess: (_data, { executionId }) =>
       refreshGradedRun(queryClient, executionId),
   });
@@ -457,7 +479,8 @@ export function useBuildEnvironment() {
       // must include it. The skip path minted a client-side id and created
       // nothing, so it leaves the list alone.
       if (!result.skipped) {
-        queryClient.invalidateQueries({ queryKey: myEnvironmentsListKey() });
+        refreshEnvironmentViews(queryClient);
+        queryClient.invalidateQueries({ queryKey: agentKeys.connected });
       }
     },
   });
@@ -512,15 +535,21 @@ export function useAddSuggestedEvaluation() {
   const queryClient = useQueryClient();
   return useMutation({
     meta: { errorHandled: true },
-    mutationFn: ({ id, ...body }) => addSuggestedEvaluation(id, body),
+    mutationFn: (
+      /** @type {{ id?: string, name: string, required?: boolean, passThreshold?: number | null }} */
+      { id, ...body },
+    ) => addSuggestedEvaluation(id, body),
     onSuccess: (detail, { id }) => {
       if (detail) queryClient.setQueryData(harnessEnvironmentKey(id), detail);
     },
-    onSettled: (_data, _error, { id }) => {
+    onSettled: (_data, error, { id }) => {
       queryClient.invalidateQueries({ queryKey: harnessEnvironmentKey(id) });
       queryClient.invalidateQueries({
         queryKey: [...SIMULATE_ENVIRONMENTS_KEY, "run-test"],
       });
+      if (!error) {
+        refreshRunVerdicts(queryClient, id, runTestIdFor(queryClient, id));
+      }
     },
   });
 }
@@ -529,10 +558,30 @@ export function useSetEvaluationRequirement() {
   const queryClient = useQueryClient();
   return useMutation({
     meta: { errorHandled: true },
-    mutationFn: ({ id, evalConfigId, ...body }) =>
-      setEvaluationRequirement(id, evalConfigId, body),
+    mutationFn: (
+      /** @type {{ id: string, evalConfigId: string, required?: boolean, passThreshold?: number | null }} */
+      { id, evalConfigId, ...body },
+    ) => setEvaluationRequirement(id, evalConfigId, body),
     onSuccess: (detail, { id }) => {
-      if (detail) queryClient.setQueryData(harnessEnvironmentKey(id), detail);
+      if (detail) {
+        queryClient.setQueryData(harnessEnvironmentKey(id), detail);
+        queryClient.invalidateQueries({
+          queryKey: [...harnessEnvironmentKey(id), "scenarios-history"],
+        });
+        queryClient.invalidateQueries({
+          queryKey: [...harnessEnvironmentKey(id), "scenario-runs"],
+        });
+      } else {
+        queryClient.invalidateQueries({ queryKey: harnessEnvironmentKey(id) });
+      }
+      queryClient.invalidateQueries({
+        queryKey: [...SIMULATE_ENVIRONMENTS_KEY, "run-test"],
+      });
+      refreshRunVerdicts(
+        queryClient,
+        id,
+        runTestIdFor(queryClient, id, detail),
+      );
     },
   });
 }

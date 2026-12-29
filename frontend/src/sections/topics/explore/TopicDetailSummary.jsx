@@ -191,10 +191,14 @@ function dayChange(point, before) {
   return `${sign}${Math.abs(points)} ${unit} vs the day before`;
 }
 
-const pointLabel = ({ day, resolution, sessions }, before, lineName) =>
+// What a day of a few sessions (`thin`) says in the place of its rate.
+const TOO_FEW = "Too few for a rate";
+
+const pointLabel = ({ day, resolution, sessions, thin }, before, lineName) =>
   [
     dayLabel(day),
     `${formatCount(sessions)} ${sessions === 1 ? "session" : "sessions"}`,
+    thin && TOO_FEW.toLowerCase(),
     resolution != null &&
       (lineName
         ? `${lineName} ${formatPercent(resolution)}`
@@ -305,9 +309,9 @@ function PointTip({
             value={formatPercent(point.resolution)}
           />
         )}
-        {change && (
+        {(change || point.thin) && (
           <Typography variant="s3" color="text.secondary">
-            {change}
+            {point.thin ? TOO_FEW : change}
           </Typography>
         )}
         <TipRow

@@ -1695,6 +1695,7 @@ EvalCard.propTypes = { ev: PropTypes.object, spanLabel: PropTypes.string };
 const AnnotationsTabContent = ({
   spanId,
   traceId,
+  isRootSpan = true,
   projectId,
   onAction,
   canEdit = true,
@@ -1704,8 +1705,8 @@ const AnnotationsTabContent = ({
       <ScoresListSection
         sourceType="observation_span"
         sourceId={spanId}
-        secondarySourceType="trace"
-        secondarySourceId={traceId}
+        secondarySourceType={isRootSpan ? "trace" : undefined}
+        secondarySourceId={isRootSpan ? traceId : undefined}
         projectId={projectId}
         title=""
         openQueueItemOnRowClick
@@ -1733,6 +1734,7 @@ const AnnotationsTabContent = ({
 AnnotationsTabContent.propTypes = {
   spanId: PropTypes.string,
   traceId: PropTypes.string,
+  isRootSpan: PropTypes.bool,
   projectId: PropTypes.string,
   onAction: PropTypes.func,
   canEdit: PropTypes.bool,
@@ -2281,10 +2283,15 @@ const SpanDetailPane = ({
   );
 
   const span = getSpan(entry);
-  const spanAttributes = span?.span_attributes || span?.eval_attributes || {};
-  const metadata = span?.metadata || {};
-  // Merge span_attributes + metadata for the Attributes table
-  const attributes = { ...metadata, ...spanAttributes };
+  // Merge span_attributes + metadata for the Attributes table. The object stays
+  // the same for a span, so the preview reads its messages once.
+  const attributes = useMemo(
+    () => ({
+      ...(span?.metadata || {}),
+      ...(span?.span_attributes || span?.eval_attributes || {}),
+    }),
+    [span],
+  );
   const input = span?.input;
   const output = span?.output;
   const spanEvents = span?.span_events || [];
@@ -2846,6 +2853,7 @@ const SpanDetailPane = ({
           <AnnotationsTabContent
             spanId={span?.id}
             traceId={span?.trace}
+            isRootSpan={isRootSpan}
             projectId={projectId}
             onAction={onAction}
             canEdit={canEdit}
@@ -2912,30 +2920,9 @@ const AttrValueCell = ({
 }) => {
   const clips = useSpanClips();
   const matches = clips?.paths.get(JSON.stringify(parts));
-  const carrier = parts.length === 1 && parts[0] === "fi.attachment.refs";
-  // The reference carrier as stored text: show the text, then its decoded
-  // references as a list whose entries can hold their placed clips.
-  if (carrier && clips?.refs && typeof value === "string")
-    return (
-      <>
-        <Typography variant="caption" sx={{ overflowWrap: "anywhere" }}>
-          {value}
-        </Typography>
-        <AttrValueCell
-          value={clips.refs}
-          expanded={expanded}
-          onToggle={onToggle}
-          path={path}
-          parts={parts}
-        />
-      </>
-    );
   // A value that names an attachment is plain text, never a media element;
   // clips placed at this path play beside it.
-  if (
-    matches ||
-    (reservedClipValue(parts, value) && !(carrier && Array.isArray(value)))
-  )
+  if (matches || reservedClipValue(parts, value))
     return (
       <Box sx={{ overflowWrap: "anywhere" }}>
         <Typography variant="caption">

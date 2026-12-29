@@ -89,6 +89,8 @@ export const StyledIcon = styled("span")(({ color, theme }) => ({
   width: 28,
   height: 28,
   minWidth: 28,
+  // The provider lets a long message shrink, its icon with it.
+  flexShrink: 0,
   display: "flex",
   alignItems: "center",
   justifyContent: "center",

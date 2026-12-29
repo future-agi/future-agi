@@ -29,7 +29,12 @@ from agentcc.contracts.gateway_admin import BudgetsConfig
 from agentcc.models import AgentccOrgConfig
 from agentcc.org_config_defaults import normalize_cost_tracking_config
 from agentcc.services import cap_ledger_status, config_push, guardrail_urls
-from agentcc.services.budget_periods import effective_budget_periods
+from agentcc.services.budget_periods import (
+    PERIOD_RANK,
+    canonical_period,
+    effective_budget_periods,
+)
+from agentcc.services.budget_validation import budget_hard_limit_error
 from agentcc.services.byok_unpriced_consent import (
     audit_unpriced_change,
     require_unpriced_admin,
@@ -49,6 +54,7 @@ from agentcc.services.keyword_blocklist_rules import (
 )
 from agentcc.services.managed_models_default import initial_managed_models
 from agentcc.services.model_fallback_bounds import collapse_stored_fallback_aliases
+from agentcc.services.org_budget import settle_org_budget
 from agentcc.services.request_tag_budgets import save_tag_budgets
 from agentcc.services.routing_key_rules import (
     check_routing_keys,
@@ -160,7 +166,10 @@ def _is_hosted_gateway() -> bool:
 
 
 def _refuse_hosted_budget_period_change(
-    active: AgentccOrgConfig | None, config: AgentccOrgConfig
+    active: AgentccOrgConfig | None,
+    config: AgentccOrgConfig,
+    *,
+    allow_tightening: bool = False,
 ) -> None:
     if active is None or not _is_hosted_gateway():
         return
@@ -172,7 +181,18 @@ def _refuse_hosted_budget_period_change(
     if not before:
         return
     after = effective_budget_periods(config.budgets)
-    if any(before[level] != after[level] for level in before.keys() & after.keys()):
+    for level in before.keys() & after.keys():
+        if before[level] == after[level]:
+            continue
+        # Two budgets that a key replacement or rename merges into one can have
+        # different periods. The longer one is allowed: with the lower of both
+        # limits, the merged budget admits no more than either did.
+        if (
+            allow_tightening
+            and PERIOD_RANK[canonical_period(after[level])]
+            >= PERIOD_RANK[canonical_period(before[level])]
+        ):
+            continue
         raise BudgetPeriodChangeRefused()
 
 
@@ -255,6 +275,7 @@ def write_config_version(
         user=user,
         push=push,
         ledger_status=ledger_status,
+        sent_budgets=patch.get("budgets") if mode == MERGE else None,
     )
 
 
@@ -266,11 +287,14 @@ def write_config_version_with(
     user: User | None = None,
     push: Push | None = None,
     ledger_status: str | None = None,
+    sent_budgets: Any = None,
+    allow_budget_period_tightening: bool = False,
 ) -> tuple[AgentccOrgConfig, list[ConfigWarning]]:
     """Write a new active version that ``updater`` edits in place.
 
     ``updater`` gets an unsaved copy of the active version (or a default
-    version when the org has none) and may change any section.
+    version when the org has none) and may change any section. ``sent_budgets``
+    is the budgets part of a patch (``settle_org_budget``).
     Raises ``UnsupportedRoutingKey`` (an ``OrgConfigRejected``) when the
     result holds a new or changed routing key the gateway never runs
     (routing_key_rules), ``SemanticCacheNotSupported`` for a new
@@ -312,8 +336,13 @@ def write_config_version_with(
         config.created_by = user
         config.change_description = description or f"Config update v{version}"
         updater(config)
-        config.budgets = save_tag_budgets(
-            org, config.budgets, _stored_section(active, "budgets")
+        stored_budgets = _stored_section(active, "budgets")
+        if reason := budget_hard_limit_error(config.budgets, stored_budgets):
+            raise config_push.OrgConfigRejected(reason)
+        config.budgets = settle_org_budget(
+            save_tag_budgets(org, config.budgets, stored_budgets),
+            stored_budgets,
+            sent=sent_budgets,
         )
         require_capture_admin(active, config, user)
         config.mcp = _enforced_mcp(active, config)
@@ -331,7 +360,9 @@ def write_config_version_with(
         config_push.validate_org_config(
             config, stored_routing=_stored_section(active, "routing")
         )
-        _refuse_hosted_budget_period_change(active, config)
+        _refuse_hosted_budget_period_change(
+            active, config, allow_tightening=allow_budget_period_tightening
+        )
         require_unpriced_admin(active, config, user)
         require_cap_ledger_for_activation(active, config, ledger_status=ledger_status)
         stamp_cap_activation(config)

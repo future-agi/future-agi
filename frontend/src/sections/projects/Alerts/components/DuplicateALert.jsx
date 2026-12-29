@@ -4,7 +4,6 @@ import {
   DialogActions,
   DialogContent,
   DialogTitle,
-  IconButton,
   Stack,
   TextField,
   Typography,
@@ -13,7 +12,6 @@ import {
 import { ClosableDialog } from "src/components/custom-dialog";
 import PropTypes from "prop-types";
 import React from "react";
-import SvgColor from "src/components/svg-color";
 import { useAlertStore } from "../store/useAlertStore";
 
 export default function DuplicateAlert({ open, onClose, onAction, isLoading }) {
@@ -65,14 +63,6 @@ export default function DuplicateAlert({ open, onClose, onAction, isLoading }) {
             Duplicate and create a new alert with same configurations
           </Typography>
         </Stack>
-        <IconButton onClick={handleClose}>
-          <SvgColor
-            sx={{
-              bgcolor: "text.primary",
-            }}
-            src="/assets/icons/ic_close.svg"
-          />
-        </IconButton>
       </DialogTitle>
       <DialogContent
         sx={{

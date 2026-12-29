@@ -156,9 +156,14 @@ def test_keys_require_a_published_file_in_the_project_workspace(
         for i in (0, 2)
     }
     assert skill_file_cohort_labels(projects[1:], set(values)) == {}
+    # Archiving keeps recorded loads in cohorts.
     version.skill.deleted = True
     version.skill.save(update_fields=["deleted"])
-    assert resolve_skill_file_keys(values, projects) == []
+    assert resolve_skill_file_keys(values, projects) == [
+        (*identity, "0"),
+        (*identity, "2"),
+    ]
+    assert skill_file_cohort_labels(projects, set(values)) == labels
 
 
 @pytest.mark.django_db

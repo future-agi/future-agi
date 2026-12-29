@@ -31,8 +31,8 @@ import { findReadQueryPostTemplate } from "src/api/contracts/read-query-routes";
 import { resetPostHogUser } from "./PostHog/posthog";
 import { API_ERROR_STARTED_AT, trackApiError } from "./apiErrorEvent";
 import logger from "./logger";
+import { isBlob, readJsonBlob } from "./apiError";
 import { RESPONSE_CODES } from "./constants";
-import { readBlobJson } from "./readBlob";
 import { retryAfterSeconds } from "./retryAfter";
 import { parseRefusal, refusalMessage } from "./refusal";
 import { SS_KEY_ORG_ID, SS_KEY_WORKSPACE_ID } from "./sessionKeys";
@@ -133,11 +133,19 @@ const avoidRedirect = [
   "/auth/jwt/invitation/accept-existing/",
   "/auth/jwt/invitation/set-password/",
   "/auth/jwt/verify/",
+  "/auth/jwt/unlock-account",
   "/mcp/authorize",
   "/auth/jwt/two-factor",
   "/auth/jwt/org-removed",
   "/shared/",
 ];
+
+// Opens the login page once a session has ended. The emailed sign-in unlock
+// page is for a signed-out visitor and holds a one-time link, so it stays open.
+const openLogin = () => {
+  if (window.location.pathname.startsWith("/auth/jwt/unlock-account")) return;
+  window.location.href = "/auth/jwt/login";
+};
 
 // The backend's code for an organization or workspace, named by a request,
 // that this user cannot use (futureagi/accounts/services/scope_selection.py).
@@ -301,6 +309,15 @@ axiosInstance.interceptors.response.use(
       } catch (contractError) {
         return Promise.reject(contractError);
       }
+      // A failed `responseType: "blob"` request (an export or a download) has
+      // its JSON error body as a Blob. Read it here, so the codes checked below
+      // and the caller see the same body as for any other request.
+      if (isBlob(error.response.data)) {
+        error.response = {
+          ...error.response,
+          data: (await readJsonBlob(error.response.data)) ?? {},
+        };
+      }
     }
 
     // An expired/revoked isolated credential must never retry as the browser's
@@ -456,7 +473,7 @@ axiosInstance.interceptors.response.use(
         setSession(null);
         resetPostHogUser();
         clearTokens();
-        window.location.href = "/auth/jwt/login";
+        openLogin();
         return Promise.reject(error);
       }
 
@@ -545,7 +562,7 @@ axiosInstance.interceptors.response.use(
           );
         }
 
-        window.location.href = "/auth/jwt/login";
+        openLogin();
         return Promise.reject(err);
       } finally {
         setIsRefreshing(false); // 🧼 Always reset
@@ -606,17 +623,17 @@ axiosInstance.interceptors.response.use(
       return originalRequest._readQueryGetOn405(error);
     }
 
-    const decoded = await readBlobJson(error.response?.data);
-    const errData = decoded ||
-      (error.response && error.response.data) || {
-        // Request interceptors (including the development OpenAPI guard) fail
-        // before Axios has a response. Preserve their actual explanation rather
-        // than replacing it with a generic error that cannot be diagnosed.
-        message: error?.message || "Something went wrong",
-      };
+    const errData = (error.response && error.response.data) || {
+      // Request interceptors (including the development OpenAPI guard) fail
+      // before Axios has a response. Preserve their actual explanation rather
+      // than replacing it with a generic error that cannot be diagnosed.
+      message: error?.message || "Something went wrong",
+    };
 
     const customError = {
-      ...errData,
+      // Spreading a text body (a proxy's HTML page) would add one key per
+      // character.
+      ...(typeof errData === "object" && errData),
       statusCode: error.response?.status,
       // Keep Axios' transport classification without overwriting a semantic
       // API error code from the response body (for example snapshot_changed).
@@ -768,6 +785,7 @@ export const endpoints = {
         environment_id: environmentId,
       }),
     workspaceRuns: apiPath("/simulate/api/rl-ui/workspace/runs/"),
+    deleteWorkspaceRuns: apiPath("/simulate/api/rl-ui/workspace/runs/delete/"),
   },
   rlTrainingReady: {
     support: (suite_release_id) =>
@@ -2296,6 +2314,9 @@ export const endpoints = {
       apiPath("/tracer/project/update_project_session_config/"),
     traceSession: apiPath("/tracer/trace-session/"),
     scoreAnalytics: () => apiPath("/tracer/score-analytics/"),
+    scoreOverview: () => apiPath("/tracer/score-analytics/overview/"),
+    scoreWhere: () => apiPath("/tracer/score-analytics/where/"),
+    scoreWritten: () => apiPath("/tracer/score-analytics/written/"),
     traceSessionQuery: (id) =>
       apiPath("/tracer/trace-session/{id}/query/", { id }),
     projectExperimentDetail: (projectId) =>

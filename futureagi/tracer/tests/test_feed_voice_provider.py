@@ -80,6 +80,7 @@ def test_feed_list_and_detail_preserve_raw_voice_provider(
     cluster = _make_cluster(project, f"S-VP-{uuid.uuid4().hex[:8]}")
 
     with (
+        patch.object(feed, "_page_members", return_value=({}, {})),
         patch.object(feed, "_fetch_trends_batch", return_value={}),
         patch.object(feed, "_fetch_users_affected_batch", return_value={}),
         patch.object(feed, "_fetch_sessions_batch", return_value={}),
@@ -103,6 +104,7 @@ def test_non_voice_project_has_null_voice_provider(observe_project):
     cluster = _make_cluster(observe_project, f"S-TXT-{uuid.uuid4().hex[:8]}")
 
     with (
+        patch.object(feed, "_page_members", return_value=({}, {})),
         patch.object(feed, "_fetch_trends_batch", return_value={}),
         patch.object(feed, "_fetch_users_affected_batch", return_value={}),
         patch.object(feed, "_fetch_sessions_batch", return_value={}),
@@ -130,7 +132,7 @@ def test_overview_exposes_project_voice_provider(
     cluster = _make_cluster(project, f"S-OV-{uuid.uuid4().hex[:8]}")
 
     with (
-        patch.object(feed, "_fetch_events_over_time", return_value=[]),
+        patch.object(feed, "_fetch_events_over_time", return_value=([], 0)),
         patch.object(
             feed, "_fetch_pattern_summary", return_value=feed.PatternSummary()
         ),

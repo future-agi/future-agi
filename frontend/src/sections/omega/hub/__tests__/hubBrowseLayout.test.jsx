@@ -20,6 +20,9 @@ import rules from "../__fixtures__/rules.json";
 import official from "../__fixtures__/entry-official.json";
 import meUser from "../__fixtures__/me-user.json";
 import HubBrowsePage from "../HubBrowsePage";
+import HubPublishersPage from "../HubPublishersPage";
+import HubSettingsPage from "../HubSettingsPage";
+import HubSubmissionsPage from "../HubSubmissionsPage";
 import * as entryGrid from "../components/EntryCard";
 import * as filtersBar from "../components/FiltersBar";
 import { mondayOf } from "../lib/format";
@@ -1042,13 +1045,40 @@ describe("Hub home: loading, errors, pages and width", () => {
     await waitFor(() => expect(address()).toHaveTextContent("page=1"));
   });
 
-  it("lets the Hub page grow to 1400 px, so four columns fit at 1440", async () => {
+  it("fills the page's width, so four columns fit at 1440 and the gutters match the other list pages", async () => {
     serve({ results: [card("a")] });
     openBrowse();
     await screen.findByTestId("hub-entry-card");
     expect(getComputedStyle(screen.getByTestId("hub-browse")).maxWidth).toBe(
-      "1400px",
+      "",
     );
+  });
+
+  it("keeps one width and padding from tab to tab, so the nav and Publish stay put", async () => {
+    const pages = [
+      [<HubBrowsePage key="browse" />, "hub", "hub-browse"],
+      [<HubPublishersPage key="pubs" />, "hub/publishers", "hub-publishers"],
+      [<HubSubmissionsPage key="subs" />, "hub/submissions", "hub-submissions"],
+      [<HubSettingsPage key="settings" />, "hub/settings", "hub-settings"],
+    ];
+    const frames = [];
+    for (const [element, path, testId] of pages) {
+      serve({ results: [card("a")] });
+      const { unmount } = renderAt(element, { at: `/dashboard/${path}` });
+      const { maxWidth, padding } = getComputedStyle(
+        await screen.findByTestId(testId),
+      );
+      frames.push({ maxWidth, padding });
+      unmount();
+    }
+    expect(frames).toEqual(pages.map(() => frames[0]));
+  });
+
+  it("lets the description use the page's width, on one line where it fits", async () => {
+    serve({ results: [card("a")] });
+    openBrowse();
+    const line = await screen.findByText(/^Ready-to-run agents, teams, apps/);
+    expect(getComputedStyle(line).maxWidth).toBe("");
   });
 
   it("draws a cover as one flat tint, with no colour blend", () => {

@@ -21,7 +21,7 @@ from redis.exceptions import RedisError
 from ee.usage.deployment import DeploymentMode
 from ee.usage.schemas.events import CheckResult, UpgradeCTA
 from ee.usage.services.config import BillingConfig
-from ee.usage.services.emitter import get_redis
+from ee.usage.services.emitter import get_request_redis
 from ee.usage.services.metering import get_cached_plan
 
 logger = structlog.get_logger(__name__)
@@ -43,7 +43,7 @@ def _cache_get(key: str) -> Any:
     turning feature-gated product actions into 500s.
     """
     try:
-        return get_redis().get(key)
+        return get_request_redis().get(key)
     except RedisError:
         logger.warning("entitlement_cache_read_failed", cache_key=key)
         return CACHE_MISS
@@ -52,7 +52,7 @@ def _cache_get(key: str) -> Any:
 def _cache_setex(key: str, ttl: int, value: str) -> None:
     """Best-effort Redis write; entitlement source of truth is DB/config."""
     try:
-        get_redis().setex(key, ttl, value)
+        get_request_redis().setex(key, ttl, value)
     except RedisError:
         logger.warning("entitlement_cache_write_failed", cache_key=key)
 
@@ -380,7 +380,7 @@ class Entitlements:
         changes, since every value cached against the old plan is now wrong.
         """
         try:
-            r = get_redis()
+            r = get_request_redis()
             if feature is not None:
                 r.delete(f"ent:{org_id}:{feature}")
                 return
@@ -418,7 +418,7 @@ def invalidate_plan_caches(org_id: str) -> None:
     for up to ``CACHE_TTL`` (5 min), so features the customer just paid for
     keep returning 402.
     """
-    get_redis().delete(f"plan:{org_id}", f"billing_status:{org_id}")
+    get_request_redis().delete(f"plan:{org_id}", f"billing_status:{org_id}")
     Entitlements.invalidate_cache(str(org_id))
 
 

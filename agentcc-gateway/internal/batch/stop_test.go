@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"maps"
 	"math/rand/v2"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -74,9 +75,9 @@ func TestItemsThatRunWhenTheGatewayStopsAreAnswered(t *testing.T) {
 				if _, err := k.p.SubmitFor(makeRequests(1), 1, "", sharedCaller); !errors.Is(err, ErrStateUnavailable) {
 					t.Errorf("a submit while the gateway stops: %v, want ErrStateUnavailable", err)
 				}
-				waitFor(t, "the cancelled items", func() bool { return countStatus(b)["cancelled"] == tc.items-2 })
-				if b.GetStatus() != "processing" || countStatus(b)["pending"] != 2 {
-					t.Errorf("after the stop: %s, %v; want the two items to go on", b.GetStatus(), countStatus(b))
+				waitFor(t, "the cancelled items", func() bool { return b.Counts().Cancelled == tc.items-2 })
+				if n := b.Counts(); b.GetStatus() != "processing" || n.Completed != 0 || n.Failed != 0 {
+					t.Errorf("after the stop: %s, %+v; want the two items to go on", b.GetStatus(), n)
 				}
 				gate.letOneThrough(t)
 				gate.letOneThrough(t)
@@ -134,6 +135,91 @@ func TestItemsThatWaitForMemoryWhenTheGatewayStopsAreCancelled(t *testing.T) {
 				t.Errorf("%d items still count as running", n)
 			}
 		})
+	}
+}
+
+// A gateway that is killed while its running items end has said before which ones it
+// never sent.
+func TestAKillDuringTheStopLeavesTheCancelledItems(t *testing.T) {
+	const items = 500
+	gate := newItemGate()
+	start := func(t *testing.T, p *Processor) string {
+		b, err := p.SubmitFor(makeRequests(items), 2, "", sharedCaller)
+		if err != nil {
+			t.Fatal(err)
+		}
+		gate.awaitArrival(t, "the first item")
+		gate.awaitArrival(t, "the second item")
+		p.Stop()
+		return b.ID
+	}
+	check := func(t *testing.T, read *Batch) {
+		t.Helper()
+		if got := countStatus(read); read.Status != "failed" || read.ErrorCode != OwnerLost || !maps.Equal(got, map[string]int{"pending": 2, "cancelled": items - 2}) {
+			t.Errorf("%s %q, %v", read.Status, read.ErrorCode, got)
+		}
+		if s := read.Summary(); s.Cancelled != items-2 {
+			t.Errorf("summary %+v", s)
+		}
+	}
+	t.Run("shared store", func(t *testing.T) {
+		store := newMemStore()
+		p := newSharedReplica(t, store, "a", gate.run, realClock{})
+		id := start(t, p)
+		other := newSharedReplica(t, store, "b", neverRun(t), nil)
+		waitFor(t, "the cancelled items in the store", func() bool { return countStatus(readShared(t, other, id))["cancelled"] == items-2 })
+		if status := readShared(t, other, id).Status; status != "processing" {
+			t.Errorf("the batch reads %s while its items run", status)
+		}
+		store.expireLease(id) // killed
+		check(t, readShared(t, other, id))
+		stopNow(t, p)
+	})
+	t.Run("disk", func(t *testing.T) {
+		path := t.TempDir()
+		p := startOnDisk(t, path, diskRoom, gate.run)
+		id := start(t, p)
+		waitFor(t, "the cancelled items on the disk", func() bool { return onDiskRecord(t, path, id).Counts.Cancelled == items-2 })
+		check(t, readShared(t, startOnDisk(t, path, diskRoom, neverRun(t)), id)) // killed, and started again
+	})
+}
+
+// A store that is slow at the stop does not hold up the end of the items.
+func TestASlowStoreAtTheStopDoesNotDelayTheCut(t *testing.T) {
+	store, held := newMemStore(), make(chan struct{})
+	release := sync.OnceFunc(func() { close(held) })
+	defer release()
+	started, cut := make(chan struct{}, 1), make(chan time.Time, 1)
+	p := NewProcessor(func(ctx context.Context, _ *models.ChatCompletionRequest) (*models.ChatCompletionResponse, map[string]string, error) {
+		started <- struct{}{}
+		<-ctx.Done()
+		cut <- time.Now()
+		return nil, nil, ctx.Err()
+	}, WithSharedStore(&watchedStore{SharedStore: store.replica("a"), before: func(w Write) error {
+		if len(w.Results) == 3 {
+			<-held
+		}
+		return nil
+	}}, "a"))
+	b := submitShared(t, p, 4)
+	<-started
+	ctx, cancel := context.WithTimeout(t.Context(), 500*time.Millisecond)
+	defer cancel()
+	p.StopWithin(ctx)
+	select {
+	case <-cut:
+	case <-time.After(sharedWait):
+		t.Fatal("the item was not cut while the store was slow")
+	}
+	release()
+	last, end := context.WithTimeout(t.Context(), sharedWait)
+	defer end()
+	if err := p.Drain(last); err != nil {
+		t.Fatal(err)
+	}
+	read := readShared(t, newSharedReplica(t, store, "b", neverRun(t), nil), b.ID)
+	if got := countStatus(read); read.Status != "failed" || !maps.Equal(got, map[string]int{"error": 1, "cancelled": 3}) {
+		t.Errorf("%s, %v", read.Status, got)
 	}
 }
 
@@ -277,6 +363,9 @@ func TestAnItemThatDoesNotComeBackIsInterrupted(t *testing.T) {
 		}
 		if s := read.Summary(); s.Completed != 0 || s.Failed != 1 || s.Cancelled != 1 || s.CostKnown {
 			t.Errorf("summary %+v", s)
+		}
+		if read.CompletedAt == nil || read.ExpiresAt == nil || !read.ExpiresAt.After(*read.CompletedAt) {
+			t.Errorf("ended at %v and kept until %v, want both", read.CompletedAt, read.ExpiresAt)
 		}
 		if completed, failed := b.CompletedCount(), b.FailedCount(); completed != 0 || failed != 1 {
 			t.Errorf("%d completed and %d failed items after the late answer, want 0 and 1", completed, failed)

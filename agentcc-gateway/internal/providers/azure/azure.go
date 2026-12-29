@@ -72,17 +72,19 @@ func New(id string, cfg config.ProviderConfig) (*Provider, error) {
 		apiVersion = defaultAPIVersion
 	}
 
+	var tlsConfig *tls.Config
+	if cfg.SkipTLS {
+		tlsConfig = &tls.Config{InsecureSkipVerify: true} //nolint:gosec
+		slog.Warn("TLS verification disabled for provider", "provider", id)
+	}
 	transport := answer.Transport(&http.Transport{
 		MaxIdleConns:        poolSize,
 		MaxIdleConnsPerHost: poolSize,
 		IdleConnTimeout:     90 * time.Second,
 		ForceAttemptHTTP2:   true,
 		DialContext:         cfg.DialContext,
+		TLSClientConfig:     tlsConfig,
 	})
-	if cfg.SkipTLS {
-		transport.TLSClientConfig = &tls.Config{InsecureSkipVerify: true} //nolint:gosec
-		slog.Warn("TLS verification disabled for provider", "provider", id)
-	}
 
 	authType := cfg.Headers["auth-type"]
 	if authType == "" {
@@ -209,7 +211,7 @@ func (p *Provider) chatOnChat(ctx context.Context, place *place, req *models.Cha
 	// Azure ignores the model field in the body — routing is via URL deployment name.
 	p.normalizeMaxTokens(&reqCopy)
 
-	body, err := json.Marshal(&reqCopy)
+	body, err := reqCopy.MarshalJSON()
 	if err != nil {
 		return nil, models.ErrInternal(fmt.Sprintf("marshaling request: %v", err))
 	}
@@ -273,7 +275,7 @@ func (p *Provider) streamOnChat(ctx context.Context, place *place, req *models.C
 	}
 	p.normalizeMaxTokens(&reqCopy)
 
-	body, err := json.Marshal(&reqCopy)
+	body, err := reqCopy.MarshalJSON()
 	if err != nil {
 		return models.ErrInternal(fmt.Sprintf("marshaling request: %v", err))
 	}

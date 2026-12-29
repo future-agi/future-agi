@@ -38,6 +38,7 @@ const PersonaCreateEditDrawer = ({
     >
       <Box sx={{ width: "640px", height: "100vh", position: "relative" }}>
         <IconButton
+          aria-label="Close"
           onClick={handleClose}
           sx={{
             position: "absolute",

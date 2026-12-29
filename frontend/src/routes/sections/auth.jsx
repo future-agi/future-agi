@@ -44,6 +44,9 @@ const ForgetPassword = lazyWithRetry(
 const ResetPassword = lazyWithRetry(
   () => import("src/pages/auth/jwt/reset-password"),
 );
+const UnlockAccount = lazyWithRetry(
+  () => import("src/pages/auth/jwt/unlock-account"),
+);
 const SSOLogin = lazyWithRetry(() => import("src/sections/auth/jwt/sso-login"));
 const SetupOrg = lazyWithRetry(loadSetupOrgPage);
 const Waitlist = lazyWithRetry(
@@ -128,6 +131,11 @@ const authJwt = {
           <ResetPassword />
         </AuthClassicLayout>,
       ),
+    },
+    {
+      // The emailed sign-in unlock link (accounts/services/signin_unlock.py).
+      path: "unlock-account",
+      element: protoSignIn(<UnlockAccount />),
     },
     {
       path: "register",

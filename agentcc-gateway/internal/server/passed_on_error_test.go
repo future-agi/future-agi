@@ -171,7 +171,7 @@ func TestAPassedOnErrorInAHeldStreamSaysItsCharge(t *testing.T) {
 	const want = `data: {"error":{"message":"down","metadata":{"charged":false,"own_key":true}}}` + "\n\n"
 	for _, read := range []bool{true, false} {
 		client := httptest.NewRecorder()
-		held := newHeldStream(client)
+		held := newHeldStream(rc, client, new(heldMemory))
 		errs := newPassedOnErrors(held, held, rc)
 		_, _ = errs.Write([]byte(words))
 		held.failedWith([]byte(event))
@@ -209,7 +209,7 @@ func TestAHeldStreamIsNotCutAfterItsChecks(t *testing.T) {
 		want := string(errorWithCharge([]byte(event), chargeOfStream(rc)))
 		for left := range 4 {
 			client := httptest.NewRecorder()
-			held := newHeldStream(client)
+			held := newHeldStream(rc, client, new(heldMemory))
 			errs := newPassedOnErrors(held, held, rc)
 			words := strings.Repeat("w", maxHeldStreamBytes-len(event)-longestCharge-left)
 			_, _ = errs.Write([]byte(words))
@@ -226,7 +226,7 @@ func TestAHeldStreamIsNotCutAfterItsChecks(t *testing.T) {
 	}
 	// Before the checks the limit holds.
 	client := httptest.NewRecorder()
-	held := newHeldStream(client)
+	held := newHeldStream(rc, client, new(heldMemory))
 	_, _ = held.Write(make([]byte, maxHeldStreamBytes))
 	_, _ = held.Write([]byte("w"))
 	if !held.over || held.buf.Len() != 0 {

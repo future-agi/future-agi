@@ -12,7 +12,7 @@ from typing import Any
 from agentcc.services.config_push import OrgConfigRejected
 from agentcc.services.org_config_secrets import alerting_as_pushed
 
-_CHANNELS_WITH_AN_ADDRESS = ("webhook", "slack")
+_CHANNELS_WITH_AN_ADDRESS = ("webhook", "slack", "teams", "google_chat", "pagerduty")
 # The gateway prices no call by the two batch prices beside these.
 _PRICES_PER_TOKEN = (
     "input_per_token",
@@ -53,6 +53,15 @@ def reject_changed_bad_values(config: Any, stored: Any) -> None:
             raise BadConfigValue(
                 f"{path}.url",
                 f'Give the alert channel "{ch["name"] or ""}" a URL, or remove it.',
+            )
+    for path, ch in channels:
+        if (
+            str(ch["type"] or "").lower() == "pagerduty"
+            and not str(ch.get("routing_key") or ch.get("routingKey") or "").strip()
+        ):
+            raise BadConfigValue(
+                f"{path}.routing_key",
+                f'Give the PagerDuty alert channel "{ch["name"] or ""}" a routing key.',
             )
     for _path, ch in channels:
         named = _different_ones(channels, ch["name"])
@@ -118,7 +127,18 @@ def _live_channels(config: Any) -> Channels:
             for i, channel in enumerate(channels if isinstance(channels, list) else [])
         ]
     return [
-        (path, {key: channel.get(key) for key in ("name", "type", "url", "headers")})
+        (
+            path,
+            {
+                "name": channel.get("name"),
+                "type": channel.get("type"),
+                "url": channel.get("url"),
+                "headers": channel.get("headers"),
+                "signing_secret": channel.get("signing_secret")
+                or channel.get("signingSecret"),
+                "routing_key": channel.get("routing_key") or channel.get("routingKey"),
+            },
+        )
         for path, channel in items
         if isinstance(channel, Mapping) and channel.get("enabled") is not False
     ]

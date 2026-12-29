@@ -1,6 +1,6 @@
 """Tests for removed-member API key authentication across workspace role
-mappings, organization reactivation after removal, and every organization-
-removal path."""
+mappings, organization reactivation after removal, every organization-
+removal path, and workspace removal through the API and role updates."""
 
 import hashlib
 import uuid
@@ -14,7 +14,9 @@ from accounts.models.organization import Organization
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import OrgApiKey, User
 from accounts.models.workspace import Workspace, WorkspaceMembership
+from accounts.services.member_role_service import update_member_role
 from accounts.tests.test_api_key_user import _header_auth
+from accounts.views.workspace_management import SessionCacheUnavailableError
 from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
 from tfc.middleware.workspace_context import clear_workspace_context
@@ -309,6 +311,313 @@ def test_workspace_removal_disables_only_removed_workspace_key():
     with pytest.raises(AuthenticationFailed, match="^API key is disabled$"):
         _auth(key_1)
     assert _auth(key_2)[0].pk == member.pk
+
+
+def _published_revocations(factory) -> set[str]:
+    """Payloads sent on the revocation channel through the patched Redis client."""
+    conn = factory.return_value.__enter__.return_value
+    pipe = conn.pipeline.return_value
+    sent = [*conn.publish.call_args_list, *pipe.publish.call_args_list]
+    return {c.args[1] for c in sent if c.args[0] == "fi:auth:revoke"}
+
+
+def _revocations_of(key: OrgApiKey) -> set[str]:
+    api_key_digest = hashlib.sha256(key.api_key.encode()).hexdigest()
+    return {f"apikey:{api_key_digest}", _digest(key)}
+
+
+def _make_two_workspace_member(
+    org: Organization,
+    ws_1: Workspace,
+    ws_2: Workspace,
+    *,
+    org_role: str = OrganizationRoles.MEMBER,
+    org_level: int = Level.MEMBER,
+    home_org: Organization | None = None,
+) -> tuple[User, OrgApiKey, OrgApiKey]:
+    """A member of ``org`` with a seat and a personal key in each workspace."""
+    member = User.objects.create_user(
+        email=f"two-ws-{uuid.uuid4().hex[:8]}@example.com",
+        password="test-password-123!",
+        name="Two Workspace Member",
+        organization=home_org or org,
+        organization_role=org_role,
+        is_active=True,
+    )
+    OrganizationMembership.no_workspace_objects.create(
+        user=member,
+        organization=org,
+        role=org_role,
+        level=org_level,
+        is_active=True,
+    )
+    keys = []
+    for ws in (ws_1, ws_2):
+        WorkspaceMembership.no_workspace_objects.create(
+            workspace=ws,
+            user=member,
+            role=OrganizationRoles.WORKSPACE_VIEWER,
+            level=Level.WORKSPACE_VIEWER,
+            is_active=True,
+        )
+        keys.append(
+            OrgApiKey.no_workspace_objects.create(
+                name="personal-two-ws",
+                organization=org,
+                workspace=ws,
+                user=member,
+                type="user",
+            )
+        )
+    return member, keys[0], keys[1]
+
+
+def _remove_from_workspace(
+    path_kind: str,
+    actor: User,
+    member: User,
+    org: Organization,
+    ws: Workspace,
+    kept_ws: Workspace,
+) -> None:
+    """End ``member``'s seat in ``ws`` through one of the removal paths."""
+    if path_kind == "role_update":
+        update_member_role(
+            organization=org,
+            actor=actor,
+            target_user_id=member.id,
+            org_level=Level.MEMBER,
+            workspace_access=[
+                {"workspace_id": str(kept_ws.id), "level": Level.WORKSPACE_MEMBER}
+            ],
+            workspace_access_provided=True,
+        )
+        return
+
+    client = APIClient()
+    client.force_authenticate(user=actor)
+    body = {"user_id": str(member.id)}
+    if path_kind == "workspace_member_remove":
+        resp = client.delete(
+            f"/accounts/workspace/{ws.id}/members/remove/", body, format="json"
+        )
+    elif path_kind == "managed_workspaces_remove":
+        resp = client.delete(
+            MEMBER_REMOVE_URL, body, format="json", HTTP_X_WORKSPACE_ID=str(ws.id)
+        )
+    elif path_kind in ("manage_team_primary", "manage_team_invited"):
+        resp = client.delete(f"/accounts/team/users/{member.id}/?workspace_id={ws.id}")
+    elif path_kind == "workspace_membership_delete":
+        resp = client.delete(
+            f"/accounts/workspaces/{ws.id}/members/{member.id}/",
+            HTTP_X_ORGANIZATION_ID=str(org.id),
+            HTTP_X_WORKSPACE_ID=str(ws.id),
+        )
+    else:
+        with patch(
+            "accounts.views.workspace_management.get_current_workspace",
+            return_value=ws,
+        ):
+            resp = client.post(USER_DELETE_URL, body, format="json")
+    assert resp.status_code == 200, resp.data
+
+
+# Each path that ends one workspace seat, and whether the key bound there stays on.
+WORKSPACE_REMOVAL_PATHS = {
+    "workspace_member_remove": False,
+    "managed_workspaces_remove": False,
+    "manage_team_primary": False,
+    "manage_team_invited": False,
+    "workspace_membership_delete": True,
+    "user_delete": True,
+    "role_update": True,
+}
+
+
+def _make_removal_case(path_kind: str):
+    """An organization with two workspaces, the actor for ``path_kind``, a
+    member with a key in each workspace, and a colleague's key in the first."""
+    org, ws_1 = _make_org_and_ws("SeatEnd")
+    ws_2 = Workspace.objects.create(
+        name=f"SeatEnd-WS2-{uuid.uuid4().hex[:8]}", organization=org
+    )
+    actor = _make_owner(org, ws_1)
+    colleague, colleague_key = _make_single_org_member(
+        org,
+        ws_1,
+        ws_role=OrganizationRoles.WORKSPACE_ADMIN,
+        ws_level=Level.WORKSPACE_ADMIN,
+    )
+    org_role, org_level, home_org = OrganizationRoles.MEMBER, Level.MEMBER, org
+    if path_kind == "managed_workspaces_remove":
+        # A Workspace Admin below org Admin removes only lower-ranked members.
+        actor = colleague
+        org_role, org_level = OrganizationRoles.MEMBER_VIEW_ONLY, Level.VIEWER
+    elif path_kind == "manage_team_invited":
+        home_org, _ = _make_org_and_ws("Home")
+    member, key_1, key_2 = _make_two_workspace_member(
+        org, ws_1, ws_2, org_role=org_role, org_level=org_level, home_org=home_org
+    )
+    return org, ws_1, ws_2, actor, member, key_1, key_2, colleague_key
+
+
+@pytest.mark.parametrize(
+    "path_kind, key_stays_enabled", list(WORKSPACE_REMOVAL_PATHS.items())
+)
+def test_workspace_removal_refreshes_only_the_members_key_there(
+    path_kind, key_stays_enabled, django_capture_on_commit_callbacks
+):
+    """Removing a member from one workspace, through the API or a role update,
+    publishes their key there once the removal commits. Their key in another
+    workspace and a colleague's key in the same workspace are left alone."""
+    org, ws_1, ws_2, actor, member, key_1, key_2, colleague_key = _make_removal_case(
+        path_kind
+    )
+
+    with patch("redis.Redis.from_url") as factory:
+        with django_capture_on_commit_callbacks(execute=True):
+            _remove_from_workspace(path_kind, actor, member, org, ws_1, ws_2)
+            assert _published_revocations(factory) == set()
+        assert _published_revocations(factory) == _revocations_of(key_1)
+
+    seats = WorkspaceMembership.no_workspace_objects.filter(user=member, is_active=True)
+    assert set(seats.values_list("workspace_id", flat=True)) == {ws_2.id}
+    for key in (key_1, key_2, colleague_key):
+        key.refresh_from_db()
+    assert key_1.enabled is key_stays_enabled
+    assert key_2.enabled is True
+    assert colleague_key.enabled is True
+    with pytest.raises((AuthenticationFailed, PermissionDenied)):
+        _auth(key_1)
+    assert _auth(key_2)[0].pk == member.pk
+
+
+@pytest.mark.parametrize("path_kind", list(WORKSPACE_REMOVAL_PATHS))
+def test_workspace_removal_refreshes_the_key_when_the_group_resync_fails(
+    path_kind, django_capture_on_commit_callbacks
+):
+    """Every removal path schedules a gateway group resync ahead of the key
+    refresh. A resync that fails after commit leaves the refresh to run."""
+    org, ws_1, ws_2, actor, member, key_1, _, _ = _make_removal_case(path_kind)
+    published_at_resync = []
+
+    def failing_resync(**_kwargs):
+        published_at_resync.append(_published_revocations(factory))
+        raise RuntimeError("gateway sync unavailable")
+
+    with (
+        patch("redis.Redis.from_url") as factory,
+        patch(
+            "agentcc.services.connector_virtual_bundles.sync_virtual_bundle_group_access",
+            side_effect=failing_resync,
+        ),
+    ):
+        with django_capture_on_commit_callbacks(execute=True):
+            _remove_from_workspace(path_kind, actor, member, org, ws_1, ws_2)
+        assert _published_revocations(factory) == _revocations_of(key_1)
+
+    # The resync ran, and each time before anything was published.
+    assert published_at_resync
+    assert not any(published_at_resync)
+
+
+def test_org_admin_key_stays_valid_after_a_workspace_seat_ends(
+    django_capture_on_commit_callbacks,
+):
+    """An organization Admin reaches every workspace without a seat, so ending
+    one of their seats refreshes the key bound there and keeps it valid."""
+    org, ws_1 = _make_org_and_ws("AdminSeat")
+    ws_2 = Workspace.objects.create(
+        name=f"AdminSeat-WS2-{uuid.uuid4().hex[:8]}", organization=org
+    )
+    owner = _make_owner(org, ws_1)
+    admin, key_1, _ = _make_two_workspace_member(
+        org, ws_1, ws_2, org_role=OrganizationRoles.ADMIN, org_level=Level.ADMIN
+    )
+
+    with patch("redis.Redis.from_url") as factory:
+        with django_capture_on_commit_callbacks(execute=True):
+            _remove_from_workspace("user_delete", owner, admin, org, ws_1, ws_2)
+        assert _published_revocations(factory) == _revocations_of(key_1)
+
+    key_1.refresh_from_db()
+    assert key_1.enabled is True
+    assert _auth(key_1)[0].pk == admin.pk
+
+
+def test_refused_workspace_removal_keeps_the_key_and_publishes_nothing(
+    django_capture_on_commit_callbacks,
+):
+    """A member keeps their last workspace, and with it their key there."""
+    org, ws = _make_org_and_ws("LastSeat")
+    owner = _make_owner(org, ws)
+    member, key = _make_single_org_member(org, ws)
+
+    client = APIClient()
+    client.force_authenticate(user=owner)
+    with patch("redis.Redis.from_url") as factory:
+        with django_capture_on_commit_callbacks(execute=True):
+            resp = client.delete(
+                f"/accounts/workspace/{ws.id}/members/remove/",
+                {"user_id": str(member.id)},
+                format="json",
+            )
+        assert resp.status_code == 400, resp.data
+        assert _published_revocations(factory) == set()
+
+    key.refresh_from_db()
+    assert key.enabled is True
+    assert _auth(key)[0].pk == member.pk
+
+
+def test_rolled_back_workspace_removal_keeps_the_key_and_publishes_nothing(
+    django_capture_on_commit_callbacks,
+):
+    """A removal that cannot clear the member's sessions rolls back as a whole:
+    the seat and the key stay as they were and no key is published."""
+    org, ws_1 = _make_org_and_ws("Rollback")
+    ws_2 = Workspace.objects.create(
+        name=f"Rollback-WS2-{uuid.uuid4().hex[:8]}", organization=org
+    )
+    ws_admin, _ = _make_single_org_member(
+        org,
+        ws_1,
+        ws_role=OrganizationRoles.WORKSPACE_ADMIN,
+        ws_level=Level.WORKSPACE_ADMIN,
+    )
+    member, key_1, _ = _make_two_workspace_member(
+        org,
+        ws_1,
+        ws_2,
+        org_role=OrganizationRoles.MEMBER_VIEW_ONLY,
+        org_level=Level.VIEWER,
+    )
+
+    client = APIClient()
+    client.force_authenticate(user=ws_admin)
+    with (
+        patch("redis.Redis.from_url") as factory,
+        patch(
+            "accounts.views.workspace_management.revoke_user_sessions_in_atomic",
+            side_effect=SessionCacheUnavailableError("unavailable"),
+        ),
+    ):
+        with django_capture_on_commit_callbacks(execute=True):
+            resp = client.delete(
+                MEMBER_REMOVE_URL,
+                {"user_id": str(member.id)},
+                format="json",
+                HTTP_X_WORKSPACE_ID=str(ws_1.id),
+            )
+        assert resp.status_code == 503, resp.data
+        assert _published_revocations(factory) == set()
+
+    key_1.refresh_from_db()
+    assert key_1.enabled is True
+    assert WorkspaceMembership.no_workspace_objects.filter(
+        user=member, workspace=ws_1, is_active=True
+    ).exists()
+    assert _auth(key_1)[0].pk == member.pk
 
 
 def test_org_reactivate_after_removal_restores_membership_and_key_auth(

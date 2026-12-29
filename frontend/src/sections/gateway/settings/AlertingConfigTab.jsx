@@ -37,7 +37,18 @@ import {
   extractChannels,
 } from "../monitoring/alertingModel";
 import { useTyped } from "./typedEntries";
-import { channelNameProblem, lacksUrl } from "./valueProblems";
+import {
+  channelNameProblem,
+  invalidSecureAlertUrl,
+  lacksUrl,
+} from "./valueProblems";
+
+// The API can also return a bare sentinel. Keep it in the draft until the
+// user types a replacement, and never put the sentinel in an editable input.
+const secretProps = (value) =>
+  value === "__encrypted__"
+    ? { value: "", placeholder: "Saved value kept" }
+    : { value };
 
 const CONDITIONS = [
   { value: ">=", label: ">=" },
@@ -174,8 +185,8 @@ const AlertingConfigTab = ({
 
             {channels.length === 0 && (
               <Typography variant="s1" color="text.secondary" sx={{ mb: 2 }}>
-                No channels configured. Add webhook or Slack channels to receive
-                alerts.
+                No channels configured. Add webhook, Slack, Microsoft Teams,
+                Google Chat, or PagerDuty channels to receive alerts.
               </Typography>
             )}
 
@@ -213,10 +224,16 @@ const AlertingConfigTab = ({
                       </MenuItem>
                     ))}
                   </TextField>
-                  {(ch.type === "webhook" || ch.type === "slack") &&
+                  {[
+                    "webhook",
+                    "slack",
+                    "teams",
+                    "google_chat",
+                    "pagerduty",
+                  ].includes(ch.type) &&
                     (isMaskedSecret(ch.url) ? (
-                      // A URL that carries a credential (a Slack incoming
-                      // webhook, a token in its path or query) is stored
+                      // A URL that carries a credential (a provider webhook or
+                      // token in its path or query) is stored
                       // write-only and reads back as a mask: dots with
                       // Replace, never the mask as a value. Leaving it keeps
                       // the stored URL; a blank after Replace does not.
@@ -227,7 +244,10 @@ const AlertingConfigTab = ({
                           handleChannelChange(idx, "url", value)
                         }
                         removable={false}
-                        helperText="Stored and never shown. Replace to change it, or leave it to keep."
+                        helperText={
+                          "Stored and never shown. Replace to change it, or " +
+                          "leave it to keep."
+                        }
                         sx={{ flex: 1, minWidth: 250 }}
                       />
                     ) : (
@@ -235,11 +255,13 @@ const AlertingConfigTab = ({
                         size="small"
                         label="URL"
                         value={ch.url || ""}
-                        error={lacksUrl(ch)}
+                        error={lacksUrl(ch) || invalidSecureAlertUrl(ch)}
                         helperText={
                           lacksUrl(ch)
                             ? "Without a URL its alerts go nowhere"
-                            : undefined
+                            : invalidSecureAlertUrl(ch)
+                              ? "This channel requires an https URL."
+                              : undefined
                         }
                         onChange={(e) =>
                           handleChannelChange(idx, "url", e.target.value)
@@ -252,6 +274,37 @@ const AlertingConfigTab = ({
                         }
                       />
                     ))}
+                  {ch.type === "webhook" && (
+                    <SecretField
+                      label="Signing secret"
+                      {...secretProps(ch.signing_secret ?? ch.signingSecret)}
+                      onChange={(value) =>
+                        handleChannelChange(
+                          idx,
+                          "signingSecret" in ch ? "signingSecret" : "signing_secret",
+                          value,
+                        )
+                      }
+                      helperText="Used for X-Signature-256 request signing."
+                      sx={{ flex: 1, minWidth: 250 }}
+                    />
+                  )}
+                  {ch.type === "pagerduty" && (
+                    <SecretField
+                      label="PagerDuty routing key"
+                      {...secretProps(ch.routing_key ?? ch.routingKey)}
+                      onChange={(value) =>
+                        handleChannelChange(
+                          idx,
+                          "routingKey" in ch ? "routingKey" : "routing_key",
+                          value,
+                        )
+                      }
+                      removable={false}
+                      helperText="Required to deliver PagerDuty events."
+                      sx={{ flex: 1, minWidth: 250 }}
+                    />
+                  )}
                   <Box sx={atFieldSx}>
                     <IconButton
                       size="small"

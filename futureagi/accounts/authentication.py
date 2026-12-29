@@ -1018,11 +1018,15 @@ class APIKeyAuthentication(BaseAuthentication):
             return None
 
         # 5. Legacy fallback: user.organization FK (for old accounts without membership records)
-        # Only use if user has no memberships at all (truly legacy account)
+        # Only use if user has no memberships at all (truly legacy account). A
+        # soft-deleted one in that organization counts, as it does in
+        # User.get_membership_level: that organization would refuse every
+        # request, the accept of a new invite to it included.
         if (
             user.organization
-            and not OrganizationMembership.no_workspace_objects.filter(
-                user=user
+            and not OrganizationMembership._base_manager.filter(
+                Q(deleted=False) | Q(organization_id=user.organization_id),
+                user=user,
             ).exists()
         ):
             logger.debug(
@@ -1034,7 +1038,15 @@ class APIKeyAuthentication(BaseAuthentication):
         return None
 
     def _get_requested_workspace(self, request, user, organization):
-        """Get the requested workspace from headers, query params, or API key."""
+        """The workspace the request selects, or ``None`` to use the default.
+
+        A workspace-bound key always selects its own workspace, whatever a header
+        or query parameter names; a route naming another is refused. Every other
+        caller selects by header or query parameter. With no selection, a system
+        key uses its stored workspace while that is usable. A selected workspace
+        that is not active in ``organization``, or that the user cannot access, is
+        refused, and no other workspace takes its place.
+        """
 
         key = getattr(request, "org_api_key", None)
         bound_id = _bound_workspace_id(key)
@@ -1388,8 +1400,11 @@ class APIKeyAuthentication(BaseAuthentication):
 class MemberWorkspaceAuthentication(APIKeyAuthentication):
     """Resolve a bound key on member endpoints to the key's own workspace.
 
-    The key's user is not given a seat there; MemberWorkspaceScope and the
-    view check the user's access to it.
+    A key whose workspace is missing, deleted, inactive or outside the
+    organization is refused. The key's user is not given a seat there:
+    ``_set_workspace_context`` checks the user's access to the workspace, and
+    MemberWorkspaceScope refuses a request that names another one. Every other
+    caller selects a workspace as in APIKeyAuthentication.
     """
 
     def _get_requested_workspace(self, request, user, organization):

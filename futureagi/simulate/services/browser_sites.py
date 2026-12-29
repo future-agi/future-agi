@@ -216,7 +216,8 @@ def needs_computer(contract: Any) -> bool:
 
 BROWSER_ENVIRONMENT_REQUIRED = (
     "This agent drives a web browser, so it runs only in a browser environment. "
-    "Build a browser environment for it and list the sites its browser may open."
+    "Enable Browser sandbox with Local world, list allowed sites, configure a remote browser, "
+    "or use Screen mode."
 )
 
 DESKTOP_ENVIRONMENT_REQUIRED = (
@@ -230,6 +231,7 @@ def refuse_unpaired_browser_agent(
     sites: Sequence[str],
     *,
     desktop_enabled: bool | None = None,
+    browser_enabled: bool | None = None,
     cached_contracts: dict[UUID, dict[str, Any] | None] | None = None,
 ) -> None:
     """Refuse pairing an agent version that needs a browser/desktop with an environment missing it.
@@ -240,7 +242,12 @@ def refuse_unpaired_browser_agent(
     """
     if agent_version_id is None:
         return
-    if sites and desktop_enabled is not False:
+    has_browser = (
+        bool(sites) or bool(desktop_enabled)
+        if browser_enabled is None
+        else bool(browser_enabled)
+    )
+    if has_browser and desktop_enabled is not False:
         return
     from simulate.services.agent_contracts import stored_version_contract
     from simulate.services.hosted_harness import HostedHarnessError
@@ -257,7 +264,7 @@ def refuse_unpaired_browser_agent(
             DESKTOP_ENVIRONMENT_REQUIRED,
             status_code=422,
         )
-    if not sites and needs_browser(contract):
+    if not has_browser and needs_browser(contract):
         raise HostedHarnessError(
             "browser_environment_required",
             BROWSER_ENVIRONMENT_REQUIRED,

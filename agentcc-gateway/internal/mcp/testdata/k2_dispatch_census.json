@@ -19,6 +19,10 @@
     "count": 1,
     "reason": "Redis client constructor, not an HTTP or MCP sender: newQuotaPlugin opens the Redis of redis.quota_url, whose address and password are the operator's, to read usage pauses and free request counts by organization id; it carries no caller, provider or platform credential. Exact function/count only."
   },
+  "cmd/agentcc/wiring_quota.go|newSpendPauseClient|NewClient": {
+    "count": 1,
+    "reason": "Redis client constructor, not an HTTP or MCP sender: newSpendPauseClient opens two more connections to the Redis of redis.quota_url, as newQuotaPlugin does, to read by organization id whether its spend is paused before a call to one of its own tools; it carries no caller, provider or platform credential. Exact function/count only."
+  },
   "cmd/credit-reconciler/main.go|run|NewClient": {
     "count": 1,
     "reason": "Existing non-personal-MCP module owner at this exact function/count; adding another sender anywhere requires explicit review."
@@ -107,9 +111,13 @@
     "count": 1,
     "reason": "Account pool live model discovery HTTP dispatch"
   },
-  "internal/alerting/alerting.go|*WebhookChannel.Deliver|Do": {
+  "internal/alerting/alerting.go|sendJSONAttempt|Do": {
     "count": 1,
-    "reason": "Alert webhook delivery; moved from Send, which now wraps Deliver so a test notification can report the destination status. Still the one sender."
+    "reason": "Shared JSON alert delivery for webhook, Slack, Teams, Google Chat and PagerDuty channels; the one sender for these guarded HTTP dispatches."
+  },
+  "internal/answer/near.go|near.RoundTrip|RoundTrip": {
+    "count": 1,
+    "reason": "Passes each request on to the transport below, with a trace that bounds what the connection holds; adds no header and is no sender of its own."
   },
   "internal/auth/sync.go|SyncKeysFromControlPlane|AuthorizationSet": {
     "count": 1,
@@ -831,6 +839,10 @@
     "count": 1,
     "reason": "Existing Redis client/callback owner, not an MCP HTTP sender; exact function/count only."
   },
+  "internal/redisstate/budget.go|*BudgetStore.GetSpends|Do": {
+    "count": 1,
+    "reason": "The gateway's own Redis client reads spend counters in one pipeline; no provider, customer or platform credential."
+  },
   "internal/redisstate/budget.go|*BudgetStore.OperationApplied|Do": {
     "count": 1,
     "reason": "The gateway's own Redis client; keys and values only, no provider, customer or platform credential; read for credential custody at the line tip."
@@ -866,18 +878,6 @@
   "internal/redisstate/client.go|NewResilientClient|NewClient": {
     "count": 1,
     "reason": "Redis resilient client constructor; not an HTTP or MCP sender."
-  },
-  "internal/redisstate/cluster.go|*ClusterStore.Deregister|Do": {
-    "count": 1,
-    "reason": "Existing Redis client/callback owner, not an MCP HTTP sender; exact function/count only."
-  },
-  "internal/redisstate/cluster.go|*ClusterStore.Heartbeat|Do": {
-    "count": 1,
-    "reason": "Existing Redis client/callback owner, not an MCP HTTP sender; exact function/count only."
-  },
-  "internal/redisstate/cluster.go|*ClusterStore.ListNodes|Do": {
-    "count": 1,
-    "reason": "Existing Redis client/callback owner, not an MCP HTTP sender; exact function/count only."
   },
   "internal/redisstate/connector_triggers.go|*ConnectorTriggerStore.do|Do": {
     "count": 1,

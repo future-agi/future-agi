@@ -1,5 +1,5 @@
 /* eslint-disable react/prop-types */
-import { Box, Chip, Stack, Tooltip, useTheme } from "@mui/material";
+import { Box, Button, Chip, Stack, Tooltip, useTheme } from "@mui/material";
 import { AgGridReact } from "src/components/ag-grid/AgGridReact";
 import "src/utils/ag-grid-setup";
 import "src/styles/clean-data-table.css";
@@ -59,14 +59,20 @@ import {
   createListCursorPagination,
   isListCursorContinuationLimitError,
   loadExactListPage,
+  requestListWithLegacyAttributeKeysFallback,
   retryServerSideCursorLoad,
   resumePendingListPage,
   shareInFlightListPage,
-} from "./listCursorPagination";
+} from "src/utils/listCursorPagination";
 import ListCursorContinuationNotice from "./ListCursorContinuationNotice";
 import { createFirstPageTelemetryReporter } from "./firstPageTelemetry";
 import { getListTotalState } from "./listTotalMetadata";
 import { getSpanPhysicalRowId } from "./spanPhysicalIdentity";
+import {
+  ATTRIBUTE_KEY_BUDGET_MESSAGE,
+  getTraceAttributeRequestKey,
+  isAttributeKeyBudgetError,
+} from "./traceAttributeRequest";
 import {
   parseAxiosResult,
   parseSpanObserveListResponse,
@@ -87,6 +93,7 @@ import { isExpectedRequestCancellation } from "src/utils/cacheUtils";
 import Iconify from "src/components/iconify";
 import useObserveListScope from "./useObserveListScope";
 import SkillFilterPausedState from "./SkillFilterPausedState";
+import { scoredLabelId, withScoredColumnsInView } from "./scoreFilter";
 import { RAN_AFTER_LOADING_COLUMN_ID } from "./defaultColumns";
 import {
   OBSERVE_SKILL_COPY,
@@ -107,9 +114,13 @@ import {
 import { createListAutoRefreshBackoff } from "./listAutoRefreshBackoff";
 
 const loadSpanObservePage = (params, signal) =>
-  readQuery(endpoints.project.getSpansForObserveProject(), {
+  requestListWithLegacyAttributeKeysFallback({
+    request: (nextParams) =>
+      readQuery(endpoints.project.getSpansForObserveProject(), {
+        params: nextParams,
+        signal,
+      }),
     params,
-    signal,
   }).then((response) =>
     parseAxiosResult(response, parseSpanObserveListResponse),
   );
@@ -364,6 +375,7 @@ const SpanGrid = React.forwardRef(
       compareType,
       // Only the visible grid of a primary/compare pair renders the drawer.
       hideDetailDrawer = false,
+      onEditCustomColumns,
     },
     gridRef,
   ) => {
@@ -414,6 +426,7 @@ const SpanGrid = React.forwardRef(
     const [readState, setReadState] = useState("complete");
     const readStateRef = useRef("complete");
     const readMessage = getQueryReadMessage(readState);
+    const [readErrorIsBudget, setReadErrorIsBudget] = useState(false);
     const [continuationNotice, setContinuationNotice] = useState(null);
     const listScope = useObserveListScope({
       filters,
@@ -457,6 +470,10 @@ const SpanGrid = React.forwardRef(
     useEffect(() => {
       columnsRef.current = columns;
     }, [columns]);
+    const requestedAttributeKeysKey = useMemo(
+      () => getTraceAttributeRequestKey(columns),
+      [columns],
+    );
 
     const inFlightPageLoads = useRef(new Map());
     const cursorPagination = useRef(createListCursorPagination());
@@ -519,8 +536,13 @@ const SpanGrid = React.forwardRef(
       ],
     );
     const filterRequestKey = useMemo(
-      () => JSON.stringify({ selectionQueryKey, pageSize }),
-      [pageSize, selectionQueryKey],
+      () =>
+        JSON.stringify({
+          selectionQueryKey,
+          requestedAttributeKeys: requestedAttributeKeysKey,
+          pageSize,
+        }),
+      [pageSize, selectionQueryKey, requestedAttributeKeysKey],
     );
     // A different query (filters, project, tab enabled state, compare side or
     // page size) starts with no backoff: an earlier run of 503s belonged to
@@ -637,6 +659,7 @@ const SpanGrid = React.forwardRef(
       [canEditTags],
     );
 
+    const scoredId = scoredLabelId(extraFilters);
     const { columnDefs } = useMemo(() => {
       // If no columns yet → return initial columnDefs
       if (!columns || columns.length === 0) {
@@ -672,6 +695,8 @@ const SpanGrid = React.forwardRef(
       const annotationColumns = generateAnnotationColumnsForTracing(
         grouping["Annotation Metrics"] || [],
         showMetricsIds,
+        // A row of this list holds one value of a score, not one per person.
+        { perAnnotator: false },
       );
       delete grouping["Annotation Metrics"];
       const columnDefsResult = Object.entries(grouping).flatMap(
@@ -719,14 +744,14 @@ const SpanGrid = React.forwardRef(
         }
       }
       return {
-        columnDefs: columnDefsResult,
+        columnDefs: withScoredColumnsInView(columnDefsResult, scoredId),
         bottomRow: [
           {
             ...bottomRowObj,
           },
         ],
       };
-    }, [columns, showMetricsIds, skillTracesEnabled]);
+    }, [columns, showMetricsIds, skillTracesEnabled, scoredId]);
 
     const dataSource = useMemo(
       () => {
@@ -785,6 +810,7 @@ const SpanGrid = React.forwardRef(
                 if (!preserveExistingRows) setGridLoading(true);
                 readStateRef.current = "complete";
                 setReadState("complete");
+                setReadErrorIsBudget(false);
                 setContinuationNotice(null);
               }
 
@@ -794,6 +820,9 @@ const SpanGrid = React.forwardRef(
                   // project_id as org-scoped (used by user-detail page).
                   ...(observeId ? { project_id: observeId } : {}),
                   page_size: requestPageSize,
+                  // Always sent, "[]" included: a row then carries only the
+                  // attributes of visible custom columns, not every attribute.
+                  attribute_keys: requestedAttributeKeysKey,
                   // Throws a cancellation, before any request, when the list
                   // has a skill filter and skill traces turned off since this
                   // datasource was built.
@@ -868,6 +897,7 @@ const SpanGrid = React.forwardRef(
               if (pageNumber === 0 || visibleListReadState !== "complete") {
                 readStateRef.current = visibleListReadState;
                 setReadState(visibleListReadState);
+                setReadErrorIsBudget(false);
               }
               const newCols = normalizeConfigKeys(res?.config);
 
@@ -1038,6 +1068,7 @@ const SpanGrid = React.forwardRef(
               }
               readStateRef.current = "error";
               setReadState("error");
+              setReadErrorIsBudget(isAttributeKeyBudgetError(error));
               failServerSideGridRead({ ...params, fail: finishRequest });
             } finally {
               // Completion releases AG Grid's slot even for an obsolete cache.
@@ -1263,8 +1294,22 @@ const SpanGrid = React.forwardRef(
           <ErrorState
             role="alert"
             title="Couldn't load spans"
-            detail={readMessage}
-            onRetry={() => refreshGrid(true)}
+            detail={
+              readErrorIsBudget ? ATTRIBUTE_KEY_BUDGET_MESSAGE : readMessage
+            }
+            onRetry={readErrorIsBudget ? undefined : () => refreshGrid(true)}
+            action={
+              readErrorIsBudget && onEditCustomColumns ? (
+                <Button
+                  variant="outlined"
+                  color="inherit"
+                  size="small"
+                  onClick={onEditCustomColumns}
+                >
+                  Edit custom columns
+                </Button>
+              ) : undefined
+            }
             sx={{ flex: 1 }}
           />
         )}
@@ -1390,6 +1435,7 @@ SpanGrid.propTypes = {
   setPageMap: PropTypes.func,
   compareType: PropTypes.string,
   hideDetailDrawer: PropTypes.bool,
+  onEditCustomColumns: PropTypes.func,
   hasEvalFilter: PropTypes.bool,
   cellHeight: PropTypes.string,
   metricFilters: PropTypes.array,

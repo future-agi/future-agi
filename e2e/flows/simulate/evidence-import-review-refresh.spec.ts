@@ -8,7 +8,7 @@ import { landEvidenceBatch } from '../../lib/simulate-seed';
 // In a Simulate environment with two open evidence imports sharing conversations,
 // rejecting or merging a drafted case on import A invalidates and refreshes import B's
 // review without a page reload:
-// - Rejecting A's case promotes B's repeat from "Already in this environment" (duplicate)
+// - Rejecting A's case promotes B's repeat from "Same as another one here" (duplicate)
 //   to waiting (pending) with duplicate_of cleared.
 // - Merging two drafted cases on A relinks B's repeat of the merged case onto the kept case,
 //   and reopening B's review fetches fresh review and case-detail state reflecting the move.
@@ -22,7 +22,7 @@ const UI_READY = 60_000;
 // - frontend/src/sections/simulate/environments/evidence/reviewCopy.ts
 const NAV_ENVIRONMENT = 'Environments';
 const ENV_SEARCH = 'Search by environment or agent name, repository or exact ID';
-const BADGE_DUPLICATE = 'Already in this environment';
+const BADGE_DUPLICATE = 'Same as another one here';
 const BADGE_REJECTED = 'Rejected';
 const BADGE_MERGED = 'Merged';
 const REJECT_PLACEHOLDER = "Why reject it (kept in the import's history)";
@@ -86,9 +86,9 @@ test(
       steps: [
         "seed a built environment (lib/environment-seed.ts), create transcript import A with three cases, draft and land its batch (lib/simulate-seed.ts), then create transcript import B with one unique case plus repeats of A's first and third transcripts",
         'sign in through the sign-in page and open the seeded environment Scenarios tab through the sidebar and list search',
-        'expand Draft imports, open import B review first so its initial review is cached, confirm both repeats show Already in this environment, then close the review',
+        'expand Draft imports, open import B review first so its initial review is cached, confirm both repeats show Same as another one here, then close the review',
         'open import A review, reject the first drafted case with a reason, and close the review',
-        'reopen import B review without reloading and verify the promoted copy is no longer marked Already in this environment',
+        'reopen import B review without reloading and verify the promoted copy is no longer marked Same as another one here',
         'reopen import A review, merge the remaining two drafted cases, and close the review',
         'reopen import B review without reloading, open the repeat of the merged case, and verify it now points to the kept case',
       ],
@@ -100,9 +100,9 @@ test(
         'reopening import B after Merge sends a fresh GET …/{importB}/review/ answering 200 and GET …/{importB}/cases/{bMerge}/ returns duplicate_of.case_id = aKeep',
       ],
       browserChecks: [
-        'initial import B review shows Already in this environment on both repeat rows and not on bOwn',
+        'initial import B review shows Same as another one here on both repeat rows and not on bOwn',
         'import A review shows Rejected on aReject after reject and Merged on aMerge after merge',
-        'import B review drops Already in this environment on bReject after Reject without a page reload, while bMerge keeps the badge',
+        'import B review drops Same as another one here on bReject after Reject without a page reload, while bMerge keeps the badge',
       ],
     }),
   },

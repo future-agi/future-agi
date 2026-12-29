@@ -53,6 +53,8 @@ from agentic_eval.core.llm.provider_keys import (
 from agentic_eval.core.utils.functions import download_image_to_base64
 from agentic_eval.core.utils.model_config import ModelConfigs
 from agentic_eval.core_evals.fi_utils.token_count_helper import (
+    billable_count,
+    cached_prompt_tokens,
     calculate_total_cost,
     cost_is_unknown,
 )
@@ -153,6 +155,17 @@ def _is_gateway_transport_error(exc: BaseException) -> bool:
 
 class GatewayDeadlineExceeded(TimeoutError):
     """The caller's budget expired or the gateway reported a timeout."""
+
+
+# What a direct Vertex AI request needs from the deployment's environment.
+VERTEX_ENV_VARIABLES = ("GOOGLE_APPLICATION_CREDENTIALS", "GOOGLE_CLOUD_PROJECT")
+
+
+class VertexCredentialsMissingError(ValueError):
+    """A direct Vertex AI request on a deployment without Vertex credentials.
+
+    Configuration, not a provider failure: it is never retried and no fallback
+    model is tried."""
 
 
 def _is_gateway_timeout(exc: Exception) -> bool:
@@ -290,6 +303,7 @@ class LLM:
     """
 
     is_judge = False
+    _missing_vertex_variable: str | None = None
 
     def __init__(
         self,
@@ -363,6 +377,10 @@ class LLM:
         # run a judge on several threads count and price each call once.
         self._priced_usage: dict[str, int | float] = {}
         self._usage_lock = threading.Lock()
+        # Who paid, for billing: the calls recorded, and how many were sent
+        # with a key the caller passed in (not one read from our environment).
+        self._key_from_caller = bool(api_key)
+        self._call_counts = {"calls": 0, "own_key": 0}
         if self._managed_route_active():
             # One key: managed calls take their client from the gateway port
             # per call; no provider SDK client, deployment key or retained
@@ -618,18 +636,21 @@ class LLM:
                 )
                 self.client = session.client("bedrock-runtime")
         elif self.provider == "vertex_ai":
-            if not os.getenv("GOOGLE_APPLICATION_CREDENTIALS"):
-                raise ValueError(
-                    "GOOGLE_APPLICATION_CREDENTIALS environment variable must be set"
-                )
-            if not os.getenv("GOOGLE_CLOUD_PROJECT"):
-                raise ValueError(
-                    "GOOGLE_CLOUD_PROJECT environment variable must be set"
-                )
-            self.llm_client = genai.Client(http_options=HttpOptions(api_version="v1"))  # type: ignore
-            self.llm_client_async = genai.Client(
-                http_options=HttpOptions(api_version="v1")
-            )  # type: ignore
+            self._missing_vertex_variable = next(
+                (name for name in VERTEX_ENV_VARIABLES if not os.getenv(name)), None
+            )
+            if self._missing_vertex_variable is not None:
+                # No direct client. A gateway can still serve the calls; with
+                # no gateway either, this is refused below.
+                self.llm_client = None  # type: ignore[assignment]
+                self.llm_client_async = None  # type: ignore[assignment]
+            else:
+                self.llm_client = genai.Client(
+                    http_options=HttpOptions(api_version="v1")
+                )  # type: ignore[assignment]
+                self.llm_client_async = genai.Client(
+                    http_options=HttpOptions(api_version="v1")
+                )  # type: ignore[assignment]
 
         # Initialize gateway client for internal LLM routing (all providers)
         self._gateway_client = None
@@ -656,6 +677,20 @@ class LLM:
         except Exception:
             if self._requires_managed_transport():
                 raise
+
+        if self._gateway_client is None and self._async_gateway_client is None:
+            self._require_vertex_credentials()
+
+    def _require_vertex_credentials(self) -> None:
+        """Raise when a direct Vertex AI request has no deployment credentials.
+
+        ``_missing_vertex_variable`` is set only on a ``vertex_ai`` instance
+        built without them, which can send its calls through the gateway only.
+        """
+        if self._missing_vertex_variable is not None:
+            raise VertexCredentialsMissingError(
+                f"{self._missing_vertex_variable} environment variable must be set"
+            )
 
     def _given_key_arguments(self) -> dict[str, Any]:
         """Return LiteLLM credential kwargs when an explicit BYOK ``api_key`` was passed."""
@@ -1306,6 +1341,7 @@ class LLM:
         model_name: str | None = None,
         *,
         cost_response: Any = _SAME_RESPONSE,
+        own_key: bool = False,
     ) -> None:
         """
         Count a call's usage from ``response`` and price it, in one section
@@ -1328,26 +1364,56 @@ class LLM:
         if cost_response is _SAME_RESPONSE:
             cost_response = response
         with self._accounting()[1]:
+            self._call_counts["calls"] += 1
+            self._call_counts["own_key"] += int(own_key)
             self._count_usage(response)
             self._price_new_usage(cost_response, model_name)
 
+    def ran_only_on_own_key(self) -> bool:
+        """Whether every call recorded on this object, or on a judge sharing
+        its counters, was sent with the caller's own key. False with no call."""
+        with self._accounting()[1]:
+            counts = self.__dict__["_call_counts"]
+            calls, own_key = int(counts["calls"]), int(counts["own_key"])
+            return calls > 0 and own_key == calls
+
+    def _sends_callers_key(self) -> bool:
+        """Whether ``api_key`` is the caller's: passed in, and no part of it is
+        one of this deployment's own secrets."""
+        if not getattr(self, "_key_from_caller", False):
+            return False
+        from model_hub.services.gateway_provider_keys import is_platform_secret_value
+
+        values: list[Any] = [self.api_key]
+        while values:
+            value = values.pop()
+            if isinstance(value, dict):
+                values.extend(value.values())
+            elif isinstance(value, (list, tuple)):
+                values.extend(value)
+            elif is_platform_secret_value(value):
+                return False
+        return True
+
     def _count_usage(self, response: Any) -> None:
         if hasattr(response, "usage") and response.usage:
+            usage = response.usage
+            prompt = int(billable_count(usage.prompt_tokens))
             self.token_usage.update(
                 {
                     "total_tokens": self.token_usage["total_tokens"]
-                    + (response.usage.total_tokens or 0),
-                    "prompt_tokens": self.token_usage["prompt_tokens"]
-                    + (response.usage.prompt_tokens or 0),
+                    + int(billable_count(usage.total_tokens)),
+                    "prompt_tokens": self.token_usage["prompt_tokens"] + prompt,
                     "completion_tokens": self.token_usage["completion_tokens"]
-                    + (response.usage.completion_tokens or 0),
+                    + int(billable_count(usage.completion_tokens)),
                 }
             )
-            # Track cache tokens if available (Anthropic/Bedrock prompt caching)
-            cache_create = (
-                getattr(response.usage, "cache_creation_input_tokens", 0) or 0
+            # Track cache tokens if available. Providers report cache reads
+            # under different names; prompt_tokens includes them.
+            cache_create = int(
+                billable_count(getattr(usage, "cache_creation_input_tokens", 0))
             )
-            cache_read = getattr(response.usage, "cache_read_input_tokens", 0) or 0
+            cache_read = min(cached_prompt_tokens(usage), prompt)
             if cache_create or cache_read:
                 self.token_usage["cache_creation_input_tokens"] = (
                     self.token_usage.get("cache_creation_input_tokens", 0)
@@ -1362,6 +1428,7 @@ class LLM:
         for an instance built without __init__ and shared by its judges."""
         priced = self.__dict__.setdefault("_priced_usage", {})
         lock = self.__dict__.setdefault("_usage_lock", threading.Lock())
+        self.__dict__.setdefault("_call_counts", {"calls": 0, "own_key": 0})
         return priced, lock
 
     def _unpriced_usage(self) -> dict[str, int | float]:
@@ -1598,6 +1665,7 @@ class LLM:
                         content = gw_response.choices[0].message.content
                         return content if content is not None else ""
 
+                    self._require_vertex_credentials()
                     if streaming:
                         payload["stream"] = True
                         payload["stream_options"] = {"include_usage": True}
@@ -1688,7 +1756,11 @@ class LLM:
                     content = response.choices[0].message.content
                     return content if content is not None else ""
 
-            except (EmptyCompletionError, ProviderRequestRefusalError):
+            except (
+                EmptyCompletionError,
+                ProviderRequestRefusalError,
+                VertexCredentialsMissingError,
+            ):
                 raise
             except Exception as e:
                 if self._requires_managed_transport(payload.get("model")):
@@ -1818,6 +1890,7 @@ class LLM:
                         raise ValueError("Empty response from gateway")
                     return gw_response
 
+                self._require_vertex_credentials()
                 for key_arg, key_val in self._given_key_arguments().items():
                     payload.setdefault(key_arg, key_val)
 
@@ -1837,7 +1910,7 @@ class LLM:
 
                 return response
 
-            except ProviderRequestRefusalError:
+            except (ProviderRequestRefusalError, VertexCredentialsMissingError):
                 raise
             except Exception as e:
                 if deadline_monotonic is not None and isinstance(e, TimeoutError):
@@ -1984,6 +2057,7 @@ class LLM:
                             content = gw_response.choices[0].message.content
                             return content if content is not None else ""
 
+                    self._require_vertex_credentials()
                     if streaming and ws_manager:
                         payload["stream"] = True
                         payload["stream_options"] = {"include_usage": True}
@@ -2181,7 +2255,11 @@ class LLM:
                     content = response.choices[0].message.content
                     return content if content is not None else ""
 
-            except (EmptyCompletionError, ProviderRequestRefusalError):
+            except (
+                EmptyCompletionError,
+                ProviderRequestRefusalError,
+                VertexCredentialsMissingError,
+            ):
                 raise
             except Exception as e:
                 direct_metering.check_live(direct_job)
@@ -3356,6 +3434,7 @@ class LLM:
             )
             if gateway_content is not None:
                 return gateway_content
+            self._require_vertex_credentials()
 
         # Fallback: existing litellm path
         try:
@@ -3374,6 +3453,7 @@ class LLM:
                 payload["response_format"] = response_format
 
             # Handle API key scenarios
+            own_key = False
             if isinstance(self.api_key, dict):
                 provider_str = (provider or "").strip().lower()
                 if not provider_str:
@@ -3442,6 +3522,7 @@ class LLM:
                 check_litellm_payload_credentials(
                     payload, provider_str, org_credential=True
                 )
+                own_key = self._sends_callers_key()
                 with guarded_litellm_client(
                     payload, provider=provider_str
                 ) as client_kwargs:
@@ -3473,6 +3554,7 @@ class LLM:
                         provider_str,
                         org_credential=True,
                     )
+                    own_key = self._sends_callers_key()
                 else:
                     check_litellm_payload_credentials(
                         {**payload, "api_key": self.api_key}, provider
@@ -3491,7 +3573,7 @@ class LLM:
                     )
 
             self._validate_judge_choice(response)
-            self._record_call(response)
+            self._record_call(response, own_key=own_key)
             if not response.choices:
                 raise ValueError("Empty response from model")
             content = response.choices[0].message.content

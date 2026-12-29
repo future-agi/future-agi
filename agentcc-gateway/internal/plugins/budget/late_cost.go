@@ -60,10 +60,11 @@ func (p *Plugin) Booking(rc *models.RequestContext) (json.RawMessage, error) {
 	var b booking
 	if orgID := rc.Metadata[tenant.MetadataKeyOrgID]; orgID != "" && p.tenantStore != nil {
 		var budgets *tenant.BudgetsConfig
-		if cfg := p.tenantStore.Get(orgID); cfg != nil {
+		cfg, isProvider, _ := p.tenantStore.GetWithProviderIndex(orgID)
+		if cfg != nil {
 			budgets = cfg.Budgets
 		}
-		b.OrgID, b.Levels = orgID, spendLevels(budgets, rc)
+		b.OrgID, b.Levels = orgID, spendLevels(budgets, isProvider, rc)
 	}
 	if p.enabled && p.tracker != nil {
 		n := nodeSpendOf(rc, extractIdentity(rc))

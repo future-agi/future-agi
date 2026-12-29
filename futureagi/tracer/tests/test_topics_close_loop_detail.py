@@ -115,24 +115,45 @@ def test_a_goal_up_to_the_average_says_so(observe_project, config):
 
     assert result["goal"] == pytest.approx(0.7)
     assert result["goal_why"] == "the average across all sessions: 70%"
+    assert result["goal_behind"] is True
 
 
-def test_a_healthy_topic_keeps_a_goal_just_under_today(observe_project, config):
-    refunds = make_topic(observe_project, "Track an order")
-    add_facts(observe_project, refunds, 40)
+def test_a_healthy_topic_gets_a_goal_a_step_on_from_today(observe_project, config):
+    # 60% resolved against 42% across all sessions: ahead already, so the
+    # goal is the next step, never a number under what it does today.
+    orders = make_topic(observe_project, "Track an order")
+    add_facts(
+        observe_project,
+        orders,
+        40,
+        outcome=lambda i: "resolved" if i < 24 else "unresolved",
+    )
     add_facts(
         observe_project,
         None,
         60,
-        outcome=lambda i: "resolved" if i < 30 else "unresolved",
+        outcome=lambda i: "resolved" if i < 18 else "unresolved",
     )
 
-    result = read(observe_project, refunds)
+    result = read(observe_project, orders)
 
-    assert result["goal"] == pytest.approx(0.95)
+    assert result["goal"] == pytest.approx(0.65)
     assert result["goal_why"] == (
-        "about 5 points under today, so a slip is caught early"
+        "a step up from today's 60%, already no worse than the 42% across all sessions"
     )
+    # Under its goal, and doing well: the page watches it for a drop.
+    assert result["goal_behind"] is False
+
+
+def test_a_topic_that_always_resolves_has_no_goal_to_suggest(observe_project, config):
+    orders = make_topic(observe_project, "Track an order")
+    add_facts(observe_project, orders, 40)
+
+    result = read(observe_project, orders)
+
+    assert result["goal"] is None
+    assert result["goal_why"] is None
+    assert result["goal_behind"] is None
 
 
 def test_the_reason_rounds_down_to_the_goal_from_the_level_before():
@@ -148,9 +169,24 @@ def test_a_lower_is_better_reason_points_the_other_way():
         "the 10% of the period before"
     )
     assert changes.rate_goal_why(0.1, 0.1, 0.3, False) == (
-        "about 5 points over today, so a slip is caught early"
+        "a step down from today's 10%, already no worse than the 30% across "
+        "all sessions"
     )
     assert changes.rate_goal_why(None, 0.1, 0.3, False) is None
+
+
+def test_the_reason_says_when_the_goal_is_past_the_level_it_stands_on():
+    # The 63% average rounds down to 60%, under today's 61%: a step on.
+    assert changes.rate_goal(0.61, None, 0.63, True) == pytest.approx(0.65)
+    assert changes.rate_goal_why(0.61, None, 0.63, True) == (
+        "just past the average across all sessions: 63%"
+    )
+    # A drop from 64.6% to 59.6% rounds down to the 60% it reads today: the
+    # goal is the 65% it read before.
+    assert changes.rate_goal(0.596, 0.6461, None, True) == pytest.approx(0.65)
+    assert changes.rate_goal_why(0.596, 0.6461, None, True) == (
+        "the 65% of the period before"
+    )
 
 
 # ─── The falls-short lens counts ─────────────────────────────────────────────
@@ -165,8 +201,8 @@ def test_the_falls_short_goal_is_on_the_units_a_day(observe_project, config):
     goal = result["count_goal"]
     assert goal["now"] == pytest.approx(10)
     assert goal["previous"] == pytest.approx(10)
-    # Not grown: a 30% cut to start from, rounded down to 5 a day.
-    assert goal["goal"] == 5
+    # Not grown: a 30% cut to start from.
+    assert goal["goal"] == 7
     assert goal["why"] == (
         "a starting goal Topics suggests, 30% under today (10 a day). "
         "Set your own any time"
@@ -179,6 +215,7 @@ def test_a_falls_short_topic_that_grew_goes_back_to_the_level_before(
     failed = make_topic(observe_project, "Said done but tool failed", lens="short")
     add_facts(observe_project, failed, 140, outcome="unresolved")
     add_facts(observe_project, failed, 70, days_ago=9, outcome="unresolved")
+    add_facts(observe_project, failed, 1, days_ago=20, outcome="unresolved")
 
     result = read(observe_project, failed)
 
@@ -186,6 +223,13 @@ def test_a_falls_short_topic_that_grew_goes_back_to_the_level_before(
     assert goal["now"] == pytest.approx(20)
     assert goal["goal"] == 10
     assert goal["why"] == "the level of the week before: 10 a day"
+
+
+def test_no_count_goal_on_a_topic_with_one_a_day(observe_project, config):
+    failed = make_topic(observe_project, "Said done but tool failed", lens="short")
+    add_facts(observe_project, failed, 7, outcome="unresolved")
+
+    assert read(observe_project, failed)["count_goal"] is None
 
 
 def test_no_count_goal_on_a_want_topic(observe_project, config):
@@ -196,15 +240,22 @@ def test_no_count_goal_on_a_want_topic(observe_project, config):
 
 
 # ─── Errors ──────────────────────────────────────────────────────────────────
-def test_errors_count_units_with_a_failed_step_or_an_error_count(
-    observe_project, config
-):
+def test_errors_count_the_units_that_logged_one(observe_project, config):
+    """The line sits beside Error Feed: a unit the reading judged to fall short,
+    where nothing failed, is not one Error Feed has."""
     refunds = make_topic(observe_project, "Refund status")
     add_facts(observe_project, refunds, 5, failure_present=True)
+    add_facts(
+        observe_project,
+        refunds,
+        4,
+        failure_present=True,
+        metrics={"error_count": 0},
+    )
     add_facts(observe_project, refunds, 3, metrics={"error_count": 2})
     add_facts(observe_project, refunds, 12)
 
-    assert read(observe_project, refunds)["errors"] == 8
+    assert read(observe_project, refunds)["errors"] == 3
 
 
 def test_no_error_count_without_units(observe_project, config):

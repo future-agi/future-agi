@@ -12,6 +12,8 @@ from simulate.services.harness_source_summary import (
     resolve_legacy_filenames,
 )
 
+REVIEWED_SOURCE_MARKER = "\n\nReviewed source expectations: "
+
 
 def _locations(case):
     if not isinstance(case, dict) or not isinstance(case.get("citations"), list):
@@ -38,13 +40,30 @@ def indexed_locations(doc):
 
 
 def _legacy_locations(row):
-    _, marker, body = (row.tests or "").rpartition("\n\nReviewed source expectations: ")
+    _, marker, body = (row.tests or "").rpartition(REVIEWED_SOURCE_MARKER)
     if marker:
         try:
             return _locations(json.loads(body))
         except ValueError:
             pass
     return []
+
+
+def visible_tests(tests: str) -> str:
+    text, marker, body = tests.rpartition(REVIEWED_SOURCE_MARKER)
+    if not marker:
+        return tests
+    try:
+        evidence = json.loads(body)
+    except (ValueError, RecursionError):
+        return tests
+    if (
+        isinstance(evidence, dict)
+        and isinstance(evidence.get("citations"), list)
+        and isinstance(evidence.get("starting_facts"), list)
+    ):
+        return text
+    return tests
 
 
 def visible_citations(request, job, page):

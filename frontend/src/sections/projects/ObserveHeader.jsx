@@ -30,7 +30,11 @@ import { ShareDialog } from "src/components/share-dialog";
 import FormSearchField from "src/components/FormSearchField/FormSearchField";
 import { useDebounce } from "src/hooks/use-debounce";
 
-import { useProjectList, DOC_LINKS } from "./LLMTracing/common";
+import {
+  useProjectSwitcherPage,
+  PROJECT_SWITCHER_LIMIT,
+  DOC_LINKS,
+} from "./LLMTracing/common";
 import {
   resetTraceGridStore,
   resetSpanGridStore,
@@ -41,6 +45,7 @@ import useObserveProjectPermissions from "src/sections/project/useObserveProject
 import ConfigureProject from "../project-detail/ConfigureProject";
 import CustomTooltip from "src/components/tooltip/CustomTooltip";
 import ProjectChangesLink from "src/sections/topics/why/ProjectChangesLink";
+import { topicParamOf } from "src/sections/topics/explore/topicFilterStore";
 import ProjectAgentLink from "./ProjectAgentLink";
 import { ObserveIconButton } from "./SharedComponents";
 import { useGetProjectDetails } from "src/api/project/project-detail";
@@ -106,8 +111,12 @@ const ObserveHeader = ({
   const { observeId } = useParams();
   const { canEdit: canEditProject } = useObserveProjectPermissions();
 
-  const { data: projectDetail, isPlaceholderData: projectDetailIsPlaceholder } =
-    useGetProjectDetails(observeId, false);
+  // The page around the header reads the project; this only looks on.
+  const {
+    data: projectDetail,
+    isPending: isProjectDetailPending,
+    isPlaceholderData: projectDetailIsPlaceholder,
+  } = useGetProjectDetails(observeId, false);
   const [projectDropdownOpen, setProjectDropdownOpen] = useState(false);
   const [searchText, setSearchText] = useState("");
 
@@ -314,30 +323,34 @@ const ObserveHeader = ({
     ? "Reload rows (charts are refreshing)"
     : "Reload data";
 
-  const { data: projectList, isLoading: isLoadingProjects } = useProjectList();
+  const {
+    data: switcherPage,
+    isLoading: isLoadingProjects,
+    isPlaceholderData: isSwitcherPlaceholder,
+  } = useProjectSwitcherPage(debouncedSearchText, projectDropdownOpen);
 
   const projectOptions = useMemo(
     () =>
-      projectList?.map(({ id, name }) => ({
+      switcherPage?.projects?.map(({ id, name }) => ({
         label: name,
         value: id,
       })) || [],
-    [projectList],
+    [switcherPage],
   );
 
-  // Filter projects based on search text
-  const filteredProjectOptions = useMemo(() => {
-    if (!debouncedSearchText) {
-      return projectOptions;
-    }
-    return projectOptions.filter((option) =>
-      option.label.toLowerCase().includes(debouncedSearchText.toLowerCase()),
-    );
-  }, [projectOptions, debouncedSearchText]);
+  const hasMoreProjects = Boolean(switcherPage?.has_more);
+  const isSearchingProjects =
+    isLoadingProjects ||
+    isSwitcherPlaceholder ||
+    searchText.trim() !== debouncedSearchText;
 
-  const currentProject = useMemo(() => {
-    return projectOptions.find((option) => option.value === observeId);
-  }, [projectOptions, observeId]);
+  const currentProject = useMemo(
+    () =>
+      projectDetail?.name
+        ? { label: projectDetail.name, value: observeId }
+        : undefined,
+    [projectDetail?.name, observeId],
+  );
 
   const handleProjectSelect = () => {
     // Always open config dialog if we have a project ID
@@ -442,13 +455,6 @@ const ObserveHeader = ({
     ) {
       combinedFilters = [...viewConfig.filters];
     }
-    if (
-      !isSessionsExport &&
-      Array.isArray(viewConfig?.extra_filters) &&
-      viewConfig.extra_filters.length > 0
-    ) {
-      combinedFilters = [...combinedFilters, ...viewConfig.extra_filters];
-    }
     if (combinedFilters.length === 0) {
       const urlKeys = isSessionsExport
         ? ["sessionFilter", "filters"]
@@ -468,6 +474,13 @@ const ObserveHeader = ({
     const params = { project_id: observeId };
     if (normalizedFilters.length > 0) {
       params.filters = JSON.stringify(normalizedFilters);
+    }
+    // The Sessions and Trace lists are narrowed to the URL's topic; Spans is not.
+    const topic = isSpansExport
+      ? null
+      : topicParamOf(location.search || window.location.search);
+    if (topic) {
+      params.topic = topic;
     }
 
     setIsExportingCsv(true);
@@ -580,7 +593,10 @@ const ObserveHeader = ({
             }
           >
             <Typography variant="body2" noWrap>
-              {currentProject?.label || "Select a project"}
+              {currentProject?.label ||
+                (observeId && isProjectDetailPending
+                  ? "Loading…"
+                  : "Select a project")}
             </Typography>
           </Button>
 
@@ -630,7 +646,7 @@ const ObserveHeader = ({
                 All Projects
               </Typography>
               <Box sx={{ maxHeight: "220px", overflowY: "auto" }}>
-                {isLoadingProjects ? (
+                {isSearchingProjects ? (
                   <Box
                     sx={{
                       padding: 2,
@@ -646,49 +662,70 @@ const ObserveHeader = ({
                       Loading projects...
                     </Typography>
                   </Box>
-                ) : filteredProjectOptions.length === 0 ? (
+                ) : projectOptions.length === 0 ? (
                   <Box sx={{ padding: 2, textAlign: "center" }}>
                     <Typography variant="body2" color="text.secondary">
-                      {searchText
+                      {debouncedSearchText
                         ? "No projects found"
                         : "No projects available"}
                     </Typography>
                   </Box>
                 ) : (
-                  filteredProjectOptions.map((option) => (
-                    <MenuItem
-                      key={option.value}
-                      onClick={() => handleProjectChange(option)}
-                      selected={option.value === observeId}
-                      sx={{
-                        backgroundColor:
-                          option.value === observeId
-                            ? "action.selected"
-                            : "transparent",
-                        "&:hover": {
-                          backgroundColor: "action.hover",
-                        },
-                      }}
-                    >
-                      <Typography variant="body2" noWrap>
-                        {option.label}
+                  <>
+                    {projectOptions.map((option) => (
+                      <MenuItem
+                        key={option.value}
+                        onClick={() => handleProjectChange(option)}
+                        selected={option.value === observeId}
+                        sx={{
+                          backgroundColor:
+                            option.value === observeId
+                              ? "action.selected"
+                              : "transparent",
+                          "&:hover": {
+                            backgroundColor: "action.hover",
+                          },
+                        }}
+                      >
+                        <Typography variant="body2" noWrap>
+                          {option.label}
+                        </Typography>
+                      </MenuItem>
+                    ))}
+                    {hasMoreProjects && (
+                      <Typography
+                        variant="caption"
+                        color="text.secondary"
+                        sx={{
+                          display: "block",
+                          px: 1.5,
+                          py: 0.75,
+                        }}
+                      >
+                        {debouncedSearchText
+                          ? `Showing the first ${PROJECT_SWITCHER_LIMIT} matches. Refine your search.`
+                          : `Showing the first ${PROJECT_SWITCHER_LIMIT} projects. Type to search.`}
                       </Typography>
-                    </MenuItem>
-                  ))
+                    )}
+                  </>
                 )}
               </Box>
             </Box>
           </Popover>
           {/* Tag editor */}
           {/* Keyed by project: a switch mounts a fresh editor (no open
-              picker or saved state carried over to the next project). */}
+              picker or saved state carried over to the next project).
+              Its button is as wide as its box: one of its own keeps it from
+              taking a whole line where the header may wrap. */}
           {observeId && (
-            <TagEditor
-              key={observeId}
-              projectId={observeId}
-              projectName={currentProject?.label}
-              readOnly={!canEditProject}
-            />
+            <Box sx={{ minWidth: 0 }}>
+              <TagEditor
+                key={observeId}
+                projectId={observeId}
+                projectName={currentProject?.label}
+                readOnly={!canEditProject}
+              />
+            </Box>
           )}
           {/* Linked agent in header */}
           {observeId && projectDetail && (
@@ -868,8 +905,12 @@ const ObserveHeader = ({
               </ObserveIconButton>
             </CustomTooltip>
 
-            {/* Bounded workspace-scoped CSV export honoring active filters (terminal comment row discloses truncation). */}
-            {(text === "LLM Tracing" || text === "Sessions") && (
+            {/* Bounded workspace-scoped CSV export honoring active filters (terminal comment row discloses truncation).
+                The Trace page's own toolbar exports every row, except on a
+                voice project: only there is this one offered on it. */}
+            {(text === "Sessions" ||
+              (text === "LLM Tracing" &&
+                projectDetail?.source === PROJECT_SOURCE.SIMULATOR)) && (
               <CustomTooltip
                 show
                 title={

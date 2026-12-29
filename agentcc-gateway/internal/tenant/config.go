@@ -975,6 +975,7 @@ type BudgetsConfig struct {
 	OrgLimit             float64                        `json:"org_limit,omitempty"`      // org-wide spend limit in USD (flat, backward compat)
 	OrgPeriod            string                         `json:"org_period,omitempty"`     // overrides default_period for org
 	HardLimit            bool                           `json:"hard_limit,omitempty"`     // block when exceeded vs warn
+	AlertThresholds      []float64                      `json:"alert_thresholds,omitempty"`
 	// Action "throttle" holds the org budget past its limit to ThrottleRPM
 	// requests a minute (read through OrgBudgetAction, OrgThrottleRPM).
 	Action      string `json:"action,omitempty"`
@@ -1072,10 +1073,12 @@ type AlertRuleFilter struct {
 
 // AlertChannelConfig configures an alert notification channel.
 type AlertChannelConfig struct {
-	Name    string            `json:"name"`
-	Type    string            `json:"type"` // "webhook", "slack", "log"
-	URL     string            `json:"url,omitempty"`
-	Headers map[string]string `json:"headers,omitempty"`
+	Name          string            `json:"name"`
+	Type          string            `json:"type"` // "webhook", "slack", "teams", "google_chat", "pagerduty", "log"
+	URL           string            `json:"url,omitempty"`
+	Headers       map[string]string `json:"headers,omitempty"`
+	SigningSecret string            `json:"signing_secret,omitempty"`
+	RoutingKey    string            `json:"routing_key,omitempty"`
 }
 
 // PrivacyConfig holds per-org PII redaction settings.

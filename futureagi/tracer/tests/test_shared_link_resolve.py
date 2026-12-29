@@ -456,6 +456,30 @@ def test_shared_dashboard_resolves_widgets_with_unexpected_config_types(
     ]
 
 
+@pytest.mark.django_db
+def test_shared_dashboard_resolves_topics_widget_chart_type(
+    api_client,
+    auth_client,
+    workspace,
+    user,
+):
+    from tracer.services.topics.dashboard_widget import add_view
+
+    added = add_view(workspace=workspace, user=user, view="moved")
+    dashboard = Dashboard.objects.get(id=added["dashboard_id"])
+
+    response = _share_dashboard(auth_client, dashboard)
+    assert response.status_code == status.HTTP_201_CREATED
+    resolved = api_client.get(f"/tracer/shared/{response.json()['result']['token']}/")
+
+    assert resolved.status_code == status.HTTP_200_OK
+    data = resolved.json()["data"]
+    _assert_shared_dashboard_keys(data)
+    assert [(w["name"], w["chart_config"]) for w in data["widgets"]] == [
+        ("What moved this week", {"chart_type": "topics"})
+    ]
+
+
 def _shared_metric(metric):
     from tracer.views.shared_link import _serialize_shared_dashboard_metric
 
@@ -520,6 +544,21 @@ def test_project_shared_link_resolves_observe_project_payload(
     auth_client,
     observe_project,
 ):
+    eval_config_id = str(uuid.uuid4())
+    observe_project.config = [
+        {
+            "id": eval_config_id,
+            "name": "Avg. x",
+            "eval_template_id": str(uuid.uuid4()),
+        }
+    ]
+    observe_project.metadata = {"internal": "secret-metadata"}
+    observe_project.session_config = [
+        {"id": "session_input", "name": "Session Input", "is_visible": True},
+    ]
+    observe_project.tags = ["internal-tag"]
+    observe_project.save()
+
     response = auth_client.post(
         "/tracer/shared-links/",
         data={
@@ -545,6 +584,19 @@ def test_project_shared_link_resolves_observe_project_payload(
         payload["data"]["url_path"]
         == f"/dashboard/observe/{observe_project.id}/llm-tracing"
     )
+    assert set(payload["data"]) == {
+        "id",
+        "name",
+        "trace_type",
+        "model_type",
+        "workspace",
+        "created_at",
+        "updated_at",
+        "url_path",
+    }
+    serialized = json.dumps(payload["data"])
+    assert eval_config_id not in serialized
+    assert str(observe_project.organization_id) not in serialized
 
 
 @pytest.mark.django_db
@@ -1385,7 +1437,128 @@ def test_collector_trace_shares_from_clickhouse_without_a_postgres_row(
     assert data["trace"]["project_id"] == str(project.id)
     assert data["trace"]["name"] == "collector root"
     assert data["summary"]["total_spans"] == 1
+    assert data["summary"]["total_duration_ms"] == 5000
+    assert "total_tokens" in data["summary"]
+    assert "total_cost" in data["summary"]
     assert data["observation_spans"][0]["observation_span"]["id"] == root_id
+
+
+def _seed_trace_with_llm_child(
+    project: Project,
+    trace_id: str,
+    span_attributes: dict | None = None,
+    self_parent: bool = False,
+) -> None:
+    """A root span and an LLM child carrying latency, tokens and cost.
+
+    With ``self_parent`` the LLM span is its own parent (a parent-link loop).
+    """
+    from types import SimpleNamespace
+
+    from tracer.tests._ch_seed import seed_ch_spans
+
+    root_id = f"span_{uuid.uuid4().hex[:16]}"
+    llm_id = f"span_{uuid.uuid4().hex[:16]}"
+    started = timezone.now() - timedelta(seconds=5)
+    common = {
+        "trace_id": trace_id,
+        "project_id": project.id,
+        "project": project,
+        "status": "OK",
+        "start_time": started,
+        "end_time": started + timedelta(seconds=2),
+        "created_at": started,
+        "updated_at": started,
+    }
+    seed_ch_spans(
+        [
+            SimpleNamespace(
+                id=root_id,
+                parent_span_id=None,
+                name="agent root",
+                observation_type="agent",
+                latency_ms=2000,
+                **common,
+            ),
+            SimpleNamespace(
+                id=llm_id,
+                parent_span_id=llm_id if self_parent else root_id,
+                name="llm call",
+                observation_type="llm",
+                latency_ms=1500,
+                prompt_tokens=100,
+                completion_tokens=50,
+                total_tokens=150,
+                cost=0.0025,
+                span_attributes=span_attributes or {},
+                **common,
+            ),
+        ]
+    )
+
+
+def _detail_and_shared_summaries(
+    api_client, auth_client, trace_id: str
+) -> tuple[dict, dict]:
+    detail = auth_client.get(f"/tracer/trace/{trace_id}/")
+    assert detail.status_code == status.HTTP_200_OK, detail.content
+    link = _share_trace(auth_client, trace_id)
+    assert link.status_code == status.HTTP_201_CREATED, link.content
+    shared = api_client.get(f"/tracer/shared/{link.json()['result']['token']}/")
+    assert shared.status_code == status.HTTP_200_OK, shared.content
+    return detail.json()["result"]["summary"], shared.json()["data"]["summary"]
+
+
+@pytest.mark.django_db
+def test_shared_trace_summary_totals_match_trace_detail(
+    api_client, auth_client, project, trace
+):
+    _seed_trace_with_llm_child(project, str(trace.id))
+
+    in_app, shared = _detail_and_shared_summaries(
+        api_client, auth_client, str(trace.id)
+    )
+
+    assert shared["total_spans"] == 2
+    assert shared["total_duration_ms"] == 2000
+    assert shared["total_tokens"] == 150
+    assert shared["total_cost"] == pytest.approx(0.0025)
+    for key in ("total_duration_ms", "total_tokens", "total_cost"):
+        assert shared[key] == in_app[key], key
+
+
+@pytest.mark.django_db
+def test_shared_trace_summary_unknown_cost_is_null_as_in_trace_detail(
+    api_client, auth_client, project, trace
+):
+    _seed_trace_with_llm_child(
+        project, str(trace.id), span_attributes={"fi.cost.kind": "unknown"}
+    )
+
+    in_app, shared = _detail_and_shared_summaries(
+        api_client, auth_client, str(trace.id)
+    )
+
+    assert shared["total_cost"] is None
+    assert in_app["total_cost"] is None
+    assert shared["total_tokens"] == in_app["total_tokens"] == 150
+
+
+@pytest.mark.django_db
+def test_shared_trace_summary_counts_a_parent_link_loop_as_trace_detail_does(
+    api_client, auth_client, project, trace
+):
+    _seed_trace_with_llm_child(project, str(trace.id), self_parent=True)
+
+    in_app, shared = _detail_and_shared_summaries(
+        api_client, auth_client, str(trace.id)
+    )
+
+    assert shared["total_spans"] == 2
+    assert shared["total_tokens"] == 150
+    assert shared["total_cost"] == pytest.approx(0.0025)
+    for key in ("total_duration_ms", "total_tokens", "total_cost"):
+        assert shared[key] == in_app[key], key
 
 
 @pytest.mark.django_db
@@ -1542,6 +1715,16 @@ def _make_error_issue(project, cluster_id="E-SHARE01", **extra):
     return group
 
 
+def _seed_member_roots(group):
+    """A ClickHouse root span per member trace, so each gets a Traces tab row."""
+    from tracer.models.trace_error_analysis import ErrorClusterTraces
+
+    for trace_id in ErrorClusterTraces.objects.filter(cluster=group).values_list(
+        "trace_id", flat=True
+    ):
+        _seed_collector_span(group.project, str(trace_id))
+
+
 @pytest.fixture
 def error_issue(error_issue_project):
     return _make_error_issue(error_issue_project)
@@ -1562,6 +1745,7 @@ def _share_error_issue(client, cluster_id, access_type="public", emails=None):
 def test_error_issue_shared_link_resolves_issue_payload(
     api_client, auth_client, error_issue, error_feed_licensed
 ):
+    _seed_member_roots(error_issue)
     response = _share_error_issue(auth_client, error_issue.cluster_id)
     assert response.status_code == status.HTTP_201_CREATED, response.json()
     link = response.json()["result"]
@@ -1755,6 +1939,7 @@ def test_error_issue_link_still_resolves_when_a_tab_fails(
 ):
     from unittest.mock import patch
 
+    _seed_member_roots(error_issue)
     token = _share_error_issue(auth_client, "E-SHARE01").json()["result"]["token"]
     with patch(
         "tracer.utils.feed.get_overview_tab", side_effect=RuntimeError("ch down")

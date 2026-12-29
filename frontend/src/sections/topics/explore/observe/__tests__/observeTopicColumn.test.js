@@ -12,6 +12,7 @@ import {
   loadTopicsForUnits,
   pickTopicEntry,
   requestTopic,
+  rereadTopics,
   resetTopicLookups,
   splitTopicVisibility,
   topicColumnEntry,
@@ -79,11 +80,22 @@ describe("which topic a row shows", () => {
     expect(topicUnitIdOf(null, { list: "traces", unit: "traces" })).toBeNull();
   });
 
-  // Trace's rows (list_traces_of_session) carry the dotted span attribute,
-  // so every row showed "—" and no lookup was sent.
-  it("reads a Trace row's session from its dotted session.id", () => {
-    const row = { trace_id: "t1", "session.id": "s1" };
-    expect(topicUnitIdOf(row, { list: "traces", unit: "sessions" })).toBe("s1");
+  // Trace's rows (list_traces_of_session) carry the customer's own name for
+  // the session as an attribute. Topics knows the session by its id only.
+  it("looks a Trace row's session up by its id, never by its name", () => {
+    const id = "5b0e6a5e-6f0a-5c1e-9d0c-3a7b6f2f7e11";
+    const row = {
+      trace_id: "t1",
+      session_id: id,
+      "session.id": "wc-90351b85c597",
+    };
+    const bySession = { list: "traces", unit: "sessions" };
+    expect(topicUnitIdOf(row, bySession)).toBe(id);
+    // A name that reads like an id is still a name.
+    const named = "9f3b0c52-8a55-4a0e-8b1f-2f6f3f6f0a01";
+    expect(topicUnitIdOf({ ...row, "session.id": named }, bySession)).toBe(id);
+    // A trace in no session has no session's topic, whatever it is named.
+    expect(topicUnitIdOf({ ...row, session_id: null }, bySession)).toBeNull();
     expect(topicUnitIdOf(row, { list: "traces", unit: "traces" })).toBe("t1");
   });
 });
@@ -131,6 +143,28 @@ describe("the lookup", () => {
     await loadTopicsForUnits("p1", ["s1"]);
     expect(http.post).toHaveBeenCalledTimes(2);
     expect(useTopicLookupStore.getState().entries["p1:s1"]).toEqual([REFUND]);
+  });
+
+  it("is read again after a move for the rows it was asked for, which stay as they were until then", async () => {
+    http.post.mockImplementation(() => answer({ s1: [REFUND, FRUSTRATED] }));
+    await loadTopicsForUnits("p1", ["s1"]);
+    let done;
+    http.post.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          done = () => resolve(answer({ s1: [OTHER, FRUSTRATED] }));
+        }),
+    );
+    const read = rereadTopics("p1", ["s1", "s1", "never asked for"]);
+    expect(http.post).toHaveBeenCalledTimes(2);
+    expect(http.post.mock.calls[1][1].unit_ids).toEqual(["s1"]);
+    const entries = () => useTopicLookupStore.getState().entries["p1:s1"];
+    expect(entries()).toEqual([REFUND, FRUSTRATED]);
+    done();
+    await read;
+    expect(entries()).toEqual([OTHER, FRUSTRATED]);
+    await rereadTopics("p1", undefined);
+    expect(http.post).toHaveBeenCalledTimes(2);
   });
 
   it("sends the cells' asks of one render together", async () => {

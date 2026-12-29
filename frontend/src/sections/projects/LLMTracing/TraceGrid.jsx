@@ -59,12 +59,18 @@ import {
   retryServerSideCursorLoad,
   resumePendingListPage,
   shareInFlightListPage,
-} from "./listCursorPagination";
+} from "src/utils/listCursorPagination";
 import ListCursorContinuationNotice from "./ListCursorContinuationNotice";
 import { createFirstPageTelemetryReporter } from "./firstPageTelemetry";
 import { trackEvent } from "src/utils/Mixpanel";
+import { isServiceUnavailableError } from "./listAutoRefreshBackoff";
 import { getListReadMessage, getListTotalState } from "./listTotalMetadata";
-import { getTraceAttributeRequestKey } from "./traceAttributeRequest";
+import {
+  ATTRIBUTE_KEY_BUDGET_MESSAGE,
+  getTraceAttributeRequestKey,
+  getTraceAttributeRequestParamsFromKey,
+  isAttributeKeyBudgetError,
+} from "./traceAttributeRequest";
 import {
   parseAxiosResult,
   parseTraceObserveListResponse,
@@ -105,6 +111,7 @@ import {
 import { formatLatency } from "./formatters";
 import useObserveListScope from "./useObserveListScope";
 import SkillFilterPausedState from "./SkillFilterPausedState";
+import { scoredLabelId, withScoredColumnsInView } from "./scoreFilter";
 import { TraceTemplateCell } from "./TraceCustomDisplaySection";
 import { SKILLS_COLUMN_ID, SKILL_AGENT_COLUMN_ID } from "./defaultColumns";
 import {
@@ -405,17 +412,28 @@ const EMPTY_EXTRA_FILTERS = [];
 const DATA_SOURCE_SEQUENCE = new WeakMap();
 let dataSourceSequence = 0;
 const IDLE_TRACE_SKILLS = Object.freeze({ status: "idle", byTrace: {} });
+const readTracePage = (params, signal) =>
+  readQuery(endpoints.project.getTracesForObserveProject(), { params, signal });
+const TRACE_PAGE_REPEAT_AFTER_MS = 500;
 const loadTraceObservePage = (params, signal) =>
-  readQuery(endpoints.project.getTracesForObserveProject(), {
-    params,
-    signal,
-  }).then((response) => {
-    // A list narrowed to a topic: the server names the topic back beside
-    // the typed page, for the bar above the list.
-    if (params.topic)
-      setTopicFilterMeta("traces", response?.data?.result?.metadata);
-    return parseAxiosResult(response, parseTraceObserveListResponse);
-  });
+  readTracePage(params, signal)
+    .catch(async (error) => {
+      // A busy server refuses a page (503) that it gives a moment later: ask
+      // once more before the list says that it could not be read.
+      if (!isServiceUnavailableError(error)) throw error;
+      await new Promise((resolve) => {
+        setTimeout(resolve, TRACE_PAGE_REPEAT_AFTER_MS);
+      });
+      if (signal?.aborted) throw error;
+      return readTracePage(params, signal);
+    })
+    .then((response) => {
+      // A list narrowed to a topic: the server names the topic back beside
+      // the typed page, for the bar above the list.
+      if (params.topic)
+        setTopicFilterMeta("traces", response?.data?.result?.metadata);
+      return parseAxiosResult(response, parseTraceObserveListResponse);
+    });
 
 const TraceGrid = React.forwardRef(
   (
@@ -455,6 +473,7 @@ const TraceGrid = React.forwardRef(
       // useObserveTopicColumn's answer: whether and how to show the Topic
       // column (Insights › Topics).
       topicColumn = null,
+      onEditCustomColumns,
     },
     gridRef,
   ) => {
@@ -630,6 +649,7 @@ const TraceGrid = React.forwardRef(
       }
     }, [canUsageSort, usageSort, gridRef]);
     const [readMessage, setReadMessage] = useState(null);
+    const [readErrorIsBudget, setReadErrorIsBudget] = useState(false);
     const readMessageRef = useRef(null);
     const [continuationNotice, setContinuationNotice] = useState(null);
     const [gridLoading, setGridLoading] = useState(enabled);
@@ -1041,6 +1061,7 @@ const TraceGrid = React.forwardRef(
                 if (!preserveExistingRows) setGridLoading(true);
                 readMessageRef.current = null;
                 setReadMessage(null);
+                setReadErrorIsBudget(false);
                 setContinuationNotice(null);
               }
 
@@ -1055,9 +1076,9 @@ const TraceGrid = React.forwardRef(
                   ...(listSortKey !== "[]" ? { sort_params: listSortKey } : {}),
                   // JSON preserves attribute paths containing commas. The API
                   // rejects oversized requests; neither side truncates.
-                  ...(requestedAttributeKeysKey === "[]"
-                    ? {}
-                    : { attribute_keys: requestedAttributeKeysKey }),
+                  ...getTraceAttributeRequestParamsFromKey(
+                    requestedAttributeKeysKey,
+                  ),
                   // `filters`, plus `include_skill_links` on a project list
                   // while skill traces are on. Throws a cancellation, before
                   // any request, when the list has a skill filter and skill
@@ -1138,6 +1159,7 @@ const TraceGrid = React.forwardRef(
                 });
                 readMessageRef.current = nextReadMessage;
                 setReadMessage(nextReadMessage);
+                setReadErrorIsBudget(false);
               }
               const newCols = normalizeConfigKeys(res?.config);
 
@@ -1319,6 +1341,7 @@ const TraceGrid = React.forwardRef(
               }
               readMessageRef.current = QUERY_FAILED_RETRY_MESSAGE;
               setReadMessage(QUERY_FAILED_RETRY_MESSAGE);
+              setReadErrorIsBudget(isAttributeKeyBudgetError(error));
               failServerSideGridRead({ ...params, fail: finishRequest });
             } finally {
               // Completion releases AG Grid's slot even for an obsolete cache.
@@ -1392,6 +1415,10 @@ const TraceGrid = React.forwardRef(
       liveDataSourceRef.current = dataSource;
     }, [dataSource]);
 
+    const scoredId = scoredLabelId(extraFilters);
+    const scoredType = extraFilters?.find?.(
+      (filter) => filter?.column_id === scoredId,
+    )?.output_type;
     const { columnDefs } = useMemo(() => {
       const displayColumns = (definitions) => {
         // If none of the priority fields are enabled, keep the first saved
@@ -1440,8 +1467,29 @@ const TraceGrid = React.forwardRef(
 
       // If columns are empty → return initial/default columnDefs
       if (!columns || columns.length === 0) {
+        // The score the list is narrowed to stands among them, so that its
+        // column does not come in later.
+        const scored = scoredId
+          ? generateAnnotationColumnsForTracing([
+              {
+                id: scoredId,
+                groupBy: "Annotation Metrics",
+                annotationLabelType: scoredType,
+              },
+            ]).map((definition) => ({
+              ...definition,
+              headerComponent: TRACE_DEFAULT_COLUMNS[0]?.headerComponent,
+            }))
+          : [];
         return {
-          columnDefs: withLeadingColumns(displayColumns(TRACE_DEFAULT_COLUMNS)),
+          columnDefs: withLeadingColumns(
+            displayColumns(
+              withScoredColumnsInView(
+                [...TRACE_DEFAULT_COLUMNS, ...scored],
+                scoredId,
+              ),
+            ),
+          ),
           bottomRow: [],
         };
       }
@@ -1496,7 +1544,11 @@ const TraceGrid = React.forwardRef(
       }
       if (topicDef) columnDefsResult.push(topicDef);
       return {
-        columnDefs: withLeadingColumns(displayColumns(columnDefsResult)),
+        columnDefs: withLeadingColumns(
+          displayColumns(
+            withScoredColumnsInView(columnDefsResult, scoredId),
+          ),
+        ),
         bottomRow: [
           {
             ...bottomRowObj,
@@ -1512,6 +1564,8 @@ const TraceGrid = React.forwardRef(
       isPhone,
       displayTemplate,
       topicDef,
+      scoredId,
+      scoredType,
     ]);
 
     useEffect(() => {
@@ -1835,8 +1889,22 @@ const TraceGrid = React.forwardRef(
           <ErrorState
             role="alert"
             title="Couldn't load traces"
-            detail={readMessage}
-            onRetry={() => refreshGrid(true)}
+            detail={
+              readErrorIsBudget ? ATTRIBUTE_KEY_BUDGET_MESSAGE : readMessage
+            }
+            onRetry={readErrorIsBudget ? undefined : () => refreshGrid(true)}
+            action={
+              readErrorIsBudget && onEditCustomColumns ? (
+                <Button
+                  variant="outlined"
+                  color="inherit"
+                  size="small"
+                  onClick={onEditCustomColumns}
+                >
+                  Edit custom columns
+                </Button>
+              ) : undefined
+            }
             sx={{ flex: 1 }}
           />
         )}
@@ -2062,6 +2130,7 @@ TraceGrid.propTypes = {
   showErrors: PropTypes.bool,
   topicColumn: PropTypes.object,
   bookmarkedOnly: PropTypes.bool,
+  onEditCustomColumns: PropTypes.func,
 };
 
 export default TraceGrid;

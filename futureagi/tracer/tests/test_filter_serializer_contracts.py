@@ -897,8 +897,14 @@ class TestFilterSerializerContracts:
         assert serializer.is_valid(), serializer.errors
         assert serializer.validated_data["filters"][0]["column_id"] == "customer_tier"
 
-    def test_trace_observe_list_query_accepts_exact_json_attribute_keys(self):
-        serializer = TraceObserveListQuerySerializer(
+    @pytest.mark.parametrize(
+        "serializer_class",
+        [TraceObserveListQuerySerializer, SpanObserveListQuerySerializer],
+    )
+    def test_observe_list_query_accepts_exact_json_attribute_keys(
+        self, serializer_class
+    ):
+        serializer = serializer_class(
             data={
                 "attribute_keys": json.dumps(
                     ["final_status", "metadata.path,with-comma", "final_status"]
@@ -918,6 +924,19 @@ class TestFilterSerializerContracts:
         assert serializer.is_valid(), serializer.errors
         assert serializer.validated_data["attribute_keys"] == []
 
+    def test_span_observe_list_query_keeps_omitted_attribute_keys_omitted(self):
+        omitted = SpanObserveListQuerySerializer(data={})
+        empty_list = SpanObserveListQuerySerializer(data={"attribute_keys": "[]"})
+
+        assert omitted.is_valid(), omitted.errors
+        assert empty_list.is_valid(), empty_list.errors
+        assert "attribute_keys" not in omitted.validated_data
+        assert empty_list.validated_data["attribute_keys"] == []
+
+    @pytest.mark.parametrize(
+        "serializer_class",
+        [TraceObserveListQuerySerializer, SpanObserveListQuerySerializer],
+    )
     @pytest.mark.parametrize(
         "attribute_keys",
         [
@@ -927,12 +946,10 @@ class TestFilterSerializerContracts:
             json.dumps(["ok", 1]),
         ],
     )
-    def test_trace_observe_list_query_rejects_unsafe_attribute_key_payloads(
-        self, attribute_keys
+    def test_observe_list_query_rejects_unsafe_attribute_key_payloads(
+        self, serializer_class, attribute_keys
     ):
-        serializer = TraceObserveListQuerySerializer(
-            data={"attribute_keys": attribute_keys}
-        )
+        serializer = serializer_class(data={"attribute_keys": attribute_keys})
 
         assert not serializer.is_valid()
         assert "attribute_keys" in serializer.errors
@@ -943,6 +960,7 @@ class TestFilterSerializerContracts:
             TraceObserveListQuerySerializer,
             TraceExportQuerySerializer,
             TraceVoiceCallListQuerySerializer,
+            SpanObserveListQuerySerializer,
         ],
     )
     @pytest.mark.parametrize(
@@ -1631,6 +1649,48 @@ class TestFilterSerializerContracts:
 
         assert not serializer.is_valid()
         assert "projectId" in serializer.errors
+
+    def test_trace_agent_graph_query_grain_defaults_to_trace(self):
+        serializer = TraceAgentGraphQuerySerializer(
+            data={"project_id": "1372e742-a10b-4d98-9ca4-31ef4d67115f"}
+        )
+
+        assert serializer.is_valid(), serializer.errors
+        assert serializer.validated_data["observe_type"] == "trace"
+
+    def test_trace_agent_graph_query_accepts_span_grain(self):
+        serializer = TraceAgentGraphQuerySerializer(
+            data={
+                "project_id": "1372e742-a10b-4d98-9ca4-31ef4d67115f",
+                "observe_type": "span",
+            }
+        )
+
+        assert serializer.is_valid(), serializer.errors
+        assert serializer.validated_data["observe_type"] == "span"
+
+    def test_trace_agent_graph_query_rejects_unknown_grain(self):
+        serializer = TraceAgentGraphQuerySerializer(
+            data={
+                "project_id": "1372e742-a10b-4d98-9ca4-31ef4d67115f",
+                "observe_type": "voice",
+            }
+        )
+
+        assert not serializer.is_valid()
+        assert "observe_type" in serializer.errors
+
+    def test_trace_agent_graph_query_rejects_topic_with_span_grain(self):
+        serializer = TraceAgentGraphQuerySerializer(
+            data={
+                "project_id": "1372e742-a10b-4d98-9ca4-31ef4d67115f",
+                "observe_type": "span",
+                "topic": "lens:1372e742-a10b-4d98-9ca4-31ef4d67115f",
+            }
+        )
+
+        assert not serializer.is_valid()
+        assert "topic" in serializer.errors
 
     def test_session_export_query_requires_canonical_project_id(self):
         serializer = TraceSessionExportQuerySerializer(

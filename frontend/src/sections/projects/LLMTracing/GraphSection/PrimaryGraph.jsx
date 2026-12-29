@@ -63,6 +63,7 @@ import {
   QUERY_FAILED_RETRY_MESSAGE,
   createAggregationPollController,
   getAggregationRefreshState,
+  getChartRefusalMessage,
   getExactAggregationReadState,
   getQueryCompletedAt,
   getRenderableGraphData,
@@ -113,6 +114,9 @@ const METRIC_UNITS = {
   input_tokens: "tok",
   output_tokens: "tok",
 };
+
+// Series captioned "avg" when the server stamps them as the mean.
+const MEAN_CAPTIONED_METRICS = new Set(["latency", "duration"]);
 
 // Metrics that aren't graphable (string-only filters, counters, etc.)
 const EXCLUDED = new Set([
@@ -409,6 +413,9 @@ const PrimaryGraph = ({
   observeType,
   // Voice population only: the Voice list's "exclude simulation calls" toggle.
   removeSimulationCalls = false,
+  // Optional: the topic the list under it is narrowed to
+  // ("<lens>:<topic id>"), so the chart is of the same rows.
+  topic,
 }) => {
   const { observeId } = useParams();
   const excludeSimulationCalls =
@@ -672,6 +679,7 @@ const PrimaryGraph = ({
     data: graphData,
     isLoading,
     isError: rawGraphError,
+    error: graphReadError,
     refetch,
   } = useQuery({
     queryKey: [
@@ -692,6 +700,7 @@ const PrimaryGraph = ({
       observeType,
       excludeSimulationCalls,
       ...(splitEnabled ? ["skill_version"] : []),
+      ...(topic ? [{ topic }] : []),
     ],
     queryFn: async ({ queryKey, signal }) => {
       const refresh = forceRefreshRef.current;
@@ -725,6 +734,7 @@ const PrimaryGraph = ({
                 ...(excludeSimulationCalls && {
                   remove_simulation_calls: true,
                 }),
+                ...(topic && { topic }),
               },
               {
                 params: refresh ? { refresh: true } : undefined,
@@ -801,6 +811,7 @@ const PrimaryGraph = ({
         combinedFilters,
         apiEndpoint,
         splitEnabled,
+        topic,
       ]),
     [
       apiEndpoint,
@@ -809,6 +820,7 @@ const PrimaryGraph = ({
       effectiveObserveId,
       selectedInterval,
       selectedMetric,
+      topic,
     ],
   );
   const [lastExactSnapshot, setLastExactSnapshot] = useState(null);
@@ -959,7 +971,7 @@ const PrimaryGraph = ({
   const graphStatusMessage = skillFilterBlocked
     ? OBSERVE_SKILL_COPY.skillsUnavailable
     : graphReadFailed
-    ? QUERY_FAILED_RETRY_MESSAGE
+    ? getChartRefusalMessage(graphReadError) || QUERY_FAILED_RETRY_MESSAGE
     : aggregationPollingPaused
       ? AGGREGATION_POLLING_PAUSED_MESSAGE
       : !displaySnapshot &&
@@ -1019,13 +1031,16 @@ const PrimaryGraph = ({
       : "rgba(147, 160, 230, 0.25)");
 
   // The server names the statistic of every system-metric series; latency is
-  // always the mean. Only the latency series is captioned, and only when the
-  // payload says "mean": one without the field (an older server) or with a
-  // retired or unknown statistic keeps the plain metric name rather than a
-  // guess. Cost is a mean too but has always been read as one.
+  // always the mean. Only the latency and session duration series are
+  // captioned, and only when the payload says "mean": one without the field
+  // (an older server) or with a retired or unknown statistic keeps the plain
+  // metric name rather than a guess. Cost is a mean too but has always been
+  // read as one.
   const metricStatistic = (displayGraphData || graphData)?.metric_statistic;
   const statisticLabel =
-    metricDef.id === "latency" && metricStatistic === "mean" ? "avg" : null;
+    MEAN_CAPTIONED_METRICS.has(metricDef.id) && metricStatistic === "mean"
+      ? "avg"
+      : null;
   const metricSeriesQualifiers = [statisticLabel, metricDef.unit].filter(
     Boolean,
   );
@@ -1050,6 +1065,27 @@ const PrimaryGraph = ({
       },
     ],
     [lineSeriesName, metricData, trafficData, trafficSeriesName],
+  );
+
+  // A line needs two points: one that stands alone between gaps is a dot.
+  const lonePoints = useMemo(
+    () =>
+      metricData.flatMap(({ y }, dataPointIndex) =>
+        y != null &&
+        metricData[dataPointIndex - 1]?.y == null &&
+        metricData[dataPointIndex + 1]?.y == null
+          ? [
+              {
+                seriesIndex: 0,
+                dataPointIndex,
+                size: 3,
+                fillColor: lineColor,
+                strokeColor: lineColor,
+              },
+            ]
+          : [],
+      ),
+    [lineColor, metricData],
   );
 
   // A drag across the chart applies the selected span as a custom range. Its
@@ -1097,6 +1133,7 @@ const PrimaryGraph = ({
         width: [1.8, 0],
         curve: "smooth",
       },
+      markers: { size: 0, discrete: lonePoints },
       plotOptions: {
         bar: {
           columnWidth: "50%",
@@ -1206,6 +1243,7 @@ const PrimaryGraph = ({
       trafficLabel,
       trafficSeriesName,
       metricData,
+      lonePoints,
     ],
   );
 
@@ -1545,6 +1583,7 @@ const PrimaryGraph = ({
                   metric={metricDef}
                   filters={combinedFilters}
                   interval={selectedInterval}
+                  topic={topic}
                 />
               </React.Suspense>
             )}
@@ -1657,6 +1696,7 @@ PrimaryGraph.propTypes = {
   onFilterToggle: PropTypes.func,
   observeType: PropTypes.oneOf(["trace", "voice"]),
   removeSimulationCalls: PropTypes.bool,
+  topic: PropTypes.string,
 };
 
 export default React.memo(PrimaryGraph);

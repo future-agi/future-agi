@@ -65,9 +65,37 @@ GEMINI_BASE_ALIASES = ("GOOGLE_GEMINI_BASE_URL", "GEMINI_BASE_URL")
 GOOGLE_GENERATIVE_AI_BASE_ALIASES = ("GOOGLE_GENERATIVE_AI_BASE_URL",)
 GEMINI_DEFAULT_BASE_URL = "https://generativelanguage.googleapis.com"
 GEMINI_FALLBACK_MODEL = "gemini-3.7-flash"
-_GEMINI_MODEL_ALIASES = ("GOOGLE_GENAI_MODEL", "GEMINI_MODEL", "MODEL")
+_GEMINI_MODEL_ALIASES = (
+    "GOOGLE_GENAI_MODEL",
+    "GEMINI_MODEL",
+    "GOOGLE_GENERATIVE_AI_MODEL",
+    "GOOGLE_MODEL",
+    "ADK_MODEL",
+    "MODEL_NAME",
+    "LLM_MODEL",
+    "MODEL",
+)
 _GEMINI_MODEL_NAME = re.compile(r"^[A-Za-z0-9._-]+$")
 _GEMINI_PROVIDER_PREFIXES = ("vertex_ai/", "google/", "gemini/")
+# Linear-time, ReDoS-free patterns identifying an HTTP 403 refusal caused by a
+# key's model allowlist on a custom Gemini gateway (never provider-wide refusal
+# or generic key disablement). Gated by the live invalid-key control check
+# (HTTP 401 / API_KEY_INVALID) before ever treating a key as valid.
+_GEMINI_FALLBACK_MODEL_SCOPE_PATTERNS: tuple[re.Pattern[str], ...] = (
+    re.compile(
+        r'\bmodel\s+(?:["\']?[^\s"\']{1,128}["\']?\s+)?'
+        r"(?:is\s+not\s+available\s+for\s+this\s+api\s+key|"
+        r"is\s+routed\s+to\s+a\s+model\s+that\s+is\s+not\s+available\s+for\s+this\s+api\s+key|"
+        r"is\s+not\s+permitted|"
+        r"is\s+not\s+allowed|"
+        r"not\s+allowed\s+for\s+this\s+(?:api\s+)?key)\b"
+    ),
+    re.compile(
+        r"\b(?:does\s+not\s+have\s+access\s+to\s+model|"
+        r"not\s+allowed\s+to\s+(?:access|use)\s+model|"
+        r"model_not_permitted)\b"
+    ),
+)
 AGENTCC_BASE_ALIASES = ("AGENTCC_BASE_URL",)
 AGENTCC_DEFAULT_HOST = "gateway.futureagi.com"
 AGENTCC_DEFAULT_BASE_URL = f"https://{AGENTCC_DEFAULT_HOST}"
@@ -139,6 +167,15 @@ class ProviderProbe:
     # Lower-case text in a refusal's body that means the key is valid but lacks a
     # permission or scope this check's endpoint needs, not that the key is wrong.
     scope_limited_markers: tuple[str, ...] = ()
+    # Compiled patterns matched against bounded refusal error text on a custom-base
+    # fallback HTTP 403 (e.g. a model-scoped gateway key refused for the probed model).
+    # Unlike ``scope_limited_markers``, a match NEVER passes on its own: the live
+    # invalid-key control request must also be refused by ``_control_key_refused``.
+    fallback_scope_limited_patterns: tuple[re.Pattern[str], ...] = ()
+    # Non-secret env vars the probe reads as routing/model hints (e.g. Gemini model
+    # aliases) that callers filtering values for a targeted probe should retain without
+    # treating them as credential aliases that trigger probing on their own.
+    context_aliases: tuple[str, ...] = ()
     # Alternative variable names for a single-key provider; each distinct value supplied
     # is checked so every name an agent might read is verified.
     alternate_aliases: tuple[str, ...] = ()
@@ -200,6 +237,57 @@ def _scope_limited(response: Any, markers: tuple[str, ...]) -> bool:
         return False
     text = content[:SCOPE_BODY_BYTES].decode("utf-8", "replace").lower()
     return any(marker in text for marker in markers)
+
+
+def _error_body_text(response: Any) -> str:
+    """Extract bounded, lower-cased error text from a JSON or plain-text refusal body.
+
+    Prefers structured JSON error fields (which unescape JSON quotes), falling back
+    to bounded raw ``response.content`` bytes whenever JSON parsing does not yield a
+    dict with non-empty text (covering ``Mock(content=...)``, truncated 4 KiB
+    ``SsrfResponse`` bodies, and plain-text gateway errors).
+    """
+    body = _parse_json_body(response)
+    if isinstance(body, dict):
+        parts: list[str] = []
+        error = body.get("error")
+        if isinstance(error, dict):
+            for field in ("code", "message", "status"):
+                val = error.get(field)
+                if isinstance(val, str) and val.strip():
+                    parts.append(val)
+        elif isinstance(error, str) and error.strip():
+            parts.append(error)
+        detail = body.get("detail")
+        if isinstance(detail, dict):
+            for field in ("code", "message", "status"):
+                val = detail.get(field)
+                if isinstance(val, str) and val.strip():
+                    parts.append(val)
+        elif isinstance(detail, str) and detail.strip():
+            parts.append(detail)
+        message = body.get("message")
+        if isinstance(message, str) and message.strip():
+            parts.append(message)
+        if parts:
+            return "\n".join(parts)[:SCOPE_BODY_BYTES].lower()
+    raw = getattr(response, "content", b"")
+    if isinstance(raw, (bytes, bytearray)) and raw:
+        decoded = raw[:SCOPE_BODY_BYTES].decode("utf-8", "replace")
+        return decoded.replace('\\"', '"').lower()
+    return ""
+
+
+def _fallback_scope_limited(
+    response: Any, patterns: tuple[re.Pattern[str], ...]
+) -> bool:
+    """Whether a custom-base fallback 403 body indicates model-scope restriction."""
+    if not patterns:
+        return False
+    text = _error_body_text(response)
+    if not text:
+        return False
+    return any(pattern.search(text) is not None for pattern in patterns)
 
 
 def configured_base(
@@ -555,6 +643,10 @@ PROVIDER_PROBES: dict[str, ProviderProbe] = {
         fallback_not_found_control=True,
         fallback_on_forbidden_base=True,
         control_rejected_statuses=frozenset({401}),
+        # Never set ``scope_limited_markers`` on Gemini rows: that branch runs without
+        # an invalid-key control and would fail open on direct-Google 403 refusals.
+        fallback_scope_limited_patterns=_GEMINI_FALLBACK_MODEL_SCOPE_PATTERNS,
+        context_aliases=_GEMINI_MODEL_ALIASES,
     ),
     "google_generative_ai": ProviderProbe(
         "Gemini",
@@ -586,6 +678,9 @@ PROVIDER_PROBES: dict[str, ProviderProbe] = {
         fallback_not_found_control=True,
         fallback_on_forbidden_base=True,
         control_rejected_statuses=frozenset({401}),
+        # Never set ``scope_limited_markers`` on Gemini rows (see ``gemini`` above).
+        fallback_scope_limited_patterns=_GEMINI_FALLBACK_MODEL_SCOPE_PATTERNS,
+        context_aliases=_GEMINI_MODEL_ALIASES,
     ),
     "deepgram": ProviderProbe(
         "Deepgram",
@@ -676,6 +771,12 @@ def probed_names(provider: str) -> tuple[str, ...]:
         *spec.base_aliases,
         *(alt for alt, name in _ALTERNATE_KEY_NAMES.items() if name == provider),
     )
+
+
+def probe_context_names(provider: str) -> tuple[str, ...]:
+    """Every env name a provider's probe reads when run, including model/routing hints."""
+    spec = PROVIDER_PROBES[provider]
+    return (*probed_names(provider), *spec.context_aliases)
 
 
 def _credential_purpose(name: str) -> tuple[str, str, str]:
@@ -1299,6 +1400,51 @@ def _probe_single(
             f" check {base_name or named}",
             reason_code="provider_error",
         )
+    if (
+        compatible_checked
+        and spec.fallback_on_forbidden_base
+        and response.status_code == 403
+        and not _key_refused_by_reason(spec, response)
+        and _fallback_scope_limited(response, spec.fallback_scope_limited_patterns)
+    ):
+        control_resp = _invalid_key_control_response(
+            provider, spec, values, base_name, builder=fallback_builder
+        )
+        if control_resp is not None and _control_key_refused(spec, control_resp):
+            logger.info(
+                "credential_probe_scope_limited",
+                provider=provider,
+                status=response.status_code,
+                **_safe_error_diagnostics(response, submitted_values=values.values()),
+            )
+            return ProbeResult(
+                provider,
+                spec.label,
+                spec.aliases,
+                True,
+                f"{spec.label}{at} recognised {named}, but the key lacks permission "
+                f"for this check (HTTP {response.status_code}); treated as valid",
+            )
+        if control_resp is None:
+            return failed(
+                base_fault,
+                f"{spec.label}{at} returned HTTP {response.status_code} for {named}, "
+                f"and the verification check could not run; check {base_name}",
+                retryable=True,
+                reason_code="unreachable",
+            )
+        if _is_transient_status(control_resp.status_code):
+            logger.warning(
+                "credential_probe_transient_status",
+                provider=provider,
+                status=control_resp.status_code,
+            )
+            return failed(
+                base_fault,
+                f"{spec.label}{at} returned HTTP {control_resp.status_code}; try again",
+                retryable=True,
+                reason_code="provider_error",
+            )
     if _key_refused(spec, response, fallback=compatible_checked):
         logger.warning(
             "credential_probe_rejected",

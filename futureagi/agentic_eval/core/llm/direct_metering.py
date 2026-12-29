@@ -67,7 +67,7 @@ def _actual(model, response):
         catalog = calculate_total_cost(model, tokens)
         cost = catalog["total_cost"]
         if catalog["pricing_source"] == "default":
-            # Match _update_cost for a *finished* call with provider usage.
+            # Match LLM._record_call for a *finished* call with provider usage.
             # The interrupted estimate never uses this fallback price.
             reported = (getattr(response, "_hidden_params", None) or {}).get(
                 "response_cost"
@@ -182,8 +182,8 @@ async def consume_stream(llm, manager, activity, call, stream):
         if finish_reason != "stop":
             raise ValueError("Prompt provider did not confirm completion")
         if usage_chunk is not None:
-            llm._update_token_usage(usage_chunk)
-            llm._update_cost()
+            # A stream's last chunk carries usage but no cost.
+            llm._record_call(usage_chunk, cost_response=None)
         # Stage only the position. The manager releases this activity with
         # the settled prompt, followed by the runner's terminal frame.
         check_live(job)

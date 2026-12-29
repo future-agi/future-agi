@@ -5,6 +5,13 @@ import SideDrawer from "src/components/side-drawer";
 import { useTopicAlerts } from "../api/alertsApi";
 import { metric } from "../exploreModel";
 import {
+  COUNT_KIND,
+  LEVEL_KINDS,
+  dailyCount,
+  quietAlert,
+  reaches,
+} from "./loop/loopModel";
+import {
   alertMeasureLabel,
   alertStatus,
   alertWhen,
@@ -12,7 +19,8 @@ import {
 } from "./topicPageModel";
 
 // The topic's alert, read-only, opened from its "Alert on" chip: a bullet
-// chart of the measure now against the alert's line, then Topic, When,
+// chart of the measure now against the alert's line (a count: both in
+// numbers), then Topic, When,
 // Send to and Status ("On · hourly"), with Edit alert.
 
 // Now against the alert's line, on a 0-100% bar.
@@ -68,6 +76,31 @@ Bullet.propTypes = {
   label: PropTypes.string,
 };
 
+// A count has no 0-100% to be drawn on: its number and the alert's line.
+function CountNow({ now, line, units }) {
+  if (!Number.isFinite(now)) return null;
+  return (
+    <Stack
+      direction="row"
+      justifyContent="space-between"
+      data-testid="alert-count"
+    >
+      <Typography variant="s1" color="text.secondary">
+        Now
+      </Typography>
+      <Typography variant="s1" sx={{ fontWeight: 600 }}>
+        {`${dailyCount(now)} ${units} a day`}
+        {Number.isFinite(line) ? ` · alert under ${dailyCount(line)}` : ""}
+      </Typography>
+    </Stack>
+  );
+}
+CountNow.propTypes = {
+  now: PropTypes.number,
+  line: PropTypes.number,
+  units: PropTypes.string,
+};
+
 export default function TopicAlertView({
   projectId,
   topic,
@@ -82,10 +115,11 @@ export default function TopicAlertView({
   const query = useTopicAlerts(projectId, topic.id);
   const alerts = query.data?.alerts ?? [];
   const lead = leadAlert(alerts, measure);
-  const line =
-    lead?.kind === "measure_below" || lead?.kind === "measure_above"
-      ? lead.threshold
-      : null;
+  // As Close the loop says it of the same alert.
+  const quiet = quietAlert(lead, { many: units });
+  const counts = lead?.kind === COUNT_KIND;
+  const level = LEVEL_KINDS.has(lead?.kind);
+  const line = level ? lead.threshold : null;
   // The alert says what it watches: on a falls-short topic read by Ended
   // badly, an alert on the resolution rate is named and read as that.
   const own = lead?.measure && measure && lead.measure !== measure;
@@ -104,7 +138,9 @@ export default function TopicAlertView({
   if (own && lead.measure === "resolution_rate" && pageRate !== undefined)
     nowValue = pageRate;
   else if (own)
-    nowValue = Number.isFinite(lead?.last_value) ? lead.last_value : undefined;
+    // Of a growth or a drop the check keeps how much, which is no rate.
+    nowValue =
+      level && Number.isFinite(lead.last_value) ? lead.last_value : undefined;
   const when = alerts
     .map((alert) =>
       alertWhen(
@@ -126,8 +162,8 @@ export default function TopicAlertView({
   const rows = [
     ["Topic", `${topic.name}${lensName ? ` (${lensName})` : ""}`],
     ["When", when || "–"],
-    ["Send to", sendTo || "–"],
-    ["Status", lead ? alertStatus(lead) : "–"],
+    ["Send to", sendTo || (lead && !reaches(lead) ? "Nobody" : "–")],
+    ["Status", quiet ? `On · ${quiet.state}` : lead ? alertStatus(lead) : "–"],
   ];
   const title = `Alert: ${topic.name}`;
   return (
@@ -153,7 +189,15 @@ export default function TopicAlertView({
         <Skeleton variant="rounded" height={120} />
       ) : (
         <Stack gap={2}>
-          <Bullet now={nowValue} line={line} label={label} />
+          {counts ? (
+            <CountNow
+              now={lead.last_value}
+              line={lead.threshold}
+              units={units}
+            />
+          ) : (
+            <Bullet now={nowValue} line={line} label={label} />
+          )}
           <Box
             component="dl"
             sx={{
@@ -175,6 +219,11 @@ export default function TopicAlertView({
               </React.Fragment>
             ))}
           </Box>
+          {quiet && (
+            <Typography variant="s1" color="text.secondary">
+              {quiet.words}
+            </Typography>
+          )}
         </Stack>
       )}
       <Stack
@@ -184,7 +233,11 @@ export default function TopicAlertView({
         sx={{ mt: "auto", pt: 2 }}
       >
         {onEdit && (
-          <Button variant="outlined" color="inherit" onClick={onEdit}>
+          <Button
+            variant="outlined"
+            color="inherit"
+            onClick={() => onEdit(lead)}
+          >
             Edit alert
           </Button>
         )}
@@ -202,6 +255,7 @@ TopicAlertView.propTypes = {
   // The page's measure now, as a fraction.
   now: PropTypes.number,
   units: PropTypes.string,
+  // Called with the alert the view leads with.
   onEdit: PropTypes.func,
   onClose: PropTypes.func.isRequired,
 };

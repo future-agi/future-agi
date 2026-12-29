@@ -1,6 +1,7 @@
 package modeldb
 
 import (
+	"cmp"
 	"fmt"
 	"reflect"
 	"regexp"
@@ -74,6 +75,9 @@ type ModelDB struct {
 	// byVendor are the databases of ServedBy, nil when no price in the config is
 	// for one vendor only.
 	byVendor map[string]*ModelDB
+	// tableVendor is "gemini" or "vertex_ai" on a view for a connection with
+	// that price table (OnTable).
+	tableVendor string
 }
 
 var (
@@ -131,7 +135,19 @@ func (db *ModelDB) WithoutManaged() *ModelDB {
 	if db == nil || db.own == nil {
 		return db
 	}
-	return db.own
+	return db.own.OnTable(db.tableVendor)
+}
+
+// OnTable is db for a connection whose price table is table, so that lookups
+// that are given no table know where the connection goes (connectionRow).
+func (db *ModelDB) OnTable(table string) *ModelDB {
+	vendor := providerVendor(table)
+	if db == nil || (vendor != "gemini" && vendor != "vertex_ai") {
+		return db
+	}
+	view := *db
+	view.tableVendor = vendor
+	return &view
 }
 
 // WithListPrices is db for a call on a customer's own key to a provider that db
@@ -411,6 +427,9 @@ func (db *ModelDB) PriceKey(model, provider, table string) string {
 	}
 	if db.priceOverridden[model] && !strings.Contains(model, "/") {
 		return model
+	}
+	if row, ok := db.geminiRow(model, provider, table); ok {
+		return row
 	}
 	for _, name := range []string{provider, table, tableProviderNames[provider], DBPrefix(provider)} {
 		if name == "" {
@@ -719,23 +738,22 @@ func (db *ModelDB) ImageCost(modelID, size, quality string, n int) (float64, boo
 	return 0, false
 }
 
-// ImageTokenCost returns the cost of an image call billed in tokens, as the
-// gpt-image models are: text and image tokens in, image tokens out. Returns
-// 0, false if the model has no token price.
-func (db *ModelDB) ImageTokenCost(modelID string, textIn, imageIn, out int) (float64, bool) {
+// ImageTokens are the tokens of an image call, as the gpt-image models report them.
+type ImageTokens struct{ TextIn, ImageIn, TextOut, ImageOut int }
+
+// ImageTokenCost returns the cost of an image call billed in tokens, as the gpt-image
+// models are. It is 0, false for a model without a price per token of a made image, and for
+// one with a price per image, which stands for all of it.
+func (db *ModelDB) ImageTokenCost(modelID string, used ImageTokens) (float64, bool) {
 	m, ok := db.Get(modelID)
-	if !ok || (m.Pricing.InputPerToken == 0 && m.Pricing.OutputPerImageToken == 0) {
+	if !ok || m.Pricing.OutputPerImageToken <= 0 || m.Pricing.outputPerImageSet || imagePrice(m) > 0 {
 		return 0, false
 	}
-	imageInRate := m.Pricing.InputPerImageToken
-	if imageInRate == 0 {
-		imageInRate = m.Pricing.InputPerToken
-	}
-	outRate := m.Pricing.OutputPerImageToken
-	if outRate == 0 {
-		outRate = m.Pricing.OutputPerToken
-	}
-	return float64(textIn)*m.Pricing.InputPerToken + float64(imageIn)*imageInRate + float64(out)*outRate, true
+	// A rate that the list does not state is that of the other kind of token.
+	imageIn := cmp.Or(m.Pricing.InputPerImageToken, m.Pricing.InputPerToken)
+	textOut := cmp.Or(m.Pricing.OutputPerToken, m.Pricing.OutputPerImageToken)
+	return float64(used.TextIn)*m.Pricing.InputPerToken + float64(used.ImageIn)*imageIn +
+		float64(used.TextOut)*textOut + float64(used.ImageOut)*m.Pricing.OutputPerImageToken, true
 }
 
 // imagePrice is a model's price for one generated image. The table states it

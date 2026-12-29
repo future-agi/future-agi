@@ -174,8 +174,9 @@ def test_group_by_formats_all_top_values_and_other_without_recapping(settings):
         {"time_bucket": ts, "breakdown_value": "other", "value": 25},
     ]
     metric = builder.format_results([(payload["metrics"][0], rows)])["metrics"][0]
-    assert [s["name"] for s in metric["series"]] == ["gold", "other (value)", "other"]
-    assert [s["data"][0]["value"] for s in metric["series"]] == [10, 20, 25]
+    # Ranked largest first; the synthetic Other goes last even when larger.
+    assert [s["name"] for s in metric["series"]] == ["other (value)", "gold", "other"]
+    assert [s["data"][0]["value"] for s in metric["series"]] == [20, 10, 25]
     assert metric["series_truncated"] is False
 
 

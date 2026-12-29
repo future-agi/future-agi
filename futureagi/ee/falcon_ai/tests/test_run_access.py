@@ -1213,7 +1213,7 @@ def test_refused_chat_bills_the_model_stream(gateway_only, organization, workspa
             )
             await consumer._ensure_workspace()
 
-    def price(name, usage):
+    def price(name, usage, at=None):
         return {"total_cost": 0.1 if name == model else 0.01}
 
     with (
@@ -1352,7 +1352,9 @@ def _cluster_analysis_turn(
     async def analyse(**kwargs):
         return await falcon_bridge.run_cluster_rca(
             tool_context=SimpleNamespace(
-                organization=consumer.organization, workspace=consumer.workspace
+                user=consumer.scope["user"],
+                organization=consumer.organization,
+                workspace=consumer.workspace,
             ),
             context_info={
                 "entity_type": "error_cluster",
@@ -1477,6 +1479,12 @@ def test_refused_cluster_analysis_step_skips_dispatch_and_bills_once(
         message.model_dump.return_value = {}
         message.reasoning_content = message.content = None
     with (
+        # The start write gate is covered in test_cluster_rca_write_gate.py;
+        # this test pins the per-step refusal.
+        patch(
+            "ee.agenthub.cluster_rca.falcon_bridge._can_write_cluster",
+            return_value=True,
+        ),
         patch.object(rca, "get_gateway_client"),
         patch.object(rca, "build_project_schema_context", return_value=""),
         patch.object(rca.ClusterAnalysisAgent, "_initial_messages", return_value=[]),
@@ -2022,7 +2030,7 @@ def test_refused_chat_bills_spend_arriving_after_first_text(
                 )
                 await consumer._ensure_workspace()
 
-    def price(name, usage):
+    def price(name, usage, at=None):
         return {"total_cost": 0.1 if name == model else 0.01}
 
     with (

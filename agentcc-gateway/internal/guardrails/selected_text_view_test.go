@@ -126,8 +126,8 @@ func TestSelectedTextViewR4SeparateSelectedProjection(t *testing.T) {
 	rc := keyTestContext("key-a")
 	defer rc.Release()
 	legacy := rc.Request
-	rc.SelectedGuardrailRequest = &models.ChatCompletionRequest{Messages: []models.Message{{Role: "user", Content: json.RawMessage(`"selected"`)}}}
-	if checkInput(rc, false).Request != legacy || selectedCheckInput(rc, false).Request != rc.SelectedGuardrailRequest || !selectedCheckInput(rc, false).InspectionOnly || inspectionPayload(rc, StagePre) != rc.SelectedGuardrailRequest {
+	rc.SetSelectedGuardrailRequest(&models.ChatCompletionRequest{Messages: []models.Message{{Role: "user", Content: json.RawMessage(`"selected"`)}}})
+	if checkInput(rc, false).Request != legacy || selectedCheckInput(rc, false).Request != rc.SelectedGuardrailRequest() || !selectedCheckInput(rc, false).InspectionOnly || inspectionPayload(rc, StagePre) != rc.SelectedGuardrailRequest() {
 		t.Fatal("selected projection changed legacy view or lost receipt binding")
 	}
 }

@@ -7,6 +7,7 @@ import {
   trackWarning,
   trackedAlerts,
 } from "../trackModel";
+import sameCondition from "../../../../../../../api_contracts/topics/alert-same-condition-cases.json";
 
 const scope = {
   projectId: "p1",
@@ -34,6 +35,14 @@ describe("the Track drawer's form", () => {
   it("watches a healthy topic for a drop below its goal", () => {
     const form = trackForm({ now: 0.92, goal: 0.88 });
     expect(form).toMatchObject({ useDrop: true, drop: 88, useUp: false });
+  });
+
+  it("watches a topic doing well under a goal ahead of today for a drop only", () => {
+    const well = trackForm({ now: 0.85, goal: 0.9, behind: false });
+    expect(well).toMatchObject({ useDrop: true, drop: 80, useUp: false });
+    expect(trackWarning(well, 0.85)).toBeNull();
+    const poor = trackForm({ now: 0.85, goal: 0.9, behind: true });
+    expect(poor).toMatchObject({ useDrop: true, drop: 80, useUp: true });
   });
 
   it("without a goal, starts under the rate now, never at it", () => {
@@ -81,16 +90,38 @@ describe("the Track drawer's form", () => {
     const form = trackForm({ now: 0.3, goal: 0.2, higherIsBetter: false });
     expect(form).toMatchObject({ drop: 35, useUp: true, up: 20 });
   });
+
+  // The backend's save_alert test reads the same cases. The drawer reads
+  // one topic's list, so project-wide alerts never reach it, and it manages
+  // only the measure_below and measure_above conditions.
+  const slots = { measure_below: "drop", measure_above: "up" };
+  it.each(
+    sameCondition.cases
+      .filter((c) => c.saved.topic && slots[c.save.kind])
+      .map((c) => [c.name, c]),
+  )(
+    "treats a saved alert as the one a save changes as the backend does: %s",
+    (_name, { saved, save, updates }) => {
+      const alert = {
+        id: "saved",
+        lens: saved.lens,
+        kind: saved.kind,
+        measure: saved.measure,
+      };
+      const existing = trackedAlerts([alert], save.measure);
+      expect(existing[slots[save.kind]]).toBe(updates ? alert : null);
+    },
+  );
 });
 
 describe("what the Track drawer warns", () => {
-  it("says a line already crossed fires at once", () => {
+  it("says that a line is crossed already", () => {
     const form = trackForm({ now: 0.62, goal: 0.88 });
     expect(trackWarning({ ...form, drop: 95 }, 0.62)).toBe(
-      "Fires at once: it is 62% now",
+      "It is past this line already: 62% now",
     );
     expect(trackWarning({ ...form, drop: 20 }, 0.3, false)).toBe(
-      "Fires at once: it is 30% now",
+      "It is past this line already: 30% now",
     );
   });
 

@@ -214,14 +214,7 @@ SubmitterEmail.propTypes = { email: PropTypes.string.isRequired };
 
 // Who sent this version, when, through which source, and which checker
 // version judged it: the audit line a reviewer signs off against.
-function ReviewHeader({
-  row,
-  refText,
-  stalled,
-  tier,
-  meEmail,
-  onRefused,
-}) {
+function ReviewHeader({ row, refText, stalled, tier, meEmail, onRefused }) {
   const manifest = row.manifest || {};
   const checker = row.report?.checker?.version;
   return (
@@ -595,11 +588,7 @@ export default function HubReviewPage() {
           onChange={(_, next) => setTab(next)}
           aria-labelledby={detailsTitleId}
           {...TAB_ROW_PROPS}
-          sx={{
-            borderBottom: "1px solid",
-            borderColor: "divider",
-            ...TAB_ROW_SCROLL_SX,
-          }}
+          sx={TAB_ROW_SCROLL_SX}
         >
           {TABS.map(([value, label]) => (
             <Tab

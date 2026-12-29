@@ -32,6 +32,10 @@ _DEFAULTS = {
 }
 _SETTINGS = {FAST: "INSIGHTS_FAST_MODEL", THINKING: "INSIGHTS_THINKING_MODEL"}
 _TIMEOUT = 180
+# Room on top of what an answer takes, for a model that thinks before it
+# writes one: its thinking counts against the cap, and a reply cut short is
+# paid for and lost. Room that is not used costs nothing.
+THINKING_TOKENS = 2000
 
 
 # The model gateway or provider refused the call itself (unknown model, refused
@@ -334,20 +338,28 @@ def usage_cost(
 
 
 def parse_json(raw: str):
-    """The first JSON object or array in a model reply, tolerating fences."""
+    """The first JSON object or array in a model reply, tolerating fences and
+    stray closing brackets after it. Anything else after it is refused: the
+    model may have closed the object early and gone on, and what it wrote
+    first would be only part of the answer."""
     text = (raw or "").strip()
-    if text.startswith("```"):
-        text = re.sub(r"^```[a-zA-Z]*\n?", "", text)
-        text = text.rstrip("`").strip()
-    starts = [i for i in (text.find("{"), text.find("[")) if i != -1]
-    if not starts:
+    fence = None
+    if not text.startswith(("{", "[")):
+        # A fence around the answer comes before any bracket or starts a line.
+        # One quoted inside a JSON string does neither: its line breaks are
+        # escaped there.
+        fence = re.search(r"\A[^{\[]*?```|^[ \t]*```", text, re.MULTILINE)
+    opening = re.compile(r"[{\[]").search(text, fence.end() if fence else 0)
+    if opening is None:
         raise ValueError("no JSON in reply")
-    start = min(starts)
-    closer = "}" if text[start] == "{" else "]"
-    end = text.rfind(closer)
-    if end <= start:
-        raise ValueError("unterminated JSON in reply")
-    return json.loads(text[start : end + 1])
+    value, stop = json.JSONDecoder().raw_decode(text, opening.start())
+    trailing = text[stop:]
+    if fence:
+        # Prose may follow the closing fence.
+        trailing = trailing.partition("```")[0]
+    if trailing.strip(" \t\r\n]}"):
+        raise ValueError("unexpected trailing output in reply")
+    return value
 
 
 def _managed(model: str) -> bool:

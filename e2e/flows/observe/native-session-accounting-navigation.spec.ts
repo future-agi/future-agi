@@ -94,14 +94,17 @@ test(
         const drawer = page
           .locator('.MuiDrawer-paper:visible')
           .filter({ has: page.getByRole('tablist', { name: 'session drawer tabs' }) });
-        await expect(drawer.getByRole('tab', { name: 'Session History', exact: true })).toBeVisible({
+        await expect(drawer.getByRole('tab', { name: 'Conversation', exact: true })).toBeVisible({
           timeout: UI_READY,
         });
         await shot(page, testInfo, 'sessions-multi-turn');
-        expect(
-          await drawer.getByText('Observed Cost: $1.20', { exact: true }).isVisible(),
+        await expect(
+          drawer.getByTestId('session-facts').getByText('$1.20 observed', { exact: true }),
           'known two-turn session cost must be $1.20',
-        ).toBe(true);
+        ).toBeVisible({ timeout: UI_READY });
+        await expect(drawer.getByTestId('session-facts').getByText('2 turns', { exact: true })).toBeVisible({
+          timeout: UI_READY,
+        });
         const trace = page.waitForResponse(
           (r) => new URL(r.url()).pathname === `/tracer/trace/${multi[0].traceId}/` && r.request().method() === 'GET',
           { timeout: UI_READY },
@@ -167,10 +170,22 @@ test(
           const drawer = page
             .locator('.MuiDrawer-paper:visible')
             .filter({ has: page.getByRole('tablist', { name: 'session drawer tabs' }) });
-          // TracesDrawer.jsx deliberately labels null session cost N/A, not $0.
-          await expect(
-            drawer.getByText(`${key.startsWith('copilot') ? 'Observed Cost' : 'Total Cost'}: ${c.cost === null ? 'N/A' : c.display}`, { exact: true }),
-          ).toBeVisible({ timeout: UI_READY });
+          // Of the requests that were seen a cost of 0 is one, and one nobody
+          // knows says so; elsewhere what is not known is left out.
+          const facts = drawer.getByTestId('session-facts');
+          const observed = key.startsWith('copilot');
+          if (c.cost === null) await expect(facts).not.toContainText('$', { timeout: UI_READY });
+          else {
+            // The line keeps two digits that count: $0.05 may stand as $0.050.
+            const line = new RegExp(`^${c.display.replace(/[$.]/g, '\\$&')}0?${observed ? ' observed' : ''}$`);
+            await expect(facts.getByText(line)).toBeVisible({ timeout: UI_READY });
+          }
+          // A session of one trace spells its facts out beside the words.
+          const about = drawer.getByRole('region', { name: 'About this session', exact: true });
+          const costRow = about.getByText(observed ? 'Observed cost' : 'Cost', { exact: true }).locator('..');
+          if (observed || c.cost !== null) {
+            await expect(costRow.locator('dd')).toHaveText(c.cost === null ? 'Unknown' : c.display, { timeout: UI_READY });
+          } else await expect(costRow).toHaveCount(0, { timeout: UI_READY });
           // SessionConversation renders one section per trace, its full ID once,
           // and its own Open trace button.
           const card = drawer.locator(`[data-testid="session-trace"][data-trace-id="${c.traceId}"]`);
@@ -188,7 +203,7 @@ test(
           expect(row.system_metrics.output_tokens).toBe(c.completion.reduce((n, v) => n + v, 0));
           if (c.cost === null) expect(row.system_metrics.total_cost).toBeNull();
           else expect(row.system_metrics.total_cost).toBeCloseTo(c.cost, 8);
-          await expect(drawer.getByText('Total Traces: 1', { exact: true })).toBeVisible({ timeout: UI_READY });
+          await expect(facts.getByText('1 turn', { exact: true })).toBeVisible({ timeout: UI_READY });
 
           await shot(page, testInfo, `${key}-session-drawer`);
         });

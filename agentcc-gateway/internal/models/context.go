@@ -175,11 +175,6 @@ type RequestContext struct {
 	// to recompute omitted settings for the request being answered.
 	ChatRoute ChatRoute
 
-	// ServedPriceTable is the price-table name of the provider instance that
-	// served the request, set by the server where retries and failover can
-	// switch instances; nil when not set.
-	ServedPriceTable *string
-
 	// FallbackModel and fallback admission tracking fields used by pre-plugin
 	// fallback resolution and provider admission.
 	FallbackModel           string
@@ -225,6 +220,11 @@ type RequestContext struct {
 	// that is longer than what the client wrote. nil for a request without an adapter.
 	ToolsAt func(providerID, model string, req *ChatCompletionRequest) *ChatCompletionRequest `json:"-"`
 
+	// MessagesThinkingIntent holds caller thinking/effort intent from a
+	// translated /v1/messages request so each upstream attempt can re-settle
+	// reasoning_effort and the thinking_unsupported drop for its target model.
+	MessagesThinkingIntent MessagesThinkingIntent
+
 	// GuardrailRequest and GuardrailResponse carry the text of a request and
 	// its response, chat-shaped, on the routes that forward the client's own
 	// body: native /v1/messages, /v1/responses and native GenAI. There Request
@@ -233,10 +233,10 @@ type RequestContext struct {
 	GuardrailRequest  *ChatCompletionRequest
 	GuardrailResponse *ChatCompletionResponse
 
-	// SelectedGuardrailRequest is a complete, inspection-only view for selected
-	// key policies. It must not replace legacy org/static inspection views or the
-	// typed request forwarded to the provider (completions, embeddings, speech).
-	SelectedGuardrailRequest *ChatCompletionRequest `json:"-"`
+	// selectedGuardrailRequest is what SelectedGuardrailRequest returns, after it has
+	// run selectedGuardrailWork: what makes the view, then what waits for it.
+	selectedGuardrailRequest *ChatCompletionRequest
+	selectedGuardrailWork    []func()
 	// SelectedGuardrailResponse holds complete native output without expanding
 	// the legacy response used by org/static checks, accounting and observers.
 	SelectedGuardrailResponse *ChatCompletionResponse `json:"-"`
@@ -253,7 +253,8 @@ type RequestContext struct {
 	// working projection and remediation order.
 	GuardrailInspectionOnly bool
 	// Unsupported reasons describe route capabilities, never client content.
-	// Selected-key checks must not treat token IDs or binary output as empty text.
+	// Selected-key checks must not treat token IDs or binary output as empty text. The
+	// one for the input is known after SelectedGuardrailRequest.
 	GuardrailInputUnsupported  string
 	GuardrailOutputUnsupported string
 
@@ -444,6 +445,17 @@ type ResponseHeader struct {
 	Value string
 }
 
+// MessagesThinkingIntent captures caller thinking/effort intent from a
+// translated /v1/messages request for per-attempt re-settlement.
+type MessagesThinkingIntent struct {
+	Active               bool
+	AskedLow             bool
+	SentThinking         bool
+	NonGemini3Level      string
+	FirstHadThinkingDrop bool
+	DirectOffModel       string
+}
+
 type RequestFlags struct {
 	// AdmissionDryRun is server-owned and never serialized as request data.
 	AdmissionDryRun *AdmissionDryRun `json:"-"`
@@ -492,6 +504,12 @@ type RequestFlags struct {
 	// Its request-log row records the refusal and carries no request or
 	// response body.
 	RouteRefused bool
+	// KeyAuthenticated is set by the auth plugin once the request's key is
+	// known to be a live key (found, not revoked, not expired, active) and
+	// its identity is written to Metadata, before the key's own policy
+	// checks (allowed_models, allowed_ips, allowed_providers). A refusal
+	// with it set is a policy refusal of a known key, not a failed login.
+	KeyAuthenticated bool
 	// AnswerReaders is which output checks will read the request's answer,
 	// set by the guardrail plugin before the provider call. When it is not
 	// zero, a handler that would otherwise give the post-plugins only the
@@ -618,6 +636,65 @@ func (rc *RequestContext) MarkAnswerUnavailable(reason string) {
 	rc.Metadata["answer_unavailable"] = reason
 }
 
+// KeyHasNoPolicy reports whether it is certain that no guardrail policy names the
+// request's key, so that nothing reads an inspection receipt and none has to be made.
+// It answers from the snapshot that the request holds and keeps for its whole life
+// (GuardrailSnapshot), and takes none itself. Without a complete one of the
+// organization that the key was authenticated for, it is not certain.
+func (rc *RequestContext) KeyHasNoPolicy() bool {
+	held, ok := rc.GuardrailSnapshot.(interface {
+		HasNoKeyPolicy(orgID, keyID string) bool
+	})
+	orgID, keyID := rc.Inspection.Principal()
+	return ok && held.HasNoKeyPolicy(orgID, keyID)
+}
+
+// SelectedGuardrailRequest is a complete, inspection-only view for selected key
+// policies, or nil. It must not replace the inspection views of an organization's checks
+// and the config file's rules, or the typed request forwarded to the provider
+// (completions, embeddings, speech). The first call makes the view, on a route that
+// leaves that to its first reader (MakeSelectedGuardrailRequest). So that call is on the
+// request's goroutine only.
+func (rc *RequestContext) SelectedGuardrailRequest() *ChatCompletionRequest {
+	if work := rc.selectedGuardrailWork; len(work) > 0 {
+		rc.selectedGuardrailWork = nil // work may read the view too
+		for _, run := range work {
+			run()
+		}
+	}
+	return rc.selectedGuardrailRequest
+}
+
+// SetSelectedGuardrailRequest sets what SelectedGuardrailRequest returns.
+func (rc *RequestContext) SetSelectedGuardrailRequest(req *ChatCompletionRequest) {
+	rc.selectedGuardrailRequest = req
+}
+
+// MakeSelectedGuardrailRequest leaves the view to its first reader: set runs then, once,
+// and calls SetSelectedGuardrailRequest, or says in GuardrailInputUnsupported why there
+// is no view.
+func (rc *RequestContext) MakeSelectedGuardrailRequest(set func()) {
+	rc.selectedGuardrailWork = append(rc.selectedGuardrailWork, set)
+}
+
+// AfterSelectedGuardrailRequest runs f, which reads or replaces the view: at once, or
+// right after the view is made when that is left to its first reader. f never runs when
+// nothing reads the view.
+func (rc *RequestContext) AfterSelectedGuardrailRequest(f func()) {
+	if len(rc.selectedGuardrailWork) == 0 {
+		f()
+		return
+	}
+	rc.selectedGuardrailWork = append(rc.selectedGuardrailWork, f)
+}
+
+// EndSelectedGuardrailRequest ends the wait for a first reader: the request has passed
+// its checks and goes to the provider. A view that nothing has read is not made any more,
+// and what it would be made from is not kept during the call.
+func (rc *RequestContext) EndSelectedGuardrailRequest() {
+	rc.selectedGuardrailWork = nil
+}
+
 // WithheldAnswerError is the error a post-plugin recorded when it withheld
 // the answer (a guardrail's post-stage block drops rc.Response and records
 // its 403 content_blocked on rc), or nil when no answer was withheld. Call it
@@ -685,7 +762,6 @@ func (rc *RequestContext) Release() {
 	rc.RulesRead = ""
 	rc.SecondModelRefusal = nil
 	rc.ChatRoute = ""
-	rc.ServedPriceTable = nil
 	rc.FallbackModel = ""
 	rc.FallbackCandidates = nil
 	rc.FallbackRefusal = nil
@@ -701,9 +777,11 @@ func (rc *RequestContext) Release() {
 	rc.TranslationDrops = nil
 	rc.Sent, rc.FailedForms, rc.FormTimedOut = nil, nil, false
 	rc.FormAt, rc.HeldWithout, rc.ToolsAt = nil, nil, nil
+	rc.MessagesThinkingIntent = MessagesThinkingIntent{}
 	rc.GuardrailRequest = nil
 	rc.GuardrailResponse = nil
-	rc.SelectedGuardrailRequest = nil
+	rc.selectedGuardrailRequest = nil
+	rc.selectedGuardrailWork = nil
 	rc.SelectedGuardrailResponse = nil
 	rc.Inspection = nil
 	rc.asked = askedFields{}
@@ -928,6 +1006,7 @@ func (rc *RequestContext) CloneRequest() *RequestContext {
 		cp.InternalService = &identity
 	}
 	cp.EndpointType = rc.EndpointType
+	cp.MessagesThinkingIntent = rc.MessagesThinkingIntent
 	if rc.OrgModelMap != nil {
 		cp.OrgModelMap = make(map[string]string, len(rc.OrgModelMap))
 		for k, v := range rc.OrgModelMap {
@@ -999,6 +1078,9 @@ func (rc *RequestContext) AddError(err error) {
 // RecordTiming records a named duration. Thread-safe for parallel post-plugins.
 func (rc *RequestContext) RecordTiming(name string, d time.Duration) {
 	rc.mu.Lock()
+	if rc.Timings == nil {
+		rc.Timings = make(map[string]time.Duration)
+	}
 	rc.Timings[name] = d
 	rc.mu.Unlock()
 }
@@ -1060,6 +1142,9 @@ func (rc *RequestContext) AsAsked(check func()) {
 // SetMetadata sets a metadata key. Thread-safe for parallel post-plugins.
 func (rc *RequestContext) SetMetadata(key, value string) {
 	rc.mu.Lock()
+	if rc.Metadata == nil {
+		rc.Metadata = make(map[string]string)
+	}
 	rc.Metadata[key] = value
 	rc.mu.Unlock()
 }

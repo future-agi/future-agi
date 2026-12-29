@@ -1389,7 +1389,7 @@ _FACET_IDS = {
 
 
 @pytest.mark.parametrize("row_type", ["traces", "sessions", "spans"])
-@pytest.mark.parametrize("cut", ["whole", "mid_code_point", "short"])
+@pytest.mark.parametrize("cut", ["whole", "ends_on_non_ascii", "short"])
 def test_instant_eval_row_excerpt_items_v1_equals_inline(
     ch, monkeypatch, cut, row_type
 ):
@@ -1398,8 +1398,8 @@ def test_instant_eval_row_excerpt_items_v1_equals_inline(
 
     limit = {
         "whole": 6000,
-        # Inside the two bytes of "é" in CONV3.
-        "mid_code_point": len(CONV3[0][: CONV3[0].index("é")].encode("utf-8")) + 1,
+        # Ends on the "é" of CONV3; a byte cut would split it.
+        "ends_on_non_ascii": CONV3[0].index("é") + 1,
         "short": 20,
     }[cut]
     monkeypatch.setattr(instant_eval_rows, "_RAW_INPUT_CHARS", limit)
@@ -1408,12 +1408,12 @@ def test_instant_eval_row_excerpt_items_v1_equals_inline(
     seen = {}
     for project, state in _each(ch):
         with pinned_read_state(state):
-            sql = instant_eval_rows._facet_sql(row_type).format(window=window)
+            sql = instant_eval_rows._facet_sql(row_type).format(window=window, hours="")
             rows = ch.analytics.execute_ch_query(
                 sql,
                 {
                     "pid": project,
-                    "ids": _FACET_IDS[row_type],
+                    "ids": list(_FACET_IDS[row_type]),
                     "raw": limit,
                     **window_params,
                 },
@@ -1429,8 +1429,9 @@ def test_instant_eval_row_excerpt_items_v1_equals_inline(
     assert seen[COMPACT], "the facet read returned no rows"
     if row_type == "traces":
         raw_t3 = seen[COMPACT][T3][0]
-        if cut == "mid_code_point":
-            assert isinstance(raw_t3, bytes) or "é" not in str(raw_t3)
+        if cut == "ends_on_non_ascii":
+            assert isinstance(raw_t3, str) and raw_t3.endswith("é")
+            assert "\ufffd" not in raw_t3
         if cut == "whole":
             assert raw_t3 == CONV3[0]
 
@@ -1442,12 +1443,12 @@ def _instant_eval_excerpt_rows(ch, monkeypatch, project, row_type, state):
 
     monkeypatch.setattr(query_service, "V2AnalyticsQueryService", lambda: ch.analytics)
     window, window_params = instant_eval_rows._facet_window(None, None)
-    sql = instant_eval_rows._facet_sql(row_type, state).format(window=window)
+    sql = instant_eval_rows._facet_sql(row_type, state).format(window=window, hours="")
     return ch.analytics.execute_ch_query(
         sql,
         {
             "pid": project,
-            "ids": _FACET_IDS[row_type],
+            "ids": list(_FACET_IDS[row_type]),
             "raw": instant_eval_rows._RAW_INPUT_CHARS,
             **window_params,
         },
@@ -1687,8 +1688,8 @@ def test_flag_off_surfaces_execute_without_040(pre040, monkeypatch):
         window, window_params = instant_eval_rows._facet_window(None, None)
         for row_type in ("sessions", "traces", "spans"):
             run(
-                instant_eval_rows._facet_sql(row_type).format(window=window),
-                {"pid": INLINE, "ids": (T1,), "raw": 6000, **window_params},
+                instant_eval_rows._facet_sql(row_type).format(window=window, hours=""),
+                {"pid": INLINE, "ids": [T1], "raw": 6000, **window_params},
             )
         cluster_rca_spans.search_spans_in_traces(INLINE, [T1], "needle")
         cluster_rca_spans.search_trace_ids(INLINE, [T1], "needle")

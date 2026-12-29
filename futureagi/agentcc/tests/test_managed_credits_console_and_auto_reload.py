@@ -612,3 +612,30 @@ def test_settings_api_carries_default_own_level_and_off():
 
     back = put(low_balance_threshold_usd=None, low_balance_alert_enabled=True)
     assert shown(back) == (None, Decimal(8), True)
+
+
+@pytest.mark.django_db
+def test_summary_reflects_current_month_developer_usage(monkeypatch):
+    org, _, _ = _make_org_user("month-bal", Level.OWNER)
+    ledger = managed_credits._ledger()
+    ledger.grant(
+        org,
+        10_000_000,
+        idempotency_key="signup:month-bal",
+        actor=None,
+        note="test",
+    )
+    monkeypatch.setattr(
+        managed_credits, "_gateway_account", lambda _org: (None, "unreachable")
+    )
+    monkeypatch.setattr(managed_credits, "_balance_exhausted", lambda _org: False)
+    monkeypatch.setattr(
+        managed_credits,
+        "wallet_after_current_month",
+        lambda _org, _micros, *, frozen=False: (0, True),
+    )
+
+    summary = managed_credits.credit_summary(ledger, org)
+
+    assert summary["available_usd"] == Decimal("0.000000")
+    assert summary["balance_exhausted"] is True

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import copy
-from collections.abc import Callable, Iterable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from itertools import count
@@ -434,7 +434,7 @@ def pinned_suite_subquery(test_execution_id: Any) -> Subquery:
     )
 
 
-def _pinned_suites(calls: list[CallExecution]) -> dict[UUID, UUID]:
+def _pinned_suites(calls: Sequence[CallExecution]) -> dict[UUID, UUID]:
     """The suite version each call's run was pinned to, by test execution."""
     execution_ids = {call.test_execution_id for call in calls if call.test_execution_id}
     if not execution_ids:
@@ -475,7 +475,7 @@ def as_member(row: HostedHarnessScenario, content: Any) -> HostedHarnessScenario
 
 
 def _as_pinned(
-    calls: list[CallExecution],
+    calls: Sequence[CallExecution],
     resolved: dict[UUID, HostedHarnessScenario | None],
     suites: dict[UUID, UUID],
     source_keys: dict[UUID, str | None],
@@ -513,7 +513,7 @@ def _as_pinned(
 
 
 def pinned_scenarios(
-    calls: list[CallExecution],
+    calls: Sequence[CallExecution],
     resolved: dict[UUID, HostedHarnessScenario | None],
     source_keys: dict[UUID, str | None],
 ) -> dict[UUID, HostedHarnessScenario | None]:

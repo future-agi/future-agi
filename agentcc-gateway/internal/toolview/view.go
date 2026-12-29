@@ -112,6 +112,15 @@ func (r *NativeRequest) Body() []byte {
 	}
 	return bytes.Clone(r.view.Body())
 }
+
+// SharedBody is Body without the copy, for a reader that changes none of its bytes. A
+// rewrite puts another body in its place and leaves this one as it is.
+func (r *NativeRequest) SharedBody() []byte {
+	if r == nil || r.view == nil {
+		return nil
+	}
+	return r.view.Body()
+}
 func (r *NativeRequest) ChatRequest(ctx context.Context) (*models.ChatCompletionRequest, string) {
 	if r == nil || r.view == nil {
 		return nil, errNative.Error()

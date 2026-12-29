@@ -42,18 +42,19 @@ const upstreamCost = 0.007
 type recordingUpstream struct {
 	*httptest.Server
 	// costs, when set, answers the lookups of what a call cost.
-	costs         atomic.Pointer[http.HandlerFunc]
-	mu            sync.Mutex
-	models        []string
-	auths         []string
-	providerPrefs []json.RawMessage
-	modalities    [][]string
-	maxTokens     []int        // the output limit each call carried, 0 for none
-	body          string       // of the last call, as sent
-	status        atomic.Int32 // non-zero: reply with this status
-	failFor       sync.Map     // model → status to reply with for that model
-	noUsage       atomic.Bool  // streams end without a usage chunk
-	reportedCost  atomic.Pointer[float64]
+	costs            atomic.Pointer[http.HandlerFunc]
+	mu               sync.Mutex
+	models           []string
+	auths            []string
+	providerPrefs    []json.RawMessage
+	modalities       [][]string
+	maxTokens        []int // the output limit each call carried, 0 for none
+	reasoningEfforts []json.RawMessage
+	body             string       // of the last call, as sent
+	status           atomic.Int32 // non-zero: reply with this status
+	failFor          sync.Map     // model → status to reply with for that model
+	noUsage          atomic.Bool  // streams end without a usage chunk
+	reportedCost     atomic.Pointer[float64]
 	// stream, when set, is the script a streaming chat request is answered
 	// with, in place of the default chunks.
 	stream atomic.Pointer[streamScript]
@@ -111,6 +112,7 @@ func startRecordingUpstream(t *testing.T) *recordingUpstream {
 		u.providerPrefs = append(u.providerPrefs, req.Extra["provider"])
 		u.modalities = append(u.modalities, req.Modalities)
 		u.maxTokens = append(u.maxTokens, billing.OutputCap(&req, 0))
+		u.reasoningEfforts = append(u.reasoningEfforts, append(json.RawMessage(nil), req.Extra["reasoning_effort"]...))
 		u.mu.Unlock()
 		if s, ok := u.failFor.Load(req.Model); ok {
 			w.WriteHeader(s.(int))

@@ -23,7 +23,7 @@ answered "All" at a multiple of the sum of its own filtered parts; see
 
 import math
 import re
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from typing import Any, Literal, TypedDict
 
@@ -42,6 +42,68 @@ from tracer.services.clickhouse.query_builders.hourly_aggregate_states import (
 from tracer.services.clickhouse.query_builders.trace_usage import usage_coverage_sql
 
 _SAFE_CLUSTER_NAME_RE = re.compile(r"\A[A-Za-z0-9_-]+\Z")
+_IS_TRACE_ROOT = "(parent_span_id IS NULL OR parent_span_id = '')"
+
+
+@dataclass(frozen=True)
+class _DerivedAttributeMetricSpec:
+    row_alias: str
+    output_column: str
+    sum_column: str
+    count_column: str
+
+
+_DERIVED_ATTRIBUTE_METRICS: dict[str, _DerivedAttributeMetricSpec] = {
+    "time_to_first_token": _DerivedAttributeMetricSpec(
+        row_alias="graph_time_to_first_token",
+        output_column="avg_time_to_first_token",
+        sum_column="time_to_first_token_sum",
+        count_column="time_to_first_token_count",
+    ),
+    "agent_talk_percentage": _DerivedAttributeMetricSpec(
+        row_alias="graph_agent_talk_percentage",
+        output_column="avg_agent_talk_percentage",
+        sum_column="agent_talk_percentage_sum",
+        count_column="agent_talk_percentage_count",
+    ),
+}
+
+DERIVED_ATTRIBUTE_METRIC_OUTPUT_COLUMNS: dict[str, str] = {
+    metric_id: spec.output_column
+    for metric_id, spec in _DERIVED_ATTRIBUTE_METRICS.items()
+}
+
+DERIVED_ATTRIBUTE_METRIC_ADDITIVE_COLUMNS: dict[str, tuple[str, str, str]] = {
+    metric_id: (spec.sum_column, spec.count_column, spec.output_column)
+    for metric_id, spec in _DERIVED_ATTRIBUTE_METRICS.items()
+}
+
+
+def _derived_attribute_metric_sql(metric_id: str) -> str:
+    """Return the V2 ClickHouse Nullable(Float64) expression for one derived metric."""
+    from tracer.services.clickhouse.v2.query_builders.filters import (
+        rewrite_v1_sql_to_v2,
+    )
+
+    if metric_id == "time_to_first_token":
+        from tracer.services.clickhouse.query_builders.ttft import (
+            TTFT_FILTER_EXPRESSION,
+        )
+
+        expression = rewrite_v1_sql_to_v2(TTFT_FILTER_EXPRESSION)
+        return f"if(isFinite({expression}), {expression}, null)"
+    if metric_id == "agent_talk_percentage":
+        from tracer.services.clickhouse.query_builders.filters import (
+            ClickHouseFilterBuilder,
+        )
+
+        expression = rewrite_v1_sql_to_v2(
+            ClickHouseFilterBuilder.VOICE_PUBLIC_ROOT_SYSTEM_METRIC_EXPRS[
+                "agent_talk_percentage"
+            ]
+        )
+        return f"if(isFinite({expression}), {expression}, null)"
+    raise ValueError(f"Unsupported derived attribute metric: {metric_id}")
 
 
 class GraphCostCoverage(TypedDict):
@@ -204,6 +266,7 @@ class TimeSeriesQueryBuilder(BaseQueryBuilder):
         raw_trace_candidate_predicate: str = "",
         raw_trace_candidate_params: dict[str, Any] | None = None,
         split_by: str | None = None,
+        metric_id: str | None = None,
         **kwargs: Any,
     ) -> None:
         super().__init__(project_id, **kwargs)
@@ -211,6 +274,14 @@ class TimeSeriesQueryBuilder(BaseQueryBuilder):
         if split_by not in {None, "skill_version"}:
             raise ValueError("Unsupported graph split_by")
         self.split_by = split_by
+        self.metric_id = (
+            str(metric_id).strip().lower() if metric_id not in (None, "") else None
+        )
+        self._derived_metric = (
+            _DERIVED_ATTRIBUTE_METRICS.get(self.metric_id)
+            if self.metric_id is not None
+            else None
+        )
         self.interval = interval
         self.system_metric_filters = system_metric_filters or {}
         self.exact_snapshot = bool(exact_snapshot)
@@ -461,6 +532,8 @@ class TimeSeriesQueryBuilder(BaseQueryBuilder):
         self,
         rows: list[tuple] | list[dict[str, Any]],
         columns: list[str],
+        *,
+        gaps: bool = False,
     ) -> dict[str, Any]:
         """Post-process raw ClickHouse rows into the standard response dict.
 
@@ -470,6 +543,8 @@ class TimeSeriesQueryBuilder(BaseQueryBuilder):
         Args:
             rows: Rows returned by ClickHouse.
             columns: Column name list.
+            gaps: Give the averages no value where a bucket holds nothing, as
+                the Observe charts draw them, instead of 0.
 
         Returns:
             Dict with keys ``latency``, ``tokens``, ``cost``, ``traffic``.
@@ -575,7 +650,16 @@ class TimeSeriesQueryBuilder(BaseQueryBuilder):
                 return r.get(key, default)
             return r[idx] if len(r) > idx else default
 
-        # Zero-fill missing buckets for each metric
+        def _optional_metric(row, key):
+            if isinstance(row, dict):
+                return row.get(key)
+            if key in columns:
+                index = columns.index(key)
+                return row[index] if index < len(row) else None
+            return None
+
+        # Fill missing buckets for each metric
+        of_nothing = None if gaps else 0
         latency_data = self.format_time_series(
             rows=[(_get(r, "time_bucket", 0), _get(r, "avg_latency", 1)) for r in rows],
             columns=["time_bucket", "value", "latency"],
@@ -583,6 +667,7 @@ class TimeSeriesQueryBuilder(BaseQueryBuilder):
             start_date=self.start_date,
             end_date=self.end_date,
             value_keys=["value", "latency"],
+            fill=of_nothing,
         )
         tokens_data = self.format_time_series(
             rows=[
@@ -601,6 +686,7 @@ class TimeSeriesQueryBuilder(BaseQueryBuilder):
             start_date=self.start_date,
             end_date=self.end_date,
             value_keys=["value", "cost"],
+            fill=of_nothing,
         )
         traffic_data = self.format_time_series(
             rows=[
@@ -642,6 +728,37 @@ class TimeSeriesQueryBuilder(BaseQueryBuilder):
             start_date=self.start_date,
             end_date=self.end_date,
             value_keys=["value"],
+            fill=of_nothing,
+        )
+        time_to_first_token_data = self.format_time_series(
+            rows=[
+                (
+                    _get(r, "time_bucket", 0),
+                    _optional_metric(r, "avg_time_to_first_token"),
+                )
+                for r in rows
+            ],
+            columns=["time_bucket", "value"],
+            interval=self.interval,
+            start_date=self.start_date,
+            end_date=self.end_date,
+            value_keys=["value"],
+            fill=None,
+        )
+        agent_talk_percentage_data = self.format_time_series(
+            rows=[
+                (
+                    _get(r, "time_bucket", 0),
+                    _optional_metric(r, "avg_agent_talk_percentage"),
+                )
+                for r in rows
+            ],
+            columns=["time_bucket", "value"],
+            interval=self.interval,
+            start_date=self.start_date,
+            end_date=self.end_date,
+            value_keys=["value"],
+            fill=None,
         )
 
         coverage = graph_cost_coverage_series(
@@ -669,6 +786,8 @@ class TimeSeriesQueryBuilder(BaseQueryBuilder):
             "output_tokens": completion_tokens_data,
             "total_tokens": tokens_data,
             "error_rate": error_rate_data,
+            "time_to_first_token": time_to_first_token_data,
+            "agent_talk_percentage": agent_talk_percentage_data,
         }
 
     # ------------------------------------------------------------------
@@ -735,6 +854,12 @@ class TimeSeriesQueryBuilder(BaseQueryBuilder):
     def _build_raw_query(self, extra_where: str) -> tuple[str, dict[str, Any]]:
         """Build a query against the raw ``spans`` table with filters applied."""
         bucket_fn = self.time_bucket_expr(self.interval)
+        derived_select = ""
+        if self._derived_metric is not None and self.metric_id is not None:
+            derived_select = (
+                f",\n            avg({_derived_attribute_metric_sql(self.metric_id)})"
+                f" AS {self._derived_metric.output_column}"
+            )
 
         query = f"""
         SELECT
@@ -746,7 +871,7 @@ class TimeSeriesQueryBuilder(BaseQueryBuilder):
             sum(prompt_tokens) AS prompt_tokens,
             sum(completion_tokens) AS completion_tokens,
             countIf(status = 'ERROR') * 100.0 / greatest(count(), 1)
-                AS error_rate
+                AS error_rate{derived_select}
         FROM {self.RAW_TABLE}
         {self.project_where()}
           AND start_time >= %(start_date)s
@@ -877,6 +1002,9 @@ class TimeSeriesQueryBuilder(BaseQueryBuilder):
         if with_version:
             scalar_expressions.append("_version")
             scalar_aliases.append("_version")
+        if self._derived_metric is not None and self.metric_id is not None:
+            scalar_expressions.append(_derived_attribute_metric_sql(self.metric_id))
+            scalar_aliases.append(self._derived_metric.row_alias)
         for index, predicate in enumerate(row_predicates):
             scalar_expressions.append(f"toUInt8(ifNull(({predicate}), 0))")
             scalar_aliases.append(f"graph_row_match_{index}")
@@ -991,8 +1119,15 @@ class TimeSeriesQueryBuilder(BaseQueryBuilder):
             "status",
         ]
         scalar_columns.append(f"{graph_cost_flags_sql()} AS graph_cost_flags")
+        if self.observe_type == "trace":
+            scalar_columns.append("parent_span_id")
         if with_version:
             scalar_columns.append("_version")
+        if self._derived_metric is not None and self.metric_id is not None:
+            scalar_columns.append(
+                f"{_derived_attribute_metric_sql(self.metric_id)}"
+                f" AS {self._derived_metric.row_alias}"
+            )
         scalar_columns.extend(
             f"toUInt8(ifNull(({predicate}), 0)) AS graph_row_match_{index}"
             for index, predicate in enumerate(row_predicates)
@@ -1186,6 +1321,18 @@ class TimeSeriesQueryBuilder(BaseQueryBuilder):
             candidate_trace_ids_param="graph_candidate_trace_ids",
         )
         bucket_fn = self.time_bucket_expr(self.interval)
+        derived_select = ""
+        if self._derived_metric is not None:
+            derived_column = self._derived_metric.row_alias
+            derived_select = (
+                f",\n            sumIf("
+                f"ifNull({derived_column}, 0.0), "
+                f"({contribution_condition}) AND isNotNull({derived_column})"
+                f") AS {self._derived_metric.sum_column}"
+                f",\n            countIf("
+                f"({contribution_condition}) AND isNotNull({derived_column})"
+                f") AS {self._derived_metric.count_column}"
+            )
         query = f"""
         SELECT
             {bucket_fn}(start_time) AS time_bucket,
@@ -1207,7 +1354,7 @@ class TimeSeriesQueryBuilder(BaseQueryBuilder):
             countIf(
                 ({contribution_condition})
                 AND upper(status) IN ('ERROR', 'ERRORED', 'FAILED')
-            ) AS error_count
+            ) AS error_count{derived_select}
         FROM {latest_source}
         GROUP BY time_bucket
         ORDER BY time_bucket
@@ -1288,18 +1435,14 @@ class TimeSeriesQueryBuilder(BaseQueryBuilder):
         contribution_condition = " AND ".join(
             f"({predicate})" for predicate in contribution_terms
         )
+        from tracer.services.clickhouse.query_builders.exact_graph_predicates import (
+            match_condition_terms,
+        )
+
         row_filter = " AND ".join(
-            (
-                f"graph_row_match_{group[0][0]} = {1 if group[0][1] else 0}"
-                if len(group) == 1
-                else "("
-                + " OR ".join(
-                    f"graph_row_match_{index} = {1 if required else 0}"
-                    for index, required in group
-                )
-                + ")"
+            match_condition_terms(
+                exact_filter_plan.match_condition_groups, "graph_row_match_"
             )
-            for group in exact_filter_plan.match_condition_groups
         )
         filters = [contribution_condition]
         if row_filter:
@@ -1342,6 +1485,16 @@ class TimeSeriesQueryBuilder(BaseQueryBuilder):
             candidate_partition=True,
         )
         bucket_fn = self.time_bucket_expr(self.interval)
+        derived_select = ""
+        if self._derived_metric is not None:
+            derived_column = self._derived_metric.row_alias
+            derived_select = (
+                f",\n            sumIf("
+                f"ifNull({derived_column}, 0.0), isNotNull({derived_column})"
+                f") AS {self._derived_metric.sum_column}"
+                f",\n            countIf(isNotNull({derived_column}))"
+                f" AS {self._derived_metric.count_column}"
+            )
         query = f"""
         SELECT
             {bucket_fn}(start_time) AS time_bucket,
@@ -1355,7 +1508,7 @@ class TimeSeriesQueryBuilder(BaseQueryBuilder):
             sum(toInt64(prompt_tokens)) AS prompt_tokens,
             sum(toInt64(completion_tokens)) AS completion_tokens,
             countIf(upper(status) IN ('ERROR', 'ERRORED', 'FAILED'))
-                AS error_count
+                AS error_count{derived_select}
         FROM {latest_source}
         WHERE {exact_row_filter}
         GROUP BY time_bucket
@@ -1441,18 +1594,12 @@ class TimeSeriesQueryBuilder(BaseQueryBuilder):
                 f"AS graph_match_{index}"
                 for index in range(len(row_predicates))
             )
+            from tracer.services.clickhouse.query_builders.exact_graph_predicates import (
+                match_condition_terms,
+            )
+
             match_having = "\n              AND ".join(
-                (
-                    f"graph_match_{group[0][0]} = {1 if group[0][1] else 0}"
-                    if len(group) == 1
-                    else "("
-                    + " OR ".join(
-                        f"graph_match_{index} = {1 if required else 0}"
-                        for index, required in group
-                    )
-                    + ")"
-                )
-                for group in match_condition_groups
+                match_condition_terms(match_condition_groups, "graph_match_")
             )
             sentinel_bucket = (
                 f"{bucket_fn}(toDateTime64('1970-01-01 00:00:00', 6, 'UTC'))"
@@ -1480,16 +1627,66 @@ class TimeSeriesQueryBuilder(BaseQueryBuilder):
 
             if root_contribution:
                 row_count = f"toUInt64(countIf({contribution_condition}) > 0)"
+                # The population is one root per trace already.
+                trace_count = row_count
                 error_count = (
                     f"toUInt64(upper({contributed('status')})"
                     " IN ('ERROR', 'ERRORED', 'FAILED'))"
                 )
             else:
                 row_count = f"countIf({contribution_condition})"
+                # The averages divide by spans; the bars count the traces that
+                # began in the bucket, as the Traffic chart does.
+                trace_count = (
+                    f"toUInt64(countIf(({contribution_condition})"
+                    f" AND {_IS_TRACE_ROOT}) > 0)"
+                )
                 error_count = f"""countIf(
                             ({contribution_condition})
                             AND upper(status) IN ('ERROR', 'ERRORED', 'FAILED')
                         )"""
+            derived_bucket_tuple_fields = ""
+            derived_stage1_columns = ""
+            derived_outer_select = ""
+            if self._derived_metric is not None:
+                derived_column = self._derived_metric.row_alias
+                if root_contribution:
+                    # Wrap nullable value in a tuple so argMaxIf never falls
+                    # back to an older non-null version when the newest cleared it.
+                    latest_derived = (
+                        f"if(countIf({contribution_condition}) > 0, "
+                        f"tupleElement(argMaxIf(tuple({derived_column}), "
+                        f"_version, {contribution_condition}), 1), "
+                        f"CAST(NULL AS Nullable(Float64)))"
+                    )
+                    derived_stage1_columns = (
+                        f",\n                        ifNull({latest_derived}, 0.0)"
+                        f" AS graph_derived_sum"
+                        f",\n                        toUInt64(isNotNull({latest_derived}))"
+                        f" AS graph_derived_count"
+                    )
+                else:
+                    derived_stage1_columns = (
+                        f",\n                        sumIf("
+                        f"ifNull({derived_column}, 0.0), "
+                        f"({contribution_condition}) AND isNotNull({derived_column})"
+                        f") AS graph_derived_sum"
+                        f",\n                        countIf("
+                        f"({contribution_condition}) AND isNotNull({derived_column})"
+                        f") AS graph_derived_count"
+                    )
+                derived_bucket_tuple_fields = (
+                    ",\n                            graph_derived_sum"
+                    ",\n                            graph_derived_count"
+                )
+                derived_outer_select = (
+                    ",\n            if("
+                    "\n                sum(tupleElement(graph_output_bucket, 14)) > 0,"
+                    "\n                sum(tupleElement(graph_output_bucket, 13))"
+                    "\n                    / greatest(sum(tupleElement(graph_output_bucket, 14)), 1),"
+                    "\n                CAST(NULL AS Nullable(Float64))"
+                    f"\n            ) AS {self._derived_metric.output_column}"
+                )
             source = f"""(
             SELECT
                 graph_output_bucket
@@ -1509,7 +1706,8 @@ class TimeSeriesQueryBuilder(BaseQueryBuilder):
                             graph_error_count,
                             graph_cost_known_subtotal,
                             graph_known_cost_fact_count,
-                            graph_unknown_cost_fact_count
+                            graph_unknown_cost_fact_count,
+                            graph_trace_count{derived_bucket_tuple_fields}
                         ),
                         graph_in_output_window = 1 AND graph_row_count > 0
                     ) AS graph_output_buckets
@@ -1534,9 +1732,10 @@ class TimeSeriesQueryBuilder(BaseQueryBuilder):
                         {contributed("toInt64(completion_tokens)")}
                             AS graph_completion_tokens_sum,
                         {error_count} AS graph_error_count,
+                        {trace_count} AS graph_trace_count,
                         {contributed("if(graph_cost_flags.1, cost, 0)")} AS graph_cost_known_subtotal,
                         {contributed("toUInt64(graph_cost_flags.1)")} AS graph_known_cost_fact_count,
-                        {contributed("toUInt64(graph_cost_flags.2)")} AS graph_unknown_cost_fact_count,
+                        {contributed("toUInt64(graph_cost_flags.2)")} AS graph_unknown_cost_fact_count{derived_stage1_columns},
 {local_match_columns}
                     FROM {latest_source}
                     GROUP BY trace_id, graph_bucket, graph_in_output_window
@@ -1556,7 +1755,7 @@ class TimeSeriesQueryBuilder(BaseQueryBuilder):
             sum(tupleElement(graph_output_bucket, 4))
                 / greatest(sum(tupleElement(graph_output_bucket, 5)), 1)
                 AS avg_cost,
-            sum(tupleElement(graph_output_bucket, 5)) AS traffic_count,
+            sum(tupleElement(graph_output_bucket, 12)) AS traffic_count,
             sum(tupleElement(graph_output_bucket, 6)) AS prompt_tokens,
             sum(tupleElement(graph_output_bucket, 7)) AS completion_tokens,
             sum(tupleElement(graph_output_bucket, 8)) * 100.0
@@ -1564,25 +1763,19 @@ class TimeSeriesQueryBuilder(BaseQueryBuilder):
                 AS error_rate,
             sum(tupleElement(graph_output_bucket, 9)) AS cost_known_subtotal,
             sum(tupleElement(graph_output_bucket, 10)) AS known_cost_fact_count,
-            sum(tupleElement(graph_output_bucket, 11)) AS unknown_cost_fact_count
+            sum(tupleElement(graph_output_bucket, 11)) AS unknown_cost_fact_count{derived_outer_select}
         FROM {source}
         GROUP BY time_bucket
         ORDER BY time_bucket
         """
             return query, self.params
 
+        from tracer.services.clickhouse.query_builders.exact_graph_predicates import (
+            match_condition_terms,
+        )
+
         row_filter = " AND ".join(
-            (
-                f"graph_row_match_{group[0][0]} = {1 if group[0][1] else 0}"
-                if len(group) == 1
-                else "("
-                + " OR ".join(
-                    f"graph_row_match_{index} = {1 if required else 0}"
-                    for index, required in group
-                )
-                + ")"
-            )
-            for group in match_condition_groups
+            match_condition_terms(match_condition_groups, "graph_row_match_")
         )
         filters = [contribution_condition]
         if row_filter:
@@ -1594,20 +1787,34 @@ class TimeSeriesQueryBuilder(BaseQueryBuilder):
             scan_start_param="start_date",
             scan_end_param="end_date",
         )
+        # The averages divide by spans; the bars of a trace graph count the traces
+        # that began in the bucket. A contribution predicate here leaves out
+        # dates, not child spans.
+        traffic_count = (
+            f"uniqExactIf(trace_id, {_IS_TRACE_ROOT})"
+            if self.observe_type == "trace"
+            else "count()"
+        )
+        derived_select = ""
+        if self._derived_metric is not None:
+            derived_select = (
+                f",\n            avg({self._derived_metric.row_alias})"
+                f" AS {self._derived_metric.output_column}"
+            )
         query = f"""
         SELECT
             {bucket_fn}(start_time) AS time_bucket,
             avg(latency_ms) AS avg_latency,
             sum(total_tokens) AS total_tokens,
             avg(cost) AS avg_cost,
-            count() AS traffic_count,
+            {traffic_count} AS traffic_count,
             sum(prompt_tokens) AS prompt_tokens,
             sum(completion_tokens) AS completion_tokens,
             countIf(upper(status) IN ('ERROR', 'ERRORED', 'FAILED'))
                 * 100.0 / greatest(count(), 1) AS error_rate,
             sumIf(cost, graph_cost_flags.1) AS cost_known_subtotal,
             countIf(graph_cost_flags.1) AS known_cost_fact_count,
-            countIf(graph_cost_flags.2) AS unknown_cost_fact_count
+            countIf(graph_cost_flags.2) AS unknown_cost_fact_count{derived_select}
         FROM {latest_source}
         WHERE {exact_row_filter}
         GROUP BY time_bucket

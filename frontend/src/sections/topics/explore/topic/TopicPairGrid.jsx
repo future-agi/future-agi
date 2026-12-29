@@ -19,6 +19,7 @@ import { formatCount } from "src/sections/projects/Insights/insightsFormat";
 import { topicRetry } from "../api/topicApi";
 import { topicsKeys } from "../api/topicsKeys";
 import { metric } from "../exploreModel";
+import { cohortCacheParams } from "../live/liveCohort";
 import { panel, titleStyle } from "../TopicAttention";
 
 // "One group, or two together?" (E20): the topic's sessions crossed by two
@@ -50,11 +51,19 @@ const stripes = (theme) =>
 function Cell({ cell, unit, frequency, units, label }) {
   const few = cell?.too_few || !Number.isFinite(cell?.value);
   const text = few ? "–" : metric(cell.value, frequency ? "pct" : unit);
+  // Where only some of them have a value of the measure, those are counted.
+  const counted = !cell
+    ? ""
+    : `${formatCount(cell.sessions)} ${units}${
+        cell.measured < cell.sessions
+          ? `, ${formatCount(cell.measured)} with a value`
+          : ""
+      }`;
   const tip = !cell
     ? `${label} · no ${units}`
     : few
-      ? `${label} · ${formatCount(cell.sessions)} ${units}: too few to compare`
-      : `${label} · ${text} · ${formatCount(cell.sessions)} ${units}`;
+      ? `${label} · ${counted}: too few to compare`
+      : `${label} · ${text} · ${counted}`;
   return (
     <Tooltip title={tip} arrow describeChild>
       <Box
@@ -112,6 +121,7 @@ export default function TopicPairGrid({ scope, topicId, axes, units }) {
       body.end,
       x?.key ?? null,
       y?.key ?? null,
+      cohortCacheParams({ filters: body.filters }),
     ],
     queryFn: ({ signal }) => readGrid(body, signal),
     enabled: Boolean(scope.project_id && topicId) && ready,

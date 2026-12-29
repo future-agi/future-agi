@@ -33,6 +33,7 @@ import (
 type RedisBudgetBackend interface {
 	RecordSpend(org, level, key, period, model string, cost float64) (float64, bool)
 	GetSpend(org, level, key, period string) (float64, map[string]float64, bool)
+	GetSpends(org string, levels []budgetpkg.SpendLevel) []budgetpkg.SpendReading
 	Available() bool
 }
 
@@ -44,6 +45,7 @@ type Plugin struct {
 	capStates    sync.Map
 	trackerHolds sync.Map // *models.RequestContext -> []*budgetpkg.Reservation
 	orgHolds     sync.Map // *models.RequestContext -> *orgBudgetReservation
+	owedHolds    owedHolds
 	tracker      *budgetpkg.Tracker
 	pricing      *PricingLookup
 	enabled      bool
@@ -256,14 +258,15 @@ func (p *Plugin) PostPriority() int { return 511 }
 
 // orgBudgetCounter tracks spend within a period for a single budget level.
 type orgBudgetCounter struct {
-	mu          sync.Mutex
-	totalSpend  float64
-	modelSpend  map[string]float64
-	heldSpend   int64 // micro-dollars, as the shared ledger holds them: a sum of floats need not return to 0
-	modelHeld   map[string]int64
-	largest     int64 // the most one call was recorded at since the start, in micro-dollars; a new period keeps it (unpricedHold)
-	periodStart time.Time
-	doubts      budgetpkg.Doubts // SeedDoubt
+	mu               sync.Mutex
+	totalSpend       float64
+	modelSpend       map[string]float64
+	heldSpend        int64 // micro-dollars, as the shared ledger holds them: a sum of floats need not return to 0
+	modelHeld        map[string]int64
+	largest          int64 // the most one call was recorded at since the start, in micro-dollars; a new period keeps it (unpricedHold)
+	periodStart      time.Time
+	doubts           budgetpkg.Doubts // SeedDoubt
+	warnedThresholds map[string]struct{}
 
 	// The level's throttle (K9): the wall-clock minute and the requests
 	// admitted in it past the limit. Guarded by orgHierarchyCounters.throttleMu.
@@ -274,7 +277,7 @@ type orgBudgetCounter struct {
 // orgHierarchyCounters holds per-level counters for a single org.
 type orgHierarchyCounters struct {
 	mu         sync.Mutex // protects map creation only
-	reserveMu  sync.Mutex // serializes check-and-reserve across levels of this org
+	reserveMu  sync.Mutex // serializes check-and-reserve across levels of this org; nothing waits for Redis under it
 	throttleMu sync.Mutex // guards every counter's throttle window
 	org        *orgBudgetCounter
 	teams      map[string]*orgBudgetCounter
@@ -425,9 +428,9 @@ func (p *Plugin) ProcessRequest(ctx context.Context, rc *models.RequestContext) 
 	if p.tenantStore != nil {
 		orgID := rc.Metadata[tenant.MetadataKeyOrgID]
 		if orgID != "" {
-			orgCfg := p.tenantStore.Get(orgID)
+			orgCfg, isProvider, customProviders := p.tenantStore.GetWithProviderIndex(orgID)
 			if orgCfg != nil && orgCfg.Budgets != nil && orgCfg.Budgets.Enabled {
-				if err := p.checkOrgHierarchicalBudgets(ctx, orgCfg.Budgets, orgID, rc); err != nil {
+				if err := p.checkOrgHierarchicalBudgets(ctx, orgCfg, isProvider, customProviders, orgID, rc); err != nil {
 					return pipeline.ResultError(err)
 				}
 			}
@@ -461,18 +464,22 @@ type levelThrottle struct {
 type orgLevelCheck struct {
 	orgID, level, key, period string
 	// counted is the counter it is held to, when that is not named as the level.
-	counted  string
-	limit    float64
-	action   string
-	rpm      int
-	warn     float64
-	perModel map[string]float64
+	counted         string
+	limit           float64
+	action          string
+	rpm             int
+	warn            float64
+	thresholds      []float64
+	perModel        map[string]float64
+	isProvider      func(string) bool
+	customProviders []string
 
 	// admit is budgets.admission_estimate: the level reads the ledger fail
 	// closed and a block level counts an estimated worst case against what
 	// is left.
 	admit    bool
 	estimate CallEstimate // set when a level blocks
+	ledger   budgetpkg.SpendReading
 }
 
 func (c orgLevelCheck) blocks() bool { return c.action == tenant.BudgetActionBlock }
@@ -498,7 +505,8 @@ func enforcedLevel(lc *tenant.BudgetLevelConfig) bool {
 }
 
 // checkOrgHierarchicalBudgets checks all per-org budget levels and returns an error if blocked.
-func (p *Plugin) checkOrgHierarchicalBudgets(ctx context.Context, budgets *tenant.BudgetsConfig, orgID string, rc *models.RequestContext) *models.APIError {
+func (p *Plugin) checkOrgHierarchicalBudgets(ctx context.Context, orgCfg *tenant.OrgConfig, isProvider func(string) bool, customProviders []string, orgID string, rc *models.RequestContext) *models.APIError {
+	budgets := orgCfg.Budgets
 	hc := p.getOrgHierarchy(orgID)
 	id := extractIdentity(rc)
 	now := p.clock()
@@ -515,7 +523,8 @@ func (p *Plugin) checkOrgHierarchicalBudgets(ctx context.Context, budgets *tenan
 		checks = append(checks, orgLevelCheck{
 			orgID: orgID, level: "org", period: orgBudgetPeriod(budgets), limit: budgets.OrgLimit,
 			action: budgets.OrgBudgetAction(), rpm: budgets.OrgThrottleRPM(), warn: warnThreshold,
-			admit: budgets.AdmissionEstimate,
+			thresholds: budgets.WarnFractions(),
+			admit:      budgets.AdmissionEstimate,
 		})
 	}
 	level := func(name, counted, key string, lc *tenant.BudgetLevelConfig) {
@@ -529,7 +538,8 @@ func (p *Plugin) checkOrgHierarchicalBudgets(ctx context.Context, budgets *tenan
 		checks = append(checks, orgLevelCheck{
 			orgID: orgID, level: name, counted: counted, key: key, period: period, limit: lc.Limit,
 			action: lc.LevelAction(), rpm: lc.LevelThrottleRPM(),
-			warn: lc.LevelWarnFraction(warnThreshold), perModel: lc.PerModel,
+			warn: lc.LevelWarnFraction(warnThreshold), thresholds: lc.LevelWarnFractions(warnThreshold),
+			perModel: lc.PerModel, isProvider: isProvider, customProviders: customProviders,
 			admit: budgets.AdmissionEstimate,
 		})
 	}
@@ -567,31 +577,17 @@ func (p *Plugin) checkOrgHierarchicalBudgets(ctx context.Context, budgets *tenan
 		}
 	}
 
-	lowestRemaining := -1.0
-	var throttled []levelThrottle
-	var holds []*orgHold
+	// Also before the lock: a Redis round trip under it would cap the org's
+	// whole throughput. Spend recorded after this read is not missed, as
+	// ReserveHold compares the limit with the ledger's spend at that moment.
+	p.readLedger(orgID, checks)
 
-	hc.reserveMu.Lock()
-	defer hc.reserveMu.Unlock()
-
-	for _, c := range checks {
-		c.estimate = estimate
-		if err := p.checkLevel(hc, rc, &lowestRemaining, &throttled, &holds, now, c); err != nil {
-			return err
-		}
+	res, lowestRemaining, err := p.reserveLocally(ctx, hc, rc, checks, estimate, budgets.AdmissionEstimate, now)
+	if err != nil {
+		return err
 	}
-
-	// Every level admitted the request: take the throttle slots it needs.
-	if len(throttled) > 0 {
-		if err := p.takeThrottleSlots(hc, rc, throttled, now); err != nil {
-			return err
-		}
-	}
-
-	// Atomically place in-flight holds on all blocking levels before releasing
-	// reserveMu so concurrent bursts cannot overshoot a hard budget.
-	if len(holds) > 0 {
-		if err := p.placeOrgHolds(ctx, rc, holds, estimate, budgets.AdmissionEstimate, now); err != nil {
+	if res != nil {
+		if err := p.shareOrgHolds(rc, res, now); err != nil {
 			return err
 		}
 	}
@@ -603,14 +599,59 @@ func (p *Plugin) checkOrgHierarchicalBudgets(ctx context.Context, budgets *tenan
 	return nil
 }
 
+// readLedger reads what the shared ledger has for each of checks. Without a
+// ledger, or while it is down, the readings stay unanswered.
+func (p *Plugin) readLedger(orgID string, checks []orgLevelCheck) {
+	if len(checks) == 0 || p.redisBudget == nil || !p.redisBudget.Available() {
+		return
+	}
+	levels := make([]budgetpkg.SpendLevel, len(checks))
+	for i, c := range checks {
+		levels[i] = budgetpkg.SpendLevel{Level: c.counter(), Key: redisKeyPart(c.key), Period: c.period}
+	}
+	for i, reading := range p.redisBudget.GetSpends(orgID, levels) {
+		checks[i].ledger = reading
+	}
+}
+
+// reserveLocally checks every level and holds the call's cost at the blocking
+// ones in this replica, as one step: a burst of concurrent calls cannot pass a
+// hard budget together. The reservation is nil when no level blocks.
+func (p *Plugin) reserveLocally(ctx context.Context, hc *orgHierarchyCounters, rc *models.RequestContext, checks []orgLevelCheck, estimate CallEstimate, admit bool, now time.Time) (*orgBudgetReservation, float64, *models.APIError) {
+	lowestRemaining := -1.0
+	var throttled []levelThrottle
+	var holds []*orgHold
+
+	hc.reserveMu.Lock()
+	defer hc.reserveMu.Unlock()
+
+	for _, c := range checks {
+		c.estimate = estimate
+		if err := p.checkLevel(hc, rc, &lowestRemaining, &throttled, &holds, now, c); err != nil {
+			return nil, 0, err
+		}
+	}
+
+	// Every level admitted the request: take the throttle slots it needs.
+	if len(throttled) > 0 {
+		if err := p.takeThrottleSlots(hc, rc, throttled, now); err != nil {
+			return nil, 0, err
+		}
+	}
+	if len(holds) == 0 {
+		return nil, lowestRemaining, nil
+	}
+	return p.placeOrgHolds(ctx, rc, holds, estimate, admit), lowestRemaining, nil
+}
+
 // bookedModel is the model a level with the limits perModel books rc's spend
 // under: the fallback model when fallback serves the request, otherwise the
-// routed model or the requested one (BookingModel).
-func bookedModel(rc *models.RequestContext, perModel map[string]float64) string {
+// routed model or the requested one (BookingModelWithProviders).
+func bookedModel(rc *models.RequestContext, perModel map[string]float64, isProvider func(string) bool) string {
 	if rc.FallbackModel != "" {
-		return budgetpkg.CanonicalModel(rc.FallbackModel)
+		return budgetpkg.CanonicalModelWithProviders(rc.FallbackModel, isProvider)
 	}
-	return budgetpkg.BookingModel(perModel, rc.Model, rc.RoutedModel)
+	return budgetpkg.BookingModelWithProviders(perModel, rc.Model, rc.RoutedModel, isProvider)
 }
 
 // checkLevel checks one budget level, including its per-model sub-budgets:
@@ -624,11 +665,13 @@ func (p *Plugin) checkLevel(hc *orgHierarchyCounters, rc *models.RequestContext,
 		}
 	}
 	bc := hc.getOrCreateCounter(c.counter(), c.key)
-	spend, modelSpend, ledgerOK := p.getCounterSpendLedger(bc, c.orgID, c.counter(), c.key, c.period, now)
+	// Held before spent: a call that settles between the two is then in both,
+	// never in neither.
+	held, modelHeld := bc.currentHeld(c.period, now)
+	spend, modelSpend, ledgerOK := p.mergeLedger(bc, c.ledger, c.period, now)
 	if c.admit && !ledgerOK && c.blocks() {
 		return ledgerUnreadableRefusal(c.level, c.key)
 	}
-	held, modelHeld := bc.currentHeld(c.period, now)
 
 	strict := false
 	var holdAmt int64
@@ -682,6 +725,9 @@ func (p *Plugin) checkLevel(hc *orgHierarchyCounters, rc *models.RequestContext,
 		if spend >= c.limit*c.warn {
 			rc.Metadata["org_budget_warning"] = "true"
 		}
+		if crossed := bc.claimWarningThresholds(c.level, c.key, period, now, spend, c.limit, c.thresholds); len(crossed) > 0 {
+			appendBudgetWarnings(rc, crossed)
+		}
 		switch judgeHold(c.limit, spend, held, holdAmt, strict) {
 		case limitSpent:
 			if err := past(spentMessage(c.level, c.key, "", spend, c.limit, c.period), false); err != nil {
@@ -702,16 +748,17 @@ func (p *Plugin) checkLevel(hc *orgHierarchyCounters, rc *models.RequestContext,
 	if rc.Model != "" && c.perModel != nil {
 		seenCanonical := make(map[string]bool, 2)
 		for _, model := range rc.PolicyModels() {
-			cm := budgetpkg.CanonicalModel(model)
+			cm := budgetpkg.CanonicalModelWithProviders(model, c.isProvider)
 			if seenCanonical[cm] {
 				continue
 			}
 			seenCanonical[cm] = true
-			modelLimit, ok := perModelLimit(c.perModel, cm)
+			modelLimit, ok := perModelLimit(c.perModel, cm, c.isProvider)
 			if !ok || modelLimit <= 0 {
 				continue
 			}
-			ms := modelSpend[cm]
+			ms := canonicalModelSpend(modelSpend, cm, c.isProvider)
+			mh := canonicalModelHeld(modelHeld, cm, c.isProvider)
 			note(modelLimit - ms)
 			if ms >= modelLimit*c.warn {
 				rc.Metadata["org_budget_warning"] = "true"
@@ -722,7 +769,7 @@ func (p *Plugin) checkLevel(hc *orgHierarchyCounters, rc *models.RequestContext,
 			if model != rc.Model {
 				named += " as routed"
 			}
-			switch judgeHold(modelLimit, ms, modelHeld[cm], holdAmt, strict) {
+			switch judgeHold(modelLimit, ms, mh, holdAmt, strict) {
 			case limitSpent:
 				if err := past(spentMessage(c.level, c.key, named, ms, modelLimit, c.period), false); err != nil {
 					return err
@@ -738,9 +785,14 @@ func (p *Plugin) checkLevel(hc *orgHierarchyCounters, rc *models.RequestContext,
 	}
 
 	if c.blocks() {
-		h := &orgHold{counter: bc, orgID: c.orgID, level: c.level, counted: c.counter(), key: c.key, period: c.period,
-			limit: max(c.limit, 0), perModel: c.perModel}
+		h := &orgHold{
+			counter: bc, orgID: c.orgID, level: c.level, counted: c.counter(), key: c.key, period: c.period,
+			limit: max(c.limit, 0), perModel: c.perModel, isProvider: c.isProvider, customProviders: c.customProviders,
+		}
 		h.model = h.bookedModel(rc)
+		if p.redisBudget != nil && len(c.customProviders) > 0 && h.model != "" && h.modelLimit() > 0 {
+			h.legacyAliases = legacyModelAliases(h.model, c.customProviders, modelSpend, c.isProvider, rc.Model, rc.RoutedModel, rc.FallbackModel)
+		}
 		*holds = append(*holds, h)
 	}
 
@@ -941,10 +993,11 @@ func (p *Plugin) ProcessResponse(_ context.Context, rc *models.RequestContext) p
 	if cost > 0 && p.tenantStore != nil && !rc.Flags.CacheHit {
 		if orgID := rc.Metadata[tenant.MetadataKeyOrgID]; orgID != "" {
 			var budgets *tenant.BudgetsConfig
-			if orgCfg := p.tenantStore.Get(orgID); orgCfg != nil {
+			orgCfg, isProvider, _ := p.tenantStore.GetWithProviderIndex(orgID)
+			if orgCfg != nil {
 				budgets = orgCfg.Budgets
 			}
-			p.recordOrgHierarchicalSpend(budgets, orgID, rc, cost)
+			p.recordOrgHierarchicalSpend(budgets, isProvider, orgID, rc, cost)
 		}
 	}
 
@@ -978,8 +1031,8 @@ func orgBudgetPeriod(budgets *tenant.BudgetsConfig) string {
 // has a budgets section, against each level it configures, on or off, so
 // switching budgets on enforces the period's spend so far. Response
 // metadata is written only for an org whose budgets are on.
-func (p *Plugin) recordOrgHierarchicalSpend(budgets *tenant.BudgetsConfig, orgID string, rc *models.RequestContext, cost float64) {
-	p.recordLevels(orgID, spendLevels(budgets, rc), cost)
+func (p *Plugin) recordOrgHierarchicalSpend(budgets *tenant.BudgetsConfig, isProvider func(string) bool, orgID string, rc *models.RequestContext, cost float64) {
+	p.recordLevels(orgID, spendLevels(budgets, isProvider, rc), cost)
 	if budgets == nil {
 		return
 	}
@@ -992,6 +1045,9 @@ func (p *Plugin) recordOrgHierarchicalSpend(budgets *tenant.BudgetsConfig, orgID
 			remaining = 0
 		}
 		rc.Metadata["org_budget_remaining"] = fmt.Sprintf("%.2f", remaining)
+	}
+	if budgets.Enabled {
+		p.evaluateOrgSpendWarnings(budgets, orgID, rc, p.clock())
 	}
 }
 
@@ -1014,7 +1070,7 @@ func (p *Plugin) recordLevels(orgID string, levels []spendLevel, cost float64) {
 
 // spendLevels are the levels that rc's cost is recorded against
 // (recordOrgHierarchicalSpend).
-func spendLevels(budgets *tenant.BudgetsConfig, rc *models.RequestContext) []spendLevel {
+func spendLevels(budgets *tenant.BudgetsConfig, isProvider func(string) bool, rc *models.RequestContext) []spendLevel {
 	levels := []spendLevel{{Level: "org", Period: orgBudgetPeriod(budgets), Model: rc.SpendModel()}}
 	if budgets == nil {
 		return levels
@@ -1033,7 +1089,7 @@ func spendLevels(budgets *tenant.BudgetsConfig, rc *models.RequestContext) []spe
 		if period == "" {
 			period = defaultPeriod
 		}
-		levels = append(levels, spendLevel{Level: level, Key: key, Period: period, Model: bookedModel(rc, lc.PerModel)})
+		levels = append(levels, spendLevel{Level: level, Key: key, Period: period, Model: bookedModel(rc, lc.PerModel, isProvider)})
 	}
 
 	if id.team != "" && budgets.Teams != nil {
@@ -1109,26 +1165,29 @@ func (p *Plugin) getCounterSpendWithRedis(bc *orgBudgetCounter, orgID, level, ke
 // the spend is the local counter alone. True without Redis, which is
 // local-only by design.
 func (p *Plugin) getCounterSpendLedger(bc *orgBudgetCounter, orgID, level, key, period string, now time.Time) (float64, map[string]float64, bool) {
-	local, localModels := p.getCounterSpend(bc, period, now)
+	var reading budgetpkg.SpendReading
 	if p.redisBudget != nil && p.redisBudget.Available() {
-		total, modelSpend, ok := p.redisBudget.GetSpend(orgID, level, redisKeyPart(key), period)
-		if ok {
-			if local > total {
-				total = local
-			}
-			merged := make(map[string]float64, len(modelSpend)+len(localModels))
-			for m, s := range modelSpend {
-				merged[m] = s
-			}
-			for m, s := range localModels {
-				if s > merged[m] {
-					merged[m] = s
-				}
-			}
-			return total, merged, true
+		reading.Total, reading.PerModel, reading.OK = p.redisBudget.GetSpend(orgID, level, redisKeyPart(key), period)
+	}
+	return p.mergeLedger(bc, reading, period, now)
+}
+
+// mergeLedger is getCounterSpendLedger for a ledger reading taken before.
+func (p *Plugin) mergeLedger(bc *orgBudgetCounter, reading budgetpkg.SpendReading, period string, now time.Time) (float64, map[string]float64, bool) {
+	local, localModels := p.getCounterSpend(bc, period, now)
+	if !reading.OK {
+		return local, localModels, p.redisBudget == nil
+	}
+	merged := make(map[string]float64, len(reading.PerModel)+len(localModels))
+	for m, s := range reading.PerModel {
+		merged[m] = s
+	}
+	for m, s := range localModels {
+		if s > merged[m] {
+			merged[m] = s
 		}
 	}
-	return local, localModels, p.redisBudget == nil
+	return max(local, reading.Total), merged, true
 }
 
 // InvalidateOrg is called on every change to an org's config (main.go's
@@ -1264,12 +1323,95 @@ func (p *Plugin) orgBudgetsOn(rc *models.RequestContext) bool {
 	return orgCfg != nil && orgCfg.Budgets != nil && orgCfg.Budgets.Enabled
 }
 
+// matchesCanonicalModel reports whether key canonicalizes to target without
+// allocating or scanning providers when key cannot possibly end with target.
+func matchesCanonicalModel(key, target string, isProvider func(string) bool) bool {
+	if key == target {
+		return true
+	}
+	if len(key) <= len(target) {
+		return false
+	}
+	// CanonicalModelWithProviders either preserves key verbatim (e.g. Bedrock
+	// ARNs) or strips leading "<provider>/" segments, so any key != target can
+	// only match when it ends with "/"+target.
+	if key[len(key)-len(target)-1] != '/' || key[len(key)-len(target):] != target {
+		return false
+	}
+	return budgetpkg.CanonicalModelWithProviders(key, isProvider) == target
+}
+
+// canonicalModelSpend sums spend across all recorded keys that canonicalize to
+// target under isProvider, so spend written under a custom-prefixed name and
+// its canonical name is counted together without losing continuity across
+// upgrades or provider config changes.
+func canonicalModelSpend(modelSpend map[string]float64, target string, isProvider func(string) bool) float64 {
+	if len(modelSpend) == 0 {
+		return 0
+	}
+	var total float64
+	for m, s := range modelSpend {
+		if matchesCanonicalModel(m, target, isProvider) {
+			total += s
+		}
+	}
+	return total
+}
+
+func canonicalModelHeld(modelHeld map[string]int64, target string, isProvider func(string) bool) int64 {
+	if len(modelHeld) == 0 {
+		return 0
+	}
+	var total int64
+	for m, v := range modelHeld {
+		if matchesCanonicalModel(m, target, isProvider) {
+			total += v
+		}
+	}
+	return total
+}
+
+// legacyModelAliases returns legacy Redis model keys that canonicalize to
+// canonicalModel under the org's custom providers so ReserveHold's Lua script
+// sums legacy spend and active holds atomically alongside canonicalModel.
+// Returns nil without allocating when customProviders is empty or
+// canonicalModel is a Bedrock ARN.
+func legacyModelAliases(canonicalModel string, customProviders []string, modelSpend map[string]float64, isProvider func(string) bool, rawModels ...string) []string {
+	if len(customProviders) == 0 || canonicalModel == "" || strings.Contains(canonicalModel, "arn:") {
+		return nil
+	}
+	aliases := make([]string, 0, len(customProviders))
+	add := func(alias string) {
+		if alias == "" || alias == canonicalModel || slices.Contains(aliases, alias) {
+			return
+		}
+		aliases = append(aliases, alias)
+	}
+	for _, prefix := range customProviders {
+		add(prefix + "/" + canonicalModel)
+	}
+	for m := range modelSpend {
+		if m != canonicalModel && matchesCanonicalModel(m, canonicalModel, isProvider) {
+			add(m)
+		}
+	}
+	for _, raw := range rawModels {
+		if raw == "" || raw == canonicalModel {
+			continue
+		}
+		if idx := strings.IndexByte(raw, '/'); idx > 0 && isProvider != nil && isProvider(raw[:idx]) && matchesCanonicalModel(raw, canonicalModel, isProvider) {
+			add(raw)
+		}
+	}
+	return aliases
+}
+
 // perModelLimit returns the configured per-model limit matching canonical model
 // id, keeping the lower positive limit when multiple keys collapse to one id.
-func perModelLimit(perModel map[string]float64, model string) (float64, bool) {
+func perModelLimit(perModel map[string]float64, model string, isProvider func(string) bool) (float64, bool) {
 	limit, found := 0.0, false
 	for k, v := range perModel {
-		if budgetpkg.CanonicalModel(k) != model {
+		if !matchesCanonicalModel(k, model, isProvider) {
 			continue
 		}
 		if !found || limit <= 0 || (v > 0 && v < limit) {

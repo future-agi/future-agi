@@ -1541,7 +1541,7 @@ describe("TopicsOverview row menu", () => {
     expect(screen.queryByText(/^Topic short/)).toBeNull();
     expect(
       screen.getAllByRole("menuitem").map((item) => item.textContent),
-    ).toEqual(["Open topic", "Explain in Reports", "Check every session"]);
+    ).toEqual(["Open topic", "Explain in Insights", "Check every session"]);
     fireEvent.click(screen.getByRole("menuitem", { name: "Open topic" }));
     expect(screen.getByText(`Topic short/${TOPIC_ID}`)).toBeInTheDocument();
   });
@@ -1550,7 +1550,7 @@ describe("TopicsOverview row menu", () => {
     renderWithMenu();
     openMenu();
     fireEvent.click(
-      screen.getByRole("menuitem", { name: "Explain in Reports" }),
+      screen.getByRole("menuitem", { name: "Explain in Insights" }),
     );
     await waitFor(() => expect(landed().pathname).toBe(`${HUB}/p1/reports`));
     expect(collectRunUnits).toHaveBeenCalledWith(
@@ -1625,7 +1625,7 @@ describe("TopicsOverview row menu", () => {
     renderWithMenu();
     openMenu();
     fireEvent.click(
-      screen.getByRole("menuitem", { name: "Explain in Reports" }),
+      screen.getByRole("menuitem", { name: "Explain in Insights" }),
     );
     const alert = await screen.findByRole("alert");
     expect(screen.queryByTestId("landed")).toBeNull();

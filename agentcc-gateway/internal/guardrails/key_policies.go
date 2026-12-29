@@ -33,6 +33,9 @@ func (p *GuardrailPlugin) runKeyPolicies(ctx context.Context, rc *models.Request
 	resolved := p.keyPoliciesForInvocation(ctx, orgID, keyID, cfg)
 	cfg = resolved.config
 	rc.Inspection.SetPolicyRevision(inspectionStage(stage), selectedTextPolicyRevision(resolved, rc, stage))
+	if len(resolved.policies) == 0 {
+		return pipeline.ResultContinue()
+	}
 	if rc.Inspection.IsDecided(inspectionStage(stage), inspectionPayload(rc, stage)) {
 		return pipeline.ResultContinue()
 	}
@@ -54,6 +57,12 @@ func (p *GuardrailPlugin) runKeyPolicies(ctx context.Context, rc *models.Request
 		// The policy's checks that rewrite the request, as configured, for
 		// writeKeyPolicyRewrites.
 		var rewriters []wireRewriter
+		// The policy's checks are collected before one of them runs, so they share this
+		// answer. The next policy asks again: a check of this one may rewrite the payload.
+		unsupportedRoute := sync.OnceValues(func() (code, reason string) {
+			_, code, reason = inspectionCapability(rc, stage, true)
+			return code, reason
+		})
 		for _, c := range entry.checks {
 			if selectedCheckStage(rc, c.g) != stage {
 				continue
@@ -61,7 +70,7 @@ func (p *GuardrailPlugin) runKeyPolicies(ctx context.Context, rc *models.Request
 			if !monitor && parseAction(c.check.Action) == ActionBlock {
 				rc.Inspection.Require(inspectionStage(stage))
 			}
-			if notApplicable, _, _ := inspectionCapability(rc, stage, true); notApplicable {
+			if inspectionStageNotApplicable(rc, stage) {
 				continue
 			}
 			c.action = orgCheckAction(c.check, c.g)
@@ -78,7 +87,9 @@ func (p *GuardrailPlugin) runKeyPolicies(ctx context.Context, rc *models.Request
 				}
 			}
 			if !masks || rc.Request == nil {
-				c = keyPolicyRouteCheck(rc, c)
+				if code, reason := unsupportedRoute(); reason != "" {
+					c.g = unsupportedRouteCheck{name: c.name, code: code, reason: reason, stage: stage}
+				}
 			} // else it rewrites what it reads of a chat request, as an organization's check does
 			refuses := parseAction(c.check.Action) == ActionBlock || redacts && rc.PassThrough == nil
 			if unsupported, ok := c.g.(unsupportedRouteCheck); ok && !monitor && refuses {
@@ -176,7 +187,12 @@ func (p *GuardrailPlugin) runKeyPolicies(ctx context.Context, rc *models.Request
 		if len(result.Triggered) > 0 {
 			p.addKeyPolicyMetadata(rc, result)
 		}
-		refreshInspection(rc, stage, wasComplete)
+		// A remediation can rewrite the forwarded payload below its reporting threshold.
+		if writesWire || len(result.Triggered) > 0 || slices.ContainsFunc(outcomes, func(cr *CheckResult) bool {
+			return cr != nil && cr.WireRewritten
+		}) {
+			refreshInspection(rc, stage, wasComplete)
+		}
 	}
 	if ranChecks && wasComplete {
 		rc.Inspection.SetPolicyRevision(inspectionStage(stage), selectedTextPolicyRevision(resolved, rc, stage))

@@ -13,6 +13,7 @@ from functools import lru_cache
 from typing import Any, NamedTuple, TypeVar
 
 from django.db.models import Q
+from drf_yasg.utils import swagger_serializer_method
 from pydantic import TypeAdapter
 from pydantic import ValidationError as ContractValidationError
 from rest_framework import serializers
@@ -51,6 +52,7 @@ from agentcc.serializers.guardrail_policy import AgentccGuardrailPolicySerialize
 from agentcc.services import guardrail_urls
 from agentcc.services.budget_validation import (
     active_org_keys,
+    budget_hard_limit_error,
     budget_keys_validation_error,
     budget_limits_error,
     match_budget_keys,
@@ -61,6 +63,7 @@ from agentcc.services.config_push import (
     push_only_secret_paths,
 )
 from agentcc.services.guardrail_mistakes import guardrail_notes, new_check_error
+from agentcc.services.org_budget import effective_org_budget
 from agentcc.services.org_config_secrets import (
     MASKED_SECTIONS,
     mask_guardrail_secrets,
@@ -85,6 +88,9 @@ _Identity = TypeVar("_Identity")
 # Keep in step with agentcc-gateway (mcpServerIDPattern / serverIDPattern)
 # and the console dialog validator.
 _MCP_SERVER_ID = re.compile(r"^[a-z0-9][a-z0-9_-]{0,47}$")
+_ALERT_CHANNEL_TYPES = frozenset(
+    ("webhook", "slack", "teams", "google_chat", "pagerduty", "log")
+)
 
 
 def mcp_server_id_error(mcp: object, *, stored_mcp: object = None) -> str | None:
@@ -1003,7 +1009,19 @@ def prepare_global_policy_eval_ids(
     )
 
 
+class EffectiveOrgBudgetSerializer(serializers.Serializer):
+    """Server-computed effective organization budget enforced by the gateway."""
+
+    level = serializers.CharField()
+    limit = serializers.FloatField()
+    period = serializers.CharField()
+    action = serializers.CharField()
+    throttle_rpm = serializers.IntegerField(required=False)
+
+
 class AgentccOrgConfigSerializer(serializers.ModelSerializer):
+    effective_org_budget = serializers.SerializerMethodField()
+
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         # A list of versions reads the organization's keys once.
@@ -1072,6 +1090,12 @@ class AgentccOrgConfigSerializer(serializers.ModelSerializer):
         )
         return data
 
+    @swagger_serializer_method(
+        serializer_or_field=EffectiveOrgBudgetSerializer(allow_null=True)
+    )
+    def get_effective_org_budget(self, obj: AgentccOrgConfig) -> dict[str, Any] | None:
+        return effective_org_budget(getattr(obj, "budgets", None))
+
     class Meta:
         model = AgentccOrgConfig
         fields = [
@@ -1083,6 +1107,7 @@ class AgentccOrgConfigSerializer(serializers.ModelSerializer):
             "cache",
             "rate_limiting",
             "budgets",
+            "effective_org_budget",
             "cost_tracking",
             "ip_acl",
             "alerting",
@@ -1331,9 +1356,13 @@ class AgentccOrgConfigWriteSerializer(serializers.Serializer):
                             ) from None
         if reason := budget_limits_error(value):
             raise serializers.ValidationError(reason)
+        if reason := budget_hard_limit_error(value, self.context.get("stored_budgets")):
+            raise serializers.ValidationError(reason)
         org = self.context.get("organization")
         if org is not None:
-            key_error = budget_keys_validation_error(org, value)
+            key_error = budget_keys_validation_error(
+                org, value, self.context.get("stored_budgets")
+            )
             if key_error:
                 raise serializers.ValidationError({"keys": key_error})
         return value
@@ -1353,6 +1382,26 @@ class AgentccOrgConfigWriteSerializer(serializers.Serializer):
     def validate_alerting(self, value):
         if not isinstance(value, dict):
             raise serializers.ValidationError("alerting must be a JSON object")
+        channels = value.get("channels")
+        entries: Iterable[tuple[object, object]]
+        if isinstance(channels, dict):
+            entries = channels.items()
+        elif isinstance(channels, list):
+            entries = enumerate(channels)
+        else:
+            entries = ()
+        for key, channel in entries:
+            if not isinstance(channel, dict):
+                continue
+            channel_type = channel.get("type", "webhook")
+            if (
+                not isinstance(channel_type, str)
+                or channel_type not in _ALERT_CHANNEL_TYPES
+            ):
+                raise serializers.ValidationError(
+                    f"alerting.channels[{key}].type must be one of: "
+                    f"{', '.join(sorted(_ALERT_CHANNEL_TYPES))}"
+                )
         lookups = self.context.get("lookups")
         reason = alerting_settings_error(value, lookups=lookups)
         reason = reason or alert_rule_windows_error(value)

@@ -54,10 +54,16 @@ from tracer.services.clickhouse.query_builders.base import (
     exact_datetime_bounds_in_sql,
     long_window_interval,
 )
+from tracer.services.clickhouse.query_builders.eval_metrics import (
+    PASS_FAIL,
+    normalize_eval_output_type,
+    selected_pass_fail_value,
+)
 from tracer.services.clickhouse.query_builders.exact_graph_predicates import (
     compile_exact_graph_row_predicates,
 )
 from tracer.services.clickhouse.query_builders.filters import (
+    build_message_filter_predicate,
     build_numeric_filter_predicate,
 )
 from tracer.services.clickhouse.query_builders.latest_filter_predicates import (
@@ -68,9 +74,13 @@ from tracer.services.clickhouse.query_builders.latest_filter_predicates import (
 )
 from tracer.services.clickhouse.query_builders.session_filters import (
     SESSION_ID_FILTER_COLS,
+    TOPIC_FILTER_COL,
     build_session_id_filter_clause,
 )
-from tracer.services.clickhouse.query_builders.time_series import graph_cost_flags_sql
+from tracer.services.clickhouse.query_builders.time_series import (
+    DERIVED_ATTRIBUTE_METRIC_ADDITIVE_COLUMNS,
+    graph_cost_flags_sql,
+)
 from tracer.services.clickhouse.query_builders.trace_usage import (
     source_summary_sql,
     usage_coverage_sql,
@@ -489,6 +499,38 @@ def _remaining_exact_graph_timeout_ms(
     if statement_ceiling_ms <= 0:
         raise ValueError("exact graph statement timeout must be positive")
     return min(int(statement_ceiling_ms), remaining_ms)
+
+
+def _with_topic_units(
+    project_id: str,
+    filters: list[dict[str, Any]],
+    started: float,
+    wall_ms: int | None = None,
+) -> list[dict[str, Any]]:
+    """The filters to compile: a topic's (``TOPIC_FILTER_COL``) as its units.
+
+    A snapshot is kept, and its worker is asked for it, by the topic; the
+    units are read from PostgreSQL here, on this reader's own wall. Filters
+    without a topic come back as they are, with no read. A topic with more
+    units than a chart reads fails it: some of them would draw false zeros.
+    """
+
+    if not any(item.get("column_id") == TOPIC_FILTER_COL for item in filters):
+        return filters
+    from tracer.services.topics.observe_filter import TopicTooLarge, with_topic_units
+
+    try:
+        with application_postgres_reads(
+            connection=connection,
+            atomic=transaction.atomic,
+            check_request=lambda: _remaining_exact_graph_timeout_ms(
+                started, wall_ms=wall_ms
+            ),
+            read_only=True,
+        ):
+            return with_topic_units(project_id, filters)
+    except TopicTooLarge:
+        raise ExactGraphReadError("the topic has too many units to chart") from None
 
 
 def _execute_direct_exact_graph_query(
@@ -1706,6 +1748,22 @@ def _merge_exact_trace_contribution_rows(
         )
         for rows, columns in batches
     )
+    derived_specs = [
+        (sum_column, count_column, output_column)
+        for sum_column, count_column, output_column in DERIVED_ATTRIBUTE_METRIC_ADDITIVE_COLUMNS.values()
+        if batches
+        and all(
+            (sum_column in columns and count_column in columns)
+            or (
+                bool(rows)
+                and all(
+                    isinstance(row, dict) and sum_column in row and count_column in row
+                    for row in rows
+                )
+            )
+            for rows, columns in batches
+        )
+    ]
     merged: dict[Any, dict[str, Any]] = {}
     for rows, columns in batches:
         for row in rows:
@@ -1727,6 +1785,11 @@ def _merge_exact_trace_contribution_rows(
                     "prompt_tokens": 0,
                     "completion_tokens": 0,
                     "error_count": 0,
+                    **{
+                        field: 0.0 if field == sum_column else 0
+                        for sum_column, count_column, _ in derived_specs
+                        for field in (sum_column, count_column)
+                    },
                 },
             )
             state["latency_sum"] += int(_row_value(row, columns, "latency_sum", 0) or 0)
@@ -1751,6 +1814,13 @@ def _merge_exact_trace_contribution_rows(
                 _row_value(row, columns, "completion_tokens", 0) or 0
             )
             state["error_count"] += int(_row_value(row, columns, "error_count", 0) or 0)
+            for sum_column, count_column, _ in derived_specs:
+                state[sum_column] += float(
+                    _row_value(row, columns, sum_column, 0.0) or 0.0
+                )
+                state[count_column] += int(
+                    _row_value(row, columns, count_column, 0) or 0
+                )
 
     if len(merged) > EXACT_GRAPH_MAX_RESULT_ROWS:
         raise ExactGraphReadError(
@@ -1781,6 +1851,14 @@ def _merge_exact_trace_contribution_rows(
                 "prompt_tokens": state["prompt_tokens"],
                 "completion_tokens": state["completion_tokens"],
                 "error_rate": state["error_count"] * 100.0 / denominator,
+                **{
+                    output_column: (
+                        state[sum_column] / state[count_column]
+                        if state[count_column]
+                        else None
+                    )
+                    for sum_column, count_column, output_column in derived_specs
+                },
             }
         )
     encoded_size = len(
@@ -1804,6 +1882,8 @@ def _merge_exact_trace_contribution_rows(
     ]
     if has_coverage:
         columns.extend(coverage_fields)
+    if derived_specs:
+        columns.extend(output_column for _, _, output_column in derived_specs)
     return rows, columns
 
 
@@ -1988,6 +2068,7 @@ def read_exact_system_graph(
             observe_type=observe_type,
             start_date=start_date,
             end_date=end_date,
+            metric_id=metric_id,
         )
         metrics = builder.format_result([], [])
         return _finalize_exact_graph_payload(
@@ -2013,6 +2094,7 @@ def read_exact_system_graph(
         start_date=start_date,
         end_date=end_date,
         annotation_label_ids=annotation_label_ids,
+        metric_id=metric_id,
     )
     exact_filter_plan = compile_exact_graph_row_predicates(
         filters,
@@ -2099,20 +2181,31 @@ def read_exact_agent_graph(
     analytics: Any,
     project_id: str,
     filters: list[dict[str, Any]],
+    observe_type: str = "trace",
 ) -> dict[str, Any]:
     """Compute exact node, parent-topology and sibling-sequence projections.
 
     The builder emits one direct-write statement.  Keeping execution here,
     behind the shared exact-snapshot worker, prevents HTTP retries from
     multiplying a long full-window read and guarantees that only a completely
-    formatted graph can replace the previous snapshot.
+    formatted graph can replace the previous snapshot. A topic's units go to
+    the builder apart: it reads no more for them than for the whole project.
     """
 
     started = monotonic()
+    named = list(filters or [])
+    read = _with_topic_units(project_id, named, started)
+    topic_units: list[dict[str, Any]] = []
+    filters = []
+    for item, found in zip(named, read, strict=True):
+        of_topic = item.get("column_id") == TOPIC_FILTER_COL
+        (topic_units if of_topic else filters).append(found)
     builder = AgentGraphQueryBuilderV2(
         project_id=str(project_id),
-        filters=list(filters or []),
+        filters=filters,
         annotation_label_ids=_annotation_label_ids_for_filters(project_id, filters),
+        topic_units=topic_units,
+        observe_type=observe_type,
     )
     if builder.empty_window:
         return _finalize_exact_graph_payload(
@@ -2375,6 +2468,9 @@ def read_exact_eval_graph(
         raise ValueError("unsupported eval graph aggregation context")
     if aggregation_context in {"session", "user"} and observe_type != "trace":
         raise ValueError("aggregate eval graphs require trace observation mode")
+    # The Sessions, Trace and voice call lists open on a topic; a span's do not.
+    if observe_type == "trace":
+        filters = _with_topic_units(project_id, filters, started)
     config_id = str(req_data_config.get("id") or "")
     with application_postgres_reads(
         connection=connection,
@@ -2398,6 +2494,9 @@ def read_exact_eval_graph(
     if not all_series and str(output_type).upper() in {"CHOICE", "CHOICES"}:
         selected = req_data_config.get("value")
         choices = [str(selected)] if selected not in (None, "") else choices[:1]
+    pass_fail_value = True
+    if not all_series and normalize_eval_output_type(output_type) == PASS_FAIL:
+        pass_fail_value = selected_pass_fail_value(req_data_config.get("value"))
     session_membership_sql = None
     session_membership_params = None
     user_membership_sql = None
@@ -2440,6 +2539,7 @@ def read_exact_eval_graph(
         eval_output_type=output_type,
         eval_name=config.name,
         choices=choices,
+        pass_fail_value=pass_fail_value,
         # Session filters are compiled exactly once by the shared per-session
         # selector. Passing them to the generic trace builder as well would
         # reinterpret aggregate/message fields as raw span attributes.
@@ -2703,6 +2803,9 @@ def read_exact_annotation_graph(
         raise ValueError("unsupported annotation graph aggregation context")
     if aggregation_context in {"session", "user"} and observe_type != "trace":
         raise ValueError("aggregate annotation graphs require trace observation mode")
+    # The Sessions, Trace and voice call lists open on a topic; a span's do not.
+    if observe_type == "trace":
+        filters = _with_topic_units(project_id, filters, started)
     label_id = str(req_data_config.get("id") or "")
     try:
         UUID(label_id)
@@ -2726,18 +2829,19 @@ def read_exact_annotation_graph(
     # A slow successful metadata read must not start Score partition work after
     # the refresh wall has already expired.
     remaining_statement_timeout_ms()
-    output_type = req_data_config.get("output_type")
-    if not output_type:
-        annotation_type = str(label.type)
-        output_type = {
-            AnnotationTypeChoices.THUMBS_UP_DOWN.value: "bool",
-            AnnotationTypeChoices.NUMERIC.value: "float",
-            AnnotationTypeChoices.STAR.value: "float",
-            AnnotationTypeChoices.CATEGORICAL.value: "str_list",
-            AnnotationTypeChoices.TEXT.value: "text",
-        }.get(annotation_type, "float")
-    output_type = str(output_type).lower()
+    # The label type owns the output type; the client's output_type is ignored.
+    output_type = {
+        AnnotationTypeChoices.THUMBS_UP_DOWN.value: "bool",
+        AnnotationTypeChoices.NUMERIC.value: "float",
+        AnnotationTypeChoices.STAR.value: "float",
+        AnnotationTypeChoices.CATEGORICAL.value: "str_list",
+        AnnotationTypeChoices.TEXT.value: "text",
+    }.get(str(label.type), "float")
     selected = req_data_config.get("value")
+    if output_type == "str_list" and selected in (None, ""):
+        # No option chosen: plot how many rows were labelled, as for text.
+        # TODO: an option picker for categorical labels in the graph picker.
+        output_type = "text"
     start_date, end_date, empty = _snapshot_window(filters)
     interval = _effective_graph_interval(interval, start_date, end_date)
     if empty:
@@ -3105,6 +3209,9 @@ _SESSION_MEMBER_USAGE_METRICS = frozenset(
     }
 )
 _SESSION_COST_METRICS = frozenset({"cost", "total_cost"})
+_SESSION_AVERAGE_METRICS = frozenset(
+    {"latency", "cost", "error_rate", "avg_duration", "avg_traces_per_session"}
+)
 # Post-aggregate filters whose HAVING column is a member usage sum in the
 # background Sessions system chart (root-span sums everywhere else).
 _SESSION_MEMBER_USAGE_FILTER_COLUMNS = frozenset({"total_cost", "total_tokens"})
@@ -3279,53 +3386,32 @@ def _session_having_clause(
         # span attributes silently changes membership and usually returns an
         # empty graph.
         if message_column is not None:
-            if filter_op in ("is_null", "is_not_null"):
-                clauses.append(
-                    f"({message_column} IS NULL OR {message_column} = '')"
-                    if filter_op == "is_null"
-                    else (f"({message_column} IS NOT NULL AND {message_column} != '')")
-                )
-                continue
-            from tracer.services.clickhouse.v2 import trajectory_sql
-            from tracer.services.clickhouse.v2.trajectory_hydration import (
-                TrajectoryHydrationUnavailable,
-            )
-
-            # argMin/argMax of a root's stored input is a preview on a
-            # compacted side; no logical rewrite yet, so refuse while READY
-            # in a project scope that holds compacted rows.
-            if trajectory_sql.require_logical_reads_for(
-                params.get("project_id"), state
-            ):
-                raise TrajectoryHydrationUnavailable(
-                    "logical_session_message_unsupported"
-                )
-            op_str = str(filter_op or "")
-            if op_str in ("equals", "not_equals"):
-                counter += 1
-                param_name = f"session_having_{counter}"
-                op = "=" if op_str == "equals" else "!="
-                params[param_name] = filter_value
-                clauses.append(f"{message_column} {op} %({param_name})s")
-                continue
-            if op_str in ("contains", "not_contains", "starts_with", "ends_with"):
-                from tracer.services.clickhouse.query_builders.filters import (
-                    build_literal_text_predicate,
+            if filter_op not in ("is_null", "is_not_null"):
+                from tracer.services.clickhouse.v2 import trajectory_sql
+                from tracer.services.clickhouse.v2.trajectory_hydration import (
+                    TrajectoryHydrationUnavailable,
                 )
 
-                counter += 1
-                param_name = f"session_having_{counter}"
-                params[param_name] = filter_value
-                clauses.append(
-                    build_literal_text_predicate(
-                        message_column,
-                        param_name,
-                        op_str,
-                        case_insensitive=True,
+                # argMin/argMax of a root's stored input is a preview on a
+                # compacted side; no logical rewrite yet, so refuse while READY
+                # in a project scope that holds compacted rows.
+                if trajectory_sql.require_logical_reads_for(
+                    params.get("project_id"), state
+                ):
+                    raise TrajectoryHydrationUnavailable(
+                        "logical_session_message_unsupported"
                     )
-                )
-                continue
-            clauses.append("0 = 1")
+            param_name = f"session_having_{counter + 1}"
+            clause = build_message_filter_predicate(
+                message_column,
+                filter_op,
+                filter_value,
+                param_prefix=param_name,
+                params=params,
+            )
+            clauses.append(clause)
+            if f"%({param_name})s" in clause:
+                counter += 1
             continue
 
         counter += 1
@@ -3456,7 +3542,8 @@ def _session_span_filters(filters: list[dict[str, Any]]) -> list[dict[str, Any]]
     """The filters a Sessions statement compiles as span-level membership leaves.
 
     Window, session-id, message and post-aggregate filters are applied by the
-    statement itself, not by membership.
+    statement itself, not by membership; a topic is its sessions' ids
+    (``_with_topic_units``).
     """
 
     return [
@@ -3468,6 +3555,7 @@ def _session_span_filters(filters: list[dict[str, Any]]) -> list[dict[str, Any]]
             *_SESSION_POST_AGGREGATE_FILTERS,
             *_SESSION_MESSAGE_FILTER_COLUMNS,
             *SESSION_ID_FILTER_COLS,
+            TOPIC_FILTER_COL,
         }
     ]
 
@@ -5152,7 +5240,7 @@ def _user_aggregate_source_sql(
             usm.last_active AS last_active,
             ud.project_id AS project_id,
             ud.user_id_type AS user_id_type,
-            ud.user_id_hash AS user_id_hash,
+            nullIf(ud.user_id_hash, '') AS user_id_hash,
             usm.end_user_id AS end_user_id,
             {eval_columns}
             {final_trace_ids_select}
@@ -5650,6 +5738,7 @@ def read_exact_session_system_graph(
     """
 
     started = monotonic()
+    filters = _with_topic_units(project_id, filters, started, wall_ms)
     start_date, end_date, empty = _snapshot_window(filters)
     interval = _effective_graph_interval(interval, start_date, end_date)
     if empty:
@@ -5692,6 +5781,7 @@ def read_exact_session_system_graph(
         "error_rate": "avg(session_has_error) * 100.0",
         "avg_duration": "avg(session_duration)",
         "avg_traces_per_session": "avg(session_traces)",
+        "total_traces_count": "sum(session_traces)",
     }.get(metric_id)
     if session_value is None:
         raise ValueError("Unsupported session system metric")
@@ -5861,15 +5951,18 @@ def read_exact_session_system_graph(
             None if raw_value is None and unknown_allowed else float(raw_value or 0),
             int(_row_value(row, columns, "primary_traffic", 0) or 0),
         )
+    # The average of no session is no value; a count or sum of none is 0.
+    of_nothing = None if metric_id in _SESSION_AVERAGE_METRICS else 0.0
     points = []
     for timestamp in BaseQueryBuilder._generate_timestamp_range(
         start_date, end_date, interval
     ):
-        value, traffic = values.get(_bucket_key(timestamp), (0.0, 0))
+        value, traffic = values.get(_bucket_key(timestamp), (of_nothing, 0))
         points.append(
             {
                 "timestamp": _utc_isoformat(timestamp),
-                # ``None``: an unknown cost in the bucket (see ``session_value``).
+                # ``None``: no session in the bucket of an average, or an
+                # unknown cost in it (see ``session_value``).
                 "value": None if value is None else round(value, 9),
                 "primary_traffic": traffic,
             }

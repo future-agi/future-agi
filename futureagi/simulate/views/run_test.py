@@ -59,6 +59,7 @@ from model_hub.selectors.error_localizer import (
     list_error_localizer_tasks_for_call_executions,
 )
 from model_hub.services.error_localizer_service import error_localizer_enabled
+from model_hub.utils.eval_template_visibility import visible_eval_template_ids
 from model_hub.utils.function_eval_params import (
     normalize_eval_runtime_config,
     params_with_defaults_for_response,
@@ -262,6 +263,7 @@ from simulate.services.run_reliability_v3 import (
     default_baselines,
     run_verdict_summaries,
 )
+from simulate.services.run_results_v3 import call_scenario_names
 from simulate.services.scoring_status import (
     summary_job_alive,
     summary_status_as_read,
@@ -319,6 +321,7 @@ from simulate.utils.test_execution_utils import (
     collect_execution_eval_outputs,
     repair_execution_column_order,
     resolve_execution_agent_type,
+    scenario_name_q,
     visible_transcripts_prefetch,
 )
 from simulate.views.scoping import run_test_workspace_filter
@@ -2511,7 +2514,7 @@ class CallExecutionAPIView(APIView):
                 pattern = rf"(?i){re.escape(search_query)}"
                 call_executions = call_executions.filter(
                     models.Q(phone_number__regex=pattern)
-                    | models.Q(scenario__name__regex=pattern)
+                    | scenario_name_q("regex", pattern)
                 )
 
             # Apply status filter if provided
@@ -7414,7 +7417,7 @@ class CSVExportView(APIView):
                 pattern = rf"(?i){re.escape(search_query)}"
                 call_executions = call_executions.filter(
                     models.Q(phone_number__regex=pattern)
-                    | models.Q(scenario__name__regex=pattern)
+                    | scenario_name_q("regex", pattern)
                 )
 
             # Apply status filter if provided
@@ -7423,7 +7426,8 @@ class CSVExportView(APIView):
 
             # Stable creation-time ordering so eval-only reruns that advance
             # updated_at do not omit or duplicate calls across paginated reads.
-            call_executions = call_executions.order_by("-created_at", "-id")
+            ordered_calls = list(call_executions.order_by("-created_at", "-id"))
+            scenario_names = call_scenario_names(ordered_calls)
 
             run_test_for_evals = (
                 run_test if export_type == "runtest" else test_execution.run_test
@@ -7444,7 +7448,7 @@ class CSVExportView(APIView):
 
             # Get all unique evaluation names from eval_outputs to create dynamic columns
             eval_columns = set()
-            for call_execution in call_executions:
+            for call_execution in ordered_calls:
                 for eval_config_id, eval_data in iter_live_eval_outputs(
                     call_execution.eval_outputs, live_eval_config_ids
                 ):
@@ -7453,7 +7457,7 @@ class CSVExportView(APIView):
 
             # Get all unique tool output names from tool_outputs to create dynamic columns
             tool_columns = set()
-            for call_execution in call_executions:
+            for call_execution in ordered_calls:
                 if call_execution.tool_outputs:
                     for (
                         tool_eval_id,
@@ -7495,7 +7499,7 @@ class CSVExportView(APIView):
             writer.writerow([_escape_csv_cell(name) for name in fieldnames])
 
             # Write data rows
-            for call_execution in call_executions:
+            for call_execution in ordered_calls:
                 # Calculate duration
                 duration = None
                 duration = call_execution.duration_seconds
@@ -7524,7 +7528,7 @@ class CSVExportView(APIView):
                     "Call Type": call_type,
                     "Status": call_execution.status,
                     "Duration": duration or "",
-                    "Scenario": call_execution.scenario.name,
+                    "Scenario": scenario_names[str(call_execution.id)],
                     "Overall Score": call_execution.overall_score or "",
                     "Response Time": response_time or "",
                     "Audio URL": (
@@ -7592,6 +7596,34 @@ class CSVExportView(APIView):
             )
 
 
+def _summary_eval_configs(request, run_test, organization) -> list[SimulateEvalConfig]:
+    """The run's live eval configs whose template the caller may read.
+
+    The same template scope as the run grid: built-in templates, the active
+    workspace's templates (soft-deleted ones included) and the organization's
+    legacy no-workspace templates on the default workspace, or on any workspace
+    for an Admin/Owner.
+    """
+    eval_configs = list(_get_eval_configs_with_template(run_test))
+    has_global_access = bool(
+        hasattr(request.user, "has_global_workspace_access")
+        and request.user.has_global_workspace_access(organization)
+    )
+    visible_template_ids = visible_eval_template_ids(
+        [config.eval_template_id for config in eval_configs],
+        organization.id,
+        getattr(request, "workspace", None),
+        has_global_workspace_access=has_global_access,
+        include_deleted=True,
+        include_legacy_org_level=True,
+    )
+    return [
+        config
+        for config in eval_configs
+        if str(config.eval_template_id) in visible_template_ids
+    ]
+
+
 class RunTestEvalSummaryView(APIView):
     """
     API View to get evaluation summary statistics for a single run test
@@ -7628,7 +7660,7 @@ class RunTestEvalSummaryView(APIView):
                 organization=user_organization,
                 deleted=False,
             )
-            eval_configs = _get_eval_configs_with_template(run_test)
+            eval_configs = _summary_eval_configs(request, run_test, user_organization)
 
             if not eval_configs:
                 return self._gm.success_response([])
@@ -7689,7 +7721,7 @@ class RunTestEvalSummaryComparisonView(APIView):
                 deleted=False,
             )
 
-            eval_configs = _get_eval_configs_with_template(run_test)
+            eval_configs = _summary_eval_configs(request, run_test, user_organization)
 
             if not eval_configs:
                 return self._gm.success_response({})
@@ -8268,6 +8300,7 @@ _CREDENTIALS_RERUN_REFUSALS = frozenset(
         "version_not_runnable",
         "run_limit_unpriced",
         "run_limit_unavailable",
+        "usage_check_failed",
     }
 )
 

@@ -122,6 +122,7 @@ import {
   hasNonEmptyPromptMessage,
   hostContextDefaults,
   sendableContextOptions,
+  templatePassThreshold,
 } from "./evalPickerConfigUtils";
 import RequiredMark from "src/components/RequiredMark";
 import AllowNaSwitch from "./AllowNaSwitch";
@@ -473,14 +474,18 @@ const EvalPickerConfigFull = ({
   // W1-3: a reopened card keeps its version pin ("latest" or "v3", saved
   // as config.version_pin or config.run_config.version_pin), selected once
   // the template's versions load.
+  const simulationRunConfig =
+    source === "simulation" ? bindingRunConfigOf(evalData) : null;
   const savedPin =
     evalData?.run_config?.version_pin ??
     evalData?.config?.run_config?.version_pin ??
     evalData?.config?.version_pin ??
+    simulationRunConfig?.version_pin ??
     null;
   const savedRunConfigPinId =
     evalData?.run_config?.pinned_version_id ??
     evalData?.config?.run_config?.pinned_version_id ??
+    simulationRunConfig?.pinned_version_id ??
     null;
   const [versionSelectionChanged, setVersionSelectionChanged] = useState(false);
   useEffect(() => {
@@ -491,6 +496,11 @@ const EvalPickerConfigFull = ({
           ? versions.find((v) => `v${v.version_number}` === savedPin)?.id ??
             null
           : savedRunConfigPinId;
+    const offered =
+      source !== "simulation" ||
+      (byPin === "latest"
+        ? versions.length > 0
+        : versions.some((v) => v.id === byPin));
     const pinned = Object.prototype.hasOwnProperty.call(
       evalData || {},
       "pinned_version_id",
@@ -498,7 +508,9 @@ const EvalPickerConfigFull = ({
       ? evalData.pinned_version_id
       : Object.prototype.hasOwnProperty.call(evalData || {}, "pinnedVersionId")
         ? evalData.pinnedVersionId
-        : byPin;
+        : offered
+          ? byPin
+          : null;
     if (pinned && !selectedVersionId && !isDirty && !versionSelectionChanged) {
       setSelectedVersionId(pinned);
     }
@@ -507,6 +519,7 @@ const EvalPickerConfigFull = ({
     evalData?.pinnedVersionId,
     savedPin,
     savedRunConfigPinId,
+    source,
     versions,
     selectedVersionId,
     isDirty,
@@ -1507,7 +1520,9 @@ const EvalPickerConfigFull = ({
       );
       setDecisionMapping(savedDecisionMappingOf(config));
       // Prefer user's saved run_config overrides (edit flow) over template defaults
-      setPassThreshold(config.pass_threshold ?? fullEval.pass_threshold ?? 0.5);
+      setPassThreshold(
+        config.pass_threshold ?? templatePassThreshold(fullEval),
+      );
       // W1-4: the card's saved N/A switch (run_config), else the binding's,
       // else the template's (all merged into `config` above).
       setAllowNa(Boolean(config.allow_na));
@@ -1831,7 +1846,9 @@ const EvalPickerConfigFull = ({
                   ? versions[0]?.id ?? null
                   : selectedVersionId,
             }
-          : {}),
+          : versionSelectionChanged
+            ? { pinned_version_id: null }
+            : {}),
         isDirty,
         data_injection: dataInjection,
         error_localizer_enabled: errorLocalizerActive,
@@ -1880,7 +1897,9 @@ const EvalPickerConfigFull = ({
                 ? versions[0]?.id ?? null
                 : selectedVersionId,
           }
-        : {}),
+        : versionSelectionChanged
+          ? { pinned_version_id: null }
+          : {}),
       instructions,
       messages,
       pass_threshold: passThreshold,
@@ -1925,6 +1944,7 @@ const EvalPickerConfigFull = ({
     evalType,
     outputType,
     selectedVersionId,
+    versionSelectionChanged,
     instructions,
     code,
     codeLanguage,

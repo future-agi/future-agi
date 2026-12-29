@@ -123,18 +123,20 @@ export default function RetentionChangeDialog({
   const currentLogMode = normalizeLogStorageMode(
     row?.gateway_log_storage_mode ?? row?.log_storage_mode,
   );
-  // The mode of the gateway config is stored nowhere in Billing, so the server's
-  // list can lack it.
-  const modeOfGatewayConfig = row?.mode_of_gateway_config;
+  // The mode of the gateway config, and the one that an organization has from before
+  // storage had a price, are stored nowhere in Billing, so the server's list can lack
+  // them.
+  const modeFromBefore = row?.mode_from_before;
+  const modeNotSavedHere = row?.mode_of_gateway_config || modeFromBefore;
   const serverLogOptions = resolveGatewayLogStorageOptions(
     gatewayLogStorageModes,
   );
   const logStorageOptions = offeredLogStorageOptions(
-    modeOfGatewayConfig &&
-      !serverLogOptions.some(({ key }) => key === modeOfGatewayConfig)
+    modeNotSavedHere &&
+      !serverLogOptions.some(({ key }) => key === modeNotSavedHere)
       ? [
           ...serverLogOptions,
-          ...resolveGatewayLogStorageOptions([modeOfGatewayConfig]),
+          ...resolveGatewayLogStorageOptions([modeNotSavedHere]),
         ]
       : serverLogOptions,
     currentLogMode,
@@ -473,18 +475,22 @@ export default function RetentionChangeDialog({
                 Choose whether AI Gateway request and response payloads are
                 stored.
               </Typography>
-              {modeOfGatewayConfig && (
+              {modeNotSavedHere && (
                 <Alert severity="info" sx={{ mb: 1.25 }}>
                   <Typography typography="s3">
-                    The gateway config of your organization stores these logs.
+                    {modeFromBefore
+                      ? "These logs are stored as before."
+                      : "The gateway config of your organization stores these logs."}{" "}
                     There is no storage price for them at the moment. Keeping
                     them longer than the included days is billed.
                   </Typography>
                   <Typography typography="s3" mt={0.5}>
                     Choose Off to stop storing them. Alerts and webhooks for
-                    gateway requests stop too, and the gateway config can no
-                    longer turn storage on. If you save a storage mode here
-                    later, its price applies.
+                    gateway requests stop too
+                    {modeFromBefore
+                      ? "."
+                      : ", and the gateway config can no longer turn storage on."}{" "}
+                    If you save a storage mode here later, its price applies.
                   </Typography>
                 </Alert>
               )}
@@ -546,7 +552,10 @@ export default function RetentionChangeDialog({
                                   fontWeight={600}
                                   sx={TABULAR}
                                 >
-                                  {opt.key === modeOfGatewayConfig
+                                  {opt.key === modeNotSavedHere ||
+                                  (opt.key !== "off" &&
+                                    opt.usdPerGb != null &&
+                                    Number(opt.usdPerGb) === 0)
                                     ? "No storage price at the moment"
                                     : opt.rateLabel}
                                 </Typography>
@@ -854,6 +863,8 @@ RetentionChangeDialog.propTypes = {
     ]),
     gateway_log_storage_mode: PropTypes.string,
     mode_of_gateway_config: PropTypes.string,
+    mode_from_before: PropTypes.string,
+    can_store_as_before: PropTypes.bool,
     log_storage_mode: PropTypes.string,
     stored_gb: PropTypes.number,
     estimated_gb_30d: PropTypes.number,

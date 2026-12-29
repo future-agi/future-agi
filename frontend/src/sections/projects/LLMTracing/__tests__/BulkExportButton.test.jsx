@@ -8,7 +8,10 @@ import {
   waitFor,
 } from "src/utils/test-utils";
 import BulkExportButton from "../BulkExportButton";
-import { getRequestedTraceAttributeKeys } from "../traceAttributeRequest";
+import {
+  ATTRIBUTE_KEY_BUDGET_MESSAGE,
+  getRequestedTraceAttributeKeys,
+} from "../traceAttributeRequest";
 
 const { post, get } = vi.hoisted(() => ({ post: vi.fn(), get: vi.fn() }));
 // Scheduled export controls follow the integrations role; act as an admin.
@@ -156,6 +159,30 @@ describe("BulkExportButton projection", () => {
         filters: { filters: [], attribute_keys: ["metadata.path,with-comma"] },
       }),
     );
+  });
+
+  it("shows the custom-columns budget message when export creation returns attribute_keys_over_budget", async () => {
+    post.mockRejectedValueOnce({
+      response: {
+        status: 400,
+        data: {
+          code: "attribute_keys_over_budget",
+          message: "Request at most 100 attribute keys (512 chars each).",
+        },
+      },
+    });
+    render(
+      <BulkExportButton
+        projectId="project"
+        rowType="traces"
+        filters={[]}
+        attributeKeys={["k1"]}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Export all rows" }));
+    expect(
+      await screen.findByText(ATTRIBUTE_KEY_BUDGET_MESSAGE),
+    ).toBeInTheDocument();
   });
 
   it("includes topic in export filters for traces and omits it for spans", async () => {
@@ -420,6 +447,48 @@ describe("stale export fields", () => {
     fireEvent.click(screen.getByRole("button", { name: "Export all rows" }));
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "Export could not be queued: fields: Unknown export field: x",
+    );
+  });
+
+  it("shows the server's cap message when too many exports are running", async () => {
+    const capMessage =
+      "This project already has the most exports running at once. Wait for one to finish.";
+    post.mockRejectedValueOnce({
+      status: false,
+      type: "rate_limit",
+      code: "export_limit",
+      detail: capMessage,
+      message: capMessage,
+      error: capMessage,
+      result: capMessage,
+      statusCode: 429,
+    });
+    render(
+      <BulkExportButton projectId="project" rowType="traces" filters={[]} />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Export all rows" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      `Export could not be queued: ${capMessage}`,
+    );
+  });
+
+  it("shows the generic retry text when creating the export fails with a 500", async () => {
+    post.mockRejectedValueOnce({
+      status: false,
+      type: "api_error",
+      code: "error",
+      detail: "Internal server error",
+      message: "Internal server error",
+      error: "Internal server error",
+      result: "Internal server error",
+      statusCode: 500,
+    });
+    render(
+      <BulkExportButton projectId="project" rowType="traces" filters={[]} />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Export all rows" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Export could not be queued. Please retry.",
     );
   });
 });

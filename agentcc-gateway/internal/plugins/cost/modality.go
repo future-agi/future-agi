@@ -3,6 +3,7 @@ package cost
 import (
 	"strconv"
 
+	"github.com/futureagi/agentcc-gateway/internal/modeldb"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
@@ -38,6 +39,10 @@ func (p *Plugin) priceModality(rc *models.RequestContext, a *models.Attempt) (us
 // card's per-image price when it comes from the catalog or a price card, else
 // the model database's price for the requested size and quality. A listing that
 // has only a price per token of an image leaves it to the gateway's own table.
+//
+// On the organization's own key a call that reports its tokens is recorded at them, when
+// that is how the model is priced: the table has only some sizes and qualities, and "auto"
+// is none of them. Where somebody pays the cost to us (recordedOnly), the table alone says it.
 func (p *Plugin) imageCost(rc *models.RequestContext, a *models.Attempt) (float64, models.CostSource, bool) {
 	if vendor := p.reportedVendor(rc); vendor != "" && rc.ImageResponse != nil {
 		if extra := rc.ImageResponse.ReportedCostExtra(); len(extra) > 0 {
@@ -74,6 +79,14 @@ func (p *Plugin) imageCost(rc *models.RequestContext, a *models.Attempt) (float6
 			return float64(n) * card.Image, costSourceOf(card.Source), true
 		}
 		db = db.WithoutManaged()
+	}
+	if rc.ImageResponse != nil && recordedOnly(rc, a) {
+		if textIn, imageIn, textOut, imageOut, ok := rc.ImageResponse.Usage.Split(); ok {
+			used := modeldb.ImageTokens{TextIn: textIn, ImageIn: imageIn, TextOut: textOut, ImageOut: imageOut}
+			if usd, ok := db.ImageTokenCost(a.Model, used); ok {
+				return usd, models.CostSourceModelDB, true
+			}
+		}
 	}
 	if price, ok := db.ImagePrice(a.Model, size, quality); ok {
 		return float64(n) * price, models.CostSourceModelDB, true

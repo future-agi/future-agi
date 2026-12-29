@@ -1,3 +1,7 @@
+import {
+  invalidAlertHttpsUrl,
+  requiresAlertHttps,
+} from "../constants/alerting";
 import { extractChannels, isOn } from "../monitoring/alertingModel";
 
 // Values of the organization config that cannot be right, with a sentence for the
@@ -20,7 +24,19 @@ export function badCheckTimeout(guardrails, saved) {
 
 /** A channel that is on and has nowhere to send an alert. */
 export const lacksUrl = (channel) =>
-  isOn(channel) && ["webhook", "slack"].includes(channel.type) && !channel.url;
+  isOn(channel) &&
+  ["webhook", "slack", "teams", "google_chat", "pagerduty"].includes(
+    channel.type,
+  ) &&
+  !channel.url;
+
+export const invalidSecureAlertUrl = (channel) =>
+  isOn(channel) &&
+  requiresAlertHttps(
+    channel.type,
+    channel.signing_secret ?? channel.signingSecret,
+  ) &&
+  invalidAlertHttpsUrl(channel.url);
 
 const channelsOf = (alerting) => extractChannels({ alerting }).filter(Boolean);
 const liveChannels = (alerting) =>
@@ -50,12 +66,33 @@ function alertingProblem(alerting, saved) {
   );
   if (nowhere)
     return `Give the alert channel "${nowhere.name}" in Alerting a URL, or remove it.`;
+  const invalid = channels.find(
+    (ch) =>
+      invalidSecureAlertUrl(ch) &&
+      !before.some(
+        (old) =>
+          old.name === ch.name &&
+          old.type === ch.type &&
+          old.url === ch.url &&
+          invalidSecureAlertUrl(old),
+      ),
+  );
+  if (invalid)
+    return `Give the alert channel "${invalid.name}" an https URL.`;
+  const missingKey = channels.find(
+    (ch) =>
+      ch.type === "pagerduty" &&
+      !String(ch.routing_key ?? ch.routingKey ?? "").trim(),
+  );
+  if (missingKey)
+    return `Give the PagerDuty channel "${missingKey.name}" a routing key.`;
   const twice = channels.find(
     ({ name }) =>
       differentOnes(channels, name) > Math.max(1, differentOnes(before, name)),
   );
   return twice
-    ? `Two alert channels in Alerting have the name "${twice.name}", and only one would get alerts. Remove one.`
+    ? `Two alert channels in Alerting have the name "${twice.name}", ` +
+      "and only one would get alerts. Remove one."
     : null;
 }
 

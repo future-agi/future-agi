@@ -172,6 +172,7 @@ from model_hub.utils.annotation_queue_helpers import (
     _ensure_default_queue_member_can_manage,
     _queue_item_source_project_ids,
     assign_items_to_all_annotators,
+    attach_unlinked_scores,
     auto_assign_items,
     automation_rule_entitlement_check,
     calculate_agreement,
@@ -183,7 +184,9 @@ from model_hub.utils.annotation_queue_helpers import (
     evaluate_rule,
     filter_available_source_ids_for_annotation,
     get_fk_field_name,
+    hold_queue_item,
     is_source_available_for_annotation,
+    keep_added_items,
     pinned_source_project_ids,
     preview_payload_for_source,
     resolve_source_object,
@@ -229,6 +232,9 @@ from tracer.services.clickhouse.list_cursor import (
 )
 from tracer.services.clickhouse.read_budget import ReadDeadline, ReadDeadlineExceeded
 from tracer.services.clickhouse.v2.query_settings import ch_query_settings
+from tracer.services.derived_metrics.pg_response_hooks import (
+    cooperative_pg_response_writer,
+)
 
 logger = structlog.get_logger(__name__)
 
@@ -1391,7 +1397,7 @@ def _validate_star_annotation_value(label, value):
 
 def _validate_thumbs_annotation_value(label, value):
     raw_value = value.get("value") if isinstance(value, dict) else value
-    if raw_value not in {"up", "down"}:
+    if not isinstance(raw_value, str) or raw_value not in {"up", "down"}:
         raise ValueError(f"{label.name} must be thumbs up or thumbs down.")
 
 
@@ -1748,7 +1754,9 @@ def _other_project_note_author_ids(
     )
 
 
-def _span_note_rows(span, *, organization=None, workspace=None):
+def _span_note_rows(
+    span, *, organization=None, workspace=None, pinned_project_ids=None
+):
     """Return proven-tenant SpanNotes for the given span.
 
     *span* is a ``CHSpan`` resolved from CH via
@@ -1759,7 +1767,12 @@ def _span_note_rows(span, *, organization=None, workspace=None):
     if span is None or organization is None:
         return []
     return list(
-        _proven_org_span_notes(span.id, organization, workspace=workspace)
+        _proven_org_span_notes(
+            span.id,
+            organization,
+            workspace=workspace,
+            pinned_project_ids=pinned_project_ids,
+        )
         .select_related("created_by_user")
         .order_by("-created_at")
     )
@@ -1794,6 +1807,9 @@ def _item_note_payloads(item, span_notes_target=None, viewer_user_id=None):
         span_notes_target,
         organization=reading_org_id,
         workspace=reading_workspace,
+        pinned_project_ids={target_project_id}
+        if target_project_id is not None
+        else None,
     ):
         if span_note.created_by_user_id in seen_user_ids:
             continue
@@ -3176,6 +3192,15 @@ def _is_queue_manager(queue, user):
     return AnnotatorRole.MANAGER.value in annotation_queue_effective_roles(queue, user)
 
 
+def _should_scope_navigation_by_assignment(queue, user) -> bool:
+    """Whether Next/Prev for ``user`` is limited to items assigned to them."""
+    is_manager = _is_queue_manager(queue, user)
+    has_assignments = _queue_has_any_item_assignments(queue.pk)
+    if queue.auto_assign:
+        return has_assignments and not is_manager
+    return not is_manager or has_assignments
+
+
 def _can_configure_queue(queue, request):
     """Org/workspace admins, or queue managers who can write to the workspace.
 
@@ -4295,7 +4320,16 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
         # Real DB delete — not BaseModel.delete() which only flips deleted=True.
         # The Manager delete() uses queryset semantics, which Django routes to
         # SQL DELETE rather than per-row .delete() — that's what we want here.
-        AnnotationQueue.all_objects.filter(pk=queue.pk).delete()
+        with transaction.atomic():
+            # The items before the scores on them, as every save on an item
+            # locks them: the cascade would take the scores first.
+            list(
+                QueueItem.no_workspace_objects.select_for_update(of=("self",))
+                .filter(queue=queue)
+                .order_by("pk")
+                .values_list("pk", flat=True)
+            )
+            AnnotationQueue.all_objects.filter(pk=queue.pk).delete()
         return self._gm.success_response(
             {"deleted": True, "hard_deleted": True, "queue_id": queue_id}
         )
@@ -6652,14 +6686,35 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
             }
         )
 
-    def _soft_delete_items_and_children(self, items_qs):
+    def _soft_delete_items_and_children(self, items_qs, queue, *, dry_run=False):
+        """Removes the items with everything given on them. Returns how many
+        items and answers that takes, and how many answers stay; ``dry_run``
+        only counts.
+
+        A default queue's items also hold the answers people gave in the trace
+        and session screens, and older ones that belonged to no item. Nothing
+        on them tells which of them came from the queue, so all of them stay,
+        without an item.
+        """
         item_ids = list(items_qs.values_list("id", flat=True))
-        if not item_ids:
-            return 0
+        scores = Score.no_workspace_objects.filter(
+            queue_item_id__in=item_ids, deleted=False
+        )
+        votes = PairwiseAnnotation.no_workspace_objects.filter(
+            queue_item_id__in=item_ids, deleted=False
+        )
+        answers = scores.count()
+        counts = {
+            "removed": len(item_ids),
+            "answers_removed": votes.count() + (0 if queue.is_default else answers),
+            "answers_kept": answers if queue.is_default else 0,
+        }
+        if dry_run or not item_ids:
+            return counts
 
         now = timezone.now()
-        with transaction.atomic():
-            removed = QueueItem.objects.filter(
+        with cooperative_pg_response_writer(), transaction.atomic():
+            counts["removed"] = QueueItem.objects.filter(
                 id__in=item_ids,
                 deleted=False,
             ).update(
@@ -6678,14 +6733,11 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
                 queue_item_id__in=item_ids,
                 deleted=False,
             ).update(deleted=True, deleted_at=now)
-            PairwiseAnnotation.no_workspace_objects.filter(
-                queue_item_id__in=item_ids,
-                deleted=False,
-            ).update(deleted=True, deleted_at=now)
-            Score.no_workspace_objects.filter(
-                queue_item_id__in=item_ids,
-                deleted=False,
-            ).update(deleted=True, deleted_at=now)
+            votes.update(deleted=True, deleted_at=now)
+            if queue.is_default:
+                scores.update(queue_item=None)
+            else:
+                scores.update(deleted=True, deleted_at=now)
             QueueItemReviewComment.no_workspace_objects.filter(
                 queue_item_id__in=item_ids,
                 deleted=False,
@@ -6695,7 +6747,7 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
                 deleted=False,
             ).update(deleted=True, deleted_at=now)
 
-        return removed
+        return counts
 
     def update(self, request, *args, **kwargs):
         # partial_update delegates here, so PUT and PATCH share these checks.
@@ -6727,7 +6779,8 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
                 queue=item.queue,
                 organization=request.organization,
                 deleted=False,
-            )
+            ),
+            item.queue,
         )
         return Response(status=status.HTTP_204_NO_CONTENT)
 
@@ -6984,6 +7037,7 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
                     lookup["project_id__in"] = {
                         scope for scope, _ in keys if scope is not None
                     }
+                keep_added_items(queue, **lookup)
                 existing_by_fk[fk_field] = {
                     (str(pid) if scoped else None, str(pk))
                     for pid, pk in QueueItem.objects.filter(
@@ -7264,6 +7318,7 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
         source_lookup = {f"{fk_field}_id__in": available_ids}
         if fk_field in PROJECT_SCOPED_QUEUE_FKS:
             source_lookup["project_id"] = project_id
+        keep_added_items(queue, **source_lookup)
         existing_ids = {
             str(source_id)
             for source_id in QueueItem.objects.filter(
@@ -7358,9 +7413,11 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
             organization=request.organization,
             deleted=False,
         )
-        removed = self._soft_delete_items_and_children(items_qs)
-
-        return self._gm.success_response({"removed": removed})
+        return self._gm.success_response(
+            self._soft_delete_items_and_children(
+                items_qs, queue, dry_run=request.validated_data["dry_run"]
+            )
+        )
 
     # ------------------------------------------------------------------
     # Phase 3A: Annotation actions
@@ -7439,16 +7496,12 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
             user=user,
             is_reviewer=is_review_mode,
         )
-        if user and queue and not is_review_mode:
-            has_queue_assignments = _queue_has_any_item_assignments(queue_id)
-            is_queue_manager = _is_queue_manager(queue, user)
-            should_scope_by_assignment = (
-                has_queue_assignments and not is_queue_manager
-                if queue.auto_assign
-                else (not is_queue_manager or has_queue_assignments)
-            )
-
-        if user and queue and not is_review_mode and should_scope_by_assignment:
+        if (
+            user
+            and queue
+            and not is_review_mode
+            and _should_scope_navigation_by_assignment(queue, user)
+        ):
             base_qs = _queue_item_user_scope(
                 base_qs,
                 user,
@@ -7696,6 +7749,16 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
                 organization=request.organization,
                 workspace=request_workspace,
             )
+            if queue.is_default:
+                with cooperative_pg_response_writer(), transaction.atomic():
+                    if not hold_queue_item(item.pk):
+                        return self._gm.not_found("Queue item not found.")
+                    # The answers these replace may belong to no item yet.
+                    attach_unlinked_scores(
+                        item,
+                        [label.pk for _, label, _ in annotations_to_save],
+                        project_id=tracer_project_id,
+                    )
             # Scoped by queue_item so each queue review context owns its own Score
             # row even when the same annotator scores the same label across queues.
             existing_by_label = {
@@ -7797,7 +7860,10 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
             # key), so the exposure is one user double-submitting an item: the
             # update path is last-writer-wins and can lose one value_history
             # entry, and the create path drops the loser's value below.
-            with transaction.atomic():
+            with cooperative_pg_response_writer(), transaction.atomic():
+                # An answer taken back since the read can have taken the item.
+                if queue.is_default and not hold_queue_item(item.pk):
+                    return self._gm.not_found("Queue item not found.")
                 if to_create:
                     # A concurrent submit of the same label can win the race; the
                     # partial unique index on (source, label, annotator,
@@ -7863,29 +7929,47 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
             # Write the soft id directly; the try/except stays defensive.
             from django.db import IntegrityError
 
-            from tracer.models.observation_span import ObservationSpan
-
             target_id = span_notes_target.id
-            target_project = (
-                span_notes_target.project
-                if isinstance(span_notes_target, ObservationSpan)
-                and span_notes_target.project_id is not None
-                else None
+            target_project_id = (
+                getattr(span_notes_target, "project_id", None)
+                or item.project_id
+                or item.queue.project_id
             )
+            existing_qs = SpanNotes.objects.filter(
+                Q(organization=request.organization) | Q(organization__isnull=True),
+                span_id=target_id,
+                created_by_user=request.user,
+            )
+            if target_project_id is not None:
+                existing_qs = existing_qs.filter(
+                    Q(project_id=target_project_id) | Q(project_id__isnull=True)
+                )
             if item_notes:
                 try:
-                    note_defaults = {
-                        "notes": item_notes,
-                        "created_by_annotator": request.user.email,
-                        "organization": request.organization,
-                    }
-                    if target_project is not None:
-                        note_defaults["project"] = target_project
-                    SpanNotes.objects.update_or_create(
-                        span_id=target_id,
-                        created_by_user=request.user,
-                        defaults=note_defaults,
-                    )
+                    span_note = existing_qs.first()
+                    if span_note is not None:
+                        span_note.notes = item_notes
+                        span_note.created_by_annotator = request.user.email
+                        update_fields = ["notes", "created_by_annotator"]
+                        if span_note.organization_id is None:
+                            span_note.organization = request.organization
+                            update_fields.append("organization")
+                        if (
+                            span_note.project_id is None
+                            and target_project_id is not None
+                        ):
+                            span_note.project_id = target_project_id
+                            update_fields.append("project")
+                        span_note.save(update_fields=update_fields)
+                    else:
+                        SpanNotes.objects.create(
+                            span_id=target_id,
+                            created_by_user=request.user,
+                            organization=request.organization,
+                            project_id=target_project_id,
+                            notes=item_notes,
+                            created_by_annotator=request.user.email,
+                        )
                 except IntegrityError as e:
                     logger.warning(
                         "span_notes_integrity_error",
@@ -7894,10 +7978,7 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
                         error=str(e),
                     )
             else:
-                SpanNotes.objects.filter(
-                    span_id=target_id,
-                    created_by_user=request.user,
-                ).delete()
+                existing_qs.delete()
 
         # Update item status to in_progress if pending
         if item.status == QueueItemStatus.PENDING.value:
@@ -8225,14 +8306,8 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
                 user=request.user,
                 is_reviewer=is_review_navigation,
             )
-            if (
-                queue
-                and not queue.auto_assign
-                and not is_review_navigation
-                and (
-                    not _is_queue_manager(queue, request.user)
-                    or _queue_has_any_item_assignments(queue_id)
-                )
+            if not is_review_navigation and _should_scope_navigation_by_assignment(
+                queue, request.user
             ):
                 prev_qs = _queue_item_user_scope(
                     prev_qs,
@@ -10146,7 +10221,16 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
 
             if validated_entries and source_id and source_fk_field:
                 score_workspace = getattr(request, "workspace", None) or item.workspace
-                with transaction.atomic():
+                with cooperative_pg_response_writer(), transaction.atomic():
+                    if queue.is_default:
+                        if not hold_queue_item(item.pk):
+                            return self._gm.not_found("Queue item not found.")
+                        # The answers these replace may belong to no item yet.
+                        attach_unlinked_scores(
+                            item,
+                            [label.pk for label, _, _ in validated_entries],
+                            project_id=import_tracer_project_id,
+                        )
                     for label, value, notes in validated_entries:
                         # Scope the upsert by queue_item so an import lands in this
                         # queue's review context. Without queue_item in the lookup

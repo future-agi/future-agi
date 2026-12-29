@@ -2,6 +2,7 @@ import json
 
 import structlog
 from django.core.cache import cache
+from django.db import transaction
 from rest_framework import status
 from rest_framework.permissions import AllowAny, BasePermission, IsAuthenticated
 from rest_framework.response import Response
@@ -214,13 +215,18 @@ class PasskeyDetailView(APIView):
     @validated_request(responses={204: "Passkey deleted.", **ACCOUNTS_ERROR_RESPONSES})
     def delete(self, request, pk):
         try:
-            passkey = WebAuthnCredential.objects.get(id=pk, user=request.user)
+            # Sign-in locks the same row while it checks the passkey. Only the
+            # removal runs under the lock, so no other row is locked with it.
+            with transaction.atomic():
+                passkey = WebAuthnCredential.objects.select_for_update().get(
+                    id=pk, user=request.user
+                )
+                passkey.delete()
         except WebAuthnCredential.DoesNotExist:
             return self._gm.not_found("Passkey not found.")
 
         passkey_id = passkey.id
         passkey_name = passkey.name
-        passkey.delete()
 
         org = getattr(request, "organization", None) or getattr(
             request.user, "organization", None

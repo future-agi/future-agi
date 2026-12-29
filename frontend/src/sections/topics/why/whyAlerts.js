@@ -332,12 +332,13 @@ function filteredRequest(request) {
  * measure, higherIsBetter, name }`, or null. Only a live topic's measure
  * read in percent, over all its units, which way is better known: Topics'
  * alerts read a rate's share of the units of the last 24 hours. A report's
- * sample (`run_id`) is not watched.
+ * sample (`run_id`) is not watched, nor one no longer in the project.
  */
 export function topicMonitorFor(explanation) {
   const request = explanation?.request;
   const metric = request?.metric;
   if (metric?.type !== "topic_measure" || isText(metric.run_id)) return null;
+  if (explanation.topic_gone) return null;
   if (!isText(metric.id) || !isText(metric.topic_id) || !isText(metric.lens)) {
     return null;
   }
@@ -469,8 +470,9 @@ export function topicAlertPlan(explanation, { now = Date.now() } = {}) {
 
 /**
  * The topic's alert already watching what the plan would, from Topics'
- * list of the topic's alerts: Topics keeps one alert per topic, grouping
- * and condition, and a second one changes it. Null when there is none.
+ * list of the topic's alerts: Topics keeps one alert per topic, grouping,
+ * condition and measure, and a second one changes it. Null when there is
+ * none.
  */
 export function sameTopicAlert(plan, alerts) {
   if (plan?.monitor?.type !== MONITOR_TYPE.TOPIC || !Array.isArray(alerts)) {
@@ -482,7 +484,8 @@ export function sameTopicAlert(plan, alerts) {
       (alert) =>
         String(alert?.topic_id ?? "").toLowerCase() === topicId &&
         alert?.kind === plan.condition &&
-        alert?.lens === plan.monitor.lens,
+        alert?.lens === plan.monitor.lens &&
+        alert?.measure === plan.monitor.measure,
     ) ?? null
   );
 }

@@ -380,9 +380,7 @@ export default function RunShareDialog({
                 variant="outlined"
                 onClick={handleCreateOrRotate}
                 disabled={isMutating || shareQuery.isLoading}
-                startIcon={
-                  <Iconify icon="solar:refresh-linear" width={15} />
-                }
+                startIcon={<Iconify icon="solar:refresh-linear" width={15} />}
               >
                 {isCreating
                   ? RUN_SHARE_COPY.dialog.rotatingButton
@@ -395,10 +393,7 @@ export default function RunShareDialog({
                 onClick={handleCreateOrRotate}
                 disabled={isMutating || shareQuery.isLoading}
                 startIcon={
-                  <Iconify
-                    icon="solar:link-minimalistic-2-linear"
-                    width={15}
-                  />
+                  <Iconify icon="solar:link-minimalistic-2-linear" width={15} />
                 }
               >
                 {isCreating
@@ -429,6 +424,18 @@ RunShareDialog.propTypes = {
   onShareChanged: PropTypes.func,
 };
 
+/**
+ * @typedef {object} RunShareButtonProps
+ * @property {string} [executionId]
+ * @property {string} [runStatus]
+ * @property {string | null} [runLabel]
+ * @property {boolean} [hideWhileActive]
+ * @property {boolean} [canManage]
+ * @property {boolean} [iconOnly]
+ * @property {((share: object | null) => void) | null} [onShareChanged] Gets the new share, or null once it is revoked.
+ */
+
+/** @param {RunShareButtonProps} props */
 export function RunShareButton({
   executionId,
   runStatus,

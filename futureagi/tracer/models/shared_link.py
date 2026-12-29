@@ -129,13 +129,15 @@ class SharedLink(BaseModel):
         if trace_bearer:
             self.token = trace_bearer
 
-    def rotate_trace_token(self):
+    def rotate_token(self) -> str:
         # Callers hold the row lock (select_for_update), so the revision read
         # with the row is current and the increment cannot be lost.
         self.token = generate_share_token()
         self.token_revision += 1
-        self.save(update_fields=["token", "token_hash", "token_revision"])
-        return self._issued_token
+        # save() adds token_hash for hashed types and puts the raw bearer back
+        # on this instance, so self.token is the new bearer for every type.
+        self.save(update_fields=["token", "token_revision"])
+        return self.token
 
     class Meta:
         ordering = ("-created_at",)

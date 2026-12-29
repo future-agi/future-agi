@@ -1397,6 +1397,129 @@ class TestProjectListProjectIdsAPI:
         assert sum(1 for t in data["tags"] if type(t) in (int, float) and t == 1) == 1
         assert second.id is not None
 
+    def test_list_project_ids_without_limit_omits_has_more(
+        self, auth_client, project, observe_project
+    ):
+        response = auth_client.get("/tracer/project/list_project_ids/")
+        assert response.status_code == status.HTTP_200_OK
+        data = get_result(response)
+        assert "has_more" not in data
+        assert len(data["projects"]) == 2
+
+    def test_list_project_ids_honors_limit_and_reports_has_more(
+        self, auth_client, organization, workspace, project, observe_project
+    ):
+        for idx in range(4):
+            Project.objects.create(
+                name=f"Observe Extra {idx}",
+                organization=organization,
+                workspace=workspace,
+                trace_type="observe",
+                model_type="GenerativeLLM",
+            )
+
+        bounded = auth_client.get(
+            "/tracer/project/list_project_ids/",
+            {"project_type": "observe", "limit": 2},
+        )
+        assert bounded.status_code == status.HTTP_200_OK
+        bounded_data = get_result(bounded)
+        assert len(bounded_data["projects"]) == 2
+        assert all(p["trace_type"] == "observe" for p in bounded_data["projects"])
+        assert bounded_data["has_more"] is True
+
+        full = auth_client.get(
+            "/tracer/project/list_project_ids/",
+            {"project_type": "observe", "limit": 10},
+        )
+        assert full.status_code == status.HTTP_200_OK
+        full_data = get_result(full)
+        assert len(full_data["projects"]) == 5
+        assert full_data["has_more"] is False
+
+    def test_list_project_ids_filters_by_name_before_applying_limit(
+        self, auth_client, organization, workspace
+    ):
+        for name in ("alpha-1", "alpha-2", "alpha-3", "beta-1", "gamma-1"):
+            Project.objects.create(
+                name=name,
+                organization=organization,
+                workspace=workspace,
+                trace_type="observe",
+                model_type="GenerativeLLM",
+            )
+
+        response = auth_client.get(
+            "/tracer/project/list_project_ids/",
+            {"project_type": "observe", "name": "alpha", "limit": 2},
+        )
+        assert response.status_code == status.HTTP_200_OK
+        data = get_result(response)
+        assert len(data["projects"]) == 2
+        assert all("alpha" in p["name"] for p in data["projects"])
+        assert data["has_more"] is True
+
+    @pytest.mark.parametrize("bad_limit", ["0", "101", "abc"])
+    def test_list_project_ids_rejects_invalid_limit(self, auth_client, bad_limit):
+        response = auth_client.get(
+            "/tracer/project/list_project_ids/",
+            {"project_type": "observe", "limit": bad_limit},
+        )
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+
+    def test_list_project_ids_honors_sort_params_with_limit(
+        self, auth_client, organization, workspace
+    ):
+        for name in ("delta", "alpha", "charlie", "bravo"):
+            Project.objects.create(
+                name=name,
+                organization=organization,
+                workspace=workspace,
+                trace_type="observe",
+                model_type="GenerativeLLM",
+            )
+
+        response = auth_client.get(
+            "/tracer/project/list_project_ids/",
+            {
+                "project_type": "observe",
+                "sort_by": "name",
+                "sort_direction": "asc",
+                "limit": 3,
+            },
+        )
+        assert response.status_code == status.HTTP_200_OK
+        data = get_result(response)
+        assert [p["name"] for p in data["projects"]] == ["alpha", "bravo", "charlie"]
+        assert data["has_more"] is True
+
+    def test_list_project_ids_limit_preserves_workspace_scope(
+        self, auth_client, organization, workspace, observe_project
+    ):
+        from accounts.models.workspace import Workspace
+
+        other_workspace = Workspace.objects.create(
+            name="Other Workspace",
+            organization=organization,
+        )
+        foreign = Project.objects.create(
+            name="Foreign Workspace Project",
+            organization=organization,
+            workspace=other_workspace,
+            trace_type="observe",
+            model_type="GenerativeLLM",
+        )
+
+        response = auth_client.get(
+            "/tracer/project/list_project_ids/",
+            {"project_type": "observe", "limit": 50},
+        )
+        assert response.status_code == status.HTTP_200_OK
+        data = get_result(response)
+        returned_ids = {str(p["id"]) for p in data["projects"]}
+        assert str(observe_project.id) in returned_ids
+        assert str(foreign.id) not in returned_ids
+
 
 @pytest.mark.integration
 @pytest.mark.api

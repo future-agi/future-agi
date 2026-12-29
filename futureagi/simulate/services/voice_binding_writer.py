@@ -21,7 +21,9 @@ from simulate.services.agent_definition import (
     clear_moved_endpoint_keys,
     fresh_endpoint_key,
     is_masked,
+    pinned_endpoint,
     refuse_moved_endpoint_key,
+    same_endpoint,
 )
 from simulate.services.types.agent_definition import ProviderCredentialsInput
 from simulate.services.voice_binding import (
@@ -843,6 +845,30 @@ def provider_change_clears(before, after) -> bool:
     return old != new and not (old in STORAGE and new in STORAGE)
 
 
+def _keyed_in_place(agent, version, values, url_before) -> bool:
+    """Whether a key typed in a save that makes a new version also replaces the one
+    ``version`` holds, for the run tests tied to it: only while ``version`` is
+    reached at the endpoint the key was typed for."""
+    if version is None or not fresh_endpoint_key(values):
+        return False
+    url = (version.configuration_snapshot or {}).get("websocket_url")
+    return same_endpoint(url or url_before, agent.websocket_url)
+
+
+def _write_concurrency(version, row, concurrency):
+    """Save the sessions limit alone on ``version``'s own row, or on the agent's
+    legacy one it reads."""
+    rows = ProviderCredentials._base_manager.using("default")
+    if row is not None and row.agent_version_id in (None, version.pk):
+        rows.filter(pk=row.pk).update(
+            max_concurrency=concurrency, updated_at=timezone.now()
+        )
+    else:
+        rows.create(
+            agent_version=version, provider_type="vapi", max_concurrency=concurrency
+        )
+
+
 def keys_typed_in(values):
     """The keys typed in this save: the API key, or a LiveKit API key."""
     typed = {fresh_endpoint_key(values)}
@@ -852,7 +878,15 @@ def keys_typed_in(values):
 
 
 @contextmanager
-def edit_binding(agent, values, submitted, *, workspace, selection=CURRENT):
+def edit_binding(
+    agent,
+    values,
+    submitted,
+    *,
+    workspace,
+    selection=CURRENT,
+    defer_version_write=None,
+):
     """Validate before the definition save; publish from its edited fields afterward."""
     from simulate.services.harness_agent_versions import environment_owned
     from simulate.services.hosted_harness import HostedHarnessError
@@ -874,6 +908,7 @@ def edit_binding(agent, values, submitted, *, workspace, selection=CURRENT):
     # URL: a voice provider's key goes to its provider's API, or to a LiveKit
     # row's own server URL, so its endpoint URL can change freely.
     provider_before = agent.provider
+    url_before = agent.websocket_url
     provider_after = values["provider"] if "provider" in values else agent.provider
     endpoint_keyed = logical(provider_after) not in STORAGE
     moved = endpoint_keyed and refuse_moved_endpoint_key(
@@ -889,8 +924,11 @@ def edit_binding(agent, values, submitted, *, workspace, selection=CURRENT):
     merge_definition_identity(agent, values, plan)
     saved_at = agent.updated_at
     yield
+    defer = bool(
+        defer_version_write() if callable(defer_version_write) else defer_version_write
+    )
     version = source.version
-    if version is None and plan.row_values:
+    if version is None and plan.row_values and not defer:
         version = agent.create_version(
             description=agent.description,
             commit_message="Initial version",
@@ -898,12 +936,19 @@ def edit_binding(agent, values, submitted, *, workspace, selection=CURRENT):
             organization_id=agent.organization_id,
             workspace=workspace,
         )
-    if version is not None:
+    if version is not None and (
+        plan.successor is not None
+        or not defer
+        or _keyed_in_place(agent, version, values, url_before)
+    ):
         plan.apply(version)
-        if plan.successor is None:
+        if plan.successor is None and not defer:
             snapshot = dict(version.configuration_snapshot or {})
             changed_snapshot = False
-            for snap_key in ("provider", "agent_type", "websocket_url"):
+            synced = ["provider", "agent_type"]
+            if agent.websocket_url != url_before or not pinned_endpoint(version):
+                synced.append("websocket_url")
+            for snap_key in synced:
                 if snap_key in values:
                     new_val = getattr(agent, snap_key, "")
                     if snapshot.get(snap_key) != new_val:
@@ -912,10 +957,17 @@ def edit_binding(agent, values, submitted, *, workspace, selection=CURRENT):
             if changed_snapshot:
                 version.configuration_snapshot = snapshot
                 version.save(update_fields=["configuration_snapshot", "updated_at"])
+    elif version is not None and data.livekit_max_concurrency:
+        _write_concurrency(version, source.row, data.livekit_max_concurrency)
     # An in-place edit of the version's provider row (LiveKit settings, the
     # Vapi public key) changes no column of the definition, so the caller never
     # saved it; the agents list orders by when it was last used.
-    if plan.successor is None and plan.row_values and agent.updated_at == saved_at:
+    if (
+        (not defer or data.livekit_max_concurrency)
+        and plan.successor is None
+        and plan.row_values
+        and agent.updated_at == saved_at
+    ):
         agent.updated_at = timezone.now()
         AgentDefinition.no_workspace_objects.using("default").filter(
             pk=agent.pk
@@ -929,16 +981,22 @@ def edit_binding(agent, values, submitted, *, workspace, selection=CURRENT):
             values,
             typed_keys,
             providers=(provider_before, agent.provider),
+            live_version=(
+                version if defer and not (plan.leaving_voice or changed) else None
+            ),
         )
 
 
-def clear_superseded_keys(agent, plan, values, typed_keys, *, providers):
+def clear_superseded_keys(
+    agent, plan, values, typed_keys, *, providers, live_version=None
+):
     """Once a save that moves the endpoint, changes the provider to or from a
     non-voice one, or leaves a voice provider is written, clear every key the
     agent stores, in the same transaction, on every version (drafts included),
     its legacy row and the definition. Only a key typed in this save
-    (``typed_keys``) stays, on the row and the definition that took it. The run
-    reads the newest version, which an edit of the active one may not be.
+    (``typed_keys``) stays, on the row and the definition that took it, and the key
+    of an active ``live_version`` pinned to its own endpoint. The run reads the
+    newest version, which an edit of the active one may not be.
     ``providers`` are the provider before the save and the one after.
     """
     written_key = plan.row_values.get("api_key")
@@ -949,6 +1007,7 @@ def clear_superseded_keys(agent, plan, values, typed_keys, *, providers):
         providers=providers,
         keep_row_id=kept_row.pk if kept_row is not None else None,
         keep_definition_key=bool(definition_key) and definition_key in typed_keys,
+        live_version=live_version,
     )
 
 

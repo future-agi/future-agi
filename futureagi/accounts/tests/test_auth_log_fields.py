@@ -5,12 +5,14 @@ the outcome. Mail failures log the failure class only, because mail errors
 often repeat the recipient address.
 """
 
+from datetime import timedelta
 from unittest.mock import patch
 
 import pyotp
 import pytest
 from django.core.cache import cache
 from django.db import OperationalError
+from django.utils import timezone
 from rest_framework import status
 from structlog.testing import capture_logs
 
@@ -175,7 +177,8 @@ class TestLoginLogFields:
 
     def test_two_factor_lines_carry_no_address_or_ip(self, api_client, user):
         _device, _uri, secret = create_totp_device(user)
-        confirm_totp_device(user, pyotp.TOTP(secret).now())
+        totp = pyotp.TOTP(secret)
+        confirm_totp_device(user, totp.at(timezone.now() - timedelta(seconds=30)))
 
         def verify(code):
             return api_client.post(

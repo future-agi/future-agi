@@ -4,10 +4,11 @@ import { useParams } from "react-router";
 
 import axios, { endpoints } from "src/utils/axios";
 import { enqueueSnackbar } from "src/components/snackbar";
+import { EvalPickerDrawer } from "src/sections/common/EvalPicker";
 import {
-  EvalPickerDrawer,
-  serializeEvalConfig,
-} from "src/sections/common/EvalPicker";
+  initialEvalFromRow,
+  serializeEvalEdit,
+} from "src/sections/common/EvalPicker/savedSimulationEval";
 import {
   chatEvalColumns,
   extractMappedRecordingFields,
@@ -101,7 +102,7 @@ const TestDetailConfigureEval = () => {
   const handleEvalAdded = useCallback(
     async (evalConfig) => {
       if (!testId || !editingEvalItem?.id) return;
-      const payload = serializeEvalConfig(evalConfig);
+      const payload = serializeEvalEdit(evalConfig, editingEvalItem);
       await updateEvalAsync({
         evalConfigId: editingEvalItem.id,
         payload: {
@@ -122,18 +123,10 @@ const TestDetailConfigureEval = () => {
     setConfigureEval(null);
   }, [setConfigureEval]);
 
-  const initialEval = useMemo(() => {
-    if (!editingEvalItem) return null;
-    const templateId = editingEvalItem.template_id;
-    return {
-      id: templateId,
-      template_id: templateId,
-      name: editingEvalItem.name,
-      mapping: editingEvalItem.mapping || {},
-      config: editingEvalItem.config || {},
-      run_config: editingEvalItem.config?.run_config || {},
-    };
-  }, [editingEvalItem]);
+  const initialEval = useMemo(
+    () => initialEvalFromRow(editingEvalItem),
+    [editingEvalItem],
+  );
 
   return (
     <EvalPickerDrawer

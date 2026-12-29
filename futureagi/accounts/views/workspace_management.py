@@ -2,6 +2,7 @@ import json
 import re
 import traceback
 from datetime import datetime
+from functools import partial
 
 import structlog
 from django.core.cache import cache
@@ -76,6 +77,7 @@ from accounts.serializers.workspace import (
     WorkspaceListRequestSerializer,
     WorkspaceListSerializer,
 )
+from accounts.services.cache_after_commit import cache_after_commit
 from accounts.services.invite_grants import InviteGrantRefused
 from accounts.services.member_role_service import (
     MemberRoleUpdateError,
@@ -2057,17 +2059,12 @@ class ResendInviteAPIView(APIView):
                 revalidate_user_sockets(locked_user.pk)
                 target_user = locked_user
 
-            try:
-                for refresh_id in refresh_ids:
-                    cache.delete(f"refresh_token_{refresh_id}")
-                for access_id in access_ids:
-                    cache.delete(f"access_token_{access_id}")
-                invalidate_challenges(target_user)
-            except (OSError, RuntimeError):
-                logger.warning(
-                    "invite_resend_cache_cleanup_failed",
-                    user_id=str(target_user.pk),
-                )
+            cache_after_commit(
+                "invite_resend",
+                partial(invalidate_challenges, target_user),
+                *(partial(cache.delete, f"refresh_token_{pk}") for pk in refresh_ids),
+                *(partial(cache.delete, f"access_token_{pk}") for pk in access_ids),
+            )
 
             # Send invitation email with workspace context
             try:
@@ -2330,6 +2327,15 @@ class DeleteUserAPIView(APIView):
                     workspace_membership.is_active = False
                     workspace_membership.deleted = True
                     workspace_membership.save()
+                    from accounts.key_cache import revoke_keys_on_commit
+                    from accounts.models.user import OrgApiKey
+
+                    revoke_keys_on_commit(
+                        OrgApiKey.no_workspace_objects.filter(
+                            user=target_user, workspace=current_workspace
+                        ),
+                        disable=False,
+                    )
 
                     return self._gm.success_response(
                         {
@@ -3424,11 +3430,15 @@ class ManageTeamView(APIView):
                         )
                     workspace_membership.is_active = False
                     workspace_membership.save()
+                    from accounts.key_cache import revoke_keys_on_commit
                     from accounts.models.user import OrgApiKey
 
-                    OrgApiKey.no_workspace_objects.filter(
-                        user=member, workspace=workspace, enabled=True
-                    ).update(enabled=False)
+                    revoke_keys_on_commit(
+                        OrgApiKey.no_workspace_objects.filter(
+                            user=member, workspace=workspace
+                        ),
+                        disable=True,
+                    )
                 return self._gm.success_response(
                     {
                         "message": f"Member removed from workspace '{workspace.name}' successfully.",
@@ -3533,11 +3543,15 @@ class ManageTeamView(APIView):
                         )
                     workspace_membership.is_active = False
                     workspace_membership.save()
+                    from accounts.key_cache import revoke_keys_on_commit
                     from accounts.models.user import OrgApiKey
 
-                    OrgApiKey.no_workspace_objects.filter(
-                        user=member, workspace=workspace, enabled=True
-                    ).update(enabled=False)
+                    revoke_keys_on_commit(
+                        OrgApiKey.no_workspace_objects.filter(
+                            user=member, workspace=workspace
+                        ),
+                        disable=True,
+                    )
                 return self._gm.success_response(
                     {
                         "message": f"Invited member removed from workspace '{workspace.name}' successfully.",

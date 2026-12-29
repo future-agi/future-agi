@@ -356,6 +356,12 @@ contract an external datastore has to meet:
   `backend pods × backend.granian.workers × backend.granian.threads` plus,
   for each worker Deployment, `pods × queues it polls × maxConcurrentActivities`,
   plus about 20 for the bootstrap job, the collector and your own tools.
+  With live Topics on (`TOPICS_LIVE`), add `backend pods ×
+  backend.granian.workers × TOPICS_READER_CONNECTIONS`: the default is 8 per
+  process. Deployments with four workers use 4 per process, while a single
+  worker can be explicitly sized up to 32. A worker pod reading Topics pages
+  ahead may hold up to 8 more by default. Set it lower in
+  `config.extraEnv` if PostgreSQL cannot spare them.
   Put a pooler in front before raising `maxReplicas`.
 - Backups with point-in-time recovery: see [Backup and restore](#backup-and-restore).
 
@@ -1456,7 +1462,12 @@ writes fail, which `/metrics` counts.
 - **Metrics.** The chart has no ServiceMonitor yet. fi-collector serves
   Prometheus metrics at `/metrics` on port 9464 when authenticated with
   `Authorization: Bearer <FI_COLLECTOR_ADMIN_TOKEN>` (`401` when unset or
-  mismatched). The LLM gateway serves Prometheus metrics at `/-/metrics`
+  mismatched). The API serves its eval backlog at `/metrics` when
+  authenticated with `Authorization: Bearer <METRICS_AUTH_TOKEN>` (set it in
+  `secrets.extra`; `401` when unset or mismatched), and `worker.metricsPort`
+  exposes the workers' Temporal metrics. A sample dashboard for both is
+  [`backend-eval-workers.json`](../../grafana/dashboards/backend-eval-workers.json).
+  The LLM gateway serves Prometheus metrics at `/-/metrics`
   (with the admin token) when `agentccGateway.config.prometheus.enabled` is
   true. Watch the datastores and Temporal with their own exporters.
 - **The platform's own traces.** `config.otel` exports them over

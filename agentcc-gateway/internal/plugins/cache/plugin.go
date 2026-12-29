@@ -1,6 +1,7 @@
 package cache
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -19,6 +20,7 @@ import (
 	capbudget "github.com/futureagi/agentcc-gateway/internal/plugins/budget"
 	"github.com/futureagi/agentcc-gateway/internal/servertools"
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
+	anthropictrans "github.com/futureagi/agentcc-gateway/internal/translation/anthropic"
 )
 
 // Plugin is a pipeline plugin that caches non-streaming chat completion responses.
@@ -607,6 +609,9 @@ type routing struct {
 	Route      string
 	Plugins    json.RawMessage
 	Transforms json.RawMessage
+	// Effort or thinking level from a translated Messages request, kept so
+	// requests with different effort levels never share a cached fallback entry.
+	MessagesEffort string
 }
 
 // namespaceWithRouting partitions the namespace by the request's routing. A
@@ -633,6 +638,9 @@ func namespaceWithRouting(ns string, rc *models.RequestContext) string {
 	}
 	if rc.Request != nil && rc.Model != rc.Request.Model {
 		r.NamedModel = rc.Model
+	}
+	if effort := rc.Metadata["messages_effort"]; effort != "" && !isCallerMetadataKey(rc, "messages_effort") {
+		r.MessagesEffort = effort
 	}
 	if r.Provider != nil && reflect.ValueOf(*r.Provider).IsZero() {
 		r.Provider = nil // "provider": {} asks for nothing
@@ -754,6 +762,12 @@ func BuildCacheKey(scope, namespace string, req *models.ChatCompletionRequest) s
 			return ""
 		}
 		fmt.Fprintf(h, "|translated=%s|", before)
+	}
+	// Messages calls to Gemini 3 text models omit thought summaries upstream, so
+	// a chat caller requesting reasoning_effort must not get their cached answer.
+	if req.TranslatedFrom == "anthropic" && anthropictrans.IsGemini3TextModel(req.Model) &&
+		len(bytes.TrimSpace(req.Extra["reasoning_effort"])) > 0 {
+		fmt.Fprint(h, "|gemini3_no_thoughts|")
 	}
 
 	extra := maps.Clone(req.Extra)

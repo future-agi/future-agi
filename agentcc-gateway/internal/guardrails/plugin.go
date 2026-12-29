@@ -126,18 +126,21 @@ func (p *GuardrailPlugin) ProcessRequest(ctx context.Context, rc *models.Request
 	}
 
 	ctx = p.withResolvedKeyPolicies(ctx, rc)
-	if p.SelectsKeyPolicies(rc) && rc.Request == nil && rc.GuardrailRequest == nil && rc.SelectedGuardrailRequest == nil && rc.PassThrough != nil {
+	selectsKeyPolicies := p.SelectsKeyPolicies(rc)
+	// A key's policies read the view, its receipt and the reason for none. So this first
+	// read, which can make them, comes before all of that.
+	if selectsKeyPolicies && rc.Request == nil && rc.GuardrailRequest == nil && rc.SelectedGuardrailRequest() == nil && rc.PassThrough != nil {
 		if req, reason := rc.PassThrough.ChatRequest(ctx); reason != "" {
 			rc.GuardrailInputUnsupported = reason
 		} else if req != nil {
-			rc.SelectedGuardrailRequest = req
+			rc.SetSelectedGuardrailRequest(req)
 			if rc.Inspection != nil && rc.Inspection.Contract().Input == models.InspectionSupported {
 				rc.Inspection.Complete(models.InspectionInput, req)
 			}
 		}
 	}
 	preserveSelectedProjection(rc, StagePre)
-	wasComplete := rc.Inspection.IsComplete(models.InspectionInput, inspectionPayload(rc, StagePre))
+	wasComplete := selectsKeyPolicies && rc.Inspection.IsComplete(models.InspectionInput, inspectionPayload(rc, StagePre))
 	// With no view of the body every check below would run on nil and several
 	// pass it. When a block check applies, refuse as key policies do instead.
 	if rc.GuardrailInputUnsupported != "" && rc.Request == nil && rc.GuardrailRequest == nil && rc.PassThrough == nil && p.BlocksPreStage(rc) {
@@ -200,10 +203,12 @@ func (p *GuardrailPlugin) ProcessRequest(ctx context.Context, rc *models.Request
 		noteRulesRead(ctx, rc)
 		input := &CheckInput{
 			Request:            requestForChecks(ctx, rc),
-			InspectionRequest:  rc.SelectedGuardrailRequest,
 			SentFields:         sentFields(rc),
 			Metadata:           checkMetadata(rc),
 			CallerMetadataKeys: rc.CustomMetadataKeys,
+		}
+		if p.engine.readsInspectionRequest() {
+			input.InspectionRequest = rc.SelectedGuardrailRequest()
 		}
 
 		input.Route = routeOf(ctx, rc, input.Request)
@@ -598,7 +603,11 @@ func (p *GuardrailPlugin) eachOrgCheck(rc *models.RequestContext, stage Stage, f
 	if orgID == "" {
 		return
 	}
-	snap := p.orgSnapshotFor(rc, orgID)
+	p.eachCheckOf(p.orgSnapshotFor(rc, orgID), stage, f)
+}
+
+// eachCheckOf is eachOrgCheck for the checks of snap.
+func (p *GuardrailPlugin) eachCheckOf(snap *orgSnapshot, stage Stage, f func(name string, check *tenant.GuardrailCheck, g Guardrail) bool) {
 	gcfg := snap.guardrailConfig()
 	if gcfg == nil {
 		return
@@ -691,7 +700,7 @@ func (p *GuardrailPlugin) ProcessResponse(ctx context.Context, rc *models.Reques
 	}
 
 	preserveSelectedProjection(rc, StagePost)
-	wasComplete := rc.Inspection.IsComplete(models.InspectionOutput, inspectionPayload(rc, StagePost))
+	wasComplete := p.SelectsKeyPolicies(rc) && rc.Inspection.IsComplete(models.InspectionOutput, inspectionPayload(rc, StagePost))
 
 	// The checks on the answer that read the request share what they read
 	// in its tool calls' arguments (argumentsCache).
@@ -1035,7 +1044,9 @@ func orgCheckInput(ctx context.Context, rc *models.RequestContext, g Guardrail, 
 		postDiagnostics:    diagnostics,
 	}
 	if stage == StagePre {
-		input.InspectionRequest = rc.SelectedGuardrailRequest
+		if readsInspectionRequest(g) {
+			input.InspectionRequest = rc.SelectedGuardrailRequest()
+		}
 		input.SentFields = sentFields(rc)
 		input.Route = routeOf(ctx, rc, input.Request)
 	}

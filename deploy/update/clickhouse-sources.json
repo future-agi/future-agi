@@ -394,8 +394,13 @@
     },
     {
       "pattern": "fi-collector/pkg/auth/pgresolver_test.go",
-      "reason": "Inspected testing.T disposable PostgreSQL resolver fixtures, not a shipping entrypoint. The routing schema also creates the nullable agent-definition source links and a minimal observability-provider table in that disposable database.",
-      "sha256": "d159c16b5e4286e849b2a19472fa6378b2d7e43ba3458412b458c1a4f357f684"
+      "reason": "Inspected testing.T disposable PostgreSQL resolver fixtures, not a shipping entrypoint. The routing schema also creates the nullable agent-definition source links, a minimal observability-provider table and the workspace-membership table in that disposable database.",
+      "sha256": "841434704dd079d1249f899846b8c081fed2fd2a500cbff90ce4f451a6f5e600"
+    },
+    {
+      "pattern": "fi-collector/pkg/auth/pgresolver_workspace_grant_test.go",
+      "reason": "Inspected `routingDatabase(t)` (pgresolver_test.go): testing.T disposable PostgreSQL fixtures, not a shipping entrypoint. The ALTER TABLE statements add scope/retired_at to accounts_orgapikey, and the ALTER TABLE ... DROP COLUMN / DROP TABLE statements drop accounts_workspacemembership.level, accounts_workspacemembership.organization_membership_id and the accounts_workspacemembership table, only in that per-test database through pgx; never sent to ClickHouse and dropped with FORCE in t.Cleanup.",
+      "sha256": "c7d6c7ffd6be439de8a22d065f9d6cb10f21ce1efa42966c2e4e3744297b420a"
     },
     {
       "pattern": "fi-collector/pkg/auth/pii_settings_pg_test.go",
@@ -436,6 +441,11 @@
       "pattern": "fi-collector/pkg/server/trajectory_integration_test.go",
       "reason": "Inspected testing.T disposable ClickHouse trajectory fixtures, not a shipping entrypoint: per-test databases with the rendered 002/040 schema, a per-test span_rows table and materialized view inside such a database, and CREATE USER/DROP USER for a per-run insert-only test user, all in the isolated integration fixture and dropped when the test ends.",
       "sha256": "0b5e67e14d3e3f489ccf370cea039fbda6a1e5cd0edee26e2b1bd22c4c0c9233"
+    },
+    {
+      "pattern": "fi-collector/pkg/pricing/custom_pattern_test.go",
+      "reason": "Inspected testing.T disposable PostgreSQL fixture, not a shipping entrypoint: the test skips unless OBS_TEST_PG_DSN is set, runs CREATE DATABASE for a throwaway per-test database on that PostgreSQL, creates minimal accounts_workspace, model_hub_customaimodel and model_hub_customaimodelprice tables inside it through pgx to price the shared futureagi/tracer/tests/fixtures/custom_pattern_cases.json cases, and runs DROP DATABASE ... WITH (FORCE) in t.Cleanup. Nothing is sent to ClickHouse. Only this exact test blob is excluded. Re-pinned after the model_hub_customaimodelprice table was added; it adds no ClickHouse statement.",
+      "sha256": "e29cdc68d840357574987fb660c8ce985c455031e6f7b868b1c0fb69dcde7cef"
     },
     {
       "pattern": "futureagi/conftest.py",
@@ -576,6 +586,11 @@
       "pattern": "scripts/omega-hub/dev-down.sh",
       "reason": "Inspected local Omega Hub dev-stack teardown script: DROP DATABASE IF EXISTS ... WITH (FORCE) runs only via psycopg against the disposable local PostgreSQL test stack on localhost:${PG_PORT:-15432} (dbname test_tfc), never ClickHouse or production.",
       "sha256": "851bf679aa37f0da7748e88beb08b6e8c201275f667d07846eb3bf0de979de78"
+    },
+    {
+      "pattern": "futureagi/tracer/management/commands/backfill_topic_hour_counts.py",
+      "reason": "Inspected added blob: PostgreSQL only. The one matched text, ALTER TABLE ... ENABLE TRIGGER, is a line the command prints for the operator to run in PostgreSQL; the command does not run it. Everything it runs goes through django.db.connection on the default alias (tracer.services.topics.hour_counts), whose ENGINE tfc.settings.settings._pg_config fixes to django.db.backends.postgresql. No ClickHouse client is imported or called.",
+      "sha256": "17b7ca02f3b62ef17f4e9448fdec493ca7a8d2c87bb6ab79d4029a827ac6b00c"
     }
   ]
 }

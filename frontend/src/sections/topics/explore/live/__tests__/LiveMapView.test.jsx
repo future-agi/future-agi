@@ -1,5 +1,5 @@
 import React from "react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import {
   act,
   cleanup,
@@ -10,15 +10,24 @@ import {
   within,
 } from "@testing-library/react";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
-import { MemoryRouter } from "react-router-dom";
+import {
+  MemoryRouter,
+  Route,
+  Routes,
+  useLocation,
+  useNavigate,
+} from "react-router-dom";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { enqueueSnackbar } from "notistack";
 import { palette } from "src/theme/palette";
 import { typography } from "src/theme/typography";
 import { MapView } from "../../ConversationMap";
 import { semanticCloud } from "../../conversationLayout";
 import TopicMap from "../../topic/TopicMap";
+import { refund } from "src/sections/projects/TracesDrawer/reading/__tests__/conversations";
+import { readingQuery } from "../../api/topicSessionsApi";
 import MapTranscript from "../MapTranscript";
-import { MapLabel } from "../MapMarks";
+import { MapLabel, PointCard } from "../MapMarks";
 
 const decide = vi.hoisted(() => vi.fn());
 vi.mock("../../api/reviewApi", () => ({
@@ -34,13 +43,22 @@ vi.mock("../../api/reviewApi", () => ({
     },
   }),
 }));
-const transcript = vi.hoisted(() => ({
-  read: { data: null, isLoading: false },
+// The screen a conversation is read in has its own tests.
+const shown = vi.hoisted(() => ({ screen: vi.fn() }));
+vi.mock("src/sections/projects/TracesDrawer/TracesDrawer", () => ({
+  default: (props) => {
+    shown.screen(props);
+    return (
+      <div role="dialog" aria-label="Conversation">
+        <button type="button" onClick={props.onClose}>
+          Close the screen
+        </button>
+      </div>
+    );
+  },
 }));
-vi.mock("../../api/topicSessionsApi", () => ({
-  useTranscript: () => transcript.read,
-}));
-vi.mock("notistack", () => ({
+vi.mock("notistack", async (importOriginal) => ({
+  ...(await importOriginal()),
   enqueueSnackbar: vi.fn(),
   closeSnackbar: vi.fn(),
 }));
@@ -188,6 +206,7 @@ const view = (extra = {}) => {
         {...extra}
       />
     </ThemeProvider>,
+    { wrapper: MemoryRouter },
   );
 };
 
@@ -271,6 +290,41 @@ describe("live conversation map", () => {
     ).toBeNull();
   });
 
+  it("lists each group's change as its panel words it", () => {
+    const groupOf = (id, extra) => ({
+      ...payload.clusters.find((c) => c.id === id),
+      ...extra,
+    });
+    const weeks = semanticCloud(
+      {
+        ...payload,
+        clusters: [
+          groupOf("Refunds", { size: 150, prev_size: 100 }),
+          // Only a part of last week is there: no growth, and nothing new.
+          groupOf("Promo code", {
+            size: 84,
+            prev_size: 36,
+            flags: { part_before: true },
+          }),
+          groupOf("other", { size: 9, prev_size: 0 }),
+        ],
+        points: payload.points.filter((p) => p.cluster_id !== "sug:1"),
+      },
+      7,
+    );
+    view({ model: weeks, shown: weeks.groups.map((g) => g.topic) });
+    fireEvent.click(screen.getByRole("button", { name: "More map options" }));
+    fireEvent.click(
+      screen.getByRole("menuitemcheckbox", { name: /List groups/ }),
+    );
+    const list = screen.getByRole("listbox", { name: "Groups" });
+    expect(
+      within(list)
+        .getAllByRole("option")
+        .map((option) => option.title.split(" · ").at(-1)),
+    ).toEqual(["+50%", "–", "–"]);
+  });
+
   it("gives a group's panel its exact size, change and outcomes", () => {
     view();
     fireEvent.click(
@@ -293,6 +347,23 @@ describe("live conversation map", () => {
     expect(within(panel).queryByText("Map only")).toBeNull();
   });
 
+  // Where AI falls short draws only sessions a topic holds: the server's share
+  // is of those, and the panel called it a share of all sessions.
+  it("takes a shortfall's share of every session, as its table does", () => {
+    const meta = { ...payload.meta, lens: "short", total_all: 100000 };
+    const clusters = payload.clusters.map((c) => ({ ...c, share: 0.72 }));
+    const short = semanticCloud({ ...payload, meta, clusters }, 7);
+    view({ model: short, shown: short.groups.map((g) => g.topic) });
+    fireEvent.click(
+      screen.getByRole("button", { name: "Promo code, 9,000 sessions" }),
+    );
+    expect(
+      within(
+        screen.getByRole("complementary", { name: "Cluster details" }),
+      ).getByText("sessions", { exact: false }),
+    ).toHaveAttribute("title", "9% of all sessions this week");
+  });
+
   it("offers no topic page for a group of What the AI did", () => {
     const meta = { ...payload.meta, lens: "did" };
     const did = semanticCloud({ ...payload, meta }, 7);
@@ -305,6 +376,7 @@ describe("live conversation map", () => {
           onOpenTopic={vi.fn()}
         />
       </ThemeProvider>,
+      { wrapper: MemoryRouter },
     );
     fireEvent.click(
       screen.getByRole("button", { name: "Promo code, 9,000 sessions" }),
@@ -327,6 +399,10 @@ describe("live conversation map", () => {
     const how = screen.getByRole("dialog", { name: "How this map is made" });
     expect(within(how).getAllByRole("listitem")).toHaveLength(7);
     expect(how).toHaveTextContent("Each dot ≈ 90 sessions");
+    // As long as a new session may take to be sorted.
+    expect(how).toHaveTextContent(
+      /next to their group within about 15 minutes/,
+    );
     fireEvent.click(
       within(how).getByRole("button", { name: "Group settings" }),
     );
@@ -355,6 +431,19 @@ describe("live conversation map", () => {
     expect(
       screen.getByRole("button", { name: "Late refund, 7,000 sessions" }),
     ).toBeInTheDocument();
+  });
+
+  it("rings a topic page's own failing part, never a nearby topic's", () => {
+    view({ size: "topic", topicId: "Refunds" });
+    expect(screen.getByText("Failing")).toBeInTheDocument();
+    cleanup();
+    const clusters = payload.clusters.map((c) =>
+      c.id === "Promo code" ? { ...c, neighbors: ["Refunds"] } : c,
+    );
+    const nearby = semanticCloud({ ...payload, clusters }, 7);
+    view({ size: "topic", topicId: "Promo code", model: nearby });
+    expect(screen.getByText("Nearby")).toBeInTheDocument();
+    expect(screen.queryByText("Failing")).toBeNull();
   });
 
   it("says when a topic still sorting has no map yet", () => {
@@ -588,6 +677,43 @@ describe("live conversation map", () => {
     ).toHaveTextContent("Promo code");
   });
 
+  it("says which group the keyboard is on, and Enter leads into its panel and Escape back", () => {
+    view();
+    const map = screen.getByRole("group", { name: "Conversation map" });
+    const said = () => map.querySelector("[aria-live]").textContent;
+    const panel = () =>
+      screen.queryByRole("complementary", { name: "Cluster details" });
+    const press = (key) => fireEvent.keyDown(document.activeElement, { key });
+    expect(map).toHaveAccessibleDescription(/Enter opens the one you are on/);
+    map.focus();
+    // Nothing to open yet.
+    press("Enter");
+    expect(panel()).toBeNull();
+    press("Tab");
+    expect(said()).toBe(
+      "Refunds, 12,480 sessions, 100% of all, 0% failed, group 1 of 4",
+    );
+    press("Tab");
+    // The panel says 72% in its tooltip and 40% failed in its bar.
+    expect(said()).toBe(
+      "Promo code, 9,000 sessions, 72% of all, 40% failed, group 2 of 4",
+    );
+    press("Enter");
+    expect(panel()).toHaveFocus();
+    expect(panel()).toHaveTextContent("Promo code");
+    press("Escape");
+    expect(panel()).toBeNull();
+    expect(map).toHaveFocus();
+    // The one that was closed is still the one the keyboard is on.
+    press("Enter");
+    expect(panel()).toHaveFocus();
+    expect(panel()).toHaveTextContent("Promo code");
+    fireEvent.click(screen.getByRole("button", { name: "Close cluster" }));
+    expect(map).toHaveFocus();
+    press("Tab");
+    expect(said()).toMatch(/^Price match request, suggested, 1,180 sessions/);
+  });
+
   it("flies to a group on Tab, but not on a topic page's map", () => {
     // A camera flight runs on animation frames: count the ones asked for.
     const frames = vi.fn(() => 1);
@@ -683,6 +809,131 @@ describe("live conversation map", () => {
     ).toBeInTheDocument();
   });
 
+  // On the first real sessions the only Show me link, clicked after another
+  // group, left 16 of the part's 42 dots on the screen round an empty circle.
+  it.each(["3D", "2D"])(
+    "keeps most of a wide group on the map in %s, click after click",
+    (dim) => {
+      const frame = { width: 1198, height: 457 };
+      const observers = new Set();
+      vi.stubGlobal(
+        "ResizeObserver",
+        class {
+          constructor(callback) {
+            this.callback = callback;
+          }
+
+          observe() {
+            observers.add(this.callback);
+          }
+
+          disconnect() {
+            observers.delete(this.callback);
+          }
+        },
+      );
+      // Flights are cuts, so the camera is where it ends at once.
+      vi.stubGlobal("matchMedia", (query) => ({
+        matches: query.includes("reduce"),
+        addListener: () => {},
+        removeListener: () => {},
+        addEventListener: () => {},
+        removeEventListener: () => {},
+      }));
+      const box = (key, value) =>
+        vi.spyOn(HTMLElement.prototype, key, "get").mockImplementation(value);
+      const spies = [
+        box("clientWidth", () => frame.width),
+        box("clientHeight", () => frame.height),
+      ];
+      onTestFinished(() => {
+        spies.forEach((spy) => spy.mockRestore());
+        vi.unstubAllGlobals();
+      });
+      // Forty dots from end to end of the map, and as deep as it is wide.
+      const wide = Array.from({ length: 40 }, (_, i) => ({
+        ...dots("Wide", 1, 0)[0],
+        id: `wide-${i}`,
+        x: 9 * Math.cos(i * 2.4) * Math.sqrt(i / 40),
+        y: 5 * Math.sin(i * 2.4) * Math.sqrt(i / 40),
+        z: 8 * Math.cos(i * 1.7),
+        lobe_id: i % 2 ? "Wide:fail" : null,
+      }));
+      const lobe = { id: "Wide:fail", name: "Broken code", size: 20 };
+      const spread = semanticCloud(
+        {
+          ...payload,
+          meta: {
+            ...payload.meta,
+            highlights: [
+              {
+                id: "h1",
+                kind: "lobe",
+                label: "Wide: failing part",
+                cluster_id: "Wide",
+                lobe_id: "Wide:fail",
+              },
+            ],
+          },
+          clusters: [
+            ...payload.clusters,
+            cluster("Wide", {
+              size: 40,
+              radius: 4,
+              lobes: [{ ...lobe, radius: 4, scattered: true }],
+            }),
+          ],
+          points: [...payload.points, ...wide],
+        },
+        7,
+      );
+      view({ model: spread, shown: spread.groups.map((g) => g.topic) });
+      const narrow = (width) => {
+        frame.width = width;
+        act(() => observers.forEach((resized) => resized()));
+      };
+      const onMap = () => {
+        const all = [...document.querySelectorAll('g[data-kind="topic"]')].map(
+          (group) =>
+            [...group.querySelectorAll("path")].flatMap((path) => [
+              ...(path.getAttribute("d") ?? "").matchAll(
+                /M(-?[\d.]+),(-?[\d.]+)h0\.01/g,
+              ),
+            ]),
+        );
+        const own = all.find((found) => found.length === 40);
+        const inside = own.filter(
+          ([, x, y]) =>
+            Number(x) >= 0 &&
+            Number(x) <= frame.width &&
+            Number(y) >= 0 &&
+            Number(y) <= frame.height,
+        );
+        return inside.length / own.length;
+      };
+      fireEvent.click(screen.getByRole("button", { name: dim }));
+      fireEvent.click(
+        screen.getByRole("button", { name: "Promo code, 9,000 sessions" }),
+      );
+      // Its panel opens beside the map and narrows it.
+      narrow(886);
+      const showMe = { name: "Wide: failing part" };
+      for (let i = 0; i < 3; i += 1) {
+        fireEvent.click(screen.getByRole("button", showMe));
+        expect(onMap()).toBeGreaterThanOrEqual(0.75);
+      }
+      // A map narrowed after the flight frames the group again, until the
+      // person moves it.
+      narrow(560);
+      expect(onMap()).toBeGreaterThanOrEqual(0.75);
+      const map = screen.getByRole("group", { name: "Conversation map" });
+      for (let i = 0; i < 6; i += 1) fireEvent.keyDown(map, { key: "+" });
+      expect(onMap()).toBeLessThan(0.75);
+      narrow(886);
+      expect(onMap()).toBeLessThan(0.75);
+    },
+  );
+
   it("hides Other from ⋯ and keeps 2D after a remount", () => {
     const keep = () =>
       render(
@@ -694,6 +945,7 @@ describe("live conversation map", () => {
             onOpenTopic={vi.fn()}
           />
         </ThemeProvider>,
+        { wrapper: MemoryRouter },
       );
     const first = keep();
     fireEvent.click(screen.getByRole("button", { name: "More map options" }));
@@ -1094,11 +1346,11 @@ describe("a group's panel and a selection", () => {
       "Split",
       "Merge into",
       "Ask about these",
-      "Explain in Reports",
+      "Explain in Insights",
       "Open in Sessions",
     ]);
     fireEvent.click(
-      within(menu).getByRole("menuitem", { name: "Explain in Reports" }),
+      within(menu).getByRole("menuitem", { name: "Explain in Insights" }),
     );
     expect(onNavigate).toHaveBeenCalledWith(
       expect.stringContaining("/insights/"),
@@ -1129,6 +1381,90 @@ describe("a group's panel and a selection", () => {
     expect(
       within(panel).queryByRole("button", { name: "Why different?" }),
     ).toBeNull();
+  });
+
+  // The Topics table draws such a change grey, and its Why page says that it is
+  // not a real one.
+  it("leaves a change within the usual ups and downs grey", () => {
+    const readingOf = (reading) =>
+      new Map([
+        [
+          "Refunds",
+          {
+            reading,
+            measure: {
+              id: "resolution_rate",
+              label: "Resolution rate",
+              unit: "pct",
+              higher_is_better: true,
+            },
+            comparison: "Previous 7 days",
+          },
+        ],
+      ]);
+    const fell = { value: 0.14, previous: 0.28, delta: -0.14 };
+    const { panel, shown } = openRefunds({
+      readings: readingOf({ ...fell, q: 0.4, significant: false }),
+    });
+    expect(within(panel).queryByText("↓ 14")).toBeNull();
+    const quiet = within(panel).getByText("−14 pp");
+    expect(quiet).toHaveStyle({ color: theme.palette.text.secondary });
+    expect(quiet).toHaveAttribute("title", "Within the usual ups and downs");
+    shown.unmount();
+    // One that is real, but too small to call out.
+    const small = openRefunds({
+      readings: readingOf({
+        value: 0.61,
+        previous: 0.64,
+        delta: -0.03,
+        significant: true,
+      }),
+    });
+    expect(within(small.panel).getByText("−3 pp")).toHaveStyle({
+      color: theme.palette.text.secondary,
+    });
+    small.shown.unmount();
+    const real = openRefunds({
+      readings: readingOf({ ...fell, significant: true }),
+    });
+    expect(within(real.panel).getByText("↓ 14")).toHaveStyle({
+      color: theme.palette.error.main,
+    });
+  });
+
+  it("colours a group's own growth only where it grew against all", () => {
+    const failing = (flags) => {
+      const model = semanticCloud(
+        {
+          ...payload,
+          meta: { ...payload.meta, all_change: "all sessions +62%" },
+          clusters: payload.clusters.map((c) =>
+            c.id === "Refunds"
+              ? {
+                  ...c,
+                  size: 165,
+                  prev_size: 100,
+                  outcome_mix: { resolved: 40, unresolved: 125 },
+                  flags,
+                }
+              : c,
+          ),
+        },
+        7,
+      );
+      const shown = view({ model, shown: model.groups.map((g) => g.topic) });
+      fireEvent.click(
+        screen.getByRole("button", { name: /^Refunds, 165 sessions/ }),
+      );
+      const said = screen.getByText(/\+65% vs last week, all sessions \+62%/);
+      return { said, shown };
+    };
+    const along = failing({ grew: false });
+    expect(along.said).toHaveStyle({ color: theme.palette.text.secondary });
+    along.shown.unmount();
+    expect(failing({ grew: true }).said).toHaveStyle({
+      color: theme.palette.error.main,
+    });
   });
 
   it("hides Why different? on a topic the list sent no answer for", () => {
@@ -1397,6 +1733,51 @@ describe("a group's panel and a selection", () => {
     expect(onNavigate.mock.calls[0][0]).toContain("observeLinkFilter");
   });
 
+  it("opens a topic's list on the week drawn, not the two weeks read", () => {
+    const topic_id = "0b5c3a1e-7d2f-4c8a-9e61-3f2a1b0c9d8e";
+    const clusters = payload.clusters.map((c) =>
+      c.id === "Refunds" ? { ...c, topic_id } : c,
+    );
+    const listed = semanticCloud({ ...payload, clusters }, 7);
+    const datesOf = (move) => {
+      const onNavigate = vi.fn();
+      const { panel, shown } = openRefunds({
+        model: listed,
+        shown: listed.groups.map((g) => g.topic),
+        range: {
+          start: "2026-12-01T00:00:00.000Z",
+          end: "2026-12-15T00:00:00.000Z",
+          filters: [],
+        },
+        onNavigate,
+      });
+      if (move)
+        fireEvent.keyDown(screen.getByRole("slider", { name: "Week shown" }), {
+          key: move,
+        });
+      fireEvent.click(
+        within(panel).getByRole("button", { name: "More actions" }),
+      );
+      fireEvent.click(
+        screen.getByRole("menuitem", { name: "Open in Sessions" }),
+      );
+      const url = new URL(onNavigate.mock.calls[0][0], "https://x.invalid");
+      shown.unmount();
+      expect(url.searchParams.get("topic")).toBe(`want:${topic_id}`);
+      const dates = JSON.parse(url.searchParams.get("sessionDateFilter"));
+      return dates.dateFilter.map((at) => new Date(at).toISOString());
+    };
+    expect(datesOf()).toEqual([
+      "2026-12-08T00:00:00.000Z",
+      "2026-12-15T00:00:00.000Z",
+    ]);
+    // The week moved a day back.
+    expect(datesOf("ArrowLeft")).toEqual([
+      "2026-12-07T00:00:00.000Z",
+      "2026-12-14T00:00:00.000Z",
+    ]);
+  });
+
   it("asks about a selection, scoped to the units handed over", () => {
     const onNavigate = vi.fn();
     explained.data = null;
@@ -1455,10 +1836,14 @@ describe("the map's days", () => {
   });
 
   it("compares with last week: rings, a Before row and what grew", () => {
-    view();
+    const [refunds, ...rest] = payload.clusters;
+    const grown = { ...refunds, flags: { grew: true } };
+    view({
+      model: semanticCloud({ ...payload, clusters: [grown, ...rest] }, 7),
+    });
     fireEvent.click(screen.getByLabelText("Compare"));
     expect(screen.getByText("Before")).toBeInTheDocument();
-    // Refunds: 12,480 this week against 50 last week.
+    // Refunds: 12,480 this week against 50 last week, more than the rest.
     expect(
       screen.getByRole("button", {
         name: "Refunds, 12,480 sessions, Grew +24860%",
@@ -1635,150 +2020,567 @@ describe("a map label", () => {
       }),
     ).toBeInTheDocument();
   });
+
+  // More people asking is no fault, whatever way the group moved.
+  it("writes a group's growth in grey", () => {
+    const label = (text, up) => ({
+      key: text,
+      kind: "group",
+      name: "Refunds",
+      count: 79,
+      badge: { text, up },
+      group: { topic: { id: text, flags: {} } },
+      left: 0,
+      top: 0,
+    });
+    render(
+      <ThemeProvider theme={theme}>
+        <MapLabel
+          label={label("Grew +119%", true)}
+          unit="sessions"
+          onClick={vi.fn()}
+          onHover={vi.fn()}
+        />
+      </ThemeProvider>,
+    );
+    expect(screen.getByText("Grew +119%")).toHaveStyle({
+      color: theme.palette.text.secondary,
+    });
+  });
+});
+
+describe("a conversation opened from the map", () => {
+  let go;
+  let place;
+  function Where() {
+    go = useNavigate();
+    place = useLocation().pathname;
+    return null;
+  }
+  const open = () => {
+    explained.data = refunds;
+    projects += 1;
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <ThemeProvider theme={theme}>
+          <MemoryRouter initialEntries={["/before", "/map"]} initialIndex={1}>
+            <Where />
+            <Routes>
+              <Route path="/before" element={null} />
+              <Route
+                path="/map"
+                element={
+                  <MapView
+                    model={model}
+                    shown={model.groups.map((g) => g.topic)}
+                    projectId={`p${projects}`}
+                    onOpenTopic={vi.fn()}
+                  />
+                }
+              />
+            </Routes>
+          </MemoryRouter>
+        </ThemeProvider>
+      </QueryClientProvider>,
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: "Refunds, 12,480 sessions" }),
+    );
+  };
+  const sentence = () =>
+    screen.getByRole("button", { name: /Asked when the refund arrives/ });
+  const dialog = () => screen.queryByRole("dialog", { name: "Conversation" });
+  // The screen holds the focus while it is there.
+  const close = () => {
+    const button = within(dialog()).getByRole("button");
+    button.focus();
+    fireEvent.click(button);
+    expect(dialog()).toBeNull();
+  };
+
+  it("gives the focus back to the sentence it was opened from", async () => {
+    open();
+    sentence().focus();
+    fireEvent.click(sentence());
+    close();
+    await waitFor(() => expect(sentence()).toHaveFocus());
+  });
+
+  it("gives it back to the map for a dot, and where the sentence is gone", async () => {
+    open();
+    const map = screen.getByRole("group", { name: "Conversation map" });
+    // Pressed on the map, the map has the focus.
+    map.focus();
+    fireEvent.click(sentence());
+    close();
+    await waitFor(() => expect(map).toHaveFocus());
+    sentence().focus();
+    fireEvent.click(sentence());
+    fireEvent.click(screen.getByRole("button", { name: "Close cluster" }));
+    close();
+    await waitFor(() => expect(map).toHaveFocus());
+  });
+
+  // On a phone the screen covers the map, and Back is how one closes it.
+  it("closes with Back and stays on the map, and leaves no step behind on closing", () => {
+    const back = (steps) => act(() => go(steps));
+    open();
+    fireEvent.click(sentence());
+    expect(dialog()).not.toBeNull();
+    back(-1);
+    expect(dialog()).toBeNull();
+    expect(place).toBe("/map");
+    // Forward opens it again, with the group's panel still there.
+    back(1);
+    expect(shown.screen.mock.calls.at(-1)[0].rowData.session_id).toBe(
+      "Refunds-1",
+    );
+    expect(sentence()).toBeVisible();
+    // Another one takes its place: one Back closes that one too.
+    fireEvent.click(
+      screen.getByRole("button", { name: /Asked to change the address/ }),
+    );
+    expect(shown.screen.mock.calls.at(-1)[0].rowData.session_id).toBe(
+      "Refunds-2",
+    );
+    back(-1);
+    expect(dialog()).toBeNull();
+    // Closed by its own button, the next Back leaves the map.
+    fireEvent.click(sentence());
+    close();
+    back(-1);
+    expect(place).toBe("/before");
+  });
+
+  it("stays open when the page behind changes its address", () => {
+    open();
+    fireEvent.click(sentence());
+    act(() => go("/map?days=14"));
+    expect(dialog()).not.toBeNull();
+    // Closing goes nowhere then.
+    close();
+    expect(place).toBe("/map");
+    act(() => go(-1));
+    expect(dialog()).not.toBeNull();
+  });
 });
 
 describe("a dot read over the map", () => {
   const point = model.groups[0].points[0];
-  const reader = (extra = {}) =>
+  const reader = ({ known = null, ...extra } = {}) => {
+    const client = new QueryClient();
+    if (known) {
+      const { queryKey } = readingQuery("p1", point.id, "want");
+      client.setQueryData(queryKey, known);
+    }
     render(
-      <MemoryRouter>
+      <QueryClientProvider client={client}>
         <ThemeProvider theme={theme}>
           <MapTranscript
             projectId="p1"
             lens="want"
-            point={{ ...point, attrs: { prompt_version: "v2.4" } }}
+            point={point}
             group={model.groups[0]}
             meta={payload.meta}
             onClose={vi.fn()}
             {...extra}
           />
         </ThemeProvider>
-      </MemoryRouter>,
+      </QueryClientProvider>,
     );
+    return shown.screen.mock.calls.at(-1)[0];
+  };
 
-  it("shows its summary, topic, outcome, day and values", () => {
-    transcript.read = {
-      isLoading: false,
-      data: {
-        topic: { id: "Refunds", name: "Refunds", lens: "want" },
-        turns: [{ index: 0, role: "user", text: "Where is my refund?" }],
-        links: { session_url: "/dashboard/session/1" },
-        started_at: "2026-12-20T00:28:00Z",
-      },
-    };
+  it("opens in the session screen, in one column, with no next one", () => {
+    const props = reader();
+    expect(props).toMatchObject({
+      unit: "session",
+      rowData: { session_id: point.id },
+      width: "narrow",
+      labels: payload.meta.outcome_labels,
+      // Every dot of the map was read.
+      awaitsReading: true,
+      more: [],
+    });
+    // The dots have no order, and do not say where their conversation broke:
+    // it opens at its beginning.
+    expect(props.walk).toBeUndefined();
+    expect(props.at).toBeUndefined();
+    expect(props.topic.id).toBeUndefined();
+  });
+
+  it("offers the page of its topic, once that is known", () => {
+    const topic = { id: "Refunds", name: "Refunds", lens: "want" };
     const onOpenTopic = vi.fn();
-    reader({ onOpenTopic });
-    const drawer = document.body;
-    expect(drawer).toHaveTextContent(point.label);
-    expect(drawer).toHaveTextContent("Topic");
-    expect(drawer).toHaveTextContent("Failed");
-    // The value already names its attribute: never "Prompt version:
-    // Prompt v2.4". The day is the session's own start.
-    expect(drawer).toHaveTextContent("Prompt v2.4");
-    expect(drawer).not.toHaveTextContent("Prompt version:");
-    expect(drawer).toHaveTextContent("Dec 20");
-    expect(drawer).toHaveTextContent("Where is my refund?");
-    expect(
-      screen.getByRole("link", { name: "Open in Observe" }),
-    ).toHaveAttribute("href", "/dashboard/session/1");
-    fireEvent.click(screen.getByRole("button", { name: "Open Refunds" }));
+    const { more } = reader({ known: refund({ topic }), onOpenTopic });
+    expect(more.map((one) => one.text)).toEqual(["Open Refunds"]);
+    more[0].onClick();
     expect(onOpenTopic).toHaveBeenCalledWith(
       expect.objectContaining({ id: "Refunds" }),
       point.id,
     );
+    // Not on that topic's own page.
+    cleanup();
+    expect(reader({ known: refund({ topic }) }).more).toEqual([]);
   });
+});
 
-  it("offers a retry when the conversation cannot be read", () => {
-    transcript.read = {
-      isLoading: false,
-      isError: true,
-      error: { statusCode: 500 },
-      refetch: vi.fn(),
-    };
-    reader();
-    expect(screen.getByText("Conversation unavailable")).toBeInTheDocument();
-    // With no topic page to open, there is no Open button.
-    expect(screen.queryByRole("button", { name: /^Open / })).toBeNull();
-    transcript.read = { data: null, isLoading: false };
-  });
-
-  it("reads what its reading recorded when the conversation is gone", () => {
-    transcript.read = {
-      isLoading: false,
-      data: {
-        topic: { id: "Refunds", name: "Refunds", lens: "want" },
-        turns: [],
-        text_missing: true,
-        reading: {
-          asked: "wanted to know where the refund is",
-          did: "it said the refund was done",
-          quotes: ["Where is my refund?"],
-        },
-        links: {},
+describe("what the map says and how it is used", () => {
+  const cloud = ({ meta = {}, clusters, points } = {}) =>
+    semanticCloud(
+      {
+        ...payload,
+        meta: { ...payload.meta, ...meta },
+        clusters: clusters ?? payload.clusters,
+        points: points ?? payload.points,
       },
-    };
-    reader();
-    expect(
-      screen.getByRole("heading", { name: "What they asked" }),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByText("Wanted to know where the refund is."),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByRole("heading", { name: "What the AI did" }),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByText("It said the refund was done."),
-    ).toBeInTheDocument();
-    expect(screen.getByText("“Where is my refund?”")).toBeInTheDocument();
-    // Each heading stands on its own, never run into the text after it.
-    expect(
-      screen.getByRole("heading", { name: "Conversation" }),
-    ).toBeInTheDocument();
-    transcript.read = { data: null, isLoading: false };
+      7,
+    );
+  const show = (made, extra = {}) =>
+    view({ model: made, shown: made.groups.map((g) => g.topic), ...extra });
+  const reading = (made = model, extra = {}) =>
+    render(
+      <MemoryRouter>
+        <QueryClientProvider client={new QueryClient()}>
+          <ThemeProvider theme={theme}>
+            <MapView
+              model={made}
+              shown={made.groups.map((g) => g.topic)}
+              projectId={`p${(projects += 1)}`}
+              onOpenTopic={vi.fn()}
+              {...extra}
+            />
+          </ThemeProvider>
+        </QueryClientProvider>
+      </MemoryRouter>,
+    );
+  const label = (name) => screen.getByRole("button", { name });
+  const panel = () =>
+    screen.queryByRole("complementary", { name: "Cluster details" });
+  const colourBy = (name) => {
+    fireEvent.click(screen.getByRole("button", { name: /^Colour by/ }));
+    fireEvent.click(screen.getByRole("menuitem", { name }));
+  };
+  // Where the first group's dots are drawn.
+  const spots = () => {
+    const path = document.querySelector('g[data-kind="topic"] path');
+    return [...path.getAttribute("d").matchAll(/M(-?[\d.]+),(-?[\d.]+)h/g)].map(
+      ([, x, y]) => [Number(x), Number(y)],
+    );
+  };
+  // Flights are cuts, so the camera is at once where it ends.
+  const cuts = () => {
+    vi.stubGlobal("matchMedia", (query) => ({
+      matches: query.includes("reduce"),
+      addListener: () => {},
+      removeListener: () => {},
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    }));
+    onTestFinished(() => vi.unstubAllGlobals());
+  };
+
+  it("names the grey dots and the grey of the panel's bar", () => {
+    const clusters = payload.clusters.map((c) =>
+      c.id === "Promo code"
+        ? {
+            ...c,
+            size: 100,
+            outcome_mix: { resolved: 50, unresolved: 21, unclear: 29 },
+          }
+        : c,
+    );
+    const points = payload.points.map((p, i) =>
+      i === 0 ? { ...p, outcome: "unclear" } : p,
+    );
+    show(cloud({ clusters, points }));
+    colourBy("How it ended");
+    const unclear = screen.getByRole("button", { name: "Unclear" });
+    fireEvent.click(unclear);
+    expect(unclear).toHaveAttribute("aria-pressed", "true");
+    fireEvent.click(label("Promo code, 100 sessions"));
+    expect(within(panel()).getByText("Unclear 29%")).toBeVisible();
   });
 
-  it("says a conversation whose text can't be read can't be shown", () => {
-    transcript.read = {
-      isLoading: false,
-      data: {
-        topic: { id: "Refunds", name: "Refunds", lens: "want" },
-        turns: [],
-        text_missing: true,
-        content_unavailable: true,
-        reading: { asked: "", did: "", quotes: ["Where is my refund?"] },
-        links: {},
-      },
-    };
-    reader();
+  // Painted red for its quiet failures, a group's card said "5% failed".
+  it("says how many failed quietly on a red group's card and panel", () => {
+    const clusters = payload.clusters.map((c) =>
+      c.id === "Promo code"
+        ? {
+            ...c,
+            size: 100,
+            region: "failed_quietly",
+            outcome_mix: { resolved: 40, partial: 55, unresolved: 5 },
+            quiet: 57,
+          }
+        : c,
+    );
+    show(cloud({ meta: { lens: "did" }, clusters }));
+    fireEvent.mouseEnter(label("Promo code, 100 sessions"));
     expect(
-      screen.getByText("This conversation's text can't be shown."),
-    ).toBeInTheDocument();
-    expect(screen.getByText("“Where is my refund?”")).toBeInTheDocument();
-    // Never the words for a conversation that is gone, nor a retry.
-    expect(screen.queryByText(/no longer stored/)).toBeNull();
-    expect(screen.queryByText("No retained transcript")).toBeNull();
-    expect(screen.queryByText("Conversation unavailable")).toBeNull();
-    transcript.read = { data: null, isLoading: false };
+      screen.getByText("100 sessions · 57% failed quietly · 5% failed"),
+    ).toBeVisible();
+    fireEvent.click(label("Promo code, 100 sessions"));
+    expect(within(panel()).getByText("· 57% failed quietly")).toBeVisible();
   });
 
-  it("shows no quote heading when nothing was quoted", () => {
-    transcript.read = {
-      isLoading: false,
-      data: {
-        topic: null,
-        turns: [],
-        text_missing: true,
-        content_unavailable: true,
-        reading: null,
-        links: {},
+  it("names a topic page's subtopics by colour and shows one alone", () => {
+    view({ size: "topic", topicId: "Refunds" });
+    const late = screen.getByRole("button", { name: "Late refund" });
+    fireEvent.click(late);
+    expect(late).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("calls a suggestion without a name a new group, and can hide it", () => {
+    const clusters = payload.clusters.map((c) =>
+      c.id === "sug:1" ? { ...c, name: "method · cybercrime" } : c,
+    );
+    show(cloud({ clusters }));
+    const suggestion = { name: "New group, 1,180 sessions" };
+    fireEvent.click(screen.getByRole("button", suggestion));
+    const about = screen.getByRole("complementary", {
+      name: "Suggested group",
+    });
+    expect(about).toHaveTextContent("New group");
+    expect(about).toHaveTextContent("Common words: method · cybercrime");
+    fireEvent.click(label("More map options"));
+    const shownItem = screen.getByRole("menuitemcheckbox", {
+      name: "Show suggested",
+    });
+    expect(shownItem).toHaveAttribute("aria-checked", "true");
+    fireEvent.click(shownItem);
+    expect(screen.queryByRole("button", suggestion)).toBeNull();
+    expect(screen.queryByText("Suggested")).toBeNull();
+  });
+
+  it("names each group in the hint of its row as the row does", () => {
+    const clusters = payload.clusters.map((c) =>
+      c.id === "sug:1" ? { ...c, name: "method · cybercrime" } : c,
+    );
+    show(cloud({ clusters }));
+    fireEvent.click(label("More map options"));
+    fireEvent.click(
+      screen.getByRole("menuitemcheckbox", { name: /List groups/ }),
+    );
+    const list = screen.getByRole("listbox", { name: "Groups" });
+    const hints = within(list)
+      .getAllByRole("option")
+      .map((option) => option.title);
+    expect(hints[0]).toMatch(/^Refunds · 12,480 · /);
+    expect(hints).toContainEqual(
+      expect.stringMatching(/^New group · 1,180 · /),
+    );
+  });
+
+  it("lets go of the map where a press on a name is released outside of it", async () => {
+    // jsdom has no pointer events here, and tells an event of another kind no
+    // place.
+    vi.stubGlobal(
+      "PointerEvent",
+      class extends MouseEvent {
+        constructor(type, init) {
+          super(type, init);
+          this.pointerId = init.pointerId;
+          this.isPrimary = init.isPrimary;
+        }
       },
+    );
+    // A pointer is told where it is, or to what took it with the press.
+    let held = null;
+    const proto = window.Element.prototype;
+    const { setPointerCapture } = proto;
+    proto.setPointerCapture = function hold() {
+      held = this;
     };
-    reader();
-    expect(
-      screen.getByText("This conversation's text can't be shown."),
-    ).toBeInTheDocument();
-    expect(screen.queryByText(/Quoted from it/)).toBeNull();
-    transcript.read = { data: null, isLoading: false };
+    onTestFinished(() => {
+      proto.setPointerCapture = setPointerCapture;
+      vi.unstubAllGlobals();
+    });
+    const drawn = () =>
+      act(() => new Promise((resolve) => requestAnimationFrame(resolve)));
+    show(model);
+    const name = label("Promo code, 9,000 sessions");
+    const pointer = { pointerId: 1, isPrimary: true, button: 0 };
+    fireEvent.pointerDown(name, { ...pointer, clientX: 20, clientY: 20 });
+    // One quick move takes it out of the map, where it is let go.
+    const out = { ...pointer, clientX: 900, clientY: 20 };
+    fireEvent.pointerMove(held ?? document.body, { ...out, buttons: 1 });
+    fireEvent.pointerUp(held ?? document.body, out);
+    held = null;
+    await drawn();
+    const before = spots();
+    const back = { ...pointer, buttons: 0, clientX: 300, clientY: 200 };
+    fireEvent.pointerMove(
+      document.querySelector("svg:has(g[data-kind])"),
+      back,
+    );
+    await drawn();
+    expect(spots()).toEqual(before);
+  });
+
+  it("leaves out what a dot stands for where it is one session", () => {
+    const one = cloud({
+      meta: { sessions_per_point: 1, total: 685 },
+      points: payload.points.map((p) => ({ ...p, sessions: 1 })),
+    });
+    show(one);
+    expect(screen.getByText("685 sessions")).toBeVisible();
+    expect(document.body).not.toHaveTextContent("≈");
+    fireEvent.click(label("How this map is made"));
+    const how = screen.getByRole("dialog", { name: "How this map is made" });
+    expect(how).toHaveTextContent("Each dot is about one session.");
+    expect(how).not.toHaveTextContent("Small groups");
+  });
+
+  it("says of a dot what that dot stands for, its date never cut", () => {
+    const card = (sessions) => {
+      const point = { ...model.groups[0].points[0], sessions };
+      const { unmount } = render(
+        <ThemeProvider theme={theme}>
+          <PointCard
+            hover={{ point, group: model.groups[0], at: { x: 0, y: 0 } }}
+            frame={{ width: 800, height: 400 }}
+            meta={{ ...payload.meta, sessions_per_point: 1 }}
+            color="#000000"
+          />
+        </ThemeProvider>,
+      );
+      // The group's name has a line of its own: only that one may be cut.
+      expect(screen.getByText("Refunds")).toBeVisible();
+      expect(screen.getByText("Failed · Dec 13")).toBeVisible();
+      const text = document.body.textContent;
+      unmount();
+      return text;
+    };
+    expect(card(1.7)).toContain("This dot ≈ 2 sessions like this.");
+    expect(card(1.2)).not.toContain("≈");
+  });
+
+  it("goes back to the view a group was opened from, unless it was moved", () => {
+    cuts();
+    show(model);
+    const map = screen.getByRole("group", { name: "Conversation map" });
+    const before = spots();
+    fireEvent.click(label("Refunds, 12,480 sessions"));
+    expect(spots()).not.toEqual(before);
+    fireEvent.click(label("Close cluster"));
+    expect(spots()).toEqual(before);
+    // From one group to the next, and back to where it all began.
+    fireEvent.keyDown(map, { key: "Tab" });
+    fireEvent.keyDown(map, { key: "Tab" });
+    fireEvent.keyDown(map, { key: "Escape" });
+    expect(spots()).toEqual(before);
+    // Somebody who moved the map stays where they went.
+    fireEvent.click(label("Refunds, 12,480 sessions"));
+    fireEvent.keyDown(map, { key: "+" });
+    const moved = spots();
+    fireEvent.click(label("Close cluster"));
+    expect(spots()).toEqual(moved);
+  });
+
+  it("lets the page scroll over a small map, and zooms there with Ctrl", () => {
+    const wheel = (extra) => {
+      const map = screen.getByRole("group", { name: "Conversation map" });
+      const event = new WheelEvent("wheel", {
+        deltaY: 300,
+        bubbles: true,
+        cancelable: true,
+        ...extra,
+      });
+      const before = spots();
+      act(() => {
+        map.dispatchEvent(event);
+      });
+      expect(spots().join() !== before.join()).toBe(event.defaultPrevented);
+      return event.defaultPrevented;
+    };
+    view({ size: "topic", topicId: "Refunds" });
+    expect(wheel()).toBe(false);
+    expect(wheel({ ctrlKey: true })).toBe(true);
+    const before = spots();
+    fireEvent.click(label("Zoom in"));
+    expect(spots()).not.toEqual(before);
+    cleanup();
+    // The full map is what the page is there for.
+    view();
+    expect(wheel()).toBe(true);
+    expect(screen.queryByRole("button", { name: "Zoom in" })).toBeNull();
+  });
+
+  it("opens the dot under a name, and the name's group beside it", async () => {
+    reading();
+    const [[clientX, clientY]] = spots();
+    const name = label("Promo code, 9,000 sessions");
+    fireEvent.mouseEnter(name);
+    fireEvent.mouseMove(name, { clientX, clientY });
+    // The pointer is on a dot of Refunds, which the name lies over.
+    fireEvent.click(name, { clientX, clientY, detail: 1 });
+    await waitFor(() =>
+      expect(screen.getByRole("dialog", { name: "Conversation" })).toBeTruthy(),
+    );
+    expect(panel()).toHaveTextContent("Refunds");
+    expect(screen.getByTestId("marked-dot")).toBeInTheDocument();
+  });
+
+  it("marks the dot a panel's sentence is of, as a dot of its own colour", () => {
+    explained.data = refunds;
+    onTestFinished(() => {
+      explained.data = null;
+    });
+    reading();
+    fireEvent.click(label("Refunds, 12,480 sessions"));
+    expect(screen.queryByTestId("marked-dot")).toBeNull();
+    fireEvent.mouseEnter(
+      screen.getByRole("button", { name: /Asked when the refund arrives/ }),
+    );
+    const rings = screen.getByTestId("marked-dot").querySelectorAll("circle");
+    expect(rings).toHaveLength(3);
+    const drawn = document.querySelector('g[data-kind="topic"] path');
+    expect(rings[2].getAttribute("fill")).toBe(drawn.getAttribute("stroke"));
+  });
+
+  it("keeps clear of an open session where there is room for both", async () => {
+    explained.data = refunds;
+    const width = window.innerWidth;
+    const box = vi
+      .spyOn(HTMLElement.prototype, "getBoundingClientRect")
+      .mockImplementation(() => ({
+        left: 200,
+        top: 0,
+        right: 1400,
+        bottom: 400,
+        width: 1200,
+        height: 400,
+      }));
+    onTestFinished(() => {
+      explained.data = null;
+      window.innerWidth = width;
+      box.mockRestore();
+    });
+    const sentence = () =>
+      screen.getByRole("button", { name: /Asked when the refund arrives/ });
+    const open = (room) => {
+      window.innerWidth = room;
+      reading();
+      fireEvent.click(label("Refunds, 12,480 sessions"));
+      const aside = panel();
+      expect(aside).toBeVisible();
+      sentence().focus();
+      fireEvent.click(sentence());
+      return aside;
+    };
+    // 440 of the row's 1,200 pixels lie under it.
+    const aside = open(1440);
+    expect(aside).not.toBeVisible();
+    expect(aside.parentElement).toHaveStyle({ paddingRight: "440px" });
+    const leave = screen.getByRole("button", { name: "Close the screen" });
+    leave.focus();
+    fireEvent.click(leave);
+    expect(aside).toBeVisible();
+    // The panel is there again in time to take the focus back.
+    await waitFor(() => expect(sentence()).toHaveFocus());
+    cleanup();
+    // Too little of the map would be left: it stays as it is.
+    expect(open(1200)).toBeVisible();
   });
 });

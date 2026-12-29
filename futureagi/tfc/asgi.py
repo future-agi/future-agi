@@ -51,26 +51,29 @@ def _init_asgi_telemetry() -> None:
 # This enables distributed tracing including LLM spans
 _init_asgi_telemetry()
 
-import django  # noqa: E402
+import django  # noqa: E402 - DJANGO_SETTINGS_MODULE and telemetry init run first
 
+from tfc.utils.request_redis import this_process_answers_requests  # noqa: E402 - must mark process before django.setup()
+
+this_process_answers_requests()
 django.setup()
 
-from channels.routing import ProtocolTypeRouter, URLRouter  # noqa: E402
-from django.conf import settings  # noqa: E402
+from channels.routing import ProtocolTypeRouter, URLRouter  # noqa: E402 - requires django.setup()
+from django.conf import settings  # noqa: E402 - requires django.setup()
 
 # Import necessary modules AFTER setting up Django
-from django.core.asgi import get_asgi_application  # noqa: E402
+from django.core.asgi import get_asgi_application  # noqa: E402 - requires django.setup()
 
-from mcp_server.oauth_body_limit import OAuthBodyLimit  # noqa: E402
-from model_hub.views.skills_uploads_asgi import SkillsImportBodyLimit  # noqa: E402
-from omega_hub.body_limit import HubBodyLimit  # noqa: E402
-from simulate.views.alk_recording_upload_asgi import RecordingBodyLimit  # noqa: E402
-from sockets.routing import websocket_urlpatterns  # noqa: E402
-from tfc.asgi_startup import warm_http_urlconf, warm_migration_modules  # noqa: E402
-from tfc.middleware.jwt_auth import JWTAuthMiddleware  # noqa: E402
-from tfc.temporal.embedded import get_embedded_worker  # noqa: E402
-from tfc.utils.api_errors import build_error_envelope  # noqa: E402
-from tfc.utils.client_ip import is_trusted_proxy_peer  # noqa: E402
+from mcp_server.oauth_body_limit import OAuthBodyLimit  # noqa: E402 - requires django.setup()
+from model_hub.views.skills_uploads_asgi import SkillsImportBodyLimit  # noqa: E402 - requires django.setup()
+from omega_hub.body_limit import HubBodyLimit  # noqa: E402 - requires django.setup()
+from simulate.views.alk_recording_upload_asgi import RecordingBodyLimit  # noqa: E402 - requires django.setup()
+from sockets.routing import websocket_urlpatterns  # noqa: E402 - requires django.setup()
+from tfc.asgi_startup import warm_http_urlconf, warm_migration_modules  # noqa: E402 - requires django.setup()
+from tfc.middleware.jwt_auth import JWTAuthMiddleware  # noqa: E402 - requires django.setup()
+from tfc.temporal.embedded import get_embedded_worker  # noqa: E402 - requires django.setup()
+from tfc.utils.api_errors import build_error_envelope  # noqa: E402 - requires django.setup()
+from tfc.utils.client_ip import is_trusted_proxy_peer  # noqa: E402 - requires django.setup()
 
 # Django ASGI app for standard HTTP requests
 _django_app = HubBodyLimit(

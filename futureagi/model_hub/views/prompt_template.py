@@ -50,7 +50,6 @@ from django.db.models import (
     Value,
     When,
 )
-from django.db.models.functions import Cast, Substr
 from django.forms.models import model_to_dict
 from django.http import Http404
 from django.shortcuts import get_object_or_404
@@ -83,6 +82,7 @@ from analytics.utils import (
 from common.utils.page_limits import API_MAX_PAGE_SIZE
 from evaluations.api_call_log import record_eval_call_error
 from evaluations.constants import FUTUREAGI_EVAL_TYPES
+from evaluations.engine.billing import is_code_check, own_key_fee_event
 from evaluations.engine.refusals import (
     INPUT_TOO_LARGE_NOT_SENT,
     input_too_large_refusal,
@@ -163,6 +163,8 @@ from model_hub.services.prompt_placeholder import (
 )
 from model_hub.services.prompt_service import (
     delete_prompt_template,
+    get_next_version_number,
+    order_by_version_number,
     set_default_prompt_version,
 )
 from model_hub.utils.eval_template_visibility import visible_eval_template_q
@@ -192,6 +194,11 @@ from model_hub.utils.workspace_scope import (
     workspace_filter,
 )
 from model_hub.views.eval_runner import EvaluationRunner
+from sdk.utils.helpers import (
+    _emit_jev_usage,
+    _get_api_call_type,
+    _get_billing_event_type,
+)
 from tfc.constants.api_calls import APICallStatusChoices, APICallTypeChoices
 from tfc.constants.levels import Level
 from tfc.temporal import temporal_activity
@@ -800,41 +807,6 @@ def _request_organization_id(request):
     return _coerce_organization_id(request_organization(request))
 
 
-# Add this helper method after the replace_ids_with_column_name function
-def get_next_version_number(template_id, organization_id):
-    """
-    Get the next version number atomically to prevent race conditions.
-    Uses database-level locking to ensure uniqueness.
-    Gets the latest created version and increments its number.
-    """
-    organization_id = _coerce_organization_id(organization_id)
-
-    with transaction.atomic():
-        # Use select_for_update to lock the rows and prevent race conditions
-        # Get the latest created version
-        latest_version = (
-            PromptVersion.objects.filter(
-                original_template_id=template_id,
-                original_template__organization_id=organization_id,
-                deleted=False,
-            )
-            .order_by("-created_at")
-            .first()
-        )
-
-        if latest_version:
-            try:
-                # Remove 'v' prefix and convert to integer, then increment
-                current_version_num = int(latest_version.template_version.lstrip("v"))
-                return current_version_num + 1
-            except (ValueError, AttributeError):
-                # If version format is invalid, start from 1
-                return 1
-        else:
-            # No versions exist, start from 1
-            return 1
-
-
 def _create_next_prompt_draft(template, organization_id, *, is_draft=True, **fields):
     def create():
         number = get_next_version_number(template.pk, organization_id)
@@ -1424,14 +1396,8 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
             if org is None:
                 return self._gm.forbidden_response("Organization context is required.")
             parent_template = self.get_object()
-            total_executions = PromptVersion.objects.filter(
-                original_template=parent_template,
-                original_template__organization=org,
-                deleted=False,
-            ).count()
-            return self._gm.success_response(
-                {"next_version": f"v{total_executions + 1}"}
-            )
+            next_version = get_next_version_number(parent_template.id, org.id)
+            return self._gm.success_response({"next_version": f"v{next_version}"})
         except Exception as e:
             logger.exception(f"Error getting next version: {str(e)}")
             return self._gm.bad_request(get_error_message("UNABLE_TO_GET_NEXT_VERSION"))
@@ -3574,10 +3540,11 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
             config = evaluation_runner.update_config_list_values(config)
             from evaluations.engine.instance import resolve_binding_model
 
+            eval_model = resolve_binding_model(evaluation.config, eval_template)
             eval_instance = evaluation_runner._create_eval_instance(
                 config=config,
                 eval_class=eval_class,
-                model=resolve_binding_model(evaluation.config, eval_template),
+                model=eval_model,
                 kb_id=str(evaluation.kb_id) if evaluation.kb_id else None,
                 runtime_config=evaluation.config,
             )
@@ -3742,21 +3709,54 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                     emit is not None
                     and UsageEvent is not None
                     and BillingEventType is not None
+                    # Jev is billed the one way every eval path bills it.
+                    and not _emit_jev_usage(
+                        eval_instance,
+                        org_id=str(org.id),
+                        run_id=(
+                            str(api_call_log_row.log_id)
+                            if api_call_log_row is not None
+                            else single_run_event_id()
+                        ),
+                    )
                 ):
+                    is_check = is_code_check(eval_template, eval_instance)
+                    event_fields = own_key_fee_event(
+                        eval_instance,
+                        {
+                            "source": "prompt_template",
+                            "source_id": str(eval_template.id),
+                            **token_usage_properties(metadata.get("usage", {})),
+                        },
+                    )
+                    if "amount" not in event_fields:
+                        # The default amount is one run. The fee for a run on the
+                        # customer's own key is a part of a credit, not of a run.
+                        event_fields["properties"].update(
+                            unit="check" if is_check else "run", count_is_runs=True
+                        )
                     emit(
                         UsageEvent(
                             event_id=single_run_event_id(),
                             org_id=str(org.id),
-                            event_type=BillingEventType.EVAL_EXPLANATION,
-                            properties={
-                                "source": "prompt_template",
-                                "source_id": str(eval_template.id),
-                                **token_usage_properties(metadata.get("usage", {})),
-                            },
+                            event_type=(
+                                BillingEventType.CODE_EVALUATOR
+                                if is_check
+                                else _get_billing_event_type(
+                                    _get_api_call_type(
+                                        eval_model or "",
+                                        eval_template,
+                                        evaluation.config,
+                                    ),
+                                    evaluator=eval_instance,
+                                )
+                            ),
+                            **event_fields,
                         )
                     )
             except Exception:
-                pass  # Metering failure must not break the action
+                # Metering failure must not break the action
+                logger.warning("prompt_eval_usage_event_failed", exc_info=True)
 
             return value, response
 
@@ -4195,17 +4195,12 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
             org = request_organization(request)
             if org is None:
                 return self._gm.forbidden_response("Organization context is required.")
-            versions = (
+            versions = order_by_version_number(
                 PromptVersion.objects.filter(
                     original_template=template,
                     original_template__organization=org,
                     deleted=False,
-                )
-                .annotate(
-                    version_number=Cast(Substr("template_version", 2), IntegerField())
-                )
-                .select_related("original_template__workspace")
-                .order_by("-version_number", "-created_at")
+                ).select_related("original_template__workspace")
             )
 
             page = self.paginate_queryset(versions)
@@ -4877,12 +4872,8 @@ class PromptExecutionViewSet(BaseModelViewSetMixin, viewsets.ReadOnlyModelViewSe
     _gm = GeneralMethods()
 
     def get_queryset(self):
-        latest_versions = (
-            PromptVersion.objects.filter(deleted=False)
-            .annotate(
-                version_number=Cast(Substr("template_version", 2), IntegerField())
-            )
-            .order_by("-is_default", "-version_number")
+        latest_versions = order_by_version_number(
+            PromptVersion.objects.filter(deleted=False), "-is_default"
         )
 
         # Get base queryset with automatic filtering from mixin

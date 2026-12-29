@@ -14,7 +14,7 @@ import {
 } from "../explorerLabels";
 import { providerLabel } from "../../utils/providerLabel";
 import { callEndOf } from "../callEnd";
-import { isAttemptBilled } from "../logCost";
+import { isAttemptBilled, isAttemptCostPending } from "../logCost";
 
 const ms = (value) => {
   const n = Number(value);
@@ -140,6 +140,7 @@ export function buildTimeline(log) {
       tone: ended ? "warning" : attemptTone(attempt),
       billable: Boolean(attempt.billable),
       billed: isAttemptBilled(attempt, log, callEnd),
+      costPending: isAttemptCostPending(attempt, log),
     });
   });
 

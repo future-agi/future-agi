@@ -74,7 +74,8 @@ func (h *Handlers) openRoutedStream(ctx context.Context, rc *models.RequestConte
 		if refusal := h.scheduledDispatchRefusal(callCtx, rc); refusal != nil {
 			return routing.RejectDispatch(refusal)
 		}
-		if err := h.uncheckedInputRefusal(callCtx, rc, callProvider); err != nil {
+		h.settleMessagesThinking(rc, providerID, rc.Request)
+		if err := h.uncheckedInputRefusalForProvider(callCtx, rc, callProvider, providerID); err != nil {
 			return err
 		}
 		beginCtx, finish, refusal := h.startAttempt(callCtx, rc, kind, h.attemptReason(prev), providerID, rc.Request.Model, credentialType(rc), callProvider)

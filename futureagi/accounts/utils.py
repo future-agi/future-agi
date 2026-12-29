@@ -32,7 +32,7 @@ from accounts.models.organization_invite import InviteStatus, OrganizationInvite
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import OrgApiKey, User
 from accounts.models.waitlist import WaitlistEntry
-from accounts.serializers.user import UserSignupSerializer
+from accounts.serializers.user import SignupValuesSerializer, UserSignupSerializer
 from accounts.services.invite_grants import (
     INVITE_RESEND,
     check_pending_invite_grant,
@@ -441,8 +441,13 @@ def is_blocked_email_domain(domain_or_email: str) -> bool:
     return BlockedEmailDomain.objects.filter(domain__in=suffixes).exists()
 
 
-def is_work_email(email: str) -> bool:
-    """Check the address format, SAML requirement and company domain."""
+def is_work_email(email: str, *, refuse_saml_members: bool = True) -> bool:
+    """Check the address format, SAML requirement and company domain.
+
+    The SAML requirement concerns members who already have an account. Public
+    sign-up answers alike for every existing account, so it passes
+    ``refuse_saml_members=False``.
+    """
     email = email.strip().lower()
 
     local, separator, domain = email.partition("@")
@@ -456,13 +461,62 @@ def is_work_email(email: str) -> bool:
         organization_id__in=saml_org_ids, is_active=True
     ).values_list("user_id", flat=True)
     users = User.objects.filter(id__in=saml_user_ids).values_list("email", flat=True)
-    if email in users:
+    if email in users and refuse_saml_members:
         raise Exception(
             "SAML authentication is required for your organization. Please log in using SAML."
         )
 
     domain = normalize_email_domain(domain)
     return classify_email_domain(domain) is EmailDomainKind.COMPANY
+
+
+def _check_signup_address(
+    email: str, *, refuse_saml_members: bool = True
+) -> bool | None:
+    """Refuse an address that a new account cannot be created for.
+
+    Returns True for a work address, or None where any address is accepted.
+    """
+    # A domain the team blocked in admin is refused on every deployment,
+    # whatever ALLOW_ANY_EMAIL says.
+    if is_blocked_email_domain(email):
+        raise EmailDomainBlocked()
+
+    # Only managed cloud requires a work address. A self-hosted install — EE
+    # licensed or not — is run by people signing up on whatever address they
+    # have, and the operator already controls who can reach the instance.
+    is_cloud = is_cloud_env(settings.CLOUD_DEPLOYMENT)
+    allow_any_email = (
+        os.getenv("ALLOW_ANY_EMAIL", "false" if is_cloud else "true").lower() == "true"
+    )
+    # Public sign-up (refuse_saml_members=False) runs the work address check for
+    # every address. Where any address is accepted, its result refuses nothing.
+    if allow_any_email and refuse_saml_members:
+        return None
+    work_email = is_work_email(email, refuse_saml_members=refuse_saml_members)
+    if allow_any_email:
+        return None
+    if not work_email:
+        raise WorkEmailRequired()
+    return True
+
+
+def check_signup_values(data: dict) -> None:
+    """Refuse the public sign-up values that no new account can be created from.
+
+    A refusal follows from the submitted values alone. The address is looked up
+    as an account only once they pass.
+    """
+    email = data["email"].lower()
+    _check_signup_address(email, refuse_saml_members=False)
+    values = {**data, "email": email, "company_name": ""}
+    if not values.get("password"):
+        values.pop("password", None)
+    serializer = SignupValuesSerializer(data=values)
+    if not serializer.is_valid():
+        raise DRFValidationError(serializer.errors)
+    # create_user refuses some domain spellings, such as one that folds to ASCII.
+    User.objects.normalize_email(email)
 
 
 @transaction.atomic
@@ -496,22 +550,8 @@ def first_signup(
     data.pop("allow_email", False)  # Remove but don't store
     data["company_name"] = default_organization_name(data["email"])
 
-    # Only managed cloud requires a work address. A self-hosted install — EE
-    # licensed or not — is run by people signing up on whatever address they
-    # have, and the operator already controls who can reach the instance.
-    is_cloud = is_cloud_env(settings.CLOUD_DEPLOYMENT)
-    allow_any_email = (
-        os.getenv("ALLOW_ANY_EMAIL", "false" if is_cloud else "true").lower() == "true"
-    )
-    # A domain the team blocked in admin is refused on every deployment,
-    # whatever ALLOW_ANY_EMAIL says.
-    if is_blocked_email_domain(data["email"]):
-        raise EmailDomainBlocked()
-    work_email: bool | None = None  # None: not checked
-    if not allow_any_email:
-        work_email = is_work_email(data.get("email"))
-        if not work_email:
-            raise WorkEmailRequired()
+    # None: any address is accepted here, so none was checked.
+    work_email = _check_signup_address(data["email"])
 
     gated = self_serve and signup_is_gated(data["email"], email_verified=email_verified)
 

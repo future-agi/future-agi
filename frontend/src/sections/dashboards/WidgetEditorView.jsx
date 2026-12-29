@@ -157,6 +157,7 @@ import {
   getSuggestedUnitConfig,
   getUnitRendering,
   getYAxisRangeWarning,
+  getTopSeriesIndices,
   getVisibleIndices,
   getSavedSeriesAxisSide,
   setSavedSeriesAxisSide,
@@ -1069,6 +1070,8 @@ export function getWidgetMetricCatalogRequest({
     // "302 results" while rendering none and offer an effectively endless
     // Load more cursor through rows the picker intentionally hides.
     role: pickerMode === "metric" ? "metric" : "",
+    // Same reason: page and count only sources the dashboard query accepts.
+    dashboardQuery: pickerMode === "metric",
     pageSize: PROPERTY_CATALOG_SEARCH_PAGE_SIZE,
     // Only the legacy fallback reads this flag. The activated catalog always
     // includes custom attributes; the fallback must never rescan the large
@@ -2949,6 +2952,7 @@ function WidgetEditorBody() {
     source: baseWidgetCatalogRequest.source,
     search: baseWidgetCatalogRequest.search,
     role: baseWidgetCatalogRequest.role,
+    dashboardQuery: baseWidgetCatalogRequest.dashboardQuery,
     pageSize: baseWidgetCatalogRequest.pageSize,
     enabled: baseWidgetCatalogRequest.enabled,
     allowLegacyNotReadyFallback: true,
@@ -2960,6 +2964,7 @@ function WidgetEditorBody() {
     source: scopedWidgetCatalogRequest.source,
     search: scopedWidgetCatalogRequest.search,
     role: scopedWidgetCatalogRequest.role,
+    dashboardQuery: scopedWidgetCatalogRequest.dashboardQuery,
     pageSize: scopedWidgetCatalogRequest.pageSize,
     enabled: scopedWidgetCatalogRequest.enabled && scopedWidgetCatalogActive,
     allowLegacyNotReadyFallback: true,
@@ -2975,6 +2980,7 @@ function WidgetEditorBody() {
     source: allSearchWidgetCatalogRequest.source,
     search: allSearchWidgetCatalogRequest.search,
     role: allSearchWidgetCatalogRequest.role,
+    dashboardQuery: allSearchWidgetCatalogRequest.dashboardQuery,
     pageSize: allSearchWidgetCatalogRequest.pageSize,
     enabled: Boolean(
       allSearchWidgetCatalogRequest.enabled && trimmedDebouncedPickerSearch,
@@ -4361,17 +4367,7 @@ function WidgetEditorBody() {
       if (visibleSeries !== null) setVisibleSeries(null);
       return;
     }
-    // Rank series by total value, select top 10
-    const ranked = previewSeries
-      .map((s, i) => ({
-        i,
-        total: s.data.reduce((sum, pt) => sum + (pt.y || 0), 0),
-      }))
-      .sort((a, b) => b.total - a.total);
-    const topIndices = new Set(
-      ranked.slice(0, MAX_CHART_SERIES).map((r) => r.i),
-    );
-    setVisibleSeries(topIndices);
+    setVisibleSeries(getTopSeriesIndices(previewSeries, MAX_CHART_SERIES));
   }, [previewSeries]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Derive ApexCharts type and stacking from our chartType
@@ -6340,7 +6336,11 @@ function WidgetEditorBody() {
                         {chartSeries.map((s, i) => {
                           // Honour the metric's own aggregation and unit, so
                           // this matches the saved widget exactly.
-                          const value = getSeriesScalar(s.data, s.aggregation);
+                          const value = getSeriesScalar(
+                            s.data,
+                            s.aggregation,
+                            s.aggregateValue,
+                          );
                           const cellConfig = s.unit
                             ? {
                                 ...leftAxisFormatConfig,
@@ -6851,10 +6851,12 @@ function WidgetEditorBody() {
                     const avgA = getSeriesScalar(
                       previewSeries[a].data,
                       previewSeries[a].aggregation,
+                      previewSeries[a].aggregateValue,
                     );
                     const avgB = getSeriesScalar(
                       previewSeries[b].data,
                       previewSeries[b].aggregation,
+                      previewSeries[b].aggregateValue,
                     );
                     const scoreA =
                       avgA == null ? Number.NEGATIVE_INFINITY : avgA;
@@ -7035,7 +7037,11 @@ function WidgetEditorBody() {
                             const s = previewSeries[si];
                             const checked =
                               visibleSeries === null || visibleSeries.has(si);
-                            const avg = getSeriesScalar(s.data, s.aggregation);
+                            const avg = getSeriesScalar(
+                              s.data,
+                              s.aggregation,
+                              s.aggregateValue,
+                            );
                             const color = getSeriesColor(
                               s.name,
                               seriesColorMap,

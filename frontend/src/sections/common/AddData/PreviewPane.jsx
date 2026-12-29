@@ -90,8 +90,15 @@ const formatDuplicate = (text, targetName) => {
 
 // IT-R5 G5 P4: name where the matches already live, from the dedupe result
 // (`Already in <dataset>`), so the sentence never claims the wrong dataset.
-export const allDuplicatesSentence = (items, targetName, item = "session") => {
-  const n = items.length;
+// The served route lists no duplicates: it checks the target dataset only, so
+// `count` is how many it skipped and they are all in this dataset.
+export const allDuplicatesSentence = (
+  items,
+  targetName,
+  item = "session",
+  count = items.length,
+) => {
+  const n = count;
   const noun = n === 1 ? `${item} is` : `${item}s are`;
   const lead = n === 1 ? "The matching" : `All ${n} matching`;
   const names = new Set(
@@ -101,7 +108,7 @@ export const allDuplicatesSentence = (items, targetName, item = "session") => {
         .trim(),
     ),
   );
-  if (names.size === 1) {
+  if (names.size <= 1) {
     const [name] = names;
     if (!name || name === targetName)
       return `${lead} ${noun} already in this dataset.`;
@@ -383,7 +390,9 @@ const PreviewPane = ({
   const draftCount =
     paged && counts?.needsReview != null ? counts.needsReview : listedDrafts;
   const parts = counts ? summaryParts(counts) : [];
-  const empty = !firstLoad && !error && items.length === 0;
+  // Every match already imported is not an empty window: the notice says so.
+  const empty =
+    !firstLoad && !error && items.length === 0 && !allMatchingDuplicates;
   return (
     <Stack sx={{ height: "100%", minHeight: 0 }}>
       <Stack spacing={0.5} sx={{ px: 2, pt: 1.5, pb: 1 }}>
@@ -479,7 +488,12 @@ const PreviewPane = ({
             }}
           >
             <Typography typography="s3" color="text.secondary">
-              {allDuplicatesSentence(items, targetName, itemNoun)}
+              {allDuplicatesSentence(
+                items,
+                targetName,
+                itemNoun,
+                items.length || counts?.skip,
+              )}
             </Typography>
             <Stack direction="row" flexWrap="wrap" gap={0.5}>
               {onShowDuplicates && (

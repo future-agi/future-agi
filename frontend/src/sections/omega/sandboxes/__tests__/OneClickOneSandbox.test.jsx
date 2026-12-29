@@ -2,8 +2,12 @@ import React, { useState } from "react";
 import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { createOmegaClient } from "src/sections/omega/shared/omegaClient";
+import {
+  MALFORMED_RESPONSE,
+  createOmegaClient,
+} from "src/sections/omega/shared/omegaClient";
 import { OmegaError, OMEGA_STATE } from "src/sections/omega/shared/omegaStates";
+import { resetSignInProbe } from "src/sections/omega/shared/signInProbe";
 import axios from "src/utils/axios";
 
 import { isUnanswered, makeErrorText, maySendAgain } from "../api/makeOnce";
@@ -11,7 +15,7 @@ import { createSandboxesApi } from "../api/sandboxesApi";
 import CreateSandboxDrawer from "../create/CreateSandboxDrawer";
 import DetailActions from "../detail/DetailActions";
 import SnapshotsTab from "../detail/SnapshotsTab";
-import { leftBefore } from "../lib/notSent";
+import { leftBefore, sayNotSent } from "../lib/notSent";
 import { PLACE_CHANGED } from "../lib/requestPlace";
 import { CAPS_V2, fakeApi, renderSandboxes, sandboxView } from "./helpers";
 
@@ -24,6 +28,7 @@ vi.mock("src/hooks/useCapabilities", async (importOriginal) => ({
 
 beforeEach(() => vi.useFakeTimers({ shouldAdvanceTime: true }));
 afterEach(() => {
+  resetSignInProbe();
   vi.useRealTimers();
   vi.restoreAllMocks();
 });
@@ -931,6 +936,439 @@ describe("a create that was pressed in one workspace", () => {
     expect(error).not.toHaveTextContent("nothing was changed");
   });
 
+  it("still says the first send may have worked when the repeat hits an expired sign-in", async () => {
+    const create = vi.fn(async () => {
+      if (create.mock.calls.length === 1) throw lost();
+      throw new OmegaError({
+        state: OMEGA_STATE.ERROR,
+        status: 200,
+        code: "malformed_response",
+        signInExpired: true,
+      });
+    });
+    renderSandboxes(
+      <CreateSandboxDrawer
+        open
+        caps={CAPS_V2}
+        onClose={() => {}}
+        onCreated={() => {}}
+      />,
+      { api: fakeApi({ create }) },
+    );
+    fireEvent.submit(await screen.findByTestId("create-sandbox-drawer"));
+    await giveUp();
+    expect(create).toHaveBeenCalledTimes(2);
+    const error = await screen.findByTestId("create-error");
+    expect(error).toHaveTextContent(
+      "Your sign-in to this site has expired. Reload the page.",
+    );
+    expect(error).toHaveTextContent("may have been made all the same");
+    expect(error).not.toHaveTextContent("nothing was changed");
+  });
+
+  it.each([
+    [
+      "leftBefore without sign-in key",
+      () =>
+        leftBefore(
+          new OmegaError({
+            state: OMEGA_STATE.UNAVAILABLE,
+            status: null,
+            code: "session_exchange_unavailable",
+          }),
+        ),
+    ],
+    ["a bare broken-off error", () => new TypeError("Failed to fetch")],
+    [
+      "a browser DOMException",
+      () => {
+        // Real browser DOMException.prototype.message checks its internal slot
+        // and throws Illegal invocation on an Object.create clone.
+        const domError = Object.create({
+          get message() {
+            if (this !== domError) throw new TypeError("Illegal invocation");
+            return "The operation was aborted.";
+          },
+        });
+        return domError;
+      },
+    ],
+  ])(
+    "preserves both expired sign-in and may-have-been-made when %s is followed by expired sign-in",
+    async (_label, firstFailure) => {
+      const create = vi.fn(async () => {
+        if (create.mock.calls.length === 1) throw firstFailure();
+        throw new OmegaError({
+          state: OMEGA_STATE.ERROR,
+          status: 200,
+          code: "malformed_response",
+          signInExpired: true,
+        });
+      });
+      renderSandboxes(
+        <CreateSandboxDrawer
+          open
+          caps={CAPS_V2}
+          onClose={() => {}}
+          onCreated={() => {}}
+        />,
+        { api: fakeApi({ create }) },
+      );
+      fireEvent.submit(await screen.findByTestId("create-sandbox-drawer"));
+      await giveUp();
+      expect(create).toHaveBeenCalledTimes(2);
+      const error = await screen.findByTestId("create-error");
+      expect(error).toHaveTextContent(
+        "Your sign-in to this site has expired. Reload the page.",
+      );
+      expect(error).toHaveTextContent("may have been made all the same");
+      expect(error).not.toHaveTextContent("nothing was changed");
+    },
+  );
+
+  it("drops the expired sign-in mark on a later press turned back for another reason", async () => {
+    const keys = [];
+    const create = vi.fn(async (_input, { idempotencyKey }) => {
+      keys.push(idempotencyKey);
+      if (create.mock.calls.length === 1) throw lost();
+      if (create.mock.calls.length === 2) {
+        throw new OmegaError({
+          state: OMEGA_STATE.ERROR,
+          status: 200,
+          code: "malformed_response",
+          signInExpired: true,
+        });
+      }
+      throw new OmegaError({
+        state: OMEGA_STATE.UNAVAILABLE,
+        status: 503,
+        code: "omega_gateway_draining",
+      });
+    });
+    renderSandboxes(
+      <CreateSandboxDrawer
+        open
+        caps={CAPS_V2}
+        onClose={() => {}}
+        onCreated={() => {}}
+      />,
+      { api: fakeApi({ create }) },
+    );
+    const form = await screen.findByTestId("create-sandbox-drawer");
+    fireEvent.submit(form);
+    await giveUp();
+    expect(await screen.findByTestId("create-error")).toHaveTextContent(
+      "Your sign-in to this site has expired. Reload the page.",
+    );
+
+    fireEvent.submit(form);
+    await giveUp();
+    const error = await screen.findByTestId("create-error");
+    expect(error).toHaveTextContent("may have been made all the same");
+    expect(error).not.toHaveTextContent(
+      "Your sign-in to this site has expired",
+    );
+    expect(new Set(keys).size).toBe(1);
+  });
+
+  const signInUnconfirmed401 = () =>
+    new OmegaError({
+      state: OMEGA_STATE.REFUSED,
+      status: 401,
+      code: null,
+      message:
+        "Future AGI couldn't confirm your sign-in with Omega. Try again in a moment. If it keeps happening, contact Future AGI support.",
+      signInExpired: true,
+    });
+  const sameSiteExpired200 = () =>
+    new OmegaError({
+      state: OMEGA_STATE.ERROR,
+      status: 200,
+      code: MALFORMED_RESPONSE,
+      signInExpired: true,
+    });
+  const plainMalformed200 = () =>
+    new OmegaError({
+      state: OMEGA_STATE.ERROR,
+      status: 200,
+      code: MALFORMED_RESPONSE,
+    });
+
+  it.each([
+    ["401 proxy refusal", signInUnconfirmed401, true],
+    ["same-site redirect 200 HTML", sameSiteExpired200, true],
+    ["200 malformed response without expired mark", plainMalformed200, false],
+  ])(
+    "warns and keeps the same key across a busy retry after %s on the first send",
+    async (_label, firstFailure, expectsExpiredText) => {
+      const keys = [];
+      const onCreated = vi.fn();
+      const create = vi.fn(async (_input, { idempotencyKey }) => {
+        keys.push(idempotencyKey);
+        if (keys.length === 1) throw firstFailure();
+        if (keys.length === 2) throw gatewayRestarts();
+        return sandboxView({ id: "sbx_once", name: "once" });
+      });
+      renderSandboxes(
+        <CreateSandboxDrawer
+          open
+          caps={CAPS_V2}
+          onClose={() => {}}
+          onCreated={onCreated}
+        />,
+        { api: fakeApi({ create }) },
+      );
+      const form = await screen.findByTestId("create-sandbox-drawer");
+
+      // Press 1: single refusal (0 automatic retries), warns may have been made.
+      fireEvent.submit(form);
+      await giveUp();
+      expect(create).toHaveBeenCalledTimes(1);
+      const firstError = await screen.findByTestId("create-error");
+      if (expectsExpiredText) {
+        expect(firstError).toHaveTextContent(
+          "Your sign-in to this site has expired. Reload the page.",
+        );
+      }
+      expect(firstError).toHaveTextContent("may have been made all the same");
+
+      // Press 2: gateway busy -> 1 call (0 automatic retries), same key,
+      // warning kept, zero sign-in/reload words and no "nothing was sent".
+      fireEvent.submit(form);
+      await giveUp();
+      expect(create).toHaveBeenCalledTimes(2);
+      const secondError = await screen.findByTestId("create-error");
+      expect(secondError).toHaveTextContent("may have been made all the same");
+      expect(secondError).not.toHaveTextContent(/sign-in|reload/i);
+      expect(secondError).not.toHaveTextContent(
+        /nothing was (?:sent|changed)/i,
+      );
+
+      // Press 3: gateway free -> same key again, succeeds once.
+      fireEvent.submit(form);
+      await waitFor(() => expect(onCreated).toHaveBeenCalledTimes(1));
+      expect(keys).toHaveLength(3);
+      expect(new Set(keys).size).toBe(1);
+    },
+  );
+
+  it.each([
+    ["workspace switch", () => new Error(PLACE_CHANGED)],
+    ["unreachable session exchange", () => sayNotSent(noSignInKey())],
+  ])(
+    "avoids contradictory not-sent words when Press 2 after 401 proxy hits %s",
+    async (_label, secondFailure) => {
+      const keys = [];
+      const create = vi.fn(async (_input, { idempotencyKey }) => {
+        keys.push(idempotencyKey);
+        if (keys.length === 1) throw signInUnconfirmed401();
+        throw secondFailure();
+      });
+      renderSandboxes(
+        <CreateSandboxDrawer
+          open
+          caps={CAPS_V2}
+          onClose={() => {}}
+          onCreated={() => {}}
+        />,
+        { api: fakeApi({ create }) },
+      );
+      const form = await screen.findByTestId("create-sandbox-drawer");
+
+      fireEvent.submit(form);
+      await giveUp();
+      fireEvent.submit(form);
+      await giveUp();
+
+      const error = await screen.findByTestId("create-error");
+      expect(error).toHaveTextContent("may have been made all the same");
+      expect(error).not.toHaveTextContent(/sign-in|reload/i);
+      expect(error).not.toHaveTextContent(/nothing was (?:sent|changed)/i);
+      expect(keys).toHaveLength(2);
+      expect(new Set(keys).size).toBe(1);
+    },
+  );
+
+  it("keeps the same key and both warnings when Press 2 is still blocked by expired sign-in", async () => {
+    const keys = [];
+    const create = vi.fn(async (_input, { idempotencyKey }) => {
+      keys.push(idempotencyKey);
+      throw signInUnconfirmed401();
+    });
+    renderSandboxes(
+      <CreateSandboxDrawer
+        open
+        caps={CAPS_V2}
+        onClose={() => {}}
+        onCreated={() => {}}
+      />,
+      { api: fakeApi({ create }) },
+    );
+    const form = await screen.findByTestId("create-sandbox-drawer");
+
+    fireEvent.submit(form);
+    await giveUp();
+    fireEvent.submit(form);
+    await giveUp();
+
+    expect(create).toHaveBeenCalledTimes(2);
+    const error = await screen.findByTestId("create-error");
+    expect(error).toHaveTextContent(
+      "Your sign-in to this site has expired. Reload the page.",
+    );
+    expect(error).toHaveTextContent("may have been made all the same");
+    expect(new Set(keys).size).toBe(1);
+  });
+
+  it("clears the unanswered warning and key when Press 2 gets a definitive server refusal", async () => {
+    const keys = [];
+    const create = vi.fn(async (_input, { idempotencyKey }) => {
+      keys.push(idempotencyKey);
+      if (keys.length === 1) throw signInUnconfirmed401();
+      if (keys.length === 2) throw refused();
+      return sandboxView({ id: "sbx_fresh", name: "fresh" });
+    });
+    const onCreated = vi.fn();
+    renderSandboxes(
+      <CreateSandboxDrawer
+        open
+        caps={CAPS_V2}
+        onClose={() => {}}
+        onCreated={onCreated}
+      />,
+      { api: fakeApi({ create }) },
+    );
+    const form = await screen.findByTestId("create-sandbox-drawer");
+
+    fireEvent.submit(form);
+    await giveUp();
+    fireEvent.submit(form);
+    await giveUp();
+    const error = await screen.findByTestId("create-error");
+    expect(error).toHaveTextContent("at its limit of running sandboxes");
+    expect(error).not.toHaveTextContent("may have been made all the same");
+    expect(keys[1]).toBe(keys[0]);
+
+    fireEvent.submit(form);
+    await waitFor(() => expect(onCreated).toHaveBeenCalledTimes(1));
+    expect(keys[2]).not.toBe(keys[0]);
+  });
+
+  it("distinguishes pre-send mint expiry from post-send 401 proxy refusal through the real client", async () => {
+    const opaqueRedirect = { type: "opaqueredirect", status: 0, ok: false };
+    const sentKeys = [];
+    let phase = "mint-expired";
+    const mintAssertion = vi.fn(async () => {
+      if (phase === "mint-expired") throw noSignInKey();
+      return { token: "omega_delegate_x", expiresAt: 0 };
+    });
+    const fetchImpl = vi.fn(async (url, init) => {
+      if (url === "/omega/api/healthz" && init?.redirect === "manual") {
+        return opaqueRedirect;
+      }
+      sentKeys.push(init.headers["Idempotency-Key"]);
+      if (phase === "proxy-401") {
+        return new Response("Sign in", {
+          status: 401,
+          headers: { "content-type": "text/html" },
+        });
+      }
+      return new Response(
+        JSON.stringify({
+          sandbox: sandboxView({ id: "sbx_real", name: "real" }),
+        }),
+        { status: 201, headers: { "content-type": "application/json" } },
+      );
+    });
+    const realApi = createSandboxesApi(
+      createOmegaClient({ fetchImpl, mintAssertion }),
+    );
+    const createSpy = vi.fn((input, sent) => realApi.create(input, sent));
+    const onCreated = vi.fn();
+    renderSandboxes(
+      <CreateSandboxDrawer
+        open
+        caps={CAPS_V2}
+        onClose={() => {}}
+        onCreated={onCreated}
+      />,
+      { api: fakeApi({ create: createSpy }) },
+    );
+    const form = await screen.findByTestId("create-sandbox-drawer");
+
+    // Pre-send mint failure: nothing left the browser, so no may-have-been-made warning.
+    fireEvent.submit(form);
+    await giveUp();
+    const mintError = await screen.findByTestId("create-error");
+    expect(mintError).toHaveTextContent(
+      "Your sign-in to this site has expired. Reload the page.",
+    );
+    expect(mintError).not.toHaveTextContent("may have been made all the same");
+    expect(sentKeys).toHaveLength(0);
+
+    // Post-send 401 proxy refusal: fresh key (not Press 1's), warns may have been made.
+    phase = "proxy-401";
+    fireEvent.submit(form);
+    await giveUp();
+    const proxyError = await screen.findByTestId("create-error");
+    expect(proxyError).toHaveTextContent(
+      "Your sign-in to this site has expired. Reload the page.",
+    );
+    expect(proxyError).toHaveTextContent("may have been made all the same");
+    expect(sentKeys).toHaveLength(1);
+    expect(createSpy.mock.calls[1][1].idempotencyKey).not.toBe(
+      createSpy.mock.calls[0][1].idempotencyKey,
+    );
+
+    // Signed in again: next press reuses the exact same Idempotency-Key.
+    phase = "ok";
+    fireEvent.submit(form);
+    await waitFor(() => expect(onCreated).toHaveBeenCalledTimes(1));
+    expect(sentKeys).toHaveLength(2);
+    expect(sentKeys[1]).toBe(sentKeys[0]);
+    expect(createSpy.mock.calls[2][1].idempotencyKey).toBe(
+      createSpy.mock.calls[1][1].idempotencyKey,
+    );
+  });
+
+  it("Fork warns on a 401 proxy refusal and replays with the same key and isThere check on Press 2", async () => {
+    const keys = [];
+    const madeCopy = copy(1);
+    const fork = vi.fn(async (_id, _input, { idempotencyKey }) => {
+      keys.push(idempotencyKey);
+      if (keys.length === 1) throw signInUnconfirmed401();
+      return madeCopy;
+    });
+    const get = vi.fn(async () => madeCopy);
+    renderSandboxes(<DetailActions sandbox={sandbox} />, {
+      api: fakeApi({ fork, get }),
+    });
+
+    fireEvent.click(await screen.findByTestId("sandbox-fork"));
+    await giveUp();
+    expect(
+      await screen.findByText(
+        /Your sign-in to this site has expired\..*may have been made all the same/,
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Open the list" }),
+    ).toBeInTheDocument();
+
+    await waitFor(() =>
+      expect(screen.getByTestId("sandbox-fork")).toBeEnabled(),
+    );
+    fireEvent.click(screen.getByTestId("sandbox-fork"));
+    expect(
+      await screen.findByText(
+        /^The copy is there, made .*Press Fork again for a new one\.$/,
+      ),
+    ).toBeInTheDocument();
+    expect(get).toHaveBeenCalledWith(madeCopy.id);
+    expect(keys).toHaveLength(2);
+    expect(keys[1]).toBe(keys[0]);
+  });
+
   it("is not sent there with a new sign-in key either", async () => {
     const fetchImpl = vi.fn(async () => {
       common["X-Workspace-Id"] = "two";
@@ -987,6 +1425,82 @@ describe("when a request may be sent again", () => {
       failure({ state: REFUSED, status: 401 }),
       true,
       false,
+    ],
+    [
+      "a non-expired 403 refusal",
+      failure({ state: REFUSED, status: 403 }),
+      false,
+      false,
+    ],
+    [
+      "an expired 401 proxy refusal",
+      failure({ state: REFUSED, status: 401, signInExpired: true }),
+      false,
+      true,
+    ],
+    [
+      "an expired 403 proxy refusal",
+      failure({ state: REFUSED, status: 403, signInExpired: true }),
+      false,
+      true,
+    ],
+    [
+      "an expired 200 HTML proxy refusal",
+      failure({
+        state: ERROR,
+        status: 200,
+        code: MALFORMED_RESPONSE,
+        signInExpired: true,
+      }),
+      false,
+      true,
+    ],
+    [
+      "a plain 200 malformed response",
+      failure({ state: ERROR, status: 200, code: MALFORMED_RESPONSE }),
+      false,
+      true,
+    ],
+    [
+      "an expired 503 Offline worker refusal",
+      failure({ state: UNAVAILABLE, status: 503, signInExpired: true }),
+      false,
+      true,
+    ],
+    [
+      "an expired pre-send session exchange failure",
+      failure({
+        state: UNAVAILABLE,
+        status: null,
+        code: "session_exchange_unavailable",
+        signInExpired: true,
+      }),
+      false,
+      false,
+    ],
+    [
+      "an expired pre-send invalid session exchange response",
+      failure({
+        state: UNAVAILABLE,
+        status: null,
+        code: "invalid_session_exchange_response",
+        signInExpired: true,
+      }),
+      false,
+      false,
+    ],
+    [
+      "an expired post-send re-mint failure",
+      leftBefore(
+        failure({
+          state: UNAVAILABLE,
+          status: null,
+          code: "session_exchange_unavailable",
+          signInExpired: true,
+        }),
+      ),
+      false,
+      true,
     ],
     ["a gateway that gave up", tooLong(), false, true],
     [

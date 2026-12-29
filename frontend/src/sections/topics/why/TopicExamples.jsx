@@ -151,8 +151,8 @@ export default function TopicExamples({ explanation, step }) {
                 sx={{ alignSelf: "flex-start" }}
                 aria-label={
                   side === "before"
-                    ? "Open earlier session traces"
-                    : "Open later session traces"
+                    ? "Open session before the change"
+                    : "Open session after the change"
                 }
               >
                 {trace.label} ↗

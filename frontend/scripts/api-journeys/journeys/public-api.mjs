@@ -6106,9 +6106,10 @@ function assertSharedMissingTokenBoundary(result, label) {
 }
 
 function assertWebhookSecretGuard(result, label) {
+  // 401 on a stack with a webhook secret, 503 on one without.
   assert(
-    result.status === 400,
-    `${label} expected webhook secret validation 400, saw ${result.status}: ${formatBody(
+    [401, 503].includes(result.status),
+    `${label} expected webhook secret guard 401/503, saw ${result.status}: ${formatBody(
       result.body,
     )}`,
   );

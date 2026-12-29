@@ -10,7 +10,8 @@ headers. A URL or header value sent back as a read shows it (with
 ``ENCRYPTED_SENTINEL``) keeps the stored value, by the same rule as every
 other org config save: only while the channel's type and URL stay as stored.
 Renaming a channel renames it in every rule that notifies it, so the rules
-keep sending to it.
+keep sending to it. ``without_removed_channels`` does the same for a save
+that deletes a channel: the name leaves every rule in the same write.
 
 ``send_stored_channel_test`` asks the gateway to send one sample alert
 through a saved channel, and ``channel_test_result`` reads its answer.
@@ -22,13 +23,18 @@ import structlog
 
 from agentcc.models.org_config import AgentccOrgConfig
 from agentcc.services.gateway_client import GatewayClientError
-from agentcc.services.org_config_secrets import restore_entry_secrets
+from agentcc.services.org_config_secrets import (
+    ENCRYPTED_SENTINEL,
+    restore_entry_secrets,
+)
 from agentcc.services.settings_errors import SettingsRefused, log_failure
 
 logger = structlog.get_logger(__name__)
 
-CHANNEL_TYPES = ("webhook", "slack", "log")
-EDITABLE_FIELDS = frozenset({"name", "type", "url", "headers"})
+CHANNEL_TYPES = ("webhook", "slack", "teams", "google_chat", "pagerduty", "log")
+EDITABLE_FIELDS = frozenset(
+    {"name", "type", "url", "headers", "signing_secret", "routing_key"}
+)
 
 CHANNEL_NOT_FOUND = (
     "alerting.channels has no channel named '{name}'. Reload the channels and "
@@ -84,14 +90,17 @@ def _checked_changes(changes):
     unknown = set(changes) - EDITABLE_FIELDS
     if unknown:
         raise SettingsRefused(
-            "channel: only name, type, url and headers can be edited here."
+            "channel: only name, type, url, headers and delivery credentials "
+            "can be edited here."
         )
     name = changes.get("name")
     if not isinstance(name, str) or not name.strip():
         raise SettingsRefused("channel.name is required.")
     kind = changes.get("type", "webhook")
     if kind not in CHANNEL_TYPES:
-        raise SettingsRefused("channel.type must be webhook, slack or log.")
+        raise SettingsRefused(
+            "channel.type must be webhook, slack, teams, google_chat, pagerduty or log."
+        )
     url = changes.get("url")
     if url is not None and not isinstance(url, str):
         raise SettingsRefused("channel.url must be text.")
@@ -104,9 +113,23 @@ def _checked_changes(changes):
         )
     ):
         raise SettingsRefused("channel.headers must map header names to text.")
+    for field in ("signing_secret", "routing_key"):
+        value = changes.get(field)
+        if value is not None and not isinstance(value, str):
+            raise SettingsRefused(f"channel.{field} must be text.")
     if kind != "log" and not (url or "").strip():
-        raise SettingsRefused("channel.url is required for a webhook or Slack channel.")
-    return name.strip(), kind, (url or "").strip(), headers or {}
+        raise SettingsRefused(
+            "channel.url is required for a webhook, Slack, Teams, Google Chat "
+            "or PagerDuty channel."
+        )
+    return (
+        name.strip(),
+        kind,
+        (url or "").strip(),
+        headers or {},
+        changes.get("signing_secret", ""),
+        changes.get("routing_key", ""),
+    )
 
 
 def edit_alert_channel(alerting, original_name, changes):
@@ -116,13 +139,20 @@ def edit_alert_channel(alerting, original_name, changes):
     holds the channel's new name, type, url and headers, as the edit form
     sends them: a URL or header value holding the sentinel keeps the stored
     value. Fields the form does not edit (``enabled``, ``severity_filter``)
-    are kept. A webhook keeps its headers; a Slack or log channel sends none,
+    are kept. A webhook keeps its headers; a Slack, Teams or log channel sends none,
     so it stores none, and a log channel stores no URL.
 
     Raises SettingsRefused, or OrgConfigSecretMissing (or its subclass) for
     a sentinel with nothing stored to keep or sent with a new type or URL.
     """
-    new_name, kind, url, headers = _checked_changes(changes)
+    (
+        new_name,
+        kind,
+        url,
+        headers,
+        signing_secret,
+        routing_key,
+    ) = _checked_changes(changes)
     section = copy.deepcopy(alerting) if isinstance(alerting, dict) else {}
     channels = section.get("channels")
     entries = _entries(channels)
@@ -134,6 +164,8 @@ def edit_alert_channel(alerting, original_name, changes):
     key, stored = matches[0]
     if new_name != original_name and any(n == new_name for _, _, n in entries):
         raise SettingsRefused(CHANNEL_NAME_TAKEN.format(name=new_name))
+    if kind == "pagerduty" and not routing_key and not stored.get("routing_key"):
+        raise SettingsRefused("channel.routing_key is required for PagerDuty.")
 
     updated = {k: v for k, v in stored.items() if k not in EDITABLE_FIELDS}
     updated["type"] = kind
@@ -141,6 +173,16 @@ def edit_alert_channel(alerting, original_name, changes):
         updated["url"] = url
     if kind == "webhook" and headers:
         updated["headers"] = {k.strip(): v for k, v in headers.items()}
+    if kind == "webhook":
+        if signing_secret:
+            updated["signing_secret"] = signing_secret
+        elif "signing_secret" in stored:
+            updated["signing_secret"] = ENCRYPTED_SENTINEL
+    if kind == "pagerduty":
+        if routing_key:
+            updated["routing_key"] = routing_key
+        elif "routing_key" in stored:
+            updated["routing_key"] = ENCRYPTED_SENTINEL
     # Matched to the stored entry it replaces, whatever its new name.
     updated = restore_entry_secrets(
         "alerting", new_name, updated, stored, path=("channels",)
@@ -161,13 +203,42 @@ def edit_alert_channel(alerting, original_name, changes):
     return section
 
 
-def _rename_in_rules(section, old, new):
+def _rule_entries(section):
     rules = section.get("rules")
     if isinstance(rules, dict):
         rules = list(rules.values())
-    for rule in rules if isinstance(rules, list) else []:
-        if isinstance(rule, dict) and isinstance(rule.get("channels"), list):
-            rule["channels"] = [new if c == old else c for c in rule["channels"]]
+    return [
+        rule
+        for rule in (rules if isinstance(rules, list) else [])
+        if isinstance(rule, dict) and isinstance(rule.get("channels"), list)
+    ]
+
+
+def _rename_in_rules(section, old, new):
+    for rule in _rule_entries(section):
+        rule["channels"] = [new if c == old else c for c in rule["channels"]]
+
+
+def without_removed_channels(stored, alerting):
+    """``alerting`` with each channel ``stored`` held and it does not taken
+    out of every rule that notifies it.
+
+    A save that deletes a channel writes the channels without it. Its rules
+    would still name it, and the gateway logs ``alert channel not found`` and
+    sends those alerts nowhere. Removing the name in the same write keeps the
+    rules sending to the channels they have left, as a rename follows into
+    the rules (``edit_alert_channel``). ``alerting`` is not changed in place.
+    """
+    if not isinstance(alerting, dict) or not isinstance(stored, dict):
+        return alerting
+    kept = {name for _, _, name in _entries(alerting.get("channels"))}
+    removed = {name for _, _, name in _entries(stored.get("channels"))} - kept
+    if not removed:
+        return alerting
+    section = copy.deepcopy(alerting)
+    for rule in _rule_entries(section):
+        rule["channels"] = [c for c in rule["channels"] if c not in removed]
+    return section
 
 
 def stored_channel_is_off(alerting, name):

@@ -17,6 +17,7 @@ import (
 	"time"
 	"unicode/utf16"
 
+	answers "github.com/futureagi/agentcc-gateway/internal/answer"
 	"github.com/futureagi/agentcc-gateway/internal/connectorcatalog/manifest"
 	"github.com/futureagi/agentcc-gateway/internal/mcp"
 )
@@ -489,4 +490,36 @@ func TestProxyAsksTheLimits(t *testing.T) {
 			t.Fatalf("status %d, Retry-After %q, body %s", w.Code, w.Header().Get("Retry-After"), w.Body)
 		}
 	})
+}
+
+// The search for the credential in a large answer is work, so it has its turn.
+func TestProxySearchesALargeAnswerInItsTurn(t *testing.T) {
+	for body, want := range map[string]int{strings.Repeat("a", 200<<10): 1, "short": 0} {
+		h, _, _ := proxyHarness(t, func(*http.Request) (*http.Response, error) { return proxyResponse(200, body), nil })
+		turns := 0
+		r := httptest.NewRequest("POST", "/v1/connectors/mine/proxy", strings.NewReader(`{"method":"GET","path":"/ok"}`))
+		w := httptest.NewRecorder()
+		h.Serve(w, r.WithContext(answers.WithTurns(r.Context(), func(int) func() { turns++; return func() {} })), "mine")
+		if w.Code != 200 || w.Body.String() != body || turns != want {
+			t.Errorf("%d bytes: status %d, %d turns, want %d", len(body), w.Code, turns, want)
+		}
+	}
+}
+
+// A connection that ends while the search waits for its turn gives no answer.
+func TestProxyAsksForTheConnectionAfterTheTurn(t *testing.T) {
+	body, revoked := strings.Repeat("a", 200<<10), false
+	h, _, auth := proxyHarness(t, func(*http.Request) (*http.Response, error) { return proxyResponse(200, body), nil })
+	auth.Check = func(context.Context) error {
+		if revoked {
+			return errors.New("revoked")
+		}
+		return nil
+	}
+	r := httptest.NewRequest("POST", "/v1/connectors/mine/proxy", strings.NewReader(`{"method":"GET","path":"/ok"}`))
+	w := httptest.NewRecorder()
+	h.Serve(w, r.WithContext(answers.WithTurns(r.Context(), func(int) func() { revoked = true; return func() {} })), "mine")
+	if w.Code != 409 || strings.Contains(w.Body.String(), "aaaa") {
+		t.Errorf("status %d, %d bytes", w.Code, w.Body.Len())
+	}
 }

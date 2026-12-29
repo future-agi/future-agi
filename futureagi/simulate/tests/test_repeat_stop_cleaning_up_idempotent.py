@@ -6,7 +6,11 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 from simulate.models import HostedHarnessJob
-from simulate.services.hosted_harness import request_cancellation
+from simulate.services.hosted_harness import (
+    DELETE_CANCEL_REASON,
+    finish_deferred_delete,
+    request_cancellation,
+)
 
 
 def _fake_job(
@@ -122,3 +126,69 @@ def test_first_cancel_of_running_job_stamps_and_transitions_to_cleaning_up() -> 
     assert job.cancel_confirmed_at is None
     assert job.cancel_confirmed_by == ""
     job.save.assert_called_once()
+
+
+def test_delete_while_cleaning_up_upgrades_cancel_reason_and_preserves_stop_metadata() -> (
+    None
+):
+    original_ts = datetime(2026, 12, 18, 3, 0, 0, tzinfo=UTC)
+    failed_ts = datetime(2026, 12, 18, 3, 2, 0, tzinfo=UTC)
+    later_ts = datetime(2026, 12, 18, 3, 5, 0, tzinfo=UTC)
+    job = _fake_job(
+        state=HostedHarnessJob.State.CLEANING_UP,
+        cancel_requested_at=original_ts,
+        cancel_reason="user_canceled",
+        cancel_confirmed_at=failed_ts,
+        cancel_confirmed_by=HostedHarnessJob.CancelConfirmation.CLEANUP_FAILED,
+    )
+    job.deleted = False
+    job.deleted_at = None
+    job.environment_id = None
+    job.run_test_id = None
+
+    p1, p2, p3, p4, p5 = _patch_cancel_deps(job, later_ts)
+    with p1, p2, p3, p4, p5:
+        result = request_cancellation(job, DELETE_CANCEL_REASON)
+
+    assert result is job
+    assert job.cancel_reason == DELETE_CANCEL_REASON
+    assert job.cancel_requested_at == original_ts
+    assert job.cancel_confirmed_at == failed_ts
+    assert job.cancel_confirmed_by == HostedHarnessJob.CancelConfirmation.CLEANUP_FAILED
+    job.save.assert_called_once_with(update_fields=["cancel_reason", "updated_at"])
+
+    with (
+        patch(
+            "simulate.services.harness_build_checkpoint.clear_build_checkpoint_on_commit",
+            return_value=[],
+        ),
+        patch("simulate.services.hosted_harness._hide_run_test") as hide_run_test,
+        patch("simulate.services.hosted_harness.timezone.now", return_value=later_ts),
+    ):
+        fields = finish_deferred_delete(job)
+
+    assert fields == ["deleted", "deleted_at"]
+    assert job.deleted is True
+    assert job.deleted_at == later_ts
+    hide_run_test.assert_called_once_with(job)
+
+
+def test_repeat_delete_or_non_delete_cancel_in_cleaning_up_preserves_delete_reason() -> (
+    None
+):
+    original_ts = datetime(2026, 12, 18, 3, 0, 0, tzinfo=UTC)
+    later_ts = datetime(2026, 12, 18, 3, 5, 0, tzinfo=UTC)
+    for reason in (DELETE_CANCEL_REASON, "user_canceled", "fix_ended"):
+        job = _fake_job(
+            state=HostedHarnessJob.State.CLEANING_UP,
+            cancel_requested_at=original_ts,
+            cancel_reason=DELETE_CANCEL_REASON,
+        )
+        p1, p2, p3, p4, p5 = _patch_cancel_deps(job, later_ts)
+        with p1, p2, p3, p4, p5:
+            result = request_cancellation(job, reason)
+
+        assert result is job
+        assert job.cancel_reason == DELETE_CANCEL_REASON
+        assert job.cancel_requested_at == original_ts
+        job.save.assert_not_called()

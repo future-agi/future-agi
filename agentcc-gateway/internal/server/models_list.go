@@ -128,6 +128,18 @@ func enrichModelObject(em *models.EnrichedModelObject, info *modeldb.ModelInfo) 
 	}
 }
 
+// enrichStatedFreePricing sets explicit $0 pricing on em when em has no
+// monetary pricing yet and db records the model as stated-free for
+// (model, provider, table).
+func enrichStatedFreePricing(em *models.EnrichedModelObject, db *modeldb.ModelDB, model, provider, table string) {
+	if em.Pricing != nil || db == nil {
+		return
+	}
+	if db.StatedFree(model, provider, table) {
+		em.Pricing = &models.ModelPricingAPI{}
+	}
+}
+
 // modelsScope reports whether the request's key is limited to its org's
 // providers, as the request path decides it (orgProvidersOnly, the same
 // decision capabilityRoutes.reachable makes), with the key and its org's
@@ -192,8 +204,10 @@ func (h *Handlers) unscopedModelObjects(r *http.Request) []models.EnrichedModelO
 			table := quote(m)
 			key := db.PriceKey(m.ID, m.OwnedBy, table)
 			if info, ok := db.Get(key); ok {
-				enrichModelObject(&em, db.WithSourcedPricing(info, key, m.ID, m.OwnedBy, table))
+				info = db.WithSourcedPricing(info, key, m.ID, m.OwnedBy, table)
+				enrichModelObject(&em, db.OnTable(table).ConnectionPriced(info, m.OwnedBy, m.ID))
 			}
+			enrichStatedFreePricing(&em, db, m.ID, m.OwnedBy, table)
 		}
 		enriched = append(enriched, em)
 	}
@@ -275,12 +289,13 @@ func (h *Handlers) orgModelObjectsForID(orgID string, key *authpkg.APIKey, orgCf
 				seen[displayID] = true
 				em := models.EnrichedModelObject{ID: displayID, Object: "model", OwnedBy: owner}
 				var base *modeldb.ModelInfo
+				var table string
 				if db != nil {
 					lookupOrgID := orgID
 					if lookupOrgID == "" && key != nil {
 						lookupOrgID = key.Metadata["org_id"]
 					}
-					table := h.priceTableName(lookupOrgID, owner)
+					table = h.priceTableName(lookupOrgID, owner)
 					priceKey := db.PriceKey(m, owner, table)
 					if table != "" {
 						base, _ = db.Get(priceKey)
@@ -290,10 +305,12 @@ func (h *Handlers) orgModelObjectsForID(orgID string, key *authpkg.APIKey, orgCf
 						base, _ = db.ForProvider(owner, m)
 					}
 					base = db.WithSourcedPricing(base, priceKey, m, owner, table)
+					base = db.OnTable(table).ConnectionPriced(base, owner, m)
 				}
 				if info, _ := orgdb.Info(orgCfg, owner, m, base, true); info != nil {
 					enrichModelObject(&em, info)
 				}
+				enrichStatedFreePricing(&em, db, m, owner, table)
 				out = append(out, em)
 			}
 		}
@@ -469,8 +486,10 @@ func (h *Handlers) GetModel(w http.ResponseWriter, r *http.Request) {
 			table := quote(m)
 			key := db.PriceKey(m.ID, m.OwnedBy, table)
 			if info, ok := db.Get(key); ok {
-				enrichModelObject(&em, db.WithSourcedPricing(info, key, m.ID, m.OwnedBy, table))
+				info = db.WithSourcedPricing(info, key, m.ID, m.OwnedBy, table)
+				enrichModelObject(&em, db.OnTable(table).ConnectionPriced(info, m.OwnedBy, m.ID))
 			}
+			enrichStatedFreePricing(&em, db, m.ID, m.OwnedBy, table)
 		}
 		return em
 	}
@@ -680,17 +699,23 @@ func keyAllowsProvider(key *authpkg.APIKey, provider string) bool {
 }
 
 // resolveAllowedModelID returns the externally visible model ID permitted by
-// key's AllowedModels list using exact ACL matching (supporting either bare or
-// exact provider-qualified form).
+// key's AllowedModels rules (supporting exact IDs, '*' wildcards, and leading
+// '-' excludes across bare or provider-qualified forms).
 func resolveAllowedModelID(key *authpkg.APIKey, providerID, modelID string) (string, bool) {
-	if key == nil || len(key.AllowedModels) == 0 || key.CanAccessModel(modelID) {
+	if key == nil || len(key.AllowedModels) == 0 {
 		return modelID, true
 	}
-	if providerID == "" || strings.HasPrefix(modelID, providerID+"/") {
+	qualified := ""
+	if providerID != "" && !strings.HasPrefix(modelID, providerID+"/") {
+		qualified = providerID + "/" + modelID
+	}
+	if key.IsModelExcluded(modelID) || (qualified != "" && key.IsModelExcluded(qualified)) {
 		return "", false
 	}
-	qualified := providerID + "/" + modelID
-	if key.CanAccessModel(qualified) {
+	if key.CanAccessModel(modelID) {
+		return modelID, true
+	}
+	if qualified != "" && key.CanAccessModel(qualified) {
 		return qualified, true
 	}
 	return "", false

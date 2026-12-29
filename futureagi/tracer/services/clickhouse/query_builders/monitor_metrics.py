@@ -28,13 +28,14 @@ of each span (``spans FINAL``), never every physical version a merge has not
 replaced yet. Every statement ends with ``_LIVE_SPANS_SETTINGS``.
 """
 
+import calendar
 from datetime import datetime, timedelta
 from typing import Any
 
 import structlog
 
 from tracer.models.monitor import MonitorMetricTypeChoices
-from tracer.models.observation_span import EvalEntryStatus
+from tracer.models.observation_span import EvalEntryStatus, EvalTargetType
 from tracer.services.clickhouse.eval_logger_table import (
     eval_logger_source,
     eval_logger_version_column,
@@ -44,12 +45,36 @@ from tracer.services.clickhouse.query_builders.filters import ClickHouseFilterBu
 from tracer.services.clickhouse.v2.id_remap_sql import (
     remap_left_join,
     resolved_id_expr,
+    single_seed_survivor_map_subquery,
 )
 
 logger = structlog.get_logger(__name__)
 
 SPANS_TABLE = "spans"
 SESSION_REMAP_TABLE = "trace_session_id_remap"
+
+# Metrics whose value query (``build_metric_value_query``) is ``count()`` and so
+# reports 0 for a window with no spans; the time-series query has no row there.
+ZERO_ON_EMPTY_VALUE_METRICS = frozenset(
+    {MonitorMetricTypeChoices.COUNT_OF_ERRORS.value}
+)
+# Metrics whose value query reports a window with no spend as NULL
+# (``_TOKENS_OR_NULL`` / ``_COST_OR_NULL``).
+NULL_ON_NO_SPEND_METRICS = frozenset(
+    {
+        MonitorMetricTypeChoices.TOKEN_USAGE.value,
+        MonitorMetricTypeChoices.DAILY_TOKENS_SPENT.value,
+        MonitorMetricTypeChoices.MONTHLY_TOKENS_SPENT.value,
+        MonitorMetricTypeChoices.DAILY_COST.value,
+    }
+)
+# Spend that is NULL for a window or bucket with no spend (v2 total_tokens and
+# cost are non-Nullable, so no spend reads as 0). The value, historical-stats
+# and (when asked) time-series queries all use these.
+_TOKENS_OR_NULL = "nullIf(sum(total_tokens), 0)"
+_COST_OR_NULL = (
+    "CASE WHEN countIf(cost != 0) = 0 THEN NULL ELSE sum(toFloat64(cost)) END"
+)
 
 # Time-series buckets: to epoch seconds, integer-divide by the frequency to
 # floor to the bucket boundary, back to DateTime (300s: 12:07:43 -> 12:05:00).
@@ -71,6 +96,9 @@ _EVAL_NON_VALUE_STATUSES = ", ".join(
     f"'{s.value}'" for s in EvalEntryStatus if s is not EvalEntryStatus.COMPLETED
 )
 
+# Eval-row columns the eval statements aggregate.
+_EVAL_VALUE_COLUMNS = "output_float, output_bool, output_str_list"
+
 
 # Span columns a monitor statement may read from the newest version of a span,
 # besides ``id`` and ``start_time``, which every live-spans source exposes.
@@ -85,6 +113,15 @@ _LATEST_SPAN_COLUMNS = (
 
 # The exact event-time window, applied to the newest version of each span.
 _EXACT_WINDOW = "start_time >= %(start_time)s AND start_time < %(end_time)s"
+
+# Metrics whose historical stats are taken over buckets of the range.
+_BUCKETED_HISTORICAL_METRICS: tuple[str, ...] = (
+    MonitorMetricTypeChoices.COUNT_OF_ERRORS,
+    MonitorMetricTypeChoices.TOKEN_USAGE,
+    MonitorMetricTypeChoices.DAILY_TOKENS_SPENT,
+    MonitorMetricTypeChoices.MONTHLY_TOKENS_SPENT,
+    MonitorMetricTypeChoices.DAILY_COST,
+)
 
 # Settings every monitor statement states for its ``spans FINAL`` read, in the
 # statement's own trailing SETTINGS clause (the v2 boundary merges its own
@@ -427,20 +464,14 @@ class MonitorMetricsQueryBuilder(BaseQueryBuilder):
             # in the evaluator), not the SQL.
             spans = live(("total_tokens",))
             query = f"""
-                SELECT
-                    CASE WHEN countIf(total_tokens != 0) = 0 THEN NULL
-                         ELSE sum(total_tokens)
-                    END AS value
+                SELECT {_TOKENS_OR_NULL} AS value
                 FROM {spans}
             """
 
         elif metric_type == MonitorMetricTypeChoices.DAILY_COST:
             spans = live(("cost",))
             query = f"""
-                SELECT
-                    CASE WHEN countIf(cost != 0) = 0 THEN NULL
-                         ELSE sum(toFloat64(cost))
-                    END AS value
+                SELECT {_COST_OR_NULL} AS value
                 FROM {spans}
             """
 
@@ -513,6 +544,7 @@ class MonitorMetricsQueryBuilder(BaseQueryBuilder):
         start_time: datetime,
         end_time: datetime,
         interval_kind: str | None = None,
+        bucket_seconds: int | None = None,
     ) -> tuple[str, dict[str, Any]]:
         """Build a query that returns mean and stddev for historical analysis.
 
@@ -521,6 +553,14 @@ class MonitorMetricsQueryBuilder(BaseQueryBuilder):
         minute/hour/day/month, sample stddev — parity with the old
         ``Trunc`` + ``statistics.stdev`` path).
 
+        ``bucket_seconds`` is the length of one evaluation window (the caller
+        decides which metrics use it, see ``get_baseline_bucket_seconds``).
+        When set, the bucketed metrics use whole windows that end at
+        ``end_time`` instead of calendar buckets, so the mean is per window
+        like the value it is compared with. The range is cut to whole windows (at least one):
+        a range shorter than one window is widened back to one window, which
+        reads data from before ``start_time``.
+
         Returns:
             A ``(query_string, params_dict)`` tuple with ``mean`` and ``stddev`` columns.
         """
@@ -528,6 +568,23 @@ class MonitorMetricsQueryBuilder(BaseQueryBuilder):
         params.update(self._filter_params)
         params["start_time"] = _parse_dt(start_time)
         params["end_time"] = _parse_dt(end_time)
+        window_buckets = (
+            bool(bucket_seconds)
+            and params["start_time"] is not None
+            and params["end_time"] is not None
+            and metric_type in _BUCKETED_HISTORICAL_METRICS
+        )
+        if window_buckets:
+            # Before the scan bounds below are derived, so they follow the
+            # clamped range. Naive UTC in, naive UTC out.
+            seconds = int(bucket_seconds or 0)
+            end = params["end_time"].replace(microsecond=0)
+            span = int((end - params["start_time"]).total_seconds())
+            windows = max(1, span // seconds)
+            params["end_time"] = end
+            params["start_time"] = end - timedelta(seconds=windows * seconds)
+            params["bucket_end_epoch"] = calendar.timegm(end.timetuple())
+            params["bucket_seconds"] = seconds
         # Bound for the filter builder's date-scoped subqueries (span/score
         # membership) — see _translate_filters.
         params["start_date"] = params["start_time"]
@@ -623,31 +680,32 @@ class MonitorMetricsQueryBuilder(BaseQueryBuilder):
         elif metric_type == MonitorMetricTypeChoices.EVALUATION_METRICS:
             query, params = self._build_eval_stats_query(params)
 
-        elif metric_type in (
-            MonitorMetricTypeChoices.COUNT_OF_ERRORS,
-            MonitorMetricTypeChoices.TOKEN_USAGE,
-            MonitorMetricTypeChoices.DAILY_TOKENS_SPENT,
-            MonitorMetricTypeChoices.MONTHLY_TOKENS_SPENT,
-            MonitorMetricTypeChoices.DAILY_COST,
-        ):
+        elif metric_type in _BUCKETED_HISTORICAL_METRICS:
             # Stats over calendar-aligned buckets. Empty result collapses to
             # (0, 0), a single bucket to (value, 0), and no-token / no-cost
             # buckets are skipped (v2 total_tokens and cost are non-Nullable) —
             # matching the old Python path. Buckets are on start_time (event
             # time), the same axis as the window — no out-of-window trailing
             # bucket.
-            bucket_fn = self.time_bucket_expr(interval_kind or "hour")
+            if window_buckets:
+                # Window index counted back from the end of the range: bucket
+                # 0 is [end - window, end), the same shape as the evaluated
+                # window [now - alert_frequency, now).
+                bucket_sql = (
+                    "intDiv(%(bucket_end_epoch)s - 1 - toUnixTimestamp(start_time),"
+                    " %(bucket_seconds)s)"
+                )
+            else:
+                bucket_fn = self.time_bucket_expr(interval_kind or "hour")
+                bucket_sql = f"{bucket_fn}(start_time)"
             if metric_type == MonitorMetricTypeChoices.COUNT_OF_ERRORS:
                 agg = "countIf(status = 'ERROR')"
                 spans = live(("status",))
             elif metric_type == MonitorMetricTypeChoices.DAILY_COST:
-                agg = (
-                    "CASE WHEN countIf(cost != 0) = 0 THEN NULL "
-                    "ELSE sum(toFloat64(cost)) END"
-                )
+                agg = _COST_OR_NULL
                 spans = live(("cost",))
             else:
-                agg = "nullIf(sum(total_tokens), 0)"
+                agg = _TOKENS_OR_NULL
                 spans = live(("total_tokens",))
             query = f"""
                 SELECT
@@ -655,7 +713,7 @@ class MonitorMetricsQueryBuilder(BaseQueryBuilder):
                     coalesce(ifNotFinite(stddevSamp(bucket_value), 0), 0) AS stddev
                 FROM (
                     SELECT
-                        {bucket_fn}(start_time) AS bucket_ts,
+                        {bucket_sql} AS bucket_ts,
                         {agg} AS bucket_value
                     FROM {spans}
                     GROUP BY bucket_ts
@@ -728,8 +786,13 @@ class MonitorMetricsQueryBuilder(BaseQueryBuilder):
         start_time: datetime,
         end_time: datetime,
         frequency_seconds: int,
+        *,
+        null_on_no_spend: bool = False,
     ) -> tuple[str, dict[str, Any]]:
         """Build a time-bucketed query for graph data.
+
+        ``null_on_no_spend``: a token or cost bucket with no spend is NULL, as
+        in the value query, instead of 0.
 
         Returns:
             A ``(query_string, params_dict)`` tuple. The query returns rows with
@@ -755,10 +818,11 @@ class MonitorMetricsQueryBuilder(BaseQueryBuilder):
             MonitorMetricTypeChoices.MONTHLY_TOKENS_SPENT,
         ):
             spans = live(("total_tokens",))
+            tokens = _TOKENS_OR_NULL if null_on_no_spend else "sum(total_tokens)"
             query = f"""
                 SELECT
                     {bucket_expr} AS timestamp,
-                    sum(total_tokens) AS value
+                    {tokens} AS value
                 FROM {spans}
                 GROUP BY timestamp
                 ORDER BY timestamp
@@ -870,10 +934,11 @@ class MonitorMetricsQueryBuilder(BaseQueryBuilder):
 
         elif metric_type == MonitorMetricTypeChoices.DAILY_COST:
             spans = live(("cost",))
+            cost = _COST_OR_NULL if null_on_no_spend else "sum(toFloat64(cost))"
             query = f"""
                 SELECT
                     {bucket_expr} AS timestamp,
-                    sum(toFloat64(cost)) AS value
+                    {cost} AS value
                 FROM {spans}
                 GROUP BY timestamp
                 ORDER BY timestamp
@@ -1043,12 +1108,19 @@ class MonitorMetricsQueryBuilder(BaseQueryBuilder):
         holds spans that were evaluated rather than every span of the window.
         ``id`` is a sorting-key column, shared by every version of a span, so
         the narrowing may run before the FINAL merge.
+
+        Span and trace results name a span; session results name a session and
+        no span, so they come from ``_session_eval_rows_source``. A result has
+        one target, so no row is in both parts.
         """
         eval_table, _ = eval_logger_source()
-        _, live_predicate = eval_logger_source(
-            "latest_eval", include_cdc_tombstone_guard=True
-        )
         version_column = eval_logger_version_column(eval_table)
+        value_columns = _EVAL_VALUE_COLUMNS
+        if include_span_start_time:
+            value_columns += ", span_start_time"
+        session_rows = self._session_eval_rows_source(
+            per_bucket=include_span_start_time
+        )
         span_cols = "id, start_time" if include_span_start_time else "id"
         span_projection = (
             ", sp.start_time AS span_start_time" if include_span_start_time else ""
@@ -1065,7 +1137,7 @@ class MonitorMetricsQueryBuilder(BaseQueryBuilder):
         spans = self._bounded_spans_subquery(span_cols, key_where=evaluated_spans)
         return f"""
             (
-                SELECT *
+                SELECT {value_columns}
                 FROM (
                     SELECT eval_scan.*{span_projection}
                     FROM {eval_table} AS eval_scan
@@ -1078,12 +1150,147 @@ class MonitorMetricsQueryBuilder(BaseQueryBuilder):
                     ORDER BY eval_scan.{version_column} DESC
                     LIMIT 1 BY eval_scan.id
                 ) AS latest_eval
-                WHERE {live_predicate}
-                  AND latest_eval.error = 0
-                  AND ifNull(latest_eval.output_str, '') != 'ERROR'
-                  AND latest_eval.status NOT IN ({_EVAL_NON_VALUE_STATUSES})
+                WHERE {self._completed_eval_predicate()}
+                UNION ALL
+                SELECT {value_columns}
+                FROM {session_rows}
             ) AS monitor_eval_rows
         """
+
+    @staticmethod
+    def _completed_eval_predicate() -> str:
+        """Live, completed ``latest_eval`` rows, judged on the newest version."""
+        _, live_predicate = eval_logger_source(
+            "latest_eval", include_cdc_tombstone_guard=True
+        )
+        return f"""{live_predicate}
+                  AND latest_eval.error = 0
+                  AND ifNull(latest_eval.output_str, '') != 'ERROR'
+                  AND latest_eval.status NOT IN ({_EVAL_NON_VALUE_STATUSES})"""
+
+    def _session_eval_rows_source(self, *, per_bucket: bool = False) -> str:
+        """Return latest-live session results for sessions active in the window.
+
+        A session result belongs to the window its session has a live matching
+        span in, the event time every monitor metric uses. The value and stats
+        reads count a result once, however many spans the session has.
+        ``per_bucket`` returns it once per series bucket the session is active
+        in, as the error-free session series does, with the bucket's start as
+        ``span_start_time``. A bucket then holds the results the value query
+        reads for the same period, so it takes the same ``created_at`` bound.
+
+        Session ids on both sides are resolved through the remap, so a result
+        and spans that hold different ids of one session still match. The map
+        holds only the groups the scanned results touch.
+        """
+        eval_table, _ = eval_logger_source()
+        version_column = eval_logger_version_column(eval_table)
+        survivors = single_seed_survivor_map_subquery(
+            SESSION_REMAP_TABLE,
+            seed_cte="evaluated_sessions",
+            seed_column="evaluated_session_id",
+        )
+        session_key = resolved_id_expr(
+            "latest_eval.evaluated_session_id", "eval_session"
+        )
+        members = self._session_members_subquery(per_bucket=per_bucket)
+        bucket_projection = bucket_bound = ""
+        if per_bucket:
+            bucket_projection = ", session_member.span_start_time AS span_start_time"
+            bucket_bound = """
+                WHERE session_eval.created_at >=
+                    session_member.span_start_time - INTERVAL 1 DAY"""
+        return f"""(
+                WITH evaluated_sessions AS (
+                    SELECT DISTINCT assumeNotNull(candidate_eval.trace_session_id)
+                        AS evaluated_session_id
+                    FROM {eval_table} AS candidate_eval
+                    PREWHERE candidate_eval.custom_eval_config_id =
+                        toUUID(%(eval_config_id)s)
+                      AND candidate_eval.created_at >=
+                        %(start_time)s - INTERVAL 1 DAY
+                    WHERE candidate_eval.target_type = '{EvalTargetType.SESSION.value}'
+                      AND candidate_eval.trace_session_id IS NOT NULL
+                ),
+                session_survivors AS ({survivors})
+                SELECT
+                    session_eval.output_float AS output_float,
+                    session_eval.output_bool AS output_bool,
+                    session_eval.output_str_list AS output_str_list{bucket_projection}
+                FROM (
+                    SELECT
+                        latest_eval.output_float AS output_float,
+                        latest_eval.output_bool AS output_bool,
+                        latest_eval.output_str_list AS output_str_list,
+                        latest_eval.created_at AS created_at,
+                        {session_key} AS session_key
+                    FROM (
+                        SELECT eval_scan.*, assumeNotNull(eval_scan.trace_session_id)
+                            AS evaluated_session_id
+                        FROM {eval_table} AS eval_scan
+                        PREWHERE eval_scan.custom_eval_config_id =
+                            toUUID(%(eval_config_id)s)
+                          AND eval_scan.created_at >=
+                            %(start_time)s - INTERVAL 1 DAY
+                        WHERE eval_scan.target_type = '{EvalTargetType.SESSION.value}'
+                          AND eval_scan.trace_session_id IS NOT NULL
+                        ORDER BY eval_scan.{version_column} DESC
+                        LIMIT 1 BY eval_scan.id
+                    ) AS latest_eval
+                    LEFT JOIN session_survivors AS eval_session
+                        ON latest_eval.evaluated_session_id = eval_session.any_id
+                    WHERE {self._completed_eval_predicate()}
+                ) AS session_eval
+                INNER JOIN ({members}) AS session_member
+                    ON session_eval.session_key =
+                        session_member.session_key{bucket_bound}
+            ) AS session_eval_rows"""
+
+    def _session_members_subquery(self, *, per_bucket: bool) -> str:
+        """Evaluated sessions with a live span in the window, one row each.
+
+        One row per session and series bucket with ``per_bucket``. Reads the
+        ``evaluated_sessions`` and ``session_survivors`` CTEs of
+        ``_session_eval_rows_source``.
+
+        The session of a span can change between versions, so it is read from
+        the newest version. Only the span ids are narrowed before the merge, to
+        those with any version in an evaluated session: the newest version of
+        a member span is one of these, and ``id`` is a sorting-key column.
+        """
+        candidate_spans = f"""id IN (
+                        SELECT id
+                        FROM {SPANS_TABLE}
+                        WHERE {self.project_filter_sql()}
+                          AND start_time >= %(final_scan_start_time)s
+                          AND start_time < %(final_scan_end_time)s
+                          AND trace_session_id IN (
+                              SELECT evaluated_session_id FROM evaluated_sessions
+                              UNION ALL
+                              SELECT any_id FROM session_survivors
+                          )
+                    )"""
+        spans = self._live_spans_source(
+            ("trace_session_id",), key_where=candidate_spans
+        )
+        session_key = resolved_id_expr("session_span.member_session_id", "span_session")
+        bucket_projection = bucket_key = ""
+        if per_bucket:
+            bucket_projection = f", {_TIME_BUCKET_EXPR} AS span_start_time"
+            bucket_key = ", span_start_time"
+        return f"""
+                    SELECT {session_key} AS session_key{bucket_projection}
+                    FROM (
+                        SELECT
+                            assumeNotNull(trace_session_id) AS member_session_id,
+                            start_time
+                        FROM {spans}
+                        WHERE trace_session_id IS NOT NULL
+                    ) AS session_span
+                    LEFT JOIN session_survivors AS span_session
+                        ON session_span.member_session_id = span_session.any_id
+                    GROUP BY session_key{bucket_key}
+                """
 
     def _bounded_spans_subquery(
         self, select_cols: str = "id", *, key_where: str = ""
