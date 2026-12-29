@@ -271,6 +271,7 @@ def extract_recorded_tool_call_entries(
     *,
     rows: Any = None,
     id_prefix: str = "livekit",
+    allow_null_arguments: bool = False,
 ) -> list[dict[str, Any]]:
     """Normalize recorded tool trace rows owned by ``call_execution`` into plain entries."""
     source_rows = _recorded_tool_call_rows(call_execution) if rows is None else rows
@@ -285,7 +286,7 @@ def extract_recorded_tool_call_entries(
     ):
         name = row.get("name")
         args = row.get("arguments", {})
-        if args is None and not row.get("input_omitted"):
+        if allow_null_arguments and args is None and not row.get("input_omitted"):
             args = {}
         if isinstance(args, str):
             try:
@@ -563,7 +564,9 @@ class ChatToolCallAdapter:
 
         if not any(message.role == "tool_call" for message in result):
             recorded = _entries_to_transcript_messages(
-                extract_recorded_tool_call_entries(call_execution)
+                extract_recorded_tool_call_entries(
+                    call_execution, allow_null_arguments=True
+                )
             )
             if recorded:
                 if not any(message.role == "user" for message in result):

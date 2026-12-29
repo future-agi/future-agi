@@ -681,7 +681,9 @@ class ToolEvalAgent:
             # Hosted harness text runs store plain text turns in ChatMessageModel
             # and keep recorded tool traces in provider_call_data / receipt metadata.
             if not any(m.get("role") == "tool_calls" for m in messages_list):
-                recorded_entries = extract_recorded_tool_call_entries(call_execution)
+                recorded_entries = extract_recorded_tool_call_entries(
+                    call_execution, allow_null_arguments=True
+                )
                 if recorded_entries:
                     if not any(
                         item.get("speaker_role") == "user"

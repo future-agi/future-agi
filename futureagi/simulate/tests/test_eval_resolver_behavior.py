@@ -3347,6 +3347,46 @@ class TestToolEvaluationGate:
         )["tool_calls_data"]
         assert sorted(c["tool_call_id"] for c in adapter_calls) == ["c1", "c2"]
 
+    @pytest.mark.requires_ee
+    def test_livekit_voice_adapter_keeps_dropping_null_arguments(
+        self, chat_call_execution
+    ):
+        from ee.agenthub.tool_eval_agent.adapters import LiveKitToolCallAdapter
+
+        chat_call_execution.provider_call_data = {
+            "livekit": {
+                "tool_calls": [
+                    {
+                        "span_id": "voice-null-args",
+                        "name": "list_faq_topics",
+                        "arguments": None,
+                        "ok": True,
+                        "result": ["shipping_time"],
+                        "start_time_ms": 1000,
+                        "call_execution_id": str(chat_call_execution.id),
+                    },
+                    {
+                        "span_id": "voice-dict-args",
+                        "name": "lookup_faq",
+                        "arguments": {"topic": "shipping_time"},
+                        "ok": True,
+                        "result": "3-5 business days",
+                        "start_time_ms": 2000,
+                        "call_execution_id": str(chat_call_execution.id),
+                    },
+                ]
+            }
+        }
+        chat_call_execution.save(update_fields=["provider_call_data"])
+
+        messages = LiveKitToolCallAdapter().get_tool_call_transcript(
+            chat_call_execution
+        )
+        tool_calls = [m for m in messages if m.role == "tool_call"]
+        assert [(m.tool_call_id, m.content, m.arguments) for m in tool_calls] == [
+            ("voice-dict-args", "lookup_faq", {"topic": "shipping_time"})
+        ]
+
 
 # --- Grading a harness run's evals again ------------------------------------
 
