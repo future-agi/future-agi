@@ -852,7 +852,15 @@ def keys_typed_in(values):
 
 
 @contextmanager
-def edit_binding(agent, values, submitted, *, workspace, selection=CURRENT):
+def edit_binding(
+    agent,
+    values,
+    submitted,
+    *,
+    workspace,
+    selection=CURRENT,
+    defer_version_write=None,
+):
     """Validate before the definition save; publish from its edited fields afterward."""
     from simulate.services.harness_agent_versions import environment_owned
     from simulate.services.hosted_harness import HostedHarnessError
@@ -889,8 +897,11 @@ def edit_binding(agent, values, submitted, *, workspace, selection=CURRENT):
     merge_definition_identity(agent, values, plan)
     saved_at = agent.updated_at
     yield
+    defer = bool(
+        defer_version_write() if callable(defer_version_write) else defer_version_write
+    )
     version = source.version
-    if version is None and plan.row_values:
+    if version is None and plan.row_values and not defer:
         version = agent.create_version(
             description=agent.description,
             commit_message="Initial version",
@@ -898,7 +909,7 @@ def edit_binding(agent, values, submitted, *, workspace, selection=CURRENT):
             organization_id=agent.organization_id,
             workspace=workspace,
         )
-    if version is not None:
+    if version is not None and (plan.successor is not None or not defer):
         plan.apply(version)
         if plan.successor is None:
             snapshot = dict(version.configuration_snapshot or {})
@@ -915,7 +926,12 @@ def edit_binding(agent, values, submitted, *, workspace, selection=CURRENT):
     # An in-place edit of the version's provider row (LiveKit settings, the
     # Vapi public key) changes no column of the definition, so the caller never
     # saved it; the agents list orders by when it was last used.
-    if plan.successor is None and plan.row_values and agent.updated_at == saved_at:
+    if (
+        not defer
+        and plan.successor is None
+        and plan.row_values
+        and agent.updated_at == saved_at
+    ):
         agent.updated_at = timezone.now()
         AgentDefinition.no_workspace_objects.using("default").filter(
             pk=agent.pk

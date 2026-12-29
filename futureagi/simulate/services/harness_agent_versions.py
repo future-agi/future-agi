@@ -16,7 +16,7 @@ import logging
 import re
 import time
 import uuid
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import timedelta
 from enum import Enum
@@ -1894,13 +1894,54 @@ def _facts(
     }
 
 
-def _summary(diff: Mapping[str, Any] | None) -> str:
+def _changed_settings(
+    previous_payload: Mapping[str, Any] | None,
+    current_payload: Mapping[str, Any] | None,
+    *,
+    diff: Mapping[str, Any] | None = None,
+) -> tuple[str, ...]:
+    """Non-secret agent settings that changed between parent and child payloads."""
+    from simulate.services.harness_releases import HTTP_CHAT_CONNECTORS
+
+    previous = previous_payload or {}
+    current = current_payload or {}
+    prev_cfg = previous.get("config")
+    curr_cfg = current.get("config")
+    prev_cfg = prev_cfg if isinstance(prev_cfg, Mapping) else {}
+    curr_cfg = curr_cfg if isinstance(curr_cfg, Mapping) else {}
+    connector = str(current.get("connector") or previous.get("connector") or "")
+    source_changed = bool((diff or {}).get("source"))
+    labels: list[str] = []
+    if connector in HTTP_CHAT_CONNECTORS and prev_cfg.get("url") != curr_cfg.get("url"):
+        labels.append("endpoint URL")
+    if prev_cfg.get("model") != curr_cfg.get("model"):
+        labels.append("model")
+    if not source_changed:
+        ignored = {"url", "model", "target_system_prompt"}
+        other_keys = (set(prev_cfg) | set(curr_cfg)) - ignored
+        other_changed = any(
+            prev_cfg.get(key) != curr_cfg.get(key) for key in other_keys
+        ) or any(
+            previous.get(key) != current.get(key)
+            for key in ("call_direction", "target_speaks_first", "mode", "connector")
+        )
+        if other_changed:
+            labels.append("settings")
+    return tuple(labels)
+
+
+def _summary(
+    diff: Mapping[str, Any] | None,
+    *,
+    settings_changed: Sequence[str] = (),
+) -> str:
     if not diff:
         return "First version"
     variables = diff.get("variables") or {}
     parts = [
         "source changed" if diff.get("source") else None,
         "prompt changed" if diff.get("prompt") else None,
+        *(f"{label} changed" for label in settings_changed),
         *(
             diffs._count("variable", "variables", verb, variables.get(verb))
             for verb in ("added", "removed", "changed")
@@ -2553,7 +2594,12 @@ def create_agent_version(
                 if parent_runtime is not None
                 else None
             )
-            summary = _summary(diff)
+            settings_changed = (
+                _changed_settings(base, payload, diff=diff)
+                if parent_runtime is not None
+                else ()
+            )
+            summary = _summary(diff, settings_changed=settings_changed)
             commit_message = (
                 commit_message_override[:1024]
                 if commit_message_override
@@ -6033,6 +6079,18 @@ def _own_snapshot_facts(
         and agent_name
     ):
         snapshot["livekit_agent_name"] = agent_name
+    from simulate.services.harness_releases import HTTP_CHAT_CONNECTORS
+
+    if (
+        source_kind == HarnessAgentVersionRuntime.SourceKind.PROVIDER
+        and (source or {}).get("provider") in HTTP_CHAT_CONNECTORS
+    ):
+        endpoint_url = (config or {}).get("url")
+        if endpoint_url:
+            snapshot["websocket_url"] = endpoint_url
+        model_name = (config or {}).get("model")
+        if model_name:
+            snapshot["model"] = model_name
     speaks_first = (config or {}).get("target_speaks_first")
     if isinstance(speaks_first, bool):
         snapshot["target_speaks_first"] = speaks_first

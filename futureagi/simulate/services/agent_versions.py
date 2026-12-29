@@ -1042,9 +1042,9 @@ def credentials_version(
     return version
 
 
-def endpoint_version(
-    definition: AgentDefinition, *, user: Any = None
-) -> AgentVersion | None:
+def _endpoint_parent_payload(
+    definition: AgentDefinition,
+) -> tuple[AgentVersion, dict[str, Any]] | None:
     if not any(
         is_chat_endpoint(
             definition.provider, definition.agent_type, definition.websocket_url, kind
@@ -1052,7 +1052,9 @@ def endpoint_version(
         for kind in ("http", "websocket")
     ):
         return None
-    parent = _parent(definition)
+    parent = production_version(definition) or latest_version(definition)
+    if parent is None:
+        return None
     runtime = _change_parent_runtime(parent)
     payload = dict(runtime.agent_payload or {}) if runtime else {}
     if payload.get("connector") not in HTTP_CHAT_CONNECTORS:
@@ -1065,6 +1067,22 @@ def endpoint_version(
         chat_transport_of(payload.get("config") or {}),
     ):
         return None
+    return parent, payload
+
+
+def will_create_endpoint_version(definition: AgentDefinition) -> bool:
+    """Whether saving this chat endpoint delegates versioning to ``endpoint_version``
+    rather than mutating the current version in place."""
+    return _endpoint_parent_payload(definition) is not None
+
+
+def endpoint_version(
+    definition: AgentDefinition, *, user: Any = None
+) -> AgentVersion | None:
+    resolved = _endpoint_parent_payload(definition)
+    if resolved is None:
+        return None
+    parent, payload = resolved
     config = {
         **(payload.get("config") or {}),
         "url": str(definition.websocket_url or "").strip(),

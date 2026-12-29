@@ -83,6 +83,7 @@ from simulate.services.agent_versions import (
     endpoint_version,
     manual_version,
     store_provider_document,
+    will_create_endpoint_version,
 )
 from simulate.services.configured_agent import ensure_configured_document
 from simulate.services.connected_agent_config import chat_transport_of, is_chat_endpoint
@@ -1430,6 +1431,7 @@ class EditAgentDefinitionView(APIView):
                     request.data,
                     workspace=workspace,
                     selection=validated.get("source_version_id", CURRENT),
+                    defer_version_write=lambda: will_create_endpoint_version(agent),
                 ):
                     columns = {
                         "agent_name",
