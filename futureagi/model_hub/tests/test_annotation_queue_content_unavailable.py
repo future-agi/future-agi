@@ -189,6 +189,15 @@ class TestExportToDatasetRefusesUnavailableContent:
             )
 
         assert resp.status_code == status.HTTP_200_OK, resp.data
+        from model_hub.serializers.annotation_queues import (
+            QueueExportToDatasetResponseSerializer,
+        )
+
+        contract = QueueExportToDatasetResponseSerializer(data=resp.data)
+        assert contract.is_valid(), contract.errors
+        assert contract.validated_data["result"]["rows_refused"] == 1
+        assert contract.validated_data["result"]["refused_item_ids"] == [items[0].id]
+
         result = _result(resp)
         assert result["rows_created"] == 2
         # The refusal is reported to the caller, not only logged.

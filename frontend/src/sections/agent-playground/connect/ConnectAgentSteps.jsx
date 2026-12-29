@@ -17,7 +17,7 @@ import Field from "src/sections/simulate/environments/components/Field";
 import CodeEnvValues from "src/sections/simulate/environments/buildDrawer/forms/CodeEnvValues";
 import { Field as FormField } from "src/sections/simulate/environments/buildDrawer/forms/formBits";
 import { TextLink } from "./connectBits";
-import { frameworkLabel } from "./frameworkLabels";
+import { frameworkLabel } from "src/sections/common/agents/frameworkLabels";
 import { MONO } from "./connectStyles";
 
 const SEARCH_FROM = 6;
@@ -438,6 +438,9 @@ AgentDetails.propTypes = {
   onSecretFiles: PropTypes.func,
   credentialFileMissing: PropTypes.bool,
   envSources: PropTypes.objectOf(
-    PropTypes.oneOfType([PropTypes.string, PropTypes.arrayOf(PropTypes.string)]),
+    PropTypes.oneOfType([
+      PropTypes.string,
+      PropTypes.arrayOf(PropTypes.string),
+    ]),
   ),
 };

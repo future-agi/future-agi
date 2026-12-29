@@ -21,11 +21,9 @@ import LoadingButton from "@mui/lab/LoadingButton";
 import ContentSkeleton from "src/components/content-skeleton";
 import EmptyState from "src/components/empty-state";
 import ErrorState from "src/components/error-state";
-import FormSearchField from "src/components/FormSearchField/FormSearchField";
 import Iconify from "src/components/iconify";
 import ListToolbar from "src/components/list-toolbar";
 import StatusBadge from "src/components/status-badge";
-import { useDebounce } from "src/hooks/use-debounce";
 import { fDateTime } from "src/utils/format-time";
 import ScopeFilterBar from "src/sections/projects/ScopeFilterBar";
 import {
@@ -39,16 +37,17 @@ import {
 } from "src/sections/projects/observeScope";
 import {
   MAX_IMPORT_SOURCES,
-  fetchObservePage,
   idsFilter,
   observeSelection,
   searchFilter,
+  useCountObserveRows,
   useEvidencePeek,
   useObserveRows,
   type ObserveRow,
 } from "src/api/simulate-environments/evidenceReview";
 import { useImportedEvidenceSources } from "src/api/simulate-environments/evidenceSources";
 import { observeHref } from "./evidence.constants";
+import DebouncedSearchField from "src/components/FormSearchField/DebouncedSearchField";
 import PanelFooter from "./PanelFooter";
 import type {
   ObserveKind,
@@ -234,8 +233,7 @@ export default function ObservePicker({
   // project's sessions nobody would find them.
   const handedIds = topic ? preselected?.ids : undefined;
   const [onlyPicks, setOnlyPicks] = useState(Boolean(handedIds?.length));
-  const [search, setSearch] = useState("");
-  const term = useDebounce(search.trim(), 300) as string;
+  const [term, setTerm] = useState("");
   const [selection, setSelection] = useState<Selection>(() => {
     if (preselected?.selection)
       return {
@@ -248,7 +246,8 @@ export default function ObservePicker({
   const fromObserve = useRef(
     Boolean(preselected?.ids?.length || preselected?.selection),
   );
-  const [counting, setCounting] = useState(false);
+  const exactCount = useCountObserveRows();
+  const dropCount = exactCount.reset;
   const [capError, setCapError] = useState(false);
   const [open, setOpen] = useState<string | null>(null);
 
@@ -284,6 +283,7 @@ export default function ObservePicker({
       term ||
       (scope.filters?.length ?? 0) > 0 ||
       !list.isSuccess ||
+      list.hasNextPage ||
       rows.length > 0
     )
       return;
@@ -298,37 +298,50 @@ export default function ObservePicker({
     term,
     scope.filters,
     list.isSuccess,
+    list.hasNextPage,
     rows.length,
   ]);
-  const first = list.data?.pages[0];
-  const total = first?.total ?? null;
-  const lowerBound = Boolean(first?.totalIsLowerBound);
-  const degraded = Boolean(list.data?.pages.some((page) => page.degraded));
+  // Under load a page can come back part read: fewer rows or none, a count it
+  // is not sure of, and where to go on. The next ones bring the rest, so what
+  // is said here is of all pages read, and of the last one's state.
+  const pages = list.data?.pages ?? [];
+  const degraded = Boolean(pages.at(-1)?.degraded);
+  const counted = pages.reduce<(typeof pages)[number] | undefined>(
+    (most, page) => ((page.total ?? -1) >= (most?.total ?? -1) ? page : most),
+    undefined,
+  );
+  // Unknown until there is a row or nothing more to read.
+  const total =
+    counted?.total == null || (!rows.length && list.hasNextPage)
+      ? null
+      : Math.max(counted.total, rows.length);
+  const lowerBound = Boolean(counted?.totalIsLowerBound);
 
   // The count drives the cost warning, so it must be exact: a lower-bound
   // total is counted again. Over one import's cap, nothing is selected.
-  const countAll = async () => {
+  // A count dropped meanwhile reports nothing.
+  const countAll = (
+    onCounted: (all: number | null) => void,
+    onFailed?: () => void,
+  ) => {
     setCapError(false);
-    let all = total ?? 0;
-    if (lowerBound && kind !== "call") {
-      setCounting(true);
-      try {
-        const exact = await fetchObservePage({
-          kind,
-          projectId: project.id,
-          filters,
-          exact: true,
-        });
-        all = exact.total ?? all;
-      } finally {
-        setCounting(false);
-      }
+    const listed = total ?? 0;
+    const settle = (all: number) => {
+      const tooMany = all > MAX_IMPORT_SOURCES;
+      setCapError(tooMany);
+      onCounted(tooMany ? null : all);
+    };
+    if (!lowerBound || kind === "call") {
+      settle(listed);
+      return;
     }
-    if (all > MAX_IMPORT_SOURCES) {
-      setCapError(true);
-      return null;
-    }
-    return all;
+    exactCount.mutate(
+      { kind, projectId: project.id, filters },
+      {
+        onSuccess: (exact) => settle(exact ?? listed),
+        onError: onFailed,
+      },
+    );
   };
 
   // A select-all brought from Observe is counted the same way, once its
@@ -337,21 +350,22 @@ export default function ObservePicker({
   useEffect(() => {
     if (!handedAll.current || total == null) return;
     handedAll.current = false;
-    countAll()
-      .then((all) =>
+    countAll(
+      (all) =>
         setSelection((current) => {
           if (current.mode !== "all") return current;
           return all == null ? NONE : { ...current, count: all };
         }),
-      )
       // Fail closed: not counted means nothing picked. "Select all" counts again.
-      .catch(() => setSelection(NONE));
+      () => setSelection(NONE),
+    );
     // Counted once, when the first page's total is known.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [total]);
 
   // A changed filter, date or search means another set: "all matching" no
-  // longer names what was counted, so it clears, as the Sessions grid does.
+  // longer names what was counted, so it clears, as the Sessions grid does. A
+  // count still running is of the old set, so it is dropped.
   const filterKey = JSON.stringify(filters);
   const firstFilterKey = useRef(filterKey);
   const handedKey = useRef(filterKey);
@@ -360,7 +374,8 @@ export default function ObservePicker({
     firstFilterKey.current = filterKey;
     setSelection((current) => (current.mode === "all" ? NONE : current));
     setCapError(false);
-  }, [filterKey]);
+    dropCount();
+  }, [filterKey, dropCount]);
 
   // The next page loads as the end of the list scrolls into view.
   const sentinel = useRef<HTMLDivElement | null>(null);
@@ -390,9 +405,9 @@ export default function ObservePicker({
       return { ...current, excluded };
     });
 
-  const selectAll = async () => {
-    const all = await countAll();
-    if (all != null) {
+  const selectAll = () =>
+    countAll((all) => {
+      if (all == null) return;
       const blockedIds = new Set(
         rows
           .filter(
@@ -403,11 +418,11 @@ export default function ObservePicker({
           .map((row) => row.id),
       );
       setSelection({ mode: "all", count: all, excluded: blockedIds });
-    }
-  };
+    });
 
   const changeKind = (next: ObserveKind | null) => {
     if (!next || next === kind) return;
+    dropCount();
     setKind(next);
     setSelection(NONE);
     setOnlyPicks(false);
@@ -426,6 +441,7 @@ export default function ObservePicker({
     onlyPicks &&
     filterKey === handedKey.current &&
     list.isSuccess &&
+    !hasNextPage &&
     total === 0 &&
     !degraded;
   const pickedIds =
@@ -476,7 +492,8 @@ export default function ObservePicker({
 
   const noun = KIND_NOUN[kind];
   let body;
-  if (list.isLoading) {
+  // No rows yet, and more to read: that is no empty list.
+  if (list.isLoading || (!rows.length && hasNextPage && !list.error)) {
     body = <ContentSkeleton variant="rows" rows={6} sx={{ mt: 1 }} />;
   } else if (list.error) {
     body = (
@@ -593,7 +610,7 @@ export default function ObservePicker({
                           <Typography
                             sx={{ typography: "s3", color: "text.tertiary" }}
                           >
-                            Passed
+                            {OBSERVE_COPY.noError}
                           </Typography>
                         )
                       ) : null}
@@ -680,13 +697,10 @@ export default function ObservePicker({
               {OBSERVE_COPY.kinds[kind]}
             </Typography>
           )}
-          <FormSearchField
-            searchQuery={search}
-            onChange={(event: { target: { value: string } }) =>
-              setSearch(event.target.value)
-            }
-            placeholder={OBSERVE_COPY.search}
-            inputProps={{ "aria-label": OBSERVE_COPY.search, maxLength: 200 }}
+          <DebouncedSearchField
+            label={OBSERVE_COPY.search}
+            onSearch={(text) => setTerm(text.trim())}
+            maxLength={200}
             sx={{ width: 260 }}
           />
           <ScopeFilterBar
@@ -711,7 +725,11 @@ export default function ObservePicker({
                   count,
                   selection.mode === "all"
                     ? selection.count.toLocaleString("en-US")
-                    : totalText,
+                    : // Picks not listed yet are among those to come.
+                      formatTotal(
+                        total == null ? null : Math.max(total, count),
+                        lowerBound,
+                      ),
                 )
               : OBSERVE_COPY.inRange(totalText, kind)}
             {topicWords && count
@@ -740,7 +758,7 @@ export default function ObservePicker({
               size="small"
               variant="outlined"
               disabled={!rows.length}
-              loading={counting}
+              loading={exactCount.isPending}
               onClick={selectAll}
             >
               {OBSERVE_COPY.selectAll(totalText)}

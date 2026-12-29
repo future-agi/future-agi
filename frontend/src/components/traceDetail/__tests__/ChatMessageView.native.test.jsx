@@ -8,6 +8,59 @@ const native = (role, content) => ({
   parts: [{ type: "text", content }],
 });
 
+describe("unit: ChatMessageView native GenAI tool parts", () => {
+  const renderPart = (part) =>
+    render(<ChatMessageView output={[{ role: "assistant", parts: [part] }]} />)
+      .container;
+  const codeBlocks = (container) =>
+    [...container.querySelectorAll("pre code")].map((node) => node.textContent);
+  const call = { type: "tool_call", id: "call-1", name: "lookup" };
+  const reply = { type: "tool_call_response", id: "call-1" };
+  const fenced = "Rows:\n```\n*raw*\n```";
+
+  it.each([
+    ["indents arguments", { ...call, arguments: { a: 1 } }, '{\n  "a": 1\n}'],
+    ["indents JSON text", { ...call, arguments: '{"a":1}' }, '{\n  "a": 1\n}'],
+    [
+      "keeps long numbers as sent",
+      { ...call, arguments: '{"a":1735470000.123456789}' },
+      '{"a":1735470000.123456789}',
+    ],
+    [
+      "shows a call without arguments whole",
+      call,
+      JSON.stringify(call, null, 2),
+    ],
+    ["shows response text as sent", { ...reply, response: "*ok*" }, "*ok*"],
+    ["fits its fence to the text", { ...reply, response: fenced }, fenced],
+    [
+      "shows a response in another field whole",
+      { ...reply, result: "ok" },
+      JSON.stringify({ ...reply, result: "ok" }, null, 2),
+    ],
+  ])("%s in one code block", (_label, part, code) => {
+    const container = renderPart(part);
+    expect(codeBlocks(container)).toEqual([`${code}\n`]);
+    expect(container.querySelector("em")).toBeNull();
+    expect(container.querySelector("strong")?.textContent).toBe(part.name);
+  });
+
+  it("shows the characters of a tool name as they are", () => {
+    const name = "*find*_rows_[0]`x`";
+    const container = renderPart({ ...call, name, arguments: {} });
+    expect(container.querySelector("strong").textContent).toBe(name);
+    expect(container.querySelector("em")).toBeNull();
+  });
+
+  it("wraps a long value inside the card", () => {
+    const container = renderPart({ ...reply, response: "x".repeat(500) });
+    expect(container.querySelector("pre")).toHaveStyle({
+      whiteSpace: "pre-wrap",
+      overflowWrap: "anywhere",
+    });
+  });
+});
+
 describe("unit: ChatMessageView native GenAI text parts", () => {
   it("renders native input and output text parts as text, in order", () => {
     const { container } = render(

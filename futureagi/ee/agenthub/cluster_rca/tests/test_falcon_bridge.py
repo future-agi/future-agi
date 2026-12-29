@@ -229,6 +229,7 @@ class TestRunClusterRcaPersistsThroughTheWorker:
 
         with (
             patch.object(_fb, "_resolve_cluster", _resolve),
+            patch.object(_fb, "_can_write_cluster", return_value=True),
             # run_agent imports the class from the agent module at call time,
             # so the stand-in has to be patched there, not on the bridge.
             patch(
@@ -544,6 +545,7 @@ class TestRunWhoseAccessEndedStoresNothing:
 
         with (
             patch.object(_fb, "_resolve_cluster", resolve),
+            patch.object(_fb, "_can_write_cluster", return_value=True),
             patch.object(_fb, "_bill_cost_from_thread", bill),
             patch(
                 "ee.agenthub.cluster_rca.agent.ClusterAnalysisAgent",
@@ -735,6 +737,7 @@ class TestEachStepWaitsForItsCheck:
 
         with (
             patch.object(_fb, "_resolve_cluster", resolve),
+            patch.object(_fb, "_can_write_cluster", return_value=True),
             patch.object(_fb, "_bill_cost_from_thread", bill),
             patch(
                 "ee.agenthub.cluster_rca.agent.ClusterAnalysisAgent",
@@ -1295,6 +1298,7 @@ class TestHeldTerminalStepThroughTheConsumer:
 
         with (
             patch.object(_fb, "_resolve_cluster", resolve),
+            patch.object(_fb, "_can_write_cluster", return_value=True),
             patch.object(_fb, "_bill_cost_from_thread", bill),
             patch(
                 "ee.agenthub.cluster_rca.agent.ClusterAnalysisAgent",
@@ -1430,7 +1434,9 @@ class TestClusterAnalysisTurnThroughTheConsumer:
         async def analyse(**kwargs):
             return await _fb.run_cluster_rca(
                 tool_context=_NS(
-                    organization=consumer.organization, workspace=consumer.workspace
+                    user=consumer.user,
+                    organization=consumer.organization,
+                    workspace=consumer.workspace,
                 ),
                 context_info={
                     "entity_type": "error_cluster",
@@ -2011,6 +2017,7 @@ class TestClusterAnalysisTurnThroughTheConsumer:
                 "_resolve_cluster",
                 lambda *a, **kw: (str(cluster.id), str(cluster.project_id), 12),
             ),
+            patch.object(_fb, "_can_write_cluster", return_value=True),
             patch.object(_fb, "_bill_cost_from_thread", lambda *a, **kw: None),
             patch(
                 "ee.agenthub.cluster_rca.agent.ClusterAnalysisAgent",

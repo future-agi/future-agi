@@ -70,6 +70,11 @@ vi.mock("src/hooks/useCapabilities", async (orig) => {
   };
 });
 
+vi.mock("src/api/persona/persona", async (orig) => ({
+  ...(await orig()),
+  useGetPersonasPaginated: () => ({ data: undefined }),
+}));
+
 vi.mock("src/api/simulate-environments/versions", async () => {
   const actual = await vi.importActual(
     "src/api/simulate-environments/versions",

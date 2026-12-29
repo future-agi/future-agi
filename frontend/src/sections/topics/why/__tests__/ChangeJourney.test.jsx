@@ -246,6 +246,23 @@ describe("Failure and recovery", () => {
     expect(panel).toHaveTextContent("Dec 17 · Later period starts");
     expect(panel).not.toHaveTextContent("Change detected");
   });
+  it("writes both levels of a rate with the same decimals", () => {
+    const at = (day) => `2026-12-${day}T00:00:00Z`;
+    view([], {
+      result: {
+        series: { unit: "%" },
+        change: {
+          segments: [
+            { start: at(10), end: at(13), mean: 75.16 },
+            { start: at(14), end: at(19), mean: 70.03 },
+          ],
+        },
+        change_journey: { transitions: [loss] },
+      },
+    });
+    expect(screen.getByText("75.2%")).toBeVisible();
+    expect(screen.getByText("70.0%")).toBeVisible();
+  });
   it("writes a small cost's levels apart, as the title does", () => {
     const levels = [
       { ...baseline, value: 0.0252 },

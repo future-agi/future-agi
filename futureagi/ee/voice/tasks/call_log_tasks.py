@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import traceback
 from collections import Counter
-from datetime import UTC, datetime
+from datetime import datetime
 
 import structlog
 from django.db import close_old_connections, connection, transaction
@@ -27,36 +27,6 @@ CHUNK_SIZE = 100
 def _close_old_connections_if_safe() -> None:
     if not connection.in_atomic_block:
         close_old_connections()
-
-
-def _coerce_datetime(payload: dict) -> datetime | None:
-    """
-    Convert Vapi log timestamp fields to timezone-aware datetime.
-    Prefers `time` (milliseconds since epoch), falls back to `timestamp`
-    (nanoseconds since epoch). Returns None if conversion fails.
-    """
-    time_value = payload.get("time")
-    if isinstance(time_value, (int, float)):
-        try:
-            return datetime.fromtimestamp(time_value / 1000, tz=UTC)
-        except (OverflowError, OSError, ValueError):
-            logger.warning("Failed to convert log time to datetime")
-
-    timestamp_value = payload.get("timestamp")
-    if isinstance(timestamp_value, (int, float)):
-        try:
-            return datetime.fromtimestamp(timestamp_value / 1_000_000_000, tz=UTC)
-        except (OverflowError, OSError, ValueError):
-            logger.warning("Failed to convert log timestamp to datetime")
-
-    iso_value = payload.get("ts")
-    if isinstance(iso_value, str):
-        try:
-            return datetime.fromisoformat(iso_value.replace("Z", "+00:00"))
-        except ValueError:
-            logger.warning("Failed to parse ISO timestamp for log entry")
-
-    return None
 
 
 def _pin_in_run_scope(version: AgentVersion, run: RunTest) -> bool:
@@ -289,7 +259,7 @@ def _ingest_call_logs(
         if source not in CallLogEntry.LogSource.values:
             source = CallLogEntry.LogSource.AGENT
 
-        from tracer.utils.vapi_recording import CallLogFetchError
+        from tracer.utils.vapi_recording import CallLogFetchError, VapiRecordingService
 
         resolved_provider = _resolve_log_provider(call_execution, provider, log_url)
         provider_slug = str(
@@ -357,7 +327,7 @@ def _ingest_call_logs(
 
                 total_entries += 1
 
-                logged_at = _coerce_datetime(payload) or now
+                logged_at = VapiRecordingService.coerce_log_datetime(payload) or now
                 update_latest(logged_at)
 
                 level_value = payload.get("level")

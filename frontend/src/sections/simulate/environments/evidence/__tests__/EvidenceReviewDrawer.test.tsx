@@ -502,7 +502,7 @@ describe("EvidenceReviewDrawer", () => {
     await screen.findByTestId("draft-list");
     expect(
       within(screen.getByTestId("draft-row-u1")).getByText(
-        "Already in this environment",
+        "Same as another one here",
       ),
     ).toBeInTheDocument();
     expect(

@@ -8,11 +8,9 @@ from rest_framework import serializers
 
 DEFAULT_LENS = "want"
 DEFAULT_MEASURE = "resolution_rate"
-# A window left out is the past week; a longer one than this is refused.
+# A window left out is the past week.
 DEFAULT_SPAN = timedelta(days=7)
-MAX_SPAN = timedelta(days=92)
 START_AFTER_END = "Start must be before end."
-SPAN_TOO_LONG = "Pick a range of 92 days or less."
 RATE_SOURCES = ("live", "insights_report")
 
 
@@ -41,8 +39,6 @@ class TopicsRateQuerySerializer(serializers.Serializer):
         start, end = rate_window(attrs.get("start"), attrs.get("end"))
         if start >= end:
             raise serializers.ValidationError({"start": START_AFTER_END})
-        if end - start > MAX_SPAN:
-            raise serializers.ValidationError({"start": SPAN_TOO_LONG})
         attrs["start"] = start
         attrs["end"] = end
         return attrs

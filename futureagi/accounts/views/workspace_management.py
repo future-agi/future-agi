@@ -2327,6 +2327,15 @@ class DeleteUserAPIView(APIView):
                     workspace_membership.is_active = False
                     workspace_membership.deleted = True
                     workspace_membership.save()
+                    from accounts.key_cache import revoke_keys_on_commit
+                    from accounts.models.user import OrgApiKey
+
+                    revoke_keys_on_commit(
+                        OrgApiKey.no_workspace_objects.filter(
+                            user=target_user, workspace=current_workspace
+                        ),
+                        disable=False,
+                    )
 
                     return self._gm.success_response(
                         {
@@ -3421,11 +3430,15 @@ class ManageTeamView(APIView):
                         )
                     workspace_membership.is_active = False
                     workspace_membership.save()
+                    from accounts.key_cache import revoke_keys_on_commit
                     from accounts.models.user import OrgApiKey
 
-                    OrgApiKey.no_workspace_objects.filter(
-                        user=member, workspace=workspace, enabled=True
-                    ).update(enabled=False)
+                    revoke_keys_on_commit(
+                        OrgApiKey.no_workspace_objects.filter(
+                            user=member, workspace=workspace
+                        ),
+                        disable=True,
+                    )
                 return self._gm.success_response(
                     {
                         "message": f"Member removed from workspace '{workspace.name}' successfully.",
@@ -3530,11 +3543,15 @@ class ManageTeamView(APIView):
                         )
                     workspace_membership.is_active = False
                     workspace_membership.save()
+                    from accounts.key_cache import revoke_keys_on_commit
                     from accounts.models.user import OrgApiKey
 
-                    OrgApiKey.no_workspace_objects.filter(
-                        user=member, workspace=workspace, enabled=True
-                    ).update(enabled=False)
+                    revoke_keys_on_commit(
+                        OrgApiKey.no_workspace_objects.filter(
+                            user=member, workspace=workspace
+                        ),
+                        disable=True,
+                    )
                 return self._gm.success_response(
                     {
                         "message": f"Invited member removed from workspace '{workspace.name}' successfully.",

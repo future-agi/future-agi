@@ -23,6 +23,7 @@ from tracer.views.dashboard import DashboardViewSet
 from tracer.views.monitor import UserAlertMonitorView
 from tracer.views.project import ProjectView
 from tracer.views.trace_session import TraceSessionView
+from tracer.views.trace_skills import TraceSkillsView
 
 pytestmark = pytest.mark.django_db
 
@@ -65,6 +66,13 @@ def test_viewer_read_only_post_handlers_are_marked_read_post():
         resolver_match=SimpleNamespace(func=SimpleNamespace(cls=BulkExportCreateView)),
     )
     assert _is_workspace_write_exempt_view(export_req) is True
+
+    assert getattr(TraceSkillsView.post, "_read_query_post", False) is True
+    projection_req = SimpleNamespace(
+        method="POST",
+        resolver_match=SimpleNamespace(func=SimpleNamespace(cls=TraceSkillsView)),
+    )
+    assert _is_workspace_write_exempt_view(projection_req) is True
 
 
 def test_workspace_members_accepts_deactivated_status_filter(organization, workspace):

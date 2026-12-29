@@ -6,12 +6,13 @@ import Field from "../components/Field";
 import CountryCodeSelect from "../components/CountryCodeSelect";
 import { COUNTRY_BY_ISO } from "../components/countryCodes";
 import { phoneNumberError } from "../components/phoneNumber";
-import { PREFLIGHT_FIELD } from "./preflightChecks";
+import { PREFLIGHT_FIELD } from "src/sections/common/agents/preflightChecks";
 
 // E.164 caps a full number at 15 digits; the country code has its own select,
 // so the number field only ever holds digits.
 const MAX_CONTACT_DIGITS = 15;
-const toContactDigits = (value) => value.replace(/\D/g, "").slice(0, MAX_CONTACT_DIGITS);
+const toContactDigits = (value) =>
+  value.replace(/\D/g, "").slice(0, MAX_CONTACT_DIGITS);
 
 /*
   Voice contact details — how the test call reaches the agent. `mode` is web
@@ -66,11 +67,21 @@ export default function ContactInformation({
           direction="row"
           alignItems="center"
           spacing={1.5}
-          sx={{ px: 1.5, py: 1.25, borderRadius: "8px", border: "1px solid", borderColor: "divider" }}
+          sx={{
+            px: 1.5,
+            py: 1.25,
+            borderRadius: "8px",
+            border: "1px solid",
+            borderColor: "divider",
+          }}
         >
           <Box sx={{ flex: 1, minWidth: 0 }}>
-            <Typography sx={{ typography: "s1", fontWeight: 500 }}>{header.title}</Typography>
-            <Typography sx={{ typography: "s3", color: "text.subtitle", mt: 0.25 }}>
+            <Typography sx={{ typography: "s1", fontWeight: 500 }}>
+              {header.title}
+            </Typography>
+            <Typography
+              sx={{ typography: "s3", color: "text.subtitle", mt: 0.25 }}
+            >
               {header.body}
             </Typography>
           </Box>
@@ -90,7 +101,9 @@ export default function ContactInformation({
       {effectiveMode === "phone" && (
         <Stack direction={{ xs: "column", sm: "row" }} spacing={1}>
           <Box sx={{ width: { xs: "100%", sm: 180 } }}>
-            <Typography sx={{ typography: "s1", fontWeight: 500, mb: 0.5 }}>Country Code</Typography>
+            <Typography sx={{ typography: "s1", fontWeight: 500, mb: 0.5 }}>
+              Country Code
+            </Typography>
             <CountryCodeSelect value={countryIso} onChange={onCountryIso} />
           </Box>
           <Box sx={{ flex: 1 }}>
@@ -101,7 +114,10 @@ export default function ContactInformation({
               placeholder="Number to call for the simulation"
               value={contactNumber}
               onChange={(value) => onContactNumber(toContactDigits(value))}
-              inputProps={{ inputMode: "numeric", onBlur: () => setContactTouched(true) }}
+              inputProps={{
+                inputMode: "numeric",
+                onBlur: () => setContactTouched(true),
+              }}
               error={contactError}
               mono
             />
@@ -115,9 +131,11 @@ export default function ContactInformation({
           disabled={inboundLocked}
           onChange={onInboundCalls}
           title="Inbound Calls"
-          body={inboundLocked
-            ? "The platform calls your agent's number, so these calls are always inbound."
-            : "Allows the agent to take inbound calls."}
+          body={
+            inboundLocked
+              ? "The platform calls your agent's number, so these calls are always inbound."
+              : "Allows the agent to take inbound calls."
+          }
         />
       )}
 
@@ -149,7 +167,11 @@ ContactInformation.propTypes = {
 // Two-value segmented control: the shared SegmentedTabs, unstyled.
 function SegmentedToggle({ value, onChange, options }) {
   return (
-    <SegmentedTabs value={value} onChange={(_e, next) => onChange(next)} sx={{ alignSelf: "flex-start" }}>
+    <SegmentedTabs
+      value={value}
+      onChange={(_e, next) => onChange(next)}
+      sx={{ alignSelf: "flex-start" }}
+    >
       {options.map((o) => (
         <Tab key={o.value} value={o.value} disableRipple label={o.label} />
       ))}
@@ -159,7 +181,9 @@ function SegmentedToggle({ value, onChange, options }) {
 SegmentedToggle.propTypes = {
   value: PropTypes.string,
   onChange: PropTypes.func,
-  options: PropTypes.arrayOf(PropTypes.shape({ value: PropTypes.string, label: PropTypes.node })),
+  options: PropTypes.arrayOf(
+    PropTypes.shape({ value: PropTypes.string, label: PropTypes.node }),
+  ),
 };
 
 function ToggleRow({ checked, disabled = false, onChange, title, body }) {
@@ -168,18 +192,30 @@ function ToggleRow({ checked, disabled = false, onChange, title, body }) {
       direction="row"
       alignItems="center"
       spacing={1.5}
-      sx={{ px: 1.5, py: 1.25, borderRadius: "8px", border: "1px solid", borderColor: "divider" }}
+      sx={{
+        px: 1.5,
+        py: 1.25,
+        borderRadius: "8px",
+        border: "1px solid",
+        borderColor: "divider",
+      }}
     >
       <Box sx={{ flex: 1, minWidth: 0 }}>
-        <Typography sx={{ typography: "s1", fontWeight: 500 }}>{title}</Typography>
-        <Typography sx={{ typography: "s3", color: "text.subtitle", mt: 0.25 }}>{body}</Typography>
+        <Typography sx={{ typography: "s1", fontWeight: 500 }}>
+          {title}
+        </Typography>
+        <Typography sx={{ typography: "s3", color: "text.subtitle", mt: 0.25 }}>
+          {body}
+        </Typography>
       </Box>
       <Switch
         size="small"
         checked={checked}
         disabled={disabled}
         onChange={(e) => onChange(e.target.checked)}
-        inputProps={{ "aria-label": typeof title === "string" ? title : undefined }}
+        inputProps={{
+          "aria-label": typeof title === "string" ? title : undefined,
+        }}
       />
     </Stack>
   );

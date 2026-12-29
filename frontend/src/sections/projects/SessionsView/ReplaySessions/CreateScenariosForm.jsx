@@ -125,6 +125,8 @@ const AgentDefinitionDetails = () => {
     createdReplay: s.createdReplay,
   }));
   const isVoice = isVoiceReplay(createdReplay);
+  // False when replay reuses a linked agent unchanged: edits would be ignored.
+  const agentEditable = watch("agentDefinition.editable");
   const agentDefinitionDescription = isVoice
     ? "Agent definition has been created based on the calls you chose"
     : configDescription;
@@ -321,7 +323,7 @@ const AgentDefinitionDetails = () => {
         </Stack>
 
         <Collapse in={!collapsed}>
-          {hasAgentPrompt ? (
+          {hasAgentPrompt || !agentEditable ? (
             <Typography
               typography={"s2_1"}
               color={"text.disabled"}
@@ -360,7 +362,7 @@ const AgentDefinitionDetails = () => {
               required
               fullWidth
               size="small"
-              disabled={!agentDefExists}
+              disabled={!agentDefExists || !agentEditable}
               onChange={handleFieldChange("name")}
             />
             <FormTextFieldV2
@@ -375,11 +377,16 @@ const AgentDefinitionDetails = () => {
             fieldName="agentDefinition.prompt"
             dialogTitle="Agent prompt"
             textFieldLabel="Prompt"
-            otherActions={getExpandActions(
-              handleSaveAgentDefinition,
-              isSavingOrCreating,
-              isVoiceCreate,
-            )}
+            disabled={!agentEditable}
+            otherActions={
+              agentEditable
+                ? getExpandActions(
+                    handleSaveAgentDefinition,
+                    isSavingOrCreating,
+                    isVoiceCreate,
+                  )
+                : []
+            }
             onSave={handleFieldChange("prompt")}
           >
             <FormTextFieldV2
@@ -391,6 +398,7 @@ const AgentDefinitionDetails = () => {
               size="small"
               multiline
               rows={4}
+              disabled={!agentEditable}
               onChange={handleFieldChange("prompt")}
             />
           </ExpandableTextField>

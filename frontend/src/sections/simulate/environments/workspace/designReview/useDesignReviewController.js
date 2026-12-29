@@ -17,9 +17,21 @@ function useMinuteClock(enabled) {
 }
 
 /**
+ * @typedef {object} DesignReviewControllerOptions
+ * @property {string} envId
+ * @property {import("../shell/workspaceShell.types").ReviewedSources | null} [sources]
+ * @property {import("../shell/workspaceShell.types").JobSourceReview | null} [jobSourceReview]
+ * @property {string | null} [jobStage]
+ * @property {boolean} [enabled]
+ * @property {((state: string) => void) | null} [onSourceSettled]
+ */
+
+/**
  * Shared design-review controller read by both EnvironmentWorkspace (Header +
  * BuilderConsole) and DesignReviewStage (summary + Approve & build) so they
  * render from one synchronous state and can never disagree.
+ *
+ * @param {DesignReviewControllerOptions} options
  */
 export default function useDesignReviewController({
   envId,
@@ -70,7 +82,10 @@ export default function useDesignReviewController({
   );
   const applying = applyingFrom != null && !applyingSettled;
   const [mutatingSources, setMutatingSources] = useState(false);
-  const onSourcesBusy = useCallback((next) => setMutatingSources(Boolean(next)), []);
+  const onSourcesBusy = useCallback(
+    (next) => setMutatingSources(Boolean(next)),
+    [],
+  );
 
   const [editingRule, setEditingRule] = useState(null);
   const [addingRule, setAddingRule] = useState(false);

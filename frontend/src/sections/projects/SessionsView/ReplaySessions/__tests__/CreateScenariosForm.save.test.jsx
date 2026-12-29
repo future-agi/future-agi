@@ -88,6 +88,7 @@ describe("CreateScenariosForm - Save Agent Definition", () => {
         agent_type: "text",
         agent_name: "Support bot",
         agent_description: "You help customers.",
+        agent_editable: true,
       },
     });
 
@@ -137,6 +138,7 @@ describe("CreateScenariosForm - Save Agent Definition", () => {
         agent_type: "voice",
         agent_name: "Caller",
         agent_description: "Answer calls.",
+        agent_editable: true,
       },
     });
 
@@ -167,6 +169,7 @@ describe("CreateScenariosForm - Save Agent Definition", () => {
         agent_type: "voice",
         agent_name: "Caller",
         agent_description: "Answer calls.",
+        agent_editable: true,
       },
     });
 

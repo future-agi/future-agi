@@ -468,9 +468,18 @@ export default function ChangeJourney({
   const was = titled(explanation.result, steps[0].before, 0, hour);
   const movedTo = titled(explanation.result, steps[0].after, 1, hour);
   // Any unit but a rate keeps the digits that tell the two apart, as the
-  // title does: a cost of $0.0002, not "$0".
+  // title does: a cost of $0.0002, not "$0". Two rates have the same decimals:
+  // "75.2%" beside "70.0%", not "70%".
+  const rates = [was.value, movedTo.value].map((value) =>
+    Number(value).toFixed(1),
+  );
+  const tenths = rates.some((text) => !text.endsWith(".0"));
   const [wasText, movedToText] =
-    unit === "%" ? [] : formatPair(was.value, movedTo.value, unit);
+    unit !== "%"
+      ? formatPair(was.value, movedTo.value, unit)
+      : tenths
+        ? rates.map((text) => `${text}%`)
+        : [];
   const titles = [
     bad ? "What failed" : improved ? "What improved" : "What changed",
     bad ? "What changed at recovery" : "What changed on return",
