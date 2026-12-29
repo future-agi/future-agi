@@ -121,6 +121,7 @@ const SourceFilterChips = ({
   rangeDays = 7,
   windowId = null,
   onWindow,
+  customRange = true,
 }) => {
   const [projectMenu, setProjectMenu] = useState(null);
   const [windowMenu, setWindowMenu] = useState(null);
@@ -223,16 +224,18 @@ const SourceFilterChips = ({
             {w.label}
           </MenuItem>
         ))}
-        <MenuItem
-          selected={Boolean(windowId) && typeof windowId === "object"}
-          onClick={() => {
-            setWindowMenu(null);
-            setCustomOpen(true);
-          }}
-          sx={{ typography: "s2" }}
-        >
-          Custom range…
-        </MenuItem>
+        {customRange ? (
+          <MenuItem
+            selected={Boolean(windowId) && typeof windowId === "object"}
+            onClick={() => {
+              setWindowMenu(null);
+              setCustomOpen(true);
+            }}
+            sx={{ typography: "s2" }}
+          >
+            Custom range…
+          </MenuItem>
+        ) : null}
       </Menu>
       {customOpen ? (
         <CustomRangeDialog
@@ -313,6 +316,7 @@ SourceFilterChips.propTypes = {
   rangeDays: PropTypes.number,
   windowId: PropTypes.oneOfType([PropTypes.string, PropTypes.object]),
   onWindow: PropTypes.func,
+  customRange: PropTypes.bool,
 };
 
 export default SourceFilterChips;
