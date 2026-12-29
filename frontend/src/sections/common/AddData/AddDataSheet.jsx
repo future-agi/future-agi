@@ -75,6 +75,7 @@ import {
   realPreviewKey,
   realSavedSourceBody,
   realWindowOf,
+  servedMatchCount,
   importDescription,
   includeEstimate,
   cappedText,
@@ -522,13 +523,19 @@ const SheetBody = ({ initial, onClose, setDirty }) => {
     : null;
   // `first 200 of 1,240 matching` when the import stops at its cap.
   const capped = cappedText(preview.data) ?? pagedText(preview.data);
-  const matching = preview.data?.matching ?? total;
-  // L7b G8: every source whose matches can all be imported already.
+  // The served route leaves the duplicates out of its list, so what matched
+  // is what it adds plus what it skips.
+  const matching = real
+    ? servedMatchCount(preview.data)
+    : preview.data?.matching ?? total;
+  // L7b G8: every source whose matches can all be imported already. The
+  // served route lists none of them: it only counts the ones it skipped.
   const allMatchingDuplicates = Boolean(
     ["sessions", "traces", "queue"].includes(sourceKind) &&
-      items.length > 0 &&
       counts?.add === 0 &&
-      items.every((item) => item.status === "duplicate"),
+      (items.length > 0
+        ? items.every((item) => item.status === "duplicate")
+        : real && counts.skip > 0),
   );
   const firstLoad = importable && !preview.data && !preview.error;
   useEffect(() => {
@@ -1261,7 +1268,9 @@ const SheetBody = ({ initial, onClose, setDirty }) => {
             onDedupeChange={setDedupe}
           />
         )}
-        {importable && (
+        {/* With every match already imported and none listed, there is no
+            row to map: an empty mapping would read as a warning. */}
+        {importable && !(allMatchingDuplicates && items.length === 0) && (
           <MappingPane
             rows={rows}
             line={firstLoad ? "Mapping columns…" : line}

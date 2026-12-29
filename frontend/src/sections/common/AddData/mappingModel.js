@@ -739,6 +739,16 @@ export function pagedText(preview) {
 }
 
 /**
+ * How many sessions or traces a served preview matched. The served route
+ * lists only the items it adds (`total`) and counts the ones the dataset
+ * already holds in `summary.skip_duplicates`, so the match is both.
+ */
+export function servedMatchCount(preview) {
+  if (!Number.isInteger(preview?.total)) return null;
+  return preview.total + (preview.summary?.skip_duplicates ?? 0);
+}
+
+/**
  * Whether an item goes in: a new item unless the user unticked it, a
  * duplicate only when the user ticked it to add it again.
  */
