@@ -1497,8 +1497,6 @@ def test_alk_bookkeeping_tables_are_marked_internal_in_stores_and_evidence():
     assert seeded_tables["_business"]["internal"] is False
     assert seeded_tables["orders"]["internal"] is False
 
-    # Re-projecting persisted stores without precomputed internal flags marks
-    # every _alk_* table internal as well.
     raw_store = {
         "capability": "sql",
         "engine": "postgres",
