@@ -228,7 +228,7 @@ describe("a conversation opened from its topic", () => {
     expect(handed.onRemove).toHaveBeenCalledWith({ unit_id: A });
     page.rerender(one({ id: A, moved: { [A]: "edit-1" } }));
     expect(
-      await within(box()).findByText(/^Moved out of Refund status/),
+      await within(box()).findByText(/^Removed from Refund status/),
     ).toBeVisible();
     // No plan of a topic it is no longer in.
     expect(

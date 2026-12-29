@@ -9,11 +9,14 @@ import time
 
 import httpx
 import pytest
+from asgiref.sync import sync_to_async
 from django.core.cache import cache, caches
+from django.utils import timezone
 from mcp.server.auth.provider import TokenError
 from pydantic import AnyUrl
 
 from mcp_server import mcp_app, oauth_provider
+from mcp_server.models import MCPOAuthRefreshToken
 from mcp_server.oauth_provider import (
     ACCESS_PREFIX,
     CODE_PREFIX,
@@ -25,7 +28,11 @@ from mcp_server.oauth_provider import (
     FutureAGIOAuthProvider,
     _revoked_grant_key,
 )
-from mcp_server.oauth_utils import decrypt_oauth_token, generate_oauth_token
+from mcp_server.oauth_utils import (
+    decrypt_oauth_token,
+    generate_oauth_token,
+    hash_refresh_token,
+)
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -179,15 +186,17 @@ def _assert_unauthorized_challenge(resp: httpx.Response) -> None:
     assert resp.headers["WWW-Authenticate"] == EXPECTED_WWW_AUTH
 
 
-class _FailOnceOnKeyCache:
-    """Fail the first ``set`` call targeting ``key`` and pass all others through."""
+class _FailOnKeyCache:
+    """Fail each ``set`` call targeting ``key`` until ``restored`` is set. All other
+    calls pass through."""
 
     def __init__(self, key: str):
         self.key = key
         self.failed = False
+        self.restored = False
 
     def set(self, key, value, timeout=None, *args, **kwargs):
-        if key == self.key and not self.failed:
+        if key == self.key and not self.restored:
             self.failed = True
             raise ConnectionError("cache unavailable")
         return caches["default"].set(key, value, timeout, *args, **kwargs)
@@ -533,19 +542,19 @@ class TestRefreshRaceAndRevocationGuards:
             assert resp.json()["error"] == "invalid_grant"
             assert "access_token" not in resp.json()
 
-    async def test_false_cache_delete_raises_invalid_grant(
+    async def test_entry_evicted_between_load_and_exchange_still_rotates(
         self, monkeypatch, user, workspace
     ):
-        """When cache.delete returns False for the refresh key, rotation must
-        raise invalid_grant instead of minting a duplicate token pair."""
+        """The cached refresh entry is a copy. Losing it after the load does not
+        end the grant: the recorded token rotates once, and only once."""
         oauth_app = _oauth_app(monkeypatch)
         async with httpx.AsyncClient(
             transport=httpx.ASGITransport(app=oauth_app),
             base_url=PUBLIC_URL,
         ) as http:
             client = await _register_client(http)
-            _seed_code(client["client_id"], "code-del-false", user, workspace)
-            pair1 = await _exchange_code(http, client, "code-del-false")
+            _seed_code(client["client_id"], "code-evicted", user, workspace)
+            pair1 = await _exchange_code(http, client, "code-evicted")
 
         provider = FutureAGIOAuthProvider()
         sdk_client = await provider.get_client(client["client_id"])
@@ -553,8 +562,38 @@ class TestRefreshRaceAndRevocationGuards:
         loaded = await provider.load_refresh_token(sdk_client, pair1["refresh_token"])
         assert loaded is not None
 
-        # Simulate another worker consuming the refresh key right after load.
         assert cache.delete(f"{REFRESH_PREFIX}{pair1['refresh_token']}")
+
+        rotated = await provider.exchange_refresh_token(sdk_client, loaded, ["context"])
+        assert rotated.refresh_token != pair1["refresh_token"]
+        with pytest.raises(TokenError) as exc_info:
+            await provider.exchange_refresh_token(sdk_client, loaded, ["context"])
+        assert exc_info.value.error == "invalid_grant"
+
+    async def test_token_used_by_another_worker_is_refused(
+        self, monkeypatch, user, workspace
+    ):
+        """A token that another worker used after this one loaded it must raise
+        invalid_grant instead of minting a second token pair."""
+        oauth_app = _oauth_app(monkeypatch)
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=oauth_app),
+            base_url=PUBLIC_URL,
+        ) as http:
+            client = await _register_client(http)
+            _seed_code(client["client_id"], "code-used", user, workspace)
+            pair1 = await _exchange_code(http, client, "code-used")
+
+        provider = FutureAGIOAuthProvider()
+        sdk_client = await provider.get_client(client["client_id"])
+        assert sdk_client is not None
+        loaded = await provider.load_refresh_token(sdk_client, pair1["refresh_token"])
+        assert loaded is not None
+
+        used = MCPOAuthRefreshToken.objects.filter(
+            token_hash=hash_refresh_token(pair1["refresh_token"])
+        )
+        assert await sync_to_async(used.update)(used_at=timezone.now()) == 1
 
         with pytest.raises(TokenError) as exc_info:
             await provider.exchange_refresh_token(sdk_client, loaded, ["context"])
@@ -614,7 +653,7 @@ class TestGrantMarkerRetryTtlAndFailClosed:
             pair2 = rot2.json()
 
             grant_id = decrypt_oauth_token(pair1["access_token"])["grant_id"]
-            failing = _FailOnceOnKeyCache(_revoked_grant_key(grant_id))
+            failing = _FailOnKeyCache(_revoked_grant_key(grant_id))
             monkeypatch.setattr(oauth_provider, "cache", failing)
 
             provider = FutureAGIOAuthProvider()
@@ -623,6 +662,7 @@ class TestGrantMarkerRetryTtlAndFailClosed:
             with pytest.raises(ConnectionError, match="cache unavailable"):
                 await provider.revoke_token(loaded)
             assert failing.failed
+            failing.restored = True
 
             # The access token still loads, so a retry finishes the whole grant.
             assert await provider.load_access_token(pair1["access_token"]) is not None

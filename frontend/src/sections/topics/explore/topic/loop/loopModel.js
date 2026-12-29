@@ -4,6 +4,7 @@ import {
   formatPercent,
 } from "src/sections/projects/Insights/insightsFormat";
 import { FURTHER } from "../trackModel";
+import { higherIsWorse } from "../topicPageModel";
 
 // What Close the loop says and creates on a live topic page: its three
 // steps, the goal line, the eval's question, which sessions went wrong, the
@@ -265,8 +266,8 @@ export const filterWords = (filters, describe) =>
 
 // ---- Create eval -----------------------------------------------------------
 
-// What the eval asks, by grouping, and when it passes unless the topic has a
-// reported fix. A grouping a project added itself asks the general question.
+// What the eval asks, by grouping, and when it passes. A grouping a project
+// added itself asks the general question.
 const ASKS = {
   want: {
     ask: (name) =>
@@ -312,12 +313,11 @@ export const evalName = (name, lens = "want") =>
 const PASSES = " It passes when: ";
 
 /**
- * "Passes when", prefilled from the topic's reported fix, else from what the
- * grouping sorts by: a request is resolved, a shortfall is not shown.
+ * "Passes when", prefilled from what the grouping sorts by: a request is
+ * resolved, a shortfall is not shown. Never from the topic's reported fix: that
+ * is a task for whoever builds the agent, which no session can pass.
  */
 export function defaultPassesWhen(topic, lens, unit = "session") {
-  const fix = String(topic?.root_cause?.fix ?? "").trim();
-  if (fix) return fix;
   const name = String(topic?.name ?? "").trim();
   return inUnit((ASKS[lens] ?? ASKS.want).passes(name), unit);
 }
@@ -405,15 +405,40 @@ const column = (col_name, data_type, span_field = col_name) => ({
 export const datasetColumns = (unit) => [
   column("input", "json"),
   column("output", "json"),
+  // Before the short ones, so it is seen without scrolling.
+  column("what_went_wrong", "text", "topic_failure"),
   column("result", "text", "topic_result"),
   column("outcome", "text", "topic_outcome"),
-  column("what_went_wrong", "text", "topic_failure"),
   column("model", "text", "trace_model"),
   column("cost", "float", "trace_cost"),
   column("latency_ms", "integer"),
   ...(unit === "sessions" ? [column("session_id", "text")] : []),
   column("trace_id", "text"),
 ];
+
+/**
+ * Why Undo leaves a dataset alone, or null where it is as the step made it, as
+ * far as can be told. `seen` is the dataset as this page first read it, `now`
+ * as the topic has it (null: none), `columns` the names of its columns. The
+ * server does not say how many rows it was built with: rows that somebody
+ * added before the page read it are not noticed, so Undo says how many go.
+ */
+export function datasetKept({ seen, now, columns = [], unit }) {
+  if (!now) return "Not undone: the topic has no dataset any more.";
+  if (now.id !== seen.id)
+    return "Not undone: the topic has another dataset by now. Open Build tests to see it.";
+  if (now.filling)
+    return "Not undone: its rows are still coming in. Try again once they are there.";
+  const byHand = "Delete it in Datasets if nobody needs it.";
+  const had = seen.filling ? seen.expected_rows : seen.rows;
+  if (now.rows !== had)
+    return `Not undone: it had ${formatCount(had)} rows and has ${formatCount(now.rows)} by now, so somebody may be working with it. ${byHand}`;
+  const own = new Set(datasetColumns(unit).map(({ col_name: name }) => name));
+  const added = columns.filter((name) => !own.has(name));
+  if (added.length)
+    return `Not undone: it has columns that were added since it was built (${added.slice(0, 3).join(", ")}${added.length > 3 ? ", …" : ""}). ${byHand}`;
+  return null;
+}
 
 /**
  * "<topic> · cases from Dec 14": named for the day the window ends, and
@@ -744,19 +769,24 @@ export const environmentNews = (situation) =>
   ENVIRONMENT_NEWS[situation?.kind] ?? null;
 
 /**
- * What a dataset without a row says of itself, or null for one that has some:
- * "filling" while its first are on their way, else "empty", for none came in
- * or all were removed since.
+ * What a dataset that is no use yet says of itself, or null for one whose rows
+ * are in: "filling" while some are on their way, else "empty", for none came
+ * in or all were removed since.
  */
-export const hollow = (dataset) =>
-  dataset?.rows !== 0 ? null : dataset.filling ? "filling" : "empty";
-const HOLLOW_NEWS = Object.freeze({
-  filling: "dataset being filled",
-  empty: "dataset is empty",
-});
+export const hollow = (dataset) => {
+  if (dataset?.filling) return "filling";
+  return dataset?.rows === 0 ? "empty" : null;
+};
+const hollowNews = (dataset) => {
+  const state = hollow(dataset);
+  if (state !== "filling") return state && "dataset is empty";
+  return dataset.rows > 0
+    ? `dataset ${formatCount(dataset.rows)} of ${formatCount(dataset.expected_rows)} rows`
+    : "dataset being filled";
+};
 
 /**
- * The Build tests tile: `{done, text}`. Done once a dataset has rows or a
+ * The Build tests tile: `{done, text}`. Done once a dataset's rows are in or a
  * session is a test in an environment that a run takes; what waits there is
  * said beside it, or alone when nothing is done yet. Tests sent from elsewhere
  * (`shared`) count as its own do where they stand for them, whatever days the
@@ -783,10 +813,12 @@ export function testsState({ dataset, tests, shared, situation }) {
             ? `${formatCount(totals.waiting)} not drafted yet`
             : others > 0
               ? `${counted(others, TEST)} there already`
-              : HOLLOW_NEWS[hollow(dataset)] ??
+              : hollowNews(dataset) ??
                 (totals.archived > 0
                   ? `${counted(totals.archived, TEST)} archived`
-                  : totals.added + there.sessions > 0
+                  : totals.added + there.sessions > 0 ||
+                      // Beside what is made it would read as made too.
+                      (made.length && situation?.kind === "ready")
                     ? null
                     : environmentNews(situation));
   if (made.length)
@@ -917,12 +949,12 @@ export const othersOn = (alerts, shown) =>
 
 /**
  * How often an alert of this kind tells: a drop is told again while it lasts,
- * once the `days` it was judged on have passed, the others each time the line
- * is crossed.
+ * once the `days` it was judged on have passed, the others (and a way back
+ * below on a `measure` where higher is worse) each time the line is crossed.
  */
-export function tellsWhen(kind, days) {
-  if (kind !== "measure_below")
-    return "It sits in Alerts and tells you each time this happens.";
+export function tellsWhen(kind, days, measure) {
+  if (kind !== "measure_below" || higherIsWorse(measure))
+    return "It sits in Alerts and tells you each time this happens, at most once a day.";
   const every = days > 1 ? `every ${days} days` : "every day";
   return `It sits in Alerts and tells you when it drops, then ${every} while it stays below.`;
 }

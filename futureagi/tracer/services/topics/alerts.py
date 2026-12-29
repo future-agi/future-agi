@@ -5,7 +5,8 @@ metric type, so it is listed under Observe › Alerts and fires through the
 existing senders. One monitor holds one condition:
 
     kind                 metric_type     threshold
-    measure_below        topic_measure   a fraction (0.85 = 85%)
+    measure_below        topic_measure   a fraction (0.85 = 85%); where higher
+                                         is worse fires on above → below
     measure_above        topic_measure   a fraction; fires on below → above
     measure_drop_points  topic_measure   fraction points (0.10 = 10 points)
     volume_jump          topic_volume    a percent (50 = +50% in a day; a
@@ -541,6 +542,21 @@ def level_goal(
     known = (level.value, before if had >= MIN_UNITS else None, average)
     higher = measures.higher_is_better(measure_id)
     return changes.rate_goal(*known, higher), changes.behind(*known, higher)
+
+
+def count_level_goal(
+    project, topic_id: str, lens: str, level: LevelReading, now
+) -> int | None:
+    """The goal the pages suggest for units a day (``changes.count_goal``), from
+    the days that were judged and as many before them, as ``level_goal``."""
+    from tracer.services.topics import changes
+
+    if level.value is None:
+        return None
+    since = now - level.span
+    before = unit_count(project, topic_id, lens, (since - level.span, since))
+    goal: int | None = changes.count_goal(level.value, before / level.span.days)
+    return goal
 
 
 def count_reading(
@@ -1353,7 +1369,18 @@ def process_topic_monitor(monitor: UserAlertMonitor, now) -> None:
         # A level against a fixed line, not a step against the days before:
         # a change marked as expected does not mute it (the drop alert and
         # Observe's percentage-change eval monitors skip the step).
-        if kind == "measure_below":
+        if kind == "measure_below" and not higher:
+            # Fewer of what is better lower: the way back, told on the crossing.
+            if before is None or before.state != "above" or state != "below":
+                return None
+            line_words = fmt_value(measure_id, threshold)
+            headline = f"{where}: {label} is back below {line_words}"
+            good = headline
+            message = (
+                f"{headline} at {fmt_value(measure_id, value)} over the last {over}. "
+                f"{n:,} {many}.\n{link}"
+            )
+        elif kind == "measure_below":
             if state != "below" or value >= threshold:
                 return None
             # A drop already sent about these same days is not sent again.
@@ -1366,10 +1393,6 @@ def process_topic_monitor(monitor: UserAlertMonitor, now) -> None:
                 f"{over} (alert below {fmt_value(measure_id, threshold)}). "
                 f"{n:,} {many}.\n{link}"
             )
-            if not higher:
-                # Fewer of what is better lower: the way back, no drop.
-                line_words = fmt_value(measure_id, threshold)
-                good = f"{where}: {label} is back below {line_words}"
         else:
             if before is None or before.state != "below" or state != "above":
                 return None

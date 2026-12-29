@@ -270,7 +270,7 @@ describe("useScenarioRuns hook", () => {
     );
     expect(mockGet).toHaveBeenCalledWith(
       "/simulate/api/harness-environments/env-1/scenarios/refund_after_delivery/runs/",
-      { params: { limit: 10 } },
+      { params: { limit: 10 }, signal: expect.any(AbortSignal) },
     );
     expect(result.current.data).toEqual(payload);
   });

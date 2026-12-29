@@ -31,11 +31,7 @@ import { useErrorFeedStore } from "src/pages/dashboard/error-feed/store";
 import { seriesColor } from "src/theme/data-colors";
 import { copyToClipboard } from "src/utils/copyToClipboard";
 import { askLink } from "src/sections/projects/observeHandoff";
-import { actionErrorMessage } from "src/sections/projects/requestErrors";
-import {
-  WEEKLY_REVIEW,
-  addTopicsWidget,
-} from "src/sections/insights-hub/dashboardWidgetApi";
+import useAddTopicsWidget from "src/sections/insights-hub/useAddTopicsWidget";
 import {
   formatCount,
   formatPercent,
@@ -67,6 +63,7 @@ import { topicsKeys } from "../api/topicsKeys";
 import { evalsSince } from "../topic/topicPageModel";
 import { simulateTip } from "../topic/loop/loopModel";
 import { useSimulateReady } from "../topic/loop/useLoopSteps";
+import { ITEM_SX } from "../track/TrackAsTopicMenuItems";
 import { useLiveRead } from "./liveApi";
 import {
   chartMarks,
@@ -209,12 +206,13 @@ const rowDivider = {
   color: "text.secondary",
 };
 
-// Hovering one row (or bar) of a list fades the others, so the one under the
-// pointer stands out; focus does the same for the keyboard.
+// Hovering one row (or bar) of a list fades the others a little, so the one
+// under the pointer stands out and the others can still be read; focus does
+// the same for the keyboard.
 const fadeOthers = {
   "& > *": { transition: "opacity 120ms" },
   "&:hover > *:not(:hover), &:focus-within > *:not(:focus-within)": {
-    opacity: 0.45,
+    opacity: 0.75,
   },
 };
 // A topic where handing over is expected: faded, as the design fades it in
@@ -227,7 +225,8 @@ const handoffFaded = {
 
 /**
  * A row's tooltip: what it holds, line by line, and last where a click goes
- * ("Click to open Refund status").
+ * ("Click to open Refund status"). It opens under the row's end, clear of the
+ * names and the heading, and lets the pointer through to the row beneath.
  */
 function RowTip({ lines, go, children }) {
   const shown = (lines ?? []).filter(Boolean);
@@ -235,7 +234,8 @@ function RowTip({ lines, go, children }) {
     <Tooltip
       arrow
       describeChild
-      placement="top"
+      disableInteractive
+      placement="bottom-end"
       title={
         <Box sx={{ typography: "s1" }}>
           {shown.map((line, i) => (
@@ -649,6 +649,10 @@ WaterfallColumn.propTypes = {
   unfilteredUnits: PropTypes.string,
 };
 
+// A step opens only when it has a topic behind it ("No problem found" has none).
+const stepOpens = (column) =>
+  column.kind === "step" && Boolean(column.item?.topic_id);
+
 // A step's tooltip: its change split into how the topic was served and how
 // many asked, then where a click goes. With `some`, only some sessions have a
 // value of the measure (a vote): the second part is the topic's share of those,
@@ -691,7 +695,7 @@ function stepTip(column, unit, mode, some) {
     );
   }
   if (item.expected_handoff) lines.push("Handing over is expected here");
-  return { lines, go: openGo(column.name) };
+  return { lines, go: stepOpens(column) ? openGo(column.name) : null };
 }
 
 // What the anchor columns compare: clicking one picks another compare.
@@ -820,7 +824,7 @@ function MovedView({ data, open, compare, filtered = false, units = null }) {
         {model.columns.map((column) => {
           const anchorColumn = column.kind === "start" || column.kind === "end";
           const onClick =
-            column.kind === "step"
+            stepOpens(column)
               ? () => open(column.item)
               : column.kind === "others" && smaller.length
                 ? toggle
@@ -1373,7 +1377,7 @@ function PairsGrid({ grid, open, onCell, linkOf }) {
       ? `${topic.name} · ${column.key_label} · ${column.label}: too few ${cell?.sessions ? `(${formatCount(cell.sessions)})` : ""} to compare`
       : [
           `${topic.name} · ${column.key_label} · ${column.label}`,
-          `${ratio ? pct1(cell.value) : formatPercent(cell.value)} vs ${ratio ? pct1(cell.rest) : formatPercent(cell.rest)} for the rest`,
+          `${ratio ? pct1(cell.value) : formatPercent(cell.value)} vs ${ratio ? pct1(cell.rest_rate) : formatPercent(cell.rest)} for the rest`,
           `${formatCount(cell.sessions)} sessions`,
           cellGo(topic, column),
         ].join(" · ");
@@ -1923,7 +1927,7 @@ const FIX_WHY = {
   new: "First seen in this period",
   no_tool: "Users ask for it, but the agent has no tool that can do it",
   got_worse: "Its measure got worse than in the period before",
-  always_low: "Below the project average every week: not a new drop",
+  always_low: "Worse than the project average in this period",
   high_volume: "Served about as well as average; it is here because it is big",
 };
 
@@ -1951,7 +1955,7 @@ function FixRow({ item, peak, worse, open, ask, sessionsOf, units }) {
       <RowTip
         lines={[
           item.name,
-          `${formatCount(item.lost)} not served of ${formatCount(item.sessions)}${item.no_tool_escalated ? ` (${formatCount(item.no_tool_escalated)} escalated with no tool)` : ""}`,
+          `${formatCount(item.lost)} of ${formatCount(item.sessions)} unresolved${item.no_tool_escalated ? `, ${formatCount(item.no_tool_escalated)} of them escalated with no tool` : ""}`,
           kind ? FIX_WHY[kind] : null,
         ]}
         go={unresolved ? fixListGo(item, units) : openGo(item.name)}
@@ -2133,8 +2137,9 @@ function FixFirstView({ data, items, open, ask, onSort, sessionsOf, units }) {
                       minWidth: 2,
                       width: `${(80 * otherLost) / peak}%`,
                       borderRadius: "2px",
+                      bgcolor: "action.selected",
                       border: "1px dashed",
-                      borderColor: "border.strong",
+                      borderColor: "text.disabled",
                     }}
                   />
                   <Box component="span" sx={{ whiteSpace: "nowrap" }}>
@@ -3607,48 +3612,13 @@ const VIEWS = {
 // the map card's and a topic's Explore fold's buttons do. Picking a tile
 // already opens a view full width, so the ⋯ has no Open full width.
 function ExploreMore({ view, scope, measureId, title }) {
-  const navigate = useNavigate();
   const [anchor, setAnchor] = useState(null);
-  const [pending, setPending] = useState(false);
-  const add = async () => {
-    setAnchor(null);
-    if (pending) return;
-    setPending(true);
-    try {
-      const added = await addTopicsWidget({
-        view: `explore:${view}`,
-        projectId: scope.project_id,
-        params: { lens: scope.lens, measure: measureId },
-      });
-      const where = `Dashboards › ${added?.dashboard_name || WEEKLY_REVIEW}`;
-      enqueueSnackbar(
-        title ? `Added to ${where}: “${title}”` : `Added to ${where}`,
-        {
-          variant: "success",
-          action: added?.url
-            ? () => (
-                <Button
-                  color="inherit"
-                  size="small"
-                  onClick={() => navigate(added.url)}
-                >
-                  Open Dashboards
-                </Button>
-              )
-            : undefined,
-        },
-      );
-    } catch (error) {
-      enqueueSnackbar(
-        actionErrorMessage(error, {
-          fallback: "Couldn't add this view to a dashboard.",
-        }),
-        { variant: "error" },
-      );
-    } finally {
-      setPending(false);
-    }
-  };
+  const { add, pending, canAdd, reason } = useAddTopicsWidget({
+    view: `explore:${view}`,
+    projectId: scope.project_id,
+    params: { lens: scope.lens, measure: measureId },
+    title,
+  });
   return (
     <>
       <Tooltip title="More actions" arrow>
@@ -3669,12 +3639,21 @@ function ExploreMore({ view, scope, measureId, title }) {
         anchorOrigin={{ vertical: "bottom", horizontal: "right" }}
         transformOrigin={{ vertical: "top", horizontal: "right" }}
       >
-        <MenuItem onClick={add} disabled={pending}>
-          <ListItemIcon>
-            <Iconify icon="solar:add-square-linear" width={14} />
-          </ListItemIcon>
-          <ListItemText>Add to dashboard</ListItemText>
-        </MenuItem>
+        <Tooltip title={reason} describeChild>
+          <MenuItem
+            onClick={() => {
+              setAnchor(null);
+              add();
+            }}
+            disabled={pending || !canAdd}
+            sx={ITEM_SX}
+          >
+            <ListItemIcon>
+              <Iconify icon="solar:add-square-linear" width={14} />
+            </ListItemIcon>
+            <ListItemText>Add to dashboard</ListItemText>
+          </MenuItem>
+        </Tooltip>
       </Menu>
     </>
   );

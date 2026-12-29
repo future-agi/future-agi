@@ -2134,6 +2134,8 @@ import type {
   RlUiScenarioListApi,
   RlUiSupportApi,
   RlUiWorkspaceRunListApi,
+  RlUiWorkspaceRunsDeleteRequestApi,
+  RlUiWorkspaceRunsDeleteResponseApi,
   RollbackPlanRequestApi,
   RootSpansResponseApi,
   RotateRequestApi,
@@ -33029,14 +33031,24 @@ export type apiPublicIngestionCreateResponse207 = {
   status: 207;
 };
 
+export type apiPublicIngestionCreateResponse402 = {
+  data: ApiTextErrorResponseApi;
+  status: 402;
+};
+
 export type apiPublicIngestionCreateResponse403 = {
   data: ApiDetailErrorResponseApi;
   status: 403;
 };
 
+export type apiPublicIngestionCreateResponse429 = {
+  data: ApiTextErrorResponseApi;
+  status: 429;
+};
+
 export type apiPublicIngestionCreateResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 207 | 403>;
+  status: Exclude<HTTPStatusCodes, 207 | 402 | 403 | 429>;
 };
 
 export type apiPublicIngestionCreateResponseSuccess =
@@ -33044,7 +33056,9 @@ export type apiPublicIngestionCreateResponseSuccess =
     headers: ApiResponseHeaders;
   };
 export type apiPublicIngestionCreateResponseError = (
+  | apiPublicIngestionCreateResponse402
   | apiPublicIngestionCreateResponse403
+  | apiPublicIngestionCreateResponse429
   | apiPublicIngestionCreateResponseDefault
 ) & {
   headers: ApiResponseHeaders;
@@ -134360,6 +134374,57 @@ export const simulateApiRlUiReadyRunsRead = async (
   );
 };
 
+export type simulateApiRlUiReadyRunsDeleteResponse204 = {
+  data: void;
+  status: 204;
+};
+
+export type simulateApiRlUiReadyRunsDeleteResponse403 = {
+  data: ViewerReadOnlyErrorApi;
+  status: 403;
+};
+
+export type simulateApiRlUiReadyRunsDeleteResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 204 | 403>;
+};
+
+export type simulateApiRlUiReadyRunsDeleteResponseSuccess =
+  simulateApiRlUiReadyRunsDeleteResponse204 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiRlUiReadyRunsDeleteResponseError = (
+  | simulateApiRlUiReadyRunsDeleteResponse403
+  | simulateApiRlUiReadyRunsDeleteResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type simulateApiRlUiReadyRunsDeleteResponse =
+  | simulateApiRlUiReadyRunsDeleteResponseSuccess
+  | simulateApiRlUiReadyRunsDeleteResponseError;
+
+export const getSimulateApiRlUiReadyRunsDeleteUrl = (
+  suiteReleaseId: string,
+  runRef: string,
+) => {
+  return `/simulate/api/rl-ui/ready/${suiteReleaseId}/runs/${runRef}/`;
+};
+
+export const simulateApiRlUiReadyRunsDelete = async (
+  suiteReleaseId: string,
+  runRef: string,
+  options?: RequestInit,
+): Promise<simulateApiRlUiReadyRunsDeleteResponse> => {
+  return apiMutator<simulateApiRlUiReadyRunsDeleteResponse>(
+    getSimulateApiRlUiReadyRunsDeleteUrl(suiteReleaseId, runRef),
+    {
+      ...options,
+      method: "DELETE",
+    },
+  );
+};
+
 export type simulateApiRlUiReadyRunsLogsListResponse200 = {
   data: RlUiRunLogListApi;
   status: 200;
@@ -134590,6 +134655,55 @@ export const simulateApiRlUiWorkspaceRunsList = async (
     {
       ...options,
       method: "GET",
+    },
+  );
+};
+
+export type simulateApiRlUiWorkspaceRunsDeleteCreateResponse200 = {
+  data: RlUiWorkspaceRunsDeleteResponseApi;
+  status: 200;
+};
+
+export type simulateApiRlUiWorkspaceRunsDeleteCreateResponse403 = {
+  data: ViewerReadOnlyErrorApi;
+  status: 403;
+};
+
+export type simulateApiRlUiWorkspaceRunsDeleteCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 403>;
+};
+
+export type simulateApiRlUiWorkspaceRunsDeleteCreateResponseSuccess =
+  simulateApiRlUiWorkspaceRunsDeleteCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiRlUiWorkspaceRunsDeleteCreateResponseError = (
+  | simulateApiRlUiWorkspaceRunsDeleteCreateResponse403
+  | simulateApiRlUiWorkspaceRunsDeleteCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type simulateApiRlUiWorkspaceRunsDeleteCreateResponse =
+  | simulateApiRlUiWorkspaceRunsDeleteCreateResponseSuccess
+  | simulateApiRlUiWorkspaceRunsDeleteCreateResponseError;
+
+export const getSimulateApiRlUiWorkspaceRunsDeleteCreateUrl = () => {
+  return `/simulate/api/rl-ui/workspace/runs/delete/`;
+};
+
+export const simulateApiRlUiWorkspaceRunsDeleteCreate = async (
+  rlUiWorkspaceRunsDeleteRequestApi: RlUiWorkspaceRunsDeleteRequestApi,
+  options?: RequestInit,
+): Promise<simulateApiRlUiWorkspaceRunsDeleteCreateResponse> => {
+  return apiMutator<simulateApiRlUiWorkspaceRunsDeleteCreateResponse>(
+    getSimulateApiRlUiWorkspaceRunsDeleteCreateUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(rlUiWorkspaceRunsDeleteRequestApi),
     },
   );
 };
@@ -135164,6 +135278,57 @@ export const simulateApiRlUiRunsRead = async (
     {
       ...options,
       method: "GET",
+    },
+  );
+};
+
+export type simulateApiRlUiRunsDeleteResponse204 = {
+  data: void;
+  status: 204;
+};
+
+export type simulateApiRlUiRunsDeleteResponse403 = {
+  data: ViewerReadOnlyErrorApi;
+  status: 403;
+};
+
+export type simulateApiRlUiRunsDeleteResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 204 | 403>;
+};
+
+export type simulateApiRlUiRunsDeleteResponseSuccess =
+  simulateApiRlUiRunsDeleteResponse204 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiRlUiRunsDeleteResponseError = (
+  | simulateApiRlUiRunsDeleteResponse403
+  | simulateApiRlUiRunsDeleteResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type simulateApiRlUiRunsDeleteResponse =
+  | simulateApiRlUiRunsDeleteResponseSuccess
+  | simulateApiRlUiRunsDeleteResponseError;
+
+export const getSimulateApiRlUiRunsDeleteUrl = (
+  environmentId: string,
+  runRef: string,
+) => {
+  return `/simulate/api/rl-ui/${environmentId}/runs/${runRef}/`;
+};
+
+export const simulateApiRlUiRunsDelete = async (
+  environmentId: string,
+  runRef: string,
+  options?: RequestInit,
+): Promise<simulateApiRlUiRunsDeleteResponse> => {
+  return apiMutator<simulateApiRlUiRunsDeleteResponse>(
+    getSimulateApiRlUiRunsDeleteUrl(environmentId, runRef),
+    {
+      ...options,
+      method: "DELETE",
     },
   );
 };
@@ -168562,7 +168727,8 @@ export const getTracerTopicsAlertsLevelListUrl = (
  * What an alert on the topic would judge if it was saved now: the
 measure as the hourly check reads it, on how many days and how far from
 its line it must be, or that the topic holds too few sessions to judge.
-Without a line, also the goal to start one from.
+For a count, and for a rate without a line, also the goal to start one
+from.
  */
 export const tracerTopicsAlertsLevelList = async (
   params: TracerTopicsAlertsLevelListParams,
@@ -176244,6 +176410,11 @@ export type tracerUserAlertsDuplicateResponse400 = {
   status: 400;
 };
 
+export type tracerUserAlertsDuplicateResponse402 = {
+  data: UserAlertMonitorEntitlementResponseApi;
+  status: 402;
+};
+
 export type tracerUserAlertsDuplicateResponse404 = {
   data: ApiErrorResponseApi;
   status: 404;
@@ -176256,7 +176427,7 @@ export type tracerUserAlertsDuplicateResponse500 = {
 
 export type tracerUserAlertsDuplicateResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 200 | 400 | 404 | 500>;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 402 | 404 | 500>;
 };
 
 export type tracerUserAlertsDuplicateResponseSuccess =
@@ -176265,6 +176436,7 @@ export type tracerUserAlertsDuplicateResponseSuccess =
   };
 export type tracerUserAlertsDuplicateResponseError = (
   | tracerUserAlertsDuplicateResponse400
+  | tracerUserAlertsDuplicateResponse402
   | tracerUserAlertsDuplicateResponse404
   | tracerUserAlertsDuplicateResponse500
   | tracerUserAlertsDuplicateResponseDefault

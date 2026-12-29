@@ -1,4 +1,5 @@
 import PropTypes from "prop-types";
+import { memo } from "react";
 import {
   Alert,
   Box,
@@ -522,7 +523,7 @@ EvalRow.propTypes = {
   stageType: PropTypes.string,
 };
 
-export default function LiveRunRightPane({
+function LiveRunRightPane({
   trial,
   evidence,
   stageType = null,
@@ -708,3 +709,5 @@ LiveRunRightPane.propTypes = {
   isError: PropTypes.bool,
   onRetry: PropTypes.func,
 };
+
+export default memo(LiveRunRightPane);

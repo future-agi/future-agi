@@ -454,6 +454,11 @@ export const landedOf = (env, step, { versions = false } = {}) => ({
   versions: Boolean(versions),
 });
 
+/**
+ * @param {import("./shell/workspaceShell.types").BuildStep | null | undefined} step
+ * @param {{ stopped?: boolean, reason?: string | null, landed?: Partial<ReturnType<typeof landedOf>> }} [options]
+ * @returns {import("./shell/workspaceShell.types").TabWaits}
+ */
 export function tabWaits(
   step,
   { stopped = false, reason = null, landed = {} } = {},

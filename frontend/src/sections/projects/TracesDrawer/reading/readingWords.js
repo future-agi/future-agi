@@ -100,12 +100,19 @@ export function nameOf(diagnosis, { ask = "", id = "", one = "session" } = {}) {
   );
 }
 
+// A line of code ("function draw(text) {") shows nothing on its own.
+const CODE =
+  /\)\s*\{|=>|[=(].*;\s*$|^\s*(?:function|def|class) \w+\s*[({:]|^\s*(?:const|let|var) \w+ ?=|^\s*import .+ from |^\s*#include|^\s*<\/?[a-z]|^\s*\{\s*["}]/;
+const isCode = (quote) => CODE.test(String(quote.text ?? ""));
+
 /** The quote that stands for a conversation in a list: the words that broke,
- * else the first; none where the reading found no failure. Nothing broke
- * there, by the newest word of a person, once that finds the reading wrong. */
+ * else the first; none where the reading found no failure. Words come before
+ * a line of code, also words of another reply. Nothing broke there, by the
+ * newest word of a person, once that finds the reading wrong. */
 export function quoteOf(diagnosis) {
   if (!isRead(diagnosis) || !diagnosis.failure_present) return null;
-  const quotes = diagnosis.quotes ?? [];
+  const words = (diagnosis.quotes ?? []).filter((quote) => !isCode(quote));
+  const quotes = words.length ? words : diagnosis.quotes ?? [];
   const broke = quotes.find((quote) => quote.broke);
   if (broke && isQuiet(diagnosis.verdict, diagnosis.broke_turn)) {
     return { ...broke, broke: false };

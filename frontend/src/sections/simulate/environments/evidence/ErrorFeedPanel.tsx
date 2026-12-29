@@ -20,12 +20,11 @@ import {
 import ContentSkeleton from "src/components/content-skeleton";
 import EmptyState from "src/components/empty-state";
 import ErrorState from "src/components/error-state";
-import FormSearchField from "src/components/FormSearchField/FormSearchField";
+import DebouncedSearchField from "src/components/FormSearchField/DebouncedSearchField";
 import Iconify from "src/components/iconify";
 import ListToolbar from "src/components/list-toolbar";
 import StatusBadge from "src/components/status-badge";
 import { CAPABILITY, useFeatureAllowed } from "src/hooks/useCapabilities";
-import { useDebounce } from "src/hooks/use-debounce";
 import { paths } from "src/routes/paths";
 import { fToNow } from "src/utils/format-time";
 import { useAgentDetail } from "src/api/agents/agentDetail";
@@ -233,7 +232,6 @@ export default function ErrorFeedPanel({
   const errorFeedFeature = useFeatureAllowed(CAPABILITY.ERROR_FEED);
   const agentId = env.testSubject?.id ?? null;
   const [search, setSearch] = useState("");
-  const debouncedSearch = useDebounce(search.trim(), 300) as string;
   const [severity, setSeverity] = useState("all");
   const [expanded, setExpanded] = useState<Set<string>>(() =>
     preselected?.clusterId ? new Set([preselected.clusterId]) : new Set(),
@@ -250,7 +248,7 @@ export default function ErrorFeedPanel({
   const canQuery =
     allowProductionScenarios && errorFeedFeature.allowed && Boolean(agentId);
   const issuesQuery = useErrorFeedEvidenceSources(env.id, {
-    search: debouncedSearch,
+    search,
     severity: severity === "all" ? "" : severity,
     enabled: canQuery,
   });
@@ -489,16 +487,13 @@ export default function ErrorFeedPanel({
           {ERROR_FEED_COPY.subtitle(project.name)}
         </Typography>
         <ListToolbar sx={{ flexWrap: "wrap", rowGap: 1 }}>
-          <FormSearchField
-            searchQuery={search}
-            onChange={(event: { target: { value: string } }) =>
-              setSearch(event.target.value)
-            }
-            placeholder={ERROR_FEED_COPY.search}
-            inputProps={{
-              "aria-label": ERROR_FEED_COPY.search,
-              maxLength: 200,
-            }}
+          {/* An error or the draft settings replace this field, so it starts
+              from the current search. */}
+          <DebouncedSearchField
+            label={ERROR_FEED_COPY.search}
+            initialText={search}
+            onSearch={(text) => setSearch(text.trim())}
+            maxLength={200}
             sx={{ flex: 1, minWidth: 220, maxWidth: 360 }}
           />
           <TextField
@@ -550,12 +545,12 @@ export default function ErrorFeedPanel({
             variant="no-results"
             icon="solar:bug-linear"
             title={
-              debouncedSearch || severity !== "all"
+              search || severity !== "all"
                 ? ERROR_FEED_COPY.noMatch
                 : ERROR_FEED_COPY.emptyTitle
             }
             description={
-              debouncedSearch || severity !== "all"
+              search || severity !== "all"
                 ? undefined
                 : ERROR_FEED_COPY.emptyBody(project.name)
             }

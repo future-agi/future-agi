@@ -696,6 +696,19 @@ def test_what_an_alert_would_judge_is_told_before_it_is_saved(
     assert early["judged"] is False
     assert early["judged_from"] == (began + timedelta(days=8)).isoformat()
 
+    # A count that is judged has a goal of the days it was judged on: here one
+    # day of 60, and 40 the day before.
+    long_ago = timezone.now() - timedelta(days=60)
+    monkeypatch.setattr(alerts, "traffic_began", lambda *args: long_ago)
+
+    def units_in(_project, _topic, _lens, window):
+        return 60 if window[1] > timezone.now() - timedelta(hours=1) else 40
+
+    monkeypatch.setattr(alerts, "unit_count", units_in)
+    judged_count = asked(kind="volume_below", threshold=50).json()["result"]
+    assert (judged_count["value"], judged_count["level"]["days"]) == (60, 1)
+    assert (judged_count["goal"], judged_count["behind"]) == (40, None)
+
     assert asked(kind="volume_below", threshold=0).status_code == 400
     assert asked(kind="new_topic").status_code == 400
     other = topic(observe_project, "Gone")
