@@ -454,9 +454,14 @@ export function TraceSkillsStrip({ query, onSelectSpan }) {
                     </Typography>
                   ))}
                 {row.loads != null && (
-                  <Typography variant="caption" color="text.secondary">
-                    {OBSERVE_SKILL_COPY.loadsCount(row.loads)}
-                  </Typography>
+                  <Tooltip
+                    describeChild
+                    title={OBSERVE_SKILL_COPY.repeatLoadsGrouped}
+                  >
+                    <Typography variant="caption" color="text.secondary">
+                      {OBSERVE_SKILL_COPY.loadsCount(row.loads)}
+                    </Typography>
+                  </Tooltip>
                 )}
                 {row.digestStatus && (
                   <Tooltip
