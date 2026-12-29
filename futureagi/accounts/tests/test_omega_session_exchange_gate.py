@@ -21,6 +21,9 @@ from rest_framework.test import APIClient
 from accounts import omega_admission
 from accounts.authentication import generate_encrypted_message
 from accounts.models.auth_token import (
+    OAUTH_GITHUB_ORIGIN,
+    OAUTH_GOOGLE_ORIGIN,
+    OAUTH_MICROSOFT_ORIGIN,
     PASSWORD_RESET_ORIGIN,
     SOS_ORIGIN,
     AuthToken,
@@ -318,7 +321,6 @@ class TestBrowserSession:
         )
         assert response.status_code == 401
         assert code_of(response) == "omega_reauthentication_required"
-
 
     def test_max_age_is_configurable(
         self, client, user, workspace, signer, rollout, monkeypatch
