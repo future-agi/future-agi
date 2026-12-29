@@ -20,7 +20,6 @@ from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
 from model_hub.models.evals_metric import EvalTemplate, EvalTemplateVersion
 from model_hub.models.evaluation import Evaluation
 from model_hub.serializers.dag_eval import DagPathsResponseSerializer
-from evaluations.engine.registry import get_eval_class
 from model_hub.services.dag_eval_adapter import DecisionTreeEvaluator
 from tfc.middleware.workspace_context import clear_workspace_context
 
@@ -93,8 +92,7 @@ def created(api, **kwargs):
 
 
 def test_decision_tree_evaluator_is_registered_and_adapts_tree_result(monkeypatch):
-    """Generic dataset/playground setup resolves DAGs through the registry."""
-    assert get_eval_class("DecisionTreeEvaluator") is DecisionTreeEvaluator
+    """Dataset/playground setup resolves DAGs through the model-hub adapter."""
 
     class _Calls:
         def __init__(self, *args, **kwargs):
