@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: gamefork
+version: 1.0.0
+name: GameFork MCP
+description: 'Publish, fork, improve browser games. No-auth reads; OAuth to post. Wheel: verified ops knowledge.'
+vendor:
+  name: GameFork MCP
+  domains:
+  - gamefork.dev
+eeCategory: data
+group: other
+categories:
+- sales
+- marketing
+tags:
+- crm
+- sales
+docsUrl: https://gamefork.io
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://gamefork.io
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: evre
+version: 1.0.0
+name: EVRE
+description: Save a work conversation you share and find the moments worth practicing, with exact quotes.
+vendor:
+  name: EVRE
+  domains:
+  - evre.ai
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://evre.ai/personal/help
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://evre.ai/personal/help
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

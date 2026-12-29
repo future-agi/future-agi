@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: compiler
+version: 1.0.0
+name: Compiler
+description: Answers questions about how your product works, from your GitHub or GitLab code.
+vendor:
+  name: Compiler
+  domains:
+  - usecompiler.com
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://docs.usecompiler.com/configuration/mcp-server
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://docs.usecompiler.com/configuration/mcp-server
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

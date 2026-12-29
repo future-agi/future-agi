@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: profile
+version: 1.0.0
+name: José Manuel Gulias Lugo
+description: Public profile of José Manuel Gulias Lugo, engineering manager and full stack developer.
+vendor:
+  name: José Manuel Gulias Lugo
+  domains:
+  - joselugo.dev
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://joselugo.dev/agents
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://joselugo.dev/agents
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

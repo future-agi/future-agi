@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: social-media-scheduler
+version: 1.0.0
+name: Postaluma
+description: Schedule social media posts to Bluesky, Mastodon and Telegram, and see how they did.
+vendor:
+  name: Postaluma
+  domains:
+  - postaluma.com
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://postaluma.com/docs/ai-assistants
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://postaluma.com/docs/ai-assistants
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: booking
+version: 1.0.0
+name: Boise Car Fix — book mobile mechanic in Boise
+description: 'Book mobile mechanic in Boise, ID: prices, service area by ZIP, free callback from a local pro.'
+vendor:
+  name: Boise Car Fix — book mobile mechanic in Boise
+  domains:
+  - boisecarfix.com
+eeCategory: communication
+group: other
+categories:
+- communication
+- productivity
+tags:
+- messaging
+- meetings
+docsUrl: https://boisecarfix.com/for-ai-assistants
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://boisecarfix.com/for-ai-assistants
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

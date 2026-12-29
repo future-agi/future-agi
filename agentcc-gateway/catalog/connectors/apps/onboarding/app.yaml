@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: onboarding
+version: 1.0.0
+name: Smarter Weather Developer Onboarding
+description: 'Onboard to Smarter Weather from your agent: plans, docs, sign-up, API keys, MCP config, billing.'
+vendor:
+  name: Smarter Weather Developer Onboarding
+  domains:
+  - smarterweather.com
+eeCategory: data
+group: other
+categories:
+- finance
+- data
+tags:
+- finance
+- payments
+docsUrl: https://developers.smarterweather.com/overview/
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://developers.smarterweather.com/overview/
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

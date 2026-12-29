@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: elc-trade
+version: 1.0.0
+name: Elc Trade
+description: Score a meetup topic, place a speaker on the right stage, price community reach. ELC data.
+vendor:
+  name: Elc Trade
+  domains:
+  - engineeringleaders.io
+eeCategory: data
+group: other
+categories:
+- data
+- analytics
+tags:
+- analytics
+- data
+docsUrl: https://www.engineeringleaders.io/agents/
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://www.engineeringleaders.io/agents/
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

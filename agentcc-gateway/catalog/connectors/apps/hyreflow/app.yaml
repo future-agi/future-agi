@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: hyreflow
+version: 1.0.0
+name: Hyreflow
+description: 'Recruitment automation: source, enrich, qualify and sequence candidates, push to your ATS.'
+vendor:
+  name: Hyreflow
+  domains:
+  - hyreflow.ai
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://hyreflow.ai/docs/mcp-setup
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://hyreflow.ai/docs/mcp-setup
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

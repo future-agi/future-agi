@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: askbeam
+version: 1.0.0
+name: Beam
+description: Find and ask your Beam workspace's agents from any MCP client, with a workspace API key.
+vendor:
+  name: Beam
+  domains:
+  - askbeam.io
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://askbeam.io/api
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://askbeam.io/api
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

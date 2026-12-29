@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: just-publish
+version: 1.0.0
+name: Just Publish
+description: Publish a static website (HTML, CSS, JS, images) to a live public URL straight from chat.
+vendor:
+  name: Just Publish
+  domains:
+  - justpublish.ai
+eeCategory: communication
+group: other
+categories:
+- communication
+- productivity
+tags:
+- messaging
+- meetings
+docsUrl: https://justpublish.ai
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://justpublish.ai
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

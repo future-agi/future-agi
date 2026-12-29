@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: memo-mcp
+version: 1.0.0
+name: Meeting.ai
+description: Let AI assistants record meetings and work with notes, transcripts, contacts, and Drive.
+vendor:
+  name: Meeting.ai
+  domains:
+  - meeting.ai
+eeCategory: communication
+group: other
+categories:
+- communication
+- productivity
+tags:
+- messaging
+- meetings
+docsUrl: https://meeting.ai/mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://meeting.ai/mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

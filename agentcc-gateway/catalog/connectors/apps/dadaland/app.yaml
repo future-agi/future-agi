@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: dadaland
+version: 1.0.0
+name: Dadaland
+description: 'Creative AI studio: run image, video and 3D models and your team''s Techniques, with a credit cap.'
+vendor:
+  name: Dadaland
+  domains:
+  - dadaland.ai
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://dadaland.ai/en/
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://dadaland.ai/en/
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

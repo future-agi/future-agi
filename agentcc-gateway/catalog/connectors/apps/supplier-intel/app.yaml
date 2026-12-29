@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: supplier-intel
+version: 1.0.0
+name: ForthSource Supplier Intel
+description: Search suppliers, audit OFAC/scam risk, calculate landed costs, compare quotes, and draft RFQs.
+vendor:
+  name: ForthSource Supplier Intel
+  domains:
+  - forthsource.io
+eeCategory: research
+group: other
+categories:
+- research
+- search
+tags:
+- search
+- research
+docsUrl: https://forthsource.io
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://forthsource.io
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

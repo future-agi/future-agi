@@ -1,0 +1,74 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://raw.githubusercontent.com/cohere-ai/cohere-developer-experience/main/cohere-openapi.yaml",
+    "sha256": "f33c011fe9a5522d709f7b1888d58058fa836b4e32667b55e749df3a4f093c6d"
+  },
+  "tools": [
+    {
+      "name": "list_models",
+      "title": "List Cohere models",
+      "description": "List available Cohere chat, embed, and rerank models.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/models"
+      },
+      "inputSchema": {
+        "type": "object",
+        "x-origin": "https://api.cohere.com",
+        "additionalProperties": false,
+        "properties": {
+          "page_size": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100,
+            "description": "Models per page."
+          }
+        }
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "rerank_documents",
+      "title": "Rerank documents",
+      "description": "Rerank candidate passages by semantic relevance to a query.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/rerank"
+      },
+      "inputSchema": {
+        "type": "object",
+        "x-origin": "https://api.cohere.com",
+        "additionalProperties": false,
+        "required": [
+          "body"
+        ],
+        "properties": {
+          "body": {
+            "type": "object",
+            "description": "Rerank request payload with model, query, and documents."
+          }
+        }
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

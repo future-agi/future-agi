@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: fantasma
+version: 1.0.0
+name: Fantasma
+description: 'Build and publish Ghost themes with your AI agent: pages, styles, patterns and previews.'
+vendor:
+  name: Fantasma
+  domains:
+  - fantasma.io
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://www.fantasma.io/mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://www.fantasma.io/mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

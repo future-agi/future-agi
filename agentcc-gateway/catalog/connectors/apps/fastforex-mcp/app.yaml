@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: fastforex-mcp
+version: 1.0.0
+name: fastFOREX API Currency, Gold & Metals MCP Server
+description: MCP Server for Real-time and Historical Currency, FX, Crypto, Gold and Metals Data.
+vendor:
+  name: fastFOREX API Currency, Gold & Metals MCP Server
+  domains:
+  - fastforex.io
+eeCategory: data
+group: other
+categories:
+- finance
+- data
+tags:
+- finance
+- payments
+docsUrl: https://fastforex.io
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://fastforex.io
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

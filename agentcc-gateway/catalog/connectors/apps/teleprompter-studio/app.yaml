@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: teleprompter-studio
+version: 1.0.0
+name: Teleprompter Studio
+description: Write, polish and time teleprompter scripts with your AI. Every change waits for your review.
+vendor:
+  name: Teleprompter Studio
+  domains:
+  - affirmdigitalproducts.com
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://teleprompterstudio.affirmdigitalproducts.com/ai/
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://teleprompterstudio.affirmdigitalproducts.com/ai/
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

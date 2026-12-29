@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: pdf-to-md
+version: 1.0.0
+name: PDF to Markdown
+description: 'Hosted MCP front door to the pdf2md API: checked PDF-to-Markdown requests, short-lived credential.'
+vendor:
+  name: PDF to Markdown
+  domains:
+  - dudko.dev
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://pdf2md.dudko.dev
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://pdf2md.dudko.dev
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

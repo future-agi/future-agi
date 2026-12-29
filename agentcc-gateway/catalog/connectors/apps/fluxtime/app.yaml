@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: fluxtime
+version: 1.0.0
+name: FluxTime
+description: Read and update your FluxTime goals, projects, tasks, events, reminders and journal time logs.
+vendor:
+  name: FluxTime
+  domains:
+  - fluxtime.io
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://www.fluxtime.io/docs/mcp/
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://www.fluxtime.io/docs/mcp/
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

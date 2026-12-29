@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: betterparts
+version: 1.0.0
+name: Betterparts
+description: Search, read and install 46 finished React and Tailwind CSS parts.
+vendor:
+  name: Betterparts
+  domains:
+  - betterparts.dev
+eeCategory: research
+group: other
+categories:
+- research
+- search
+tags:
+- search
+- research
+docsUrl: https://betterparts.dev/mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://betterparts.dev/mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

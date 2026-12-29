@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: crub
+version: 1.0.0
+name: Crub
+description: Identify plants, mushrooms and insects, and keep your garden’s records and jobs, from your AI.
+vendor:
+  name: Crub
+  domains:
+  - crub.ai
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://crub.ai
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://crub.ai
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

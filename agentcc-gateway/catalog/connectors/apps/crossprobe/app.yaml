@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: crossprobe
+version: 1.0.0
+name: Crossprobe
+description: 'Build KiCad PCBs from requirements: schematic, placed and routed board, ERC/DRC. Read and edit them.'
+vendor:
+  name: Crossprobe
+  domains:
+  - crossprobe.ai
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://crossprobe.ai/docs/mcp/
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://crossprobe.ai/docs/mcp/
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

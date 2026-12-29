@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: fetchrouter-mcp
+version: 1.0.0
+name: Fetch Router
+description: 'Verified web fetch for agents: detects blocks and empty JS pages, falls back, bills only on success.'
+vendor:
+  name: Fetch Router
+  domains:
+  - fetchrouter.dev
+eeCategory: data
+group: other
+categories:
+- data
+- analytics
+tags:
+- analytics
+- data
+docsUrl: https://fetchrouter.dev
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://fetchrouter.dev
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

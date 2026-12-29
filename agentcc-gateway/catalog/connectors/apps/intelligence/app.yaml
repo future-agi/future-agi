@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: intelligence
+version: 1.0.0
+name: MEV Intelligence
+description: Real-time Ethereum liquidation intelligence for AI agents and MEV bots.
+vendor:
+  name: MEV Intelligence
+  domains:
+  - advalorem.io
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://mev.advalorem.io
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://mev.advalorem.io
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

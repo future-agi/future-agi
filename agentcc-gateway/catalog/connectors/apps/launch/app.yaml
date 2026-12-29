@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: launch
+version: 1.0.0
+name: Mergeday
+description: Find developer tools, check what a tool’s homepage still needs, and draft its launch listing.
+vendor:
+  name: Mergeday
+  domains:
+  - mergeday.dev
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://mergeday.dev/launch-with-ai?via=dir-mcp-registry
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://mergeday.dev/launch-with-ai?via=dir-mcp-registry
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

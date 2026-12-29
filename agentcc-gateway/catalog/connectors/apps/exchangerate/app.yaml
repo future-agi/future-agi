@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: exchangerate
+version: 1.0.0
+name: exchangerate.dev
+description: Currency conversion, historical rates and indicative FX quotes with sources and timestamps.
+vendor:
+  name: exchangerate.dev
+  domains:
+  - exchangerate.dev
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://exchangerate.dev
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://exchangerate.dev
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: findyourcareer-jobs
+version: 1.0.0
+name: Find Your Career
+description: Search current job openings by role, country, remote and visa sponsorship; read full job details.
+vendor:
+  name: Find Your Career
+  domains:
+  - findyourcareer.io
+eeCategory: research
+group: other
+categories:
+- research
+- search
+tags:
+- search
+- research
+docsUrl: https://findyourcareer.io
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://findyourcareer.io
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

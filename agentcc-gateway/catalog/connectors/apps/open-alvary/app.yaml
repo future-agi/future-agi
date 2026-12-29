@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: open-alvary
+version: 1.0.0
+name: Open Alvary
+description: Search and verify African legislation, treaties, and case law with Open Alvary.
+vendor:
+  name: Open Alvary
+  domains:
+  - alvary.ai
+eeCategory: research
+group: other
+categories:
+- research
+- search
+tags:
+- search
+- research
+docsUrl: https://open.alvary.ai/connect
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://open.alvary.ai/connect
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: moneytools-transcripts
+version: 1.0.0
+name: MoneyTools Transcripts
+description: STT + SRT/VTT; 3-hour async jobs; dTelecom-compatible file API; x402 metered.005/min, no prepaid.
+vendor:
+  name: MoneyTools Transcripts
+  domains:
+  - moneytools.dev
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://speech.moneytools.dev/
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://speech.moneytools.dev/
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

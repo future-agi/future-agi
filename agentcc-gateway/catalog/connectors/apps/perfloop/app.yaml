@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: perfloop
+version: 1.0.0
+name: Perfloop
+description: 'Always-on performance engineering for your own code: proven pull requests, the merge stays yours.'
+vendor:
+  name: Perfloop
+  domains:
+  - perfloop.ai
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://perfloop.ai
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://perfloop.ai
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

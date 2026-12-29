@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: brightlanding
+version: 1.0.0
+name: BrightLanding
+description: 'AI visibility of a brand in ChatGPT, Gemini and Google: figures, full answers, sources and actions.'
+vendor:
+  name: BrightLanding
+  domains:
+  - brightlanding.io
+eeCategory: communication
+group: other
+categories:
+- communication
+- productivity
+tags:
+- messaging
+- meetings
+docsUrl: https://brightlanding.io/fr/produit/mcp-api/
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://brightlanding.io/fr/produit/mcp-api/
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

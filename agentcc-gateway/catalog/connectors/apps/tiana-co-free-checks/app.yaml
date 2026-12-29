@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: tiana-co-free-checks
+version: 1.0.0
+name: Tiana & Co. Seller Compliance
+description: Which certificate (CPC, GCC, FCC, FDA), what marketplaces ask, supplier blacklists, customs holds.
+vendor:
+  name: Tiana & Co. Seller Compliance
+  domains:
+  - tiana-co.com
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://www.tiana-co.com/for-ai
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://www.tiana-co.com/for-ai
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

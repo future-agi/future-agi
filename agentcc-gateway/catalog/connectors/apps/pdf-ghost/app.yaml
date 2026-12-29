@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: pdf-ghost
+version: 1.0.0
+name: PDF Ghost
+description: Make a marked copy of a PDF for each person, see who used their link, check whose copy a file is.
+vendor:
+  name: PDF Ghost
+  domains:
+  - pdfghost.com
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://pdfghost.com/docs/core-features/connected-apps
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://pdfghost.com/docs/core-features/connected-apps
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

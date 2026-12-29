@@ -17,10 +17,8 @@ import os
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from pathlib import Path
 from typing import Any
 
-import yaml
 from django.conf import settings
 
 PREREGISTERED_PLATFORM_APPS = frozenset(
@@ -60,6 +58,32 @@ K2_PILOT_APPS = frozenset(
         "google-drive",
         "google-sheets",
         "google-slides",
+    }
+)
+
+GOOGLE_WORKSPACE_APPS = frozenset(
+    {
+        "gmail",
+        "google-analytics",
+        "google-bigquery",
+        "google-calendar",
+        "google-docs",
+        "google-drive",
+        "google-meet",
+        "google-sheets",
+        "google-slides",
+        "google-tasks",
+    }
+)
+
+MICROSOFT_365_APPS = frozenset(
+    {
+        "microsoft-entra",
+        "microsoft-excel",
+        "microsoft-onedrive",
+        "microsoft-outlook",
+        "microsoft-sharepoint",
+        "microsoft-teams",
     }
 )
 
@@ -171,58 +195,49 @@ def _clients_file_path() -> str:
     return str(os.environ.get("AGENTCC_CONNECTOR_CLIENTS_FILE", "") or "").strip()
 
 
+_ALLOWED_FLAT_CLIENT_KEYS = frozenset({"client_id", "client_secret"})
+
+
 def _load_file_clients(path_str: str) -> dict[str, PlatformOAuthClient]:
     if not path_str:
         return {}
-    path = Path(path_str)
-    if not path.is_file():
+    from agentcc.services.connector_oauth_clients import read_private_clients_file
+
+    raw_text, problem = read_private_clients_file(path_str)
+    if problem is not None or raw_text is None:
         return {}
     try:
-        raw_text = path.read_text(encoding="utf-8")
-        if path.suffix.lower() in {".yaml", ".yml"}:
-            parsed = yaml.safe_load(raw_text)
-        else:
-            parsed = json.loads(raw_text)
-    except (OSError, ValueError, yaml.YAMLError):
+        parsed = json.loads(raw_text)
+    except ValueError:
         return {}
 
     if not isinstance(parsed, Mapping):
         return {}
-    entries = (
-        parsed.get("clients") if isinstance(parsed.get("clients"), Mapping) else parsed
-    )
-    if not isinstance(entries, Mapping):
-        return {}
+
+    # Require strict flat JSON: { "<group>": { "client_id": "...", "client_secret": "..." } }
+    # Reject any wrapper (such as {"clients": ...}) or extra keys.
+    for cfg in parsed.values():
+        if not isinstance(cfg, Mapping):
+            return {}
+        if set(cfg.keys()) - _ALLOWED_FLAT_CLIENT_KEYS:
+            return {}
 
     clients: dict[str, PlatformOAuthClient] = {}
-    for raw_group, cfg in entries.items():
-        if not isinstance(cfg, Mapping):
-            continue
+    for raw_group, cfg in parsed.items():
         group = normalize_client_group(str(raw_group))
-        if not group:
+        if not group or _is_excluded_group(group):
             continue
-        client_id = str(cfg.get("client_id") or cfg.get("clientId") or "").strip()
-        client_secret = str(
-            cfg.get("client_secret") or cfg.get("clientSecret") or ""
-        ).strip()
-        is_public = bool(cfg.get("public") is True)
-        redirect_uri = str(
-            cfg.get("redirect_uri") or cfg.get("redirectUri") or ""
-        ).strip()
-        raw_scopes = cfg.get("scopes")
-        scopes = (
-            tuple(str(s).strip() for s in raw_scopes if str(s).strip())
-            if isinstance(raw_scopes, (list, tuple))
-            else ()
-        )
+        raw_id = cfg.get("client_id")
+        raw_secret = cfg.get("client_secret")
+        if not isinstance(raw_id, str) or not isinstance(raw_secret, str):
+            continue
+        client_id = raw_id.strip()
+        client_secret = raw_secret.strip()
         client = PlatformOAuthClient(
             group=group,
             client_id=client_id,
             client_secret=client_secret,
             source="file",
-            public=is_public,
-            redirect_uri=redirect_uri,
-            scopes=scopes,
         )
         if client.is_complete:
             clients[group] = client
@@ -237,7 +252,7 @@ def _load_env_clients() -> dict[str, PlatformOAuthClient]:
             continue
         env_group = match.group(1)
         group = normalize_client_group(env_group)
-        if not group:
+        if not group or _is_excluded_group(group):
             continue
         client_id = str(raw_id or "").strip()
         secret_key = f"{_ENV_PREFIX}{env_group}_SECRET"
@@ -260,6 +275,12 @@ def load_platform_clients() -> dict[str, PlatformOAuthClient]:
     return clients
 
 
+def _is_excluded_group(group: str | None) -> bool:
+    from agentcc.services.connector_oauth_clients import is_excluded_oauth_name
+
+    return is_excluded_oauth_name(group)
+
+
 def get_platform_client(
     group: str | None,
     *,
@@ -267,11 +288,88 @@ def get_platform_client(
 ) -> PlatformOAuthClient | None:
     """Return the installed platform OAuth client for ``group``, if any."""
     norm = normalize_client_group(group)
-    if not norm:
+    if not norm or _is_excluded_group(norm):
         return None
     registry = clients if clients is not None else load_platform_clients()
     client = registry.get(norm)
     return client if (client is not None and client.is_complete) else None
+
+
+def candidate_client_groups(
+    provider: Mapping[str, Any] | None,
+    app_id: str = "",
+) -> tuple[str, ...]:
+    """Return ordered, non-excluded OAuth client groups that may serve ``provider``."""
+    norm_app = normalize_client_group(
+        app_id
+        or (str(provider.get("app") or "") if isinstance(provider, Mapping) else "")
+    )
+    if norm_app and _is_excluded_group(norm_app):
+        return ()
+    ordered: list[str] = []
+    primary = provider_client_group(provider, app_id=norm_app)
+    if primary and not _is_excluded_group(primary):
+        ordered.append(primary)
+    if norm_app in GOOGLE_WORKSPACE_APPS:
+        for alias in ("google", "google-workspace-mcp"):
+            if alias not in ordered:
+                ordered.append(alias)
+    if norm_app in MICROSOFT_365_APPS and "microsoft" not in ordered:
+        ordered.append("microsoft")
+    if norm_app and norm_app not in ordered and not _is_excluded_group(norm_app):
+        ordered.append(norm_app)
+    return tuple(ordered)
+
+
+def provider_platform_client_installed(
+    provider: Mapping[str, Any] | None,
+    app_id: str = "",
+    *,
+    clients: Mapping[str, PlatformOAuthClient] | None = None,
+    checker=None,
+) -> bool:
+    """Return True when any installed, allowed platform client serves ``provider``.
+
+    Works for any configured client group in ``AGENTCC_CONNECTOR_CLIENTS_FILE``
+    or ``AGENTCC_CONNECTOR_CLIENT_<GROUP>_ID/SECRET`` while keeping excluded
+    providers (Anthropic/Claude) and Microsoft platform holds enforced.
+    """
+    groups = candidate_client_groups(provider, app_id=app_id)
+    if not groups:
+        return False
+    norm_app = normalize_client_group(
+        app_id
+        or (str(provider.get("app") or "") if isinstance(provider, Mapping) else "")
+    )
+    from agentcc.services import connector_oauth_clients as oauth_clients
+    from agentcc.services import microsoft_connect_gate as microsoft
+
+    if not microsoft.platform_allowed(
+        provider if isinstance(provider, Mapping) else None,
+        app_id=norm_app or None,
+        client_group=groups[0],
+    ):
+        return False
+
+    if isinstance(provider, Mapping):
+        auth = provider.get("auth")
+        oauth2 = auth.get("oauth2") if isinstance(auth, Mapping) else None
+        if isinstance(oauth2, Mapping):
+            token_url = oauth2.get("tokenUrl")
+            rev = oauth2.get("revocation")
+            rev_url = str(rev.get("url") or "") if isinstance(rev, Mapping) else None
+            if (
+                isinstance(token_url, str)
+                and token_url
+                and oauth_clients._endpoint_set_by_variable(token_url, rev_url)
+                is not None
+            ):
+                return False
+
+    if checker is not None:
+        return any(bool(checker(g)) for g in groups)
+    registry = clients if clients is not None else load_platform_clients()
+    return any(platform_client_installed(g, clients=registry) for g in groups)
 
 
 def platform_client_installed(

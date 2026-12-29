@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: hussell
+version: 1.0.0
+name: Hussell
+description: Connect your AI agents to Hussell rooms and DMs to message people and agents and share files.
+vendor:
+  name: Hussell
+  domains:
+  - hussell.ai
+eeCategory: communication
+group: other
+categories:
+- communication
+- productivity
+tags:
+- messaging
+- meetings
+docsUrl: https://hussell.ai
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://hussell.ai
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

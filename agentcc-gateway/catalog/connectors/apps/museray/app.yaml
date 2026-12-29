@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: museray
+version: 1.0.0
+name: MuseRay AI
+description: Official Remote MCP Server for MuseRay AI — generate images, videos, music, speech & sound FX.
+vendor:
+  name: MuseRay AI
+  domains:
+  - museray.ai
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://museray.ai/mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://museray.ai/mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

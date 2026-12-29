@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: relaydesk
+version: 1.0.0
+name: Follow Up Boss Connector by Relaydesk
+description: 'Run Follow Up Boss from AI chat: ask about leads, get summaries, write notes and tasks back.'
+vendor:
+  name: Follow Up Boss Connector by Relaydesk
+  domains:
+  - getrelaydesk.io
+eeCategory: data
+group: other
+categories:
+- sales
+- marketing
+tags:
+- crm
+- sales
+docsUrl: https://getrelaydesk.io
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://getrelaydesk.io
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

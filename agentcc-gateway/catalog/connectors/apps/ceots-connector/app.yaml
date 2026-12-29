@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: ceots-connector
+version: 1.0.0
+name: CEOToolSuite
+description: Your CEOToolSuite websites, apps, forms, stores, contacts, calendar, bookings and notes.
+vendor:
+  name: CEOToolSuite
+  domains:
+  - ceots.io
+eeCategory: communication
+group: other
+categories:
+- communication
+- productivity
+tags:
+- messaging
+- meetings
+docsUrl: https://ceotoolsuite.net/connect
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://ceotoolsuite.net/connect
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

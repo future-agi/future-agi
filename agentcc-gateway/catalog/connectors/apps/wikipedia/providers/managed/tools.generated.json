@@ -1,0 +1,75 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://api.apis.guru/v2/specs/wikimedia.org/1.0.0/swagger.json",
+    "sha256": "1cf742858d8d483ddc57f63ba628c983acfa5a9883421a23cd1b449cfa3991bc"
+  },
+  "tools": [
+    {
+      "name": "get_page_summary",
+      "title": "Get Wikipedia summary",
+      "description": "Retrieve the summary extract and metadata for a Wikipedia article title.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/rest_v1/page/summary/{title}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "x-origin": "https://en.wikipedia.org",
+        "additionalProperties": false,
+        "required": [
+          "title"
+        ],
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "URL-encoded article title."
+          }
+        }
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_related_pages",
+      "title": "Get related pages",
+      "description": "Retrieve Wikipedia articles related to a given page title.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/rest_v1/page/related/{title}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "x-origin": "https://en.wikipedia.org",
+        "additionalProperties": false,
+        "required": [
+          "title"
+        ],
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "URL-encoded article title."
+          }
+        }
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: gpshook
+version: 1.0.0
+name: Gpshook
+description: Zero-retention GPS/telematics protocol decoder, geofence evaluator, and webhook router.
+vendor:
+  name: Gpshook
+  domains:
+  - gpshook.dev
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://gpshook.dev
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://gpshook.dev
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude
