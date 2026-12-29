@@ -390,17 +390,16 @@ export function useAddRunTestEval() {
       axios.post(endpoints.runTests.addEvals(runTestId), {
         evaluations_config: [body],
       }),
-    onSuccess: (_data, { runTestId, envId }) =>
-      Promise.all([
-        queryClient.invalidateQueries({
-          queryKey: environmentRunTestKey(runTestId),
-        }),
-        queryClient.invalidateQueries({
-          queryKey: envId
-            ? harnessEnvironmentKey(envId)
-            : ["harness-environment"],
-        }),
-      ]),
+    onSuccess: (_data, { runTestId, envId }) => {
+      queryClient.invalidateQueries({
+        queryKey: environmentRunTestKey(runTestId),
+      });
+      queryClient.invalidateQueries({
+        queryKey: envId
+          ? harnessEnvironmentKey(envId)
+          : ["harness-environment"],
+      });
+    },
   });
 }
 

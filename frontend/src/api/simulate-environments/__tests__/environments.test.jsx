@@ -1015,6 +1015,33 @@ describe("useAddRunTestEval", () => {
     ).toBe(true);
   });
 
+  it("does not block mutateAsync on background refetch promises", async () => {
+    const axios = (await import("src/utils/axios")).default;
+    axios.post.mockResolvedValue({ data: {} });
+    const { queryClient, Wrapper } = makeWrapper();
+    vi.spyOn(queryClient, "invalidateQueries").mockReturnValue(
+      new Promise(() => {}),
+    );
+    const { result } = renderHook(() => useAddRunTestEval(), {
+      wrapper: Wrapper,
+    });
+    const settled = await Promise.race([
+      result.current
+        .mutateAsync({
+          envId: "env-1",
+          runTestId: "rt-1",
+          body: {
+            template_id: "t1",
+            name: "mine",
+            mapping: { output: "call.transcript" },
+          },
+        })
+        .then(() => "resolved"),
+      new Promise((resolve) => setTimeout(() => resolve("blocked"), 50)),
+    ]);
+    expect(settled).toBe("resolved");
+  });
+
   it("suppresses the global error toast so the drawer's own refusal message is the only one shown", async () => {
     const axios = (await import("src/utils/axios")).default;
     axios.post.mockRejectedValueOnce({ detail: "already exists" });
