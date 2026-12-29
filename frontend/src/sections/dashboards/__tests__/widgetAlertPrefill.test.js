@@ -7,6 +7,8 @@ import {
   mapWidgetMetricToAlertPrefill,
 } from "../widgetAlertPrefill";
 
+const EVAL_ID = "55555555-5555-4555-8555-555555555555";
+
 describe("widgetAlertPrefill", () => {
   it("gates SQL widgets out of alert creation", () => {
     expect(canCreateAlertFromWidget(null)).toBe(false);
@@ -79,7 +81,7 @@ describe("widgetAlertPrefill", () => {
 
     expect(
       mapWidgetMetricToAlertPrefill({
-        id: "eval-1",
+        id: EVAL_ID,
         name: "Tone Check",
         display_name: "Tone Check",
         type: "eval_metric",
@@ -87,8 +89,33 @@ describe("widgetAlertPrefill", () => {
       }),
     ).toEqual({
       metricType: "evaluation_metrics",
-      metric: "Tone Check",
+      metric: EVAL_ID,
       notices: [],
+    });
+
+    expect(
+      mapWidgetMetricToAlertPrefill({
+        name: "Tone Check",
+        display_name: "Tone Check",
+        type: "eval_metric",
+      }),
+    ).toEqual({
+      metricType: "evaluation_metrics",
+      metric: "",
+      notices: [expect.stringMatching(/could not be carried over/)],
+    });
+
+    expect(
+      mapWidgetMetricToAlertPrefill({
+        id: "m0",
+        name: "Tone Check",
+        display_name: "Tone Check",
+        type: "eval_metric",
+      }),
+    ).toEqual({
+      metricType: "evaluation_metrics",
+      metric: "",
+      notices: [expect.stringMatching(/could not be carried over/)],
     });
 
     expect(
@@ -246,5 +273,28 @@ describe("widgetAlertPrefill", () => {
         expect.stringMatching(/Filter not carried over: Model/),
       ]),
     );
+  });
+
+  it("carries an eval widget's id, not its label, into the alert URL", () => {
+    const url = buildWidgetAlertCreateUrl({
+      id: "w-2",
+      name: "Toxicity",
+      query_config: {
+        project_ids: ["proj-9"],
+        metrics: [
+          {
+            id: EVAL_ID,
+            name: "toxicity_23_Dec_2026",
+            display_name: "toxicity_23_Dec_2026",
+            type: "eval_metric",
+          },
+        ],
+      },
+    });
+
+    const parsed = new URL(url, "https://app.example.com");
+    expect(parsed.searchParams.get("metric_type")).toBe("evaluation_metrics");
+    expect(parsed.searchParams.get("metric")).toBe(EVAL_ID);
+    expect(parsed.searchParams.get("prefill_notice")).toBeNull();
   });
 });

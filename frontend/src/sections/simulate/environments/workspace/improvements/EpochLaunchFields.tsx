@@ -21,13 +21,15 @@ export default function EpochLaunchFields({
   defaults: LaunchDefaults;
   form: LaunchForm;
 }) {
-  const f = form.fields;
+  const { values, setValue } = form;
   return (
     <Box sx={sheetSx} data-testid="epoch-launch-form">
       <MayChangeRow
         surfaces={defaults.surfaces}
-        value={f.surfaces}
-        onChange={(next) => f.setSurfaces(next as typeof f.surfaces)}
+        value={values.surfaces}
+        onChange={(next) =>
+          setValue("surfaces", next as typeof values.surfaces)
+        }
         modelMode="locked"
       />
       <LaunchLimits
@@ -35,16 +37,16 @@ export default function EpochLaunchFields({
         modelsNote={MODELS_NOTE}
         models={[]}
         onModels={() => {}}
-        latencyMargin={f.latencyMargin}
-        onLatencyMargin={f.setLatencyMargin}
-        costMargin={f.costMargin}
-        onCostMargin={f.setCostMargin}
-        costLimit={f.costLimit}
-        onCostLimit={f.setCostLimit}
-        budget={f.budget}
-        onBudget={f.setBudget}
-        minutes={f.minutes}
-        onMinutes={f.setMinutes}
+        latencyMargin={values.latencyMargin}
+        onLatencyMargin={(next) => setValue("latencyMargin", next)}
+        costMargin={values.costMargin}
+        onCostMargin={(next) => setValue("costMargin", next)}
+        costLimit={values.costLimit}
+        onCostLimit={(next) => setValue("costLimit", next)}
+        budget={values.budget}
+        onBudget={(next) => setValue("budget", next)}
+        minutes={values.minutes}
+        onMinutes={(next) => setValue("minutes", next)}
         minutesFromSuite
       />
     </Box>

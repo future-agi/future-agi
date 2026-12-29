@@ -610,6 +610,23 @@ class ScoreWhereSerializer(serializers.Serializer):
         allow_null=True,
         help_text="What stands out most, where anything does.",
     )
+    traces = serializers.IntegerField(
+        required=False, help_text="How many scored traces were sorted."
+    )
+    scored_traces = serializers.IntegerField(
+        required=False,
+        help_text="How many the range holds. More than ``traces`` where there "
+        "are too many to read: the newest are sorted then.",
+    )
+    counted_from = serializers.DateTimeField(
+        required=False,
+        help_text="Since when the sorted ones were scored, where those are not all.",
+    )
+    before_left_out = serializers.BooleanField(
+        required=False,
+        help_text="Whether the period before is not compared because both "
+        "together are too many to read.",
+    )
 
 
 class ScoreWrittenPageSerializer(serializers.Serializer):

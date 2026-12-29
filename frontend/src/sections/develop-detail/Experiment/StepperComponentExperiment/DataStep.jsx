@@ -32,6 +32,7 @@ import { useDatasetKind } from "src/sections/common/Datasets/datasetKind";
 import VariableMappingTable from "../VariableMappingTable";
 import ReadsOnSampleTable from "./ReadsOnSampleTable";
 import SampleSetting from "./SampleSetting";
+import { scopeText } from "src/sections/common/Runs/runLedger";
 import { SAMPLE_FIXED_TEXT } from "../editRunSettings";
 import {
   isRunPromptColumn,
@@ -191,6 +192,7 @@ const EnhancedDataStep = ({
     splits,
     exampleCount,
     rowsInScope,
+    rowsExpected,
     rows,
     sampleRow,
     sampleRowLabel,
@@ -346,9 +348,12 @@ const EnhancedDataStep = ({
     ? `Runs on ${plural(rowIds.length, "selected row")}${versionsAvailable && selectedVersion ? ` · v${selectedVersion.number}` : ""}`
     : exampleCount == null
       ? "Counting examples…"
-      : chosenSplits.length
-        ? `${plural(exampleCount, "example")} (${chosenSplits.map((s) => s.name).join(" ∪ ")})`
-        : `${plural(exampleCount, "example")} (all rows)`;
+      : scopeText({
+          count: exampleCount,
+          inScope: rowsInScope,
+          splits: chosenSplits.map((s) => s.name),
+          expected: chosenSplits.length ? null : rowsExpected,
+        });
 
   const versionItem = (v) => (
     <MenuItem key={v.id} value={v.id} dense sx={{ gap: 1 }}>

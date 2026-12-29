@@ -31,7 +31,7 @@ import {
   roleOf,
   sparkModel,
 } from "../whatChanged";
-import { windowText } from "../whyApi";
+import { deltaTip, questionOf, windowText } from "../whyApi";
 import { PROMPT_EVENT, explanation } from "./whyFixtures";
 
 const PATH = "/tracer/why/events/";
@@ -965,6 +965,22 @@ describe("cardDelta", () => {
       },
     });
     expect(cardDelta(half)).toMatchObject({ value: "61%", change: "↓31" });
+    // 75.16% to 70.03% is written "75.2%" and "70.0%".
+    const small = explanation({
+      result: {
+        change: {
+          ...base.change,
+          onset: { ...base.change.onset, delta: -5.13 },
+          segments: [
+            { ...base.change.segments[0], mean: 75.16 },
+            ...base.change.segments.slice(1),
+          ],
+        },
+      },
+    });
+    expect(cardDelta(small)).toMatchObject({ value: "70.0%", change: "↓5.2" });
+    expect(deltaTip(small)).toMatch(/^75\.2% → 70\.0% · /);
+    expect(questionOf(small)).toMatch(/ from 75\.2% to 70\.0%\?$/);
   });
 
   it("uses the metric's unit for other numbers", () => {

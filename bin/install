@@ -1049,6 +1049,35 @@ if [[ -n "${COMPOSE_FILE:-}" ]]; then
 fi
 [[ -f "$COMPOSE_PATH" ]] || die "$COMPOSE_PATH missing — are you running this from a complete checkout?"
 
+# ---------------- image tags of a source build ----------------
+# They reach the notice and the check of the stack through the environment: a
+# compose file of the operator can name an image, a project or a telemetry
+# setting with them (name: ${FUTURE_AGI_VERSION:-futureagi}), so what is read
+# before the build is the configuration the stack will start with. They are
+# written to .env only once the build has succeeded, so a failed build or an
+# interrupt (Ctrl-C at the account prompt) leaves .env's tags as they were. A
+# tag the shell already exports wins, as it does for Compose.
+SOURCE_TAG_KEYS=()
+if (( FROM_SOURCE == 1 )); then
+  SOURCE_TAG_KEYS=(FUTURE_AGI_VERSION CODE_EXECUTOR_VERSION)
+  if (( DISTRIBUTED == 1 )); then
+    # The distributed stack tags these images separately.
+    SOURCE_TAG_KEYS+=(FRONTEND_VERSION AGENTCC_GATEWAY_VERSION FI_COLLECTOR_VERSION)
+  fi
+fi
+
+# Runs COMMAND with each source tag exported as `local`, unless the shell
+# exports it already; the exports end when COMMAND returns.
+with_source_tags() { # COMMAND...
+  local key
+  if (( ${#SOURCE_TAG_KEYS[@]} > 0 )); then
+    for key in "${SOURCE_TAG_KEYS[@]}"; do
+      if ! _env_exported "$key"; then local -x "$key=local"; fi
+    done
+  fi
+  "$@"
+}
+
 # ---------------- the configuration Compose will use ----------------
 # Rendered as the final `up` will see it: this directory, the shell and .env,
 # and the stack chosen above (COMPOSE_FILE from the shell when it is set
@@ -1058,7 +1087,7 @@ fi
 # checked, so a pending wipe stops here.
 render_compose_file=""
 if [[ -z "${COMPOSE_FILE+set}" ]]; then render_compose_file="$new_compose_setting"; fi
-if compose_state_render "$render_compose_file"; then
+if with_source_tags compose_state_render "$render_compose_file"; then
   if [[ "$COMPOSE_RENDER_PROJECT" != "$project_name" ]]; then
     die "Docker Compose would run this install as project ${COMPOSE_RENDER_PROJECT}, but the installer checked project ${project_name} for existing volumes and secrets (COMPOSE_PROJECT_NAME from your shell or .env, else futureagi). Nothing was wiped and no secrets were written. Set COMPOSE_PROJECT_NAME in .env to the project you mean (a name: in a compose override also renames it), then re-run $(install_retry_command)"
   fi
@@ -1129,35 +1158,6 @@ fi
 step "Checking host ports"
 check_host_ports "$DISTRIBUTED" "$project_name" "$NON_INTERACTIVE" \
   "${new_profiles_setting:-$(env_value COMPOSE_PROFILES "")}"
-
-# ---------------- image tags of a source build ----------------
-# They reach the notice and the check of the stack through the environment: a
-# compose file of the operator can name an image, a project or a telemetry
-# setting with them (name: ${FUTURE_AGI_VERSION:-futureagi}), so what is read
-# before the build is the configuration the stack will start with. They are
-# written to .env only once the build has succeeded, so a failed build or an
-# interrupt (Ctrl-C at the account prompt) leaves .env's tags as they were. A
-# tag the shell already exports wins, as it does for Compose.
-SOURCE_TAG_KEYS=()
-if (( FROM_SOURCE == 1 )); then
-  SOURCE_TAG_KEYS=(FUTURE_AGI_VERSION CODE_EXECUTOR_VERSION)
-  if (( DISTRIBUTED == 1 )); then
-    # The distributed stack tags these images separately.
-    SOURCE_TAG_KEYS+=(FRONTEND_VERSION AGENTCC_GATEWAY_VERSION FI_COLLECTOR_VERSION)
-  fi
-fi
-
-# Runs COMMAND with each source tag exported as `local`, unless the shell
-# exports it already; the exports end when COMMAND returns.
-with_source_tags() { # COMMAND...
-  local key
-  if (( ${#SOURCE_TAG_KEYS[@]} > 0 )); then
-    for key in "${SOURCE_TAG_KEYS[@]}"; do
-      if ! _env_exported "$key"; then local -x "$key=local"; fi
-    done
-  fi
-  "$@"
-}
 
 if [[ "$NO_UP" -eq 1 ]]; then
   omega_catch_signals

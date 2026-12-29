@@ -739,10 +739,10 @@ describe("rowChip", () => {
 
 describe("truthNote", () => {
   it("says a saved change still holds, or the day it recovered", () => {
-    expect(truthNote(row())).toMatchObject({
-      key: "still_true",
-      text: "Still true",
-    });
+    const checked = row({ truth_checked_at: "2026-12-04T06:00:00+00:00" });
+    expect(
+      truthNote(checked, Date.parse("2026-12-05T10:00:00Z")),
+    ).toMatchObject({ key: "still_true", text: "Still true on Dec 4" });
     expect(
       truthNote(
         row({
@@ -753,10 +753,28 @@ describe("truthNote", () => {
     ).toMatchObject({ key: "recovered", text: "Recovered on Dec 3" });
   });
 
+  it("does not say a change still holds when nothing newer showed it", () => {
+    const now = Date.parse("2027-01-10T10:00:00Z");
+    // Checked only as it was saved, or never.
+    const saved = row({ truth_checked_at: row().snapshot_at });
+    expect(truthNote(saved, Date.parse("2026-12-02T01:00:00Z"))).toBeNull();
+    expect(truthNote(row(), now)).toBeNull();
+    // The checks ended 30 days after it was saved.
+    const old = row({ truth_checked_at: "2027-01-01T00:00:00+00:00" });
+    expect(truthNote(old, now)).toBeNull();
+  });
+
   it("says nothing when unknown, or for noise", () => {
-    expect(truthNote(row({ truth_status: "unknown" }))).toBeNull();
-    expect(truthNote(row({ truth_status: null }))).toBeNull();
-    expect(truthNote(row({ family: "noise" }))).toBeNull();
+    const now = Date.parse("2026-12-05T10:00:00Z");
+    const checked = (fields) =>
+      truthNote(
+        row({ truth_checked_at: "2026-12-04T06:00:00+00:00", ...fields }),
+        now,
+      );
+    expect(checked()).not.toBeNull();
+    expect(checked({ truth_status: "unknown" })).toBeNull();
+    expect(checked({ truth_status: null })).toBeNull();
+    expect(checked({ family: "noise" })).toBeNull();
     expect(truthNote(null)).toBeNull();
   });
 });

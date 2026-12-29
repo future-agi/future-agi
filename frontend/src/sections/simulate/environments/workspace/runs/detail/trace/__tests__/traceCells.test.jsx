@@ -4,7 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { render as renderWithTheme } from "src/utils/test-utils";
 
 import { CellSkeleton, Field, Score, UnscoredEval } from "../traceCells";
-import { SUB_GOAL_VERDICT } from "../subGoalTooltip.constants";
+import { SUB_GOAL_VERDICT } from "src/api/simulate-environments/subGoals";
 import { callRowOutcome } from "../traceTable.constants";
 
 describe("Field (persona cell attribute)", () => {

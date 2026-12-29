@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import secrets
 import time
+from typing import Any
 from uuid import uuid4
 
 import mcp.server.transport_security as _transport_security
@@ -201,8 +202,31 @@ class _OptionalSecretRevocationHandler(RevocationHandler):
         return await super().handle(request)
 
 
+class _RevocationView:
+    """The provider as /revoke sees it.
+
+    An access token that no longer signs in, because it expired or its cached
+    record is gone, still names the grant the client asks to end. So does a refresh
+    token that /token refuses.
+    """
+
+    def __init__(self, provider):
+        self._provider = provider
+
+    async def load_access_token(self, token):
+        return await self._provider.load_access_token_to_revoke(token)
+
+    async def load_refresh_token(self, client, refresh_token):
+        return await self._provider.load_refresh_token_to_revoke(client, refresh_token)
+
+    async def revoke_token(self, token):
+        await self._provider.revoke_token(token)
+
+
 def revocation_route(provider):
-    handler = _OptionalSecretRevocationHandler(provider, ClientAuthenticator(provider))
+    # Any: the handler calls only the three methods above.
+    view: Any = _RevocationView(provider)
+    handler = _OptionalSecretRevocationHandler(view, ClientAuthenticator(provider))
     return Route(
         "/revoke", endpoint=_wrap_endpoint(handler.handle), methods=["POST", "OPTIONS"]
     )

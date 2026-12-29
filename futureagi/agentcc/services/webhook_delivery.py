@@ -12,6 +12,7 @@ from concurrent.futures import (
 )
 from contextlib import suppress
 from datetime import timedelta
+from functools import partial
 from typing import Any
 from urllib.parse import urljoin
 
@@ -26,6 +27,7 @@ from django.utils import timezone
 from agentcc.models.webhook import AgentccWebhook, AgentccWebhookEvent
 from agentcc.services.url_safety import (
     WEBHOOK_PRIVATE_URL_ERROR,
+    WEBHOOK_UNRESOLVABLE_URL_ERROR,
     build_ssrf_safe_session,
     ensure_public_http_url,
     look_up_before_deadline,
@@ -107,6 +109,8 @@ def fixed_webhook_error(exc: Exception) -> str:
     Never returns raw exception text, which can echo the target URL, query
     string, credentials, or upstream response details.
     """
+    if str(exc) == WEBHOOK_UNRESOLVABLE_URL_ERROR:
+        return WEBHOOK_UNRESOLVABLE_URL_ERROR
     if isinstance(exc, (http_requests.Timeout, TimeoutError)):
         return REQUEST_TIMEOUT_ERROR
     if isinstance(exc, http_requests.exceptions.SSLError):
@@ -119,7 +123,7 @@ def fixed_webhook_error(exc: Exception) -> str:
         return "webhook_request_error"
     if isinstance(exc, ValueError):
         if str(exc) == WEBHOOK_PRIVATE_URL_ERROR:
-            return WEBHOOK_PRIVATE_URL_ERROR
+            return str(exc)
         return "webhook_url_rejected"
     return "webhook_delivery_error"
 
@@ -247,9 +251,18 @@ def _post(url, body, headers):
     turn it into a GET without a body, which would look delivered."""
     deadline = time.monotonic() + TOTAL_POST_SECONDS
     look_up_before_deadline(
-        ensure_public_http_url, (url, WEBHOOK_PRIVATE_URL_ERROR), deadline
+        partial(
+            ensure_public_http_url,
+            unresolvable_message=WEBHOOK_UNRESOLVABLE_URL_ERROR,
+        ),
+        (url, WEBHOOK_PRIVATE_URL_ERROR),
+        deadline,
     )
-    http: Any = build_ssrf_safe_session(WEBHOOK_PRIVATE_URL_ERROR, deadline=deadline)
+    http: Any = build_ssrf_safe_session(
+        WEBHOOK_PRIVATE_URL_ERROR,
+        deadline=deadline,
+        unresolvable_message=WEBHOOK_UNRESOLVABLE_URL_ERROR,
+    )
     # Without a target requests follows nothing and reads no redirect body.
     http.get_redirect_target = lambda resp: None
     try:
@@ -761,6 +774,7 @@ _PUBLIC_ERRORS = frozenset(
         WEBHOOK_REDIRECTED,
         WEBHOOK_CREDENTIALS_UNAVAILABLE,
         WEBHOOK_PRIVATE_URL_ERROR,
+        WEBHOOK_UNRESOLVABLE_URL_ERROR,
         PENDING_EXPIRED_ERROR,
         PENDING_CAP_EXCEEDED_ERROR,
     }

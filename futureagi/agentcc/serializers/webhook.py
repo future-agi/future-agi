@@ -11,6 +11,7 @@ from agentcc.services.org_config_secrets import (
 from agentcc.services.secret_mask import MASKED_SECRET
 from agentcc.services.url_safety import (
     WEBHOOK_PRIVATE_URL_ERROR,
+    WEBHOOK_UNRESOLVABLE_URL_ERROR,
     ensure_public_http_url,
 )
 from agentcc.services.webhook_credential_access import (
@@ -133,7 +134,11 @@ class AgentccWebhookSerializer(serializers.ModelSerializer):
         ):
             return self.instance.url
         try:
-            ensure_public_http_url(value, WEBHOOK_PRIVATE_URL_ERROR)
+            ensure_public_http_url(
+                value,
+                WEBHOOK_PRIVATE_URL_ERROR,
+                unresolvable_message=WEBHOOK_UNRESOLVABLE_URL_ERROR,
+            )
         except ValueError as exc:
             raise serializers.ValidationError(str(exc)) from exc
         return value

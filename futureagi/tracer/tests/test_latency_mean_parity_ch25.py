@@ -22,7 +22,8 @@ then serves that snapshot through its cache guard.
 dropping tombstones; only spans starting inside the window count.
 
 * trace, span and ChartsView: the mean ``latency_ms`` of the live spans that
-  start in the bucket; the Traffic bars are their count.
+  start in the bucket; the Traffic bars are their count, and for trace that of
+  the traces whose root starts in the bucket.
 * session: dev's exact definition. A session's latency is the mean of its
   live ROOT spans in the window; the bucket (by the session's first root
   start) publishes the mean of those session values; Traffic counts sessions.
@@ -293,6 +294,16 @@ def span_oracle(live):
         hour: (statistics.fmean(values[hour]), len(values[hour]))
         for hour in HOURS
         if values[hour]
+    }
+
+
+def trace_oracle(live):
+    began = defaultdict(set)
+    for row in live:
+        if _in_window(row) and not row["parent_span_id"]:
+            began[_hour(row["start_time"])].add(row["trace_id"])
+    return {
+        hour: (mean, len(began[hour])) for hour, (mean, _) in span_oracle(live).items()
     }
 
 
@@ -714,7 +725,9 @@ def unmerged():
 
 def _oracle_for(label, live):
     surface = label.split("/", 1)[0]
-    if surface in {"trace", "span", "charts"}:
+    if surface == "trace":
+        return trace_oracle(live)
+    if surface in {"span", "charts"}:
         return span_oracle(live)
     if surface == "session":
         return session_oracle(live)

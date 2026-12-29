@@ -99,6 +99,7 @@ const AnnotationHeaderCellRenderer = ({
       <ShowComponent condition={!isTextType && showActions}>
         <IconButton
           size="small"
+          aria-label={`Options for ${displayName}`}
           onClick={popover.onOpen}
           sx={{
             position: "absolute",

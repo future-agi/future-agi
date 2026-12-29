@@ -1,10 +1,13 @@
-"""Read budgets for the issue header counts and overview comparison cards."""
+"""Read budgets for the issue list, header counts and overview comparison cards."""
 
-from unittest.mock import patch
+from datetime import UTC, datetime, timedelta
+from unittest.mock import Mock, patch
 from uuid import uuid4
 
 import pytest
+from django.utils import timezone
 
+from tracer.models.observability_provider import ProviderChoices
 from tracer.models.trace_error_analysis import (
     ClusterSource,
     ErrorClusterTraces,
@@ -16,7 +19,21 @@ from tracer.models.trace_investigation import (
     TraceInvestigationGroupingStatus,
 )
 from tracer.queries import feed
+from tracer.tests.test_feed_voice_provider import _make_cluster, _make_voice_project
 from tracer.tests.test_grouping_snapshot import _saved_report
+from tracer.types.feed_types import FeedListResponse, TrendPoint
+
+
+def _week(now: datetime, *, days_ago: dict[int, int] | None = None) -> list[TrendPoint]:
+    """The list's 7 zero-filled UTC days ending on `now`'s date."""
+    today = datetime.combine(
+        now.astimezone(UTC).date(), datetime.min.time(), tzinfo=UTC
+    )
+    counts = days_ago or {}
+    return [
+        TrendPoint(today - timedelta(days=ago), counts.get(ago, 0))
+        for ago in range(6, -1, -1)
+    ]
 
 
 @pytest.fixture
@@ -195,3 +212,206 @@ def test_representative_traces_check_grouping_once_on_a_filled_page(
     # rule and the findings read.
     group_mode.assert_called_once_with(cluster.cluster_id, project)
     selected.assert_called_once_with(cluster.cluster_id, project, [trace])
+
+
+def test_list_reuses_members_for_trends_counts_and_latest(
+    omega_issue_with_repeated_findings, issue, django_assert_num_queries
+):
+    report, omega, findings = omega_issue_with_repeated_findings
+    project = str(issue.project_id)
+    trace = str(report.trace_id)
+    older, newer, session = (str(uuid4()) for _ in range(3))
+    now = report.recorded_at + timedelta(days=1)
+    cutoff = now - timedelta(days=14)
+    issue.error_count = 5
+    issue.rca_synthesis = "Check   the input."
+    issue.save(update_fields=["error_count", "rca_synthesis"])
+    off_page = TraceErrorGroup.objects.create(
+        project=issue.project,
+        cluster_id="off-page",
+        error_type="eval",
+        issue_group="Example eval",
+        error_count=10,
+    )
+    ErrorClusterTraces.objects.create(cluster=off_page, trace_id=uuid4())
+    # A junction without a current finding is outside the Omega issue.
+    ErrorClusterTraces.objects.create(cluster=omega, trace_id=uuid4())
+    for tid, at in (
+        (older, cutoff - timedelta(microseconds=1)),
+        (newer, cutoff),
+        (older, now - timedelta(hours=1)),
+        (newer, now),
+    ):
+        member = ErrorClusterTraces.objects.create(cluster=issue, trace_id=tid)
+        ErrorClusterTraces.objects.filter(pk=member.pk).update(created_at=at)
+    # A newer session contributes users, but the direct trace stays the link.
+    member = ErrorClusterTraces.objects.create(cluster=issue, trace_session_id=session)
+    ErrorClusterTraces.objects.filter(pk=member.pk).update(
+        created_at=now + timedelta(minutes=1)
+    )
+
+    stages = Mock()
+    with (
+        timezone.override(UTC),
+        patch.object(timezone, "now", return_value=now),
+        patch.object(feed, "get_reader") as get_reader,
+    ):
+        reader = get_reader.return_value.__enter__.return_value
+        reader.session_trace_ids_map.return_value = {session: [trace]}
+        reader.distinct_end_users_by_trace_ids.return_value = {
+            older: {"a"},
+            newer: {"a", "b"},
+            trace: {"c"},
+        }
+        reader.trace_session_ids_by_trace_ids.return_value = {
+            older: session,
+            newer: "other",
+            trace: session,
+        }
+        # Count, page, grouped memberships and voice projects.
+        with django_assert_num_queries(4):
+            page = feed.list_clusters(
+                [project], sort_by="error_count", limit=2, offset=1, stages=stages
+            )
+
+    assert page == FeedListResponse(
+        data=[
+            feed._row_from_cluster(
+                issue,
+                # Occurrences 14 days back fall outside the 7 UTC days.
+                trends=_week(now, days_ago={0: 3}),
+                users_affected=3,
+                sessions=2,
+                latest_trace_id=newer,
+                root_cause_preview="Check the input.",
+                events_7d=3,
+            ),
+            feed._row_from_cluster(
+                omega,
+                trends=_week(now, days_ago={1: len(findings)}),
+                users_affected=1,
+                sessions=1,
+                latest_trace_id=trace,
+                events_7d=len(findings),
+            ),
+        ],
+        total=3,
+        limit=2,
+        offset=1,
+    )
+    stages.members_selected.assert_called_once_with(4)
+    reader.session_trace_ids_map.assert_called_once_with(project, [session])
+    reader.per_trace_root_span_start_times.assert_not_called()
+    reader.distinct_end_users_by_trace_ids.assert_called_once()
+    tids, projects = reader.distinct_end_users_by_trace_ids.call_args.args
+    assert set(tids) == {older, newer, trace}
+    assert projects == [project]
+
+
+@pytest.mark.parametrize("provider", [ProviderChoices.RETELL, ""])
+def test_list_reuses_session_turns_per_project(
+    issue, organization, workspace, django_assert_num_queries, provider
+):
+    voice = _make_voice_project(organization, workspace, provider)
+    other = _make_cluster(voice, "voice-issue")
+    text_pid, voice_pid = str(issue.project_id), str(voice.pk)
+    session, prior, first, last, turn = (str(uuid4()) for _ in range(5))
+    now = timezone.now()
+    for cluster, sid, days in (
+        (issue, prior, 30),
+        (issue, session, 20),
+        (other, session, 15),
+    ):
+        member = ErrorClusterTraces.objects.create(
+            cluster=cluster, trace_session_id=sid
+        )
+        ErrorClusterTraces.objects.filter(pk=member.pk).update(
+            created_at=now - timedelta(days=days)
+        )
+
+    turns = {
+        voice_pid: {session: [turn]},
+        text_pid: {prior: ["old-turn"], session: [first, last]},
+    }
+
+    with patch.object(feed, "get_reader") as get_reader:
+        reader = get_reader.return_value.__enter__.return_value
+        reader.session_trace_ids_map.side_effect = lambda pid, sids: {
+            sid: turns[pid][sid] for sid in sids
+        }
+        reader.distinct_end_users_by_trace_ids.return_value = {
+            "old-turn": {"a"},
+            first: {"b"},
+            last: {"c"},
+            turn: {"d"},
+        }
+        reader.per_trace_root_span_start_times.return_value = {
+            first: now - timedelta(hours=1),
+            last: now,
+        }
+        with django_assert_num_queries(4):
+            page = feed.list_clusters([text_pid, voice_pid], sort_by="error_count")
+
+    assert page == FeedListResponse(
+        data=[
+            feed._row_from_cluster(
+                other,
+                trends=_week(now),
+                users_affected=1,
+                sessions=1,
+                latest_trace_id=turn,
+                modality="voice",
+                voice_provider=provider or None,
+                events_7d=0,
+            ),
+            feed._row_from_cluster(
+                issue,
+                trends=_week(now),
+                users_affected=3,
+                sessions=2,
+                latest_trace_id=last,
+                events_7d=0,
+            ),
+        ],
+        total=2,
+        limit=25,
+        offset=0,
+    )
+    calls = reader.session_trace_ids_map.call_args_list
+    assert len(calls) == 2
+    assert {call.args[0]: set(call.args[1]) for call in calls} == {
+        text_pid: {prior, session},
+        voice_pid: {session},
+    }
+    reader.trace_session_ids_by_trace_ids.assert_not_called()
+    reader.per_trace_root_span_start_times.assert_called_once()
+    tids, projects = reader.per_trace_root_span_start_times.call_args.args
+    assert set(tids) == {first, last}
+    assert projects == [text_pid]
+
+
+@pytest.mark.parametrize(
+    ("offset", "search", "total"), [(1, None, 1), (0, "absent", 0)]
+)
+def test_empty_list_stops_at_the_count(
+    issue, django_assert_num_queries, offset, search, total
+):
+    stages = Mock()
+    with (
+        patch.object(feed, "get_reader") as get_reader,
+        django_assert_num_queries(1),
+    ):
+        page = feed.list_clusters(
+            [str(issue.project_id)],
+            search=search,
+            limit=7,
+            offset=offset,
+            stages=stages,
+        )
+
+    assert page == FeedListResponse(data=[], total=total, limit=7, offset=offset)
+    get_reader.assert_not_called()
+    stages.page_selected.assert_called_once_with(0)
+    stages.members_selected.assert_not_called()
+    stages.move.assert_not_called()
+    assert stages.outcome == "empty_page"

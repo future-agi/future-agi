@@ -7,7 +7,14 @@ import { listScenarios } from "./scenarios";
 // route resolves drops by `name`, the run route reads `scenario_key`.
 export const resolveScenarioSelection = async (
   jobId,
-  { search, filters = {}, mode = "include", marked = [], pick = (r) => r },
+  {
+    search,
+    filters = {},
+    mode = "include",
+    marked = [],
+    pick = (r) => r,
+    designRows = null,
+  },
 ) => {
   const wantAll = mode === "all";
   const markedSet = new Set(marked);
@@ -16,13 +23,17 @@ export const resolveScenarioSelection = async (
   let totalPages = 1;
   do {
     // eslint-disable-next-line no-await-in-loop
-    const res = await listScenarios(jobId, {
-      page,
-      limit: 100,
-      search,
-      group_by: "",
-      ...filters,
-    });
+    const res = await listScenarios(
+      jobId,
+      {
+        page,
+        limit: 100,
+        search,
+        group_by: "",
+        ...filters,
+      },
+      { designRows },
+    );
     (res.results || []).forEach((r) => {
       if (wantAll !== markedSet.has(r.id)) picked.push(pick(r));
     });

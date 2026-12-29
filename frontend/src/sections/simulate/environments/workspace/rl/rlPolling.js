@@ -24,7 +24,9 @@ export const workspaceRunsPollMs = (body) => {
   const rows = body?.results ?? [];
   return listPollMs(
     rows.map((row) => row.run),
-    rows.some((row) => row.active_lock || row.suite_release_id),
+    rows.length
+      ? rows.some((row) => row.active_lock || row.suite_release_id)
+      : Boolean(body?.environments?.length),
   );
 };
 

@@ -168,9 +168,9 @@ describe("Build tests, as a dataset", () => {
     expect(names("sessions")).toEqual([
       "input",
       "output",
+      "what_went_wrong",
       "result",
       "outcome",
-      "what_went_wrong",
       "model",
       "cost",
       "latency_ms",
@@ -397,6 +397,12 @@ describe("the Build tests tile", () => {
       done: false,
       text: "Dataset being filled",
     });
+    // Some of its rows are not all of them.
+    const some = { ...none, rows: 6, expected_rows: 1506, filling: true };
+    expect(testsState({ dataset: some })).toEqual({
+      done: false,
+      text: "Dataset 6 of 1,506 rows",
+    });
     const empty = { ...none, filling: false };
     expect(testsState({ dataset: empty })).toEqual({
       done: false,
@@ -444,9 +450,12 @@ describe("the Build tests tile", () => {
   ])("says that the project's environment is %s", (kind, text) => {
     const situation = { kind };
     expect(testsState({ situation })).toEqual({ done: false, text });
-    // News beside a dataset; none once the tests are in one.
+    // News beside a dataset, but for one that is ready: that reads as if its
+    // tests were built too. None once the tests are in one.
     expect(testsState({ dataset: { id: "d1" }, situation }).text).toBe(
-      `Dataset · ${text.charAt(0).toLowerCase()}${text.slice(1)}`,
+      kind === "ready"
+        ? "Dataset"
+        : `Dataset · ${text.charAt(0).toLowerCase()}${text.slice(1)}`,
     );
     expect(testsState({ tests: tests({ added: 1 }), situation }).text).toBe(
       "Environment",
@@ -586,8 +595,10 @@ describe("Close the loop's words and numbers", () => {
       "Say pending.",
     );
     expect(passesWhenOf("Something else")).toBe("");
-    expect(defaultPassesWhen({ root_cause: { fix: " Fix it. " } })).toBe(
-      "Fix it.",
+    // A fix is a task for a developer: no session passes "Add a tool".
+    const fix = "Add an address-change tool.";
+    expect(defaultPassesWhen({ root_cause: { fix } })).toBe(
+      "The request is resolved.",
     );
     expect(defaultPassesWhen({})).toBe("The request is resolved.");
   });
@@ -733,6 +744,13 @@ describe("Track", () => {
     expect(tellsWhen("measure_below", 1)).toMatch(/then every day while/);
     expect(tellsWhen("measure_above", 7)).toMatch(/each time this happens/);
     expect(tellsWhen("volume_below", null)).toMatch(/each time this happens/);
+    // Back below on a measure where higher is worse is told on the crossing.
+    expect(tellsWhen("measure_below", 1, "error_share")).toMatch(
+      /each time this happens/,
+    );
+    expect(tellsWhen("measure_below", 1, "resolution_rate")).toMatch(
+      /then every day while/,
+    );
   });
 
   it("says when there are too few to judge, for a rate and for a count", () => {

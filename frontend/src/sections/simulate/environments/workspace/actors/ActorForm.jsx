@@ -368,6 +368,8 @@ export default function ActorForm({
                 form={form}
                 sources={context.knowledgeSources}
                 upload={context.upload}
+                uploading={context.uploading}
+                uploadFailure={context.uploadFailure}
                 uploadRules={context.uploadRules}
               />
               <ActorAdvancedFields
@@ -447,6 +449,8 @@ ActorForm.propTypes = {
     idHint: PropTypes.string,
     actorModels: PropTypes.arrayOf(PropTypes.string).isRequired,
     upload: PropTypes.func,
+    uploading: PropTypes.bool,
+    uploadFailure: PropTypes.object,
     uploadRules: PropTypes.object.isRequired,
     knowledgeSources: PropTypes.shape({
       files: PropTypes.arrayOf(PropTypes.string),

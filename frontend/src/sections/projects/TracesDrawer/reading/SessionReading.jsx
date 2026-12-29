@@ -58,6 +58,8 @@ const ANSWERS = [
   [RIGHT, "R", "solar:check-linear"],
   [WRONG, "W", "solar:close-linear"],
 ];
+// How long the way back from an answer given by its letter stands there.
+const ANSWER_UNDO_MS = 10000;
 
 // ---- The sentence, and where it stands ----
 
@@ -289,6 +291,8 @@ function Review({ id, list, broke, numberOf, mine, can, onAnswer }) {
                 key={word.verdict}
                 arrow
                 describeChild
+                // Below the button stand the answers to "What is right?".
+                placement="top"
                 title={
                   on
                     ? "Take your answer back"
@@ -482,6 +486,7 @@ function TopicRows({
   wrong,
   removal,
   onRemove,
+  onUndo,
   busy,
 }) {
   const { others, groupingOf } = useTopicsOf({
@@ -508,10 +513,14 @@ function TopicRows({
     return (
       <>
         <Row label="Topic">
-          <span role="status">{`Moved out of ${removal.movedFrom}. `}</span>
+          <span role="status">{`Removed from ${removal.movedFrom}. `}</span>
           {removal.onUndo && (
-            <Press className="ref" onClick={removal.onUndo}>
-              Undo
+            <Press
+              className="ref"
+              aria-disabled={busy || undefined}
+              onClick={onUndo}
+            >
+              {busy ? "Undoing…" : "Undo"}
             </Press>
           )}
         </Row>
@@ -530,14 +539,15 @@ function TopicRows({
             title={`Moves this ${one} out of ${from}. ${others.length ? "Its other topics and the reading stay." : "The reading itself stays."}`}
             arrow
             describeChild
+            placement="top"
           >
             <Press
               className="text rm"
-              aria-label={`Remove from ${topic.name}`}
-              disabled={busy}
+              aria-label={`${busy ? "Removing" : "Remove"} from ${topic.name}`}
+              aria-disabled={busy || undefined}
               onClick={onRemove}
             >
-              Remove
+              {busy ? "Removing…" : "Remove"}
             </Press>
           </Tooltip>
         )}
@@ -562,51 +572,58 @@ TopicRows.propTypes = {
   wrong: PropTypes.bool,
   removal: PropTypes.object.isRequired,
   onRemove: PropTypes.func.isRequired,
+  onUndo: PropTypes.func.isRequired,
+  // One of the two is on its way to the server.
   busy: PropTypes.bool,
 };
 
 // Where the opener does not look after the removal itself, as in Observe, the
 // reading's own topic is what it is moved out of. The screen remembers it for
-// as long as it is open.
+// as long as it is open. Put back, it stands there again at once: the reading
+// has no topic until it is read anew.
 function useRemoval({ projectId, reading, given }) {
   const client = useQueryClient();
   const [moved, setMoved] = useState(() => new Map());
-  const [busy, setBusy] = useState(false);
-  const { topic, unitId: id } = reading;
+  // The conversations whose removal, or its undo, was not answered yet.
+  const [working, setWorking] = useState(() => new Set());
+  const { unitId: id } = reading;
   const mine = moved.get(id) ?? null;
+  const topic = reading.topic ?? (mine?.isBack ? mine.topic : null);
+  const note = (isBack) =>
+    setMoved((was) => new Map(was).set(id, { topic, isBack }));
   const own = {
-    movedFrom: mine?.from ?? null,
-    onUndo: mine?.undo ?? null,
+    movedFrom: mine && !mine.isBack ? mine.topic.name : null,
+    onUndo: null,
     run: () =>
       runTopicEdit({
         client,
         projectId,
         lens: topic.lens,
         body: { op: "move_session", unit_ids: [id] },
-        message: `Moved out of ${topic.name}. Topics learns from this.`,
-        onDone: () =>
-          setMoved((was) =>
-            new Map(was).set(id, { from: topic.name, undo: null }),
-          ),
-        onUndone: () =>
-          setMoved((was) => {
-            const next = new Map(was);
-            next.delete(id);
-            return next;
-          }),
+        message: `Removed from ${topic.name}. Future sorting learns from this.`,
+        lasting: true,
+        onDone: () => note(false),
+        onUndone: () => note(true),
       }),
   };
   const removal = given ?? own;
-  const remove = async () => {
-    if (busy) return;
-    setBusy(true);
+  const once = (run) => async () => {
+    if (working.has(id)) return;
+    setWorking((was) => new Set(was).add(id));
     try {
-      await removal.run(id);
+      await run(id);
     } finally {
-      setBusy(false);
+      setWorking((was) => new Set([...was].filter((one) => one !== id)));
     }
   };
-  return { removal, remove, busy };
+  return {
+    // The topic it stands in, by the reading or since it was put back.
+    stands: topic,
+    removal,
+    remove: once(removal.run),
+    undo: once(() => removal.onUndo()),
+    busy: working.has(id),
+  };
 }
 
 // ---- The claim ----
@@ -679,11 +696,8 @@ export default function SessionReading({
     () => sessionResults(results.data?.pages),
     [results.data],
   );
-  // One that still runs may fail, as may those of turns that are not loaded.
-  const pages = results.data?.pages ?? [];
-  const read = pages.flatMap((page) => page?.items ?? []).length;
-  const isAll =
-    !evalsUnread && whole && !results.hasNextPage && session.length === read;
+  // Those of turns that are not loaded may have failed.
+  const isAll = !evalsUnread && whole && !results.hasNextPage;
 
   const broke = reading.diagnosis.broke_turn ?? null;
   const numberOf = useCallback(
@@ -703,6 +717,7 @@ export default function SessionReading({
         ? stateWords({ ...word, mine: true }, broke, numberOf)
         : "Your answer is taken back.",
     );
+  const answerSaid = useRef(null);
   const answer = (word, { key = false } = {}) => {
     const was = mine;
     const next = pressed(mine, word);
@@ -710,10 +725,13 @@ export default function SessionReading({
     keep(next);
     tell(next);
     if (!key) return;
-    // A letter is quickly pressed by mistake: it says so, with a way back.
-    enqueueSnackbar(
+    // A letter is quickly pressed by mistake: it says so, with a way back. The
+    // way back stays a while; of several answers only the newest one's does.
+    if (answerSaid.current) closeSnackbar(answerSaid.current);
+    answerSaid.current = enqueueSnackbar(
       next ? `Reading marked ${next.verdict}` : "Your answer is taken back",
       {
+        autoHideDuration: ANSWER_UNDO_MS,
         action: (id) => (
           <Button
             color="inherit"
@@ -774,7 +792,7 @@ export default function SessionReading({
     if (choosing && !asksWhat) stopChoosing.current?.(false);
   }, [choosing, asksWhat]);
 
-  const { removal, remove, busy } = useRemoval({
+  const { stands, removal, remove, undo, busy } = useRemoval({
     projectId,
     reading: given,
     given: ways,
@@ -787,6 +805,10 @@ export default function SessionReading({
       return;
     event.preventDefault();
     event.stopPropagation();
+    // The focus goes to the answer that was given, as after a press of it.
+    event.currentTarget
+      .querySelector(`[data-judge='${word.verdict}']`)
+      ?.focus({ preventScroll: true });
     answer(word, { key: true });
   };
 
@@ -870,13 +892,14 @@ export default function SessionReading({
         <TopicRows
           projectId={projectId}
           unitId={given.unitId}
-          topic={topic}
+          topic={stands}
           lens={given.lens}
           one={one}
           can={can && !elsewhere}
           wrong={wrong}
           removal={removal}
           onRemove={remove}
+          onUndo={undo}
           busy={busy}
         />
       </dl>

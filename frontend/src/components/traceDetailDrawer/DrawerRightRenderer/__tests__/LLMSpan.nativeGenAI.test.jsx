@@ -21,6 +21,16 @@ describe.each(captures)(
       expect(JSON.stringify(span)).toBe(before);
     });
 
+    it("puts system instructions before attribute input messages", () => {
+      const source = { span_attributes: capture.attributes };
+      expect(getLlmData(source).inputMessage).toEqual([
+        { role: "system", content: ["SYSTEM_SENTINEL"] },
+        { role: "user", content: ["PROMPT_SENTINEL"] },
+      ]);
+      // A null column is present, so these attributes are not read.
+      expect(getLlmData({ ...source, input: null }).inputMessage).toEqual([]);
+    });
+
     it("renders the message and raw output tabs as text", () => {
       render(
         <LLMSpan
@@ -87,6 +97,40 @@ it("unit: legacy drawer keeps same-role messages as separate cards", () => {
     errors.mockRestore();
   }
 });
+
+it.each([
+  [
+    "tool call",
+    {
+      type: "tool_call",
+      id: "call-1",
+      name: "lookup",
+      arguments: { query: "*all* rows" },
+    },
+    '{\n  "query": "*all* rows"\n}\n',
+  ],
+  [
+    "tool response",
+    { type: "tool_call_response", id: "call-1", response: "*all* rows" },
+    "*all* rows\n",
+  ],
+])(
+  "unit: legacy drawer keeps a %s as JSON in Raw and formats it in Markdown",
+  (_label, part, code) => {
+    const output = { role: "assistant", content: [part] };
+    const { container } = render(
+      <LLMSpan
+        column={{ headerName: "Output" }}
+        tabData={getLlmData({ output }, "output")}
+      />,
+    );
+    expect(screen.getByText('"id"')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("tab", { name: "Markdown" }));
+    expect(container.querySelector("pre code").textContent).toBe(code);
+    expect(container.querySelector("em")).toBeNull();
+    expect(container.querySelector("strong")?.textContent).toBe(part.name);
+  },
+);
 
 it("unit: legacy drawer tolerates null message entries", () => {
   render(

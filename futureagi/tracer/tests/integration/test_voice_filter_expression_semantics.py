@@ -236,3 +236,23 @@ def test_sql_and_python_resolve_the_same_voice_provider(
     assert sql == ObservabilityService.resolve_voice_provider(
         provider, {"gen_ai.system": gen_ai_system}
     )
+
+
+@pytest.mark.parametrize("encoding", ["object", "encoded", "map"])
+@pytest.mark.parametrize(
+    "call_status",
+    ["ended", "error", "not_connected", "ongoing", "registered", None],
+)
+def test_retell_status_filter_matches_list_status(ch_client, encoding, call_status):
+    raw_log = {"call_id": "retell-1"}
+    if call_status is not None:
+        raw_log["call_status"] = call_status
+    sql = _evaluate_expression(
+        ch_client,
+        VOICE_CALL_STATUS_FILTER_EXPRESSION,
+        raw_log=raw_log,
+        provider="retell",
+        encoding=encoding,
+    )
+
+    assert sql == ObservabilityService.process_raw_logs(raw_log, "retell")["status"]

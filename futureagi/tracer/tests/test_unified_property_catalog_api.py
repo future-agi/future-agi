@@ -729,6 +729,52 @@ def test_http_trace_fields_stay_disabled(catalog_actor, method, settings):
     )
 
 
+def _walk_catalog_pages(actor, method, **query):
+    first = _catalog_http(actor, method, **query)
+    assert first.status_code == 200, first.data
+    result = first.json()["result"]
+    counts, rows = result["category_counts"], list(result["metrics"])
+    while result["has_more"]:
+        page = _catalog_http(actor, method, **query, cursor=result["next_cursor"])
+        assert page.status_code == 200, page.data
+        result = page.json()["result"]
+        rows.extend(result["metrics"])
+    return counts, rows, first.json()["result"]["next_cursor"]
+
+
+@pytest.mark.parametrize("method", ["get", "post"])
+def test_http_dashboard_query_serves_and_counts_only_dashboard_sources(
+    catalog_actor, method, settings
+):
+    from tracer.serializers.dashboard import DASHBOARD_METRIC_SOURCES
+    from tracer.services.clickhouse.v2.property_catalog.reader import ObservedRead
+    from tracer.tests.test_property_catalog_metric_fields import create_metric
+
+    _enable_catalog_reads(settings)
+    session_metric, _ = create_metric(catalog_actor)
+    query = {"category": "", "role": "metric", "page_size": 20}
+
+    def no_observed_keys(self, sql, params, limit):
+        return [{"total": 0}] if "count()" in sql else []
+
+    with patch.object(ObservedRead, "execute", no_observed_keys):
+        _, unscoped, _ = _walk_catalog_pages(catalog_actor, method, **query)
+        counts, scoped, cursor = _walk_catalog_pages(
+            catalog_actor, method, **query, dashboard_query=True
+        )
+        assert cursor
+        replay = _catalog_http(catalog_actor, method, **query, cursor=cursor)
+    unscoped_ids = {row["property_id"] for row in unscoped}
+    assert "system_attribute:sessions:duration" in unscoped_ids
+    assert f"metric_field:{session_metric.id}" in unscoped_ids
+    assert scoped and all(row["source"] in DASHBOARD_METRIC_SOURCES for row in scoped)
+    assert counts["all"] == len(scoped)
+    assert [r for r in unscoped if r["source"] in DASHBOARD_METRIC_SOURCES] == scoped
+    # A scoped cursor cannot continue an unscoped read.
+    assert replay.status_code == 400
+    assert "cursor_mismatch" in str(replay.data)
+
+
 @pytest.mark.parametrize("method", ["get", "post"])
 @pytest.mark.parametrize(
     "query",

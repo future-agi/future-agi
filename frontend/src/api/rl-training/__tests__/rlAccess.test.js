@@ -78,6 +78,20 @@ describe("accessFromApi", () => {
     });
   });
 
+  it("keeps the reason code apart from the sentence shown for it", () => {
+    expect(
+      accessFromApi({
+        rl_available: false,
+        reason: "Voice environments can't run trainer sessions.",
+        unavailable_reason: "voice",
+      }),
+    ).toMatchObject({
+      rlAvailable: false,
+      unavailableReason: "Voice environments can't run trainer sessions.",
+      unavailableCode: "voice",
+    });
+  });
+
   it("reads not locked as no lock and no attempts", () => {
     expect(
       accessFromApi({
@@ -94,6 +108,7 @@ describe("accessFromApi", () => {
       // An older backend sends no rl_available: null, read as available.
       rlAvailable: null,
       unavailableReason: null,
+      unavailableCode: null,
       trainerKey: null,
       sessions: [],
     });

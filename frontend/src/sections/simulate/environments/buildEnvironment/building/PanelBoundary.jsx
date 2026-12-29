@@ -1,6 +1,7 @@
 import PropTypes from "prop-types";
 import { Component as ReactComponent } from "react";
 import { Box, Typography, Button } from "@mui/material";
+import { logger } from "src/utils/logger";
 
 /**
  * Component-scoped error boundary around the derivation panels. If
@@ -15,8 +16,9 @@ export default class PanelBoundary extends ReactComponent {
   static getDerivedStateFromError(err) { return { err }; }
 
   componentDidCatch(err, info) {
-    // eslint-disable-next-line no-console
-    console.error("[PanelBoundary] caught:", err, info?.componentStack);
+    logger.error("Build panel render failed", err, {
+      componentStack: info?.componentStack,
+    });
   }
 
   render() {
@@ -37,8 +39,8 @@ export default class PanelBoundary extends ReactComponent {
             whiteSpace: "pre-wrap", wordBreak: "break-word", color: "text.primary",
           }}>
             {String(err?.message || err)}
-            {"\n\n"}
-            {String(err?.stack || "").split("\n").slice(0, 5).join("\n")}
+            {import.meta.env.DEV &&
+              `\n\n${String(err?.stack || "").split("\n").slice(0, 5).join("\n")}`}
           </Typography>
           <Button
             variant="outlined" size="small"

@@ -178,3 +178,140 @@ describe("buildAddEvalsDraft sampling", () => {
     expect(draftValues(url).samplingRate).toBe(100);
   });
 });
+
+describe("buildAddEvalsDraft project and user scope", () => {
+  beforeEach(() => {
+    testStorage.clear();
+    vi.stubGlobal("localStorage", testStorage);
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  const projectRow = (op, value, colType) => ({
+    column_id: "project_id",
+    filter_config: {
+      ...(colType ? { col_type: colType } : {}),
+      filter_type: "text",
+      filter_op: op,
+      filter_value: value,
+    },
+  });
+  const rowsOf = (url) =>
+    draftValues(url).filters.map((f) => [
+      f.propertyId,
+      f.fieldCategory,
+      f.filterConfig.filterOp,
+      f.filterConfig.filterValue,
+    ]);
+
+  it("leaves the project out of the URL and the draft when there is none", () => {
+    const url = buildAddEvalsDraft({ observeId: null, rowType: "traces" });
+    const params = new URLSearchParams(url.split("?")[1]);
+    expect(url).not.toContain("null");
+    expect(params.has("project")).toBe(false);
+    expect(draftValues(url).project).toBe("");
+  });
+
+  it("carries a user_id scope row as a system filter, with or without col_type", () => {
+    const withColType = {
+      column_id: "user_id",
+      filter_config: {
+        col_type: "SYSTEM_METRIC",
+        filter_type: "text",
+        filter_op: "equals",
+        filter_value: "user-1",
+      },
+    };
+    const sessionsShaped = {
+      column_id: "user_id",
+      filter_config: {
+        filter_type: "text",
+        filter_op: "equals",
+        filter_value: "user-1",
+      },
+    };
+    const url = buildAddEvalsDraft({
+      observeId: null,
+      rowType: "traces",
+      mainFilters: [withColType],
+    });
+    expect(rowsOf(url)).toEqual([["user_id", "system", "equals", "user-1"]]);
+
+    const sessionsUrl = buildAddEvalsDraft({
+      observeId: null,
+      rowType: "sessions",
+      mainFilters: [sessionsShaped],
+    });
+    const [row] = draftValues(sessionsUrl).filters;
+    expect(row).toMatchObject({
+      propertyId: "user_id",
+      fieldCategory: "system",
+    });
+    expect(row.apiColType).toBeUndefined();
+
+    // Both shapes reach the eval-task API as a system user_id predicate.
+    const apiRow = {
+      column_id: "user_id",
+      filter_config: {
+        col_type: "SYSTEM_METRIC",
+        filter_op: "equals",
+        filter_value: "user-1",
+      },
+    };
+    const [traceRow] = draftValues(url).filters;
+    expect(serializeTaskFilterRowForApi(traceRow)).toMatchObject(apiRow);
+    expect(serializeTaskFilterRowForApi(row)).toMatchObject(apiRow);
+  });
+
+  it.each([undefined, "SYSTEM_METRIC"])(
+    "drops the Project row that equals the draft's project (col_type %s)",
+    (colType) => {
+      const url = buildAddEvalsDraft({
+        observeId: "P",
+        rowType: "traces",
+        extraFilters: [projectRow("equals", "P", colType)],
+      });
+      expect(new URLSearchParams(url.split("?")[1]).get("project")).toBe("P");
+      expect(draftValues(url).filters).toEqual([]);
+    },
+  );
+
+  it.each([
+    ["a negative row", "P", projectRow("not_equals", "P")],
+    [
+      "a multi-value row without a project",
+      null,
+      projectRow("in", ["P1", "P2"]),
+    ],
+    ["a multi-value row with a project", "P1", projectRow("in", ["P1", "P2"])],
+    ["a row for another project", "P1", projectRow("equals", "P2")],
+  ])("keeps %s", (_label, observeId, row) => {
+    const url = buildAddEvalsDraft({
+      observeId,
+      rowType: "traces",
+      extraFilters: [row],
+    });
+    expect(rowsOf(url)).toEqual([
+      [
+        "project_id",
+        "system",
+        row.filter_config.filter_op,
+        row.filter_config.filter_value,
+      ],
+    ]);
+  });
+
+  it("keeps a span attribute named project_id", () => {
+    const url = buildAddEvalsDraft({
+      observeId: "P",
+      rowType: "traces",
+      extraFilters: [projectRow("equals", "P", "SPAN_ATTRIBUTE")],
+    });
+    expect(draftValues(url).filters).toEqual([
+      expect.objectContaining({
+        property: "attributes",
+        propertyId: "project_id",
+        fieldCategory: "attribute",
+      }),
+    ]);
+  });
+});

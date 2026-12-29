@@ -845,8 +845,9 @@ def _blank_url_text(text: str) -> str:
 
 # --- Attachment references -----------------------------------------------------
 
-# The prefix of the span attribute keys that carry attachment references, and
-# the scheme of a reference held in message content, as ingestion writes them
+# The prefix of the span attribute keys that carry attachment references, which
+# a stored span may hold and ingestion does not keep, and the scheme of a
+# reference held in message content
 # (``tracer.services.attachments.references``).
 ATTACHMENT_KEY_PREFIX = "fi.attachment."
 ATTACHMENT_SCHEME = "fi-attachment:"

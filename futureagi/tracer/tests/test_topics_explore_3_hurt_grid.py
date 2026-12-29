@@ -9,6 +9,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
+from tracer.services.topics import measures
 from tracer.services.topics.explore import hurt_grid
 from tracer.services.topics.explore.hurt_grid import (
     OTHER,
@@ -220,6 +221,24 @@ def test_a_fact_value_never_holds_skill_file_read_evidence():
     cleaned = hurt_grid.raw_value(prop_of("agent.fi.skill"), attrs, {})
     assert cleaned == '{"name": "pdf-tools"}'
     assert hurt_grid.hit_of("attr:fi.skill.files_read.used", "", {}, {}, attrs) is None
+
+
+def test_hit_of_outcome_measures_follow_the_measure_catalogue():
+    outcomes = (
+        "resolved",
+        "partially_resolved",
+        "escalated",
+        "unresolved",
+        "abandoned",
+        "unclear",
+        "",
+    )
+    for measure in measures.RATE_OUTCOMES:
+        for outcome in outcomes:
+            assert hurt_grid.hit_of(measure, outcome, {}, {}, {}) == (
+                outcome in measures.RATE_OUTCOMES[measure]
+            ), (measure, outcome)
+    assert hurt_grid.hit_of("ended_badly", "partially_resolved", {}, {}, {}) is False
 
 
 # ---------------------------------------------------------------- the grid
@@ -705,3 +724,68 @@ def test_grid_for_reads_no_skill_file_read_evidence(observe_project):
     assert [a["key"] for a in grid["attributes"]] == ["agent.fi.skill"]
     assert '{"name": "pdf-tools"}' in [c["v"] for c in grid["columns"]]
     assert path not in json.dumps(grid)
+
+
+@pytest.mark.django_db
+def test_grid_for_ended_badly_does_not_count_partially_resolved(observe_project):
+    """Ended badly counts the outcomes the measure catalogue counts, so a
+    partially resolved group is not called out and the topic's value is the
+    ranked rows'."""
+    from tracer.models.topics import (
+        Topic,
+        TopicAssignment,
+        TopicConfig,
+        TopicSessionFact,
+    )
+
+    project = observe_project
+    TopicConfig.objects.create(project=project, enabled=True, status="live")
+    refund = Topic.objects.create(project=project, lens="want", name="Refund status")
+    at = END - timedelta(days=2)
+    for plan, outcome in (("free", "partially_resolved"), ("pro", "escalated")):
+        for _ in range(30):
+            fact = _fact(project, at, outcome, {"plan": plan})
+            TopicAssignment.objects.create(
+                project=project,
+                lens="want",
+                fact=fact,
+                unit_id=fact.unit_id,
+                started_at=at,
+                topic=refund,
+                assigned_by="centroid",
+                taxonomy_version=1,
+            )
+
+    grid = grid_for(
+        project,
+        lens="want",
+        window=WINDOW,
+        unit_ids=None,
+        attributes=[
+            {"key": "plan", "type": "attribute", "value_type": None, "label": "Plan"}
+        ],
+        measure_id="ended_badly",
+    )
+
+    assert grid["mode"] == "gap"
+    assert grid["project_value"] == pytest.approx(0.5)
+    assert [c["v"] for c in grid["columns"]] == ["pro"]
+    row = grid["rows"][0]
+    assert row["topic_id"] == str(refund.id)
+    assert row["quiet"] is False
+    assert [cell["v"] for cell in row["cells"]] == ["pro"]
+    pro = row["cells"][0]
+    assert pro["worse"] is True
+    assert pro["value"] == pytest.approx(1.0)
+    assert pro["rest"] == pytest.approx(0.0)
+    assert pro["sessions"] == 30
+
+    # The topic's value is the ranked rows' (the measure catalogue's count).
+    in_topic = TopicSessionFact.objects.filter(
+        project=project,
+        id__in=TopicAssignment.objects.filter(
+            project=project, lens="want", topic=refund
+        ).values("fact_id"),
+    )
+    assert row["all"] == pytest.approx(measures.value("ended_badly", in_topic))
+    assert row["all"] == pytest.approx(0.5)

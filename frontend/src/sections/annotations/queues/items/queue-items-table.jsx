@@ -10,11 +10,6 @@ import {
   Button,
   Checkbox,
   Chip,
-  Dialog,
-  DialogActions,
-  DialogContent,
-  DialogContentText,
-  DialogTitle,
   IconButton,
   List,
   ListItemButton,
@@ -511,7 +506,7 @@ AddedCellRenderer.propTypes = {
 };
 
 function ActionsCellRenderer({ data, context }) {
-  if (!data || !context?.onRemoveConfirm) return null;
+  if (!data || !context?.onRemove) return null;
   return (
     <Box
       sx={{
@@ -527,7 +522,7 @@ function ActionsCellRenderer({ data, context }) {
           size="small"
           onClick={(e) => {
             e.stopPropagation();
-            context?.onRemoveConfirm(data);
+            context.onRemove(data);
           }}
           sx={{
             "&:hover": { color: "error.main" },
@@ -570,8 +565,6 @@ export default function QueueItemsTable({
   onAddedSortChange,
 }) {
   const agTheme = useAgThemeWith(AG_THEME_OVERRIDES.noHeaderBorder);
-
-  const [removeTarget, setRemoveTarget] = useState(null);
 
   const annotatorsRef = useRef(annotators);
   annotatorsRef.current = annotators;
@@ -687,13 +680,13 @@ export default function QueueItemsTable({
 
   const gridContext = useMemo(
     () => ({
-      onRemoveConfirm: canManageItems ? (item) => setRemoveTarget(item) : null,
+      onRemove: canManageItems ? (item) => onRemove?.(item) : null,
       annotatorsRef,
       onAssign,
       autoAssign,
       gridRef,
     }),
-    [onAssign, autoAssign, gridRef, canManageItems],
+    [onAssign, autoAssign, gridRef, canManageItems, onRemove],
   );
 
   const onCellClicked = useCallback(
@@ -760,13 +753,6 @@ export default function QueueItemsTable({
     () => <EmptyContent title="No items match your filters" />,
     [],
   );
-
-  const handleConfirmRemove = () => {
-    if (removeTarget && onRemove) {
-      onRemove(removeTarget);
-      setRemoveTarget(null);
-    }
-  };
 
   return (
     <>
@@ -839,33 +825,6 @@ export default function QueueItemsTable({
           )}
         </Box>
       </Box>
-
-      {/* Remove confirmation dialog */}
-      <Dialog
-        open={Boolean(removeTarget)}
-        onClose={() => setRemoveTarget(null)}
-        maxWidth={false}
-        PaperProps={{ sx: { maxWidth: 560 } }}
-        fullWidth
-      >
-        <DialogTitle>Remove Item</DialogTitle>
-        <DialogContent>
-          <DialogContentText>
-            Are you sure you want to remove this item from the queue? This
-            action cannot be undone.
-          </DialogContentText>
-        </DialogContent>
-        <DialogActions>
-          <Button onClick={() => setRemoveTarget(null)}>Cancel</Button>
-          <Button
-            onClick={handleConfirmRemove}
-            color="error"
-            variant="contained"
-          >
-            Remove
-          </Button>
-        </DialogActions>
-      </Dialog>
     </>
   );
 }
@@ -880,6 +839,7 @@ QueueItemsTable.propTypes = {
   selectedIds: PropTypes.object.isRequired,
   onSelectToggle: PropTypes.func,
   onSelectAll: PropTypes.func,
+  // The row's Remove item was pressed; the opener asks before it removes.
   onRemove: PropTypes.func,
   onItemClick: PropTypes.func,
   annotators: PropTypes.array,
