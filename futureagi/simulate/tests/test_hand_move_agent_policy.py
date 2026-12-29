@@ -248,6 +248,28 @@ def test_a_hand_pick_of_a_non_production_version_pins_when_it_lands_after_waitin
     assert environment_policy(environment) == POLICY_PINNED
 
 
+@pytest.mark.parametrize(
+    ("caller", "expected"),
+    [
+        ("land", POLICY_FOLLOW),
+        ("no_change", POLICY_FOLLOW),
+        ("hand", POLICY_PINNED),
+    ],
+)
+def test_a_move_saved_without_pins_pins_only_for_a_hand_pick(
+    agent, user, older, production, caller, expected
+):
+    environment = _following(_on(agent, production, older))
+    move = validation.agent_move(caller, environment, older, user=user)
+    del move["pins"]
+
+    assert _land(environment, move) == "activated"
+
+    environment.refresh_from_db()
+    assert environment.agent_version_id == older.id
+    assert environment_policy(environment) == expected
+
+
 def test_a_build_in_another_environment_never_pins_a_shared_agents_follower(
     agent, user, older
 ):
