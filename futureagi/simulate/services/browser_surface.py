@@ -2348,6 +2348,7 @@ _CORPUS_MEDIA_ARTIFACT_KINDS: frozenset[str] = frozenset(
         "screenshot",
         "scenario_image",
         "scenario_audio",
+        "scenario_pdf",
         "scenario_media",
         "recording_combined",
         "recording_stereo",
@@ -2529,16 +2530,22 @@ def _resolve_materialized_scenario_corpus_episode(
     if caption:
         episode["caption"] = caption
     reg_mat_spec = getattr(reg, "materialization_spec", None)
-    if isinstance(reg_mat_spec, Mapping) and isinstance(
-        reg_mat_spec.get("media_pages"), list
-    ):
-        from simulate.services.harness_scenarios import _sanitize_scenario_media_pages
+    if isinstance(reg_mat_spec, Mapping):
+        if isinstance(reg_mat_spec.get("media_pages"), list):
+            from simulate.services.harness_scenarios import (
+                _sanitize_scenario_media_pages,
+            )
 
-        sanitized_reg_pages = _sanitize_scenario_media_pages(
-            reg_mat_spec.get("media_pages")
+            sanitized_reg_pages = _sanitize_scenario_media_pages(
+                reg_mat_spec.get("media_pages")
+            )
+            if sanitized_reg_pages:
+                episode["media_pages"] = sanitized_reg_pages
+        pdf_canonical, _ = _parse_corpus_media_artifact_id(
+            reg_mat_spec.get("pdf_artifact_id")
         )
-        if sanitized_reg_pages:
-            episode["media_pages"] = sanitized_reg_pages
+        if pdf_canonical:
+            episode["pdf_artifact_id"] = pdf_canonical
 
     # Project verifier score & pass status from harness_evaluations (never ground truth).
     # Ingestion emits sub-goal checkpoints before verifier metrics, so resolve in two passes:
@@ -2620,14 +2627,20 @@ def _strip_untrusted_corpus_object_keys(payload: Mapping[str, Any]) -> dict[str,
     cleaned = {
         k: v
         for k, v in payload.items()
-        if k not in {"media_object_key", "played_media_object_key", "object_key"}
+        if k
+        not in {
+            "media_object_key",
+            "played_media_object_key",
+            "pdf_object_key",
+            "object_key",
+        }
     }
     raw_media = cleaned.get("media")
     if isinstance(raw_media, Mapping):
         cleaned["media"] = {
             k: v
             for k, v in raw_media.items()
-            if k not in {"object_key", "played_object_key"}
+            if k not in {"object_key", "played_object_key", "pdf_object_key"}
         }
     raw_pages = cleaned.get("media_pages")
     if isinstance(raw_pages, list):
@@ -2685,6 +2698,13 @@ def _enrich_corpus_episode_media(
             media_map.get("played_url"),
         )
     )
+    has_existing_pdf = any(
+        _is_safe_media_url(str(candidate or ""))
+        for candidate in (
+            base_payload.get("pdf_url"),
+            media_map.get("pdf_url"),
+        )
+    )
 
     _initial_canonical, initial_hex = _parse_corpus_media_artifact_id(
         base_payload.get("media_artifact_id") or media_map.get("artifact_id")
@@ -2693,9 +2713,13 @@ def _enrich_corpus_episode_media(
         base_payload.get("played_media_artifact_id")
         or media_map.get("played_artifact_id")
     )
+    _pdf_canonical, pdf_hex = _parse_corpus_media_artifact_id(
+        base_payload.get("pdf_artifact_id") or media_map.get("pdf_artifact_id")
+    )
 
     need_initial = initial_hex is not None and not has_existing_url
     need_played = played_hex is not None and not has_existing_played
+    need_pdf = pdf_hex is not None and not has_existing_pdf
 
     raw_pages = base_payload.get("media_pages")
     page_entries: list[tuple[dict[str, Any], str | None, bool]] = []
@@ -2714,12 +2738,33 @@ def _enrich_corpus_episode_media(
             page_entries.append((page_copy, page_hex, need_page))
 
     need_pages = any(need_page for _, _, need_page in page_entries)
-    if not need_initial and not need_played and not need_pages:
+    call_scenario_key = _resolve_call_scenario_key(call_execution)
+    declared_media_kind = (
+        str(base_payload.get("media_kind") or media_map.get("kind") or "")
+        .strip()
+        .lower()
+    )
+    need_pdf_by_scenario = (
+        pdf_hex is None
+        and not has_existing_pdf
+        and bool(call_scenario_key)
+        and declared_media_kind != "audio"
+        and (bool(page_entries) or initial_hex is not None)
+    )
+    if (
+        not need_initial
+        and not need_played
+        and not need_pages
+        and not need_pdf
+        and not need_pdf_by_scenario
+    ):
         return base_payload
 
     job_id = _resolve_hosted_job_id_for_call(call_execution)
     if job_id is None:
         return base_payload
+
+    from django.db.models import Q
 
     from simulate.models.hosted_harness import HostedHarnessArtifact, HostedHarnessJob
     from simulate.services.hosted_harness_ingestion import artifact_read_url
@@ -2739,6 +2784,7 @@ def _enrich_corpus_episode_media(
             for d in (
                 played_hex if need_played else None,
                 initial_hex if need_initial else None,
+                pdf_hex if need_pdf else None,
                 *(
                     page_hex
                     for _, page_hex, need_page in page_entries
@@ -2748,17 +2794,27 @@ def _enrich_corpus_episode_media(
             if d is not None
         )
     )
+    artifact_filter = Q(pk__in=[])
+    if wanted_digests:
+        artifact_filter |= Q(
+            sha256__in=wanted_digests,
+            kind__in=_CORPUS_MEDIA_ARTIFACT_KINDS,
+        )
+    pdf_scenario_keys: tuple[str, ...] = ()
+    if need_pdf_by_scenario and call_scenario_key:
+        pdf_scenario_keys = (f"{call_scenario_key}#pdf", call_scenario_key)
+        artifact_filter |= (
+            Q(kind="scenario_pdf") | Q(content_type__iexact="application/pdf")
+        ) & Q(scenario_key__in=pdf_scenario_keys)
     qs = HostedHarnessArtifact.no_workspace_objects.filter(
+        artifact_filter,
         job_id__in=candidate_job_ids,
-        sha256__in=wanted_digests,
-        kind__in=_CORPUS_MEDIA_ARTIFACT_KINDS,
         job__deleted=False,
     )
     # P2-1: Do NOT filter the queryset on scenario_key. HostedHarnessArtifact.scenario_key
     # is nullable (None) and unique on (job, sha256), so NULL-key and shared-digest rows
     # belong to the same tenant/workspace/job with identical bytes. Exact scenario_key
     # preference is applied in _pick_artifact below.
-    call_scenario_key = _resolve_call_scenario_key(call_execution)
     try:
         test_exec = getattr(call_execution, "test_execution", None)
         run_test = (
@@ -2897,6 +2953,40 @@ def _enrich_corpus_episode_media(
                 if not _non_empty_text(enriched.get("media_kind")):
                     enriched["media_kind"] = "image"
 
+    def _is_pdf_artifact(artifact_obj) -> bool:
+        art_kind = str(artifact_obj.kind or "").strip().lower()
+        art_ct = str(artifact_obj.content_type or "").strip().lower()
+        return art_kind == "scenario_pdf" or art_ct == "application/pdf"
+
+    pdf_artifact = None
+    if need_pdf and pdf_hex:
+        candidate_pdf = _pick_artifact(pdf_hex)
+        if candidate_pdf is not None and _is_pdf_artifact(candidate_pdf):
+            pdf_artifact = candidate_pdf
+    elif need_pdf_by_scenario and pdf_scenario_keys:
+        pdf_matches = [
+            a
+            for a in artifacts
+            if _is_pdf_artifact(a) and a.scenario_key in pdf_scenario_keys
+        ]
+        if pdf_matches:
+            preferred_pdf = [
+                a for a in pdf_matches if a.scenario_key == pdf_scenario_keys[0]
+            ]
+            pool = preferred_pdf or pdf_matches
+            pdf_artifact = next((a for a in pool if a.job_id == job_id), None) or pool[0]
+
+    if pdf_artifact is not None and isinstance(pdf_artifact.object_key, str):
+        pdf_key = pdf_artifact.object_key.strip()
+        if pdf_key:
+            minted_pdf = _mint_safe_url(pdf_key)
+            if minted_pdf:
+                enriched["pdf_url"] = minted_pdf
+                if isinstance(pdf_artifact.sha256, str) and pdf_artifact.sha256.strip():
+                    enriched["pdf_artifact_id"] = (
+                        f"sha256:{pdf_artifact.sha256.strip().lower()}"
+                    )
+
     return enriched
 
 
@@ -2991,6 +3081,15 @@ def sanitize_corpus_episode_evidence(
     played_media_artifact_id, _ = _parse_corpus_media_artifact_id(
         episode_payload.get("played_media_artifact_id")
         or media_map.get("played_artifact_id")
+    )
+    raw_pdf_url = episode_payload.get("pdf_url") or media_map.get("pdf_url") or ""
+    pdf_url = (
+        str(raw_pdf_url).strip()
+        if _is_safe_media_url(str(raw_pdf_url or ""))
+        else ""
+    )
+    pdf_artifact_id, _ = _parse_corpus_media_artifact_id(
+        episode_payload.get("pdf_artifact_id") or media_map.get("pdf_artifact_id")
     )
 
     def _clean_mime(raw_val: Any) -> str | None:
@@ -3221,6 +3320,10 @@ def sanitize_corpus_episode_evidence(
     }
     if sanitized_media_pages:
         out["media_pages"] = sanitized_media_pages
+    if pdf_url:
+        out["pdf_url"] = pdf_url
+    if pdf_artifact_id is not None:
+        out["pdf_artifact_id"] = pdf_artifact_id
     if effective_media_artifact_id is not None:
         out["media_artifact_id"] = effective_media_artifact_id
     if effective_media_mime is not None:

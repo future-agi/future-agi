@@ -2990,4 +2990,91 @@ def test_multipage_live_poll_double_index_preserves_cover_and_pages_without_refe
     ]
 
 
+@pytest.mark.django_db
+def test_scenario_pdf_artifact_indexing_and_reindexing_without_refetch(
+    monkeypatch,
+) -> None:
+    """metadata.pdf_path (document.pdf) is indexed as scenario_pdf with %PDF- validation and persisted on materialization_spec."""
+    from simulate.services import hosted_harness_gateway as gateway
+
+    org = Organization.objects.create(name=f"Org {uuid4().hex[:6]}")
+    job = _make_mode23_job(org, input_modality=SYNTHETIC_MODALITY_OCR_DOCUMENT)
+
+    p1 = _PNG_BYTES + b"PDF_P1"
+    pdf_bytes = b"%PDF-1.4\n1 0 obj << /Type /Catalog >> endobj\n%%EOF\n"
+    sha_p1 = hashlib.sha256(p1).hexdigest()
+    sha_pdf = hashlib.sha256(pdf_bytes).hexdigest()
+
+    sandbox_files = {
+        "scenarios/inv_pdf/page_1.png": p1,
+        "scenarios/inv_pdf/document.pdf": pdf_bytes,
+    }
+    reads: list[str] = []
+    uploads: list[tuple[str, str]] = []
+
+    def _fake_read_confined(_sandbox, _root: str, rel_path: str, _max_bytes: int, *, timeout: int) -> bytes:
+        reads.append(rel_path)
+        return sandbox_files[rel_path]
+
+    monkeypatch.setattr(gateway, "read_confined_file_head", _fake_read_confined)
+    monkeypatch.setattr(
+        harness_releases,
+        "put_private",
+        lambda key, body, content_type: uploads.append((key, content_type)),
+    )
+
+    raw_doc = {
+        "scenario_key": "inv_pdf",
+        "name": "3-page SAP invoice with PDF",
+        "brief": "Extract invoice fields.",
+        "split": "test",
+        "media_path": "scenarios/inv_pdf/page_1.png",
+        "media_mime": "image/png",
+        "media_kind": "image",
+        "metadata": {
+            "pdf_path": "scenarios/inv_pdf/document.pdf",
+            "pdf_sha256": sha_pdf,
+        },
+    }
+
+    poll1 = gateway._index_authoring_scenario_media(job, [raw_doc], sandbox=object())
+    assert poll1[0]["media_artifact_id"] == f"sha256:{sha_p1}"
+    assert poll1[0]["pdf_artifact_id"] == f"sha256:{sha_pdf}"
+    assert any(ct == "application/pdf" for _, ct in uploads)
+
+    pdf_art = HostedHarnessArtifact.no_workspace_objects.get(job=job, sha256=sha_pdf)
+    assert pdf_art.kind == "scenario_pdf"
+    assert pdf_art.content_type == "application/pdf"
+    assert pdf_art.scenario_key == "inv_pdf#pdf"
+
+    harness_scenarios.index_scenarios(job, poll1)
+    row = HostedHarnessScenario.no_workspace_objects.get(job=job, scenario_key="inv_pdf")
+    assert row.materialization_spec["pdf_artifact_id"] == f"sha256:{sha_pdf}"
+
+    # Second poll does not re-read or re-upload the PDF artifact
+    reads.clear()
+    uploads.clear()
+    poll2 = gateway._index_authoring_scenario_media(job, [raw_doc], sandbox=object())
+    assert reads == []
+    assert uploads == []
+    assert poll2[0]["pdf_artifact_id"] == f"sha256:{sha_pdf}"
+
+    # Corrupt non-%PDF- bytes are rejected fail-closed
+    bad_files = {
+        "scenarios/inv_pdf/document.pdf": b"NOT_A_PDF",
+    }
+    with pytest.raises(harness_releases.HostedHarnessError):
+        harness_releases._index_scenario_media_artifacts_from_files(
+            job,
+            [
+                {
+                    "scenario_key": "inv_pdf",
+                    "metadata": {"pdf_path": "scenarios/inv_pdf/document.pdf"},
+                }
+            ],
+            bad_files,
+        )
+
+
+
 

@@ -122,6 +122,7 @@ describe("CorpusEpisodePanel", () => {
     const audio = screen.getByTestId("corpus-episode-audio");
     expect(audio.tagName).toBe("AUDIO");
     expect(audio).toHaveAttribute("controls");
+    expect(audio).toHaveAttribute("preload", "metadata");
     expect(audio).toHaveAttribute(
       "src",
       "https://cdn.futureagi.com/corpus/intake-9.wav",
@@ -498,5 +499,77 @@ describe("CorpusEpisodePanel", () => {
       "src",
       "https://cdn.futureagi.com/safe/only.png",
     );
+  });
+
+  it("renders Download PDF link when a safe pdf_url is present and hides it for missing or unsafe URLs", () => {
+    const pages = [
+      {
+        page_number: 1,
+        url: "https://cdn.futureagi.com/doc/p1.png",
+        mime: "image/png",
+        kind: "image",
+      },
+      {
+        page_number: 2,
+        url: "https://cdn.futureagi.com/doc/p2.png",
+        mime: "image/png",
+        kind: "image",
+      },
+    ];
+    const pdfUrl = "https://cdn.futureagi.com/doc/document.pdf?sig=abc";
+
+    const { rerender } = render(
+      <CorpusEpisodeMedia
+        corpusEpisode={{
+          media_kind: "image",
+          media_url: pages[0].url,
+          media_pages: pages,
+          pdf_url: pdfUrl,
+          caption: "SAP 3-page ledger",
+        }}
+      />,
+    );
+
+    const downloadLink = screen.getByTestId("corpus-download-pdf");
+    expect(downloadLink).toHaveAttribute("href", pdfUrl);
+    expect(downloadLink).toHaveAttribute("target", "_blank");
+    expect(downloadLink).toHaveAttribute("rel", "noopener noreferrer");
+    expect(downloadLink).toHaveAttribute("download");
+    expect(downloadLink).toHaveTextContent("Download PDF");
+
+    // Zoom modal also exposes Download PDF
+    fireEvent.click(screen.getByRole("button", { name: "Zoom in" }));
+    expect(screen.getByTestId("corpus-zoom-download-pdf")).toHaveAttribute(
+      "href",
+      pdfUrl,
+    );
+
+    // Single-page document also renders Download PDF when safe pdf_url is present
+    rerender(
+      <CorpusEpisodeMedia
+        corpusEpisode={{
+          media_kind: "image",
+          media_url: pages[0].url,
+          pdf_url: pdfUrl,
+        }}
+      />,
+    );
+    expect(screen.getByTestId("corpus-download-pdf")).toHaveAttribute(
+      "href",
+      pdfUrl,
+    );
+
+    // Unsafe javascript: or data: pdf_url is never rendered
+    rerender(
+      <CorpusEpisodeMedia
+        corpusEpisode={{
+          media_kind: "image",
+          media_url: pages[0].url,
+          media_pages: pages,
+          pdf_url: `${"javascript"}:alert(1)`,
+        }}
+      />,
+    );
+    expect(screen.queryByTestId("corpus-download-pdf")).toBeNull();
   });
 });

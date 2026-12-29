@@ -65,6 +65,7 @@ from simulate.services.live_view_flag import live_view_enabled
 from simulate.services.run_results_v3_expressions import NUMERIC_JSON_PATTERN
 from simulate.services.run_results_v3_scoring import (
     CANCELLED_CALL_STATUSES,
+    DECIDED_HARNESS_STATUSES,
     ERRORED_EVAL_STATUSES,
     HARNESS_ERROR,
     HARNESS_FAILED,
@@ -77,6 +78,7 @@ from simulate.services.run_results_v3_scoring import (
     SKIPPED_HARNESS_STATUSES,
     EvalScoringSpec,
     LiveEvals,
+    is_diagnostic_harness_check,
     judge_stored_eval,
     judged_by_required_evals,
     resolve_eval_scoring_spec,
@@ -355,16 +357,27 @@ def call_outcome(
                 if ("error" in required or "skipped" in required)
                 else "passed"
             )
-    verdicts = [
-        verdict
-        for eval_id, data in iter_live_eval_outputs(
-            call.eval_outputs, set(live_eval_configs)
-        )
+    primary_verdicts: list[str] = []
+    diagnostic_verdicts: list[str] = []
+    for eval_id, data in iter_live_eval_outputs(
+        call.eval_outputs, set(live_eval_configs)
+    ):
         # A worker's own check is shown beside the task's verdict, never part of the call's outcome.
-        if not (isinstance(data, dict) and is_worker_subject(data.get("subject")))
-        and (verdict := _call_verdict(data, live_eval_configs.get(str(eval_id)), specs))
-        is not None
-    ]
+        if isinstance(data, dict) and is_worker_subject(data.get("subject")):
+            continue
+        config = live_eval_configs.get(str(eval_id))
+        verdict = _call_verdict(data, config, specs)
+        if verdict is None:
+            continue
+        if config is None and is_diagnostic_harness_check(data):
+            diagnostic_verdicts.append(verdict)
+        else:
+            primary_verdicts.append(verdict)
+    verdicts = (
+        primary_verdicts
+        if (primary_verdicts or harness_outcome in DECIDED_HARNESS_STATUSES)
+        else diagnostic_verdicts
+    )
     if harness_outcome in HARNESS_FAILED or "failed" in verdicts:
         return "failed"
     if withheld:

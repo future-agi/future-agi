@@ -1334,3 +1334,138 @@ def test_build_visual_evidence_resolves_multipage_media_in_single_batch_query_an
     assert "media_pages" not in unsafe_pages_ep
 
 
+@pytest.mark.django_db
+def test_build_visual_evidence_resolves_scenario_pdf_in_same_batch_query_and_sanitizes(
+    monkeypatch, organization
+):
+    """Multi-page document replay resolves presigned pdf_url via scenario_pdf artifact in the same batch query."""
+    from datetime import timedelta
+    from uuid import uuid4
+
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+    from django.utils import timezone
+
+    from simulate.models.hosted_harness import (
+        HostedHarnessArtifact,
+        HostedHarnessJob,
+    )
+    from simulate.services import browser_surface
+
+    def _make_job(label: str, *, environment: HostedHarnessJob | None = None):
+        return HostedHarnessJob.no_workspace_objects.create(
+            organization=organization,
+            environment=environment,
+            run_id=uuid4(),
+            idempotency_key=f"{label}-{uuid4().hex}",
+            request_digest=f"sha256:{uuid4().hex}{uuid4().hex}",
+            schema_version="futureagi.harness-job.v1",
+            payload={"metadata": {}},
+            seed=42,
+            scenario_count=1,
+            artifact_level="traces-and-recordings",
+            max_artifact_bytes=10 * 1024 * 1024,
+            deadline_at=timezone.now() + timedelta(hours=1),
+        )
+
+    env_job = _make_job("pdf-env")
+    run_job = _make_job("pdf-run", environment=env_job)
+
+    p1_sha = "11" * 32
+    p2_sha = "22" * 32
+    pdf_sha = "33" * 32
+    p1_key = f"harness-trial-media/{organization.id}/scenarios/{env_job.id}/{p1_sha}.png"
+    p2_key = f"harness-trial-media/{organization.id}/scenarios/{env_job.id}/{p2_sha}.png"
+    pdf_key = f"harness-trial-media/{organization.id}/scenarios/{env_job.id}/{pdf_sha}.pdf"
+
+    HostedHarnessArtifact.no_workspace_objects.create(
+        job=env_job,
+        sha256=p1_sha,
+        kind="scenario_image",
+        size=1024,
+        content_type="image/png",
+        object_key=p1_key,
+        scenario_key="scenario_02_sap_3page_ledger",
+    )
+    HostedHarnessArtifact.no_workspace_objects.create(
+        job=env_job,
+        sha256=p2_sha,
+        kind="scenario_image",
+        size=1024,
+        content_type="image/png",
+        object_key=p2_key,
+        scenario_key="scenario_02_sap_3page_ledger#page:2",
+    )
+    HostedHarnessArtifact.no_workspace_objects.create(
+        job=env_job,
+        sha256=pdf_sha,
+        kind="scenario_pdf",
+        size=4096,
+        content_type="application/pdf",
+        object_key=pdf_key,
+        scenario_key="scenario_02_sap_3page_ledger#pdf",
+    )
+
+    monkeypatch.setattr(
+        "simulate.services.hosted_harness_ingestion.artifact_read_url",
+        lambda key: f"https://signed.example.com/{key}",
+    )
+
+    call = SimpleNamespace(
+        hosted_harness_execution=SimpleNamespace(job_id=run_job.id),
+        call_metadata={
+            "harness_scenario_key": "scenario_02_sap_3page_ledger",
+            "alk_visual_artifacts": {
+                "corpus_episode": {
+                    "split": "test",
+                    "media_kind": "image",
+                    "media_artifact_id": f"sha256:{p1_sha}",
+                    "media_pages": [
+                        {
+                            "page_number": 1,
+                            "media_artifact_id": f"sha256:{p1_sha}",
+                            "media_mime": "image/png",
+                            "media_kind": "image",
+                        },
+                        {
+                            "page_number": 2,
+                            "media_artifact_id": f"sha256:{p2_sha}",
+                            "media_mime": "image/png",
+                            "media_kind": "image",
+                        },
+                    ],
+                    "pdf_object_key": "private/evil/should-be-stripped.pdf",
+                    "score": 0.99,
+                    "passed": True,
+                }
+            },
+        },
+    )
+
+    with CaptureQueriesContext(connection) as queries:
+        ev = browser_surface.build_visual_evidence(call)
+
+    artifact_queries = [
+        q["sql"]
+        for q in queries
+        if "simulate_hosted_harness_artifact" in q["sql"].lower()
+    ]
+    assert len(artifact_queries) == 1
+    assert ev is not None
+    ep = ev["corpus_episode"]
+    assert ep["pdf_url"] == f"https://signed.example.com/{pdf_key}"
+    assert ep["pdf_artifact_id"] == f"sha256:{pdf_sha}"
+    assert "pdf_object_key" not in ep
+
+    # Direct sanitizer drops unsafe pdf_url values.
+    unsafe_pdf_ep = sanitize_corpus_episode_evidence(
+        {
+            "split": "train",
+            "score": 0.9,
+            "pdf_url": "javascript:alert(1)",
+        }
+    )
+    assert unsafe_pdf_ep is not None
+    assert "pdf_url" not in unsafe_pdf_ep
+
+

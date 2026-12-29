@@ -57,6 +57,8 @@ from simulate.services.run_results_v3_expressions import (
 from simulate.services.run_results_v3_queries import UNGROUPED, call_actor_keys
 from simulate.services.run_results_v3_scoring import (
     CANCELLED_CALL_STATUSES,
+    DECIDED_HARNESS_STATUSES,
+    DIAGNOSTIC_HARNESS_NAME_PREFIXES,
     ERRORED_CALL_STATUSES,
     ERRORED_EVAL_STATUSES,
     HARNESS_ERROR,
@@ -487,19 +489,23 @@ _NATIVE_PASSED = frozenset(NATIVE_PASSED)
 _NATIVE_FAILED = frozenset(NATIVE_FAILED)
 
 
-def _native_verdicts(entry: Any) -> tuple[bool, bool, bool]:
-    """``_NativeHarnessVerdict`` for one unconfigured entry: (failed, errored, passed)."""
+def _native_verdicts(entry: Any) -> tuple[bool, bool, bool, bool]:
+    """``_NativeHarnessVerdict`` for one unconfigured entry: (failed, errored, passed, is_diagnostic)."""
     if not isinstance(entry, dict) or _text(entry.get("source", MISSING)) != "harness":
-        return False, False, False
+        return False, False, False, False
+    name = _normalized(_text(entry.get("name", MISSING))) or ""
+    is_diagnostic = any(
+        name.startswith(prefix) for prefix in DIAGNOSTIC_HARNESS_NAME_PREFIXES
+    )
     # lower() as in _normalized: equal to SQL's for ASCII only.
     status = (_text(entry.get("status", MISSING)) or "").strip(" ").lower()
     if status in _STATUS_ERRORED:
-        return False, True, False
+        return False, True, False, is_diagnostic
     output = entry.get("output", MISSING)
     if status in _STATUS_UNMEASURED or _type(output) not in {"string", "boolean"}:
-        return False, False, False
+        return False, False, False, is_diagnostic
     token = _normalized(_text(output))
-    return token in _NATIVE_FAILED, False, token in _NATIVE_PASSED
+    return token in _NATIVE_FAILED, False, token in _NATIVE_PASSED, is_diagnostic
 
 
 _HARNESS_ERROR = frozenset(HARNESS_ERROR)
@@ -507,6 +513,7 @@ _HARNESS_FAILED = frozenset(HARNESS_FAILED)
 _HARNESS_INCONCLUSIVE = frozenset(HARNESS_INCONCLUSIVE)
 _HARNESS_PASSED = frozenset(HARNESS_PASSED)
 _HARNESS_NO_SCORE = frozenset(HARNESS_NO_SCORE)
+_DECIDED_HARNESS_STATUSES = frozenset(DECIDED_HARNESS_STATUSES)
 _WITHHELD_UNMEASURED_HARNESS_STATUSES = frozenset(WITHHELD_UNMEASURED_HARNESS_STATUSES)
 
 
@@ -611,7 +618,7 @@ def _outcome_by_required(
     return "inconclusive"
 
 
-_ENTRY_KEYS = ("status", "output", "output_type", "source", "reason_code")
+_ENTRY_KEYS = ("status", "output", "output_type", "source", "reason_code", "name")
 # Entry text a memo may hold before it starts over; it only saves re-judging.
 _MEMO_TEXT_LIMIT = 16 * 1024 * 1024
 
@@ -696,7 +703,7 @@ class _Judge:
             )
         return self._scores[key]
 
-    def _native(self, text: str) -> tuple[bool, bool, bool]:
+    def _native(self, text: str) -> tuple[bool, bool, bool, bool]:
         if (judged := self._natives.get(text)) is None:
             judged = self._natives.remember(
                 text, text, _native_verdicts(self._entry(text))
@@ -704,7 +711,7 @@ class _Judge:
         return judged
 
     def judge_entries(
-        self, entries: dict[str, str]
+        self, entries: dict[str, str], *, has_harness_verdict: bool = False
     ) -> tuple[dict[str, float | None], Truth, Truth, Truth, Truth, Truth, Truth]:
         """Judge an object of entries: (scores, failed, errored, passed, failed_required,
         errored_required, skipped_required)."""
@@ -725,20 +732,34 @@ class _Judge:
             )
             for eval_id in self.column_ids
         }
+        primary_failed = _or(
+            *(verdict[2] for verdict, _, _ in judged.values()),
+            any(n[0] for n in natives if not n[3]),
+        )
+        primary_errored = _or(
+            *(errored for _, errored, _ in judged.values()),
+            any(n[1] for n in natives if not n[3]),
+        )
+        primary_passed = _or(
+            *(verdict[1] for verdict, _, _ in judged.values()),
+            any(n[2] for n in natives if not n[3]),
+        )
+        if (
+            primary_failed is True
+            or primary_errored is True
+            or primary_passed is True
+            or has_harness_verdict
+        ):
+            failed, errored, passed = primary_failed, primary_errored, primary_passed
+        else:
+            failed = _or(primary_failed, any(n[0] for n in natives if n[3]))
+            errored = _or(primary_errored, any(n[1] for n in natives if n[3]))
+            passed = _or(primary_passed, any(n[2] for n in natives if n[3]))
         return (
             scores,
-            _or(
-                *(verdict[2] for verdict, _, _ in judged.values()),
-                any(n[0] for n in natives),
-            ),
-            _or(
-                *(errored for _, errored, _ in judged.values()),
-                any(n[1] for n in natives),
-            ),
-            _or(
-                *(verdict[1] for verdict, _, _ in judged.values()),
-                any(n[2] for n in natives),
-            ),
+            failed,
+            errored,
+            passed,
             _or(
                 *(
                     verdict[2]
@@ -853,7 +874,8 @@ SELECT ce.id, ce.status, ce.surface_measurement_status, ce.duration_seconds,
       || COALESCE((e.value -> 'output')::text, 'null') || ','
       || COALESCE((e.value -> 'output_type')::text, 'null') || ','
       || COALESCE((e.value -> 'source')::text, 'null') || ','
-      || COALESCE((e.value -> 'reason_code')::text, 'null') || ']',
+      || COALESCE((e.value -> 'reason_code')::text, 'null') || ','
+      || COALESCE((e.value -> 'name')::text, 'null') || ']',
       chr(30))
     FROM jsonb_each(ce.eval_outputs) e
     -- A worker's own check is shown beside the task's verdict, never part of the call's outcome.
@@ -1076,7 +1098,10 @@ def scan_call_values(
                     errored_required,
                     skipped_required,
                 ) = (
-                    judge.judge_entries(_entries(eval_text, keys))
+                    judge.judge_entries(
+                        _entries(eval_text, keys),
+                        has_harness_verdict=harness_status in _DECIDED_HARNESS_STATUSES,
+                    )
                     if eval_text is not None and eval_text.startswith(_ENTRIES_START)
                     else judge.judge_value(
                         MISSING if eval_text is None else _loads(eval_text)
@@ -1348,7 +1373,8 @@ SELECT ce.test_execution_id, ce.id, ce.status, ce.row_id, ce.scenario_id,
       || COALESCE((e.value -> 'output')::text, 'null') || ','
       || COALESCE((e.value -> 'output_type')::text, 'null') || ','
       || COALESCE((e.value -> 'source')::text, 'null') || ','
-      || COALESCE((e.value -> 'reason_code')::text, 'null') || ']',
+      || COALESCE((e.value -> 'reason_code')::text, 'null') || ','
+      || COALESCE((e.value -> 'name')::text, 'null') || ']',
       chr(30))
     FROM jsonb_each(ce.eval_outputs) e
     -- A worker's own check is shown beside the task's verdict, never part of the call's outcome.
@@ -1494,7 +1520,11 @@ def scan_run_verdicts(
                         errored_required,
                         skipped_required,
                     ) = (
-                        judge.judge_entries(_entries(eval_text, keys))
+                        judge.judge_entries(
+                            _entries(eval_text, keys),
+                            has_harness_verdict=harness_status
+                            in _DECIDED_HARNESS_STATUSES,
+                        )
                         if eval_text is not None
                         and eval_text.startswith(_ENTRIES_START)
                         else judge.judge_value(

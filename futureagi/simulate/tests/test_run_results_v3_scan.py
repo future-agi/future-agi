@@ -1590,3 +1590,140 @@ def test_required_skipped_evals_preserve_parity_across_scan_sql_and_rollups(
     assert rollup["trial_pass"]["trials_passed"] == 2
     assert rollup["trial_pass"]["trials_evaluated"] == 5
     assert rollup["trial_pass"]["trials_inconclusive"] == 2
+
+
+@pytest.mark.django_db
+def test_diagnostic_field_checks_preserve_parity_across_call_outcome_sql_scan_and_rollups(
+    run,
+):
+    from simulate.services.run_results_v3 import call_outcome
+    from simulate.services.run_results_v3_scan import scan_run_verdicts
+
+    execution, scenario = run
+    cases = [
+        # S1/S3 materialized corpus pass: primary verifier passed + harness passed + optional field:* failed -> passed
+        (
+            "passed",
+            {
+                "score": {
+                    "kind": "metric",
+                    "name": "document_fields.v1_score",
+                    "output": 0.99,
+                    "status": "completed",
+                    "source": "harness",
+                    "output_type": "score",
+                },
+                "primary": {
+                    "kind": "checkpoint",
+                    "name": "document_fields.v1",
+                    "output": "Passed",
+                    "status": "completed",
+                    "source": "harness",
+                    "output_type": "Pass/Fail",
+                },
+                "field_fail": {
+                    "kind": "checkpoint",
+                    "name": "field:bank_name",
+                    "output": "Failed",
+                    "status": "completed",
+                    "source": "harness",
+                    "output_type": "Pass/Fail",
+                },
+            },
+            "passed",
+        ),
+        # No harness_outcome_status, primary verifier passed + diagnostic field failed -> passed
+        (
+            None,
+            {
+                "primary": {
+                    "kind": "checkpoint",
+                    "name": "document_fields.v1",
+                    "output": "Passed",
+                    "status": "completed",
+                    "source": "harness",
+                    "output_type": "Pass/Fail",
+                },
+                "field_fail": {
+                    "kind": "checkpoint",
+                    "name": "field:analyte_hb",
+                    "output": "Failed",
+                    "status": "completed",
+                    "source": "harness",
+                    "output_type": "Pass/Fail",
+                },
+            },
+            "passed",
+        ),
+        # Genuine corpus failure: primary verifier failed + harness failed -> failed
+        (
+            "failed",
+            {
+                "primary": {
+                    "kind": "checkpoint",
+                    "name": "document_fields.v1",
+                    "output": "Failed",
+                    "status": "completed",
+                    "source": "harness",
+                    "output_type": "Pass/Fail",
+                },
+                "field_fail": {
+                    "kind": "checkpoint",
+                    "name": "field:grand_total",
+                    "output": "Failed",
+                    "status": "completed",
+                    "source": "harness",
+                    "output_type": "Pass/Fail",
+                },
+            },
+            "failed",
+        ),
+        # Diagnostic-only checks without primary or harness status -> falls back to diagnostic verdict
+        (
+            None,
+            {
+                "field_fail": {
+                    "kind": "checkpoint",
+                    "name": "field:bank_name",
+                    "output": "Failed",
+                    "status": "completed",
+                    "source": "harness",
+                    "output_type": "Pass/Fail",
+                },
+            },
+            "failed",
+        ),
+    ]
+    started = timezone.now()
+    created = []
+    for index, (harness_status, eval_outputs, expected_outcome) in enumerate(cases):
+        call = CallExecution.objects.create(
+            test_execution=execution,
+            scenario=scenario,
+            status="completed",
+            started_at=started - timedelta(seconds=index),
+            call_metadata=(
+                {"harness_outcome_status": harness_status}
+                if harness_status is not None
+                else {}
+            ),
+            eval_outputs=eval_outputs,
+        )
+        assert call_outcome(call, {}) == expected_outcome
+        created.append((str(call.id), expected_outcome))
+
+    columns: list[dict[str, str]] = []
+    _assert_parity(execution, columns)
+
+    by_id = {
+        row["id"]: row["result_outcome"]
+        for row in scan_call_values(execution, columns, "-started_at")
+    }
+    for call_id, expected_outcome in created:
+        assert by_id[call_id] == expected_outcome
+
+    rollup = scan_run_verdicts([execution])[execution.id]
+    assert rollup["graded_passed"] == 2
+    assert rollup["graded_measured"] == 4
+    assert rollup["trial_pass"]["trials_passed"] == 2
+    assert rollup["trial_pass"]["trials_evaluated"] == 4

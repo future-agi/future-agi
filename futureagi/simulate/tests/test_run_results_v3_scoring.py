@@ -938,3 +938,152 @@ def test_build_call_rows_sets_fixed_outcome_reason_for_voice_dispatch_unacknowle
         == _FIXED_FAILURE_REASONS["voice_dispatch_unacknowledged"]
     )
     assert by_id[str(unknown.id)]["outcome_reason"] == "Agent raised runtime error"
+
+
+@pytest.mark.parametrize("diagnostic_name", ["field:bank_name", "entity:gstin"])
+@pytest.mark.parametrize("harness_status", ["passed", None])
+def test_optional_diagnostic_field_failure_does_not_overturn_passing_primary_verifier(
+    diagnostic_name, harness_status
+):
+    """Per-field/per-entity diagnostic breakdowns must not fail a call when the primary verifier passed."""
+    call = SimpleNamespace(
+        call_metadata={"harness_outcome_status": harness_status}
+        if harness_status
+        else {},
+        status=CallExecution.CallStatus.COMPLETED,
+        eval_outputs={
+            "primary-score": {
+                "kind": "metric",
+                "name": "document_fields.v1_score",
+                "output": 0.989796,
+                "status": "completed",
+                "source": "harness",
+                "output_type": "score",
+            },
+            "primary-checkpoint": {
+                "kind": "checkpoint",
+                "name": "document_fields.v1",
+                "output": "Passed",
+                "status": "completed",
+                "source": "harness",
+                "output_type": "Pass/Fail",
+            },
+            "diag-pass": {
+                "kind": "checkpoint",
+                "name": "field:invoice_number",
+                "output": "Passed",
+                "status": "completed",
+                "source": "harness",
+                "output_type": "Pass/Fail",
+            },
+            "diag-fail": {
+                "kind": "checkpoint",
+                "name": diagnostic_name,
+                "output": "Failed",
+                "status": "completed",
+                "source": "harness",
+                "output_type": "Pass/Fail",
+            },
+        },
+    )
+    assert call_outcome(call, {}) == "passed"
+
+
+def test_primary_verifier_failure_and_diagnostic_only_and_configured_eval_failures_still_fail(
+    settings,
+):
+    """Primary verifier failures, diagnostic-only calls, and configured/required eval failures still fail."""
+    # Primary verifier failed -> failed
+    primary_failed = SimpleNamespace(
+        call_metadata={"harness_outcome_status": "failed"},
+        status=CallExecution.CallStatus.COMPLETED,
+        eval_outputs={
+            "primary": {
+                "kind": "checkpoint",
+                "name": "document_fields.v1",
+                "output": "Failed",
+                "status": "completed",
+                "source": "harness",
+                "output_type": "Pass/Fail",
+            },
+            "diag": {
+                "kind": "checkpoint",
+                "name": "field:bank_name",
+                "output": "Failed",
+                "status": "completed",
+                "source": "harness",
+                "output_type": "Pass/Fail",
+            },
+        },
+    )
+    assert call_outcome(primary_failed, {}) == "failed"
+
+    # Diagnostic-only checks with no primary verifier and no harness outcome -> falls back to diagnostics
+    diag_only_failed = SimpleNamespace(
+        call_metadata={},
+        status=CallExecution.CallStatus.COMPLETED,
+        eval_outputs={
+            "diag-pass": {
+                "kind": "checkpoint",
+                "name": "field:invoice_number",
+                "output": "Passed",
+                "status": "completed",
+                "source": "harness",
+                "output_type": "Pass/Fail",
+            },
+            "diag-fail": {
+                "kind": "checkpoint",
+                "name": "field:bank_name",
+                "output": "Failed",
+                "status": "completed",
+                "source": "harness",
+                "output_type": "Pass/Fail",
+            },
+        },
+    )
+    assert call_outcome(diag_only_failed, {}) == "failed"
+
+    # Harness passed with only diagnostic checks (no primary check in eval_outputs) -> passed
+    harness_passed_diag_fail = SimpleNamespace(
+        call_metadata={"harness_outcome_status": "passed"},
+        status=CallExecution.CallStatus.COMPLETED,
+        eval_outputs={
+            "diag-fail": {
+                "kind": "checkpoint",
+                "name": "field:bank_name",
+                "output": "Failed",
+                "status": "completed",
+                "source": "harness",
+                "output_type": "Pass/Fail",
+            },
+        },
+    )
+    assert call_outcome(harness_passed_diag_fail, {}) == "passed"
+
+    # Required configured eval still takes precedence and fails the call even if primary verifier passed
+    settings.HARNESS_EVAL_SUGGESTIONS_ENABLED = True
+    req_config = _config("pass_fail", required=True)
+    req_failed_call = SimpleNamespace(
+        call_metadata={"harness_outcome_status": "passed"},
+        status=CallExecution.CallStatus.COMPLETED,
+        eval_outputs={
+            "req-1": {
+                "status": "completed",
+                "output_type": "Pass/Fail",
+                "output": "Failed",
+            },
+            "primary": {
+                "kind": "checkpoint",
+                "name": "document_fields.v1",
+                "output": "Passed",
+                "status": "completed",
+                "source": "harness",
+                "output_type": "Pass/Fail",
+            },
+        },
+    )
+    assert call_outcome(req_failed_call, {"req-1": req_config}) == "failed"
+
+    # Non-required configured eval (no required evals on run) preserves Chat/Voice behavior and fails
+    opt_config = _config("pass_fail", required=False)
+    assert call_outcome(req_failed_call, {"req-1": opt_config}) == "failed"

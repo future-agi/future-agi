@@ -107,6 +107,8 @@ from simulate.services.run_results_v3_expressions import (
 )
 from simulate.services.run_results_v3_scoring import (
     CANCELLED_CALL_STATUSES,
+    DECIDED_HARNESS_STATUSES,
+    DIAGNOSTIC_HARNESS_NAME_PREFIXES,
     ERRORED_CALL_STATUSES,
     ERRORED_EVAL_STATUSES,
     HARNESS_ERROR,
@@ -902,16 +904,29 @@ class _NativeHarnessVerdict(Func):
 
     output_field = BooleanField()
 
-    def __init__(self, configured_ids: list[str], verdict: str):
+    def __init__(
+        self, configured_ids: list[str], verdict: str, *, diagnostic: bool = False
+    ):
         super().__init__(
             F("eval_outputs"), Value(configured_ids, output_field=JSONField())
         )
         self.verdict = verdict
+        self.diagnostic = diagnostic
 
     def as_sql(self, compiler, connection, **extra_context):
         source_sql, source_params = compiler.compile(self.source_expressions[0])
         ids_sql, ids_params = compiler.compile(self.source_expressions[1])
         status_sql = "lower(btrim(COALESCE(check_result.value->>'status', '')))"
+        name_sql = "lower(btrim(COALESCE(check_result.value->>'name', '')))"
+        diagnostic_match = " OR ".join(
+            f"left({name_sql}, {len(prefix)}) = '{prefix}'"
+            for prefix in DIAGNOSTIC_HARNESS_NAME_PREFIXES
+        )
+        diagnostic_filter = (
+            f"AND ({diagnostic_match}) "
+            if self.diagnostic
+            else f"AND NOT ({diagnostic_match}) "
+        )
         if self.verdict == "error":
             condition = f"{status_sql} IN ({_sql_texts(ERRORED_EVAL_STATUSES)})"
             verdict_params = []
@@ -932,6 +947,7 @@ class _NativeHarnessVerdict(Func):
             # A worker's own check is shown beside the task's verdict, never part of the call's outcome.
             f"AND left(COALESCE(check_result.value->>'subject', ''), {len(WORKER_SUBJECT_PREFIX)}) "
             f"<> '{WORKER_SUBJECT_PREFIX}' "
+            f"{diagnostic_filter}"
             f"AND NOT ({ids_sql} ? check_result.key) AND {condition})"
         )
         return sql, [*source_params, *source_params, *ids_params, *verdict_params]
@@ -1057,9 +1073,43 @@ def _eval_verdicts(live_evals: LiveEvals) -> tuple[Q, Q, Q, Q, Q, Q, Q]:
         errored_eval |= errored_q
 
     configured_ids = list(live_evals)
-    failed_eval |= Q(_NativeHarnessVerdict(configured_ids, "failed"))
-    passed_eval |= Q(_NativeHarnessVerdict(configured_ids, "passed"))
-    errored_eval |= Q(_NativeHarnessVerdict(configured_ids, "error"))
+    failed_primary = failed_eval | Q(
+        _NativeHarnessVerdict(configured_ids, "failed", diagnostic=False)
+    )
+    passed_primary = passed_eval | Q(
+        _NativeHarnessVerdict(configured_ids, "passed", diagnostic=False)
+    )
+    errored_primary = errored_eval | Q(
+        _NativeHarnessVerdict(configured_ids, "error", diagnostic=False)
+    )
+    # Per-field diagnostic breakdowns (`field:*` / `entity:*`) only decide a call
+    # when neither a primary/configured eval nor a harness outcome decided it.
+    has_primary_or_harness = Case(
+        When(
+            failed_primary
+            | passed_primary
+            | errored_primary
+            | Q(
+                call_metadata__harness_outcome_status__in=list(DECIDED_HARNESS_STATUSES)
+            ),
+            then=Value(True),
+        ),
+        default=Value(False),
+        output_field=BooleanField(),
+    )
+    use_diagnostic = Q(Exact(has_primary_or_harness, Value(False)))
+    failed_eval = failed_primary | (
+        use_diagnostic
+        & Q(_NativeHarnessVerdict(configured_ids, "failed", diagnostic=True))
+    )
+    passed_eval = passed_primary | (
+        use_diagnostic
+        & Q(_NativeHarnessVerdict(configured_ids, "passed", diagnostic=True))
+    )
+    errored_eval = errored_primary | (
+        use_diagnostic
+        & Q(_NativeHarnessVerdict(configured_ids, "error", diagnostic=True))
+    )
     return (
         failed_eval,
         passed_eval,

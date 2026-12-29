@@ -3540,6 +3540,39 @@ _ALLOWED_PAGE_MEDIA_MIMES: frozenset[str] = frozenset(
 _ALLOWED_PAGE_MEDIA_EXTS: frozenset[str] = frozenset(
     {".png", ".jpg", ".jpeg", ".webp"}
 )
+_ALLOWED_PDF_MEDIA_EXTS: frozenset[str] = frozenset({".pdf"})
+
+
+def _doc_pdf_path(doc: Any) -> str | None:
+    if not isinstance(doc, Mapping):
+        return None
+    raw = doc.get("pdf_path")
+    if isinstance(raw, str) and raw.strip():
+        return raw.strip()
+    meta = doc.get("metadata")
+    if isinstance(meta, Mapping):
+        meta_raw = meta.get("pdf_path")
+        if isinstance(meta_raw, str) and meta_raw.strip():
+            return meta_raw.strip()
+    return None
+
+
+def _doc_declared_pdf_sha256(doc: Mapping[str, Any]) -> tuple[str | None, bool]:
+    """Return ``(expected_hex, was_declared)`` from ``pdf_artifact_id`` or ``metadata.pdf_sha256``."""
+    raw_id = str(doc.get("pdf_artifact_id") or "").strip()
+    if raw_id:
+        match = _SCENARIO_MEDIA_ARTIFACT_ID_RE.match(raw_id)
+        return (match.group(1).lower() if match else None), True
+    meta = doc.get("metadata")
+    if isinstance(meta, Mapping):
+        raw_sha = str(meta.get("pdf_sha256") or "").strip()
+        if raw_sha:
+            normalized = (
+                raw_sha if raw_sha.lower().startswith("sha256:") else f"sha256:{raw_sha}"
+            )
+            match = _SCENARIO_MEDIA_ARTIFACT_ID_RE.match(normalized)
+            return (match.group(1).lower() if match else None), True
+    return None, False
 
 
 def _canonical_scenario_media_path_for(
@@ -3547,6 +3580,7 @@ def _canonical_scenario_media_path_for(
     raw_media_path: Any,
     *,
     image_only: bool = False,
+    pdf_only: bool = False,
 ) -> str:
     """Resolve and validate ``raw_media_path`` strictly inside ``scenarios/<scenario_key>/...``.
 
@@ -3602,7 +3636,11 @@ def _canonical_scenario_media_path_for(
 
     ext = PurePosixPath(subparts[-1]).suffix.lower()
     allowed_exts = (
-        _ALLOWED_PAGE_MEDIA_EXTS if image_only else _EXT_TO_SCENARIO_MEDIA_MIME
+        _ALLOWED_PDF_MEDIA_EXTS
+        if pdf_only
+        else _ALLOWED_PAGE_MEDIA_EXTS
+        if image_only
+        else _EXT_TO_SCENARIO_MEDIA_MIME
     )
     if ext not in allowed_exts:
         raise _error(
@@ -3632,6 +3670,8 @@ def _doc_has_media_paths(doc: Any) -> bool:
                 and page["media_path"].strip()
             ):
                 return True
+    if _doc_pdf_path(doc):
+        return True
     return False
 
 
@@ -3725,7 +3765,11 @@ def _index_scenario_media_artifacts_from_files(
         sha256_hex = hashlib.sha256(media_bytes).hexdigest()
         if sha256_hex not in uploaded_shas:
             artifact_kind = (
-                "scenario_audio" if media_kind == "audio" else "scenario_image"
+                "scenario_pdf"
+                if media_kind == "pdf"
+                else "scenario_audio"
+                if media_kind == "audio"
+                else "scenario_image"
             )
             object_key = f"{TRIAL_MEDIA_PREFIX}{job.organization_id}/scenarios/{job.id}/{sha256_hex}{ext}"
             put_private(object_key, media_bytes, media_mime)
@@ -3918,6 +3962,41 @@ def _index_scenario_media_artifacts_from_files(
                     updated_doc["media_mime"] = sanitized_pages[0]["media_mime"]
             else:
                 updated_doc.pop("media_pages", None)
+
+        raw_pdf_path = _doc_pdf_path(doc)
+        if raw_pdf_path:
+            canonical_pdf_path = _canonical_scenario_media_path_for(
+                doc, raw_pdf_path, pdf_only=True
+            )
+            pdf_bytes = normalized_archive.get(canonical_pdf_path)
+            if pdf_bytes is not None:
+                if not pdf_bytes.startswith(b"%PDF-"):
+                    raise _error(
+                        "release_invalid",
+                        f"scenario PDF bytes do not start with %PDF- for {canonical_pdf_path!r}",
+                    )
+                pdf_sha = hashlib.sha256(pdf_bytes).hexdigest()
+                declared_pdf_hex, pdf_declared = _doc_declared_pdf_sha256(doc)
+                if pdf_declared and declared_pdf_hex != pdf_sha:
+                    raise _error(
+                        "release_invalid",
+                        f"scenario pdf_artifact_id/pdf_sha256 mismatch for {canonical_pdf_path!r}",
+                    )
+                pdf_scenario_key = (
+                    f"{scenario_key_val}#pdf"[:255] if scenario_key_val else None
+                )
+                _upload_and_register(
+                    media_bytes=pdf_bytes,
+                    media_mime="application/pdf",
+                    media_kind="pdf",
+                    ext=".pdf",
+                    scenario_key_val=pdf_scenario_key,
+                )
+                updated_doc["pdf_artifact_id"] = f"sha256:{pdf_sha}"
+            else:
+                declared_pdf_hex, _ = _doc_declared_pdf_sha256(doc)
+                if declared_pdf_hex and str(doc.get("pdf_artifact_id") or "").strip():
+                    updated_doc["pdf_artifact_id"] = f"sha256:{declared_pdf_hex}"
 
         enriched_docs.append(updated_doc)
     return enriched_docs

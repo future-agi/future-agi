@@ -35,6 +35,36 @@ HARNESS_INCONCLUSIVE = ("inconclusive", "unknown", "skipped")
 HARNESS_PASSED = ("passed", "pass", "success", "successful")
 # No pass or fail: sub-goals not applicable or inconclusive, ungraded benchmark trial, and no eval decided.
 HARNESS_NO_SCORE = ("no_score", "ungraded")
+DECIDED_HARNESS_STATUSES = (
+    *HARNESS_PASSED,
+    *HARNESS_FAILED,
+    *HARNESS_INCONCLUSIVE,
+    *HARNESS_NO_SCORE,
+)
+# Per-item diagnostic breakdown checks emitted by threshold-graded corpus verifiers
+# (e.g. ``field:bank_name`` alongside ``document_fields.v1`` = Passed). Shown in the
+# evaluation breakdown for inspection, never allowed to overturn a passing primary
+# verifier or harness verdict.
+DIAGNOSTIC_HARNESS_NAME_PREFIXES: tuple[str, ...] = ("field:", "entity:")
+
+
+def is_diagnostic_harness_name(name: str | None) -> bool:
+    """Whether a check name is a per-item diagnostic breakdown (``field:*`` / ``entity:*``)."""
+    if not isinstance(name, str):
+        return False
+    normalized = name.strip().lower()
+    return any(
+        normalized.startswith(prefix) for prefix in DIAGNOSTIC_HARNESS_NAME_PREFIXES
+    )
+
+
+def is_diagnostic_harness_check(eval_data: Any) -> bool:
+    """Whether an unconfigured native harness eval output is a per-item diagnostic breakdown."""
+    if not isinstance(eval_data, dict):
+        return False
+    if str(eval_data.get("source") or "").strip().lower() != "harness":
+        return False
+    return is_diagnostic_harness_name(eval_data.get("name"))
 WITHHELD_UNMEASURED_HARNESS_STATUSES = (
     *HARNESS_PASSED,
     *HARNESS_NO_SCORE,

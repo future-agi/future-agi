@@ -85,6 +85,14 @@ class HarnessCorpusEpisodeArtifactSerializer(serializers.Serializer):
         required=False,
         allow_null=True,
     )
+    pdf_artifact_id = serializers.RegexField(
+        regex=_CORPUS_ARTIFACT_ID_REGEX,
+        max_length=255,
+        required=False,
+        allow_blank=True,
+        allow_null=True,
+        error_messages={"invalid": "Must be a valid sha256:<64-hex> artifact ID."},
+    )
     played_media_artifact_id = serializers.RegexField(
         regex=_CORPUS_ARTIFACT_ID_REGEX,
         max_length=255,

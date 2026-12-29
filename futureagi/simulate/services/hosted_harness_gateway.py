@@ -19041,6 +19041,7 @@ def _scenario_media_candidate_paths(doc: Mapping[str, Any]) -> list[str]:
         _MAX_SCENARIO_MEDIA_PAGES,
         _canonical_scenario_media_path,
         _canonical_scenario_media_path_for,
+        _doc_pdf_path,
     )
 
     paths: list[str] = []
@@ -19065,6 +19066,16 @@ def _scenario_media_candidate_paths(doc: Mapping[str, Any]) -> list[str]:
                         paths.append(canonical_page)
                 except HostedHarnessError:
                     pass
+    raw_pdf_path = _doc_pdf_path(doc)
+    if raw_pdf_path:
+        try:
+            canonical_pdf = _canonical_scenario_media_path_for(
+                doc, raw_pdf_path, pdf_only=True
+            )
+            if canonical_pdf not in paths:
+                paths.append(canonical_pdf)
+        except HostedHarnessError:
+            pass
     return paths
 
 
@@ -19155,7 +19166,9 @@ def _index_authoring_scenario_media(
         _SCENARIO_MEDIA_ARTIFACT_ID_RE,
         _canonical_scenario_media_path,
         _canonical_scenario_media_path_for,
+        _doc_declared_pdf_sha256,
         _doc_has_media_paths,
+        _doc_pdf_path,
         _index_scenario_media_artifacts_from_files,
     )
     from simulate.services.harness_versioning.archives import (
@@ -19190,7 +19203,7 @@ def _index_authoring_scenario_media(
     existing_rows = list(
         HostedHarnessArtifact.no_workspace_objects.filter(
             job=job,
-            kind__in=("scenario_image", "scenario_audio"),
+            kind__in=("scenario_image", "scenario_audio", "scenario_pdf"),
         )
         .order_by("created_at")
         .values("sha256", "scenario_key", "kind", "content_type")
@@ -19198,9 +19211,10 @@ def _index_authoring_scenario_media(
     existing_by_sha = {
         str(row["sha256"]).lower(): row for row in existing_rows if row.get("sha256")
     }
-    # P1-1: Never let page rows (`<key>#page:<n>`) overwrite the primary cover lookup.
+    # P1-1: Never let page rows (`<key>#page:<n>`) or PDF rows (`<key>#pdf`) overwrite the primary cover lookup.
     existing_by_key: dict[str, dict[str, Any]] = {}
     existing_pages_by_key: dict[tuple[str, int], dict[str, Any]] = {}
+    existing_pdf_by_key: dict[str, dict[str, Any]] = {}
     for row in existing_rows:
         raw_sk = str(row.get("scenario_key") or "")
         if not raw_sk:
@@ -19209,10 +19223,16 @@ def _index_authoring_scenario_media(
             base_sk, _, page_str = raw_sk.rpartition("#page:")
             if base_sk and page_str.isdigit():
                 existing_pages_by_key[(base_sk, int(page_str))] = row
+        elif raw_sk.endswith("#pdf"):
+            base_sk = raw_sk[: -len("#pdf")]
+            if base_sk:
+                existing_pdf_by_key.setdefault(base_sk, row)
+        elif row.get("kind") == "scenario_pdf":
+            existing_pdf_by_key.setdefault(raw_sk, row)
         else:
             existing_by_key.setdefault(raw_sk, row)
 
-    # P2-3: Also seed known page digests from already-indexed scenario rows (covers
+    # P2-3: Also seed known page/PDF digests from already-indexed scenario rows (covers
     # page 1 when it shares identical bytes with the primary cover artifact).
     for sc_key, mat_spec in HostedHarnessScenario.no_workspace_objects.filter(
         job=job, materialization_spec__isnull=False
@@ -19229,6 +19249,12 @@ def _index_authoring_scenario_media(
                 existing_pages_by_key.setdefault(
                     (sc_key, pnum), existing_by_sha[p_hex]
                 )
+        saved_pdf_id = str(mat_spec.get("pdf_artifact_id") or "").strip()
+        if saved_pdf_id:
+            pdf_match = _SCENARIO_MEDIA_ARTIFACT_ID_RE.match(saved_pdf_id)
+            pdf_hex = pdf_match.group(1).lower() if pdf_match else ""
+            if pdf_hex and pdf_hex in existing_by_sha:
+                existing_pdf_by_key.setdefault(sc_key, existing_by_sha[pdf_hex])
 
     docs_with_existing: list[dict[str, Any]] = []
     missing_docs_candidates: list[list[str]] = []
@@ -19338,6 +19364,27 @@ def _index_authoring_scenario_media(
                     missing_docs_candidates.append([canonical_page_path])
                 updated_pages.append(page_copy)
             doc_copy["media_pages"] = updated_pages
+
+        raw_pdf_path = _doc_pdf_path(doc)
+        if raw_pdf_path:
+            try:
+                canonical_pdf_path = _canonical_scenario_media_path_for(
+                    doc, raw_pdf_path, pdf_only=True
+                )
+            except HostedHarnessError:
+                has_invalid_media_path = True
+                missing_docs_candidates.append([])
+            else:
+                declared_pdf_hex, pdf_declared = _doc_declared_pdf_sha256(doc)
+                if declared_pdf_hex and declared_pdf_hex in existing_by_sha:
+                    doc_copy["pdf_artifact_id"] = f"sha256:{declared_pdf_hex}"
+                elif not pdf_declared and scenario_key and scenario_key in existing_pdf_by_key:
+                    pdf_art = existing_pdf_by_key[scenario_key]
+                    doc_copy["pdf_artifact_id"] = (
+                        f"sha256:{str(pdf_art['sha256']).lower()}"
+                    )
+                else:
+                    missing_docs_candidates.append([canonical_pdf_path])
 
         docs_with_existing.append(doc_copy)
 

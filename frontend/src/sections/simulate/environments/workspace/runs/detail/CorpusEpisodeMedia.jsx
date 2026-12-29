@@ -57,6 +57,21 @@ export function isSafeMediaUrl(url, mediaKind) {
   );
 }
 
+function isSafePdfUrl(url) {
+  if (typeof url !== "string") return false;
+  const trimmed = url.trim();
+  if (!trimmed || hasUnsafeUrlChars(trimmed)) return false;
+  if (trimmed.startsWith("/")) {
+    return (
+      trimmed.length > 1 &&
+      trimmed.charCodeAt(1) > 0x20 &&
+      trimmed[1] !== "/" &&
+      trimmed[1] !== "\\"
+    );
+  }
+  return trimmed.startsWith("https://") || trimmed.startsWith("http://");
+}
+
 function stableMediaIdentity(url, artifactId) {
   if (typeof artifactId === "string" && artifactId.trim()) {
     return artifactId.trim().toLowerCase();
@@ -189,6 +204,25 @@ export default function CorpusEpisodeMedia({ corpusEpisode, compact = false }) {
     typeof corpusEpisode.caption === "string" && corpusEpisode.caption.trim()
       ? corpusEpisode.caption.trim()
       : null;
+  const pdfUrl = isSafePdfUrl(corpusEpisode.pdf_url)
+    ? corpusEpisode.pdf_url.trim()
+    : null;
+  const renderDownloadPdfButton = (testId = "corpus-download-pdf") =>
+    pdfUrl ? (
+      <Button
+        component="a"
+        href={pdfUrl}
+        target="_blank"
+        rel="noopener noreferrer"
+        download
+        size="small"
+        variant="outlined"
+        data-testid={testId}
+        startIcon={<Iconify icon="solar:download-minimalistic-linear" width={14} />}
+      >
+        Download PDF
+      </Button>
+    ) : null;
 
   if (mediaKind === "audio") {
     return (
@@ -212,6 +246,7 @@ export default function CorpusEpisodeMedia({ corpusEpisode, compact = false }) {
           <Box
             component="audio"
             controls
+            preload="metadata"
             src={resolvedMediaUrl}
             data-testid="corpus-episode-audio"
             sx={{ width: "100%" }}
@@ -253,23 +288,26 @@ export default function CorpusEpisodeMedia({ corpusEpisode, compact = false }) {
           <Typography variant="caption" color="text.secondary" fontWeight={600}>
             {caption || "Document input"}
           </Typography>
-          <Button
-            size="small"
-            variant="outlined"
-            onClick={() => setZoomed((prev) => !prev)}
-            startIcon={
-              <Iconify
-                icon={
-                  zoomed
-                    ? "solar:magnifier-zoom-out-linear"
-                    : "solar:magnifier-zoom-in-linear"
-                }
-                width={14}
-              />
-            }
-          >
-            {zoomed ? "Reset zoom" : "Zoom in"}
-          </Button>
+          <Stack direction="row" alignItems="center" spacing={0.5}>
+            {renderDownloadPdfButton()}
+            <Button
+              size="small"
+              variant="outlined"
+              onClick={() => setZoomed((prev) => !prev)}
+              startIcon={
+                <Iconify
+                  icon={
+                    zoomed
+                      ? "solar:magnifier-zoom-out-linear"
+                      : "solar:magnifier-zoom-in-linear"
+                  }
+                  width={14}
+                />
+              }
+            >
+              {zoomed ? "Reset zoom" : "Zoom in"}
+            </Button>
+          </Stack>
         </Stack>
         <Box
           sx={{
@@ -402,6 +440,7 @@ export default function CorpusEpisodeMedia({ corpusEpisode, compact = false }) {
           >
             <Iconify icon="solar:alt-arrow-right-linear" width={16} />
           </IconButton>
+          {renderDownloadPdfButton()}
           <Button
             size="small"
             variant="outlined"
@@ -500,6 +539,7 @@ export default function CorpusEpisodeMedia({ corpusEpisode, compact = false }) {
               </Typography>
             </Stack>
             <Stack direction="row" alignItems="center" spacing={0.5}>
+              {renderDownloadPdfButton("corpus-zoom-download-pdf")}
               <IconButton
                 size="small"
                 aria-label="Previous page in zoom"
@@ -588,6 +628,8 @@ CorpusEpisodeMedia.propTypes = {
     media_url: PropTypes.string,
     media_artifact_id: PropTypes.string,
     artifact_id: PropTypes.string,
+    pdf_url: PropTypes.string,
+    pdf_artifact_id: PropTypes.string,
     caption: PropTypes.string,
     media_pages: PropTypes.arrayOf(
       PropTypes.shape({

@@ -1163,6 +1163,12 @@ def scenario_fields(
             **(materialization_spec or {}),
             "media_pages": sanitized_media_pages,
         }
+    pdf_artifact_hex = _parse_media_artifact_hex(doc.get("pdf_artifact_id"))
+    if pdf_artifact_hex:
+        materialization_spec = {
+            **(materialization_spec or {}),
+            "pdf_artifact_id": f"sha256:{pdf_artifact_hex}",
+        }
     media_artifact_id = str(doc.get("media_artifact_id") or "").strip()[:255]
     if not media_artifact_id and sanitized_media_pages:
         media_artifact_id = sanitized_media_pages[0]["media_artifact_id"]
@@ -1581,6 +1587,33 @@ def pair_scenarios(
                 fields["materialization_spec"] = {
                     **(fields["materialization_spec"] or {}),
                     "media_pages": list(existing_pages),
+                }
+            doc_meta = (
+                planned.doc.get("metadata")
+                if isinstance(planned.doc.get("metadata"), Mapping)
+                else None
+            )
+            doc_has_pdf = bool(
+                str(
+                    planned.doc.get("pdf_path")
+                    or (doc_meta.get("pdf_path") if doc_meta is not None else "")
+                    or ""
+                ).strip()
+            )
+            existing_pdf_id = (
+                str(existing_mat_spec.get("pdf_artifact_id") or "").strip()
+                if existing_mat_spec is not None
+                else ""
+            )
+            incoming_pdf_id = (
+                str(fields["materialization_spec"].get("pdf_artifact_id") or "").strip()
+                if isinstance(fields["materialization_spec"], Mapping)
+                else ""
+            )
+            if doc_has_pdf and not incoming_pdf_id and existing_pdf_id:
+                fields["materialization_spec"] = {
+                    **(fields["materialization_spec"] or {}),
+                    "pdf_artifact_id": existing_pdf_id,
                 }
             if (
                 not fields["media_artifact_id"]

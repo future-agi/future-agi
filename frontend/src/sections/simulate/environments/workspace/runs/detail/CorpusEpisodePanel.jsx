@@ -484,6 +484,8 @@ CorpusEpisodePanel.propTypes = {
   corpusEpisode: PropTypes.shape({
     media_kind: PropTypes.string,
     media_url: PropTypes.string,
+    pdf_url: PropTypes.string,
+    pdf_artifact_id: PropTypes.string,
     caption: PropTypes.string,
     prediction: PropTypes.any,
     reference: PropTypes.any,

@@ -3775,6 +3775,8 @@ def _apply_receipt_to_call(
                 "media_artifact_id",
                 "media_mime",
                 "media_pages",
+                "pdf_url",
+                "pdf_artifact_id",
                 "played_media_url",
                 "played_media_artifact_id",
                 "played_media_mime",
