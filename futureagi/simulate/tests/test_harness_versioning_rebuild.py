@@ -3297,6 +3297,89 @@ class TestAgentDefault:
         assert environment.environment_version.agent_version_id == a3.id
         assert environment.payload["metadata"][HAND_MOVE_KEY]["to"] == str(a3.id)
 
+    @pytest.mark.parametrize("certified", [True, False])
+    def test_accepting_an_offer_of_a_non_production_version_pins_a_follower(
+        self,
+        user,
+        workspace,
+        storage,
+        scheduled,
+        started,
+        settings,
+        auth_client,
+        django_capture_on_commit_callbacks,
+        certified,
+    ):
+        from simulate.services import harness_agent_versions as agents
+        from simulate.services.harness_versioning import validation
+        from simulate.tests.test_harness_connected_versions import _following
+
+        settings.HARNESS_BUNDLE_CERTIFY_ENABLED = True
+        environment, nudge, _a2, a3 = _offered(
+            user,
+            workspace,
+            storage,
+            f"r-offer-pins-{certified}",
+            auth_client,
+            django_capture_on_commit_callbacks,
+        )
+        assert a3.status != "active"
+        _following(environment)
+        gate = validation.gate_agent_move
+
+        with (
+            patch.object(
+                validation,
+                "gate_agent_move",
+                side_effect=lambda *args, **move: (
+                    None if certified else gate(*args, **move)
+                ),
+            ),
+            patch.object(agents, "hand_move", wraps=agents.hand_move) as noted,
+        ):
+            nudge = _turn(environment, nudge, storage)
+            settle_validations(environment)
+
+        environment.refresh_from_db()
+        assert nudge.state == "applied", (nudge.error, nudge.summary)
+        assert nudge.summary["agent_default_moved"] is certified
+        assert environment.agent_version_id == a3.id
+        assert agents.environment_policy(environment) == agents.POLICY_PINNED
+        assert noted.call_count == 1
+
+    def test_accepting_a_rebuild_for_the_version_in_use_keeps_a_follower_following(
+        self,
+        user,
+        workspace,
+        storage,
+        scheduled,
+        started,
+        auth_client,
+        django_capture_on_commit_callbacks,
+    ):
+        from simulate.services import harness_agent_versions as agents
+        from simulate.tests.test_harness_connected_versions import _following
+
+        environment, nudge, _a1, a2 = _queued(
+            user,
+            workspace,
+            storage,
+            "r-in-use",
+            auth_client,
+            django_capture_on_commit_callbacks,
+        )
+        a2.refresh_from_db()
+        assert a2.status != "active"
+        assert environment.agent_version_id == a2.id
+        _following(environment)
+
+        nudge = _turn(environment, nudge, storage)
+
+        environment.refresh_from_db()
+        assert nudge.state == "applied", (nudge.error, nudge.summary)
+        assert environment.agent_version_id == a2.id
+        assert agents.environment_policy(environment) == agents.POLICY_FOLLOW
+
     def test_an_agent_not_prepared_for_lands_for_the_current_one(
         self,
         user,

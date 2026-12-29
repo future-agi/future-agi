@@ -273,6 +273,7 @@ class AgentMove(TypedDict):
     # A production move that changes only the environment's values.
     quiet: NotRequired[bool]
     from_hand_move_at: NotRequired[str | None]
+    pins: NotRequired[bool]
 
 
 class ValidationView(TypedDict):
@@ -488,7 +489,10 @@ def agent_move(
     quiet: bool = False,
 ) -> AgentMove:
     """The move to make once the pairing of ``version`` with the defaults validates."""
-    from simulate.services.harness_agent_versions import HAND_MOVE_KEY
+    from simulate.services.harness_agent_versions import (
+        HAND_MOVE_KEY,
+        _outside_production,
+    )
 
     hand = ((locked.payload or {}).get("metadata") or {}).get(HAND_MOVE_KEY)
     return {
@@ -508,6 +512,7 @@ def agent_move(
         "production": production,
         "quiet": quiet,
         "from_hand_move_at": hand.get("at") if isinstance(hand, dict) else None,
+        "pins": _outside_production(version.id),
     }
 
 
@@ -1583,7 +1588,7 @@ def complete_move(
                 return "not_requested"
             return result
         outgoing = locked.agent_version_id
-        hand = move["caller"] == "no_change" or _hand_pick(move)
+        hand = landing or _hand_pick(move)
         try:
             with transaction.atomic():
                 move_agent(
@@ -1592,6 +1597,7 @@ def complete_move(
                     moved=(
                         hand_move(_user(move["user_id"]), version.id) if hand else None
                     ),
+                    may_pin=move.get("pins", True),
                 )
         except HostedHarnessError as exc:
             return exc.code
@@ -1640,17 +1646,6 @@ def _replay_after_move(
         nudge_after_move(
             locked, version, outgoing=outgoing, quiet=bool(move.get("quiet"))
         )
-    if caller == "land":
-        from simulate.services.harness_versioning.rebuild import _record_agent_move
-
-        nudge = (
-            HarnessNudge.no_workspace_objects.filter(id=move["nudge_id"]).first()
-            if move["nudge_id"]
-            else None
-        )
-        if nudge is not None:
-            _record_agent_move(locked, nudge)
-            return
     if caller == "no_change" and locked.environment_version_id:
         HarnessEnvironmentVersion.no_workspace_objects.filter(
             id=locked.environment_version_id

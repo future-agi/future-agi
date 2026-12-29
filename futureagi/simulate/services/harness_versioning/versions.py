@@ -1958,7 +1958,11 @@ def _conflict(piece: str, current: Any) -> HostedHarnessError:
 
 
 def move_agent(
-    locked: HostedHarnessJob, version: Any, *, moved: Mapping[str, Any] | None = None
+    locked: HostedHarnessJob,
+    version: Any,
+    *,
+    moved: Mapping[str, Any] | None = None,
+    may_pin: bool = True,
 ) -> None:
     """Make ``version`` the locked environment's default agent.
 
@@ -2011,9 +2015,9 @@ def move_agent(
         locked.payload = payload
         update_fields.append("payload")
     if moved is not None:
-        from simulate.services.harness_agent_versions import HAND_MOVE_KEY
+        from simulate.services.harness_agent_versions import _note_hand_move
 
-        metadata[HAND_MOVE_KEY] = dict(moved)
+        _note_hand_move(locked, metadata, moved, may_pin=may_pin)
         payload["metadata"] = metadata
         locked.payload = payload
         if "payload" not in update_fields:

@@ -184,6 +184,7 @@ class TestSetEnvironmentPolicyDropsWaitingMovesUnit:
         dropped.assert_called_once_with(locked, v2_id)
 
 
+@pytest.mark.django_db
 class TestCompleteMoveRespectsPinHandMoveUnit:
     def _run_complete_move(self, locked, target_version, move):
         ver_qs = MagicMock()
