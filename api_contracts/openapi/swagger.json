@@ -395381,6 +395381,11 @@
                     "minLength": 1,
                     "x-nullable": true
                 },
+                "token_revision": {
+                    "title": "Token revision",
+                    "type": "integer",
+                    "readOnly": true
+                },
                 "access_type": {
                     "title": "Access type",
                     "type": "string",
@@ -395560,6 +395565,11 @@
                     "readOnly": true,
                     "minLength": 1,
                     "x-nullable": true
+                },
+                "token_revision": {
+                    "title": "Token revision",
+                    "type": "integer",
+                    "readOnly": true
                 },
                 "access_type": {
                     "title": "Access type",
