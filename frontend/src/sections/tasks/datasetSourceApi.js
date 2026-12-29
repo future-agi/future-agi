@@ -74,6 +74,21 @@ export function parseDatasetSourceParams(searchParams) {
 }
 
 /**
+ * Keys a dataset-source task stores in `filters_applied` next to the trace
+ * filters (backend DATASET_FILTER_KEYS). They describe the source, never a
+ * trace filter, so they must not become filter chips.
+ */
+export const DATASET_SOURCE_FILTER_KEYS = Object.freeze([
+  "source_type",
+  "dataset_id",
+  "dataset_name",
+  "dataset_version_id",
+  "row_ids",
+  "column_mapping",
+  "dataset_progress",
+]);
+
+/**
  * Extract normalized dataset-source metadata from an EvalTask detail object,
  * or return null for live trace tasks.
  */

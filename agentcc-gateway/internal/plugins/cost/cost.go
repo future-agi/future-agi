@@ -280,8 +280,16 @@ func (p *Plugin) warnUnpriced(rc *models.RequestContext, model, priceHint string
 }
 
 // priceTableName is the name the price table keys providerID's models under
-// for rc's org (SetPriceTables), or "" when none is set or stated.
+// for rc's org (SetPriceTables), or "" when none is set or stated. When rc
+// records the serving provider instance for providerID (rc.ServedBy), that
+// instance's price table wins over a post-hoc org or registry lookup.
 func (p *Plugin) priceTableName(rc *models.RequestContext, providerID string) string {
+	if rc != nil && rc.ServedBy != nil && providerID != "" && providerID == rc.Provider {
+		if n, ok := rc.ServedBy.(interface{ PriceTableName() string }); ok {
+			return n.PriceTableName()
+		}
+		return ""
+	}
 	if p.priceTables == nil || providerID == "" {
 		return ""
 	}
@@ -290,16 +298,18 @@ func (p *Plugin) priceTableName(rc *models.RequestContext, providerID string) st
 
 // listFor is db as attempt a reads it: for one on the org's own key without the
 // prices that the config gives for another vendor than the one a calls
-// (modeldb.ServedBy).
+// (modeldb.ServedBy), and for any one as its price table reads it
+// (modeldb.OnTable).
 func (p *Plugin) listFor(rc *models.RequestContext, a *models.Attempt, db *modeldb.ModelDB) *modeldb.ModelDB {
+	table := p.priceTableName(rc, a.Provider)
 	if !db.NamesVendors() || a.CredentialType == models.CredentialManaged {
-		return db
+		return db.OnTable(table)
 	}
 	address := ""
 	if p.vendors != nil && a.Provider != "" {
 		address = p.vendors(rc.Metadata[tenant.MetadataKeyOrgID], a.Provider)
 	}
-	return db.ServedBy(address, p.priceTableName(rc, a.Provider), a.Provider)
+	return db.ServedBy(address, table, a.Provider).OnTable(table)
 }
 
 // pricerFor is the pricer reading listFor.

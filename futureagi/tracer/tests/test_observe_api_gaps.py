@@ -410,11 +410,18 @@ def test_can_delete_traces_with_api_key_policy_present(monkeypatch):
 
     workspace = object()
     project = SimpleNamespace(organization_id="org-1", workspace=workspace)
+    no_workspace_project = SimpleNamespace(organization_id="org-1", workspace=None)
     viewer = SimpleNamespace(
         pk="viewer-id",
         is_authenticated=True,
         is_active=True,
         can_write_to_workspace=lambda _ws: True,
+    )
+    viewer_without_write = SimpleNamespace(
+        pk="viewer-id",
+        is_authenticated=True,
+        is_active=True,
+        can_write_to_workspace=lambda _ws: False,
     )
     admin = SimpleNamespace(
         pk="admin-id",
@@ -429,9 +436,14 @@ def test_can_delete_traces_with_api_key_policy_present(monkeypatch):
         can_write_to_workspace=lambda _ws: False,
     )
 
-    assert can_delete_traces(viewer, project) is False
+    # The workspace write check decides for a project in a workspace.
+    assert can_delete_traces(viewer, project) is True
+    assert can_delete_traces(viewer_without_write, project) is False
     assert can_delete_traces(admin, project) is True
     assert can_delete_traces(readonly_member, project) is False
+    # With no workspace, the organization Viewer role is refused.
+    assert can_delete_traces(viewer, no_workspace_project) is False
+    assert can_delete_traces(admin, no_workspace_project) is True
 
 
 def test_public_automation_rules_list_detail_enable_disable_with_persisted_rule(
@@ -687,6 +699,113 @@ def test_public_list_that_runs_out_of_time_suggests_a_shorter_range(monkeypatch)
 
     assert resp.status_code == status.HTTP_503_SERVICE_UNAVAILABLE, resp.content
     assert public_query.READ_TOO_LONG_MESSAGE in resp.content.decode()
+
+
+def test_public_model_price_post_refuses_org_level_model_from_workspace_key():
+    from model_hub.models.custom_models import CustomAIModelPrice
+    from model_hub.views.custom_model import ORG_LEVEL_CUSTOM_MODEL_READ_ONLY_MESSAGE
+
+    org, ws, member, _project = _make_tenant("mp", role=OrganizationRoles.MEMBER)
+    other_org, _other_ws, _other_user, _other_project = _make_tenant("mp-other")
+    org_model = CustomAIModel.no_workspace_objects.create(
+        organization=org,
+        workspace=None,
+        user_model_id="org-gpt",
+        provider="custom",
+        input_token_cost=1.0,
+        output_token_cost=2.0,
+    )
+    ws_model = CustomAIModel.no_workspace_objects.create(
+        organization=org,
+        workspace=ws,
+        user_model_id="ws-gpt",
+        provider="custom",
+        input_token_cost=1.0,
+        output_token_cost=2.0,
+    )
+    other_org_model = CustomAIModel.no_workspace_objects.create(
+        organization=other_org,
+        workspace=None,
+        user_model_id="other-gpt",
+        provider="custom",
+        input_token_cost=1.0,
+        output_token_cost=2.0,
+    )
+    key, secret = _mint_api_key(org, member, scope="full", workspace=ws)
+    client = _api_key_client(key, secret)
+
+    def _post(name):
+        return client.post(
+            "/tracer/public/v1/model-prices/",
+            {
+                "model_name": name,
+                "input_price_per_million": 0,
+                "output_price_per_million": 0,
+            },
+            format="json",
+        )
+
+    def _price_rows(model):
+        return CustomAIModelPrice.objects.filter(custom_model=model).count()
+
+    org_rows = _price_rows(org_model)
+    other_org_rows = _price_rows(other_org_model)
+    ws_rows = _price_rows(ws_model)
+
+    refused = _post("org-gpt")
+    assert refused.status_code == status.HTTP_403_FORBIDDEN, refused.content
+    assert ORG_LEVEL_CUSTOM_MODEL_READ_ONLY_MESSAGE in refused.content.decode()
+    assert _price_rows(org_model) == org_rows
+    org_model.refresh_from_db()
+    assert (org_model.input_token_cost, org_model.output_token_cost) == (1.0, 2.0)
+
+    cross_org = _post("other-gpt")
+    assert cross_org.status_code == status.HTTP_404_NOT_FOUND, cross_org.content
+    assert _price_rows(other_org_model) == other_org_rows
+
+    allowed = _post("ws-gpt")
+    assert allowed.status_code == status.HTTP_201_CREATED, allowed.content
+    assert _price_rows(ws_model) == ws_rows + 1
+
+    listed = client.get("/tracer/public/v1/model-prices/")
+    assert listed.status_code == status.HTTP_200_OK, listed.content
+    names = {row["model_name"] for row in listed.json()["data"]}
+    assert {"org-gpt", "ws-gpt"} <= names
+    assert "other-gpt" not in names
+
+
+def test_public_model_price_post_refuses_org_level_model_from_unbound_admin_key():
+    from model_hub.models.custom_models import CustomAIModelPrice
+    from model_hub.views.custom_model import ORG_LEVEL_CUSTOM_MODEL_READ_ONLY_MESSAGE
+
+    org, _ws, admin, _project = _make_tenant("mp-admin", role=OrganizationRoles.ADMIN)
+    org_model = CustomAIModel.no_workspace_objects.create(
+        organization=org,
+        workspace=None,
+        user_model_id="org-gpt",
+        provider="custom",
+        input_token_cost=1.0,
+        output_token_cost=2.0,
+    )
+    # No workspace bound: the key falls back to its user's default workspace.
+    key, secret = _mint_api_key(org, admin, scope="full")
+    assert key.workspace_id is None
+    client = _api_key_client(key, secret)
+    rows = CustomAIModelPrice.objects.filter(custom_model=org_model).count()
+
+    resp = client.post(
+        "/tracer/public/v1/model-prices/",
+        {
+            "model_name": "org-gpt",
+            "input_price_per_million": 0,
+            "output_price_per_million": 0,
+        },
+        format="json",
+    )
+
+    assert resp.status_code == status.HTTP_403_FORBIDDEN, resp.content
+    assert ORG_LEVEL_CUSTOM_MODEL_READ_ONLY_MESSAGE in resp.content.decode()
+    assert CustomAIModelPrice.objects.filter(custom_model=org_model).count() == rows
 
 
 @pytest.fixture

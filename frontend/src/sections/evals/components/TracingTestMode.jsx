@@ -47,6 +47,7 @@ import {
   listCursorBoundaryIdentity,
   listContinuationParams,
   rememberBoundedListCursorIdentity,
+  requestListWithLegacyAttributeKeysFallback,
   requestListWithLegacyCursorFallback,
 } from "src/utils/listCursorPagination";
 
@@ -305,12 +306,15 @@ const normalizeRowType = (value) => {
 export const buildTracingPreviewListParams = ({
   selectedProjectId,
   effectiveFilters,
+  rowType,
 }) => ({
   project_id: selectedProjectId,
   page_number: 0,
   page_size: 50,
   filters: JSON.stringify(effectiveFilters || []),
   cursor_mode: true,
+  // Span attributes come from the span detail, not the list row.
+  ...(rowType === "Span" ? { attribute_keys: "[]" } : {}),
 });
 
 // eslint-disable-next-line react-refresh/only-export-components
@@ -979,7 +983,11 @@ const TracingTestMode = React.forwardRef(
           ) =>
             requestListWithLegacyCursorFallback({
               request: (nextParams) =>
-                readQuery(endpoint, { params: nextParams, signal }),
+                requestListWithLegacyAttributeKeysFallback({
+                  request: (legacyParams) =>
+                    readQuery(endpoint, { params: legacyParams, signal }),
+                  params: nextParams,
+                }),
               params,
               pageParam: voice ? "page" : "page_number",
               firstPage: voice ? 1 : 0,
@@ -1076,6 +1084,7 @@ const TracingTestMode = React.forwardRef(
           const params = buildTracingPreviewListParams({
             selectedProjectId,
             effectiveFilters,
+            rowType,
           });
           const initialParams = startingCursor
             ? listContinuationParams(params, startingCursor)

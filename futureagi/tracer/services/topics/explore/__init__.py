@@ -58,7 +58,7 @@ VIEW_TITLES = {
     "fixfirst": "What to fix first",
     "hurt": "Who is hit hardest",
     "trends": "New, growing or fading",
-    "silent": "Struggles with no error",
+    "silent": "Struggles with few errors",
     "evals": "Evals vs users",
     "spend": "Where the money goes",
 }

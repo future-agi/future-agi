@@ -1286,6 +1286,217 @@ def test_a_deleted_sessions_results_go_a_batch_at_a_time(
     assert _gone(results) == {True}
 
 
+# ─── Scores of a session deleted whole ───────────────────────────────────────
+@pytest.fixture
+def score_on(observe_project, organization, user):
+    """A maker of scores: ``score_on(trace_id=...)``, of the observe project
+    unless told otherwise."""
+    label = AnnotationsLabels.no_workspace_objects.create(
+        organization=organization,
+        workspace=observe_project.workspace,
+        project=observe_project,
+        name="quality",
+        type="numeric",
+        settings={"min": 0, "max": 1, "step_size": 0.1, "display_type": "slider"},
+    )
+
+    def make(**on) -> Score:
+        return Score.no_workspace_objects.create(
+            **{
+                "source_type": next(iter(on)).removesuffix("_id"),
+                "label": label,
+                "annotator": user,
+                "value": {"value": 0.7},
+                "organization": organization,
+                "workspace": observe_project.workspace,
+                "tracer_project_id": observe_project.id,
+                **on,
+            }
+        )
+
+    return make
+
+
+def _with_span(project, session_id) -> tuple[str, str]:
+    """A collector trace of the session and the id of its span."""
+    span_id = uuid.uuid4().hex[:16]
+    return _trace(project, session_id, id=span_id), span_id
+
+
+def test_a_session_deleted_in_the_app_leaves_no_score_on_it_its_traces_or_spans(
+    observe_project,
+    organization,
+    user,
+    score_on,
+    delete_in_app,
+    queued,
+    monkeypatch,
+):
+    """However many pages of traces, spans and scores there are, and none of
+    another session, of a project that uses the same ids or of no project."""
+    for name in ("_RESULTS_TRACES", "_RESULTS_BATCH", "_SCORED_SPANS"):
+        monkeypatch.setattr(trace_delete, name, 2)
+    session_id, other_id = str(uuid.uuid4()), str(uuid.uuid4())
+    traces = [_with_span(observe_project, session_id) for _ in range(5)]
+    trace_id, span_id = traces[0]
+    # A trace with more spans than are read at a time.
+    more = [uuid.uuid4().hex[:16] for _ in range(4)]
+    for one in more:
+        _trace(observe_project, session_id, trace_id=trace_id, id=one)
+    other_trace, other_span = _with_span(observe_project, other_id)
+    foreign = {"tracer_project_id": elsewhere(organization, user).id}
+
+    on_session = score_on(trace_session_id=session_id)
+    going = [
+        *(score_on(trace_id=trace) for trace, _ in traces),
+        *(score_on(observation_span_id=span, trace_id=trace) for trace, span in traces),
+        # Older ones, that do not name the trace of their span.
+        *(score_on(observation_span_id=span) for _, span in traces),
+        *(score_on(observation_span_id=one) for one in more),
+    ]
+    staying = [
+        score_on(trace_session_id=other_id),
+        score_on(trace_id=other_trace),
+        score_on(observation_span_id=other_span),
+        score_on(trace_id=trace_id, **foreign),
+        score_on(observation_span_id=span_id, **foreign),
+        score_on(trace_id=trace_id, tracer_project_id=None),
+    ]
+
+    delete_in_app(session_id)
+    assert _gone([on_session]) == {True}
+    fenced = _generation(observe_project)
+    _work(queued)
+
+    assert queued == []
+    assert _gone(going) == {True}
+    assert _gone(staying) == {False}
+    assert _generation(observe_project) == fenced
+
+
+@pytest.mark.parametrize(
+    ("module", "step"),
+    [
+        (collector_tombstones, "deleted_traces_of_sessions"),
+        (trace_delete, "_span_ids_of_traces"),
+        (trace_delete, "_live_span_ids"),
+    ],
+    ids=["traces", "spans", "live-spans"],
+)
+def test_scores_clickhouse_could_not_name_go_with_the_retry(
+    observe_project, score_on, delete_in_app, queued, monkeypatch, module, step
+):
+    """The job fails and stays queued. Its retry leaves alone what was given
+    on the session since the delete."""
+    session_id = str(uuid.uuid4())
+    _, span_id = _with_span(observe_project, session_id)
+    old = score_on(observation_span_id=span_id)
+    delete_in_app(session_id)
+
+    with _down(monkeypatch, module, step):
+        _work(queued)
+    assert _gone([old]) == {False}
+    assert len(queued) == 1
+    new_trace, new_span = _with_span(observe_project, session_id)
+    since = [
+        score_on(trace_session_id=session_id),
+        score_on(trace_id=new_trace),
+        score_on(observation_span_id=new_span),
+    ]
+
+    _work(queued)
+    assert queued == []
+    assert _gone([old]) == {True}
+    assert _gone(since) == {False}
+
+
+def test_a_live_trace_keeps_the_scores_on_a_span_id_a_deleted_one_had_too(
+    observe_project, score_on, delete_in_app, queued
+):
+    """A span id is unique in its trace only. A score that names no trace may
+    be of the live one, so it stays until no live span has the id."""
+    session_id, other_id = str(uuid.uuid4()), str(uuid.uuid4())
+    shared, both_gone = uuid.uuid4().hex[:16], uuid.uuid4().hex[:16]
+    gone = _trace(observe_project, session_id, id=shared)
+    live_trace = _trace(observe_project, other_id, id=shared)
+    for _ in range(2):
+        _trace(observe_project, session_id, id=both_gone)
+    going = [
+        score_on(observation_span_id=shared, trace_id=gone),
+        score_on(observation_span_id=both_gone),
+    ]
+    staying = [
+        score_on(observation_span_id=shared, trace_id=live_trace),
+        score_on(observation_span_id=shared),
+    ]
+
+    delete_in_app(session_id)
+    _work(queued)
+
+    assert queued == []
+    live_now = collector_tombstones.live_span_counts(
+        observe_project.id, [gone, live_trace]
+    )
+    assert live_now == {live_trace: 1}
+    assert _gone(going) == {True}
+    assert _gone(staying) == {False}
+
+
+def test_a_deleted_trace_leaves_the_score_of_a_live_one_on_the_same_span_id(
+    observe_project, score_on, delete
+):
+    session_id, shared = str(uuid.uuid4()), uuid.uuid4().hex[:16]
+    gone, live_trace = (
+        _trace(observe_project, session_id, id=shared) for _ in range(2)
+    )
+    going = score_on(observation_span_id=shared, trace_id=gone)
+    staying = score_on(observation_span_id=shared, trace_id=live_trace)
+
+    delete("public-traces", session_id, [gone])
+
+    assert _gone([going]) == {True}
+    assert _gone([staying]) == {False}
+
+
+def test_a_sessions_spans_are_read_only_for_scores_that_name_no_trace(
+    observe_project, score_on, delete_in_app, queued, monkeypatch
+):
+    session_id = str(uuid.uuid4())
+    trace_id, span_id = _with_span(observe_project, session_id)
+    score = score_on(observation_span_id=span_id, trace_id=trace_id)
+    delete_in_app(session_id)
+
+    with _down(monkeypatch, trace_delete, "_span_ids_of_traces"):
+        _work(queued)
+
+    assert queued == []
+    assert _gone([score]) == {True}
+
+
+def test_scores_left_to_the_job_go_by_the_gate_and_then_the_project(
+    observe_project, score_on, delete_in_app, queued, settings
+):
+    """The order in which every delete that takes scores locks them."""
+    session_id = str(uuid.uuid4())
+    trace_id, _ = _with_span(observe_project, session_id)
+    score = score_on(trace_id=trace_id)
+    delete_in_app(session_id)
+    settings.FI_SESSIONS_PG_REVISIONS_ENABLED = True
+
+    with CaptureQueriesContext(connection) as ran:
+        _work(queued)
+
+    assert _gone([score]) == {True}
+    project_table = f'FROM "{Project._meta.db_table}"'
+    steps = []
+    for sql in (query["sql"] for query in ran.captured_queries):
+        if "pg_advisory_xact_lock" in sql:
+            steps.append("gate")
+        elif project_table in sql and "FOR NO KEY UPDATE" in sql:
+            steps.append("project")
+    assert list(dict.fromkeys(steps)) == ["gate", "project"]
+
+
 @pytest.mark.parametrize("where", ["clickhouse", "postgres"])
 @pytest.mark.parametrize("stored_by", [_task, _asked_of], ids=["eval-task", "ask-run"])
 def test_a_deleted_thread_leaves_no_result_on_the_session_as_a_whole(

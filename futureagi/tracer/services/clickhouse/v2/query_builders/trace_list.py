@@ -98,6 +98,64 @@ FIRST_LLM_POINTER_COLUMNS: tuple[str, ...] = (
 FIRST_LLM_CONTENT_STATE_KEY = "_first_llm_content_state"
 
 
+def requested_attribute_values_sql(
+    latest_spans_sql: str,
+    *,
+    group_select: str,
+    group_columns: str,
+    group_by: str,
+    extra_aggregates: str = "",
+) -> str:
+    """One row per group and requested key: the value of its latest live span.
+
+    ``latest_spans_sql`` returns one already version-collapsed row per physical
+    span with ``group_columns``, ``id``, ``observation_type``,
+    ``service_name``, ``latest_start_time``, ``latest_attributes_extra``,
+    ``latest_attrs_string``/``_number``/``_bool`` and ``latest_is_deleted``.
+    Each key's value is JSON across every typed storage family; the winner is
+    the latest span by ``(latest_start_time, id, observation_type,
+    service_name)``. ``extra_aggregates`` appends per-group aggregates of
+    ``group_columns``. Binds ``requested_attribute_keys`` (a list).
+    """
+    return f"""
+        SELECT
+            {group_select},
+            attribute_key,
+            argMax(candidate_attribute_value_json,
+                tuple(latest_start_time, id, observation_type, service_name))
+                AS attribute_value_json{extra_aggregates}
+        FROM (
+            SELECT
+                {group_columns},
+                id,
+                observation_type,
+                service_name,
+                latest_start_time,
+                attribute_key,
+                multiIf(
+                    notEmpty(JSONExtractRaw(latest_attributes_extra, attribute_key)),
+                        JSONExtractRaw(latest_attributes_extra, attribute_key),
+                    mapContains(latest_attrs_bool, attribute_key),
+                        if(latest_attrs_bool[attribute_key] != 0, 'true', 'false'),
+                    mapContains(latest_attrs_number, attribute_key),
+                        if(
+                            isFinite(latest_attrs_number[attribute_key]),
+                            toString(latest_attrs_number[attribute_key]),
+                            'null'
+                        ),
+                    mapContains(latest_attrs_string, attribute_key),
+                        toJSONString(latest_attrs_string[attribute_key]),
+                    ''
+                ) AS candidate_attribute_value_json
+            FROM ({latest_spans_sql}) AS latest_physical_spans
+            ARRAY JOIN %(requested_attribute_keys)s AS attribute_key
+            WHERE latest_is_deleted = 0
+        ) AS projected_attribute_values
+        WHERE notEmpty(candidate_attribute_value_json)
+        GROUP BY {group_by}, attribute_key
+        """  # noqa: S608 - fragments built in code; values are bound
+
+
 def _blank_content(value: Any) -> bool:
     return value is None or (isinstance(value, str) and value.strip() == "")
 
@@ -2514,39 +2572,7 @@ class _TraceListQueryBuilderV2Core(_TraceRootReplayV2, TraceListQueryBuilder):
             # a list rather than a tuple.
             "requested_attribute_keys": list(requested_keys),
         }
-        query = f"""
-        SELECT
-            toString(project_id) AS project_id,
-            trace_id,
-            attribute_key,
-            argMax(candidate_attribute_value_json,
-                tuple(latest_start_time, id, observation_type, service_name))
-                AS attribute_value_json
-        FROM (
-            SELECT
-                project_id,
-                trace_id,
-                id,
-                observation_type,
-                service_name,
-                latest_start_time,
-                attribute_key,
-                multiIf(
-                    notEmpty(JSONExtractRaw(latest_attributes_extra, attribute_key)),
-                        JSONExtractRaw(latest_attributes_extra, attribute_key),
-                    mapContains(latest_attrs_bool, attribute_key),
-                        if(latest_attrs_bool[attribute_key] != 0, 'true', 'false'),
-                    mapContains(latest_attrs_number, attribute_key),
-                        if(
-                            isFinite(latest_attrs_number[attribute_key]),
-                            toString(latest_attrs_number[attribute_key]),
-                            'null'
-                        ),
-                    mapContains(latest_attrs_string, attribute_key),
-                        toJSONString(latest_attrs_string[attribute_key]),
-                    ''
-                ) AS candidate_attribute_value_json
-            FROM (
+        latest_spans = f"""
                 SELECT
                     project_id,
                     trace_id,
@@ -2567,13 +2593,13 @@ class _TraceListQueryBuilderV2Core(_TraceRootReplayV2, TraceListQueryBuilder):
                   AND {self.project_filter_sql()}
                 GROUP BY project_id, observation_type, service_name,
                     toStartOfHour(start_time), trace_id, id
-            ) AS latest_physical_spans
-            ARRAY JOIN %(requested_attribute_keys)s AS attribute_key
-            WHERE latest_is_deleted = 0
-        ) AS projected_attribute_values
-        WHERE notEmpty(candidate_attribute_value_json)
-        GROUP BY project_id, trace_id, attribute_key
-        """
+            """  # noqa: S608 - fragments built in code; values are bound
+        query = requested_attribute_values_sql(
+            latest_spans,
+            group_select="toString(project_id) AS project_id,\n            trace_id",
+            group_columns="project_id,\n                trace_id",
+            group_by="project_id, trace_id",
+        )
         return query, params
 
     def _saved_trace_tags_joined(self) -> bool:

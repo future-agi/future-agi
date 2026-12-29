@@ -140,6 +140,7 @@ import {
   traceSelectorRowsFromResponse,
 } from "./telemetry-selector-contract";
 import { spanSourceIdsFromPhysicalRowIds } from "src/sections/projects/LLMTracing/spanPhysicalIdentity";
+import { requestListWithLegacyAttributeKeysFallback } from "src/utils/listCursorPagination";
 import { coveredDrawerSx, useDrawerCovered } from "src/hooks/use-drawer-stack";
 import ContentSkeleton from "src/components/content-skeleton";
 
@@ -2959,14 +2960,20 @@ function SpanSelector({ onSetSelection, onSelectAll, onProjectChange }) {
       project_id: projectId,
       ...(versionId ? { project_version_id: versionId } : {}),
       filters: JSON.stringify(stripUiFilterKeys(filtersRef.current || [])),
+      // Columns come from the response config; rows need no attributes.
+      attribute_keys: "[]",
     }),
     [projectId, versionId],
   );
   const requestSpanPage = useCallback(
     (requestParams, signal) =>
-      readQuery(endpoints.project.getSpansForObserveProject(), {
+      requestListWithLegacyAttributeKeysFallback({
+        request: (params) =>
+          readQuery(endpoints.project.getSpansForObserveProject(), {
+            params,
+            signal,
+          }),
         params: requestParams,
-        signal,
       }),
     [],
   );
