@@ -8,6 +8,7 @@ import {
   mapAgentDetail,
   mapVersionDetail,
   pollWhileChecking,
+  refreshAfterAgentEnvironmentBuild,
   toRun,
   toVersion,
   toVersionValues,
@@ -16,11 +17,21 @@ import {
   useAgentRuns,
   useAgentVersion,
   useAgentVersionDetail,
+  useChangeVersion,
   useDeleteAgent,
+  useDiscardVersion,
+  useEditAgentConnection,
+  useRestoreVersion,
   useRetryVersion,
+  useSetEnvironmentPolicy,
   useSetObservability,
+  useSetProduction,
   useStoredAgent,
 } from "../agentDetail";
+import { agentKeys } from "../agentKeys";
+import { harnessEnvironmentKey } from "src/api/simulate-environments/environment";
+import { myEnvironmentsListKey } from "src/api/simulate-environments/environments";
+import { environmentVersionsKey } from "src/api/simulate-environments/versions";
 import {
   AGENT_ENVIRONMENTS,
   CODE_AGENT_DETAIL,
@@ -46,6 +57,16 @@ vi.mock("src/utils/axios", () => ({
         `/simulate/agent-definitions/${id}/versions/${v}/agent/`,
       retryVersion: (id, v) =>
         `/simulate/agent-definitions/${id}/versions/${v}/retry/`,
+      changeVersion: (id) =>
+        `/simulate/agent-definitions/${id}/versions/change/`,
+      restoreVersion: (id, v) =>
+        `/simulate/agent-definitions/${id}/versions/${v}/restore/`,
+      productionVersion: (id, v) =>
+        `/simulate/agent-definitions/${id}/versions/${v}/production/`,
+      discardVersion: (id, v) =>
+        `/simulate/agent-definitions/${id}/versions/${v}/discard/`,
+      environmentAgentPolicy: (envId) =>
+        `/simulate/api/harness-environments/${envId}/agent-policy/`,
     },
   },
 }));
@@ -687,5 +708,113 @@ describe("toVersionValues", () => {
 
     expect(values.requiredChoices).toEqual([]);
     expect(values.missingRequiredChoices).toEqual([]);
+  });
+});
+
+describe("Agent Tab mutations -> Environment Tab cache invalidation", () => {
+  const seedEnvCaches = (client) => {
+    const env1 = harnessEnvironmentKey("env-1");
+    const env2 = harnessEnvironmentKey("env-2");
+    const ver1 = environmentVersionsKey("env-1");
+    const ver2 = environmentVersionsKey("env-2");
+    const list = [...myEnvironmentsListKey(), { page: 1, limit: 25 }];
+    [env1, env2, ver1, ver2, list].forEach((key) =>
+      client.setQueryData(key, { cached: true }),
+    );
+    return { env1, env2, ver1, ver2, list };
+  };
+
+  it("useSetEnvironmentPolicy invalidates target environment detail, versions, and environments list only", async () => {
+    axios.post.mockResolvedValue({ data: { policy: "pinned" } });
+    const { client, Wrapper } = makeWrapper();
+    const { env1, env2, ver1, ver2, list } = seedEnvCaches(client);
+
+    const { result } = renderHook(() => useSetEnvironmentPolicy("a1"), {
+      wrapper: Wrapper,
+    });
+    await act(() =>
+      result.current.mutateAsync({
+        environmentId: "env-1",
+        policy: "pinned",
+        versionId: "v2",
+      }),
+    );
+
+    expect(client.getQueryState(env1)?.isInvalidated).toBe(true);
+    expect(client.getQueryState(ver1)?.isInvalidated).toBe(true);
+    expect(client.getQueryState(list)?.isInvalidated).toBe(true);
+    expect(client.getQueryState(env2)?.isInvalidated).toBe(false);
+    expect(client.getQueryState(ver2)?.isInvalidated).toBe(false);
+  });
+
+  it.each([
+    [
+      "useSetProduction",
+      (id) => useSetProduction(id),
+      { versionId: "v2" },
+      "post",
+    ],
+    [
+      "useChangeVersion",
+      (id) => useChangeVersion(id),
+      { kind: "manual", prompt: "Updated" },
+      "post",
+    ],
+    [
+      "useRestoreVersion",
+      (id) => useRestoreVersion(id),
+      { versionId: "v1" },
+      "post",
+    ],
+    [
+      "useDiscardVersion",
+      (id) => useDiscardVersion(id),
+      { versionId: "v2" },
+      "post",
+    ],
+    [
+      "useRetryVersion",
+      (id) => useRetryVersion(id),
+      { versionId: "v2" },
+      "post",
+    ],
+    [
+      "useEditAgentConnection",
+      (id) => useEditAgentConnection(id),
+      { websocket_url: "https://example.com/chat" },
+      "put",
+    ],
+  ])(
+    "%s invalidates Environment Tab detail, versions, and environments list caches",
+    async (_name, hookFn, vars, method) => {
+      axios[method].mockResolvedValue({ data: { ok: true } });
+      const { client, Wrapper } = makeWrapper();
+      const { env1, env2, ver1, ver2, list } = seedEnvCaches(client);
+
+      const { result } = renderHook(() => hookFn("a1"), { wrapper: Wrapper });
+      await act(() => result.current.mutateAsync(vars));
+
+      [env1, env2, ver1, ver2, list].forEach((key) =>
+        expect(client.getQueryState(key)?.isInvalidated).toBe(true),
+      );
+    },
+  );
+
+  it("refreshAfterAgentEnvironmentBuild invalidates agent detail, environments, connected, versions, and my environments list", async () => {
+    const { client } = makeWrapper();
+    const keys = [
+      agentKeys.detail("a1"),
+      agentKeys.environments("a1"),
+      agentKeys.connected,
+      agentKeys.versionList("a1"),
+      [...myEnvironmentsListKey(), { page: 1, limit: 25 }],
+    ];
+    keys.forEach((key) => client.setQueryData(key, { cached: true }));
+
+    await refreshAfterAgentEnvironmentBuild(client, "a1");
+
+    keys.forEach((key) =>
+      expect(client.getQueryState(key)?.isInvalidated).toBe(true),
+    );
   });
 });
