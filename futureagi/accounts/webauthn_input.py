@@ -109,7 +109,7 @@ class WebAuthnCredentialField(serializers.JSONField):
         self.registration = registration
         super().__init__(**kwargs)
 
-    def run_validation(self, data):
+    def run_validation(self, data=serializers.empty):
         if data is None:
             self.fail("invalid")
         return super().run_validation(data)
