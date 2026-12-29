@@ -319,10 +319,22 @@ def shown(found: dict) -> dict:
     """A behaviour read as the behaviour API answers it: its example without
     when the runs arrived, which only a saved explanation keeps."""
     example = found.get("example_pair")
-    if not isinstance(example, dict) or ARRIVED not in example:
+    if not isinstance(example, dict):
         return found
-    kept = {key: value for key, value in example.items() if key != ARRIVED}
-    return {**found, "example_pair": kept}
+    kept = {
+        key: (
+            {
+                name: value
+                for name, value in side.items()
+                if name not in {"session_id", "session_ids"}
+            }
+            if isinstance(side, dict)
+            else side
+        )
+        for key, side in example.items()
+        if key != ARRIVED
+    }
+    return {**found, "example_pair": kept} if kept != example else found
 
 
 def _items_query() -> ItemsQuery:
@@ -448,7 +460,19 @@ def _example(project_id, start, end, pair, labels, words, run) -> dict | None:
     for turn in (*before, *after):
         turn["text"] = _cut(turn["text"], at if turn["differs"] else 0)
     example: dict = {
-        side: {"label": f"{label} · {word}", "trace_id": trace, "turns": turns}
+        side: {
+            "label": f"{label} · {word}",
+            "trace_id": trace,
+            "session_ids": list(
+                dict.fromkeys(
+                    str(span["trace_session_id"])
+                    for span in spans
+                    if str(span.get("trace_id")) == trace
+                    and span.get("trace_session_id")
+                )
+            ),
+            "turns": turns,
+        }
         for side, label, word, trace, turns in (
             ("before", labels[0], words[0], traces[0], before),
             ("after", labels[1], words[1], traces[1], after),

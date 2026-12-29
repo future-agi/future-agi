@@ -118,7 +118,13 @@ class TopicSetupPreviewView(TopicsLicenseRequired, APIView):
             return rate_limited(
                 self._gm, "Too many previews this hour. Try again later."
             )
-        refused = None if no_model else credits_refused(self._gm, organization, project)
+        refused = (
+            None
+            if no_model
+            else credits_refused(
+                self._gm, organization, project, sample_size=data["sample_size"]
+            )
+        )
         if refused:
             return refused
         try:

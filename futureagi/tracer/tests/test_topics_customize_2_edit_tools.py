@@ -47,7 +47,7 @@ OUTCOMES = {
 @pytest.fixture(autouse=True)
 def topics_on(_keep_service_state, settings, monkeypatch):
     switch_on(settings, monkeypatch, "insights", "turing_models")
-    monkeypatch.setattr(edit_tools, "credits_refused", lambda *args: None)
+    monkeypatch.setattr(edit_tools, "credits_refused", lambda *args, **kwargs: None)
     cache.clear()
     yield settings
     cache.clear()

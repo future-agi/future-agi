@@ -1305,6 +1305,20 @@ def run_lens_groups_preview(input: TopicLensGroupsPreviewInput) -> dict:
     setup_preview.finish(
         input.preview_id, found, sessions_per_month=found.get("population")
     )
+    if (
+        not (config and config.basic_only)
+        and found.get("sampled")
+        and spend.cost_usd > 0
+    ):
+        from ee.agenthub.topics import billing
+
+        billing.charge_units(
+            project.organization,
+            project,
+            int(found["sampled"]),
+            spend,
+            f"lens-preview:{input.preview_id}",
+        )
     logger.info(
         "topics_lens_groups_previewed",
         preview_id=input.preview_id,

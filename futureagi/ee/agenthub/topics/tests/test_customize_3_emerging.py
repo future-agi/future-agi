@@ -299,6 +299,22 @@ def test_a_suggestion_named_by_its_words_is_named_once_the_model_can(
     assert TopicReviewItem.objects.filter(project=project).count() == 1
 
 
+def test_emerging_suggestions_fall_back_when_the_credit_check_is_unavailable(
+    project, namer, monkeypatch
+):
+    from ee.agenthub.topics import billing
+
+    group(project, REFUND, 40)
+
+    def unavailable(*args, **kwargs):
+        raise billing.CreditCheckUnavailable("billing is unavailable")
+
+    monkeypatch.setattr(billing, "cap_reached", unavailable)
+
+    assert emerging.find_emerging(str(project.id), LENS) == []
+    assert namer == []
+
+
 def _remove(project, facts):
     """As deleting their sessions does, after the run loaded them."""
     ids = [fact.unit_id for fact in facts]

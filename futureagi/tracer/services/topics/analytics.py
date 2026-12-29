@@ -144,7 +144,7 @@ PREFETCH_BUDGET = 16
 # holds its place in both limits), and the caller reads what it has not got.
 PREFETCH_WAIT_S = 60.0
 # The process's readers when settings name no limit.
-DEFAULT_READERS = 16
+DEFAULT_READERS = 8
 # Up to this many units, a filter's facts are looked up one by one
 # (``_facts_of``). At 700,000 that takes as long as reading every fact (6 s
 # on 3.7M), so past it Postgres picks how.

@@ -58,6 +58,10 @@ logger = structlog.get_logger(__name__)
 SPLIT_SUGGESTS_PER_HOUR = 30
 ADD_PREVIEWS_PER_HOUR = 60
 SPLIT_CACHE_SECONDS = 3600
+# What a split's credit check is priced as, in session reads: it reads no
+# session again, and makes at most four short calls, one to name each group,
+# on the larger model.
+SPLIT_CREDIT_SAMPLE = 10
 SPLIT_WINDOW = timedelta(days=30)
 UNIT_IDS_SAMPLE = 200
 BILLING_SOURCE = "topics"
@@ -194,7 +198,9 @@ class TopicSplitSuggestView(TopicsLicenseRequired, APIView):
             "split_suggest", organization.id, SPLIT_SUGGESTS_PER_HOUR
         ):
             return rate_limited(self._gm, SPLIT_LIMIT)
-        refused = credits_refused(self._gm, organization, project)
+        refused = credits_refused(
+            self._gm, organization, project, sample_size=SPLIT_CREDIT_SAMPLE
+        )
         if refused:
             return refused
         try:

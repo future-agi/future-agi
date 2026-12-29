@@ -314,7 +314,9 @@ class TopicLensPreviewView(TopicsLicenseRequired, APIView):
             return rate_limited(
                 self._gm, "Too many lens previews this hour. Try again later."
             )
-        refused = credits_refused(self._gm, organization, project)
+        refused = credits_refused(
+            self._gm, organization, project, sample_size=data["sample_size"]
+        )
         if refused:
             return refused
         try:

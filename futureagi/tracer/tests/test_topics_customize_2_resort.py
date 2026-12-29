@@ -230,6 +230,31 @@ def test_a_new_topic_takes_the_units_nearest_its_seed(observe_project, world):
     assert price.sort_progress["done"] == price.sort_progress["total"] == 4
 
 
+def test_resort_stops_when_the_credit_check_is_unavailable(
+    observe_project, world, monkeypatch
+):
+    orders = topic(observe_project, "Orders")
+    centroid(observe_project, orders, X)
+    price = topic(
+        observe_project,
+        "Price match",
+        origin_ref={"seed": {"unit_ids": ["u3"]}},
+        sort_progress=SORTING,
+    )
+    world.fact("u3", Y)
+
+    from ee.agenthub.topics import billing
+
+    def unavailable(*args, **kwargs):
+        raise billing.CreditCheckUnavailable("billing is unavailable")
+
+    monkeypatch.setattr(billing, "cap_reached", unavailable)
+
+    assert run(observe_project, [price.id]) == {"moved": 0}
+    price.refresh_from_db()
+    assert price.sort_progress["finished_at"]
+
+
 def test_a_persons_placement_is_left_alone(observe_project, world):
     orders = topic(observe_project, "Orders")
     centroid(observe_project, orders, X)

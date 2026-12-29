@@ -88,7 +88,8 @@ def billed(monkeypatch):
         return SimpleNamespace(allowed=True, error_code="", reason="")
 
     monkeypatch.setattr(
-        "tracer.ee_boundary.jev_credits_per_answer", lambda: CREDITS_PER_ANSWER
+        "tracer.ee_boundary.jev_credits_per_answer",
+        lambda org=None: CREDITS_PER_ANSWER,
     )
     monkeypatch.setattr("tracer.ee_boundary.check_usage", check_usage)
     return state
@@ -228,6 +229,29 @@ def test_the_estimate_spends_nothing_and_returns_credits_and_minutes(
     assert started == []
     assert billed.calls == [("jev_evaluator", 6.0)]
     assert len(seen) == 3
+
+
+@pytest.mark.django_db
+def test_rescore_quote_passes_its_organization_to_jev_pricing(
+    tone, billed, started, monkeypatch
+):
+    seen = []
+
+    def quote(organization):
+        seen.append(organization)
+        return 0.1
+
+    monkeypatch.setattr(rescore.instant_run, "credits_per_answer_for_org", quote)
+    found = rescore.estimate(
+        tone.explanation,
+        tone.v3,
+        tone.v4.id,
+        run=reads(["b1"], ["a1"]),
+    )
+
+    assert seen and seen[0].id == tone.explanation.organization_id
+    assert found["credits_per_answer"] == pytest.approx(0.1)
+    assert found["credits"] == pytest.approx(0.2)
 
 
 @pytest.mark.django_db

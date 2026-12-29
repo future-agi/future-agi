@@ -5,11 +5,23 @@ fee in credits; token counts are kept for usage reporting only.
 """
 
 import uuid
+from collections.abc import Mapping
+from decimal import Decimal
+from math import isfinite
+
+import structlog
+from django.core.exceptions import ValidationError
+from django.db import DatabaseError, InterfaceError
 
 from ee.jev.mapping import mapping_revision
 from ee.jev.models import JEV_PROVIDER, JEV_SERVICE
 from ee.usage.schemas.event_types import BillingEventType
 from ee.usage.schemas.events import UsageEvent
+
+logger = structlog.get_logger(__name__)
+
+# What one AI credit costs, as BillingConfig.calculate_ai_credits converts it.
+_USD_PER_CREDIT = Decimal("0.01")
 
 # The billing consumer stores event_id as a UUID; uuid5 keeps the id stable
 # across redelivery of the same run.
@@ -236,7 +248,83 @@ def build_usage_events(
     return events
 
 
-def credits_per_answer():
+def _v2_eval_judge_usd_rate() -> float:
+    """Return the Pricing V2 USD rate for one hosted judge run.
+
+    ``eval_judge_runs`` is a native V2 usage rate.  Its legacy
+    ``ApiCallType.per_call`` value, when present, is a run count and must never
+    be interpreted as dollars.
+    """
+    default_rate = 0.001
+    try:
+        from ee.cloud.billing import pricing_v2
+    except (ImportError, ModuleNotFoundError):
+        return default_rate
+
+    usage_rates = getattr(pricing_v2, "usage_rates", None)
+    if not isinstance(usage_rates, Mapping):
+        from django.conf import settings
+
+        # By the path billing's admission uses: the loader's cache holds one
+        # path, so asking by another would make every check read it anew.
+        path = getattr(settings, "BILLING_CONFIG_PATH", None)
+        try:
+            try:
+                catalog = (
+                    pricing_v2.load_catalog(path) if path else pricing_v2.load_catalog()
+                )
+            except TypeError:
+                # Some loaders take no path.
+                catalog = pricing_v2.load_catalog()
+        except Exception:  # noqa: BLE001 - its CatalogError too: usage is still billed
+            logger.warning("jev_v2_catalog_unread", exc_info=True)
+            return default_rate
+        usage_rates = getattr(catalog, "usage_rates", None)
+    if not isinstance(usage_rates, Mapping):
+        return default_rate
+    rate_config = usage_rates.get("eval_judge_runs")
+    if rate_config is None:
+        return default_rate
+
+    tiers = (
+        rate_config.get("tiers")
+        if isinstance(rate_config, Mapping)
+        else getattr(rate_config, "tiers", None)
+    ) or ()
+    try:
+        first_tier = next(iter(tiers), None)
+    except TypeError:
+        first_tier = None
+    if first_tier is not None:
+        if isinstance(first_tier, Mapping):
+            tier_usd = first_tier.get("usd")
+        elif isinstance(first_tier, (tuple, list)) and len(first_tier) > 1:
+            tier_usd = first_tier[1]
+        else:
+            tier_usd = getattr(first_tier, "usd", None)
+        try:
+            value = float(tier_usd)
+        except (TypeError, ValueError, UnboundLocalError):
+            value = default_rate
+        if isfinite(value) and value > 0:
+            return value
+
+    usd = (
+        rate_config.get("usd")
+        if isinstance(rate_config, Mapping)
+        else getattr(rate_config, "usd", None)
+    )
+    if usd is not None:
+        try:
+            value = float(usd)
+        except (TypeError, ValueError):
+            value = default_rate
+        if isfinite(value) and value > 0:
+            return value
+    return default_rate
+
+
+def credits_per_answer(org=None):
     """What one Jev answer is charged, in credits: the flat per-run eval fee.
     Jev runs on the org's own key, so no provider cost is added. Every
     estimate of a Jev charge (Instant eval's) reads this, so it never drifts
@@ -244,6 +332,32 @@ def credits_per_answer():
     from ee.usage.services.config import BillingConfig
 
     billing_config = BillingConfig.get()
+    # Pricing V2 charges eval_judge_runs at $0.001/run. Keep the historical
+    # default for callers that do not provide an organization.
+    if org is not None:
+        from ee.usage.services.metering import get_cached_plan, is_v2_first_plan_hint
+
+        org_id = getattr(org, "id", org)
+        try:
+            is_v2 = is_v2_first_plan_hint(get_cached_plan(str(org_id)))
+        except ValidationError:  # not the id of an organization
+            is_v2 = False
+        except (
+            AttributeError,
+            DatabaseError,
+            ImportError,
+            InterfaceError,
+            KeyError,
+            OSError,
+            TypeError,
+            ValueError,
+        ):
+            # The run is still billed, at the historical fee.
+            logger.warning("jev_plan_unread", org_id=str(org_id), exc_info=True)
+            is_v2 = False
+        if is_v2:
+            # A flat fee, not an AI provider's cost: no markup on it.
+            return float(Decimal(str(_v2_eval_judge_usd_rate())) / _USD_PER_CREDIT)
     return billing_config.calculate_ai_credits(billing_config.get_eval_per_run_fee())
 
 
@@ -252,7 +366,12 @@ def emit_usage_events(evaluator, *, org_id, cell_or_run_id, extra_properties=Non
     the credits they bill."""
     from ee.usage.services.emitter import emit
 
-    amount = credits_per_answer()
+    try:
+        amount = credits_per_answer(org_id)
+    except TypeError:
+        # Existing integrations commonly stub the historical zero-argument
+        # helper. Preserve that API while allowing org-aware implementations.
+        amount = credits_per_answer()
     charge_event_id = resolve_charge_event_id(cell_or_run_id)
     events = build_usage_events(
         evaluator,
