@@ -227,6 +227,7 @@ services:
       HARNESS_BUNDLE_CERTIFY_ENABLED: "true"
       # Actors and test conditions, which the actor flows cover.
       HARNESS_ACTORS_ENABLED: "true"
+      HARNESS_EVAL_SUGGESTIONS_ENABLED: "true"
       HARNESS_AGENT_READING_ENABLED: "true"
       # Public-shaped for preflight's egress check (AGENT-E2E-003), and HTTPS because a
       # hosted callback URL must be (an evidence batch's builder turn, SIM-E2E-054).
@@ -290,6 +291,7 @@ services:
       HARNESS_BUNDLE_GENERATOR_VERSIONS: "2" # fixtures/bundle_v2_min.tgz
       HARNESS_VERSIONING_ENABLED: "true"
       HARNESS_ACTORS_ENABLED: "true"
+      HARNESS_EVAL_SUGGESTIONS_ENABLED: "true"
       HARNESS_AGENT_READING_ENABLED: "true"
       MODEL_SERVING_URL: http://mock-llm:8080
       FUTURE_AGI_TELEMETRY_DISABLED: "true"
@@ -429,6 +431,7 @@ services:
       HARNESS_BUNDLE_GENERATOR_VERSIONS: "2" # fixtures/bundle_v2_min.tgz
       HARNESS_VERSIONING_ENABLED: "true"
       HARNESS_ACTORS_ENABLED: "true"
+      HARNESS_EVAL_SUGGESTIONS_ENABLED: "true"
       HARNESS_BUNDLE_CERTIFY_ENABLED: "true"
       HARNESS_AGENT_READING_ENABLED: "true"
       # The reading sandbox's model endpoint is under the backend's public base URL.

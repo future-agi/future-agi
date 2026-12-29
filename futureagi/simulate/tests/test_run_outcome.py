@@ -182,110 +182,95 @@ def test_the_analytics_and_runs_list_mappers_agree_on_a_run(
 def test_receipt_outcome_with_evals_reflects_required_eval_verdicts():
     from types import SimpleNamespace
 
-    from simulate.services.run_outcome import NO_SCORE, _receipt_outcome_with_evals
+    from simulate.services.run_outcome import NO_SCORE, receipt_outcome_with_evals
     from simulate.services.run_results_v3_scoring import (
         EvalScoringSpec,
         LiveEval,
-        LiveEvals,
     )
 
     req_spec = EvalScoringSpec("percentage", 0.7, False, {})
-    opt_spec = EvalScoringSpec("pass_fail", 0.5, False, {})
-    live = LiveEvals(
-        {
-            "req": LiveEval(SimpleNamespace(id="req"), req_spec),
-            "opt": LiveEval(SimpleNamespace(id="opt"), opt_spec),
-        }
-    )
-    required_ids = frozenset({"req"})
+    required_evals = {"req": LiveEval(SimpleNamespace(id="req"), req_spec)}
 
-    # Required eval below pass_threshold fails a passed receipt.
-    assert _receipt_outcome_with_evals(
-        outcome="passed",
-        call_outcome="passed",
-        call_status="completed",
-        eval_outputs={"req": {"status": "completed", "output": 0.4}},
-        live_evals=live,
-        required_ids=required_ids,
-        by_required=True,
-    ) == ("failed", False)
-
-    # Required eval failure also overrides a no_score receipt and removes it from no_score.
-    assert _receipt_outcome_with_evals(
-        outcome=NO_SCORE,
-        call_outcome=NO_SCORE,
-        call_status="completed",
-        eval_outputs={"req": {"status": "completed", "output": 0.2}},
-        live_evals=live,
-        required_ids=required_ids,
-        by_required=True,
-    ) == ("failed", False)
-
-    # Optional eval failure does not override a passed receipt when by_required is active.
-    assert _receipt_outcome_with_evals(
-        outcome="passed",
-        call_outcome="passed",
-        call_status="completed",
-        eval_outputs={
-            "req": {"status": "completed", "output": 0.9},
-            "opt": {"status": "completed", "output": "Failed"},
-        },
-        live_evals=live,
-        required_ids=required_ids,
-        by_required=True,
-    ) == ("passed", False)
-
-    # Errored or skipped required eval downgrades a passed receipt to skipped (inconclusive).
-    for status_value in ("failed", "error", "skipped"):
-        assert _receipt_outcome_with_evals(
+    assert (
+        receipt_outcome_with_evals(
             outcome="passed",
-            call_outcome="passed",
             call_status="completed",
-            eval_outputs={"req": {"status": status_value, "output": None}},
-            live_evals=live,
-            required_ids=required_ids,
-            by_required=True,
-        ) == ("skipped", False)
+            eval_outputs={"req": {"status": "completed", "output": 0.4}},
+            required_evals=required_evals,
+        )
+        == "failed"
+    )
 
-    # Withheld no_score receipt stays skipped (inconclusive) even when a required eval passed.
-    assert _receipt_outcome_with_evals(
-        outcome=NO_SCORE,
-        call_outcome=NO_SCORE,
-        call_status="completed",
-        eval_outputs={"req": {"status": "completed", "output": 0.9}},
-        live_evals=live,
-        required_ids=required_ids,
-        by_required=True,
-        withheld=True,
-    ) == ("skipped", False)
+    assert (
+        receipt_outcome_with_evals(
+            outcome=NO_SCORE,
+            call_status="completed",
+            eval_outputs={"req": {"status": "completed", "output": 0.2}},
+            required_evals=required_evals,
+        )
+        == "failed"
+    )
 
-    # Legacy / optional-only runs (by_required=False or no required_ids) are untouched.
-    assert _receipt_outcome_with_evals(
-        outcome="passed",
-        call_outcome="passed",
-        call_status="completed",
-        eval_outputs={"opt": {"status": "completed", "output": "Failed"}},
-        live_evals=live,
-        required_ids=frozenset(),
-        by_required=False,
-    ) == ("passed", False)
+    assert (
+        receipt_outcome_with_evals(
+            outcome="passed",
+            call_status="completed",
+            eval_outputs={
+                "req": {"status": "completed", "output": 0.9},
+                "opt": {"status": "completed", "output": "Failed"},
+            },
+            required_evals=required_evals,
+        )
+        == "passed"
+    )
 
-    # Worker-subject eval outputs are ignored for the call's verdict.
-    assert _receipt_outcome_with_evals(
-        outcome="passed",
-        call_outcome="passed",
-        call_status="completed",
-        eval_outputs={
-            "req": {
-                "status": "completed",
-                "output": 0.1,
-                "subject": "worker:lookup",
-            }
-        },
-        live_evals=live,
-        required_ids=required_ids,
-        by_required=True,
-    ) == ("passed", False)
+    for status_value in ("failed", "error", "skipped"):
+        assert (
+            receipt_outcome_with_evals(
+                outcome="passed",
+                call_status="completed",
+                eval_outputs={"req": {"status": status_value, "output": None}},
+                required_evals=required_evals,
+            )
+            == "skipped"
+        )
+
+    assert (
+        receipt_outcome_with_evals(
+            outcome=NO_SCORE,
+            call_status="completed",
+            eval_outputs={"req": {"status": "completed", "output": 0.9}},
+            required_evals=required_evals,
+            withheld=True,
+        )
+        == "skipped"
+    )
+
+    assert (
+        receipt_outcome_with_evals(
+            outcome="passed",
+            call_status="completed",
+            eval_outputs={"opt": {"status": "completed", "output": "Failed"}},
+            required_evals={},
+        )
+        == "passed"
+    )
+
+    assert (
+        receipt_outcome_with_evals(
+            outcome="passed",
+            call_status="completed",
+            eval_outputs={
+                "req": {
+                    "status": "completed",
+                    "output": 0.1,
+                    "subject": "worker:lookup",
+                }
+            },
+            required_evals=required_evals,
+        )
+        == "passed"
+    )
 
 
 @pytest.mark.django_db
@@ -365,8 +350,6 @@ def test_run_summaries_and_executions_list_reflect_required_eval_failures(
         mapping={"conversation": "transcript"},
     )
 
-    # All 3 harness receipts passed; required eval passes on 1 (even with optional failing)
-    # and fails on 2.
     eval_cases = [
         ("case-pass", "Passed", "Failed"),
         ("case-fail-1", "Failed", "Passed"),
