@@ -5743,3 +5743,46 @@ def test_reemitted_question_clears_stale_closed_reason_and_accepts_reply(organiz
     assert created is True
     assert reply_msg.reply_to == question_id
     assert reply_msg.content == "Build this"
+
+
+@pytest.mark.django_db
+def test_workspace_checkpoint_exceeding_data_upload_max_memory_size_succeeds(
+    user, workspace, storage, settings
+):
+    from simulate.services.hosted_harness_conversation import WORKSPACE_MAX_BYTES
+    from simulate.tests.test_harness_amend_archive import NAMES, _run_environment
+
+    environment = _run_environment(user, workspace, "large-workspace-checkpoint")
+    body = _chat_checkpoint(NAMES[:2], one_liner="multi-page retina png workspace")
+    assert len(body) > 128
+
+    conversation, _command, _ = enqueue_message(
+        environment, content="Checkpoint workspace", client_request_id="ckpt-large"
+    )
+    capability = issue_conversation_capability(
+        conversation,
+        endpoint_base_url="https://platform.example",
+        provider_ref="sandbox-ckpt",
+        attempt=None,
+        ttl_seconds=600,
+    )
+    client, headers = APIClient(), _headers(capability)
+
+    # Set Django's DATA_UPLOAD_MAX_MEMORY_SIZE well below len(body) to simulate a
+    # >10 MiB multi-page PNG workspace archive without allocating 11 MiB in RAM.
+    settings.DATA_UPLOAD_MAX_MEMORY_SIZE = 128
+    committed = _commit_checkpoint(client, conversation, headers, body)
+    assert committed["size"] == len(body)
+
+    # Oversized X-Workspace-Size still fails fast with HTTP 413 before reading body.
+    too_big = client.generic(
+        "PUT",
+        f"{BASE}/{conversation.id}/workspace/",
+        b"x",
+        content_type="application/gzip",
+        HTTP_X_WORKSPACE_DIGEST="sha256:" + "0" * 64,
+        HTTP_X_WORKSPACE_SIZE=str(WORKSPACE_MAX_BYTES + 1),
+        **headers,
+    )
+    assert too_big.status_code == 413
+

@@ -33,6 +33,7 @@ from simulate.serializers.hosted_harness_conversation import (
 )
 from simulate.services.hosted_harness import HostedHarnessError
 from simulate.services.hosted_harness_conversation import (
+    WORKSPACE_MAX_BYTES,
     append_provider_transcript,
     conversation_overview,
     conversation_run_status,
@@ -259,11 +260,27 @@ class HostedHarnessConversationViewSet(viewsets.ViewSet):
                 "X-Workspace-Size must be an integer",
                 status_code=400,
             ) from exc
+        if size < 0 or size > WORKSPACE_MAX_BYTES:
+            raise HostedHarnessError(
+                "workspace_size_invalid",
+                "workspace archive size is invalid or exceeds 256 MiB",
+                status_code=413,
+            )
+        # Stream raw binary bytes directly from the underlying WSGI/HttpRequest
+        # stream capped at WORKSPACE_MAX_BYTES + 1 so large multi-page workspace
+        # archives (>10 MiB DATA_UPLOAD_MAX_MEMORY_SIZE) do not trip Django's
+        # JSON body cap while keeping global DATA_UPLOAD_MAX_MEMORY_SIZE intact.
+        raw_request = getattr(request, "_request", request)
+        read_fn = getattr(raw_request, "read", None)
+        if callable(read_fn):
+            body = read_fn(WORKSPACE_MAX_BYTES + 1)
+        else:
+            body = request.body
         result = store_workspace_archive(
             self._conversation,
             digest=digest,
             size=size,
-            body=request.body,
+            body=body,
         )
         return Response(result)
 
