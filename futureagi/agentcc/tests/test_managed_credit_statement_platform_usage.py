@@ -2,11 +2,10 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from decimal import Decimal
 
 import pytest
-
 from agentcc.views.managed_credits import credit_statement, statement_csv_rows
 from ee.usage.models.managed_credits import ManagedCreditEntry
 from ee.usage.services import managed_credits as ledger
@@ -15,7 +14,7 @@ pytestmark = pytest.mark.django_db
 
 
 def test_credit_statement_reconciles_platform_usage_debits(organization):
-    now = datetime.now(tz=timezone.utc)
+    now = datetime.now(tz=UTC)
 
     # Current month: $20.00 grant, $8.00 platform usage debit, $2.00 model spend -> $10.00 closing
     ManagedCreditEntry.objects.create(
@@ -49,17 +48,14 @@ def test_credit_statement_reconciles_platform_usage_debits(organization):
     # Verify exact reconciliation: opening + credits - model_spend - platform_usage == closing
     credits_sum = sum(Decimal(v) for v in stmt["credits_by_kind"].values())
     model_sum = sum(Decimal(line["spend_usd"]) for line in stmt["spend_by_model"])
-    assert (
-        Decimal(stmt["opening_balance"])
-        + credits_sum
-        - model_sum
-        - Decimal(stmt["platform_usage_usd"])
-        + Decimal(stmt["other_adjustments_usd"])
-        == Decimal(stmt["closing_balance"])
-    )
+    assert Decimal(stmt["opening_balance"]) + credits_sum - model_sum - Decimal(
+        stmt["platform_usage_usd"]
+    ) + Decimal(stmt["other_adjustments_usd"]) == Decimal(stmt["closing_balance"])
 
     csv_rows = statement_csv_rows(stmt)
-    assert any(r[0] == "platform_usage" and Decimal(r[3]) == Decimal("8.00") for r in csv_rows)
+    assert any(
+        r[0] == "platform_usage" and Decimal(r[3]) == Decimal("8.00") for r in csv_rows
+    )
 
     # Next month's opening balance matches this month's closing balance ($10.00)
     next_year = now.year + (now.month // 12)
