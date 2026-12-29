@@ -4,7 +4,6 @@ Business logic for granular Node / Port / NodeConnection CRUD operations.
 
 from __future__ import annotations
 
-import re
 from collections.abc import Iterable
 from typing import TYPE_CHECKING, Any
 from uuid import UUID
@@ -33,6 +32,7 @@ from agent_playground.models.prompt_template_node import PromptTemplateNode
 from agent_playground.services.engine.utils.json_path import parse_variable
 from agent_playground.utils.graph import get_exposed_ports_for_versions
 from agent_playground.utils.graph_validation import would_create_graph_reference_cycle
+from agent_playground.utils.placeholders import iter_placeholders
 from agent_playground.utils.reference_locks import (
     lock_reference_graphs,
     node_reference_unusable,
@@ -52,7 +52,6 @@ if TYPE_CHECKING:
 
 logger = structlog.get_logger(__name__)
 
-_VARIABLE_RE = re.compile(r"\{\{\s*(.+?)\s*\}\}")
 _DRAFT_INPUT_FIELDS = (
     "prompt_config_snapshot",
     "variable_names",
@@ -1626,7 +1625,7 @@ def _extract_variables(
 
     When template_format is "jinja" or "jinja2", uses Jinja2 AST analysis to
     correctly identify input variables (excluding loop/set scoped vars).
-    Otherwise falls back to {{variable}} regex matching.
+    Otherwise falls back to {{variable}} placeholders.
 
     Handles new message format where content is an array of content items:
     [{
@@ -1654,7 +1653,7 @@ def _extract_variables(
                 all_text.append(content)
         return extract_jinja_variables("\n".join(all_text))
 
-    # Default: mustache {{ }} regex
+    # Default: mustache {{ }} placeholders
     seen: set[str] = set()
     result: list[str] = []
     for msg in messages:
@@ -1665,15 +1664,15 @@ def _extract_variables(
             for item in content:
                 if isinstance(item, dict) and item.get("type") == "text":
                     text = item.get("text", "")
-                    for match in _VARIABLE_RE.finditer(text):
-                        var = match.group(1)
+                    for placeholder in iter_placeholders(text, require_name=True):
+                        var = placeholder.name
                         if var not in seen:
                             seen.add(var)
                             result.append(var)
         # Legacy: Handle string content (should not happen with new serializer)
         elif isinstance(content, str):
-            for match in _VARIABLE_RE.finditer(content):
-                var = match.group(1)
+            for placeholder in iter_placeholders(content, require_name=True):
+                var = placeholder.name
                 if var not in seen:
                     seen.add(var)
                     result.append(var)
