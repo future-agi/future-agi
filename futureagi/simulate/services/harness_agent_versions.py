@@ -1042,6 +1042,12 @@ def _row_voice_provider(row: ProviderCredentials) -> str | None:
         return ProviderType.VAPI
     if label in _UNNAMED_KEY_LABELS:
         return None
+    if (
+        label not in ENDPOINT_CONNECTORS
+        and logical(getattr(_row_definition(row), "provider", None))
+        == ProviderType.VAPI
+    ):
+        return ProviderType.VAPI
     runtime = getattr(_related_or_none(row, "agent_version"), "harness_runtime", None)
     listed = getattr(runtime, "credential_fingerprints", None) or {}
     return ProviderType.VAPI if "VAPI_API_KEY" in listed else None
