@@ -47,6 +47,7 @@ import {
   listCursorBoundaryIdentity,
   listContinuationParams,
   rememberBoundedListCursorIdentity,
+  requestListWithLegacyAttributeKeysFallback,
   requestListWithLegacyCursorFallback,
 } from "src/sections/projects/LLMTracing/listCursorPagination";
 
@@ -982,7 +983,11 @@ const TracingTestMode = React.forwardRef(
           ) =>
             requestListWithLegacyCursorFallback({
               request: (nextParams) =>
-                readQuery(endpoint, { params: nextParams, signal }),
+                requestListWithLegacyAttributeKeysFallback({
+                  request: (legacyParams) =>
+                    readQuery(endpoint, { params: legacyParams, signal }),
+                  params: nextParams,
+                }),
               params,
               pageParam: voice ? "page" : "page_number",
               firstPage: voice ? 1 : 0,

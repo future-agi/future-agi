@@ -87,6 +87,7 @@ import {
   listCursorBoundaryIdentity,
   listContinuationParams,
   rememberBoundedListCursorIdentity,
+  requestListWithLegacyAttributeKeysFallback,
   requestListWithLegacyCursorFallback,
 } from "src/sections/projects/LLMTracing/listCursorPagination";
 import {
@@ -772,7 +773,14 @@ const TaskLivePreview = forwardRef(function TaskLivePreview(
         try {
           const response = await requestListWithLegacyCursorFallback({
             request: (nextParams) =>
-              readQuery(url, { params: nextParams, signal: requestSignal }),
+              requestListWithLegacyAttributeKeysFallback({
+                request: (legacyParams) =>
+                  readQuery(url, {
+                    params: legacyParams,
+                    signal: requestSignal,
+                  }),
+                params: nextParams,
+              }),
             params,
             pageParam: voice ? "page" : "page_number",
             firstPage: voice ? 1 : 0,

@@ -59,6 +59,7 @@ import {
   createListCursorPagination,
   isListCursorContinuationLimitError,
   loadExactListPage,
+  requestListWithLegacyAttributeKeysFallback,
   retryServerSideCursorLoad,
   resumePendingListPage,
   shareInFlightListPage,
@@ -113,9 +114,13 @@ import {
 import { createListAutoRefreshBackoff } from "./listAutoRefreshBackoff";
 
 const loadSpanObservePage = (params, signal) =>
-  readQuery(endpoints.project.getSpansForObserveProject(), {
+  requestListWithLegacyAttributeKeysFallback({
+    request: (nextParams) =>
+      readQuery(endpoints.project.getSpansForObserveProject(), {
+        params: nextParams,
+        signal,
+      }),
     params,
-    signal,
   }).then((response) =>
     parseAxiosResult(response, parseSpanObserveListResponse),
   );
