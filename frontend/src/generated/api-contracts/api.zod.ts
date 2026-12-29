@@ -209281,7 +209281,6 @@ export const TracerUserAlertsListResponse = zod.object({
         ),
       last_evaluation_state: zod
         .string()
-        .min(1)
         .optional()
         .describe(
           "Anomaly detection: what the last check found (normal, anomaly or insufficient_history); empty before the first check.",
@@ -210139,7 +210138,6 @@ export const TracerUserAlertsReadResponse = zod.object({
     ),
   last_evaluation_state: zod
     .string()
-    .min(1)
     .optional()
     .describe(
       "Anomaly detection: what the last check found (normal, anomaly or insufficient_history); empty before the first check.",
@@ -210450,7 +210448,6 @@ export const TracerUserAlertsUpdateResponse = zod.object({
     ),
   last_evaluation_state: zod
     .string()
-    .min(1)
     .optional()
     .describe(
       "Anomaly detection: what the last check found (normal, anomaly or insufficient_history); empty before the first check.",
@@ -210761,7 +210758,6 @@ export const TracerUserAlertsPartialUpdateResponse = zod.object({
     ),
   last_evaluation_state: zod
     .string()
-    .min(1)
     .optional()
     .describe(
       "Anomaly detection: what the last check found (normal, anomaly or insufficient_history); empty before the first check.",
@@ -210936,7 +210932,6 @@ export const TracerUserAlertsMonitorDetailsResponse = zod.object({
     ),
   last_evaluation_state: zod
     .string()
-    .min(1)
     .optional()
     .describe(
       "Anomaly detection: what the last check found (normal, anomaly or insufficient_history); empty before the first check.",

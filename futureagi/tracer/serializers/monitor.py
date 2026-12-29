@@ -172,6 +172,8 @@ class UserAlertMonitorSerializer(serializers.ModelSerializer):
         fields = "__all__"
         extra_kwargs = {
             "slack_webhook_url": {"validators": [validate_slack_webhook_url]},
+            # Read-only drops the model's blank=True; "" means not checked yet.
+            "last_evaluation_state": {"allow_blank": True},
         }
         read_only_fields = (
             "last_checked_at",

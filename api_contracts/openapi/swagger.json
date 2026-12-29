@@ -411883,8 +411883,7 @@
                     "title": "Last evaluation state",
                     "description": "Anomaly detection: what the last check found (normal, anomaly or insufficient_history); empty before the first check.",
                     "type": "string",
-                    "readOnly": true,
-                    "minLength": 1
+                    "readOnly": true
                 },
                 "last_evaluation_at": {
                     "title": "Last evaluation at",
@@ -412626,8 +412625,7 @@
                     "title": "Last evaluation state",
                     "description": "Anomaly detection: what the last check found (normal, anomaly or insufficient_history); empty before the first check.",
                     "type": "string",
-                    "readOnly": true,
-                    "minLength": 1
+                    "readOnly": true
                 },
                 "last_evaluation_at": {
                     "title": "Last evaluation at",

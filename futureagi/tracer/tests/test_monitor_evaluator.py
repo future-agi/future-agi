@@ -1315,6 +1315,54 @@ def test_monthly_anomaly_stationary_noisy_spend_is_normal(user_alert_monitor) ->
     assert user_alert_monitor.last_evaluation_state == "normal"
 
 
+def _monthly_daily_rows(days_without_rows: range = range(0)) -> SimpleNamespace:
+    """36 days of 100 before the 30-day window checked at ANOMALY_NOW; days
+    in ``days_without_rows`` have no row (no spans)."""
+    end = datetime(2025, 12, 11, tzinfo=UTC)
+    start = end - timedelta(days=36)
+    return _ch_result(
+        [
+            {
+                "timestamp": (start + timedelta(days=day)).replace(tzinfo=None),
+                "value": 100,
+            }
+            for day in range(36)
+            if day not in days_without_rows
+        ]
+    )
+
+
+def test_monthly_anomaly_counts_days_without_spans_as_zero(user_alert_monitor) -> None:
+    # Days 10-14 have no row. As zeros: 31 x 100 and 5 x 0 (mean 86.11, sample
+    # std 35.07), band 2583.33 +/- 3 * 35.07 * sqrt(30 + 900 / 36) =
+    # 1802.99..3363.67, so 3400 fires. Skipped, the 31 days of 100 would give
+    # 2550..3450 and 3400 would be normal.
+    monthly = MonitorMetricTypeChoices.MONTHLY_TOKENS_SPENT
+    _set_anomaly(user_alert_monitor, metric_type=monthly, anomaly_history_periods=7)
+    _run_anomaly(user_alert_monitor, 3400.0, _monthly_daily_rows(range(10, 15)))
+    log = UserAlertMonitorLog.objects.get(alert=user_alert_monitor)
+    assert "(1802.99 to 3363.67; mean 2583.33 over the last 36 days)" in log.message
+    assert user_alert_monitor.last_evaluation_state == "anomaly"
+
+
+def test_monthly_spend_that_stops_fires_a_drop_monitor(user_alert_monitor) -> None:
+    # No spend in the 30-day window is judged as 0 against 100 a day: band
+    # 3000 +/- 3 * 5% = 2550..3450, so it fires on the lower edge.
+    monthly = MonitorMetricTypeChoices.MONTHLY_TOKENS_SPENT
+    _set_anomaly(
+        user_alert_monitor,
+        operator="less_than",
+        metric_type=monthly,
+        anomaly_history_periods=7,
+    )
+    webhook = _run_anomaly(user_alert_monitor, None, _monthly_daily_rows())
+    log = UserAlertMonitorLog.objects.get(alert=user_alert_monitor)
+    assert log.type == "critical"
+    assert user_alert_monitor.last_evaluation_state == "anomaly"
+    assert webhook.call_args.args[3] == 0.0
+    assert webhook.call_args.args[4] == pytest.approx(2550.0)
+
+
 def test_spend_that_stops_fires_a_drop_monitor(user_alert_monitor) -> None:
     # No spend in the window (the value query is NULL) is judged as 0 against a
     # steady 100: band 100 +/- 3 * 5% = 85..115.
