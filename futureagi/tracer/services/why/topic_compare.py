@@ -58,6 +58,7 @@ from tracer.services.topics import measures
 from tracer.services.topics.change_dimensions import PROMPT_TEMPLATE, PROMPT_VERSION_ID
 from tracer.services.why import compare, explain, topic_series
 from tracer.services.why.collectors import model as model_lane
+from tracer.services.why.collectors import prompt as prompt_lane
 from tracer.services.why.lanes import utc
 from tracer.utils.skill_files_read import reserved_value_key, stored_attribute_value
 
@@ -175,36 +176,29 @@ def _reading(metric: dict, prefix: str = ""):
 def _version_levels(project, found: dict) -> dict[str, set[str]]:
     """``{version id: values}``: what a session's prompt lane (``level_of``)
     holds when it ran each version of ``found`` (``{id: (name, template
-    id)}``): its id; its template's name and its name when no other template
-    the project sees (``compare._versions``) has both, as the prompt lane
-    resolves an unlinked span; and its name alone only when no other such
-    template has a version of that name. A session that kept only a name
-    other templates share, with no template name, cannot be told apart, so
-    it is on neither side."""
+    id)}``): its id; its template's name and its name when the prompt lane
+    resolves that pair to it (``prompt_lane.versions_by_pair`` over the
+    versions the project sees, ``compare._versions``); and its name alone
+    only when no other such template has a version of that name. A session
+    that kept only a name other templates share, with no template name,
+    cannot be told apart, so it is on neither side."""
     named = {name for name, _ in found.values() if name}
-    owners: dict[str, set] = {}
-    titles: dict = {}
-    in_template: dict[tuple[str, str], set] = {}
-    for name, template, title in (
+    visible = list(
         compare._versions(project)
         .filter(template_version__in=named)
-        .values_list(
-            "template_version", "original_template_id", "original_template__name"
-        )
-    ):
-        owners.setdefault(name, set()).add(template)
-        titles[template] = title
-        in_template.setdefault((title, name), set()).add(template)
+        .select_related("original_template")
+    )
+    owners: dict[str, set] = {}
+    for seen in visible:
+        owners.setdefault(seen.template_version, set()).add(seen.original_template_id)
     levels: dict[str, set[str]] = {}
     for version, (name, template) in found.items():
         levels[str(version)] = {str(version)}
-        if not name:
-            continue
-        if owners.get(name) == {template}:
+        if name and owners.get(name) == {template}:
             levels[str(version)].add(str(name))
-        title = titles.get(template)
-        if title and in_template.get((title, name)) == {template}:
-            levels[str(version)].add(f"{title}{TEMPLATE_SEP}{name}")
+    for (title, name), key in prompt_lane.versions_by_pair(visible).items():
+        if key in levels and title:
+            levels[key].add(f"{title}{TEMPLATE_SEP}{name}")
     return levels
 
 
