@@ -16,8 +16,15 @@ import HintIcon from "./HintIcon";
 import type { GuardrailRow } from "./guardrailRows";
 
 const COLUMN_COUNT = 3;
-// "Applies to" folds under the rule name on a phone.
-const APPLIES_TO_CELL = { display: { xs: "none", sm: "table-cell" } };
+// "Applies to" folds under the rule name where the table is narrow: on a
+// phone, and from md up to lg, where the side nav and the section title column
+// sit beside it.
+const APPLIES_TO_CELL = {
+  display: { xs: "none", sm: "table-cell", md: "none", lg: "table-cell" },
+};
+const APPLIES_TO_FOLDED = {
+  display: { xs: "block", sm: "none", md: "block", lg: "none" },
+};
 
 interface GuardrailsTableProps {
   rows: GuardrailRow[];
@@ -49,7 +56,7 @@ export default function GuardrailsTable({
             <TableCell scope="col">Rule</TableCell>
             <TableCell
               scope="col"
-              sx={{ ...APPLIES_TO_CELL, width: { sm: 160, md: 180 } }}
+              sx={{ ...APPLIES_TO_CELL, width: { sm: 160, lg: 180 } }}
             >
               Applies to
             </TableCell>
@@ -91,8 +98,9 @@ export default function GuardrailsTable({
                         typography: "s3",
                         color: "text.secondary",
                         mt: 0.25,
-                        display: { xs: "block", sm: "none" },
+                        ...APPLIES_TO_FOLDED,
                       }}
+                      data-testid={`guardrail-applies-to-folded-${row.id}`}
                     >
                       {`Applies to: ${row.appliesTo}`}
                     </Typography>

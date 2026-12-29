@@ -50,6 +50,23 @@ describe("guardrailRowsFor", () => {
   });
 });
 
+// jsdom does not apply media queries, so read the display the element's own
+// class is given at each breakpoint from the injected styles.
+function displayByBreakpoint(element: HTMLElement) {
+  const css = Array.from(document.querySelectorAll("style"))
+    .map((style) => style.textContent ?? "")
+    .join("");
+  const found: Record<string, string> = {};
+  element.classList.forEach((name) => {
+    const rule = new RegExp(
+      `@media \\(min-width:(\\d+)px\\)\\{\\.${name}\\{[^}]*?display:([a-z-]+)`,
+      "g",
+    );
+    for (const match of css.matchAll(rule)) found[match[1]] = match[2];
+  });
+  return found;
+}
+
 describe("GuardrailsTable", () => {
   const rows = guardrailRowsFor({
     modelMode: "locked",
@@ -80,6 +97,39 @@ describe("GuardrailsTable", () => {
     const mustPassCells = within(mustPassRow).getAllByRole("cell");
     expect(mustPassCells[0]).toHaveTextContent("2 environments");
     expect(mustPassCells[1]).toHaveTextContent("9 marked");
+  });
+
+  it("folds Applies to under the rule name where the table is narrow", () => {
+    render(<GuardrailsTable rows={rows} renderState={stateText} />);
+
+    // Shown as a column from sm, but not from md up to lg: there the side nav
+    // and the section title column leave the Rule column too little room.
+    const column = {
+      "0": "none",
+      "600": "table-cell",
+      "900": "none",
+      "1200": "table-cell",
+    };
+    const folded = {
+      "0": "block",
+      "600": "none",
+      "900": "block",
+      "1200": "none",
+    };
+
+    const header = screen.getByRole("columnheader", { name: "Applies to" });
+    expect(displayByBreakpoint(header)).toEqual(column);
+    for (const row of rows) {
+      const cell = within(
+        screen.getByTestId(`guardrail-row-${row.id}`),
+      ).getAllByRole("cell")[0];
+      expect(cell).toHaveTextContent(row.appliesTo);
+      expect(displayByBreakpoint(cell)).toEqual(column);
+
+      const line = screen.getByTestId(`guardrail-applies-to-folded-${row.id}`);
+      expect(line).toHaveTextContent(`Applies to: ${row.appliesTo}`);
+      expect(displayByBreakpoint(line)).toEqual(folded);
+    }
   });
 
   it("puts each row's State control in its State cell, with a detail row under it", async () => {

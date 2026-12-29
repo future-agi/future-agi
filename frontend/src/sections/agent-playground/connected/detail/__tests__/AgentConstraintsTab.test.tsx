@@ -236,18 +236,21 @@ describe("AgentConstraintsTab", () => {
 
     const modelRow = within(table).getByTestId("guardrail-row-model");
     expect(modelRow).toHaveTextContent("Stays openai/gpt-4o-mini");
-    expect(modelRow).toHaveTextContent("Model switches");
+    expect(within(modelRow).getAllByRole("cell")[0]).toHaveTextContent(
+      /^Model switches$/,
+    );
     expect(
       within(modelRow).getByRole("button", { name: "Locked" }),
     ).toHaveAttribute("aria-pressed", "true");
 
     const mustPassRow = within(table).getByTestId("guardrail-row-must-pass");
     expect(mustPassRow).toHaveTextContent("Must-pass scenarios");
-    expect(mustPassRow).toHaveTextContent("2 environments");
+    const mustPassCells = within(mustPassRow).getAllByRole("cell");
+    expect(mustPassCells[0]).toHaveTextContent(/^2 environments$/);
     expect(
-      within(mustPassRow).getByTestId("constraints-must-pass-total"),
+      within(mustPassCells[1]).getByTestId("constraints-must-pass-total"),
     ).toHaveTextContent(/^9$/);
-    expect(mustPassRow).toHaveTextContent("9 marked");
+    expect(mustPassCells[1]).toHaveTextContent(/^9 marked$/);
     expect(
       within(table).getByTestId("guardrail-detail-must-pass"),
     ).toHaveTextContent("Checkout QA");
@@ -286,8 +289,9 @@ describe("AgentConstraintsTab", () => {
     renderTab();
 
     const row = await screen.findByTestId("guardrail-row-must-pass");
-    expect(row).toHaveTextContent("No environments yet");
-    expect(row).toHaveTextContent("None marked");
+    const cells = within(row).getAllByRole("cell");
+    expect(cells[0]).toHaveTextContent(/^No environments yet$/);
+    expect(cells[1]).toHaveTextContent(/^None marked$/);
     expect(screen.queryByTestId("guardrail-detail-must-pass")).toBeNull();
   });
 
