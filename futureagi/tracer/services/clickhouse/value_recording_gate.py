@@ -59,6 +59,11 @@ _URL_SOURCE_SLICE: timedelta = timedelta(hours=24)
 # Share of what is left of a caller's deadline that one walk of more than one
 # slice may spend; the rest stays for the caller's later reads.
 _URL_SLICE_WALK_SHARE: float = 0.5
+# Share of what is left of the deadline that the whole-window attempt before a
+# walk may spend, so a timeout there still leaves time to walk.
+_URL_WHOLE_WINDOW_SHARE: float = 0.25
+# Memo key prefix for a window whose whole-window lookup already overran.
+_WINDOW_OVERRUN = "url_window_overrun"
 _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 
 # Source trace lookup for scalar/expression span values. ``{value}`` and
@@ -149,6 +154,20 @@ def _aware(moment: datetime) -> datetime:
 
 def _micros(moment: datetime) -> int:
     return (_aware(moment) - _EPOCH) // timedelta(microseconds=1)
+
+
+def _is_time_limit(exc: BaseException) -> bool:
+    """Whether ``exc`` is a statement running out of its time limit."""
+    from clickhouse_driver.errors import ErrorCodes
+
+    from tracer.services.clickhouse.read_budget import clickhouse_error_code
+
+    if isinstance(exc, TimeoutError):
+        return True
+    return clickhouse_error_code(exc) in (
+        int(ErrorCodes.TIMEOUT_EXCEEDED),
+        int(ErrorCodes.SOCKET_TIMEOUT),
+    )
 
 
 def _window_slices(start: datetime, end: datetime) -> list[tuple[datetime, datetime]]:
@@ -344,6 +363,8 @@ def decide_url_values(
     source_trace_limit: int = DEFAULT_URL_SOURCE_TRACES,
     value_to_attribute: Mapping[str, Any] | None = None,
     slice_window: bool = False,
+    lookup_index: int = 0,
+    lookup_count: int = 1,
 ) -> UrlValueVerdicts:
     """Decide which URL-bearing ``values`` have a keeping source trace.
 
@@ -359,9 +380,12 @@ def decide_url_values(
     standing setting and leaves it False.
 
     With ``slice_window`` and both window bounds, the window is still looked
-    up with one statement first. Only when that statement overruns a
-    per-query read cap (``is_cap_overrun``) and the window is wider than one
-    slice is it looked up again in newest-first slices (``_window_slices``:
+    up with one statement first, on ``_URL_WHOLE_WINDOW_SHARE`` of what is
+    left of the deadline when the window is wider than one slice. Only when
+    that statement overruns a per-query read cap (``is_cap_overrun``) or its
+    time limit (``_is_time_limit``) is the window looked up again in
+    newest-first slices, and the overrun is kept in ``memo`` so a later call
+    for the same window and source walks at once (``_window_slices``:
     one statement per slice, each at most ``_URL_SOURCE_SLICE`` wide whatever
     the window length), so each statement scans a smaller range under the
     same read caps. A value's source traces build up across slices in whole-window
@@ -371,8 +395,11 @@ def decide_url_values(
     slice, the slices run on their own budget of ``_URL_SLICE_WALK_SHARE`` of
     what is left of it, so a long walk leaves time for the caller's later
     reads; running that budget out omits the values still undecided and sets
-    ``errored``. The all-time pass stays on ``deadline``. A single busy 24 h
-    slice can still hit the read caps.
+    ``errored``. A caller that runs ``lookup_count`` lookups on one deadline
+    passes each one's ``lookup_index`` so their walks split that budget
+    evenly instead of each taking the share of what the last one left. The
+    all-time pass stays on ``deadline``. A single busy 24 h slice can still
+    hit the read caps.
     """
     from tracer.services import simulation_recordings as recordings
 
@@ -389,20 +416,44 @@ def decide_url_values(
     limit = max(1, int(source_trace_limit))
 
     passes: list[tuple[datetime | None, datetime | None]]
-    # Slices the whole-window pass (index 0) falls back to on a cap overrun.
+    # Slices the whole-window pass (index 0) falls back to on an overrun.
     fallback_slices: list[tuple[datetime, datetime]] = []
+    overrun_key: tuple[Any, ...] | None = None
     if window_start is not None or window_end is not None:
         passes = [(window_start, window_end)]
         if slice_window and window_start is not None and window_end is not None:
             slices = _window_slices(window_start, window_end)
             if len(slices) > 1:
                 fallback_slices = slices
+                overrun_key = (
+                    _WINDOW_OVERRUN,
+                    projects,
+                    _micros(window_start),
+                    _micros(window_end),
+                    value_sql,
+                    held_sql,
+                    attribute_key,
+                    use_tag_array,
+                )
         if widen_on_miss:
             passes.append((None, None))
     else:
         passes = [(None, None)]
     # Pass indexes of a multi-slice walk running on its own budget.
     walk_passes = range(0)
+    # Index of the capped whole-window attempt that may fall back to slices.
+    whole_pass: int | None = None
+    if fallback_slices:
+        if active_memo.get(overrun_key):
+            # An earlier lookup of this window overran: walk it at once.
+            passes[0:1] = fallback_slices
+            if deadline is not None:
+                walk_passes = range(len(fallback_slices))
+        else:
+            whole_pass = 0
+    walk_share = _URL_SLICE_WALK_SHARE / max(
+        1.0, lookup_count - _URL_SLICE_WALK_SHARE * lookup_index
+    )
 
     served: set[str] = set()
     withheld_values: set[str] = set()
@@ -424,14 +475,21 @@ def decide_url_values(
             acc, withheld, marked = {}, set(), set()
         try:
             pass_deadline = active_deadline
+            lookup_deadline = active_deadline
             if pass_index in walk_passes:
                 if walk_deadline is None:
-                    walk_ms = active_deadline.remaining_ms() * _URL_SLICE_WALK_SHARE
+                    walk_ms = active_deadline.remaining_ms() * walk_share
                     walk_deadline = ReadDeadline.start(
                         max(1, int(walk_ms)),
                         enforce_on_server=active_deadline.enforce_on_server,
                     )
-                pass_deadline = walk_deadline
+                pass_deadline = lookup_deadline = walk_deadline
+            elif pass_index == whole_pass:
+                whole_ms = active_deadline.remaining_ms() * _URL_WHOLE_WINDOW_SHARE
+                lookup_deadline = ReadDeadline.start(
+                    max(1, int(whole_ms)),
+                    enforce_on_server=active_deadline.enforce_on_server,
+                )
             try:
                 sources, resource_marked = _source_traces(
                     todo,
@@ -444,19 +502,22 @@ def decide_url_values(
                     use_tag_array=use_tag_array,
                     limit=limit,
                     execute=execute,
-                    deadline=pass_deadline,
+                    deadline=lookup_deadline,
                 )
             except Exception as exc:
                 if not (
-                    pass_index == 0
-                    and fallback_slices
-                    and recordings.is_cap_overrun(exc)
+                    pass_index == whole_pass
+                    and (recordings.is_cap_overrun(exc) or _is_time_limit(exc))
                 ):
                     raise
-                # The whole window read too much: walk it in slices instead.
+                # The whole window read too much or too long: walk it in
+                # slices instead, and so do later lookups of this window.
                 logger.info(
-                    "url_value_source_lookup_sliced", slices=len(fallback_slices)
+                    "url_value_source_lookup_sliced",
+                    slices=len(fallback_slices),
+                    error_type=type(exc).__name__,
                 )
+                active_memo[overrun_key] = True
                 passes[1:1] = fallback_slices
                 if deadline is not None:
                     walk_passes = range(1, 1 + len(fallback_slices))

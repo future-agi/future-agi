@@ -2036,11 +2036,69 @@ def test_decide_url_values_slices_match_whole_window(monkeypatch, case, widen_on
     ],
     ids=["deadline", "server-timeout"],
 )
+def test_decide_url_values_whole_window_timeout_walks_with_time_left(
+    monkeypatch, error, days, widen_on_miss
+):
+    # A busy project whose whole-window lookup runs out of its time limit: the
+    # attempt gets only a share of the deadline, so the walk still has time
+    # and the URLs are decided instead of all omitted.
+    _stub_recording_visibility(monkeypatch)
+    now = [1_000.0]
+    monkeypatch.setattr(read_budget, "time", SimpleNamespace(monotonic=lambda: now[0]))
+
+    def time_out_whole_window(
+        number: int, _params: dict[str, Any]
+    ) -> BaseException | None:
+        if number != 1:
+            return None
+        now[0] += store.source_timeouts[-1] / 1000
+        return error
+
+    store = _sliced_store(
+        {
+            URL_A: {"a-keep": (True, [_in_slice(1)])},
+            URL_B: _held("b", 2, 16),
+        },
+        fail_source=time_out_whole_window,
+    )
+    window_start = SLICE_END - timedelta(days=days)
+
+    verdicts = _decide_in_window(
+        [URL_A, URL_B],
+        store,
+        slice_window=True,
+        widen_on_miss=widen_on_miss,
+        window_start=window_start,
+    )
+
+    assert verdicts.served == {URL_A}
+    assert verdicts.withheld == {URL_B}
+    assert verdicts.omitted == frozenset()
+    assert verdicts.errored is False
+    whole, *walked = _source_params(store)
+    assert _is_whole_window(whole, window_start)
+    assert store.source_timeouts[0] <= 15_000
+    assert len(walked) == 2
+    assert all(p["sv_to"] - p["sv_from"] <= DAY_MICROS for p in walked)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("widen_on_miss", [False, True])
+@pytest.mark.parametrize("days", [7, 365], ids=["7d", "12m"])
+@pytest.mark.parametrize(
+    "error",
+    [
+        ServerException("Too many simultaneous queries", code=202),
+        ServerException("Memory limit (total) exceeded", code=241),
+    ],
+    ids=["too-many-queries", "server-memory"],
+)
 def test_decide_url_values_non_cap_whole_window_error_does_not_slice(
     monkeypatch, error, days, widen_on_miss
 ):
-    # Only a read-cap overrun on the whole-window lookup starts the walk; any
-    # other error omits every value as errored, with no slice statement.
+    # Only a read-cap overrun or a time limit on the whole-window lookup
+    # starts the walk; any other error omits every value as errored, with no
+    # slice statement.
     _stub_recording_visibility(monkeypatch)
     store = _sliced_store(
         {
@@ -2471,6 +2529,95 @@ def test_dashboard_url_breakdown_walk_stops_at_its_budget_and_leaves_the_rest(
     assert verdicts.omitted == {url_old}
     assert verdicts.errored is True
     assert decide_deadline.remaining_ms() >= 4_900
+
+
+@pytest.mark.unit
+def test_dashboard_url_breakdown_two_metrics_keep_urls_after_whole_window_timeout(
+    monkeypatch,
+):
+    # A busy project in the worker: the whole 12M lookup runs out of its time
+    # limit. It runs once for the widget, both URL metrics walk the window on
+    # a split budget, keep their served URLs and stay complete.
+    _stub_recording_visibility(monkeypatch)
+    now = [1_000.0]
+    monkeypatch.setattr(read_budget, "time", SimpleNamespace(monotonic=lambda: now[0]))
+
+    def slow_or_timed_out(
+        _number: int, params: dict[str, Any]
+    ) -> BaseException | None:
+        low, high = params.get("sv_from"), params.get("sv_to")
+        if low is not None and high is not None and high - low > DAY_MICROS:
+            now[0] += store.source_timeouts[-1] / 1000
+            return ServerException("Timeout exceeded", code=159)
+        now[0] += 0.1
+        return None
+
+    year_start = SLICE_END - timedelta(days=365)
+    url_new = "https://api.example.test/new"
+    url_x = "https://api.example.test/x"
+    spec: _SliceSpec = {
+        url_new: {"new-keep": (True, [_in_slice(1)])},
+        url_x: {"x-keep": (True, [_in_slice(3)])},
+    }
+    metric = {
+        "id": "m_spans",
+        "name": "span_count",
+        "type": "system_metric",
+        "aggregation": "count",
+    }
+    config = _dashboard_config(
+        metric=metric,
+        breakdowns=[
+            {"type": "custom_attribute", "name": "http.url", "attribute_type": "string"}
+        ],
+    )
+    config["time_range"] = {
+        "preset": "custom",
+        "custom_start": year_start.isoformat(),
+        "custom_end": SLICE_END.isoformat(),
+    }
+    builder = DashboardQueryBuilderV2(config)
+    metric_info = {
+        **builder.metric_info(metric),
+        "query_complete": True,
+        "query_status": "complete",
+        "query_sampled": False,
+    }
+    other_info = {**metric_info, "id": "m_other"}
+    bucket = datetime(2026, 4, 7, tzinfo=UTC)
+    rows = [
+        {"time_bucket": bucket, "breakdown_value": url_new, "value": 1},
+        {"time_bucket": bucket, "breakdown_value": "plain", "value": 2},
+    ]
+    other_rows = [
+        {"time_bucket": bucket, "breakdown_value": url_x, "value": 3},
+        {"time_bucket": bucket, "breakdown_value": "plain", "value": 4},
+    ]
+    store = _sliced_store(spec, fail_source=slow_or_timed_out)
+    deadline = ReadDeadline.start(10_000)
+
+    results = builder.gate_breakdown_results(
+        [(metric_info, rows), (other_info, other_rows)],
+        organization=SimpleNamespace(id=ORG_ID),
+        deadline=deadline,
+        trace_execute=store,
+        degrade_on_lookup_error=True,
+    )
+
+    [(info, gated), (other, other_gated)] = results
+    assert {row["breakdown_value"] for row in gated} == {url_new, "plain"}
+    assert {row["breakdown_value"] for row in other_gated} == {url_x, "plain"}
+    for result_info in (info, other):
+        assert result_info["query_complete"] is True
+        assert result_info["query_status"] == "complete"
+        assert result_info.get("query_error_code") is None
+    whole, *walked = _source_params(store)
+    assert whole["sv_to"] - whole["sv_from"] > DAY_MICROS
+    assert store.source_timeouts[0] <= 2_500
+    # One day for the first metric, three for the second.
+    assert len(walked) == 4
+    assert all(p["sv_to"] - p["sv_from"] <= DAY_MICROS for p in walked)
+    assert deadline.remaining_ms() >= 5_000
 
 
 @pytest.mark.unit
