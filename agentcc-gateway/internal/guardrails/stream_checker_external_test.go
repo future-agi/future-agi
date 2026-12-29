@@ -254,6 +254,37 @@ func TestStreamChecker_ToolCallArgumentsAreRedacted(t *testing.T) {
 	}
 }
 
+// The input of a custom tool's call is free text, not JSON: a secret in it is
+// rewritten as in any text, and the call goes on as a custom one.
+func TestStreamChecker_CustomToolCallInputIsRedacted(t *testing.T) {
+	token := "sk-proj-" + strings.Repeat("Synthetic9", 3)
+	part := func(call models.ToolCallDelta) models.StreamChunk {
+		return models.StreamChunk{Choices: []models.StreamChoice{{Index: 0, Delta: models.Delta{ToolCalls: []models.ToolCallDelta{call}}}}}
+	}
+	sc := externalRedactChecker(t, 1, "openai_key")
+	sc.ProcessChunk(context.Background(), part(models.ToolCallDelta{ID: "call_1", Type: models.ToolTypeCustom, Custom: true, Function: &models.FunctionCallDelta{Name: "run_code", Arguments: "print('" + token[:12]}}))
+	sc.ProcessChunk(context.Background(), part(models.ToolCallDelta{Custom: true, Function: &models.FunctionCallDelta{Arguments: token[12:] + "')"}}))
+	if result := sc.Finish(context.Background()); result.Blocked {
+		t.Fatalf("Finish blocked: %s", result.Message)
+	}
+	var calls []models.ToolCallDelta
+	for _, chunk := range sc.Flush() {
+		for _, choice := range chunk.Choices {
+			calls = append(calls, choice.Delta.ToolCalls...)
+		}
+	}
+	if len(calls) != 1 || calls[0].Function == nil {
+		t.Fatalf("flushed calls = %+v, want one with its input", calls)
+	}
+	call := calls[0]
+	if !call.Custom || call.Type != models.ToolTypeCustom || call.ID != "call_1" || call.Function.Name != "run_code" {
+		t.Fatalf("the call is not the custom one that was sent: %+v", call)
+	}
+	if got, want := call.Function.Arguments, "print('[REDACTED:openai_key]')"; got != want {
+		t.Fatalf("input = %q, want %q", got, want)
+	}
+}
+
 type failingStreamObserver struct{}
 
 func (failingStreamObserver) Name() string            { return "failing-stream-observer" }

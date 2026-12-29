@@ -35,6 +35,7 @@ var toolCallReaders = map[string]string{
 	"internal/guardrails/requesttext.go":            "reads and rewrites the text",
 	"internal/guardrails/secrets/places.go":         "reads the name",
 	"internal/guardrails/secrets/secrets.go":        "reads the name and the text",
+	"internal/guardrails/stream_checker.go":         "puts the parts together; sends on the text as the checks rewrote it",
 	"internal/guardrails/toolperm/toolperm.go":      "reads the name",
 	"internal/guardrails/validation/validation.go":  "reads the text",
 	"internal/requestview/apply.go":                 "calls of the other APIs, custom ones as functions with free text",
