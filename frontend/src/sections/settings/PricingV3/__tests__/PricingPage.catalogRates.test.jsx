@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import {
   buildCatalogUsageRateRows,
+  buildPlatformSummaryRateRows,
   formatCatalogUnitPrice,
   resolveMatrixPlans,
 } from "../PricingPage";
@@ -104,6 +105,38 @@ describe("Billing & Pricing customer-facing safety", () => {
 
     // Static "Sandboxes & Deployments (CPU / RAM)" row must not be duplicated
     expect(rows.some((r) => r.key === "sandboxes_deployments")).toBe(false);
+  });
+
+  it("takes the rates in its sentences from the price list", () => {
+    // Invented prices.
+    const flat = (price) => ({
+      tiers: [{ up_to: null, price_per_unit: price }],
+    });
+    const pricing = {
+      sandbox_vcpu_hours: flat(0.7),
+      sandbox_ram_gib_hours: flat(0.3),
+      real_call_scoring_minutes: flat(0.9),
+    };
+    const row = (rows, key) => rows.find((r) => r.key === key);
+
+    for (const rows of [
+      buildPlatformSummaryRateRows(pricing),
+      buildCatalogUsageRateRows(pricing),
+    ]) {
+      expect(row(rows, "rl_environments").rule).toBe(
+        "Active sandbox time ($0.70/vCPU-hr + $0.30/GiB-hr) + model credits + Evals · real-call scoring $0.90/min",
+      );
+    }
+    // The list of all rates names this one in a row of its own.
+    const gatewayRate = () =>
+      row(buildPlatformSummaryRateRows(pricing), "ai_gateway_direct").rate;
+    expect(gatewayRate()).toBe("0.0% markup (1.0×)");
+    pricing.model_passthrough_usd = flat(1.025);
+    expect(gatewayRate()).toBe("2.5% markup (1.025×)");
+    delete pricing.real_call_scoring_minutes;
+    expect(
+      row(buildPlatformSummaryRateRows(pricing), "rl_environments").rule,
+    ).not.toContain("real-call");
   });
 
   it("never rounds sub-micro catalog rates to $0.00 or up a digit", () => {

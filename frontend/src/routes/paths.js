@@ -46,6 +46,7 @@ export const paths = {
         `${ROOTS.DASHBOARD}/settings/workspace/${workspaceId}/integrations`,
       workspaceIntegrationDetail: (workspaceId, id) =>
         `${ROOTS.DASHBOARD}/settings/workspace/${workspaceId}/integrations/${id}`,
+      deploymentSlack: `${ROOTS.DASHBOARD}/settings/integrations/deployment-slack`,
       webhookEndpoint: (id) =>
         `${ROOTS.DASHBOARD}/settings/integrations/webhooks/${id}`,
       workspaceWebhookEndpoint: (workspaceId, id) =>

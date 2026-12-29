@@ -5521,6 +5521,25 @@ first email comes when the balance is below the default level.
 **What to do:** nothing, or choose another level. A self-hosted install needs
 email delivery set up.
 
+### The downloaded credit statement adds up
+
+- In the CSV file of a month's credit statement
+  (`/agentcc/managed-credits/statement/?format=csv`) the amount of a `spend` line
+  now has a minus, as in the download of the credit entries.
+- Platform usage in the credit ledger, such as evaluations paid from credits, has
+  lines of its own: `usage_debit`, with the kind of usage under `key` and a minus.
+  Before, the file left it out. All lines before the closing balance now add up to it.
+- The page and the JSON answer stay as they are: `spend_usd` is the amount that was
+  spent, and platform usage is only part of the closing balance.
+
+Proof: `test_the_lines_add_up_to_the_closing_balance`,
+`test_spend_has_a_minus_and_no_spend_has_none`,
+`test_platform_usage_paid_from_credits_has_its_own_lines`.
+
+**Who notices:** whoever reads the file with a script or a sheet.
+**What to do:** add the spend lines instead of taking them off, and expect the new
+kind of line.
+
 ### Google's SDK works without naming the API version
 
 - A call of Google's API is also served under `/v1`: `POST
