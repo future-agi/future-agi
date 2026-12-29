@@ -3203,13 +3203,11 @@ class TestToolEvaluationGate:
                 "Standard shipping takes 3-5 business days.",
             ),
         ]
-        # User turn at 4500ms precedes the tool call at 7400ms in conversation context.
         assert any(
             item["speaker_role"] == "user" and "shipping_time" in item["content"]
             for item in extracted[0]["context_before"]
         )
 
-        # Temporal standalone path uses ChatToolCallAdapter -> evaluate_tool_calls.
         adapter_msgs = ChatToolCallAdapter().get_tool_call_transcript(
             chat_call_execution
         )
@@ -3235,7 +3233,6 @@ class TestToolEvaluationGate:
             m.role == "user" and "shipping_time" in m.content for m in adapter_msgs
         )
 
-        # End-to-end TestExecutor._run_tool_evaluation populates tool_outputs.
         stub_agent = ToolEvalAgent(llm=Mock())
         stub_agent.llm.model_name = "gpt-4o-mini"
         stub_agent.llm.cost = {"total_cost": 0.0}
@@ -3265,12 +3262,71 @@ class TestToolEvaluationGate:
             for row in chat_call_execution.tool_outputs.values()
         )
 
-    @pytest.mark.requires_ee
-    def test_hosted_chat_falls_back_to_receipt_function_calls_when_provider_data_empty(
-        self, chat_call_execution
-    ):
+    def _record_one_call(self, call_execution):
+        call_execution.provider_call_data = {
+            "livekit": {
+                "tool_calls": [
+                    {
+                        "span_id": "span-order",
+                        "name": "get_order",
+                        "arguments": {"order_id": "42"},
+                        "ok": True,
+                        "result": {"status": "delivered"},
+                        "start_time_ms": 7400,
+                        "call_execution_id": str(call_execution.id),
+                    }
+                ]
+            }
+        }
+        call_execution.save(update_fields=["provider_call_data"])
+
+    def _contexts_around_the_call(self, call_execution):
         from ee.agenthub.tool_eval_agent.adapters import ChatToolCallAdapter
         from ee.agenthub.tool_eval_agent.tool_eval_agent import ToolEvalAgent
+
+        agent = ToolEvalAgent(llm=Mock())
+        [from_database] = agent._extract_tool_calls(
+            agent._get_chat_data_from_database(call_execution)
+        )
+        [from_adapter] = agent.evaluate_tool_calls(
+            ChatToolCallAdapter().get_tool_call_transcript(call_execution)
+        )["tool_calls_data"]
+        return [
+            (
+                [(i["speaker_role"], i["content"]) for i in call["context_before"]],
+                [i["content"] for i in call["context_after"]],
+            )
+            for call in (from_database, from_adapter)
+        ]
+
+    @pytest.mark.requires_ee
+    def test_the_scenario_task_reaches_the_judge_as_the_task(self, chat_call_execution):
+        from simulate.services.alk_simulate_ingestion import _store_alk_chat_messages
+
+        _store_alk_chat_messages(
+            chat_call_execution,
+            [
+                {
+                    "speaker_role": "task",
+                    "content": "Check order 42.",
+                    "start_time_ms": 1000,
+                },
+                {
+                    "speaker_role": "assistant",
+                    "content": "Order 42 is delivered.",
+                    "start_time_ms": 9000,
+                },
+            ],
+        )
+        self._record_one_call(chat_call_execution)
+
+        for before, _after in self._contexts_around_the_call(chat_call_execution):
+            assert before == [("task", "Check order 42.")]
+
+    @pytest.mark.requires_ee
+    def test_an_untimed_chat_keeps_its_stored_order_around_recorded_calls(
+        self, chat_call_execution
+    ):
         from simulate.services.alk_simulate_ingestion import _store_alk_chat_messages
 
         _store_alk_chat_messages(
@@ -3280,38 +3336,45 @@ class TestToolEvaluationGate:
                 {"speaker_role": "assistant", "content": "Order 42 is delivered."},
             ],
         )
-        chat_call_execution.provider_call_data = {}
-        chat_call_execution.call_metadata = {
-            "hosted_harness_receipt": {
-                "function_calls": [
-                    {
-                        "id": "rcpt-1",
-                        "name": "get_order",
-                        "arguments": {"order_id": "42"},
-                        "ok": True,
-                        "result": {"status": "delivered"},
-                    }
-                ]
+        self._record_one_call(chat_call_execution)
+
+        for before, after in self._contexts_around_the_call(chat_call_execution):
+            assert [content for _role, content in before] == ["Check my order 42."]
+            assert "Order 42 is delivered." in after
+
+    @pytest.mark.requires_ee
+    @pytest.mark.parametrize("path", ["executor", "temporal"])
+    def test_a_text_call_on_a_voice_agent_is_graded_from_its_chat(
+        self, path, test_execution, chat_call_execution, agent_definition
+    ):
+        from simulate.temporal.activities import xl
+
+        assert agent_definition.agent_type == AgentDefinition.AgentTypeChoices.VOICE
+        test_execution.run_test.enable_tool_evaluation = True
+        test_execution.run_test.save(update_fields=["enable_tool_evaluation"])
+
+        with (
+            patch("simulate.services.test_executor.ToolEvalAgent") as executor_judge,
+            patch(
+                "ee.agenthub.tool_eval_agent.tool_eval_agent.ToolEvalAgent"
+            ) as temporal_judge,
+            patch(
+                "ee.agenthub.tool_eval_agent.adapters.ChatToolCallAdapter"
+            ) as adapter,
+        ):
+            executor_judge.return_value._extract_tool_calls.return_value = []
+            temporal_judge.return_value.evaluate_tool_calls.return_value = {
+                "tool_calls_data": [],
+                "conversation_context": [],
             }
-        }
-        chat_call_execution.save(update_fields=["provider_call_data", "call_metadata"])
+            if path == "executor":
+                TestExecutor()._run_tool_evaluation(chat_call_execution, test_execution)
+                read_chat = executor_judge.return_value._get_chat_data_from_database
+            else:
+                xl._run_tool_evaluation_standalone(chat_call_execution, test_execution)
+                read_chat = adapter.return_value.get_tool_call_transcript
 
-        agent = ToolEvalAgent(llm=Mock())
-        extracted = agent._extract_tool_calls(
-            agent._get_chat_data_from_database(chat_call_execution)
-        )
-        assert [
-            (c["tool_call_id"], c["tool_name"], c["arguments"], c["result"])
-            for c in extracted
-        ] == [("rcpt-1", "get_order", {"order_id": "42"}, {"status": "delivered"})]
-
-        adapter_calls = agent.evaluate_tool_calls(
-            ChatToolCallAdapter().get_tool_call_transcript(chat_call_execution)
-        )["tool_calls_data"]
-        assert [
-            (c["tool_call_id"], c["tool_name"], c["arguments"], c["result"])
-            for c in adapter_calls
-        ] == [("rcpt-1", "get_order", {"order_id": "42"}, {"status": "delivered"})]
+        read_chat.assert_called_once_with(chat_call_execution)
 
     @pytest.mark.requires_ee
     def test_inline_chat_tool_calls_take_precedence_over_provider_tool_calls(

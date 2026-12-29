@@ -32,6 +32,7 @@ from ee.agenthub.tool_eval_agent.adapters import (
     extract_recorded_tool_call_entries,
     is_stored_tool_activity,
     is_stored_tool_result,
+    recorded_call_chat_turns,
     stored_tool_call_function,
     stored_tool_result_call_id,
 )
@@ -678,56 +679,26 @@ class ToolEvalAgent:
 
                     message_idx += 1
 
-            # Hosted harness text runs store plain text turns in ChatMessageModel
-            # and keep recorded tool traces in provider_call_data / receipt metadata.
             if not any(m.get("role") == "tool_calls" for m in messages_list):
                 recorded_entries = extract_recorded_tool_call_entries(
                     call_execution, allow_null_arguments=True
                 )
                 if recorded_entries:
-                    if not any(
-                        item.get("speaker_role") == "user"
+                    conversation_context = [
+                        item
                         for item in conversation_context
-                    ):
-                        user_rows = list(
-                            ChatMessageModel.objects.filter(
-                                call_execution=call_execution,
-                                role=ChatMessageModel.RoleChoices.USER,
-                                deleted=False,
-                            ).order_by(*ChatMessageModel.TRANSCRIPT_ORDER)
+                        if item["speaker_role"] not in ("user", "assistant")
+                    ]
+                    conversation_context.extend(
+                        {
+                            "timestamp_ms": int(round(time_sec * 1000)),
+                            "speaker_role": role,
+                            "content": content,
+                        }
+                        for time_sec, role, content in recorded_call_chat_turns(
+                            call_execution, recorded_entries
                         )
-                        base_time = start_time or (
-                            user_rows[0].created_at if user_rows else None
-                        )
-                        for user_msg in user_rows:
-                            content_array = user_msg.content
-                            if not content_array or not isinstance(content_array, list):
-                                continue
-                            for msg_dict in content_array:
-                                if not isinstance(msg_dict, dict):
-                                    continue
-                                content = msg_dict.get("content", "")
-                                if not content or is_stored_tool_activity(msg_dict):
-                                    continue
-                                offset_ms = _time_number(msg_dict.get("start_time_ms"))
-                                if offset_ms is not None:
-                                    time_ms = int(round(offset_ms))
-                                elif base_time:
-                                    time_delta = user_msg.created_at - base_time
-                                    time_ms = (
-                                        int(time_delta.total_seconds() * 1000)
-                                        + message_idx
-                                    )
-                                else:
-                                    time_ms = message_idx * 1000
-                                conversation_context.append(
-                                    {
-                                        "timestamp_ms": time_ms,
-                                        "speaker_role": "user",
-                                        "content": content,
-                                    }
-                                )
-                                message_idx += 1
+                    )
 
                     for entry in recorded_entries:
                         start_sec = entry["start_sec"]
