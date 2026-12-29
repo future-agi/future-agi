@@ -688,4 +688,54 @@ class TestCatalogueUpstreamScaleAndTiers:
         assert by_hub_name["tier1-mit-no-catalog-meta"]["commercial_use"] is None
         assert by_hub_name["tier2-apache-no-catalog-meta"]["commercial_use"] is None
 
+    def test_select_measurable_scenario_keys_uses_release_splits_on_count_shaped_manifest(
+        self,
+    ):
+        from simulate.services.harness_releases import _select_measurable_scenario_keys
+
+        env_release, suite_release = _create_sealed_release_pair("large-split-suite")
+        del env_release
+        # Env-hub manifests store split COUNTS (not per-scenario assignments), while
+        # HarnessSuiteRelease.splits / HarnessReleaseLock hold per-scenario splits.
+        suite_release.manifest = {
+            **suite_release.manifest,
+            "splits": {"train": 4, "test": 2},
+            "scenarios": [
+                {"key": f"train-{i}", "path": f"scenarios/train-{i}", "origin": "base"}
+                for i in range(4)
+            ]
+            + [
+                {"key": f"test-{i}", "path": f"scenarios/test-{i}", "origin": "base"}
+                for i in range(2)
+            ],
+        }
+        suite_release.splits = {
+            "train-0": "train",
+            "train-1": "train",
+            "train-2": "train",
+            "train-3": "train",
+            "test-0": "test",
+            "test-1": "test",
+        }
+        suite_release.save(update_fields=["manifest", "splits"])
+
+        # With max_executions=3 (< 6 total scenarios), must pick ONLY held-out test split.
+        picked = _select_measurable_scenario_keys(
+            suite_release,
+            unscorable=set(),
+            trials=1,
+            max_executions=3,
+        )
+        assert picked == ["test-0", "test-1"]
+
+        # When trials=2 and max_executions=2, clamps cleanly to 1 held-out scenario.
+        picked_clamped = _select_measurable_scenario_keys(
+            suite_release,
+            unscorable=set(),
+            trials=2,
+            max_executions=2,
+        )
+        assert picked_clamped == ["test-0"]
+
+
 

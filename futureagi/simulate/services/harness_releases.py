@@ -3946,6 +3946,47 @@ def composition_stage_outputs(
     return outputs
 
 
+def _select_measurable_scenario_keys(
+    suite: HarnessSuiteRelease,
+    *,
+    unscorable: set[str],
+    trials: int,
+    max_executions: int,
+) -> list[str]:
+    """Select measurable scenario keys within ``max_executions``.
+
+    When all scorable scenarios × trials exceed ``max_executions`` (e.g. a 5,000-task
+    certified suite with 4,000 train + 1,000 test), resolve authoritative per-scenario
+    splits via ``ready_splits.release_splits(suite)`` and run the locked held-out split
+    instead of slicing manifest order (which would evaluate train tasks).
+    """
+    scorable_keys = [
+        entry["key"]
+        for entry in suite.manifest["scenarios"]
+        if entry["key"] not in unscorable
+    ]
+    max_scenarios = max(1, max_executions // max(1, trials))
+    if len(scorable_keys) <= max_scenarios:
+        return scorable_keys
+
+    from simulate.services.harness_versioning.ready_splits import release_splits
+
+    splits_map: dict[str, str] = {}
+    try:
+        splits_map = release_splits(suite)
+    except HostedHarnessError:
+        if isinstance(suite.splits, dict):
+            splits_map = dict(suite.splits)
+
+    held_out_keys = [
+        key
+        for key in scorable_keys
+        if splits_map.get(key) not in (None, "", "train")
+    ]
+    selected = held_out_keys if held_out_keys else scorable_keys
+    return selected[:max_scenarios]
+
+
 def _run_measurable(job: HostedHarnessJob, composition_id: str) -> HostedHarnessJob:
     """Start the run an adaptation was asked to make: the composition's measurable cases, once.
     The run is recorded on the adaptation as `adaptation_result.run`, and why one can't start as
@@ -3998,28 +4039,14 @@ def _run_measurable(job: HostedHarnessJob, composition_id: str) -> HostedHarness
             trials = int((benchmark_meta or {}).get("repeats") or 1)
             require_harness_call_usage(environment)
             public_base_url()
-            scorable_keys = [
-                entry["key"]
-                for entry in suite.manifest["scenarios"]
-                if entry["key"] not in unscorable
-            ]
             from simulate.services.hosted_harness import max_executions_per_run
 
-            max_exec = max_executions_per_run()
-            max_scenarios = max(1, max_exec // max(1, trials))
-            if len(scorable_keys) > max_scenarios:
-                # For large multi-thousand-task certified suites (e.g. 4,000 train + 1,000 test),
-                # prefer the locked held-out split so auto-run evaluates held-out tasks cleanly
-                # within HARNESS_MAX_EXECUTIONS_PER_RUN rather than failing with run_too_large.
-                splits_map = suite.manifest.get("splits") or {}
-                held_out_keys = [
-                    key
-                    for key in scorable_keys
-                    if isinstance(splits_map, dict)
-                    and splits_map.get(key) not in (None, "", "train")
-                ]
-                selected = held_out_keys if held_out_keys else scorable_keys
-                scorable_keys = selected[:max_scenarios]
+            scorable_keys = _select_measurable_scenario_keys(
+                suite,
+                unscorable=unscorable,
+                trials=trials,
+                max_executions=max_executions_per_run(),
+            )
             run, _created = create_selected_harness_run(
                 environment,
                 scenario_keys=scorable_keys,
