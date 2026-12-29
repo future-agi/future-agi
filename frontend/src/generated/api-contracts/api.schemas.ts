@@ -14521,12 +14521,24 @@ export interface AutomationRuleApi {
   readonly created_at?: string;
 }
 
+export type AutomationRuleEvaluateResultApiOutcome =
+  (typeof AutomationRuleEvaluateResultApiOutcome)[keyof typeof AutomationRuleEvaluateResultApiOutcome];
+
+export const AutomationRuleEvaluateResultApiOutcome = {
+  complete: "complete",
+  partial: "partial",
+} as const;
+
 export interface AutomationRuleEvaluateResultApi {
   matched: number;
   added: number;
   duplicates: number;
   truncated?: boolean;
   error?: string;
+  sampled?: number;
+  failed?: number;
+  deferred?: number;
+  outcome?: AutomationRuleEvaluateResultApiOutcome;
 }
 
 export interface AutomationRuleEvaluateResponseApi {
@@ -75978,6 +75990,7 @@ export interface EvalTaskDetailsResultApi {
   last_run: string | null;
   run_type: EvalTaskDetailsResultApiRunType | null;
   row_type: EvalTaskDetailsResultApiRowType;
+  weekly_spend_limit_usd: string | null;
   run_condition: EvalTaskDetailsResultApiRunCondition;
   webhook_configured: boolean;
   webhook_condition: EvalTaskDetailsResultApiWebhookCondition;
@@ -80725,6 +80738,7 @@ export type AddObservationSpanAnnotationsApiAnnotationValues = {
 export interface AddObservationSpanAnnotationsApi {
   observation_span_id?: string;
   trace_id?: string;
+  project_id?: string;
   annotation_values: AddObservationSpanAnnotationsApiAnnotationValues;
   notes?: string;
 }
@@ -84048,11 +84062,110 @@ export const CreateReplaySessionApiReplayType = {
   trace: "trace",
 } as const;
 
+export type CreateReplaySessionApiFiltersItemFilterConfigAttributeValueTypesItem =
+  (typeof CreateReplaySessionApiFiltersItemFilterConfigAttributeValueTypesItem)[keyof typeof CreateReplaySessionApiFiltersItemFilterConfigAttributeValueTypesItem];
+
+export const CreateReplaySessionApiFiltersItemFilterConfigAttributeValueTypesItem =
+  {
+    string: "string",
+    number: "number",
+    boolean: "boolean",
+  } as const;
+
+export type CreateReplaySessionApiFiltersItemFilterConfig = {
+  /** Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id. */
+  filter_type: string;
+  /** Canonical operator from api_contracts/filter_contract.json, for example equals, not_equals, in, not_in, between, not_between, is_null, or is_not_null. */
+  filter_op: string;
+  /** Scalar, list, range tuple, boolean, or null depending on filter_op and filter_type. */
+  filter_value?: unknown;
+  /** Column family such as SYSTEM_METRIC, SPAN_ATTRIBUTE, EVAL_METRIC, METRIC_FIELD, ANNOTATION, SKILL, or NORMAL. METRIC_FIELD uses the active version and requires an authorized native-list context. */
+  col_type?: string;
+  /** Optional storage-family provenance aligned one-for-one with filter_value for mixed SPAN_ATTRIBUTE in/not_in filters. Null entries retain filter_type semantics for manually entered values. */
+  attribute_value_types?: CreateReplaySessionApiFiltersItemFilterConfigAttributeValueTypesItem[];
+};
+
+export type CreateReplaySessionApiFiltersItem = {
+  /** Column or attribute id to filter on. Metric fields retain their stable metric_field:<uuid> identity in both column_id and optional property_id. */
+  column_id: string;
+  /** Optional stable namespaced Property Registry identity. */
+  property_id?: string;
+  /** Optional UI label for chips and saved views. */
+  display_name?: string;
+  /** Optional source surface for mixed-source filters, for example traces, datasets, or simulation. */
+  source?: string;
+  /** Optional metric output type metadata used by eval and annotation filters. */
+  output_type?: string;
+  /**
+   * SKILL row-correlation group; omitted means 0. Groups are ANDed.
+   * @minimum 0
+   * @maximum 2147483647
+   */
+  group?: number;
+  filter_config: CreateReplaySessionApiFiltersItemFilterConfig;
+};
+
 export interface CreateReplaySessionApi {
   project_id: string;
   replay_type?: CreateReplaySessionApiReplayType;
+  /** The picked ids; with select_all, the rows left out of the selection. */
   ids?: string[];
   select_all?: boolean;
+  /** On trace, span, session, graph, and eval-task bounded reads, created_at/start_time datetime filters support equals, greater_than, greater_than_or_equal, less_than, less_than_or_equal, between, not_equals, not_between, is_null, and is_not_null. Missing bounds retain the finite default window: 30 days ago for the lower bound and request-time now for the upper bound. Between and not_between use half-open [start, end) ranges; not_equals excludes one DateTime64(6) microsecond. Because the physical created_at/start_time field is non-null, is_null returns an exact empty result without a ClickHouse read and is_not_null preserves the base window. Valid contradictions also return an exact empty result. */
+  filters?: CreateReplaySessionApiFiltersItem[];
+}
+
+export type CreateReplaySessionResponseApiReplayType =
+  (typeof CreateReplaySessionResponseApiReplayType)[keyof typeof CreateReplaySessionResponseApiReplayType];
+
+export const CreateReplaySessionResponseApiReplayType = {
+  session: "session",
+  trace: "trace",
+} as const;
+
+export type CreateReplaySessionResponseApiIds = { [key: string]: unknown };
+
+export type CreateReplaySessionResponseApiCurrentStep =
+  (typeof CreateReplaySessionResponseApiCurrentStep)[keyof typeof CreateReplaySessionResponseApiCurrentStep];
+
+export const CreateReplaySessionResponseApiCurrentStep = {
+  init: "init",
+  generating: "generating",
+  completed: "completed",
+} as const;
+
+export type ReplaySessionSuggestionsApiOriginalVoiceConfig = {
+  [key: string]: string;
+};
+
+export interface ReplaySessionSuggestionsApi {
+  /** @minLength 1 */
+  agent_name: string;
+  agent_description: string;
+  /** @minLength 1 */
+  agent_type: string;
+  /** @minLength 1 */
+  scenario_name: string;
+  /** @minLength 1 */
+  version_name: string;
+  original_voice_config?: ReplaySessionSuggestionsApiOriginalVoiceConfig;
+  agent_editable?: boolean;
+}
+
+export interface CreateReplaySessionResponseApi {
+  readonly id?: string;
+  project: string;
+  replay_type: CreateReplaySessionResponseApiReplayType;
+  ids?: CreateReplaySessionResponseApiIds;
+  select_all?: boolean;
+  current_step?: CreateReplaySessionResponseApiCurrentStep;
+  readonly agent_definition_id?: string;
+  readonly agent_definition_latest_version_id?: string;
+  readonly scenario_id?: string;
+  readonly run_test_id?: string;
+  readonly selected_count?: number;
+  exists: boolean;
+  suggestions: ReplaySessionSuggestionsApi;
 }
 
 export type ReplaySessionApiReplayType =
@@ -84197,6 +84310,39 @@ export interface GenerateScenarioApi {
   custom_columns?: GenerateScenarioApiCustomColumnsItem[];
   graph?: GenerateScenarioApiGraph;
   generate_graph?: boolean;
+}
+
+export type ReplaySessionResponseApiReplayType =
+  (typeof ReplaySessionResponseApiReplayType)[keyof typeof ReplaySessionResponseApiReplayType];
+
+export const ReplaySessionResponseApiReplayType = {
+  session: "session",
+  trace: "trace",
+} as const;
+
+export type ReplaySessionResponseApiIds = { [key: string]: unknown };
+
+export type ReplaySessionResponseApiCurrentStep =
+  (typeof ReplaySessionResponseApiCurrentStep)[keyof typeof ReplaySessionResponseApiCurrentStep];
+
+export const ReplaySessionResponseApiCurrentStep = {
+  init: "init",
+  generating: "generating",
+  completed: "completed",
+} as const;
+
+export interface ReplaySessionResponseApi {
+  readonly id?: string;
+  project: string;
+  replay_type: ReplaySessionResponseApiReplayType;
+  ids?: ReplaySessionResponseApiIds;
+  select_all?: boolean;
+  current_step?: ReplaySessionResponseApiCurrentStep;
+  readonly agent_definition_id?: string;
+  readonly agent_definition_latest_version_id?: string;
+  readonly scenario_id?: string;
+  readonly run_test_id?: string;
+  readonly selected_count?: number;
 }
 
 export type SQLSavedApiVisibility =
@@ -85444,14 +85590,6 @@ export type SharedLinkResolvedDataApiObservationSpansItem = {
   [key: string]: unknown;
 };
 
-export type SharedLinkResolvedDataApiMetadata = { [key: string]: unknown };
-
-export type SharedLinkResolvedDataApiConfig = { [key: string]: unknown };
-
-export type SharedLinkResolvedDataApiSessionConfig = { [key: string]: unknown };
-
-export type SharedLinkResolvedDataApiTags = { [key: string]: unknown };
-
 export type SharedLinkResolvedDataApiCreatedBy = { [key: string]: unknown };
 
 export type SharedLinkResolvedDataApiUpdatedBy = { [key: string]: unknown };
@@ -85470,12 +85608,6 @@ export interface SharedLinkResolvedDataApi {
   trace_type?: string;
   /** @minLength 1 */
   model_type?: string;
-  metadata?: SharedLinkResolvedDataApiMetadata;
-  config?: SharedLinkResolvedDataApiConfig;
-  session_config?: SharedLinkResolvedDataApiSessionConfig;
-  tags?: SharedLinkResolvedDataApiTags;
-  /** @minLength 1 */
-  organization?: string;
   /** @minLength 1 */
   url_path?: string;
   description?: string;
@@ -90754,6 +90886,8 @@ export interface TraceSessionListTopicQueryApi {
   interval?: string;
   /** Omit for backward-compatible complete bounded pages, which may label total_rows as a lower bound. Send false to require an exact total, or true to opt in explicitly to lower-bound totals. */
   allow_sampled?: boolean;
+  /** JSON-encoded list of custom attribute keys to hydrate. A key no root span of a session carries resolves to its latest live member span value by (start_time, span_id). */
+  attribute_keys?: string;
   /**
    * A topic from Insights › Topics as <lens>:<topic id>: the list shows that topic's newest 10,000 units in its window.
    * @maxLength 128
@@ -91888,7 +92022,6 @@ export interface TraceBookmarkResponseApi {
 export type TraceTagsUpdateApiTagsItem = { [key: string]: unknown };
 
 export interface TraceTagsUpdateApi {
-  /** @maxItems 50 */
   tags: TraceTagsUpdateApiTagsItem[];
 }
 
@@ -92188,6 +92321,23 @@ export const UserAlertMonitorListItemApiStatus = {
   needs_project: "needs_project",
 } as const;
 
+export type UserAlertMonitorListItemApiThresholdType =
+  (typeof UserAlertMonitorListItemApiThresholdType)[keyof typeof UserAlertMonitorListItemApiThresholdType];
+
+export const UserAlertMonitorListItemApiThresholdType = {
+  static: "static",
+  percentage_change: "percentage_change",
+  anomaly_detection: "anomaly_detection",
+} as const;
+
+export type UserAlertMonitorListItemApiThresholdRule =
+  (typeof UserAlertMonitorListItemApiThresholdRule)[keyof typeof UserAlertMonitorListItemApiThresholdRule];
+
+export const UserAlertMonitorListItemApiThresholdRule = {
+  earlier: "earlier",
+  current: "current",
+} as const;
+
 export interface UserAlertMonitorTrendApi {
   timestamp: string;
   /** @minimum 0 */
@@ -92210,6 +92360,8 @@ export interface UserAlertMonitorListItemApi {
   no_of_alerts: number;
   last_triggered: string;
   is_mute: boolean;
+  threshold_type: UserAlertMonitorListItemApiThresholdType;
+  threshold_rule: UserAlertMonitorListItemApiThresholdRule;
   trends: UserAlertMonitorTrendApi[];
 }
 
@@ -95077,6 +95229,7 @@ export interface WhyExplanationDetailApi {
   change_context?: WhyExplanationDetailApiChangeContextItem[];
   prompt_restore?: WhyPromptRestoreApi;
   rescore?: WhyExplanationDetailApiRescore;
+  rescore_allowed?: boolean;
 }
 
 export interface WhyExplanationDetailResponseApi {
@@ -110538,6 +110691,10 @@ export type TracerTraceSessionGetTraceSessionExportDataParams = {
    */
   allow_sampled?: boolean;
   /**
+   * JSON-encoded list of custom attribute keys to hydrate. A key no root span of a session carries resolves to its latest live member span value by (start_time, span_id).
+   */
+  attribute_keys?: string;
+  /**
    * A topic from Insights › Topics as <lens>:<topic id>: the list shows that topic's newest 10,000 units in its window.
    * @maxLength 128
    */
@@ -110578,6 +110735,10 @@ export type TracerTraceSessionListSessionsParams = {
    * Omit for backward-compatible complete bounded pages, which may label total_rows as a lower bound. Send false to require an exact total, or true to opt in explicitly to lower-bound totals.
    */
   allow_sampled?: boolean;
+  /**
+   * JSON-encoded list of custom attribute keys to hydrate. A key no root span of a session carries resolves to its latest live member span value by (start_time, span_id).
+   */
+  attribute_keys?: string;
   /**
    * A topic from Insights › Topics as <lens>:<topic id>: the list shows that topic's newest 10,000 units in its window.
    * @maxLength 128
@@ -110714,6 +110875,10 @@ export type TracerTraceGetTraceExportDataParams = {
    * JSON-encoded list of custom attribute keys to include as CSV columns. Comma-separated simple keys remain supported.
    */
   attribute_keys?: string;
+  /**
+   * true lists only traces bookmarked in the project, false only non-bookmarked traces; omit for all traces.
+   */
+  bookmarked?: boolean;
   /**
    * A topic from Insights › Topics as <lens>:<topic id>: the list shows that topic's newest 10,000 units in its window.
    * @maxLength 128

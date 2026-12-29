@@ -5,17 +5,19 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
+from accounts.models.organization import Organization
 from agentcc.models.api_key import AgentccAPIKey
 
 _BUDGET_GROUPS = {"teams": "team", "users": "user", "keys": "key", "tags": "tag"}
 
 
-def active_org_keys(org) -> list[AgentccAPIKey]:
+def active_org_keys(org: Organization | None) -> list[AgentccAPIKey]:
+    """Return non-deleted gateway API keys belonging to ``org``."""
     if org is None:
         return []
     return list(
         AgentccAPIKey.no_workspace_objects.filter(
-            organization_id=getattr(org, "id", org),
+            organization=org,
             deleted=False,
         ).only("id", "gateway_key_id", "name", "key_prefix", "status")
     )

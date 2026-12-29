@@ -68,6 +68,7 @@ import { getListReadMessage, getListTotalState } from "./listTotalMetadata";
 import {
   ATTRIBUTE_KEY_BUDGET_MESSAGE,
   getTraceAttributeRequestKey,
+  getTraceAttributeRequestParamsFromKey,
   isAttributeKeyBudgetError,
 } from "./traceAttributeRequest";
 import {
@@ -1075,9 +1076,9 @@ const TraceGrid = React.forwardRef(
                   ...(listSortKey !== "[]" ? { sort_params: listSortKey } : {}),
                   // JSON preserves attribute paths containing commas. The API
                   // rejects oversized requests; neither side truncates.
-                  ...(requestedAttributeKeysKey === "[]"
-                    ? {}
-                    : { attribute_keys: requestedAttributeKeysKey }),
+                  ...getTraceAttributeRequestParamsFromKey(
+                    requestedAttributeKeysKey,
+                  ),
                   // `filters`, plus `include_skill_links` on a project list
                   // while skill traces are on. Throws a cancellation, before
                   // any request, when the list has a skill filter and skill

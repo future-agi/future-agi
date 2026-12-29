@@ -1,8 +1,11 @@
 package redisstate
 
 import (
+	"reflect"
 	"testing"
 	"time"
+
+	budgetpkg "github.com/futureagi/agentcc-gateway/internal/budget"
 )
 
 // ---------------------------------------------------------------------------
@@ -276,5 +279,47 @@ func TestBudgetStore_Redis_EmptyKeyReturnsZero(t *testing.T) {
 	}
 	if len(models) != 0 {
 		t.Errorf("models = %v, want empty", models)
+	}
+}
+
+func TestBudgetStore_Redis_GetSpendsMatchesGetSpend(t *testing.T) {
+	client := skipIfNoRedis(t)
+	defer client.Close()
+	bs := NewBudgetStore(client, "test:budget:batch:"+time.Now().Format("150405.000000")+":")
+	bs.RecordSpend("org", "org", "", "monthly", "m", 1.5)
+	bs.RecordSpend("org", "key", "k", "daily", "m", 0.25)
+	bs.RecordSpend("org", "key", "k", "daily", "other", 0.5)
+	if err := client.Redis().Set(t.Context(), bs.budgetKey("org", "team", "broken", "daily"), "not a hash", time.Minute).Err(); err != nil {
+		t.Fatal(err)
+	}
+
+	levels := []budgetpkg.SpendLevel{
+		{Level: "key", Key: "k", Period: "daily"},
+		{Level: "team", Key: "broken", Period: "daily"},
+		{Level: "user", Key: "nobody", Period: "daily"},
+		{Level: "org", Period: "monthly"},
+	}
+	readings := bs.GetSpends("org", levels)
+	for i, l := range levels {
+		total, perModel, ok := bs.GetSpend("org", l.Level, l.Key, l.Period)
+		if want := (budgetpkg.SpendReading{Total: total, PerModel: perModel, OK: ok}); !reflect.DeepEqual(readings[i], want) {
+			t.Errorf("%s: got %+v, want %+v", l.Level, readings[i], want)
+		}
+	}
+	if readings[1].OK || !readings[0].OK || readings[0].Total != 0.75 || !readings[2].OK || readings[3].Total != 1.5 {
+		t.Errorf("got %+v", readings)
+	}
+}
+
+// A lost connection must not read as a budget with nothing spent.
+func TestBudgetStore_Redis_GetSpendsAnswersNothingWithoutAConnection(t *testing.T) {
+	client := skipIfNoRedis(t)
+	bs := NewBudgetStore(client, "test:budget:lost:")
+	client.Close()
+	for _, store := range []*BudgetStore{bs, NewBudgetStore(nil, "")} {
+		readings := store.GetSpends("org", []budgetpkg.SpendLevel{{Level: "org", Period: "daily"}, {Level: "key", Key: "k", Period: "daily"}})
+		if len(readings) != 2 || readings[0].OK || readings[1].OK {
+			t.Errorf("got %+v, want two readings without an answer", readings)
+		}
 	}
 }
