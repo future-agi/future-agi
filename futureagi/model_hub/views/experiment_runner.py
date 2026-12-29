@@ -884,6 +884,30 @@ def normalize_voice_config(run_prompt_config: dict, organization_id: uuid.UUID) 
     return run_prompt_config
 
 
+def _reset_stopped_evals(experiment):
+    """Let a new run evaluate the metrics an earlier run left stopped or failed.
+
+    RUNNING rather than NOT_STARTED, which the evaluation sweeper would pick up
+    as a separate dataset run. The flag goes first, so that a stop pressed once
+    the metric is RUNNING again keeps its own flag.
+    """
+    from tfc.utils.distributed_state import evaluation_tracker
+
+    stopped = experiment.user_eval_template_ids.filter(
+        status__in=[
+            StatusType.ERROR.value,
+            StatusType.CANCELLED.value,
+            StatusType.FAILED.value,
+        ]
+    )
+    metric_ids = list(stopped.values_list("id", flat=True))
+    for metric_id in metric_ids:
+        evaluation_tracker.clear_cancel_flag(metric_id)
+    UserEvalMetric.objects.filter(id__in=metric_ids).update(
+        status=StatusType.RUNNING.value
+    )
+
+
 class ExperimentRunner:
     def __init__(self, experiment_id: uuid.UUID, cancel_event=None):
         self.experiment_id = experiment_id
@@ -1798,6 +1822,7 @@ class ExperimentRunner:
         self.experiment.status = StatusType.RUNNING.value
         self.experiment.save()
         self.empty_or_create_evals_column()
+        _reset_stopped_evals(self.experiment)
 
         try:
             # Spawn process_prompt tasks for each prompt_config + model combination

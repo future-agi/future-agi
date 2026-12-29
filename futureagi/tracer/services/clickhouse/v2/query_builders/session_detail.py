@@ -148,9 +148,12 @@ def build_session_detail_traces_query(
 
     A trace's messages come from its root (or, with no member root, its
     earliest member span), exactly as before, whenever that span carries any
-    content. When it carries none, the first LLM span with content supplies
-    them instead: OpenRouter Broadcast sends an empty root whose generation
-    child holds the prompt and completion.
+    content. When it carries none, the earliest LLM span with input supplies
+    the input and the latest LLM span with output supplies the output:
+    single-LLM senders like OpenRouter Broadcast read both from that one
+    generation span, while multi-step tool-calling agents like Google ADK pair
+    the initial user prompt with the final assistant reply instead of an
+    intermediate tool call.
 
     Each row also says how many tools the trace called, how many of those
     failed and the first names of them in the alphabet, and whether its root
@@ -160,7 +163,6 @@ def build_session_detail_traces_query(
         raise ValueError(
             "Session detail pagination must be positive limit/nonnegative offset"
         )
-    msg_tuple = "tuple(input, output)"
     columns = _TRACES_SPAN_COLUMNS
     pagination = "LIMIT %(limit)s OFFSET %(offset)s"
     # The earlier aggregate is only a planning hint. Both plans apply LIMIT
@@ -192,8 +194,8 @@ def build_session_detail_traces_query(
         {selector}
         SELECT
             trace_id,
-            trace_messages.1 AS input,
-            trace_messages.2 AS output,
+            trace_input AS input,
+            trace_output AS output,
             root_latency_ms,
             tool_count,
             failed_tool_count,
@@ -208,23 +210,32 @@ def build_session_detail_traces_query(
         SELECT
             toString(trace_id) AS trace_id,
             argMin(
-                {msg_tuple},
+                tuple(input, output),
                 tuple(if(parent_span_id IS NULL OR parent_span_id = '', 0, 1),
                       start_time, id, observation_type, service_name)
             ) AS root_messages,
             argMinIf(
-                {msg_tuple},
+                input,
                 tuple(start_time, id, observation_type, service_name),
-                observation_type = 'llm' AND (input != '' OR output != '')
-            ) AS first_llm_messages,
+                observation_type = 'llm' AND input != ''
+            ) AS first_llm_input,
+            argMaxIf(
+                output,
+                tuple(start_time, id, observation_type, service_name),
+                observation_type = 'llm' AND output != ''
+            ) AS last_llm_output,
             if(
                 root_messages.1 != '' OR root_messages.2 != ''
-                    OR countIf(
-                        observation_type = 'llm' AND (input != '' OR output != '')
-                    ) = 0,
-                root_messages,
-                first_llm_messages
-            ) AS trace_messages,
+                    OR countIf(observation_type = 'llm' AND input != '') = 0,
+                root_messages.1,
+                first_llm_input
+            ) AS trace_input,
+            if(
+                root_messages.1 != '' OR root_messages.2 != ''
+                    OR countIf(observation_type = 'llm' AND output != '') = 0,
+                root_messages.2,
+                last_llm_output
+            ) AS trace_output,
             min(CASE WHEN parent_span_id IS NULL OR parent_span_id = ''
                      THEN latency_ms ELSE NULL END) AS root_latency_ms,
             countIf(observation_type = 'tool') AS tool_count,

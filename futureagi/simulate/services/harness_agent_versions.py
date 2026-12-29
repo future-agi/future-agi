@@ -3849,6 +3849,7 @@ def _probe_values(values: Mapping[str, str]) -> list[Any]:
 def _probed_with(wanted: set[str]) -> set[str]:
     from simulate.services.harness_credential_probes import (
         PROVIDER_PROBES,
+        probe_context_names,
         probed_names,
     )
 
@@ -3856,7 +3857,7 @@ def _probed_with(wanted: set[str]) -> set[str]:
         alias
         for provider in PROVIDER_PROBES
         if wanted.intersection(probed_names(provider))
-        for alias in probed_names(provider)
+        for alias in probe_context_names(provider)
     }
 
 

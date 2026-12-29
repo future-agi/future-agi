@@ -158,6 +158,8 @@ def _seed_evals(ch, config_id: str, evals: list[dict[str, Any]]) -> None:
         "id",
         "custom_eval_config_id",
         "observation_span_id",
+        "trace_session_id",
+        "target_type",
         "output_float",
         "output_bool",
         "output_str_list",
@@ -165,11 +167,16 @@ def _seed_evals(ch, config_id: str, evals: list[dict[str, Any]]) -> None:
     ]
     rows = []
     for ev in evals:
+        # A session result names its session and no span.
+        session_id = ev.get("session_id")
+        target_type = "session" if session_id else ev.get("target_type", "span")
         rows.append(
             {
                 "id": str(uuid.uuid4()),
                 "custom_eval_config_id": config_id,
-                "observation_span_id": ev["span_id"],
+                "observation_span_id": None if session_id else ev["span_id"],
+                "trace_session_id": session_id,
+                "target_type": target_type,
                 "output_float": ev.get("output_float"),
                 "output_bool": ev.get("output_bool"),
                 "output_str_list": ev.get("output_str_list", "[]"),
@@ -1474,3 +1481,273 @@ def test_anomaly_eval_history_period_matches_the_value_query(
         assert value == pytest.approx(expected)
     else:
         assert value is None
+
+
+# --- Session results (no span; matched by the session's activity) -------------
+
+
+def _session_span(project_id: str, session_id: str, **kw: Any) -> dict[str, Any]:
+    return _span(project_id, trace_session_id=session_id, **kw)
+
+
+@pytest.mark.parametrize("eval_table", ["tracer_eval_logger", "tracer_eval_logger_v2"])
+def test_session_results_reach_every_eval_statement(ch, project_id, eval_table):
+    from django.test import override_settings
+
+    with override_settings(CH25_EVAL_LOGGER_TABLE=eval_table):
+        cfg = str(uuid.uuid4())
+        s1, s2 = str(uuid.uuid4()), str(uuid.uuid4())
+        # Three spans in s1 and one in s2: each result still counts once.
+        _seed_spans(ch, [_session_span(project_id, s) for s in (s1, s1, s1, s2)])
+        _seed_evals(
+            ch,
+            cfg,
+            [
+                {"session_id": s1, "output_float": 0.2},
+                {"session_id": s2, "output_float": 0.6},
+            ],
+        )
+        assert _eval_value(project_id, cfg, "SCORE") == pytest.approx(0.4)
+
+        builder = MonitorMetricsQueryBuilderV2(
+            project_id=project_id, eval_config_id=cfg, eval_output_type="SCORE"
+        )
+        metric_type = MonitorMetricTypeChoices.EVALUATION_METRICS
+        [stats] = _run_query(
+            *builder.build_historical_stats_query(metric_type, WINDOW_START, WINDOW_END)
+        )
+        assert stats["mean"] == pytest.approx(0.4)
+        assert stats["stddev"] == pytest.approx(0.2)
+        [bucket] = _run_query(
+            *builder.build_time_series_query(
+                metric_type, WINDOW_START, WINDOW_END, 3600
+            )
+        )
+        assert bucket["value"] == pytest.approx(0.4)
+
+
+@pytest.mark.parametrize("eval_table", ["tracer_eval_logger", "tracer_eval_logger_v2"])
+def test_span_trace_and_session_results_each_count_once(ch, project_id, eval_table):
+    from django.test import override_settings
+
+    with override_settings(CH25_EVAL_LOGGER_TABLE=eval_table):
+        cfg = str(uuid.uuid4())
+        session = str(uuid.uuid4())
+        spans = [_session_span(project_id, session) for _ in range(2)]
+        _seed_spans(ch, spans)
+        span_results = [
+            {"span_id": spans[0]["id"], "output_float": 1.0},
+            {
+                "span_id": spans[1]["id"],
+                "target_type": "trace",
+                "output_float": 0.7,
+            },
+        ]
+        _seed_evals(ch, cfg, span_results)
+        assert _eval_value(project_id, cfg, "SCORE") == pytest.approx(0.85)
+        _seed_evals(ch, cfg, [{"session_id": session, "output_float": 0.1}])
+        assert _eval_value(project_id, cfg, "SCORE") == pytest.approx(0.6)
+
+
+@pytest.mark.parametrize("evaluated", ["old", "new"])
+def test_session_result_matches_either_id_of_its_session(ch, project_id, evaluated):
+    # Spans hold both ids of one session and the result holds one of them: the
+    # result counts once beside the other session's.
+    cfg = str(uuid.uuid4())
+    old_id, new_id, other = (str(uuid.uuid4()) for _ in range(3))
+    ch.execute(
+        "INSERT INTO trace_session_id_remap (old_id, new_id, version) VALUES",
+        [{"old_id": old_id, "new_id": new_id, "version": 1}],
+    )
+    _seed_spans(ch, [_session_span(project_id, s) for s in (old_id, new_id, other)])
+    _seed_evals(
+        ch,
+        cfg,
+        [
+            {
+                "session_id": old_id if evaluated == "old" else new_id,
+                "output_float": 0.0,
+            },
+            {"session_id": other, "output_float": 1.0},
+        ],
+    )
+    assert _eval_value(project_id, cfg, "SCORE") == pytest.approx(0.5)
+
+
+@pytest.mark.parametrize("span_holds", ["old", "new"])
+def test_session_result_matches_spans_that_hold_the_other_id(
+    ch, project_id, span_holds
+):
+    cfg = str(uuid.uuid4())
+    old_id, new_id = str(uuid.uuid4()), str(uuid.uuid4())
+    ch.execute(
+        "INSERT INTO trace_session_id_remap (old_id, new_id, version) VALUES",
+        [{"old_id": old_id, "new_id": new_id, "version": 1}],
+    )
+    held, evaluated = (old_id, new_id) if span_holds == "old" else (new_id, old_id)
+    _seed_spans(ch, [_session_span(project_id, held)])
+    _seed_evals(ch, cfg, [{"session_id": evaluated, "output_float": 0.3}])
+    assert _eval_value(project_id, cfg, "SCORE") == pytest.approx(0.3)
+
+
+def test_session_results_follow_the_project_and_the_window(ch, project_id):
+    cfg = str(uuid.uuid4())
+    active, elsewhere, idle = (str(uuid.uuid4()) for _ in range(3))
+    three_days_ago = NOW - timedelta(days=3)
+    _seed_spans(
+        ch,
+        [
+            _session_span(project_id, active),
+            _session_span(str(uuid.uuid4()), elsewhere),
+            _session_span(
+                project_id, idle, start_time=three_days_ago, created_at=three_days_ago
+            ),
+        ],
+    )
+    _seed_evals(
+        ch,
+        cfg,
+        [
+            {"session_id": active, "output_float": 1.0},
+            {"session_id": elsewhere, "output_float": 0.0},
+            {"session_id": idle, "output_float": 0.0},
+        ],
+    )
+    assert _eval_value(project_id, cfg, "SCORE") == 1.0
+
+
+@pytest.mark.usefixtures("unmerged_spans")
+def test_session_membership_reads_the_newest_span_version(ch, project_id):
+    # The newest version decides a span's session, its filter match and
+    # whether it is live.
+    cfg = str(uuid.uuid4())
+    prod = {"deployment.environment": "prod"}
+    dev = {"deployment.environment": "dev"}
+    left, joined, deleted, unmatched = (str(uuid.uuid4()) for _ in range(4))
+    _seed_versions(
+        ch,
+        _versions(
+            _session_span(project_id, left, attrs_string=prod),
+            {"trace_session_id": joined},
+        )
+        + _versions(
+            _session_span(project_id, deleted, attrs_string=prod), {"is_deleted": 1}
+        )
+        + _versions(
+            _session_span(project_id, unmatched, attrs_string=prod),
+            {"attrs_string": dev},
+        ),
+    )
+    _seed_evals(
+        ch,
+        cfg,
+        [
+            {"session_id": left, "output_float": 0.0},
+            {"session_id": joined, "output_float": 1.0},
+            {"session_id": deleted, "output_float": 0.0},
+            {"session_id": unmatched, "output_float": 0.0},
+        ],
+    )
+    assert _eval_value(project_id, cfg, "SCORE", filters=_PROD_FILTER) == 1.0
+    # Without the filter the unmatched session is active too.
+    assert _eval_value(project_id, cfg, "SCORE") == pytest.approx(0.5)
+
+
+def test_session_series_period_matches_the_value_query(ch, project_id):
+    # A session active in both periods has its result in both. A result from
+    # more than a day before a period is not read for it, by either statement.
+    metric_type = MonitorMetricTypeChoices.EVALUATION_METRICS.value
+    period, history_start, start, end, before, at = _anomaly_periods(
+        project_id, metric_type
+    )
+    cfg = str(uuid.uuid4())
+    both, checked_only, stale = (str(uuid.uuid4()) for _ in range(3))
+    _seed_spans(
+        ch,
+        [
+            _session_span(project_id, session, start_time=when, created_at=when)
+            for session, when in (
+                (both, before),
+                (both, at),
+                (checked_only, at),
+                (stale, before),
+                (stale, at),
+            )
+        ],
+    )
+    stale_at = start.replace(tzinfo=None) - timedelta(days=1, seconds=period // 4)
+    _seed_evals(
+        ch,
+        cfg,
+        [
+            {"session_id": both, "output_float": 0.9},
+            {"session_id": checked_only, "output_float": 0.4},
+            {"session_id": stale, "output_float": 0.1, "created_at": stale_at},
+        ],
+    )
+    builder = MonitorMetricsQueryBuilderV2(
+        project_id=project_id, eval_config_id=cfg, eval_output_type="SCORE"
+    )
+    value = _checked_period(builder, metric_type, period, history_start, start, end)
+    assert value == pytest.approx(0.65)
+    rows = _run_query(
+        *builder.build_time_series_query(metric_type, history_start, end, period)
+    )
+    assert [row["value"] for row in rows] == pytest.approx([0.5, 0.65])
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("second_result", "expected_logs"),
+    [("Incomplete", ["critical"]), ("Complete", [])],
+    ids=["breach", "within-threshold"],
+)
+def test_end_to_end_session_eval_alert(
+    ch, observe_project, second_result, expected_logs
+):
+    from model_hub.models.evals_metric import EvalTemplate
+    from tracer.models.custom_eval_config import CustomEvalConfig
+    from tracer.models.monitor import UserAlertMonitor, UserAlertMonitorLog
+    from tracer.utils.monitor import process_monitor_task
+
+    s1, s2 = str(uuid.uuid4()), str(uuid.uuid4())
+    _seed_spans(ch, [_session_span(str(observe_project.id), s) for s in (s1, s1, s2)])
+    template = EvalTemplate.objects.create(
+        name="session-completeness",
+        organization=observe_project.organization,
+        workspace=observe_project.workspace,
+        config={"output": "choices", "choices": ["Complete", "Incomplete"]},
+    )
+    cfg = CustomEvalConfig.objects.create(
+        name="session-completeness",
+        project=observe_project,
+        eval_template=template,
+        config={},
+        mapping={},
+        filters={},
+    )
+    _seed_evals(
+        ch,
+        str(cfg.id),
+        [
+            {"session_id": s1, "output_str_list": '["Complete"]'},
+            {"session_id": s2, "output_str_list": f'["{second_result}"]'},
+        ],
+    )
+    monitor = UserAlertMonitor.objects.create(
+        organization=observe_project.organization,
+        project=observe_project,
+        name="E2E session eval threshold",
+        metric_type="evaluation_metrics",
+        metric=str(cfg.id),
+        threshold_metric_value="Incomplete",
+        threshold_operator="greater_than",
+        threshold_type="static",
+        critical_threshold_value=0.4,
+        alert_frequency=60,
+    )
+    process_monitor_task._original_func(
+        str(monitor.id), (NOW + timedelta(seconds=30)).isoformat()
+    )
+    logs = UserAlertMonitorLog.objects.filter(alert=monitor)
+    assert [log.type for log in logs] == expected_logs

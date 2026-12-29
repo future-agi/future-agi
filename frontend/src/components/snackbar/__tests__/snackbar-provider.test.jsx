@@ -1,30 +1,33 @@
 import React from "react";
 import Fade from "@mui/material/Fade";
+import { ThemeProvider, createTheme } from "@mui/material/styles";
+import { useSnackbar } from "notistack";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, render } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+} from "@testing-library/react";
+import { palette } from "src/theme/palette";
+import { AUTH_REPLAY_MASK_CLASS } from "src/utils/sessionReplayPolicy";
 
 import SnackbarProvider from "../snackbar-provider";
 
 // Toasts sit on the right (bottom-right of the page content),
-// as in production. notistack is stubbed so the test reads the props the
-// provider gives it; the provider's own GlobalStyles still render.
+// as in production. The real notistack provider renders the toasts; the
+// wrapper around it lets the tests read the props it is given.
 const seen = vi.hoisted(() => ({ props: null }));
 
-vi.mock("notistack", async () => {
-  const { Component, Fragment, createElement, forwardRef } = await import(
-    "react"
-  );
-  class NotistackStub extends Component {
-    render() {
-      seen.props = this.props;
-      return createElement(Fragment, null, seen.props.children);
-    }
-  }
+vi.mock("notistack", async (importOriginal) => {
+  const { createElement, forwardRef } = await import("react");
+  const actual = await importOriginal();
   return {
-    closeSnackbar: () => {},
-    SnackbarProvider: NotistackStub,
-    MaterialDesignContent: forwardRef(function ContentStub(_props, ref) {
-      return createElement("div", { ref });
+    ...actual,
+    SnackbarProvider: forwardRef(function RecordedProvider(props, ref) {
+      seen.props = props;
+      return createElement(actual.SnackbarProvider, { ...props, ref });
     }),
   };
 });
@@ -171,5 +174,54 @@ describe("toast provider on a phone", () => {
     expect(css).toMatch(
       /\.fa-toasts-phone #notistack-snackbar\{[^}]*min-width:\s*0/,
     );
+  });
+});
+
+// Toasts render outside the page roots, so each one carries the replay
+// text-mask class itself when it is raised on an auth or shared page.
+describe("toasts raised through the provider in session replay", () => {
+  const MESSAGE = "A link was sent to person@example.test.";
+  const theme = createTheme({ palette: palette("light") });
+
+  function ShowToast() {
+    const { enqueueSnackbar } = useSnackbar();
+    return (
+      <button type="button" onClick={() => enqueueSnackbar(MESSAGE)}>
+        Show toast
+      </button>
+    );
+  }
+
+  const raiseToastAt = (path) => {
+    window.history.replaceState(null, "", path);
+    render(
+      <ThemeProvider theme={theme}>
+        <SnackbarProvider>
+          <ShowToast />
+        </SnackbarProvider>
+      </ThemeProvider>,
+    );
+    fireEvent.click(screen.getByText("Show toast"));
+    return screen.findByText(MESSAGE);
+  };
+
+  afterEach(() => {
+    cleanup();
+    window.history.replaceState(null, "", "/");
+  });
+
+  it.each(["/auth/jwt/login", "/auth/jwt/forget-password", "/shared/example"])(
+    "puts the message under the text-mask class on %s",
+    async (path) => {
+      const message = await raiseToastAt(path);
+      expect(message.closest(".notistack-SnackbarContainer")).not.toBeNull();
+      expect(message.closest(`.${AUTH_REPLAY_MASK_CLASS}`)).not.toBeNull();
+    },
+  );
+
+  it("leaves the message unmasked on other pages", async () => {
+    const message = await raiseToastAt("/dashboard/develop");
+    expect(message.closest(".notistack-SnackbarContainer")).not.toBeNull();
+    expect(message.closest(`.${AUTH_REPLAY_MASK_CLASS}`)).toBeNull();
   });
 });

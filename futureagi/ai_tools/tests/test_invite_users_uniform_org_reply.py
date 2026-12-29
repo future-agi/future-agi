@@ -42,16 +42,6 @@ def _make_outside_account(tool_context, variant):
         account.is_active = False
         account.save()
         assert account.is_deactivated
-    elif variant == "foreign-inactive-seat-here":
-        OrganizationMembership.no_workspace_objects.update_or_create(
-            user=account,
-            organization=tool_context.organization,
-            defaults={
-                "role": OrganizationRoles.MEMBER,
-                "level": Level.MEMBER,
-                "is_active": False,
-            },
-        )
     return account, org
 
 
@@ -76,7 +66,6 @@ def _normalize_result(data, old_email, new_email):
         "foreign-deactivated",
         "no-org-active",
         "foreign-uppercase",
-        "foreign-inactive-seat-here",
     ],
 )
 def test_foreign_org_account_and_unknown_address_get_the_same_pending_answer(

@@ -118,7 +118,7 @@ type CheckInput struct {
 	// projection of a native pass-through request (such as Gemini structured
 	// parts, generationConfig, safetySettings, and non-standard roles) scanned
 	// alongside Request by secret detection without replacing pass-through
-	// remediation or tool views.
+	// remediation or tool views. A RequestOnlyChecker may get none.
 	InspectionRequest *models.ChatCompletionRequest `json:"inspection_request,omitempty"`
 	// SentFields is set on a request passed through to the provider: fields that
 	// only a check that rewrites requests reads, and records (secret-detection).
@@ -318,6 +318,19 @@ func checkResultError(cr *CheckResult) error {
 		return fmt.Errorf("guardrail returned invalid score: %v", cr.Score)
 	}
 	return nil
+}
+
+// RequestOnlyChecker is implemented by checks that never read
+// CheckInput.InspectionRequest. It takes time to make, so it is made only for a check
+// without this mark. A check that wraps another one has the mark only by its own method.
+type RequestOnlyChecker interface {
+	ChecksRequestOnly()
+}
+
+// readsInspectionRequest says whether g may read CheckInput.InspectionRequest.
+func readsInspectionRequest(g Guardrail) bool {
+	_, not := g.(RequestOnlyChecker)
+	return !not
 }
 
 // RequestTextChecker is implemented by checks that inspect only request

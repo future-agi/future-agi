@@ -1202,7 +1202,7 @@ func spanEventsJSON(events ptrace.SpanEventSlice) string {
 	values := make([]map[string]any, 0, events.Len())
 	for i := 0; i < events.Len(); i++ {
 		ev := events.At(i)
-		attrs := ev.Attributes().AsRaw()
+		attrs := adapter.MapToJSON(ev.Attributes())
 		for key, value := range attrs {
 			if adapter.IsFileReadKey(key) {
 				delete(attrs, key)
@@ -1233,7 +1233,10 @@ func spanEventsJSON(events ptrace.SpanEventSlice) string {
 			"attributes": attrs, "dropped_attributes_count": ev.DroppedAttributesCount(),
 		})
 	}
-	encoded, _ := json.Marshal(values) // only finite sanitized scalars
+	encoded, err := json.Marshal(values)
+	if err != nil {
+		return "[]"
+	}
 	return string(encoded)
 }
 

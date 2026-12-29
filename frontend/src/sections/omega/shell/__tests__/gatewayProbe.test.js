@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { checkSignInExpired, resetSignInProbe } from "../../shared/signInProbe";
 import {
   OMEGA_SWITCH,
   isOmegaConsoleEnabled,
@@ -69,6 +70,7 @@ describe("gatewayProbeUrl", () => {
 
 describe("askGateway", () => {
   afterEach(() => {
+    resetSignInProbe();
     vi.useRealTimers();
     vi.unstubAllGlobals();
   });
@@ -200,6 +202,7 @@ describe("the switch with VITE_OMEGA_CONSOLE unset", () => {
     vi.stubEnv("VITE_OMEGA_API_BASE", "");
   });
   afterEach(() => {
+    resetSignInProbe();
     vi.useRealTimers();
     vi.unstubAllEnvs();
     vi.unstubAllGlobals();
@@ -395,6 +398,147 @@ describe("the switch with VITE_OMEGA_CONSOLE unset", () => {
             : new Response("Offline", { status: 503 }),
       }),
     ).resolves.toBe(GATEWAY_STATE.SIGN_IN_EXPIRED);
+  });
+
+  it("opens UP instead of locking DOWN when sign-in returns between the two healthz looks", async () => {
+    await expect(
+      askGateway({
+        fetchImpl: async (_url, init) =>
+          init?.redirect === "manual" ? gatewayLive() : spaFallback(),
+      }),
+    ).resolves.toBe(GATEWAY_STATE.UP);
+
+    await expect(
+      askGateway({
+        fetchImpl: async (_url, init) =>
+          init?.redirect === "manual"
+            ? gatewayLive()
+            : new Response("Offline", { status: 503 }),
+      }),
+    ).resolves.toBe(GATEWAY_STATE.UP);
+
+    await expect(
+      askGateway({
+        fetchImpl: async (_url, init) => {
+          if (init?.redirect === "manual") return gatewayLive();
+          throw new TypeError("Failed to fetch");
+        },
+      }),
+    ).resolves.toBe(GATEWAY_STATE.UP);
+
+    await expect(
+      askGateway({
+        fetchImpl: async (_url, init) => {
+          if (init?.redirect === "manual") return spaFallback();
+          throw new TypeError("Failed to fetch");
+        },
+      }),
+    ).resolves.toBe(GATEWAY_STATE.SILENT);
+  });
+
+  it("transitions from SIGN_IN_EXPIRED to UP when sign-in returns mid-check during polling", async () => {
+    vi.useFakeTimers();
+    let stage = "expired";
+    const fetchMock = vi.fn(async (_url, init) => {
+      if (stage === "expired") {
+        return init?.redirect === "manual"
+          ? { type: "opaqueredirect", status: 0, ok: false }
+          : spaFallback();
+      }
+      return init?.redirect === "manual" ? gatewayLive() : spaFallback();
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    await settleOmegaConsoleSwitch();
+    expect(gatewayProbeState()).toBe(GATEWAY_STATE.SIGN_IN_EXPIRED);
+    expect(isOmegaConsoleEnabled()).toBe(false);
+
+    stage = "flip-mid-check";
+    await vi.advanceTimersByTimeAsync(GATEWAY_PROBE_AGAIN_MS[0]);
+    expect(gatewayProbeState()).toBe(GATEWAY_STATE.UP);
+    expect(isOmegaConsoleEnabled()).toBe(true);
+  });
+
+  it.each([
+    ["502 bad gateway", async () => answer(502, "<h1>502</h1>", "text/html")],
+    ["503 draining", async () => answer(503, { error: "draining" })],
+    ["429 rate limited", async () => answer(429, { error: "rate_limited" })],
+    [
+      "network error",
+      async () => {
+        throw new TypeError("Failed to fetch");
+      },
+    ],
+  ])(
+    "stays SILENT and recovers instead of locking DOWN when Look 2 hits %s",
+    async (_label, look2) => {
+      vi.useFakeTimers();
+      let recovered = false;
+      const fetchMock = vi.fn(async (_url, init) => {
+        if (recovered) return gatewayLive();
+        if (init?.redirect === "manual") return look2();
+        return spaFallback();
+      });
+      vi.stubGlobal("fetch", fetchMock);
+      await settleOmegaConsoleSwitch();
+      expect(gatewayProbeState()).toBe(GATEWAY_STATE.SILENT);
+      expect(isOmegaConsoleEnabled()).toBe(false);
+
+      recovered = true;
+      await vi.advanceTimersByTimeAsync(GATEWAY_PROBE_AGAIN_MS[0]);
+      expect(gatewayProbeState()).toBe(GATEWAY_STATE.UP);
+      expect(isOmegaConsoleEnabled()).toBe(true);
+    },
+  );
+
+  it("stays SILENT instead of locking DOWN when Look 2 times out before askGateway's outer timer", async () => {
+    vi.useFakeTimers();
+    let look2Signal;
+    const fetchImpl = vi.fn((_url, init) => {
+      if (init?.redirect === "manual") {
+        look2Signal = init.signal;
+        return new Promise(() => {});
+      }
+      return Promise.resolve(spaFallback());
+    });
+    // Start an in-flight manual healthz check with a shorter timeout (500ms)
+    // than askGateway's 2000ms outer timer so Look 2's timeout settles first.
+    const inFlight = checkSignInExpired({
+      fetchImpl,
+      url: gatewayProbeUrl(),
+      timeoutMs: 500,
+    });
+    const asked = askGateway({ fetchImpl, timeoutMs: 2000 });
+    await vi.advanceTimersByTimeAsync(500);
+    await expect(inFlight).resolves.toBe(false);
+    await expect(asked).resolves.toBe(GATEWAY_STATE.SILENT);
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+    expect(look2Signal.aborted).toBe(true);
+  });
+
+  it("stays SILENT when a slow Look 1 leaves Look 2 timing out ahead of the outer timer", async () => {
+    vi.useFakeTimers();
+    let now = 1000;
+    vi.spyOn(Date, "now").mockImplementation(() => now);
+    let look2Signal;
+    const fetchImpl = vi.fn((_url, init) => {
+      if (init?.redirect === "manual") {
+        look2Signal = init.signal;
+        return new Promise(() => {});
+      }
+      return new Promise((resolve) => {
+        setTimeout(() => {
+          // Wall clock jumped +50ms ahead of the timer tick, so remaining = 50ms
+          // and Look 2's timer fires at t=1950, strictly before the 2000ms outer timer.
+          now = 2950;
+          resolve(spaFallback());
+        }, 1900);
+      });
+    });
+    const asked = askGateway({ fetchImpl, timeoutMs: 2000 });
+    await vi.advanceTimersByTimeAsync(1950);
+    await expect(asked).resolves.toBe(GATEWAY_STATE.SILENT);
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+    expect(look2Signal.aborted).toBe(true);
   });
 
   it("settles off with no fetch at all", async () => {

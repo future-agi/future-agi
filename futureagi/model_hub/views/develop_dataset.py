@@ -17441,7 +17441,8 @@ class CompareDatasetsStatsView(APIView):
             ).values_list("value", "dataset_id", "row_id")
 
             # Matched rows: those whose base value is in every dataset, as in
-            # the comparison grid.
+            # the comparison grid, however often it occurs. Each dataset's
+            # stats read its own matched rows.
             rows_by_value: dict[Any, dict[Any, set[str]]] = defaultdict(
                 lambda: defaultdict(set)
             )

@@ -665,6 +665,90 @@ def _debug_analysis_cost(
     return _estimated_cost_payload(readable_count, already_run=False, org_id=org_id)
 
 
+# A run can hold thousands of calls, so the failure message stays short: each
+# reason is cut, and only the first reasons and call IDs are written out.
+_CALL_ERROR_LIMIT = 200
+_FAILURE_REASON_LIMIT = 300
+_FAILURE_REASONS_SHOWN = 10
+_FAILURE_CALL_IDS_SHOWN = 5
+
+
+def _shortened(text: str, limit: int) -> str:
+    """The text on one line, never longer than the limit."""
+    line = " ".join(text.split())
+    return line if len(line) <= limit else f"{line[: limit - 3]}..."
+
+
+def _call_count(count: int) -> str:
+    return "1 call" if count == 1 else f"{count} calls"
+
+
+def _failure_reason(job: TraceInvestigationJob, cancellation_reason: str) -> str:
+    """Why the call's analysis ended unread, or "" when nothing recorded it.
+
+    The call's ``ended_reason`` is not used: it says how the conversation stopped,
+    which is set on calls that went well too.
+    """
+    report = job.current_report
+    if report is not None and (reason := (report.error_message or "").strip()):
+        return reason
+    if reason := cancellation_reason.strip():
+        return reason
+    call = job.call_execution
+    if call is not None and (reason := (call.error_message or "").strip()):
+        return f"The call's own error: {_shortened(reason, _CALL_ERROR_LIMIT)}"
+    return ""
+
+
+def _failure_group(reason: str, call_ids: list[str]) -> str:
+    shown = ", ".join(call_ids[:_FAILURE_CALL_IDS_SHOWN])
+    hidden = len(call_ids) - _FAILURE_CALL_IDS_SHOWN
+    more = f" and {hidden} more" if hidden > 0 else ""
+    return f"{reason} ({_call_count(len(call_ids))}: {shown}{more})"
+
+
+def _failure_message(jobs: list[TraceInvestigationJob]) -> str:
+    """Why no call of the run could be read, with every failed call accounted for."""
+    # Only the current generation's attempt explains the current failure.
+    cancellation_reasons: dict[uuid.UUID, str] = dict(
+        TraceInvestigationAttempt.no_workspace_objects.filter(
+            job__in=jobs, generation=F("job__generation")
+        )
+        .exclude(cancellation_reason="")
+        .values_list("job_id", "cancellation_reason")
+    )
+    if len(jobs) == 1:
+        reason = _failure_reason(jobs[0], cancellation_reasons.get(jobs[0].id, ""))
+        return reason or "Debug analysis could not read 1 call. Retry the analysis."
+
+    grouped_details: dict[str, list[str]] = {}
+    unexplained: list[str] = []
+    for job in jobs:
+        call_id = str(job.call_execution_id)
+        reason = _failure_reason(job, cancellation_reasons.get(job.id, ""))
+        if reason:
+            label = _shortened(reason, _FAILURE_REASON_LIMIT)
+            grouped_details.setdefault(label, []).append(call_id)
+        else:
+            unexplained.append(call_id)
+
+    groups = list(grouped_details.items())
+    parts = [
+        _failure_group(reason, call_ids)
+        for reason, call_ids in groups[:_FAILURE_REASONS_SHOWN]
+    ]
+    hidden_groups = groups[_FAILURE_REASONS_SHOWN:]
+    if hidden_groups:
+        noun = "reason" if len(hidden_groups) == 1 else "reasons"
+        hidden_calls = sum(len(call_ids) for _, call_ids in hidden_groups)
+        parts.append(f"{len(hidden_groups)} more {noun} ({_call_count(hidden_calls)})")
+    if unexplained:
+        parts.append(
+            _failure_group("no reason recorded; retry the analysis", unexplained)
+        )
+    return f"Debug analysis failed for {_call_count(len(jobs))}: {' | '.join(parts)}"
+
+
 def debug_analysis_state(
     execution: TestExecution, hidden_calls: frozenset = frozenset()
 ) -> dict:
@@ -725,10 +809,7 @@ def debug_analysis_state(
         status = "completed"
     error_message = None
     if status == "failed":
-        error_message = next(
-            (report.error_message for report in reports if report.error_message),
-            "Debug analysis failed",
-        )
+        error_message = _failure_message(jobs)
 
     # Findings follow the run's call order, then each report's own order.
     order = {report.id: index for index, report in enumerate(succeeded)}

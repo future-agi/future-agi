@@ -225,67 +225,72 @@ export const readComparePromptStats = (result) =>
     ]),
   );
 
+/** An evaluation's total: its choice shares, pass rate or average score. */
+export const getEvalTotal = (item) => {
+  if (item.output_type === "choices") return item.total_choices_avg;
+  if (item.output_type === "Pass/Fail") return item.total_pass_rate;
+  return item.total_avg;
+};
+
+/**
+ * One entry per evaluation, with the results of every compared dataset.
+ * `average` is the mean of the datasets' totals; for choices it is each
+ * choice's shares in all datasets added up, of which the card names the
+ * largest. The camelCase total of the evaluation's kind is the same value. The
+ * `total_*` fields stay the first dataset's.
+ */
 export const generateCompareEvalData = (data) => {
   const mergedMap = {};
-  const avgMap = {};
-  // {eval id: {choice: its shares in all datasets added up}}. The card names
-  // the largest one.
+  const totalsMap = {};
+  // {eval id: {choice: its shares in all datasets added up}}
   const sharesMap = {};
 
   Object.entries(data)?.forEach(([datasetId, items], datasetIndex) => {
     items?.forEach((item) => {
-      const { id, result, totalChoicesAvg, totalPassRate, totalAvg } = item;
-
-      const average = totalPassRate ?? totalAvg ?? null;
-      Object.entries(totalChoicesAvg ?? {}).forEach(([choice, share]) => {
-        sharesMap[id] = sharesMap[id] ?? {};
-        sharesMap[id][choice] = (sharesMap[id][choice] ?? 0) + Number(share);
-      });
+      const { id } = item;
+      const result = (item.result ?? []).map((r) => ({
+        datasetId,
+        datasetIndex,
+        ...r,
+      }));
 
       if (!mergedMap[id]) {
-        avgMap[id] = totalChoicesAvg ? null : average !== null ? [average] : [];
-
-        mergedMap[id] = {
-          ...item,
-          result: result?.map((r) => ({
-            datasetId,
-            datasetIndex,
-            ...r,
-          })),
-        };
+        mergedMap[id] = { ...item, result };
+        totalsMap[id] = [];
       } else {
-        if (average !== null && !totalChoicesAvg) {
-          avgMap[id]?.push(average);
-        }
-
-        mergedMap[id].result.push(
-          ...result.map((r) => ({
-            datasetId,
-            datasetIndex,
-            ...r,
-          })),
-        );
+        mergedMap[id].result.push(...result);
       }
+
+      if (item.output_type === "choices") {
+        Object.entries(item.total_choices_avg ?? {}).forEach(
+          ([choice, share]) => {
+            sharesMap[id] = sharesMap[id] ?? {};
+            sharesMap[id][choice] =
+              (sharesMap[id][choice] ?? 0) + Number(share);
+          },
+        );
+        return;
+      }
+      const total = toFiniteNumber(getEvalTotal(item));
+      if (total !== null) totalsMap[id].push(total);
     });
   });
 
   return Object.values(mergedMap).map((item) => {
-    let averageValue = sharesMap[item.id] ?? item.totalChoicesAvg;
-    // item is the first one's entry: null choices there say nothing of the rest.
-    if (!averageValue) {
-      const arr = avgMap[item.id];
-      averageValue = arr.length
-        ? Number((arr.reduce((sum, v) => sum + v, 0) / arr.length).toFixed(2))
-        : null;
+    if (item.output_type === "choices") {
+      // item is the first one's entry: null choices there say nothing of the
+      // rest.
+      const shares = sharesMap[item.id] ?? item.total_choices_avg ?? null;
+      return { ...item, average: shares, totalChoicesAvg: shares };
     }
-
+    const totals = totalsMap[item.id];
+    const mean = totals.reduce((sum, v) => sum + v, 0) / totals.length;
+    const average = totals.length ? Number(mean.toFixed(2)) : null;
     return {
       ...item,
-      [item.outputType === "choices"
-        ? "totalChoicesAvg"
-        : item.outputType === "Pass/Fail"
-          ? "totalPassRate"
-          : "totalAvg"]: averageValue,
+      average,
+      [item.output_type === "Pass/Fail" ? "totalPassRate" : "totalAvg"]:
+        average,
     };
   });
 };
@@ -294,11 +299,11 @@ export const generateComparePromptData = (data, selectedDatasets = []) => {
   const headerData = [];
   const graphData = [];
   Object.entries(data)?.forEach(([datasetId, items], datasetIndex) => {
-    const { avgTokens, avgCost, avgTime, prompts } = items;
+    const { avg_tokens, avg_cost, avg_time, prompts } = items;
     headerData.push({
-      avgTokens,
-      avgCost,
-      avgTime,
+      avg_tokens,
+      avg_cost,
+      avg_time,
       datasetIndex,
       datasetId,
       datasetName: selectedDatasets[datasetIndex],

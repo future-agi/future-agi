@@ -238,7 +238,7 @@ func loadApps(dir string) ([]*restmcp.App, string, error) {
 // Keep the actual catalog used to compile these handlers. A second catalog
 // read could attest bytes different from the ones this process serves.
 func loadRuntimeApps(dir string) ([]*restmcp.App, *connectors.Catalog, error) {
-	cat, err := connectors.Load(dir)
+	cat, err := connectors.LoadSealed(dir)
 	if err != nil {
 		return nil, nil, err
 	}

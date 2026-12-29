@@ -4,6 +4,10 @@ from rest_framework import serializers
 
 from tfc.utils.serializer_fields import JsonValueField
 
+# The windows tracer.services.dataset_sources.SOURCE_WINDOWS reads; named here
+# so this module does not import the tracer app.
+SOURCE_WINDOW_CHOICES = ["24h", "7d", "14d", "30d"]
+
 
 class StrictSerializer(serializers.Serializer):
     def not_accepted(self, data):
@@ -133,6 +137,9 @@ class SourceSerializer(StrictSerializer):
     )
     project_version = serializers.UUIDField(required=False)
     filters = TraceFiltersSerializer(required=False)
+    # How far back an unpinned session or trace source reads (7 days without
+    # one). Pinned ids are read wherever they are, so they take no window.
+    window = serializers.ChoiceField(choices=SOURCE_WINDOW_CHOICES, required=False)
 
     def not_accepted(self, data):
         # Only a traces source carries these; elsewhere they stay unknown fields.
@@ -157,8 +164,14 @@ class SourceSerializer(StrictSerializer):
             return attrs
         allowed = {
             "dataset": {"dataset_id", "row_ids", "version", "column_map"},
-            "traces": {"project_id", "trace_ids", "project_version", "filters"},
-            "sessions": {"project_id", "session_ids"},
+            "traces": {
+                "project_id",
+                "trace_ids",
+                "project_version",
+                "filters",
+                "window",
+            },
+            "sessions": {"project_id", "session_ids", "window"},
             "generate": {
                 "basis",
                 "description",
@@ -183,6 +196,10 @@ class SourceSerializer(StrictSerializer):
         for field in required:
             if field not in attrs:
                 raise serializers.ValidationError({field: "Required."})
+        if "window" in attrs and ("trace_ids" in attrs or "session_ids" in attrs):
+            raise serializers.ValidationError(
+                {"window": "Selected sessions or traces are read without a window."}
+            )
         if kind == "generate":
             basis = attrs["basis"]
             if basis == "rows" and not attrs.get("row_ids"):
@@ -284,6 +301,10 @@ class ImportRequestSerializer(StrictSerializer):
                 )
             if "match" not in attrs:
                 raise serializers.ValidationError({"match": "Required."})
+            if "window" in source:
+                raise serializers.ValidationError(
+                    {"window": "A match reads its window from filters."}
+                )
         elif "match" in attrs or "max_trials" in attrs:
             raise serializers.ValidationError(
                 "Match fields apply only to the match_rows shape."
@@ -383,6 +404,14 @@ class DatasetImportPreviewItemSerializer(serializers.Serializer):
     traces = DatasetImportTraceLinkSerializer(many=True, required=False)
     session_id = serializers.CharField(required=False)
     trace_id = serializers.CharField(required=False)
+    # A session's own ids, which deduplication also matches on.
+    source_session_ids = serializers.ListField(
+        child=serializers.CharField(), required=False
+    )
+    # The traces a session row holds; a later trace import skips them.
+    source_trace_ids = serializers.ListField(
+        child=serializers.CharField(), required=False
+    )
 
 
 class DatasetImportSkippedItemSerializer(serializers.Serializer):

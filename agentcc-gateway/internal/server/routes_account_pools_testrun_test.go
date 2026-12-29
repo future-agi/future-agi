@@ -10,6 +10,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/futureagi/agentcc-gateway/internal/accountpool"
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/providers"
 )
@@ -203,5 +204,52 @@ func TestAccountPoolTestRunRoute(t *testing.T) {
 	}
 	if !strings.Contains(w.Body.String(), "upstream_error") || !strings.Contains(w.Body.String(), aliceID) {
 		t.Fatalf("upstream error lacks code or routed account: %s", w.Body.String())
+	}
+
+	// Only the account that the provider refused needs a new sign-in.
+	alice := accountpool.Caller{WorkspaceID: "org-pool-test", UserID: "alice"}
+	wantPoolAccountReauth(t, srv, alice, aliceID, true)
+	bob := accountpool.Caller{WorkspaceID: "org-pool-test", UserID: "bob"}
+	wantPoolAccountReauth(t, srv, bob, bobID, false)
+}
+
+// wantPoolAccountReauth checks whether the stored account needs a new sign-in.
+func wantPoolAccountReauth(t *testing.T, srv *Server, caller accountpool.Caller, id string, want bool) {
+	t.Helper()
+	view, err := srv.accountPoolMgr.GetAccount(caller, id)
+	if err != nil {
+		t.Fatalf("GetAccount(%s): %v", id, err)
+	}
+	if view.ReauthRequired != want || (view.Status == accountpool.StatusReauthRequired) != want {
+		t.Fatalf("account %s: status = %q, reauth_required = %v, want reauth_required = %v", id, view.Status, view.ReauthRequired, want)
+	}
+}
+
+// A test run that the provider refuses with a 401 marks the account as in need
+// of a new sign-in. Any other failure leaves that mark unset.
+func TestAccountPoolTestMarksReauthOnlyOnUnauthorized(t *testing.T) {
+	for _, tc := range []struct {
+		status  int
+		errType string
+		want    bool
+	}{
+		{http.StatusUnauthorized, "authentication_error", true},
+		{http.StatusBadRequest, "invalid_request_error", false},
+		{http.StatusForbidden, "permission_error", false},
+		{http.StatusTooManyRequests, "rate_limit_error", false},
+		{http.StatusInternalServerError, "api_error", false},
+	} {
+		t.Run(http.StatusText(tc.status), func(t *testing.T) {
+			p := newPoolProbe(t, providerError(tc.status, tc.errType, ""))
+			caller := accountpool.Caller{WorkspaceID: "org-probe", UserID: "bob"}
+			wantPoolAccountReauth(t, p.srv, caller, p.accountID, false)
+
+			// run fails the test unless the answer is a 502 upstream_error.
+			out := p.run(t, "claude-haiku-5-5")
+			if out.UpstreamStatus != tc.status {
+				t.Fatalf("upstream_status = %d, want %d; body=%s", out.UpstreamStatus, tc.status, out.raw)
+			}
+			wantPoolAccountReauth(t, p.srv, caller, p.accountID, tc.want)
+		})
 	}
 }

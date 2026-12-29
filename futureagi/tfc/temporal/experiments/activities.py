@@ -1734,6 +1734,90 @@ def _create_skipped_eval_cells(
         )
 
 
+_EVAL_STOPPED_REASON = "Evaluation stopped by user"
+
+
+def _keep_eval_stopped(user_eval_metric: Any, dataset_id: Any) -> None:
+    """Leave an evaluation as Stop left it: ERROR, with no cell still running.
+
+    Building a runner marks the evaluation RUNNING, and a batch that finds
+    every cell settled marks it COMPLETED. Both replace the ERROR that Stop
+    wrote, and that ERROR is what keeps late results out of stopped cells.
+    The Stop flag stays set for the other batches of this run; the next run
+    clears it when it starts.
+    """
+    from model_hub.models.choices import StatusType
+    from model_hub.models.evals_metric import UserEvalMetric
+    from model_hub.utils.eval_cell_status import mark_eval_cells_stopped
+
+    UserEvalMetric.objects.filter(id=user_eval_metric.id).update(
+        status=StatusType.ERROR.value
+    )
+    mark_eval_cells_stopped(
+        user_eval_metric, reason=_EVAL_STOPPED_REASON, dataset_ids=[dataset_id]
+    )
+
+
+def _create_stopped_eval_cells(
+    user_eval_metric: Any,
+    experiment_dataset_id: Any,
+    column_id: Any,
+    dataset_id: Any,
+    row_ids: list,
+) -> None:
+    """Create stopped cells for the rows of a variant that were never scored.
+
+    A variant's evaluation cells are created by the batch that scores them, so
+    a batch that is not sent leaves none, and the grid shows a missing cell as
+    loading. Existing cells are left alone.
+    """
+    import json
+
+    from model_hub.models.choices import CellStatus, SourceChoices
+    from model_hub.models.develop_dataset import Cell, Column, Row
+    from model_hub.views.eval_runner import bulk_update_or_create_cells
+
+    metric_id = user_eval_metric.id
+    eval_column_ids = list(
+        Column.objects.filter(
+            dataset_id=dataset_id,
+            source=SourceChoices.EXPERIMENT_EVALUATION.value,
+            source_id=f"{experiment_dataset_id}-{column_id}-sourceid-{metric_id}",
+            deleted=False,
+        ).values_list("id", flat=True)
+    )
+    reason_column_ids = list(
+        Column.objects.filter(
+            dataset_id=dataset_id,
+            source=SourceChoices.EVALUATION_REASON.value,
+            source_id__in=[f"{cid}-sourceid-{metric_id}" for cid in eval_column_ids],
+            deleted=False,
+        ).values_list("id", flat=True)
+    )
+    dataset_row_ids = list(
+        Row.objects.filter(
+            id__in=row_ids, dataset_id=dataset_id, deleted=False
+        ).values_list("id", flat=True)
+    )
+    stopped_values = {
+        "value": _EVAL_STOPPED_REASON,
+        "status": CellStatus.ERROR.value,
+        "value_infos": json.dumps({"reason": _EVAL_STOPPED_REASON}),
+    }
+    for result_column_id in eval_column_ids + reason_column_ids:
+        rows_with_cells = set(
+            Cell.objects.filter(
+                column_id=result_column_id, row_id__in=dataset_row_ids, deleted=False
+            ).values_list("row_id", flat=True)
+        )
+        bulk_update_or_create_cells(
+            [rid for rid in dataset_row_ids if rid not in rows_with_cells],
+            result_column_id,
+            dataset_id,
+            stopped_values,
+        )
+
+
 def _run_base_evaluation_sync(
     experiment_id: str,
     eval_template_id: str,
@@ -1770,9 +1854,22 @@ def _run_base_evaluation_sync(
             }
 
         # Guard: skip if user already pressed Stop on this specific eval
-        # before the activity got a chance to run.
+        # before the activity got a chance to run. The variant batches of this
+        # run read the same flag, so it is left set. Cells reset for this run
+        # are settled here: nothing else would fill them.
         if evaluation_tracker.should_cancel(uuid.UUID(eval_template_id)):
-            evaluation_tracker.clear_cancel_flag(uuid.UUID(eval_template_id))
+            stopped_metric = UserEvalMetric.objects.filter(
+                id=uuid.UUID(eval_template_id)
+            ).first()
+            snapshot_dataset_id = (
+                ExperimentsTable.objects.filter(
+                    id=uuid.UUID(experiment_id), deleted=False
+                )
+                .values_list("snapshot_dataset_id", flat=True)
+                .first()
+            )
+            if stopped_metric is not None and snapshot_dataset_id is not None:
+                _keep_eval_stopped(stopped_metric, snapshot_dataset_id)
             maybe_complete_experiment_after_eval_stop(experiment_id)
             return {
                 "experiment_id": experiment_id,
@@ -1977,10 +2074,8 @@ def _run_base_evaluation_sync(
                     f"Base evaluation {eval_template_id} cancelled by user; "
                     f"processed {i}/{total_rows} rows before stop"
                 )
-                mark_eval_cells_stopped(
-                    user_eval_metric, reason="Evaluation stopped by user"
-                )
-                evaluation_tracker.clear_cancel_flag(user_eval_metric.id)
+                # The flag is left set for the variant batches of this run.
+                _keep_eval_stopped(user_eval_metric, dataset.id)
                 maybe_complete_experiment_after_eval_stop(experiment_id)
                 return {
                     "experiment_id": experiment_id,
@@ -2837,10 +2932,8 @@ def _process_batch_template_eval_sync(
     Process a batch of rows for a single eval template.
     Processes all rows in the batch for the specified template. With
     ``rows_per_batch`` (rerun evaluations, which pass every row), the rows go
-    in batches and no new batch is sent once the experiment is cancelled or a
-    composite evaluation is stopped. A single evaluator's runner sets a stopped
-    evaluation to Completed or Failed when its batch ends, so its next batches
-    are still sent.
+    in batches and no new batch is sent once the experiment is cancelled.
+    No batch is sent either once the user stopped this evaluation.
     """
     close_old_connections()
 
@@ -2857,7 +2950,8 @@ def _process_batch_template_eval_sync(
             is_user_eval_stopped,
         )
 
-        _, validate_http_eval_input = _load_http_evaluation_fence()
+        http_evaluation_write, validate_http_eval_input = _load_http_evaluation_fence()
+        from tfc.utils.distributed_state import evaluation_tracker
 
         validate_http_eval_input(
             http_context,
@@ -2906,6 +3000,54 @@ def _process_batch_template_eval_sync(
             id=uuid.UUID(eval_template_id)
         )
 
+        def stopped_by_user(sent: int) -> bool:
+            """Settle this batch if the user pressed Stop on this evaluation.
+
+            Reads the Stop flag, not the evaluation's ERROR status: a crashed
+            batch writes ERROR too, and the batches after it must still run.
+
+            Between two batches of a composite the status counts as well: its
+            runner leaves a stopped or deleted evaluation as it is and raises
+            on a crash, so the Stop holds even when no flag could be written.
+            Not before the first batch: the status can be an earlier run's.
+            """
+            if not evaluation_tracker.should_cancel(eval_template.id) and not (
+                0 < sent < len(row_ids)
+                and _is_composite(eval_template)
+                and is_user_eval_stopped(eval_template.id)
+            ):
+                return False
+            activity.logger.info(
+                "Batch eval %s stopped by user; sent %s/%s rows",
+                eval_template_id,
+                sent,
+                len(row_ids),
+            )
+            with http_evaluation_write(http_context):
+                _keep_eval_stopped(eval_template, experiment.snapshot_dataset_id)
+                _create_stopped_eval_cells(
+                    eval_template,
+                    experiment_dataset.id,
+                    column.id,
+                    experiment.snapshot_dataset_id,
+                    row_ids,
+                )
+            return True
+
+        stopped_result = {
+            "row_ids": row_ids,
+            "column_id": column_id,
+            "eval_template_id": eval_template_id,
+            # ProcessHttpSourceWorkflow fails the whole source, with its other
+            # evaluations and rows, on any status but COMPLETED. The batch is
+            # settled, so it reports that.
+            "status": "CANCELLED" if http_context is None else "COMPLETED",
+        }
+
+        # Before the runner is built: building it marks the evaluation RUNNING.
+        if stopped_by_user(0):
+            return stopped_result
+
         config: dict[str, Any] = {
             "dataset_id": str(experiment_dataset.id),
             "input": str(column.id),
@@ -2929,6 +3071,8 @@ def _process_batch_template_eval_sync(
         runner.dataset = experiment.snapshot_dataset
 
         if not rows_per_batch:
+            if stopped_by_user(0):
+                return stopped_result
             # Run evaluation for the batch of rows
             runner.run_prompt(row_ids=row_ids)
         else:
@@ -2957,16 +3101,14 @@ def _process_batch_template_eval_sync(
                         "eval_template_id": eval_template_id,
                         "status": "CANCELLED",
                     }
-                # Not before the first batch: until a runner sets the status, it
-                # can be the Error of an earlier run.
-                if start and is_user_eval_stopped(eval_template.id):
-                    return {
-                        "row_ids": row_ids,
-                        "column_id": column_id,
-                        "eval_template_id": eval_template_id,
-                        "status": "CANCELLED",
-                    }
+                if stopped_by_user(start):
+                    return stopped_result
                 runner.run_prompt(row_ids=row_ids[start : start + rows_per_batch])
+
+        # A Stop during the last batch: results saved before it are kept, and
+        # the status that batch wrote over the Stop is put back.
+        if stopped_by_user(len(row_ids)):
+            return stopped_result
 
         return {
             "row_ids": row_ids,

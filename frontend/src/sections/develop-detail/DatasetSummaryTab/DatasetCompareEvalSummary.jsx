@@ -3,6 +3,7 @@ import React, { useMemo } from "react";
 import {
   generateCompareEvalData,
   getChartData,
+  getEvalTotal,
   getPassFailChartData,
   readCompareEvalStats,
 } from "./chartData";
@@ -39,17 +40,16 @@ const DatasetCompareEvalSummary = (props) => {
       "evaluation",
       selectedDatasets,
       baseColumn,
+      commonColumn,
     ],
     queryFn: () => {
-      return axios.post(
-        endpoints.dataset.getSummaryTable(selectedDatasets?.[0] || ""),
-        {
-          dataset_ids: selectedDatasets?.slice(1),
-          common_column_names: commonColumn,
-          base_column_name: baseColumn,
-          stat_type: "evaluation",
-        },
-      );
+      const [primaryDatasetId, ...otherDatasetIds] = selectedDatasets;
+      return axios.post(endpoints.dataset.getSummaryTable(primaryDatasetId), {
+        dataset_ids: otherDatasetIds,
+        common_column_names: commonColumn,
+        base_column_name: baseColumn,
+        stat_type: "evaluation",
+      });
     },
     select: (data) => readCompareEvalStats(data?.data?.result),
     enabled: Boolean(selectedDatasets?.[0]),
@@ -67,12 +67,13 @@ const DatasetCompareEvalSummary = (props) => {
     }
   }, [data, currentDataset, isCompare, isPending]);
 
+  // Not buildRadarData: that draws a null total as 0 and names no unit.
   const redarChart = useMemo(() => {
     const obj = {};
     if (isCompare) {
-      Object.entries(data || {}).map(([id, item], index) => {
+      Object.entries(data || {}).forEach(([id, item], index) => {
         item.forEach((temp) => {
-          if (temp.outputType !== "score" && temp.outputType !== "Pass/Fail")
+          if (temp.output_type !== "score" && temp.output_type !== "Pass/Fail")
             return;
           if (!obj[temp.name]) obj[temp.name] = [];
           obj[temp.name].push({
@@ -80,8 +81,7 @@ const DatasetCompareEvalSummary = (props) => {
             name: temp.name,
             datasetIndex: index,
             // null: no scored cell in this dataset, which is not 0%.
-            average:
-              temp.outputType === "score" ? temp.totalAvg : temp.totalPassRate,
+            average: getEvalTotal(temp),
             suffix: getSuffixForCharts(temp),
           });
         });
@@ -92,14 +92,9 @@ const DatasetCompareEvalSummary = (props) => {
       const redarData = [];
       const suffix = [];
       graphData?.forEach((item) => {
-        if (item.outputType === "score") {
-          redarData.push(item.totalAvg);
+        if (item.output_type === "score" || item.output_type === "Pass/Fail") {
           redarLabel.push(item.name);
-          suffix.push(getSuffixForCharts(item));
-        }
-        if (item.outputType === "Pass/Fail") {
-          redarLabel.push(item.name);
-          redarData.push(item.totalPassRate);
+          redarData.push(getEvalTotal(item));
           suffix.push(getSuffixForCharts(item));
         }
       });
@@ -337,23 +332,20 @@ const DatasetCompareEvalSummary = (props) => {
         <Box display={"flex"} gap={2} flexWrap={"wrap"}>
           {graphData?.map((item) => {
             if (item?.result.length === 0) return <></>;
+            const total = isCompare ? item.average : getEvalTotal(item);
             const headerData = {
               name: item.name,
-              average:
-                item.outputType == "choices"
-                  ? item.totalChoicesAvg
-                  : item.outputType == "Pass/Fail"
-                    ? item.totalPassRate
-                    : item.totalAvg,
+              // null: no scored cell, which is not 0.
+              average: total ?? null,
               isNumericEval:
-                item.outputType == OutputTypes.NUMERIC
+                item.output_type == OutputTypes.NUMERIC
                   ? true
-                  : item?.isNumericEval,
-              isNumericEvalPercentage: item?.isNumericEvalPercentage,
+                  : item?.is_numeric_eval,
+              isNumericEvalPercentage: item?.is_numeric_eval_percentage,
             };
-            const applySort = Boolean(item?.isNumericEval);
+            const applySort = Boolean(item?.is_numeric_eval);
             const { graphLabels, graphData } =
-              item.outputType == "Pass/Fail"
+              item.output_type == "Pass/Fail"
                 ? getPassFailChartData(item?.result)
                 : getChartData(item?.result, applySort);
             return (
@@ -367,7 +359,7 @@ const DatasetCompareEvalSummary = (props) => {
                   padding: "16px",
                 }}
               >
-                <ShowComponent condition={item.outputType == "choices"}>
+                <ShowComponent condition={item.output_type == "choices"}>
                   <DonutChart
                     height={300}
                     data={graphData}
@@ -376,7 +368,7 @@ const DatasetCompareEvalSummary = (props) => {
                     datasetIndex={selectedIndex}
                   />
                 </ShowComponent>
-                <ShowComponent condition={item.outputType == "Pass/Fail"}>
+                <ShowComponent condition={item.output_type == "Pass/Fail"}>
                   <StackBarChart
                     height={300}
                     data={graphData}
@@ -385,7 +377,7 @@ const DatasetCompareEvalSummary = (props) => {
                     datasetIndex={selectedIndex}
                   />
                 </ShowComponent>
-                <ShowComponent condition={item.outputType == "score"}>
+                <ShowComponent condition={item.output_type == "score"}>
                   <AreaChartWrapper
                     data={graphData}
                     graphLabels={graphLabels}

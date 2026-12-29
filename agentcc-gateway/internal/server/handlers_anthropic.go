@@ -16,6 +16,7 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/anthropicfmt"
 	"github.com/futureagi/agentcc-gateway/internal/billing"
 	"github.com/futureagi/agentcc-gateway/internal/genaifmt"
+	"github.com/futureagi/agentcc-gateway/internal/guardrails"
 	"github.com/futureagi/agentcc-gateway/internal/middleware"
 	"github.com/futureagi/agentcc-gateway/internal/modeldb/orgdb"
 	"github.com/futureagi/agentcc-gateway/internal/models"
@@ -216,12 +217,16 @@ func (h *Handlers) AnthropicMessages(w http.ResponseWriter, r *http.Request) {
 		passThrough := toolview.Anthropic(body)
 		rc.PassThrough = passThrough
 		rc.Request = nil
-		if !completeNativeInput("anthropic", body) {
-			rc.GuardrailInputUnsupported = "Messages input contains content without a complete text projection"
-		} else if grReq := guardrailRequest("anthropic", body); grReq != nil {
-			rc.SetSelectedGuardrailRequest(grReq)
+		// The view is made from the bytes that passThrough holds now: a check's rewrite
+		// of the body does not change them. A chain compares each attempt with it. For one
+		// call it is made here too when a check or a key policy is expected to read
+		// it, and else by the first one that does.
+		asSent := passThrough.SharedBody()
+		setView := func() { selectMessages(rc, asSent) }
+		if passedChain || h.selectedRequestIsRead(r, rc) {
+			setView()
 		} else {
-			rc.GuardrailInputUnsupported = "Messages input contains content without a complete text projection"
+			rc.MakeSelectedGuardrailRequest(setView)
 		}
 		if !rc.Routing.ComputerUse.Required {
 			if refusal := h.bindNativeEntry(r, rc, orgCfg, models.NativeMessages); refusal != nil {
@@ -497,6 +502,26 @@ func (h *Handlers) AnthropicCountTokens(w http.ResponseWriter, r *http.Request) 
 	anthropicfmt.WriteError(w, http.StatusNotImplemented, "not_supported_error",
 		fmt.Sprintf("count_tokens is not supported for provider %q (api_format is not anthropic). "+
 			"Use /v1/messages — token counts are in the response usage block.", rc.Provider))
+}
+
+// selectedRequestIsRead says whether a guardrail is expected to read the view of rc
+// (guardrails.GuardrailPlugin.ReadsSelectedRequest).
+func (h *Handlers) selectedRequestIsRead(r *http.Request, rc *models.RequestContext) bool {
+	plugin, ok := h.engine.Plugin("guardrails").(*guardrails.GuardrailPlugin)
+	id, _ := middleware.KeyIdentity(r.Context()) // rc gets the key from the auth plugin
+	return ok && plugin.ReadsSelectedRequest(rc.Metadata["org_id"], id.KeyID)
+}
+
+// selectMessages gives rc the view of a native Messages body that key policies and
+// checks read, or the reason why there is none.
+func selectMessages(rc *models.RequestContext, body []byte) {
+	if completeNativeInput("anthropic", body) {
+		if view := guardrailRequest("anthropic", body); view != nil {
+			rc.SetSelectedGuardrailRequest(view)
+			return
+		}
+	}
+	rc.GuardrailInputUnsupported = "Messages input contains content without a complete text projection"
 }
 
 // rewriteRequestModel changes only the routed model while preserving every

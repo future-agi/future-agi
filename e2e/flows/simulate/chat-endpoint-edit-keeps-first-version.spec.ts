@@ -3,6 +3,13 @@ import { flowAnnotation } from '../../lib/flow-meta';
 import { POLL } from '../../lib/state-probe';
 import { putVersionInProduction } from './chat-endpoint-edit-keeps-first-version.seed';
 
+// The one `app` container of Standalone does not poll the simulation_runner queue (docker-compose.yml
+// TEMPORAL_EXCLUDED_QUEUES), so the check of a version stays pending there.
+test.skip(
+  process.env.E2E_STACK === 'standalone',
+  'the check of an agent version runs on the simulation runner worker in the distributed E2E stack',
+);
+
 // frontend/src/utils/axios.js endpoints.agentDefinitions create, detail, edit and versionDetail.
 const CREATE_AGENT = '/simulate/agent-definitions/create/';
 const AGENT = (agentId: string) => `/simulate/agent-definitions/${agentId}/`;

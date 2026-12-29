@@ -3081,6 +3081,12 @@ database, override `PG_HOST`, `PGBOUNCER_HOST` or `CH_HOST` in a
     text = "Export the platform's own OpenTelemetry traces (monitoring Future AGI itself, not your application's traces)."
 
     [[part.section.row]]
+    keys = ["METRICS_AUTH_TOKEN"]
+    default = "empty (`/metrics` answers `401`)"
+    setups = ["S", "D", "H"]
+    text = "Bearer token the API requires on `GET /metrics`, which serves the platform's own eval backlog in Prometheus text format. Empty, the endpoint stays closed. Use a long random value (`openssl rand -hex 32`) and give the same one to Prometheus. The production overlay does not pass it from `deploy/.env.production`: set it on `backend` in a Compose override. Helm: set it in `secrets.extra`. Not related to `METRICS_ENABLED`. A sample Grafana dashboard is [`backend-eval-workers.json`](repo:deploy/grafana/dashboards/backend-eval-workers.json)."
+
+    [[part.section.row]]
     keys = ["TRACER_SPAN_EXPORT_MAX_ROWS"]
     default = "`1000` (1 to 5000)"
     setups = ["S", "D", "H"]

@@ -353,14 +353,18 @@ def forget_warehouse_credentials(job_id):
 
 
 def fail_export(job_id, message="Export could not be completed. Please retry."):
+    """Fail a queued or running job. True when this call failed it."""
     now = timezone.now()
-    BulkExportJob.objects.filter(pk=job_id, status__in=["queued", "running"]).update(
+    failed = BulkExportJob.objects.filter(
+        pk=job_id, status__in=["queued", "running"]
+    ).update(
         status="failed",
         error=message,
         finished_at=now,
         updated_at=now,
     )
     forget_warehouse_credentials(job_id)
+    return bool(failed)
 
 
 def expire_queued_export(job_id, *, now=None):
@@ -480,10 +484,91 @@ def _notify_export_completed(job, *, row_count):
         )
 
 
+def _notify_export_failed(job_id):
+    """Best-effort failure email to the requesting user for one-off exports.
+
+    Covers one-shot exports to the default storage, for a requester who can
+    still open the project. The reason is included only when it is one of
+    ``EXPORT_LIMIT_MESSAGES``; the email otherwise carries the same safe job
+    metadata as the completion email. Errors are logged and leave the job as is.
+    """
+    try:
+        from tfc.utils.email import _default_from_email, _default_reply_to
+        from tracer.utils.workspace_scope import project_for_member
+
+        job = (
+            BulkExportJob.objects.select_related(
+                "project__organization",
+                "created_by",
+            )
+            .filter(
+                pk=job_id,
+                status="failed",
+                schedule__isnull=True,
+                destination={},
+            )
+            .first()
+        )
+        if job is None or job.created_by is None:
+            return
+        user = job.created_by
+        organization = job.project.organization
+        recipient = (user.email or "").strip()
+        if not recipient or not user.can_access_organization(organization):
+            return
+        # The same project and workspace access an export page read needs.
+        project = project_for_member(user, organization.id, job.project_id)
+        if project is None:
+            return
+        project_name = (project.name or "Observe project").strip()
+        row_label = dict(BulkExportJob.ROW_TYPES).get(job.row_type, job.row_type)
+        fmt_label = dict(BulkExportJob.FORMATS).get(job.format, job.format.upper())
+        base_url = (getattr(settings, "APP_BASE_URL", "") or "").rstrip("/")
+        downloads_url = f"{base_url}/dashboard/observe/{job.project_id}/downloads"
+        next_step = (
+            job.error
+            if job.error in EXPORT_LIMIT_MESSAGES
+            else "Please start the export again."
+        )
+        subject = f"Your {row_label.lower()} export failed ({project_name})"
+        text_body = (
+            f"Your {fmt_label} export of {row_label.lower()} for {project_name} "
+            f"could not be completed.\n\n{next_step}\n\n"
+            f"See your exports in the project's Downloads tab:\n{downloads_url}\n"
+        )
+        safe_project = html.escape(project_name)
+        safe_row = html.escape(row_label.lower())
+        safe_fmt = html.escape(fmt_label)
+        safe_url = html.escape(downloads_url, quote=True)
+        html_body = (
+            f"<p>Your {safe_fmt} export of {safe_row} for "
+            f"<strong>{safe_project}</strong> could not be completed.</p>"
+            f"<p>{html.escape(next_step)}</p>"
+            f'<p><a href="{safe_url}">Open project Downloads</a></p>'
+        )
+        msg = EmailMultiAlternatives(
+            subject=subject,
+            body=text_body,
+            from_email=_default_from_email(),
+            to=[recipient],
+            reply_to=_default_reply_to(),
+        )
+        msg.attach_alternative(html_body, "text/html")
+        msg.send(fail_silently=False)
+    except Exception as exc:  # noqa: BLE001 - best-effort notification boundary
+        logger.warning(
+            "bulk_export_email_notification_failed",
+            job_id=str(job_id),
+            error_class=type(exc).__name__,
+        )
+
+
 def run_export(job_id, *, destination=None, read_page=None):
     """Claim once; expose no file until every page and upload has succeeded."""
     now = timezone.now()
-    expire_queued_export(job_id, now=now)
+    if expire_queued_export(job_id, now=now):
+        _notify_export_failed(job_id)
+        return
     if not BulkExportJob.objects.filter(pk=job_id, status="queued").update(
         status="running",
         started_at=now,
@@ -564,7 +649,9 @@ def run_export(job_id, *, destination=None, read_page=None):
             if completed and job.schedule_id is None and not job.destination:
                 _notify_export_completed(job, row_count=row_count)
     except (ExportConfigurationError, ExportLimitReached) as exc:
-        fail_export(job_id, str(exc))
+        if fail_export(job_id, str(exc)):
+            _notify_export_failed(job_id)
     except Exception:  # noqa: BLE001 - top-level export job boundary; mark failed without leaking vendor errors
         # Never persist vendor errors, filter values or credentials in status.
-        fail_export(job_id)
+        if fail_export(job_id):
+            _notify_export_failed(job_id)

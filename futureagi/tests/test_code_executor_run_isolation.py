@@ -77,6 +77,17 @@ def executor(tmp_path, monkeypatch):
     scripts_dir = tmp_path / "scripts"
     scripts_dir.mkdir()
     monkeypatch.setattr(module, "JAIL_SCRIPTS_DIR", str(scripts_dir))
+    executor_dir = tmp_path / "executor"
+    (executor_dir / "__pycache__").mkdir(parents=True)
+    (executor_dir / "config").mkdir()
+    for name in ("server.py", "executor_init.py", "executor_health.py"):
+        (executor_dir / name).touch()
+        cache = Path(importlib.util.cache_from_source(str(executor_dir / name)))
+        cache.touch()
+    monkeypatch.setattr(module, "__file__", str(executor_dir / "server.py"))
+    monkeypatch.setattr(module, "CONFIG_DIR", str(executor_dir / "config"))
+    monkeypatch.setattr(module, "TERMINATION_LOG", str(tmp_path / "termination-log"))
+    monkeypatch.setattr(module, "OLD_FILES", False)
     monkeypatch.setattr(module, "_prepare_network", lambda: None)
     monkeypatch.setattr(module, "FALLBACK_ALLOWED", True)
     monkeypatch.setattr(module, "EVAL_UID", os.getuid())
@@ -167,8 +178,16 @@ def assert_sees_only_its_own_run(executor, language, this, other):
     assert this["mode"] in (0o600, 0o644)
     assert marker_of(this) in this["text"]
     assert marker_of(other) not in this["text"]
+    hidden = []
+    executor_dir = Path(executor.__file__).parent
+    for name in ("server.py", "executor_init.py", "executor_health.py"):
+        hidden.append(("-R", f"/dev/null:/sandbox/{name}"))
+        cache = Path(importlib.util.cache_from_source(str(executor_dir / name)))
+        hidden.append(("-R", f"/dev/null:/sandbox/{cache.relative_to(executor_dir)}"))
+    hidden.append(("-m", "none:/sandbox/config:tmpfs:size=4096,mode=0555"))
     assert mounts(argv) == [
         ("-R", "/"),
+        *hidden,
         ("-m", "none:/tmp:tmpfs:size=16777216"),
         ("-m", "none:/dev/shm:tmpfs:size=16777216"),
         ("-m", f"none:{executor.JAIL_SCRIPTS_DIR}:tmpfs:size=65536"),
@@ -281,24 +300,28 @@ def test_nsjail_runs_enforce_process_budget(executor, language):
     assert int(limit_val) > 0
 
 
-def test_nsjail_isolates_network_namespace_by_default(monkeypatch, tmp_path):
+@pytest.mark.parametrize("language", sorted(LAUNCHERS))
+def test_nsjail_isolates_network_namespace_by_default(monkeypatch, tmp_path, language):
     monkeypatch.delenv("CODE_EXECUTOR_ALLOW_NETWORK", raising=False)
     executor = load_executor()
     monkeypatch.setattr(executor, "NSJAIL_AVAILABLE", True)
     monkeypatch.setattr(executor, "NSJAIL_PATH", "/usr/local/bin/nsjail")
     monkeypatch.setattr(executor, "JAIL_SCRIPTS_DIR", str(tmp_path))
     monkeypatch.setattr(executor, "_prepare_network", lambda: None)
+    monkeypatch.setattr(executor, "NODE_PATH", "/usr/bin/node")
     jail = Jail(executor)
     with mock.patch.object(executor, "_run_nsjail_bounded", jail):
-        executor._execute_python_nsjail("def evaluate(**kw): return 1", {}, 10)
+        run(executor, language, MARKERS[0])
     jail_args = jail.calls[0]["argv"][: jail.calls[0]["argv"].index("--")]
     assert "-N" not in jail_args
+    assert "--iface_no_lo" in jail_args
     assert "--disable_clone_newnet" not in jail_args
 
 
 @pytest.mark.parametrize("flag_value", ["true", "1", "yes"])
+@pytest.mark.parametrize("language", sorted(LAUNCHERS))
 def test_nsjail_allows_network_only_when_explicitly_enabled(
-    monkeypatch, tmp_path, flag_value
+    monkeypatch, tmp_path, flag_value, language
 ):
     monkeypatch.setenv("CODE_EXECUTOR_ALLOW_NETWORK", flag_value)
     executor = load_executor()
@@ -306,11 +329,13 @@ def test_nsjail_allows_network_only_when_explicitly_enabled(
     monkeypatch.setattr(executor, "NSJAIL_PATH", "/usr/local/bin/nsjail")
     monkeypatch.setattr(executor, "JAIL_SCRIPTS_DIR", str(tmp_path))
     monkeypatch.setattr(executor, "_prepare_network", lambda: None)
+    monkeypatch.setattr(executor, "NODE_PATH", "/usr/bin/node")
     jail = Jail(executor)
     with mock.patch.object(executor, "_run_nsjail_bounded", jail):
-        executor._execute_python_nsjail("def evaluate(**kw): return 1", {}, 10)
+        run(executor, language, MARKERS[0])
     jail_args = jail.calls[0]["argv"][: jail.calls[0]["argv"].index("--")]
     assert "-N" in jail_args
+    assert "--iface_no_lo" not in jail_args
 
 
 @pytest.mark.parametrize(

@@ -59,6 +59,7 @@ from model_hub.selectors.error_localizer import (
     list_error_localizer_tasks_for_call_executions,
 )
 from model_hub.services.error_localizer_service import error_localizer_enabled
+from model_hub.utils.eval_template_visibility import visible_eval_template_ids
 from model_hub.utils.function_eval_params import (
     normalize_eval_runtime_config,
     params_with_defaults_for_response,
@@ -7600,6 +7601,34 @@ class CSVExportView(APIView):
             )
 
 
+def _summary_eval_configs(request, run_test, organization) -> list[SimulateEvalConfig]:
+    """The run's live eval configs whose template the caller may read.
+
+    The same template scope as the run grid: built-in templates, the active
+    workspace's templates (soft-deleted ones included) and the organization's
+    legacy no-workspace templates on the default workspace, or on any workspace
+    for an Admin/Owner.
+    """
+    eval_configs = list(_get_eval_configs_with_template(run_test))
+    has_global_access = bool(
+        hasattr(request.user, "has_global_workspace_access")
+        and request.user.has_global_workspace_access(organization)
+    )
+    visible_template_ids = visible_eval_template_ids(
+        [config.eval_template_id for config in eval_configs],
+        organization.id,
+        getattr(request, "workspace", None),
+        has_global_workspace_access=has_global_access,
+        include_deleted=True,
+        include_legacy_org_level=True,
+    )
+    return [
+        config
+        for config in eval_configs
+        if str(config.eval_template_id) in visible_template_ids
+    ]
+
+
 class RunTestEvalSummaryView(APIView):
     """
     API View to get evaluation summary statistics for a single run test
@@ -7636,7 +7665,7 @@ class RunTestEvalSummaryView(APIView):
                 organization=user_organization,
                 deleted=False,
             )
-            eval_configs = _get_eval_configs_with_template(run_test)
+            eval_configs = _summary_eval_configs(request, run_test, user_organization)
 
             if not eval_configs:
                 return self._gm.success_response([])
@@ -7697,7 +7726,7 @@ class RunTestEvalSummaryComparisonView(APIView):
                 deleted=False,
             )
 
-            eval_configs = _get_eval_configs_with_template(run_test)
+            eval_configs = _summary_eval_configs(request, run_test, user_organization)
 
             if not eval_configs:
                 return self._gm.success_response({})

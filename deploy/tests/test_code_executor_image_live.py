@@ -362,6 +362,67 @@ class ImageInitTests(unittest.TestCase):
             self.run_code("javascript", "function evaluate() { return 1 + 2; }"), 3
         )
 
+    def test_the_jail_accepts_iface_no_lo_and_hides_executor_sources(self):
+        dockerfile = (EXECUTOR / "Dockerfile.base").read_text(encoding="utf-8")
+        self.assertIn("ARG NSJAIL_REF=3.4", dockerfile)
+        self.assertIn(
+            "ARG NSJAIL_COMMIT=079d70dda4aa1edd9512cfd25ff1e47e316dc355",
+            dockerfile,
+        )
+        name = self.start("server.py", "egress_guard.py", "egress_runtime.py")
+        help_result = subprocess.run(
+            ["docker", "exec", name, "nsjail", "--help"],
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        self.assertEqual(help_result.returncode, 0, help_result.stderr)
+        self.assertIn("--iface_no_lo", help_result.stdout + help_result.stderr)
+        # Each run below starts a container of the same name.
+        self.doCleanups()
+
+        # Nothing listens in a run's network: with lo up the answer is ECONNREFUSED.
+        python = (
+            "import errno, os, socket\n"
+            "def evaluate():\n"
+            "    try:\n"
+            "        with open('/sandbox/server.py', encoding='utf-8') as source:\n"
+            "            visible = bool(source.read())\n"
+            "    except OSError:\n"
+            "        visible = False\n"
+            "    with socket.socket() as probe:\n"
+            "        probe.settimeout(2)\n"
+            "        code = probe.connect_ex(('127.0.0.1', 80))\n"
+            "    return {\n"
+            "        'visible': visible,\n"
+            "        'config': os.listdir('/sandbox/config'),\n"
+            "        'loopback': errno.errorcode.get(code, code),\n"
+            "        'value': 2 + 2,\n"
+            "    }\n"
+        )
+        javascript = (
+            "function evaluate() {\n"
+            "  let visible;\n"
+            "  try {\n"
+            "    visible = Boolean(\n"
+            "      require('fs').readFileSync('/sandbox/server.py', 'utf8')\n"
+            "    );\n"
+            "  }\n"
+            "  catch (_) { visible = false; }\n"
+            "  const config = require('fs').readdirSync('/sandbox/config');\n"
+            "  return {visible: visible, config: config, value: 2 + 2};\n"
+            "}\n"
+        )
+        hidden = {"visible": False, "config": [], "value": 4}
+        for language, code, expected in (
+            ("python", python, {**hidden, "loopback": "ENETUNREACH"}),
+            ("javascript", javascript, hidden),
+        ):
+            with self.subTest(language=language):
+                self.assertEqual(self.run_code(language, code), expected)
+            # Outside the subtest, so that a failed or skipped one cleans up as well.
+            self.doCleanups()
+
     def test_a_javascript_run_can_load_the_modules_of_node(self):
         code = (
             "const crypto = require('crypto');\n"

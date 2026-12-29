@@ -454,7 +454,7 @@ def test_rollup_reads_latest_live_versions_only(stored):
     assert content["input"] == "edited root input"
     assert content["trace_rollup_cost"] == 0
     assert content["trace_rollup_total_tokens"] == 0
-    assert content["first_llm_input"] == "" and content["first_llm_output"] == ""
+    assert content["first_llm_input"] == "" and content["last_llm_output"] == ""
 
 
 def test_content_replay_without_rollup_is_unchanged(stored):
@@ -532,6 +532,154 @@ def test_session_history_keeps_a_root_with_content(stored):
     assert [(row["input"], row["output"]) for row in rows] == [
         (root["input"], root["output"])
     ]
+
+
+def test_multi_step_agent_trace_uses_first_llm_input_and_last_llm_output(stored):
+    """Empty-root multi-step tool turn (Google ADK shape): both Trace Explorer
+    and Session Detail pair the first LLM's input with the last LLM's output."""
+    trace_id = str(uuid4())
+    session_id = str(uuid4())
+    user_prompt = (
+        '[{"role":"user","parts":[{"content":"What is the weather in Tokyo, '
+        'and how much is 5000 JPY in USD?","type":"text"}]}]'
+    )
+    tool_call_json = (
+        '[{"role":"assistant","parts":[{"id":"get_weather_0","name":"get_weather",'
+        '"arguments":{"city":"Tokyo"},"type":"tool_call"}],"finish_reason":"stop"}]'
+    )
+    second_llm_input = (
+        '[{"role":"user","parts":[{"content":"What is the weather in Tokyo, '
+        'and how much is 5000 JPY in USD?","type":"text"}]},'
+        '{"role":"user","parts":[{"id":"get_weather_0","response":{"city":"Tokyo"},'
+        '"type":"tool_call_response"}]}]'
+    )
+    final_answer = (
+        '[{"role":"assistant","parts":[{"content":"Tokyo: Sunny with light clouds, '
+        '22C. 5000 JPY is 33.5 USD.","type":"text"}],"finish_reason":"stop"}]'
+    )
+    base_start = WINDOW_START + timedelta(hours=3)
+    adk_trace = {
+        "trace_id": trace_id,
+        "shape": "traceai",
+        "spans": [
+            {
+                "id": "adk0000000000001",
+                "parent_span_id": "",
+                "name": "invoke_workflow travel_assistant",
+                "observation_type": "chain",
+                "start_time": base_start.isoformat(),
+                "end_time_offset_ms": 3251,
+                "trace_session_id": session_id,
+                "status": "OK",
+                "model": "",
+                "provider": "",
+                "prompt_tokens": 0,
+                "completion_tokens": 0,
+                "total_tokens": 0,
+                "cost": 0.0,
+                "input": "",
+                "output": "",
+            },
+            {
+                "id": "adk0000000000002",
+                "parent_span_id": "adk0000000000001",
+                "name": "invoke_agent travel_assistant",
+                "observation_type": "agent",
+                "start_time": (base_start + timedelta(milliseconds=1)).isoformat(),
+                "end_time_offset_ms": 3250,
+                "trace_session_id": session_id,
+                "status": "OK",
+                "model": "",
+                "provider": "",
+                "prompt_tokens": 0,
+                "completion_tokens": 0,
+                "total_tokens": 0,
+                "cost": 0.0,
+                "input": "",
+                "output": "",
+            },
+            {
+                "id": "adk0000000000003",
+                "parent_span_id": "adk0000000000002",
+                "name": "generate_content gemini-2.5-flash",
+                "observation_type": "llm",
+                "start_time": (base_start + timedelta(milliseconds=2)).isoformat(),
+                "end_time_offset_ms": 2464,
+                "trace_session_id": session_id,
+                "status": "OK",
+                "model": "gemini-2.5-flash",
+                "provider": "gcp.vertex_ai",
+                "prompt_tokens": 307,
+                "completion_tokens": 112,
+                "total_tokens": 419,
+                "cost": 0.0003,
+                "input": user_prompt,
+                "output": tool_call_json,
+            },
+            {
+                "id": "adk0000000000004",
+                "parent_span_id": "adk0000000000002",
+                "name": "execute_tool get_weather",
+                "observation_type": "tool",
+                "start_time": (base_start + timedelta(milliseconds=2467)).isoformat(),
+                "end_time_offset_ms": 1,
+                "trace_session_id": session_id,
+                "status": "OK",
+                "model": "",
+                "provider": "",
+                "prompt_tokens": 0,
+                "completion_tokens": 0,
+                "total_tokens": 0,
+                "cost": 0.0,
+                "input": '{"city":"Tokyo"}',
+                "output": '{"temperature_c":22}',
+            },
+            {
+                "id": "adk0000000000005",
+                "parent_span_id": "adk0000000000002",
+                "name": "generate_content gemini-2.5-flash",
+                "observation_type": "llm",
+                "start_time": (base_start + timedelta(milliseconds=2472)).isoformat(),
+                "end_time_offset_ms": 779,
+                "trace_session_id": session_id,
+                "status": "OK",
+                "model": "gemini-2.5-flash",
+                "provider": "gcp.vertex_ai",
+                "prompt_tokens": 471,
+                "completion_tokens": 48,
+                "total_tokens": 519,
+                "cost": 0.0003334,
+                "input": second_llm_input,
+                "output": final_answer,
+            },
+        ],
+    }
+    _insert(stored.ch, _span_rows(stored.project_id, adk_trace))
+
+    builder = TraceListQueryBuilderV2(
+        project_id=stored.project_id, filters=[_time_filter()]
+    )
+    (content,) = stored.ch.execute(
+        *builder.build_content_query(
+            [trace_id],
+            root_identities=[_root_identity(stored.project_id, adk_trace)],
+            include_trace_rollup=True,
+        )
+    )
+    entry = _list_entry(adk_trace, content)
+    assert entry["input"] == user_prompt
+    assert entry["output"] == final_answer
+    assert entry["model"] == "gemini-2.5-flash"
+    assert entry["total_tokens"] == 938
+
+    (history,) = stored.ch.execute(
+        *build_session_detail_traces_query(
+            stored.project_id, (session_id,), limit=10, offset=0
+        )
+    )
+    assert history["input"] == user_prompt
+    assert history["output"] == final_answer
+    assert history["tool_count"] == 1
 
 
 def _usage_trace(stored, shape, *, cost=5.85e-6, tokens=18):

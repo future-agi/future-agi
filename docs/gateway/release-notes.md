@@ -395,6 +395,15 @@ Proof: `TestTheChecksOfAPolicyShareOneLookAtThePayload`,
 `TestEachCheckOfAPolicyHearsThatThePayloadIsNotComplete`,
 `TestTheNextPolicyLooksAtThePayloadItself`, `TestTheNextPolicyLooksAtTheRewrittenRequest`.
 
+### A Messages request takes less processor time
+
+- A request to `POST /v1/messages` takes less processor time and memory when no guardrail
+  needs a second reading of it. Checks, key policies and answers stay the same.
+
+**Who notices:** people who run a gateway. **What to do:** nothing.
+
+Proof: `TestTheViewOfAMessagesRequestIsMadeForItsReader`.
+
 ### An answer that is cut in the middle of a tool call reaches a Messages client
 
 - A Messages client (`/v1/messages`, not streamed) with a model of a provider in OpenAI's
@@ -680,6 +689,16 @@ do:** nothing.
 
 Proof: `TestALargeEventBoundsTheConnectionOfItsClient`, `TestASlowClientLeavesLittle`,
 `TestEachListenerBoundsWhatASlowClientLeaves`.
+
+### The connector catalog takes less memory
+
+- The gateway uses less memory, most of all when MCP is on. It keeps the records of the
+  connector catalog, and no longer the text that they were read from.
+- The first tool search after a start takes a little longer, because it reads that text again.
+
+**Who notices:** operators of a gateway. **What to do:** nothing.
+
+Proof: `TestTheBundleIsKeptPacked`, `TestOnlyLoadSealedAttestsTheBundle`.
 
 ### The gateway closes an HTTP/2 connection that takes nothing for a minute
 

@@ -32275,14 +32275,24 @@ export type agentccWebhookLogsCreateResponse400 = {
   status: 400;
 };
 
+export type agentccWebhookLogsCreateResponse401 = {
+  data: AgentccErrorResponseApi;
+  status: 401;
+};
+
 export type agentccWebhookLogsCreateResponse500 = {
   data: AgentccErrorResponseApi;
   status: 500;
 };
 
+export type agentccWebhookLogsCreateResponse503 = {
+  data: AgentccErrorResponseApi;
+  status: 503;
+};
+
 export type agentccWebhookLogsCreateResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 200 | 400 | 500>;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 401 | 500 | 503>;
 };
 
 export type agentccWebhookLogsCreateResponseSuccess =
@@ -32291,7 +32301,9 @@ export type agentccWebhookLogsCreateResponseSuccess =
   };
 export type agentccWebhookLogsCreateResponseError = (
   | agentccWebhookLogsCreateResponse400
+  | agentccWebhookLogsCreateResponse401
   | agentccWebhookLogsCreateResponse500
+  | agentccWebhookLogsCreateResponse503
   | agentccWebhookLogsCreateResponseDefault
 ) & {
   headers: ApiResponseHeaders;
@@ -32330,14 +32342,24 @@ export type agentccWebhookShadowResultsCreateResponse400 = {
   status: 400;
 };
 
+export type agentccWebhookShadowResultsCreateResponse401 = {
+  data: AgentccErrorResponseApi;
+  status: 401;
+};
+
 export type agentccWebhookShadowResultsCreateResponse500 = {
   data: AgentccErrorResponseApi;
   status: 500;
 };
 
+export type agentccWebhookShadowResultsCreateResponse503 = {
+  data: AgentccErrorResponseApi;
+  status: 503;
+};
+
 export type agentccWebhookShadowResultsCreateResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 200 | 400 | 500>;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 401 | 500 | 503>;
 };
 
 export type agentccWebhookShadowResultsCreateResponseSuccess =
@@ -32346,7 +32368,9 @@ export type agentccWebhookShadowResultsCreateResponseSuccess =
   };
 export type agentccWebhookShadowResultsCreateResponseError = (
   | agentccWebhookShadowResultsCreateResponse400
+  | agentccWebhookShadowResultsCreateResponse401
   | agentccWebhookShadowResultsCreateResponse500
+  | agentccWebhookShadowResultsCreateResponse503
   | agentccWebhookShadowResultsCreateResponseDefault
 ) & {
   headers: ApiResponseHeaders;

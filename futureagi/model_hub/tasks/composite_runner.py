@@ -351,14 +351,6 @@ class CompositeEvaluationRunner:
             "children": [cr.model_dump() for cr in outcome.child_results],
         }
 
-        # Stop guard: if the user stopped this eval mid-run, drop the
-        # late composite result so we don't clobber the
-        # "User stopped evaluation" marker.
-        from model_hub.services.experiment_utils import is_user_eval_stopped
-
-        if is_user_eval_stopped(self.user_eval_metric_id):
-            return
-
         Cell.objects.update_or_create(
             dataset=self.dataset,
             column=column,
@@ -505,6 +497,37 @@ class CompositeEvaluationRunner:
 
         return parent_row
 
+    def _is_stopped(self) -> bool:
+        from model_hub.services.experiment_utils import is_user_eval_stopped
+
+        return is_user_eval_stopped(self.user_eval_metric_id)
+
+    def _stop_requested(self) -> bool:
+        """Whether a user stopped this evaluation.
+
+        A failed attempt also leaves the metric in ERROR; only a stop sets
+        the cancel flag as well.
+        """
+        from tfc.utils.distributed_state import evaluation_tracker
+
+        return self._is_stopped() and evaluation_tracker.should_cancel(
+            self.user_eval_metric_id
+        )
+
+    def _finish_stopped_run(self) -> None:
+        """Settle cells still running, so none keeps loading after a stop.
+
+        The cancel flag stays: other queued batches of this run read it.
+        """
+        from model_hub.utils.eval_cell_status import mark_eval_cells_stopped
+
+        reason = (
+            "Evaluation stopped by user"
+            if self._stop_requested()
+            else "Evaluation stopped. Please rerun the evaluation."
+        )
+        mark_eval_cells_stopped(self.user_eval_metric, reason=reason)
+
     def _set_metric_status(self, status: str) -> None:
         # Use update() to bypass UserEvalMetric.save() -> full_clean() FK checks on the version table.
         if self.user_eval_metric is not None:
@@ -528,6 +551,10 @@ class CompositeEvaluationRunner:
             row_ids,
         )
         try:
+            # A retry of a failed attempt also finds ERROR, and must run.
+            if self._stop_requested():
+                self._finish_stopped_run()
+                return
             self._set_metric_status(StatusType.RUNNING.value)
 
             column = self._get_or_create_column(row_ids)
@@ -577,14 +604,16 @@ class CompositeEvaluationRunner:
             self.jury_run = begin_run(self, rows)
             self.usage_scope = scheduled_activity()
 
-            from model_hub.services.experiment_utils import is_user_eval_stopped
-
-            stopped = False
+            # Stopped or deleted on the way: no more rows are sent or charged.
             for row in rows:
-                stopped = is_user_eval_stopped(self.user_eval_metric_id)
-                if stopped:
-                    break
+                if self._is_stopped():
+                    self._finish_stopped_run()
+                    return
                 self._run_single_row(row, column, weight_overrides)
+
+            if self._is_stopped():
+                self._finish_stopped_run()
+                return
 
             if self.jury_run:
                 self.jury_run.status = StatusChoices.COMPLETED
@@ -594,18 +623,12 @@ class CompositeEvaluationRunner:
                 column.status = StatusType.COMPLETED.value
                 column.save(update_fields=["status"])
 
-            if stopped or is_user_eval_stopped(self.user_eval_metric_id):
-                # Stopped or deleted on the way: no more rows are sent or charged,
-                # and its status stays. Cells set running just after the Stop
-                # marked the others are marked here.
-                from model_hub.utils.eval_cell_status import mark_eval_cells_stopped
-
-                mark_eval_cells_stopped(
-                    self.user_eval_metric, reason="Evaluation stopped by user"
-                )
-                return
-
-            self._set_metric_status(StatusType.COMPLETED.value)
+            # Only a run still going completes: a Stop that came last stays.
+            updated = UserEvalMetric.objects.filter(
+                id=self.user_eval_metric_id, status=StatusType.RUNNING.value
+            ).update(status=StatusType.COMPLETED.value)
+            if updated and self.user_eval_metric is not None:
+                self.user_eval_metric.status = StatusType.COMPLETED.value
         except Exception as e:
             from model_hub.views.utils.evals import failed_evaluation_reason
 
@@ -685,6 +708,10 @@ class CompositeEvaluationRunner:
                 usage_step=self._row_usage_step(row, column),
             )
 
+            # Drop a late result, so it does not replace the stop marker. One
+            # check covers both writes, so a stop cannot come between them.
+            if self._is_stopped():
+                return
             self._write_cell(column, row, outcome)
             self._write_evaluation_rows(row, outcome)
         except Exception as e:  # noqa: BLE001 - failed row stores the fixed reason; class only

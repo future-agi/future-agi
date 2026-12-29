@@ -24,6 +24,7 @@ from evaluations.usage_step import UsageStep, step_event_id, usage_event_id_kwar
 from model_hub.models.evals_metric import EvalTemplate
 from model_hub.models.evaluation import Evaluation, StatusChoices
 from model_hub.tasks.user_evaluation import trigger_error_localization_for_standalone
+from model_hub.utils.eval_template_visibility import visible_eval_template_q
 from sdk.utils.helpers import (
     _configured_api_call_type,
     _detect_routable_modalities,
@@ -1462,16 +1463,27 @@ def _run_protect(
     workspace=None,
     *,
     guardrail_check_id: str | None = None,
+    eval_template: EvalTemplate | None = None,
 ):
+    """Run one Protect rule and bill it as one check.
+
+    ``eval_template`` is the row the caller already resolved in the request's
+    scope; it is not read again. Without it, ``eval_id`` is looked up among
+    the built-in templates and those of the organization's ``workspace``.
+    """
     try:
         from evaluations.engine import EvalRequest, run_eval
         from evaluations.engine import instance as eval_instance_module
         from evaluations.engine.version_switch import build_from_version_enabled
         from model_hub.services.eval_template_as_of import template_as_of_version
 
-        eval_template = EvalTemplate.no_workspace_objects.get(eval_id=eval_id)
-        # One organization resolves the version, runs and bills the check.
+        # One organization finds the template and version, runs and bills the check.
         organization = _evaluation_organization(user)
+        if eval_template is None:
+            eval_template = EvalTemplate.no_workspace_objects.get(
+                visible_eval_template_q(organization.id, workspace),
+                eval_id=eval_id,
+            )
         if build_from_version_enabled():
             resolved_version = eval_instance_module.resolve_version(
                 eval_template, organization=organization

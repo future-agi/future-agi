@@ -78,7 +78,7 @@ TRACE_ROLLUP_COLUMNS: tuple[str, ...] = (
     "first_llm_model",
     "first_llm_provider",
     "first_llm_input",
-    "first_llm_output",
+    "last_llm_output",
     "trace_rollup_tool_count",
     "trace_rollup_failed_tool_count",
 )
@@ -150,10 +150,11 @@ def apply_trace_rollup(row: dict[str, Any], rollup: Mapping[str, Any]) -> None:
     """Fill one trace-list row from its trace rollup, in place.
 
     Tokens and cost become the whole-trace sums whenever the rollup is
-    present. Input/output fall back to the first LLM span's content only when
-    the root has neither, so a root with content renders exactly as before;
-    model and provider fall back the same way. A row without a rollup (the
-    content replay was built without one) is left untouched.
+    present. Input falls back to the earliest LLM span with input and output
+    falls back to the latest LLM span with output only when the root has
+    neither, so a root with content renders exactly as before; model and
+    provider fall back the same way. A row without a rollup (the content
+    replay was built without one) is left untouched.
     """
 
     if not rollup.get("trace_rollup_present"):
@@ -190,7 +191,7 @@ def apply_trace_rollup(row: dict[str, Any], rollup: Mapping[str, Any]) -> None:
         row.pop("capture_coverage", None)
     if _blank_content(row.get("input")) and _blank_content(row.get("output")):
         llm_input = rollup.get("first_llm_input")
-        llm_output = rollup.get("first_llm_output")
+        llm_output = rollup.get("last_llm_output")
         if not (_blank_content(llm_input) and _blank_content(llm_output)):
             row["input"] = llm_input or ""
             row["output"] = llm_output or ""
@@ -601,18 +602,18 @@ class _TraceRootReplayV2:
           totals the trace and session detail views already show;
         * ``first_llm_model`` / ``first_llm_provider``: from the earliest LLM
           span that has one;
-        * ``first_llm_input`` / ``first_llm_output``: the content of the
-          earliest LLM span with content, read only for traces whose root has
-          none.
+        * ``first_llm_input`` / ``last_llm_output``: the input of the earliest
+          LLM span with input and the output of the latest LLM span with
+          output, read only for traces whose root has no content.
 
         Membership is the exact page ``(project, trace)`` identities with no
         date window (children can start after the root's day), like the
         trace-detail read; each span is its latest live physical version.
         The span pass reads light columns only (``input_length`` and
-        ``output_length`` are materialized) and keeps one content key per
-        trace. Its rows are materialized once as a scalar array, and content
-        is then read by exact physical key for at most one span per page
-        trace, so the bytes read never grow with a trace's LLM fan-out.
+        ``output_length`` are materialized) and keeps at most two content keys
+        per trace. Its rows are materialized once as a scalar array, and
+        content is then read by exact physical key for at most two spans per
+        page trace, so the bytes read never grow with a trace's LLM fan-out.
         """
 
         identities = f"%({prefix}_rollup_trace_identities)s"
@@ -639,7 +640,8 @@ class _TraceRootReplayV2:
                     rollup_first_llm_model, rollup_first_llm_provider,
                     rollup_first_llm_key, rollup_root_has_content,
                     usage_cost_unknown, usage_source_summary_present, usage_request_count,
-                    rollup_tool_count, rollup_failed_tool_count
+                    rollup_tool_count, rollup_failed_tool_count,
+                    rollup_last_llm_key
                 ))
                 FROM (
                     SELECT project_id, trace_id,
@@ -651,7 +653,8 @@ class _TraceRootReplayV2:
                         usage_metrics.6 AS usage_source_summary_present,
                         usage_metrics.7 AS usage_request_count,
                         rollup_first_llm_model, rollup_first_llm_provider,
-                        rollup_first_llm_key, rollup_root_has_content,
+                        rollup_first_llm_key, rollup_last_llm_key,
+                        rollup_root_has_content,
                         rollup_tool_count, rollup_failed_tool_count
                     FROM (
                     SELECT
@@ -670,9 +673,14 @@ class _TraceRootReplayV2:
                             tuple(project_id, observation_type, service_name,
                                   start_hour, trace_id, id),
                             tuple(latest_start_time, id, observation_type, service_name),
-                            observation_type = 'llm'
-                                AND (latest_input_length > 0 OR latest_output_length > 0)
+                            observation_type = 'llm' AND latest_input_length > 0
                         ) AS rollup_first_llm_key,
+                        argMaxIf(
+                            tuple(project_id, observation_type, service_name,
+                                  start_hour, trace_id, id),
+                            tuple(latest_start_time, id, observation_type, service_name),
+                            observation_type = 'llm' AND latest_output_length > 0
+                        ) AS rollup_last_llm_key,
                         countIf(
                             (latest_parent_span_id IS NULL OR latest_parent_span_id = '')
                             AND (latest_input_length > 0 OR latest_output_length > 0)
@@ -735,7 +743,10 @@ class _TraceRootReplayV2:
                       AND observation_type = 'llm'
                       AND (toString(project_id), trace_id) IN {identities}
                       AND ({span_key}) IN (
-                          SELECT tupleElement(rollup_row, 9)
+                          SELECT arrayJoin([
+                              tupleElement(rollup_row, 9),
+                              tupleElement(rollup_row, 16)
+                          ])
                           FROM (SELECT arrayJoin(trace_rollup_rows) AS rollup_row)
                           WHERE NOT tupleElement(rollup_row, 10)
                       )
@@ -760,8 +771,13 @@ class _TraceRootReplayV2:
                     indexOf(tupleElement(page_first_llm_contents, 1),
                             tupleElement(rollup_row, 9))
                 ) AS first_llm_content,
+                arrayElement(
+                    tupleElement(page_first_llm_contents, 2),
+                    indexOf(tupleElement(page_first_llm_contents, 1),
+                            tupleElement(rollup_row, 16))
+                ) AS last_llm_content,
                 tupleElement(first_llm_content, 1) AS first_llm_input,
-                tupleElement(first_llm_content, 2) AS first_llm_output,
+                tupleElement(last_llm_content, 2) AS last_llm_output,
                 tupleElement(rollup_row, 14) AS trace_rollup_tool_count,
                 tupleElement(rollup_row, 15) AS trace_rollup_failed_tool_count
             FROM (

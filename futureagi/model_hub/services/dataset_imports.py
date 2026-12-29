@@ -8,11 +8,11 @@ import re
 from datetime import UTC, timedelta
 from functools import partial
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, NamedTuple
 
 from django.conf import settings
 from django.db import transaction
-from django.db.models import Max
+from django.db.models import Max, Q
 from django.utils import timezone
 from rest_framework.exceptions import (
     APIException,
@@ -301,7 +301,9 @@ def trace_rows(request, project, source):
             raise NotFound("Traces not found") from None
     else:
         preview = preview_sources(
-            project, {"source_kind": "traces", "failures_only": False}, request=request
+            project,
+            {"source_kind": "traces", "failures_only": False, **_window_of(source)},
+            request=request,
         )
         if preview["limited"] or len(preview["items"]) > 100:
             raise ValidationError("Select at most 100 traces per batch.")
@@ -340,6 +342,12 @@ def _plain_id(value):
     return None if value in (None, "") else str(value)
 
 
+def _window_of(source):
+    """The window an unpinned source reads, as preview_sources takes it
+    (the newest 7 days without one)."""
+    return {"window": source["window"]} if source.get("window") else {}
+
+
 def _check_payload(spans):
     size = sum(
         len(str(span.get(field) or "").encode())
@@ -366,7 +374,7 @@ def session_rows(request, project, source):
     else:
         preview = preview_sources(
             project,
-            {"source_kind": "sessions", "failures_only": False},
+            {"source_kind": "sessions", "failures_only": False, **_window_of(source)},
             request=request,
         )
         if preview["limited"]:
@@ -419,6 +427,13 @@ def _session_export(project, ids):
             raise ValidationError("Session turns are unavailable. Nothing was read.")
         _check_payload(spans.values())
         aggregates = reader.aggregate_by_session_ids(ids, project_id=project_id)
+        askers, aliases = reader.resolve_ids("trace_session_id_remap", ids)
+    # Every id a session's spans are stored under: a merged session has several.
+    stored: dict[str, list[str]] = {}
+    for survivor, asked in askers.items():
+        raw_ids = sorted(raw for raw, kept in aliases.items() if kept == survivor)
+        for sid in asked:
+            stored[sid] = raw_ids
     users = resolve_user_ids(
         {
             str(r.end_user_id)
@@ -449,6 +464,12 @@ def _session_export(project, ids):
                 # The session id the trace sent; a session without one keeps its own.
                 "session_id": str(
                     (sent.get(sid) or {}).get("external_session_id") or sid
+                ),
+                # The session's own id first: the one recorded and deduped on.
+                "source_session_ids": list(dict.fromkeys([sid, *stored.get(sid, [])])),
+                # Every trace the row holds: a later trace import skips them.
+                "source_trace_ids": list(
+                    dict.fromkeys(str(root.trace_id) for root in roots)
                 ),
                 "user_id": users.get(user) if user else None,
                 "metrics": aggregates.get(sid, {}),
@@ -510,13 +531,100 @@ def _session_value(values, column, expected):
     return values.get(field) if field in SESSION_FIELDS else None
 
 
-# Provenance metadata recorded per production row and matched on dedupe.
+# ---- one deduplication rule for production sources --------------------------------
+#
+# Every import of an Observe session or trace names its source in the row's
+# metadata, whichever route wrote the row (this service, or the Observe routes
+# in tracer.views.dataset):
+#
+#   source_session_id   the session's own id. Rows Add rows wrote before
+#                       TH-16381 hold the id the trace sent instead.
+#   source_trace_id     the trace of a row that holds one trace.
+#   source_trace_ids    every trace of a row that holds a whole session.
+#
+# A dataset already holds
+#
+#   a session  when a row names it, under any id the session has;
+#   a trace    when a row names it, or when a whole-session row written before
+#              source_trace_ids existed names its session.
+#
+# held_sources() reads that; skip_duplicates() and the Observe bulk import
+# (tracer.services.dataset_bulk) both ask it, so no route adds what another
+# already added.
 DEDUPE_FIELDS = {"source_session_id": "session_id", "source_trace_id": "trace_id"}
 SOURCE_ID_FIELDS = ("session_id", "trace_id")
+SOURCE_ID_LISTS = ("source_session_ids", "source_trace_ids")
+
+
+class HeldSources(NamedTuple):
+    """The sessions and traces a dataset's rows name as their source."""
+
+    sessions: frozenset[str]
+    traces: frozenset[str]
+    # Sessions held by a row that lists no traces: all of their traces count.
+    whole_sessions: frozenset[str]
+
+    def holds_session(self, ids):
+        return any(value in self.sessions for value in ids)
+
+    def holds_trace(self, trace_id, session_id=None):
+        return trace_id in self.traces or (
+            session_id is not None and session_id in self.whole_sessions
+        )
+
+
+NOTHING_HELD = HeldSources(frozenset(), frozenset(), frozenset())
+
+
+def held_sources(dataset, *, session_ids=(), trace_ids=()):
+    """Which of these sessions and traces ``dataset`` already holds (the rule
+    above). Pass a trace's session id along with it: an older whole-session
+    row is found by that."""
+    sessions = sorted({str(value) for value in session_ids if value})
+    traces = sorted({str(value) for value in trace_ids if value})
+    if dataset is None or not (sessions or traces):
+        return NOTHING_HELD
+    named = Q()
+    if sessions:
+        named |= Q(metadata__source_session_id__in=sessions)
+    if traces:
+        named |= Q(metadata__source_trace_id__in=traces)
+        # A whole-session row lists its traces. It is found by them too: a
+        # merged session's trace may carry another id than the row recorded.
+        named |= Q(metadata__source_trace_ids__has_any_keys=traces)
+    held_sessions: set[str] = set()
+    held_traces: set[str] = set()
+    whole: set[str] = set()
+    for metadata in (
+        Row.no_workspace_objects.filter(named, dataset=dataset, deleted=False)
+        .values_list("metadata", flat=True)
+        .iterator()
+    ):
+        if not isinstance(metadata, dict):
+            continue
+        session_id = _plain_id(metadata.get("source_session_id"))
+        trace_id = _plain_id(metadata.get("source_trace_id"))
+        listed = metadata.get("source_trace_ids")
+        context = metadata.get("source_context")
+        if isinstance(context, dict) and context.get("kind") == "span":
+            # One span of a trace is neither the trace nor its session.
+            continue
+        if session_id:
+            held_sessions.add(session_id)
+        if trace_id:
+            held_traces.add(trace_id)
+        elif isinstance(listed, list):
+            held_traces.update(str(value) for value in listed if value)
+        elif session_id:
+            whole.add(session_id)
+    return HeldSources(
+        frozenset(held_sessions), frozenset(held_traces), frozenset(whole)
+    )
 
 
 def source_items(raw_rows, mapped_rows, kind):
-    """Preview items; a session or trace row also carries its session_id / trace_id."""
+    """Preview items; a session or trace row also carries its session_id / trace_id,
+    and a session row the ids its spans are stored under and its traces."""
     items = []
     for index, (raw, cells) in enumerate(zip(raw_rows, mapped_rows, strict=True)):
         item = {"temp_id": str(index), "status": "new", "cells": cells}
@@ -525,6 +633,10 @@ def source_items(raw_rows, mapped_rows, kind):
                 value = _plain_id(raw.get(field))
                 if value:
                     item[field] = value
+            if kind == "sessions":
+                for field in SOURCE_ID_LISTS:
+                    if raw.get(field):
+                        item[field] = [str(value) for value in raw[field]]
         items.append(item)
     return items
 
@@ -534,37 +646,51 @@ def source_metadata(item):
     metadata: dict[str, Any] = {
         f"source_{field}": item[field] for field in SOURCE_ID_FIELDS if item.get(field)
     }
+    if item.get("source_session_ids"):
+        # The session's own id, as a new dataset from Observe records it; the
+        # id the trace sent stays in the session_id cell.
+        metadata["source_session_id"] = item["source_session_ids"][0]
+    if item.get("source_trace_ids"):
+        metadata["source_trace_ids"] = list(item["source_trace_ids"])
     if metadata:
         # No user metadata: keeps provenance out of the row's user fields.
         metadata["metadata"] = {}
     return metadata
 
 
+def _session_ids_of(item):
+    """Every id a row may hold the item's session under: its own ids, and the
+    id the trace sent (an import before TH-16381 recorded that one)."""
+    ids = [item.get("session_id"), *(item.get("source_session_ids") or [])]
+    return [value for value in ids if value]
+
+
 def skip_duplicates(dataset, items, dedupe):
     """(kept, skipped): drop items whose session / trace the dataset already holds,
-    or that repeat one earlier in the batch."""
+    whichever import added it, or that repeat one earlier in the batch."""
     field = DEDUPE_FIELDS.get(dedupe)
     if field is None:
         return list(items), []
-    wanted = {item[field] for item in items if item.get(field)}
-    existing: set[str] = set()
-    if wanted and dataset is not None:
-        existing = {
-            str(value)
-            for value in Row.no_workspace_objects.filter(
-                dataset=dataset,
-                deleted=False,
-                **{f"metadata__{dedupe}__in": sorted(wanted)},
-            ).values_list(f"metadata__{dedupe}", flat=True)
-        }
+    by_session = field == "session_id"
+    held = held_sources(
+        dataset,
+        session_ids=[value for item in items for value in _session_ids_of(item)],
+        trace_ids=[] if by_session else [item.get("trace_id") for item in items],
+    )
     kept, skipped, seen = [], [], set()
     for item in items:
-        value = item.get(field)
-        if value and (value in existing or value in seen):
-            skipped.append({"temp_id": item["temp_id"], field: value})
+        if by_session:
+            ids = _session_ids_of(item)
+            duplicate = held.holds_session(ids)
+        else:
+            ids = [item["trace_id"]] if item.get("trace_id") else []
+            duplicate = bool(ids) and held.holds_trace(
+                ids[0], (item.get("source_session_ids") or [item.get("session_id")])[0]
+            )
+        if duplicate or any(value in seen for value in ids):
+            skipped.append({"temp_id": item["temp_id"], field: item.get(field)})
             continue
-        if value:
-            seen.add(value)
+        seen.update(ids)
         kept.append(item)
     return kept, skipped
 
@@ -1181,7 +1307,14 @@ def prepare_new_target_preview(request, data):
 
 
 PRODUCTION_NEW_COLUMNS = {
-    "sessions": (("input", "text"), ("output", "text"), ("session_id", "text")),
+    # input / output are the first question and the last answer; conversation
+    # keeps every turn in between.
+    "sessions": (
+        ("input", "text"),
+        ("output", "text"),
+        ("session_id", "text"),
+        ("conversation", "json"),
+    ),
     "traces": (
         ("input", "text"),
         ("output", "text"),
@@ -1194,6 +1327,10 @@ PRODUCTION_NEW_COLUMNS = {
 def _production_new_target_preview(request, data, project, name):
     kind = data["source"]["kind"]
     spec = list(PRODUCTION_NEW_COLUMNS[kind])
+    if data.get("expected") == "production_output":
+        # The production output as the expected value needs a column to hold
+        # it; map_rows fills a column named "expected…" with it.
+        spec.append(("expected_output", "text"))
     v1 = {"name": name, "rows": 0, "note": f"Imported from production {kind}"}
     if data["estimate_only"]:
         v1["columns"] = len(spec)
@@ -1274,6 +1411,17 @@ def _admit_new_dataset(request, rows):
         entry.save()
 
 
+def _without_new_name(config):
+    """A new-dataset import without the dataset's name. Nothing a preview reads
+    depends on the name, so it may still change before the commit, which
+    checks it again."""
+    target = config.get("target") or {}
+    if "new" not in target:
+        return config
+    new = {k: v for k, v in target["new"].items() if k != "name"}
+    return {**config, "target": {**target, "new": new}}
+
+
 def commit_new_target(request, data):
     """Create the dataset and write the previewed rows into it in one transaction."""
     from model_hub.views.datasets.create.blank_grid import create_blank_grid
@@ -1302,7 +1450,7 @@ def commit_new_target(request, data):
             if k not in ("preview_id", "idempotency_key", "temp_ids", "edits")
         }
         preview_data["op"] = "preview"
-        if plain(preview_data) != job.config:
+        if _without_new_name(plain(preview_data)) != _without_new_name(job.config):
             raise ImportConflict()
         names = {name for name, _ in job.snapshot}
         selected = data.get("temp_ids", [item["temp_id"] for item in job.items])

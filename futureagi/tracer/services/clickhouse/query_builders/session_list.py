@@ -37,6 +37,7 @@ from tracer.services.clickhouse.query_builders.filters import (
     SkillEvidenceWindow,
     boolean_meta_presence_condition,
     build_annotation_value_predicate,
+    build_message_filter_predicate,
     build_numeric_filter_predicate,
     is_skill_filter,
     parse_boolean_meta_filter,
@@ -4751,43 +4752,17 @@ class SessionListQueryBuilder(BaseQueryBuilder):
                 ch_col = self._DURATION_FILTER_SQL
 
             if col_id in self.MESSAGE_FILTER_MAP:
-                if filter_op in ("is_null", "is_not_null"):
-                    conditions.append(
-                        f"({ch_col} IS NULL OR {ch_col} = '')"
-                        if filter_op == "is_null"
-                        else f"({ch_col} IS NOT NULL AND {ch_col} != '')"
-                    )
-                    continue
-                if filter_op in ("equals", "not_equals"):
+                param_name = f"having_{param_counter + 1}"
+                condition = build_message_filter_predicate(
+                    ch_col,
+                    filter_op,
+                    filter_value,
+                    param_prefix=param_name,
+                    params=target_params,
+                )
+                conditions.append(condition)
+                if f"%({param_name})s" in condition:
                     param_counter += 1
-                    param_name = f"having_{param_counter}"
-                    op = "=" if filter_op == "equals" else "!="
-                    target_params[param_name] = filter_value
-                    conditions.append(f"{ch_col} {op} %({param_name})s")
-                    continue
-                if filter_op in (
-                    "contains",
-                    "not_contains",
-                    "starts_with",
-                    "ends_with",
-                ):
-                    from tracer.services.clickhouse.query_builders.filters import (
-                        build_literal_text_predicate,
-                    )
-
-                    param_counter += 1
-                    param_name = f"having_{param_counter}"
-                    target_params[param_name] = filter_value
-                    conditions.append(
-                        build_literal_text_predicate(
-                            ch_col,
-                            param_name,
-                            filter_op,
-                            case_insensitive=True,
-                        )
-                    )
-                    continue
-                conditions.append("0 = 1")
                 continue
 
             param_counter += 1

@@ -500,8 +500,33 @@ class JailCommandTests(unittest.TestCase):
     kernel refuses a fresh procfs over Docker's masked /proc. Both were measured on a stock
     Ubuntu 24.04 host with Docker 29."""
 
+    def install_files(self, server):
+        """Points the server at a folder with the files of the image, all compiled, so
+        that the mounts do not depend on what this checkout has compiled. Returns the
+        mounts that hide them from a run."""
+        folder = tempfile.TemporaryDirectory(prefix="executor-files-")
+        self.addCleanup(folder.cleanup)
+        executor_dir = Path(folder.name)
+        (executor_dir / "__pycache__").mkdir()
+        (executor_dir / "config").mkdir()
+        hidden = []
+        for name in ("server.py", "executor_init.py", "executor_health.py"):
+            source = executor_dir / name
+            source.touch()
+            cache = Path(importlib.util.cache_from_source(str(source)))
+            cache.touch()
+            hidden += [
+                ("-R", f"/dev/null:/sandbox/{name}"),
+                ("-R", f"/dev/null:/sandbox/{cache.relative_to(executor_dir)}"),
+            ]
+        hidden.append(("-m", "none:/sandbox/config:tmpfs:size=4096,mode=0555"))
+        server.__file__ = str(executor_dir / "server.py")
+        server.CONFIG_DIR = str(executor_dir / "config")
+        return hidden
+
     def jail_flags(self, run):
         server = load_server()
+        self.hidden = self.install_files(server)
         server.NSJAIL_AVAILABLE = True
         server.NSJAIL_PATH = "/synthetic/nsjail"
         server.NODE_PATH = "/synthetic/node"
@@ -545,6 +570,7 @@ class JailCommandTests(unittest.TestCase):
             mounts,
             [
                 ("-R", "/"),
+                *self.hidden,
                 ("-m", "none:/tmp:tmpfs:size=16777216"),
                 ("-m", "none:/dev/shm:tmpfs:size=16777216"),
                 ("-m", "none:/sandbox/scripts:tmpfs:size=65536"),
@@ -593,10 +619,12 @@ class JailCommandTests(unittest.TestCase):
 
         flags, _ = self.jail_flags(with_old_files)
         mounts = self.pairs(flags)
+        end = len(self.hidden) + 9
         self.assertEqual(
-            mounts[:9],
+            mounts[:end],
             [
                 ("-R", "/"),
+                *self.hidden,
                 ("-m", "none:/dev:tmpfs:size=65536,mode=0755"),
                 ("-R", "/dev/null"),
                 ("-R", "/dev/zero"),
@@ -608,7 +636,7 @@ class JailCommandTests(unittest.TestCase):
                 ("-m", "none:/tmp:tmpfs:size=16777216"),
             ],
         )
-        self.assertIn(("-m", "none:/dev/shm:tmpfs:size=16777216"), mounts[9:])
+        self.assertIn(("-m", "none:/dev/shm:tmpfs:size=16777216"), mounts[end:])
 
     def test_a_run_does_not_see_the_file_that_kubernetes_puts_into_dev(self):
         with tempfile.NamedTemporaryFile() as there:
@@ -621,8 +649,8 @@ class JailCommandTests(unittest.TestCase):
 
             flags, _ = self.jail_flags(with_the_file)
             self.assertEqual(
-                self.pairs(flags)[:2],
-                [("-R", "/"), ("-R", f"/dev/null:{there.name}")],
+                self.pairs(flags)[: len(self.hidden) + 2],
+                [("-R", "/"), *self.hidden, ("-R", f"/dev/null:{there.name}")],
             )
 
     def test_the_javascript_jail_gives_node_the_address_space_it_needs_to_start(self):
