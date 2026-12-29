@@ -377457,7 +377457,8 @@
             "required": [
                 "aggregates",
                 "traces",
-                "total"
+                "total",
+                "total_exact"
             ],
             "type": "object",
             "properties": {
@@ -377473,6 +377474,10 @@
                 "total": {
                     "title": "Total",
                     "type": "integer"
+                },
+                "total_exact": {
+                    "title": "Total exact",
+                    "type": "boolean"
                 }
             }
         },

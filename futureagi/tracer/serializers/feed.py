@@ -445,6 +445,7 @@ class TracesTabResponseSerializer(serializers.Serializer):
     aggregates = TracesAggregatesSerializer()
     traces = TracesListRowSerializer(many=True)
     total = serializers.IntegerField()
+    total_exact = serializers.BooleanField()
 
 
 class TracesTabApiResponseSerializer(serializers.Serializer):

@@ -117,6 +117,25 @@ describe("TracesTab server paging and search", () => {
     expect(screen.getByText("1–7 of 7")).toBeInTheDocument();
   });
 
+  it("shows a search total the server did not finish counting as a lower bound", () => {
+    vi.useFakeTimers();
+    mocks.response = {
+      ...pageOf([{ id: "trace-1", input: "a refund" }], 200),
+      total_exact: false,
+    };
+
+    render(<TracesTab error={error} />);
+    fireEvent.change(searchBox(), { target: { value: "refund" } });
+    act(() => {
+      vi.advanceTimersByTime(400);
+    });
+
+    expect(screen.getByText("200+ matching traces")).toBeInTheDocument();
+    expect(screen.getByText("1–50 of 200+")).toBeInTheDocument();
+    fireEvent.click(screen.getByLabelText("Next page"));
+    expect(lastParams()).toEqual({ limit: 50, offset: 50, search: "refund" });
+  });
+
   it("keeps the pager on an empty page", () => {
     mocks.response = pageOf([], 120);
 

@@ -3944,49 +3944,73 @@ def _member_page_traces(
 
 
 def _search_member_traces(
-    trace_ids: list[str], search: str, *, project_id: str, omega: bool
-) -> list[str]:
-    """The traces of ``trace_ids``, in order, whose row matches ``search``.
+    trace_ids: list[str],
+    search: str,
+    *,
+    project_id: str,
+    omega: bool,
+    need: int,
+) -> tuple[list[str], bool]:
+    """``(matches, exact)``: the traces of ``trace_ids``, in order, whose row
+    matches ``search``, and whether that is every match.
 
     A match is a case-insensitive substring of the trace id, or of the
     strict-mode text (``strict_mode_value``) of the row's input
     (``_row_input_text``), so text a withheld row leaves out never matches.
     ClickHouse narrows the candidates (``root_trace_ids_matching``, a
     superset); each is confirmed here. Only a trace that gets a row
-    (``_member_traces_and_roots``) can match.
+    (``_member_traces_and_roots``) can match. Members are walked in order
+    and the walk stops once ``need`` matches are found (``exact`` is then
+    ``False``), so a broad search reads no more than the page it serves.
     """
     from tracer.services.simulation_recordings import strict_mode_value
 
     needle = search.lower()
-    by_id = {tid for tid in trace_ids if needle in tid.lower()}
-    rest = [tid for tid in trace_ids if tid not in by_id]
-    candidates: set[str] = set()
-    if rest:
-        with get_reader() as reader:
-            for start in range(0, len(rest), _TRACE_SEARCH_PREFILTER_CHUNK):
-                chunk = rest[start : start + _TRACE_SEARCH_PREFILTER_CHUNK]
-                candidates.update(
-                    str(tid)
-                    for tid in reader.root_trace_ids_matching(
-                        chunk, search, project_id=project_id
-                    )
-                )
-    matched: set[str] = set()
-    to_read = [tid for tid in trace_ids if tid in candidates or tid in by_id]
-    for start in range(0, len(to_read), _TRACE_SEARCH_CONFIRM_BATCH):
-        batch = to_read[start : start + _TRACE_SEARCH_CONFIRM_BATCH]
+    matched: list[str] = []
+    pending: list[str] = []
+    by_id: set[str] = set()
+
+    def confirm(batch: list[str]) -> None:
         traces, roots = _member_traces_and_roots(
             batch, project_id, include_unavailable=omega
         )
-        for tid, trace in traces.items():
+        for tid in batch:
+            trace = traces.get(tid)
+            if trace is None:
+                continue
             if tid in by_id:
-                matched.add(tid)
+                matched.append(tid)
                 continue
             text = _row_input_text(roots.get(tid), trace)
             served = strict_mode_value(text) if text else None
             if served and needle in str(served).lower():
-                matched.add(tid)
-    return [tid for tid in trace_ids if tid in matched]
+                matched.append(tid)
+
+    for start in range(0, len(trace_ids), _TRACE_SEARCH_PREFILTER_CHUNK):
+        chunk = trace_ids[start : start + _TRACE_SEARCH_PREFILTER_CHUNK]
+        chunk_by_id = {tid for tid in chunk if needle in tid.lower()}
+        by_id |= chunk_by_id
+        rest = [tid for tid in chunk if tid not in chunk_by_id]
+        candidates: set[str] = set()
+        if rest:
+            with get_reader() as reader:
+                candidates = {
+                    str(tid)
+                    for tid in reader.root_trace_ids_matching(
+                        rest, search, project_id=project_id
+                    )
+                }
+        pending.extend(tid for tid in chunk if tid in chunk_by_id or tid in candidates)
+        last_chunk = start + _TRACE_SEARCH_PREFILTER_CHUNK >= len(trace_ids)
+        # Leftover candidates wait for the next chunk's, so a rare needle
+        # still confirms in full batches.
+        while len(pending) >= _TRACE_SEARCH_CONFIRM_BATCH or (last_chunk and pending):
+            batch = pending[:_TRACE_SEARCH_CONFIRM_BATCH]
+            del pending[:_TRACE_SEARCH_CONFIRM_BATCH]
+            confirm(batch)
+            if len(matched) >= need and (pending or not last_chunk):
+                return matched, False
+    return matched, True
 
 
 def _fetch_trace_rows(
@@ -3999,14 +4023,16 @@ def _fetch_trace_rows(
     judge_q: Q | None = None,
     organization: Any = None,
     search: str = "",
-) -> tuple[list[TracesListRow], int]:
-    """Paginated list of traces in the cluster for the AG Grid.
+) -> tuple[list[TracesListRow], int, bool]:
+    """``(rows, total, total_exact)``: a page of the cluster's traces.
 
     Each row's input is served under the recording gate of the page's traces
     in ``organization`` (``_feed_recording_gate``): in strict mode, with no
     URL at all, where its trace is withheld or ``organization`` is ``None``.
     With ``search``, the page and ``total`` are those of the matching traces
-    (``_search_member_traces``) across every member.
+    (``_search_member_traces``) across every member; the search stops one
+    match past the page, and ``total`` is then a lower bound
+    (``total_exact`` is ``False``).
     """
     base = (
         _members_with_occurrence_time()
@@ -4015,6 +4041,7 @@ def _fetch_trace_rows(
         .order_by("-occurrence_at")
     )
     omega = _is_omega_group(cluster_id, project_id)
+    total_exact = True
     if not search:
         page_trace_ids, session_by_trace, total = _member_page_traces(
             base,
@@ -4026,8 +4053,12 @@ def _fetch_trace_rows(
         trace_ids, all_sessions, _ = _member_page_traces(
             base, omega=omega, project_id=project_id, units=slice(None)
         )
-        matches = _search_member_traces(
-            trace_ids, search, project_id=project_id, omega=omega
+        matches, total_exact = _search_member_traces(
+            trace_ids,
+            search,
+            project_id=project_id,
+            omega=omega,
+            need=offset + limit + 1,
         )
         total = len(matches)
         page_trace_ids = matches[offset : offset + limit]
@@ -4043,7 +4074,7 @@ def _fetch_trace_rows(
         judge_q=judge_q,
         organization=organization,
     )
-    return rows, total
+    return rows, total, total_exact
 
 
 def _build_trace_rows(
@@ -4135,7 +4166,7 @@ def get_traces_tab(
     aggregates = _fetch_traces_aggregates(
         cluster_id, project_id, score_q=score_q, session_q=rows_q
     )
-    rows, total = _fetch_trace_rows(
+    rows, total, total_exact = _fetch_trace_rows(
         cluster_id,
         project_id,
         limit=limit,
@@ -4145,7 +4176,9 @@ def get_traces_tab(
         organization=organization,
         search=search,
     )
-    return TracesTabResponse(aggregates=aggregates, traces=rows, total=total)
+    return TracesTabResponse(
+        aggregates=aggregates, traces=rows, total=total, total_exact=total_exact
+    )
 
 
 # ---------------------------------------------------------------------------

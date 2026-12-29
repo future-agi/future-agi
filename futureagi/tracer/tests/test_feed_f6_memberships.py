@@ -171,10 +171,10 @@ def test_f6_pages_distinct_traces_before_offset_and_keeps_missing_ch(omega_issue
         patch.object(feed, "_get_investigation_reports_batch", return_value={}),
         patch.object(feed, "_session_judges_batch", return_value={}),
     ):
-        first_page, total = feed._fetch_trace_rows(
+        first_page, total, _ = feed._fetch_trace_rows(
             cluster.cluster_id, project_id, limit=1, offset=0
         )
-        second_page, second_total = feed._fetch_trace_rows(
+        second_page, second_total, _ = feed._fetch_trace_rows(
             cluster.cluster_id, project_id, limit=1, offset=1
         )
 
@@ -475,7 +475,11 @@ def test_protected_empty_f6_issue_remains_readable_with_zero_members(omega_issue
     project_id = str(cluster.project_id)
     assert feed._base_qs([project_id]).filter(pk=cluster.pk).exists()
     assert feed._cluster_qs_for_access(cluster.cluster_id, [project_id]).exists()
-    assert feed._fetch_trace_rows(cluster.cluster_id, project_id, 10, 0) == ([], 0)
+    assert feed._fetch_trace_rows(cluster.cluster_id, project_id, 10, 0) == (
+        [],
+        0,
+        True,
+    )
 
 
 def _members_without_ch(trace_ids, *_args, **_kwargs):
@@ -527,13 +531,13 @@ def test_eval_traces_tab_pages_distinct_traces(observe_project, eval_no_clickhou
     )
 
     project_id = str(observe_project.id)
-    page0, total0 = feed._fetch_trace_rows(
+    page0, total0, _ = feed._fetch_trace_rows(
         cluster.cluster_id, project_id, limit=1, offset=0
     )
-    page1, total1 = feed._fetch_trace_rows(
+    page1, total1, _ = feed._fetch_trace_rows(
         cluster.cluster_id, project_id, limit=1, offset=1
     )
-    page2, total2 = feed._fetch_trace_rows(
+    page2, total2, _ = feed._fetch_trace_rows(
         cluster.cluster_id, project_id, limit=1, offset=2
     )
 
@@ -567,7 +571,7 @@ def test_eval_traces_tab_fills_the_page_when_traces_repeat(
             )
 
     project_id = str(observe_project.id)
-    page, total = feed._fetch_trace_rows(
+    page, total, _ = feed._fetch_trace_rows(
         cluster.cluster_id, project_id, limit=5, offset=0
     )
     assert total == 5
@@ -640,10 +644,10 @@ def test_eval_traces_tab_session_member_uses_its_latest_trace(
         "_session_rep_trace_map",
         return_value={str(session_id): str(rep_trace_id)},
     ):
-        page0, total0 = feed._fetch_trace_rows(
+        page0, total0, _ = feed._fetch_trace_rows(
             cluster.cluster_id, project_id, limit=1, offset=0
         )
-        page1, total1 = feed._fetch_trace_rows(
+        page1, total1, _ = feed._fetch_trace_rows(
             cluster.cluster_id, project_id, limit=1, offset=1
         )
 
@@ -734,12 +738,13 @@ def test_eval_traces_tab_search_pages_the_matches(observe_project, search_store)
         search_store.roots[str(tid)] = _root(tid, attrs={"input.value": text})
 
     project_id = str(observe_project.id)
-    first, total = feed._fetch_trace_rows(
+    first, total, first_exact = feed._fetch_trace_rows(
         cluster.cluster_id, project_id, limit=2, offset=0, search="REFUND"
     )
-    second, second_total = feed._fetch_trace_rows(
+    second, second_total, second_exact = feed._fetch_trace_rows(
         cluster.cluster_id, project_id, limit=2, offset=2, search="REFUND"
     )
+    assert first_exact and second_exact
 
     assert total == second_total == 3
     assert [row.id for row in first] == [str(trace_ids[0]), str(trace_ids[2])]
@@ -782,10 +787,10 @@ def test_eval_traces_tab_search_agrees_with_the_unsearched_list(
         search_store.roots[str(tid)] = _root(tid, **root)
 
     project_id = str(observe_project.id)
-    unsearched, _ = feed._fetch_trace_rows(
+    unsearched, _, _ = feed._fetch_trace_rows(
         cluster.cluster_id, project_id, limit=50, offset=0
     )
-    searched, total = feed._fetch_trace_rows(
+    searched, total, _ = feed._fetch_trace_rows(
         cluster.cluster_id, project_id, limit=50, offset=0, search="refund"
     )
 
@@ -821,13 +826,13 @@ def test_eval_traces_tab_search_matches_a_trace_id_fragment(
         search_store.roots[str(tid)] = _root(tid, attrs={"input.value": "billing"})
 
     project_id = str(observe_project.id)
-    rows, total = feed._fetch_trace_rows(
+    rows, total, _ = feed._fetch_trace_rows(
         cluster.cluster_id, project_id, limit=50, offset=0, search=str(wanted)[:13]
     )
     assert total == 1
     assert [row.id for row in rows] == [str(wanted)]
 
-    rows, total = feed._fetch_trace_rows(
+    rows, total, _ = feed._fetch_trace_rows(
         cluster.cluster_id, project_id, limit=50, offset=0, search=str(rootless)
     )
     assert (rows, total) == ([], 0)
@@ -838,14 +843,14 @@ def test_f6_search_matches_a_rootless_trace_by_id_only(omega_issue, search_store
     project_id = str(cluster.project_id)
     trace_id = str(report.trace_id)
 
-    rows, total = feed._fetch_trace_rows(
+    rows, total, _ = feed._fetch_trace_rows(
         cluster.cluster_id, project_id, limit=50, offset=0, search=trace_id[:8]
     )
     assert total == 1
     assert [row.id for row in rows] == [trace_id]
     assert rows[0].input is None
 
-    rows, total = feed._fetch_trace_rows(
+    rows, total, _ = feed._fetch_trace_rows(
         cluster.cluster_id, project_id, limit=50, offset=0, search="refund"
     )
     assert (rows, total) == ([], 0)
@@ -877,7 +882,7 @@ def test_eval_traces_tab_search_shows_a_session_by_its_latest_trace_once(
         "_session_rep_trace_map",
         return_value={str(session_id): str(rep_trace_id)},
     ):
-        rows, total = feed._fetch_trace_rows(
+        rows, total, _ = feed._fetch_trace_rows(
             cluster.cluster_id, project_id, limit=50, offset=0, search="refund"
         )
 

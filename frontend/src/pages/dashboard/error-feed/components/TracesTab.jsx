@@ -130,6 +130,8 @@ export default function TracesTab({ error }) {
     });
   }, [allRows, query, shared]);
   const total = data?.total ?? allRows.length;
+  // A broad search stops one match past the page: total is a lower bound.
+  const totalIsLowerBound = data?.total_exact === false;
 
   const openRow = useCallback((row) => {
     setDrawerTraceId(row.id);
@@ -195,7 +197,9 @@ export default function TracesTab({ error }) {
         >
           <Stack direction="row" alignItems="center" gap={1}>
             <Typography typography="s1" fontWeight={600} color="text.primary">
-              {total.toLocaleString()} {!shared && search ? "matching" : "linked"}{" "}
+              {total.toLocaleString()}
+              {totalIsLowerBound ? "+" : ""}{" "}
+              {!shared && search ? "matching" : "linked"}{" "}
               {total === 1 ? "trace" : "traces"}
             </Typography>
             {shared && query.trim() && (
@@ -408,6 +412,7 @@ export default function TracesTab({ error }) {
             page={page}
             pageSize={PAGE_SIZE}
             total={total}
+            totalIsLowerBound={totalIsLowerBound}
             onPageChange={setPage}
             pageSizeOptions={[PAGE_SIZE]}
             loading={pageLoading}

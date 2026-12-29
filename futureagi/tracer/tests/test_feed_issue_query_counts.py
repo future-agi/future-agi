@@ -77,15 +77,15 @@ def test_detail_reads_members_once_for_both_counts(issue, django_assert_num_quer
     reader.trace_session_ids_by_trace_ids.assert_called_once_with([trace], [project])
 
 
-def test_traces_search_reads_are_bounded_by_chunks_and_batches(issue):
-    """A search every one of 2,500 members matches: one id-only prefilter
-    statement per 1,000 members, one lean root read per 200 candidates plus
-    the page's own two, and one recording gate, the page's."""
-    members = 2_500
-    trace_ids = [str(uuid4()) for _ in range(members)]
+def _search_2500_members(issue, *, offset, prefilter_hits):
+    """Search ``refund`` across 2,500 members whose roots all say "a refund
+    request"; the ClickHouse prefilter keeps the members ``prefilter_hits``
+    picks. Returns the result, the reader, the gate and the project."""
+    trace_ids = [str(uuid4()) for _ in range(2_500)]
     ErrorClusterTraces.objects.bulk_create(
         [ErrorClusterTraces(cluster=issue, trace_id=tid) for tid in trace_ids]
     )
+    kept = {tid for index, tid in enumerate(trace_ids) if prefilter_hits(index)}
     project = str(issue.project_id)
 
     def roots(ids, **_kwargs):
@@ -111,21 +111,59 @@ def test_traces_search_reads_are_bounded_by_chunks_and_batches(issue):
         patch.object(feed, "_session_judges_batch", return_value={}),
     ):
         reader = get_reader.return_value.__enter__.return_value
-        reader.root_trace_ids_matching.side_effect = lambda ids, needle, project_id: (
-            list(ids)
-        )
+        reader.root_trace_ids_matching.side_effect = lambda ids, needle, project_id: [
+            tid for tid in ids if tid in kept
+        ]
         reader.roots_by_trace_ids.side_effect = roots
-        rows, total = feed._fetch_trace_rows(
-            issue.cluster_id, project, limit=50, offset=0, search="refund"
+        result = feed._fetch_trace_rows(
+            issue.cluster_id, project, limit=50, offset=offset, search="refund"
         )
+    return result, reader, gate, project
 
-    assert total == members
+
+@pytest.mark.parametrize(
+    ("offset", "confirm_reads", "total"),
+    [
+        # One match past the page: the first 200 candidates are enough.
+        (0, 1, 200),
+        # A deeper page needs 351 matches: two batches of 200.
+        (300, 2, 400),
+    ],
+)
+def test_traces_search_stops_one_match_past_the_page(
+    issue, offset, confirm_reads, total
+):
+    """A search every one of 2,500 members matches reads only the first
+    1,000-member prefilter and the 200-root batches that reach one match
+    past the page, plus the page's own two root reads; ``total`` is then a
+    lower bound past the page, so a next page is offered."""
+    (rows, found, exact), reader, gate, project = _search_2500_members(
+        issue, offset=offset, prefilter_hits=lambda _index: True
+    )
+
+    assert (found, exact) == (total, False)
+    assert found > offset + 50
     assert len(rows) == 50
     prefilter = reader.root_trace_ids_matching.call_args_list
-    assert [len(call.args[0]) for call in prefilter] == [1000, 1000, 500]
+    assert [len(call.args[0]) for call in prefilter] == [1000]
     assert {call.kwargs["project_id"] for call in prefilter} == {project}
-    # 13 confirmation reads of at most 200 roots, then the page's two.
-    assert reader.roots_by_trace_ids.call_count == 13 + 2
+    assert reader.roots_by_trace_ids.call_count == confirm_reads + 2
+    gate.assert_called_once()
+
+
+def test_traces_search_with_few_matches_counts_them_exactly(issue):
+    """A needle five of 2,500 members match walks every member: one
+    prefilter per 1,000, the candidates confirmed together in one root read
+    plus the page's two, and an exact ``total``."""
+    (rows, found, exact), reader, gate, _project = _search_2500_members(
+        issue, offset=0, prefilter_hits=lambda index: index % 500 == 0
+    )
+
+    assert (found, exact) == (5, True)
+    assert len(rows) == 5
+    prefilter = reader.root_trace_ids_matching.call_args_list
+    assert [len(call.args[0]) for call in prefilter] == [1000, 1000, 500]
+    assert reader.roots_by_trace_ids.call_count == 1 + 2
     gate.assert_called_once()
 
 
