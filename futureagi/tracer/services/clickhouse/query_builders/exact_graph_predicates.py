@@ -87,6 +87,31 @@ class ExactGraphRowPredicatePlan:
     root_contribution: bool = False
 
 
+def match_condition_terms(
+    groups: tuple[tuple[tuple[int, bool], ...], ...],
+    column_prefix: str,
+) -> tuple[str, ...]:
+    """Render ``match_condition_groups`` as one SQL term per AND group.
+
+    A singleton group is ``<prefix><i> = 0|1``; a larger group is the
+    parenthesised OR of its conditions.
+    """
+
+    return tuple(
+        (
+            f"{column_prefix}{group[0][0]} = {1 if group[0][1] else 0}"
+            if len(group) == 1
+            else "("
+            + " OR ".join(
+                f"{column_prefix}{index} = {1 if required else 0}"
+                for index, required in group
+            )
+            + ")"
+        )
+        for group in groups
+    )
+
+
 def _filter_parts(item: dict[str, Any]) -> tuple[str, str, dict[str, Any]]:
     if not isinstance(item, dict):
         raise UnsupportedFilterShapeError("filter must be an object")
@@ -976,4 +1001,8 @@ def compile_exact_graph_row_predicates(
     )
 
 
-__all__ = ["ExactGraphRowPredicatePlan", "compile_exact_graph_row_predicates"]
+__all__ = [
+    "ExactGraphRowPredicatePlan",
+    "compile_exact_graph_row_predicates",
+    "match_condition_terms",
+]

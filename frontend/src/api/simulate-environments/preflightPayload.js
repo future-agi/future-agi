@@ -1,4 +1,5 @@
-import { parseGitHubInput, parseEgressDomains } from "src/pages/dashboard/harness/requestMapper";
+import { parseEgressDomains } from "src/api/simulate-environments/egressDomains";
+import { parseGitHubInput } from "src/utils/githubRepository";
 
 /**
  * Maps a redacted Phase-1 source draft to a schema-valid `HarnessPreflight`

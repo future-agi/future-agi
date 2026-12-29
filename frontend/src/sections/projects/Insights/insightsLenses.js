@@ -82,8 +82,7 @@ export const stageIndex = (stage) =>
     STAGES.findIndex((s) => s.key === stage),
   );
 
-export const isRunActive = (status) =>
-  status === "pending" || status === "running";
+export { isRunActive } from "src/api/project/insightReports";
 
 // Outcome values the extractor writes, in reading order.
 export const OUTCOMES = [

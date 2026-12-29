@@ -15,6 +15,10 @@ from collections.abc import Iterable, Mapping
 from copy import deepcopy
 from typing import Any
 
+from tracer.services.clickhouse.query_builders.eval_status import (
+    NON_TERMINAL_STATUS_RANK,
+)
+
 _NON_COMPLETED_STATUSES = frozenset({"pending", "running", "skipped", "errored"})
 
 
@@ -80,6 +84,47 @@ def select_latest_completed(
     """Select the newest completed, non-error row by time then stable log id."""
 
     return _latest(row for row in rows if _is_completed(row))
+
+
+def select_display_row(
+    rows: Iterable[Mapping[str, Any]],
+) -> Mapping[str, Any] | None:
+    """Row shown for one eval: newest completed, else newest errored, else
+    highest-ranked non-terminal (skipped > running > pending), newest within a
+    rank."""
+
+    materialized = list(rows)
+    return (
+        select_latest_completed(materialized)
+        or _latest(row for row in materialized if _is_error(row))
+        or (
+            max(
+                materialized,
+                key=lambda row: (
+                    NON_TERMINAL_STATUS_RANK.get(_row_status(row), 0),
+                    _created_at_key(row),
+                    _stable_log_id(row),
+                ),
+            )
+            if materialized
+            else None
+        )
+    )
+
+
+def latest_row_per_eval(
+    rows: Iterable[Mapping[str, Any]],
+) -> list[Mapping[str, Any]]:
+    """One display row per (span, config, target_type), in first-seen order."""
+
+    groups: dict[tuple[str, str, str], list[Mapping[str, Any]]] = defaultdict(list)
+    for row in rows:
+        span_id = str(row.get("span_id") or row.get("observation_span_id") or "")
+        config_id = str(row.get("eval_config_id") or row.get("config_id") or "")
+        groups[(span_id, config_id, str(row.get("target_type") or ""))].append(row)
+    return [
+        display for group in groups.values() if (display := select_display_row(group))
+    ]
 
 
 def normalize_verdict(value: Any) -> str | None:
@@ -325,13 +370,9 @@ def _eval_projection(
     for span_id, span_fallback_rows in fallback_by_span.items():
         if not span_id or span_id in selected_span_ids:
             continue
-        latest_error = _latest(row for row in span_fallback_rows if _is_error(row))
-        if latest_error is not None:
-            span_rows.append(_span_row(latest_error, output_type, error=True))
-            continue
-        latest_lifecycle = _latest(span_fallback_rows)
-        if latest_lifecycle is not None:
-            span_rows.append(_span_row(latest_lifecycle, output_type))
+        display = select_display_row(span_fallback_rows)
+        if display is not None:
+            span_rows.append(_span_row(display, output_type, error=_is_error(display)))
 
     observed = [
         label

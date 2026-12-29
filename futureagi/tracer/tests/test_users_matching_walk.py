@@ -37,7 +37,7 @@ from tracer.services.clickhouse.v2.query_builders.user_list import (
     UserListQueryBuilderV2,
 )
 from tracer.services.users_list_manager import UsersListManager
-from tracer.tests._users_seeded_remap import base_ref_sql
+from tracer.tests._users_seeded_remap import base_ref_sql, without_nullable_hash
 
 pytestmark = pytest.mark.unit
 
@@ -3695,10 +3695,11 @@ def test_seeded_and_unfiltered_candidate_statements_are_byte_identical_to_the_pi
         limit=26, window_start=WINDOW_START, window_end=WINDOW_END
     )
     # The seeded-map optimization changed exactly its two edits (seed CTE plus seeded map, and
-    # the FINAL pin) since the pin: revert them byte for byte and the rest of
-    # the statement still hashes to the reviewed digest.
+    # the FINAL pin) since the pin, and base_rows now reads an empty hash as
+    # NULL: revert those byte for byte and the rest of the statement still
+    # hashes to the reviewed digest.
     assert "eu_remap_seed AS (" in sql
-    base = base_ref_sql(sql)
+    base = without_nullable_hash(base_ref_sql(sql))
     digest = hashlib.sha256(base.strip().rstrip(";").encode()).hexdigest()
     head = hashlib.sha256(sql.strip().rstrip(";").encode()).hexdigest()
     assert digest == UNFILTERED_PAGE_DIGEST, f"reverted {digest}, head {head}"

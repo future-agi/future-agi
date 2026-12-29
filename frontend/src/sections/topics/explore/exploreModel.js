@@ -164,7 +164,8 @@ function stepTone(item, step, { hib, mode }) {
 
 /**
  * The columns of the "What moved" waterfall, from the server's items and
- * extra: the start anchor, one step per named topic, one for Others (it
+ * extra: the start anchor, one step per named topic or the No problem found
+ * pool (it has no topic, so no key of its own: "np"), one for Others (it
  * already holds every folded topic, so those never get a column of their
  * own), then the end anchor when the server sends one (pull mode has none).
  * Each column runs `from` one level `to` the next, in the step unit, and
@@ -233,11 +234,12 @@ export function waterfall(items, extra = {}, { expand = false } = {}) {
   for (const item of list) {
     const others = item.kind === "others";
     // The anchors and every folded topic have no column of their own.
-    if (!others && (!item.topic_id || folded.has(item.topic_id))) continue;
+    if (!others && (item.kind !== "topic" || folded.has(item.topic_id)))
+      continue;
     const step = Number(item.value);
     if (!Number.isFinite(step)) continue;
     if (!others) {
-      push(item, step, "step", item.topic_id, item.name);
+      push(item, step, "step", item.topic_id ?? "np", item.name);
       continue;
     }
     for (const child of opened)
@@ -297,6 +299,27 @@ const labelDay = new Intl.DateTimeFormat("en-US", {
 });
 export const shortDay = (day) =>
   Number.isFinite(Date.parse(day)) ? labelDay.format(new Date(day)) : "–";
+/**
+ * The days of a window, first to last: "Dec 22 – Dec 23", or "Dec 23" for one.
+ * A window ends where its `end` begins, so at midnight the day before is its
+ * last.
+ */
+export function windowDays(start, end) {
+  const last = new Date(Date.parse(end) - 1);
+  const [from, to] = [shortDay(start), shortDay(last)];
+  return from === to ? from : `${from} – ${to}`;
+}
+/**
+ * The days a chart draws, first to last: "Dec 15 to 26", "Nov 28 to Dec 11".
+ * A daily chart's days are its own whatever the time range, so its caption
+ * names them.
+ */
+export function drawnDays(first, last) {
+  const [from, to] = [shortDay(first), shortDay(last)];
+  if (from === to) return from;
+  const [month, day] = to.split(" ");
+  return `${from} to ${from.startsWith(`${month} `) ? day : to}`;
+}
 
 const dateOf = (row) => row.time?.slice(0, 10);
 const DAY = 86400000;

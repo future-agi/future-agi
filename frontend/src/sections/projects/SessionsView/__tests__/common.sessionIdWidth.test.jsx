@@ -19,6 +19,16 @@ describe("getSessionListColumnDef session_id width", () => {
     expect(def.width).toBeGreaterThanOrEqual(FULL_ID_WIDTH);
   });
 
+  // Measured in the browser: the icon, the menu button and the paddings of a
+  // header take 89px, and "Total Traces", the longest name, 63px.
+  it.each(["duration", "total_cost", "total_tokens", "total_traces_count"])(
+    "gives %s room for its whole name",
+    (id) => {
+      const def = getSessionListColumnDef({ id, name: id, isVisible: true });
+      expect(def.width).toBeGreaterThanOrEqual(89 + 63);
+    },
+  );
+
   it("keeps the other session columns at their existing width", () => {
     const def = getSessionListColumnDef({
       id: "first_message",

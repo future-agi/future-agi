@@ -202,7 +202,7 @@ export function alertsText(alerts, many) {
     );
   if (on("volume_jump"))
     parts.push(
-      `a topic grows more than ${Math.round(kinds.volume_jump.threshold ?? 0)}% in a day`,
+      `${many} grow more than ${Math.round(kinds.volume_jump.threshold ?? 0)}% in a day`,
     );
   if (!parts.length)
     return `No Topics alerts are on. Turn them on in Settings to hear when your ${many} change.`;

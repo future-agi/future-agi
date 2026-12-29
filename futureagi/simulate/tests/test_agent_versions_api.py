@@ -18,6 +18,7 @@ from simulate.models import (
 from simulate.models.agent_definition import ProviderCredentials
 from simulate.services.agent_versions import (
     credentials_version,
+    discard_version,
     manual_version,
     set_production,
     upload_version,
@@ -276,6 +277,20 @@ def test_discard_refuses_production_and_retry_requeues_a_check(
         for row in auth_client.get(f"{AGENTS}{agent.id}/versions/").json()["results"]
     }
     assert rows[draft_id]["preflight_status"] == "discarded"
+
+
+def test_agents_page_discard_has_no_environment_context(auth_client, agent, production):
+    with patch(
+        "simulate.services.harness_agent_changes.github_head",
+        return_value=HeadResult("ok", "b" * 40),
+    ):
+        draft_id = _change(auth_client, agent, kind="sync").json()["version"]["id"]
+    draft = AgentVersion.objects.get(id=draft_id)
+
+    with patch("simulate.services.agent_versions.discard_agent_version") as discard:
+        discard_version(draft)
+
+    discard.assert_called_once_with(draft, by_environment=None)
 
 
 def test_an_environment_can_pin_to_a_version_and_follow_production_again(

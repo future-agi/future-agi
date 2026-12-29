@@ -14,6 +14,7 @@ import pytest
 from tracer.services.clickhouse.query_builders.agent_graph import AgentGraphQueryBuilder
 from tracer.services.clickhouse.query_builders.exact_graph_predicates import (
     compile_exact_graph_row_predicates,
+    match_condition_terms,
 )
 from tracer.services.clickhouse.query_builders.time_series import (
     TimeSeriesQueryBuilder,
@@ -329,6 +330,19 @@ def test_agent_graph_uses_the_same_missing_label_or_contract():
 
 
 @pytest.mark.unit
+def test_match_condition_terms_render_one_term_per_and_group():
+    groups = (((0, True),), ((1, False),), ((2, False), (3, True)))
+
+    assert match_condition_terms(groups, "graph_row_match_") == (
+        "graph_row_match_0 = 1",
+        "graph_row_match_1 = 0",
+        "(graph_row_match_2 = 0 OR graph_row_match_3 = 1)",
+    )
+    assert match_condition_terms(groups[:1], "graph_match_") == ("graph_match_0 = 1",)
+    assert match_condition_terms((), "graph_match_") == ()
+
+
+@pytest.mark.unit
 @pytest.mark.parametrize("observe_type", ["trace", "span"])
 def test_score_identity_prefers_the_view_authoritative_key(observe_type):
     plan = compile_exact_graph_row_predicates(
@@ -548,6 +562,41 @@ def test_datetime_complements_are_contribution_predicates_not_trace_flags(
         "graph_datetime_0_start",
         "graph_datetime_0_end",
     }
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("observe_type", "bars"),
+    [
+        (
+            "trace",
+            "uniqExactIf(trace_id, (parent_span_id IS NULL OR parent_span_id = ''))",
+        ),
+        ("span", "count()"),
+    ],
+)
+def test_left_out_dates_keep_what_the_bars_of_a_graph_count(observe_type, bars):
+    left_out = {
+        "column_id": "start_time",
+        "filter_config": {
+            "col_type": "SYSTEM_METRIC",
+            "filter_type": "datetime",
+            "filter_op": "not_between",
+            "filter_value": ["2026-01-10T00:00:00Z", "2026-01-12T00:00:00Z"],
+        },
+    }
+    query, _params = TimeSeriesQueryBuilder(
+        project_id=PROJECT_ID,
+        filters=[_time_filter(), left_out],
+        interval="day",
+        exact_snapshot=True,
+        observe_type=observe_type,
+        start_date=START,
+        end_date=END,
+    ).build()
+
+    assert "graph_contribution_match_0 = 1" in query
+    assert f"{bars} AS traffic_count" in query
 
 
 @pytest.mark.unit
