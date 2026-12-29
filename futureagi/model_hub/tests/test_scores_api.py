@@ -3462,6 +3462,60 @@ class TestScoreValueRules:
         sibling.refresh_from_db()
         assert sibling.status == QueueItemStatus.COMPLETED.value
 
+    @pytest.mark.parametrize("route", ["bulk", "delete"])
+    def test_clearing_required_label_keeps_requested_changes(
+        self,
+        auth_client,
+        organization,
+        workspace,
+        observation_span,
+        star_label,
+        django_capture_on_commit_callbacks,
+        route,
+    ):
+        queue = AnnotationQueue.objects.create(
+            name="Review Queue",
+            organization=organization,
+            workspace=workspace,
+            status=AnnotationQueueStatusChoices.ACTIVE.value,
+            requires_review=True,
+        )
+        AnnotationQueueLabel.objects.create(
+            queue=queue, label=star_label, required=True
+        )
+        item = QueueItem.objects.create(
+            queue=queue,
+            source_type=QueueItemSourceType.OBSERVATION_SPAN.value,
+            observation_span=observation_span,
+            organization=organization,
+            status=QueueItemStatus.PENDING.value,
+        )
+        _bulk(
+            auth_client,
+            observation_span,
+            [{"label_id": str(star_label.id), "value": {"rating": 4}}],
+            queue_item_id=str(item.id),
+        )
+        QueueItem.objects.filter(pk=item.pk).update(
+            status=QueueItemStatus.IN_PROGRESS.value,
+            review_status="rejected",
+        )
+
+        if route == "bulk":
+            resp = _bulk(
+                auth_client,
+                observation_span,
+                [{"label_id": str(star_label.id), "value": {"rating": 0}}],
+                queue_item_id=str(item.id),
+            )
+        else:
+            score = Score.objects.get(label=star_label, queue_item=item)
+            with django_capture_on_commit_callbacks(execute=True):
+                resp = auth_client.delete(f"{SCORE_URL}{score.id}/")
+        assert resp.status_code == status.HTTP_200_OK, resp.data
+        item.refresh_from_db()
+        assert item.review_status == "rejected"
+
     @pytest.mark.parametrize(
         "value",
         [{"rating": 0}, {"rating": 9}, {"rating": 2.5}],

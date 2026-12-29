@@ -530,24 +530,24 @@ def _settle_queue_item(queue_item_id):
         return
     if is_answered and _item_has_required_label_coverage(item):
         return
+    # What was up for review, or reviewed, is not there any more; a reviewer's
+    # request for changes still stands.
+    clears_review = (
+        item.status == QueueItemStatus.COMPLETED.value
+        or item.review_status == "pending_review"
+    )
     item.status = (
         QueueItemStatus.IN_PROGRESS.value
         if is_answered
         else QueueItemStatus.PENDING.value
     )
-    # What was up for review, or reviewed, is not there any more.
-    item.review_status = None
-    item.reviewed_by = None
-    item.reviewed_at = None
-    item.save(
-        update_fields=[
-            "status",
-            "review_status",
-            "reviewed_by",
-            "reviewed_at",
-            "updated_at",
-        ]
-    )
+    update_fields = ["status", "updated_at"]
+    if clears_review:
+        item.review_status = None
+        item.reviewed_by = None
+        item.reviewed_at = None
+        update_fields += ["review_status", "reviewed_by", "reviewed_at"]
+    item.save(update_fields=update_fields)
 
 
 def _auto_create_queue_items_for_default_queues(
