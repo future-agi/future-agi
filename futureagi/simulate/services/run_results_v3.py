@@ -458,7 +458,7 @@ def _persona_details(value: Any) -> dict[str, Any] | None:
 
 
 def _attach_harness_attempt_numbers(
-    calls: list[CallExecution],
+    calls: Sequence[CallExecution],
     executions: Sequence[HostedHarnessExecution],
 ) -> None:
     if not executions:
@@ -510,7 +510,7 @@ def _attach_harness_attempt_numbers(
 
 
 def _harness_scenarios(
-    calls: list[CallExecution],
+    calls: Sequence[CallExecution],
 ) -> dict[str, HostedHarnessScenario]:
     call_ids = [call.id for call in calls]
     if not call_ids:
@@ -576,7 +576,7 @@ def call_scenario_name(
     )
 
 
-def call_scenario_names(calls: list[CallExecution]) -> dict[str, str]:
+def call_scenario_names(calls: Sequence[CallExecution]) -> dict[str, str]:
     harness_scenarios = _harness_scenarios(calls)
     return {
         str(call.id): call_scenario_name(call, harness_scenarios.get(str(call.id)))
