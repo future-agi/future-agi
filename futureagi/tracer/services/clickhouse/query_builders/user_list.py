@@ -2934,8 +2934,7 @@ class UserListQueryBuilder(BaseQueryBuilder):
                     )
                 if "num_active_days" in span_fields:
                     trace_projections.append(
-                        "uniqExactState(toDate(latest_start_time)) "
-                        "AS trace_active_days"
+                        "uniqExactState(toDate(latest_start_time)) AS trace_active_days"
                     )
                     outer_projections.append(
                         "uniqExactMerge(trace_active_days) AS num_active_days"

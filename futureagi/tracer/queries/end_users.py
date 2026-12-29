@@ -439,7 +439,8 @@ def _row_for_end_user(end_user: EndUser, metrics_by_user: dict[str, dict[str, An
         if bounds["start"] and bounds["end"] and bounds["end"] >= bounds["start"]
     ]
     root_latencies = [
-        latency for _order_key, latency in metrics.get("trace_root_latencies", {}).values()
+        latency
+        for _order_key, latency in metrics.get("trace_root_latencies", {}).values()
     ]
     return {
         "user_id": end_user.user_id,

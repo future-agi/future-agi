@@ -49,9 +49,7 @@ def test_requested_page_metric_query_computes_per_trace_root_latency_without_rou
         "num_traces_with_errors",
     )
     assert "argMax(tuple(latency_ms), _version).1 AS latest_latency_ms" in sql
-    assert (
-        "argMax(tuple(parent_span_id), _version).1 AS latest_parent_span_id" in sql
-    )
+    assert "argMax(tuple(parent_span_id), _version).1 AS latest_parent_span_id" in sql
     assert "ifNull(latest_parent_span_id, '') = ''" in sql
     assert "GROUP BY end_user_id, trace_id" in sql
     assert "avgIf(trace_latency, isNotNull(trace_latency)) AS avg_trace_latency" in sql
@@ -67,8 +65,7 @@ def test_page_metrics_and_candidate_first_compute_per_trace_root_latency():
     combined_sql, _ = builder.build()
     for sql in (page_sql, combined_sql):
         assert (
-            "argMax(tuple(parent_span_id), _version).1 AS latest_parent_span_id"
-            in sql
+            "argMax(tuple(parent_span_id), _version).1 AS latest_parent_span_id" in sql
         )
         assert "GROUP BY end_user_id, trace_id" in sql
         assert "ifNull(parent_span_id, '') = ''" in sql
@@ -257,7 +254,7 @@ def test_pg_fallback_averages_canonical_root_trace_latency():
 
 @pytest.mark.unit
 @pytest.mark.integration
-def test_users_avg_trace_latency_uses_root_spans_across_all_ch_paths(users_engine):
+def test_users_avg_trace_latency_uses_root_spans_across_all_ch_paths(users_engine):  # noqa: F811
     execute, insert = users_engine
     execute("ALTER TABLE spans ADD COLUMN trace_session_id Nullable(UUID)")
     execute("""CREATE TABLE trace_session_id_remap (
@@ -513,8 +510,7 @@ def test_users_avg_trace_latency_uses_root_spans_across_all_ch_paths(users_engin
         all_snapshot_users=True,
     )
     aggregate_metrics = {
-        str(row["end_user_id"]): row
-        for row in execute(aggregate_sql, aggregate_params)
+        str(row["end_user_id"]): row for row in execute(aggregate_sql, aggregate_params)
     }
     assert aggregate_metrics[uid(10)]["avg_trace_latency"] == pytest.approx(1625.0)
     assert aggregate_metrics[uid(10)]["num_active_days"] == 2
