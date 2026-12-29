@@ -7295,6 +7295,25 @@ class RunTestExecutionsView(APIView):
             )
 
 
+def _export_scenario_names(call_executions: list[Any]) -> dict[str, str]:
+    """Resolve per-call scenario names for CSV export without querying non-ORM stand-ins."""
+    real_calls = [call for call in call_executions if isinstance(call, CallExecution)]
+    if not real_calls:
+        return {}
+    from simulate.services.run_results_v3 import (
+        call_scenario_sources,
+        row_level_columns,
+    )
+
+    harness_scenarios, dimensions = call_scenario_sources(real_calls)
+    return {
+        str(call.id): str(
+            row_level_columns(call, harness_scenarios, dimensions)["scenario"]
+        )
+        for call in real_calls
+    }
+
+
 _escape_csv_cell = escape_csv_cell
 
 
@@ -7423,7 +7442,8 @@ class CSVExportView(APIView):
 
             # Stable creation-time ordering so eval-only reruns that advance
             # updated_at do not omit or duplicate calls across paginated reads.
-            call_executions = call_executions.order_by("-created_at", "-id")
+            call_executions = list(call_executions.order_by("-created_at", "-id"))
+            scenario_names = _export_scenario_names(call_executions)
 
             run_test_for_evals = (
                 run_test if export_type == "runtest" else test_execution.run_test
@@ -7524,7 +7544,9 @@ class CSVExportView(APIView):
                     "Call Type": call_type,
                     "Status": call_execution.status,
                     "Duration": duration or "",
-                    "Scenario": call_execution.scenario.name,
+                    "Scenario": scenario_names.get(
+                        str(call_execution.id), call_execution.scenario.name
+                    ),
                     "Overall Score": call_execution.overall_score or "",
                     "Response Time": response_time or "",
                     "Audio URL": (

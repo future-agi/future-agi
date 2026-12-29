@@ -63,7 +63,6 @@ from simulate.services.hosted_harness_ingestion import (
     sub_goal_result,
     withheld_sub_goals,
 )
-from simulate.services.live_view_flag import live_view_enabled
 from simulate.services.run_results_v3_expressions import NUMERIC_JSON_PATTERN
 from simulate.services.run_results_v3_scoring import (
     CANCELLED_CALL_STATUSES,
@@ -528,30 +527,18 @@ def _harness_scenarios(
     if hasattr(executions_qs, "annotate"):
         executions_qs = executions_qs.annotate(
             job_attempt_number=F("job__current_attempt_number"),
-            job_organization_id=F("job__organization_id"),
         )
     executions = list(executions_qs)
-    org_ids_by_call: dict[str, Any] = {}
     for execution in executions:
         call_key = str(execution.call_execution_id)
-        job_org_id = getattr(execution, "job_organization_id", None)
-        execution.source_scenario._job_organization_id = job_org_id  # type: ignore[attr-defined]
         scenarios[call_key] = execution.source_scenario
-        org_ids_by_call[call_key] = job_org_id
     _attach_harness_attempt_numbers(calls, executions)
     scenario_qs = HostedHarnessScenario.all_objects.filter(
         call_execution_id__in=call_ids
     )
-    if hasattr(scenario_qs, "annotate"):
-        scenario_qs = scenario_qs.annotate(
-            job_organization_id=F("job__organization_id")
-        )
     for scenario in scenario_qs.order_by():
         call_key = str(scenario.call_execution_id)
-        job_org_id = getattr(scenario, "job_organization_id", None)
-        scenario._job_organization_id = job_org_id  # type: ignore[attr-defined]
         scenarios.setdefault(call_key, scenario)
-        org_ids_by_call.setdefault(call_key, job_org_id)
     # A pinned run shows its suite version's content, as its grouping does.
     keys = {}
     for call in calls:
@@ -561,17 +548,11 @@ def _harness_scenarios(
     pinned = pinned_scenarios(
         calls, {call.id: scenarios.get(str(call.id)) for call in calls}, keys
     )
-    resolved: dict[str, HostedHarnessScenario] = {}
-    for call_id, pinned_scenario in pinned.items():
-        if pinned_scenario is not None:
-            call_key = str(call_id)
-            if (
-                getattr(pinned_scenario, "_job_organization_id", None) is None
-                and call_key in org_ids_by_call
-            ):
-                pinned_scenario._job_organization_id = org_ids_by_call[call_key]  # type: ignore[attr-defined]
-            resolved[call_key] = pinned_scenario
-    return resolved
+    return {
+        str(call_id): pinned_scenario
+        for call_id, pinned_scenario in pinned.items()
+        if pinned_scenario is not None
+    }
 
 
 ROW_DIMENSION_COLUMNS = (
@@ -737,18 +718,19 @@ def _shared_columns(call: CallExecution, sources: _RowSources) -> dict[str, Any]
         )
     harness_scenario = getattr(sources, "harness_scenario", None)
     scenario_name = call.scenario.name
-    if harness_scenario is not None and live_view_enabled(
-        org=getattr(harness_scenario, "_job_organization_id", None)
-    ):
+    if harness_scenario is not None:
         suite_doc = getattr(harness_scenario, "_suite_doc", None) or row_data or None
         scenario_name = resolve_call_scenario_name(
-            source_scenario_name=harness_scenario.name or None,
+            source_scenario_name=getattr(harness_scenario, "name", None) or None,
             call_scenario_name=call.scenario.name,
-            call_scenario_type=call.scenario.scenario_type,
-            call_scenario_dataset_id=call.scenario.dataset_id,
+            call_scenario_type=getattr(call.scenario, "scenario_type", None),
+            call_scenario_dataset_id=(
+                getattr(call.scenario, "dataset_id", None)
+                or getattr(harness_scenario, "dataset_row_id", None)
+            ),
             has_harness_source=True,
             scenario_key=(
-                harness_scenario.scenario_key
+                getattr(harness_scenario, "scenario_key", None)
                 or str(metadata.get("harness_scenario_key") or "")
             ),
             suite_doc=suite_doc,

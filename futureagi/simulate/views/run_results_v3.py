@@ -1772,6 +1772,11 @@ def build_call_execution_detail(
     # ``added``: the fields the detail builds beyond the serializer's own.
     data.update(
         added := {
+            **(
+                {"scenario": normalized["scenario"]}
+                if data.get("scenario") is not None and "scenario" in normalized
+                else {}
+            ),
             "goal": normalized["goal"],
             "scenario_details": normalized["scenario_details"],
             "ideal_outcome": normalized["ideal_outcome"],
@@ -2246,7 +2251,9 @@ def _call_detail_etag(call: CallExecution, *, workspace: Any = None) -> str:
         ),
         "scenario": _obj_stamp(scenario, "name", "description"),
         "source_scenario": _obj_stamp(source_scenario, "name", "persona"),
-        "hosted_registration": _obj_stamp(getattr(call, "hosted_registration", None)),
+        "hosted_registration": _obj_stamp(
+            getattr(call, "hosted_registration", None), "name"
+        ),
         "scenario_graph": _scenario_graph_stamp(scenario_id),
         "eval_configs": _eval_configs_stamp(run_test_id),
         "earlier_attempts": _earlier_attempts_stamp(call),

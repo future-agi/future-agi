@@ -287,7 +287,7 @@ def facets_cache_spec(
 
 # Compare's facts derive from a run's whole-run rows and hold the stamp those
 # rows were cached with; rows cached again under a new stamp drop them.
-COMPARE_FACTS_SHAPE = "compare-facts:v8"
+COMPARE_FACTS_SHAPE = "compare-facts:v9"
 
 
 def _score_expressions(
