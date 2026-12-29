@@ -1,6 +1,6 @@
 /**
- * Usage time-series chart — daily usage for a selected dimension.
- * Uses ApexCharts area chart with free tier threshold line.
+ * Usage time-series chart — usage for a selected dimension, by day, or by month
+ * over a range. Free allowances are monthly, so no line is drawn for them.
  */
 
 import { useMemo } from "react";
@@ -18,7 +18,6 @@ UsageChart.propTypes = {
   dimension: PropTypes.string.isRequired,
   period: PropTypes.string,
   periodEnd: PropTypes.string,
-  freeAllowance: PropTypes.number,
   displayUnit: PropTypes.string,
 };
 
@@ -26,7 +25,6 @@ export default function UsageChart({
   dimension,
   period,
   periodEnd,
-  freeAllowance,
   displayUnit,
 }) {
   const theme = useTheme();
@@ -133,20 +131,8 @@ export default function UsageChart({
             `${val?.toLocaleString()} ${formatUsageUnit(displayUnit, val)}`,
         },
       },
-      annotations:
-        freeAllowance > 0
-          ? {
-              yaxis: [
-                {
-                  y: freeAllowance,
-                  borderColor: theme.palette.warning.main,
-                  strokeDashArray: 4,
-                },
-              ],
-            }
-          : {},
     }),
-    [theme, freeAllowance, displayUnit, yAxisFormatter],
+    [theme, displayUnit, yAxisFormatter],
   );
   const chartSeries = useMemo(
     () => [
@@ -223,24 +209,9 @@ export default function UsageChart({
             }}
           />
           <Typography variant="caption" color="text.secondary">
-            Daily usage
+            {periodEnd ? "Usage" : "Daily usage"}
           </Typography>
         </Stack>
-        {freeAllowance > 0 && (
-          <Stack direction="row" spacing={0.75} alignItems="center">
-            <Box
-              sx={{
-                width: 18,
-                height: 0,
-                borderTop: `2px dashed ${theme.palette.warning.main}`,
-              }}
-            />
-            <Typography variant="caption" color="text.secondary">
-              Free tier ({freeAllowance.toLocaleString()}{" "}
-              {formatUsageUnit(displayUnit, freeAllowance)})
-            </Typography>
-          </Stack>
-        )}
       </Stack>
     </Box>
   );

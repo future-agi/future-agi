@@ -230,6 +230,20 @@ const TOTAL_SPEND_PAUSE = "pause-total_spend";
 const TOTAL_SPEND_COUNTS =
   "Total spend is this billing period's usage charges so far, Credits usage included: the same figure as Usage charges for this month on the Usage & Billing page. Your platform fee and AI Gateway model spend paid with AI Gateway credits are not part of it; limit AI Gateway model spend in AI Gateway → Budgets.";
 
+// The spend limit is stored as budgets that are found by these names. Under
+// another name it would go on pausing usage, out of reach of its own card.
+const isSpendLimitName = (name) =>
+  name === "Spend limit (hard cap)" || name.startsWith("Spend alert ");
+
+function budgetNameHelp({ nameTooLong, isNameReserved, isSpendLimit }) {
+  if (isSpendLimit)
+    return "This is your monthly spend limit, so its name cannot change.";
+  if (nameTooLong) return `Use ${MAX_BUDGET_NAME_LENGTH} characters or fewer`;
+  return isNameReserved
+    ? "This name is kept for the monthly spend limit. Set that under Monthly Spend Limit."
+    : undefined;
+}
+
 const totalSpendNotEnforcedText = (action) =>
   action === "pause" ? TOTAL_SPEND_NOT_PAUSED : TOTAL_SPEND_NOT_RAISED;
 
@@ -442,6 +456,9 @@ export default function BudgetManager() {
   // strip grouping commas and surrounding spaces, and validate explicitly.
   const trimmedName = newBudget.name.trim();
   const nameTooLong = newBudget.name.length > MAX_BUDGET_NAME_LENGTH;
+  const isSpendLimit =
+    Boolean(editingId) && isSpendLimitName(openedBudget.name);
+  const isNameReserved = !isSpendLimit && isSpendLimitName(trimmedName);
   const thresholdNormalized = normalizeThresholdInput(
     newBudget.threshold_value,
   );
@@ -465,6 +482,7 @@ export default function BudgetManager() {
   const canSubmit =
     Boolean(trimmedName) &&
     !nameTooLong &&
+    !isNameReserved &&
     Boolean(thresholdNormalized) &&
     !thresholdIsInvalid;
 
@@ -819,12 +837,13 @@ export default function BudgetManager() {
                 })
               }
               inputProps={{ maxLength: MAX_BUDGET_NAME_LENGTH }}
-              error={nameTooLong}
-              helperText={
-                nameTooLong
-                  ? `Use ${MAX_BUDGET_NAME_LENGTH} characters or fewer`
-                  : undefined
-              }
+              disabled={isSpendLimit}
+              error={nameTooLong || isNameReserved}
+              helperText={budgetNameHelp({
+                nameTooLong,
+                isNameReserved,
+                isSpendLimit,
+              })}
               placeholder="e.g., Monthly cap"
             />
             <FormControl fullWidth size="small">

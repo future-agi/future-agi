@@ -37,7 +37,6 @@ import Section from "src/components/section";
 import Iconify from "src/components/iconify";
 
 import axios, { endpoints } from "src/utils/axios";
-import { fCurrency } from "src/utils/format-number";
 import { paths } from "src/routes/paths";
 import { replayBlockProps } from "src/utils/replay-block";
 import AutoReloadSettingsCard from "./AutoReloadSettingsCard";
@@ -49,6 +48,9 @@ import DataRetentionSection from "./DataRetentionSection";
 import PaymentMethods from "./PaymentMethods";
 import SpendLimitCard from "./SpendLimitCard";
 import GatewayCreditsSection from "./gateway-credits/GatewayCreditsSection";
+import { hasReloadForm } from "./gateway-credits/reloadForm";
+import InvoiceDetails from "./InvoiceDetails";
+import { formatInvoiceLineDescription, hasProviderInvoice } from "./invoiceLines";
 import LatePaymentNotice from "../PricingV3/LatePaymentNotice";
 import PendingCancelNotice from "./PendingCancelNotice";
 import { useCentralBilling } from "./useCentralBilling";
@@ -56,9 +58,13 @@ import { useCustomBillingSummary } from "./useCustomBillingSummary";
 import { useInvoiceHistory } from "./useInvoiceHistory";
 import KeptDataNotMeasured from "../UsageSummaryV2/KeptDataNotMeasured";
 import { StatementTotalLines } from "../UsageSummaryV2/StatementTotals";
-import { hasStatementTotals } from "../UsageSummaryV2/statement-figures";
-import { groupInvoiceLines } from "../UsageSummaryV2/statement-families";
+import {
+  hasStatementTotals,
+  periodDue,
+} from "../UsageSummaryV2/statement-figures";
 import { fMoney } from "../UsageSummaryV2/usage-pricing";
+
+export { formatInvoiceLineDescription };
 
 // Status badge colors
 const STATUS_CONFIG = {
@@ -79,6 +85,17 @@ const STATUS_CONFIG = {
     label: "Failed",
   },
   void: { color: "default", icon: "solar:danger-circle-linear", label: "Void" },
+  // A closed month with nothing to pay, and one that is on no card invoice.
+  settled: {
+    color: "success",
+    icon: "solar:check-circle-bold",
+    label: "Settled",
+  },
+  closed: {
+    color: "default",
+    icon: "solar:check-circle-linear",
+    label: "Closed",
+  },
   // Stripe's own statuses, on invoices read from Stripe: issued and not paid
   // yet, and given up on after the retries.
   open: { color: "warning", icon: "solar:danger-circle-linear", label: "Due" },
@@ -108,7 +125,20 @@ function invoiceStatus(inv) {
   if (refund) {
     return { color: "default", icon: "solar:undo-left-linear", label: refund };
   }
-  return STATUS_CONFIG[inv.status] || STATUS_CONFIG.draft;
+  // Nobody has to do anything about these, so they are not "Pending".
+  if (inv.status === "finalized" || inv.settled === true) {
+    if (!(Number(inv.total) > 0)) return STATUS_CONFIG.settled;
+    if (inv.status === "finalized" && !hasProviderInvoice(inv)) {
+      return STATUS_CONFIG.closed;
+    }
+  }
+  if (STATUS_CONFIG[inv.status]) return STATUS_CONFIG[inv.status];
+  // A status this build does not know is named as it is, not called a draft.
+  const words = String(inv.status || "draft").replace(/_/g, " ");
+  return {
+    ...STATUS_CONFIG.draft,
+    label: words.charAt(0).toUpperCase() + words.slice(1),
+  };
 }
 
 /** What the invoice list says about older rows that are not in it, or "". */
@@ -140,60 +170,6 @@ export function formatBillingPeriod(period) {
 
 // ── Current Period Summary ─────────────────────────────────────────────────
 
-// Readable names for Pricing V2 meter keys, used when an invoice line's
-// description is a raw meter key (e.g. "sandbox_vcpu_hours"). Unknown
-// snake_case keys are turned into words; anything else is shown as-is.
-const INVOICE_METER_DISPLAY_NAMES = {
-  observe_ingest_gb: "Observe Trace Ingest",
-  gateway_logs_gb: "Gateway Log Storage",
-  eval_code_checks: "Hosted Code Checks",
-  eval_judge_runs: "Hosted Judge Runs",
-  protect_checks: "Protect Checks",
-  voice_sim_minutes: "Voice Simulation",
-  real_call_scoring_minutes: "Real-Call Scoring",
-  sandbox_vcpu_hours: "Sandbox Compute (vCPU-hr)",
-  sandbox_ram_gib_hours: "Sandbox Memory (GiB-hr)",
-  deployment_vcpu_hours: "Deployment Compute (vCPU-hr)",
-  deployment_ram_gib_hours: "Deployment Memory (GiB-hr)",
-  deployment_edge_requests: "Deployment Edge Requests",
-  rl_environment_model_usd: "RL Environments",
-  mcp_byo_calls: "MCP Tool Calls",
-  mcp_managed_calls: "Managed MCP Calls",
-  retention_traces_gb_month: "Extended Trace Retention",
-  retention_gateway_logs_gb_month: "Extended Gateway Log Retention",
-  retention_eval_results_gb_month: "Extended Eval Results Retention",
-  retention_sim_recordings_gb_month: "Extended Simulation Recording Retention",
-};
-
-const SNAKE_CASE_KEY_RE = /^[a-z0-9]+(?:_[a-z0-9]+)+$/;
-
-function humanizeMeterKey(raw) {
-  const key = String(raw || "").toLowerCase();
-  if (INVOICE_METER_DISPLAY_NAMES[key]) return INVOICE_METER_DISPLAY_NAMES[key];
-  if (SNAKE_CASE_KEY_RE.test(key)) {
-    return key
-      .split("_")
-      .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
-      .join(" ");
-  }
-  return null;
-}
-
-export function formatInvoiceLineDescription(item) {
-  const raw = String(item?.description || item?.dimension || "").trim();
-  if (!raw) return "Usage charge";
-  const whole = humanizeMeterKey(raw);
-  if (whole) return whole;
-  // Backend format "{dimension} ({meter}): {qty} {unit} ({period})" — show a
-  // readable meter name and keep the quantity details.
-  const m = raw.match(/^([a-z0-9_]+) \(([a-z0-9_]+)\)(:.*)?$/i);
-  if (m) {
-    const name = humanizeMeterKey(m[2]) || humanizeMeterKey(m[1]) || m[2];
-    return `${name}${m[3] || ""}`;
-  }
-  return raw;
-}
-
 // The plan's own price, as the billing overview sends it from the pricing_v2
 // catalog (plan_fee_interval_usd is the catalog monthly or annual price for
 // the billing interval). No catalog price, no line: Billing keeps no price
@@ -203,8 +179,16 @@ export function billingPlanPriceLabel(data) {
   if (data?.is_custom_contract || data?.custom_contract?.active) return null;
   const fee = Number(data?.plan_fee_interval_usd);
   if (!(fee > 0)) return null;
-  const interval = data?.billing_interval === "annual" ? "yr" : "mo";
-  const price = `${fCurrency(fee)}/${interval} minimum`;
+  const isYearly = data?.billing_interval === "annual";
+  // The price is not on top of the usage: it is usage that is already bought.
+  const included = Number(
+    data?.plan_fee_monthly_equivalent_usd ?? (isYearly ? 0 : fee),
+  );
+  const price = `${fMoney(fee)}/${isYearly ? "yr" : "mo"}${
+    included > 0
+      ? `, includes ${fMoney(included)} of platform usage each month`
+      : ""
+  }`;
   return data?.plan_display_name
     ? `${data.plan_display_name} plan: ${price}`
     : price;
@@ -236,6 +220,14 @@ function CurrentPeriodSummary({ data }) {
   // On these plans `line_items` are last month's older meters, which do not add
   // up to this total.
   const inStatement = hasStatementTotals(data);
+  const due = periodDue(data);
+  // An older plan's invoice of this month holds the usage of the month before.
+  const usageMonth = inStatement
+    ? null
+    : data.line_items
+        ?.map((item) => /\((\d{4}-\d{2})\)$/.exec(item.description || "")?.[1])
+        .find(Boolean);
+  const isEarlierUsage = Boolean(usageMonth && usageMonth !== data.period);
 
   return (
     <Section variant="panel">
@@ -255,6 +247,8 @@ function CurrentPeriodSummary({ data }) {
             data-testid="billing-current-period"
           >
             {formatBillingPeriod(data.period)}
+            {isEarlierUsage &&
+              ` invoice, for the usage of ${formatBillingPeriod(usageMonth)}`}
           </Typography>
           {planPrice && (
             <Typography
@@ -281,8 +275,18 @@ function CurrentPeriodSummary({ data }) {
             Estimated total
           </Typography>
           <Typography variant="h4" fontWeight={600}>
-            {fCurrency(data.total || 0)}
+            {fMoney(due.total)}
           </Typography>
+          {due.isYearly && (
+            <Typography
+              variant="caption"
+              color="text.secondary"
+              display="block"
+              data-testid="billing-yearly-plan"
+            >
+              Your yearly plan is already paid
+            </Typography>
+          )}
           <ContractPriceNote contract={data.custom_contract} />
         </Box>
       </Stack>
@@ -321,7 +325,7 @@ function CurrentPeriodSummary({ data }) {
                       color={item.amount < 0 ? "success.main" : "text.primary"}
                     >
                       {item.amount < 0 ? "-" : ""}
-                      {fCurrency(Math.abs(item.amount))}
+                      {fMoney(Math.abs(item.amount))}
                     </Typography>
                   </TableCell>
                 </TableRow>
@@ -341,7 +345,7 @@ function CurrentPeriodSummary({ data }) {
                   }}
                 >
                   <Typography variant="subtitle2" fontWeight={600}>
-                    {fCurrency(data.total || 0)}
+                    {fMoney(data.total || 0)}
                   </Typography>
                 </TableCell>
               </TableRow>
@@ -421,123 +425,6 @@ function formatInvoicePeriod({ period_start: start, period_end: end }) {
   return !end || start === end ? start : `${start} — ${end}`;
 }
 
-function InvoiceLine({ item, indent }) {
-  return (
-    <TableRow>
-      <TableCell sx={indent ? { pl: 5 } : undefined}>
-        <Typography variant="caption">
-          {formatInvoiceLineDescription(item)}
-        </Typography>
-      </TableCell>
-      <TableCell sx={{ fontVariantNumeric: "tabular-nums" }} align="right">
-        <Typography variant="caption">
-          {item.quantity
-            ? `${Number(item.quantity).toLocaleString()} ${item.unit || ""}`
-            : "—"}
-        </Typography>
-      </TableCell>
-      <TableCell sx={{ fontVariantNumeric: "tabular-nums" }} align="right">
-        <Typography variant="caption">
-          {item.unit_price ? fCurrency(item.unit_price, true) : "—"}
-        </Typography>
-      </TableCell>
-      <TableCell sx={{ fontVariantNumeric: "tabular-nums" }} align="right">
-        <Typography
-          variant="caption"
-          fontWeight={500}
-          color={item.amount < 0 ? "success.main" : "text.primary"}
-        >
-          {item.amount < 0 ? "-" : ""}
-          {fCurrency(Math.abs(item.amount))}
-        </Typography>
-      </TableCell>
-    </TableRow>
-  );
-}
-
-InvoiceLine.propTypes = {
-  item: PropTypes.object.isRequired,
-  indent: PropTypes.bool,
-};
-
-function InvoiceFamilyLines({ group }) {
-  const [open, setOpen] = useState(false);
-  const { family, lines, subtotal } = group;
-  return (
-    <>
-      <TableRow data-testid={`invoice-family-${family.key}`}>
-        <TableCell colSpan={3}>
-          <IconButton
-            size="small"
-            aria-label={`${open ? "Hide" : "Show"} ${family.label} lines`}
-            aria-expanded={open}
-            onClick={() => setOpen((shown) => !shown)}
-          >
-            <Iconify
-              icon="solar:alt-arrow-right-linear"
-              width={14}
-              sx={{ transform: open ? "rotate(90deg)" : "none" }}
-            />
-          </IconButton>
-          <Typography variant="caption" fontWeight={500}>
-            {family.label}
-          </Typography>
-          {family.settlement === "passthrough" && (
-            <Typography variant="caption" color="text.secondary">
-              {" "}
-              billed at cost
-            </Typography>
-          )}
-          {family.settlement === "prepaid" && (
-            <Typography variant="caption" color="text.secondary">
-              {" "}
-              paid from your credit balance
-            </Typography>
-          )}
-        </TableCell>
-        <TableCell sx={{ fontVariantNumeric: "tabular-nums" }} align="right">
-          <Typography variant="caption" fontWeight={500}>
-            {fMoney(subtotal)}
-          </Typography>
-        </TableCell>
-      </TableRow>
-      {open &&
-        lines.map((item, i) => (
-          <InvoiceLine key={`${item.dimension}-${i}`} item={item} indent />
-        ))}
-    </>
-  );
-}
-
-InvoiceFamilyLines.propTypes = {
-  group: PropTypes.shape({
-    family: PropTypes.object.isRequired,
-    lines: PropTypes.array.isRequired,
-    subtotal: PropTypes.number.isRequired,
-  }).isRequired,
-};
-
-/** An invoice's lines: usage by family, everything else as it was issued. */
-function InvoiceLines({ items }) {
-  const grouped = groupInvoiceLines(items);
-  const plain = grouped ? grouped.other : items;
-  return (
-    <>
-      {grouped?.families.map((group) => (
-        <InvoiceFamilyLines key={group.family.key} group={group} />
-      ))}
-      {plain.map((item, i) => (
-        <InvoiceLine
-          key={`${item.line_type}-${item.dimension || ""}-${i}`}
-          item={item}
-        />
-      ))}
-    </>
-  );
-}
-
-InvoiceLines.propTypes = { items: PropTypes.array.isRequired };
-
 function InvoiceRow({ inv }) {
   const [expanded, setExpanded] = useState(false);
   const status = invoiceStatus(inv);
@@ -549,12 +436,14 @@ function InvoiceRow({ inv }) {
       ? inv.receipt_url || inv.hosted_invoice_url
       : null;
 
-  const { data: detail, isFetching } = useQuery({
+  const detailQuery = useQuery({
     queryKey: ["v2-invoice-detail", inv.id],
     queryFn: () => axios.get(endpoints.settings.v2.invoiceDetail(inv.id)),
     select: (res) => res.data?.result,
     enabled: expanded,
+    meta: { errorHandled: true },
   });
+  const detail = detailQuery.data;
 
   const planDisplay = formatInvoicePlans(inv, detail);
   const effectivePlans =
@@ -608,7 +497,7 @@ function InvoiceRow({ inv }) {
         </TableCell>
         <TableCell sx={{ fontVariantNumeric: "tabular-nums" }} align="right">
           <Typography variant="body2" fontWeight={500}>
-            {fCurrency(inv.total)}
+            {fMoney(inv.total)}
           </Typography>
         </TableCell>
         <TableCell align="center">
@@ -689,7 +578,7 @@ function InvoiceRow({ inv }) {
               )}
               {inv.amount_refunded > 0 && (
                 <Typography variant="caption" display="block" mb={1}>
-                  {fCurrency(inv.amount_refunded)} was given back.
+                  {fMoney(inv.amount_refunded)} was given back.
                 </Typography>
               )}
               {inv.payment_id && (
@@ -697,42 +586,7 @@ function InvoiceRow({ inv }) {
                   Payment ID {inv.payment_id}
                 </Typography>
               )}
-              {isFetching ? (
-                <Skeleton variant="rounded" height={60} />
-              ) : detail?.line_items?.length > 0 ? (
-                <Table size="small">
-                  <TableHead>
-                    <TableRow>
-                      <TableCell>Item</TableCell>
-                      <TableCell
-                        sx={{ fontVariantNumeric: "tabular-nums" }}
-                        align="right"
-                      >
-                        Qty
-                      </TableCell>
-                      <TableCell
-                        sx={{ fontVariantNumeric: "tabular-nums" }}
-                        align="right"
-                      >
-                        Rate
-                      </TableCell>
-                      <TableCell
-                        sx={{ fontVariantNumeric: "tabular-nums" }}
-                        align="right"
-                      >
-                        Amount
-                      </TableCell>
-                    </TableRow>
-                  </TableHead>
-                  <TableBody>
-                    <InvoiceLines items={detail.line_items} />
-                  </TableBody>
-                </Table>
-              ) : (
-                <Typography variant="caption" color="text.secondary">
-                  No line item details available.
-                </Typography>
-              )}
+              <InvoiceDetails inv={inv} query={detailQuery} />
             </Box>
           </Collapse>
         </TableCell>
@@ -920,9 +774,11 @@ export function shouldShowOutOfCreditBanner(
 export default function BillingPageV2() {
   const {
     platformWalletAvailable,
+    wallet,
     creditsError,
     retryCredits,
     creditsRetrying,
+    isLoading: areCreditsLoading,
   } = useCentralBilling();
   const {
     data: billingData,
@@ -978,6 +834,12 @@ export default function BillingPageV2() {
   const visibleBanners = filterContradictingCreditBanners(notifications, {
     gatewayWarning: billingData?.gateway_warning ?? null,
   }).filter((b) => !dismissedBanners.has(b.id));
+
+  // One reload, one form: that of the credits, which saves the low-balance alert
+  // with it. The card stands in where that form does not offer the reload.
+  const showsCredits = platformWalletAvailable && !creditsError;
+  const showsReloadCard =
+    !areCreditsLoading && !(showsCredits && hasReloadForm(wallet));
 
   return (
     <Box>
@@ -1056,17 +918,17 @@ export default function BillingPageV2() {
         />
       )}
 
-      {/* AI Gateway credits are served by the managed-credits API. The
+      {/* The credit balance is served by the managed-credits API. The
           central billing availability check keeps this section out of builds
           that do not serve that endpoint. */}
-      {platformWalletAvailable && !creditsError && (
+      {showsCredits && (
         <Box mt={4}>
           <GatewayCreditsSection />
         </Box>
       )}
       {creditsError && (
         <LoadFailedState
-          title="AI Gateway credits couldn't be loaded"
+          title="Your credit balance couldn't be loaded"
           onRetry={retryCredits}
           retrying={creditsRetrying}
           sx={{ mt: 4 }}
@@ -1074,9 +936,11 @@ export default function BillingPageV2() {
       )}
 
       {/* Automatic credit reload */}
-      <Box mt={4}>
-        <AutoReloadSettingsCard />
-      </Box>
+      {showsReloadCard && (
+        <Box mt={4}>
+          <AutoReloadSettingsCard />
+        </Box>
+      )}
 
       {/* Monthly spend limit (OME-1822: reads ?suggested_hard_cap=) */}
       <Box mt={4}>

@@ -270,6 +270,10 @@ export default function SpendLimitCard() {
               billingPackage?.total_spend_budgets_enforced,
             )}
           </Typography>
+          <Typography variant="body2" color="text.secondary">
+            It counts usage before credits. Your plan and add-on fees are billed
+            on top of it.
+          </Typography>
           {!canEdit && (
             <Typography id={reasonId} variant="caption" color="text.secondary">
               {LIMIT_EDIT_REASON}
