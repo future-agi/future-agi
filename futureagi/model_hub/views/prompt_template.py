@@ -88,14 +88,6 @@ from evaluations.engine.refusals import (
     input_too_large_refusal,
 )
 from evaluations.usage_step import single_run_event_id
-from model_hub.constants import (
-    PROMPT_CURL_CODE,
-    PROMPT_GO_CODE,
-    PROMPT_LANGCHAIN_CODE,
-    PROMPT_NODEJS_CODE,
-    PROMPT_PYTHON_CODE,
-    PROMPT_TYPESCRIPT_CODE,
-)
 
 # from model_hub.serializers.prompt_template import CommitSerializer, PromptExecutionFilter, PromptHistoryExecutionFilter, PromptVersionSerializer, PromptTemplateFilter, PromptTemplateSerializer, PromptExecutionSerializer, UserResponseSchemaSerializer, VersionDefaultSerializer
 # from model_hub.serializers.prompt_template import CommitSerializer, PromptExecutionFilter, PromptHistoryExecutionFilter, PromptVersionSerializer, PromptTemplateFilter, PromptTemplateSerializer, PromptExecutionSerializer, UserResponseSchemaSerializer, VersionDefaultSerializer
@@ -137,6 +129,7 @@ from model_hub.serializers.prompt_requests import (
     PromptVersionsQuerySerializer,
 )
 from model_hub.serializers.prompt_template import (
+    PROMPT_NAME_MAX_LENGTH,
     CommitSerializer,
     CompareVersionsSerializer,
     MultipleDraftSerializer,
@@ -153,6 +146,7 @@ from model_hub.serializers.prompt_template import (
     _eval_binding_scope_q,
     evaluation_result_key,
     normalized_evaluation_results,
+    prompt_name_taken,
     visible_prompt_evaluators,
 )
 from model_hub.services.prompt_placeholder import (
@@ -176,6 +170,7 @@ from model_hub.utils.prompt_config import (
     canonical_template_format,
     resolve_prompt_template_format,
 )
+from model_hub.utils.prompt_sdk_code import render_prompt_sdk_code
 from model_hub.utils.run_prompt_errors import RunPromptValidationError
 from model_hub.utils.utils import (
     get_model_mode,
@@ -203,6 +198,7 @@ from tfc.constants.api_calls import APICallStatusChoices, APICallTypeChoices
 from tfc.constants.levels import Level
 from tfc.temporal import temporal_activity
 from tfc.utils.api_contracts import validated_request
+from tfc.utils.api_errors import ApiErrorCode
 from tfc.utils.base_viewset import (
     BaseModelViewSetMixin,
     BaseModelViewSetMixinWithUserOrg,
@@ -1103,6 +1099,13 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
             created_by=self.request.user,
         )
 
+    def _duplicate_name_response(self):
+        return self._gm.custom_error_response(
+            status.HTTP_400_BAD_REQUEST,
+            get_error_message("TEMPLATE_ALREADY_EXIST"),
+            code="TEMPLATE_ALREADY_EXIST",
+        )
+
     @property
     def paginator(self):
         if not hasattr(self, "_paginator"):
@@ -1285,7 +1288,14 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
             org = request_organization(request)
             if org is None:
                 return self._gm.forbidden_response("Organization context is required.")
-            template = get_object_or_404(self.get_queryset(), name__exact=name)
+            try:
+                template = get_object_or_404(self.get_queryset(), name__exact=name)
+            except PromptTemplate.MultipleObjectsReturned:
+                return self._gm.custom_error_response(
+                    status.HTTP_400_BAD_REQUEST,
+                    "Multiple prompt templates match this name.",
+                    code=ApiErrorCode.AMBIGUOUS_NAME.value,
+                )
 
             # Base queryset: all prompt versions for this template
             base_qs = PromptVersion.objects.filter(
@@ -1542,7 +1552,7 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
             for i, prompt in enumerate(validated_data.get("new_prompts", [])):
                 prompt_updates = prompt.get("prompt_config", [])
                 variable_names = prompt.get("variable_names", {})
-                evaluation_configs = prompt.get("evaluation_configs", [])
+                evaluation_configs = prompt.get("evaluation_configs") or []
                 metadata = prompt.get("metadata", {})
 
                 prompt_versions.append(
@@ -1592,7 +1602,7 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                     for i, prompt in enumerate(validated_data.get("new_prompts", [])):
                         prompt_updates = prompt.get("prompt_config", [])
                         variable_names = prompt.get("variable_names", {})
-                        evaluation_configs = prompt.get("evaluation_configs", [])
+                        evaluation_configs = prompt.get("evaluation_configs") or []
                         metadata = prompt.get("metadata", {})
                         prompt_versions.append(
                             PromptVersion(
@@ -1711,17 +1721,8 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                 prompt_name = f"Untitled-{next_number}"
                 if prompt_base_template:
                     prompt_name = f"{prompt_name}-{prompt_base_template.name}"
-            elif PromptTemplate.no_workspace_objects.filter(
-                request_workspace_filter(request),
-                name=prompt_name,
-                organization=org,
-                deleted=False,
-            ).exists():
-                return self._gm.custom_error_response(
-                    status.HTTP_400_BAD_REQUEST,
-                    get_error_message("TEMPLATE_ALREADY_EXIST"),
-                    code="TEMPLATE_ALREADY_EXIST",
-                )
+            elif prompt_name_taken(request, org, prompt_name):
+                return self._duplicate_name_response()
 
             # Create the draft template with the next available number
             draft_template = PromptTemplate.objects.create(
@@ -1921,7 +1922,7 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
         try:
             parent_template = self.get_object()
             prompt_updates = request.data.get("prompt_config")
-            name = request.data.get("name", parent_template.name)
+            name = request.validated_data.get("name", parent_template.name)
             version_to_run = request.data.get("version")
             variable_names = request.data.get("variable_names", {})
             source = request.data.get("source", "prompt")
@@ -1933,8 +1934,11 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                 return self._gm.forbidden_response("Organization context is required.")
             placeholders = request.validated_data.get("placeholders", {})
 
+            # A run that does not rename the prompt must also work for a prompt
+            # that already shares its name with another one.
             if (
-                PromptTemplate.objects.filter(
+                name != parent_template.name
+                and PromptTemplate.objects.filter(
                     name=name,
                     organization=org,
                     deleted=False,
@@ -4457,31 +4461,38 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
             language (str, optional): Specific language code to return. Defaults to None (returns all).
         """
         try:
-            template = self.get_object()
+            # Not get_object(): it applies the list filters to the query string,
+            # and ``version`` selects the version to show here.
+            template = get_object_or_404(self.get_queryset(), pk=pk)
             api_url = f"{sdk_api_url()}/model-hub/prompt-templates/{template.id}/run_template/"
             org = request_organization(request)
             if org is None:
                 return self._gm.forbidden_response("Organization context is required.")
-            latest_version = (
-                PromptVersion.objects.filter(
-                    original_template=template,
-                    original_template__organization=org,
-                )
-                .order_by("-is_default", "-created_at")
-                .first()
+            versions = PromptVersion.objects.filter(
+                original_template=template,
+                original_template__organization=org,
             )
+            requested_version = request.query_params.get("version")
+            if requested_version:
+                selected = versions.filter(
+                    template_version__iexact=requested_version
+                ).first()
+            else:
+                selected = versions.order_by("-is_default", "-created_at").first()
+            if selected is None:
+                return self._gm.bad_request(get_error_message("VERSION_NOT_EXIST"))
 
             # Get the template configuration
-            prompt_config_snapshot = latest_version.prompt_config_snapshot or {}
+            prompt_config_snapshot = selected.prompt_config_snapshot or {}
             prompt_config = (
                 prompt_config_snapshot
                 if isinstance(prompt_config_snapshot, list)
                 else [prompt_config_snapshot]
             )
-            variable_names = template.variable_names or {}
-            evaluation_configs = latest_version.evaluation_configs or {}
-            is_run = True
-            name = template.name
+            variable_names = (
+                selected.variable_names if requested_version else None
+            ) or template.variable_names
+            evaluation_configs = selected.evaluation_configs
             first_prompt_config = (
                 prompt_config[0]
                 if prompt_config and isinstance(prompt_config[0], dict)
@@ -4489,62 +4500,27 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
             )
             first_configuration = first_prompt_config.get("configuration", {})
 
-            # Get model configuration from prompt_config
-            model = first_configuration.get("model", "gpt-4o")
-            temperature = first_configuration.get("temperature", 0.7)
-
-            # Define available language options and their corresponding code templates
-            code_templates = {
-                "python": PROMPT_PYTHON_CODE.format(
-                    api_url=api_url,
-                    name=name,
-                    prompt_config=prompt_config,
-                    variable_names=variable_names,
-                    evaluation_configs=evaluation_configs,
-                    is_run=is_run,
+            # The body run_template accepts: older rows can hold other shapes.
+            payload = {
+                "name": template.name,
+                "prompt_config": prompt_config,
+                "variable_names": (
+                    variable_names if isinstance(variable_names, dict) else {}
                 ),
-                "typescript": PROMPT_TYPESCRIPT_CODE.format(
-                    api_url=api_url,
-                    name=name,
-                    prompt_config=prompt_config,
-                    variable_names=variable_names,
-                    evaluation_configs=evaluation_configs,
-                    is_run=is_run,
+                "evaluation_configs": (
+                    evaluation_configs if isinstance(evaluation_configs, list) else []
                 ),
-                "curl": PROMPT_CURL_CODE.format(
-                    api_url=api_url,
-                    name=name,
-                    prompt_config=prompt_config,
-                    variable_names=variable_names,
-                    evaluation_configs=evaluation_configs,
-                    is_run=is_run,
-                ),
-                "langchain": PROMPT_LANGCHAIN_CODE.format(
-                    model=model,
-                    temperature=temperature,
-                    name=name,
-                    prompt_config=prompt_config,
-                    variable_names=variable_names,
-                    evaluation_configs=evaluation_configs,
-                    is_run=is_run,
-                ),
-                "nodejs": PROMPT_NODEJS_CODE.format(
-                    api_url=api_url,
-                    name=name,
-                    prompt_config=prompt_config,
-                    variable_names=variable_names,
-                    evaluation_configs=evaluation_configs,
-                    is_run=is_run,
-                ),
-                "go": PROMPT_GO_CODE.format(
-                    api_url=api_url,
-                    name=name,
-                    prompt_config=prompt_config,
-                    variable_names=variable_names,
-                    evaluation_configs=evaluation_configs,
-                    is_run=is_run,
-                ),
+                "is_run": True,
             }
+            if requested_version:
+                payload["version"] = selected.template_version
+
+            code_templates = render_prompt_sdk_code(
+                api_url=api_url,
+                payload=payload,
+                model=first_configuration.get("model") or "gpt-4o",
+                temperature=first_configuration.get("temperature", 0.7),
+            )
 
             # If a specific language is requested
             if language:
@@ -4563,6 +4539,8 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
             # If no specific language is requested, return all
             return self._gm.success_response(code_templates)
 
+        except (Http404, APIException):
+            raise
         except Exception as e:
             logger.exception(f"Error in generating SDK: {str(e)}")
             traceback.print_exc()
@@ -4778,25 +4756,26 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
         try:
             template = self.get_object()
             name = request.data.get("name")
+            if isinstance(name, str):
+                name = name.strip()
 
             if not name:
                 return self._gm.bad_request(get_error_message("MISSING_NAME"))
+            if not isinstance(name, str):
+                return self._gm.bad_request("Name must be text.")
+            if len(name) > PROMPT_NAME_MAX_LENGTH:
+                return self._gm.bad_request(
+                    f"Name must have at most {PROMPT_NAME_MAX_LENGTH} characters."
+                )
 
             org = request_organization(self.request)
             if org is None:
                 return self._gm.forbidden_response("Organization context is required.")
             # Check if name already exists for another template
-            if (
-                PromptTemplate.no_workspace_objects.filter(
-                    request_workspace_filter(request),
-                    name=name,
-                    organization=org,
-                    deleted=False,
-                )
-                .exclude(id=template.id)
-                .exists()
+            if name != template.name and prompt_name_taken(
+                request, org, name, exclude_id=template.id
             ):
-                return self._gm.bad_request(get_error_message("TEMPLATE_ALREADY_EXIST"))
+                return self._duplicate_name_response()
 
             template.name = name
             template.save()

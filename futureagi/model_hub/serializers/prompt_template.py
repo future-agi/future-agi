@@ -1,12 +1,12 @@
 import json
 import re
 import uuid
-from typing import Any
+from typing import Any, cast
 
 import django_filters
 import structlog
 import yaml
-from django.db.models import Q
+from django.db.models import Exists, OuterRef, Q
 from drf_yasg.utils import swagger_serializer_method
 from rest_framework import serializers
 
@@ -27,9 +27,28 @@ from model_hub.utils.workspace_scope import (
     request_workspace_filter,
     workspace_filter,
 )
+from tfc.utils.error_codes import get_error_message
 from tfc.utils.serializer_fields import JsonValueField
 
 logger = structlog.get_logger(__name__)
+
+PROMPT_NAME_MAX_LENGTH = cast(int, PromptTemplate._meta.get_field("name").max_length)
+
+
+def prompt_name_taken(
+    request: Any, organization: Any, name: str, *, exclude_id: Any = None
+) -> bool:
+    """Whether another live prompt of the caller's workspace has exactly this name.
+
+    Prompts are fetched by name, so two prompts sharing one make both
+    unreachable that way.
+    """
+    prompts = PromptTemplate.no_workspace_objects.filter(
+        request_workspace_filter(request), name=name, organization=organization
+    )
+    if exclude_id is not None:
+        prompts = prompts.exclude(id=exclude_id)
+    return prompts.exists()
 
 
 def visible_prompt_evaluators(template: PromptTemplate, *, request: Any = None):
@@ -289,8 +308,8 @@ class CommitSerializer(serializers.Serializer):
 
 class DraftSerializer(serializers.Serializer):
     prompt_config = serializers.ListField()
-    variable_names = serializers.DictField()
-    evaluation_configs = serializers.ListField()
+    variable_names = serializers.DictField(required=False, default=dict)
+    evaluation_configs = serializers.ListField(required=False, default=list)
     metadata = serializers.JSONField(required=False, default=dict)
 
 
@@ -346,6 +365,22 @@ class PromptTemplateSerializer(serializers.ModelSerializer):
             "created_by",
         ]
         read_only_fields = ["id", "organization", "created_by"]
+
+    def validate_name(self, value):
+        if self.instance is not None and value == self.instance.name:
+            return value
+        organization = request_organization(self.context.get("request"))
+        if organization is not None and prompt_name_taken(
+            self.context["request"],
+            organization,
+            value,
+            exclude_id=getattr(self.instance, "pk", None),
+        ):
+            raise serializers.ValidationError(
+                get_error_message("TEMPLATE_ALREADY_EXIST"),
+                code="TEMPLATE_ALREADY_EXIST",
+            )
+        return value
 
     def validate_prompt_folder(self, value):
         if value is None:
@@ -490,9 +525,19 @@ class PromptExecutionSerializer(serializers.ModelSerializer):
 
 class PromptTemplateFilter(django_filters.FilterSet):
     name = django_filters.CharFilter(lookup_expr="icontains")
-    version = django_filters.CharFilter(lookup_expr="iexact")
+    version = django_filters.CharFilter(method="filter_version")
     created_at = django_filters.DateTimeFromToRangeFilter()
     # is_default = django_filters.BooleanFilter()
+
+    def filter_version(self, queryset, name, value):
+        """Prompts that have a live version with this name, such as ``v1``."""
+        return queryset.filter(
+            Exists(
+                PromptVersion.no_workspace_objects.filter(
+                    original_template=OuterRef("pk"), template_version__iexact=value
+                )
+            )
+        )
 
     class Meta:
         model = PromptTemplate
