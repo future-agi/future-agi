@@ -205,7 +205,7 @@ describe("live topics table", () => {
     renderTable({ source: "live" });
     const address = rowOf("Change delivery address");
     expect(within(address).getByText("No tool")).toBeInTheDocument();
-    expect(within(address).getByText("No errors")).toBeInTheDocument();
+    expect(within(address).getByText("Few errors")).toBeInTheDocument();
     expect(within(address).queryByText("Grew")).toBeNull();
     expect(within(rowOf("Cancel subscription")).getByText("New")).toBeVisible();
   });

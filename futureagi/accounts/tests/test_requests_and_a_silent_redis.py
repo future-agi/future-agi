@@ -215,7 +215,8 @@ class _PausingRedisProxy:
         self._host = parsed.hostname or "127.0.0.1"
         self._port = parsed.port or 6379
         self._db = (parsed.path or "/0").lstrip("/") or "0"
-        self.silent = False
+        self._flowing = threading.Event()
+        self._flowing.set()
         self._closed = False
         self._conns: list[socket.socket] = []
         self._srv = socket.create_server(("127.0.0.1", 0))
@@ -248,8 +249,7 @@ class _PausingRedisProxy:
                 data = src_sock.recv(65536)
                 if not data:
                     break
-                while self.silent and not self._closed:
-                    time.sleep(0.02)
+                self._flowing.wait()
                 if self._closed:
                     break
                 dst_sock.sendall(data)
@@ -261,6 +261,17 @@ class _PausingRedisProxy:
             except OSError:
                 pass
 
+    @property
+    def silent(self) -> bool:
+        return not self._flowing.is_set()
+
+    @silent.setter
+    def silent(self, value: bool) -> None:
+        if value:
+            self._flowing.clear()
+        else:
+            self._flowing.set()
+
     def pause_for(self, seconds: float) -> threading.Timer:
         self.silent = True
         timer = threading.Timer(seconds, setattr, args=(self, "silent", False))
@@ -270,7 +281,7 @@ class _PausingRedisProxy:
 
     def close(self) -> None:
         self._closed = True
-        self.silent = False
+        self._flowing.set()
         try:
             self._srv.close()
         except OSError:
@@ -598,3 +609,47 @@ async def test_falcon_consumer_budget_recheck_waits_through_redis_silence(
     assert recheck_results[0].allowed is True, recheck_results[0]
     assert any(event.get("type") == "done" for event in sent), sent
     assert not any(event.get("type") == "error" for event in sent), sent
+
+
+def test_request_redis_routes_only_blocking_commands_to_patient_client():
+    from unittest.mock import MagicMock, patch
+
+    client = RequestRedis.at("redis://127.0.0.1:6379/0")
+    patient = MagicMock()
+    client._patient = patient
+
+    # A key or value equal to "BLOCK" on a normal command must stay bounded.
+    with patch.object(redis.Redis, "execute_command", return_value="OK") as bounded:
+        assert client.execute_command("SET", "flag", "BLOCK") == "OK"
+    bounded.assert_called_once_with("SET", "flag", "BLOCK")
+    patient.execute_command.assert_not_called()
+
+    # Blocking commands (and XREAD with BLOCK) route to the patient client.
+    patient.execute_command.return_value = ("q", "v")
+    assert client.execute_command("BLPOP", "q", 5) == ("q", "v")
+    assert client.execute_command("XREAD", "BLOCK", 1000, "STREAMS", "s", "0") == (
+        "q",
+        "v",
+    )
+    assert patient.execute_command.call_count == 2
+
+
+def test_request_redis_wait_counter_is_guarded_across_threads():
+    client = RequestRedis.at("redis://127.0.0.1:6379/0")
+    barrier = threading.Barrier(8)
+    shared_begun = time.monotonic()
+
+    def worker():
+        barrier.wait()
+        client._gave_no_answer(shared_begun)
+
+    threads = [threading.Thread(target=worker) for _ in range(8)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+
+    # Concurrent threads waiting in the same moment count once, without
+    # tripping the silence threshold.
+    assert client._waits == 1
+    assert client._silent_until == 0.0

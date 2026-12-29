@@ -1835,7 +1835,7 @@ const fixChips = (item) =>
 
 // The one action a Fix first row offers, by the kind of fix: Simulate fix
 // for a topic that got worse, Copy feature request for one with no tool,
-// Ask these sessions for one failing with no error, else Open topic.
+// Ask these sessions for one failing with few errors, else Open topic.
 function FixAction({ item, open, ask, units }) {
   const id = item.action?.id;
   const silent = id === "ask" || (item.chips ?? []).includes("silent_failure");
@@ -2447,7 +2447,7 @@ SpendView.propTypes = {
   units: PropTypes.object,
 };
 
-// ---- Struggles with no error: errors to the left, the signal to the right
+// ---- Struggles with few errors: errors to the left, the signal to the right
 
 const SILENT_COLUMNS =
   "minmax(180px,1.2fr) minmax(100px,1fr) minmax(140px,1.4fr) 56px";
@@ -3983,7 +3983,7 @@ LiveInsights.propTypes = {
   onSplit: PropTypes.func,
   // {options, value, onPick}: What moved's anchors pick the compare.
   compare: PropTypes.object,
-  // Switches Group by (Struggles with no error's "See <topic> →").
+  // Switches Group by (Struggles with few errors' "See <topic> →").
   onLens: PropTypes.func,
   // Whether the person may start a report (Explain in Reports on a row).
   canReport: PropTypes.bool,

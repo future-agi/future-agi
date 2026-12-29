@@ -214,9 +214,9 @@ def test_end_user_window_is_bound_in_integer_microseconds():
     )
 
     assert "FROM end_users" in observed["query"]
-    version = "toUnixTimestamp64Micro(version)"
-    assert f"{version} >= %(arrival_floor_us)s" in observed["query"]
-    assert f"{version} < %(arrival_ceiling_us)s" in observed["query"]
+    arrival = "toUnixTimestamp64Micro(greatest(version, first_seen))"
+    assert f"{arrival} >= %(arrival_floor_us)s" in observed["query"]
+    assert f"{arrival} < %(arrival_ceiling_us)s" in observed["query"]
     assert observed["params"]["arrival_floor_us"] == 1_796_346_000_250_000
     assert observed["params"]["arrival_ceiling_us"] == 1_796_346_001_250_000
 
