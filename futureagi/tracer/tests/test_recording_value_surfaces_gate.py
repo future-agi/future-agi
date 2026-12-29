@@ -2223,6 +2223,48 @@ def test_decide_url_values_long_window_keeps_day_slices(monkeypatch, widen_on_mi
 
 
 @pytest.mark.unit
+def test_decide_url_values_walked_window_all_time_overrun_decides_from_window(
+    monkeypatch,
+):
+    # Eval-metric widening on a busy project: the whole window overran and was
+    # walked, so the all-time lookup overruns the cap too. Undecided values
+    # are decided from the window, as its last pass would, without erroring.
+    _stub_recording_visibility(monkeypatch)
+
+    def over_cap_or_all_time(number: int, params: dict[str, Any]):
+        if "sv_from" not in params and "sv_to" not in params:
+            return ServerException("too many bytes to read", code=307)
+        return _over_read_cap(number, params)
+
+    store = _sliced_store(
+        {
+            URL_A: {"a-keep": (True, [_in_slice(1)])},
+            URL_B: {
+                "b-held": (False, [_in_slice(3)]),
+                "b-old-keep": (True, [SLICE_START - timedelta(days=2)]),
+            },
+            URL_C: {"c-old-keep": (True, [SLICE_START - timedelta(days=2)])},
+        },
+        fail_source=over_cap_or_all_time,
+    )
+
+    verdicts = _decide_in_window(
+        [URL_A, URL_B, URL_C], store, slice_window=True, widen_on_miss=True
+    )
+
+    assert verdicts.served == {URL_A}
+    assert verdicts.withheld == {URL_B}
+    assert verdicts.omitted == {URL_C}
+    assert verdicts.errored is False
+    source_calls = _source_params(store)
+    whole, *windowed = [p for p in source_calls if "sv_from" in p]
+    assert _is_whole_window(whole)
+    assert len(windowed) == 7
+    assert len(source_calls) == 1 + 7 + 1
+    assert set(source_calls[-1]["sv_values"]) == {URL_B, URL_C}
+
+
+@pytest.mark.unit
 def test_decide_url_values_long_window_stops_at_shared_deadline(monkeypatch):
     # A walk that outlasts its deadline stops there: decided values keep their
     # verdict, undecided ones are omitted and the verdicts are errored.

@@ -384,8 +384,10 @@ def decide_url_values(
     ``errored``. A caller that runs ``lookup_count`` lookups on one deadline
     passes each one's ``lookup_index`` so their walks split that budget
     evenly instead of each taking the share of what the last one left. The
-    all-time pass stays on ``deadline``. A single busy 24 h slice can still
-    hit the read caps.
+    all-time pass stays on ``deadline``; when it overruns a read cap after
+    the window was walked, the values left are decided from the window
+    alone, without ``errored``. A single busy 24 h slice can still hit the
+    read caps.
     """
     from tracer.services import simulation_recordings as recordings
 
@@ -457,6 +459,7 @@ def decide_url_values(
         pass_index += 1
         pass_start, pass_end = passes[pass_index]
         is_last_pass = pass_index == len(passes) - 1
+        window_state = (acc, withheld, marked)
         if pass_start is None and pass_end is None:
             acc, withheld, marked = {}, set(), set()
         try:
@@ -491,23 +494,39 @@ def decide_url_values(
                     deadline=lookup_deadline,
                 )
             except Exception as exc:
+                if pass_index == whole_pass and (
+                    recordings.is_cap_overrun(exc) or is_time_limit_error(exc)
+                ):
+                    # The whole window read too much or too long: walk it in
+                    # slices instead, and so do later lookups of this window.
+                    logger.info(
+                        "url_value_source_lookup_sliced",
+                        slices=len(fallback_slices),
+                        error_type=type(exc).__name__,
+                    )
+                    active_memo[overrun_key] = True
+                    passes[1:1] = fallback_slices
+                    if deadline is not None:
+                        walk_passes = range(1, 1 + len(fallback_slices))
+                    continue
                 if not (
-                    pass_index == whole_pass
-                    and (recordings.is_cap_overrun(exc) or is_time_limit_error(exc))
+                    pass_index > 0
+                    and pass_start is None
+                    and pass_end is None
+                    and overrun_key is not None
+                    and active_memo.get(overrun_key)
+                    and recordings.is_cap_overrun(exc)
                 ):
                     raise
-                # The whole window read too much or too long: walk it in
-                # slices instead, and so do later lookups of this window.
+                # The window had to be walked, so the all-time read overran
+                # too: no wider verdict, decide from the window instead.
                 logger.info(
-                    "url_value_source_lookup_sliced",
-                    slices=len(fallback_slices),
+                    "url_value_all_time_lookup_overran",
+                    values=len(todo),
                     error_type=type(exc).__name__,
                 )
-                active_memo[overrun_key] = True
-                passes[1:1] = fallback_slices
-                if deadline is not None:
-                    walk_passes = range(1, 1 + len(fallback_slices))
-                continue
+                acc, withheld, marked = window_state
+                sources, resource_marked = {}, set()
             # Keys append in returned order after those of newer slices; only
             # keys new to a value are judged.
             fresh: dict[str, list[TraceKey]] = {}
