@@ -19,13 +19,13 @@ type SSEWriter struct {
 	flusher *Flusher
 }
 
-// NewSSEWriter creates a new SSE writer. Returns nil if the ResponseWriter doesn't support flushing.
-func NewSSEWriter(w http.ResponseWriter) *SSEWriter {
+// NewSSEWriter creates a new SSE writer for the stream of. Returns nil if the ResponseWriter doesn't support flushing.
+func NewSSEWriter(w http.ResponseWriter, of Stream) *SSEWriter {
 	flusher, ok := w.(http.Flusher)
 	if !ok {
 		return nil
 	}
-	return &SSEWriter{w: w, flusher: NewFlusher(flusher)}
+	return &SSEWriter{w: w, flusher: NewFlusher(flusher, of)}
 }
 
 // WriteHeaders sets the SSE response headers. Must be called before any chunks.
@@ -53,11 +53,12 @@ func (s *SSEWriter) RelayChunk(chunk models.StreamChunk) error {
 		return fmt.Errorf("marshaling chunk: %w", err)
 	}
 
-	if _, err := fmt.Fprintf(s.w, "data: %s\n\n", data); err != nil {
+	n, err := fmt.Fprintf(s.w, "data: %s\n\n", data)
+	if err != nil {
 		return fmt.Errorf("writing chunk: %w", err)
 	}
 
-	s.flusher.Sent()
+	s.flusher.Sent(n)
 	return nil
 }
 
@@ -95,10 +96,11 @@ func (s *SSEWriter) WriteRaw(data []byte) error {
 
 // RelayRaw is WriteRaw for an event that leaves at the latest with the next Rest.
 func (s *SSEWriter) RelayRaw(data []byte) error {
-	if _, err := fmt.Fprintf(s.w, "data: %s\n\n", data); err != nil {
+	n, err := fmt.Fprintf(s.w, "data: %s\n\n", data)
+	if err != nil {
 		return fmt.Errorf("writing raw data: %w", err)
 	}
-	s.flusher.Sent()
+	s.flusher.Sent(n)
 	return nil
 }
 

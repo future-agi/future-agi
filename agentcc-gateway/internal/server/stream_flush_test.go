@@ -263,6 +263,60 @@ func TestEventsOfAStreamLeaveBeforeTheGatewayWaits(t *testing.T) {
 	}
 }
 
+// holdStreams makes every stream one that a blocking check reads.
+type holdStreams struct{}
+
+func (holdStreams) Name() string  { return "hold-streams" }
+func (holdStreams) Priority() int { return 1 }
+func (holdStreams) ProcessRequest(_ context.Context, rc *models.RequestContext) pipeline.PluginResult {
+	rc.Flags.AnswerBlockers |= models.AnswerReadByRules
+	return pipeline.ResultContinue()
+}
+func (holdStreams) ProcessResponse(context.Context, *models.RequestContext) pipeline.PluginResult {
+	return pipeline.ResultContinue()
+}
+
+// heldTurns is how often a held stream went on so far.
+func heldTurns() (turns float64) {
+	for _, family := range streaming.Metrics() {
+		for _, sample := range family.Samples {
+			if sample.Labels["kind"] == "held" {
+				turns += sample.Value
+			}
+		}
+	}
+	return turns
+}
+
+// The line of the streams knows on every route that a stream is held, whatever the route
+// puts around the client's writer.
+func TestTheLineKnowsHeldStreamsOnEveryRoute(t *testing.T) {
+	for _, rt := range flushRoutes() {
+		if rt.name == "a run of an assistant" {
+			continue // no check reads its answer
+		}
+		t.Run(rt.name, func(t *testing.T) {
+			client, before := &flushClient{}, heldTurns()
+			flushGateway(t, rt, nil, client, func(write func(string)) string {
+				write(rt.start + rt.texts(0, 3))
+				for end := time.Now().Add(3 * time.Second); heldTurns() == before && time.Now().Before(end); {
+					time.Sleep(time.Millisecond)
+				}
+				if heldTurns() == before {
+					t.Error("no held stream had a turn")
+				}
+				if got := client.text(); strings.Contains(got, "word-") {
+					t.Errorf("the client has %q before the check", got)
+				}
+				return rt.texts(3, 6) + rt.end
+			}, []pipeline.Plugin{holdStreams{}}, nil)
+			if got := client.text(); !strings.Contains(got, flushWord(0)) || !strings.Contains(got, flushWord(5)) {
+				t.Errorf("the client got %s", got)
+			}
+		})
+	}
+}
+
 // waitingCheck is a check on the text of a stream that needs the client to have the text
 // before the newest.
 type waitingCheck struct {
@@ -458,10 +512,10 @@ func TestTextBeforeAPassedOnErrorDoesNotWaitWithIt(t *testing.T) {
 	seen := &seenAtFlush{ResponseRecorder: w}
 	errs := &passedOnErrors{ResponseWriter: w, flusher: seen}
 	defer errs.ended()
-	out := streaming.NewFlusher(errs)
+	out := streaming.NewFlusher(errs, streaming.Stream{})
 	for _, event := range []string{"one ", "two "} {
 		fmt.Fprint(errs, event)
-		out.Sent()
+		out.Sent(1)
 	}
 	errs.failed()
 	fmt.Fprint(errs, "error")

@@ -15,8 +15,7 @@ import (
 )
 
 func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *models.RequestContext, provider providers.Provider, orgCfg *tenant.OrgConfig) {
-	sseWriter := streaming.NewSSEWriter(w)
-	if sseWriter == nil {
+	if _, ok := w.(http.Flusher); !ok {
 		models.WriteError(w, models.ErrInternal("streaming not supported by server"))
 		return
 	}
@@ -88,9 +87,10 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 	var held *heldStream
 	if chatStreamHolds(rc, streamChecker, checkerBlocks) {
 		if held = newHeldStream(rc, w, &h.held); held != nil {
-			sseWriter = streaming.NewSSEWriter(held)
+			w = held
 		}
 	}
+	sseWriter := streaming.NewSSEWriter(w, inLine(upstreamStreamCtx, rc, held))
 	sseWriter.WriteHeaders()
 
 	// Create a cancellable context for stream guardrail checks.

@@ -479,8 +479,7 @@ func (h *Handlers) handleCompletionNonStream(ctx context.Context, w http.Respons
 }
 
 func (h *Handlers) handleCompletionStream(ctx context.Context, w http.ResponseWriter, rc *models.RequestContext, provider providers.Provider) {
-	sseWriter := streaming.NewSSEWriter(w)
-	if sseWriter == nil {
+	if _, ok := w.(http.Flusher); !ok {
 		models.WriteError(w, models.ErrInternal("streaming not supported by server"))
 		return
 	}
@@ -587,9 +586,10 @@ func (h *Handlers) handleCompletionStream(ctx context.Context, w http.ResponseWr
 	var held *heldStream
 	if holdsTheStream(rc) {
 		if held = newHeldStream(rc, w, &h.held); held != nil {
-			sseWriter = streaming.NewSSEWriter(held)
+			w = held
 		}
 	}
+	sseWriter := streaming.NewSSEWriter(w, inLine(ctx, rc, held))
 	sseWriter.WriteHeaders()
 
 	// Track the usage the upstream reports for post-plugin cost/credits

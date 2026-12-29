@@ -631,7 +631,7 @@ func (h *Handlers) handleGenAIStream(ctx context.Context, w http.ResponseWriter,
 		finalize(true)
 		return
 	}
-	flushes = streaming.NewFlusher(flusher)
+	flushes = streaming.NewFlusher(flusher, inLine(streamCallCtx, rc, held))
 	flusher = flushes
 	flusher.Flush()
 
@@ -725,7 +725,7 @@ func (h *Handlers) handleGenAIStream(ctx context.Context, w http.ResponseWriter,
 					finalize(true)
 					return
 				}
-				flushes.Sent()
+				flushes.Sent(len(out))
 			}
 		}
 		if readErr == io.EOF {
@@ -1231,7 +1231,7 @@ func (h *Handlers) handleGenAIStreamViaCanonical(
 		finalize(true)
 		return
 	}
-	flushes = streaming.NewFlusher(flusher)
+	flushes = streaming.NewFlusher(flusher, inLine(ctx, rc, held))
 	flusher = flushes
 	flusher.Flush()
 
@@ -1275,7 +1275,7 @@ func (h *Handlers) handleGenAIStreamViaCanonical(
 		if _, writeErr := w.Write(event); writeErr != nil {
 			return writeErr
 		}
-		flushes.Sent()
+		flushes.Sent(len(event))
 		return nil
 	}
 	for {

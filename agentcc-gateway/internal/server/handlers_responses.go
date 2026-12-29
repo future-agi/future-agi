@@ -1090,7 +1090,7 @@ func (h *Handlers) handleResponseStream(ctx context.Context, w http.ResponseWrit
 	wantsMetadata := wantsStreamMetadata(rc)
 	errs := newPassedOnErrors(w, flusher, rc)
 	defer errs.ended()
-	flushes := streaming.NewFlusher(errs)
+	flushes := streaming.NewFlusher(errs, inLine(streamCallCtx, rc, held))
 	w, flusher = errs, flushes
 	events := streaming.NewEventReader(flushes.Before(stream))
 	var terminal *streaming.Event   // the terminal event the metadata waits on
@@ -1169,7 +1169,7 @@ relay:
 					cancelUpstream()
 					break relay
 				}
-				flushes.Sent()
+				flushes.Sent(len(send))
 			}
 			if isTerminal || failed ||
 				(!responsesAPIEvent(ev) && !keepsAlive(ev)) {

@@ -340,7 +340,7 @@ func (h *Handlers) proxyAssistantsStream(w http.ResponseWriter, r *http.Request,
 		return
 	}
 	flusher.Flush()
-	flushes := streaming.NewFlusher(flusher)
+	flushes := streaming.NewFlusher(flusher, inLine(ctx, rc, nil))
 	defer flushes.Rest()
 
 	// Event-by-event relay, each event whole, bounded at
@@ -387,7 +387,7 @@ func (h *Handlers) proxyAssistantsStream(w http.ResponseWriter, r *http.Request,
 				slog.Warn("error writing assistants stream", "request_id", rc.RequestID, "error", writeErr)
 				return
 			}
-			flushes.Sent()
+			flushes.Sent(len(ev.Raw))
 		}
 		if readErr == io.EOF {
 			return

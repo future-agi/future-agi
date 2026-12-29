@@ -3,20 +3,32 @@ package streaming
 import (
 	"io"
 	"net/http"
-	"runtime"
+	"time"
+
+	"github.com/futureagi/agentcc-gateway/internal/answer"
 )
 
 // Flusher sends a client the events of a stream. A flush can cost more than the work on
 // the event. So events that arrive together leave together, before the relay waits for
-// anything: for the provider, a check, a service.
+// anything: for the provider, a check, a service. Then the stream gives way to others (line).
 type Flusher struct {
 	to    http.Flusher
 	begun bool // the client has the first event
 	waits bool // an event is written and not flushed
+
+	line    *line
+	turn    turn
+	relayed int           // bytes, in all
+	fed     int           // of relayed, since waited began again
+	waited  time.Duration // in the line, less the time out of it since then
+	left    time.Time     // the line, the last time
+	memory  int           // rests until the memory of the last large event is free
 }
 
-// NewFlusher flushes to.
-func NewFlusher(to http.Flusher) *Flusher { return &Flusher{to: to} }
+// NewFlusher flushes to, for the stream of.
+func NewFlusher(to http.Flusher, of Stream) *Flusher {
+	return &Flusher{to: to, line: streams, turn: turn{of: of, next: make(chan struct{}, 1)}}
+}
 
 // Flush sends at once what is written.
 func (f *Flusher) Flush() {
@@ -24,9 +36,14 @@ func (f *Flusher) Flush() {
 	f.to.Flush()
 }
 
-// Sent is called after an event is written. The first one leaves at once, any other with
-// the next Rest or Flush.
-func (f *Flusher) Sent() {
+// Sent is called after an event of size bytes is written. The first one leaves at once, any
+// other with the next Rest or Flush.
+func (f *Flusher) Sent(size int) {
+	f.relayed += size
+	f.fed += size
+	if size > answer.SmallText {
+		f.memory = 2 // it is free when the next small event has been relayed
+	}
 	if f.waits = true; !f.begun {
 		f.begun = true
 		f.Flush()
@@ -38,10 +55,32 @@ func (f *Flusher) Sent() {
 func (f *Flusher) Rest() {
 	if f != nil && f.waits {
 		f.Flush()
-		// A provider that is faster than its client never makes the stream wait. So the stream
-		// gives way by itself.
-		runtime.Gosched()
+		f.giveWay()
 	}
+}
+
+// giveWay waits for the next turn of the stream. A held stream that waits long without
+// getting on becomes overdue. The time that it waits for its provider makes up for that, or
+// the stream of a slow provider would always go first.
+func (f *Flusher) giveWay() {
+	t, now := &f.turn, time.Now()
+	f.waited = max(0, f.waited-now.Sub(f.left))
+	if f.fed >= enough {
+		f.waited, f.fed = 0, 0
+	}
+	switch {
+	case f.memory > 0 || t.of.Held == nil || !t.of.Held():
+		t.kind = openStream
+	case f.relayed < smallHeld:
+		t.kind = smallStream
+	default:
+		t.kind = largeStream
+	}
+	f.memory = max(0, f.memory-1)
+	t.came, t.from = now, now.Add(-f.waited)
+	f.line.wait(t)
+	f.left = time.Now()
+	f.waited += f.left.Sub(now)
 }
 
 // Before is r with a Rest before each read, for a relay that reads the provider itself.

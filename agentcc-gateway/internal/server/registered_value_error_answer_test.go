@@ -211,7 +211,7 @@ func TestWriteErrorOmitsRegisteredValue(t *testing.T) {
 func TestSSEWriteErrorOmitsRegisteredValue(t *testing.T) {
 	models.AddConfigSecrets(registeredAnswerValue)
 	w := httptest.NewRecorder()
-	sse := streaming.NewSSEWriter(w)
+	sse := streaming.NewSSEWriter(w, streaming.Stream{})
 	if sse == nil {
 		t.Fatal("the recorder does not flush")
 	}
