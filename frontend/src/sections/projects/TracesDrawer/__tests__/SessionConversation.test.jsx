@@ -206,6 +206,7 @@ describe("The words of a session", () => {
           d: { name: "Groundedness", score: null, status: "running" },
           e: { name: "Passes policy", score: false },
           f: { name: "Verdict", score: "Passed" },
+          g: { name: "Sentiment", score: ["positive", "neutral"] },
         },
       }),
       traceRow(1, { metrics: { total_latency_ms: 0 } }),
@@ -219,6 +220,7 @@ describe("The words of a session", () => {
       "Groundedness Running",
       "Passes policy Fail",
       "Verdict Passed",
+      "Sentiment positive, neutral",
     ].forEach((text) =>
       expect(within(turn(1)).getByText(text)).toBeInTheDocument(),
     );
@@ -575,11 +577,23 @@ describe("The search in the words", () => {
     expect(screen.queryByTestId("session-search-scope-notice")).toBeNull();
   });
 
-  it("says that tool calls are not searched when nothing else was found", async () => {
+  it("says that tool calls are not searched, also when something else was found", async () => {
     await begin([traceRow(0, { tool_count: 1 }), traceRow(1)]);
+    const note = () => screen.queryByText("Tool calls are not searched.");
+    expect(note()).toBeNull();
+    search("question");
+    expect(said()).toBe("2 matches");
+    expect(note()).toBeVisible();
+    search("find_order");
+    expect(note()).toBeVisible();
+    // A trace's ID is no word of the conversation.
+    search(TRACE(2));
+    expect(note()).toBeNull();
+  });
+
+  it("says nothing of tool calls where there are none", async () => {
+    await begin([traceRow(0), traceRow(1)]);
     search("question");
     expect(screen.queryByText("Tool calls are not searched.")).toBeNull();
-    search("find_order");
-    expect(screen.getByText("Tool calls are not searched.")).toBeVisible();
   });
 });

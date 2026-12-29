@@ -1185,7 +1185,7 @@ def convert_otel_span_to_observation_span(
         )
 
         # Parse attributes once for both fields (backward compatibility)
-        parsed_attributes = _parse_span_attributes(attributes)
+        parsed_attributes = _parse_attributes(attributes)
         # JSON decoding can change a value's type, and turns a text
         # eval_attributes into an object; check the stored form again,
         # eval_attributes included.
@@ -1311,17 +1311,6 @@ def upload_content_to_s3(content: Any, content_type: str, org_id=None) -> str:
         return upload_audio_to_s3(content, org_id=org_id)
     elif content_type == "video":
         return upload_video_to_s3(content, thumbnail=True, org_id=org_id)
-
-
-def _parse_span_attributes(attributes):
-    """``_parse_attributes`` (link ids kept as sent), also keeping normalized
-    attachment references as sent, so they stay in ClickHouse's string map."""
-    from tracer.services.attachments.references import REFS
-
-    parsed = _parse_attributes(attributes)
-    if isinstance(parsed, dict) and REFS in attributes:
-        parsed[REFS] = attributes[REFS]
-    return parsed
 
 
 def process_attributes(attributes: dict[str, Any], org_id=None) -> dict[str, Any]:
@@ -1998,7 +1987,7 @@ def _convert_single_span(
     )
 
     # Parse attributes once for both fields (backward compatibility)
-    parsed_attributes = _parse_span_attributes(attributes)
+    parsed_attributes = _parse_attributes(attributes)
     # JSON decoding can change a value's type, and turns a text eval_attributes
     # into an object; check the stored form again, eval_attributes included.
     parsed_attributes = file_attributes_as_sent(parsed_attributes)

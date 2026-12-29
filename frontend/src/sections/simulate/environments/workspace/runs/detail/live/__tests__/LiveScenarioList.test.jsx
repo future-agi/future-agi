@@ -1,5 +1,12 @@
 import PropTypes from "prop-types";
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
 import { MemoryRouter, useLocation } from "react-router-dom";
 import { describe, expect, it, vi } from "vitest";
@@ -345,14 +352,14 @@ describe("LiveScenarioList", () => {
       });
 
       expect(
-        within(screen.getByTestId("live-scenario-row-trial-attempt-2")).getByText(
-          "Calm returning customer · Trial 1 · attempt 2 · 3 turns",
-        ),
+        within(
+          screen.getByTestId("live-scenario-row-trial-attempt-2"),
+        ).getByText("Calm returning customer · Trial 1 · attempt 2 · 3 turns"),
       ).toBeInTheDocument();
       expect(
-        within(screen.getByTestId("live-scenario-row-trial-attempt-1")).getByText(
-          "Calm returning customer · Trial 1 · 4 turns",
-        ),
+        within(
+          screen.getByTestId("live-scenario-row-trial-attempt-1"),
+        ).getByText("Calm returning customer · Trial 1 · 4 turns"),
       ).toBeInTheDocument();
       expect(
         within(
@@ -554,7 +561,7 @@ describe("LiveScenarioList", () => {
       ).toHaveAttribute("aria-current", "true");
     });
 
-    it("searches by scenario name, persona label, and ended_reason text, with reset on empty match", () => {
+    it("searches by scenario name, persona label, and ended_reason text, with reset on empty match", async () => {
       renderList({ trials: MIXED_TRIALS });
 
       const searchInput = screen.getByLabelText(
@@ -562,20 +569,24 @@ describe("LiveScenarioList", () => {
       );
 
       fireEvent.change(searchInput, { target: { value: "environment wasn" } });
-      expect(screen.getAllByRole("listitem")).toHaveLength(1);
+      // The list waits for the typing to settle.
+      expect(screen.getAllByRole("listitem")).toHaveLength(8);
+      await waitFor(() =>
+        expect(screen.getAllByRole("listitem")).toHaveLength(1),
+      );
       expect(
         screen.getByTestId("live-scenario-row-trial-infra-not-started"),
       ).toBeInTheDocument();
 
       fireEvent.change(searchInput, { target: { value: "impatient buyer" } });
-      expect(screen.getAllByRole("listitem")).toHaveLength(1);
       expect(
-        screen.getByTestId("live-scenario-row-trial-failed"),
+        await screen.findByTestId("live-scenario-row-trial-failed"),
       ).toBeInTheDocument();
+      expect(screen.getAllByRole("listitem")).toHaveLength(1);
 
       fireEvent.change(searchInput, { target: { value: "no-match-xyz" } });
       expect(
-        screen.getByText(LIVE_SCENARIO_COPY.emptyFilterTitle),
+        await screen.findByText(LIVE_SCENARIO_COPY.emptyFilterTitle),
       ).toBeInTheDocument();
 
       fireEvent.click(
@@ -583,6 +594,28 @@ describe("LiveScenarioList", () => {
           name: LIVE_SCENARIO_COPY.resetFiltersLabel,
         }),
       );
+      expect(screen.getAllByRole("listitem")).toHaveLength(8);
+      expect(searchInput).toHaveValue("");
+    });
+
+    it("stays cleared when filters are reset before the typing settled", async () => {
+      renderList({ trials: MIXED_TRIALS });
+      const user = userEvent.setup();
+      const searchInput = screen.getByLabelText(
+        LIVE_SCENARIO_COPY.searchAriaLabel,
+      );
+      await user.type(searchInput, "no-match-xyz{Enter}");
+      await user.type(searchInput, "z");
+      await user.click(
+        screen.getByRole("button", {
+          name: LIVE_SCENARIO_COPY.resetFiltersLabel,
+        }),
+      );
+      expect(searchInput).toHaveValue("");
+      await new Promise((resolve) => {
+        setTimeout(resolve, 350);
+      });
+      expect(searchInput).toHaveValue("");
       expect(screen.getAllByRole("listitem")).toHaveLength(8);
     });
   });

@@ -823,10 +823,11 @@ class VapiRecordingService:
         if not isinstance(attributes, dict):
             attributes = {}
         category = attributes.get("category") or ""
+        logged_at = VapiRecordingService.coerce_log_datetime(payload)
 
         return {
             "id": str(uuid.uuid4()),
-            "logged_at": VapiRecordingService._coerce_log_datetime(payload),
+            "logged_at": logged_at.isoformat() if logged_at else None,
             "level": level,
             "severity_text": str(severity_text)[:32],
             "category": str(category)[:128],
@@ -836,29 +837,21 @@ class VapiRecordingService:
         }
 
     @staticmethod
-    def _coerce_log_datetime(payload: dict[str, Any]) -> Optional[str]:
-        timestamp_value = payload.get("timestamp")
-        if isinstance(timestamp_value, (int, float)) and not isinstance(
-            timestamp_value, bool
-        ):
-            try:
-                return datetime.fromtimestamp(
-                    timestamp_value / 1_000_000_000, tz=UTC
-                ).isoformat()
-            except (OverflowError, OSError, ValueError):
-                pass
-        time_value = payload.get("time")
-        if isinstance(time_value, (int, float)) and not isinstance(time_value, bool):
-            try:
-                return datetime.fromtimestamp(time_value / 1000, tz=UTC).isoformat()
-            except (OverflowError, OSError, ValueError):
-                pass
+    def coerce_log_datetime(payload: dict[str, Any]) -> datetime | None:
+        """Vapi log time: `time` (epoch ms), `timestamp` (epoch ns), then `ts` (ISO)."""
+        for key, divisor in (("time", 1_000), ("timestamp", 1_000_000_000)):
+            value = payload.get(key)
+            if isinstance(value, (int, float)) and not isinstance(value, bool):
+                try:
+                    return datetime.fromtimestamp(value / divisor, tz=UTC)
+                except (OverflowError, OSError, ValueError):
+                    logger.warning("vapi_call_log_time_unparseable", field=key)
         iso_value = payload.get("ts")
         if isinstance(iso_value, str):
             try:
-                return datetime.fromisoformat(
-                    iso_value.replace("Z", "+00:00")
-                ).isoformat()
+                parsed = datetime.fromisoformat(iso_value.replace("Z", "+00:00"))
             except ValueError:
+                logger.warning("vapi_call_log_time_unparseable", field="ts")
                 return None
+            return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
         return None

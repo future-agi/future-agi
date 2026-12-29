@@ -545,6 +545,16 @@ def _narrowed(assignments, narrowing: dict):
     return assignments
 
 
+def _page_result(response) -> dict | None:
+    """The list page of a response: its ``result``, or the page itself when
+    it is sent without one (the voice call list)."""
+    data = getattr(response, "data", None)
+    result = data.get("result") if isinstance(data, dict) else None
+    if result is None and isinstance(data, dict) and "results" in data:
+        result = data
+    return result if isinstance(result, dict) else None
+
+
 def attach_topic_meta(response, meta: dict):
     """Puts ``meta["topic_filter"]`` into ``result.metadata`` of a 200 list
     response (into ``metadata`` of a page sent without a ``result``, as the
@@ -552,16 +562,30 @@ def attach_topic_meta(response, meta: dict):
     is."""
     if not meta or getattr(response, "status_code", None) != 200:
         return response
-    data = getattr(response, "data", None)
-    result = data.get("result") if isinstance(data, dict) else None
-    if result is None and isinstance(data, dict) and "results" in data:
-        result = data
-    if not isinstance(result, dict):
+    result = _page_result(response)
+    if result is None:
         return response
     metadata = result.setdefault("metadata", {})
     if isinstance(metadata, dict):
         metadata["topic_filter"] = meta.get("topic_filter")
     return response
+
+
+TOPIC_NOT_APPLIED_MESSAGE = (
+    "The topic filter could not be applied to this export. "
+    "Clear the topic or try again."
+)
+
+
+def topic_not_applied(param: str | None, response) -> bool:
+    """True when ``param`` names a topic and the 200 list ``response`` was not
+    narrowed to it (its page has no ``metadata.topic_filter``): an export
+    then refuses instead of writing every row in the window."""
+    if not _clean_topic(param) or getattr(response, "status_code", None) != 200:
+        return False
+    result = _page_result(response)
+    metadata = result.get("metadata") if result is not None else None
+    return not (isinstance(metadata, dict) and metadata.get("topic_filter"))
 
 
 def project_of_version(request, data) -> str | None:
@@ -594,6 +618,11 @@ def _topic_of(request, data) -> str | None:
         getter = getattr(getattr(request, "query_params", None), "get", None)
         if callable(getter):
             value = getter(TOPIC_PARAM)
+    return _clean_topic(value)
+
+
+def _clean_topic(value) -> str | None:
+    """The topic parameter stripped; None when it is not a non-blank text."""
     return value.strip() if isinstance(value, str) and value.strip() else None
 
 

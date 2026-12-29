@@ -31,6 +31,7 @@ import {
   RUN_NAME_CELL_SX,
   pct,
   rlCapSx,
+  runDetail,
   runTitle,
 } from "./rl.constants";
 
@@ -179,6 +180,35 @@ export function RlRunStatus({ state }) {
 }
 RlRunStatus.propTypes = { state: PropTypes.string };
 
+export function RlPickCell({ name, checked, why, onToggle }) {
+  return (
+    <TableCell
+      padding="checkbox"
+      onClick={(event) => event.stopPropagation()}
+      onKeyDown={(event) => event.stopPropagation()}
+    >
+      <Tooltip arrow disableInteractive title={why}>
+        <span>
+          <Checkbox
+            size="small"
+            checked={checked}
+            disabled={Boolean(why)}
+            onChange={onToggle}
+            inputProps={{ "aria-label": RL_RUNS_COPY.selectRun(name) }}
+            sx={{ p: 0.5, ...neutralCheckboxSx, opacity: why ? 0.35 : 1 }}
+          />
+        </span>
+      </Tooltip>
+    </TableCell>
+  );
+}
+RlPickCell.propTypes = {
+  name: PropTypes.string.isRequired,
+  checked: PropTypes.bool.isRequired,
+  why: PropTypes.string.isRequired,
+  onToggle: PropTypes.func.isRequired,
+};
+
 // Beside a credits total some of whose attempts have no price yet; "Not priced" says enough alone.
 export function RlCreditsPartial({ run, sx }) {
   if (!run.creditsPartial || run.credits == null) return null;
@@ -229,29 +259,16 @@ export default function RlRunsTable({
     else if (!isPicked && Boolean(pickedKind) && run.trains !== pickedKind)
       why = RL_RUNS_COPY.otherKind;
     return (
-      <TableCell
-        padding="checkbox"
-        onClick={(event) => event.stopPropagation()}
-      >
-        <Tooltip arrow title={why}>
-          <span>
-            <Checkbox
-              size="small"
-              checked={isPicked}
-              disabled={Boolean(why)}
-              onChange={() => onToggle(run)}
-              inputProps={{
-                "aria-label": RL_RUNS_COPY.selectRun(run.name ?? run.id),
-              }}
-              sx={{ p: 0.5, ...neutralCheckboxSx, opacity: why ? 0.35 : 1 }}
-            />
-          </span>
-        </Tooltip>
-      </TableCell>
+      <RlPickCell
+        name={run.name ?? run.id}
+        checked={isPicked}
+        why={why}
+        onToggle={() => onToggle(run)}
+      />
     );
   };
 
-  const row = (run, { name, detail, pickable = true }) => {
+  const row = (run, { name, detail, pickable }) => {
     const open = onOpenRun ? () => onOpenRun(run.id) : undefined;
     return (
       <TableRow
@@ -307,8 +324,6 @@ export default function RlRunsTable({
     );
   };
 
-  const kindOf = (run) => RL_RUNS_COPY.kinds[run.trains];
-
   return (
     <Box>
       {/* Its own scroll frame, so a very narrow pane never scrolls the page sideways. */}
@@ -320,13 +335,11 @@ export default function RlRunsTable({
           <RlRunsHead />
           <TableBody>
             {results.map((run) =>
-              run.kind === "untagged"
-                ? row(run, {
-                    name: runTitle(run),
-                    detail: RL_RUNS_COPY.untaggedDetail,
-                    pickable: false,
-                  })
-                : row(run, { name: runTitle(run), detail: kindOf(run) }),
+              row(run, {
+                name: runTitle(run),
+                detail: runDetail(run),
+                pickable: run.kind !== "untagged",
+              }),
             )}
           </TableBody>
         </Table>

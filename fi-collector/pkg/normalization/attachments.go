@@ -1,12 +1,12 @@
 package normalization
 
 import (
-	"bytes"
 	"encoding/json"
 	"errors"
 	"io"
 	"regexp"
 	"strings"
+	"unicode"
 
 	"go.opentelemetry.io/collector/pdata/pcommon"
 )
@@ -232,30 +232,29 @@ func ExtractAttachmentProjection(attrs pcommon.Map) (*AttachmentProjection, erro
 	return projection, nil
 }
 
-// NormalizeAttachmentRefs removes forged authority fields and invalid projections.
-// No media fetch or upload belongs in the collector. References alone never bind.
+// IsAttachmentKey reports whether a span attribute key is in the attachment
+// namespace. The key is matched as it is stored and read back: NUL characters
+// are removed first, because the Postgres copy drops them from jsonb keys, and
+// surrounding space and case are ignored. Keep it in step with
+// is_attachment_key in tracer/services/attachments/references.py.
+func IsAttachmentKey(key string) bool {
+	key = strings.TrimFunc(strings.ReplaceAll(key, "\x00", ""), attachmentKeySpace)
+	return len(key) >= len(AttachmentPrefix) && strings.EqualFold(key[:len(AttachmentPrefix)], AttachmentPrefix)
+}
+
+// attachmentKeySpace is the space Python's str.strip removes: Go's, plus the
+// separators U+001C to U+001F.
+func attachmentKeySpace(r rune) bool {
+	return unicode.IsSpace(r) || (r >= 0x1c && r <= 0x1f)
+}
+
+// NormalizeAttachmentRefs takes the whole attachment namespace out of a span's
+// generic attributes. The attachment control plane is the only source of
+// references: the authenticated upload records each one there, and the binding
+// stager reads the request as it was sent. No media fetch or upload belongs in
+// the collector. References alone never bind.
 func NormalizeAttachmentRefs(attrs pcommon.Map) {
-	projection, err := ExtractAttachmentProjection(attrs)
-	var keys []string
-	attrs.Range(func(key string, _ pcommon.Value) bool {
-		if strings.HasPrefix(key, AttachmentPrefix) {
-			keys = append(keys, key)
-		}
-		return true
+	attrs.RemoveIf(func(key string, _ pcommon.Value) bool {
+		return IsAttachmentKey(key)
 	})
-	for _, key := range keys {
-		attrs.Remove(key)
-	}
-	if err != nil || projection == nil {
-		return
-	}
-	// Disable HTML escaping to match Python's canonical, ASCII-only projection.
-	var b bytes.Buffer
-	encoder := json.NewEncoder(&b)
-	encoder.SetEscapeHTML(false)
-	if encoder.Encode(projection.Refs) != nil {
-		return
-	}
-	attrs.PutInt(AttachmentSchema, 1)
-	attrs.PutStr(AttachmentRefs, strings.TrimSuffix(b.String(), "\n"))
 }

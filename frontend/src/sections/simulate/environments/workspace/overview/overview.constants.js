@@ -420,6 +420,11 @@ export const LOCK_COPY = {
     `This environment: Train ${own.train} · Test ${own.test}. Ready environment: Train ${ready.train} · Test ${ready.test}.`,
   // An environment built from a ready one: whether its scores compare with every other
   // lock of that ready environment, or start a new comparison line (a copy or an edit).
+  /**
+   * @param {string} name
+   * @param {boolean | null} comparable
+   * @returns {{ badge: string, role: "success" | "warning", line: string }}
+   */
   comparison: (name, comparable) =>
     comparable
       ? {

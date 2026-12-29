@@ -24,6 +24,7 @@ from temporalio.worker import (
 
 from tfc.temporal import TEMPORAL_HOST, TEMPORAL_NAMESPACE, get_queue_name
 from tfc.temporal.common.client import get_client
+from tfc.temporal.common.lookup_threads import give_lookups_own_threads
 from tfc.temporal.common.media_tool_interceptor import MediaToolActivityInterceptor
 from tfc.temporal.common.registry import (
     get_activities_for_queue,
@@ -226,6 +227,7 @@ async def run_worker(
     # use our larger thread pool instead of Django's small default pool
     loop = asyncio.get_running_loop()
     loop.set_default_executor(activity_executor)
+    give_lookups_own_threads(loop)
 
     log.info(
         "activity_executor_created",
