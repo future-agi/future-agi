@@ -1,1 +1,0 @@
-LOCAL_EMBEDDING_MODEL = "BAAI/bge-small-en-v1.5"

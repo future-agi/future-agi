@@ -6,6 +6,7 @@ from datetime import UTC, datetime
 from decimal import Decimal
 
 import pytest
+
 from agentcc.views.managed_credits import credit_statement, statement_csv_rows
 from ee.usage.models.managed_credits import ManagedCreditEntry
 from ee.usage.services import managed_credits as ledger
