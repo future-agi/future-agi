@@ -167,7 +167,8 @@ def _read_source_spans(span_reader, project_id, span_ids, **kwargs):
 
 
 def _references(span):
-    """Persisted normalized refs by occurrence id; malformed refs prove nothing."""
+    """References a stored span carries, by occurrence id; ingest keeps none, and
+    malformed ones prove nothing."""
     raw = (getattr(span, "attrs_string", None) or {}).get(REFS)
     try:
         refs = parse_references(1, raw)

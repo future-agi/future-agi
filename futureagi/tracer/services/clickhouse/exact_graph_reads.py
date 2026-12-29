@@ -2132,6 +2132,7 @@ def read_exact_agent_graph(
     analytics: Any,
     project_id: str,
     filters: list[dict[str, Any]],
+    observe_type: str = "trace",
 ) -> dict[str, Any]:
     """Compute exact node, parent-topology and sibling-sequence projections.
 
@@ -2155,6 +2156,7 @@ def read_exact_agent_graph(
         filters=filters,
         annotation_label_ids=_annotation_label_ids_for_filters(project_id, filters),
         topic_units=topic_units,
+        observe_type=observe_type,
     )
     if builder.empty_window:
         return _finalize_exact_graph_payload(
@@ -2774,18 +2776,19 @@ def read_exact_annotation_graph(
     # A slow successful metadata read must not start Score partition work after
     # the refresh wall has already expired.
     remaining_statement_timeout_ms()
-    output_type = req_data_config.get("output_type")
-    if not output_type:
-        annotation_type = str(label.type)
-        output_type = {
-            AnnotationTypeChoices.THUMBS_UP_DOWN.value: "bool",
-            AnnotationTypeChoices.NUMERIC.value: "float",
-            AnnotationTypeChoices.STAR.value: "float",
-            AnnotationTypeChoices.CATEGORICAL.value: "str_list",
-            AnnotationTypeChoices.TEXT.value: "text",
-        }.get(annotation_type, "float")
-    output_type = str(output_type).lower()
+    # The label type owns the output type; the client's output_type is ignored.
+    output_type = {
+        AnnotationTypeChoices.THUMBS_UP_DOWN.value: "bool",
+        AnnotationTypeChoices.NUMERIC.value: "float",
+        AnnotationTypeChoices.STAR.value: "float",
+        AnnotationTypeChoices.CATEGORICAL.value: "str_list",
+        AnnotationTypeChoices.TEXT.value: "text",
+    }.get(str(label.type), "float")
     selected = req_data_config.get("value")
+    if output_type == "str_list" and selected in (None, ""):
+        # No option chosen: plot how many rows were labelled, as for text.
+        # TODO: an option picker for categorical labels in the graph picker.
+        output_type = "text"
     start_date, end_date, empty = _snapshot_window(filters)
     interval = _effective_graph_interval(interval, start_date, end_date)
     if empty:
@@ -5205,7 +5208,7 @@ def _user_aggregate_source_sql(
             usm.last_active AS last_active,
             ud.project_id AS project_id,
             ud.user_id_type AS user_id_type,
-            ud.user_id_hash AS user_id_hash,
+            nullIf(ud.user_id_hash, '') AS user_id_hash,
             usm.end_user_id AS end_user_id,
             {eval_columns}
             {final_trace_ids_select}

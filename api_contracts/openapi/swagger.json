@@ -131440,6 +131440,13 @@
                         "default": ""
                     },
                     {
+                        "name": "dashboard_query",
+                        "in": "query",
+                        "required": false,
+                        "type": "boolean",
+                        "default": false
+                    },
+                    {
                         "name": "source",
                         "in": "query",
                         "required": false,
@@ -157176,6 +157183,14 @@
                         "description": "Omit for backward-compatible complete bounded pages, which may label total_rows as a lower bound. Send false to require an exact total, or true to opt in explicitly to lower-bound totals.",
                         "required": false,
                         "type": "boolean"
+                    },
+                    {
+                        "name": "topic",
+                        "in": "query",
+                        "description": "A topic from Insights › Topics as <lens>:<topic id>: the list shows that topic's newest 10,000 units in its window.",
+                        "required": false,
+                        "type": "string",
+                        "maxLength": 128
                     }
                 ],
                 "responses": {
@@ -157853,6 +157868,18 @@
                         "required": false,
                         "type": "string",
                         "maxLength": 128
+                    },
+                    {
+                        "name": "observe_type",
+                        "in": "query",
+                        "description": "Grain of the grid the filters come from: trace (Traces tab) or span (Spans tab)",
+                        "required": false,
+                        "type": "string",
+                        "enum": [
+                            "trace",
+                            "span"
+                        ],
+                        "default": "trace"
                     }
                 ],
                 "responses": {
@@ -158031,6 +158058,14 @@
                     {
                         "name": "eval_id",
                         "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    {
+                        "name": "eval_ref",
+                        "in": "query",
+                        "description": "A CustomEvalConfig id or an EvalTemplate id.",
                         "required": false,
                         "type": "string",
                         "format": "uuid"
@@ -158218,6 +158253,14 @@
                         "description": "JSON-encoded list of custom attribute keys to include as CSV columns. Comma-separated simple keys remain supported.",
                         "required": false,
                         "type": "string"
+                    },
+                    {
+                        "name": "topic",
+                        "in": "query",
+                        "description": "A topic from Insights › Topics as <lens>:<topic id>: the list shows that topic's newest 10,000 units in its window.",
+                        "required": false,
+                        "type": "string",
+                        "maxLength": 128
                     }
                 ],
                 "responses": {
@@ -160227,6 +160270,14 @@
                             "type": "string",
                             "minLength": 1
                         }
+                    },
+                    {
+                        "name": "eval_template_id",
+                        "in": "query",
+                        "description": "Only evaluation monitors on a config of this eval template.",
+                        "required": false,
+                        "type": "string",
+                        "format": "uuid"
                     },
                     {
                         "name": "sort_by",
@@ -190458,6 +190509,28 @@
                 }
             }
         },
+        "GatewayConfigDelivery": {
+            "description": "Whether the gateway skipped the organization's active config.",
+            "required": [
+                "skipped",
+                "error"
+            ],
+            "type": "object",
+            "properties": {
+                "skipped": {
+                    "title": "Skipped",
+                    "description": "Whether the gateway's last config sync left out the organization's active config, so the gateway is not running it.",
+                    "type": "boolean"
+                },
+                "error": {
+                    "title": "Error",
+                    "description": "Why the config was skipped, or null.",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                }
+            }
+        },
         "GatewaySummaryResult": {
             "required": [
                 "id",
@@ -190507,6 +190580,9 @@
                     "title": "Delegated batch available",
                     "description": "Whether this console can submit a batch job through the gateway.",
                     "type": "boolean"
+                },
+                "config_delivery": {
+                    "$ref": "#/definitions/GatewayConfigDelivery"
                 }
             }
         },
@@ -192962,6 +193038,7 @@
                     "enum": [
                         "webhook",
                         "slack",
+                        "teams",
                         "log"
                     ]
                 },
@@ -219773,7 +219850,9 @@
                 "dataset_id",
                 "dataset_name",
                 "rows_created",
-                "columns"
+                "columns",
+                "rows_refused",
+                "refused_item_ids"
             ],
             "type": "object",
             "properties": {
@@ -219796,6 +219875,18 @@
                     "items": {
                         "type": "string",
                         "minLength": 1
+                    }
+                },
+                "rows_refused": {
+                    "title": "Rows refused",
+                    "description": "Items not written because their full input or output is unavailable (only a preview is stored).",
+                    "type": "integer"
+                },
+                "refused_item_ids": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "format": "uuid"
                     }
                 }
             }
@@ -243963,8 +244054,10 @@
                     "items": {
                         "type": "object",
                         "additionalProperties": {
-                            "type": "string",
-                            "x-nullable": true
+                            "type": "object",
+                            "x-nullable": true,
+                            "x-json-value": true,
+                            "description": "Any valid JSON value."
                         }
                     },
                     "x-nullable": true
@@ -294313,6 +294406,18 @@
                     "type": "object",
                     "x-nullable": true
                 },
+                "chat_transport": {
+                    "title": "Chat transport",
+                    "description": "How a chat endpoint is talked to: transport (http, sse, websocket or process) and its mapping: request_template, response_path, sse or frames (completion and text rules), session_path. Omit for plain HTTP.",
+                    "type": "object",
+                    "x-nullable": true
+                },
+                "check_connection": {
+                    "title": "Check connection",
+                    "description": "Chat endpoints only: run the two-turn connection check against the endpoint and return its result as connection_check, without saving.",
+                    "type": "boolean",
+                    "default": false
+                },
                 "replay_session_id": {
                     "title": "Replay session id",
                     "type": "string",
@@ -294732,6 +294837,12 @@
                 "exists": {
                     "title": "Exists",
                     "type": "boolean",
+                    "readOnly": true
+                },
+                "connection_check": {
+                    "title": "Connection check",
+                    "description": "Only with check_connection: the two-turn session continuity result (passed, method, transport, turns) and the capability report (start, one_turn, multi_turn, streaming, cancel). Nothing is saved.",
+                    "type": "object",
                     "readOnly": true
                 }
             }
@@ -360691,6 +360802,10 @@
                     "items": {
                         "$ref": "#/definitions/InsightRunSummary"
                     }
+                },
+                "run_count": {
+                    "title": "Run count",
+                    "type": "integer"
                 }
             }
         },
@@ -361012,6 +361127,8 @@
                 "finished_at",
                 "previous_run_id",
                 "next_run_id",
+                "run_number",
+                "run_count",
                 "unread_count"
             ],
             "type": "object",
@@ -361135,6 +361252,14 @@
                     "type": "string",
                     "format": "uuid",
                     "x-nullable": true
+                },
+                "run_number": {
+                    "title": "Run number",
+                    "type": "integer"
+                },
+                "run_count": {
+                    "title": "Run count",
+                    "type": "integer"
                 },
                 "unread_count": {
                     "title": "Unread count",
@@ -365814,6 +365939,11 @@
                     ],
                     "default": ""
                 },
+                "dashboard_query": {
+                    "title": "Dashboard query",
+                    "type": "boolean",
+                    "default": false
+                },
                 "source": {
                     "title": "Source",
                     "type": "string",
@@ -366966,6 +367096,11 @@
                 "series_truncated": {
                     "title": "Series truncated",
                     "type": "boolean"
+                },
+                "series_shown": {
+                    "title": "Series shown",
+                    "type": "integer",
+                    "minimum": 0
                 },
                 "unscored_count": {
                     "title": "Unscored count",
@@ -375514,6 +375649,326 @@
                 }
             }
         },
+        "FeedListItem": {
+            "required": [
+                "cluster_id",
+                "source",
+                "modality",
+                "error",
+                "status",
+                "severity",
+                "occurrences",
+                "trace_count",
+                "fix_layer",
+                "users_affected",
+                "sessions",
+                "first_seen",
+                "last_seen",
+                "trends",
+                "assignees",
+                "model",
+                "model_version",
+                "project",
+                "project_id",
+                "environment",
+                "eval_score",
+                "trace_id",
+                "external_issue_url",
+                "external_issue_id",
+                "events_7d"
+            ],
+            "type": "object",
+            "properties": {
+                "status_origin": {
+                    "title": "Status origin",
+                    "type": "string",
+                    "enum": [
+                        "system",
+                        "manual",
+                        "legacy_unknown"
+                    ]
+                },
+                "status_revision": {
+                    "title": "Status revision",
+                    "type": "integer"
+                },
+                "status_changed_at": {
+                    "title": "Status changed at",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "escalation": {
+                    "$ref": "#/definitions/FeedEscalation"
+                },
+                "escalation_error": {
+                    "title": "Escalation error",
+                    "description": "Why the latest automatic escalation check failed; null when it succeeded.",
+                    "type": "string",
+                    "enum": [
+                        "evidence_unavailable",
+                        "calculation_failed"
+                    ],
+                    "x-nullable": true
+                },
+                "severity_assessment_status": {
+                    "title": "Severity assessment status",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "severity_source": {
+                    "title": "Severity source",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "severity_reason": {
+                    "title": "Severity reason",
+                    "type": "string"
+                },
+                "cluster_id": {
+                    "title": "Cluster id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "source": {
+                    "title": "Source",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "modality": {
+                    "title": "Modality",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "voice_provider": {
+                    "title": "Voice provider",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "error": {
+                    "$ref": "#/definitions/ErrorName"
+                },
+                "status": {
+                    "title": "Status",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "severity": {
+                    "title": "Severity",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "occurrences": {
+                    "title": "Occurrences",
+                    "type": "integer"
+                },
+                "trace_count": {
+                    "title": "Trace count",
+                    "type": "integer"
+                },
+                "fix_layer": {
+                    "title": "Fix layer",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "users_affected": {
+                    "title": "Users affected",
+                    "type": "integer"
+                },
+                "sessions": {
+                    "title": "Sessions",
+                    "type": "integer"
+                },
+                "first_seen": {
+                    "title": "First seen",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "last_seen": {
+                    "title": "Last seen",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "trends": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/TrendPoint"
+                    }
+                },
+                "assignees": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "model": {
+                    "title": "Model",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "model_version": {
+                    "title": "Model version",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "project": {
+                    "title": "Project",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "project_id": {
+                    "title": "Project id",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "environment": {
+                    "title": "Environment",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "eval_score": {
+                    "title": "Eval score",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "trace_id": {
+                    "title": "Trace id",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "external_issue_url": {
+                    "title": "External issue url",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "external_issue_id": {
+                    "title": "External issue id",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "events_7d": {
+                    "title": "Events 7d",
+                    "type": "integer",
+                    "minimum": 0
+                }
+            }
+        },
+        "FeedListResponse": {
+            "required": [
+                "data",
+                "total",
+                "limit",
+                "offset"
+            ],
+            "type": "object",
+            "properties": {
+                "data": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/FeedListItem"
+                    }
+                },
+                "total": {
+                    "title": "Total",
+                    "type": "integer"
+                },
+                "limit": {
+                    "title": "Limit",
+                    "type": "integer"
+                },
+                "offset": {
+                    "title": "Offset",
+                    "type": "integer"
+                }
+            }
+        },
+        "FeedListApiResponse": {
+            "required": [
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean",
+                    "default": true
+                },
+                "result": {
+                    "$ref": "#/definitions/FeedListResponse"
+                }
+            }
+        },
+        "FeedStats": {
+            "required": [
+                "total_errors",
+                "escalating",
+                "for_review",
+                "reopened",
+                "acknowledged",
+                "resolved",
+                "affected_users"
+            ],
+            "type": "object",
+            "properties": {
+                "total_errors": {
+                    "title": "Total errors",
+                    "type": "integer"
+                },
+                "escalating": {
+                    "title": "Escalating",
+                    "type": "integer"
+                },
+                "for_review": {
+                    "title": "For review",
+                    "type": "integer"
+                },
+                "reopened": {
+                    "title": "Reopened",
+                    "type": "integer"
+                },
+                "acknowledged": {
+                    "title": "Acknowledged",
+                    "type": "integer"
+                },
+                "resolved": {
+                    "title": "Resolved",
+                    "type": "integer"
+                },
+                "affected_users": {
+                    "title": "Affected users",
+                    "type": "integer"
+                }
+            }
+        },
+        "FeedStatsApiResponse": {
+            "required": [
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean",
+                    "default": true
+                },
+                "result": {
+                    "$ref": "#/definitions/FeedStats"
+                }
+            }
+        },
         "FeedListRow": {
             "required": [
                 "cluster_id",
@@ -375722,109 +376177,6 @@
                     "type": "string",
                     "minLength": 1,
                     "x-nullable": true
-                }
-            }
-        },
-        "FeedListResponse": {
-            "required": [
-                "data",
-                "total",
-                "limit",
-                "offset"
-            ],
-            "type": "object",
-            "properties": {
-                "data": {
-                    "type": "array",
-                    "items": {
-                        "$ref": "#/definitions/FeedListRow"
-                    }
-                },
-                "total": {
-                    "title": "Total",
-                    "type": "integer"
-                },
-                "limit": {
-                    "title": "Limit",
-                    "type": "integer"
-                },
-                "offset": {
-                    "title": "Offset",
-                    "type": "integer"
-                }
-            }
-        },
-        "FeedListApiResponse": {
-            "required": [
-                "result"
-            ],
-            "type": "object",
-            "properties": {
-                "status": {
-                    "title": "Status",
-                    "type": "boolean",
-                    "default": true
-                },
-                "result": {
-                    "$ref": "#/definitions/FeedListResponse"
-                }
-            }
-        },
-        "FeedStats": {
-            "required": [
-                "total_errors",
-                "escalating",
-                "for_review",
-                "reopened",
-                "acknowledged",
-                "resolved",
-                "affected_users"
-            ],
-            "type": "object",
-            "properties": {
-                "total_errors": {
-                    "title": "Total errors",
-                    "type": "integer"
-                },
-                "escalating": {
-                    "title": "Escalating",
-                    "type": "integer"
-                },
-                "for_review": {
-                    "title": "For review",
-                    "type": "integer"
-                },
-                "reopened": {
-                    "title": "Reopened",
-                    "type": "integer"
-                },
-                "acknowledged": {
-                    "title": "Acknowledged",
-                    "type": "integer"
-                },
-                "resolved": {
-                    "title": "Resolved",
-                    "type": "integer"
-                },
-                "affected_users": {
-                    "title": "Affected users",
-                    "type": "integer"
-                }
-            }
-        },
-        "FeedStatsApiResponse": {
-            "required": [
-                "result"
-            ],
-            "type": "object",
-            "properties": {
-                "status": {
-                    "title": "Status",
-                    "type": "boolean",
-                    "default": true
-                },
-                "result": {
-                    "$ref": "#/definitions/FeedStats"
                 }
             }
         },
@@ -378079,7 +378431,9 @@
                 "started_at",
                 "finished_at",
                 "previous_run_id",
-                "next_run_id"
+                "next_run_id",
+                "run_number",
+                "run_count"
             ],
             "type": "object",
             "properties": {
@@ -378202,6 +378556,14 @@
                     "type": "string",
                     "format": "uuid",
                     "x-nullable": true
+                },
+                "run_number": {
+                    "title": "Run number",
+                    "type": "integer"
+                },
+                "run_count": {
+                    "title": "Run count",
+                    "type": "integer"
                 }
             }
         },
@@ -391637,6 +391999,16 @@
                 "created_by_id": {
                     "title": "Created by id",
                     "type": "string",
+                    "readOnly": true
+                },
+                "is_owner": {
+                    "title": "Is owner",
+                    "type": "boolean",
+                    "readOnly": true
+                },
+                "can_manage": {
+                    "title": "Can manage",
+                    "type": "boolean",
                     "readOnly": true
                 }
             }
@@ -408991,6 +409363,10 @@
                     "type": "string",
                     "minLength": 1,
                     "x-nullable": true
+                },
+                "sortable": {
+                    "title": "Sortable",
+                    "type": "boolean"
                 }
             }
         },
@@ -409646,6 +410022,16 @@
                     "description": "A topic from Insights › Topics as <lens>:<topic id>: the graph is of every trace of that topic in the window.",
                     "type": "string",
                     "maxLength": 128
+                },
+                "observe_type": {
+                    "title": "Observe type",
+                    "description": "Grain of the grid the filters come from: trace (Traces tab) or span (Spans tab)",
+                    "type": "string",
+                    "enum": [
+                        "trace",
+                        "span"
+                    ],
+                    "default": "trace"
                 }
             }
         },

@@ -248,8 +248,17 @@ def ensure_project_session_property_identities(config: list[dict]) -> list[dict]
     identities were added. Preserve any explicit non-system identity and stamp
     only legacy entries that do not have one.
     """
+    from tracer.services.clickhouse.query_builders.session_list import (
+        SessionListQueryBuilder,
+    )
 
-    copied_config = [dict(item) for item in config]
+    copied_config = [
+        {
+            **item,
+            "sortable": SessionListQueryBuilder.is_sortable_column(item.get("id")),
+        }
+        for item in config
+    ]
     return _attach_system_property_identity(
         copied_config,
         definition_source="sessions",

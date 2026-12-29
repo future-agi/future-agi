@@ -3,6 +3,7 @@ package batch
 import (
 	"context"
 	"errors"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -1085,5 +1086,57 @@ func TestAnItemWithoutRoomPassesItsPlaceOn(t *testing.T) {
 			}
 			others.release(false)
 		}
+	})
+}
+
+// The retry that claims a lease keeps its room until the resumed work ends.
+// Retries while a replica holds the lease return their room immediately.
+func TestADelegatedRetryKeepsRoomOnlyWhenItClaimsTheBatch(t *testing.T) {
+	forEachStore(t, func(t *testing.T, store ReplicatedStore) {
+		ctx := context.Background()
+		gate := newRoomGate()
+		release := sync.OnceFunc(func() { close(gate.end) })
+		t.Cleanup(release)
+		originalRoom, retryRoom := newTestRoom(t), newTestRoom(t)
+		a := newSharedProcessor(gate.handle, store, time.Hour, time.Hour, time.Hour)
+		b := newSharedProcessor(gate.handle, store, time.Hour, time.Hour, time.Hour)
+		t.Cleanup(a.Stop)
+		t.Cleanup(b.Stop)
+		keys := batch733Keys()
+		WithKeyStore(keys, true)(a)
+		WithKeyStore(keys, true)(b)
+		const key = "room-resume"
+		requests := namedRequests(2)
+
+		created, err := a.SubmitWithKeyAs(ctx, batch733Caller(t, a).WithRoom(originalRoom), key, "", requests, 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		gate.started(t)
+		retry := func(room *testRoom) {
+			t.Helper()
+			got, err := b.SubmitWithKeyAs(ctx, batch733Caller(t, b).WithRoom(room), key, "", requests, 1)
+			if err != nil || got.ID != created.ID {
+				t.Fatalf("retry = %+v, %v; want %s", got, err, created.ID)
+			}
+		}
+		busy := newTestRoom(t)
+		retry(busy)
+		busy.isBack(t, "while the original replica holds the lease")
+
+		expireLease(t, store, created.ID)
+		retry(retryRoom)
+		gate.started(t)
+		retryRoom.isHeld(t, "while the resumed batch runs")
+		repeat := newTestRoom(t)
+		retry(repeat)
+		repeat.isBack(t, "while the retry replica holds the lease")
+		retryRoom.isHeld(t, "after another matching retry")
+
+		release()
+		waitDoneFor(t, b, batch733Org, created.ID)
+		drainAll(t, a, b)
+		retryRoom.isBack(t, "after the resumed batch ends")
+		originalRoom.isBack(t, "after the original run settles")
 	})
 }

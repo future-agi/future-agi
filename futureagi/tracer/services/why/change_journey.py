@@ -26,6 +26,7 @@ from tracer.services.why import (
     change_points,
     deployment_sample,
     lanes,
+    pairs,
     series,
     topic_series,
 )
@@ -180,7 +181,7 @@ def _records(explanation, start, end):
             project, metric, start, end, ROW_LIMIT + 1
         )
         for record in records:
-            if metric.get("reverse_output") or metric.get("output") != "PASS_FAIL":
+            if not pairs.flips_on_pass(metric):
                 record["failed"] = None
             elif record.get("failed"):
                 record["symptoms"] = ["evaluation_failed"]
@@ -308,7 +309,7 @@ def _direction(metric, delta):
             return "movement"
         return "regression" if delta > 0 else "improvement"
     if metric["type"] == series.EVAL_METRIC:
-        if metric.get("output") != "PASS_FAIL" or metric.get("reverse_output"):
+        if not pairs.flips_on_pass(metric):
             return "movement"
         return "regression" if delta < 0 else "improvement"
     hib = metric.get("higher_is_better")

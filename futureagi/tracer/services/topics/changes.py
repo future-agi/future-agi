@@ -1578,6 +1578,7 @@ def _cards_body(
                     window,
                     measure_id,
                     unit_ids,
+                    m_unit,
                 )
             take(kind)
     else:
@@ -1714,10 +1715,20 @@ def _worst_group(item: dict) -> str:
 
 
 def _concentration_cards(
-    candidates, by_id, frame, used, project, lens, window, measure_id, unit_ids
+    candidates,
+    by_id,
+    frame,
+    used,
+    project,
+    lens,
+    window,
+    measure_id,
+    unit_ids,
+    m_unit: str,
 ):
     """Up to 2 bad topics whose worst value of one property sits 8 points
-    (or 8%) under the rest of the topic."""
+    (or 8%) under the rest of the topic. ``m_unit`` is the measure's
+    catalog unit."""
     if candidates.get("concentration") is not None:
         return
     candidates["concentration"] = []
@@ -1759,7 +1770,7 @@ def _concentration_cards(
             group_value is not None
             and rest_value is not None
             and why
-            and measures.unit_of(measure_id) == measures.PCT
+            and m_unit == measures.PCT
         ):
             why = _shown_points(why, group_value, rest_value)
         candidates["concentration"].append(
@@ -1772,7 +1783,7 @@ def _concentration_cards(
                 "value": {
                     "now": group_value if compared else by_id[tid]["measure"]["value"],
                     "before": rest_value if compared else None,
-                    "unit": measures.unit_of(measure_id) if compared else measures.PCT,
+                    "unit": m_unit,
                     "delta": item.get("gap"),
                 },
                 "volume": False,
