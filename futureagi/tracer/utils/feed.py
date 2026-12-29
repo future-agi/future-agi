@@ -7,6 +7,7 @@ Returns typed dataclasses from tracer.types.feed_types.
 """
 
 from typing import TYPE_CHECKING, Any
+from zoneinfo import ZoneInfo
 
 import structlog
 
@@ -161,10 +162,14 @@ def get_traces_tab(
 
 
 def get_trends_tab(
-    cluster_id: str, project_ids: list[str] | None = None, *, days: int = 14
+    cluster_id: str,
+    project_ids: list[str] | None = None,
+    *,
+    days: int = 14,
+    tz: ZoneInfo | None = None,
 ) -> TrendsTabResponse | None:
     """Trends tab: KPI metrics, daily events, score trends, heatmap."""
-    return feed_queries.get_trends_tab(cluster_id, project_ids, days=days)
+    return feed_queries.get_trends_tab(cluster_id, project_ids, days=days, tz=tz)
 
 
 def get_sidebar(

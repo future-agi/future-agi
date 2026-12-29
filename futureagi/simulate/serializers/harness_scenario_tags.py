@@ -3,21 +3,30 @@ from rest_framework import serializers
 from simulate.services.harness_scenario_tags import (
     MAX_SCENARIOS_PER_CHANGE,
     MAX_TAG_LENGTH,
+    MAX_TAGS_PER_REPLACEMENT,
     MAX_TAGS_PER_SCENARIO,
 )
 from tfc.utils.api_serializers import StrictInputSerializer
 
 
-def _tag_list(**kwargs) -> serializers.ListField:
+def _tag_list(
+    max_length: int = MAX_TAGS_PER_SCENARIO, **kwargs
+) -> serializers.ListField:
     return serializers.ListField(
         child=serializers.CharField(max_length=MAX_TAG_LENGTH, allow_blank=True),
-        max_length=MAX_TAGS_PER_SCENARIO,
+        max_length=max_length,
         **kwargs,
     )
 
 
 class HarnessScenarioTagsSerializer(StrictInputSerializer):
-    tags = _tag_list(help_text="The scenario's tags; an empty list clears them.")
+    tags = _tag_list(
+        max_length=MAX_TAGS_PER_REPLACEMENT,
+        help_text=(
+            "The scenario's tags; an empty list clears them. A scenario can have at "
+            f"most {MAX_TAGS_PER_SCENARIO}; one that already has more can only lose tags."
+        ),
+    )
 
 
 class HarnessScenarioTagsChangeSerializer(StrictInputSerializer):

@@ -175,12 +175,15 @@ class FeedTrendsView(ErrorFeedLicenseRequired, APIView):
     )
     def get(self, request, cluster_id: str):
         days = request.validated_query_data.get("days", 14)
+        tz = request.validated_query_data.get("tz")
         project_ids, response = _accessible_project_ids_or_response(request, self._gm)
         if response is not None:
             return response
 
         try:
-            result = feed_service.get_trends_tab(cluster_id, project_ids, days=days)
+            result = feed_service.get_trends_tab(
+                cluster_id, project_ids, days=days, tz=tz
+            )
         except Exception:
             logger.exception("feed_trends_failed", cluster_id=cluster_id)
             return self._gm.bad_request("Failed to fetch trends")

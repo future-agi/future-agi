@@ -14,6 +14,7 @@ from collections import Counter, defaultdict
 from collections.abc import Collection, Iterable, Mapping
 from datetime import UTC, date, datetime, timedelta
 from typing import TYPE_CHECKING, Any, cast
+from zoneinfo import ZoneInfo
 
 import numpy as np
 import structlog
@@ -912,7 +913,7 @@ def list_clusters(
 def get_stats(
     project_ids: list[str], *, time_range_days: int | None = None
 ) -> FeedStats:
-    """Top stats bar: counts by status + total affected users."""
+    """Top stats bar: counts by status."""
     qs = _base_qs(project_ids)
     if time_range_days:
         since = timezone.now() - timedelta(days=time_range_days)
@@ -921,23 +922,13 @@ def get_stats(
     counts = qs.values("status").annotate(n=Count("id"))
     status_counts = {row["status"]: row["n"] for row in counts}
 
-    total_errors = sum(status_counts.values())
-
-    cluster_pks = [str(pk) for pk in qs.values_list("pk", flat=True)]
-    if cluster_pks:
-        users_map = _fetch_users_affected_batch(_cluster_member_keys(cluster_pks))
-        affected_users = sum(users_map.values())
-    else:
-        affected_users = 0
-
     return FeedStats(
-        total_errors=total_errors,
+        total_errors=sum(status_counts.values()),
         escalating=status_counts.get(FeedIssueStatus.ESCALATING, 0),
         for_review=status_counts.get(FeedIssueStatus.FOR_REVIEW, 0),
         reopened=status_counts.get(FeedIssueStatus.REOPENED, 0),
         acknowledged=status_counts.get(FeedIssueStatus.ACKNOWLEDGED, 0),
         resolved=status_counts.get(FeedIssueStatus.RESOLVED, 0),
-        affected_users=affected_users,
     )
 
 
@@ -4617,6 +4608,8 @@ def _fetch_activity_heatmap(
     for ts in rows:
         if ts is None:
             continue
+        # The active zone's weekday and hour, as TruncDate buckets the series.
+        ts = timezone.localtime(ts)
         # Python: Monday=0..Sunday=6 → remap to Sun=0..Sat=6
         day = (ts.weekday() + 1) % 7
         hour = ts.hour
@@ -4629,24 +4622,30 @@ def _fetch_activity_heatmap(
 
 
 def get_trends_tab(
-    cluster_id: str, project_ids: list[str] | None = None, days: int = 14
+    cluster_id: str,
+    project_ids: list[str] | None = None,
+    days: int = 14,
+    tz: ZoneInfo | None = None,
 ) -> TrendsTabResponse | None:
-    """Full Trends tab payload."""
+    """Full Trends tab payload, day and hour buckets cut in ``tz`` (UTC)."""
     cluster = _cluster_qs_for_access(cluster_id, project_ids).first()
     if not cluster:
         return None
     project_id = str(cluster.project_id)
+    zone = tz or ZoneInfo("UTC")
 
-    return TrendsTabResponse(
-        metrics=_fetch_trend_metrics(cluster_id, project_id, days),
-        events_over_time=_fetch_events_over_time_with_passing(
-            cluster_id, project_id, days
-        ),
-        score_trends=_fetch_score_trends(cluster, days, project_id=project_id),
-        activity_heatmap=_fetch_activity_heatmap(
-            cluster_id, days=max(days, 30), project_id=project_id
-        ),
-    )
+    with timezone.override(zone):
+        return TrendsTabResponse(
+            time_zone=zone.key,
+            metrics=_fetch_trend_metrics(cluster_id, project_id, days),
+            events_over_time=_fetch_events_over_time_with_passing(
+                cluster_id, project_id, days
+            ),
+            score_trends=_fetch_score_trends(cluster, days, project_id=project_id),
+            activity_heatmap=_fetch_activity_heatmap(
+                cluster_id, days=max(days, 30), project_id=project_id
+            ),
+        )
 
 
 # ---------------------------------------------------------------------------

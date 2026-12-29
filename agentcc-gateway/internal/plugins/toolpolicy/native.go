@@ -3,6 +3,7 @@ package toolpolicy
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
@@ -85,11 +86,10 @@ func (p *Plugin) policyBytes(e effectivePolicy) []byte {
 }
 
 type nativePolicyState struct {
-	body        []byte
+	// body is the hash of the prepared body, which can be large and is kept for the
+	// whole call. The caller controls the content, so it is a cryptographic hash.
+	body        [sha256.Size]byte
 	policy      []byte
-	snapshot    toolview.Snapshot
-	keep        []toolview.ToolID
-	checked     bool
 	requirement models.ComputerUseRequirement
 	owner       *toolview.NativeRequest
 	generation  uint64
@@ -145,13 +145,7 @@ func (p *Plugin) PrepareNative(ctx context.Context, rc *models.RequestContext) *
 				return nativePolicyError()
 			}
 		}
-		if !bytes.Equal(state.body, view.Body()) || !bytes.Equal(state.policy, policy) || state.requirement != rc.Routing.ComputerUse {
-			return nativePolicyError()
-		}
-		if state.checked && view.ApplyToolFilter(ctx, state.snapshot, state.keep) != nil {
-			if apiErr := nativeContextError(ctx, rc); apiErr != nil {
-				return apiErr
-			}
+		if state.body != sha256.Sum256(view.Body()) || !bytes.Equal(state.policy, policy) || state.requirement != rc.Routing.ComputerUse {
 			return nativePolicyError()
 		}
 		return nil
@@ -217,15 +211,6 @@ func (p *Plugin) PrepareNative(ctx context.Context, rc *models.RequestContext) *
 			}
 			return nativePolicyError()
 		}
-		state.snapshot = prepared
-		state.checked = true
-		for i := 0; i < prepared.Len(); i++ {
-			d, _ := prepared.Tool(i)
-			state.keep = append(state.keep, d.ID())
-		}
-		for _, n := range prepared.Named() {
-			state.keep = append(state.keep, n.ID())
-		}
 		rc.Metadata["tools_requested"] = strconv.Itoa(snapshot.Len())
 		if removed := snapshot.Len() - prepared.Len(); removed > 0 {
 			rc.Metadata["tools_filtered"] = strconv.Itoa(removed)
@@ -236,7 +221,7 @@ func (p *Plugin) PrepareNative(ctx context.Context, rc *models.RequestContext) *
 		state.owner = current
 		state.generation = current.Generation()
 	}
-	state.body = bytes.Clone(view.Body())
+	state.body = sha256.Sum256(view.Body())
 	p.native.Store(rc, state)
 	rc.AddFinalizer(func() { p.native.Delete(rc) })
 	return nil
