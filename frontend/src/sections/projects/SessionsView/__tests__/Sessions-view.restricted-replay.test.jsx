@@ -21,6 +21,7 @@ const harness = vi.hoisted(() => ({
   gridProps: null,
   gridSetState: vi.fn(),
   createReplay: vi.fn(),
+  enqueueSnackbar: vi.fn(),
   observeHeader: {
     activeViewConfig: null,
     registerGetViewConfig: vi.fn(),
@@ -33,6 +34,10 @@ vi.mock("src/auth/hooks", () => ({
   useAuthContext: () => ({ role: "Admin", user: harness.user }),
 }));
 vi.mock("react-helmet-async", () => ({ Helmet: () => null }));
+vi.mock("notistack", async (importOriginal) => ({
+  ...(await importOriginal()),
+  enqueueSnackbar: (...args) => harness.enqueueSnackbar(...args),
+}));
 vi.mock("react-router", async (importOriginal) => ({
   ...(await importOriginal()),
   useNavigate: () => vi.fn(),
@@ -420,6 +425,26 @@ describe("Sessions Replay selection", () => {
     const payload = await runReplay();
     expect(payload).toMatchObject({ select_all: true, ids: [] });
     expect(payload.filters).toEqual(expect.any(Array));
+  });
+
+  it("shows the server's refusal when a select-all replay is refused", async () => {
+    harness.grid = { toggledNodes: [], selectAll: true };
+    harness.enqueueSnackbar = vi.fn();
+    renderView();
+    await runReplay();
+    const { onError } = harness.createReplay.mock.calls.at(-1)[1];
+    // The rejection as the axios interceptor flattens a 400 body.
+    act(() =>
+      onError({
+        status: false,
+        result: "A replay takes up to 10,000 sessions. Narrow the filters.",
+        statusCode: 400,
+      }),
+    );
+    expect(harness.enqueueSnackbar).toHaveBeenCalledWith(
+      "A replay takes up to 10,000 sessions. Narrow the filters.",
+      { variant: "error" },
+    );
   });
 
   it("posts picked sessions without filters", async () => {

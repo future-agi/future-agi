@@ -157,6 +157,73 @@ def test_replay_session_create_reads_a_voice_customer_that_is_not_an_object(
 
 
 @pytest.mark.django_db
+def test_voice_config_is_read_from_a_consolidated_sessions_aliased_trace(
+    auth_client, observe_project, workspace, monkeypatch
+):
+    # The picked session's voice call was ingested under another id of its
+    # remap group, so the PG trace sits under that id only. Create's
+    # suggestions and generate's voice config both read it.
+    picked = TraceSession.objects.create(project=observe_project, name="picked")
+    alias = TraceSession.objects.create(project=observe_project, name="alias")
+    aliased_trace = Trace.objects.create(
+        project=observe_project, session=alias, name="call"
+    )
+    span = _ch_conversation_span(json.dumps(_VAPI_RAW_LOG))
+    reader = MagicMock()
+    reader.__enter__ = lambda s: s
+    reader.resolve_ids.return_value = (
+        {str(picked.id): [str(picked.id)]},
+        {str(picked.id): str(picked.id), str(alias.id): str(picked.id)},
+    )
+    reader.list_by_trace_ids.return_value = [span]
+    reader.list_by_trace.side_effect = lambda trace_id, **_k: (
+        [span] if trace_id == str(aliased_trace.id) else []
+    )
+    monkeypatch.setattr("tracer.services.clickhouse.v2.get_reader", lambda: reader)
+
+    create = auth_client.post(
+        REPLAY_SESSION_PATH,
+        data={
+            "project_id": str(observe_project.id),
+            "replay_type": "session",
+            "ids": [str(picked.id)],
+            "select_all": False,
+        },
+        format="json",
+    )
+
+    assert create.status_code == status.HTTP_201_CREATED, create.content
+    suggestions = result(create)["suggestions"]
+    assert suggestions["agent_type"] == "voice"
+    assert suggestions["original_voice_config"]["assistant_id"] == "asst-1"
+
+    agent = _linked_agent(observe_project, workspace, owner=None)
+    _stub_generation(monkeypatch, agent)
+    voice_configs: list = []
+
+    def record_agent(**kwargs):
+        voice_configs.append(kwargs["original_voice_config"])
+        return agent
+
+    monkeypatch.setattr(
+        "tracer.views.replay_session.get_or_create_agent_definition", record_agent
+    )
+
+    generate = auth_client.post(
+        f"{REPLAY_SESSION_PATH}{result(create)['id']}/generate-scenario/",
+        data={**RENAMED, "agent_type": "voice"},
+        format="json",
+    )
+
+    assert generate.status_code == status.HTTP_200_OK, generate.content
+    assert len(voice_configs) == 1
+    assert voice_configs[0]["assistant_id"] == "asst-1"
+    assert voice_configs[0]["agent_type"] == "voice"
+    # One remap read per request.
+    assert reader.resolve_ids.call_count == 2
+
+
+@pytest.mark.django_db
 def test_replay_session_generate_scenario_links_agent_and_scenario(
     auth_client,
     observe_project,
@@ -1075,9 +1142,8 @@ def test_select_all_replays_only_the_filtered_sessions_minus_exclusions(
     monkeypatch.setattr(
         "tracer.utils.replay_session._is_voice_trace_query", lambda _q: False
     )
-    monkeypatch.setattr(
-        "tracer.utils.replay_session._session_alias_map", lambda *_a, **_k: {}
-    )
+    for owner in ("tracer.utils.replay_session", "tracer.views.replay_session"):
+        monkeypatch.setattr(f"{owner}._session_alias_map", lambda *_a, **_k: {})
     monkeypatch.setattr(
         "tracer.utils.replay_session._get_transcripts_from_session_query",
         lambda q, aliases=None: {

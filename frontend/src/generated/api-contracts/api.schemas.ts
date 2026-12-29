@@ -83812,37 +83812,56 @@ export interface CreateReplaySessionApi {
   filters?: CreateReplaySessionApiFiltersItem[];
 }
 
-export type ReplaySessionResponseApiReplayType =
-  (typeof ReplaySessionResponseApiReplayType)[keyof typeof ReplaySessionResponseApiReplayType];
+export type ReplaySessionSuggestionsApiOriginalVoiceConfig = {
+  [key: string]: string;
+};
 
-export const ReplaySessionResponseApiReplayType = {
+export interface ReplaySessionSuggestionsApi {
+  /** @minLength 1 */
+  agent_name: string;
+  agent_description: string;
+  /** @minLength 1 */
+  agent_type: string;
+  /** @minLength 1 */
+  scenario_name: string;
+  /** @minLength 1 */
+  version_name: string;
+  original_voice_config?: ReplaySessionSuggestionsApiOriginalVoiceConfig;
+}
+
+export type CreateReplaySessionResponseApiReplayType =
+  (typeof CreateReplaySessionResponseApiReplayType)[keyof typeof CreateReplaySessionResponseApiReplayType];
+
+export const CreateReplaySessionResponseApiReplayType = {
   session: "session",
   trace: "trace",
 } as const;
 
-export type ReplaySessionResponseApiIds = { [key: string]: unknown };
+export type CreateReplaySessionResponseApiIds = { [key: string]: unknown };
 
-export type ReplaySessionResponseApiCurrentStep =
-  (typeof ReplaySessionResponseApiCurrentStep)[keyof typeof ReplaySessionResponseApiCurrentStep];
+export type CreateReplaySessionResponseApiCurrentStep =
+  (typeof CreateReplaySessionResponseApiCurrentStep)[keyof typeof CreateReplaySessionResponseApiCurrentStep];
 
-export const ReplaySessionResponseApiCurrentStep = {
+export const CreateReplaySessionResponseApiCurrentStep = {
   init: "init",
   generating: "generating",
   completed: "completed",
 } as const;
 
-export interface ReplaySessionResponseApi {
+export interface CreateReplaySessionResponseApi {
   readonly id?: string;
   project: string;
-  replay_type: ReplaySessionResponseApiReplayType;
-  ids?: ReplaySessionResponseApiIds;
+  replay_type: CreateReplaySessionResponseApiReplayType;
+  ids?: CreateReplaySessionResponseApiIds;
   select_all?: boolean;
-  current_step?: ReplaySessionResponseApiCurrentStep;
+  current_step?: CreateReplaySessionResponseApiCurrentStep;
   readonly agent_definition_id?: string;
   readonly agent_definition_latest_version_id?: string;
   readonly scenario_id?: string;
   readonly run_test_id?: string;
   readonly selected_count?: number;
+  exists: boolean;
+  suggestions: ReplaySessionSuggestionsApi;
 }
 
 export type ReplaySessionApiReplayType =
@@ -83987,6 +84006,39 @@ export interface GenerateScenarioApi {
   custom_columns?: GenerateScenarioApiCustomColumnsItem[];
   graph?: GenerateScenarioApiGraph;
   generate_graph?: boolean;
+}
+
+export type ReplaySessionResponseApiReplayType =
+  (typeof ReplaySessionResponseApiReplayType)[keyof typeof ReplaySessionResponseApiReplayType];
+
+export const ReplaySessionResponseApiReplayType = {
+  session: "session",
+  trace: "trace",
+} as const;
+
+export type ReplaySessionResponseApiIds = { [key: string]: unknown };
+
+export type ReplaySessionResponseApiCurrentStep =
+  (typeof ReplaySessionResponseApiCurrentStep)[keyof typeof ReplaySessionResponseApiCurrentStep];
+
+export const ReplaySessionResponseApiCurrentStep = {
+  init: "init",
+  generating: "generating",
+  completed: "completed",
+} as const;
+
+export interface ReplaySessionResponseApi {
+  readonly id?: string;
+  project: string;
+  replay_type: ReplaySessionResponseApiReplayType;
+  ids?: ReplaySessionResponseApiIds;
+  select_all?: boolean;
+  current_step?: ReplaySessionResponseApiCurrentStep;
+  readonly agent_definition_id?: string;
+  readonly agent_definition_latest_version_id?: string;
+  readonly scenario_id?: string;
+  readonly run_test_id?: string;
+  readonly selected_count?: number;
 }
 
 export type SQLSavedApiVisibility =

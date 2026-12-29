@@ -27,6 +27,7 @@ import React, {
 import { useParams, useNavigate } from "react-router";
 import { useQueryClient } from "@tanstack/react-query";
 import { enqueueSnackbar } from "notistack";
+import { getSafeActionErrorMessage } from "src/utils/errorUtils";
 import { Helmet } from "react-helmet-async";
 import { Events, trackEvent } from "src/utils/Mixpanel";
 import { useUrlState } from "src/routes/hooks/use-url-state";
@@ -1151,8 +1152,11 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
             setReplayType(REPLAY_TYPES.NEW_GROUP);
             setOpenReplaySessionDrawer(REPLAY_MODULES?.SESSIONS, true);
           },
-          onError: () => {
-            enqueueSnackbar("Failed to start replay", { variant: "error" });
+          onError: (error) => {
+            enqueueSnackbar(
+              getSafeActionErrorMessage(error, "Failed to start replay"),
+              { variant: "error" },
+            );
           },
         });
       } else if (action === "annotation-queue") {

@@ -82,8 +82,8 @@ def _build_trace_query(
         replay_type: "session" or "trace"
         ids: List of session/trace IDs (depending on replay_type)
         select_all: If True, fetch all for the replay_type
-        aliases: ``_session_alias_map`` of a session replay; its raw ids are
-            read too
+        aliases: ``_session_alias_map`` of a session replay, when the caller
+            already has it; resolved here otherwise. Its raw ids are read too.
 
     Returns:
         Trace queryset
@@ -94,7 +94,9 @@ def _build_trace_query(
         if select_all:
             query = base_query.filter(session_id__isnull=False)
             return query
-        return base_query.filter(session_id__in=[*(ids or []), *(aliases or {})])
+        if aliases is None:
+            aliases = _session_alias_map(replay_type, ids, select_all)
+        return base_query.filter(session_id__in=[*(ids or []), *aliases])
     elif replay_type == "trace":
         if select_all:
             return base_query
@@ -546,6 +548,7 @@ def get_transcripts(
     ids: Optional[list[str]] = None,
     select_all: bool = False,
     limit: int | None = None,
+    aliases: Optional[dict[str, str]] = None,
 ) -> Optional[dict[str, dict]]:
     """
     Get transcripts from sessions or traces as a dictionary keyed by session/trace ID.
@@ -556,6 +559,7 @@ def get_transcripts(
         ids: List of session/trace IDs (depending on replay_type)
         select_all: If True, fetch all for the replay_type
         limit: Optional cap on the number of newest sessions/traces to include
+        aliases: ``_session_alias_map`` of the replay, when the caller has it
 
     Returns:
         Dictionary with session/trace IDs as keys:
@@ -567,7 +571,8 @@ def get_transcripts(
         }
         Returns None if no traces found.
     """
-    aliases = _session_alias_map(replay_type, ids, select_all)
+    if aliases is None:
+        aliases = _session_alias_map(replay_type, ids, select_all)
     trace_query = _build_trace_query(
         project_id, replay_type, ids, select_all, aliases=aliases
     )

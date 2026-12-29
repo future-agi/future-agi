@@ -309,12 +309,19 @@ class ReplaySessionView(ViewSet):
             graph = validated_data.get("graph")
             generate_graph = validated_data.get("generate_graph", True)
 
+            # One remap read for every trace read of this request.
+            aliases = _session_alias_map(
+                replay_session.replay_type,
+                replay_session.ids or [],
+                replay_session.select_all,
+            )
             transcripts = get_transcripts(
                 project_id=str(project.id),
                 replay_type=replay_session.replay_type,
                 ids=replay_session.ids or [],
                 select_all=replay_session.select_all,
                 limit=no_of_rows,
+                aliases=aliases,
             )
 
             # Pass original voice config if available from the replay session's suggestions
@@ -325,11 +332,7 @@ class ReplaySessionView(ViewSet):
                     replay_session.replay_type,
                     replay_session.ids or [],
                     replay_session.select_all,
-                    aliases=_session_alias_map(
-                        replay_session.replay_type,
-                        replay_session.ids or [],
-                        replay_session.select_all,
-                    ),
+                    aliases=aliases,
                 )
                 if _is_voice_trace_query(trace_query):
                     original_voice_config = _extract_voice_trace_original_config(

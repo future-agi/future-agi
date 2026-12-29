@@ -149951,7 +149951,7 @@
                     "201": {
                         "description": "",
                         "schema": {
-                            "$ref": "#/definitions/ReplaySessionResponse"
+                            "$ref": "#/definitions/CreateReplaySessionResponse"
                         }
                     },
                     "default": {
@@ -391104,10 +391104,58 @@
                 }
             }
         },
-        "ReplaySessionResponse": {
+        "ReplaySessionSuggestions": {
+            "required": [
+                "agent_name",
+                "agent_description",
+                "agent_type",
+                "scenario_name",
+                "version_name"
+            ],
+            "type": "object",
+            "properties": {
+                "agent_name": {
+                    "title": "Agent name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "agent_description": {
+                    "title": "Agent description",
+                    "type": "string"
+                },
+                "agent_type": {
+                    "title": "Agent type",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "scenario_name": {
+                    "title": "Scenario name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "version_name": {
+                    "title": "Version name",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "original_voice_config": {
+                    "title": "Original voice config",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "x-nullable": true
+                    },
+                    "x-nullable": true
+                }
+            }
+        },
+        "CreateReplaySessionResponse": {
             "required": [
                 "project",
-                "replay_type"
+                "replay_type",
+                "exists",
+                "suggestions"
             ],
             "type": "object",
             "properties": {
@@ -391179,6 +391227,13 @@
                     "type": "integer",
                     "readOnly": true,
                     "x-nullable": true
+                },
+                "exists": {
+                    "title": "Exists",
+                    "type": "boolean"
+                },
+                "suggestions": {
+                    "$ref": "#/definitions/ReplaySessionSuggestions"
                 }
             }
         },
@@ -391429,6 +391484,84 @@
                     "title": "Generate graph",
                     "type": "boolean",
                     "default": true
+                }
+            }
+        },
+        "ReplaySessionResponse": {
+            "required": [
+                "project",
+                "replay_type"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid",
+                    "readOnly": true
+                },
+                "project": {
+                    "title": "Project",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "replay_type": {
+                    "title": "Replay type",
+                    "type": "string",
+                    "enum": [
+                        "session",
+                        "trace"
+                    ]
+                },
+                "ids": {
+                    "title": "Ids",
+                    "type": "object",
+                    "x-nullable": true
+                },
+                "select_all": {
+                    "title": "Select all",
+                    "type": "boolean"
+                },
+                "current_step": {
+                    "title": "Current step",
+                    "type": "string",
+                    "enum": [
+                        "init",
+                        "generating",
+                        "completed"
+                    ]
+                },
+                "agent_definition_id": {
+                    "title": "Agent definition id",
+                    "type": "string",
+                    "format": "uuid",
+                    "readOnly": true,
+                    "x-nullable": true
+                },
+                "agent_definition_latest_version_id": {
+                    "title": "Agent definition latest version id",
+                    "type": "string",
+                    "readOnly": true
+                },
+                "scenario_id": {
+                    "title": "Scenario id",
+                    "type": "string",
+                    "format": "uuid",
+                    "readOnly": true,
+                    "x-nullable": true
+                },
+                "run_test_id": {
+                    "title": "Run test id",
+                    "type": "string",
+                    "format": "uuid",
+                    "readOnly": true,
+                    "x-nullable": true
+                },
+                "selected_count": {
+                    "title": "Selected count",
+                    "type": "integer",
+                    "readOnly": true,
+                    "x-nullable": true
                 }
             }
         },

@@ -29,19 +29,48 @@ _PROJECT_ID = "11111111-1111-4111-8111-111111111111"
 class TestBuildTraceQuery:
     """Tests for _build_trace_query function."""
 
+    @patch("tracer.utils.replay_session._session_alias_map")
     @patch("tracer.utils.replay_session.Trace")
-    def test_session_type_with_ids(self, mock_trace):
-        """Should filter by session_id when replay_type is session."""
+    def test_session_type_with_ids(self, mock_trace, mock_alias_map):
+        """Should filter by the picked session ids and the raw ids each one's
+        remap group holds, resolved here when the caller passes none."""
         mock_queryset = MagicMock()
         mock_trace.objects.filter.return_value = mock_queryset
 
         project_id = str(uuid.uuid4())
         session_ids = [str(uuid.uuid4()), str(uuid.uuid4())]
+        alias = str(uuid.uuid4())
+        mock_alias_map.return_value = {alias: session_ids[0]}
 
         _build_trace_query(project_id, "session", session_ids, select_all=False)
 
+        mock_alias_map.assert_called_once_with("session", session_ids, False)
         mock_trace.objects.filter.assert_called_once_with(project_id=project_id)
-        mock_queryset.filter.assert_called_once_with(session_id__in=session_ids)
+        mock_queryset.filter.assert_called_once_with(
+            session_id__in=[*session_ids, alias]
+        )
+
+    @patch("tracer.utils.replay_session._session_alias_map")
+    @patch("tracer.utils.replay_session.Trace")
+    def test_session_type_uses_the_callers_aliases(self, mock_trace, mock_alias_map):
+        """A caller that already read the remap is not read again."""
+        mock_queryset = MagicMock()
+        mock_trace.objects.filter.return_value = mock_queryset
+        session_ids = [str(uuid.uuid4())]
+        alias = str(uuid.uuid4())
+
+        _build_trace_query(
+            str(uuid.uuid4()),
+            "session",
+            session_ids,
+            select_all=False,
+            aliases={alias: session_ids[0]},
+        )
+
+        mock_alias_map.assert_not_called()
+        mock_queryset.filter.assert_called_once_with(
+            session_id__in=[*session_ids, alias]
+        )
 
     @patch("tracer.utils.replay_session.Trace")
     def test_session_type_select_all(self, mock_trace):

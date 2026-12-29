@@ -555,6 +555,7 @@ import type {
   CreatePlanRequestApi,
   CreatePromptSimulationRequestApi,
   CreateReplaySessionApi,
+  CreateReplaySessionResponseApi,
   CreateRunTestApi,
   CreateScoreApi,
   CreateSecretKeyApi,
@@ -165829,7 +165830,7 @@ export const tracerReplaySessionList = async (
 };
 
 export type tracerReplaySessionCreateResponse201 = {
-  data: ReplaySessionResponseApi;
+  data: CreateReplaySessionResponseApi;
   status: 201;
 };
 
