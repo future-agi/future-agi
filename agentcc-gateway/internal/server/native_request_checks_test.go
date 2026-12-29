@@ -11,9 +11,12 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/guardrails"
 	"github.com/futureagi/agentcc-gateway/internal/guardrails/secrets"
+	"github.com/futureagi/agentcc-gateway/internal/models"
+	"github.com/futureagi/agentcc-gateway/internal/pipeline"
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
 )
 
@@ -251,6 +254,93 @@ func TestAKeyGetsAPolicyWhileItsNativeCallRuns(t *testing.T) {
 	})
 }
 
+// madeView is a plugin that runs after the checks on the request, and keeps whether one
+// of them had the view of it made.
+type madeView struct{ made bool }
+
+func (*madeView) Name() string  { return "made-view" }
+func (*madeView) Priority() int { return 35 }
+func (p *madeView) ProcessRequest(_ context.Context, rc *models.RequestContext) pipeline.PluginResult {
+	p.made = false
+	rc.AfterSelectedGuardrailRequest(func() { p.made = true })
+	return pipeline.ResultContinue()
+}
+func (*madeView) ProcessResponse(context.Context, *models.RequestContext) pipeline.PluginResult {
+	return pipeline.ResultContinue()
+}
+
+// getsView is a check that keeps whether it got the view of the request.
+type getsView struct{ got bool }
+
+func (*getsView) Name() string            { return "gets-view" }
+func (*getsView) Stage() guardrails.Stage { return guardrails.StagePre }
+func (c *getsView) Check(_ context.Context, in *guardrails.CheckInput) *guardrails.CheckResult {
+	c.got = in.InspectionRequest != nil
+	return &guardrails.CheckResult{Pass: true}
+}
+
+type requestOnlyCheck struct{ getsView }
+
+func (*requestOnlyCheck) ChecksRequestOnly() {}
+
+// The view of a Messages request is made for a policy of its key and for a check that may
+// read it, and for nothing else. The provider gets the same bytes either way.
+func TestTheViewOfAMessagesRequestIsMadeForItsReader(t *testing.T) {
+	other := nativePolicy("enforce", requestCheck, "block")
+	other[0].KeyIDs = []string{"another key"}
+	enabled := func(name string) map[string]*tenant.GuardrailCheck {
+		return map[string]*tenant.GuardrailCheck{name: {Enabled: true, Action: "block", ConfidenceThreshold: 0.1}}
+	}
+	reads, marked := &getsView{}, &requestOnlyCheck{}
+	checks := map[string]guardrails.Guardrail{"reads": reads, "marked": marked}
+	for _, tc := range []struct {
+		name  string
+		setup postBlockSetup
+		made  bool
+	}{
+		{"no check", postBlockSetup{}, false},
+		{"another key's policy", postBlockSetup{keyPolicies: other}, false},
+		{"the key's policy", postBlockSetup{keyPolicies: nativePolicy("enforce", requestCheck, "block")}, true},
+		{"a marked check", postBlockSetup{checks: checks, orgChecks: enabled("marked")}, false},
+		{"a marked rule", postBlockSetup{checks: checks, requestRule: "marked"}, false},
+		{"a check without the mark", postBlockSetup{checks: checks, orgChecks: enabled("reads")}, true},
+		{"a rule without the mark", postBlockSetup{checks: checks, requestRule: "reads"}, true},
+		{"a marked rule and a check without the mark", postBlockSetup{checks: checks, requestRule: "marked", orgChecks: enabled("reads")}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			bothShapes(t, func(t *testing.T, stream bool) {
+				view, api := &madeView{}, nativeAPIs[0]
+				tc.setup.plugins = []pipeline.Plugin{view}
+				reads.got, marked.got = false, false
+				g := newNativeGateway(t, tc.setup)
+				body := fmt.Sprintf(api.text, stream, "hi", "")
+				if code, answer := g.do(t, api.plain, body); code != 200 || !slices.Equal(g.bodies(), []string{body}) {
+					t.Fatalf("HTTP %d, the provider got %q: %s", code, g.bodies(), answer)
+				}
+				if view.made != tc.made || marked.got || reads.got != strings.Contains(tc.name, "without the mark") {
+					t.Errorf("made %v, want %v; the marked check got it %v, the other one %v", view.made, tc.made, marked.got, reads.got)
+				}
+			})
+		})
+	}
+}
+
+// A policy reads the model by the name that the provider gets, not the one with the
+// provider's own name in front.
+func TestKeyPolicy_ReadsTheModelThatAMessagesRequestSends(t *testing.T) {
+	bothShapes(t, func(t *testing.T, stream bool) {
+		check, api := &readsRequests{}, nativeAPIs[0]
+		g := newNativeGateway(t, postBlockSetup{checks: map[string]guardrails.Guardrail{check.Name(): check}, keyPolicies: nativePolicy("enforce", check.Name(), "block")})
+		body := strings.Replace(fmt.Sprintf(api.text, stream, "hi", ""), postBlockClaude, "anthropic/"+postBlockClaude, 1)
+		if code, answer := g.do(t, api.plain, body); code != 200 || !slices.Equal(check.read, []string{postBlockClaude + ": hi"}) {
+			t.Errorf("HTTP %d, the policy read %q: %s", code, check.read, answer)
+		}
+		if sent := g.bodies(); len(sent) != 1 || strings.Contains(sent[0], "anthropic/") {
+			t.Errorf("the provider got %q", sent)
+		}
+	})
+}
+
 // secret-detection reads the members beside the messages too, also when a rule of the
 // config file has redacted the text before it.
 func TestSecretDetection_OnAMemberOfANativeRequest(t *testing.T) {
@@ -263,7 +353,7 @@ func TestSecretDetection_OnAMemberOfANativeRequest(t *testing.T) {
 	for _, redacts := range []bool{false, true} {
 		t.Run(fmt.Sprintf("after a rule that redacts %v", redacts), func(t *testing.T) {
 			eachNativeAPI(t, func(t *testing.T, api nativeAPI, path string, stream bool) {
-				s := postBlockSetup{checks: map[string]guardrails.Guardrail{"secret-detection": secrets.New(nil)},
+				s := postBlockSetup{failOpen: true, checkTimeout: 500 * time.Millisecond, checks: map[string]guardrails.Guardrail{"secret-detection": secrets.New(nil)},
 					orgChecks: map[string]*tenant.GuardrailCheck{"secret-detection": {Enabled: true, Action: "block", ConfidenceThreshold: 0.1}}}
 				if redacts {
 					s.requestRule, s.requestAction = requestCheck, "redact"

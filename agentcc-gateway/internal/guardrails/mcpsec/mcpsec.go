@@ -119,6 +119,9 @@ func New(name string, cfg map[string]interface{}) *MCPSecGuardrail {
 func (g *MCPSecGuardrail) Name() string            { return g.name }
 func (g *MCPSecGuardrail) Stage() guardrails.Stage { return guardrails.StagePre }
 
+// ChecksRequestOnly marks that Check never reads the InspectionRequest.
+func (g *MCPSecGuardrail) ChecksRequestOnly() {}
+
 // IsMCPSecConfig returns true if the config specifies an MCP security guardrail.
 func IsMCPSecConfig(cfg map[string]interface{}) bool {
 	if cfg == nil {

@@ -233,8 +233,10 @@ type RequestContext struct {
 	GuardrailRequest  *ChatCompletionRequest
 	GuardrailResponse *ChatCompletionResponse
 
-	// selectedGuardrailRequest is what SelectedGuardrailRequest returns.
+	// selectedGuardrailRequest is what SelectedGuardrailRequest returns, after it has
+	// run selectedGuardrailWork: what makes the view, then what waits for it.
 	selectedGuardrailRequest *ChatCompletionRequest
+	selectedGuardrailWork    []func()
 	// SelectedGuardrailResponse holds complete native output without expanding
 	// the legacy response used by org/static checks, accounting and observers.
 	SelectedGuardrailResponse *ChatCompletionResponse `json:"-"`
@@ -649,14 +651,47 @@ func (rc *RequestContext) KeyHasNoPolicy() bool {
 // SelectedGuardrailRequest is a complete, inspection-only view for selected key
 // policies, or nil. It must not replace the inspection views of an organization's checks
 // and the config file's rules, or the typed request forwarded to the provider
-// (completions, embeddings, speech).
+// (completions, embeddings, speech). The first call makes the view, on a route that
+// leaves that to its first reader (MakeSelectedGuardrailRequest). So that call is on the
+// request's goroutine only.
 func (rc *RequestContext) SelectedGuardrailRequest() *ChatCompletionRequest {
+	if work := rc.selectedGuardrailWork; len(work) > 0 {
+		rc.selectedGuardrailWork = nil // work may read the view too
+		for _, run := range work {
+			run()
+		}
+	}
 	return rc.selectedGuardrailRequest
 }
 
 // SetSelectedGuardrailRequest sets what SelectedGuardrailRequest returns.
 func (rc *RequestContext) SetSelectedGuardrailRequest(req *ChatCompletionRequest) {
 	rc.selectedGuardrailRequest = req
+}
+
+// MakeSelectedGuardrailRequest leaves the view to its first reader: set runs then, once,
+// and calls SetSelectedGuardrailRequest, or says in GuardrailInputUnsupported why there
+// is no view.
+func (rc *RequestContext) MakeSelectedGuardrailRequest(set func()) {
+	rc.selectedGuardrailWork = append(rc.selectedGuardrailWork, set)
+}
+
+// AfterSelectedGuardrailRequest runs f, which reads or replaces the view: at once, or
+// right after the view is made when that is left to its first reader. f never runs when
+// nothing reads the view.
+func (rc *RequestContext) AfterSelectedGuardrailRequest(f func()) {
+	if len(rc.selectedGuardrailWork) == 0 {
+		f()
+		return
+	}
+	rc.selectedGuardrailWork = append(rc.selectedGuardrailWork, f)
+}
+
+// EndSelectedGuardrailRequest ends the wait for a first reader: the request has passed
+// its checks and goes to the provider. A view that nothing has read is not made any more,
+// and what it would be made from is not kept during the call.
+func (rc *RequestContext) EndSelectedGuardrailRequest() {
+	rc.selectedGuardrailWork = nil
 }
 
 // WithheldAnswerError is the error a post-plugin recorded when it withheld
@@ -745,6 +780,7 @@ func (rc *RequestContext) Release() {
 	rc.GuardrailRequest = nil
 	rc.GuardrailResponse = nil
 	rc.selectedGuardrailRequest = nil
+	rc.selectedGuardrailWork = nil
 	rc.SelectedGuardrailResponse = nil
 	rc.Inspection = nil
 	rc.asked = askedFields{}

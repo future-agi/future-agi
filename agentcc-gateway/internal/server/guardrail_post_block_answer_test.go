@@ -256,6 +256,8 @@ type postBlockSetup struct {
 	checkTimeout time.Duration
 	// maxInFlight is how many requests may run at once, when > 0.
 	maxInFlight int
+	// plugins are more plugins of the pipeline.
+	plugins []pipeline.Plugin
 }
 
 type postBlockGateway struct {
@@ -394,6 +396,7 @@ func newPostBlockGateway(t *testing.T, s postBlockSetup) *postBlockGateway {
 		guardrails.NewPlugin(grEngine, grRegistry, piiFromOrgConfig, policies, tenants),
 		logPlugin,
 	}
+	plugins = append(plugins, s.plugins...)
 	if s.preAnswer {
 		plugins = append(plugins, leakShortCircuit{})
 	}

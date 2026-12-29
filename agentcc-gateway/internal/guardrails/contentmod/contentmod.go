@@ -196,6 +196,9 @@ func (g *ContentModerationGuardrail) ValidateSelectedThreshold(threshold float64
 func (g *ContentModerationGuardrail) Name() string            { return "content-moderation" }
 func (g *ContentModerationGuardrail) Stage() guardrails.Stage { return guardrails.StagePre }
 
+// ChecksRequestOnly marks that Check never reads the InspectionRequest.
+func (g *ContentModerationGuardrail) ChecksRequestOnly() {}
+
 // Check evaluates messages for harmful content.
 func (g *ContentModerationGuardrail) Check(ctx context.Context, input *guardrails.CheckInput) *guardrails.CheckResult {
 	if err := ctx.Err(); err != nil {

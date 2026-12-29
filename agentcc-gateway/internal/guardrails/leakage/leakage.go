@@ -29,6 +29,9 @@ func New(cfg map[string]interface{}) *LeakageGuardrail {
 func (g *LeakageGuardrail) Name() string            { return "data-leakage-prevention" }
 func (g *LeakageGuardrail) Stage() guardrails.Stage { return guardrails.StagePost }
 
+// ChecksRequestOnly marks that Check never reads the InspectionRequest.
+func (g *LeakageGuardrail) ChecksRequestOnly() {}
+
 // Check detects data leakage and code injection patterns in responses.
 func (g *LeakageGuardrail) Check(ctx context.Context, input *guardrails.CheckInput) *guardrails.CheckResult {
 	if input == nil || input.Response == nil {

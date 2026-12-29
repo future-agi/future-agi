@@ -127,6 +127,8 @@ func (p *GuardrailPlugin) ProcessRequest(ctx context.Context, rc *models.Request
 
 	ctx = p.withResolvedKeyPolicies(ctx, rc)
 	selectsKeyPolicies := p.SelectsKeyPolicies(rc)
+	// A key's policies read the view, its receipt and the reason for none. So this first
+	// read, which can make them, comes before all of that.
 	if selectsKeyPolicies && rc.Request == nil && rc.GuardrailRequest == nil && rc.SelectedGuardrailRequest() == nil && rc.PassThrough != nil {
 		if req, reason := rc.PassThrough.ChatRequest(ctx); reason != "" {
 			rc.GuardrailInputUnsupported = reason
@@ -201,10 +203,12 @@ func (p *GuardrailPlugin) ProcessRequest(ctx context.Context, rc *models.Request
 		noteRulesRead(ctx, rc)
 		input := &CheckInput{
 			Request:            requestForChecks(ctx, rc),
-			InspectionRequest:  rc.SelectedGuardrailRequest(),
 			SentFields:         sentFields(rc),
 			Metadata:           checkMetadata(rc),
 			CallerMetadataKeys: rc.CustomMetadataKeys,
+		}
+		if p.engine.readsInspectionRequest() {
+			input.InspectionRequest = rc.SelectedGuardrailRequest()
 		}
 
 		input.Route = routeOf(ctx, rc, input.Request)
@@ -1036,7 +1040,9 @@ func orgCheckInput(ctx context.Context, rc *models.RequestContext, g Guardrail, 
 		postDiagnostics:    diagnostics,
 	}
 	if stage == StagePre {
-		input.InspectionRequest = rc.SelectedGuardrailRequest()
+		if readsInspectionRequest(g) {
+			input.InspectionRequest = rc.SelectedGuardrailRequest()
+		}
 		input.SentFields = sentFields(rc)
 		input.Route = routeOf(ctx, rc, input.Request)
 	}
