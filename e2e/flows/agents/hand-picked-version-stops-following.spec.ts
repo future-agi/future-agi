@@ -111,6 +111,8 @@ test(
       await expect(page).toHaveURL(/\/dashboard\//, { timeout: UI_READY });
     }, { timeout: 2 * UI_READY });
 
+    const workspacePanel = page.getByTestId('workspace-panel-scroll');
+
     await test.step('open the environment: it follows production', async () => {
       await page.getByRole('navigation').getByRole('link', { name: NAV_ENVIRONMENTS, exact: true })
         .click({ timeout: UI_READY });
@@ -118,7 +120,7 @@ test(
       await page.getByRole('row').filter({ hasText: environmentName }).getByText(environmentName, { exact: true })
         .click({ timeout: UI_READY });
       await expect(page).toHaveURL(new RegExp(`/environments/${environmentId}\\b`), { timeout: UI_READY });
-      await expect(page.getByText(FOLLOWS_PRODUCTION)).toBeVisible({ timeout: UI_READY });
+      await expect(workspacePanel.getByText(FOLLOWS_PRODUCTION)).toBeVisible({ timeout: UI_READY });
     }, { timeout: 3 * UI_READY });
 
     await test.step('make v1 its default by hand', async () => {
@@ -137,8 +139,8 @@ test(
       await expect(v1.getByRole('button', { name: MAKE_V1_DEFAULT, exact: true })).toHaveCount(0, { timeout: UI_READY });
       await page.keyboard.press('Escape');
       await expect(v1).toHaveCount(0, { timeout: UI_READY });
-      await expect(page.getByText(DEFAULT_V1)).toBeVisible({ timeout: UI_READY });
-      await expect(page.getByText(FOLLOWS_PRODUCTION)).toHaveCount(0);
+      await expect(workspacePanel.getByText(DEFAULT_V1)).toBeVisible({ timeout: UI_READY });
+      await expect(workspacePanel.getByText(FOLLOWS_PRODUCTION)).toHaveCount(0);
       await testInfo.attach('environment', { body: await page.screenshot(), contentType: 'image/png' });
     }, { timeout: 3 * UI_READY });
 
