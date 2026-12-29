@@ -29,6 +29,7 @@ from tracer.services.clickhouse.query_builders.filters import (
     SkillEvidenceWindow,
     boolean_meta_presence_condition,
     build_annotation_value_predicate,
+    canonicalize_native_trace_tag_filter,
     normalize_filter_op,
     parse_boolean_meta_filter,
 )
@@ -655,6 +656,49 @@ def _compile_end_user_filter(
     return membership, True, params
 
 
+def _compile_native_trace_tags_filter(
+    *,
+    item: dict[str, Any],
+    project_id: str,
+) -> tuple[str, bool, dict[str, Any]]:
+    """Compile native trace ``tag``/``tags`` against the traces relation."""
+
+    from tracer.services.clickhouse.v2.query_builders.filters import (
+        ClickHouseFilterBuilderV2,
+    )
+
+    validated_project_id = _validated_uuid(project_id, field="project_id")
+    canonical = canonicalize_native_trace_tag_filter(item)
+    _, _, config = _filter_parts(canonical)
+    filter_type = config.get("filter_type") or config.get("filterType")
+    filter_op = config.get("filter_op") or config.get("filterOp")
+    filter_value = config.get("filter_value", config.get("filterValue"))
+    builder = ClickHouseFilterBuilderV2(
+        table=_OUTER_SOURCE_SENTINEL,
+        project_id=validated_project_id,
+        query_mode=ClickHouseFilterBuilderV2.QUERY_MODE_SPAN,
+        score_date_scope=False,
+        span_date_scope=False,
+    )
+    try:
+        outer_identity, subquery, negate_membership = (
+            builder._build_native_trace_tags_subquery(  # noqa: SLF001
+                str(filter_type) if filter_type is not None else None,
+                str(filter_op) if filter_op is not None else None,
+                filter_value,
+            )
+        )
+    except UnsupportedFilterShapeError:
+        raise
+    except ValueError as exc:
+        raise UnsupportedFilterShapeError(str(exc)) from exc
+    params: dict[str, Any] = {
+        **builder._params,  # noqa: SLF001
+        "project_id": validated_project_id,
+    }
+    return f"{outer_identity} IN {subquery}", not negate_membership, params
+
+
 def _refuse_logical_content_predicate(predicate: str) -> None:
     """Refuse a text filter over compacted trace content with a typed error.
 
@@ -811,6 +855,18 @@ def compile_exact_graph_row_predicates(
                 column_id=column_id,
                 config=config,
                 project_id=project_id,
+            )
+            relation_requirements = [(relation_predicate, required, relation_params)]
+        elif (
+            not is_raw_attribute
+            and normalized_col_type in {"", "NORMAL", "SYSTEM_METRIC"}
+            and column_id in {"tag", "tags"}
+        ):
+            relation_predicate, required, relation_params = (
+                _compile_native_trace_tags_filter(
+                    item=original_item,
+                    project_id=project_id,
+                )
             )
             relation_requirements = [(relation_predicate, required, relation_params)]
 

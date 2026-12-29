@@ -3770,16 +3770,11 @@ class ClickHouseFilterBuilder:
         )
         return self._span_own_tags_condition(values)
 
-    def _build_native_trace_tags_condition(
+    def _build_native_trace_tags_subquery(
         self, filter_type: str | None, filter_op: str | None, filter_value: Any
-    ) -> str:
-        """Native trace tags belong to the latest trace row, not span attrs.
-
-        Keep the enclosing root window authoritative. Date-filtering trace
-        versions here could resurrect an older tag value or a tombstoned row.
-        Bounded list callers supply candidate IDs; graphs retain their existing
-        statement budgets. This is an exact residual, never a sampled seed.
-        """
+    ) -> tuple[str, str, bool]:
+        """Return ``(outer_identity, subquery, negate_membership)`` for native
+        trace tags over the latest trace row."""
 
         from tracer.services.clickhouse.query_builders.latest_filter_predicates import (
             _normalize_json_array_values,
@@ -3805,11 +3800,6 @@ class ClickHouseFilterBuilder:
                 else f"({exists}) AND ({predicate})"
             )
 
-        # Missing/deleted trace dimension rows render tags=[] in trace lists.
-        # Invert the latest-live positive membership set so those rows retain
-        # native empty-array semantics, without reviving any stale tag value.
-        membership_op = "NOT IN" if negate_membership else "IN"
-
         # Identity-only single-project classifiers intentionally project no
         # project_id column. Their bound inner project scope is sufficient;
         # org-scoped callers must correlate the composite identity explicitly.
@@ -3821,14 +3811,35 @@ class ClickHouseFilterBuilder:
         inner_identity = (
             "project_id, toString(id)" if self._org_scoped else "toString(id)"
         )
-        return f"""
-            {outer_identity} {membership_op} (
+        subquery = f"""(
                 SELECT {inner_identity}
                 FROM (
                     {self._native_trace_tags_latest_sql()}
                 )
                 WHERE latest_native_trace_tags.2 = 0 AND ({predicate})
-            )
+            )"""
+        return outer_identity, subquery, negate_membership
+
+    def _build_native_trace_tags_condition(
+        self, filter_type: str | None, filter_op: str | None, filter_value: Any
+    ) -> str:
+        """Native trace tags belong to the latest trace row, not span attrs.
+
+        Keep the enclosing root window authoritative. Date-filtering trace
+        versions here could resurrect an older tag value or a tombstoned row.
+        Bounded list callers supply candidate IDs; graphs retain their existing
+        statement budgets. This is an exact residual, never a sampled seed.
+        """
+
+        outer_identity, subquery, negate_membership = (
+            self._build_native_trace_tags_subquery(filter_type, filter_op, filter_value)
+        )
+        # Missing/deleted trace dimension rows render tags=[] in trace lists.
+        # Invert the latest-live positive membership set so those rows retain
+        # native empty-array semantics, without reviving any stale tag value.
+        membership_op = "NOT IN" if negate_membership else "IN"
+        return f"""
+            {outer_identity} {membership_op} {subquery}
         """
 
     def _native_trace_tags_latest_sql(
