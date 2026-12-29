@@ -47,10 +47,40 @@ def test_webhook_returns_500_with_generic_message_on_ingestion_failure(
             HTTP_X_WEBHOOK_SECRET="runtime-secret",
         )
 
+    # The gateway takes a 503 to mean that the batch was not taken, so a failure
+    # in the middle of an ingestion must stay a 500.
     assert response.status_code == status.HTTP_500_INTERNAL_SERVER_ERROR
+    assert response.json()["code"] == "server_error"
     body_text = response.content.decode()
     assert expected_500 in body_text
     assert raw_detail not in body_text
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("configured", "expected_status"),
+    [
+        ("runtime-secret", status.HTTP_401_UNAUTHORIZED),
+        ("", status.HTTP_503_SERVICE_UNAVAILABLE),
+    ],
+)
+@pytest.mark.parametrize(
+    ("path", "payload", "ingest_target"),
+    [endpoint[:3] for endpoint in WEBHOOK_ENDPOINTS],
+)
+def test_webhook_ingests_nothing_from_a_refused_request(
+    api_client, path, payload, ingest_target, configured, expected_status
+):
+    with (
+        override_settings(AGENTCC_WEBHOOK_SECRET=configured),
+        patch(ingest_target) as ingest,
+    ):
+        response = api_client.post(
+            path, payload, format="json", HTTP_X_WEBHOOK_SECRET="other-secret"
+        )
+
+    assert response.status_code == expected_status
+    ingest.assert_not_called()
 
 
 @pytest.mark.django_db
