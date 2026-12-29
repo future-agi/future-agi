@@ -5974,6 +5974,8 @@ export const GatewayAlertChannelFieldsApiType = {
   webhook: "webhook",
   slack: "slack",
   teams: "teams",
+  google_chat: "google_chat",
+  pagerduty: "pagerduty",
   log: "log",
 } as const;
 
@@ -5988,6 +5990,8 @@ export interface GatewayAlertChannelFieldsApi {
   type: GatewayAlertChannelFieldsApiType;
   url?: string;
   headers?: GatewayAlertChannelFieldsApiHeaders;
+  signing_secret?: string;
+  routing_key?: string;
 }
 
 export interface GatewayAlertChannelUpdateRequestApi {

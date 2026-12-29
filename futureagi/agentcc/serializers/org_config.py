@@ -88,7 +88,9 @@ _Identity = TypeVar("_Identity")
 # Keep in step with agentcc-gateway (mcpServerIDPattern / serverIDPattern)
 # and the console dialog validator.
 _MCP_SERVER_ID = re.compile(r"^[a-z0-9][a-z0-9_-]{0,47}$")
-_ALERT_CHANNEL_TYPES = frozenset(("webhook", "slack", "teams", "log"))
+_ALERT_CHANNEL_TYPES = frozenset(
+    ("webhook", "slack", "teams", "google_chat", "pagerduty", "log")
+)
 
 
 def mcp_server_id_error(mcp: object, *, stored_mcp: object = None) -> str | None:

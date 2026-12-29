@@ -239,7 +239,7 @@ def test_log_channel_stores_no_url_or_headers():
                 "url": NEW_TEAMS_URL,
                 "enabled": False,
             },
-            "only name, type, url and headers",
+            "delivery credentials",
         ),
     ],
 )

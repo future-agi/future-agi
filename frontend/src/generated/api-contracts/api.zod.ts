@@ -10312,9 +10312,18 @@ export const AgentccGatewaysUpdateAlertChannelBody = zod.object({
   channel: zod
     .object({
       name: zod.string().min(1),
-      type: zod.enum(["webhook", "slack", "teams", "log"]),
+      type: zod.enum([
+        "webhook",
+        "slack",
+        "teams",
+        "google_chat",
+        "pagerduty",
+        "log",
+      ]),
       url: zod.string().optional(),
       headers: zod.record(zod.string(), zod.string()).optional(),
+      signing_secret: zod.string().optional(),
+      routing_key: zod.string().optional(),
     })
     .describe(
       "The channel's new fields. A URL or header value sent back as a read shows it keeps the stored value while the type and URL stay as stored.",

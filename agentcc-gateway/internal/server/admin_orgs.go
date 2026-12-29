@@ -67,7 +67,43 @@ func redactOrgConfig(cfg *tenant.OrgConfig) *tenant.OrgConfig {
 		redacted.Routing = &routing
 	}
 	redacted.MCP = redactMCP(redacted.MCP)
+	redacted.Alerting = redactAlerting(redacted.Alerting)
 	return &redacted
+}
+
+// redactAlerting masks channel credentials in every admin GET.
+func redactAlerting(a *tenant.AlertingConfig) *tenant.AlertingConfig {
+	if a == nil {
+		return nil
+	}
+	cp := *a
+	if len(a.Channels) == 0 {
+		return &cp
+	}
+	cp.Channels = make([]*tenant.AlertChannelConfig, len(a.Channels))
+	for i, channel := range a.Channels {
+		if channel == nil {
+			continue
+		}
+		masked := *channel
+		if masked.URL != "" {
+			masked.URL = mcpSecretMask
+		}
+		if masked.SigningSecret != "" {
+			masked.SigningSecret = mcpSecretMask
+		}
+		if masked.RoutingKey != "" {
+			masked.RoutingKey = mcpSecretMask
+		}
+		if len(masked.Headers) > 0 {
+			masked.Headers = map[string]string{}
+			for key := range channel.Headers {
+				masked.Headers[key] = mcpSecretMask
+			}
+		}
+		cp.Channels[i] = &masked
+	}
+	return &cp
 }
 
 // mcpSecretMask replaces an MCP secret in every admin GET.

@@ -111,9 +111,9 @@
     "count": 1,
     "reason": "Account pool live model discovery HTTP dispatch"
   },
-  "internal/alerting/alerting.go|sendJSON|Do": {
+  "internal/alerting/alerting.go|sendJSONAttempt|Do": {
     "count": 1,
-    "reason": "Shared JSON alert delivery for webhook, Slack and Teams channels; the one sender for these guarded HTTP dispatches."
+    "reason": "Shared JSON alert delivery for webhook, Slack, Teams, Google Chat and PagerDuty channels; the one sender for these guarded HTTP dispatches."
   },
   "internal/answer/near.go|near.RoundTrip|RoundTrip": {
     "count": 1,

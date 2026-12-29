@@ -1928,10 +1928,12 @@ type AlertRuleConfig struct {
 
 // AlertChannelConfig defines an alert delivery channel.
 type AlertChannelConfig struct {
-	Name    string            `yaml:"name" json:"name"`
-	Type    string            `yaml:"type" json:"type"` // webhook, slack, teams, log
-	URL     string            `yaml:"url" json:"url,omitempty"`
-	Headers map[string]string `yaml:"headers" json:"headers,omitempty"`
+	Name          string            `yaml:"name" json:"name"`
+	Type          string            `yaml:"type" json:"type"` // webhook, slack, teams, google_chat, pagerduty or log
+	URL           string            `yaml:"url" json:"url,omitempty"`
+	Headers       map[string]string `yaml:"headers" json:"headers,omitempty"`
+	SigningSecret string            `yaml:"signing_secret" json:"-"`
+	RoutingKey    string            `yaml:"routing_key" json:"-"`
 }
 
 type AdminConfig struct {
@@ -3212,6 +3214,24 @@ var managedAPIFormats = map[string]bool{
 	"openai": true, "azure": true, "anthropic": true, "gemini": true, "google": true, "cohere": true, "bedrock": true,
 }
 
+func validateAlertingChannels(alerting AlertingConfig) error {
+	if !alerting.Enabled {
+		return nil
+	}
+	for i, channel := range alerting.Channels {
+		secure := channel.Type == "google_chat" || channel.Type == "pagerduty" ||
+			(channel.Type == "webhook" && channel.SigningSecret != "")
+		if !secure {
+			continue
+		}
+		u, err := url.Parse(channel.URL)
+		if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil {
+			return fmt.Errorf("alerting.channels[%d].url must be an https URL without credentials", i)
+		}
+	}
+	return nil
+}
+
 // Validate resolves provider preset defaults and checks that the config is valid.
 func (c *Config) Validate() error {
 	// Resolve presets before any check, so the hosted transport policy and the
@@ -3225,6 +3245,9 @@ func (c *Config) Validate() error {
 	}
 	if v := strings.TrimSpace(c.ControlPlane.LogsWebhookURL); v != "" && !validServiceURL(v) {
 		return fmt.Errorf("control_plane.logs_webhook_url must be an http(s) URL with a host and no credentials, query or fragment")
+	}
+	if err := validateAlertingChannels(c.Alerting); err != nil {
+		return err
 	}
 	// Delegated batch membership/revocation snapshots must refresh within
 	// the release's bound, including a configured "disabled" interval.
