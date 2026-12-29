@@ -18,17 +18,22 @@ from simulate.services.harness_agent_versions import (
     chat_endpoint_adaptation_key,
     create_agent_version,
     preflight_agent_version,
+    redaction_values_for,
     stored_version_values,
     version_credential_names,
     version_values_for,
 )
 from simulate.services.harness_releases import connected_agent_connection
+from simulate.services.hosted_harness_read_scrub import (
+    resolve_version_runtime_read_scrub_context,
+)
 from simulate.services.hosted_runner import TARGET_API_KEY_ENV, _build_target
 from simulate.services.voice_binding import MARKER
 
 NUDGE = "simulate.services.harness_versioning.nudges.schedule_environment_nudge"
 CHAT_URL = "https://agent.acme.test/v1/chat/completions"
 OTHER_URL = "https://elsewhere.acme.test/v1/chat/completions"
+PHONE = "+14155550123"
 CREDENTIALS = HarnessAgentVersionRuntime.Trigger.CREDENTIALS
 
 
@@ -51,8 +56,11 @@ def _row(
     def_provider="",
     def_agent_type="text",
     listed=(),
+    **def_fields,
 ):
-    definition = SimpleNamespace(provider=def_provider, agent_type=def_agent_type)
+    definition = SimpleNamespace(
+        provider=def_provider, agent_type=def_agent_type, **def_fields
+    )
     version = SimpleNamespace(
         configuration_snapshot=snapshot if snapshot is not None else {},
         agent_definition=definition,
@@ -143,6 +151,52 @@ class TestRowValuesAndKeyFields:
         )
 
         assert _row_values(row) == {}
+
+    @pytest.mark.parametrize(
+        "changed, expected",
+        [
+            ({}, {"VAPI_API_KEY": "sk-secret"}),
+            ({"api_key": "sk-secret"}, {}),
+            ({"websocket_url": CHAT_URL}, {}),
+            ({"assistant_id": "agent-1"}, {}),
+            ({"contact_number": ""}, {}),
+            ({"def_agent_type": "text"}, {}),
+            ({"def_provider": "eleven_labs"}, {}),
+            ({"def_provider": "twilio"}, {}),
+            ({"def_provider": "bland"}, {}),
+            ({"listed": ()}, {}),
+        ],
+        ids=[
+            "phone-agent",
+            "own-key",
+            "own-endpoint",
+            "own-assistant",
+            "no-number",
+            "chat",
+            "eleven-labs",
+            "twilio",
+            "bland",
+            "not-listed",
+        ],
+    )
+    def test_vapi_key_given_by_name_is_read_for_a_phone_agent_alone(
+        self, changed, expected
+    ):
+        row = _row(
+            **{
+                "provider_type": ProviderCredentials.ProviderType.VAPI,
+                "def_provider": "others",
+                "def_agent_type": "voice",
+                "listed": ("VAPI_API_KEY",),
+                "contact_number": PHONE,
+                **changed,
+            }
+        )
+
+        assert _row_values(row) == expected
+        assert _row_values(row, unread_alias="ROW_API_KEY") == (
+            expected or {"ROW_API_KEY": "sk-secret"}
+        )
 
     def test_bland_row_never_aliases_to_vapi(self):
         stamped = _row(
@@ -584,6 +638,118 @@ class TestChatEndpointPreflightCredentials:
 
         assert stored_version_values(child.id) == {"VAPI_API_KEY": "val-vapi"}
         assert version_credential_names(self._runtime(child)) == ["VAPI_API_KEY"]
+
+    def _phone_version_with_its_key_on_the_row(self, organization, workspace, **fields):
+        definition = AgentDefinition.no_workspace_objects.create(
+            agent_name=f"Phone agent {uuid.uuid4().hex[:8]}",
+            agent_type="voice",
+            provider="others",
+            contact_number=PHONE,
+            description="Help callers.",
+            inbound=True,
+            organization=organization,
+            workspace=workspace,
+            **fields,
+        )
+        version = create_agent_version(
+            definition,
+            parent=None,
+            env=None,
+            prompt="Help callers.",
+            agent_payload=connected_payload(
+                "phone",
+                target=PHONE,
+                inbound=True,
+                speaks_first=None,
+                prompt="Help callers.",
+            ),
+            trigger=HarnessAgentVersionRuntime.Trigger.CONNECT,
+            activate=False,
+        )
+        ProviderCredentials.objects.create(
+            agent_version=version,
+            provider_type=ProviderCredentials.ProviderType.VAPI,
+            api_key="val-row-key",
+            max_concurrency=9,
+        )
+        HarnessAgentVersionRuntime.no_workspace_objects.filter(
+            agent_version=version
+        ).update(credential_fingerprints={"VAPI_API_KEY": "listed-earlier"})
+        return definition, version
+
+    def test_phone_agent_keeps_the_vapi_key_an_older_version_holds_on_its_row(
+        self, organization, workspace, user
+    ):
+        definition, version = self._phone_version_with_its_key_on_the_row(
+            organization, workspace
+        )
+
+        edited = manual_version(definition, prompt="Help callers fast.", user=user)
+        replaced = create_agent_version(
+            definition,
+            parent=edited,
+            env=None,
+            secret_values={"VAPI_API_KEY": "val-new-key"},
+            trigger=CREDENTIALS,
+            activate=False,
+        )
+
+        assert edited.id != version.id
+        for one, key in (
+            (version, "val-row-key"),
+            (edited, "val-row-key"),
+            (replaced, "val-new-key"),
+        ):
+            assert stored_version_values(one.id) == {"VAPI_API_KEY": key}
+            assert version_credential_names(self._runtime(one)) == ["VAPI_API_KEY"]
+            row = ProviderCredentials.objects.get(agent_version=one)
+            assert row.max_concurrency == 9
+
+    def test_phone_agent_with_its_own_key_never_names_it_as_a_vapi_key(
+        self, organization, workspace
+    ):
+        _, version = self._phone_version_with_its_key_on_the_row(
+            organization, workspace, api_key="val-row-key"
+        )
+
+        assert stored_version_values(version.id) == {}
+        assert version_credential_names(self._runtime(version)) == []
+
+    @pytest.mark.parametrize("named", [False, True])
+    def test_a_key_only_the_row_holds_is_masked_and_read_by_no_run(
+        self, auth_client, named
+    ):
+        definition = self._connect_authenticated_chat_endpoint(
+            auth_client, api_key="sk-first-chat-endpoint-token"
+        )
+        version = AgentVersion.objects.get(agent_definition=definition)
+        held = {TARGET_API_KEY_ENV: "sk-first-chat-endpoint-token"}
+        if named:
+            version = create_agent_version(
+                definition,
+                parent=version,
+                env=None,
+                secret_values={"VAPI_API_KEY": "val-vapi"},
+                trigger=CREDENTIALS,
+                activate=False,
+            )
+            held["VAPI_API_KEY"] = "val-vapi"
+        row = ProviderCredentials.objects.get(agent_version=version)
+        row.api_key = "sk-second-chat-endpoint-token"
+        row.save()
+
+        masked = redaction_values_for(
+            definition.organization_id, version.id, environment=None
+        )
+        scrub = resolve_version_runtime_read_scrub_context(
+            version, self._runtime(version)
+        )
+
+        expected = {*held.values(), "sk-second-chat-endpoint-token"}
+        assert set(masked.values()) == expected
+        assert set(scrub.secret_values) == expected
+        assert scrub.held_values_unavailable is False
+        assert stored_version_values(version.id) == held
 
     def test_vapi_key_named_on_an_http_agent_is_read_back(
         self, organization, workspace

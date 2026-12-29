@@ -274,7 +274,7 @@ def version_credential_names(runtime: HarnessAgentVersionRuntime) -> list[str]:
     names = held | {str(name) for name in runtime.credential_fingerprints or {}}
     if (
         "VAPI_API_KEY" in names - held
-        and (runtime.agent_payload or {}).get("connector") in ENDPOINT_CONNECTORS
+        and (runtime.agent_payload or {}).get("connector") in _UNREAD_KEY_CONNECTORS
     ):
         row = _own_provider_row(runtime.agent_version_id)
         if row is not None and _row_voice_provider(row) is None:
@@ -990,6 +990,7 @@ def endpoint_credential_set(runtime: HarnessAgentVersionRuntime) -> CredentialSe
 
 
 _UNNAMED_KEY_LABELS = frozenset({"bland", "eleven_labs", "others", "twilio"})
+_UNREAD_KEY_CONNECTORS = frozenset({"phone", *ENDPOINT_CONNECTORS})
 
 
 def _related_or_none(obj: Any, attr: str) -> Any:
@@ -1019,6 +1020,28 @@ def _row_provider_label(row: ProviderCredentials) -> str:
     )
 
 
+def _is_phone_agent_without_a_key(row: ProviderCredentials) -> bool:
+    """Whether ``row`` belongs to an agent reached on its own number that has no key
+    of its own: its form takes none, so a listed ``VAPI_API_KEY`` was given by name."""
+    from simulate.serializers.requests.agent_definition import configured_connector
+
+    definition = _row_definition(row)
+    if definition is None or str(getattr(definition, "api_key", "") or "").strip():
+        return False
+    fields = ("contact_number", "assistant_id", "websocket_url")
+    return (
+        configured_connector(
+            {
+                **{name: getattr(definition, name, None) for name in fields},
+                "provider": _row_provider_label(row),
+                "agent_type": _row_snapshot(row).get("agent_type")
+                or getattr(definition, "agent_type", None),
+            }
+        )
+        == "phone"
+    )
+
+
 def _row_voice_provider(row: ProviderCredentials) -> str | None:
     """The voice provider family in ``_PROVIDER_ALIASES`` that ``row`` actually
     belongs to, or ``None`` for non-voice/unbound rows (such as chat-endpoint keys
@@ -1040,7 +1063,7 @@ def _row_voice_provider(row: ProviderCredentials) -> str | None:
     label = _row_provider_label(row)
     if label in ("", ProviderType.VAPI):
         return ProviderType.VAPI
-    if label in _UNNAMED_KEY_LABELS:
+    if label in _UNNAMED_KEY_LABELS and not _is_phone_agent_without_a_key(row):
         return None
     if (
         label not in ENDPOINT_CONNECTORS
@@ -1095,9 +1118,13 @@ def _own_provider_row(version_id: Any) -> ProviderCredentials | None:
 
 
 def _row_values(
-    row: ProviderCredentials | None, *, allow_chat_endpoint: bool = False
+    row: ProviderCredentials | None,
+    *,
+    allow_chat_endpoint: bool = False,
+    unread_alias: str | None = None,
 ) -> dict[str, str]:
-    """A provider row's keys by the aliases a run reads them under."""
+    """A provider row's keys by the aliases a run reads them under. A redactor names
+    ``unread_alias`` to take a key no run reads from the row too."""
     if row is None:
         return {}
     voice_provider = _row_voice_provider(row)
@@ -1114,6 +1141,8 @@ def _row_values(
             from simulate.services.hosted_runner import TARGET_API_KEY_ENV
 
             alias = TARGET_API_KEY_ENV
+        elif unread_alias is not None:
+            alias = unread_alias
         else:
             return {}
         secret_values = {alias: row.get_api_key()}
@@ -1328,8 +1357,13 @@ def _version_secret_parts(
     )
     try:
         # The version's own provider row only: a definition's legacy row is not its.
+        unread_alias = (
+            "VAPI_API_KEY" if "VAPI_API_KEY" not in secret_set.env else "ROW_API_KEY"
+        )
         provider_secrets = _row_values(
-            _own_provider_row(version_id), allow_chat_endpoint=runtime is None
+            _own_provider_row(version_id),
+            allow_chat_endpoint=runtime is None,
+            unread_alias=unread_alias if masking else None,
         )
     except Exception:  # noqa: BLE001 - nothing of a value may reach the error
         raise _credential_unavailable() from None
@@ -1372,14 +1406,15 @@ def version_values_for(
 
 
 def redaction_values_for(
-    organization_id: Any, version_id: Any, *, environment: HostedHarnessJob
+    organization_id: Any, version_id: Any, *, environment: HostedHarnessJob | None
 ) -> dict[str, str] | None:
     """The values a redactor masks in ``environment``'s texts, kept in memory and
     never handed to a job: ``_version_values``, except that a row recorded at build
     time lends them to the environment the server built from it whatever its settings
     or the switch are now, as its sandbox may hold them. Any other environment gets
-    ``{}`` from such a row, as it never held them. ``None`` when the version has no
-    credential set of its own."""
+    ``{}`` from such a row, as it never held them, and so does no environment (a
+    version's own check). A key only its provider row holds is masked too, whether or
+    not a run reads it. ``None`` when the version has no credential set of its own."""
     runtime = values_row(organization_id, version_id)
     if runtime is None or not runtime.credential_blob:
         return None
@@ -2465,6 +2500,7 @@ def create_agent_version(
             voice_family is None
             and family == ProviderType.VAPI
             and logical(definition.provider) in _UNNAMED_KEY_LABELS
+            and (parent_row is None or not _is_phone_agent_without_a_key(parent_row))
         ):
             family = None
         if (
