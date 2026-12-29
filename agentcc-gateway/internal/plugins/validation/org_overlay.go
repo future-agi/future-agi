@@ -103,6 +103,7 @@ func checkOrgOverride(rc *models.RequestContext, ov *tenant.ModelOverrideOrgConf
 			}
 		case req.MaxTokens == nil && req.MaxCompletionTokens == nil:
 			rc.SetOutputLimits(&limit, nil)
+			rc.Metadata["org_model_output_limit"] = "true"
 		}
 	}
 	return nil
