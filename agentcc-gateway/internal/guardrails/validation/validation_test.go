@@ -294,3 +294,28 @@ func TestViolationMessage(t *testing.T) {
 		t.Errorf("expected validation failed message, got %q", r.Message)
 	}
 }
+
+// The deny patterns read each message of an answer that has several. The lengths and the
+// require patterns judge the whole answer.
+func TestDenyPatternsReadEachMessageOfAnAnswer(t *testing.T) {
+	g := New(map[string]interface{}{
+		"deny_patterns":      []interface{}{`\bfalcon\b`},
+		"require_patterns":   []interface{}{`^my`},
+		"min_message_length": 5,
+	})
+	for _, tc := range []struct {
+		texts []string
+		pass  bool
+	}{
+		{[]string{"my", "falcon"}, false},
+		{[]string{"my", "owl"}, true},
+	} {
+		content, _ := json.Marshal(strings.Join(tc.texts, ""))
+		r := g.Check(context.Background(), &guardrails.CheckInput{Response: &models.ChatCompletionResponse{Choices: []models.Choice{
+			{Message: models.Message{Role: "assistant", Content: content}, MessageTexts: tc.texts},
+		}}})
+		if r.Pass != tc.pass {
+			t.Errorf("%q: %+v, want a pass: %t", tc.texts, r, tc.pass)
+		}
+	}
+}

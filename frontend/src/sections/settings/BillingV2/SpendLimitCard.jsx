@@ -19,6 +19,7 @@ import axios from "src/utils/axios";
 import { fCurrency } from "src/utils/format-number";
 import { useGatewayAdmin } from "src/sections/gateway/hooks/useGatewayAdmin";
 import { getBillingV2Endpoint, getHttpStatus } from "./retentionConstants";
+import { AMOUNT_IN_WORDS, typedDollars } from "./spendLimitAmount";
 
 const SPEND_LIMIT_ENDPOINT = () => getBillingV2Endpoint("spendLimit");
 
@@ -67,6 +68,8 @@ const limitPausesUsage = (res) => {
     : undefined;
 };
 
+const LIMIT_COUNTS =
+  "It counts this month's usage charges, without your platform fee and AI Gateway model spend paid with AI Gateway credits.";
 // Usage is counted after the work, so the limit is not an exact ceiling.
 const LIMIT_PAUSES =
   "After spend reaches it, usage is paused. That can take several minutes, so spend can end above the limit. Running work can stop partway.";
@@ -240,9 +243,9 @@ export default function SpendLimitCard() {
       setRemoveOpen(true);
       return;
     }
-    const parsed = Number(trimmedInput);
-    if (!Number.isFinite(parsed) || parsed <= 0) {
-      setErrorMessage("Enter a valid positive spend limit in USD.");
+    const parsed = typedDollars(trimmedInput);
+    if (parsed == null) {
+      setErrorMessage(AMOUNT_IN_WORDS);
       return;
     }
     saveMutation.mutate({ hard_cap_usd: String(parsed) });
@@ -270,9 +273,8 @@ export default function SpendLimitCard() {
               billingPackage?.total_spend_budgets_enforced,
             )}
           </Typography>
-          <Typography variant="body2" color="text.secondary">
-            It counts usage before credits. Your plan and add-on fees are billed
-            on top of it.
+          <Typography variant="caption" component="p" color="text.secondary">
+            {LIMIT_COUNTS}
           </Typography>
           {!canEdit && (
             <Typography id={reasonId} variant="caption" color="text.secondary">

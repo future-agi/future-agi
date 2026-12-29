@@ -5,9 +5,18 @@ import UsageSummaryV2, { buildUsageCSV } from "../UsageSummaryV2";
 import { CATALOG_DIMENSIONS, catalogMeter } from "./price-catalog.fixture";
 
 const mocks = vi.hoisted(() => ({ get: vi.fn() }));
+const auth = vi.hoisted(() => ({ user: { organization_role: "Owner" } }));
 vi.mock("src/utils/axios", async (importOriginal) => ({
   ...(await importOriginal()),
   default: { get: (...args) => mocks.get(...args) },
+}));
+vi.mock("src/auth/hooks", () => ({
+  useAuthContext: () => auth,
+  useSafeAuthContext: () => auth,
+}));
+vi.mock("src/auth/hooks/use-auth-context", () => ({
+  useAuthContext: () => auth,
+  useSafeAuthContext: () => auth,
 }));
 vi.mock("react-apexcharts", () => ({ default: () => null }));
 vi.mock("../SimulationRunLimitCard", () => ({ default: () => null }));
@@ -44,6 +53,7 @@ const allMeters = (used = {}) =>
 let month;
 let range;
 beforeEach(() => {
+  auth.user = { organization_role: "Owner" };
   vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-15T12:00:00") });
   month = TEAM;
   range = TEAM;
@@ -76,6 +86,33 @@ const threeMonths = async () => {
 };
 
 describe("the total of the period", () => {
+  it("hides custom contract totals from a non-admin member", async () => {
+    auth.user = { organization_role: "Member" };
+    month = {
+      ...TEAM,
+      plan: "enterprise",
+      plan_display_name: "Enterprise",
+      total_estimated_cost: 47.72,
+      total_with_platform: 5037.72,
+      projected_total_usd: 5041.01,
+      platform_fee: 5000,
+      eligible_usage_usd: 22.72,
+      passthrough_usage_usd: 25,
+      custom_contract: {
+        active: true,
+        contract_price_usd: 5000,
+        price_in_total_usd: 5000,
+      },
+      is_billing_admin: false,
+    };
+    show();
+    expect(
+      await screen.findByTestId("contract-billing-admin-note"),
+    ).toHaveTextContent("Contract billing totals visible to billing admins only");
+    expect(document.body.textContent).not.toContain("$5,000.00");
+    expect(document.body.textContent).not.toContain("Includes $5,000.00");
+  });
+
   it("is written to the cent, with no word of tax or of a plan minimum", async () => {
     month = { ...TEAM, free_tier_savings_usd: 80.08000000000001 };
     show();

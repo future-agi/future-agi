@@ -713,7 +713,7 @@ class AccountPoolsPolicyView(APIView):
         caller, err = _verified_caller_context(request)
         if err is not None:
             return err
-        org_id = caller[0]
+        org_id, _, role = caller
         gw_status, body = _forward_gateway("GET", "/-/account-pools/policy", caller)
         stored = get_persisted_pool_policy(org_id)
         codex_sharing = {
@@ -730,14 +730,21 @@ class AccountPoolsPolicyView(APIView):
                     }
                 )
             return Response(body or {}, status=gw_status)
-        effective = rehydrate_org_policy_to_gateway(
-            gateway_client.get_gateway_client(),
-            org_id,
-            _proxy_headers(*caller),
-            body if isinstance(body, dict) else {},
+        current = body if isinstance(body, dict) else {}
+        # The gateway takes a policy change only from an organization Owner or
+        # Admin, so only their reads replay the saved policy to it.
+        if role in ("admin", "owner"):
+            rehydrate_org_policy_to_gateway(
+                gateway_client.get_gateway_client(),
+                org_id,
+                _proxy_headers(*caller),
+                current,
+            )
+        # Every role is shown the saved values over the gateway's own.
+        return Response(
+            {**current, **gateway_policy_payload(stored), **codex_sharing},
+            status=gw_status,
         )
-        merged = effective if effective is not None else (body or {})
-        return Response({**merged, **codex_sharing}, status=gw_status)
 
     def _update_policy(self, request):
         caller, err = _verified_caller_context(request)

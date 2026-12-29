@@ -1419,10 +1419,17 @@ def test_positive_has_annotation_candidate_seed_preserves_all_label_completeness
     assert match_params["lbl_2"] == label_b
 
 
-def test_known_empty_annotation_label_set_keeps_vacuous_exact_semantics() -> None:
+@pytest.mark.parametrize(
+    ("wants_annotation", "expected_residual"),
+    [(True, "0 = 1"), (False, "1 = 1")],
+)
+def test_known_empty_annotation_label_set_matches_unannotated_and_rejects_annotated(
+    wants_annotation: bool,
+    expected_residual: str,
+) -> None:
     builder = TraceListQueryBuilderV2(
         project_id=PROJECT_ID,
-        filters=[_time_filter(), _has_annotation_filter(True)],
+        filters=[_time_filter(), _has_annotation_filter(wants_annotation)],
         annotation_label_ids=[],
     )
 
@@ -1432,6 +1439,10 @@ def test_known_empty_annotation_label_set_keeps_vacuous_exact_semantics() -> Non
     assert builder.recommended_filter_initial_slice_width() is None
     assert builder.recommended_filter_max_slice_width() is None
     assert "model_hub_score" not in match_sql
+    assert re.search(
+        rf"\)\s+AS\s+latest_candidates\s+WHERE\s+{re.escape(expected_residual)}\b",
+        match_sql,
+    )
 
 
 def test_has_eval_candidate_seed_requires_authoritative_project_config_metadata() -> (
@@ -4076,13 +4087,49 @@ def test_known_empty_project_label_set_never_falls_back_to_score_existence() -> 
         annotation_label_ids=[],
         annotation_label_set_known=True,
     )
+    not_equals_true = ClickHouseFilterBuilder(
+        project_id=PROJECT_ID,
+        annotation_label_ids=[],
+        annotation_label_set_known=True,
+    )
+    not_equals_false = ClickHouseFilterBuilder(
+        project_id=PROJECT_ID,
+        annotation_label_ids=[],
+        annotation_label_set_known=True,
+    )
 
     positive_sql, _ = positive.translate([_has_annotation_filter(True)])
     negative_sql, _ = negative.translate([_has_annotation_filter(False)])
+    not_equals_true_sql, _ = not_equals_true.translate(
+        [
+            {
+                **_has_annotation_filter(True),
+                "filter_config": {
+                    **_has_annotation_filter(True)["filter_config"],
+                    "filter_op": "not_equals",
+                },
+            }
+        ]
+    )
+    not_equals_false_sql, _ = not_equals_false.translate(
+        [
+            {
+                **_has_annotation_filter(False),
+                "filter_config": {
+                    **_has_annotation_filter(False)["filter_config"],
+                    "filter_op": "not_equals",
+                },
+            }
+        ]
+    )
 
-    assert positive_sql == "1 = 1"
-    assert negative_sql == "0 = 1"
-    assert "model_hub_score" not in positive_sql + negative_sql
+    assert positive_sql == "0 = 1"
+    assert negative_sql == "1 = 1"
+    assert not_equals_true_sql == "1 = 1"
+    assert not_equals_false_sql == "0 = 1"
+    assert "model_hub_score" not in (
+        positive_sql + negative_sql + not_equals_true_sql + not_equals_false_sql
+    )
 
 
 def test_org_eval_residual_does_not_admit_same_trace_from_other_project() -> None:

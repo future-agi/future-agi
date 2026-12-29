@@ -112,6 +112,11 @@ describe("Plans & Pricing", () => {
       expect(document.body.textContent).not.toMatch(
         /\$0 \/ req|judge runs|Text simulation is|Team \(\$29/,
       );
+      if (plan === "boost" || plan === "scale") {
+        expect(document.body.textContent).not.toMatch(
+          /New customers start on Team|Upgrade to Team|Billed yearly:.*Team \$312/,
+        );
+      }
     },
   );
 

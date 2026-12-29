@@ -163,6 +163,23 @@ describe("the status of an invoice", () => {
     show();
     expect(await screen.findByText(label)).toBeInTheDocument();
   });
+
+  it("keeps a settled paid invoice paid and shows its fee, credits, and total", async () => {
+    Object.assign(invoice, { status: "paid", settled: true, total: 29 });
+    replies.detail = {
+      line_items: [],
+      invoice: { platform_fee: 34, credits_applied: 5, total: 29 },
+    };
+    show();
+    expect(await screen.findByText("Paid")).toBeInTheDocument();
+    await open();
+    const lines = await screen.findByTestId("invoice-lines-inv-1");
+    expect(within(lines).getByText("Monthly platform fee")).toBeInTheDocument();
+    expect(within(lines).getByText("Credits applied")).toBeInTheDocument();
+    expect(screen.getByTestId("invoice-total-inv-1")).toHaveTextContent(
+      "$29.00",
+    );
+  });
 });
 
 describe("the current period", () => {

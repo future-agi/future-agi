@@ -90,13 +90,24 @@ describe("the table of usage prices", () => {
     ).toBeNull();
   });
 
-  it("lists setup helper runs as included, not as a price", () => {
+  it("omits setup helper runs from every customer-facing pricing surface", () => {
     const { rows, included } = table();
     expect(rows).not.toHaveProperty("setup_helper_runs");
-    expect(included).toEqual(["Setup Helper Runs"]);
+    expect(included).not.toContain("Setup Helper Runs");
     expect(
       usageRateLine("setup_helper_runs", PRICING.setup_helper_runs),
     ).toBeNull();
+  });
+
+  it("omits internal and unpaid dimensions", () => {
+    const pricing = {
+      internal_meter: flat("Internal Meter", "run", 1, { is_internal: true }),
+      unpaid_meter: flat("Unpaid Meter", "run", 1, { is_paid: false }),
+    };
+    expect(buildUsageRateTable(pricing).meters).toEqual([]);
+    expect(buildUsageRateTable(pricing).included).toEqual([]);
+    expect(usageRateLine("internal_meter", pricing.internal_meter)).toBeNull();
+    expect(usageRateLine("unpaid_meter", pricing.unpaid_meter)).toBeNull();
   });
 
   it("starts with the free allowance, and whom it is shared with", () => {

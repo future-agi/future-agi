@@ -32,6 +32,14 @@ const count = (value) =>
 const isIncluded = (meter, dim) =>
   INCLUDED_METERS.has(meter) || dim?.is_included === true;
 
+// Internal meters and meters that are not billable are implementation details,
+// even when the catalog marks them as included.  Keeping them out here means
+// neither the table nor the all-rates drawer can expose their display names.
+const isExcludedMeter = (meter, dim) =>
+  meter === "setup_helper_runs" ||
+  dim?.is_internal === true ||
+  dim?.is_paid === false;
+
 /** Extended retention is sold on Team and Business only. */
 function retentionTerms(dim, plan) {
   const price = tiersOf(dim)
@@ -154,7 +162,8 @@ export function buildUsageRateTable(pricing, { plan } = {}) {
   const included = [];
   canonicalEntries(pricing || {}).forEach(([key, dim]) => {
     const meter = String(key || "").toLowerCase();
-    if (CREDIT_BILLED_DIMENSIONS.has(meter)) return;
+    if (CREDIT_BILLED_DIMENSIONS.has(meter) || isExcludedMeter(meter, dim))
+      return;
     const name = dim?.display_name || key;
     if (isIncluded(meter, dim)) {
       included.push(name);
@@ -184,6 +193,7 @@ export function usageRateLine(key, dim, { plan } = {}) {
     meter.includes("seat") ||
     name.includes("seat fee") ||
     CREDIT_BILLED_DIMENSIONS.has(meter) ||
+    isExcludedMeter(meter, dim) ||
     isIncluded(meter, dim)
   ) {
     return null;

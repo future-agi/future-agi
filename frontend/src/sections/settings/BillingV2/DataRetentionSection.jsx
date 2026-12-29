@@ -37,7 +37,6 @@ import {
 } from "src/sections/common/format/money";
 import { PLAN_ALIAS_MAP } from "src/sections/settings/PricingV3/constants";
 import {
-  DEFAULT_RETENTION_ROWS,
   PLAN_ALLOWED_WINDOWS,
   PLAN_INCLUDED_DAYS,
   PLAN_LABELS,
@@ -248,20 +247,7 @@ function buildRows(apiData, normalizedPlan) {
     });
   }
 
-  return DEFAULT_RETENTION_ROWS.map((base) => ({
-    ...base,
-    days: includedDays,
-    included_days: includedDays,
-    options: allowedWindows,
-    allowed_windows: allowedWindows,
-    extension_usd_per_gb_month: defaultRate,
-    rate_usd_per_gb_mo: defaultRate,
-    gateway_log_storage_mode:
-      base.data_type === "gateway_logs" ? topLevelLogMode : undefined,
-    log_storage_mode:
-      base.data_type === "gateway_logs" ? topLevelLogMode : undefined,
-    allow_custom_days: topLevelAllowCustomDays,
-  }));
+  return [];
 }
 
 function computeCostBreakdown(retentionData) {
@@ -459,7 +445,7 @@ export default function DataRetentionSection({ plan }) {
           rows={4}
           label="Loading data retention settings"
         />
-      ) : isError && !retentionData ? (
+      ) : rows.length === 0 ? (
         <ErrorState
           title="Unable to load your current data retention settings"
           detail="Retry before making changes."

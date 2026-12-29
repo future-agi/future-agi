@@ -897,6 +897,39 @@ class InvoiceLineItemAdmin(admin.ModelAdmin):
     readonly_fields = ("created_at", "updated_at")
 
 
+def _settle_budget_pauses(model_admin, request, changed) -> None:
+    """End each pause that no limit holds any more, once the change is stored.
+
+    ``changed`` maps ``(organization id, scope)`` to whether a limit was changed
+    or removed there, and not only a notice. Nothing pauses without ``ee.cloud``.
+    """
+    from django.db import transaction
+
+    try:
+        from ee.cloud.billing.budget_enforcement import settle_budget_flags
+    except ModuleNotFoundError as exc:
+        if not exc.name or not (
+            exc.name == "ee.cloud" or exc.name.startswith("ee.cloud.")
+        ):
+            raise
+        return
+
+    def settle():
+        for (org_id, scope), limit_changed in changed.items():
+            try:
+                settle_budget_flags(org_id, scope, limit_changed=limit_changed)
+            except Exception:
+                logger.exception("budget_flags_settle_failed", org_id=org_id)
+                model_admin.message_user(
+                    request,
+                    f"The change is saved, but a pause of {scope} for organization "
+                    f"{org_id} may still be on. Save a budget of that kind to end it.",
+                    level=messages.ERROR,
+                )
+
+    transaction.on_commit(settle)
+
+
 @admin.register(UsageBudget)
 class UsageBudgetAdmin(admin.ModelAdmin):
     list_display = (
@@ -916,6 +949,17 @@ class UsageBudgetAdmin(admin.ModelAdmin):
         "last_triggered_at",
         "last_triggered_period",
     )
+
+    def delete_queryset(self, request, queryset):
+        # The rows go for good, so the regular check finds nothing to start from.
+        removed: dict[tuple[str, str], bool] = {}
+        for org_id, scope, action in queryset.values_list(
+            "organization_id", "scope", "action"
+        ):
+            key = (str(org_id), scope)
+            removed[key] = removed.get(key, False) or action == "pause"
+        super().delete_queryset(request, queryset)
+        _settle_budget_pauses(self, request, removed)
 
 
 @admin.register(StripeProductMap)
@@ -1337,6 +1381,17 @@ class OrganizationBillingContractAdmin(_FinanceActionPermissionMixin, admin.Mode
         super().save_model(request, obj, form, change)
         if change and _BILLING_FIELDS & set(getattr(form, "changed_data", ())):
             _say_what_does_not_count(self, request, [obj.organization])
+        if change and "hard_spend_cap_usd" in getattr(form, "changed_data", ()):
+            _settle_budget_pauses(
+                self, request, {(str(obj.organization_id), "total_spend"): True}
+            )
+
+    def delete_queryset(self, request, queryset):
+        org_ids = list(queryset.values_list("organization_id", flat=True))
+        super().delete_queryset(request, queryset)
+        _settle_budget_pauses(
+            self, request, {(str(org_id), "total_spend"): True for org_id in org_ids}
+        )
 
     def save_formset(self, request, form, formset, change):
         from django.db import transaction

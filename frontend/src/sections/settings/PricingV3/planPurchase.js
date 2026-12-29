@@ -41,6 +41,36 @@ export function readPurchase() {
   }
 }
 
+// A plan was chosen here and was paid, or can have been. When the server then finds
+// the plan there, it can be from this very purchase.
+const OPEN_CHARGE_KEY = "plan-charge-unknown";
+
+export function noteOpenCharge() {
+  try {
+    sessionStorage.setItem(OPEN_CHARGE_KEY, String(organization()));
+  } catch {
+    // Without storage only this page knows it.
+  }
+}
+
+/** Nothing was charged by what was noted last, and nothing was open before it. */
+export function forgetOpenCharge() {
+  try {
+    sessionStorage.removeItem(OPEN_CHARGE_KEY);
+  } catch {
+    // Nothing was kept.
+  }
+}
+
+/** True also when the storage cannot be read. */
+export function hasOpenCharge() {
+  try {
+    return sessionStorage.getItem(OPEN_CHARGE_KEY) === String(organization());
+  } catch {
+    return true;
+  }
+}
+
 export function forgetPurchase() {
   try {
     sessionStorage.removeItem(STORAGE_KEY);
@@ -49,8 +79,13 @@ export function forgetPurchase() {
   }
 }
 
+// The payment provider was not asked just now: the plan is not known, or it is the
+// last known one, which can be from before a purchase.
+export const isPlanUnread = (plans) =>
+  Boolean(plans?.plan_unavailable || plans?.billing_data_unread);
+
 export const planOf = (plans) =>
-  plans?.plan_unavailable ? "" : String(plans?.plan_v2 || "").toLowerCase();
+  isPlanUnread(plans) ? "" : String(plans?.plan_v2 || "").toLowerCase();
 const isPaid = (plan) => !["", "free", "developer"].includes(plan);
 
 export function isBoughtPlan(purchase, plans) {

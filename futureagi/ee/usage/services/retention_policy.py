@@ -735,6 +735,13 @@ def _effective_days_for_row(
         and policy.pending_effective_at <= now
     ):
         days = policy.pending_days
+    elif (
+        policy.data_type == RetentionDataTypeChoices.GATEWAY_LOGS
+        and policy.days_saved_at is None
+        and not _runs_cloud()
+    ):
+        # As ``get_effective_retention_days``: these days shorten nothing.
+        days = max(policy.retention_days, base_included)
     else:
         days = policy.retention_days
     if days < _min_allowed_days(plan_cfg, base_included):
@@ -1881,7 +1888,9 @@ def get_effective_retention_days(
     A ``gateway_logs`` row also holds the log storage mode, and its days can be those
     of the smaller plan on which the mode was chosen. On Cloud, where days are bought
     or agreed and never chosen by this row, it makes no logs go earlier. Elsewhere it
-    does so only by days that somebody chose (``_is_chosen_gateway_log_window``).
+    does so only by days that somebody chose (``_is_chosen_gateway_log_window``). A
+    number that nobody is known to have saved can have come with the mode, so it only
+    ever keeps logs longer there too.
 
     ``strict`` raises when the plan or the contract cannot be read. Whoever deletes
     by the answer needs that: without it a smaller plan stands in, and its ceiling
@@ -1926,7 +1935,7 @@ def get_effective_retention_days(
         agreed = _resolve_active_contract_retention_days(
             str(org_id), canonical, plan_cfg=plan_cfg, strict=strict
         )
-        if _runs_cloud():
+        if _runs_cloud() or (row.days_saved_at is None and not shortened):
             return None if agreed is None else max(agreed, effective)
         if plan_cfg is None or not _is_chosen_gateway_log_window(
             str(org_id), effective, plan_cfg, shortened=shortened, strict=strict

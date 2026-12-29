@@ -6,18 +6,18 @@ import {
   formatBalance,
 } from "../BillingV2/gateway-credits/format";
 import { CREDITS_ANCHOR } from "../BillingV2/gateway-credits/links";
-import { fMoney } from "./usage-pricing";
 
 /**
- * The credit that is left, with a link to its place on Billing, where credit is
- * added. `setAsideUsd` is what the statement of this month already counts on.
- * Nothing is shown without a known balance, or where the
- * organization neither had credit nor uses managed models.
+ * The AI Gateway credit that is left, with a link to its place on Billing,
+ * where credit is added. Nothing is shown without a known balance, or at zero
+ * where the organization neither had credit nor uses managed models.
  */
-export default function CreditBalance({ summary, setAsideUsd = 0 }) {
+export default function CreditBalance({ summary }) {
   const available = summary?.available_usd;
   if (available == null || available === "") return null;
-  const everCredited = Number(available) > 0 || Number(summary.granted_usd) > 0;
+  // Below zero it is a debt, as after a refund of credit that was used.
+  const everCredited =
+    Number(available) !== 0 || Number(summary.granted_usd) > 0;
   if (!summary.enabled && !everCredited) return null;
   return (
     <Typography
@@ -34,14 +34,11 @@ export default function CreditBalance({ summary, setAsideUsd = 0 }) {
       >
         {formatBalance(available)} available
       </Link>
-      {setAsideUsd > 0 &&
-        `, ${fMoney(setAsideUsd)} of it for this month's usage`}
     </Typography>
   );
 }
 
 CreditBalance.propTypes = {
-  setAsideUsd: PropTypes.number,
   summary: PropTypes.shape({
     available_usd: PropTypes.oneOfType([PropTypes.number, PropTypes.string]),
     enabled: PropTypes.bool,

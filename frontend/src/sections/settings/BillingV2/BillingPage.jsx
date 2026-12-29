@@ -12,7 +12,7 @@ import EmptyState from "src/components/empty-state";
 import ErrorState from "src/components/error-state";
 import LoadFailedState from "src/components/load-failed-state";
 import PageHeader from "src/components/page-header";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import PropTypes from "prop-types";
 import { useQuery } from "@tanstack/react-query";
 import {
@@ -51,6 +51,8 @@ import GatewayCreditsSection from "./gateway-credits/GatewayCreditsSection";
 import { hasReloadForm } from "./gateway-credits/reloadForm";
 import InvoiceDetails from "./InvoiceDetails";
 import { formatInvoiceLineDescription, hasProviderInvoice } from "./invoiceLines";
+import BankPaymentNotice from "../PricingV3/BankPaymentNotice";
+import { forgetBankPayment, useBankPayment } from "../PricingV3/bankPayment";
 import LatePaymentNotice from "../PricingV3/LatePaymentNotice";
 import PendingCancelNotice from "./PendingCancelNotice";
 import { useCentralBilling } from "./useCentralBilling";
@@ -126,11 +128,12 @@ function invoiceStatus(inv) {
     return { color: "default", icon: "solar:undo-left-linear", label: refund };
   }
   // Nobody has to do anything about these, so they are not "Pending".
-  if (inv.status === "finalized" || inv.settled === true) {
+  if (inv.settled === true) {
+    return Number(inv.total) > 0 ? STATUS_CONFIG.paid : STATUS_CONFIG.settled;
+  }
+  if (inv.status === "finalized" && !hasProviderInvoice(inv)) {
     if (!(Number(inv.total) > 0)) return STATUS_CONFIG.settled;
-    if (inv.status === "finalized" && !hasProviderInvoice(inv)) {
-      return STATUS_CONFIG.closed;
-    }
+    return STATUS_CONFIG.closed;
   }
   if (STATUS_CONFIG[inv.status]) return STATUS_CONFIG[inv.status];
   // A status this build does not know is named as it is, not called a draft.
@@ -782,6 +785,7 @@ export default function BillingPageV2() {
   } = useCentralBilling();
   const {
     data: billingData,
+    dataUpdatedAt: overviewReadAt,
     isLoading,
     refetch: refetchOverview,
     isRefetching: isRefetchingOverview,
@@ -811,6 +815,16 @@ export default function BillingPageV2() {
   );
 
   const [dismissedBanners, setDismissedBanners] = useState(new Set());
+  const { payment: bankPayment } = useBankPayment(
+    billingData?.amounts_unavailable === true ? undefined : billingData,
+    overviewReadAt,
+  );
+  const isBankAwaited = Boolean(bankPayment);
+  useEffect(() => {
+    if (!isBankAwaited) return undefined;
+    const timer = setInterval(refetchOverview, 30_000);
+    return () => clearInterval(timer);
+  }, [isBankAwaited, refetchOverview]);
 
   if (isLoading) {
     return (
@@ -843,6 +857,9 @@ export default function BillingPageV2() {
 
   return (
     <Box>
+      {bankPayment && (
+        <BankPaymentNotice payment={bankPayment} onClose={forgetBankPayment} />
+      )}
       <PageHeader
         title="Billing"
         description="Manage your billing, view invoices, and update payment methods."
@@ -912,7 +929,16 @@ export default function BillingPageV2() {
         </>
       ) : (
         <LoadFailedState
-          title="Current period couldn't be loaded"
+          title={
+            billingData?.plan_display_name
+              ? "Billing data cannot be read at the moment"
+              : "Current period couldn't be loaded"
+          }
+          detail={
+            billingData?.plan_display_name
+              ? `Your plan is ${billingData.plan_display_name}. Its amounts appear here when they can be read again.`
+              : undefined
+          }
           onRetry={refetchOverview}
           retrying={isRefetchingOverview}
         />
