@@ -25,6 +25,7 @@ from simulate.serializers.requests.production_project import (
     ProductionProjectFieldsMixin,
 )
 from simulate.serializers.websocket_fields import ChatEndpointUrlField
+from simulate.services.agent_definition import mask_websocket_url
 from simulate.services.connected_agent_config import (
     PROCESS_NEEDS_CODE,
     ChatTransportError,
@@ -125,7 +126,37 @@ def validate_contact_number_value(contact_number: str) -> str:
     return cleaned
 
 
+def _check_url_fits_transport(url: Any, websocket: bool) -> None:
+    if is_websocket_url(url) != websocket and (url or websocket):
+        raise serializers.ValidationError(
+            {
+                "websocket_url": "Use a ws:// or wss:// URL for a WebSocket agent"
+                if websocket
+                else "Enter a valid URL."
+            }
+        )
+
+
+def _check_edited_chat_url(agent: Any, validated: dict[str, Any]) -> None:
+    from simulate.services.harness_releases import chat_endpoint_config
+
+    url = validated["websocket_url"]
+    if url in (agent.websocket_url, mask_websocket_url(agent.websocket_url)):
+        return
+    provider = _text(validated.get("provider", agent.provider)).lower()
+    agent_type = validated.get("agent_type", agent.agent_type)
+    if provider != "others" or agent_type != AgentTypeChoices.TEXT:
+        return
+    version = agent.active_version or agent.latest_version
+    config = chat_endpoint_config(version) if version else None
+    current = config["url"] if config else agent.websocket_url
+    _check_url_fits_transport(url, is_websocket_url(current))
+
+
 def validate_agent_edit_changes(agent: Any, validated: dict[str, Any]) -> None:
+    if agent is not None and "websocket_url" in validated:
+        _check_edited_chat_url(agent, validated)
+
     if "livekit_url" in validated:
         cleaned_url = str(validated.get("livekit_url") or "").strip()
         if cleaned_url:
@@ -440,16 +471,7 @@ class AgentDefinitionCreateRequestSerializer(ProductionProjectFieldsMixin):
         transport = chat_transport_of(attrs.get("chat_transport") or {})
         if transport == "process":
             raise serializers.ValidationError({"chat_transport": PROCESS_NEEDS_CODE})
-        if is_websocket_url(attrs.get("websocket_url")) != (
-            transport == "websocket"
-        ) and (attrs.get("websocket_url") or transport == "websocket"):
-            raise serializers.ValidationError(
-                {
-                    "websocket_url": "Use a ws:// or wss:// URL for a WebSocket agent"
-                    if transport == "websocket"
-                    else "Enter a valid URL."
-                }
-            )
+        _check_url_fits_transport(attrs.get("websocket_url"), transport == "websocket")
         agent_type = attrs.get("agent_type")
         contact_number = attrs.get("contact_number")
         inbound = attrs.get("inbound", True)

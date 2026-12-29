@@ -535,6 +535,70 @@ def test_connect_refuses_a_url_that_does_not_fit_the_transport(
     assert field in response.content.decode()
 
 
+HTTP_AGENT = {
+    "websocket_url": "https://agent.example.com/chat",
+    "chat_transport": None,
+}
+EDIT_ROUTES = [
+    ("put", "/simulate/agent-definitions/{}/edit/"),
+    ("patch", "/simulate/api/agent-definition-operations/{}/"),
+]
+
+
+def _edit_url(auth_client, connect, route, url):
+    created = auth_client.post(CREATE, _connect_body(**connect), format="json")
+    assert created.status_code == 201, created.content
+    agent = AgentDefinition.no_workspace_objects.get(id=created.json()["agent"]["id"])
+    method, path = route
+    response = getattr(auth_client, method)(
+        path.format(agent.id), {"websocket_url": url}, format="json"
+    )
+    agent.refresh_from_db()
+    return response, agent.websocket_url
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("route", EDIT_ROUTES)
+@pytest.mark.parametrize(
+    ("connect", "url"),
+    [
+        (HTTP_AGENT, "ws://agent.example.com/moved"),
+        (HTTP_AGENT, "wss://agent.example.com/moved"),
+        (HTTP_AGENT, "ftp://agent.example.com/moved"),
+        ({}, "https://agent.example.com/moved"),
+        ({}, "ftp://agent.example.com/moved"),
+        ({}, ""),
+    ],
+)
+def test_an_edit_refuses_a_url_that_does_not_fit_the_agent(
+    auth_client, organization, route, connect, url
+):
+    response, saved = _edit_url(auth_client, connect, route, url)
+
+    assert response.status_code == 400, response.content
+    assert "websocket_url" in response.content.decode()
+    assert saved == _connect_body(**connect)["websocket_url"]
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("route", EDIT_ROUTES)
+@pytest.mark.parametrize(
+    ("connect", "url"),
+    [
+        (HTTP_AGENT, "http://agent.example.com/moved"),
+        ({}, "ws://agent.example.com/moved"),
+        ({}, "wss://agent.example.com/moved"),
+    ],
+)
+def test_an_edit_saves_a_url_that_fits_the_agent(
+    auth_client, organization, route, connect, url
+):
+    response, saved = _edit_url(auth_client, connect, route, url)
+
+    assert response.status_code == 200, response.content
+    assert saved == url
+
+
 @pytest.mark.django_db
 def test_check_connection_runs_the_check_and_saves_nothing(auth_client, organization):
     before = AgentDefinition.no_workspace_objects.count()
