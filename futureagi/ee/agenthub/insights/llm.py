@@ -343,21 +343,22 @@ def parse_json(raw: str):
     model may have closed the object early and gone on, and what it wrote
     first would be only part of the answer."""
     text = (raw or "").strip()
-    if text.startswith("```"):
-        text = re.sub(r"^```[a-zA-Z]*\n?", "", text)
-        text = text.rstrip("`").strip()
-    starts = [i for i in (text.find("{"), text.find("[")) if i != -1]
-    if not starts:
+    fence = None
+    if not text.startswith(("{", "[")):
+        # A fence around the answer comes before any bracket or starts a line.
+        # One quoted inside a JSON string does neither: its line breaks are
+        # escaped there.
+        fence = re.search(r"\A[^{\[]*?```|^[ \t]*```", text, re.MULTILINE)
+    opening = re.compile(r"[{\[]").search(text, fence.end() if fence else 0)
+    if opening is None:
         raise ValueError("no JSON in reply")
-    start = min(starts)
-    closer = "}" if text[start] == "{" else "]"
-    end = text.rfind(closer)
-    if end <= start:
-        raise ValueError("unterminated JSON in reply")
-    body = text[start : end + 1]
-    value, stop = json.JSONDecoder().raw_decode(body)
-    if body[stop:].strip(" \t\r\n]}"):
-        raise ValueError("more than one JSON value in reply")
+    value, stop = json.JSONDecoder().raw_decode(text, opening.start())
+    trailing = text[stop:]
+    if fence:
+        # Prose may follow the closing fence.
+        trailing = trailing.partition("```")[0]
+    if trailing.strip(" \t\r\n]}"):
+        raise ValueError("unexpected trailing output in reply")
     return value
 
 
