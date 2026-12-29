@@ -162301,6 +162301,8 @@ export const tracerDashboardQueryResponseResultMetricsItemDerivedContextResultIn
 
 export const tracerDashboardQueryResponseResultMetricsItemSeriesTotalMin = 0;
 
+export const tracerDashboardQueryResponseResultMetricsItemSeriesShownMin = 0;
+
 export const tracerDashboardQueryResponseResultMetricsItemUnscoredCountMin = 0;
 
 export const tracerDashboardQueryResponseResultQueryCountMin = 0;
@@ -162618,6 +162620,10 @@ export const TracerDashboardQueryResponse = zod.object({
           .min(tracerDashboardQueryResponseResultMetricsItemSeriesTotalMin)
           .optional(),
         series_truncated: zod.boolean().optional(),
+        series_shown: zod
+          .number()
+          .min(tracerDashboardQueryResponseResultMetricsItemSeriesShownMin)
+          .optional(),
         unscored_count: zod
           .number()
           .min(tracerDashboardQueryResponseResultMetricsItemUnscoredCountMin)
@@ -163499,6 +163505,8 @@ export const tracerDashboardWidgetsPreviewQueryResponseResultMetricsItemDerivedC
 
 export const tracerDashboardWidgetsPreviewQueryResponseResultMetricsItemSeriesTotalMin = 0;
 
+export const tracerDashboardWidgetsPreviewQueryResponseResultMetricsItemSeriesShownMin = 0;
+
 export const tracerDashboardWidgetsPreviewQueryResponseResultMetricsItemUnscoredCountMin = 0;
 
 export const tracerDashboardWidgetsPreviewQueryResponseResultQueryCountMin = 0;
@@ -163820,6 +163828,12 @@ export const TracerDashboardWidgetsPreviewQueryResponse = zod.object({
           )
           .optional(),
         series_truncated: zod.boolean().optional(),
+        series_shown: zod
+          .number()
+          .min(
+            tracerDashboardWidgetsPreviewQueryResponseResultMetricsItemSeriesShownMin,
+          )
+          .optional(),
         unscored_count: zod
           .number()
           .min(
@@ -164356,6 +164370,8 @@ export const tracerDashboardWidgetsExecuteQueryResponseResultMetricsItemDerivedC
 
 export const tracerDashboardWidgetsExecuteQueryResponseResultMetricsItemSeriesTotalMin = 0;
 
+export const tracerDashboardWidgetsExecuteQueryResponseResultMetricsItemSeriesShownMin = 0;
+
 export const tracerDashboardWidgetsExecuteQueryResponseResultMetricsItemUnscoredCountMin = 0;
 
 export const tracerDashboardWidgetsExecuteQueryResponseResultQueryCountMin = 0;
@@ -164677,6 +164693,12 @@ export const TracerDashboardWidgetsExecuteQueryResponse = zod.object({
           )
           .optional(),
         series_truncated: zod.boolean().optional(),
+        series_shown: zod
+          .number()
+          .min(
+            tracerDashboardWidgetsExecuteQueryResponseResultMetricsItemSeriesShownMin,
+          )
+          .optional(),
         unscored_count: zod
           .number()
           .min(
