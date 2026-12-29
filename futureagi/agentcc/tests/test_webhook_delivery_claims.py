@@ -27,6 +27,7 @@ from django.utils import timezone
 from accounts.models import Organization
 from agentcc.models.webhook import AgentccWebhook, AgentccWebhookEvent
 from agentcc.services import url_safety, webhook_delivery
+from agentcc.services.url_safety import WEBHOOK_UNRESOLVABLE_URL_ERROR
 from agentcc.services.webhook_delivery import (
     WEBHOOK_INACTIVE,
     WEBHOOK_REDIRECTED,
@@ -1024,6 +1025,8 @@ def test_a_name_that_does_not_resolve_is_looked_up_once_per_run(
     for event in events:
         event.refresh_from_db()
     assert [event.attempts for event in events] == [1, 0, 0]
+    assert events[0].last_error == WEBHOOK_UNRESOLVABLE_URL_ERROR
+    assert shown_delivery_error(events[0].last_error) == WEBHOOK_UNRESOLVABLE_URL_ERROR
 
 
 # --- A run that ends with an error --------------------------------------------
@@ -1382,7 +1385,9 @@ def test_a_slow_name_lookup_counts_against_the_limit(
     monkeypatch.setattr(webhook_delivery, "TOTAL_POST_SECONDS", 0.5)
     release = threading.Event()
     monkeypatch.setattr(
-        webhook_delivery, "ensure_public_http_url", lambda *_: release.wait(10)
+        webhook_delivery,
+        "ensure_public_http_url",
+        lambda *_, **__: release.wait(10),
     )
     event = make_event()
 
@@ -1405,19 +1410,27 @@ def test_slow_webhook_names_do_not_hold_up_other_guarded_fetches(
     release = threading.Event()
     if stage == "first check":
         monkeypatch.setattr(
-            webhook_delivery, "ensure_public_http_url", lambda *_: release.wait(10)
+            webhook_delivery,
+            "ensure_public_http_url",
+            lambda *_, **__: release.wait(10),
         )
     else:
-        monkeypatch.setattr(webhook_delivery, "ensure_public_http_url", lambda *_: None)
+        monkeypatch.setattr(
+            webhook_delivery,
+            "ensure_public_http_url",
+            lambda *_, **__: None,
+        )
         monkeypatch.setattr(
             url_safety, "_checked_addresses", lambda *_, **__: release.wait(10)
         )
     shared = threading.BoundedSemaphore(1)
     monkeypatch.setattr(ssrf_guard, "_RESOLVER_SLOTS", shared)
-    make_event()
+    event = make_event()
 
     try:
         assert deliver_webhook_events() == {"delivered": 0, "failed": 1}
+        event.refresh_from_db()
+        assert event.last_error == "webhook_request_timeout"
         # The lookup still runs, and the shared slot is free.
         assert shared.acquire(blocking=False)
         shared.release()

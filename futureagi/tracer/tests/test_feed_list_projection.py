@@ -4,9 +4,11 @@ import importlib.util
 import sys
 import types
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest.mock import patch
+
+import pytest
 
 
 def _load_feed_module():
@@ -300,9 +302,8 @@ class _FakeListQuerySet:
 
 
 class _FakeStatsQuerySet:
-    def __init__(self, status_rows, pks):
+    def __init__(self, status_rows):
         self._status_rows = status_rows
-        self._pks = pks
         self.aggregate_called = False
 
     def filter(self, **kwargs):
@@ -321,7 +322,7 @@ class _FakeStatsQuerySet:
         )
 
     def values_list(self, *fields, flat=False):
-        return self._pks
+        raise AssertionError("get_stats should not list every cluster pk")
 
 
 def _sample_cluster(pk: str, project_id: str) -> _FakeCluster:
@@ -440,16 +441,11 @@ def test_get_stats_derives_total_without_redundant_aggregate_query():
             {"status": "escalating", "n": 2},
             {"status": "resolved", "n": 1},
         ],
-        pks=["c1", "c2"],
     )
     with (
         patch.object(feed, "_base_qs", return_value=qs),
-        patch.object(
-            feed, "_cluster_member_keys", return_value=[("t1", None, "c1", "p1")]
-        ),
-        patch.object(
-            feed, "_fetch_users_affected_batch", return_value={"c1": 3, "c2": 2}
-        ),
+        patch.object(feed, "_cluster_member_keys") as member_keys,
+        patch.object(feed, "_fetch_users_affected_batch") as users_batch,
     ):
         stats = feed.get_stats(["p1"])
 
@@ -458,18 +454,59 @@ def test_get_stats_derives_total_without_redundant_aggregate_query():
     assert stats.for_review == 4
     assert stats.escalating == 2
     assert stats.resolved == 1
-    assert stats.affected_users == 5
-
-
-def test_get_stats_skips_member_lookup_when_no_clusters():
-    feed = _load_feed_module()
-    qs = _FakeStatsQuerySet(status_rows=[], pks=[])
-    with (
-        patch.object(feed, "_base_qs", return_value=qs),
-        patch.object(feed, "_cluster_member_keys") as member_keys,
-    ):
-        stats = feed.get_stats(["p1"])
-
-    assert stats.total_errors == 0
-    assert stats.affected_users == 0
+    assert not hasattr(stats, "affected_users")
     member_keys.assert_not_called()
+    users_batch.assert_not_called()
+
+
+@pytest.mark.django_db
+def test_get_stats_window_matches_list_for_same_time_range(project):
+    """Status-tab counts and the list total must agree for one time window."""
+    from django.utils import timezone
+
+    from tracer.models.trace_error_analysis import (
+        ClusterSource,
+        FeedIssueStatus,
+        TraceErrorGroup,
+    )
+    from tracer.queries import feed
+
+    now = timezone.now()
+    seeds = [
+        ("K-WIN-1", FeedIssueStatus.ESCALATING, now - timedelta(days=1)),
+        ("K-WIN-2", FeedIssueStatus.FOR_REVIEW, now - timedelta(days=2)),
+        ("K-WIN-3", FeedIssueStatus.FOR_REVIEW, now - timedelta(days=3)),
+        ("K-WIN-4", FeedIssueStatus.RESOLVED, now - timedelta(days=5)),
+        ("K-OLD-1", FeedIssueStatus.FOR_REVIEW, now - timedelta(days=30)),
+        ("K-OLD-2", FeedIssueStatus.ACKNOWLEDGED, now - timedelta(days=30)),
+    ]
+    for cluster_id, status, last_seen in seeds:
+        TraceErrorGroup.objects.create(
+            project=project,
+            cluster_id=cluster_id,
+            error_type="window-error",
+            source=ClusterSource.SCANNER,
+            issue_group="Tool Failures",
+            title=cluster_id,
+            status=status,
+            first_seen=last_seen,
+            last_seen=last_seen,
+        )
+    pids = [str(project.id)]
+    days = 7
+
+    stats = feed.get_stats(pids, time_range_days=days)
+    listed = feed.list_clusters(pids, time_range_days=days, limit=100)
+
+    assert stats.total_errors == listed.total == 4
+    assert {row.cluster_id for row in listed.data} == {
+        "K-WIN-1",
+        "K-WIN-2",
+        "K-WIN-3",
+        "K-WIN-4",
+    }
+    for status in FeedIssueStatus:
+        by_status = feed.list_clusters(pids, status=status, time_range_days=days)
+        assert getattr(stats, status.value) == by_status.total, status
+    assert stats.acknowledged == 0
+    assert feed.get_stats(pids).total_errors == 6

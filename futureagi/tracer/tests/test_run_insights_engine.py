@@ -9,8 +9,10 @@ from __future__ import annotations
 import json
 import re
 import time
+from datetime import timedelta
 
 import pytest
+from django.utils import timezone
 from rest_framework import status
 
 pytest.importorskip("ee.agenthub.insights")
@@ -123,6 +125,16 @@ def ids_of(calls):
     return [str(c.id) for c in calls]
 
 
+def in_order(calls):
+    """Makes the calls oldest first in the order given (created_at is set on
+    create, so it is updated)."""
+    start = timezone.now() - timedelta(hours=1)
+    for offset, call in enumerate(calls):
+        CallExecution.objects.filter(id=call.id).update(
+            created_at=start + timedelta(seconds=offset)
+        )
+
+
 @pytest.mark.django_db(transaction=True)
 class TestBuiltInEngine:
     def test_a_report_finishes_on_the_built_in_engine_beside_an_agent(
@@ -215,6 +227,98 @@ class TestBuiltInEngine:
         assert preview.status_code == status.HTTP_200_OK, preview.content
         assert len(preview.json()["result"]["units"]) == 2
         assert agent_is_set == []
+
+    def test_a_default_preview_skips_the_oldest_calls_with_no_transcript(
+        self, auth_client, execution, agent_is_set, provider
+    ):
+        empty = [
+            chat_call(execution, status=CallExecution.CallStatus.FAILED)
+            for _ in range(3)
+        ]
+        themed = themed_calls(execution, order=3)
+        in_order(empty + themed)
+        preview = auth_client.post(
+            at(execution, "preview/"), {"config": SPEC}, format="json"
+        )
+        assert preview.status_code == status.HTTP_200_OK, preview.content
+        units = preview.json()["result"]["units"]
+        assert [u["unit_id"] for u in units] == ids_of(themed)
+
+    def test_a_default_preview_reads_its_candidates_in_threes_on_one_memo(
+        self,
+        auth_client,
+        execution,
+        organization,
+        workspace,
+        user,
+        agent_is_set,
+        provider,
+        monkeypatch,
+    ):
+        from ee.agenthub.insights import draft
+        from ee.agenthub.insights.billing import PREVIEW_UNITS
+        from tracer.services.run_insights import PREVIEW_CANDIDATES
+
+        real = draft.load_units
+        asked = []
+
+        def recorder(unit, project_id, unit_ids, *args, **kwargs):
+            asked.append((list(unit_ids), kwargs.get("shared")))
+            return real(unit, project_id, unit_ids, *args, **kwargs)
+
+        monkeypatch.setattr("ee.agenthub.insights.draft.load_units", recorder)
+        silent = [chat_call(execution) for _ in range(PREVIEW_CANDIDATES)]
+        late = themed_calls(execution, order=1)
+        in_order(silent + late)
+        preview = auth_client.post(
+            at(execution, "preview/"), {"config": SPEC}, format="json"
+        )
+        assert preview.status_code == status.HTTP_200_OK, preview.content
+        assert preview.json()["result"]["units"] == []
+        assert [i for ids, _ in asked for i in ids] == ids_of(silent)
+        assert all(len(ids) <= PREVIEW_UNITS for ids, _ in asked)
+        memo = asked[0][1]
+        assert memo is not None
+        assert all(shared is memo for _, shared in asked)
+
+        # Three readable calls after three with no transcript: two batches.
+        asked.clear()
+        second = make_execution(organization, workspace, user, name="Other run")
+        empty = [chat_call(second) for _ in range(3)]
+        themed = themed_calls(second, order=3)
+        in_order(empty + themed)
+        preview = auth_client.post(
+            at(second, "preview/"), {"config": SPEC}, format="json"
+        )
+        assert preview.status_code == status.HTTP_200_OK, preview.content
+        assert len(asked) == 2
+        units = preview.json()["result"]["units"]
+        assert [u["unit_id"] for u in units] == ids_of(themed)
+
+    def test_a_default_preview_keeps_only_the_first_three_readable_calls(
+        self, auth_client, execution, agent_is_set, provider, monkeypatch
+    ):
+        from ee.agenthub.insights import draft
+
+        real = draft.load_units
+        asked = []
+
+        def recorder(unit, project_id, unit_ids, *args, **kwargs):
+            asked.append(list(unit_ids))
+            return real(unit, project_id, unit_ids, *args, **kwargs)
+
+        monkeypatch.setattr("ee.agenthub.insights.draft.load_units", recorder)
+        empty = chat_call(execution, status=CallExecution.CallStatus.FAILED)
+        themed = themed_calls(execution, order=5)
+        # Batch one gives two readable calls, batch two three more.
+        in_order([empty, *themed])
+        preview = auth_client.post(
+            at(execution, "preview/"), {"config": SPEC}, format="json"
+        )
+        assert preview.status_code == status.HTTP_200_OK, preview.content
+        assert len(asked) == 2
+        units = preview.json()["result"]["units"]
+        assert [u["unit_id"] for u in units] == ids_of(themed[:3])
 
     def test_a_call_that_cannot_be_read_is_counted_apart_from_one_with_no_transcript(
         self, auth_client, execution, provider, monkeypatch

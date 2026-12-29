@@ -13,7 +13,11 @@ from integrations.transformers.langfuse_transformer import LangfuseTransformer
 from model_hub.utils.workspace_scope import request_organization
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_errors import build_error_envelope
-from tfc.utils.api_serializers import ApiDetailErrorResponseSerializer
+from tfc.utils.api_serializers import (
+    ApiDetailErrorResponseSerializer,
+    ApiTextErrorResponseSerializer,
+)
+from tracer.ee_boundary import check_ingestion_rate, check_usage
 from tracer.models.project import Project
 from tracer.models.trace import Trace
 from tracer.serializers.langfuse_ingestion import (
@@ -30,8 +34,18 @@ from tracer.utils.langfuse_upsert import (
 from tracer.utils.otel import get_or_create_project
 from tracer.utils.parsers import IngestSafeJSONParser
 from tracer.utils.pii_scrubber import PIIScrubError
+from tracer.utils.usage_emit import emit_span_ingestion_usage, request_payload_bytes
 
 logger = structlog.get_logger(__name__)
+
+
+class LangfuseUsageLimitError(Exception):
+    """The tracing quota refused the request before anything was stored."""
+
+    def __init__(self, reason: str = "") -> None:
+        super().__init__(reason)
+        self.reason = reason
+
 
 _transformer = LangfuseTransformer()
 
@@ -62,6 +76,7 @@ def _merge_observation_events(obs_list):
     completion data (output, endTime, usage).  If we process them as
     separate observations the update overwrites the create's fields with
     empty values.  Merging preserves all non-None fields from both events.
+    Across requests the same rule is owned by ``upsert_langfuse_trace``.
     """
     merged: dict[Any, dict[str, Any]] = {}  # obs_id → merged body dict
     order = []  # preserve insertion order
@@ -145,7 +160,9 @@ class LangfuseIngestionView(APIView):
         request_serializer=LangfuseIngestionRequestSerializer,
         responses={
             207: LangfuseIngestionResponseSerializer,
+            402: ApiTextErrorResponseSerializer,
             403: ApiDetailErrorResponseSerializer,
+            429: ApiTextErrorResponseSerializer,
         },
         reject_unknown_fields=True,
     )
@@ -161,6 +178,17 @@ class LangfuseIngestionView(APIView):
                 build_error_envelope("User has no organization.", status_code=403),
                 status=403,
             )
+
+        rl_result = check_ingestion_rate(str(org.id))
+        if rl_result is not None and not rl_result.allowed:
+            limited = Response(
+                build_error_envelope(
+                    rl_result.reason or "Rate limit exceeded", status_code=429
+                ),
+                status=429,
+            )
+            limited["Retry-After"] = str(rl_result.retry_after)
+            return limited
 
         workspace = getattr(request, "workspace", None)
         workspace_id = str(workspace.id) if workspace else None
@@ -237,6 +265,7 @@ class LangfuseIngestionView(APIView):
         # ---- Process all traces ----
         failed_trace_ids: set[str] = set()
         refused: set[str] = set()
+        written: dict[str, int] = {"traces": 0, "spans": 0}
         if trace_bodies:
             try:
                 refused, failed_trace_ids = _process_traces(
@@ -247,6 +276,7 @@ class LangfuseIngestionView(APIView):
                     workspace=workspace,
                     workspace_id=workspace_id,
                     user=user,
+                    written=written,
                 )
                 if refused and len(refused) == len(trace_bodies):
                     raise LangfuseIdCollisionError
@@ -258,6 +288,15 @@ class LangfuseIngestionView(APIView):
                         status_code=400,
                     ),
                     status=400,
+                )
+            except LangfuseUsageLimitError as exc:
+                return Response(
+                    build_error_envelope(
+                        exc.reason or "Usage limit exceeded",
+                        status_code=402,
+                        code="USAGE_LIMIT_EXCEEDED",
+                    ),
+                    status=402,
                 )
             except PIIScrubError as exc:
                 # Raised before the first trace is written, so nothing of this
@@ -276,6 +315,16 @@ class LangfuseIngestionView(APIView):
             except Exception as e:
                 logger.exception("langfuse_ingestion_processing_failed", error=str(e))
                 failed_trace_ids = set(trace_bodies.keys())
+            finally:
+                # Bill what was stored, also when a later trace re-raised.
+                if written["traces"] or written["spans"]:
+                    emit_span_ingestion_usage(
+                        organization_id=org.id,
+                        num_traces=written["traces"],
+                        num_spans=written["spans"],
+                        payload_bytes=request_payload_bytes(request),
+                        source="langfuse_ingestion",
+                    )
 
             if refused or failed_trace_ids:
                 accepted = []
@@ -339,13 +388,43 @@ def _process_traces(
     workspace,
     workspace_id,
     user,
+    *,
+    written: dict[str, int] | None = None,
 ) -> tuple[set[str], set[str]]:
     """Persist grouped trace events into the database.
 
     Returns ``(refused_trace_ids, failed_trace_ids)`` so callers report 400 for
     refused collisions and 500 for persistence failures instead of silent 201s.
+    Raises ``LangfuseUsageLimitError`` before anything is stored or any project
+    is created when the tracing quota refuses the request. ``written``, when
+    given, accumulates the newly stored ``traces`` and ``spans`` for billing.
     """
     failed_trace_ids: set[str] = set()
+    # Merge create + update events for the same observation ID so that update
+    # events don't overwrite fields from create events.
+    merged_by_trace: dict[Any, list[dict]] = {}
+    for langfuse_trace_id in trace_bodies:
+        try:
+            merged_by_trace[langfuse_trace_id] = _merge_observation_events(
+                observation_bodies.get(langfuse_trace_id, [])
+            )
+        except Exception:
+            failed_trace_ids.add(langfuse_trace_id)
+            logger.exception(
+                "langfuse_ingestion_trace_failed",
+                trace_id=langfuse_trace_id,
+            )
+
+    if merged_by_trace:
+        # Upper bound: one unit per trace plus one per merged observation.
+        usage_check = check_usage(
+            str(org.id),
+            "tracing_event",
+            amount=sum(1 + len(merged) for merged in merged_by_trace.values()),
+        )
+        if not usage_check.allowed:
+            raise LangfuseUsageLimitError(usage_check.reason)
+
     default_project = _resolve_project(org, workspace, workspace_id, user)
     if not default_project:
         logger.error("langfuse_ingestion_no_project", org_id=str(org.id))
@@ -363,13 +442,9 @@ def _process_traces(
     )
 
     assembled_by_project: dict[Any, tuple[Project, list[dict]]] = {}
-    for langfuse_trace_id, trace_body in trace_bodies.items():
+    for langfuse_trace_id, merged_obs in merged_by_trace.items():
+        trace_body = trace_bodies[langfuse_trace_id]
         try:
-            # Merge create + update events for the same observation ID so
-            # that update events don't overwrite fields from create events.
-            merged_obs = _merge_observation_events(
-                observation_bodies.get(langfuse_trace_id, [])
-            )
             target_project = existing_projects.get(langfuse_trace_id) or default_project
             if target_project.pk not in assembled_by_project:
                 assembled_by_project[target_project.pk] = (target_project, [])
@@ -410,6 +485,7 @@ def _process_traces(
 
     for target_project, assembled in redacted_pairs:
         try:
+            created_span_ids: set[str] = set()
             result = upsert_langfuse_trace(
                 assembled_trace=assembled,
                 transformer=_transformer,
@@ -417,6 +493,10 @@ def _process_traces(
                 org=org,
                 workspace=workspace,
                 org_id=org.id,
+                created_span_ids=created_span_ids,
+                # Events are partial: a field an event omits or sends as
+                # null keeps the value an earlier request stored.
+                none_keeps_stored=True,
             )
             if isinstance(result, tuple) and result[0] is None:
                 is_deleted_trace = (
@@ -430,6 +510,14 @@ def _process_traces(
                 )
                 if not is_deleted_trace:
                     failed_trace_ids.add(assembled["id"])
+            elif written is not None and isinstance(result, tuple):
+                # Bill a trace only when this upsert created it or inserted at
+                # least one of its spans; updates to stored spans and
+                # score-only updates bill nothing.
+                new_spans = len(created_span_ids)
+                if result[0] is True or new_spans > 0:
+                    written["traces"] += 1
+                written["spans"] += new_spans
         except (OperationalError, InterfaceError):
             raise
         except Exception as exc:  # noqa: BLE001 - per-trace boundary, value-free log

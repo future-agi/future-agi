@@ -7,6 +7,7 @@ import {
   caseResult,
   datasetColumns,
   datasetError,
+  datasetKept,
   datasetName,
   daysWords,
   defaultPassesWhen,
@@ -199,6 +200,42 @@ describe("Build tests, as a dataset", () => {
     // Tests go on past the cases a dataset takes.
     expect(picked.failing).toEqual(failing);
     expect(new Set(picked.ids).size).toBe(picked.ids.length);
+  });
+
+  describe("Undo", () => {
+    const seen = { id: "d1", rows: 250, expected_rows: 250, filling: false };
+    const own = datasetColumns("sessions").map((one) => one.col_name);
+    const kept = (over = {}) =>
+      datasetKept({ seen, now: seen, columns: own, unit: "sessions", ...over });
+
+    it("may delete one that is as it was built", () => {
+      expect(kept()).toBeNull();
+      // Its rows were still coming in when the page first read it.
+      const early = { ...seen, rows: 80, filling: true };
+      expect(kept({ seen: early })).toBeNull();
+      // A column somebody removed is no work that would be lost.
+      expect(kept({ columns: own.slice(1) })).toBeNull();
+    });
+
+    it.each([
+      ["rows were added", { now: { ...seen, rows: 251 } }, /250 rows.*has 251/],
+      ["rows were removed", { now: { ...seen, rows: 9 } }, /250 rows.*has 9/],
+      [
+        "rows were added while it was filled",
+        {
+          seen: { ...seen, rows: 80, filling: true },
+          now: { ...seen, rows: 252 },
+        },
+        /250 rows.*has 252/,
+      ],
+      ["columns were added", { columns: [...own, "Tone"] }, /\(Tone\)/],
+      ["its rows still come in", { now: { ...seen, filling: true } }, /coming/],
+      ["it is another one", { now: { ...seen, id: "d2" } }, /another dataset/],
+      ["it is gone", { now: null }, /no dataset any more/],
+    ])("leaves it alone where %s", (_name, over, words) => {
+      expect(kept(over)).toMatch(words);
+      expect(kept(over)).toMatch(/^Not undone: /);
+    });
   });
 
   it("says why it was refused in the server's words, never permissions", () => {
@@ -744,6 +781,13 @@ describe("Track", () => {
     expect(tellsWhen("measure_below", 1)).toMatch(/then every day while/);
     expect(tellsWhen("measure_above", 7)).toMatch(/each time this happens/);
     expect(tellsWhen("volume_below", null)).toMatch(/each time this happens/);
+    // Back below on a measure where higher is worse is told on the crossing.
+    expect(tellsWhen("measure_below", 1, "error_share")).toMatch(
+      /each time this happens/,
+    );
+    expect(tellsWhen("measure_below", 1, "resolution_rate")).toMatch(
+      /then every day while/,
+    );
   });
 
   it("says when there are too few to judge, for a rate and for a count", () => {

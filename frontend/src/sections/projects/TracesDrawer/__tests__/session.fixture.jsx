@@ -408,13 +408,14 @@ export const nearEnd = () =>
     );
   });
 
-/** The moments the screen itself waits for pass only when they are let go. The
- * test takes the stand-ins back (`vi.restoreAllMocks`). */
-export const holdMoments = () => {
+/** The moments the screen itself waits for, those of `moment` ms, pass only
+ * when they are let go. The test takes the stand-ins back
+ * (`vi.restoreAllMocks`). */
+export const holdMoments = (moment = 1000) => {
   const { setTimeout: set, clearTimeout: clear } = globalThis;
   const held = new Map();
   vi.spyOn(globalThis, "setTimeout").mockImplementation((call, ms, ...more) => {
-    if (ms !== 1000) return set(call, ms, ...more);
+    if (ms !== moment) return set(call, ms, ...more);
     const id = set(() => {}, 0);
     held.set(id, call);
     return id;

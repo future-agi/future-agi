@@ -26072,10 +26072,22 @@
                             "$ref": "#/definitions/LangfuseIngestionResponse"
                         }
                     },
+                    "402": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
                     "403": {
                         "description": "",
                         "schema": {
                             "$ref": "#/definitions/ApiDetailErrorResponse"
+                        }
+                    },
+                    "429": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
                         }
                     },
                     "default": {
@@ -71975,6 +71987,14 @@
                     },
                     {
                         "name": "limit",
+                        "in": "query",
+                        "required": false,
+                        "type": "integer",
+                        "maximum": 1000,
+                        "minimum": 1
+                    },
+                    {
+                        "name": "page_size",
                         "in": "query",
                         "required": false,
                         "type": "integer",
@@ -131440,6 +131460,13 @@
                         "default": ""
                     },
                     {
+                        "name": "dashboard_query",
+                        "in": "query",
+                        "required": false,
+                        "type": "boolean",
+                        "default": false
+                    },
+                    {
                         "name": "source",
                         "in": "query",
                         "required": false,
@@ -136721,6 +136748,14 @@
                         "default": 14,
                         "maximum": 90,
                         "minimum": 1
+                    },
+                    {
+                        "name": "tz",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "maxLength": 64,
+                        "minLength": 1
                     }
                 ],
                 "responses": {
@@ -157176,6 +157211,14 @@
                         "description": "Omit for backward-compatible complete bounded pages, which may label total_rows as a lower bound. Send false to require an exact total, or true to opt in explicitly to lower-bound totals.",
                         "required": false,
                         "type": "boolean"
+                    },
+                    {
+                        "name": "topic",
+                        "in": "query",
+                        "description": "A topic from Insights › Topics as <lens>:<topic id>: the list shows that topic's newest 10,000 units in its window.",
+                        "required": false,
+                        "type": "string",
+                        "maxLength": 128
                     }
                 ],
                 "responses": {
@@ -157853,6 +157896,18 @@
                         "required": false,
                         "type": "string",
                         "maxLength": 128
+                    },
+                    {
+                        "name": "observe_type",
+                        "in": "query",
+                        "description": "Grain of the grid the filters come from: trace (Traces tab) or span (Spans tab)",
+                        "required": false,
+                        "type": "string",
+                        "enum": [
+                            "trace",
+                            "span"
+                        ],
+                        "default": "trace"
                     }
                 ],
                 "responses": {
@@ -158031,6 +158086,14 @@
                     {
                         "name": "eval_id",
                         "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    {
+                        "name": "eval_ref",
+                        "in": "query",
+                        "description": "A CustomEvalConfig id or an EvalTemplate id.",
                         "required": false,
                         "type": "string",
                         "format": "uuid"
@@ -158218,6 +158281,22 @@
                         "description": "JSON-encoded list of custom attribute keys to include as CSV columns. Comma-separated simple keys remain supported.",
                         "required": false,
                         "type": "string"
+                    },
+                    {
+                        "name": "bookmarked",
+                        "in": "query",
+                        "description": "true lists only traces bookmarked in the project, false only non-bookmarked traces; omit for all traces.",
+                        "required": false,
+                        "type": "boolean",
+                        "x-nullable": true
+                    },
+                    {
+                        "name": "topic",
+                        "in": "query",
+                        "description": "A topic from Insights › Topics as <lens>:<topic id>: the list shows that topic's newest 10,000 units in its window.",
+                        "required": false,
+                        "type": "string",
+                        "maxLength": 128
                     }
                 ],
                 "responses": {
@@ -160139,6 +160218,12 @@
                             "$ref": "#/definitions/ApiErrorResponse"
                         }
                     },
+                    "402": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/UserAlertMonitorEntitlementResponse"
+                        }
+                    },
                     "404": {
                         "description": "",
                         "schema": {
@@ -160227,6 +160312,14 @@
                             "type": "string",
                             "minLength": 1
                         }
+                    },
+                    {
+                        "name": "eval_template_id",
+                        "in": "query",
+                        "description": "Only evaluation monitors on a config of this eval template.",
+                        "required": false,
+                        "type": "string",
+                        "format": "uuid"
                     },
                     {
                         "name": "sort_by",
@@ -190458,6 +190551,28 @@
                 }
             }
         },
+        "GatewayConfigDelivery": {
+            "description": "Whether the gateway skipped the organization's active config.",
+            "required": [
+                "skipped",
+                "error"
+            ],
+            "type": "object",
+            "properties": {
+                "skipped": {
+                    "title": "Skipped",
+                    "description": "Whether the gateway's last config sync left out the organization's active config, so the gateway is not running it.",
+                    "type": "boolean"
+                },
+                "error": {
+                    "title": "Error",
+                    "description": "Why the config was skipped, or null.",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                }
+            }
+        },
         "GatewaySummaryResult": {
             "required": [
                 "id",
@@ -190507,6 +190622,9 @@
                     "title": "Delegated batch available",
                     "description": "Whether this console can submit a batch job through the gateway.",
                     "type": "boolean"
+                },
+                "config_delivery": {
+                    "$ref": "#/definitions/GatewayConfigDelivery"
                 }
             }
         },
@@ -192962,6 +193080,7 @@
                     "enum": [
                         "webhook",
                         "slack",
+                        "teams",
                         "log"
                     ]
                 },
@@ -225422,6 +225541,18 @@
                     "maxLength": 255,
                     "minLength": 1
                 },
+                "match_pattern": {
+                    "title": "Match pattern",
+                    "type": "string",
+                    "pattern": "^(?:[^\\s?\\[\\]*][^\\s?\\[\\]]*)?$",
+                    "maxLength": 200
+                },
+                "match_priority": {
+                    "title": "Match priority",
+                    "type": "integer",
+                    "maximum": 2147483647,
+                    "minimum": -2147483648
+                },
                 "deleted": {
                     "title": "Deleted",
                     "type": "boolean"
@@ -225513,6 +225644,18 @@
                     "title": "Key",
                     "type": "string",
                     "x-nullable": true
+                },
+                "match_pattern": {
+                    "title": "Match pattern",
+                    "type": "string",
+                    "pattern": "^(?:[^\\s?\\[\\]*][^\\s?\\[\\]]*)?$",
+                    "maxLength": 200
+                },
+                "match_priority": {
+                    "title": "Match priority",
+                    "type": "integer",
+                    "maximum": 2147483647,
+                    "minimum": -2147483648
                 }
             }
         },
@@ -225586,7 +225729,9 @@
         "CustomAIModelEditResult": {
             "required": [
                 "model_name",
-                "model_provider"
+                "model_provider",
+                "match_pattern",
+                "match_priority"
             ],
             "type": "object",
             "properties": {
@@ -225617,6 +225762,14 @@
                 "config_json": {
                     "title": "Config json",
                     "type": "object"
+                },
+                "match_pattern": {
+                    "title": "Match pattern",
+                    "type": "string"
+                },
+                "match_priority": {
+                    "title": "Match priority",
+                    "type": "integer"
                 }
             }
         },
@@ -225670,6 +225823,18 @@
                     "title": "Key",
                     "type": "string",
                     "x-nullable": true
+                },
+                "match_pattern": {
+                    "title": "Match pattern",
+                    "type": "string",
+                    "pattern": "^(?:[^\\s?\\[\\]*][^\\s?\\[\\]]*)?$",
+                    "maxLength": 200
+                },
+                "match_priority": {
+                    "title": "Match priority",
+                    "type": "integer",
+                    "maximum": 2147483647,
+                    "minimum": -2147483648
                 }
             }
         },
@@ -243977,8 +244142,10 @@
                     "items": {
                         "type": "object",
                         "additionalProperties": {
-                            "type": "string",
-                            "x-nullable": true
+                            "type": "object",
+                            "x-nullable": true,
+                            "x-json-value": true,
+                            "description": "Any valid JSON value."
                         }
                     },
                     "x-nullable": true
@@ -294327,6 +294494,18 @@
                     "type": "object",
                     "x-nullable": true
                 },
+                "chat_transport": {
+                    "title": "Chat transport",
+                    "description": "How a chat endpoint is talked to: transport (http, sse, websocket or process) and its mapping: request_template, response_path, sse or frames (completion and text rules), session_path. Omit for plain HTTP.",
+                    "type": "object",
+                    "x-nullable": true
+                },
+                "check_connection": {
+                    "title": "Check connection",
+                    "description": "Chat endpoints only: run the two-turn connection check against the endpoint and return its result as connection_check, without saving.",
+                    "type": "boolean",
+                    "default": false
+                },
                 "replay_session_id": {
                     "title": "Replay session id",
                     "type": "string",
@@ -294746,6 +294925,12 @@
                 "exists": {
                     "title": "Exists",
                     "type": "boolean",
+                    "readOnly": true
+                },
+                "connection_check": {
+                    "title": "Connection check",
+                    "description": "Only with check_connection: the two-turn session continuity result (passed, method, transport, turns) and the capability report (start, one_turn, multi_turn, streaming, cancel). Nothing is saved.",
+                    "type": "object",
                     "readOnly": true
                 }
             }
@@ -312458,13 +312643,13 @@
             "type": "object",
             "properties": {
                 "tags": {
-                    "description": "The scenario's tags; an empty list clears them.",
+                    "description": "The scenario's tags; an empty list clears them. A scenario can have at most 20; one that already has more can only lose tags.",
                     "type": "array",
                     "items": {
                         "type": "string",
                         "maxLength": 64
                     },
-                    "maxItems": 20
+                    "maxItems": 100
                 }
             }
         },
@@ -360705,6 +360890,10 @@
                     "items": {
                         "$ref": "#/definitions/InsightRunSummary"
                     }
+                },
+                "run_count": {
+                    "title": "Run count",
+                    "type": "integer"
                 }
             }
         },
@@ -361026,6 +361215,8 @@
                 "finished_at",
                 "previous_run_id",
                 "next_run_id",
+                "run_number",
+                "run_count",
                 "unread_count"
             ],
             "type": "object",
@@ -361149,6 +361340,14 @@
                     "type": "string",
                     "format": "uuid",
                     "x-nullable": true
+                },
+                "run_number": {
+                    "title": "Run number",
+                    "type": "integer"
+                },
+                "run_count": {
+                    "title": "Run count",
+                    "type": "integer"
                 },
                 "unread_count": {
                     "title": "Unread count",
@@ -365828,6 +366027,11 @@
                     ],
                     "default": ""
                 },
+                "dashboard_query": {
+                    "title": "Dashboard query",
+                    "type": "boolean",
+                    "default": false
+                },
                 "source": {
                     "title": "Source",
                     "type": "string",
@@ -366980,6 +367184,11 @@
                 "series_truncated": {
                     "title": "Series truncated",
                     "type": "boolean"
+                },
+                "series_shown": {
+                    "title": "Series shown",
+                    "type": "integer",
+                    "minimum": 0
                 },
                 "unscored_count": {
                     "title": "Unscored count",
@@ -372044,6 +372253,7 @@
                 "last_run",
                 "run_type",
                 "row_type",
+                "weekly_spend_limit_usd",
                 "run_condition",
                 "webhook_configured",
                 "webhook_condition"
@@ -372363,6 +372573,12 @@
                         "sessions",
                         "voiceCalls"
                     ]
+                },
+                "weekly_spend_limit_usd": {
+                    "title": "Weekly spend limit usd",
+                    "type": "string",
+                    "format": "decimal",
+                    "x-nullable": true
                 },
                 "run_condition": {
                     "title": "Run condition",
@@ -375528,6 +375744,321 @@
                 }
             }
         },
+        "FeedListItem": {
+            "required": [
+                "cluster_id",
+                "source",
+                "modality",
+                "error",
+                "status",
+                "severity",
+                "occurrences",
+                "trace_count",
+                "fix_layer",
+                "users_affected",
+                "sessions",
+                "first_seen",
+                "last_seen",
+                "trends",
+                "assignees",
+                "model",
+                "model_version",
+                "project",
+                "project_id",
+                "environment",
+                "eval_score",
+                "trace_id",
+                "external_issue_url",
+                "external_issue_id",
+                "events_7d"
+            ],
+            "type": "object",
+            "properties": {
+                "status_origin": {
+                    "title": "Status origin",
+                    "type": "string",
+                    "enum": [
+                        "system",
+                        "manual",
+                        "legacy_unknown"
+                    ]
+                },
+                "status_revision": {
+                    "title": "Status revision",
+                    "type": "integer"
+                },
+                "status_changed_at": {
+                    "title": "Status changed at",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "escalation": {
+                    "$ref": "#/definitions/FeedEscalation"
+                },
+                "escalation_error": {
+                    "title": "Escalation error",
+                    "description": "Why the latest automatic escalation check failed; null when it succeeded.",
+                    "type": "string",
+                    "enum": [
+                        "evidence_unavailable",
+                        "calculation_failed"
+                    ],
+                    "x-nullable": true
+                },
+                "severity_assessment_status": {
+                    "title": "Severity assessment status",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "severity_source": {
+                    "title": "Severity source",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "severity_reason": {
+                    "title": "Severity reason",
+                    "type": "string"
+                },
+                "cluster_id": {
+                    "title": "Cluster id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "source": {
+                    "title": "Source",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "modality": {
+                    "title": "Modality",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "voice_provider": {
+                    "title": "Voice provider",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "error": {
+                    "$ref": "#/definitions/ErrorName"
+                },
+                "status": {
+                    "title": "Status",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "severity": {
+                    "title": "Severity",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "occurrences": {
+                    "title": "Occurrences",
+                    "type": "integer"
+                },
+                "trace_count": {
+                    "title": "Trace count",
+                    "type": "integer"
+                },
+                "fix_layer": {
+                    "title": "Fix layer",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "users_affected": {
+                    "title": "Users affected",
+                    "type": "integer"
+                },
+                "sessions": {
+                    "title": "Sessions",
+                    "type": "integer"
+                },
+                "first_seen": {
+                    "title": "First seen",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "last_seen": {
+                    "title": "Last seen",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "trends": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/TrendPoint"
+                    }
+                },
+                "assignees": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "model": {
+                    "title": "Model",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "model_version": {
+                    "title": "Model version",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "project": {
+                    "title": "Project",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "project_id": {
+                    "title": "Project id",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "environment": {
+                    "title": "Environment",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "eval_score": {
+                    "title": "Eval score",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "trace_id": {
+                    "title": "Trace id",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "external_issue_url": {
+                    "title": "External issue url",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "external_issue_id": {
+                    "title": "External issue id",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "events_7d": {
+                    "title": "Events 7d",
+                    "type": "integer",
+                    "minimum": 0
+                }
+            }
+        },
+        "FeedListResponse": {
+            "required": [
+                "data",
+                "total",
+                "limit",
+                "offset"
+            ],
+            "type": "object",
+            "properties": {
+                "data": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/FeedListItem"
+                    }
+                },
+                "total": {
+                    "title": "Total",
+                    "type": "integer"
+                },
+                "limit": {
+                    "title": "Limit",
+                    "type": "integer"
+                },
+                "offset": {
+                    "title": "Offset",
+                    "type": "integer"
+                }
+            }
+        },
+        "FeedListApiResponse": {
+            "required": [
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean",
+                    "default": true
+                },
+                "result": {
+                    "$ref": "#/definitions/FeedListResponse"
+                }
+            }
+        },
+        "FeedStats": {
+            "required": [
+                "total_errors",
+                "escalating",
+                "for_review",
+                "reopened",
+                "acknowledged",
+                "resolved"
+            ],
+            "type": "object",
+            "properties": {
+                "total_errors": {
+                    "title": "Total errors",
+                    "type": "integer"
+                },
+                "escalating": {
+                    "title": "Escalating",
+                    "type": "integer"
+                },
+                "for_review": {
+                    "title": "For review",
+                    "type": "integer"
+                },
+                "reopened": {
+                    "title": "Reopened",
+                    "type": "integer"
+                },
+                "acknowledged": {
+                    "title": "Acknowledged",
+                    "type": "integer"
+                },
+                "resolved": {
+                    "title": "Resolved",
+                    "type": "integer"
+                }
+            }
+        },
+        "FeedStatsApiResponse": {
+            "required": [
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean",
+                    "default": true
+                },
+                "result": {
+                    "$ref": "#/definitions/FeedStats"
+                }
+            }
+        },
         "FeedListRow": {
             "required": [
                 "cluster_id",
@@ -375736,109 +376267,6 @@
                     "type": "string",
                     "minLength": 1,
                     "x-nullable": true
-                }
-            }
-        },
-        "FeedListResponse": {
-            "required": [
-                "data",
-                "total",
-                "limit",
-                "offset"
-            ],
-            "type": "object",
-            "properties": {
-                "data": {
-                    "type": "array",
-                    "items": {
-                        "$ref": "#/definitions/FeedListRow"
-                    }
-                },
-                "total": {
-                    "title": "Total",
-                    "type": "integer"
-                },
-                "limit": {
-                    "title": "Limit",
-                    "type": "integer"
-                },
-                "offset": {
-                    "title": "Offset",
-                    "type": "integer"
-                }
-            }
-        },
-        "FeedListApiResponse": {
-            "required": [
-                "result"
-            ],
-            "type": "object",
-            "properties": {
-                "status": {
-                    "title": "Status",
-                    "type": "boolean",
-                    "default": true
-                },
-                "result": {
-                    "$ref": "#/definitions/FeedListResponse"
-                }
-            }
-        },
-        "FeedStats": {
-            "required": [
-                "total_errors",
-                "escalating",
-                "for_review",
-                "reopened",
-                "acknowledged",
-                "resolved",
-                "affected_users"
-            ],
-            "type": "object",
-            "properties": {
-                "total_errors": {
-                    "title": "Total errors",
-                    "type": "integer"
-                },
-                "escalating": {
-                    "title": "Escalating",
-                    "type": "integer"
-                },
-                "for_review": {
-                    "title": "For review",
-                    "type": "integer"
-                },
-                "reopened": {
-                    "title": "Reopened",
-                    "type": "integer"
-                },
-                "acknowledged": {
-                    "title": "Acknowledged",
-                    "type": "integer"
-                },
-                "resolved": {
-                    "title": "Resolved",
-                    "type": "integer"
-                },
-                "affected_users": {
-                    "title": "Affected users",
-                    "type": "integer"
-                }
-            }
-        },
-        "FeedStatsApiResponse": {
-            "required": [
-                "result"
-            ],
-            "type": "object",
-            "properties": {
-                "status": {
-                    "title": "Status",
-                    "type": "boolean",
-                    "default": true
-                },
-                "result": {
-                    "$ref": "#/definitions/FeedStats"
                 }
             }
         },
@@ -377235,7 +377663,8 @@
                 "metrics",
                 "events_over_time",
                 "score_trends",
-                "activity_heatmap"
+                "activity_heatmap",
+                "time_zone"
             ],
             "type": "object",
             "properties": {
@@ -377265,6 +377694,11 @@
                             "$ref": "#/definitions/HeatmapCell"
                         }
                     }
+                },
+                "time_zone": {
+                    "title": "Time zone",
+                    "type": "string",
+                    "minLength": 1
                 }
             }
         },
@@ -378093,7 +378527,9 @@
                 "started_at",
                 "finished_at",
                 "previous_run_id",
-                "next_run_id"
+                "next_run_id",
+                "run_number",
+                "run_count"
             ],
             "type": "object",
             "properties": {
@@ -378216,6 +378652,14 @@
                     "type": "string",
                     "format": "uuid",
                     "x-nullable": true
+                },
+                "run_number": {
+                    "title": "Run number",
+                    "type": "integer"
+                },
+                "run_count": {
+                    "title": "Run count",
+                    "type": "integer"
                 }
             }
         },
@@ -391651,6 +392095,16 @@
                 "created_by_id": {
                     "title": "Created by id",
                     "type": "string",
+                    "readOnly": true
+                },
+                "is_owner": {
+                    "title": "Is owner",
+                    "type": "boolean",
+                    "readOnly": true
+                },
+                "can_manage": {
+                    "title": "Can manage",
+                    "type": "boolean",
                     "readOnly": true
                 }
             }
@@ -409005,6 +409459,10 @@
                     "type": "string",
                     "minLength": 1,
                     "x-nullable": true
+                },
+                "sortable": {
+                    "title": "Sortable",
+                    "type": "boolean"
                 }
             }
         },
@@ -409660,6 +410118,16 @@
                     "description": "A topic from Insights › Topics as <lens>:<topic id>: the graph is of every trace of that topic in the window.",
                     "type": "string",
                     "maxLength": 128
+                },
+                "observe_type": {
+                    "title": "Observe type",
+                    "description": "Grain of the grid the filters come from: trace (Traces tab) or span (Spans tab)",
+                    "type": "string",
+                    "enum": [
+                        "trace",
+                        "span"
+                    ],
+                    "default": "trace"
                 }
             }
         },
@@ -412526,6 +412994,16 @@
                     "type": "string",
                     "maxLength": 255,
                     "minLength": 1
+                },
+                "definition": {
+                    "title": "Definition",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "object",
+                        "x-nullable": true,
+                        "x-json-value": true,
+                        "description": "Any valid JSON value."
+                    }
                 }
             }
         },
@@ -419336,6 +419814,10 @@
                     "title": "Rescore",
                     "type": "object",
                     "x-nullable": true
+                },
+                "rescore_allowed": {
+                    "title": "Rescore allowed",
+                    "type": "boolean"
                 }
             }
         },

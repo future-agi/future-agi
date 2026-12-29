@@ -158,4 +158,52 @@ describe("org config mutations", () => {
       expect(mockEnqueueSnackbar).toHaveBeenCalledTimes(1);
     },
   );
+
+  it.each(hooks)(
+    "re-reads the gateway list after %s, so the not-applied banner clears",
+    async (_, useHook, input) => {
+      post.mockResolvedValue({
+        data: { status: true, result: { gateway_synced: true } },
+      });
+      const client = new QueryClient({
+        defaultOptions: { mutations: { retry: false } },
+      });
+      const invalidate = vi.spyOn(client, "invalidateQueries");
+      const { result } = renderHook(() => useHook(), {
+        wrapper: ({ children }) => (
+          <QueryClientProvider client={client}>{children}</QueryClientProvider>
+        ),
+      });
+
+      result.current.mutate(input);
+
+      await waitFor(() =>
+        expect(invalidate).toHaveBeenCalledWith({
+          queryKey: ["agentcc-gateways"],
+        }),
+      );
+    },
+  );
+
+  it.each(hooks)(
+    "leaves the gateway list alone when %s fails",
+    async (_, useHook, input) => {
+      post.mockRejectedValue(rejected);
+      const client = new QueryClient({
+        mutationCache: new MutationCache({ onError: () => {} }),
+        defaultOptions: { mutations: { retry: false } },
+      });
+      const invalidate = vi.spyOn(client, "invalidateQueries");
+      const { result } = renderHook(() => useHook(), {
+        wrapper: ({ children }) => (
+          <QueryClientProvider client={client}>{children}</QueryClientProvider>
+        ),
+      });
+
+      result.current.mutate(input);
+
+      await waitFor(() => expect(mockEnqueueSnackbar).toHaveBeenCalled());
+      expect(invalidate).not.toHaveBeenCalled();
+    },
+  );
 });
