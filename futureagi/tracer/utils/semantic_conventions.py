@@ -74,6 +74,7 @@ class AttributeAliases:
     SPAN_KIND = [
         "fi.span.kind",  # FI
         "gen_ai.span.kind",  # OTEL GenAI
+        "traceloop.span.kind",  # OpenLLMetry decorators
         "llm.request.type",  # OpenLLMetry
         "openinference.span.kind",  # OpenInference (backward compat)
     ]
@@ -1030,6 +1031,11 @@ class AttributeRegistry:
             "execute_tool": "tool",
             "invoke": "chain",
             "invoke_agent": "agent",
+            # OpenLLMetry llm.request.type / traceloop.span.kind
+            "completion": "llm",
+            "rerank": "reranker",
+            "workflow": "chain",
+            "task": "chain",
             # Standard span kinds
             "llm": "llm",
             "chain": "chain",

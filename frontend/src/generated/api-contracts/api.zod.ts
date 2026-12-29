@@ -101390,7 +101390,7 @@ export const SimulateApiHarnessEnvironmentsScenarioTagsSetParams = zod.object({
 
 export const simulateApiHarnessEnvironmentsScenarioTagsSetBodyTagsItemMax = 64;
 
-export const simulateApiHarnessEnvironmentsScenarioTagsSetBodyTagsMax = 20;
+export const simulateApiHarnessEnvironmentsScenarioTagsSetBodyTagsMax = 100;
 
 export const SimulateApiHarnessEnvironmentsScenarioTagsSetBody = zod.object({
   tags: zod
@@ -101400,7 +101400,9 @@ export const SimulateApiHarnessEnvironmentsScenarioTagsSetBody = zod.object({
         .max(simulateApiHarnessEnvironmentsScenarioTagsSetBodyTagsItemMax),
     )
     .max(simulateApiHarnessEnvironmentsScenarioTagsSetBodyTagsMax)
-    .describe("The scenario's tags; an empty list clears them."),
+    .describe(
+      "The scenario's tags; an empty list clears them. A scenario can have at most 20; one that already has more can only lose tags.",
+    ),
 });
 
 export const SimulateApiHarnessEnvironmentsScenarioTagsSetResponse = zod.object(
@@ -162301,6 +162303,8 @@ export const tracerDashboardQueryResponseResultMetricsItemDerivedContextResultIn
 
 export const tracerDashboardQueryResponseResultMetricsItemSeriesTotalMin = 0;
 
+export const tracerDashboardQueryResponseResultMetricsItemSeriesShownMin = 0;
+
 export const tracerDashboardQueryResponseResultMetricsItemUnscoredCountMin = 0;
 
 export const tracerDashboardQueryResponseResultQueryCountMin = 0;
@@ -162618,6 +162622,10 @@ export const TracerDashboardQueryResponse = zod.object({
           .min(tracerDashboardQueryResponseResultMetricsItemSeriesTotalMin)
           .optional(),
         series_truncated: zod.boolean().optional(),
+        series_shown: zod
+          .number()
+          .min(tracerDashboardQueryResponseResultMetricsItemSeriesShownMin)
+          .optional(),
         unscored_count: zod
           .number()
           .min(tracerDashboardQueryResponseResultMetricsItemUnscoredCountMin)
@@ -163499,6 +163507,8 @@ export const tracerDashboardWidgetsPreviewQueryResponseResultMetricsItemDerivedC
 
 export const tracerDashboardWidgetsPreviewQueryResponseResultMetricsItemSeriesTotalMin = 0;
 
+export const tracerDashboardWidgetsPreviewQueryResponseResultMetricsItemSeriesShownMin = 0;
+
 export const tracerDashboardWidgetsPreviewQueryResponseResultMetricsItemUnscoredCountMin = 0;
 
 export const tracerDashboardWidgetsPreviewQueryResponseResultQueryCountMin = 0;
@@ -163820,6 +163830,12 @@ export const TracerDashboardWidgetsPreviewQueryResponse = zod.object({
           )
           .optional(),
         series_truncated: zod.boolean().optional(),
+        series_shown: zod
+          .number()
+          .min(
+            tracerDashboardWidgetsPreviewQueryResponseResultMetricsItemSeriesShownMin,
+          )
+          .optional(),
         unscored_count: zod
           .number()
           .min(
@@ -164356,6 +164372,8 @@ export const tracerDashboardWidgetsExecuteQueryResponseResultMetricsItemDerivedC
 
 export const tracerDashboardWidgetsExecuteQueryResponseResultMetricsItemSeriesTotalMin = 0;
 
+export const tracerDashboardWidgetsExecuteQueryResponseResultMetricsItemSeriesShownMin = 0;
+
 export const tracerDashboardWidgetsExecuteQueryResponseResultMetricsItemUnscoredCountMin = 0;
 
 export const tracerDashboardWidgetsExecuteQueryResponseResultQueryCountMin = 0;
@@ -164677,6 +164695,12 @@ export const TracerDashboardWidgetsExecuteQueryResponse = zod.object({
           )
           .optional(),
         series_truncated: zod.boolean().optional(),
+        series_shown: zod
+          .number()
+          .min(
+            tracerDashboardWidgetsExecuteQueryResponseResultMetricsItemSeriesShownMin,
+          )
+          .optional(),
         unscored_count: zod
           .number()
           .min(
@@ -182559,7 +182583,6 @@ export const TracerFeedIssuesStatsListResponse = zod.object({
     reopened: zod.number(),
     acknowledged: zod.number(),
     resolved: zod.number(),
-    affected_users: zod.number(),
   }),
 });
 
@@ -183221,12 +183244,15 @@ export const TracerFeedIssuesTrendsListParams = zod.object({
 export const tracerFeedIssuesTrendsListQueryDaysDefault = 14;
 export const tracerFeedIssuesTrendsListQueryDaysMax = 90;
 
+export const tracerFeedIssuesTrendsListQueryTzMax = 64;
+
 export const TracerFeedIssuesTrendsListQueryParams = zod.object({
   days: zod
     .number()
     .min(1)
     .max(tracerFeedIssuesTrendsListQueryDaysMax)
     .default(tracerFeedIssuesTrendsListQueryDaysDefault),
+  tz: zod.string().min(1).max(tracerFeedIssuesTrendsListQueryTzMax).optional(),
 });
 
 export const tracerFeedIssuesTrendsListResponseStatusDefault = true;
@@ -183269,6 +183295,7 @@ export const TracerFeedIssuesTrendsListResponse = zod.object({
         }),
       ),
     ),
+    time_zone: zod.string().min(1),
   }),
 });
 
@@ -199386,6 +199413,7 @@ export const TracerSharedReadResponse = zod.object({
             }),
           ),
         ),
+        time_zone: zod.string().min(1),
       })
       .optional(),
     sidebar: zod
@@ -209963,6 +209991,9 @@ export const tracerUserAlertsDuplicateBodyNameMax = 255;
 export const TracerUserAlertsDuplicateBody = zod.object({
   id: zod.guid(),
   name: zod.string().min(1).max(tracerUserAlertsDuplicateBodyNameMax),
+  definition: zod
+    .record(zod.string(), zod.looseObject({}).describe("Any valid JSON value."))
+    .optional(),
 });
 
 export const tracerUserAlertsDuplicateResponseStatusDefault = true;

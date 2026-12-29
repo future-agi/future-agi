@@ -700,6 +700,7 @@ def upsert_langfuse_trace(
     *,
     source_origin: str | None = None,
     source_project_id: str | None = None,
+    created_span_ids: set[str] | None = None,
     none_keeps_stored: bool = False,
 ):
     """Upsert a single assembled Langfuse trace with observations and scores.
@@ -717,7 +718,9 @@ def upsert_langfuse_trace(
         Tuple of ``(was_created, spans_count, scores_count)``.  ``was_created``
         is ``None`` when nothing was written: every span id of the trace is
         already stored under another project and this project has no trace
-        with its id yet.
+        with its id yet.  ``created_span_ids``, when given, collects the ids
+        of the observation spans this call inserted (not the ones it updated,
+        and not the synthetic root span).
     """
     raw_legacy = assembled_trace.get(_LEGACY_OBS_IDS)
     legacy_obs_ids: dict[str, str] = (
@@ -854,6 +857,16 @@ def upsert_langfuse_trace(
                 user_id=str(user_id_str),
                 user_id_type="custom",
                 user_id_hash="",
+            )
+        elif not user_id_str and not created:
+            # A batch without the trace's userId (an observation-only flush)
+            # keeps the end user stored on the trace's root span; a dropped
+            # end user is stored there as NULL and stays unlinked.
+            end_user_id = (
+                ObservationSpan.no_workspace_objects.using("default")
+                .filter(id=root_span_id, project_id=project_id)
+                .values_list("end_user_id", flat=True)
+                .first()
             )
 
         # TraceSession — P3b flip: NO PG ``TraceSession.get_or_create``. STAMP the
@@ -1073,6 +1086,8 @@ def upsert_langfuse_trace(
                     merged_fields.append("metadata")
                 span.save(update_fields=merged_fields)
             spans_count += 1
+            if span_created and created_span_ids is not None:
+                created_span_ids.add(str(obs_id))
 
         # Now compute root span timing from ALL existing observation spans
         # for this trace (not just the current batch).  Vapi sends events
