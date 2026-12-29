@@ -28,6 +28,8 @@ try:
 except ImportError:
     TranscriptMessage = None
 from ee.agenthub.tool_eval_agent.adapters import (
+    _time_number,
+    extract_recorded_tool_call_entries,
     is_stored_tool_activity,
     is_stored_tool_result,
     stored_tool_call_function,
@@ -540,7 +542,10 @@ class ToolEvalAgent:
                         continue
 
                     # Convert created_at to milliseconds timestamp (use chat_msg timestamp as base)
-                    if start_time:
+                    offset_ms = _time_number(msg_dict.get("start_time_ms"))
+                    if offset_ms is not None:
+                        time_ms = int(round(offset_ms))
+                    elif start_time:
                         time_delta = chat_msg.created_at - start_time
                         time_ms = (
                             int(time_delta.total_seconds() * 1000) + message_idx
@@ -672,6 +677,109 @@ class ToolEvalAgent:
                         )
 
                     message_idx += 1
+
+            # Hosted harness text runs store plain text turns in ChatMessageModel
+            # and keep recorded tool traces in provider_call_data / receipt metadata.
+            if not any(m.get("role") == "tool_calls" for m in messages_list):
+                recorded_entries = extract_recorded_tool_call_entries(call_execution)
+                if recorded_entries:
+                    if not any(
+                        item.get("speaker_role") == "user"
+                        for item in conversation_context
+                    ):
+                        user_rows = list(
+                            ChatMessageModel.objects.filter(
+                                call_execution=call_execution,
+                                role=ChatMessageModel.RoleChoices.USER,
+                                deleted=False,
+                            ).order_by(*ChatMessageModel.TRANSCRIPT_ORDER)
+                        )
+                        base_time = start_time or (
+                            user_rows[0].created_at if user_rows else None
+                        )
+                        for user_msg in user_rows:
+                            content_array = user_msg.content
+                            if not content_array or not isinstance(content_array, list):
+                                continue
+                            for msg_dict in content_array:
+                                if not isinstance(msg_dict, dict):
+                                    continue
+                                content = msg_dict.get("content", "")
+                                if not content or is_stored_tool_activity(msg_dict):
+                                    continue
+                                offset_ms = _time_number(msg_dict.get("start_time_ms"))
+                                if offset_ms is not None:
+                                    time_ms = int(round(offset_ms))
+                                elif base_time:
+                                    time_delta = user_msg.created_at - base_time
+                                    time_ms = (
+                                        int(time_delta.total_seconds() * 1000)
+                                        + message_idx
+                                    )
+                                else:
+                                    time_ms = message_idx * 1000
+                                conversation_context.append(
+                                    {
+                                        "timestamp_ms": time_ms,
+                                        "speaker_role": "user",
+                                        "content": content,
+                                    }
+                                )
+                                message_idx += 1
+
+                    for entry in recorded_entries:
+                        start_sec = entry["start_sec"]
+                        start_ms = int(round(start_sec * 1000))
+                        tool_calls_list = [
+                            {
+                                "id": entry["tool_call_id"],
+                                "function": {
+                                    "name": entry["name"],
+                                    "arguments": entry["arguments"],
+                                },
+                            }
+                        ]
+                        conversation_context.append(
+                            {
+                                "timestamp_ms": start_ms,
+                                "speaker_role": "tool_calls",
+                                "content": json.dumps(tool_calls_list),
+                            }
+                        )
+                        messages_list.append(
+                            {
+                                "role": "tool_calls",
+                                "toolCalls": tool_calls_list,
+                                "time": start_ms,
+                                "secondsFromStart": start_sec,
+                            }
+                        )
+                        if entry["has_result"]:
+                            end_sec = entry["end_sec"]
+                            end_ms = int(round(end_sec * 1000))
+                            result_val = entry["result"]
+                            result_text = (
+                                result_val
+                                if isinstance(result_val, str)
+                                else json.dumps(result_val)
+                            )
+                            conversation_context.append(
+                                {
+                                    "timestamp_ms": end_ms,
+                                    "speaker_role": "tool_call_result",
+                                    "content": result_text,
+                                }
+                            )
+                            messages_list.append(
+                                {
+                                    "role": "tool_call_result",
+                                    "toolCallId": entry["tool_call_id"],
+                                    "name": entry["name"],
+                                    "result": result_val,
+                                    "time": end_ms,
+                                    "secondsFromStart": end_sec,
+                                }
+                            )
 
             # IMPORTANT: Sort by timestamp to maintain correct chronological order
             conversation_context.sort(key=lambda x: x["timestamp_ms"])

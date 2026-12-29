@@ -236,6 +236,162 @@ def _time_number(value: object) -> float | None:
     return None
 
 
+def _recorded_tool_call_rows(call_execution: CallExecution) -> list[Any]:
+    """Read recorded hosted/provider tool calls from ``provider_call_data`` or receipt metadata."""
+    data = getattr(call_execution, "provider_call_data", None)
+    if isinstance(data, dict):
+        rows: list[Any] = []
+        livekit = data.get("livekit")
+        if isinstance(livekit, dict) and isinstance(livekit.get("tool_calls"), list):
+            rows.extend(livekit["tool_calls"])
+        for provider, payload in data.items():
+            if provider == "livekit" or not isinstance(payload, dict):
+                continue
+            provider_rows = payload.get("tool_calls")
+            if isinstance(provider_rows, list):
+                rows.extend(provider_rows)
+        if rows:
+            return rows
+
+    metadata = getattr(call_execution, "call_metadata", None)
+    if isinstance(metadata, dict):
+        receipt = metadata.get("hosted_harness_receipt")
+        for container in (metadata, receipt):
+            if not isinstance(container, dict):
+                continue
+            for key in ("tool_calls", "function_calls"):
+                raw = container.get(key)
+                if isinstance(raw, list) and raw:
+                    return list(raw)
+    return []
+
+
+def extract_recorded_tool_call_entries(
+    call_execution: CallExecution,
+    *,
+    rows: list[Any] | None = None,
+    id_prefix: str = "livekit",
+) -> list[dict[str, Any]]:
+    """Normalize recorded tool trace rows owned by ``call_execution`` into plain entries."""
+    source_rows = _recorded_tool_call_rows(call_execution) if rows is None else rows
+    if not isinstance(source_rows, list):
+        return []
+
+    entries: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    last_time = 0.0
+    for index, row in enumerate(
+        filter_tool_calls_for_call(source_rows, str(call_execution.id))
+    ):
+        name = row.get("name")
+        args = row.get("arguments", {})
+        if args is None and not row.get("input_omitted"):
+            args = {}
+        if isinstance(args, str):
+            try:
+                args = json.loads(args)
+            except ValueError:
+                args = None
+        if (
+            not isinstance(name, str)
+            or not name.strip()
+            or not isinstance(args, dict)
+            or row.get("input_omitted")
+        ):
+            logger.warning(
+                "invalid_livekit_tool_call",
+                call_execution_id=str(call_execution.id),
+                index=index,
+            )
+            continue
+
+        # Sealed traces can lack provider IDs. Keep repeated invocations distinct.
+        identifier = row.get("tool_call_id") or row.get("span_id") or row.get("id")
+        call_id = (
+            identifier
+            if isinstance(identifier, str) and identifier.strip()
+            else f"{id_prefix}-{call_execution.id}-{index}"
+        )
+        if call_id in seen:
+            continue
+        seen.add(call_id)
+        # Ingestion rebases epoch seconds onto the recording clock.
+        offset = _time_number(row.get("start_time_ms"))
+        at = _time_number(row.get("at"))
+        if offset is not None:
+            start = offset / 1000
+        elif at is not None and call_execution.started_at:
+            start = at - call_execution.started_at.timestamp()
+        else:
+            # Untimed legacy rows retain trace order at the last known offset.
+            start = last_time
+        last_time = start
+
+        has_result = False
+        result_value: Any = None
+        end = start
+        if row.get("ok") is False or row.get("refused") or row.get("error"):
+            has_result = True
+            result_value = {
+                key: row[key]
+                for key in ("ok", "refused", "refusal_code", "error", "result")
+                if key in row
+            }
+        elif "result" in row and not row.get("output_omitted"):
+            has_result = True
+            result_value = row["result"]
+        if has_result:
+            ended_at = _time_number(row.get("ended_at"))
+            duration = (
+                max(0.0, ended_at - at)
+                if at is not None and ended_at is not None
+                else 0.0
+            )
+            end = start + duration
+            last_time = end
+
+        entries.append(
+            {
+                "tool_call_id": call_id,
+                "name": name.strip(),
+                "arguments": args,
+                "start_sec": start,
+                "has_result": has_result,
+                "result": result_value,
+                "end_sec": end,
+            }
+        )
+    return entries
+
+
+def _entries_to_transcript_messages(
+    entries: list[dict[str, Any]],
+) -> list[TranscriptMessage]:
+    if TranscriptMessage is None:
+        return []
+    messages: list[TranscriptMessage] = []
+    for entry in entries:
+        messages.append(
+            TranscriptMessage(
+                role="tool_call",
+                content=entry["name"],
+                time=entry["start_sec"],
+                tool_call_id=entry["tool_call_id"],
+                arguments=entry["arguments"],
+            )
+        )
+        if entry["has_result"]:
+            messages.append(
+                TranscriptMessage(
+                    role="tool_call_result",
+                    content=json.dumps(entry["result"]),
+                    time=entry["end_sec"],
+                    tool_call_id=entry["tool_call_id"],
+                )
+            )
+    return messages
+
+
 class LiveKitToolCallAdapter(ToolCallDataAdapter):
     """Read the sealed trace on this call. Display-only transcript rows lack arguments and IDs."""
 
@@ -251,81 +407,9 @@ class LiveKitToolCallAdapter(ToolCallDataAdapter):
         if not isinstance(rows, list):
             return []
 
-        messages: list[TranscriptMessage] = []
-        seen: set[str] = set()
-        for index, row in enumerate(
-            filter_tool_calls_for_call(rows, str(call_execution.id))
-        ):
-            name = row.get("name")
-            args = row.get("arguments", {})
-            if isinstance(args, str):
-                try:
-                    args = json.loads(args)
-                except ValueError:
-                    args = None
-            if (
-                not isinstance(name, str)
-                or not name.strip()
-                or not isinstance(args, dict)
-                or row.get("input_omitted")
-            ):
-                logger.warning(
-                    "invalid_livekit_tool_call",
-                    call_execution_id=str(call_execution.id),
-                    index=index,
-                )
-                continue
-
-            # Sealed traces can lack provider IDs. Keep repeated invocations distinct.
-            identifier = row.get("tool_call_id") or row.get("span_id") or row.get("id")
-            call_id = (
-                identifier
-                if isinstance(identifier, str) and identifier.strip()
-                else f"livekit-{call_execution.id}-{index}"
-            )
-            if call_id in seen:
-                continue
-            seen.add(call_id)
-            # Ingestion rebases epoch seconds onto the recording clock.
-            offset = _time_number(row.get("start_time_ms"))
-            at = _time_number(row.get("at"))
-            if offset is not None:
-                start = offset / 1000
-            elif at is not None and call_execution.started_at:
-                start = at - call_execution.started_at.timestamp()
-            else:
-                # Untimed legacy rows retain trace order at the last known offset.
-                start = messages[-1].time if messages else 0.0
-            messages.append(
-                TranscriptMessage(
-                    role="tool_call",
-                    content=name.strip(),
-                    time=start,
-                    tool_call_id=call_id,
-                    arguments=args,
-                )
-            )
-            if row.get("ok") is False or row.get("refused") or row.get("error"):
-                result = {
-                    key: row[key]
-                    for key in ("ok", "refused", "refusal_code", "error", "result")
-                    if key in row
-                }
-            elif "result" in row and not row.get("output_omitted"):
-                result = row["result"]
-            else:
-                continue
-            end = _time_number(row.get("ended_at"))
-            duration = max(0.0, end - at) if at is not None and end is not None else 0.0
-            messages.append(
-                TranscriptMessage(
-                    role="tool_call_result",
-                    content=json.dumps(result),
-                    time=start + duration,
-                    tool_call_id=call_id,
-                )
-            )
-
+        messages = _entries_to_transcript_messages(
+            extract_recorded_tool_call_entries(call_execution, rows=rows)
+        )
         if messages:
             for turn in call_execution.transcripts.filter(
                 speaker_role__in=["user", "assistant"]
@@ -344,7 +428,9 @@ class LiveKitToolCallAdapter(ToolCallDataAdapter):
 class ChatToolCallAdapter:
     """Extracts tool call data from ChatMessageModel (TEXT agents).
 
-    Not provider-specific — reads from our DB.
+    Not provider-specific — reads from our DB, falling back to recorded hosted
+    harness tool calls when ChatMessageModel carries plain text turns without
+    inline tool_calls.
     Replaces ToolEvalAgent._get_chat_data_from_database() + _extract_tool_calls().
     """
 
@@ -356,20 +442,21 @@ class ChatToolCallAdapter:
         from simulate.models.chat_message import ChatMessageModel
 
         # Get assistant messages for this call execution
-        chat_messages = ChatMessageModel.objects.filter(
-            call_execution=call_execution,
-            role=ChatMessageModel.RoleChoices.ASSISTANT,
-            deleted=False,
-        ).order_by(*ChatMessageModel.TRANSCRIPT_ORDER)
+        chat_messages = list(
+            ChatMessageModel.objects.filter(
+                call_execution=call_execution,
+                role=ChatMessageModel.RoleChoices.ASSISTANT,
+                deleted=False,
+            ).order_by(*ChatMessageModel.TRANSCRIPT_ORDER)
+        )
 
-        if not chat_messages.exists():
+        if not chat_messages:
             logger.warning(
                 "no_chat_messages_found",
                 call_execution_id=str(call_execution.id),
             )
-            return []
 
-        first_message = chat_messages.first()
+        first_message = chat_messages[0] if chat_messages else None
         start_time = first_message.created_at if first_message else None
 
         result: list[TranscriptMessage] = []
@@ -387,7 +474,10 @@ class ChatToolCallAdapter:
                     continue
 
                 # Calculate time in seconds from start
-                if start_time:
+                offset_ms = _time_number(msg_dict.get("start_time_ms"))
+                if offset_ms is not None:
+                    time_sec = offset_ms / 1000.0
+                elif start_time:
                     time_delta = chat_msg.created_at - start_time
                     time_sec = time_delta.total_seconds() + (message_idx * 0.001)
                 else:
@@ -469,6 +559,51 @@ class ChatToolCallAdapter:
                     )
 
                 message_idx += 1
+
+        if not any(message.role == "tool_call" for message in result):
+            recorded = _entries_to_transcript_messages(
+                extract_recorded_tool_call_entries(call_execution)
+            )
+            if recorded:
+                if not any(message.role == "user" for message in result):
+                    user_messages = list(
+                        ChatMessageModel.objects.filter(
+                            call_execution=call_execution,
+                            role=ChatMessageModel.RoleChoices.USER,
+                            deleted=False,
+                        ).order_by(*ChatMessageModel.TRANSCRIPT_ORDER)
+                    )
+                    base_time = start_time or (
+                        user_messages[0].created_at if user_messages else None
+                    )
+                    for user_msg in user_messages:
+                        content_array = user_msg.content
+                        if not content_array or not isinstance(content_array, list):
+                            continue
+                        for msg_dict in content_array:
+                            if not isinstance(msg_dict, dict):
+                                continue
+                            content = msg_dict.get("content", "")
+                            if not content or is_stored_tool_activity(msg_dict):
+                                continue
+                            offset_ms = _time_number(msg_dict.get("start_time_ms"))
+                            if offset_ms is not None:
+                                time_sec = offset_ms / 1000.0
+                            elif base_time:
+                                time_sec = (
+                                    user_msg.created_at - base_time
+                                ).total_seconds() + (message_idx * 0.001)
+                            else:
+                                time_sec = float(message_idx)
+                            result.append(
+                                TranscriptMessage(
+                                    role="user",
+                                    content=content,
+                                    time=time_sec,
+                                )
+                            )
+                            message_idx += 1
+                result.extend(recorded)
 
         result.sort(key=lambda m: m.time)
         return result
