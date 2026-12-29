@@ -177,4 +177,58 @@ describe("budgetLevels (R7-BUDGET)", () => {
     ).toBe("weekly");
     expect(period({ org_limit: 9 })).toBe("monthly");
   });
+
+  it("prefers server-computed effective_org_budget fields when supplied", () => {
+    const rows = budgetRows(
+      {
+        org_limit: { limit: 100, on_exceed: "warn" },
+        hard_limit: { limit: 25, on_exceed: "block" },
+      },
+      {
+        effectiveOrgBudget: {
+          level: "hard_limit",
+          limit: 25,
+          period: "weekly",
+          action: "throttle",
+          throttle_rpm: 30,
+        },
+      },
+    );
+    expect(rows.find((r) => r.level === "hard_limit")).toMatchObject({
+      inForce: true,
+      period: "weekly",
+      action: "throttle",
+      throttleRpm: 30,
+    });
+    expect(rows.find((r) => r.level === "org_limit")).toMatchObject({
+      inForce: false,
+      overriddenBy: "Hard limit",
+    });
+  });
+
+  it("normalizes camelCase budget keys once at the boundary", () => {
+    const rows = budgetRows({
+      orgLimit: {
+        limit: 250,
+        onExceed: "throttle",
+        throttleRpm: 12,
+        alertThreshold: 70,
+      },
+      orgPeriod: "daily",
+      defaultPeriod: "weekly",
+      teams: { core: { limit: 50, actionMode: "warn" } },
+    });
+    expect(rows.find((r) => r.level === "org_limit")).toMatchObject({
+      limit: 250,
+      period: "daily",
+      action: "throttle",
+      throttleRpm: 12,
+      alertThreshold: 70,
+    });
+    expect(rows.find((r) => r.level === "teams:core")).toMatchObject({
+      limit: 50,
+      period: "weekly",
+      action: "warn",
+    });
+  });
 });

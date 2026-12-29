@@ -54,6 +54,11 @@ from tracer.services.clickhouse.query_builders.base import (
     exact_datetime_bounds_in_sql,
     long_window_interval,
 )
+from tracer.services.clickhouse.query_builders.eval_metrics import (
+    PASS_FAIL,
+    normalize_eval_output_type,
+    selected_pass_fail_value,
+)
 from tracer.services.clickhouse.query_builders.exact_graph_predicates import (
     compile_exact_graph_row_predicates,
 )
@@ -2445,6 +2450,9 @@ def read_exact_eval_graph(
     if not all_series and str(output_type).upper() in {"CHOICE", "CHOICES"}:
         selected = req_data_config.get("value")
         choices = [str(selected)] if selected not in (None, "") else choices[:1]
+    pass_fail_value = True
+    if not all_series and normalize_eval_output_type(output_type) == PASS_FAIL:
+        pass_fail_value = selected_pass_fail_value(req_data_config.get("value"))
     session_membership_sql = None
     session_membership_params = None
     user_membership_sql = None
@@ -2487,6 +2495,7 @@ def read_exact_eval_graph(
         eval_output_type=output_type,
         eval_name=config.name,
         choices=choices,
+        pass_fail_value=pass_fail_value,
         # Session filters are compiled exactly once by the shared per-session
         # selector. Passing them to the generic trace builder as well would
         # reinterpret aggregate/message fields as raw span attributes.
@@ -5749,6 +5758,7 @@ def read_exact_session_system_graph(
         "error_rate": "avg(session_has_error) * 100.0",
         "avg_duration": "avg(session_duration)",
         "avg_traces_per_session": "avg(session_traces)",
+        "total_traces_count": "sum(session_traces)",
     }.get(metric_id)
     if session_value is None:
         raise ValueError("Unsupported session system metric")

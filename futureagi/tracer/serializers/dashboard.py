@@ -6,6 +6,7 @@ from django.core.serializers.json import DjangoJSONEncoder
 from rest_framework import serializers
 
 from accounts.serializers.user import UserSerializer
+from model_hub.services.experiment_schedules import valid_timezone
 from tracer.constants.dashboard import (
     DASHBOARD_AGGREGATIONS,
     DASHBOARD_NUMERIC_ONLY_AGGREGATIONS,
@@ -21,6 +22,7 @@ from tracer.serializers.filters import (
     StrictInputSerializer,
     skill_filter_list_field,
 )
+from tracer.services.clickhouse.query_builders.dashboard import CALENDAR_PRESETS
 from tracer.services.clickhouse.query_builders.dataset_dashboard import (
     DATASET_BREAKDOWN_COLUMNS,
     DATASET_DIMENSION_SOURCES,
@@ -193,6 +195,35 @@ class DashboardTimeRangeSerializer(StrictInputSerializer):
         if not attrs.get("preset") and not (has_custom_start and has_custom_end):
             raise serializers.ValidationError(
                 "Provide either preset or custom_start/custom_end."
+            )
+        return attrs
+
+
+class DashboardReadTimeRangeSerializer(DashboardTimeRangeSerializer):
+    """Read-only time range: ``timezone`` picks the viewer's calendar day.
+
+    Never used for saved configs, so no widget stores an author's zone. It
+    reuses the ``DashboardTimeRange`` component name, which is safe only while
+    the stored time range is never rendered in swagger.
+    """
+
+    timezone = serializers.CharField(required=False)
+
+    class Meta(DashboardTimeRangeSerializer.Meta):
+        ref_name = "DashboardTimeRange"
+
+    def validate_timezone(self, value: str) -> str:
+        if not valid_timezone(value):
+            raise serializers.ValidationError("Unknown timezone.")
+        return value
+
+    def validate(self, attrs: dict) -> dict:
+        attrs = super().validate(attrs)
+        if "timezone" in attrs and (
+            attrs.get("preset") not in CALENDAR_PRESETS or "custom_start" in attrs
+        ):
+            raise serializers.ValidationError(
+                "timezone is allowed only with preset today or yesterday."
             )
         return attrs
 
@@ -667,8 +698,8 @@ class DashboardQuerySerializer(StrictInputSerializer):
     )
 
     class Meta:
-        # Keep the established OpenAPI component identity explicit so runtime
-        # read-compatibility subclasses can share the same unchanged contract.
+        # Keep the established OpenAPI component identity explicit. Read
+        # subclasses share it and add only ``time_range.timezone``.
         ref_name = "DashboardQuery"
         swagger_schema_fields = {"additionalProperties": False}
 
@@ -875,6 +906,8 @@ class DashboardQuerySerializer(StrictInputSerializer):
 
 class DashboardReadFilterQuerySerializer(DashboardQuerySerializer):
     """Accept scalar operands for global membership filters on reads only."""
+
+    time_range = DashboardReadTimeRangeSerializer(required=True)
 
     @staticmethod
     def _normalize_global_filter(item):

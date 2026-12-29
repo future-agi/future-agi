@@ -4,7 +4,7 @@ import { chartMarks, releaseStep } from "../live/evalLinesModel";
 import { sliceAttrLabel } from "../topicSessionsLink";
 
 // The live topic page's rules, apart from its components: the order its
-// sections tell the topic's story in, the words of its No errors chip and
+// sections tell the topic's story in, the words of its Few errors chip and
 // its chart's caption, the behaviour signals it compares, and why a
 // conversation broke where it did.
 
@@ -59,16 +59,16 @@ export function topSignal(signals) {
   return best;
 }
 
-// The No errors chip's words, from the signal that lifts most: "No errors
-// in Error Feed, but 38% of users asked again".
+// The Few errors chip's words, from the signal that lifts most: "Few or no
+// errors in Error Feed, but 38% of users asked again".
 export function silentTip(signals, units = "sessions") {
   const top = topSignal(signals);
   if (!top) return null;
   const who = units === "sessions" ? "users" : units;
-  return `No errors in Error Feed, but ${metric(top.rate, "pct")} of ${who} ${SIGNAL_VERBS[top.key]}`;
+  return `Few or no errors in Error Feed, but ${metric(top.rate, "pct")} of ${who} ${SIGNAL_VERBS[top.key]}`;
 }
 
-// A Topics row's No errors chip in the same words, from the signal the
+// A Topics row's Few errors chip in the same words, from the signal the
 // list's read names (`silent`: {signal, rate, project_rate}); undefined
 // without one, so the chip keeps its general tooltip.
 export function silentChipTip(silent, units = "sessions") {
@@ -83,7 +83,7 @@ export function silentChipTip(silent, units = "sessions") {
 // means.
 export function didTip(units, silent) {
   const one = units.endsWith("s") ? units.slice(0, -1) : units;
-  return `Read from behaviour in every ${one}. Nobody was asked. Red = 5 points or more above the project average.${silent ? " Silent failure: no errors were logged, so only behaviour shows this problem." : ""}`;
+  return `Read from behaviour in every ${one}. Nobody was asked. Red = 5 points or more above the project average.${silent ? " Silent failure: few or no errors were logged, so mostly behaviour shows this problem." : ""}`;
 }
 
 // The chart header's "92% → 61%": the same two figures as the metric strip

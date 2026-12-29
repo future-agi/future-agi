@@ -337,7 +337,7 @@ func (p *CopilotUpstreamProvider) doChatRequest(ctx context.Context, req *models
 	payload := *req
 	payload.Model = model
 	payload.Stream = stream
-	bodyBytes, err := json.Marshal(&payload)
+	bodyBytes, err := payload.MarshalJSON()
 	if err != nil {
 		return nil, err
 	}
