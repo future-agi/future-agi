@@ -36,12 +36,14 @@ func (s *Server) authenticateCallerKey(w http.ResponseWriter, r *http.Request) (
 }
 
 type callerKeyRateLimit struct {
-	RPM          int   `json:"rpm"`
-	TPM          int   `json:"tpm"`
-	UsedRPM      int64 `json:"used_rpm,omitempty"`
-	UsedTPM      int64 `json:"used_tpm,omitempty"`
-	RemainingRPM int64 `json:"remaining_rpm,omitempty"`
-	RemainingTPM int64 `json:"remaining_tpm,omitempty"`
+	RPM          int        `json:"rpm"`
+	TPM          int        `json:"tpm"`
+	UsedRPM      int64      `json:"used_rpm,omitempty"`
+	UsedTPM      int64      `json:"used_tpm,omitempty"`
+	RemainingRPM int64      `json:"remaining_rpm,omitempty"`
+	RemainingTPM int64      `json:"remaining_tpm,omitempty"`
+	ResetAt      *time.Time `json:"reset_at,omitempty"`
+	ResetsAt     *time.Time `json:"resets_at,omitempty"`
 }
 
 type callerKeyCredits struct {
@@ -184,6 +186,11 @@ func (s *Server) getCallerKeyHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	info.RateLimits.RPM, info.RateLimits.TPM = ratelimitplugin.LimitsOfKey(s.cfg.RateLimiting, orgLimits, key)
+	if info.RateLimits.RPM > 0 || info.RateLimits.TPM > 0 {
+		reset := time.Now().UTC().Add(time.Minute)
+		info.RateLimits.ResetAt = &reset
+		info.RateLimits.ResetsAt = &reset
+	}
 	if s.rateLimiter != nil && id.OrgID != "" {
 		if snap, err := s.rateLimiter.UsageSnapshot(r.Context(), id.OrgID); err == nil {
 			for _, identifier := range []string{key.ID, key.Name, key.KeyPrefix} {
