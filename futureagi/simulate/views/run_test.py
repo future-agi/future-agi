@@ -7,7 +7,7 @@ import re
 import time
 import traceback
 import uuid
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from contextlib import ExitStack, contextmanager, suppress
 from dataclasses import dataclass
 from datetime import timedelta
@@ -7295,7 +7295,7 @@ class RunTestExecutionsView(APIView):
             )
 
 
-def _export_scenario_names(call_executions: list[Any]) -> dict[str, str]:
+def _export_scenario_names(call_executions: Sequence[Any]) -> dict[str, str]:
     """Resolve per-call scenario names for CSV export without querying non-ORM stand-ins."""
     real_calls = [call for call in call_executions if isinstance(call, CallExecution)]
     if not real_calls:
@@ -7442,8 +7442,8 @@ class CSVExportView(APIView):
 
             # Stable creation-time ordering so eval-only reruns that advance
             # updated_at do not omit or duplicate calls across paginated reads.
-            call_executions = list(call_executions.order_by("-created_at", "-id"))
-            scenario_names = _export_scenario_names(call_executions)
+            ordered_calls = list(call_executions.order_by("-created_at", "-id"))
+            scenario_names = _export_scenario_names(ordered_calls)
 
             run_test_for_evals = (
                 run_test if export_type == "runtest" else test_execution.run_test
@@ -7464,7 +7464,7 @@ class CSVExportView(APIView):
 
             # Get all unique evaluation names from eval_outputs to create dynamic columns
             eval_columns = set()
-            for call_execution in call_executions:
+            for call_execution in ordered_calls:
                 for eval_config_id, eval_data in iter_live_eval_outputs(
                     call_execution.eval_outputs, live_eval_config_ids
                 ):
@@ -7473,7 +7473,7 @@ class CSVExportView(APIView):
 
             # Get all unique tool output names from tool_outputs to create dynamic columns
             tool_columns = set()
-            for call_execution in call_executions:
+            for call_execution in ordered_calls:
                 if call_execution.tool_outputs:
                     for (
                         tool_eval_id,
@@ -7515,7 +7515,7 @@ class CSVExportView(APIView):
             writer.writerow([_escape_csv_cell(name) for name in fieldnames])
 
             # Write data rows
-            for call_execution in call_executions:
+            for call_execution in ordered_calls:
                 # Calculate duration
                 duration = None
                 duration = call_execution.duration_seconds
