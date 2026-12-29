@@ -46,6 +46,7 @@ async def start_experiment_workflow_async(
     Returns:
         The workflow ID
     """
+    from tfc.temporal.experiments.admission import clear_eval_stop_flags_async
     from tfc.temporal.experiments.workflows import (
         RunExperimentInput,
         RunExperimentWorkflow,
@@ -53,6 +54,7 @@ async def start_experiment_workflow_async(
 
     workflow_id = _get_experiment_workflow_id(experiment_id)
 
+    await clear_eval_stop_flags_async(experiment_id)
     handle = await start_workflow_async(
         workflow_class=RunExperimentWorkflow,
         workflow_input=RunExperimentInput(
@@ -85,6 +87,7 @@ def start_experiment_workflow(
     Returns:
         The workflow ID
     """
+    from model_hub.services.experiment_utils import clear_eval_stop_flags
     from tfc.temporal.experiments.workflows import (
         RunExperimentInput,
         RunExperimentWorkflow,
@@ -92,6 +95,7 @@ def start_experiment_workflow(
 
     workflow_id = _get_experiment_workflow_id(experiment_id)
 
+    clear_eval_stop_flags(experiment_id)
     handle = start_workflow_sync(
         workflow_class=RunExperimentWorkflow,
         workflow_input=RunExperimentInput(
@@ -245,6 +249,11 @@ async def _start_admitted_v2_workflow_async(
             await asyncio.wait_for(confirm_live(), timeout=15)
         return str(admitted_id)
 
+    from tfc.temporal.experiments.admission import clear_eval_stop_flags_async
+
+    # Every evaluation, not only the selected ones: a selective run also scores
+    # the evaluations that depend on an output it produces again.
+    await clear_eval_stop_flags_async(experiment_id)
     handle = await start_workflow_async(
         workflow_class=RunExperimentV2Workflow,
         workflow_input=RunExperimentInput(
@@ -334,6 +343,10 @@ def start_experiment_v2_workflow(
             )
         )
 
+    from model_hub.services.experiment_utils import clear_eval_stop_flags
+
+    # Every evaluation, as in _start_admitted_v2_workflow_async.
+    clear_eval_stop_flags(experiment_id)
     handle = start_workflow_sync(
         workflow_class=RunExperimentV2Workflow,
         workflow_input=RunExperimentInput(
@@ -564,6 +577,7 @@ async def _admit_subset_workflow_async(
     from temporalio.exceptions import WorkflowAlreadyStartedError
     from temporalio.service import RPCError, RPCStatusCode
 
+    from tfc.temporal.experiments.admission import clear_eval_stop_flags_async
     from tfc.temporal.experiments.workflows import RerunCellsV2Workflow
 
     contexts = workflow_input.native_runs
@@ -602,6 +616,11 @@ async def _admit_subset_workflow_async(
     async def admit():
         if await live_match():
             return workflow_id
+        # Only a new start reaches this line: a retry that finds its live
+        # workflow keeps a Stop pressed after that workflow started.
+        await clear_eval_stop_flags_async(
+            workflow_input.experiment_id, workflow_input.eval_template_ids
+        )
         remote = await get_client()
         try:
             await remote.start_workflow(
@@ -690,8 +709,11 @@ async def start_rerun_cells_v2_workflow_async(
             workflow_input, admission_id or "", task_queue
         )
 
+    from tfc.temporal.experiments.admission import clear_eval_stop_flags_async
+
     workflow_id = f"rerun-experiment-cells-{experiment_id}-{_uuid.uuid4()}"
 
+    await clear_eval_stop_flags_async(experiment_id, workflow_input.eval_template_ids)
     handle = await start_workflow_async(
         workflow_class=RerunCellsV2Workflow,
         workflow_input=workflow_input,
@@ -768,8 +790,11 @@ def start_rerun_cells_v2_workflow(
             )
         )
 
+    from model_hub.services.experiment_utils import clear_eval_stop_flags
+
     workflow_id = f"rerun-experiment-cells-{experiment_id}-{_uuid.uuid4()}"
 
+    clear_eval_stop_flags(experiment_id, workflow_input.eval_template_ids)
     handle = start_workflow_sync(
         workflow_class=RerunCellsV2Workflow,
         workflow_input=workflow_input,
