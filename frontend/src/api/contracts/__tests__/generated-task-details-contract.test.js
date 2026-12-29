@@ -47,6 +47,9 @@ const payload = (samplingPolicy) => ({
     last_run: null,
     run_type: "historical",
     row_type: "spans",
+    run_condition: null,
+    webhook_configured: false,
+    webhook_condition: null,
   },
 });
 

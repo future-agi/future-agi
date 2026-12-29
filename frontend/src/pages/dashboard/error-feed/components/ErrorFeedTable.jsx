@@ -32,6 +32,7 @@ import {
   useIssueEpochs,
 } from "src/api/errorFeed/epochFromIssue";
 import EpochIssueIcon from "../epoch/EpochIssueIcon";
+import { errorTypeLabel } from "../errorTypeLabel";
 import { FEED_PAGE_STATE } from "../feedPageState";
 import { SCAN_EMPTY_KIND } from "src/api/errorFeed/scanStatus";
 import { selectHasAttributeFilters, useErrorFeedStore } from "../store";
@@ -60,15 +61,7 @@ const humanizeTime = (iso) => {
 };
 
 function ErrorTypeTag({ type }) {
-  const shortType = type
-    .replace(/Error$/, "")
-    // Only split camelCase boundaries (lowercase→uppercase). The old
-    // `/([A-Z])/g` inserted a space before every capital, which is a no-op
-    // on already-spaced strings like "Tool Selection Errors" (HTML collapses
-    // the doubled space) but visibly breaks acronyms with no existing space,
-    // e.g. "KB Groundedness" -> "K B Groundedness".
-    .replace(/([a-z])([A-Z])/g, "$1 $2")
-    .trim();
+  const shortType = errorTypeLabel(type);
   return (
     <Tooltip arrow title={`Error type: ${shortType}`}>
       <Typography
@@ -619,6 +612,9 @@ export default function ErrorFeedTable({
       (!scanEmptyState || scanEmptyState.kind === SCAN_EMPTY_KIND.CLEAN));
 
   const rows = useMemo(() => rowsProp ?? [], [rowsProp]);
+  const selectedOnPage = rows.filter((r) =>
+    selected?.includes(r.cluster_id),
+  ).length;
   const allVoiceRows = useMemo(
     () => rows.length > 0 && rows.every((r) => r.modality === "voice"),
     [rows],
@@ -684,9 +680,9 @@ export default function ErrorFeedTable({
                   <Checkbox
                     size="small"
                     indeterminate={
-                      selected.length > 0 && selected.length < rows.length
+                      selectedOnPage > 0 && selectedOnPage < rows.length
                     }
-                    checked={rows.length > 0 && selected.length === rows.length}
+                    checked={rows.length > 0 && selectedOnPage === rows.length}
                     onChange={(e) =>
                       onSelectAll(
                         e.target.checked,
@@ -955,8 +951,7 @@ export default function ErrorFeedTable({
                     <TableCell>
                       <ErrorTrendSparkline
                         data={row.trends}
-                        days={7}
-                        totalEvents={row.trace_count}
+                        total={row.events_7d}
                       />
                     </TableCell>
 

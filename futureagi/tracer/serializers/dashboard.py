@@ -36,6 +36,8 @@ from tracer.services.clickhouse.v2.property_catalog.codec import (
     MAX_IDENTITY_COMPONENT_BYTES,
     validate_text,
 )
+from tracer.services.topics.dashboard_widget import CHART_TYPE as TOPICS_CHART_TYPE
+from tracer.services.topics.dashboard_widget import SOURCE as TOPICS_SOURCE
 from tracer.utils.property_registry import (
     normalize_custom_attribute_source,
     parse_property_registry_id,
@@ -81,6 +83,9 @@ DASHBOARD_QUERY_MODES = ("time_series", "distribution")
 DISTRIBUTION_CHART_NEEDS_QUERY = (
     "chart_type distribution needs a query_config with query_mode distribution."
 )
+TOPICS_CHART_NEEDS_QUERY = (
+    'chart_type topics needs a query_config with source "topics".'
+)
 DASHBOARD_CHART_TYPES = (
     "line",
     "stacked_line",
@@ -92,7 +97,21 @@ DASHBOARD_CHART_TYPES = (
     "table",
     "metric",
     "distribution",
+    TOPICS_CHART_TYPE,
 )
+
+
+def chart_query_mismatch(chart_config, query_config) -> str | None:
+    chart = chart_config if isinstance(chart_config, dict) else {}
+    query = query_config if isinstance(query_config, dict) else {}
+    chart_type = chart.get("chart_type")
+    if chart_type == "distribution" and query.get("query_mode") != "distribution":
+        return DISTRIBUTION_CHART_NEEDS_QUERY
+    if chart_type == TOPICS_CHART_TYPE and query.get("source") != TOPICS_SOURCE:
+        return TOPICS_CHART_NEEDS_QUERY
+    return None
+
+
 DASHBOARD_TIME_RANGE_PRESETS = (
     "30m",
     "6h",
@@ -437,8 +456,9 @@ class DashboardWidgetSerializer(serializers.ModelSerializer):
                 "help_text": (
                     "Chart presentation. chart_type must be one of line, "
                     "stacked_line, column, stacked_column, bar, stacked_bar, pie, "
-                    "table, metric, or distribution (a score histogram for a "
-                    "query_config with query_mode distribution)."
+                    "table, metric, distribution (a score histogram for a "
+                    "query_config with query_mode distribution), or topics (for a "
+                    "query_config with source topics)."
                 ),
             },
         }
@@ -447,6 +467,12 @@ class DashboardWidgetSerializer(serializers.ModelSerializer):
         data = super().to_representation(instance)
         if "query_config" in data:
             data["query_config"] = stored_dashboard_query_for_read(data["query_config"])
+        shown = self.context.get("sql_widgets") or {}
+        if str(instance.id) not in shown:
+            from tracer.sql_workbench.service import live_sql_widget_presentation
+
+            shown = live_sql_widget_presentation([instance])
+        data["name"], data["chart_config"] = shown[str(instance.id)]
         return data
 
     def validate_width(self, value):
@@ -479,9 +505,8 @@ class DashboardWidgetSerializer(serializers.ModelSerializer):
 
     def validate(self, attrs):
         attrs = super().validate(attrs)
-        # A distribution chart draws the histogram a distribution query
-        # returns; with any other query the card would draw a line of
-        # averages. A partial update is checked against the stored side.
+        # Distribution and topics charts require their matching query shapes.
+        # A partial update is checked against the stored side.
         if "chart_config" not in attrs and "query_config" not in attrs:
             return attrs
         instance = self.instance
@@ -491,16 +516,9 @@ class DashboardWidgetSerializer(serializers.ModelSerializer):
         query_config = attrs.get(
             "query_config", getattr(instance, "query_config", None)
         )
-        chart_type = (
-            chart_config.get("chart_type") if isinstance(chart_config, dict) else None
-        )
-        query_mode = (
-            query_config.get("query_mode") if isinstance(query_config, dict) else None
-        )
-        if chart_type == "distribution" and query_mode != "distribution":
-            raise serializers.ValidationError(
-                {"chart_config": DISTRIBUTION_CHART_NEEDS_QUERY}
-            )
+        message = chart_query_mismatch(chart_config, query_config)
+        if message is not None:
+            raise serializers.ValidationError({"chart_config": message})
         return attrs
 
 
@@ -563,8 +581,16 @@ class DashboardDetailSerializer(serializers.ModelSerializer):
         ]
 
     def get_widgets(self, obj):
-        widgets = obj.widgets.filter(deleted=False).order_by("position", "created_at")
-        return DashboardWidgetSerializer(widgets, many=True).data
+        from tracer.sql_workbench.service import live_sql_widget_presentation
+
+        widgets = list(
+            obj.widgets.filter(deleted=False).order_by("position", "created_at")
+        )
+        context = {
+            **self.context,
+            "sql_widgets": live_sql_widget_presentation(widgets),
+        }
+        return DashboardWidgetSerializer(widgets, many=True, context=context).data
 
 
 class DashboardCreateUpdateSerializer(serializers.ModelSerializer):
@@ -936,10 +962,12 @@ class DashboardQueryMetricResultSerializer(serializers.Serializer):
     derived_context = DerivedMetricDashboardContextSerializer(
         read_only=True, required=False
     )
-    # Absent only on a payload an older build wrote to the exact-snapshot
-    # cache; every response this build formats carries both.
+    # The formatters set series_total and series_truncated (absent only on a
+    # snapshot an older build cached); _execute_ch_query_config sets
+    # series_shown on every metric that has series_total, cache hits included.
     series_total = serializers.IntegerField(min_value=0, required=False)
     series_truncated = serializers.BooleanField(required=False)
+    series_shown = serializers.IntegerField(min_value=0, required=False)
     # Distribution only: rows from the same filters that carry no numeric score.
     unscored_count = serializers.IntegerField(min_value=0, required=False)
     query_complete = serializers.BooleanField(required=False)
@@ -1243,6 +1271,8 @@ class DashboardMetricsCatalogQuerySerializer(StrictInputSerializer):
         allow_blank=True,
         default="",
     )
+    # Cursor mode only: serve only sources DASHBOARD_METRIC_SOURCES accepts.
+    dashboard_query = serializers.BooleanField(required=False, default=False)
     source = serializers.ChoiceField(
         choices=("", *PROPERTY_CATALOG_METRIC_SOURCES),
         required=False,
@@ -1662,18 +1692,11 @@ class DashboardWidgetExportSerializer(StrictInputSerializer):
 
     def validate(self, attrs):
         attrs = super().validate(attrs)
-        chart_config = attrs.get("chart_config") or {}
-        query_config = attrs.get("query_config") or {}
-        chart_type = (
-            chart_config.get("chart_type") if isinstance(chart_config, dict) else None
+        message = chart_query_mismatch(
+            attrs.get("chart_config"), attrs.get("query_config")
         )
-        query_mode = (
-            query_config.get("query_mode") if isinstance(query_config, dict) else None
-        )
-        if chart_type == "distribution" and query_mode != "distribution":
-            raise serializers.ValidationError(
-                {"chart_config": DISTRIBUTION_CHART_NEEDS_QUERY}
-            )
+        if message is not None:
+            raise serializers.ValidationError({"chart_config": message})
         return attrs
 
 

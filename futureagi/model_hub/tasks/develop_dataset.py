@@ -16,6 +16,11 @@ from agentic_eval.core_evals.fi_utils.token_count_helper import (
     cost_is_unknown,
     usage_cost,
 )
+from evaluations.usage_step import (
+    activity_event_id,
+    scheduled_activity,
+    usage_event_id_kwargs,
+)
 from model_hub.utils.compare_cleanup import (
     sweep_local_compare_root,
     sweep_remote_compare_prefixes,
@@ -726,6 +731,13 @@ def create_synthetic_dataset(
                                 **cost_flag,
                                 **llm_usage_properties(agent),
                             },
+                            **usage_event_id_kwargs(
+                                activity_event_id(
+                                    scheduled_activity(),
+                                    "synthetic_dataset",
+                                    dataset.id,
+                                )
+                            ),
                         )
                     )
             except Exception:

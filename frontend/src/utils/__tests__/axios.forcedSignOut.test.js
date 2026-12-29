@@ -83,4 +83,38 @@ describe("axios 401 forced sign-out", () => {
     expect(jwtMocks.setIsRefreshing).not.toHaveBeenCalled();
     expect(jwtMocks.refreshTokenRequest).not.toHaveBeenCalled();
   });
+
+  it.each([
+    ["with nothing to refresh it", false],
+    ["with a refused refresh", true],
+  ])(
+    "ends a dead session %s without leaving the sign-in unlock page",
+    async (_label, canRefresh) => {
+      jwtMocks.getRememberMe.mockReturnValue(canRefresh);
+      jwtMocks.hasRefreshCredential.mockReturnValue(canRefresh);
+      jwtMocks.refreshTokenRequest.mockRejectedValue({
+        response: { status: 401, data: { detail: "Invalid token." } },
+        statusCode: 401,
+      });
+      const page =
+        "https://app.example.com/auth/jwt/unlock-account?token=synthetic";
+      window.location.href = page;
+      window.location.pathname = "/auth/jwt/unlock-account";
+
+      const rejectedHandler = axiosInstance.interceptors.response.handlers.find(
+        (h) => typeof h?.rejected === "function",
+      ).rejected;
+
+      await expect(
+        rejectedHandler({
+          config: { url: "/accounts/user-info/", headers: {} },
+          response: { status: 401, data: { detail: "Token expired" } },
+        }),
+      ).rejects.toBeDefined();
+
+      expect(jwtMocks.setSession).toHaveBeenCalledWith(null);
+      expect(jwtMocks.clearTokens).toHaveBeenCalledTimes(1);
+      expect(window.location.href).toBe(page);
+    },
+  );
 });

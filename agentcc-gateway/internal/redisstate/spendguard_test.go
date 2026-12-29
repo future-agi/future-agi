@@ -554,3 +554,55 @@ func TestSpendGuardTotalSpendPauseWithoutExternalRedis(t *testing.T) {
 		t.Fatalf("exists calls on managed_spend pause = %v, want single short-circuit check", hook.existsCalls)
 	}
 }
+
+// Where EE writes its pauses to another Redis, the store asks for them there
+// and not in its own; a failure there refuses the request but leaves the
+// circuit breaker of the store's Redis alone.
+func TestSpendGuardAsksForTheSpendPauseElsewhere(t *testing.T) {
+	const org = "org-1"
+	hook := &spendGuardFakeRedisHook{existingKeys: map[string]bool{"pause:" + org + ":managed_spend": true}}
+	rdb := redis.NewClient(&redis.Options{Addr: "127.0.0.1:1", MaxRetries: -1})
+	rdb.AddHook(hook)
+	t.Cleanup(func() { _ = rdb.Close() })
+	const threshold = 3
+	client := &Client{rdb: rdb, breaker: newCircuitBreaker(threshold, time.Minute)}
+
+	var paused bool
+	var failure error
+	s := NewSpendGuardStore(client, "")
+	s.ReadSpendPauseWith(func(ctx context.Context, asked string) (bool, error) {
+		if asked != org || ctx.Err() != nil {
+			t.Errorf("asked for %q, context %v", asked, ctx.Err())
+		}
+		return paused, failure
+	})
+	admit := func() (SpendGuardVerdict, error) {
+		left, leave := context.WithCancel(bg) // the caller's connection is gone
+		leave()
+		return s.Admit(left, SpendGuardAdmission{Org: org, HoldID: "hold-1", EstimateMicros: 100, Now: sgT0})
+	}
+
+	if v, err := admit(); err != nil || v.Outcome != SpendGuardAdmitted {
+		t.Fatalf("not paused: %+v, %v, want admitted", v, err)
+	}
+	paused = true
+	if v, err := admit(); err != nil || v.Outcome != SpendGuardBudgetPaused {
+		t.Fatalf("paused: %+v, %v, want paused_budget", v, err)
+	}
+	failure = errors.New("connection refused")
+	for range threshold + 1 {
+		if v, err := admit(); !errors.Is(err, billing.ErrUnavailable) {
+			t.Fatalf("pause not read: %+v, %v, want ErrUnavailable", v, err)
+		}
+	}
+	if !client.Available() {
+		t.Fatal("the failures opened the circuit breaker of the store's own Redis")
+	}
+	paused, failure = false, nil
+	if v, err := admit(); err != nil || v.Outcome != SpendGuardAdmitted {
+		t.Fatalf("after the outage: %+v, %v, want admitted", v, err)
+	}
+	if len(hook.existsCalls) != 0 {
+		t.Fatalf("the store looked for a pause in its own Redis: %v", hook.existsCalls)
+	}
+}

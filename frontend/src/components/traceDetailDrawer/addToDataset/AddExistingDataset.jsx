@@ -446,25 +446,29 @@ const AddExistingDataset = ({
         size="small"
       />
 
-      {/* Mapping Section */}
-      <Typography
-        variant="body2"
-        fontWeight={500}
-        mt={2}
-        mb={1}
-        color={theme.palette.text.primary}
-      >
-        Map to column
-      </Typography>
+      {/* Mapping Section: one line until there is a dataset to map to */}
+      {selectedDataset && (
+        <Typography
+          variant="body2"
+          fontWeight={500}
+          mt={2}
+          mb={1}
+          color={theme.palette.text.primary}
+        >
+          Map to column
+        </Typography>
+      )}
 
       <Box
         sx={{
-          border: `1px solid ${theme.palette.divider}`,
-          borderRadius: "8px",
-          px: 1,
-          py: 2,
           height: "100%",
           overflowY: "auto",
+          ...(selectedDataset && {
+            border: `1px solid ${theme.palette.divider}`,
+            borderRadius: "8px",
+            px: 1,
+            py: 2,
+          }),
         }}
       >
         {selectedDataset ? (
@@ -685,18 +689,13 @@ const AddExistingDataset = ({
             ))
           )
         ) : (
-          <Box
-            sx={{
-              height: "100%",
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "center",
-            }}
+          <Typography
+            variant="body2"
+            mt={1}
+            color={theme.palette.text.secondary}
           >
-            <Typography variant="body2" color={theme.palette.text.secondary}>
-              Choose a dataset to perform column mapping
-            </Typography>
-          </Box>
+            Choose a dataset, then match its columns.
+          </Typography>
         )}
       </Box>
 

@@ -135,6 +135,24 @@ describe("Agents list with the Studio bridge", () => {
     expect(screen.queryByTestId("source-status-local")).not.toBeInTheDocument();
   });
 
+  it("says that this Omega cannot share its agents, and leads to Studio", async () => {
+    renderAgents(<AgentsListPage />, {
+      local: failingLocal(LOCAL_PROBLEM.notShared),
+    });
+    const status = await screen.findByTestId("source-status-local");
+    expect(status).toHaveTextContent(
+      "This Omega version does not share its agents with this page yet. They are shown in Studio.",
+    );
+    expect(
+      within(status).getByRole("link", { name: "Open Studio" }),
+    ).toHaveAttribute("href", "/dashboard/studio");
+    // Asking again takes as long and ends the same.
+    expect(
+      within(status).queryByRole("button", { name: "Retry local agents" }),
+    ).toBeNull();
+    expect(screen.getAllByTestId("agent-row")).toHaveLength(2);
+  });
+
   it("says it couldn't read local agents, with Retry", async () => {
     const user = userEvent.setup();
     const list = vi
@@ -162,7 +180,9 @@ describe("Agents list with the Studio bridge", () => {
     renderAgents(<AgentsListPage />, { local });
     const status = await screen.findByTestId("source-status-local");
     expect(
-      within(status).getByText("Connect an Omega server to see local agents"),
+      within(status).getByText(
+        "The agents of an Omega server on your computer are shown in Studio",
+      ),
     ).toBeInTheDocument();
     expect(bridgeFrames()).toHaveLength(0);
   });
@@ -216,6 +236,20 @@ describe("Local agent record through the Studio bridge", () => {
         { exact: false },
       ),
     ).toBeInTheDocument();
+  });
+
+  it("leads to Studio when this Omega cannot share its agents", async () => {
+    renderAgents(<AgentRecordPage />, {
+      local: failingLocal(LOCAL_PROBLEM.notShared),
+      route: localRoute(nightlyReport),
+    });
+    expect(
+      await screen.findByText(/does not share its agents with this page yet/),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Open Studio" })).toHaveAttribute(
+      "href",
+      "/dashboard/studio",
+    );
   });
 
   it.each([

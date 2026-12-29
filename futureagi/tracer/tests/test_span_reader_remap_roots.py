@@ -338,6 +338,46 @@ def test_session_root_ids_read_the_same_roots_and_stop_at_the_limit(world):
         )
         assert len(capped) == 2
         assert {root.trace_id for root in capped} < {t["plain"], t["plain2"], t["late"]}
+        # Every root: the ones the content read has, in its order.
+        every = reader.root_ids_by_session_ids(
+            asked, project_id=project, limit=100, every=True
+        )
+        assert [(r.trace_session_id, r.trace_id, r.id) for r in every] == [
+            (r.trace_session_id, r.trace_id, r.id) for r in expected
+        ]
+
+
+@pytest.mark.integration
+def test_the_earliest_start_of_traces_and_sessions(world):
+    """A list that looks from there on holds all of them: a session's traces
+    under any id of its group count, another project's never do."""
+    from tracer.services.clickhouse.v2 import get_reader
+
+    t, project = world["t"], world["project"]
+    s_old, s_new = world["s"]
+    client = _client()
+    early, foreign = _ids(2)
+    _root(client, project, early, session=s_old, start_time=START - timedelta(days=2))
+    _root(client, project, t["g"], start_time=START - timedelta(hours=3))
+
+    with get_reader() as reader:
+
+        def began(**ids):
+            return reader.earliest_start(project_id=project, **ids)
+
+        assert began(trace_ids=[t["plain"], t["late"]]) == START
+        assert began(trace_ids=[t["late"]]) == START + timedelta(days=3)
+        assert began(trace_ids=[t["plain"], t["g"]]) == START - timedelta(hours=3)
+        assert began(session_ids=[s_new]) == START - timedelta(days=2)
+        assert began(trace_ids=[t["late"]], session_ids=[world["clean"]]) == START
+        assert began(trace_ids=[t["other"], foreign]) is None
+        assert began() is None
+        # Where the project itself begins, to the hour.
+        first = START - timedelta(days=2)
+        assert reader.first_hour(project_id=project) == first.replace(
+            minute=0, second=0, microsecond=0
+        )
+        assert reader.first_hour(project_id=foreign) is None
 
 
 @pytest.mark.integration

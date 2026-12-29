@@ -7,7 +7,7 @@ other read runs on request. The sweep warms each (rows lens, default
 measure) once, skips a fresh copy, never keeps a partial or undrawn answer,
 and tries no read again within 5 minutes, kept or not. A warm's reads share
 one deadline. Most tests fake the cache (its timeouts on a clock the test
-moves) and the topics digest, so no database is needed; the last one reads
+moves) and the topics digest, so no database is needed; the last ones read
 the digest from real topics.
 """
 
@@ -19,7 +19,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from tracer.models.topics import Topic
+from tracer.models.topics import Topic, TopicEdit
 from tracer.services.topics import measures
 from tracer.services.topics.explore import hurt, hurt_snapshot
 from tracer.tests._topics import topic
@@ -241,6 +241,7 @@ def hurt_cache(monkeypatch):
             set=lambda key, value, timeout: stored.append(key),
         ),
     )
+    monkeypatch.setattr(hurt, "data_stamp", lambda project, lens: "stamp")
     return stored
 
 
@@ -758,3 +759,58 @@ def test_the_digest_reads_the_topics_with_no_scope_bound(observe_project, cache)
     # A merged topic names its target (topic_merged_needs_target).
     Topic.objects.filter(pk=refunds.pk).update(status="merged", merged_into=login)
     assert hurt_snapshot.topics_digest(observe_project, "want") != renamed
+
+
+def keep_real(p) -> str:
+    """Keeps a copy under the lens's real digest, with no scope bound."""
+    from tfc.middleware.workspace_context import clear_workspace_context
+
+    clear_workspace_context()
+    digest = hurt_snapshot.topics_digest(p, "want")
+    hurt_snapshot.store(
+        p,
+        row_lens="want",
+        measure_id="resolution_rate",
+        window=window(),
+        result=RESULT,
+        topics=digest,
+        computed_at=END,
+    )
+    assert look(p) is not None
+    return digest
+
+
+@pytest.mark.django_db
+def test_a_session_moved_by_hand_changes_the_digest(observe_project, cache):
+    topic(observe_project, "Refund status")
+    first = keep_real(observe_project)
+    # Another lens's edit leaves this lens's copy alone.
+    TopicEdit.no_workspace_objects.create(
+        project=observe_project, lens="short", op="move_session"
+    )
+    assert hurt_snapshot.topics_digest(observe_project, "want") == first
+    # A move writes an edit and no topic row.
+    TopicEdit.no_workspace_objects.create(
+        project=observe_project, lens="want", op="move_session"
+    )
+    assert hurt_snapshot.topics_digest(observe_project, "want") != first
+    assert look(observe_project) is None
+
+
+@pytest.mark.django_db
+def test_a_re_parent_changes_the_digest(observe_project, cache):
+    a = topic(observe_project, "Refund status")
+    b = topic(observe_project, "Refund delay")
+    first = keep_real(observe_project)
+    Topic.objects.filter(pk=b.pk).update(parent=a)
+    assert hurt_snapshot.topics_digest(observe_project, "want") != first
+    assert look(observe_project) is None
+
+
+@pytest.mark.django_db
+def test_sorting_alone_keeps_the_copy(observe_project, cache):
+    a = topic(observe_project, "Refund status")
+    first = keep_real(observe_project)
+    Topic.objects.filter(pk=a.pk).update(position=5, sort_progress={"x": 1})
+    assert hurt_snapshot.topics_digest(observe_project, "want") == first
+    assert look(observe_project) is not None

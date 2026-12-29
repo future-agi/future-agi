@@ -41,14 +41,16 @@ const (
 // pendingUsage captures a deduplicated request's billing inputs at accept
 // time. It rides with the request's rows to the drain.
 type pendingUsage struct {
-	kind       usageKind
-	orgID      string
-	traceCount int
-	spanCount  int
-	rawBytes   int64
-	dedupKey   string
-	report     trajectory.UsageReport
-	acceptedAt time.Time
+	kind  usageKind
+	orgID string
+	// workspaceID is the workspace of the key that sent the request.
+	workspaceID string
+	traceCount  int
+	spanCount   int
+	rawBytes    int64
+	dedupKey    string
+	report      trajectory.UsageReport
+	acceptedAt  time.Time
 	// modeUnknown: the billing mode could not be read; billed raw.
 	modeUnknown bool
 	// items are the keys and seen-store commit records of the request's
@@ -97,14 +99,15 @@ func (s *Server) buildPendingUsage(ctx context.Context, traces ptrace.Traces, re
 	rawBytes := int64((&ptrace.ProtoMarshaler{}).TracesSize(traces))
 	report.RawBytes = rawBytes
 	return &pendingUsage{
-		kind:       usageDeferred,
-		orgID:      result.OrgID,
-		traceCount: len(ids),
-		spanCount:  traces.SpanCount(),
-		rawBytes:   rawBytes,
-		dedupKey:   dedupKey,
-		report:     report,
-		acceptedAt: time.Now().UTC(),
+		kind:        usageDeferred,
+		orgID:       result.OrgID,
+		workspaceID: result.WorkspaceID,
+		traceCount:  len(ids),
+		spanCount:   traces.SpanCount(),
+		rawBytes:    rawBytes,
+		dedupKey:    dedupKey,
+		report:      report,
+		acceptedAt:  time.Now().UTC(),
 	}
 }
 
@@ -202,8 +205,27 @@ func (s *Server) emitRequestUsage(ctx context.Context, traces ptrace.Traces, rep
 		return
 	}
 	if u.kind == usageRequestTime {
-		s.usage.EmitIngestion(u.orgID, u.traceCount, u.spanCount, u.rawBytes, u.dedupKey)
+		s.emitIngestion(u, nil)
 	}
+}
+
+// emitIngestion emits the request's event with its workspace, claimed when
+// claim is set. An emitter that cannot name a workspace gets the event without.
+func (s *Server) emitIngestion(u *pendingUsage, claim *auth.BilledClaim) {
+	if we, ok := s.usage.(WorkspaceUsageEmitter); ok {
+		owner := auth.UsageOwner{OrgID: u.orgID, WorkspaceID: u.workspaceID}
+		if claim != nil {
+			we.EmitIngestionClaimedFor(owner, u.traceCount, u.spanCount, u.rawBytes, u.dedupKey, claim)
+			return
+		}
+		we.EmitIngestionFor(owner, u.traceCount, u.spanCount, u.rawBytes, u.dedupKey)
+		return
+	}
+	if ce, ok := s.usage.(ClaimingUsageEmitter); ok && claim != nil {
+		ce.EmitIngestionClaimed(u.orgID, u.traceCount, u.spanCount, u.rawBytes, u.dedupKey, claim)
+		return
+	}
+	s.usage.EmitIngestion(u.orgID, u.traceCount, u.spanCount, u.rawBytes, u.dedupKey)
 }
 
 // emitUsageWithReport emits dev's legacy EmitIngestion for a request none of
@@ -221,13 +243,7 @@ func (s *Server) emitUsageWithReport(ctx context.Context, traces ptrace.Traces, 
 	if u == nil {
 		return
 	}
-	if claim := s.devPathClaim(traces, u.dedupKey); claim != nil {
-		if ce, ok := s.usage.(ClaimingUsageEmitter); ok {
-			ce.EmitIngestionClaimed(u.orgID, u.traceCount, u.spanCount, u.rawBytes, u.dedupKey, claim)
-			return
-		}
-	}
-	s.usage.EmitIngestion(u.orgID, u.traceCount, u.spanCount, u.rawBytes, u.dedupKey)
+	s.emitIngestion(u, s.devPathClaim(traces, u.dedupKey))
 }
 
 // devPathClaim returns the billed claim for a request that was not
@@ -297,6 +313,7 @@ func storageProperties(u *pendingUsage, fallback, billDeduped, forceRaw bool) au
 		ItemMetaBytes:     report.ItemMetaBytes,
 		PromotedCopyBytes: report.PromotedCopyBytes,
 		ProjectIDs:        append([]string{}, report.ProjectIDs...),
+		WorkspaceID:       u.workspaceID,
 	}
 }
 

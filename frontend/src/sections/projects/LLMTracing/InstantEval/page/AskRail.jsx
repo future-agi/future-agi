@@ -1,5 +1,5 @@
 import ChangeTemplate from "src/sections/insights-hub/ChangeTemplate";
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import PropTypes from "prop-types";
 import {
   Box,
@@ -19,14 +19,16 @@ import Iconify from "src/components/iconify";
 import StatusBadge from "src/components/status-badge";
 import { unitWord } from "src/sections/projects/observePopulation";
 import { useInsightsHub } from "src/sections/insights-hub/hubContext";
+import { hasPassRule } from "src/sections/topics/explore/track/problemAnswer";
 import { isLiveRun, useInstantEvalHistory } from "../useInstantEval";
 import { formatAgo } from "../instantEvalUnits";
 import AskLiveGroup from "./AskLiveGroup";
 import { SplitBar } from "./AskSplitBar";
-import { dayGroup, hubCardMeta } from "./askFormat";
+import { dayGroup, hintWhenCut, hubCardMeta } from "./askFormat";
 import { sourceViewTitle } from "./askLinks";
 import { displayQuestions, isNotFound } from "./useAskRun";
 import { savedAnswerCount, topAnswer } from "./askFilter";
+import { withUnwanted } from "./viz/askAnswers";
 
 const ASK_RAIL_WIDTH = 320;
 const SEARCH_DEBOUNCE_MS = 250;
@@ -41,6 +43,9 @@ const PREVIEW_HISTORY = {
 
 // The open run's page states that are still being answered.
 const PAGE_LIVE = new Set(["running", "preparing", "pausing"]);
+// Runs that ended, or wait, with rows still unanswered: their cards say how
+// many were answered, never the size asked for alone.
+const UNFINISHED = new Set(["stalled", "paused", "cancelled"]);
 // The server calls a run stalled after this long without progress once no
 // workflow drains it. History asks no workflow, so a live run quiet for
 // longer only says it hasn't moved; its page says where it stands.
@@ -49,14 +54,17 @@ const NOW_TICK_MS = 15_000;
 
 /**
  * Where a run stands on its card: "live" (being answered), "stalled"
- * (stopped before finishing), "quiet" (live, but nothing has moved for
- * longer than the stall bound) or null. The open run's from its page.
+ * (interrupted before finishing), "paused", "cancelled" (stopped by
+ * somebody), "quiet" (live, but nothing has moved for longer than the stall
+ * bound) or null. The open run's from its page.
  */
 function cardState(listed, progress, now) {
   const page = progress?.status;
-  if (page && page !== "loading" && page !== "error")
-    return PAGE_LIVE.has(page) ? "live" : page === "stalled" ? "stalled" : null;
-  if (listed.status === "stalled") return "stalled";
+  if (page && page !== "loading" && page !== "error") {
+    if (PAGE_LIVE.has(page)) return "live";
+    return UNFINISHED.has(page) ? page : null;
+  }
+  if (UNFINISHED.has(listed.status)) return listed.status;
   if (!isLiveRun(listed)) return null;
   const moved = Date.parse(listed.lastActivityAt || "");
   return Number.isFinite(moved) && now - moved > QUIET_AFTER_MS
@@ -74,6 +82,12 @@ const STATE_MARKS = {
     role: "warning",
     label: "Interrupted",
     title: "Interrupted before finishing",
+  },
+  paused: { status: "paused", label: "Paused", title: "Paused, not finished" },
+  cancelled: {
+    status: "cancelled",
+    label: "Stopped",
+    title: "Stopped before finishing",
   },
   quiet: {
     status: "idle",
@@ -96,6 +110,11 @@ function useNow(ticking) {
   return now;
 }
 
+// A run that a topic's Create eval started, not somebody asking here.
+const isTopicEval = ({ items }) =>
+  items.length === 1 &&
+  Boolean(items[0].forTopic || hasPassRule(items[0].question));
+
 // One past run: its question, view, size, split and age.
 function RunCard({
   runItem: listed,
@@ -117,13 +136,22 @@ function RunCard({
         counts: progress.counts || listed.counts,
       }
     : listed;
+  // The answer the run's origin names as the one you want less of, for its
+  // first question, which History doesn't list. Its page says it, and the
+  // card keeps it once another run is opened.
+  const problem = useRef(null);
+  if (progress) problem.current = itemIndex ? null : progress.problem;
   // Inside the hub each question of a run has its own card (`itemIndex`).
   const perQuestion = itemIndex != null;
-  const item = runItem.items[itemIndex ?? 0];
+  const saved = runItem.items[itemIndex ?? 0];
+  const item =
+    inHub && problem.current ? withUnwanted(saved, problem.current) : saved;
   // As the run's header shows them: without the run's name in front.
-  const question = displayQuestions(
+  const fullQuestion = displayQuestions(
     runItem.items.map((entry) => entry.question),
   )[itemIndex ?? 0];
+  // A topic's eval goes by its short name: its question is a whole prompt.
+  const question = (isTopicEval(runItem) && item.name) || fullQuestion;
   const state = cardState(listed, progress, now);
   const mark = STATE_MARKS[state];
   const failed = runItem.status === "failed";
@@ -218,11 +246,11 @@ function RunCard({
     >
       <Typography
         variant="subtitle2"
-        title={
-          perQuestion
-            ? item?.question
-            : runItem.items.map((entry) => entry.question).join("\n")
-        }
+        // What the card doesn't show: the other questions, or the one asked
+        // where its short name stands.
+        {...(perQuestion || (asked === 1 && question === fullQuestion)
+          ? hintWhenCut(item?.question || "")
+          : { title: runItem.items.map((entry) => entry.question).join("\n") })}
         sx={{
           display: "-webkit-box",
           WebkitLineClamp: 2,
@@ -341,7 +369,8 @@ RunCard.propTypes = {
   selected: PropTypes.bool,
   onOpen: PropTypes.func.isRequired,
   onRecreate: PropTypes.func,
-  // The open run's own counts and state: {settled, total, counts, status}.
+  // The open run's own counts, state and the bad answer its origin names:
+  // {settled, total, counts, status, problem}.
   progress: PropTypes.object,
   now: PropTypes.number.isRequired,
   // Inside the hub: which of the run's questions this card shows.
@@ -384,22 +413,66 @@ export default function AskRail({
   });
   const history = previewed || fetched;
   const now = useNow(history.runs.some(isLiveRun));
+  // In the hub the runs that topics' evals started share one folded group
+  // after the questions people asked. A search shows what it finds in place.
+  const topicEvals = useMemo(
+    () => (inHub && !query ? history.runs.filter(isTopicEval) : []),
+    [inHub, query, history.runs],
+  );
+  // Folded until pressed, or while the open run is one of them.
+  const [unfolded, setUnfolded] = useState(null);
+  const topicEvalsOpen =
+    unfolded ?? topicEvals.some((runItem) => runItem.taskId === selectedId);
   const groups = useMemo(() => {
     const out = [];
     history.runs.forEach((runItem) => {
+      if (topicEvals.includes(runItem)) return;
       const name = dayGroup(runItem.createdAt);
       const last = out[out.length - 1];
       if (last?.name === name) last.runs.push(runItem);
       else out.push({ name, runs: [runItem] });
     });
     return out;
-  }, [history.runs]);
+  }, [history.runs, topicEvals]);
   // Inside the hub the questions answered live sit under "Always on", after
   // Today's runs and before older ones; first while none are listed.
   const listed = !history.isLoading && !history.isError && groups.length > 0;
   const liveAt = listed && groups[0].name === "Today" ? 1 : 0;
-  // One day's runs under its heading; inside the hub each question asked in
-  // one pass has its own card, opening the same run on that question.
+  // The runs of a group; inside the hub each question asked in one pass has
+  // its own card, opening the same run on that question.
+  const renderRuns = (runs) => (
+    <Stack spacing={1}>
+      {runs.flatMap((runItem) => {
+        const progress =
+          runItem.taskId === selectedId && openProgress?.taskId === selectedId
+            ? openProgress
+            : null;
+        const indexes =
+          inHub && runItem.items.length > 1
+            ? runItem.items.map((_, index) => index)
+            : [null];
+        return indexes.map((index) => {
+          const configId = runItem.items[index ?? 0]?.configId;
+          const onQuestion =
+            index == null ||
+            (selectedQuestion ? configId === selectedQuestion : index === 0);
+          return (
+            <RunCard
+              key={`${runItem.taskId}-${index ?? "run"}`}
+              runItem={runItem}
+              itemIndex={index}
+              selected={runItem.taskId === selectedId && onQuestion}
+              onOpen={onOpen}
+              onRecreate={onRecreate}
+              now={now}
+              progress={progress}
+            />
+          );
+        });
+      })}
+    </Stack>
+  );
+  // One day's runs under its heading.
   const renderGroup = (group) => (
     <Box key={group.name}>
       <Typography
@@ -415,36 +488,32 @@ export default function AskRail({
       >
         {group.name}
       </Typography>
-      <Stack spacing={1}>
-        {group.runs.flatMap((runItem) => {
-          const progress =
-            runItem.taskId === selectedId && openProgress?.taskId === selectedId
-              ? openProgress
-              : null;
-          const indexes =
-            inHub && runItem.items.length > 1
-              ? runItem.items.map((_, index) => index)
-              : [null];
-          return indexes.map((index) => {
-            const configId = runItem.items[index ?? 0]?.configId;
-            const onQuestion =
-              index == null ||
-              (selectedQuestion ? configId === selectedQuestion : index === 0);
-            return (
-              <RunCard
-                key={`${runItem.taskId}-${index ?? "run"}`}
-                runItem={runItem}
-                itemIndex={index}
-                selected={runItem.taskId === selectedId && onQuestion}
-                onOpen={onOpen}
-                onRecreate={onRecreate}
-                now={now}
-                progress={progress}
-              />
-            );
-          });
-        })}
-      </Stack>
+      {renderRuns(group.runs)}
+    </Box>
+  );
+  const topicEvalsGroup = topicEvals.length > 0 && (
+    <Box>
+      <Button
+        size="small"
+        color="inherit"
+        aria-expanded={topicEvalsOpen}
+        onClick={() => setUnfolded(!topicEvalsOpen)}
+        startIcon={
+          <Iconify
+            icon={
+              topicEvalsOpen
+                ? "solar:alt-arrow-down-linear"
+                : "solar:alt-arrow-right-linear"
+            }
+            width={14}
+          />
+        }
+        sx={{ color: "text.secondary", ml: -0.5, mb: 0.75 }}
+      >
+        Topic evals · {topicEvals.length}
+        {history.hasMore && "+"}
+      </Button>
+      {topicEvalsOpen && renderRuns(topicEvals)}
     </Box>
   );
 
@@ -592,9 +661,10 @@ export default function AskRail({
                 Retry
               </Link>
             </Typography>
-          ) : groups.length ? (
+          ) : groups.length || topicEvals.length ? (
             <>
               {groups.slice(liveAt).map(renderGroup)}
+              {topicEvalsGroup}
               {history.hasMore && (
                 <Button
                   size="small"
@@ -656,8 +726,8 @@ AskRail.propTypes = {
   onNew: PropTypes.func.isRequired,
   onOpen: PropTypes.func.isRequired,
   onRecreate: PropTypes.func,
-  // The open run's counts and state from its page: {taskId, settled, total,
-  // counts, status}.
+  // The open run's counts, state and the bad answer its origin names, from
+  // its page: {taskId, settled, total, counts, status, problem}.
   openProgress: PropTypes.object,
   // Shows the rail with nothing asked yet (the ?state=empty preview).
   empty: PropTypes.bool,

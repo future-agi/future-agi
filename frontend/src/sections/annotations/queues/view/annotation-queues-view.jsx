@@ -64,6 +64,20 @@ export default function AnnotationQueuesView() {
   const results = data?.results || [];
   const count = data?.count || 0;
 
+  useEffect(() => {
+    if (
+      typeof data?.current_page === "number" &&
+      data.current_page >= 1 &&
+      data.current_page - 1 !== filters.page
+    ) {
+      setFilters((prev) =>
+        prev.page === data.current_page - 1
+          ? prev
+          : { ...prev, page: data.current_page - 1 },
+      );
+    }
+  }, [data?.current_page, filters.page]);
+
   const [searchInput, setSearchInput] = useState("");
   const searchTimerRef = useRef(null);
 

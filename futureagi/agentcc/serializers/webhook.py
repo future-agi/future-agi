@@ -11,6 +11,7 @@ from agentcc.services.org_config_secrets import (
 from agentcc.services.secret_mask import MASKED_SECRET
 from agentcc.services.url_safety import (
     WEBHOOK_PRIVATE_URL_ERROR,
+    WEBHOOK_UNRESOLVABLE_URL_ERROR,
     ensure_public_http_url,
 )
 from agentcc.services.webhook_credential_access import (
@@ -32,6 +33,9 @@ from agentcc.services.webhook_headers import (
 from agentcc.validators import validate_safe_agentcc_name
 
 VALID_EVENTS = [e[0] for e in AgentccWebhook.EVENT_CHOICES]
+
+
+WEBHOOK_NAME_TAKEN = "A webhook with this name already exists."
 
 
 class AgentccWebhookSerializer(serializers.ModelSerializer):
@@ -63,6 +67,21 @@ class AgentccWebhookSerializer(serializers.ModelSerializer):
             "secret": {"write_only": True},
         }
 
+    def _refuse_taken_name(self, name):
+        webhook = self.instance if isinstance(self.instance, AgentccWebhook) else None
+        organization = (
+            webhook.organization if webhook else self.context.get("organization")
+        )
+        if organization is None:
+            return
+        taken = AgentccWebhook.no_workspace_objects.filter(
+            organization=organization, name=name, deleted=False
+        )
+        if webhook:
+            taken = taken.exclude(pk=webhook.pk)
+        if taken.exists():
+            raise serializers.ValidationError(WEBHOOK_NAME_TAKEN)
+
     def validate_events(self, value):
         if not isinstance(value, list):
             raise serializers.ValidationError("events must be a JSON array")
@@ -81,9 +100,11 @@ class AgentccWebhookSerializer(serializers.ModelSerializer):
 
     def validate_name(self, value):
         try:
-            return validate_safe_agentcc_name(value)
+            name = validate_safe_agentcc_name(value)
         except ValueError as exc:
             raise serializers.ValidationError(str(exc)) from exc
+        self._refuse_taken_name(name)
+        return name
 
     def to_representation(self, instance):
         data = super().to_representation(instance)
@@ -113,7 +134,11 @@ class AgentccWebhookSerializer(serializers.ModelSerializer):
         ):
             return self.instance.url
         try:
-            ensure_public_http_url(value, WEBHOOK_PRIVATE_URL_ERROR)
+            ensure_public_http_url(
+                value,
+                WEBHOOK_PRIVATE_URL_ERROR,
+                unresolvable_message=WEBHOOK_UNRESOLVABLE_URL_ERROR,
+            )
         except ValueError as exc:
             raise serializers.ValidationError(str(exc)) from exc
         return value

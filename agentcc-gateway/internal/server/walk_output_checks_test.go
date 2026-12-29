@@ -32,7 +32,7 @@ func TestWalkFinalResponsePreservesOutputOrFailsClosed(t *testing.T) {
 					rc.Flags.AnswerBlockers = models.AnswerReadByRules
 				}
 				w := httptest.NewRecorder()
-				(&Handlers{}).writeChatResponse(w, rc, false, nil)
+				(&Handlers{}).writeChatResponse(t.Context(), w, rc, false, nil)
 				if blocked && unreadable {
 					if w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), "answer_unavailable") {
 						t.Fatalf("unchecked output released: %d %s", w.Code, w.Body.String())
@@ -106,7 +106,7 @@ func TestWalkCaptureSupplementalOutputAndHeldSafety(t *testing.T) {
 		defer rc.Release()
 		rc.Response = resp
 		rc.Flags.AnswerBlockers = models.AnswerReadByRules
-		held := newHeldStream(httptest.NewRecorder())
+		held := newHeldStream(rc, httptest.NewRecorder(), new(heldMemory))
 		refuseUnreadHeldChat(rc, held, c)
 		if rc.Flags.AnswerUnavailable != bare {
 			t.Fatalf("held stream AnswerUnavailable = %v for %v, want %v", rc.Flags.AnswerUnavailable, fragments, bare)

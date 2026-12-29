@@ -1,4 +1,4 @@
-import { AGENT_TYPES } from "src/sections/agents/constants";
+import { AGENT_TYPES } from "src/api/agents/agentConstants";
 
 // Hosted-platform providers grouped by agent type — the roster only makes sense
 // once we know what kind of agent is being connected. Only the two live agent

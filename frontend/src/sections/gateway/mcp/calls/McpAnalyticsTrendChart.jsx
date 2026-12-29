@@ -7,6 +7,17 @@ import Chart from "react-apexcharts";
 import { chartAxisColors, seriesColorList } from "src/theme/data-colors";
 import SectionTitle from "../components/SectionTitle";
 
+const NICE_STEPS = [1, 2, 5, 10];
+
+function wholeNumberScale(peak) {
+  const roughStep = Math.max(1, peak / 4);
+  const magnitude = 10 ** Math.floor(Math.log10(roughStep));
+  const step =
+    magnitude * NICE_STEPS.find((nice) => nice * magnitude >= roughStep);
+  const tickAmount = Math.max(1, Math.ceil(peak / step));
+  return { max: step * tickAmount, tickAmount };
+}
+
 export default function McpAnalyticsTrendChart({ buckets = [] }) {
   const theme = useTheme();
 
@@ -22,13 +33,20 @@ export default function McpAnalyticsTrendChart({ buckets = [] }) {
       },
       {
         name: "Errors & blocks",
-        data: buckets.map(
-          (row) =>
-            (Number(row.errors) || 0) + (Number(row.guardrail_blocks) || 0),
+        data: buckets.map((row) =>
+          Math.max(
+            0,
+            (Number(row.total_calls) || 0) - (Number(row.success_calls) || 0),
+          ),
         ),
       },
     ],
     [buckets],
+  );
+
+  const scale = useMemo(
+    () => wholeNumberScale(Math.max(0, ...series.flatMap(({ data }) => data))),
+    [series],
   );
 
   const axis = useMemo(() => chartAxisColors(theme), [theme]);
@@ -62,8 +80,7 @@ export default function McpAnalyticsTrendChart({ buckets = [] }) {
       },
       yaxis: {
         min: 0,
-        forceNiceScale: true,
-        tickAmount: 4,
+        ...scale,
         labels: {
           style: { colors: axis.foreColor },
           formatter: (val) => Math.round(val).toLocaleString(),
@@ -80,7 +97,7 @@ export default function McpAnalyticsTrendChart({ buckets = [] }) {
         y: { formatter: (val) => `${Number(val).toLocaleString()} calls` },
       },
     }),
-    [theme, axis, labels],
+    [theme, axis, labels, scale],
   );
 
   return (
@@ -100,9 +117,8 @@ McpAnalyticsTrendChart.propTypes = {
   buckets: PropTypes.arrayOf(
     PropTypes.shape({
       label: PropTypes.string,
+      total_calls: PropTypes.number,
       success_calls: PropTypes.number,
-      errors: PropTypes.number,
-      guardrail_blocks: PropTypes.number,
     }),
   ),
 };

@@ -4,6 +4,7 @@ import uuid
 import structlog
 from django.core.exceptions import ValidationError
 from django.db import DatabaseError, models
+from django.utils import timezone
 from drf_yasg.utils import swagger_auto_schema
 from rest_framework import status
 from rest_framework.decorators import (
@@ -294,6 +295,10 @@ class SharedLinkViewSet(BaseModelViewSetMixin, ModelViewSet):
         denied = self._deny_change(request, link)
         if denied is not None:
             return denied
+        if link.revoked_at or not link.is_active:
+            return self._gm.bad_request(
+                "This link was revoked. Create a new link to share again."
+            )
         serializer = SharedLinkUpdateSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
 
@@ -316,7 +321,8 @@ class SharedLinkViewSet(BaseModelViewSetMixin, ModelViewSet):
         if denied is not None:
             return denied
         link.is_active = False
-        link.save(update_fields=["is_active"])
+        link.revoked_at = link.revoked_at or timezone.now()
+        link.save(update_fields=["is_active", "revoked_at"])
         return self._gm.success_response({"message": "Link revoked"})
 
     @action(detail=True, methods=["post"], url_path="reissue")
@@ -1534,11 +1540,15 @@ def _serialize_shared_dashboard(dashboard):
     full saved query (project ids, filter values, eval and label ids), none of
     which a link holder needs.
     """
+    from tracer.sql_workbench.service import live_sql_widget_presentation
+
+    rows = list(
+        dashboard.widgets.filter(deleted=False).order_by("position", "created_at")
+    )
+    shown = live_sql_widget_presentation(rows)
     widgets = [
-        _serialize_shared_dashboard_widget(widget)
-        for widget in dashboard.widgets.filter(deleted=False).order_by(
-            "position", "created_at"
-        )
+        _serialize_shared_dashboard_widget(widget, *shown[str(widget.id)])
+        for widget in rows
     ]
     return {
         "name": dashboard.name,
@@ -1548,14 +1558,14 @@ def _serialize_shared_dashboard(dashboard):
     }
 
 
-def _serialize_shared_dashboard_widget(widget):
+def _serialize_shared_dashboard_widget(widget, name: str, chart: dict):
     from tracer.serializers.dashboard import (
         DASHBOARD_CHART_TYPES,
         DASHBOARD_TIME_RANGE_PRESETS,
     )
 
     query_config = _json_object(widget.query_config)
-    chart_config = _json_object(widget.chart_config)
+    chart_config = _json_object(chart)
     metrics = query_config.get("metrics")
     if not isinstance(metrics, list):
         metrics = []
@@ -1567,7 +1577,7 @@ def _serialize_shared_dashboard_widget(widget):
         DASHBOARD_TIME_RANGE_PRESETS,
     )
     return {
-        "name": widget.name,
+        "name": name,
         "description": widget.description,
         "width": widget.width,
         "height": widget.height,

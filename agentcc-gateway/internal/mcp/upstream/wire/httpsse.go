@@ -24,6 +24,15 @@ var (
 	ErrSessionGone = errors.New("the upstream's HTTP+SSE session is gone (HTTP 404)")
 )
 
+// StatusError is an answer with an HTTP status that is not the one it should
+// have. Text can hold words of the server.
+type StatusError struct {
+	Status int
+	Text   string
+}
+
+func (e *StatusError) Error() string { return e.Text }
+
 // Session is one 2024-11-05 HTTP+SSE session: a GET stream whose first
 // event names the message endpoint (same origin as the stream's URL), each
 // request POSTed there, and every answer read from the stream.
@@ -82,7 +91,7 @@ func OpenSession(ctx context.Context, o SessionOptions) (*Session, error) {
 	if resp.StatusCode != http.StatusOK || !IsEventStream(resp.Header) {
 		resp.Body.Close()
 		cancel()
-		return nil, fmt.Errorf("HTTP+SSE stream: http %d, Content-Type %q", resp.StatusCode, resp.Header.Get("Content-Type"))
+		return nil, &StatusError{Status: resp.StatusCode, Text: fmt.Sprintf("HTTP+SSE stream: http %d, Content-Type %q", resp.StatusCode, resp.Header.Get("Content-Type"))}
 	}
 	events := NewReader(resp.Body, contentpolicy.ByteLimit(o.MaxBytes))
 	first, err := events.Next()
@@ -241,7 +250,7 @@ func (s *Session) Send(ctx context.Context, id json.RawMessage, body []byte, hea
 	case resp.StatusCode == http.StatusNotFound:
 		return nil, ErrSessionGone
 	case resp.StatusCode/100 != 2:
-		return nil, fmt.Errorf("HTTP+SSE message endpoint: http %d", resp.StatusCode)
+		return nil, &StatusError{Status: resp.StatusCode, Text: fmt.Sprintf("HTTP+SSE message endpoint: http %d", resp.StatusCode)}
 	case ch == nil:
 		return nil, nil
 	}

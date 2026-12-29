@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/futureagi/agentcc-gateway/internal/config"
@@ -137,6 +138,68 @@ func TestHandleStreamFailoverOnEmptyStreamBeforeHeaders(t *testing.T) {
 	}
 	if strings.Contains(body, "provider_502") || strings.Contains(body, "upstream stream closed") {
 		t.Fatalf("client saw pre-header empty-stream error instead of failover: %s", body)
+	}
+}
+
+func TestHandleStreamDeterministicAfterFirstChunkError(t *testing.T) {
+	var firstCalls, secondCalls atomic.Int64
+	first := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/v1/chat/completions" && r.Method == "POST":
+			firstCalls.Add(1)
+			w.Header().Set("Content-Type", "text/event-stream")
+			w.WriteHeader(http.StatusOK)
+			fmt.Fprint(w, "data: {\"id\":\"cmpl-1\",\"object\":\"chat.completion.chunk\",\"model\":\"gpt-4o\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"first-chunk\"}}]}\n\n")
+			fmt.Fprint(w, "data: {\"error\":{\"message\":\"stream broke after first chunk\",\"type\":\"server_error\"}}\n\n")
+		case r.URL.Path == "/v1/models" && r.Method == "GET":
+			json.NewEncoder(w).Encode(models.ModelListResponse{
+				Object: "list",
+				Data:   []models.ModelObject{{ID: "gpt-4o", Object: "model", OwnedBy: "openai"}},
+			})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer first.Close()
+	second := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/chat/completions" && r.Method == "POST" {
+			secondCalls.Add(1)
+		}
+		w.WriteHeader(http.StatusBadGateway)
+	}))
+	defer second.Close()
+
+	for i := range 5 {
+		firstCalls.Store(0)
+		secondCalls.Store(0)
+		h, firstProvider := newStreamingFailoverHandler(t, first.URL, second.URL)
+		rc := models.AcquireRequestContext()
+		rc.RequestID = fmt.Sprintf("req-post-first-chunk-%d", i)
+		rc.Model = "gpt-4o"
+		rc.Provider = "first"
+		rc.RequestHeaders = http.Header{}
+		rc.Request = &models.ChatCompletionRequest{
+			Model:    "gpt-4o",
+			Stream:   true,
+			Messages: []models.Message{{Role: "user", Content: json.RawMessage(`"hello"`)}},
+		}
+
+		w := httptest.NewRecorder()
+		h.handleStream(context.Background(), w, rc, firstProvider, nil)
+		rc.Release()
+
+		if w.Code != http.StatusOK {
+			t.Fatalf("run %d: status = %d, want 200 (body: %s)", i, w.Code, w.Body.String())
+		}
+		if got := w.Header().Get("x-agentcc-provider"); got != "first" {
+			t.Fatalf("run %d: x-agentcc-provider = %q, want first", i, got)
+		}
+		if !strings.Contains(w.Body.String(), "first-chunk") {
+			t.Fatalf("run %d: body missing first-chunk: %s", i, w.Body.String())
+		}
+		if gotFirst, gotSecond := firstCalls.Load(), secondCalls.Load(); gotFirst != 1 || gotSecond != 0 {
+			t.Fatalf("run %d: calls first=%d second=%d, want 1 and 0", i, gotFirst, gotSecond)
+		}
 	}
 }
 

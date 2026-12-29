@@ -5,6 +5,7 @@ from typing import Any
 
 from django.core.exceptions import ValidationError
 from django.db import models, router, transaction
+from django.db.models import Q
 from django.utils import timezone
 
 from tfc.utils.base_model import (
@@ -372,6 +373,11 @@ class ChangeMarker(BaseModel):
 # The key in an eval config's ``config`` that marks it as a re-score's own
 # copy, which the eval lane leaves out.
 RESCORE_CONFIG_KEY = "why_rescore"
+
+# Leaves out a re-score's own pinned copies of an eval (configs holding
+# RESCORE_CONFIG_KEY): eval pickers and list columns show the project's own
+# evals only.
+NOT_A_RESCORE_COPY = Q(config__isnull=True) | ~Q(config__has_key=RESCORE_CONFIG_KEY)
 
 
 class WhyRescore(BaseModel):

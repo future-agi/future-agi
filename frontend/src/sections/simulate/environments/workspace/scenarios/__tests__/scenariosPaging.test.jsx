@@ -158,6 +158,39 @@ describe("ScenariosStep — pagination", () => {
     expect(screen.queryByText(/no scenarios/i)).toBeNull();
   });
 
+  it("retries a failed first load without saying the environment is empty", async () => {
+    listScenarios.mockRejectedValue(new Error("boom"));
+    renderStep([]);
+    await screen.findByText(/Couldn't load scenarios/i);
+
+    let answer;
+    const answered = new Promise((resolve) => {
+      answer = resolve;
+    });
+    listScenarios.mockImplementation(async (jobId, params) => {
+      await answered;
+      return queryScenarioFixture(params, PAGING_ROWS);
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(
+      await screen.findByRole("button", { name: "Retrying…" }),
+    ).toBeDisabled();
+    expect(screen.getByText(/Couldn't load scenarios/i)).toBeInTheDocument();
+    expect(screen.queryByText(/no scenarios/i)).toBeNull();
+
+    answer();
+    expect(await screen.findByText(/Showing 1–25 of 60/)).toBeInTheDocument();
+    expect(screen.queryByText(/Couldn't load scenarios/i)).toBeNull();
+  });
+
+  it("offers Retry again when the retry fails too", async () => {
+    listScenarios.mockRejectedValue(new Error("boom"));
+    renderStep([]);
+    fireEvent.click(await screen.findByRole("button", { name: "Retry" }));
+    expect(await screen.findByRole("button", { name: "Retry" })).toBeEnabled();
+    expect(screen.getByText(/Couldn't load scenarios/i)).toBeInTheDocument();
+  });
+
   it("debounces the search and resets to the first page in the handler", async () => {
     renderStep();
     fireEvent.click(await screen.findByLabelText("Go to page 2"));

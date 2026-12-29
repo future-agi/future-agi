@@ -29,7 +29,13 @@ import {
   GatewayStatusChip,
 } from "../components/frame";
 import { GatewayIcon } from "../shell/gateway-icons";
-import { EMPTY, NO_PRICE, costTooltip, isUnpriced } from "../utils/formatters";
+import {
+  EMPTY,
+  ESTIMATED_COST_HINT,
+  costTooltip,
+  isEstimatedCost,
+  unknownCostText,
+} from "../utils/formatters";
 import { REQUEST_TAG } from "../constants/requestTags";
 import useRequestLogs from "./hooks/useRequestLogs";
 import { MIN_LOG_SEARCH_LENGTH } from "./explorerFilters";
@@ -47,8 +53,7 @@ import {
 import { formatMs, statusOf } from "./logStatus";
 import { callEndOf } from "./callEnd";
 import { NO_CHARGE, formatLogCostCell, noChargeComputed } from "./logCost";
-import { isManagedMode, providerLabel } from "../utils/providerLabel";
-import { providerDisplayName } from "../providers/providerDisplayName";
+import { providerLabel } from "../utils/providerLabel";
 import { deniedLayerOf, deniedToolOf, denialReason } from "./enforcement";
 
 // The Logs table: one dense row per request on the Future AGI grid (AG Grid
@@ -350,11 +355,7 @@ const BUILTIN_RENDERERS = {
     return <Text title={model}>{model}</Text>;
   },
   provider: ({ data }) => {
-    const raw = providerLabel(data.provider, data.billing_mode);
-    const label =
-      raw && !isManagedMode(data.billing_mode)
-        ? providerDisplayName({ name: raw })
-        : raw;
+    const label = providerLabel(data.provider, data.billing_mode);
     return <Text title={label || undefined}>{label}</Text>;
   },
   application: ({ data }) => (
@@ -367,14 +368,21 @@ const BUILTIN_RENDERERS = {
       {formatMs(data.latency_ms)}
     </Text>
   ),
-  // A request the gateway found no price for is unknown, not free; one no
+  // A cost with no price found, or not known yet, is unknown, not free; one no
   // charge was computed for (refused before it was priced) is not $0.00
   // either (logCost.js).
   cost: ({ data }) =>
-    isUnpriced(data) ? (
-      <Text title={NO_PRICE}>{EMPTY}</Text>
+    unknownCostText(data) ? (
+      <Text title={unknownCostText(data)}>{EMPTY}</Text>
     ) : noChargeComputed(data) ? (
       <Text title={NO_CHARGE}>{EMPTY}</Text>
+    ) : isEstimatedCost(data) ? (
+      <Text
+        title={ESTIMATED_COST_HINT}
+        sx={{ fontVariantNumeric: "tabular-nums" }}
+      >
+        {`${formatLogCostCell(data.cost)} (est.)`}
+      </Text>
     ) : (
       <Text
         title={costTooltip(data.cost) ?? undefined}

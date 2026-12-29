@@ -4261,6 +4261,16 @@
           "navigation_context": {
             "type": "string"
           },
+          "navigation": {
+            "type": "string",
+            "enum": [
+              "list",
+              "none",
+              "only"
+            ],
+            "default": "list",
+            "description": "What to say of the sessions before and after this one. 'list' adds them to the first page, 'none' leaves them out and does not look for them, 'only' returns the two and no traces."
+          },
           "user_id": {
             "type": "string"
           },
@@ -4306,6 +4316,7 @@
           ],
           "query": [
             "navigation_context",
+            "navigation",
             "user_id",
             "filters",
             "sort_params",
@@ -4605,7 +4616,7 @@
                           "properties": {
                             "filter_type": {
                               "type": "string",
-                              "description": "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map."
+                              "description": "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id."
                             },
                             "filter_op": {
                               "type": "string",
@@ -4688,7 +4699,7 @@
                           "properties": {
                             "filter_type": {
                               "type": "string",
-                              "description": "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map."
+                              "description": "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id."
                             },
                             "filter_op": {
                               "type": "string",
@@ -4861,6 +4872,18 @@
           "reuse_existing": {
             "title": "Reuse existing",
             "type": "boolean"
+          },
+          "run_condition": {
+            "$ref": "#/definitions/RunCondition"
+          },
+          "webhook_url": {
+            "title": "Webhook url",
+            "type": "string",
+            "format": "uri",
+            "maxLength": 2048
+          },
+          "webhook_condition": {
+            "$ref": "#/definitions/WebhookCondition"
           }
         },
         "additionalProperties": false,
@@ -4872,6 +4895,54 @@
           "evals"
         ],
         "definitions": {
+          "RunCondition": {
+            "anyOf": [
+              {
+                "required": [
+                  "eval_config_id",
+                  "operator",
+                  "task_id"
+                ],
+                "type": "object",
+                "properties": {
+                  "eval_config_id": {
+                    "title": "Eval config id",
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "operator": {
+                    "title": "Operator",
+                    "type": "string",
+                    "enum": [
+                      "gt",
+                      "lt",
+                      "eq",
+                      "fail"
+                    ]
+                  },
+                  "value": {
+                    "anyOf": [
+                      {
+                        "title": "Value",
+                        "type": "object"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "task_id": {
+                    "title": "Task id",
+                    "type": "string",
+                    "format": "uuid"
+                  }
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "SamplingAttribute": {
             "required": [
               "key"
@@ -5129,6 +5200,48 @@
                 ]
               }
             }
+          },
+          "WebhookCondition": {
+            "anyOf": [
+              {
+                "required": [
+                  "eval_config_id",
+                  "operator"
+                ],
+                "type": "object",
+                "properties": {
+                  "eval_config_id": {
+                    "title": "Eval config id",
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "operator": {
+                    "title": "Operator",
+                    "type": "string",
+                    "enum": [
+                      "gt",
+                      "lt",
+                      "eq",
+                      "fail"
+                    ]
+                  },
+                  "value": {
+                    "anyOf": [
+                      {
+                        "title": "Value",
+                        "type": "object"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -5159,7 +5272,10 @@
             "evals_details",
             "evals",
             "failed_spans",
-            "reuse_existing"
+            "reuse_existing",
+            "run_condition",
+            "webhook_url",
+            "webhook_condition"
           ]
         }
       },
@@ -5309,7 +5425,7 @@
                           "properties": {
                             "filter_type": {
                               "type": "string",
-                              "description": "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map."
+                              "description": "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id."
                             },
                             "filter_op": {
                               "type": "string",
@@ -5392,7 +5508,7 @@
                           "properties": {
                             "filter_type": {
                               "type": "string",
-                              "description": "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map."
+                              "description": "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id."
                             },
                             "filter_op": {
                               "type": "string",
@@ -5510,6 +5626,24 @@
               "format": "uuid"
             }
           },
+          "eval_config_updates": {
+            "type": "array",
+            "items": {
+              "$ref": "#/definitions/EvalConfigUpdateItem"
+            }
+          },
+          "run_condition": {
+            "$ref": "#/definitions/RunCondition"
+          },
+          "webhook_url": {
+            "title": "Webhook url",
+            "type": "string",
+            "format": "uri",
+            "maxLength": 2048
+          },
+          "webhook_condition": {
+            "$ref": "#/definitions/WebhookCondition"
+          },
           "edit_type": {
             "title": "Edit type",
             "type": "string",
@@ -5526,6 +5660,120 @@
         },
         "additionalProperties": false,
         "definitions": {
+          "EvalConfigUpdateItem": {
+            "required": [
+              "id"
+            ],
+            "type": "object",
+            "properties": {
+              "id": {
+                "title": "Id",
+                "type": "string",
+                "format": "uuid"
+              },
+              "eval_template": {
+                "title": "Eval template",
+                "type": "string",
+                "format": "uuid"
+              },
+              "name": {
+                "title": "Name",
+                "type": "string",
+                "minLength": 1
+              },
+              "model": {
+                "anyOf": [
+                  {
+                    "title": "Model",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "mapping": {
+                "title": "Mapping",
+                "type": "object",
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "config": {
+                "title": "Config",
+                "type": "object",
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "error_localizer": {
+                "title": "Error localizer",
+                "type": "boolean"
+              }
+            }
+          },
+          "RunCondition": {
+            "anyOf": [
+              {
+                "required": [
+                  "eval_config_id",
+                  "operator",
+                  "task_id"
+                ],
+                "type": "object",
+                "properties": {
+                  "eval_config_id": {
+                    "title": "Eval config id",
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "operator": {
+                    "title": "Operator",
+                    "type": "string",
+                    "enum": [
+                      "gt",
+                      "lt",
+                      "eq",
+                      "fail"
+                    ]
+                  },
+                  "value": {
+                    "anyOf": [
+                      {
+                        "title": "Value",
+                        "type": "object"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "task_id": {
+                    "title": "Task id",
+                    "type": "string",
+                    "format": "uuid"
+                  }
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "SamplingAttribute": {
             "required": [
               "key"
@@ -5783,6 +6031,48 @@
                 ]
               }
             }
+          },
+          "WebhookCondition": {
+            "anyOf": [
+              {
+                "required": [
+                  "eval_config_id",
+                  "operator"
+                ],
+                "type": "object",
+                "properties": {
+                  "eval_config_id": {
+                    "title": "Eval config id",
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "operator": {
+                    "title": "Operator",
+                    "type": "string",
+                    "enum": [
+                      "gt",
+                      "lt",
+                      "eq",
+                      "fail"
+                    ]
+                  },
+                  "value": {
+                    "anyOf": [
+                      {
+                        "title": "Value",
+                        "type": "object"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -5809,6 +6099,10 @@
             "row_type",
             "status",
             "evals",
+            "eval_config_updates",
+            "run_condition",
+            "webhook_url",
+            "webhook_condition",
             "edit_type",
             "eval_task_id"
           ]
@@ -6079,6 +6373,10 @@
             ],
             "default": ""
           },
+          "dashboard_query": {
+            "type": "boolean",
+            "default": false
+          },
           "source": {
             "type": "string",
             "enum": [
@@ -6139,6 +6437,7 @@
             "context",
             "level",
             "role",
+            "dashboard_query",
             "source",
             "page",
             "page_size",
@@ -6282,6 +6581,11 @@
               }
             ]
           },
+          "eval_template_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Only evaluation monitors on a config of this eval template."
+          },
           "sort_by": {
             "type": "string",
             "minLength": 1
@@ -6314,6 +6618,7 @@
             "project_id",
             "status",
             "metric_type",
+            "eval_template_id",
             "sort_by",
             "sort_direction"
           ],
@@ -6378,6 +6683,11 @@
           "eval_task_id": {
             "type": "string",
             "format": "uuid"
+          },
+          "from_now": {
+            "type": "boolean",
+            "default": false,
+            "description": "For a continuous task: go on with what arrives from now on. What came while it was stopped, and what it had not answered before, stays unanswered and costs nothing. Without it a resumed task answers those too."
           }
         },
         "additionalProperties": false,
@@ -6397,7 +6707,8 @@
         "parameters": {
           "path": [],
           "query": [
-            "eval_task_id"
+            "eval_task_id",
+            "from_now"
           ],
           "body": []
         }
@@ -9028,6 +9339,24 @@
               }
             ]
           },
+          "chat_transport": {
+            "anyOf": [
+              {
+                "title": "Chat transport",
+                "description": "How a chat endpoint is talked to: transport (http, sse, websocket or process) and its mapping: request_template, response_path, sse or frames (completion and text rules), session_path. Omit for plain HTTP.",
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "check_connection": {
+            "title": "Check connection",
+            "description": "Chat endpoints only: run the two-turn connection check against the endpoint and return its result as connection_check, without saving.",
+            "type": "boolean",
+            "default": false
+          },
           "replay_session_id": {
             "anyOf": [
               {
@@ -9166,6 +9495,8 @@
             "model_details",
             "websocket_url",
             "websocket_headers",
+            "chat_transport",
+            "check_connection",
             "replay_session_id",
             "livekit_url",
             "livekit_api_key",
@@ -20640,6 +20971,9 @@
           "selection": {
             "$ref": "#/definitions/EvidenceSelection"
           },
+          "topic": {
+            "$ref": "#/definitions/TopicSource"
+          },
           "dataset_id": {
             "title": "Dataset id",
             "description": "Dataset imports: the dataset.",
@@ -20897,7 +21231,7 @@
                       "properties": {
                         "filter_type": {
                           "type": "string",
-                          "description": "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map."
+                          "description": "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id."
                         },
                         "filter_op": {
                           "type": "string",
@@ -21005,6 +21339,37 @@
                 "minLength": 1
               }
             }
+          },
+          "TopicSource": {
+            "description": "Session, call and trace imports: the Insights topic the sources were picked from, so its page finds the tests they become.",
+            "required": [
+              "topic_id"
+            ],
+            "type": "object",
+            "properties": {
+              "topic_id": {
+                "title": "Topic id",
+                "description": "The topic, of the same project.",
+                "type": "string",
+                "format": "uuid"
+              },
+              "filters": {
+                "title": "Filters",
+                "description": "What the topic page was narrowed to, in words; blank for the whole topic.",
+                "type": "string",
+                "default": "",
+                "maxLength": 300
+              },
+              "source_ids": {
+                "description": "Which of the import's sources are the topic's, where others were picked beside them. Leave out when all are.",
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "maxItems": 2000
+              }
+            }
           }
         }
       },
@@ -21027,6 +21392,7 @@
             "project_id",
             "ids",
             "selection",
+            "topic",
             "dataset_id",
             "selected_all_rows",
             "columns",
@@ -22954,6 +23320,10 @@
             "type": "string",
             "maxLength": 255,
             "description": "Gateway key id (not the API key's UUID primary key)."
+          },
+          "cache_savings": {
+            "type": "boolean",
+            "description": "Answer only what the answers served from the cache had cost, without the other figures."
           }
         },
         "additionalProperties": false
@@ -22973,7 +23343,8 @@
             "start",
             "end",
             "granularity",
-            "api_key_id"
+            "api_key_id",
+            "cache_savings"
           ],
           "body": []
         }
@@ -23392,7 +23763,7 @@
           },
           "chart_config": {
             "title": "Chart config",
-            "description": "Chart presentation. chart_type must be one of line, stacked_line, column, stacked_column, bar, stacked_bar, pie, table, metric, or distribution (a score histogram for a query_config with query_mode distribution).",
+            "description": "Chart presentation. chart_type must be one of line, stacked_line, column, stacked_column, bar, stacked_bar, pie, table, metric, distribution (a score histogram for a query_config with query_mode distribution), or topics (for a query_config with source topics).",
             "type": "object"
           }
         },
@@ -23481,7 +23852,7 @@
           },
           "chart_config": {
             "title": "Chart config",
-            "description": "Chart presentation. chart_type must be one of line, stacked_line, column, stacked_column, bar, stacked_bar, pie, table, metric, or distribution (a score histogram for a query_config with query_mode distribution).",
+            "description": "Chart presentation. chart_type must be one of line, stacked_line, column, stacked_column, bar, stacked_bar, pie, table, metric, distribution (a score histogram for a query_config with query_mode distribution), or topics (for a query_config with source topics).",
             "type": "object"
           }
         },
@@ -23714,7 +24085,7 @@
                   "properties": {
                     "filter_type": {
                       "type": "string",
-                      "description": "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map."
+                      "description": "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id."
                     },
                     "filter_op": {
                       "type": "string",
@@ -24095,7 +24466,7 @@
                       "properties": {
                         "filter_type": {
                           "type": "string",
-                          "description": "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map."
+                          "description": "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id."
                         },
                         "filter_op": {
                           "type": "string",
@@ -24298,6 +24669,10 @@
             ],
             "default": ""
           },
+          "dashboard_query": {
+            "type": "boolean",
+            "default": false
+          },
           "source": {
             "type": "string",
             "enum": [
@@ -24358,6 +24733,7 @@
             "context",
             "level",
             "role",
+            "dashboard_query",
             "source",
             "page",
             "page_size",

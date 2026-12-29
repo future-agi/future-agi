@@ -2,7 +2,6 @@ import React, {
   useContext,
   useState,
   useEffect,
-  useLayoutEffect,
   useCallback,
   useMemo,
   useRef,
@@ -35,8 +34,10 @@ import { useTheme } from "@mui/material/styles";
 import { useQueryClient } from "@tanstack/react-query";
 import { ClosableDialog } from "src/components/custom-dialog";
 import ConfirmDialog from "../components/ConfirmDialog";
+import SwitchComponent from "src/components/Switch/SwitchComponent";
 import Iconify from "src/components/iconify";
 import { LogoMark } from "../components/frame";
+import { groupHeadingSx } from "../components/groupHeadingSx";
 import {
   FIELD_LABEL_OFFSET,
   atFieldSx,
@@ -60,6 +61,7 @@ import {
   isSystemOneFormat,
   normalizeApiFormat,
   parseTimeoutSeconds,
+  PROVIDER_FIELD_DEFAULTS,
   withApiPathPrefix,
 } from "./utils";
 import {
@@ -72,6 +74,7 @@ import { serverModelIds, droppedModelCount } from "./modelIdSafety";
 import { GatewayContext } from "../context/GatewayContext";
 import { useManagedCatalog } from "../models/hooks/useManagedModels";
 import { PROVIDER_MODEL_DISCOVERY_ENABLED } from "./providerDiscovery";
+import useModelListRoom from "./useModelListRoom";
 import {
   DECISIONS_ONLY_HELP,
   DECISIONS_ONLY_TAG,
@@ -149,7 +152,11 @@ const AWS_REGIONS = [
 
 // A custom provider's name is its ID: model IDs are prefixed with it, keys
 // allow it by name, and saving under a name that exists replaces that provider.
-const customNameError = (value, existingNames, existingProviders = EMPTY_PROVIDERS) => {
+const customNameError = (
+  value,
+  existingNames,
+  existingProviders = EMPTY_PROVIDERS,
+) => {
   if (!value) return "Name is required";
   if (!/^[a-z0-9][a-z0-9_-]{0,62}$/.test(value)) {
     return "Use lowercase letters, digits, - and _, starting with a letter or digit";
@@ -215,9 +222,6 @@ const normalizeModels = (list) =>
 const filterModelIds = createFilterOptions();
 
 const VISIBLE_MODEL_CHIPS = 3;
-const MIN_MODEL_LIST_HEIGHT = 160;
-const TWO_MODEL_ROWS_HEIGHT = 72;
-const MODEL_LIST_GAP = 8;
 
 // A message as a sentence: it ends with a full stop unless it already ends
 // with one, a question mark or an exclamation mark.
@@ -296,6 +300,9 @@ const FIELD_LABELS = {
   timeout: "Timeout",
   maxConcurrent: "Max concurrent",
 };
+
+const PASS_UNKNOWN_OPTIONS_HELP =
+  "For a proxy or a server of your own, such as LiteLLM. Each field of a picture, speech or transcription request is sent as it came, and the gateway tries no call again without one that is refused. When this is off, only OpenAI and Azure get such options, and only those that they document.";
 
 // Names the endpoint a model is served on. It rides with the ID so the warning
 // follows the model from the dropdown into the selected chip.
@@ -440,12 +447,12 @@ const AddProviderDialog = ({
     !isEditMode &&
     !disabledExistingProvider &&
     name !== "custom" &&
-    connectedNames.some((entry) => String(entry).toLowerCase() === name.toLowerCase());
+    connectedNames.some(
+      (entry) => String(entry).toLowerCase() === name.toLowerCase(),
+    );
   const [modelInput, setModelInput] = useState("");
   const [pickedDuringInput, setPickedDuringInput] = useState(false);
   const [showAllModelChips, setShowAllModelChips] = useState(false);
-  const [modelListMaxHeight, setModelListMaxHeight] = useState(null);
-  const [modelListOpen, setModelListOpen] = useState(false);
   const modelFieldRef = useRef(null);
   // The saved name of a custom provider; `name` holds the preset key.
   const [customName, setCustomName] = useState("custom");
@@ -468,6 +475,7 @@ const AddProviderDialog = ({
   const [models, setModels] = useState([]);
   const [timeoutVal, setTimeoutVal] = useState("");
   const [maxConcurrent, setMaxConcurrent] = useState("");
+  const [passUnknownOptions, setPassUnknownOptions] = useState(false);
   const [advancedExpanded, setAdvancedExpanded] = useState(false);
   const [advancedFocus, setAdvancedFocus] = useState(null);
   const advancedInputRefs = useRef({});
@@ -499,6 +507,7 @@ const AddProviderDialog = ({
   const offeredModels = useRef(new Set());
   // The body scrolls, so a failed Save has to bring the summary back into view.
   const contentRef = useRef(null);
+  const modelList = useModelListRoom({ contentRef, fieldRef: modelFieldRef });
 
   const queryClient = useQueryClient();
   const updateProvider = useUpdateProvider();
@@ -748,6 +757,9 @@ const AddProviderDialog = ({
           ? String(maxConcurrentRaw)
           : "",
       );
+      setPassUnknownOptions(
+        (c.pass_unknown_options ?? c.passUnknownOptions) === true,
+      );
       const vertexSettings = vertexSettingsFromUrl(c.base_url ?? c.baseUrl);
       setGcpProject(vertexSettings.project);
       setGcpLocation(vertexSettings.location);
@@ -798,6 +810,7 @@ const AddProviderDialog = ({
     models,
     timeoutVal,
     maxConcurrent,
+    passUnknownOptions,
     awsAccessKeyId,
     awsSecretAccessKey,
     awsRegion,
@@ -827,6 +840,8 @@ const AddProviderDialog = ({
 
   const isAwsAuth = PROVIDER_PRESETS[name]?.authType === "aws";
   const isVertexAuth = PROVIDER_PRESETS[name]?.authType === "gcp";
+  // The other formats have no such request, or none with options.
+  const canPassUnknownOptions = apiFormat === "openai" || apiFormat === "azure";
   const isSystemOne = isSystemOneFormat(apiFormat);
   // Azure lists catalogue models, not the deployment names a call must use.
   const requiresDeploymentIds = apiFormat === "azure";
@@ -1037,6 +1052,7 @@ const AddProviderDialog = ({
     setHasFetched(false);
     setTimeoutVal("");
     setMaxConcurrent("");
+    setPassUnknownOptions(false);
     setAwsAccessKeyId("");
     setAwsSecretAccessKey("");
     setAwsRegion("us-east-1");
@@ -1209,20 +1225,6 @@ const AddProviderDialog = ({
     setModelInput("");
     setPickedDuringInput(false);
   };
-
-  useLayoutEffect(() => {
-    const content = contentRef.current;
-    const field = modelFieldRef.current;
-    if (!modelListOpen || !content || !field) return;
-    const spaceBelowField = () =>
-      content.getBoundingClientRect().bottom -
-      field.getBoundingClientRect().bottom -
-      MODEL_LIST_GAP;
-    if (spaceBelowField() < MIN_MODEL_LIST_HEIGHT) {
-      field.scrollIntoView?.({ block: "start" });
-    }
-    setModelListMaxHeight(Math.max(spaceBelowField(), TWO_MODEL_ROWS_HEIGHT));
-  }, [modelListOpen, models]);
 
   // Pending typed text that is not an exact (case-insensitive) match to any
   // listed option and was not left over from picking an option during this
@@ -1480,6 +1482,9 @@ const AddProviderDialog = ({
         config.max_concurrent = parsedMaxConcurrent;
       }
     }
+    // Left out is off: a save replaces the setting.
+    if (canPassUnknownOptions && passUnknownOptions)
+      config.pass_unknown_options = true;
 
     const providerName =
       !isEditMode && name === "custom" ? customName.trim() : name;
@@ -1632,10 +1637,12 @@ const AddProviderDialog = ({
       apiPathPrefix !==
         (presetEndpoint.apiPathPrefix ?? DEFAULT_API_PATH_PREFIX)) ||
     Boolean(timeoutVal.trim()) ||
-    Boolean(maxConcurrent);
+    Boolean(maxConcurrent) ||
+    (canPassUnknownOptions && passUnknownOptions);
   const timeoutSeconds = parseTimeoutSeconds(timeoutVal);
-  // Never invent numeric gateway defaults or repeat a possibly credentialed URL
-  // in the summary. Draft overrides remain in state when the section is hidden.
+  // An empty Timeout or Max concurrent reads as the number that gets saved.
+  // Never repeat a possibly credentialed URL in the summary. Draft overrides
+  // remain in state when the section is hidden.
   const connectionSummary = [
     customConnection ? "Custom settings" : "Default settings",
     ...(optionalBaseUrl
@@ -1647,8 +1654,11 @@ const AddProviderDialog = ({
     ...(apiFormat === "openai"
       ? [`Path prefix: ${apiPathPrefix || "none"}`]
       : []),
-    `Timeout: ${timeoutVal.trim() ? (timeoutSeconds === null ? "needs correction" : `${timeoutSeconds}s`) : "gateway default"}`,
-    `Concurrency: ${maxConcurrent || "gateway default"}`,
+    `Timeout: ${timeoutVal.trim() ? (timeoutSeconds === null ? "needs correction" : `${timeoutSeconds}s`) : `${PROVIDER_FIELD_DEFAULTS.timeoutSeconds}s`}`,
+    `Concurrency: ${maxConcurrent || PROVIDER_FIELD_DEFAULTS.maxConcurrent}`,
+    ...(canPassUnknownOptions && passUnknownOptions
+      ? ["All picture and sound options"]
+      : []),
   ].join(" · ");
 
   const baseUrlField = (
@@ -1733,7 +1743,11 @@ const AddProviderDialog = ({
               : "Edit existing provider"
             : "Add provider"}
         </DialogTitle>
-        <DialogContent ref={contentRef} sx={{ pt: 2 }}>
+        <DialogContent
+          ref={contentRef}
+          onScroll={modelList.fitList}
+          sx={{ pt: 2 }}
+        >
           <Stack spacing={2.25} mt={0.5}>
             {errorList.length > 0 && !summaryDismissed && (
               <Alert severity="error" onClose={() => setSummaryDismissed(true)}>
@@ -1763,7 +1777,10 @@ const AddProviderDialog = ({
             )}
 
             {!editTarget && disabledExistingProvider && (
-              <Alert severity="warning" data-testid="disabled-provider-collision-alert">
+              <Alert
+                severity="warning"
+                data-testid="disabled-provider-collision-alert"
+              >
                 A turned-off provider named &ldquo;{name}&rdquo; already exists
                 with saved settings. Choose another provider or edit the
                 existing entry from the list instead of overwriting its key.
@@ -1806,31 +1823,24 @@ const AddProviderDialog = ({
                 {PROVIDER_GROUPS.flatMap((group) => [
                   <ListSubheader
                     key={`group-${group.label}`}
-                    sx={{
-                      typography: "s1",
-                      fontWeight: "fontWeightSemiBold",
-                      lineHeight: "28px",
-                      color: "text.primary",
-                      bgcolor: "background.muted",
-                      mx: "-4px",
-                      px: "12px",
-                    }}
+                    sx={groupHeadingSx}
                   >
                     {group.label}
                   </ListSubheader>,
                   ...group.ids.map((id) => (
                     <MenuItem key={id} value={id}>
                       {PROVIDER_PRESETS[id].label}
-                      {id !== "custom" && connectedNamesLower.has(id.toLowerCase()) && (
-                        <Typography
-                          component="span"
-                          variant="caption"
-                          color="text.secondary"
-                          sx={{ ml: 1 }}
-                        >
-                          Already connected
-                        </Typography>
-                      )}
+                      {id !== "custom" &&
+                        connectedNamesLower.has(id.toLowerCase()) && (
+                          <Typography
+                            component="span"
+                            variant="caption"
+                            color="text.secondary"
+                            sx={{ ml: 1 }}
+                          >
+                            Already connected
+                          </Typography>
+                        )}
                     </MenuItem>
                   )),
                 ])}
@@ -2259,13 +2269,8 @@ const AddProviderDialog = ({
                       setShowAllModelChips(true);
                     }
                   }}
-                  onOpen={() => setModelListOpen(true)}
-                  onClose={() => setModelListOpen(false)}
-                  ListboxProps={{
-                    style: modelListMaxHeight
-                      ? { maxHeight: `min(40vh, ${modelListMaxHeight}px)` }
-                      : undefined,
-                  }}
+                  slotProps={modelList.slotProps}
+                  ListboxProps={modelList.listboxProps}
                   disableCloseOnSelect
                   size="small"
                   sx={{
@@ -2516,9 +2521,10 @@ const AddProviderDialog = ({
                 }
                 color="inherit"
                 sx={{
-                  px: 0,
+                  px: 1.25,
+                  mx: -1.25,
                   justifyContent: "space-between",
-                  width: "100%",
+                  width: (theme) => `calc(100% + ${theme.spacing(2.5)})`,
                   textAlign: "left",
                 }}
               >
@@ -2595,10 +2601,11 @@ const AddProviderDialog = ({
                         setTimeoutVal(e.target.value);
                         setErrors((prev) => ({ ...prev, timeout: undefined }));
                       }}
-                      placeholder="30s"
+                      placeholder={`${PROVIDER_FIELD_DEFAULTS.timeoutSeconds}s`}
                       error={!!errors.timeout}
                       helperText={
-                        errors.timeout || "Seconds; accepts 30 or 30s"
+                        errors.timeout ||
+                        "Seconds; accepts 90 or 90s. An answer that takes longer is stopped. The shortest limit wins: an answer that is not streamed also stops at its model's timeout in Gateway settings > Org config > Routing, 60 s when none is set there, and at this gateway's maximum."
                       }
                       sx={{ flex: 1 }}
                     />
@@ -2617,12 +2624,37 @@ const AddProviderDialog = ({
                           maxConcurrent: undefined,
                         }));
                       }}
-                      placeholder="10"
+                      placeholder={String(
+                        PROVIDER_FIELD_DEFAULTS.maxConcurrent,
+                      )}
                       error={!!errors.maxConcurrent}
                       helperText={errors.maxConcurrent}
                       sx={{ flex: 1 }}
                     />
                   </Stack>
+                  {canPassUnknownOptions && (
+                    <Box>
+                      <SwitchComponent
+                        label="Send all picture and sound options"
+                        labelPlacement="end"
+                        checked={passUnknownOptions}
+                        onChange={(e) =>
+                          setPassUnknownOptions(e.target.checked)
+                        }
+                        inputProps={{
+                          "aria-describedby": `${advancedId}-options`,
+                        }}
+                      />
+                      <Typography
+                        id={`${advancedId}-options`}
+                        typography="s3"
+                        color="text.secondary"
+                        sx={{ display: "block" }}
+                      >
+                        {PASS_UNKNOWN_OPTIONS_HELP}
+                      </Typography>
+                    </Box>
+                  )}
                 </Stack>
               </Box>
             </Box>
@@ -2636,6 +2668,7 @@ const AddProviderDialog = ({
               </Alert>
             )}
           </Stack>
+          <Box {...modelList.spacerProps} />
         </DialogContent>
         <DialogActions
           sx={{

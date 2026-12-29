@@ -84,7 +84,7 @@ func TestPlugin_RequestCounter(t *testing.T) {
 	p.ProcessResponse(context.Background(), rc)
 
 	out := reg.Render()
-	if !strings.Contains(out, `agentcc_requests_total{model="gpt-4-0613",provider="openai",status="ok"} 1`) {
+	if !strings.Contains(out, `agentcc_requests_total{model="gpt-4-0613",provider="openai",status="ok",status_class="2xx",status_code="200"} 1`) {
 		t.Fatalf("expected request counter:\n%s", out)
 	}
 }
@@ -98,10 +98,10 @@ func TestPlugin_ErrorCounter(t *testing.T) {
 	p.ProcessResponse(context.Background(), rc)
 
 	out := reg.Render()
-	if !strings.Contains(out, `agentcc_requests_total{model="gpt-4-0613",provider="openai",status="error"} 1`) {
+	if !strings.Contains(out, `agentcc_requests_total{model="gpt-4-0613",provider="openai",status="error",status_class="2xx",status_code="200"} 1`) {
 		t.Fatalf("expected error status:\n%s", out)
 	}
-	if !strings.Contains(out, `agentcc_errors_total{model="gpt-4-0613",provider="openai"} 1`) {
+	if !strings.Contains(out, `agentcc_errors_total{model="gpt-4-0613",provider="openai",status_class="2xx",status_code="200"} 1`) {
 		t.Fatalf("expected error counter:\n%s", out)
 	}
 }
@@ -260,7 +260,7 @@ func TestPlugin_Concurrent(t *testing.T) {
 	wg.Wait()
 
 	out := reg.Render()
-	if !strings.Contains(out, `agentcc_requests_total{model="gpt-4-0613",provider="openai",status="ok"} 50`) {
+	if !strings.Contains(out, `agentcc_requests_total{model="gpt-4-0613",provider="openai",status="ok",status_class="2xx",status_code="200"} 50`) {
 		t.Fatalf("expected 50 requests after concurrent:\n%s", out)
 	}
 }

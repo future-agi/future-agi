@@ -189,6 +189,15 @@ class AgentDefinitionCreateResponseSerializer(serializers.Serializer):
     message = serializers.CharField(read_only=True)
     agent = AgentDefinitionResponseSerializer(read_only=True)
     exists = serializers.BooleanField(read_only=True)
+    connection_check = serializers.JSONField(
+        read_only=True,
+        required=False,
+        help_text=(
+            "Only with check_connection: the two-turn session continuity result "
+            "(passed, method, transport, turns) and the capability report (start, "
+            "one_turn, multi_turn, streaming, cancel). Nothing is saved."
+        ),
+    )
 
 
 class AgentDefinitionEditResponseSerializer(serializers.Serializer):

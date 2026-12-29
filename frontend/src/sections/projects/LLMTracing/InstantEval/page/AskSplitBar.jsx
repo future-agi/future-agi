@@ -2,11 +2,10 @@ import React from "react";
 import PropTypes from "prop-types";
 import { Box } from "@mui/material";
 import { alpha, useTheme } from "@mui/material/styles";
-import { problemAnswer as wordsProblemAnswer } from "src/sections/topics/explore/track/problemAnswer";
 import { answerText } from "../instantEvalAnswers";
-import { ANSWER_TYPES } from "../instantEvalPayloads";
 import { answerColor, problemAnswerColor } from "../results/answerColors";
 import { answeredSplit } from "./askFilter";
+import { withUnwanted } from "./viz/askAnswers";
 
 // A rail card's answers bar: the History cards' and the Always on cards'.
 // The figure beside it is askFilter's topAnswer.
@@ -20,19 +19,10 @@ import { answeredSplit } from "./askFilter";
  */
 export function SplitBar({ item: asked, counts, hub = false, rows = null }) {
   const theme = useTheme();
-  // In the hub the answer you want less of reads red and the other grey:
-  // the one the question names, else the one its words point to ("No"
-  // unless it asks whether something went wrong), as the run page marks it.
+  // In the hub the answer you want less of reads red and the other grey, as
+  // the run page marks it; a neutral question keeps its own two colours.
   const colorOf = hub ? problemAnswerColor : answerColor;
-  const item =
-    hub && asked.answerType === ANSWER_TYPES.YES_NO && !asked.problemAnswer
-      ? {
-          ...asked,
-          problemAnswer: wordsProblemAnswer({
-            question: asked.fullQuestion || asked.question,
-          }),
-        }
-      : asked;
+  const item = hub ? withUnwanted(asked) : asked;
   const { labels, answered, failed } = answeredSplit(item, counts);
   const total = answered + failed;
   // Before its first answer a run's bar is all remainder; without the rows

@@ -343,36 +343,11 @@ func extractOutputText(input *guardrails.CheckInput) string {
 	}
 	var parts []string
 	for _, choice := range input.Response.Choices {
-		text := extractContentText(choice.Message.Content)
-		if text != "" {
+		if text, _ := guardrails.ContentText(choice.Message.Content); text != "" {
 			parts = append(parts, text)
 		}
 	}
 	return strings.Join(parts, "\n")
-}
-
-func extractContentText(raw json.RawMessage) string {
-	if len(raw) == 0 {
-		return ""
-	}
-	var s string
-	if err := json.Unmarshal(raw, &s); err == nil {
-		return s
-	}
-	var parts []struct {
-		Type string `json:"type"`
-		Text string `json:"text"`
-	}
-	if err := json.Unmarshal(raw, &parts); err == nil {
-		var texts []string
-		for _, p := range parts {
-			if p.Type == "text" && p.Text != "" {
-				texts = append(texts, p.Text)
-			}
-		}
-		return strings.Join(texts, " ")
-	}
-	return ""
 }
 
 // IsExternalProviderConfig returns true if the config specifies a supported external provider.

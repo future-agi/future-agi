@@ -41,6 +41,7 @@ import {
   AGENT_AFTER_SOURCE,
   ALL_STATES_SOURCES,
   ALSO_MOVED,
+  EVEN_SPLIT,
   MODEL_EVENT,
   PROMPT_CAUSE_SOURCES,
   PROMPT_DIFF,
@@ -299,6 +300,40 @@ describe("What caused how much", () => {
     await expectOneCauseString("31 of 31 points", "31");
   });
 
+  it("writes a small move, its title, its headline and its ends in one rounding", async () => {
+    // 75.158% to 70.03%: "70.0% ↓5.2" in the title, so 5.2 points in all,
+    // not the 5.13 between the two levels as measured.
+    const base = explanation().result;
+    state.query = loaded(
+      breakdownExplanation({
+        result: {
+          verdict: {
+            ...base.verdict,
+            headline: "Prompt v2.4 · 4 of 5.13 points",
+          },
+          change: {
+            ...base.change,
+            onset: { ...base.change.onset, delta: -5.128 },
+            segments: [
+              { ...base.change.segments[0], mean: 75.158 },
+              ...base.change.segments.slice(1),
+            ],
+          },
+          waterfall: waterfallOf(
+            75.158,
+            70.03,
+            [step("Prompt v2.4", -4, PROMPT_EVENT, "prompt")],
+            -1.128,
+          ),
+        },
+      }),
+    );
+    renderPage();
+    expect(barValues()).toEqual(["75.2%", "−4.0", "−1.2", "70.0%"]);
+    expect(screen.getByTestId("why-delta")).toHaveTextContent(/70\.0%\s*↓5\.2/);
+    await expectOneCauseString("4.0 of 5.2 points", "4.0");
+  });
+
   it("keeps the cause at the headline's points where a shared rounding would not", async () => {
     const base = explanation().result;
     // On a score, which keeps the headline's rounding at any size.
@@ -389,17 +424,16 @@ describe("What caused how much", () => {
         [step("Prompt v2.4", -10.45, PROMPT_EVENT, "prompt")],
         rest,
       );
-    // A change of −9.8 beside a cause of −10.45: two decimals for both.
+    // A change of −9.8 beside a cause of −10.45: two decimals for both. On a
+    // score, as a rate is written as its title is.
     state.query = loaded(
-      breakdownExplanation({
-        result: {
-          verdict: verdictOf("Prompt v2.4 · 10.4 of 9.8 points"),
-          waterfall: waterfallFor(82.2, 0.65),
-        },
+      scoreOf({
+        verdict: verdictOf("Prompt v2.4 · 10.4 of 9.8 points"),
+        waterfall: waterfallFor(82.2, 0.65),
       }),
     );
     const { unmount } = renderPage();
-    expect(barValues()).toEqual(["92%", "−10.45", "+0.65", "82.2%"]);
+    expect(barValues()).toEqual(["92", "−10.45", "+0.65", "82.2"]);
     expect(within(caused()).getByTestId("why-cause-points")).toHaveTextContent(
       /^−10\.45$/,
     );
@@ -408,34 +442,30 @@ describe("What caused how much", () => {
     unmount();
     // A part with a trailing zero keeps it: "+0.60", not "+0.6".
     state.query = loaded(
-      breakdownExplanation({
-        result: {
-          verdict: verdictOf("Prompt v2.4 · 10.4 of 9.85 points"),
-          waterfall: waterfallFor(82.15, 0.6),
-        },
+      scoreOf({
+        verdict: verdictOf("Prompt v2.4 · 10.4 of 9.85 points"),
+        waterfall: waterfallFor(82.15, 0.6),
       }),
     );
     const { unmount: unmountRest } = renderPage();
-    expect(barValues()).toEqual(["92%", "−10.45", "+0.60", "82.15%"]);
+    expect(barValues()).toEqual(["92", "−10.45", "+0.60", "82.15"]);
     await expectOneCauseString("10.45 of 9.85 points", "10.45");
     unmountRest();
     // The cause row and the headline pad too: "10.40" beside "+0.65", not
     // "10.4".
     state.query = loaded(
-      breakdownExplanation({
-        result: {
-          verdict: verdictOf("Prompt v2.4 · 10.4 of 9.75 points"),
-          waterfall: waterfallOf(
-            92,
-            82.25,
-            [step("Prompt v2.4", -10.4, PROMPT_EVENT, "prompt")],
-            0.65,
-          ),
-        },
+      scoreOf({
+        verdict: verdictOf("Prompt v2.4 · 10.4 of 9.75 points"),
+        waterfall: waterfallOf(
+          92,
+          82.25,
+          [step("Prompt v2.4", -10.4, PROMPT_EVENT, "prompt")],
+          0.65,
+        ),
       }),
     );
     renderPage();
-    expect(barValues()).toEqual(["92%", "−10.40", "+0.65", "82.25%"]);
+    expect(barValues()).toEqual(["92", "−10.40", "+0.65", "82.25"]);
     expect(within(caused()).getByTestId("why-cause-points")).toHaveTextContent(
       /^−10\.40$/,
     );
@@ -1333,7 +1363,7 @@ describe("Where it dropped", () => {
   const noWhere = () =>
     screen.queryByRole("region", { name: "Where it dropped" });
 
-  it("answers in numbers and shows four rows, the worst one marked", () => {
+  it("answers in numbers and shows four rows and the rest, the worst one marked", () => {
     renderPage();
     expect(within(where()).getByTestId("why-where-answer")).toHaveTextContent(
       /^checkout −37 · overall −31$/,
@@ -1347,9 +1377,11 @@ describe("Where it dropped", () => {
       "refunds−28",
       "orders−27",
       "Not set−20",
+      "Other−22",
     ]);
     expect(rows.map((row) => row.dataset.worst ?? null)).toEqual([
       "true",
+      null,
       null,
       null,
       null,
@@ -1364,6 +1396,7 @@ describe("Where it dropped", () => {
       "refunds, −28",
       "orders, −27",
       "Not set, −20",
+      "Other, −22",
     ]);
     expect(rows[0]).toHaveAccessibleName("checkout, −37");
     fireEvent.mouseOver(rows[0]);
@@ -1374,8 +1407,11 @@ describe("Where it dropped", () => {
     expect(rows[0]).toHaveAccessibleName("checkout, −37");
   });
 
-  it("stays within 24 words with the most rows the API returns", () => {
+  it("names its dots and stays within 24 words with the most rows", () => {
     renderPage();
+    expect(within(where()).getByTestId("why-where-legend")).toHaveTextContent(
+      /^BeforeAfter$/,
+    );
     expect(wordsIn(where())).toBeLessThanOrEqual(24);
   });
 
@@ -1407,7 +1443,7 @@ describe("Where it dropped", () => {
       }),
     );
     renderPage();
-    expect(within(where()).getAllByTestId("why-where-row")).toHaveLength(4);
+    expect(within(where()).getAllByTestId("why-where-row")).toHaveLength(5);
     // Auto names the saved key in its tooltip.
     fireEvent.mouseOver(
       within(where()).getByRole("button", { name: "Split by: Auto" }),
@@ -1922,15 +1958,23 @@ describe("Word caps", () => {
     ).toBeLessThanOrEqual(3);
   });
 
-  it("keeps an even split's answer line within 10 words", () => {
-    state.query = loaded(
-      breakdownExplanation({
-        result: { decompose: serviceSplit({ even: true, worst: null }) },
-      }),
-    );
-    renderPage();
-    const answer = screen.getByTestId("why-where-answer");
-    expect(answer).toHaveTextContent("Even across services · −31 overall");
-    expect(wordsIn(answer)).toBeLessThanOrEqual(10);
-  });
+  it.each([
+    ["even", EVEN_SPLIT, "Even across services · −31 overall"],
+    [
+      "unclear",
+      { even: true, worst: null },
+      "No clear gap between services · −31 overall",
+    ],
+  ])(
+    "keeps an %s split's answer line within 10 words",
+    (_label, split, said) => {
+      state.query = loaded(
+        breakdownExplanation({ result: { decompose: serviceSplit(split) } }),
+      );
+      renderPage();
+      const answer = screen.getByTestId("why-where-answer");
+      expect(answer).toHaveTextContent(said);
+      expect(wordsIn(answer)).toBeLessThanOrEqual(10);
+    },
+  );
 });

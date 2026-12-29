@@ -30,7 +30,9 @@ from urllib3.response import BaseHTTPResponse
 from simulate.constants.hosted_harness import (
     EGRESS_BLOCKED,
     EVIDENCE_ARTIFACT_KINDS,
+    FAILURE_DOMAIN_BY_CODE,
     HARNESS_SUB_GOAL_REASON_MAX_LENGTH,
+    REGISTRY_TRIAL_FAILURES,
     SCENARIO_FAILURE_CODES,
     SCENARIO_KEY,
     TRIAL_STATE_KEY,
@@ -278,10 +280,6 @@ _NEUTRAL_RECEIPT_STATUSES = frozenset({"completed", "pending_grade", "pending_gr
 _TRIAL_FAILURE_COPY = {
     "agent_exited_before_ready": "The agent stopped before it was ready.",
 }
-# Trial endings said in the customer copy registry's own words, as the call's error message says them.
-_REGISTRY_TRIAL_FAILURES = frozenset(
-    {"target_agent_stalled", "vapi_target_id_unavailable"}
-)
 
 
 def format_check_broken_message(failure: Mapping[str, Any] | None) -> str | None:
@@ -301,15 +299,13 @@ def _truncate_sub_goal_reason(value: str) -> str:
 
 
 def _normalized_receipt_for_storage(body: dict[str, Any]) -> dict[str, Any]:
-    """Normalize known failure domains at ingest so stored receipts never blame the simulator for broken checks."""
+    """Normalize known failure domains at ingest so stored receipts never blame the simulator for broken checks or missing evidence."""
     result = body
     failure = result.get("failure")
-    if (
-        isinstance(failure, dict)
-        and failure.get("code") == "check_broken"
-        and failure.get("domain") != "grading"
-    ):
-        result = {**result, "failure": {**failure, "domain": "grading"}}
+    if isinstance(failure, dict):
+        target_domain = FAILURE_DOMAIN_BY_CODE.get(str(failure.get("code") or ""))
+        if target_domain and failure.get("domain") != target_domain:
+            result = {**result, "failure": {**failure, "domain": target_domain}}
     sub_goals = result.get("sub_goals")
     if isinstance(sub_goals, list):
         normalized_goals = []
@@ -3747,7 +3743,7 @@ def _apply_receipt_to_call(
             code = failure.get("code")
             if code == EGRESS_BLOCKED:
                 ending = egress_blocked_message(blocked_hosts_from(failure))
-            elif isinstance(code, str) and code in _REGISTRY_TRIAL_FAILURES:
+            elif isinstance(code, str) and code in REGISTRY_TRIAL_FAILURES:
                 from simulate.services.harness_failure_attribution import (
                     receipt_failure_copy,
                 )

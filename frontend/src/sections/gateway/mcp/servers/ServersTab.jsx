@@ -26,6 +26,7 @@ import McpIcon from "../components/McpIcon";
 import { hasStoredCredential, stripSecrets } from "../utils";
 import AddMCPServerDialog from "./AddMCPServerDialog";
 import { REGISTRY_PREFILL_STATE } from "./registryPrefill";
+import { removeServerMessage, virtualServersWith } from "./removeServer";
 import ServerCatalog from "./ServerCatalog";
 import ServerDrawer from "./ServerDrawer";
 import ToolsGrid from "./ToolsGrid";
@@ -103,6 +104,7 @@ const ServersTab = ({ gatewayId, runtimeOff = false }) => {
     () =>
       serverRows(config?.mcp, runtimeOff ? undefined : mcpStatus, [], {
         statusRead: !statusError,
+        tools: mcpTools,
       }).map((row) =>
         runtimeOff
           ? {
@@ -116,10 +118,11 @@ const ServersTab = ({ gatewayId, runtimeOff = false }) => {
             }
           : row,
       ),
-    [config, mcpStatus, statusError, runtimeOff],
+    [config, mcpStatus, statusError, mcpTools, runtimeOff],
   );
   const shown = useMemo(() => filterServers(rows, filters), [rows, filters]);
   const open = rows.find((row) => row.id === openId) || null;
+  const takenIds = useMemo(() => rows.map((row) => row.id), [rows]);
 
   const openAdd = () => {
     if (!canEdit || hostedClosed) return;
@@ -143,7 +146,14 @@ const ServersTab = ({ gatewayId, runtimeOff = false }) => {
     const next = new URLSearchParams(searchParams);
     next.delete("add");
     setSearchParams(next, { replace: true });
-  }, [wantsAdd, searchParams, setSearchParams, canEdit, registryEntry]);
+  }, [
+    wantsAdd,
+    searchParams,
+    setSearchParams,
+    canEdit,
+    hostedClosed,
+    registryEntry,
+  ]);
 
   // Saving under an ID the org already has would replace that server, so a
   // registry entry whose ID is taken leaves the ID for the user to choose.
@@ -186,10 +196,8 @@ const ServersTab = ({ gatewayId, runtimeOff = false }) => {
           setConfirmRemove(false);
           if (openId === serverId) setOpenId(null);
         },
-        onError: () => {
-          enqueueSnackbar("Failed to remove server", { variant: "error" });
-          setConfirmRemove(false);
-        },
+        // useRemoveMCPServer toasts the failure with the server's reason.
+        onError: () => setConfirmRemove(false),
       },
     );
   };
@@ -341,6 +349,7 @@ const ServersTab = ({ gatewayId, runtimeOff = false }) => {
       <ServerDrawer
         runtimeOff={runtimeOff}
         row={open}
+        usedBy={open ? virtualServersWith(config?.mcp, open.id) : []}
         tools={mcpTools || []}
         toolsLoading={toolsLoading}
         toolsError={toolsError}
@@ -359,6 +368,7 @@ const ServersTab = ({ gatewayId, runtimeOff = false }) => {
         gatewayId={gatewayId}
         editServer={editServer}
         prefill={dialogPrefill}
+        takenIds={takenIds}
       />
 
       <ConfirmDialog
@@ -367,7 +377,10 @@ const ServersTab = ({ gatewayId, runtimeOff = false }) => {
         onConfirm={remove}
         title="Remove server?"
         showClose
-        message={`This removes "${removeId}" from the saved configuration and revokes its stored credentials.`}
+        message={removeServerMessage(
+          removeId,
+          virtualServersWith(config?.mcp, removeId),
+        )}
         confirmLabel="Remove server"
         confirmColor="error"
         isLoading={removeMutation.isPending}

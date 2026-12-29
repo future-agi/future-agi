@@ -142,3 +142,33 @@ async def test_lifespan_is_unchanged_without_embedded_worker(asgi_module):
     await asgi_module["lifespan_handler"]({"type": "lifespan"}, incoming.get, send)
 
     assert sent == ["lifespan.startup.complete", "lifespan.shutdown.complete"]
+
+
+@pytest.mark.parametrize("error", [None, RuntimeError("synthetic")])
+async def test_waiting_usage_is_sent_before_the_server_ends(
+    asgi_module, monkeypatch, error
+):
+    """The server's processes end without running their exit handlers."""
+    events = []
+
+    def close():
+        events.append("usage")
+        if error is not None:
+            raise error
+
+    monkeypatch.setattr("ee.usage.services.emitter.close_unsent_usage", close)
+    asgi_module["get_embedded_worker"] = lambda: None
+    incoming = asyncio.Queue()
+    for message_type in ("lifespan.startup", "lifespan.shutdown"):
+        incoming.put_nowait({"type": message_type})
+
+    async def send(message):
+        events.append(message["type"])
+
+    await asgi_module["lifespan_handler"]({"type": "lifespan"}, incoming.get, send)
+
+    assert events == [
+        "lifespan.startup.complete",
+        "usage",
+        "lifespan.shutdown.complete",
+    ]

@@ -892,6 +892,7 @@ def test_the_picker_adds_the_cards_the_topic_page_picks():
             "topic": "a",
             "time": base + i * HOUR,
             "outcome": outcome,
+            "failed": broke is not None,
             "broke_turn": broke,
             "attrs": attrs,
         }

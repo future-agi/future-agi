@@ -31,8 +31,6 @@ from datetime import datetime, timezone
 base, rps, raw_dir = sys.argv[1].rstrip("/"), float(sys.argv[2]), sys.argv[3]
 MODELS_DEST = "internal/catalog/openrouter_snapshot.json"
 ENDPOINTS_DEST = "internal/catalog/endpoints_snapshot.json"
-PRICE_KEYS = ("prompt", "completion", "input_cache_read", "input_cache_write",
-              "request", "image", "web_search", "internal_reasoning")
 ENDPOINT_KEYS = ("name", "provider_name", "tag", "quantization", "context_length",
                  "max_completion_tokens", "max_prompt_tokens", "supported_parameters",
                  "status", "uptime_last_30m", "latency_last_30m", "throughput_last_30m",
@@ -63,7 +61,11 @@ def get(path, raw_name):
     return json.loads(body)
 
 def prices(p):
-    return {k: p[k] for k in PRICE_KEYS if isinstance((p or {}).get(k), str)}
+    # Keep every price line (including newly added/unknown lines) and overrides
+    # so bundled snapshots reflect the live OpenRouter pricing schema.
+    if not isinstance(p, dict):
+        return {}
+    return dict(p)
 
 fetched_at = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 print("Downloading the OpenRouter model list...")

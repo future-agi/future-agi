@@ -15,6 +15,8 @@ from tfc.utils.ssrf_guard import SsrfBlocked
 from tfc.utils.webhook_delivery import validate_webhook_url
 from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.monitor import (
+    UNSUPPORTED_ALERT_METRIC_TYPE_MESSAGE,
+    UNSUPPORTED_ALERT_METRIC_TYPES,
     AlertTypeChoices,
     MonitorMetricTypeChoices,
     ThresholdCalculationMethodChoices,
@@ -62,6 +64,10 @@ class UserAlertMonitorListQuerySerializer(serializers.Serializer):
         child=serializers.ChoiceField(choices=["triggered", "healthy"]), required=False
     )
     metric_type = serializers.ListField(child=serializers.CharField(), required=False)
+    eval_template_id = serializers.UUIDField(
+        required=False,
+        help_text="Only evaluation monitors on a config of this eval template.",
+    )
     sort_by = serializers.CharField(required=False)
     sort_direction = serializers.ChoiceField(choices=["asc", "desc"], required=False)
 
@@ -105,6 +111,20 @@ class UserAlertMonitorListResultSerializer(serializers.Serializer):
 class UserAlertMonitorListResponseSerializer(serializers.Serializer):
     status = serializers.BooleanField()
     result = UserAlertMonitorListResultSerializer()
+
+
+PCT_ORDER_MESSAGE = (
+    "Critical threshold must be greater than warning threshold "
+    "for percentage change: critical is the larger change."
+)
+_THRESHOLD_ORDER_FIELDS = frozenset(
+    {
+        "threshold_type",
+        "threshold_operator",
+        "critical_threshold_value",
+        "warning_threshold_value",
+    }
+)
 
 
 class UserAlertMonitorSerializer(serializers.ModelSerializer):
@@ -439,7 +459,7 @@ class UserAlertMonitorSerializer(serializers.ModelSerializer):
                 )
         return False
 
-    def _validate_threshold_type(self, data):
+    def _validate_threshold_type(self, data, *, check_order: bool = True):
         threshold_type = data.get("threshold_type")
         critical_threshold_value = data.get("critical_threshold_value")
         warning_threshold_value = data.get("warning_threshold_value")
@@ -455,16 +475,23 @@ class UserAlertMonitorSerializer(serializers.ModelSerializer):
                 )
 
             if (
-                threshold_operator in ["greater_than", "less_than"]
+                check_order
+                and threshold_operator in ["greater_than", "less_than"]
                 and warning_threshold_value is not None
             ):
-                if threshold_operator == "greater_than" and not (
+                if (
+                    threshold_type
+                    == ThresholdCalculationMethodChoices.PERCENTAGE_CHANGE.value
+                ):
+                    if not (critical_threshold_value > warning_threshold_value):
+                        raise serializers.ValidationError(PCT_ORDER_MESSAGE)
+                elif threshold_operator == "greater_than" and not (
                     critical_threshold_value > warning_threshold_value
                 ):
                     raise serializers.ValidationError(
                         "Critical threshold must be greater than warning threshold for 'greater_than' operator."
                     )
-                if threshold_operator == "less_than" and not (
+                elif threshold_operator == "less_than" and not (
                     critical_threshold_value < warning_threshold_value
                 ):
                     raise serializers.ValidationError(
@@ -524,6 +551,18 @@ class UserAlertMonitorSerializer(serializers.ModelSerializer):
         else:
             full_data = validated_data
 
+        # Switching to a metric type that takes no metric: clear the stored
+        # eval/derived values the request left out. Sent values are still
+        # validated below.
+        if self.instance and full_data.get("metric_type") not in (
+            MonitorMetricTypeChoices.EVALUATION_METRICS.value,
+            MonitorMetricTypeChoices.DERIVED_METRIC.value,
+        ):
+            for field in ("metric", "threshold_metric_value"):
+                if field not in data:
+                    full_data[field] = None
+                    validated_data[field] = None
+
         # Enabling a muted row can reuse a destination saved before validation.
         if self.instance and self.instance.is_mute and data.get("is_mute") is False:
             try:
@@ -540,6 +579,13 @@ class UserAlertMonitorSerializer(serializers.ModelSerializer):
 
         self._validate_project_organization(project, organization)
         self._validate_unique_name(project, name)
+        metric_type = full_data.get("metric_type")
+        if metric_type in UNSUPPORTED_ALERT_METRIC_TYPES and (
+            self.instance is None or self.instance.metric_type != metric_type
+        ):
+            raise serializers.ValidationError(
+                {"metric_type": UNSUPPORTED_ALERT_METRIC_TYPE_MESSAGE}
+            )
         # A scoring-eval alert saved before scoring evals stopped taking a
         # choice can still carry one. The client no longer sends it, so on an
         # update it only reaches validation from the row: drop it instead of
@@ -550,11 +596,62 @@ class UserAlertMonitorSerializer(serializers.ModelSerializer):
         )
         if self._validate_metric_type(full_data, choice_from_row=choice_from_row):
             validated_data["threshold_metric_value"] = None
-        self._validate_threshold_type(full_data)
+        # A stored non-finite Warning cannot be compared or shown as a number,
+        # so an update that leaves it out keeps it instead of failing.
+        keeps_non_finite_warning = (
+            self.instance is not None
+            and "warning_threshold_value" not in data
+            and threshold_words(self.instance.warning_threshold_value) is not None
+        )
+        check_threshold_order = not keeps_non_finite_warning and (
+            self.instance is None or bool(_THRESHOLD_ORDER_FIELDS.intersection(data))
+        )
+        self._validate_threshold_type(full_data, check_order=check_threshold_order)
         if "filters" in validated_data and filters:
             validated_data["filters"] = self.validate_filters(filters)
 
+        self._require_token_for_new_dynatrace_url(validated_data)
+
         return validated_data
+
+    def _require_token_for_new_dynatrace_url(self, validated_data) -> None:
+        """A new Dynatrace URL needs the API token typed again.
+
+        The saved token belongs to the environment it was entered for, so an
+        update that moves it to another URL must carry a plain token.
+        """
+        if self.instance is None or "dynatrace_environment_url" not in validated_data:
+            return
+        stored = getattr(self.instance, "dynatrace_api_token", None)
+        if not stored:
+            return
+
+        def norm(url) -> str:
+            return (url or "").strip().rstrip("/")
+
+        new_url = norm(validated_data["dynatrace_environment_url"])
+        if not new_url or new_url == norm(self.instance.dynatrace_environment_url):
+            return
+        if not validated_data.get("dynatrace_api_token", stored):
+            return  # the token is being cleared
+        raw_data = getattr(self, "initial_data", None)
+        raw = None
+        if isinstance(raw_data, dict):
+            raw = raw_data.get("dynatrace_api_token")
+        if (
+            isinstance(raw, str)
+            and raw.strip()
+            and raw.strip() != mask_delivery_credential(stored)
+        ):
+            return  # a token typed for the new URL
+        raise serializers.ValidationError(
+            {
+                "dynatrace_api_token": (
+                    "Enter the API token again when you change the Dynatrace "
+                    "environment URL."
+                )
+            }
+        )
 
 
 class UserAlertMonitorBulkSelectionFilterSerializer(serializers.Serializer):

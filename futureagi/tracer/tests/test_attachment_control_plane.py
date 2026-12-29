@@ -888,6 +888,180 @@ def test_reader_authorizes_a_scope_in_one_batch(setup, user, monkeypatch):
     ]
 
 
+def _bound_span_rows(setup, monkeypatch, counts_by_span):
+    """Create and bind occurrences per span_id on TRACE."""
+    scope, _ = setup
+    spans = Spans()
+    rows_by_span = {}
+    total = 0
+    for span_id, count in counts_by_span.items():
+        rows = [
+            occurrence_at(
+                setup, monkeypatch, span_id, message_index=index, part_index=0
+            )
+            for index in range(count)
+        ]
+        rows_by_span[span_id] = rows
+        total += count
+        if rows:
+            spans.put(scope.project_id, span_for(rows[0]))
+    if total:
+        assert control_plane.reconcile_tick(span_reader=spans)["bound"] == total
+    return rows_by_span, spans
+
+
+def test_reader_caps_each_span_not_the_trace(setup, user, monkeypatch):
+    scope, _ = setup
+    low, high = "0000000000000001", "ffffffffffffff01"
+    rows_by_span, spans = _bound_span_rows(setup, monkeypatch, {low: 3, high: 1})
+    reader = Reader(viewer_for(scope, user), spans)
+    targets = (
+        target_for(scope, rows_by_span[low][0]),
+        target_for(scope, rows_by_span[high][0]),
+    )
+    page = reader.list_authorized(object(), targets, per_parent_limit=3)
+    assert len(page) == 4
+    assert any(s.target == targets[1] for s in page)
+    assert page.complete is True
+    assert page.truncation.targets == frozenset()
+    assert page.truncation.trace is False
+
+
+def test_reader_reverse_order_keeps_the_later_span_whole(setup, user, monkeypatch):
+    scope, _ = setup
+    low, high = "0000000000000001", "ffffffffffffff01"
+    rows_by_span, spans = _bound_span_rows(setup, monkeypatch, {low: 1, high: 3})
+    reader = Reader(viewer_for(scope, user), spans)
+    targets = (
+        target_for(scope, rows_by_span[low][0]),
+        target_for(scope, rows_by_span[high][0]),
+    )
+    page = reader.list_authorized(object(), targets, per_parent_limit=3)
+    assert sum(1 for s in page if s.target == targets[1]) == 3
+    assert page.complete is True
+    assert page.truncation.targets == frozenset()
+    assert page.truncation.trace is False
+
+
+def test_reader_marks_a_span_over_the_cap(setup, user, monkeypatch):
+    scope, _ = setup
+    span_id = "0000000000000001"
+    rows_by_span, spans = _bound_span_rows(setup, monkeypatch, {span_id: 4})
+    reader = Reader(viewer_for(scope, user), spans)
+    target = target_for(scope, rows_by_span[span_id][0])
+    page = reader.list_authorized(object(), (target,), per_parent_limit=3)
+    assert len(page) == 3
+    assert page.complete is False
+    assert page.truncation.targets == frozenset({target})
+    assert page.truncation.trace is False
+
+
+def test_reader_trace_budget_cut_flags_no_span(setup, user, monkeypatch):
+    scope, _ = setup
+    span_a, span_b, span_c = (
+        "0000000000000001",
+        "0000000000000002",
+        "0000000000000003",
+    )
+    rows_by_span, spans = _bound_span_rows(setup, monkeypatch, {span_a: 2, span_b: 1})
+    monkeypatch.setattr(control_plane, "MAX_READ_ROWS", 2)
+    reader = Reader(viewer_for(scope, user), spans)
+    target_a = target_for(scope, rows_by_span[span_a][0])
+    target_b = target_for(scope, rows_by_span[span_b][0])
+    target_c = ReadTarget(scope, Parent(str(rows_by_span[span_a][0].trace_id), span_c))
+    page = reader.list_authorized(
+        object(), (target_a, target_b, target_c), per_parent_limit=64
+    )
+    assert len(page) == 2
+    assert all(s.target == target_a for s in page)
+    assert page.complete is False
+    assert page.truncation.trace is True
+    assert page.truncation.targets == frozenset()
+
+
+def test_reader_sentinel_does_not_use_budget(setup, user, monkeypatch):
+    scope, _ = setup
+    span_a, span_b = "0000000000000001", "0000000000000002"
+    rows_by_span, spans = _bound_span_rows(setup, monkeypatch, {span_a: 3, span_b: 1})
+    monkeypatch.setattr(control_plane, "MAX_READ_ROWS", 3)
+    reader = Reader(viewer_for(scope, user), spans)
+    target_a = target_for(scope, rows_by_span[span_a][0])
+    target_b = target_for(scope, rows_by_span[span_b][0])
+    page = reader.list_authorized(object(), (target_a, target_b), per_parent_limit=2)
+    assert sum(1 for s in page if s.target == target_a) == 2
+    assert sum(1 for s in page if s.target == target_b) == 1
+    assert page.truncation.targets == frozenset({target_a})
+    assert page.complete is False
+    assert page.truncation.trace is False
+
+
+def test_reader_denied_sentinel_is_not_flagged(setup, user, monkeypatch):
+    scope, _ = setup
+    span_id = "0000000000000001"
+    rows_by_span, spans = _bound_span_rows(setup, monkeypatch, {span_id: 4})
+    ordered = sorted(rows_by_span[span_id], key=lambda row: row.id)
+    target = target_for(scope, ordered[0])
+
+    withheld_ids = {ordered[-1].attachment_id}
+    monkeypatch.setattr(
+        control_plane.RecordingGatedAuthority,
+        "withheld_attachments",
+        lambda _self, _scope, _rows: withheld_ids,
+    )
+    reader = Reader(viewer_for(scope, user), spans)
+    page = reader.list_authorized(object(), (target,), per_parent_limit=3)
+    assert len(page) == 3
+    assert page.truncation.targets == frozenset()
+    assert page.complete is False
+
+    all_ids = {row.attachment_id for row in ordered}
+    monkeypatch.setattr(
+        control_plane.RecordingGatedAuthority,
+        "withheld_attachments",
+        lambda _self, _scope, _rows: all_ids,
+    )
+    empty_page = reader.list_authorized(object(), (target,), per_parent_limit=3)
+    assert list(empty_page) == []
+    assert empty_page.truncation.targets == frozenset()
+    assert empty_page.complete is False
+
+
+def test_reader_hidden_sentinel_is_not_flagged(setup, user, monkeypatch):
+    scope, _ = setup
+    span_id = "0000000000000001"
+    rows_by_span, spans = _bound_span_rows(setup, monkeypatch, {span_id: 4})
+    ordered = sorted(rows_by_span[span_id], key=lambda row: row.id)
+    Attachment.objects.filter(pk=ordered[-1].attachment_id).update(
+        state=AttachmentState.DELETED
+    )
+    target = target_for(scope, ordered[0])
+    reader = Reader(viewer_for(scope, user), spans)
+    page = reader.list_authorized(object(), (target,), per_parent_limit=3)
+    assert len(page) == 3
+    assert page.truncation.targets == frozenset()
+    assert page.complete is False
+
+
+def test_reader_shown_sentinel_fills_a_denied_slot(setup, user, monkeypatch):
+    scope, _ = setup
+    span_id = "0000000000000001"
+    rows_by_span, spans = _bound_span_rows(setup, monkeypatch, {span_id: 4})
+    ordered = sorted(rows_by_span[span_id], key=lambda row: row.id)
+    denied_id = ordered[0].attachment_id
+    monkeypatch.setattr(
+        control_plane.RecordingGatedAuthority,
+        "withheld_attachments",
+        lambda _self, _scope, _rows: {denied_id},
+    )
+    target = target_for(scope, ordered[0])
+    reader = Reader(viewer_for(scope, user), spans)
+    page = reader.list_authorized(object(), (target,), per_parent_limit=3)
+    assert len(page) == 3
+    assert any(s.reference["occurrence_id"] == str(ordered[-1].client_id) for s in page)
+    assert page.truncation.targets == frozenset()
+    assert page.complete is False
+
+
 def test_reader_denies_a_row_in_memory_like_get_occurrence(setup, user, monkeypatch):
     """Deny wins per row: a revoked capture session drops only its rows."""
     scope, _ = setup

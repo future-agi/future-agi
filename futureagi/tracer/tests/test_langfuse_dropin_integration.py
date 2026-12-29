@@ -15,6 +15,7 @@ from model_hub.models.ai_model import AIModel
 from tracer.models.observation_span import EvalLogger, ObservationSpan
 from tracer.models.project import Project
 from tracer.models.trace import Trace
+from tracer.services.clickhouse.v2.deterministic_id import deterministic_end_user_id
 from tracer.utils import langfuse_upsert
 
 pytestmark = [pytest.mark.integration, pytest.mark.django_db]
@@ -228,6 +229,130 @@ class TestLangfuseDropInIngestion:
         assert ObservationSpan.no_workspace_objects.filter(project=project).exists()
         assert EvalLogger.no_workspace_objects.filter(trace__project=project).exists()
 
+    def _later_batch_setup(self, monkeypatch, api_client, organization, workspace):
+        project = Project.no_workspace_objects.create(
+            name="Langfuse Later Batch Project",
+            organization=organization,
+            workspace=workspace,
+            model_type=AIModel.ModelTypes.GENERATIVE_LLM,
+            trace_type="observe",
+            metadata={"pii_redaction_enabled": False},
+        )
+        monkeypatch.setattr(
+            langfuse_upsert, "langfuse_pii_redaction_enabled", lambda _project: False
+        )
+        key = _create_org_key(organization, workspace)
+        api_client.credentials(
+            HTTP_AUTHORIZATION=_basic_auth_header(key.api_key, key.secret_key)
+        )
+        return project
+
+    @staticmethod
+    def _trace_create(trace_id: str, user_id: str | None) -> dict:
+        body = {"id": trace_id, "name": "chat"}
+        if user_id is not None:
+            body["userId"] = user_id
+        return {
+            "id": f"evt-{uuid.uuid4().hex[:8]}",
+            "type": "trace-create",
+            "body": body,
+        }
+
+    @staticmethod
+    def _generation(trace_id: str, gen_id: str) -> list[dict]:
+        return [
+            {
+                "id": f"evt-{uuid.uuid4().hex[:8]}",
+                "type": "generation-create",
+                "body": {
+                    "id": gen_id,
+                    "traceId": trace_id,
+                    "name": "llm",
+                    "model": "gpt-4o",
+                    "startTime": "2026-12-23T10:00:00Z",
+                },
+            },
+            {
+                "id": f"evt-{uuid.uuid4().hex[:8]}",
+                "type": "generation-update",
+                "body": {
+                    "id": gen_id,
+                    "traceId": trace_id,
+                    "endTime": "2026-12-23T10:00:02Z",
+                    "usageDetails": {"input": 100, "output": 50},
+                    "costDetails": {"total": 0.5},
+                },
+            },
+        ]
+
+    def _post_batch(self, api_client, events: list[dict]) -> None:
+        response = api_client.post(INGESTION_URL, {"batch": events}, format="json")
+        assert response.status_code == 207, response.content
+        assert response.json()["errors"] == []
+
+    def _span(self, project, span_id: str) -> ObservationSpan:
+        return ObservationSpan.no_workspace_objects.get(project=project, id=span_id)
+
+    def test_generation_in_later_batch_inherits_trace_end_user(
+        self, monkeypatch, api_client, organization, workspace
+    ):
+        project = self._later_batch_setup(
+            monkeypatch, api_client, organization, workspace
+        )
+        trace_id = f"lf-trace-{uuid.uuid4().hex[:8]}"
+        gen_id = f"lf-gen-{uuid.uuid4().hex[:8]}"
+
+        self._post_batch(api_client, [self._trace_create(trace_id, "alice")])
+        self._post_batch(api_client, self._generation(trace_id, gen_id))
+
+        alice = deterministic_end_user_id(
+            str(project.id), organization.id, "alice", "custom"
+        )
+        root = self._span(project, f"root-{trace_id}")
+        generation = self._span(project, gen_id)
+        assert str(root.end_user_id) == str(alice)
+        assert str(generation.end_user_id) == str(alice)
+        assert generation.total_tokens == 150
+
+    def test_later_batch_with_new_user_id_takes_that_user(
+        self, monkeypatch, api_client, organization, workspace
+    ):
+        project = self._later_batch_setup(
+            monkeypatch, api_client, organization, workspace
+        )
+        trace_id = f"lf-trace-{uuid.uuid4().hex[:8]}"
+        gen_id = f"lf-gen-{uuid.uuid4().hex[:8]}"
+
+        self._post_batch(api_client, [self._trace_create(trace_id, "alice")])
+        self._post_batch(
+            api_client,
+            [
+                self._trace_create(trace_id, "bob"),
+                *self._generation(trace_id, gen_id),
+            ],
+        )
+
+        bob = deterministic_end_user_id(
+            str(project.id), organization.id, "bob", "custom"
+        )
+        assert str(self._span(project, gen_id).end_user_id) == str(bob)
+        assert str(self._span(project, f"root-{trace_id}").end_user_id) == str(bob)
+
+    def test_later_batch_of_trace_without_user_stays_unlinked(
+        self, monkeypatch, api_client, organization, workspace
+    ):
+        project = self._later_batch_setup(
+            monkeypatch, api_client, organization, workspace
+        )
+        trace_id = f"lf-trace-{uuid.uuid4().hex[:8]}"
+        gen_id = f"lf-gen-{uuid.uuid4().hex[:8]}"
+
+        self._post_batch(api_client, [self._trace_create(trace_id, None)])
+        self._post_batch(api_client, self._generation(trace_id, gen_id))
+
+        assert self._span(project, gen_id).end_user_id is None
+        assert self._span(project, f"root-{trace_id}").end_user_id is None
+
     def test_persist_failure_reports_500_error_instead_of_201(
         self, monkeypatch, api_client, organization, workspace
     ):
@@ -418,3 +543,229 @@ class TestLangfuseDropInIngestion:
         assert project is not None
         assert Trace.no_workspace_objects.filter(project=project).exists()
         assert ObservationSpan.no_workspace_objects.filter(project=project).exists()
+
+    def test_span_update_after_trace_delete_is_acknowledged(
+        self, monkeypatch, api_client, auth_client, organization, workspace
+    ):
+        monkeypatch.setattr(
+            langfuse_upsert,
+            "langfuse_pii_redaction_enabled",
+            lambda _project: False,
+        )
+        key = _create_org_key(organization, workspace)
+        api_client.credentials(
+            HTTP_AUTHORIZATION=_basic_auth_header(key.api_key, key.secret_key)
+        )
+
+        ext_trace_id = f"lf-del-{uuid.uuid4().hex[:8]}"
+        span_id = f"span-del-{uuid.uuid4().hex[:8]}"
+        create_payload = {
+            "batch": [
+                {
+                    "id": "evt-create-trace",
+                    "type": "trace-create",
+                    "body": {"id": ext_trace_id, "name": "to-delete"},
+                },
+                {
+                    "id": "evt-create-span",
+                    "type": "span-create",
+                    "body": {
+                        "id": span_id,
+                        "traceId": ext_trace_id,
+                        "name": "child-span",
+                        "startTime": "2026-06-15T10:00:00Z",
+                        "endTime": "2026-06-15T10:00:01Z",
+                    },
+                },
+            ]
+        }
+        create_resp = api_client.post(INGESTION_URL, create_payload, format="json")
+        assert create_resp.status_code == 207, create_resp.content
+        assert len(create_resp.json()["successes"]) == 2
+
+        trace = Trace.no_workspace_objects.get(external_id=ext_trace_id)
+        del_resp = auth_client.delete(f"/tracer/trace/{trace.id}/")
+        assert del_resp.status_code == 204, del_resp.content
+
+        update_payload = {
+            "batch": [
+                {
+                    "id": "evt-late-update",
+                    "type": "span-update",
+                    "timestamp": "2026-06-15T10:05:00Z",
+                    "body": {
+                        "id": span_id,
+                        "traceId": ext_trace_id,
+                        "output": "done",
+                    },
+                }
+            ]
+        }
+        update_resp = api_client.post(INGESTION_URL, update_payload, format="json")
+        assert update_resp.status_code == 207, update_resp.content
+        body = update_resp.json()
+        assert body["errors"] == []
+        assert [s["id"] for s in body["successes"]] == ["evt-late-update"]
+        assert not Trace.no_workspace_objects.filter(external_id=ext_trace_id).exists()
+
+    def test_inflight_trace_stays_with_original_project_after_new_project_created(
+        self, monkeypatch, api_client, organization, workspace
+    ):
+        """Follow-up span updates/creates for an existing trace route to the
+        trace's original observe project even after a newer observe project is
+        created in the same workspace."""
+        project_a = Project.no_workspace_objects.create(
+            name="Observe Project A",
+            organization=organization,
+            workspace=workspace,
+            model_type=AIModel.ModelTypes.GENERATIVE_LLM,
+            trace_type="observe",
+            metadata={"pii_redaction_enabled": False},
+        )
+        monkeypatch.setattr(
+            langfuse_upsert,
+            "langfuse_pii_redaction_enabled",
+            lambda _project: False,
+        )
+        key = _create_org_key(organization, workspace)
+        api_client.credentials(
+            HTTP_AUTHORIZATION=_basic_auth_header(key.api_key, key.secret_key)
+        )
+
+        trace_id = f"lf-inflight-{uuid.uuid4().hex[:8]}"
+        span_1 = f"span-1-{uuid.uuid4().hex[:8]}"
+        span_2 = f"span-2-{uuid.uuid4().hex[:8]}"
+
+        first = api_client.post(
+            INGESTION_URL,
+            {
+                "batch": [
+                    {
+                        "id": "evt-t",
+                        "type": "trace-create",
+                        "body": {"id": trace_id, "name": "inflight"},
+                    },
+                    {
+                        "id": "evt-s1-create",
+                        "type": "span-create",
+                        "body": {
+                            "id": span_1,
+                            "traceId": trace_id,
+                            "name": "step-1",
+                            "startTime": "2026-12-23T10:00:00Z",
+                        },
+                    },
+                ]
+            },
+            format="json",
+        )
+        assert first.status_code == 207, first.content
+        assert first.json()["errors"] == []
+
+        # Create a newer observe project in the same workspace mid-trace.
+        project_b = Project.no_workspace_objects.create(
+            name="Voice Agent B",
+            organization=organization,
+            workspace=workspace,
+            model_type=AIModel.ModelTypes.GENERATIVE_LLM,
+            trace_type="observe",
+            metadata={"pii_redaction_enabled": False},
+        )
+
+        second = api_client.post(
+            INGESTION_URL,
+            {
+                "batch": [
+                    {
+                        "id": "evt-s1-update",
+                        "type": "span-update",
+                        "body": {
+                            "id": span_1,
+                            "traceId": trace_id,
+                            "endTime": "2026-12-23T10:00:05Z",
+                            "output": "done",
+                        },
+                    },
+                    {
+                        "id": "evt-s2-create",
+                        "type": "span-create",
+                        "body": {
+                            "id": span_2,
+                            "traceId": trace_id,
+                            "name": "step-2",
+                            "startTime": "2026-12-23T10:00:02Z",
+                        },
+                    },
+                ]
+            },
+            format="json",
+        )
+        assert second.status_code == 207, second.content
+        assert second.json()["errors"] == []
+
+        assert Trace.no_workspace_objects.filter(
+            project=project_a, external_id=trace_id
+        ).exists()
+        assert not Trace.no_workspace_objects.filter(
+            project=project_b, external_id=trace_id
+        ).exists()
+        assert ObservationSpan.no_workspace_objects.filter(
+            project=project_a, id=span_2
+        ).exists()
+        updated_s1 = ObservationSpan.no_workspace_objects.get(
+            project=project_a, id=span_1
+        )
+        assert updated_s1.end_time is not None
+
+    def test_refused_trace_reports_error_instead_of_201(
+        self, monkeypatch, api_client, organization, workspace
+    ):
+        """When upsert_langfuse_trace refuses every span of a trace and returns
+        (None, 0, 0), ingestion reports an error instead of silent 201."""
+        Project.no_workspace_objects.create(
+            name="Langfuse Refused Project",
+            organization=organization,
+            workspace=workspace,
+            model_type=AIModel.ModelTypes.GENERATIVE_LLM,
+            trace_type="observe",
+            metadata={"pii_redaction_enabled": False},
+        )
+        monkeypatch.setattr(
+            langfuse_upsert,
+            "langfuse_pii_redaction_enabled",
+            lambda _project: False,
+        )
+        key = _create_org_key(organization, workspace)
+        api_client.credentials(
+            HTTP_AUTHORIZATION=_basic_auth_header(key.api_key, key.secret_key)
+        )
+
+        trace_id = f"lf-refused-{uuid.uuid4().hex[:8]}"
+        with mock.patch(
+            "tracer.views.langfuse_ingestion.upsert_langfuse_trace",
+            return_value=(None, 0, 0),
+        ):
+            resp = api_client.post(
+                INGESTION_URL,
+                {
+                    "batch": [
+                        {
+                            "id": "evt-refused",
+                            "type": "span-update",
+                            "body": {
+                                "id": f"span-{uuid.uuid4().hex[:8]}",
+                                "traceId": trace_id,
+                                "output": "done",
+                            },
+                        }
+                    ]
+                },
+                format="json",
+            )
+
+        assert resp.status_code == 207, resp.content
+        body = resp.json()
+        assert body["successes"] == []
+        assert len(body["errors"]) == 1
+        assert body["errors"][0]["id"] == "evt-refused"
+        assert body["errors"][0]["status"] == 500

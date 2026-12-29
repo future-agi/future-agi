@@ -1340,14 +1340,16 @@ def _cluster_definition(ctx: _Context, cluster: dict) -> str:
 
 
 def _change(cluster: dict) -> dict | None:
-    if (cluster.get("flags") or {}).get("new"):
+    flags = cluster.get("flags") or {}
+    if flags.get("new"):
         return {"label": "New", "dir": "new"}
     size = _num(cluster.get("size"))
     prev = _num(cluster.get("prev_size"))
     if prev <= 0:
         return None
     change = (size - prev) / prev
-    if abs(change) < CHANGE_FLAT:
+    # More than in the part of last week there is says nothing.
+    if abs(change) < CHANGE_FLAT or (change > 0 and flags.get("part_before")):
         return None
     sign = "+" if change > 0 else "−"
     return {

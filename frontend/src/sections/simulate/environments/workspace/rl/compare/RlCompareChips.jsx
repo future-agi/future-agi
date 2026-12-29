@@ -4,6 +4,7 @@ import { alpha } from "@mui/material/styles";
 import {
   Box,
   Button,
+  Collapse,
   IconButton,
   Menu,
   MenuItem,
@@ -14,6 +15,7 @@ import {
 } from "@mui/material";
 import Iconify from "src/components/iconify";
 import OverflowTooltip from "src/components/tooltip/OverflowTooltip";
+import usePrefersReducedMotion from "../../../components/usePrefersReducedMotion";
 import { runColorValue } from "../../runs/runs.constants";
 import { RL_COMPARE_COPY, pct } from "../rl.constants";
 
@@ -41,6 +43,7 @@ const chipSx = (tone) => ({
 // The compared runs, baseline first, then Add run (same kind only).
 export default function RlCompareChips({
   runs,
+  showRewardVersions = false,
   candidates,
   removable,
   full = false,
@@ -48,6 +51,7 @@ export default function RlCompareChips({
   onRemove,
 }) {
   const [anchor, setAnchor] = useState(null);
+  const reduceMotion = usePrefersReducedMotion();
   return (
     <Stack
       direction="row"
@@ -67,32 +71,52 @@ export default function RlCompareChips({
             data-testid="rl-compare-chip"
             sx={{ ...chipSx(index + 1), pr: removable ? 0.25 : 1 }}
           >
-            <OverflowTooltip title={label}>
-              <Typography
-                noWrap
-                sx={{
-                  typography: "s2",
-                  fontWeight: "fontWeightSemiBold",
-                  maxWidth: 220,
-                }}
-              >
-                {nameOf(run)}
-                <Box
-                  component="span"
+            <Stack direction="row" minWidth={0}>
+              <OverflowTooltip title={label}>
+                <Typography
+                  noWrap
                   sx={{
-                    color: "text.secondary",
-                    fontWeight: "fontWeightRegular",
+                    typography: "s2",
+                    fontWeight: "fontWeightSemiBold",
+                    maxWidth: 220,
                   }}
                 >
-                  {` · ${pct(run.trainingRate)}`}
-                </Box>
-              </Typography>
-            </OverflowTooltip>
-            {run.isBaseline && (
-              <Typography sx={{ typography: "s2", color: "text.tertiary" }}>
-                {COPY.baseline}
-              </Typography>
-            )}
+                  {nameOf(run)}
+                  <Box
+                    component="span"
+                    sx={{
+                      color: "text.secondary",
+                      fontWeight: "fontWeightRegular",
+                    }}
+                  >
+                    {` · ${pct(run.trainingRate)}`}
+                  </Box>
+                </Typography>
+              </OverflowTooltip>
+              {run.isBaseline && (
+                <Typography
+                  sx={{ typography: "s2", color: "text.tertiary", ml: 0.75 }}
+                >
+                  {COPY.baseline}
+                </Typography>
+              )}
+              <Collapse
+                orientation="horizontal"
+                in={showRewardVersions && run.rewardVersions.length > 0}
+                timeout={reduceMotion ? 0 : "auto"}
+                unmountOnExit
+              >
+                <Typography
+                  sx={{
+                    typography: "s2",
+                    color: "text.secondary",
+                    whiteSpace: "pre",
+                  }}
+                >
+                  {` · ${COPY.rewardVersions(run.rewardVersions)}`}
+                </Typography>
+              </Collapse>
+            </Stack>
             {removable && (
               <Tooltip arrow title={COPY.remove}>
                 <IconButton
@@ -176,8 +200,10 @@ RlCompareChips.propTypes = {
       name: PropTypes.string,
       trainingRate: PropTypes.number,
       isBaseline: PropTypes.bool,
+      rewardVersions: PropTypes.arrayOf(PropTypes.string).isRequired,
     }),
   ).isRequired,
+  showRewardVersions: PropTypes.bool,
   // Runs of the same kind not in the comparison, as the runs read maps them.
   candidates: PropTypes.array.isRequired,
   // More than two runs in the comparison, so one can go.

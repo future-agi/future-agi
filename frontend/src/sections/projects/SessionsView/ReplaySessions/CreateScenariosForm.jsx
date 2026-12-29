@@ -16,6 +16,7 @@ import PersonaSection from "../../../scenarios/PersonaSection";
 import { CustomAlert } from "../../../../components/CustomAlert/CustomAlert";
 import ExpandableTextField from "src/components/ExpandableTextField/ExpandableTextFiels";
 import { useReplayConfiguration } from "./useReplayConfiguration";
+import { isVoiceReplay } from "./common";
 import CustomTooltip from "src/components/tooltip";
 import { enqueueSnackbar } from "notistack";
 import {
@@ -56,6 +57,7 @@ const getExpandActions = (onSaveClick, isLoading = false) => [
     size="small"
   >
     <IconButton
+      aria-label="Save Agent Definition"
       onClick={onSaveClick}
       disabled={isLoading}
       sx={{
@@ -112,7 +114,9 @@ const AgentDefinitionDetails = () => {
   const { createdReplay } = useReplaySessionsStoreShallow((s) => ({
     createdReplay: s.createdReplay,
   }));
-  const isVoice = createdReplay?.suggestions?.agentType === "voice";
+  const isVoice = isVoiceReplay(createdReplay);
+  // False when replay reuses a linked agent unchanged: edits would be ignored.
+  const agentEditable = watch("agentDefinition.editable");
   const agentDefinitionDescription = isVoice
     ? "Agent definition has been created based on the calls you chose"
     : configDescription;
@@ -295,7 +299,7 @@ const AgentDefinitionDetails = () => {
         </Stack>
 
         <Collapse in={!collapsed}>
-          {hasAgentPrompt ? (
+          {hasAgentPrompt || !agentEditable ? (
             <Typography
               typography={"s2_1"}
               color={"text.disabled"}
@@ -330,11 +334,11 @@ const AgentDefinitionDetails = () => {
             <FormTextFieldV2
               control={control}
               fieldName="agentDefinition.name"
-              label={`Agent definition (${createdReplay?.suggestions?.agentType === "voice" ? "Voice" : "Chat"})`}
+              label={`Agent definition (${isVoice ? "Voice" : "Chat"})`}
               required
               fullWidth
               size="small"
-              disabled={!agentDefExists}
+              disabled={!agentDefExists || !agentEditable}
               onChange={handleFieldChange("name")}
             />
             <FormTextFieldV2
@@ -349,10 +353,15 @@ const AgentDefinitionDetails = () => {
             fieldName="agentDefinition.prompt"
             dialogTitle="Agent prompt"
             textFieldLabel="Prompt"
-            otherActions={getExpandActions(
-              handleSaveAgentDefinition,
-              isSavingOrCreating,
-            )}
+            disabled={!agentEditable}
+            otherActions={
+              agentEditable
+                ? getExpandActions(
+                    handleSaveAgentDefinition,
+                    isSavingOrCreating,
+                  )
+                : []
+            }
             onSave={handleFieldChange("prompt")}
           >
             <FormTextFieldV2
@@ -364,6 +373,7 @@ const AgentDefinitionDetails = () => {
               size="small"
               multiline
               rows={4}
+              disabled={!agentEditable}
               onChange={handleFieldChange("prompt")}
             />
           </ExpandableTextField>
@@ -385,8 +395,7 @@ const ScenarioDetails = () => {
   const { createdReplay } = useReplaySessionsStoreShallow((s) => ({
     createdReplay: s.createdReplay,
   }));
-  const itemLabel =
-    createdReplay?.suggestions?.agentType === "voice" ? "calls" : "sessions";
+  const itemLabel = isVoiceReplay(createdReplay) ? "calls" : "sessions";
 
   return (
     <StyledBox>
