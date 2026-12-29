@@ -2726,6 +2726,22 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
                 "organization only narrows it"
             ),
         ),
+        "_root_search_column_sql": filed(
+            BY_ID_ALONE,
+            why=(
+                "SQL builder of root_trace_ids_matching: the root spans of the "
+                "trace ids it is given, matched on the input column; the project "
+                "only narrows them"
+            ),
+        ),
+        "_root_search_logical_sql": filed(
+            BY_ID_ALONE,
+            why=(
+                "SQL builder of root_trace_ids_matching: the root spans of the "
+                "trace ids it is given, matched on the logical input text; the "
+                "project only narrows them"
+            ),
+        ),
     },
     "tracer.services.clickhouse.v2.trace_detail_reads": {
         "TraceDetailReadBuilder.build_annotation_query": filed(
@@ -4086,6 +4102,12 @@ BY_ID_WITHOUT_AN_ID = {
     ),
     "tracer.services.clickhouse.v2.span_reader:_export_select_sql": (
         "reads only the span ids that export_fields_by_ids names in the where clause"
+    ),
+    "tracer.services.clickhouse.v2.span_reader:_root_search_column_sql": (
+        "reads only the trace ids root_trace_ids_matching binds as %(tids)s"
+    ),
+    "tracer.services.clickhouse.v2.span_reader:_root_search_logical_sql": (
+        "reads only the trace ids root_trace_ids_matching binds as %(tids)s"
     ),
     "tracer.services.clickhouse.v2.span_reader:CHSpanReader._newest_copies": (
         "takes the ids from the rows it is given and adds them to the where clause "

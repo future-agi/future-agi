@@ -60107,6 +60107,9 @@ export const ModelHubScoresBulkCreateResponse = zod.object({
       }),
     ),
     errors: zod.array(zod.string().min(1)),
+    failed_labels: zod.array(zod.string().min(1)),
+    failed_reasons: zod.record(zod.string(), zod.string().min(1)),
+    success_labels: zod.array(zod.string().min(1)),
   }),
 });
 
@@ -183362,6 +183365,8 @@ export const tracerFeedIssuesTracesListQueryLimitMax = 500;
 export const tracerFeedIssuesTracesListQueryOffsetDefault = 0;
 export const tracerFeedIssuesTracesListQueryOffsetMin = 0;
 
+export const tracerFeedIssuesTracesListQuerySearchMax = 200;
+
 export const TracerFeedIssuesTracesListQueryParams = zod.object({
   limit: zod
     .number()
@@ -183372,6 +183377,7 @@ export const TracerFeedIssuesTracesListQueryParams = zod.object({
     .number()
     .min(tracerFeedIssuesTracesListQueryOffsetMin)
     .default(tracerFeedIssuesTracesListQueryOffsetDefault),
+  search: zod.string().max(tracerFeedIssuesTracesListQuerySearchMax).optional(),
 });
 
 export const tracerFeedIssuesTracesListResponseStatusDefault = true;
@@ -183403,6 +183409,7 @@ export const TracerFeedIssuesTracesListResponse = zod.object({
       }),
     ),
     total: zod.number(),
+    total_exact: zod.boolean(),
   }),
 });
 
@@ -199653,6 +199660,7 @@ export const TracerSharedReadResponse = zod.object({
           }),
         ),
         total: zod.number(),
+        total_exact: zod.boolean(),
       })
       .optional(),
     trends: zod
@@ -209938,10 +209946,11 @@ export const tracerUserAlertsListResponseResultsItemAlertFrequencyMax = 21474836
 export const tracerUserAlertsListResponseResultsItemAutoThresholdTimeWindowMin = 0;
 export const tracerUserAlertsListResponseResultsItemAutoThresholdTimeWindowMax = 2147483647;
 
-export const tracerUserAlertsListResponseResultsItemAnomalyHistoryPeriodsMin = 0;
-export const tracerUserAlertsListResponseResultsItemAnomalyHistoryPeriodsMax = 2147483647;
+export const tracerUserAlertsListResponseResultsItemAnomalyStdMultiplierMin = 0.1;
+export const tracerUserAlertsListResponseResultsItemAnomalyStdMultiplierMax = 50;
 
-export const tracerUserAlertsListResponseResultsItemLastEvaluationStateMax = 32;
+export const tracerUserAlertsListResponseResultsItemAnomalyHistoryPeriodsMin = 3;
+export const tracerUserAlertsListResponseResultsItemAnomalyHistoryPeriodsMax = 90;
 
 export const tracerUserAlertsListResponseResultsItemDynatraceEnvironmentUrlMax = 200;
 
@@ -210049,6 +210058,8 @@ export const TracerUserAlertsListResponse = zod.object({
         ),
       anomaly_std_multiplier: zod
         .number()
+        .min(tracerUserAlertsListResponseResultsItemAnomalyStdMultiplierMin)
+        .max(tracerUserAlertsListResponseResultsItemAnomalyStdMultiplierMax)
         .optional()
         .describe(
           "Anomaly detection: how many standard deviations from the mean count as an anomaly.",
@@ -210063,7 +210074,6 @@ export const TracerUserAlertsListResponse = zod.object({
         ),
       last_evaluation_state: zod
         .string()
-        .max(tracerUserAlertsListResponseResultsItemLastEvaluationStateMax)
         .optional()
         .describe(
           "Anomaly detection: what the last check found (normal, anomaly or insufficient_history); empty before the first check.",
@@ -210114,10 +210124,11 @@ export const tracerUserAlertsCreateBodyAlertFrequencyMax = 2147483647;
 export const tracerUserAlertsCreateBodyAutoThresholdTimeWindowMin = 0;
 export const tracerUserAlertsCreateBodyAutoThresholdTimeWindowMax = 2147483647;
 
-export const tracerUserAlertsCreateBodyAnomalyHistoryPeriodsMin = 0;
-export const tracerUserAlertsCreateBodyAnomalyHistoryPeriodsMax = 2147483647;
+export const tracerUserAlertsCreateBodyAnomalyStdMultiplierMin = 0.1;
+export const tracerUserAlertsCreateBodyAnomalyStdMultiplierMax = 50;
 
-export const tracerUserAlertsCreateBodyLastEvaluationStateMax = 32;
+export const tracerUserAlertsCreateBodyAnomalyHistoryPeriodsMin = 3;
+export const tracerUserAlertsCreateBodyAnomalyHistoryPeriodsMax = 90;
 
 export const tracerUserAlertsCreateBodyDynatraceEnvironmentUrlMax = 200;
 
@@ -210210,6 +210221,8 @@ export const TracerUserAlertsCreateBody = zod.object({
     ),
   anomaly_std_multiplier: zod
     .number()
+    .min(tracerUserAlertsCreateBodyAnomalyStdMultiplierMin)
+    .max(tracerUserAlertsCreateBodyAnomalyStdMultiplierMax)
     .optional()
     .describe(
       "Anomaly detection: how many standard deviations from the mean count as an anomaly.",
@@ -210222,17 +210235,6 @@ export const TracerUserAlertsCreateBody = zod.object({
     .describe(
       "Anomaly detection: how many past evaluation periods form the baseline.",
     ),
-  last_evaluation_state: zod
-    .string()
-    .max(tracerUserAlertsCreateBodyLastEvaluationStateMax)
-    .optional()
-    .describe(
-      "Anomaly detection: what the last check found (normal, anomaly or insufficient_history); empty before the first check.",
-    ),
-  last_evaluation_at: zod.iso
-    .datetime({ offset: true })
-    .optional()
-    .describe("Anomaly detection: when the last check ran."),
   slack_notes: zod.string().optional(),
   dynatrace_environment_url: zod
     .url()
@@ -210447,10 +210449,11 @@ export const tracerUserAlertsPreviewGraphBodyAlertFrequencyMax = 2147483647;
 export const tracerUserAlertsPreviewGraphBodyAutoThresholdTimeWindowMin = 0;
 export const tracerUserAlertsPreviewGraphBodyAutoThresholdTimeWindowMax = 2147483647;
 
-export const tracerUserAlertsPreviewGraphBodyAnomalyHistoryPeriodsMin = 0;
-export const tracerUserAlertsPreviewGraphBodyAnomalyHistoryPeriodsMax = 2147483647;
+export const tracerUserAlertsPreviewGraphBodyAnomalyStdMultiplierMin = 0.1;
+export const tracerUserAlertsPreviewGraphBodyAnomalyStdMultiplierMax = 50;
 
-export const tracerUserAlertsPreviewGraphBodyLastEvaluationStateMax = 32;
+export const tracerUserAlertsPreviewGraphBodyAnomalyHistoryPeriodsMin = 3;
+export const tracerUserAlertsPreviewGraphBodyAnomalyHistoryPeriodsMax = 90;
 
 export const tracerUserAlertsPreviewGraphBodyDynatraceEnvironmentUrlMax = 200;
 
@@ -210543,6 +210546,8 @@ export const TracerUserAlertsPreviewGraphBody = zod.object({
     ),
   anomaly_std_multiplier: zod
     .number()
+    .min(tracerUserAlertsPreviewGraphBodyAnomalyStdMultiplierMin)
+    .max(tracerUserAlertsPreviewGraphBodyAnomalyStdMultiplierMax)
     .optional()
     .describe(
       "Anomaly detection: how many standard deviations from the mean count as an anomaly.",
@@ -210555,17 +210560,6 @@ export const TracerUserAlertsPreviewGraphBody = zod.object({
     .describe(
       "Anomaly detection: how many past evaluation periods form the baseline.",
     ),
-  last_evaluation_state: zod
-    .string()
-    .max(tracerUserAlertsPreviewGraphBodyLastEvaluationStateMax)
-    .optional()
-    .describe(
-      "Anomaly detection: what the last check found (normal, anomaly or insufficient_history); empty before the first check.",
-    ),
-  last_evaluation_at: zod.iso
-    .datetime({ offset: true })
-    .optional()
-    .describe("Anomaly detection: when the last check ran."),
   slack_notes: zod.string().optional(),
   dynatrace_environment_url: zod
     .url()
@@ -210636,10 +210630,11 @@ export const tracerUserAlertsPreviewBodyAlertFrequencyMax = 2147483647;
 export const tracerUserAlertsPreviewBodyAutoThresholdTimeWindowMin = 0;
 export const tracerUserAlertsPreviewBodyAutoThresholdTimeWindowMax = 2147483647;
 
-export const tracerUserAlertsPreviewBodyAnomalyHistoryPeriodsMin = 0;
-export const tracerUserAlertsPreviewBodyAnomalyHistoryPeriodsMax = 2147483647;
+export const tracerUserAlertsPreviewBodyAnomalyStdMultiplierMin = 0.1;
+export const tracerUserAlertsPreviewBodyAnomalyStdMultiplierMax = 50;
 
-export const tracerUserAlertsPreviewBodyLastEvaluationStateMax = 32;
+export const tracerUserAlertsPreviewBodyAnomalyHistoryPeriodsMin = 3;
+export const tracerUserAlertsPreviewBodyAnomalyHistoryPeriodsMax = 90;
 
 export const tracerUserAlertsPreviewBodyDynatraceEnvironmentUrlMax = 200;
 
@@ -210732,6 +210727,8 @@ export const TracerUserAlertsPreviewBody = zod.object({
     ),
   anomaly_std_multiplier: zod
     .number()
+    .min(tracerUserAlertsPreviewBodyAnomalyStdMultiplierMin)
+    .max(tracerUserAlertsPreviewBodyAnomalyStdMultiplierMax)
     .optional()
     .describe(
       "Anomaly detection: how many standard deviations from the mean count as an anomaly.",
@@ -210744,17 +210741,6 @@ export const TracerUserAlertsPreviewBody = zod.object({
     .describe(
       "Anomaly detection: how many past evaluation periods form the baseline.",
     ),
-  last_evaluation_state: zod
-    .string()
-    .max(tracerUserAlertsPreviewBodyLastEvaluationStateMax)
-    .optional()
-    .describe(
-      "Anomaly detection: what the last check found (normal, anomaly or insufficient_history); empty before the first check.",
-    ),
-  last_evaluation_at: zod.iso
-    .datetime({ offset: true })
-    .optional()
-    .describe("Anomaly detection: when the last check ran."),
   slack_notes: zod.string().optional(),
   dynatrace_environment_url: zod
     .url()
@@ -210855,10 +210841,11 @@ export const tracerUserAlertsReadResponseAlertFrequencyMax = 2147483647;
 export const tracerUserAlertsReadResponseAutoThresholdTimeWindowMin = 0;
 export const tracerUserAlertsReadResponseAutoThresholdTimeWindowMax = 2147483647;
 
-export const tracerUserAlertsReadResponseAnomalyHistoryPeriodsMin = 0;
-export const tracerUserAlertsReadResponseAnomalyHistoryPeriodsMax = 2147483647;
+export const tracerUserAlertsReadResponseAnomalyStdMultiplierMin = 0.1;
+export const tracerUserAlertsReadResponseAnomalyStdMultiplierMax = 50;
 
-export const tracerUserAlertsReadResponseLastEvaluationStateMax = 32;
+export const tracerUserAlertsReadResponseAnomalyHistoryPeriodsMin = 3;
+export const tracerUserAlertsReadResponseAnomalyHistoryPeriodsMax = 90;
 
 export const tracerUserAlertsReadResponseDynatraceEnvironmentUrlMax = 200;
 
@@ -210961,6 +210948,8 @@ export const TracerUserAlertsReadResponse = zod.object({
     ),
   anomaly_std_multiplier: zod
     .number()
+    .min(tracerUserAlertsReadResponseAnomalyStdMultiplierMin)
+    .max(tracerUserAlertsReadResponseAnomalyStdMultiplierMax)
     .optional()
     .describe(
       "Anomaly detection: how many standard deviations from the mean count as an anomaly.",
@@ -210975,7 +210964,6 @@ export const TracerUserAlertsReadResponse = zod.object({
     ),
   last_evaluation_state: zod
     .string()
-    .max(tracerUserAlertsReadResponseLastEvaluationStateMax)
     .optional()
     .describe(
       "Anomaly detection: what the last check found (normal, anomaly or insufficient_history); empty before the first check.",
@@ -211028,10 +211016,11 @@ export const tracerUserAlertsUpdateBodyAlertFrequencyMax = 2147483647;
 export const tracerUserAlertsUpdateBodyAutoThresholdTimeWindowMin = 0;
 export const tracerUserAlertsUpdateBodyAutoThresholdTimeWindowMax = 2147483647;
 
-export const tracerUserAlertsUpdateBodyAnomalyHistoryPeriodsMin = 0;
-export const tracerUserAlertsUpdateBodyAnomalyHistoryPeriodsMax = 2147483647;
+export const tracerUserAlertsUpdateBodyAnomalyStdMultiplierMin = 0.1;
+export const tracerUserAlertsUpdateBodyAnomalyStdMultiplierMax = 50;
 
-export const tracerUserAlertsUpdateBodyLastEvaluationStateMax = 32;
+export const tracerUserAlertsUpdateBodyAnomalyHistoryPeriodsMin = 3;
+export const tracerUserAlertsUpdateBodyAnomalyHistoryPeriodsMax = 90;
 
 export const tracerUserAlertsUpdateBodyDynatraceEnvironmentUrlMax = 200;
 
@@ -211124,6 +211113,8 @@ export const TracerUserAlertsUpdateBody = zod.object({
     ),
   anomaly_std_multiplier: zod
     .number()
+    .min(tracerUserAlertsUpdateBodyAnomalyStdMultiplierMin)
+    .max(tracerUserAlertsUpdateBodyAnomalyStdMultiplierMax)
     .optional()
     .describe(
       "Anomaly detection: how many standard deviations from the mean count as an anomaly.",
@@ -211136,17 +211127,6 @@ export const TracerUserAlertsUpdateBody = zod.object({
     .describe(
       "Anomaly detection: how many past evaluation periods form the baseline.",
     ),
-  last_evaluation_state: zod
-    .string()
-    .max(tracerUserAlertsUpdateBodyLastEvaluationStateMax)
-    .optional()
-    .describe(
-      "Anomaly detection: what the last check found (normal, anomaly or insufficient_history); empty before the first check.",
-    ),
-  last_evaluation_at: zod.iso
-    .datetime({ offset: true })
-    .optional()
-    .describe("Anomaly detection: when the last check ran."),
   slack_notes: zod.string().optional(),
   dynatrace_environment_url: zod
     .url()
@@ -211181,10 +211161,11 @@ export const tracerUserAlertsUpdateResponseAlertFrequencyMax = 2147483647;
 export const tracerUserAlertsUpdateResponseAutoThresholdTimeWindowMin = 0;
 export const tracerUserAlertsUpdateResponseAutoThresholdTimeWindowMax = 2147483647;
 
-export const tracerUserAlertsUpdateResponseAnomalyHistoryPeriodsMin = 0;
-export const tracerUserAlertsUpdateResponseAnomalyHistoryPeriodsMax = 2147483647;
+export const tracerUserAlertsUpdateResponseAnomalyStdMultiplierMin = 0.1;
+export const tracerUserAlertsUpdateResponseAnomalyStdMultiplierMax = 50;
 
-export const tracerUserAlertsUpdateResponseLastEvaluationStateMax = 32;
+export const tracerUserAlertsUpdateResponseAnomalyHistoryPeriodsMin = 3;
+export const tracerUserAlertsUpdateResponseAnomalyHistoryPeriodsMax = 90;
 
 export const tracerUserAlertsUpdateResponseDynatraceEnvironmentUrlMax = 200;
 
@@ -211287,6 +211268,8 @@ export const TracerUserAlertsUpdateResponse = zod.object({
     ),
   anomaly_std_multiplier: zod
     .number()
+    .min(tracerUserAlertsUpdateResponseAnomalyStdMultiplierMin)
+    .max(tracerUserAlertsUpdateResponseAnomalyStdMultiplierMax)
     .optional()
     .describe(
       "Anomaly detection: how many standard deviations from the mean count as an anomaly.",
@@ -211301,7 +211284,6 @@ export const TracerUserAlertsUpdateResponse = zod.object({
     ),
   last_evaluation_state: zod
     .string()
-    .max(tracerUserAlertsUpdateResponseLastEvaluationStateMax)
     .optional()
     .describe(
       "Anomaly detection: what the last check found (normal, anomaly or insufficient_history); empty before the first check.",
@@ -211354,10 +211336,11 @@ export const tracerUserAlertsPartialUpdateBodyAlertFrequencyMax = 2147483647;
 export const tracerUserAlertsPartialUpdateBodyAutoThresholdTimeWindowMin = 0;
 export const tracerUserAlertsPartialUpdateBodyAutoThresholdTimeWindowMax = 2147483647;
 
-export const tracerUserAlertsPartialUpdateBodyAnomalyHistoryPeriodsMin = 0;
-export const tracerUserAlertsPartialUpdateBodyAnomalyHistoryPeriodsMax = 2147483647;
+export const tracerUserAlertsPartialUpdateBodyAnomalyStdMultiplierMin = 0.1;
+export const tracerUserAlertsPartialUpdateBodyAnomalyStdMultiplierMax = 50;
 
-export const tracerUserAlertsPartialUpdateBodyLastEvaluationStateMax = 32;
+export const tracerUserAlertsPartialUpdateBodyAnomalyHistoryPeriodsMin = 3;
+export const tracerUserAlertsPartialUpdateBodyAnomalyHistoryPeriodsMax = 90;
 
 export const tracerUserAlertsPartialUpdateBodyDynatraceEnvironmentUrlMax = 200;
 
@@ -211450,6 +211433,8 @@ export const TracerUserAlertsPartialUpdateBody = zod.object({
     ),
   anomaly_std_multiplier: zod
     .number()
+    .min(tracerUserAlertsPartialUpdateBodyAnomalyStdMultiplierMin)
+    .max(tracerUserAlertsPartialUpdateBodyAnomalyStdMultiplierMax)
     .optional()
     .describe(
       "Anomaly detection: how many standard deviations from the mean count as an anomaly.",
@@ -211462,17 +211447,6 @@ export const TracerUserAlertsPartialUpdateBody = zod.object({
     .describe(
       "Anomaly detection: how many past evaluation periods form the baseline.",
     ),
-  last_evaluation_state: zod
-    .string()
-    .max(tracerUserAlertsPartialUpdateBodyLastEvaluationStateMax)
-    .optional()
-    .describe(
-      "Anomaly detection: what the last check found (normal, anomaly or insufficient_history); empty before the first check.",
-    ),
-  last_evaluation_at: zod.iso
-    .datetime({ offset: true })
-    .optional()
-    .describe("Anomaly detection: when the last check ran."),
   slack_notes: zod.string().optional(),
   dynatrace_environment_url: zod
     .url()
@@ -211507,10 +211481,11 @@ export const tracerUserAlertsPartialUpdateResponseAlertFrequencyMax = 2147483647
 export const tracerUserAlertsPartialUpdateResponseAutoThresholdTimeWindowMin = 0;
 export const tracerUserAlertsPartialUpdateResponseAutoThresholdTimeWindowMax = 2147483647;
 
-export const tracerUserAlertsPartialUpdateResponseAnomalyHistoryPeriodsMin = 0;
-export const tracerUserAlertsPartialUpdateResponseAnomalyHistoryPeriodsMax = 2147483647;
+export const tracerUserAlertsPartialUpdateResponseAnomalyStdMultiplierMin = 0.1;
+export const tracerUserAlertsPartialUpdateResponseAnomalyStdMultiplierMax = 50;
 
-export const tracerUserAlertsPartialUpdateResponseLastEvaluationStateMax = 32;
+export const tracerUserAlertsPartialUpdateResponseAnomalyHistoryPeriodsMin = 3;
+export const tracerUserAlertsPartialUpdateResponseAnomalyHistoryPeriodsMax = 90;
 
 export const tracerUserAlertsPartialUpdateResponseDynatraceEnvironmentUrlMax = 200;
 
@@ -211613,6 +211588,8 @@ export const TracerUserAlertsPartialUpdateResponse = zod.object({
     ),
   anomaly_std_multiplier: zod
     .number()
+    .min(tracerUserAlertsPartialUpdateResponseAnomalyStdMultiplierMin)
+    .max(tracerUserAlertsPartialUpdateResponseAnomalyStdMultiplierMax)
     .optional()
     .describe(
       "Anomaly detection: how many standard deviations from the mean count as an anomaly.",
@@ -211627,7 +211604,6 @@ export const TracerUserAlertsPartialUpdateResponse = zod.object({
     ),
   last_evaluation_state: zod
     .string()
-    .max(tracerUserAlertsPartialUpdateResponseLastEvaluationStateMax)
     .optional()
     .describe(
       "Anomaly detection: what the last check found (normal, anomaly or insufficient_history); empty before the first check.",
@@ -211684,10 +211660,11 @@ export const tracerUserAlertsMonitorDetailsResponseAlertFrequencyMax = 214748364
 export const tracerUserAlertsMonitorDetailsResponseAutoThresholdTimeWindowMin = 0;
 export const tracerUserAlertsMonitorDetailsResponseAutoThresholdTimeWindowMax = 2147483647;
 
-export const tracerUserAlertsMonitorDetailsResponseAnomalyHistoryPeriodsMin = 0;
-export const tracerUserAlertsMonitorDetailsResponseAnomalyHistoryPeriodsMax = 2147483647;
+export const tracerUserAlertsMonitorDetailsResponseAnomalyStdMultiplierMin = 0.1;
+export const tracerUserAlertsMonitorDetailsResponseAnomalyStdMultiplierMax = 50;
 
-export const tracerUserAlertsMonitorDetailsResponseLastEvaluationStateMax = 32;
+export const tracerUserAlertsMonitorDetailsResponseAnomalyHistoryPeriodsMin = 3;
+export const tracerUserAlertsMonitorDetailsResponseAnomalyHistoryPeriodsMax = 90;
 
 export const tracerUserAlertsMonitorDetailsResponseDynatraceEnvironmentUrlMax = 200;
 
@@ -211790,6 +211767,8 @@ export const TracerUserAlertsMonitorDetailsResponse = zod.object({
     ),
   anomaly_std_multiplier: zod
     .number()
+    .min(tracerUserAlertsMonitorDetailsResponseAnomalyStdMultiplierMin)
+    .max(tracerUserAlertsMonitorDetailsResponseAnomalyStdMultiplierMax)
     .optional()
     .describe(
       "Anomaly detection: how many standard deviations from the mean count as an anomaly.",
@@ -211804,7 +211783,6 @@ export const TracerUserAlertsMonitorDetailsResponse = zod.object({
     ),
   last_evaluation_state: zod
     .string()
-    .max(tracerUserAlertsMonitorDetailsResponseLastEvaluationStateMax)
     .optional()
     .describe(
       "Anomaly detection: what the last check found (normal, anomaly or insufficient_history); empty before the first check.",
@@ -211899,10 +211877,11 @@ export const tracerUserAlertsPreviewEditBodyAlertFrequencyMax = 2147483647;
 export const tracerUserAlertsPreviewEditBodyAutoThresholdTimeWindowMin = 0;
 export const tracerUserAlertsPreviewEditBodyAutoThresholdTimeWindowMax = 2147483647;
 
-export const tracerUserAlertsPreviewEditBodyAnomalyHistoryPeriodsMin = 0;
-export const tracerUserAlertsPreviewEditBodyAnomalyHistoryPeriodsMax = 2147483647;
+export const tracerUserAlertsPreviewEditBodyAnomalyStdMultiplierMin = 0.1;
+export const tracerUserAlertsPreviewEditBodyAnomalyStdMultiplierMax = 50;
 
-export const tracerUserAlertsPreviewEditBodyLastEvaluationStateMax = 32;
+export const tracerUserAlertsPreviewEditBodyAnomalyHistoryPeriodsMin = 3;
+export const tracerUserAlertsPreviewEditBodyAnomalyHistoryPeriodsMax = 90;
 
 export const tracerUserAlertsPreviewEditBodyDynatraceEnvironmentUrlMax = 200;
 
@@ -211995,6 +211974,8 @@ export const TracerUserAlertsPreviewEditBody = zod.object({
     ),
   anomaly_std_multiplier: zod
     .number()
+    .min(tracerUserAlertsPreviewEditBodyAnomalyStdMultiplierMin)
+    .max(tracerUserAlertsPreviewEditBodyAnomalyStdMultiplierMax)
     .optional()
     .describe(
       "Anomaly detection: how many standard deviations from the mean count as an anomaly.",
@@ -212007,17 +211988,6 @@ export const TracerUserAlertsPreviewEditBody = zod.object({
     .describe(
       "Anomaly detection: how many past evaluation periods form the baseline.",
     ),
-  last_evaluation_state: zod
-    .string()
-    .max(tracerUserAlertsPreviewEditBodyLastEvaluationStateMax)
-    .optional()
-    .describe(
-      "Anomaly detection: what the last check found (normal, anomaly or insufficient_history); empty before the first check.",
-    ),
-  last_evaluation_at: zod.iso
-    .datetime({ offset: true })
-    .optional()
-    .describe("Anomaly detection: when the last check ran."),
   slack_notes: zod.string().optional(),
   dynatrace_environment_url: zod
     .url()

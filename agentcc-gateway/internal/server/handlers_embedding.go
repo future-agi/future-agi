@@ -159,8 +159,8 @@ func (h *Handlers) CreateEmbedding(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// The provider forwards the typed request, not this inspection projection.
-	var inspectable bool
-	rc.SelectedGuardrailRequest, inspectable = embeddingGuardrailRequest(&req)
+	view, inspectable := embeddingGuardrailRequest(&req)
+	rc.SetSelectedGuardrailRequest(view)
 	if !inspectable {
 		rc.GuardrailInputUnsupported = "embedding input is not text; token IDs and unsupported input forms cannot be inspected"
 	}

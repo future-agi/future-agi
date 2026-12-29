@@ -1197,7 +1197,7 @@ def _resolve_shared_error_issue(link):
                 "traces",
                 TracesTabResponseSerializer,
                 feed_service.get_traces_tab,
-                # Same page size the issue page's Traces tab asks for.
+                # The shared snapshot: its first 200 linked traces, no search.
                 limit=200,
                 offset=0,
                 organization=link.organization,

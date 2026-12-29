@@ -152,7 +152,7 @@ func (h *Handlers) CreateSpeech(w http.ResponseWriter, r *http.Request) {
 	}
 
 	req.Options = optionsFor(provider, models.SpeechCall, req.Options, &req.LeftOut)
-	rc.SelectedGuardrailRequest = speechGuardrailRequest(&req)
+	rc.SetSelectedGuardrailRequest(speechGuardrailRequest(&req))
 	rc.GuardrailOutputUnsupported = "HTTP speech output is binary audio, not inspectable text"
 
 	var audioData []byte
@@ -836,7 +836,7 @@ func (h *Handlers) StreamSpeech(w http.ResponseWriter, r *http.Request) {
 		delete(req.Options, "stream_format")
 		req.LeftOut = append(req.LeftOut, "stream_format")
 	}
-	rc.SelectedGuardrailRequest = speechGuardrailRequest(&req)
+	rc.SetSelectedGuardrailRequest(speechGuardrailRequest(&req))
 	rc.GuardrailOutputUnsupported = "HTTP speech output is binary audio, not inspectable text"
 
 	// Post-plugins run once the stream has ended, when the audio size is known.

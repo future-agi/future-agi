@@ -59,8 +59,8 @@ func (h *Handlers) processInspection(ctx context.Context, rc *models.RequestCont
 	if rc.GuardrailRequest != nil {
 		request = rc.GuardrailRequest
 	}
-	if rc.SelectedGuardrailRequest != nil {
-		request = rc.SelectedGuardrailRequest
+	if rc.SelectedGuardrailRequest() != nil {
+		request = rc.SelectedGuardrailRequest()
 	}
 	if rc.GuardrailInputUnsupported == "" && completeTextRequest(request) {
 		rc.Inspection.Complete(models.InspectionInput, request)
@@ -228,7 +228,7 @@ func checkedModel(rc *models.RequestContext) string {
 // nameChecked puts the model of the next attempt into that copy. Another name than the
 // one that was checked is a change, so the request is checked again under it.
 func nameChecked(rc *models.RequestContext, model string) {
-	for _, copied := range []*models.ChatCompletionRequest{rc.SelectedGuardrailRequest, rc.GuardrailRequest} {
+	for _, copied := range []*models.ChatCompletionRequest{rc.SelectedGuardrailRequest(), rc.GuardrailRequest} {
 		if copied != nil && copied != rc.Request && model != "" {
 			copied.Model = model
 		}
@@ -239,8 +239,8 @@ func nameChecked(rc *models.RequestContext, model string) {
 // that has one, or sent itself.
 func checkedRequest(rc *models.RequestContext, sent *models.ChatCompletionRequest) *models.ChatCompletionRequest {
 	switch {
-	case rc.SelectedGuardrailRequest != nil:
-		return rc.SelectedGuardrailRequest
+	case rc.SelectedGuardrailRequest() != nil:
+		return rc.SelectedGuardrailRequest()
 	case rc.GuardrailRequest != nil:
 		return rc.GuardrailRequest
 	}

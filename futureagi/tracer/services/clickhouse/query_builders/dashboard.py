@@ -3847,6 +3847,16 @@ class DashboardQueryBuilder:
         project_ids = [str(project) for project in self.project_ids if project]
         active_memo: dict[Any, Any] = memo if memo is not None else {}
         gated_results: list[tuple[dict, list[dict]]] = []
+        # Per metric: its slot lookups and parsed rows, or None when it holds
+        # no URL row. Collected first so the lookups can split one walk budget.
+        plans: list[
+            tuple[
+                dict[tuple[int, str, str], list[str]],
+                list[tuple[dict, bool, list[str] | None]],
+                bool,
+            ]
+            | None
+        ] = []
 
         for metric_info, rows in metric_results:
             if not any(
@@ -3854,7 +3864,7 @@ class DashboardQueryBuilder:
                 and value_holds_a_url(row.get("breakdown_value"))
                 for row in rows
             ):
-                gated_results.append((metric_info, rows))
+                plans.append(None)
                 continue
 
             metric_type = self._metric_type_for_info(metric_info)
@@ -3887,7 +3897,27 @@ class DashboardQueryBuilder:
                     else:
                         row_checkable = False
                 parsed_rows.append((row, True, parts if row_checkable else None))
+            plans.append((needed, parsed_rows, widen_on_miss))
 
+        from tracer.services.clickhouse.filter_value_reads import (
+            system_metric_url_source_spec,
+        )
+
+        # Only the slots that run a lookup share the walk budget.
+        lookup_count = sum(
+            1
+            for plan in plans
+            if plan is not None
+            for _slot_idx, slot_kind, slot_key in plan[0]
+            if slot_kind != "system_metric"
+            or system_metric_url_source_spec(slot_key) is not None
+        )
+        lookup_index = 0
+        for (metric_info, rows), plan in zip(metric_results, plans, strict=True):
+            if plan is None:
+                gated_results.append((metric_info, rows))
+                continue
+            needed, parsed_rows, widen_on_miss = plan
             served_by_slot: dict[int, frozenset[str]] = {}
             lookup_errored = False
             for (slot_idx, slot_kind, slot_key), candidates in needed.items():
@@ -3901,10 +3931,6 @@ class DashboardQueryBuilder:
                     value_sql = "toString(tags)"
                     held_sql = "tags != '' AND tags != '[]'"
                 else:
-                    from tracer.services.clickhouse.filter_value_reads import (
-                        system_metric_url_source_spec,
-                    )
-
                     spec = system_metric_url_source_spec(slot_key)
                     if spec is None:
                         continue
@@ -3924,7 +3950,11 @@ class DashboardQueryBuilder:
                     deadline=deadline,
                     trace_execute=trace_execute,
                     memo=active_memo,
+                    slice_window=True,
+                    lookup_index=lookup_index,
+                    lookup_count=lookup_count,
                 )
+                lookup_index += 1
                 served_by_slot[slot_idx] = verdicts.served
                 lookup_errored = lookup_errored or verdicts.errored
 

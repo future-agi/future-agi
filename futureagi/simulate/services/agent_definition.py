@@ -148,7 +148,10 @@ def mask_websocket_headers(headers: dict[str, str] | None) -> dict[str, str] | N
 def mask_websocket_url(url: str | None) -> str | None:
     if not url:
         return url
-    parts = urlsplit(url)
+    try:
+        parts = urlsplit(url)
+    except ValueError:
+        return MASKED_VALUE
     netloc = parts.netloc
     if "@" in netloc:
         netloc = f"{MASKED_VALUE}@{netloc.rsplit('@', 1)[1]}"
@@ -224,7 +227,10 @@ def _restore_url(url: str | None, stored: str | None, moved: bool) -> str | None
         raise CredentialsNeedReentry(
             "Enter the websocket URL's credentials again to change where it connects."
         )
-    new, old = urlsplit(url), urlsplit(stored)
+    try:
+        new, old = urlsplit(url), urlsplit(stored)
+    except ValueError:
+        raise CredentialsNeedReentry(ENDPOINT_URL_UNREADABLE) from None
     old_values: defaultdict[str, list[str]] = defaultdict(list)
     for name, value in parse_qsl(old.query, keep_blank_values=True):
         old_values[name].append(value)

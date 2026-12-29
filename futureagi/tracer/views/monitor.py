@@ -80,7 +80,11 @@ from tracer.services.clickhouse.v2.trajectory_hydration import (
     TrajectoryHydrationUnavailable,
 )
 from tracer.utils.helper import get_sort_query
-from tracer.utils.monitor import MonitorConfigError, uses_choice_threshold
+from tracer.utils.monitor import (
+    MonitorConfigError,
+    check_monitor_limit,
+    uses_choice_threshold,
+)
 from tracer.utils.monitor_graphs import (
     MONITOR_GRAPH_METADATA_PG_TIMEOUT_CAP_MS,
     MonitorGraphUnavailable,
@@ -763,19 +767,6 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                 "Failed to fetch monitors list"
             )
 
-    @staticmethod
-    def _check_monitor_limit(org) -> None:
-        from tfc.ee_gating import EEResource, check_ee_can_create
-
-        current_count = UserAlertMonitor.no_workspace_objects.filter(
-            organization=org, deleted=False
-        ).count()
-        check_ee_can_create(
-            EEResource.MONITORS,
-            org_id=str(org.id),
-            current_count=current_count,
-        )
-
     @validated_request(
         request_serializer=UserAlertMonitorSerializer,
         strict_request_validation=False,
@@ -788,7 +779,7 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
         org = request_organization(request)
         if org is None:
             return self._gm.forbidden_response("Organization context is required.")
-        self._check_monitor_limit(org)
+        check_monitor_limit(org)
 
         try:
             data = request.data.copy()
@@ -855,6 +846,7 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
         org = request_organization(request)
         if org is None:
             return self._gm.forbidden_response("Organization context is required.")
+        check_monitor_limit(org)
         try:
             monitor = self._base_monitor_queryset().get(
                 id=data["id"],
@@ -929,6 +921,8 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             auto_threshold_time_window=monitor.auto_threshold_time_window,
             # A copy reads its thresholds in the meaning the original's are in.
             threshold_rule=monitor.threshold_rule,
+            anomaly_std_multiplier=monitor.anomaly_std_multiplier,
+            anomaly_history_periods=monitor.anomaly_history_periods,
             notification_emails=monitor.notification_emails,
             slack_webhook_url=monitor.slack_webhook_url,
             slack_notes=monitor.slack_notes,
@@ -957,7 +951,7 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
         duplicate_log: dict,
     ):
         """Save an edited copy; masked or blank secrets resolve from ``source``."""
-        self._check_monitor_limit(org)
+        check_monitor_limit(org)
         payload = {
             **definition,
             "name": new_name,

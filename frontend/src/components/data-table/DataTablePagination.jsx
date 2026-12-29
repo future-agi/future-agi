@@ -17,6 +17,8 @@ import { useClassicDensity } from "src/theme/classic-density";
  * Optional:
  *  pageCount — known page count when the server has no exact total (cursor
  *              paging). Replaces "from–to of total" with "Page N of M".
+ *  totalIsLowerBound — the server stopped counting: shows "of N+" and keeps
+ *              Next enabled past `total`'s pages.
  *  disabled  — freeze every control (a page is in flight).
  *  loading   — show a "Loading page…" status next to the controls.
  *  leading   — node pinned to the left edge (e.g. a Stop button).
@@ -29,6 +31,7 @@ import { useClassicDensity } from "src/theme/classic-density";
  *   onPageSizeChange?: (newSize: number) => void,
  *   pageSizeOptions?: number[],
  *   pageCount?: number | null,
+ *   totalIsLowerBound?: boolean,
  *   disabled?: boolean,
  *   loading?: boolean,
  *   leading?: import("react").ReactNode,
@@ -42,6 +45,7 @@ export default function DataTablePagination({
   onPageSizeChange,
   pageSizeOptions = [10, 25, 50],
   pageCount,
+  totalIsLowerBound = false,
   disabled = false,
   loading = false,
   leading,
@@ -51,12 +55,14 @@ export default function DataTablePagination({
   const to = Math.min((page + 1) * pageSize, total);
   const isFirstPage = page === 0;
   const isLastPage =
-    pageCount != null ? page + 1 >= pageCount : (page + 1) * pageSize >= total;
+    pageCount != null
+      ? page + 1 >= pageCount
+      : !totalIsLowerBound && (page + 1) * pageSize >= total;
   const summary =
     pageCount != null
       ? `Page ${page + 1} of ${pageCount}`
       : total > 0
-        ? `${from}–${to} of ${total}`
+        ? `${from}–${to} of ${total}${totalIsLowerBound ? "+" : ""}`
         : "0 of 0";
 
   return (

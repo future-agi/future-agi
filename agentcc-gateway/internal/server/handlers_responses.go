@@ -94,7 +94,7 @@ func (h *Handlers) CreateResponse(w http.ResponseWriter, r *http.Request) {
 	rc.Model = req.Model
 	rc.IsStream = req.Stream
 	rc.UserID = req.User
-	rc.SelectedGuardrailRequest = selectedResponsesGuardrailRequest(&req)
+	rc.SetSelectedGuardrailRequest(selectedResponsesGuardrailRequest(&req))
 	if !completeResponsesInput(&req) {
 		rc.GuardrailInputUnsupported = "Responses input contains content without a complete text projection"
 	}
@@ -167,8 +167,8 @@ func (h *Handlers) CreateResponse(w http.ResponseWriter, r *http.Request) {
 		if rc.GuardrailRequest != nil {
 			rc.GuardrailRequest.Model = rc.Model
 		}
-		if rc.SelectedGuardrailRequest != nil {
-			rc.SelectedGuardrailRequest.Model = rc.Model
+		if rc.SelectedGuardrailRequest() != nil {
+			rc.SelectedGuardrailRequest().Model = rc.Model
 		}
 	}
 	// An accepted native-only computer-use restriction binds before selection.
@@ -320,7 +320,7 @@ func (h *Handlers) CreateResponse(w http.ResponseWriter, r *http.Request) {
 		}
 		// Clear the native Responses guardrail view so canonical input guardrails
 		// and key-policy rewrites operate directly on rc.Request.
-		rc.SelectedGuardrailRequest = nil
+		rc.SetSelectedGuardrailRequest(nil)
 		rc.GuardrailInputUnsupported = ""
 
 		translator, hasTranslator := translation.InboundFor("responses")

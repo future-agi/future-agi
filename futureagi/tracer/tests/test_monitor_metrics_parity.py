@@ -230,7 +230,7 @@ def test_eval_stats_use_population_stddev() -> None:
 )
 def test_token_value_null_on_empty_window(metric_type: str) -> None:
     sql, _ = _builder().build_metric_value_query(metric_type, START, END)
-    assert "CASE WHEN countIf(total_tokens != 0) = 0 THEN NULL" in sql
+    assert "nullIf(sum(total_tokens), 0) AS value" in sql
     assert "sum(total_tokens)" in sql
 
 

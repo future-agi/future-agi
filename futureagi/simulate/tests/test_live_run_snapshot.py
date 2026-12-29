@@ -3024,10 +3024,10 @@ def test_non_hosted_dataset_scenario_preserves_human_name_in_live_view(
 
 
 @pytest.mark.django_db
-def test_results_table_preserves_dev_scenario_name_when_live_view_flag_off(
+def test_results_table_resolves_scenario_name_when_live_view_flag_off(
     organization, workspace
 ):
-    """When SIMULATE_LIVE_VIEW_ENABLED=False, build_call_rows preserves call.scenario.name."""
+    """build_call_rows resolves individual scenario names even when SIMULATE_LIVE_VIEW_ENABLED=False."""
     from simulate.models import HostedHarnessScenario
     from simulate.services.run_results_v3 import build_call_rows
 
@@ -3053,14 +3053,13 @@ def test_results_table_preserves_dev_scenario_name_when_live_view_flag_off(
             id=execution_row.call_execution_id
         ).select_related("scenario")
     )
-    original_name = calls[0].scenario.name
 
     with override_settings(
         SIMULATE_LIVE_VIEW_ENABLED=False,
         SIMULATE_LIVE_VIEW_ORG_IDS=frozenset(),
     ):
         rows_off, _ = build_call_rows(test_execution, calls)
-    assert rows_off[0]["scenario"] == original_name
+    assert rows_off[0]["scenario"] == "Resolved Human Title"
 
     with override_settings(
         SIMULATE_LIVE_VIEW_ENABLED=False,

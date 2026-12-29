@@ -168596,7 +168596,7 @@ export type tracerTopicsAlertsCreateResponse400 = {
 };
 
 export type tracerTopicsAlertsCreateResponse402 = {
-  data: ApiErrorResponseApi;
+  data: UserAlertMonitorEntitlementResponseApi;
   status: 402;
 };
 
