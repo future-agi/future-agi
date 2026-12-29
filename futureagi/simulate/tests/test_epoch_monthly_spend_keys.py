@@ -37,7 +37,7 @@ def cloud(monkeypatch, settings):
         patch("ee.usage.deployment.DeploymentMode.is_cloud", return_value=True),
         patch("ee.usage.services.entitlements._cache_get", return_value=None),
         patch("ee.usage.services.entitlements._cache_setex"),
-        patch("ee.usage.services.metering.get_redis", side_effect=RedisError),
+        patch("ee.usage.services.metering.get_request_redis", side_effect=RedisError),
         patch.object(BillingConfig, "get", return_value=BillingConfig._empty()),
     ):
         yield

@@ -409,3 +409,62 @@ def test_a_fault_in_our_own_code_is_not_taken_for_a_cache_that_is_away():
         cache_after_commit("test", broken)
     assert cache_after_commit("test", lambda: done.append(1), lambda: done.append(2))
     assert done == [1, 2]
+
+
+@pytest.mark.django_db
+def test_logout_succeeds_when_redis_is_readonly(api_client, user):
+    from redis.exceptions import ReadOnlyError
+
+    tokens = issue_tokens(user, interactive=True)
+    with patch(
+        "accounts.views.signup.cache.delete",
+        side_effect=ReadOnlyError(
+            "READONLY You can't write against a read only replica."
+        ),
+    ):
+        response = api_client.post(
+            "/accounts/logout/",
+            {"refresh_token": tokens["refresh"]},
+            format="json",
+            HTTP_AUTHORIZATION=f"Bearer {tokens['access']}",
+        )
+
+    assert response.status_code == 200, response.content
+    assert not AuthToken.objects.filter(user=user, is_active=True).exists()
+
+
+@pytest.mark.django_db
+def test_stale_challenge_does_not_consume_valid_totp_code(api_client, user):
+    import pyotp
+
+    from accounts.services.totp_service import confirm_totp_device, create_totp_device
+
+    user.set_password(OLD)
+    user.save(update_fields=["password"])
+    device, _uri, secret = create_totp_device(user)
+    totp = pyotp.TOTP(secret)
+    assert confirm_totp_device(user, totp.now()) is True
+    device.refresh_from_db()
+    device.last_used_at = None
+    device.save(update_fields=["last_used_at"])
+
+    stale_challenge = create_challenge(user, ["totp"])
+    user.set_password(NEW)
+    user.save(update_fields=["password"])
+
+    code = totp.now()
+    refused = api_client.post(
+        "/accounts/2fa/verify/totp/",
+        {"challenge_token": stale_challenge, "code": code},
+        format="json",
+    )
+    assert refused.status_code == 400, refused.content
+    assert "Credentials changed; sign in again." in refused.content.decode()
+
+    fresh_challenge = create_challenge(user, ["totp"])
+    passed = api_client.post(
+        "/accounts/2fa/verify/totp/",
+        {"challenge_token": fresh_challenge, "code": code},
+        format="json",
+    )
+    assert passed.status_code == 200, passed.content

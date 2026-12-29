@@ -97,7 +97,10 @@ class TestOwnedFalconRedisTeardown:
         fake_redis = _FakeRedis()
 
         with (
-            patch("ee.usage.services.entitlements.get_redis", return_value=fake_redis),
+            patch(
+                "ee.usage.services.entitlements.get_request_redis",
+                return_value=fake_redis,
+            ),
             patch(
                 "tracer.queries.deep_analysis_state.clear",
                 side_effect=lambda tid, *, project_id: (

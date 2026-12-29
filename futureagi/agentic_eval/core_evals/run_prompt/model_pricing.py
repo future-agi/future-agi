@@ -7,6 +7,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
+from agentic_eval.core_evals.run_prompt import available_models as _available_models
 from agentic_eval.core_evals.run_prompt.available_models import AVAILABLE_MODELS
 from tfc.utils.model_price_key import claude_price_key
 
@@ -353,7 +354,10 @@ def get_model_info(model_name: str) -> dict | None:
         Full model configuration dict or None if not found
     """
     # By its exact name only, so that no other name finds a retired model.
-    for model in _RETIRED_MODELS:
+    retired_models: list[dict[str, Any]] = list(
+        getattr(_available_models, "RETIRED_MODELS", ())
+    )
+    for model in retired_models:
         if model["model_name"] == model_name:
             return model
     return _resolve_model_info(model_name, AVAILABLE_MODELS)
@@ -430,14 +434,6 @@ except ImportError:
     _EE_ONLY_PRICING_MODELS: list[dict[str, Any]] = []
 else:
     _EE_ONLY_PRICING_MODELS = EE_ONLY_PRICING_MODELS
-
-
-try:
-    from agentic_eval.core_evals.run_prompt.available_models import RETIRED_MODELS
-except ImportError:  # a catalogue put in place of the real one may have none
-    _RETIRED_MODELS: list[dict[str, Any]] = []
-else:
-    _RETIRED_MODELS = RETIRED_MODELS
 
 
 # A known price does not add a model to the list available for inference.
