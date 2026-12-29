@@ -113,7 +113,8 @@ describe("Setting Topics up", () => {
     expect(
       screen.getByText("Refunds: half end unresolved in this sample."),
     ).toBeVisible();
-    expect(screen.getByText("~13 credits a week")).toBeVisible();
+    // 12.3 of the server's credits of $0.01.
+    expect(screen.getByText("~$0.13 a week")).toBeVisible();
     expect(screen.getByText("Reads every session")).toBeVisible();
     expect(screen.getByText("Groups them into topics")).toBeVisible();
     expect(screen.getByText("Shows how each ends")).toBeVisible();
@@ -166,11 +167,11 @@ describe("Setting Topics up", () => {
     expect(screen.getByText("3 topics · 500 sessions")).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: "Next: turn on" }));
     expect(screen.getByText("Found 3 topics in a sample of 500")).toBeVisible();
-    // Basic costs no credits; AI-assisted shows what it costs.
-    expect(screen.queryByText("credits to sort the last 30 days")).toBeNull();
+    // Basic costs nothing; AI-assisted shows what it costs.
+    expect(screen.queryByText("to sort the last 30 days")).toBeNull();
     fireEvent.click(screen.getByRole("radio", { name: "AI-assisted" }));
-    expect(screen.getByText("credits to sort the last 30 days")).toBeVisible();
-    expect(screen.getByText("50")).toBeVisible();
+    expect(screen.getByText("to sort the last 30 days")).toBeVisible();
+    expect(screen.getByText("~$0.50")).toBeVisible();
     fireEvent.click(screen.getByRole("radio", { name: "Basic" }));
     fireEvent.click(screen.getByRole("button", { name: "Turn on" }));
     await waitFor(() => expect(h.enable).toHaveBeenCalled());
@@ -414,7 +415,7 @@ describe("Setting Topics up", () => {
     expect(
       await screen.findByText("Not billed on this deployment"),
     ).toBeVisible();
-    expect(screen.queryByText(/credits a week/)).toBeNull();
+    expect(screen.queryByText(/\$.* a week/)).toBeNull();
   });
 
   it("says no credits are billed though the sample preview failed", async () => {
