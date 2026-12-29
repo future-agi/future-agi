@@ -252,6 +252,10 @@ func (s *Server) closeResources() {
 		close(ch)
 		delete(s.sseClients, id)
 	}
+	for id, sess := range s.legacySSE {
+		sess.end()
+		delete(s.legacySSE, id)
+	}
 	s.sseMu.Unlock()
 }
 

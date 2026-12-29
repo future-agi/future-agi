@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"mime"
 	"net"
 	"net/http"
 	"net/url"
@@ -133,10 +134,21 @@ func sameOrigin(stream, endpoint string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("HTTP+SSE endpoint %q: %w", endpoint, err)
 	}
+	// Endpoint URLs must never carry userinfo. Besides being ambiguous to
+	// callers, userinfo on non-HTTP schemes can turn an endpoint event into
+	// an unexpected credential-bearing URL.
+	if u.User != nil && strings.ToLower(u.Scheme) != "http" && strings.ToLower(u.Scheme) != "https" {
+		return "", fmt.Errorf("HTTP+SSE endpoint contains userinfo")
+	}
 	if normalizedOrigin(u) != normalizedOrigin(base) {
 		return "", fmt.Errorf("HTTP+SSE endpoint on another origin (%s)", u.Host)
 	}
 	return u.String(), nil
+}
+
+func IsJSON(h http.Header) bool {
+	mt, _, err := mime.ParseMediaType(h.Get("Content-Type"))
+	return err == nil && (mt == "application/json" || strings.HasSuffix(mt, "+json"))
 }
 
 func normalizedOrigin(u *url.URL) string {
@@ -224,11 +236,20 @@ func (s *Session) stop(cause error) {
 // Send POSTs one message to the endpoint, with header added (and the
 // session's credential unless a per-call one replaces it, withCredential
 // false), and for a request (id set) waits for its answer on the stream.
-func limitBody(r io.Reader, max int64) io.Reader {
-	if max > 0 {
-		return io.LimitReader(r, max)
+//
+// readJSONBody deliberately reads one byte past the ceiling. A plain
+// io.LimitReader(max) would silently return a truncated JSON document, which
+// can be accepted as a different message by downstream code.
+func readJSONBody(r io.Reader, max int64) ([]byte, error) {
+	max = contentpolicy.ByteLimit(max)
+	raw, err := io.ReadAll(io.LimitReader(r, max+1))
+	if err != nil {
+		return nil, err
 	}
-	return r
+	if int64(len(raw)) > max {
+		return nil, fmt.Errorf("%w: JSON body exceeds %d bytes", ErrTooLarge, max)
+	}
+	return raw, nil
 }
 
 func (s *Session) Send(ctx context.Context, id json.RawMessage, body []byte, header http.Header, withCredential bool) ([]byte, error) {
@@ -278,8 +299,8 @@ func (s *Session) Send(ctx context.Context, id json.RawMessage, body []byte, hea
 		resp.Body.Close()
 		return nil, &StatusError{Status: resp.StatusCode, Text: fmt.Sprintf("HTTP+SSE message endpoint: http %d", resp.StatusCode)}
 	}
-	if ch != nil && resp.StatusCode == http.StatusOK && strings.HasPrefix(strings.ToLower(resp.Header.Get("Content-Type")), "application/json") {
-		raw, readErr := io.ReadAll(limitBody(resp.Body, s.maxBytes))
+	if ch != nil && resp.StatusCode == http.StatusOK && IsJSON(resp.Header) {
+		raw, readErr := readJSONBody(resp.Body, s.maxBytes)
 		resp.Body.Close()
 		if readErr != nil {
 			return nil, readErr

@@ -3,18 +3,30 @@ package mcp
 import (
 	"bytes"
 	"encoding/json"
-	"io"
+	"errors"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/oklog/ulid/v2"
+
+	"github.com/futureagi/agentcc-gateway/internal/mcp/contentbounds"
+	"github.com/futureagi/agentcc-gateway/internal/mcp/contentpolicy"
+	"github.com/futureagi/agentcc-gateway/internal/mcp/protocol"
 )
 
+const maxLegacySSESessions = 256
+
 type legacySSESession struct {
-	owner Principal
-	ch    chan []byte
+	owner        Principal
+	ch           chan []byte
+	done         chan struct{}
+	mcpSessionID string
+	doneOnce     sync.Once
 }
+
+func (sess *legacySSESession) end() { sess.doneOnce.Do(func() { close(sess.done) }) }
 
 func samePrincipal(a, b Principal) bool {
 	return a.Kind == b.Kind && a.KeyID == b.KeyID && a.UserID == b.UserID && a.OrgID == b.OrgID && a.ClientID == b.ClientID
@@ -27,13 +39,31 @@ func (s *Server) HandleLegacySSE(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer releaseAdmissionIngress(r)
+	set := s.protocolSettings()
+	if !protocol.OriginOK(r.Header.Get("Origin"), r.Host, set.AllowedOrigins, set.OwnHosts) {
+		writeHTTPRefusal(w, http.StatusForbidden, "origin_not_allowed", "Origin is not allowed for this endpoint")
+		return
+	}
 	id := ulid.Make().String()
 	ch := make(chan []byte, 32)
 	owner := principalOfRequest(r)
+	sess := &legacySSESession{owner: owner, ch: ch, done: make(chan struct{})}
 	s.sseMu.Lock()
-	s.legacySSE[id] = &legacySSESession{owner: owner, ch: ch}
+	if len(s.legacySSE) >= maxLegacySSESessions {
+		s.sseMu.Unlock()
+		w.WriteHeader(http.StatusServiceUnavailable)
+		return
+	}
+	s.legacySSE[id] = sess
 	s.sseMu.Unlock()
-	defer func() { s.sseMu.Lock(); delete(s.legacySSE, id); close(ch); s.sseMu.Unlock() }()
+	defer func() {
+		s.sseMu.Lock()
+		if current, ok := s.legacySSE[id]; ok && current == sess {
+			delete(s.legacySSE, id)
+			sess.end()
+		}
+		s.sseMu.Unlock()
+	}()
 	sw, err := NewSSEWriter(w, r, 25*time.Second)
 	if err != nil {
 		return
@@ -49,6 +79,8 @@ func (s *Server) HandleLegacySSE(w http.ResponseWriter, r *http.Request) {
 			if sw.Event("", "message", raw) != nil {
 				return
 			}
+		case <-sess.done:
+			return
 		case <-r.Context().Done():
 			return
 		case <-sw.Done():
@@ -64,6 +96,15 @@ func (s *Server) HandleLegacyMessages(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer releaseAdmissionIngress(r)
+	set := s.protocolSettings()
+	if !protocol.OriginOK(r.Header.Get("Origin"), r.Host, set.AllowedOrigins, set.OwnHosts) {
+		writeHTTPRefusal(w, http.StatusForbidden, "origin_not_allowed", "Origin is not allowed for this endpoint")
+		return
+	}
+	if !protocol.ContentTypeOK(r.Header) {
+		writeHTTPRefusal(w, http.StatusUnsupportedMediaType, "unsupported_media_type", "Content-Type must be "+protocol.MediaJSON)
+		return
+	}
 	id := r.URL.Query().Get("session_id")
 	s.sseMu.RLock()
 	sess := s.legacySSE[id]
@@ -72,25 +113,74 @@ func (s *Server) HandleLegacyMessages(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNotFound)
 		return
 	}
-	body, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+	clearDeadline, err := s.admissionBodyDeadline(w, r)
 	if err != nil {
-		w.WriteHeader(http.StatusBadRequest)
+		writeAdmissionRefusal(w, err)
+		return
+	}
+	maxBody := set.MaxBodyBytes
+	if s.hostedAdmissionRequired() {
+		maxBody = min(maxBody, 65536)
+	}
+	body, err := contentpolicy.ReadObject(r.Body, maxBody)
+	clearDeadline()
+	if err != nil {
+		var bound *contentbounds.Error
+		if errors.As(err, &bound) && bound.Code() == contentbounds.CodeReadBytes {
+			w.WriteHeader(http.StatusRequestEntityTooLarge)
+		} else {
+			w.WriteHeader(http.StatusBadRequest)
+		}
 		return
 	}
 	var msg Message
+	if perr := protocol.CheckEnvelope(body); perr != nil {
+		writeJSONRPCError(w, nil, ErrCodeInvalidRequest, perr.Message)
+		return
+	}
 	if err := json.Unmarshal(body, &msg); err != nil || msg.JSONRPC != "2.0" || msg.Method == "" {
 		w.WriteHeader(http.StatusBadRequest)
 		return
 	}
+	if msg.IsNotification() {
+		w.WriteHeader(http.StatusAccepted)
+		return
+	}
 	clone := r.Clone(r.Context())
 	clone.Header = r.Header.Clone()
-	clone.Header.Set("MCP-Session-Id", id)
+	s.sseMu.RLock()
+	mcpSessionID := sess.mcpSessionID
+	s.sseMu.RUnlock()
+	if msg.Method == "initialize" {
+		clone.Header.Del("MCP-Session-Id")
+	} else if mcpSessionID != "" {
+		clone.Header.Set("MCP-Session-Id", mcpSessionID)
+	} else {
+		clone.Header.Del("MCP-Session-Id")
+	}
 	rec := &legacyResponseWriter{header: make(http.Header)}
-	s.dispatch(rec, clone, &msg)
+	if s.hostedAdmissionRequired() {
+		s.handleAdmittedPost(rec, clone, &msg)
+	} else {
+		if s.refuseUnservedVirtualServer(rec, clone, &msg) {
+			// refusal is already encoded in rec
+		} else {
+			s.dispatch(rec, clone, &msg)
+		}
+	}
+	if msg.Method == "initialize" {
+		if token := rec.header.Get("Mcp-Session-Id"); token != "" {
+			s.sseMu.Lock()
+			if current, ok := s.legacySSE[id]; ok && current == sess {
+				current.mcpSessionID = token
+			}
+			s.sseMu.Unlock()
+		}
+	}
 	if raw := bytes.TrimSpace(rec.body.Bytes()); len(raw) > 0 {
 		select {
 		case sess.ch <- append([]byte(nil), raw...):
-		default:
+		case <-sess.done:
 		}
 	}
 	w.WriteHeader(http.StatusAccepted)

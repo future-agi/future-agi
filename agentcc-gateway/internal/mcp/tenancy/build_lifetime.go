@@ -96,7 +96,7 @@ func constructionAuth(ctx context.Context, org string, sp spec, auth *mcp.AuthOv
 					return mcp.CredentialRequired(sp.id, "needs_reauth")
 				}
 				return call.Err()
-			}, sp.perUser)
+			}, sp.perUser || check != nil)
 		} else {
 			if len(auth.Header) > 0 {
 				cfg.Auth = authFromOverride(*auth)

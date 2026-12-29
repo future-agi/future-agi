@@ -30,10 +30,7 @@ type Pool struct {
 	syncMu   sync.Mutex // serializes store reads with apply and seen updates
 	entries  atomic.Pointer[map[string]*entry]
 	loadErrs atomic.Pointer[map[string]string]
-	// changedApps are the servers of the config that are not served because
-	// their app has left the catalog or changed, with the reason.
-	changedApps atomic.Pointer[map[string]string]
-	snapshot    atomic.Pointer[tenant.OrgConfig]
+	snapshot atomic.Pointer[tenant.OrgConfig]
 	// seen is the store's config pointer this pool last evaluated, and
 	// accepted whether any version has loaded (last-known-good exists).
 	seen     atomic.Pointer[tenant.OrgConfig]
@@ -84,7 +81,7 @@ func (p *Pool) apply(specs map[string]spec, errs map[string]error, snapshot *ten
 			fatal = append(fatal, err)
 		}
 		loadMsgs = &msgs
-		if len(specs) == 0 && len(fatal) > 0 {
+		if len(fatal) > 0 {
 			p.loadErrs.Store(loadMsgs)
 			p.touch()
 			if !p.accepted.Load() {
@@ -245,8 +242,7 @@ func (p *Pool) close() {
 }
 
 // Servers returns every server, sorted by id, with a row for each server
-// the current config refused (its last_error is the load error) and for each
-// that is not served because of its app (changedApps).
+// the current config refused (its last_error is the load error).
 func (p *Pool) Servers() []mcp.PoolServer {
 	cur := p.current()
 	var errs map[string]string
@@ -264,13 +260,6 @@ func (p *Pool) Servers() []mcp.PoolServer {
 	for id, msg := range errs {
 		if _, ok := cur[id]; !ok {
 			out = append(out, mcp.PoolServer{ID: id, Source: SourceOrg, LastError: msg})
-		}
-	}
-	if changed := p.changedApps.Load(); changed != nil {
-		for id, why := range *changed {
-			if _, ok := cur[id]; !ok && errs[id] == "" {
-				out = append(out, mcp.PoolServer{ID: id, Source: SourceOrg, LastError: "not served: " + why})
-			}
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })

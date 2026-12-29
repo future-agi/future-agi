@@ -2,6 +2,8 @@ package mcp
 
 import (
 	"encoding/json"
+
+	"github.com/futureagi/agentcc-gateway/internal/mcp/protocol"
 )
 
 // Step 18 of the tools/call chain, and the result scans of resources/read and
@@ -22,41 +24,46 @@ func scanResult(s *Server, cc *CallContext) *Denial {
 	return s.Deps().Scanner.ScanResult(cc)
 }
 
-// scanResource is filled by the scanner to scan a resources/read result.
-// Until then it does nothing. Keep observeHook as its first statement.
+// scanResource scans every string in a resources/read result.
 func scanResource(s *Server, cc *CallContext) *Denial {
 	observeHook(cc, hookScanResource)
 	if cc.legacy.readResult == nil {
 		return nil
 	}
-	blocks := make([]ContentPart, 0, len(cc.legacy.readResult.Contents))
-	for _, item := range cc.legacy.readResult.Contents {
-		if item.Text != "" {
-			blocks = append(blocks, ContentPart{Type: "text", Text: item.Text})
-		}
+	if cc.legacy.resource != nil {
+		cc.Upstream.ServerID = cc.legacy.resource.Server
 	}
-	if len(blocks) == 0 {
-		return nil
-	}
-	return scanOutputBlocks(s, cc, &ToolCallResult{Content: blocks}, "resource_result_blocked")
+	return scanOutputPayload(s, cc, "resource_result_blocked")
 }
 
-// scanPrompt applies output guardrails to prompt messages.
+// scanPrompt scans every string in a prompts/get result.
 func scanPrompt(s *Server, cc *CallContext) *Denial {
 	observeHook(cc, hookScanPrompt)
 	if cc.legacy.promptResult == nil {
 		return nil
 	}
-	blocks := make([]ContentPart, 0, len(cc.legacy.promptResult.Messages))
-	for _, msg := range cc.legacy.promptResult.Messages {
-		if msg.Content.Text != "" {
-			blocks = append(blocks, ContentPart{Type: "text", Text: msg.Content.Text})
-		}
+	if cc.legacy.prompt != nil {
+		cc.Upstream.ServerID = cc.legacy.prompt.Server
 	}
-	if len(blocks) == 0 {
-		return nil
+	return scanOutputPayload(s, cc, "prompt_result_blocked")
+}
+
+// scanOutputPayload scans every decoded JSON string in a resource or prompt
+// result. Typed content alone would miss strings in metadata, links, blobs,
+// and unknown fields that the downstream client still receives.
+func scanOutputPayload(s *Server, cc *CallContext, code string) *Denial {
+	strs, err := protocol.Strings(cc.Result)
+	if err != nil {
+		cc.Guardrail.add(GuardVerdict{Checked: []string{CheckValidateOutputs}, Blocked: CheckValidateOutputs})
+		d := rpcDenial(ErrCodeInvalidRequest, code, "guardrail: the result is not JSON")
+		d.telemetryCode = code
+		return d
 	}
-	return scanOutputBlocks(s, cc, &ToolCallResult{Content: blocks}, "prompt_result_blocked")
+	blocks := make([]ContentPart, len(strs))
+	for i, str := range strs {
+		blocks[i] = ContentPart{Type: "text", Text: str}
+	}
+	return scanOutputBlocks(s, cc, &ToolCallResult{Content: blocks, Raw: cc.Result}, code)
 }
 
 func scanOutputBlocks(s *Server, cc *CallContext, synthetic *ToolCallResult, code string) *Denial {
@@ -67,6 +74,9 @@ func scanOutputBlocks(s *Server, cc *CallContext, synthetic *ToolCallResult, cod
 	if d != nil && code != "" {
 		out := *d
 		out.Code = code
+		if out.telemetryCode == "" {
+			out.telemetryCode = code
+		}
 		return &out
 	}
 	return d
