@@ -400,7 +400,7 @@ describe("Close the loop's head", () => {
       screen.getByRole("img", { name: "About the fix plan" }),
     );
     expect(await screen.findByRole("tooltip")).toHaveTextContent(
-      /Goal 90%: just under the 92%.*Silent failure: nothing reaches Error Feed.*Three steps in any order/,
+      /Goal 90%: just under the 92%.*Silent failure: little reaches Error Feed, so the eval is the best way to catch it\..*Three steps in any order/,
     );
   });
 
@@ -667,7 +667,7 @@ describe("Error Feed and the silent failure", () => {
     expect(screen.queryByTestId("close-loop-errors")).toBeNull();
     const silent = screen.getByTestId("close-loop-silent");
     expect(silent).toHaveTextContent(
-      "No errors: these sessions go wrong and no error is logged",
+      "Few errors: these sessions go wrong with few or no errors logged",
     );
     // What users did makes it silent, not how the sessions ended.
     expect(silent).not.toHaveTextContent("end badly");

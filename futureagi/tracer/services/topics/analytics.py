@@ -176,10 +176,11 @@ CHIP_ORDER = (
     "from_ask",
 )
 NO_TOOL_SHARE = 0.5
-SILENT_LIFT = 2.0  # new
-SILENT_POINTS = 0.10  # new
-SILENT_MAX_ERRORS = 0.02  # new
-MIN_N = 30
+# The silent rule's numbers live with it (``measures.silent_on``).
+SILENT_LIFT = measures.SILENT_LIFT
+SILENT_POINTS = measures.SILENT_POINTS
+SILENT_MAX_ERRORS = measures.SILENT_MAX_ERRORS
+MIN_N = measures.MIN_N
 COSTS_MOST_SHARE = 0.20  # new
 REL_CHANGE = 0.12
 RATE_POINTS = 0.05
@@ -1923,29 +1924,39 @@ def project_rates(groups: dict) -> dict:
     }
 
 
-def silent_signal(group: dict, base_rates: dict) -> str | None:
-    """The signal that makes a topic a silent failure (F032), or None: some
-    signal at least 2× the project's rate and 10 points above it, on 30+
-    units, with errors logged on at most 2% of them."""
+def silent_base(base_rates: dict | None, groups: dict) -> dict:
+    """The baseline a silent failure is read against: the caller's
+    window-wide rates where it has them (Where AI falls short), else the
+    lens's own over ``groups`` (``project_rates``)."""
+    return base_rates or project_rates(groups)
+
+
+def silent_signal(
+    group: dict, base_rates: dict, *, expected_handoff: bool = False
+) -> str | None:
+    """The signal that makes a topic a silent failure (F032,
+    ``measures.silent_on``), or None. Asking for a person on a hand-off
+    topic never counts."""
     n = int(group.get("n") or 0)
-    if n < MIN_N:
-        return None
-    if (_ratio(int(group.get("errored") or 0), n) or 0.0) > SILENT_MAX_ERRORS:
-        return None
+    errored = int(group.get("errored") or 0)
     best = None
     for signal, rate in _signal_rates(group).items():
+        if measures.handoff_expected(expected_handoff, signal):
+            continue
         base = base_rates.get(signal) or 0.0
-        if rate >= SILENT_LIFT * base and rate >= base + SILENT_POINTS:
+        if measures.silent_on(n, errored, rate, base):
             if best is None or rate - base > best[1]:
                 best = (signal, rate - base)
     return best[0] if best else None
 
 
-def silent_detail(group: dict, base_rates: dict) -> dict | None:
+def silent_detail(
+    group: dict, base_rates: dict, *, expected_handoff: bool = False
+) -> dict | None:
     """The silent failure's signal (``silent_signal``) with its rate and the
-    lens's, so the No errors chip can say "38% of users asked again"; None
+    lens's, so the Few errors chip can say "38% of users asked again"; None
     when the topic is no silent failure."""
-    signal = silent_signal(group, base_rates)
+    signal = silent_signal(group, base_rates, expected_handoff=expected_handoff)
     if signal is None:
         return None
     return {
@@ -2477,7 +2488,7 @@ def topic_rows(
         matched = _matched_total(project, config, window, unit_ids)
     # The baseline a silent failure is read against: the caller's window-wide
     # rates where it has them (Where AI falls short), else the lens's own.
-    lens_rates = (_context or {}).get("base_rates") or project_rates(now)
+    lens_rates = silent_base((_context or {}).get("base_rates"), now)
     spend = sum(float(g.get("cost_sum") or 0) for g in now.values())
     top_cost = max(
         ((float(now.get(i, {}).get("cost_sum") or 0), i) for i in ids),
@@ -2521,6 +2532,7 @@ def topic_rows(
     rows = []
     for index, topic in enumerate(topics):
         tid = str(topic.id)
+        handoff = bool(getattr(topic, "expected_handoff", False))
         now_group = now.get(tid) or {}
         prev_group = prev.get(tid) or {}
         n = int(now_group.get("n") or 0)
@@ -2573,12 +2585,16 @@ def topic_rows(
                     now_group=now_group,
                     change=change,
                     hib=hib,
-                    silent=bool(silent_signal(now_group, lens_rates)),
+                    silent=bool(
+                        silent_signal(now_group, lens_rates, expected_handoff=handoff)
+                    ),
                     costs_most=costs_most_id == tid,
                     volume=volume[tid],
                 ),
-                # The No errors chip's signal and its rates, for its words.
-                "silent": silent_detail(now_group, lens_rates),
+                # The Few errors chip's signal and its rates, for its words.
+                "silent": silent_detail(
+                    now_group, lens_rates, expected_handoff=handoff
+                ),
                 "has_children": tid in parents,
                 "position": getattr(topic, "position", None),
                 "sorting": _sorting(topic),

@@ -862,9 +862,9 @@ def test_the_page_marks_a_silent_failure_as_the_topics_list_does(
         monkeypatch.setattr(topic_detail, "_optional", REAL_OPTIONAL)
         real = analytics.silent_signal
 
-        def spy(group, base):
+        def spy(group, base, **kwargs):
             asked.append((group.get("topic_id"), base.get("reasked")))
-            return real(group, base)
+            return real(group, base, **kwargs)
 
         monkeypatch.setattr(analytics, "silent_signal", spy)
     promo = make_topic(observe_project, "Promo code not working")
@@ -903,6 +903,78 @@ def test_the_page_marks_a_silent_failure_as_the_topics_list_does(
         )
         row = next(r for r in rows if r["id"] == str(promo.id))
         assert "silent_failure" in row["chips"]
+
+
+@pytest.mark.parametrize("with_analytics", [False, True])
+def test_asking_for_a_person_on_a_hand_off_topic_is_no_silent_failure(
+    observe_project, config, monkeypatch, with_analytics
+):
+    if with_analytics:
+        monkeypatch.setattr(topic_detail, "_optional", REAL_OPTIONAL)
+    human = make_topic(observe_project, "Talk to a human", expected_handoff=True)
+    add_facts(
+        observe_project,
+        human,
+        40,
+        signals={"asked_human": 1},
+        metrics={"error_count": 0},
+    )
+    add_facts(observe_project, None, 160, signals={"asked_human": 0}, lens="want")
+
+    assert read(observe_project, human)["topic"]["silent_failure"] is False
+
+
+@pytest.mark.parametrize("with_analytics", [False, True])
+def test_without_the_rows_read_the_page_runs_the_shared_rule(
+    observe_project, config, monkeypatch, with_analytics
+):
+    """With no row read to take the topic's counts from (no analytics, or
+    its read gave nothing), the page runs ``measures.silent_on`` on its own
+    counts: 20 of 40 re-asked against 20 of the 200 units in scope."""
+    from tracer.services.topics import measures
+
+    if with_analytics:
+        monkeypatch.setattr(topic_detail, "_optional", REAL_OPTIONAL)
+        monkeypatch.setattr(topic_detail, "_analytics_row", lambda ctx: None)
+    asked = []
+    real = measures.silent_on
+
+    def spy(n, errored, rate, base):
+        asked.append((n, errored, rate, base))
+        return real(n, errored, rate, base)
+
+    monkeypatch.setattr(measures, "silent_on", spy)
+    promo = make_topic(observe_project, "Promo code")
+    add_facts(observe_project, promo, 20, signals={"reasked": 1})
+    add_facts(observe_project, promo, 20, signals={"reasked": 0})
+    add_facts(observe_project, None, 160, signals={"reasked": 0}, lens="want")
+
+    assert read(observe_project, promo)["topic"]["silent_failure"] is True
+    assert any(
+        n == 40
+        and errored == 0
+        and rate == pytest.approx(0.5)
+        and base == pytest.approx(0.1)
+        for n, errored, rate, base in asked
+    ), asked
+
+
+@pytest.mark.parametrize("with_analytics", [False, True])
+def test_without_the_rows_read_a_rate_exactly_ten_points_over_counts(
+    observe_project, config, monkeypatch, with_analytics
+):
+    """6 of 40 re-asked (15%) against 10 of the 200 units in scope (5%):
+    exactly +10 points, which the shared rule counts on the page too."""
+    if with_analytics:
+        monkeypatch.setattr(topic_detail, "_optional", REAL_OPTIONAL)
+        monkeypatch.setattr(topic_detail, "_analytics_row", lambda ctx: None)
+    promo = make_topic(observe_project, "Promo code")
+    add_facts(observe_project, promo, 6, signals={"reasked": 1})
+    add_facts(observe_project, promo, 34, signals={"reasked": 0})
+    add_facts(observe_project, None, 4, signals={"reasked": 1}, lens="want")
+    add_facts(observe_project, None, 156, signals={"reasked": 0}, lens="want")
+
+    assert read(observe_project, promo)["topic"]["silent_failure"] is True
 
 
 # ─── Incidence ───────────────────────────────────────────────────────────────
