@@ -164,8 +164,13 @@ class TestPeriodAggregateSql:
             "aggregation": aggregation,
         }
         sql, _ = _builder(_config([metric])).build_metric_query(metric)
+        compact = _compact(sql)
         assert "is_period_aggregate" not in sql
-        assert "GROUPING SETS" not in sql
+        assert "GROUPING(time_bucket)" not in sql
+        # The visible-trace election keeps its own GROUPING SETS; only the
+        # outer statement must stay a plain per-bucket GROUP BY.
+        assert "GROUPING SETS ((time_bucket" not in compact
+        assert "GROUP BY time_bucket ORDER BY time_bucket" in compact
         assert "optimize_aggregation_in_order = 1" in sql
 
     def test_annotation_metric_adds_the_window_grouping_set(self):
