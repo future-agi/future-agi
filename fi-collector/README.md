@@ -261,6 +261,8 @@ restart the age clock.
 | No setting has been read successfully. | If a setting is unresolved and no project can be accepted, store nothing and return HTTP 503 with `Retry-After: 5` or gRPC `Unavailable` with a 5-second `RetryInfo` delay. Otherwise report the unresolved or deleted spans as OTLP partial success and accept the rest. |
 | The project is no longer in the caller's authentication scope. | Restart authentication rather than use a setting from the old scope. |
 
+A skipped or failed settings refresh keeps end-user identity resolution intact rather than omitting end-user identities, so raw `user.id` stays as sent within the grace window and redacted values in `user.id` are replaced with tokens past the grace window.
+
 Confirmed deletion alone does not trigger a retry. For a live hidden simulation
 project, the fallback read selects redaction if its source settings cannot be checked.
 

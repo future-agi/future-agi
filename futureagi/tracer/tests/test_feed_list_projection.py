@@ -302,9 +302,8 @@ class _FakeListQuerySet:
 
 
 class _FakeStatsQuerySet:
-    def __init__(self, status_rows, pks):
+    def __init__(self, status_rows):
         self._status_rows = status_rows
-        self._pks = pks
         self.aggregate_called = False
 
     def filter(self, **kwargs):
@@ -323,7 +322,7 @@ class _FakeStatsQuerySet:
         )
 
     def values_list(self, *fields, flat=False):
-        return self._pks
+        raise AssertionError("get_stats should not list every cluster pk")
 
 
 def _sample_cluster(pk: str, project_id: str) -> _FakeCluster:
@@ -442,16 +441,11 @@ def test_get_stats_derives_total_without_redundant_aggregate_query():
             {"status": "escalating", "n": 2},
             {"status": "resolved", "n": 1},
         ],
-        pks=["c1", "c2"],
     )
     with (
         patch.object(feed, "_base_qs", return_value=qs),
-        patch.object(
-            feed, "_cluster_member_keys", return_value=[("t1", None, "c1", "p1")]
-        ),
-        patch.object(
-            feed, "_fetch_users_affected_batch", return_value={"c1": 3, "c2": 2}
-        ),
+        patch.object(feed, "_cluster_member_keys") as member_keys,
+        patch.object(feed, "_fetch_users_affected_batch") as users_batch,
     ):
         stats = feed.get_stats(["p1"])
 
@@ -460,21 +454,9 @@ def test_get_stats_derives_total_without_redundant_aggregate_query():
     assert stats.for_review == 4
     assert stats.escalating == 2
     assert stats.resolved == 1
-    assert stats.affected_users == 5
-
-
-def test_get_stats_skips_member_lookup_when_no_clusters():
-    feed = _load_feed_module()
-    qs = _FakeStatsQuerySet(status_rows=[], pks=[])
-    with (
-        patch.object(feed, "_base_qs", return_value=qs),
-        patch.object(feed, "_cluster_member_keys") as member_keys,
-    ):
-        stats = feed.get_stats(["p1"])
-
-    assert stats.total_errors == 0
-    assert stats.affected_users == 0
+    assert not hasattr(stats, "affected_users")
     member_keys.assert_not_called()
+    users_batch.assert_not_called()
 
 
 @pytest.mark.django_db
