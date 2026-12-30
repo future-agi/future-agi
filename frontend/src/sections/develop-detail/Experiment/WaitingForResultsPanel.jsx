@@ -53,9 +53,16 @@ import {
 import { fileFor } from "src/sections/common/RunSources/snippets";
 import { RUNNER_FILES } from "src/sections/common/RunSources/snippets/lines";
 import {
+  HARNESS_FILE,
+  steps as harnessSteps,
+} from "src/sections/common/RunSources/snippets/prototypeHarness";
+import {
+  CLI_INSTALL,
   CLI_NEEDS,
+  CLI_RESULTS_LINE,
   CLI_TARGET_LINE,
   PY_SDK_INSTALL,
+  cliCommands,
   cliSignIn,
   shortScript,
 } from "src/sections/common/RunSources/snippets/sdkShort";
@@ -113,6 +120,142 @@ const CiHowToRun = ({ yaml }) => {
   );
 };
 CiHowToRun.propTypes = { yaml: PropTypes.string };
+
+/**
+ * What the workflow needs besides itself: the files it runs (to commit) and
+ * the `gh` lines that set its secrets and this run's id.
+ */
+const CiSetup = ({ commit, setup }) => (
+  <Stack spacing={0.75} data-testid="ci-setup">
+    <Hint>Commit these files with the workflow; the job runs them:</Hint>
+    <Stack direction="row" gap={0.75} flexWrap="wrap">
+      {commit.map((f) => (
+        <Button
+          key={f.fileName}
+          size="small"
+          variant="outlined"
+          startIcon={
+            <Iconify icon="solar:download-minimalistic-linear" width={14} />
+          }
+          onClick={() => downloadText(f.fileName, f.text)}
+          data-testid="ci-setup-download"
+          sx={{ typography: "s2" }}
+        >
+          {`Download ${f.fileName}`}
+        </Button>
+      ))}
+    </Stack>
+    <Hint>
+      Set the repository secrets and this run&apos;s id, so the job fills this
+      run:
+    </Hint>
+    <CodeLine text={setup} testId="ci-setup-commands" copy="Copy gh commands" />
+  </Stack>
+);
+CiSetup.propTypes = {
+  commit: PropTypes.arrayOf(PropTypes.object).isRequired,
+  setup: PropTypes.string.isRequired,
+};
+
+/**
+ * The commands are held: keep the run command slot and point to Your code's
+ * runner, with no line to copy.
+ */
+const CommandUnavailable = ({ text }) => (
+  <Stack
+    direction="row"
+    alignItems="center"
+    flexWrap="wrap"
+    gap={1}
+    data-testid="run-command-unavailable"
+  >
+    <Typography typography="s2" fontWeight="fontWeightMedium">
+      Run command
+    </Typography>
+    <Typography typography="s2" color="text.secondary" data-not-in-release="">
+      {text}
+    </Typography>
+    <Link
+      href={YOUR_CODE_DOCS_URL}
+      target="_blank"
+      rel="noopener noreferrer"
+      typography="s2"
+      data-testid="run-command-docs-link"
+    >
+      {YOUR_CODE_DOCS_TEXT}
+    </Link>
+  </Stack>
+);
+CommandUnavailable.propTypes = { text: PropTypes.string.isRequired };
+
+/** Fill the run with a results file: the line, its install and its format. */
+const UploadResults = ({ ids }) => (
+  <Stack spacing={0.75}>
+    <CodeLine
+      text={cliCommands(ids).upload}
+      testId="run-upload-command"
+      copy="Copy upload command"
+    />
+    <Hint>{CLI_RESULTS_LINE}</Hint>
+    <CodeLine
+      text={CLI_INSTALL}
+      testId="run-upload-install"
+      copy="Copy install command"
+    />
+    <Hint>
+      {`Sign in with ${cliSignIn()}, or set FI_API_KEY and FI_SECRET_KEY in that shell. ${CLI_NEEDS}`}
+    </Hint>
+  </Stack>
+);
+UploadResults.propTypes = { ids: PropTypes.object.isRequired };
+
+/**
+ * A harness run on the user's machine: its runner (the ids are inside), the
+ * command that starts this run, and the upload of results made another way.
+ */
+const HarnessRun = ({ entry, ids, recipe, command }) => {
+  const steps = useMemo(
+    () => harnessSteps({ entry, ids: { ...ids, recipe } }),
+    [entry, ids, recipe],
+  );
+  const codeOf = (id) => steps.find((s) => s.id === id)?.code ?? "";
+  return (
+    <Stack spacing={0.75}>
+      <CodeLine text={command} testId="run-command-line" copy="Copy command" />
+      <Hint testId="run-command-about">
+        {`Download ${HARNESS_FILE}, then run this command in its folder. It runs ${entry.name} on every row and fills this run; the run's id is already in the file.`}
+      </Hint>
+      <Button
+        size="small"
+        variant="outlined"
+        onClick={() => downloadText(HARNESS_FILE, codeOf("file"))}
+        startIcon={
+          <Iconify icon="solar:download-minimalistic-linear" width={14} />
+        }
+        data-testid="run-harness-download"
+        sx={{ typography: "s2", alignSelf: "flex-start" }}
+      >
+        {`Download ${HARNESS_FILE}`}
+      </Button>
+      <CodeLine
+        text={codeOf("install")}
+        testId="run-install-line"
+        copy="Copy install commands"
+      />
+      <Hint testId="run-credentials">{SDK_CREDENTIALS_LINE}</Hint>
+      <Typography typography="s2" fontWeight="fontWeightMedium">
+        Already have the results?
+      </Typography>
+      <UploadResults ids={ids} />
+    </Stack>
+  );
+};
+HarnessRun.propTypes = {
+  entry: PropTypes.object.isRequired,
+  ids: PropTypes.object.isRequired,
+  recipe: PropTypes.object,
+  command: PropTypes.string.isRequired,
+};
 
 /**
  * R4 (lane Ra): a Trace + upload run created from Level 3 keeps the same
@@ -180,7 +323,12 @@ const R4RunWaiting = ({
     columns: rowColumnsOf(launched.sample?.columns),
   };
   // How this run waits, by its mode (local / ci / sandbox; S2 stand-ins).
-  const wait = waitingOf(run, r4, { datasetName: launched.datasetName });
+  const wait = waitingOf(run, r4, {
+    datasetId,
+    datasetName: launched.datasetName,
+    experimentId,
+    inputColumn: launched.inputColumn,
+  });
   const runCfg = r4.config ?? run.config ?? {};
   // L5 (I6): the run's own flags (tries, at a time, cap, time limit,
   // changed params, picked rows) ride on every command this panel prints.
@@ -188,7 +336,7 @@ const R4RunWaiting = ({
   ids.run = args.flags;
   ids.tries = args.tries;
   const sandbox = wait?.mode === "sandbox";
-  const ci = wait?.mode === "ci";
+  const ciOpen = wait?.mode === "ci" && !arrival?.finished;
   // The same line the experiment banner, the tray and Review print.
   const command = wait?.mode === "local" ? wait.command : null;
   const rowNoun = datasetKind === "task_suite" ? "task" : "row";
@@ -209,7 +357,10 @@ const R4RunWaiting = ({
           </Typography>
         ) : null}
       </Box>
-      {wait?.mode === "ci" && !arrival?.finished ? (
+      {ciOpen && wait.unavailable ? (
+        <CommandUnavailable text={wait.unavailable} />
+      ) : null}
+      {ciOpen && wait.command ? (
         <ScriptBlock
           text={wait.command}
           language="yaml"
@@ -249,7 +400,12 @@ const R4RunWaiting = ({
         runId={run.run_id}
         noun={rowNoun}
       />
-      {ci && !arrival?.finished ? <CiHowToRun yaml={wait.command} /> : null}
+      {ciOpen && wait.command ? (
+        <>
+          <CiSetup commit={wait.commit} setup={wait.setup} />
+          <CiHowToRun yaml={wait.command} />
+        </>
+      ) : null}
       {entry && command && !arrival?.finished ? (
         <Stack
           direction="row"
@@ -369,7 +525,7 @@ StandaloneRun.propTypes = {
   commands: PropTypes.object.isRequired,
 };
 
-// Local framework runs read their persisted header/items directly. Do not mount
+// Local framework and harness runs read their persisted header/items directly. Do not mount
 // the prototype activity/ledger or invalidate the launch-held run catalogue.
 const LocalRunWaiting = ({ run, r4, launched, datasetId }) => {
   const entry = catalogEntry(r4.entryId);
@@ -434,7 +590,14 @@ const LocalRunWaiting = ({ run, r4, launched, datasetId }) => {
         runId={run.run_id}
         onArrival={markIn}
       />
-      {wait?.command ? (
+      {wait?.command && wait.way === "harness" ? (
+        <HarnessRun
+          entry={entry}
+          ids={ids}
+          recipe={r4.slot?.harness ?? (r4.config ?? run.config)?.harness}
+          command={wait.command}
+        />
+      ) : wait?.command ? (
         <Stack spacing={0.75}>
           <CodeLine
             text={wait.command}
@@ -499,35 +662,7 @@ const LocalRunWaiting = ({ run, r4, launched, datasetId }) => {
           </StandaloneDisclosure>
         </Stack>
       ) : wait?.unavailable ? (
-        // The commands are held: keep the run command slot and point to Your
-        // code's runner, with no line to copy.
-        <Stack
-          direction="row"
-          alignItems="center"
-          flexWrap="wrap"
-          gap={1}
-          data-testid="run-command-unavailable"
-        >
-          <Typography typography="s2" fontWeight="fontWeightMedium">
-            Run command
-          </Typography>
-          <Typography
-            typography="s2"
-            color="text.secondary"
-            data-not-in-release=""
-          >
-            {wait.unavailable}
-          </Typography>
-          <Link
-            href={YOUR_CODE_DOCS_URL}
-            target="_blank"
-            rel="noopener noreferrer"
-            typography="s2"
-            data-testid="run-command-docs-link"
-          >
-            {YOUR_CODE_DOCS_TEXT}
-          </Link>
-        </Stack>
+        <CommandUnavailable text={wait.unavailable} />
       ) : null}
     </Stack>
   );
@@ -539,19 +674,30 @@ LocalRunWaiting.propTypes = {
   datasetId: PropTypes.string,
 };
 
-const RunUpload = ({ run }) => (
-  <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
-    <RunLetterBadge letter={run.label.replace(/^#\d+/, "")} />
-    <Typography typography="s1" fontWeight="fontWeightMedium">
-      {run.label} · {run.name}
-    </Typography>
-    <Typography typography="s2" color="text.secondary">
-      {`${run.label} waits for ${waitNounOf({ target_type: "external", ...run })}`}
-    </Typography>
-  </Box>
-);
+const RunUpload = ({ run, datasetId }) => {
+  const wait = waitingOf({ target_type: "external", ...run }, null, {
+    datasetId,
+  });
+  return (
+    <Stack spacing={1}>
+      <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
+        <RunLetterBadge letter={run.label.replace(/^#\d+/, "")} />
+        <Typography typography="s1" fontWeight="fontWeightMedium">
+          {run.label} · {run.name}
+        </Typography>
+        <Typography typography="s2" color="text.secondary">
+          {`${run.label} waits for ${waitNounOf({ target_type: "external", ...run })}`}
+        </Typography>
+      </Box>
+      {wait?.mode === "upload" && wait.command ? (
+        <UploadResults ids={{ datasetId, runId: run.run_id }} />
+      ) : null}
+    </Stack>
+  );
+};
 RunUpload.propTypes = {
   run: PropTypes.object.isRequired,
+  datasetId: PropTypes.string,
 };
 
 /**
@@ -571,13 +717,14 @@ const WaitingForResultsPanel = ({ launched, onDone }) => {
   };
   // R4 (lane Ra): runs added from Level 3 keep their path tabs.
   const r4 = launched.r4 ?? [];
+  const kindOf = (i) => catalogEntry(r4[i]?.entryId)?.kind;
   const localRuns = runs.map(
     (run, i) =>
-      r4[i] &&
-      catalogEntry(r4[i].entryId)?.kind === "code" &&
+      ["code", "harness"].includes(kindOf(i)) &&
       waitingOf(run, r4[i])?.mode === "local",
   );
-  const onlyLocal = runs.length > 0 && localRuns.every(Boolean);
+  const onlyLocal =
+    runs.length > 0 && localRuns.every((on, i) => on && kindOf(i) === "code");
   if (r4.some(Boolean))
     return (
       <Stack spacing={2} sx={{ flex: 1, overflowY: "auto", pb: 2, pr: 1 }}>
@@ -601,7 +748,7 @@ const WaitingForResultsPanel = ({ launched, onDone }) => {
                 onOpen={openExperiment}
               />
             ) : (
-              <RunUpload run={run} />
+              <RunUpload run={run} datasetId={datasetId} />
             )}
           </React.Fragment>
         ))}
@@ -661,7 +808,7 @@ const WaitingForResultsPanel = ({ launched, onDone }) => {
       {runs.map((run, i) => (
         <React.Fragment key={run.run_id}>
           {i > 0 ? <Divider /> : null}
-          <RunUpload run={run} />
+          <RunUpload run={run} datasetId={datasetId} />
         </React.Fragment>
       ))}
       <Box

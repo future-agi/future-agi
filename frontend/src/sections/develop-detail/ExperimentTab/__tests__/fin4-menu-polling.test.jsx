@@ -4,7 +4,7 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import RunRowMenu from "../RunRowMenu";
 import RunRowMenuHost from "../RunRowMenuHost";
 
-const { simulateUpload } = vi.hoisted(() => ({ simulateUpload: vi.fn() }));
+const { stopInList } = vi.hoisted(() => ({ stopInList: vi.fn() }));
 vi.mock("../cellContext", () => ({ useCell: (props) => props }));
 vi.mock("src/api/develop/runs", async (original) => ({
   ...(await original()),
@@ -15,7 +15,7 @@ vi.mock("src/api/develop/runs", async (original) => ({
   }),
 }));
 vi.mock("src/sections/common/Runs/useRunActions", () => ({
-  default: () => ({ simulateUpload }),
+  default: () => ({ stopInList }),
 }));
 vi.mock("src/components/iconify", () => ({ default: () => null }));
 const run = {
@@ -23,7 +23,7 @@ const run = {
   label: "#6A",
   experiment_id: "e6",
   target_type: "external",
-  status: "WaitingForResults",
+  status: "Running",
 };
 const context = {
   datasetId: "ds",
@@ -67,7 +67,7 @@ describe("leaderboard row menu across disposable grid cells", () => {
         onClose={onClose}
       />,
     );
-    const item = screen.getByRole("menuitem", { name: /Simulate the upload/ });
+    const item = screen.getByRole("menuitem", { name: /^Stop/ });
     rerender(
       <RunRowMenuHost
         menu={{ ...menu }}
@@ -76,11 +76,9 @@ describe("leaderboard row menu across disposable grid cells", () => {
         onClose={onClose}
       />,
     );
-    expect(screen.getByRole("menuitem", { name: /Simulate the upload/ })).toBe(
-      item,
-    );
+    expect(screen.getByRole("menuitem", { name: /^Stop/ })).toBe(item);
     fireEvent.click(item);
-    expect(simulateUpload).toHaveBeenCalledOnce();
+    expect(stopInList).toHaveBeenCalledOnce();
     expect(onClose).toHaveBeenCalledOnce();
   });
 
@@ -102,9 +100,10 @@ describe("leaderboard row menu across disposable grid cells", () => {
         onClose={onClose}
       />,
     );
-    expect(
-      screen.getByRole("menuitem", { name: /Simulate the upload/ }),
-    ).toHaveAttribute("aria-disabled", "true");
+    expect(screen.getByRole("menuitem", { name: /^Stop/ })).toHaveAttribute(
+      "aria-disabled",
+      "true",
+    );
     expect(screen.getByRole("menuitem", { name: "Edit…" })).toHaveAttribute(
       "aria-disabled",
       "true",
@@ -117,9 +116,22 @@ describe("leaderboard row menu across disposable grid cells", () => {
         onClose={onClose}
       />,
     );
-    expect(
-      screen.queryByRole("menuitem", { name: /Simulate the upload/ }),
-    ).toBeNull();
+    expect(screen.queryByRole("menuitem", { name: /^Stop/ })).toBeNull();
+  });
+
+  it("offers a waiting run no simulated upload, and its id to copy", () => {
+    const copyText = vi.fn();
+    render(
+      <RunRowMenuHost
+        menu={menu}
+        rows={[{ ...run, status: "WaitingForResults" }]}
+        context={{ ...context, copyText }}
+        onClose={vi.fn()}
+      />,
+    );
+    expect(screen.queryByText(/simulat/i)).toBeNull();
+    fireEvent.click(screen.getByRole("menuitem", { name: "Copy run ID" }));
+    expect(copyText).toHaveBeenCalledWith("waiting", "Copied run id");
   });
 
   it("refreshes experiment-group membership and closes if grouping changes", () => {
