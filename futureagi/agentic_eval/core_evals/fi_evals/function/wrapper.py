@@ -608,7 +608,7 @@ class CustomCodeEval(FunctionEvaluator):
         # threshold, so a returned False never passes, even at threshold 0.
         failure = super().is_failure(eval_response)
         if failure is False and self._pass_threshold is not None:
-            return eval_response["result"] < self._pass_threshold
+            return bool(eval_response["result"] < self._pass_threshold)
         return failure
 
 
