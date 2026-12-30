@@ -27,6 +27,9 @@ func (g *SystemPromptGuardrail) Stage() guardrails.Stage { return guardrails.Sta
 // ChecksRequestOnly marks that Check never reads the InspectionRequest.
 func (g *SystemPromptGuardrail) ChecksRequestOnly() {}
 
+// ComputesOnly marks that Check only computes.
+func (g *SystemPromptGuardrail) ComputesOnly() bool { return true }
+
 // ChecksRequestTextOnly marks that Check reads only request messages.
 func (g *SystemPromptGuardrail) ChecksRequestTextOnly() {}
 

@@ -191,7 +191,7 @@ func TestACallWithPartsOfItsOwnIsOneCall(t *testing.T) {
 		a := newSSEAnswer(true, newResponsesEvents)
 		readStream(a, tc.stream)
 		rc := &models.RequestContext{Metadata: map[string]string{}}
-		a.giveTo(rc)
+		a.giveTo(t.Context(), rc)
 		var got []string
 		if rc.Response != nil {
 			for _, call := range rc.Response.Choices[0].Message.ToolCalls {

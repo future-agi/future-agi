@@ -271,17 +271,20 @@ func (h *Handlers) handleResponseStreamViaCanonical(
 	}
 	defer settle()
 
+	var flushes *streaming.Flusher // the client's, once the stream has started
 	// Exact settlement ordering matching handleAnthropicStreamViaCanonical.
 	finalize := func(detach bool) {
+		flushes.End()
 		settle()
 		drainUsage()
 		markStreamCallEnd(rc, upstreamEnded || translatorEnded || (stopRead && isServerShutdown(ctx)), ctx, opened.ctx, clientWriteFailed, streamFailure)
 		applyCanonicalStreamUsageOf(rc, usageCh, streamAttemptID, streamCutShouldBillHold(ctx, upstreamEnded || streamFailure.StreamEnded(), clientWriteFailed))
 		applyStreamFailureEvidence(rc, streamAttemptID, terminalEvidence)
 		markUnfinishedStream(ctx, rc, streamAttemptID, upstreamEnded, clientWriteFailed)
-		giveChecksTheStreamedAnswer(rc, capture)
+		checks := checksContext(ctx, held, detach)
+		giveChecksTheStreamedAnswer(checks, rc, capture)
 		held.beforeChecks(rc, capture.complete())
-		h.engine.RunPostPlugins(checksContext(ctx, held, detach), rc)
+		h.engine.RunPostPlugins(checks, rc)
 		h.recordAccountPoolOutcome(ctx, rc, upstreamErr)
 		streamCancel()
 		opened.cancel()
@@ -310,6 +313,8 @@ func (h *Handlers) handleResponseStreamViaCanonical(
 		finalize(true)
 		return
 	}
+	flushes = streaming.NewFlusher(flusher, inLine(opened.ctx, rc, held))
+	flusher = flushes
 	flusher.Flush()
 
 	var providerErr *models.APIError
@@ -388,6 +393,9 @@ func (h *Handlers) handleResponseStreamViaCanonical(
 	translatorFailed := false
 	var translatorErr *models.APIError
 	for {
+		if len(eventCh) == 0 {
+			flushes.Rest()
+		}
 		select {
 		case <-ctx.Done():
 			upstreamErr = ctx.Err()
@@ -463,7 +471,7 @@ func (h *Handlers) handleResponseStreamViaCanonical(
 				finalize(true)
 				return
 			}
-			flusher.Flush()
+			flushes.Sent(len(event))
 			if isTerminal {
 				upstreamEnded = ctx.Err() == nil
 				upstreamErr = ctx.Err()

@@ -1,5 +1,6 @@
 from rest_framework import serializers
 
+from tfc.utils.pagination import MAX_PAGE_SIZE
 from tracer.models.project import Project, ProjectSourceChoices
 from tracer.serializers.filters import (
     OBSERVE_GRAPH_METRIC_STATISTIC_CHOICES,
@@ -261,8 +262,14 @@ class ProjectNameUpdateSerializer(serializers.Serializer):
 
 class ProjectVersionExportSerializer(StrictInputSerializer):
     project_id = serializers.UUIDField(required=True)
+    # One export page holds at most MAX_PAGE_SIZE runs, so a longer selection
+    # could never be returned in full.
     runs_ids = serializers.ListField(
-        child=serializers.UUIDField(), required=False, allow_null=True, default=list
+        child=serializers.UUIDField(),
+        required=False,
+        allow_null=True,
+        default=list,
+        max_length=MAX_PAGE_SIZE,
     )
     filters = skill_filter_list_field(required=False, default=list)
     sort_params = MetricSortParamListField(required=False, default=list)

@@ -131,6 +131,9 @@ func (g *InjectionGuardrail) Stage() guardrails.Stage { return guardrails.StageP
 // ChecksRequestOnly marks that Check never reads the InspectionRequest.
 func (g *InjectionGuardrail) ChecksRequestOnly() {}
 
+// ComputesOnly marks that Check only computes.
+func (g *InjectionGuardrail) ComputesOnly() bool { return true }
+
 // ChecksRequestTextOnly marks that Check reads only request messages.
 func (g *InjectionGuardrail) ChecksRequestTextOnly() {}
 
