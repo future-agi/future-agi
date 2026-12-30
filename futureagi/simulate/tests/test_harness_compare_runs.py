@@ -1981,6 +1981,8 @@ class TestEditedRuns:
             ((1, 2), None),
             # v1 to v3, the rebuild landed v2 on the way.
             ((1, 3), 2),
+            # v1 to v3, the rebuild landed v3 from v2.
+            ((1, 3), 3),
         ],
     )
     def test_a_policy_change_marks_only_the_citing_scenario_edited(
