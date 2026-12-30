@@ -272,28 +272,33 @@ describe("useRuleActions", () => {
     ]);
   });
 
-  it("removes a rule by saving the section without it", async () => {
-    const actions = setup(RULES);
-    await act(() =>
-      actions.current.removeRule({
-        id: "pii-detection",
-        ruleName: "pii-detection",
-        label: "PII detection",
-      }),
-    );
-    const [url, body] = post.mock.calls[0];
-    expect(url).toBe("/agentcc/gateways/gw-1/update-config/");
-    // A guardrails-only patch: nothing else in the org config is sent.
-    expect(Object.keys(body)).toEqual(["guardrails"]);
-    expect(body.guardrails.rules.map((rule) => rule.name)).toEqual([
-      "lakera-guard",
-    ]);
-    expect(body.guardrails.rules[0]._policy).toBe("policy-1");
-    expect(lastToast()).toEqual([
-      "PII detection removed",
-      { variant: "success" },
-    ]);
-  });
+  it.each([
+    RULES,
+    { ...RULES, checks: {} },
+    { ...RULES, checks: [] },
+    { checks: { "pii-detection": { enabled: true } } },
+  ])(
+    "removes a rule through the named deletion endpoint for every stored shape",
+    async (saved) => {
+      const actions = setup(saved);
+      await act(() =>
+        actions.current.removeRule({
+          id: "pii-detection",
+          ruleName: "pii-detection",
+          label: "PII detection",
+        }),
+      );
+      expect(remove).toHaveBeenCalledWith(
+        "/agentcc/gateways/gw-1/update-guardrail/",
+        expect.objectContaining({ data: { name: "pii-detection" } }),
+      );
+      expect(post).not.toHaveBeenCalled();
+      expect(lastToast()).toEqual([
+        "PII detection removed",
+        { variant: "success" },
+      ]);
+    },
+  );
 
   // Array-shaped policy-synced checks cannot be removed via DELETE update-guardrail
   // (dev only accepts POST on update-guardrail); removal must happen on Policies.

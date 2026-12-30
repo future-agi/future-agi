@@ -6,7 +6,6 @@ import { enqueueSnackbar } from "notistack";
 import axios, { endpoints } from "src/utils/axios";
 
 import {
-  buildConfigPatch,
   guardrailsForSave,
   guardrailsWithPlaintextSecrets,
   isConfigConflict,
@@ -71,9 +70,8 @@ const postGateway = (url, body, action) =>
  * the full orgConfig is available it routes through POST /agentcc/org-configs/
  * (which encrypts credentials into AgentccGuardrailPolicy) with every other
  * section as it is active at that moment, and otherwise it refuses to save
- * unencrypted. Array-shaped policy-synced checks cannot be
- * deleted via DELETE update-guardrail (dev accepts POST only), so removal is
- * disabled for those checks and must be done on the Policies tab.
+ * unencrypted. Removal uses the named DELETE endpoint for every stored
+ * shape. Checks owned by a user policy must be edited on the Policies tab.
  */
 export function useRuleActions({ gatewayId, saved, orgConfig = null }) {
   const queryClient = useQueryClient();
@@ -115,29 +113,6 @@ export function useRuleActions({ gatewayId, saved, orgConfig = null }) {
           throw err;
         }),
     [queryClient, write],
-  );
-
-  // The whole section, edited as a checks map, saved through update-config.
-  const saveSection = useCallback(
-    (edit, action) => {
-      const normalized = normalizeGuardrails(saved || {});
-      const edited = { ...normalized, checks: edit({ ...normalized.checks }) };
-      const toSave = guardrailsForSave(edited, saved || {});
-      const patch = buildConfigPatch(
-        { guardrails: saved || {} },
-        { guardrails: toSave },
-        ["guardrails"],
-      );
-      const exposed = guardrailsWithPlaintextSecrets(patch.guardrails, saved);
-      if (exposed.length) {
-        throw new Error(
-          `New credentials for ${exposed.join(", ")} can't be saved this way: they would be stored unencrypted. Nothing was saved.`,
-          { cause: "guardrail_secret_unencrypted" },
-        );
-      }
-      return postConfigPatch(gatewayId, patch, action);
-    },
-    [gatewayId, saved],
   );
 
   const saveRule = useCallback(
@@ -233,7 +208,6 @@ export function useRuleActions({ gatewayId, saved, orgConfig = null }) {
   const hasChecksArray = Array.isArray(saved?.checks);
   const isPolicyChecksList =
     hasChecksArray && saved.checks.some((entry) => Boolean(entry?._policy));
-  const hasNonEmptyChecksArray = hasChecksArray && saved.checks.length > 0;
   const canRemoveRule = !isPolicyChecksList;
 
   const isRowPolicyManaged = useCallback(
@@ -272,28 +246,21 @@ export function useRuleActions({ gatewayId, saved, orgConfig = null }) {
               { cause: "policy_managed_check_removal" },
             );
           }
-          if (hasNonEmptyChecksArray) {
-            return axios
-              .delete(endpoints.gateway.updateGuardrail(gatewayId), {
-                ...REQUEST_CONFIG,
-                data: { name: row.ruleName },
-              })
-              .then(({ data }) => data?.result)
-              .catch((err) => {
-                throw asRequestError(err, `Removing ${row.label}`);
-              });
-          }
-          return saveSection((checks) => {
-            const next = { ...checks };
-            delete next[row.id];
-            return next;
-          }, `Removing ${row.label}`);
+          return axios
+            .delete(endpoints.gateway.updateGuardrail(gatewayId), {
+              ...REQUEST_CONFIG,
+              data: { name: row.ruleName },
+            })
+            .then(({ data }) => data?.result)
+            .catch((err) => {
+              throw asRequestError(err, `Removing ${row.label}`);
+            });
         },
         `${row.label} removed`,
         `Could not remove ${row.label}`,
         { rejectUnapplied: true },
       ),
-    [gatewayId, hasNonEmptyChecksArray, isRowPolicyManaged, run, saveSection],
+    [gatewayId, isRowPolicyManaged, run],
   );
 
   const saveTimeout = useCallback(
