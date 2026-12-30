@@ -11,12 +11,12 @@ import (
 )
 
 // viaJSON is the copy Clone must equal.
-func viaJSON(req *ChatCompletionRequest) (*ChatCompletionRequest, error) {
-	data, err := json.Marshal(req)
+func viaJSON[T any](v *T) (*T, error) {
+	data, err := json.Marshal(v)
 	if err != nil {
 		return nil, err
 	}
-	var out ChatCompletionRequest
+	var out T
 	if err := json.Unmarshal(data, &out); err != nil {
 		return nil, err
 	}
@@ -155,7 +155,9 @@ func fill(t *testing.T, v reflect.Value) {
 		v.SetMapIndex(reflect.ValueOf("7"), value)
 	case reflect.Struct:
 		for i := range v.NumField() {
-			fill(t, v.Field(i))
+			if v.Field(i).CanSet() { // no JSON has the others
+				fill(t, v.Field(i))
+			}
 		}
 	default:
 		t.Fatalf("fill does not know the kind of %s", v.Type())
@@ -304,7 +306,7 @@ func TestCloneOfALongListTakesLessThanJSON(t *testing.T) {
 func BenchmarkClone(b *testing.B) {
 	for name, message := range cloneLists {
 		req := cloneList(message)
-		for way, clone := range map[string]func(*ChatCompletionRequest) (*ChatCompletionRequest, error){"json": viaJSON, "clone": (*ChatCompletionRequest).Clone} {
+		for way, clone := range map[string]func(*ChatCompletionRequest) (*ChatCompletionRequest, error){"json": viaJSON[ChatCompletionRequest], "clone": (*ChatCompletionRequest).Clone} {
 			b.Run(name+"/"+way, func(b *testing.B) {
 				b.ReportAllocs()
 				for b.Loop() {
