@@ -1,12 +1,13 @@
 from typing import Any
 
-from django.db.models import Prefetch
+from django.db.models import Prefetch, Q, QuerySet
 from rest_framework import serializers
 
 from agent_playground.models.choices import GraphVersionStatus
 from agent_playground.models.edge import Edge
 from agent_playground.models.graph_version import GraphVersion
 from agent_playground.models.node import Node
+from agent_playground.models.node_connection import NodeConnection
 from agent_playground.models.port import Port
 from agent_playground.serializers.node import NodeReadSerializer, NodeWriteSerializer
 from agent_playground.serializers.node_connection import (
@@ -15,48 +16,69 @@ from agent_playground.serializers.node_connection import (
 )
 
 
-def prefetch_version_detail(version: GraphVersion) -> GraphVersion:
-    """Prefetch nested relations for a single GraphVersion to avoid N+1 queries."""
-    if version is None:
-        return None
-    prefetched = (
-        GraphVersion.no_workspace_objects.filter(pk=version.pk)
-        .select_related("graph", "base_version")
-        .prefetch_related(
-            Prefetch(
-                "nodes",
-                queryset=Node.no_workspace_objects.select_related(
-                    "graph_version__graph",
-                    "node_template",
-                    "ref_graph_version__graph",
-                    "prompt_template_node__prompt_template",
-                    "prompt_template_node__prompt_version",
-                ).prefetch_related(
-                    Prefetch(
-                        "ports",
-                        queryset=Port.no_workspace_objects.select_related(
-                            "node__graph_version__graph",
-                            "node__ref_graph_version__graph",
-                            "ref_port__node__graph_version__graph",
-                        ).prefetch_related(
-                            Prefetch(
-                                "incoming_edges",
-                                queryset=Edge.no_workspace_objects.select_related(
-                                    "source_port__node__graph_version__graph",
-                                    "source_port__node__ref_graph_version__graph",
-                                    "source_port__ref_port__node__graph_version__graph",
-                                ),
+def _with_version_detail(versions: QuerySet, content: Q) -> QuerySet:
+    """``versions`` with their nested rows that match ``content`` prefetched."""
+    return versions.select_related("graph", "base_version").prefetch_related(
+        Prefetch(
+            "nodes",
+            queryset=Node.all_objects.filter(content)
+            .select_related(
+                "graph_version__graph",
+                "node_template",
+                "ref_graph_version__graph",
+                "prompt_template_node__prompt_template",
+                "prompt_template_node__prompt_version",
+            )
+            .prefetch_related(
+                Prefetch(
+                    "ports",
+                    queryset=Port.all_objects.filter(content)
+                    .select_related(
+                        "node__graph_version__graph",
+                        "node__ref_graph_version__graph",
+                        "ref_port__node__graph_version__graph",
+                    )
+                    .prefetch_related(
+                        Prefetch(
+                            "incoming_edges",
+                            queryset=Edge.all_objects.filter(content).select_related(
+                                "source_port__node__graph_version__graph",
+                                "source_port__node__ref_graph_version__graph",
+                                "source_port__ref_port__node__graph_version__graph",
                             ),
                         ),
                     ),
                 ),
             ),
-            "node_connections__source_node",
-            "node_connections__target_node",
-        )
-        .first()
+        ),
+        Prefetch(
+            "node_connections",
+            queryset=NodeConnection.all_objects.filter(content).select_related(
+                "source_node", "target_node"
+            ),
+        ),
     )
-    return prefetched or version
+
+
+def prefetch_version_detail(version: GraphVersion) -> GraphVersion:
+    """Prefetch nested relations for a single GraphVersion to avoid N+1 queries."""
+    if version is None:
+        return None
+    versions = GraphVersion.no_workspace_objects.filter(pk=version.pk)
+    return _with_version_detail(versions, Q(deleted=False)).first() or version
+
+
+def prefetch_run_version_detail(version: GraphVersion) -> GraphVersion:
+    """``prefetch_version_detail`` for a run, which can outlive its version.
+
+    A deleted version is read with the content that was deleted along with it,
+    not with the rows that were removed from it while it was a draft.
+    """
+    if version is None or not version.deleted or version.deleted_at is None:
+        return prefetch_version_detail(version)
+    versions = GraphVersion.all_objects.filter(pk=version.pk)
+    content = Q(deleted=True, deleted_at=version.deleted_at)
+    return _with_version_detail(versions, content).first() or version
 
 
 class GraphVersionRefSerializer(serializers.Serializer):
