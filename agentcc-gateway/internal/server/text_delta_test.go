@@ -201,7 +201,7 @@ func TestARelayDoesNotPutTogetherAnEventThatWasCut(t *testing.T) {
 		"assistants": func() string { return b3AsstRunStream(t, assistants, nil).Body.String() },
 	} {
 		var body string
-		if got := allocated.PerByte(size, func() { body = post() }); got > 1.5 {
+		if got := allocated.PerByte(size, func() { body = post() }); got < 0.9 || got > 1.5 {
 			t.Errorf("%s: %.1f bytes for each byte of the event, want about 1", name, got)
 		}
 		if strings.Contains(body, "word") || !strings.Contains(body, "error") {
