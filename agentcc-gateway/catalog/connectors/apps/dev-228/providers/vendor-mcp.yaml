@@ -1,5 +1,5 @@
 schema: connector-manifest/v1#provider
-app: app-228
+app: dev-228
 id: vendor-mcp
 version: 1.0.0
 kind: vendor_mcp
