@@ -9715,6 +9715,10 @@ class EditAndRunUserEvalView(APIView):
                 from model_hub.services.dataset_eval_version_selection import (
                     selected_dataset_eval_version,
                 )
+                from model_hub.services.eval_version_pinning import (
+                    maybe_pin_new_version,
+                    without_inline_definition,
+                )
 
                 has_selection = "pinned_version_id" in request_data
                 selected_version = None
@@ -9833,34 +9837,26 @@ class EditAndRunUserEvalView(APIView):
                         eval_metric, effective_config=new_config
                     )
 
-                # If the user explicitly switched to a DIFFERENT version, set it
-                # as the dedup baseline before calling maybe_pin_new_version.
-                # This means:
-                #   - user selects V1 with no config changes → snap matches V1 →
-                #     dedup fires → V1 stays pinned (no new version)
-                #   - user selects V1 and also edits config → snap differs from V1 →
-                #     new version created with the edited config
-                # Both paths keep eval_metric.config and pinned_version.config_snapshot
-                # in lockstep (the invariant).
+                # An explicitly selected version becomes the binding's version
+                # before maybe_pin_new_version compares the request with it:
+                #   - the version alone, or with settings of its own → that exact
+                #     version is pinned and no new one is made
+                #   - the version and a changed prompt or code → a new version,
+                #     made from the selected one with that change
+                # Without a selection the current pin is the base, so an edit of
+                # the mapping alone keeps it.
                 # On save-as, any pinned_version_id in the request belongs to
                 # the source template and must not be applied to the new one.
-                if not save_as_template and has_selection:
-                    if selected_version is None:
-                        eval_metric.pinned_version = None
-                    elif str(selected_version.id) != str(
+                version_selected = has_selection and not save_as_template
+                if version_selected:
+                    switched = str(getattr(selected_version, "id", "")) != str(
                         eval_metric.pinned_version_id or ""
-                    ):
-                        # Use the selected version as the dedup baseline.
-                        eval_metric.pinned_version = selected_version
-
-                # Version creation on edit — business logic lives in the service.
-                # Runs whether or not the user switched versions: if config
-                # matches the baseline snapshot, dedup skips creation; if it
-                # differs (including after a version switch with edits), a new
-                # version is created and pinned.
-                from model_hub.services.eval_version_pinning import (
-                    maybe_pin_new_version,
-                )
+                    )
+                    eval_metric.pinned_version = selected_version
+                    if switched and not new_config:
+                        eval_metric.config = without_inline_definition(
+                            eval_metric.config
+                        )
 
                 maybe_pin_new_version(
                     eval_metric,
@@ -9868,6 +9864,7 @@ class EditAndRunUserEvalView(APIView):
                     user=request.user,
                     organization=_request_organization(request),
                     workspace=getattr(request, "workspace", None),
+                    version_selected=version_selected,
                 )
 
                 # Update the config (already validated above)
