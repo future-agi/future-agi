@@ -40302,6 +40302,7 @@ export const ModelHubDevelopsAddUserEvalCreateBody = zod.object({
     .boolean()
     .default(modelHubDevelopsAddUserEvalCreateBodySaveAsTemplateDefault),
   experiment_id: zod.guid().optional(),
+  pinned_version_id: zod.string().optional(),
   composite_weight_overrides: zod.looseObject({}).optional(),
 });
 
@@ -40520,8 +40521,8 @@ export const ModelHubDevelopsEditAndRunUserEvalCreateBody = zod.object({
     .boolean()
     .default(modelHubDevelopsEditAndRunUserEvalCreateBodySaveAsTemplateDefault),
   experiment_id: zod.guid().optional(),
-  pinned_version_id: zod.guid().optional(),
   composite_weight_overrides: zod.looseObject({}).optional(),
+  pinned_version_id: zod.string().optional(),
 });
 
 export const ModelHubDevelopsEditAndRunUserEvalCreateResponse = zod.object({
@@ -41594,7 +41595,7 @@ export const ModelHubEvalMappingPreviewCreateBody = zod.object({
   config: zod
     .looseObject({})
     .default(modelHubEvalMappingPreviewCreateBodyConfigDefault),
-  pinned_version_id: zod.string().optional(),
+  pinned_version_id: zod.guid().optional(),
 });
 
 export const ModelHubEvalMappingPreviewCreateResponse = zod.object({
@@ -51323,6 +51324,7 @@ export const ModelHubExperimentsAddEvalCreateBody = zod.object({
     .boolean()
     .default(modelHubExperimentsAddEvalCreateBodySaveAsTemplateDefault),
   experiment_id: zod.guid().optional(),
+  pinned_version_id: zod.string().optional(),
   composite_weight_overrides: zod.looseObject({}).optional(),
 });
 

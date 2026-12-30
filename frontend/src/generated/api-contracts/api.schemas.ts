@@ -22630,6 +22630,7 @@ export interface UserEvalMutationRequestApi {
   run?: boolean;
   save_as_template?: boolean;
   experiment_id?: string;
+  pinned_version_id?: string;
   composite_weight_overrides?: UserEvalMutationRequestApiCompositeWeightOverrides;
 }
 
@@ -22717,8 +22718,8 @@ export interface UserEvalUpdateRequestApi {
   run?: boolean;
   save_as_template?: boolean;
   experiment_id?: string;
-  pinned_version_id?: string;
   composite_weight_overrides?: UserEvalUpdateRequestApiCompositeWeightOverrides;
+  pinned_version_id?: string;
 }
 
 export interface DatasetDetailsResultApi {
