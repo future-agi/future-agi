@@ -789,7 +789,7 @@ def test_browser_oauth_callback_uses_frontend_base_url_without_open_redirect(
         assert err_resp.status_code == 302
         assert (
             err_resp["Location"]
-            == "https://app.example.com/dashboard/gateway/accounts?oauth=error"
+            == "https://app.example.com/dashboard/gateway/accounts?error_code=invalid_state&oauth=error"
         )
 
         # Missing/bad cookie stays 401 with X-Content-Type-Options: nosniff
