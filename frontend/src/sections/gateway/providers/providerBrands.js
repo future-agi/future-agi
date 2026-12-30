@@ -69,6 +69,22 @@ export const PROVIDER_BRANDS = {
     initials: "OR",
     accentToken: "data.0",
   },
+  vercel: {
+    id: "vercel-ai-gateway",
+    label: "Vercel AI Gateway",
+    src: "/assets/icons/apps/vercel.svg",
+    darkSrc: "/assets/icons/apps/vercel-dark.svg",
+    initials: "VC",
+    accentToken: "text.primary",
+  },
+  "vercel-ai-gateway": {
+    id: "vercel-ai-gateway",
+    label: "Vercel AI Gateway",
+    src: "/assets/icons/apps/vercel.svg",
+    darkSrc: "/assets/icons/apps/vercel-dark.svg",
+    initials: "VC",
+    accentToken: "text.primary",
+  },
   xai: {
     id: "xai",
     label: "xAI",
@@ -213,6 +229,7 @@ export const POPULAR_BYOK_PROVIDERS = [
   { id: "bedrock", label: "AWS Bedrock" },
   { id: "azure", label: "Azure OpenAI" },
   { id: "openrouter", label: "OpenRouter" },
+  { id: "vercel-ai-gateway", label: "Vercel AI Gateway" },
   { id: "xai", label: "xAI" },
   { id: "deepseek", label: "DeepSeek" },
   { id: "mistral", label: "Mistral" },
@@ -234,9 +251,10 @@ export const OFFICIAL_16_PROVIDERS = [
     placeholder: "sk-ant-...",
     defaultBase: "https://api.anthropic.com/v1",
     models: [
-      "claude-opus-4-5",
+      "claude-opus-4-6",
+      "claude-sonnet-4-6",
       "claude-sonnet-4-5",
-      "claude-sonnet-4-20250514",
+      "claude-haiku-4-5",
     ],
   },
   {
@@ -251,6 +269,7 @@ export const OFFICIAL_16_PROVIDERS = [
     defaultBase: "https://api.openai.com/v1",
     models: [
       "gpt-5.4",
+      "gpt-5.4-mini",
       "gpt-5.3-codex",
       "gpt-5.2-codex",
       "gpt-5.1-codex-max",
@@ -269,12 +288,7 @@ export const OFFICIAL_16_PROVIDERS = [
     authBadge: "OAuth · API Key",
     placeholder: "AIza...",
     defaultBase: "https://generativelanguage.googleapis.com/v1beta",
-    models: [
-      "gemini-2.5-pro",
-      "gemini-2.5-flash",
-      "gemini-3-pro",
-      "gemini-4-pro",
-    ],
+    models: ["gemini-2.5-pro", "gemini-2.5-flash", "gemini-3-pro"],
   },
   {
     id: "github-models",
@@ -313,25 +327,11 @@ export const OFFICIAL_16_PROVIDERS = [
     models: ["kimi-k2", "kimi-k2-thinking", "moonshot-v1-128k"],
   },
   {
-    id: "devin",
-    name: "Devin / Cognition",
-    shortName: "Devin",
-    authModes: ["oauth2", "api_key"],
-    oauthProvider: "devin-oauth",
-    oauthCta: "Continue with Devin OAuth",
-    authBadge: "OAuth · API Key",
-    placeholder: "apk_user_...",
-    defaultBase: "https://api.devin.ai/v1",
-    models: ["devin-2.0", "cognition-code-1"],
-  },
-  {
     id: "meta",
     name: "Meta Llama",
     shortName: "Meta Llama",
-    authModes: ["oauth2", "api_key"],
-    oauthProvider: "meta-oauth",
-    oauthCta: "Continue with Meta OAuth",
-    authBadge: "OAuth · API Key",
+    authModes: ["api_key"],
+    authBadge: "API Key",
     placeholder: "LLM|...",
     defaultBase: "https://api.llama.com/v1",
     models: ["llama-4-maverick", "llama-4-scout", "llama-3.3-70b-instruct"],
@@ -388,6 +388,20 @@ export const OFFICIAL_16_PROVIDERS = [
     models: ["openrouter/auto", "anthropic/claude-sonnet-4.5", "openai/gpt-5"],
   },
   {
+    id: "vercel-ai-gateway",
+    name: "Vercel AI Gateway",
+    shortName: "Vercel AI Gateway",
+    authModes: ["api_key"],
+    authBadge: "API Key",
+    placeholder: "vck_...",
+    defaultBase: "https://ai-gateway.vercel.sh/v1",
+    models: [
+      "anthropic/claude-sonnet-4.5",
+      "openai/gpt-5",
+      "google/gemini-2.5-pro",
+    ],
+  },
+  {
     id: "azure",
     name: "Azure OpenAI / Foundry",
     shortName: "Azure Foundry",
@@ -424,6 +438,8 @@ export const OFFICIAL_16_PROVIDERS = [
   },
 ];
 
+// requiresCustomOAuthClient: the provider has no built-in OAuth client, so the
+// workspace registers its own app before anyone can sign in.
 export const OAUTH_SUBSCRIPTION_PROVIDERS = [
   {
     id: "anthropic",
@@ -433,11 +449,13 @@ export const OAUTH_SUBSCRIPTION_PROVIDERS = [
     tier: "featured",
     oauthProvider: "anthropic-oauth",
     oauthCta: "Sign in with Claude",
+    cliCommand: "claude setup-token",
     continueLabel: "Continue to Claude sign-in",
     models: [
-      "claude-opus-4-5",
+      "claude-opus-4-6",
+      "claude-sonnet-4-6",
       "claude-sonnet-4-5",
-      "claude-sonnet-4-20250514",
+      "claude-haiku-4-5",
     ],
   },
   {
@@ -452,6 +470,7 @@ export const OAUTH_SUBSCRIPTION_PROVIDERS = [
     continueLabel: "Sign in with OpenAI Codex",
     models: [
       "gpt-5.4",
+      "gpt-5.4-mini",
       "gpt-5.3-codex",
       "gpt-5.2-codex",
       "gpt-5.1-codex-max",
@@ -467,6 +486,7 @@ export const OAUTH_SUBSCRIPTION_PROVIDERS = [
     subtitle: "Gemini Advanced & Google AI Studio",
     tier: "featured",
     oauthProvider: "google-oauth",
+    requiresCustomOAuthClient: true,
     oauthCta: "Sign in with Google",
     continueLabel: "Continue to Google sign-in",
     models: ["gemini-2.5-pro", "gemini-2.5-flash", "gemini-3-pro"],
@@ -527,34 +547,13 @@ export const OAUTH_SUBSCRIPTION_PROVIDERS = [
     models: ["qwen3-235b-a22b", "qwen3-coder-plus", "qwen-max"],
   },
   {
-    id: "devin",
-    name: "Devin",
-    shortName: "Devin",
-    subtitle: "Cognition / Devin OAuth account",
-    tier: "more",
-    oauthProvider: "devin-oauth",
-    oauthCta: "Connect via OAuth",
-    continueLabel: "Continue to Devin sign-in",
-    models: ["devin-2.0", "cognition-code-1"],
-  },
-  {
-    id: "meta",
-    name: "Meta",
-    shortName: "Meta",
-    subtitle: "Meta Llama OAuth subscription",
-    tier: "more",
-    oauthProvider: "meta-oauth",
-    oauthCta: "Connect via OAuth",
-    continueLabel: "Continue to Meta sign-in",
-    models: ["llama-4-maverick", "llama-4-scout", "llama-3.3-70b-instruct"],
-  },
-  {
     id: "azure",
     name: "Azure Entra ID",
     shortName: "Azure Entra ID",
     subtitle: "Microsoft Entra ID OIDC SSO",
     tier: "more",
     oauthProvider: "azure-entra",
+    requiresCustomOAuthClient: true,
     oauthCta: "Connect via OAuth",
     continueLabel: "Continue to Azure Entra ID sign-in",
     models: ["gpt-5", "gpt-4.1", "gpt-4o", "o4-mini"],
@@ -566,6 +565,7 @@ export const OAUTH_SUBSCRIPTION_PROVIDERS = [
     subtitle: "Enterprise OAuth2 / OIDC identity provider",
     tier: "more",
     oauthProvider: "custom-oidc",
+    requiresCustomOAuthClient: true,
     oauthCta: "Connect via OAuth",
     continueLabel: "Continue to Custom OIDC sign-in",
     models: ["custom/default"],
@@ -655,8 +655,9 @@ export function providerBrandAccent(brand, modeOrTheme = "light") {
 // No `omega login` command prints a subscription token for the account pool:
 // `omega login claude` stores an Anthropic Console API key, and
 // `omega login claude-code` uses the local Claude Code sign-in without
-// printing a token. So OAUTH_SUBSCRIPTION_PROVIDERS omit `cliCommand`, and the
-// "Connect via Terminal / CLI" section stays hidden until a real handoff ships.
+// printing a token. So the only `cliCommand` in OAUTH_SUBSCRIPTION_PROVIDERS
+// is Anthropic's own `claude setup-token`; every other provider omits it, and
+// its "Connect via Terminal / CLI" section stays hidden.
 export const OMEGA_CLI_SUPPORTED_VENDORS = Object.freeze([
   "openai",
   "codex",

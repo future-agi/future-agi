@@ -145,6 +145,41 @@ export function useSetManagedModelsEnabled() {
   });
 }
 
+// Lets managed models route to a catalog whose data-collection policy the
+// provider does not report (Vercel AI Gateway today). Off unless saved on.
+export function useSetManagedDataCollection() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: ({ gatewayId, allowDataCollection }) =>
+      postConfigPatch(
+        gatewayId,
+        {
+          managed_models: { allow_data_collection: allowDataCollection === true },
+        },
+        "Saving the data-collection policy",
+      ),
+    onSuccess: (_result, { allowDataCollection }) => {
+      // The card reads the status first, so the saved value goes in at once:
+      // a slow or failed re-read must not leave the old one on screen.
+      queryClient.setQueryData([MANAGED_MODELS_QUERY_KEY], (previous) =>
+        previous
+          ? {
+              ...previous,
+              allow_data_collection: allowDataCollection === true,
+            }
+          : previous,
+      );
+      return refreshAfterConfigSave(
+        queryClient,
+        [MANAGED_MODELS_QUERY_KEY],
+        [MANAGED_CATALOG_QUERY_KEY],
+      );
+    },
+    meta: { errorHandled: true },
+  });
+}
+
 function recordAutoApplyReceipt(queryClient, gatewayId, auto, receiptScope, result) {
   const warning = autoApplyWarning(result);
   // Keep the outcome with the gateway whose patch was submitted even if

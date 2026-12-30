@@ -18,10 +18,12 @@ import ConfirmDialog from "../components/ConfirmDialog";
 import GatewayAdminOnly from "../components/GatewayAdminOnly";
 import { GatewayStatusChip } from "../components/frame";
 import { gatewayAdminWhere } from "../constants/gatewayAdmin";
+import { GATEWAY_CONFIG_QUERY_KEY } from "../providers/hooks/gatewayConfigCache";
 import { SavedButNotAppliedError } from "../providers/hooks/useGatewayConfig";
 import { formatBalance } from "../utils/formatters";
 import {
   saveErrorMessage,
+  useSetManagedDataCollection,
   useSetManagedModelsEnabled,
 } from "./hooks/useManagedModels";
 
@@ -77,6 +79,7 @@ const ManagedModelsCard = ({
   const [confirmOpen, setConfirmOpen] = useState(false);
   const queryClient = useContext(QueryClientContext);
   const mutation = useSetManagedModelsEnabled();
+  const dataCollectionMutation = useSetManagedDataCollection();
 
   if (isLoading) {
     return <Skeleton variant="rounded" height={64} />;
@@ -138,6 +141,44 @@ const ManagedModelsCard = ({
     rawBalance != null && rawBalance !== ""
       ? formatBalance(rawBalance)
       : "$0.00";
+
+  // The live status first: the saved config in the cache can be older. When
+  // neither has the value it is unknown, never shown as off.
+  const savedConfig = gatewayId
+    ? queryClient?.getQueryData([GATEWAY_CONFIG_QUERY_KEY, gatewayId])
+    : null;
+  const allowDataCollection =
+    status.allow_data_collection ??
+    savedConfig?.managed_models?.allow_data_collection;
+  const dataCollectionUnknown = typeof allowDataCollection !== "boolean";
+
+  const saveDataCollection = (allow) => {
+    dataCollectionMutation.mutate(
+      { gatewayId, allowDataCollection: allow },
+      {
+        onSuccess: (result) => {
+          if (result?.gateway_synced === false) {
+            enqueueSnackbar(new SavedButNotAppliedError(result).message, {
+              variant: "warning",
+            });
+            return;
+          }
+          enqueueSnackbar("Data-collection policy updated", {
+            variant: "success",
+          });
+        },
+        onError: (err) => {
+          enqueueSnackbar(
+            saveErrorMessage(
+              err,
+              "Failed to update the data-collection policy",
+            ),
+            { variant: "error" },
+          );
+        },
+      },
+    );
+  };
 
   const handleConfirm = () => {
     mutation.mutate(
@@ -229,6 +270,64 @@ const ManagedModelsCard = ({
           </Typography>
         )}
 
+        <Divider />
+        <Stack
+          direction="row"
+          spacing={2}
+          alignItems="center"
+          justifyContent="space-between"
+        >
+          <Box sx={{ minWidth: 0 }}>
+            <Typography typography="s2" fontWeight="fontWeightMedium">
+              Allow unverified data-collection catalogs (e.g., Vercel AI
+              Gateway)
+            </Typography>
+            <Typography typography="s2" color="text.secondary">
+              Off by default (zero data collection enforced). Turn on only if
+              your organization permits routing to catalogs whose per-endpoint
+              data-collection policy is unreported.
+            </Typography>
+          </Box>
+          {dataCollectionUnknown ? (
+            // A switch would have to show on or off, and an unchecked one
+            // could only turn collection on. Both choices stay reachable.
+            <Stack
+              direction="row"
+              spacing={1}
+              alignItems="center"
+              sx={{ flexShrink: 0 }}
+            >
+              <GatewayStatusChip tone="neutral" label="Unknown" />
+              {canWrite &&
+                [false, true].map((allow) => (
+                  <Button
+                    key={String(allow)}
+                    size="small"
+                    variant="outlined"
+                    disabled={dataCollectionMutation.isPending}
+                    onClick={() => saveDataCollection(allow)}
+                    aria-label={`Turn ${allow ? "on" : "off"} unverified data-collection catalogs`}
+                  >
+                    {allow ? "Turn on" : "Turn off"}
+                  </Button>
+                ))}
+            </Stack>
+          ) : (
+            <GatewayAdminOnly allowed={Boolean(canWrite)}>
+              <Switch
+                size="small"
+                checked={allowDataCollection}
+                disabled={!canWrite || dataCollectionMutation.isPending}
+                onChange={(event) => saveDataCollection(event.target.checked)}
+                inputProps={{
+                  "aria-label": "Allow unverified data-collection catalogs",
+                  "data-testid": "managed-allow-data-collection-switch",
+                }}
+              />
+            </GatewayAdminOnly>
+          )}
+        </Stack>
+
         <ConfirmDialog
           open={confirmOpen}
           onClose={() => !mutation.isPending && setConfirmOpen(false)}
@@ -256,6 +355,7 @@ ManagedModelsCard.propTypes = {
   status: PropTypes.shape({
     available: PropTypes.bool,
     enabled: PropTypes.bool,
+    allow_data_collection: PropTypes.bool,
     balance_usd: PropTypes.number,
     available_usd: PropTypes.number,
     available_balance_usd: PropTypes.number,
