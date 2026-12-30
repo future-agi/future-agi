@@ -59,6 +59,7 @@ from accounts.services import member_role_service
 from accounts.services.builder_plan_limit import (
     active_builder_user_ids,
     enforce_builders_plan_limit,
+    invite_grants_builder,
     is_builder_level,
 )
 from accounts.services.invite_grants import (
@@ -539,7 +540,7 @@ class InviteCreateAPIView(APIView):
                 targets[key] = (address, account)
 
             with transaction.atomic():
-                if is_builder_level(target_org_level):
+                if invite_grants_builder(target_org_level, workspace_access):
                     existing_builder_ids = active_builder_user_ids(
                         organization,
                         [acc.pk for _, acc in targets.values() if acc is not None],
@@ -1973,14 +1974,6 @@ class MemberRoleUpdateAPIView(APIView):
 
         user_id = data["user_id"]
 
-        requested_org_level = data.get("org_level")
-        if (
-            organization is not None
-            and is_builder_level(requested_org_level)
-            and user_id not in active_builder_user_ids(organization, [user_id])
-        ):
-            enforce_builders_plan_limit(organization, increment=1)
-
         try:
             changes = member_role_service.update_member_role(
                 organization=organization,
@@ -2642,7 +2635,16 @@ class MemberReactivateAPIView(APIView):
 
         # D1: Wrap DB operations in transaction.atomic()
         with transaction.atomic():
-            if is_builder_level(target_level):
+            restores_builder_seat = is_builder_level(target_level) or (
+                WorkspaceMembership.all_objects.filter(
+                    user_id=user_id,
+                    workspace__organization=organization,
+                    workspace__is_active=True,
+                    is_active=False,
+                    level__gt=Level.WORKSPACE_VIEWER,
+                ).exists()
+            )
+            if restores_builder_seat:
                 enforce_builders_plan_limit(organization, increment=1)
             # Canonical lock order: accounts in pk order -> pending invites ->
             # organization memberships in pk order. Re-check caller rank under
@@ -3113,6 +3115,12 @@ class WorkspaceMemberRoleUpdateAPIView(APIView):
                     return gm.forbidden_response(
                         get_error_message("WS_ROLE_ASSIGN_FORBIDDEN")
                     )
+
+            if is_builder_level(new_ws_level) and (
+                target_user.pk
+                not in active_builder_user_ids(organization, [target_user.pk])
+            ):
+                enforce_builders_plan_limit(organization, increment=1)
 
             old_level = ws_membership.level_or_legacy
             ws_membership.level = new_ws_level

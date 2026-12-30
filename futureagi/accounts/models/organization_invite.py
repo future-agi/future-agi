@@ -271,6 +271,17 @@ class OrganizationInvite(BaseModel):
                 raise ValueError(
                     "This invite cannot restore a removed or deactivated membership."
                 )
+
+            from accounts.services.builder_plan_limit import (
+                active_builder_user_ids,
+                enforce_builders_plan_limit,
+                invite_grants_builder,
+            )
+
+            if invite_grants_builder(self.level, self.workspace_access) and (
+                user.pk not in active_builder_user_ids(self.organization, [user.pk])
+            ):
+                enforce_builders_plan_limit(self.organization, increment=1)
             if org_membership is None:
                 try:
                     with transaction.atomic():

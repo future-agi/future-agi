@@ -57,6 +57,7 @@ def accept_pending_invites(user):
     users explicitly accept via the invite-accept link.
     """
     from accounts.models.organization_invite import OrganizationInvite
+    from tfc.ee_gating import FeatureUnavailable
 
     pending_invites = list(OrganizationInvite.pending_for(user))
     for pending in pending_invites:
@@ -64,6 +65,12 @@ def accept_pending_invites(user):
             continue
         try:
             pending.accept(user)
+        except FeatureUnavailable:
+            logger.warning(
+                "invite_accept_refused_builders_limit",
+                user_id=str(user.id),
+                organization_id=str(pending.organization_id),
+            )
         except ValueError:
             logger.exception(
                 "invite_accept_failed",

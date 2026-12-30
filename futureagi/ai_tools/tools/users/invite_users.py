@@ -10,6 +10,7 @@ from ai_tools.base import BaseTool, ToolContext, ToolResult
 from ai_tools.formatting import markdown_table, section
 from ai_tools.registry import register_tool
 from ai_tools.tools.users._pending_invites import may_replace_pending_invite
+from tfc.ee_gating import FeatureUnavailable
 
 logger = logging.getLogger(__name__)
 
@@ -693,6 +694,19 @@ class InviteUsersTool(BaseTool):
                     # records this inviter as the one who sent it, also when
                     # it rewrites an invite someone else sent, so accept()
                     # writes the memberships as invited by this inviter.
+                    from accounts.services.builder_plan_limit import (
+                        active_builder_user_ids,
+                        enforce_builders_plan_limit,
+                        invite_grants_builder,
+                    )
+
+                    if invite_grants_builder(invite_level, workspace_access) and (
+                        target_user is None
+                        or target_user.pk
+                        not in active_builder_user_ids(org, [target_user.pk])
+                    ):
+                        enforce_builders_plan_limit(org, increment=1)
+
                     invite = persist_pending_org_invite(
                         organization=org,
                         target_email=held_invite.target_email,
@@ -753,6 +767,8 @@ class InviteUsersTool(BaseTool):
                 # ends, and is retried, leaves no row of its own.
                 results.append(row)
 
+            except FeatureUnavailable as refusal:
+                errors.append({"email": email, "error": str(refusal.detail)})
             except _AddressRefused as refusal:
                 errors.append({"email": email, "error": str(refusal)})
             except (IntegrityError, OperationalError) as failure:

@@ -120,7 +120,7 @@ from tfc.constants.email import (
 )
 from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
-from tfc.ee_gating import is_oss
+from tfc.ee_gating import FeatureUnavailable, is_oss
 from tfc.permissions.rbac import IsOrganizationAdmin
 from tfc.permissions.utils import get_org_membership
 from tfc.settings.settings import RECAPTCHA_ENABLED, RECAPTCHA_SECRET_KEY, ssl
@@ -2037,6 +2037,8 @@ def accept_invitation_mail(request, uidb64, token):
             if saved
             else INVITATION_NOT_ACCEPTED
         )
+    except FeatureUnavailable:
+        raise
     except Exception:
         logger.exception("Error processing invitation acceptance")
         return _gm.internal_server_error_response(

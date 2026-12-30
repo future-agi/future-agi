@@ -1,14 +1,20 @@
 """Builder (non-viewer seat) plan-limit enforcement tests (Pricing V2).
 
 Covers:
-- Pure unit tests for ``enforce_builders_plan_limit`` (mirroring
-  ``test_workspace_plan_limit.py``: Developer 1-builder cap, upgrade CTA,
-  row-level org lock, V2 contract override, fallback, fail-closed, OSS/self-hosted).
-- Full DRF API integration tests proving Developer Free orgs (builders_limit=1)
-  cannot invite, accept, promote, or reactivate a 2nd builder via
-  /accounts/organization/invite/, /accounts/workspace/invite/,
-  /accounts/organization/invite/accept/, /accounts/organization/members/role/,
-  or /accounts/organization/members/reactivate/, while Viewers remain allowed.
+- Pure unit tests for ``enforce_builders_plan_limit`` and builder classification
+  (Developer 1-builder cap, upgrade CTA, row-level org lock, V2 contract override,
+  fallback, fail-closed, OSS/self-hosted, and unified org+workspace builder counting).
+- Full DRF API, model, service, and AI-tool integration tests proving Developer Free
+  orgs (builders_limit=1) cannot bypass the builder cap via:
+  1. Inviting org_level=VIEWER with a write-capable workspace_access seat
+     (POST /accounts/organization/invite/ and AI tool invite_users)
+  2. Workspace-level promotions (POST /accounts/workspace/<id>/members/role/,
+     POST /accounts/user/role/update/, and AI tool add_workspace_member)
+  3. Direct member_role_service.update_member_role or AI tool update_user_role
+  4. Invite acceptance via OrganizationInvite.accept, /accounts/organization/invite/accept/,
+     /accounts/accept-invitation/<uidb64>/<token>/, or token_service.accept_pending_invites
+  5. Legacy workspace invite (/accounts/workspace/invite/) or member reactivation
+     (/accounts/organization/members/reactivate/), while read-only Viewers remain allowed.
 """
 
 import sys
@@ -17,6 +23,8 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
+from django.utils.encoding import force_bytes
+from django.utils.http import urlsafe_base64_encode
 from rest_framework.test import APIClient
 
 from accounts.invite_tokens import make_existing_user_invite_token
@@ -25,21 +33,34 @@ from accounts.models.organization_invite import InviteStatus, OrganizationInvite
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.workspace import WorkspaceMembership
 from accounts.services import builder_plan_limit as bpl
+from accounts.services import member_role_service, token_service
+from accounts.views.signup import invite_token_generator
+from ai_tools.base import ToolContext
+from ai_tools.tools.users.add_workspace_member import (
+    AddWorkspaceMemberInput,
+    AddWorkspaceMemberTool,
+)
+from ai_tools.tools.users.invite_users import InviteUsersInput, InviteUsersTool
+from ai_tools.tools.users.update_user_role import (
+    UpdateUserRoleInput,
+    UpdateUserRoleTool,
+)
 from tfc.constants.levels import Level
 from tfc.ee_gating import FeatureUnavailable
 
 
-class _CountQS:
-    def __init__(self, count):
-        self._count = count
+class _UserIdQS:
+    def __init__(self, get_ids):
+        self._get_ids = get_ids
         self.filters = []
 
     def filter(self, **kwargs):
         self.filters.append(kwargs)
         return self
 
-    def count(self):
-        return self._count
+    def values_list(self, field, flat=False):
+        assert field == "user_id" and flat is True
+        return list(self._get_ids())
 
 
 class _LockQS:
@@ -72,10 +93,30 @@ def org():
 
 @pytest.fixture
 def env(monkeypatch):
-    """Cloud deployment, `active` builders, plan entitlement `limit`."""
-    state = {"cloud": True, "active": 1, "limit": 1, "calls": []}
+    """Cloud deployment, `active` org builders, `ws_active` workspace-only builders, plan `limit`."""
+    state = {
+        "cloud": True,
+        "active": 1,
+        "ws_active": 0,
+        "org_ids": None,
+        "ws_ids": None,
+        "limit": 1,
+        "calls": [],
+    }
     lock = _LockQS()
-    members = _CountQS(0)
+
+    def _org_ids():
+        if state["org_ids"] is not None:
+            return state["org_ids"]
+        return [f"org-user-{i}" for i in range(state["active"])]
+
+    def _ws_ids():
+        if state["ws_ids"] is not None:
+            return state["ws_ids"]
+        return [f"ws-user-{i}" for i in range(state["ws_active"])]
+
+    members = _UserIdQS(_org_ids)
+    ws_members = _UserIdQS(_ws_ids)
 
     from ee.usage import deployment
     from ee.usage.services import entitlements
@@ -93,20 +134,22 @@ def env(monkeypatch):
     )
     monkeypatch.setattr(bpl.transaction, "atomic", lambda *a, **kw: _DummyAtomic())
     monkeypatch.setattr(bpl.Organization, "objects", lock, raising=False)
-
-    def mem_filter(**kwargs):
-        members._count = state["active"]
-        return members.filter(**kwargs)
-
     monkeypatch.setattr(
         bpl.OrganizationMembership,
         "no_workspace_objects",
-        SimpleNamespace(filter=mem_filter),
+        SimpleNamespace(filter=members.filter),
+        raising=False,
+    )
+    monkeypatch.setattr(
+        bpl.WorkspaceMembership,
+        "no_workspace_objects",
+        SimpleNamespace(filter=ws_members.filter),
         raising=False,
     )
     monkeypatch.setitem(sys.modules, "ee.cloud.billing.entitlements_v2", None)
     state["lock"] = lock
     state["members"] = members
+    state["ws_members"] = ws_members
     return state
 
 
@@ -144,6 +187,44 @@ def test_role_level_and_string_classification():
     assert bpl.is_builder_role_string("workspace_member") is True
     assert bpl.is_builder_role_string("workspace_admin") is True
 
+    assert bpl.workspace_access_grants_builder(None) is False
+    assert bpl.workspace_access_grants_builder([]) is False
+    assert (
+        bpl.workspace_access_grants_builder(
+            [{"workspace_id": "w1", "level": Level.WORKSPACE_VIEWER}]
+        )
+        is False
+    )
+    assert (
+        bpl.workspace_access_grants_builder(
+            [{"workspace_id": "w1", "level": Level.WORKSPACE_MEMBER}]
+        )
+        is True
+    )
+    assert (
+        bpl.invite_grants_builder(
+            Level.VIEWER, [{"workspace_id": "w1", "level": Level.WORKSPACE_VIEWER}]
+        )
+        is False
+    )
+    assert (
+        bpl.invite_grants_builder(
+            Level.VIEWER, [{"workspace_id": "w1", "level": Level.WORKSPACE_MEMBER}]
+        )
+        is True
+    )
+
+
+def test_count_active_builders_unions_org_and_workspace_seats_without_double_counting(
+    org, env
+):
+    shared_user = uuid.uuid4()
+    ws_only_builder = uuid.uuid4()
+    env["org_ids"] = [shared_user]
+    env["ws_ids"] = [shared_user, ws_only_builder]
+
+    assert bpl.count_active_builders(org) == 2
+
 
 def test_developer_second_builder_is_refused_with_upgrade_link(org, env):
     env["active"], env["limit"] = 1, 1
@@ -171,6 +252,15 @@ def test_developer_second_builder_is_refused_with_upgrade_link(org, env):
             "is_active": True,
             "deleted": False,
             "level__gt": Level.VIEWER,
+        }
+    ]
+    assert env["ws_members"].filters == [
+        {
+            "workspace__organization": org,
+            "workspace__is_active": True,
+            "is_active": True,
+            "deleted": False,
+            "level__gt": Level.WORKSPACE_VIEWER,
         }
     ]
 
@@ -232,13 +322,13 @@ def test_entitlement_service_error_fails_closed(org, env, monkeypatch):
     assert exc.value.status_code == 402
 
 
-# ── Live DB + DRF API integration tests ─────────────────────────────────────
+# ── Live DB + DRF API / Model / Service / AI-tool integration tests ─────────
 
 
 def _make_org_and_owner(email_prefix="owner"):
     org = Organization.objects.create(name=f"org-{uuid.uuid4().hex[:8]}")
     ws = Workspace.objects.create(
-        name="Default Workspace", organization=org, is_active=True
+        name="Default Workspace", organization=org, is_active=True, is_default=True
     )
     owner = User.objects.create(
         email=f"{email_prefix}-{uuid.uuid4().hex[:6]}@example.test",
@@ -268,6 +358,35 @@ def _make_org_and_owner(email_prefix="owner"):
     return org, ws, owner
 
 
+def _make_viewer(org, ws, email_prefix="viewer"):
+    viewer = User.objects.create(
+        email=f"{email_prefix}-{uuid.uuid4().hex[:6]}@example.test",
+        name="Org Viewer",
+        organization=org,
+        organization_role="Viewer",
+        is_active=True,
+    )
+    viewer.set_password("TestPass123!@#")
+    viewer.save()
+    v_mem = OrganizationMembership.objects.create(
+        user=viewer,
+        organization=org,
+        level=Level.VIEWER,
+        role="Viewer",
+        is_active=True,
+        deleted=False,
+    )
+    ws_mem = WorkspaceMembership.objects.create(
+        user=viewer,
+        workspace=ws,
+        organization_membership=v_mem,
+        level=Level.WORKSPACE_VIEWER,
+        role="workspace_viewer",
+        is_active=True,
+    )
+    return viewer, v_mem, ws_mem
+
+
 def _force_cloud_builder_limit(monkeypatch, limit):
     from ee.usage import deployment
     from ee.usage.services import entitlements
@@ -285,6 +404,27 @@ def _force_cloud_builder_limit(monkeypatch, limit):
             )
         ),
     )
+
+
+@pytest.mark.django_db
+def test_db_count_active_builders_counts_workspace_member_on_org_viewer():
+    org, ws, owner = _make_org_and_owner()
+    # Owner has both org OWNER and workspace ADMIN -> still counts as 1 builder
+    assert bpl.count_active_builders(org) == 1
+
+    # Org Viewer with WORKSPACE_VIEWER -> does not add a builder
+    viewer, _, ws_mem = _make_viewer(org, ws)
+    assert bpl.count_active_builders(org) == 1
+
+    # Org Viewer upgraded to WORKSPACE_MEMBER -> counts as 2nd builder
+    ws_mem.level = Level.WORKSPACE_MEMBER
+    ws_mem.role = "workspace_member"
+    ws_mem.save(update_fields=["level", "role"])
+    assert bpl.count_active_builders(org) == 2
+    assert bpl.active_builder_user_ids(org, [owner.pk, viewer.pk]) == {
+        owner.pk,
+        viewer.pk,
+    }
 
 
 @pytest.mark.django_db
@@ -312,13 +452,32 @@ def test_api_org_invite_refuses_second_builder_but_allows_viewer(monkeypatch):
         organization=org, target_email="second-builder@example.test"
     ).exists()
 
-    # 2. Inviting a Viewer (read-only) -> 200 OK
+    # 2. Inviting org_level=VIEWER WITH a write-capable workspace_access seat -> 402 (N-10 #1)
+    resp_ws_bypass = client.post(
+        "/accounts/organization/invite/",
+        {
+            "emails": ["ws-builder-bypass@example.test"],
+            "org_level": Level.VIEWER,
+            "workspace_access": [
+                {"workspace_id": str(ws.id), "level": Level.WORKSPACE_MEMBER}
+            ],
+        },
+        format="json",
+    )
+    assert resp_ws_bypass.status_code == 402, resp_ws_bypass.content
+    assert not OrganizationInvite.objects.filter(
+        organization=org, target_email="ws-builder-bypass@example.test"
+    ).exists()
+
+    # 3. Inviting a pure Viewer (with read-only workspace seat) -> 200 OK
     resp_v = client.post(
         "/accounts/organization/invite/",
         {
             "emails": ["readonly-viewer@example.test"],
             "org_level": Level.VIEWER,
-            "workspace_access": [],
+            "workspace_access": [
+                {"workspace_id": str(ws.id), "level": Level.WORKSPACE_VIEWER}
+            ],
         },
         format="json",
     )
@@ -359,11 +518,14 @@ def test_api_legacy_workspace_invite_refuses_second_builder_but_allows_viewer(
 
 
 @pytest.mark.django_db
-def test_api_invite_accept_refuses_builder_when_org_at_limit(monkeypatch):
+def test_api_invite_accept_refuses_builder_and_ws_builder_when_org_at_limit(
+    monkeypatch,
+):
     _force_cloud_builder_limit(monkeypatch, 1)
     org, ws, owner = _make_org_and_owner()
     _, _, invitee = _make_org_and_owner("invitee")
 
+    # Org-level builder invite
     invite = OrganizationInvite.objects.create(
         organization=org,
         target_email=invitee.email,
@@ -386,34 +548,118 @@ def test_api_invite_accept_refuses_builder_when_org_at_limit(monkeypatch):
         organization=org, user=invitee, is_active=True
     ).exists()
 
+    # Org-Viewer + WORKSPACE_MEMBER invite (N-10 #1 + #4)
+    invite.level = Level.VIEWER
+    invite.workspace_access = [
+        {"workspace_id": str(ws.id), "level": Level.WORKSPACE_MEMBER}
+    ]
+    invite.save(update_fields=["level", "workspace_access"])
+    token2 = make_existing_user_invite_token(invitee, invite)
+    resp2 = client.post(
+        "/accounts/organization/invite/accept/",
+        {"token": token2},
+        format="json",
+    )
+    assert resp2.status_code == 402, resp2.content
+    invite.refresh_from_db()
+    assert invite.status == InviteStatus.PENDING
+
+
+@pytest.mark.django_db
+def test_signup_accept_invitation_mail_refuses_builder_at_limit(monkeypatch):
+    """N-10 #4a: /accounts/accept-invitation/<uidb64>/<token>/ must enforce builders_limit."""
+    _force_cloud_builder_limit(monkeypatch, 1)
+    org, ws, owner = _make_org_and_owner()
+
+    invited = User.objects.create(
+        email=f"signup-invitee-{uuid.uuid4().hex[:6]}@example.test",
+        name="Invited User",
+        organization=org,
+        organization_role="Viewer",
+        invited_by=owner,
+        is_active=False,
+    )
+    invite = OrganizationInvite.objects.create(
+        organization=org,
+        target_email=invited.email,
+        level=Level.VIEWER,
+        status=InviteStatus.PENDING,
+        invited_by=owner,
+        workspace_access=[
+            {"workspace_id": str(ws.id), "level": Level.WORKSPACE_MEMBER}
+        ],
+    )
+    uidb64 = urlsafe_base64_encode(force_bytes(invited.pk))
+    token = f"offer-{invite_token_generator.for_offer(invite).make_token(invited)}"
+
+    client = APIClient()
+    resp = client.post(
+        f"/accounts/accept-invitation/{uidb64}/{token}/",
+        {
+            "new_password": "StrongPassword123!@#",
+            "repeat_password": "StrongPassword123!@#",
+        },
+        format="json",
+    )
+    assert resp.status_code == 402, resp.content
+    invited.refresh_from_db()
+    invite.refresh_from_db()
+    assert invited.is_active is False
+    assert invite.status == InviteStatus.PENDING
+    assert not OrganizationMembership.objects.filter(
+        organization=org, user=invited, is_active=True
+    ).exists()
+
+
+@pytest.mark.django_db
+def test_token_service_accept_pending_invites_skips_over_limit_builder_without_failing_login(
+    monkeypatch,
+):
+    """N-10 #4b: token_service.accept_pending_invites must refuse over-limit builder invites."""
+    _force_cloud_builder_limit(monkeypatch, 1)
+    org_builder, ws_builder, owner_builder = _make_org_and_owner("owner-b")
+    org_viewer, ws_viewer, owner_viewer = _make_org_and_owner("owner-v")
+    _, _, invitee = _make_org_and_owner("login-invitee")
+
+    builder_invite = OrganizationInvite.objects.create(
+        organization=org_builder,
+        target_email=invitee.email,
+        level=Level.MEMBER,
+        status=InviteStatus.PENDING,
+        invited_by=owner_builder,
+        workspace_access=[],
+    )
+    viewer_invite = OrganizationInvite.objects.create(
+        organization=org_viewer,
+        target_email=invitee.email,
+        level=Level.VIEWER,
+        status=InviteStatus.PENDING,
+        invited_by=owner_viewer,
+        workspace_access=[
+            {"workspace_id": str(ws_viewer.id), "level": Level.WORKSPACE_VIEWER}
+        ],
+    )
+
+    # Must not raise so sign-in succeeds, must refuse builder_invite, and must still accept viewer_invite
+    token_service.accept_pending_invites(invitee)
+
+    builder_invite.refresh_from_db()
+    viewer_invite.refresh_from_db()
+    assert builder_invite.status == InviteStatus.PENDING
+    assert not OrganizationMembership.objects.filter(
+        organization=org_builder, user=invitee, is_active=True
+    ).exists()
+    assert viewer_invite.status == InviteStatus.ACCEPTED
+    assert OrganizationMembership.objects.filter(
+        organization=org_viewer, user=invitee, is_active=True, level=Level.VIEWER
+    ).exists()
+
 
 @pytest.mark.django_db
 def test_api_role_promotion_viewer_to_member_refused_at_limit(monkeypatch):
     _force_cloud_builder_limit(monkeypatch, 1)
     org, ws, owner = _make_org_and_owner()
-    viewer = User.objects.create(
-        email=f"viewer-{uuid.uuid4().hex[:6]}@example.test",
-        name="Viewer",
-        organization=org,
-        organization_role="Viewer",
-        is_active=True,
-    )
-    v_mem = OrganizationMembership.objects.create(
-        user=viewer,
-        organization=org,
-        level=Level.VIEWER,
-        role="Viewer",
-        is_active=True,
-        deleted=False,
-    )
-    WorkspaceMembership.objects.create(
-        user=viewer,
-        workspace=ws,
-        organization_membership=v_mem,
-        level=Level.WORKSPACE_VIEWER,
-        role="workspace_viewer",
-        is_active=True,
-    )
+    viewer, v_mem, _ = _make_viewer(org, ws)
 
     client = APIClient()
     client.force_authenticate(user=owner)
@@ -425,6 +671,141 @@ def test_api_role_promotion_viewer_to_member_refused_at_limit(monkeypatch):
     assert resp.status_code == 402, resp.content
     v_mem.refresh_from_db()
     assert v_mem.level == Level.VIEWER
+
+
+@pytest.mark.django_db
+def test_api_workspace_member_role_promotion_refused_at_limit(monkeypatch):
+    """N-10 #2: POST /accounts/workspace/<id>/members/role/ must enforce builders_limit."""
+    _force_cloud_builder_limit(monkeypatch, 1)
+    org, ws, owner = _make_org_and_owner()
+    viewer, _, ws_mem = _make_viewer(org, ws)
+
+    client = APIClient()
+    client.force_authenticate(user=owner)
+    resp = client.post(
+        f"/accounts/workspace/{ws.id}/members/role/",
+        {"user_id": str(viewer.id), "ws_level": Level.WORKSPACE_MEMBER},
+        format="json",
+    )
+    assert resp.status_code == 402, resp.content
+    ws_mem.refresh_from_db()
+    assert ws_mem.level == Level.WORKSPACE_VIEWER
+
+
+@pytest.mark.django_db
+def test_api_legacy_user_role_update_refuses_org_and_workspace_promotion_at_limit(
+    monkeypatch,
+):
+    """Legacy POST /accounts/user/role/update/ must enforce builders_limit for both org & workspace roles."""
+    _force_cloud_builder_limit(monkeypatch, 1)
+    org, ws, owner = _make_org_and_owner()
+    viewer, v_mem, ws_mem = _make_viewer(org, ws)
+
+    client = APIClient()
+    client.force_authenticate(user=owner)
+
+    resp_org = client.post(
+        "/accounts/user/role/update/",
+        {"user_id": str(viewer.id), "new_role": "Member", "workspace_id": str(ws.id)},
+        format="json",
+    )
+    assert resp_org.status_code == 402, resp_org.content
+    v_mem.refresh_from_db()
+    assert v_mem.level == Level.VIEWER
+
+    resp_ws = client.post(
+        "/accounts/user/role/update/",
+        {
+            "user_id": str(viewer.id),
+            "new_role": "workspace_member",
+            "workspace_id": str(ws.id),
+        },
+        format="json",
+    )
+    assert resp_ws.status_code == 402, resp_ws.content
+    ws_mem.refresh_from_db()
+    assert ws_mem.level == Level.WORKSPACE_VIEWER
+
+
+@pytest.mark.django_db
+def test_service_and_ai_tools_refuse_builder_promotion_and_invite_at_limit(monkeypatch):
+    """N-10 #3: Direct member_role_service and AI tools (update_user_role, add_workspace_member, invite_users)."""
+    _force_cloud_builder_limit(monkeypatch, 1)
+    org, ws, owner = _make_org_and_owner()
+    viewer, v_mem, ws_mem = _make_viewer(org, ws)
+
+    # 1. Direct service call: org-level promotion -> raises FeatureUnavailable
+    with pytest.raises(FeatureUnavailable) as exc_org:
+        member_role_service.update_member_role(
+            organization=org,
+            actor=owner,
+            target_user_id=viewer.id,
+            org_level=Level.MEMBER,
+        )
+    assert exc_org.value.status_code == 402
+    assert exc_org.value.error_code == "ENTITLEMENT_LIMIT"
+
+    # 2. Direct service call: workspace-level promotion -> raises FeatureUnavailable
+    with pytest.raises(FeatureUnavailable) as exc_ws:
+        member_role_service.update_member_role(
+            organization=org,
+            actor=owner,
+            target_user_id=viewer.id,
+            ws_level=Level.WORKSPACE_MEMBER,
+            workspace_id=ws.id,
+        )
+    assert exc_ws.value.status_code == 402
+    assert exc_ws.value.error_code == "ENTITLEMENT_LIMIT"
+
+    ctx = ToolContext(user=owner, organization=org, workspace=ws, support_session=False)
+
+    # 3. AI tool update_user_role (org + workspace) -> returns ENTITLEMENT_LIMIT error
+    res_org = UpdateUserRoleTool().execute(
+        UpdateUserRoleInput(user_id=viewer.id, new_role="Member", level="org"), ctx
+    )
+    assert res_org.is_error is True
+    assert res_org.error_code == "ENTITLEMENT_LIMIT"
+
+    res_ws = UpdateUserRoleTool().execute(
+        UpdateUserRoleInput(
+            user_id=viewer.id,
+            new_role="workspace_member",
+            level="workspace",
+            workspace_id=ws.id,
+        ),
+        ctx,
+    )
+    assert res_ws.is_error is True
+    assert res_ws.error_code == "ENTITLEMENT_LIMIT"
+
+    # 4. AI tool add_workspace_member -> returns ENTITLEMENT_LIMIT error
+    res_add = AddWorkspaceMemberTool().execute(
+        AddWorkspaceMemberInput(
+            workspace_id=ws.id, user_id=viewer.id, role="workspace_member"
+        ),
+        ctx,
+    )
+    assert res_add.is_error is True
+    assert res_add.error_code == "ENTITLEMENT_LIMIT"
+
+    # 5. AI tool invite_users with builder role -> refuses creating invite
+    res_inv = InviteUsersTool().execute(
+        InviteUsersInput(
+            emails=["ai-tool-builder@example.test"],
+            role="workspace_member",
+            workspace_ids=[ws.id],
+        ),
+        ctx,
+    )
+    assert not OrganizationInvite.objects.filter(
+        organization=org, target_email="ai-tool-builder@example.test"
+    ).exists()
+    assert res_inv.is_error or (res_inv.data and res_inv.data.get("errors"))
+
+    v_mem.refresh_from_db()
+    ws_mem.refresh_from_db()
+    assert v_mem.level == Level.VIEWER
+    assert ws_mem.level == Level.WORKSPACE_VIEWER
 
 
 @pytest.mark.django_db

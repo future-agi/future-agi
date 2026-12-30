@@ -2,16 +2,21 @@
 
 Mirrors ``accounts.views.workspace.enforce_workspace_plan_limit``:
 - Self-hosted / OSS deployments are uncapped (``DeploymentMode.is_cloud()`` is False).
-- On Cloud, reads authoritative Pricing V2 limits (``ee.cloud.billing.entitlements_v2.check_v2_limit``)
-  with fallback to ``ee.usage.services.entitlements.Entitlements.get_entitlement``.
-- Locks the organization row with ``select_for_update(no_key=True)`` inside a transaction
-  so concurrent invites, acceptances, promotions, or reactivations cannot bypass the cap.
-- Viewers (``level <= Level.VIEWER``) are read-only and do not consume builder seats.
+- On Cloud, reads authoritative Pricing V2 limits
+  (``ee.cloud.billing.entitlements_v2.check_v2_limit``) with fallback to
+  ``ee.usage.services.entitlements.Entitlements.get_entitlement``.
+- Locks the organization row with ``select_for_update(no_key=True)`` inside a
+  transaction so concurrent invites, acceptances, promotions, or reactivations
+  cannot bypass the cap.
+- A builder is any user with an active organization membership above Viewer
+  (``level > Level.VIEWER``) OR an active workspace seat above Viewer
+  (``level > Level.WORKSPACE_VIEWER``) in an active workspace of the org.
 """
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
+from typing import Any
 from uuid import UUID
 
 import structlog
@@ -19,6 +24,7 @@ from django.db import transaction
 
 from accounts.models.organization import Organization
 from accounts.models.organization_membership import OrganizationMembership
+from accounts.models.workspace import WorkspaceMembership
 from tfc.constants.levels import Level
 from tfc.ee_gating import FeatureUnavailable
 
@@ -45,22 +51,62 @@ def is_builder_role_string(role: str | None) -> bool:
     return is_builder_level(org_level)
 
 
+def workspace_access_grants_builder(
+    workspace_access: Iterable[Mapping[str, Any]] | None,
+) -> bool:
+    """True when any workspace access entry grants a level above Viewer."""
+    if not workspace_access:
+        return False
+    for entry in workspace_access:
+        if not isinstance(entry, Mapping):
+            continue
+        if is_builder_level(entry.get("level")) or is_builder_level(
+            entry.get("ws_level")
+        ):
+            return True
+        if is_builder_role_string(entry.get("role")):
+            return True
+    return False
+
+
+def invite_grants_builder(
+    org_level: int | None,
+    workspace_access: Iterable[Mapping[str, Any]] | None = None,
+) -> bool:
+    """True when an invite grants a builder seat at org or workspace scope."""
+    return is_builder_level(org_level) or workspace_access_grants_builder(
+        workspace_access
+    )
+
+
 def count_active_builders(organization) -> int:
-    """Count active non-viewer memberships in ``organization``."""
-    return OrganizationMembership.no_workspace_objects.filter(
-        organization=organization,
-        is_active=True,
-        deleted=False,
-        level__gt=Level.VIEWER,
-    ).count()
+    """Count distinct users holding an active org or workspace builder seat."""
+    org_ids = set(
+        OrganizationMembership.no_workspace_objects.filter(
+            organization=organization,
+            is_active=True,
+            deleted=False,
+            level__gt=Level.VIEWER,
+        ).values_list("user_id", flat=True)
+    )
+    ws_ids = set(
+        WorkspaceMembership.no_workspace_objects.filter(
+            workspace__organization=organization,
+            workspace__is_active=True,
+            is_active=True,
+            deleted=False,
+            level__gt=Level.WORKSPACE_VIEWER,
+        ).values_list("user_id", flat=True)
+    )
+    return len(org_ids | ws_ids)
 
 
 def active_builder_user_ids(organization, user_ids: Iterable[UUID]) -> set[UUID]:
-    """Subset of ``user_ids`` who already hold an active builder seat in ``organization``."""
+    """Subset of ``user_ids`` who already hold an active org or workspace builder seat."""
     ids = [uid for uid in user_ids if uid is not None]
     if not ids:
         return set()
-    return set(
+    org_ids = set(
         OrganizationMembership.no_workspace_objects.filter(
             organization=organization,
             user_id__in=ids,
@@ -69,6 +115,17 @@ def active_builder_user_ids(organization, user_ids: Iterable[UUID]) -> set[UUID]
             level__gt=Level.VIEWER,
         ).values_list("user_id", flat=True)
     )
+    ws_ids = set(
+        WorkspaceMembership.no_workspace_objects.filter(
+            workspace__organization=organization,
+            workspace__is_active=True,
+            user_id__in=ids,
+            is_active=True,
+            deleted=False,
+            level__gt=Level.WORKSPACE_VIEWER,
+        ).values_list("user_id", flat=True)
+    )
+    return org_ids | ws_ids
 
 
 def _builders_plan_limit(
