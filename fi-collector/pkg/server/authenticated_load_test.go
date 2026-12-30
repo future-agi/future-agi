@@ -64,15 +64,11 @@ func TestAuthenticatedLoadWorker(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	report := authenticatedLoadReport{HTTP: testTCPAddr(t), GRPC: testTCPAddr(t)}
-	s := New(Config{HTTPAddr: report.HTTP, GRPCAddr: report.GRPC, BatchMaxRows: 512, BatchMaxAge: 50 * time.Millisecond}, writer, a, usage, NoopMetering{}, WithLogger(log))
+	s := New(Config{HTTPAddr: "127.0.0.1:0", GRPCAddr: "127.0.0.1:0", BatchMaxRows: 512, BatchMaxAge: 50 * time.Millisecond}, writer, a, usage, NoopMetering{}, WithLogger(log))
 	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 	defer cancel()
-	done := make(chan error, 1)
-	go func() { done <- s.Run(ctx) }()
-	if !waitPort(report.HTTP, 2*time.Second) || !waitPort(report.GRPC, 2*time.Second) {
-		t.Fatal("worker listeners")
-	}
+	httpAddr, grpcAddr, done := runUntilReady(t, ctx, s)
+	report := authenticatedLoadReport{HTTP: httpAddr, GRPC: grpcAddr}
 	ready, _ := json.Marshal(report)
 	if err := os.WriteFile(filepath.Join(dir, "ready.json"), ready, 0600); err != nil {
 		t.Fatal(err)

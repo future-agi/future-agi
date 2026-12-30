@@ -177,14 +177,10 @@ func TestRequestsAfterTheFinalDrainAreRefusedAsRetryable(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer writer.Close()
-	s := New(Config{GRPCAddr: testTCPAddr(t), HTTPAddr: testTCPAddr(t), BatchMaxAge: time.Hour}, writer, nil, nil, nil, WithLogger(slog.New(slog.NewTextHandler(io.Discard, nil))))
+	s := New(Config{GRPCAddr: "127.0.0.1:0", HTTPAddr: "127.0.0.1:0", BatchMaxAge: time.Hour}, writer, nil, nil, nil, WithLogger(slog.New(slog.NewTextHandler(io.Discard, nil))))
 	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan struct{})
-	go func() { _ = s.Run(ctx); close(done) }()
-	if !waitPort(s.cfg.HTTPAddr, 2*time.Second) {
-		cancel()
-		t.Fatal("server did not start")
-	}
+	defer cancel()
+	_, _, done := runUntilReady(t, ctx, s)
 	cancel()
 	<-done
 	// What a straggling handler does after Run returned.
