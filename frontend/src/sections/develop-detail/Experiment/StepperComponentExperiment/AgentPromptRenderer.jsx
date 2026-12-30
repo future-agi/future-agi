@@ -255,7 +255,7 @@ const AgentPromptRenderer = ({
   // while switching prompt versions loads the newly picked version's model.
   const startedWithVersionRef = useRef(Boolean(selectedVersionId));
   const lastModelVersionIdRef = useRef(null);
-  const currentValidModels = (watchModels ?? []).filter((m) => m?.value);
+  const currentValidModels = fields.filter((m) => m?.value);
   const pendingModelSwitch = Boolean(
     isPrompt &&
       !copied &&
@@ -570,18 +570,22 @@ const AgentPromptRenderer = ({
               </Stack>
             ) : null}
             {fields.map((field, modelIdx) => {
+              const activeModel =
+                watchModels?.[modelIdx]?.value === field.value
+                  ? watchModels[modelIdx]
+                  : field;
               const letter = letters[models.indexOf(watchModels?.[modelIdx])];
               return (
                 <NewModelRenderWithParamsTool
                   key={field.id}
-                  selectedModel={watchModels?.[modelIdx]}
+                  selectedModel={activeModel}
                   modelIndex={modelIdx}
                   index={index}
                   control={control}
                   setValue={setValue}
                   getValues={getValues}
                   useWatch={watch}
-                  modelParamsFieldName={`${fieldPrefix}.modelParams.${escapeModelKey(watchModels?.[modelIdx]?.value)}`}
+                  modelParamsFieldName={`${fieldPrefix}.modelParams.${escapeModelKey(activeModel?.value)}`}
                   modelType="llm"
                   fallbackParams={
                     pendingModelSwitch ? undefined : versionConfiguration
