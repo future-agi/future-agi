@@ -1053,8 +1053,11 @@ def enrich_app_one_click(
     best_mode: str | None = None
     best_rank = 99
     has_instant = False
-    if not is_held:
-        for prov in providers:
+    has_one_click_oauth = False
+    enriched_providers: list[dict[str, Any]] = []
+    for prov in providers:
+        prov_out = dict(prov)
+        if not is_held:
             mode = classify_one_click_mode(
                 app_id,
                 prov,
@@ -1071,7 +1074,35 @@ def enrich_app_one_click(
                     best_rank = rank
                 if mode in ("instant", "no_auth"):
                     has_instant = True
+                if mode in ("oauth_dcr", "oauth_platform"):
+                    has_one_click_oauth = True
+                    existing_connect = prov_out.get("connect")
+                    connect: dict[str, Any] = (
+                        dict(existing_connect)
+                        if isinstance(existing_connect, Mapping)
+                        else {}
+                    )
+                    own_app = connect.get("own_app")
+                    own_app_required = (
+                        isinstance(own_app, Mapping)
+                        and own_app.get("required") is True
+                    )
+                    if connect.get("served") is not False and not own_app_required:
+                        connect["served"] = True
+                        connect["state"] = "ready"
+                        connect["one_click_ready"] = True
+                        connect.setdefault(
+                            "registration",
+                            "dcr" if mode == "oauth_dcr" else "platform",
+                        )
+                        prov_out["connect"] = connect
+                        prov_out["one_click_ready"] = True
+        enriched_providers.append(prov_out)
 
+    if providers:
+        result["providers"] = enriched_providers
+    if has_one_click_oauth:
+        result["supports_one_click_oauth"] = True
     result["one_click"] = best_mode is not None
     result["one_click_mode"] = best_mode
     result["instant"] = has_instant or best_mode in ("instant", "no_auth")
@@ -1496,6 +1527,7 @@ def search_and_paginate_catalog(
     limit: int = 48,
     include_unreachable: bool = False,
     rest_runtime_configured: bool | None = None,
+    pre_enriched: bool = False,
 ) -> dict[str, Any]:
     """Filter, enrich, rank, search, and paginate catalog records."""
     q = (query or "").strip().lower()
@@ -1511,10 +1543,15 @@ def search_and_paginate_catalog(
         # by grafana): the product's own card lists its auth methods.
         if not isinstance(raw, Mapping) or is_sunset_app(raw):
             continue
-        app = enrich_app_one_click(
-            filter_app_providers(raw, rest_runtime_configured=rest_runtime_configured),
-            rest_runtime_configured=rest_runtime_configured,
-        )
+        if pre_enriched:
+            app = dict(raw)
+        else:
+            app = enrich_app_one_click(
+                filter_app_providers(
+                    raw, rest_runtime_configured=rest_runtime_configured
+                ),
+                rest_runtime_configured=rest_runtime_configured,
+            )
         if not include_unreachable and (
             app.get("unavailable_reason") == ENDPOINT_UNREACHABLE_REASON
         ):

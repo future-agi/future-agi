@@ -46,6 +46,15 @@ type App struct {
 	byName map[string]*Tool
 	listed []json.RawMessage // tools/list entries, in tool order
 	hash   string            // binds list cursors to this tool list
+
+	// When a platform-managed REST sibling (auth.kind == managed_vendor)
+	// shares /<app-id>/mcp with a BYO api_key REST provider, managed calls
+	// authenticated via managedBearerFallback are strictly scoped to the
+	// managed provider's declared tool subset so account-scoped BYO tools
+	// never leak onto a shared platform key.
+	managedByName map[string]*Tool
+	managedListed []json.RawMessage
+	managedHash   string
 }
 
 // Tool is one tool and the REST call it makes.
@@ -122,6 +131,7 @@ func Compile(cat *manifest.Catalog) ([]*App, error) {
 				if other.ID == app.ID && !other.cred.noAuth && !app.cred.noAuth && ((p.Auth.Kind == manifest.AuthManagedVendor && !other.cred.bearer) || (other.cred.bearer && p.Auth.Kind == manifest.AuthAPIKey)) {
 					if other.cred.bearer && p.Auth.Kind == manifest.AuthAPIKey {
 						app.cred.managedBearerFallback = true
+						app.setManagedScope(other)
 						for i := range apps {
 							if apps[i] == other {
 								apps[i] = app
@@ -131,6 +141,7 @@ func Compile(cat *manifest.Catalog) ([]*App, error) {
 						paths[app.Path] = app
 					} else {
 						other.cred.managedBearerFallback = true
+						other.setManagedScope(app)
 					}
 					continue
 				}
@@ -146,6 +157,29 @@ func Compile(cat *manifest.Catalog) ([]*App, error) {
 		return nil, &CompileError{Refusals: refused}
 	}
 	return apps, nil
+}
+
+func (a *App) setManagedScope(managed *App) {
+	if managed == nil {
+		return
+	}
+	a.managedByName = managed.byName
+	a.managedListed = managed.listed
+	a.managedHash = managed.hash
+}
+
+func (a *App) toolFor(name string, cred *credential) *Tool {
+	if cred != nil && cred.managedFallback && a.managedByName != nil {
+		return a.managedByName[name]
+	}
+	return a.byName[name]
+}
+
+func (a *App) listedFor(cred *credential) ([]json.RawMessage, string) {
+	if cred != nil && cred.managedFallback && a.managedByName != nil {
+		return a.managedListed, a.managedHash
+	}
+	return a.listed, a.hash
 }
 
 func servedProvider(p *manifest.Provider) bool {

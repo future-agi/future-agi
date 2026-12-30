@@ -903,3 +903,93 @@ def test_wave2_standard_key_bridging_matches_catalog_ids_and_excludes_infra_secr
         "mailgun",
     ):
         assert forbidden_app not in managed_catalog.STANDARD_VENDOR_KEY_ENV_MAP
+
+
+def test_enrich_app_one_click_stamps_oauth_connect_ready(monkeypatch):
+    """1-click OAuth providers must emit connect.state=ready & one_click_ready=True
+    so the Connectors catalog UI surfaces 1-Click OAuth instead of API key fallback."""
+    from agentcc.services import connector_catalog_filter as ccf
+
+    dcr_app = {
+        "id": "notion",
+        "name": "Notion",
+        "providers": [
+            {
+                "id": "mcp",
+                "kind": "vendor_mcp",
+                "auth": {
+                    "kind": "oauth2",
+                    "oauth2": {"registration": ["cimd", "dcr"]},
+                },
+                "credential": {"mode": "per_user", "kind": "oauth"},
+                "transport": {"kind": "http", "url": "https://mcp.notion.com/mcp"},
+            },
+            {
+                "id": "mcp-token",
+                "kind": "vendor_mcp",
+                "auth": {"kind": "api_key"},
+                "credential": {"mode": "shared", "kind": "bearer"},
+                "transport": {"kind": "http", "url": "https://mcp.notion.com/mcp"},
+            },
+        ],
+    }
+    enriched = ccf.enrich_app_one_click(
+        dcr_app, upstream_oauth=True, dcr_enabled=True
+    )
+    assert enriched["one_click"] is True
+    assert enriched["one_click_mode"] == "oauth_dcr"
+    assert enriched["supports_one_click_oauth"] is True
+    mcp_prov = next(p for p in enriched["providers"] if p["id"] == "mcp")
+    assert mcp_prov["one_click_ready"] is True
+    assert mcp_prov["connect"]["served"] is True
+    assert mcp_prov["connect"]["state"] == "ready"
+    assert mcp_prov["connect"]["one_click_ready"] is True
+    assert mcp_prov["connect"]["registration"] == "dcr"
+
+    # Respect explicit own_app.required=True or served=False without overriding
+    blocked_app = {
+        "id": "blocked-oauth",
+        "name": "Blocked OAuth",
+        "providers": [
+            {
+                "id": "mcp",
+                "kind": "vendor_mcp",
+                "auth": {"kind": "oauth2", "oauth2": {"registration": ["dcr"]}},
+                "connect": {"served": True, "own_app": {"required": True}},
+                "transport": {"kind": "http", "url": "https://example.com/mcp"},
+            }
+        ],
+    }
+    blocked = ccf.enrich_app_one_click(
+        blocked_app, upstream_oauth=True, dcr_enabled=True
+    )
+    b_prov = blocked["providers"][0]
+    assert b_prov["connect"]["own_app"]["required"] is True
+    assert "one_click_ready" not in b_prov["connect"]
+
+
+def test_annotate_managed_provider_attaches_managed_pricing(monkeypatch):
+    """Managed connectors expose backend-verified managed_pricing on the card."""
+    from agentcc.views import connector_catalog as vcc
+
+    monkeypatch.setenv("AGENTCC_MANAGED_VENDOR_ENABLED", "true")
+    monkeypatch.setenv("AGENTCC_MANAGED_VENDOR_BRIDGE_STANDARD_KEYS", "true")
+    monkeypatch.setenv("AGENTCC_MCP_DJANGO_BASE_URL", "http://backend")
+    monkeypatch.setenv("AGENTCC_MCP_DJANGO_SECRET", "a" * 32)
+    monkeypatch.setenv("GOOGLE_MAPS_API_KEY", "test-maps-key")
+    app = {
+        "id": "google-maps",
+        "name": "Google Maps",
+        "providers": [
+            {
+                "id": "managed",
+                "kind": "rest",
+                "auth": {"kind": "managed_vendor", "managedBy": "futureagi"},
+                "transport": {"kind": "http", "url": "https://{connectorsHost}/google-maps/mcp"},
+            }
+        ],
+    }
+    out = vcc._apply_effective_managed_readiness(app, rest_runtime_configured=True)
+    assert out["managed_pricing"]["billed_usd_per_unit"] == "0.035000"
+    assert out["managed_pricing"]["unit"] == "call"
+    assert out["providers"][0]["managed_pricing"]["billed_usd_per_unit"] == "0.035000"

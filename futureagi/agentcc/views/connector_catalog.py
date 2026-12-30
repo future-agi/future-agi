@@ -44,6 +44,7 @@ from agentcc.services import connector_managed_page as managed_page_service
 from agentcc.services import connector_quick_connect as quick_connect_service
 from agentcc.services import connector_virtual_bundles as virtual_bundles
 from agentcc.services import managed_connector_catalog as managed_catalog
+from agentcc.services import managed_tool_pricing
 from agentcc.services.config_push import (
     OrgConfigRejected,
 )
@@ -68,7 +69,19 @@ from tfc.utils.general_methods import GeneralMethods
 
 _CACHE_LOCK = threading.Lock()
 _CACHED_KEY: (
-    tuple[str, int, int, bool | None, tuple[str, ...], bool, bool, bool, bool, bool]
+    tuple[
+        str,
+        int,
+        int,
+        bool | None,
+        tuple[str, ...],
+        bool,
+        bool,
+        bool,
+        bool,
+        bool,
+        tuple[str, ...],
+    ]
     | None
 ) = None
 _CACHED_BUNDLE: dict[str, Any] | None = None
@@ -106,6 +119,50 @@ def _read_bundle_json(path: Path) -> dict[str, Any]:
     return data
 
 
+def _managed_vendor_env_fingerprint() -> tuple[str, ...]:
+    """Return a cache key fragment capturing managed-vendor env configuration."""
+    parts: list[str] = [
+        f"enabled={os.environ.get('AGENTCC_MANAGED_VENDOR_ENABLED', '').strip()}",
+        f"bridge={os.environ.get('AGENTCC_MANAGED_VENDOR_BRIDGE_STANDARD_KEYS', '').strip()}",
+        f"django_base={os.environ.get('AGENTCC_MCP_DJANGO_BASE_URL', '').strip()}",
+        f"django_secret={bool(os.environ.get('AGENTCC_MCP_DJANGO_SECRET', '').strip())}",
+    ]
+    present: set[str] = set()
+    for k, v in os.environ.items():
+        if not v or not v.strip():
+            continue
+        if k.startswith("MANAGED_VENDOR_KEY_"):
+            present.add(k)
+    for env_names in managed_catalog.STANDARD_VENDOR_KEY_ENV_MAP.values():
+        for env_name in env_names:
+            val = os.environ.get(env_name)
+            if val and val.strip():
+                present.add(env_name)
+    parts.extend(sorted(present))
+    return tuple(parts)
+
+
+def _safe_managed_pricing_summary(app_id: str) -> dict[str, Any] | None:
+    """Return in-memory verified managed pricing summary for ``app_id``."""
+    if not app_id:
+        return None
+    card = managed_tool_pricing.get_managed_tool_price_card(app_id)
+    if card is None:
+        return None
+    from decimal import Decimal
+
+    billed_usd = Decimal(card.billed_micros_per_unit) / Decimal("1000000")
+    return {
+        "upstream_usd_per_unit": str(card.upstream_usd_per_unit),
+        "billed_usd_per_unit": f"{billed_usd:.6f}",
+        "unit": card.unit,
+        "markup_bps": int(card.markup_bps),
+        "free_on_failure": bool(card.free_on_failure),
+        "last_verified_at": card.last_verified_at,
+        "vendor_pricing_url": card.source_url,
+    }
+
+
 def _load_catalog_bundle() -> dict[str, Any]:
     """Load and cache the connector catalog JSON bundle if present on disk."""
     global _CACHED_BUNDLE, _CACHED_KEY  # noqa: PLW0603 - module cache vars monkeypatched directly by tests
@@ -123,6 +180,7 @@ def _load_catalog_bundle() -> dict[str, Any]:
 
     runtime_configured = _rest_runtime_configured()
     clients_fp = installed_client_groups_fingerprint()
+    managed_fp = _managed_vendor_env_fingerprint()
     key = (
         str(path),
         stat.st_mtime_ns,
@@ -134,6 +192,7 @@ def _load_catalog_bundle() -> dict[str, Any]:
         mcp_features.dcr_one_click_enabled(),
         mcp_features.k2_apps_enabled(),
         microsoft_connect_gate.connect_enabled(),
+        managed_fp,
     )
     with _CACHE_LOCK:
         if _CACHED_KEY == key and _CACHED_BUNDLE is not None:
@@ -175,11 +234,23 @@ def _load_catalog_bundle() -> dict[str, Any]:
         )
         apps.append(entry)
 
+    enriched_apps = [
+        enrich_app_one_click(
+            _apply_effective_managed_readiness(
+                entry, rest_runtime_configured=runtime_configured
+            ),
+            rest_runtime_configured=runtime_configured,
+        )
+        for entry in apps
+    ]
+    enriched_by_id = {entry["id"]: entry for entry in enriched_apps if entry.get("id")}
     bundle = {
         "version": str(raw.get("version") or ""),
         "sha256": str(raw.get("sha256") or ""),
         "source_commit": str(raw.get("sourceCommit") or raw.get("source_commit") or ""),
         "apps": apps,
+        "enriched_apps": enriched_apps,
+        "enriched_by_id": enriched_by_id,
     }
     with _CACHE_LOCK:
         _CACHED_KEY = key
@@ -495,12 +566,18 @@ class ConnectorCatalogListView(_ConnectorCatalogBaseView):
             return err
 
         bundle = _load_catalog_bundle()
-        apps_by_id = {app["id"]: app for app in bundle["apps"]}
+        has_pre_enriched = isinstance(bundle.get("enriched_apps"), list)
+        source_apps = bundle["enriched_apps"] if has_pre_enriched else bundle["apps"]
+        apps_by_id = (
+            bundle["enriched_by_id"]
+            if isinstance(bundle.get("enriched_by_id"), dict)
+            else {app["id"]: app for app in source_apps}
+        )
         servers_by_app = _org_catalog_servers_by_app(org, apps_by_id, request.user)
         connected_ids = _connected_app_ids(org, apps_by_id, servers_by_app)
         apps = [
             {
-                **_apply_effective_managed_readiness(app),
+                **(app if has_pre_enriched else _apply_effective_managed_readiness(app)),
                 "connected": app["id"] in connected_ids,
                 **(
                     {"servers": servers_by_app[app["id"]]}
@@ -508,7 +585,7 @@ class ConnectorCatalogListView(_ConnectorCatalogBaseView):
                     else {}
                 ),
             }
-            for app in bundle["apps"]
+            for app in source_apps
         ]
 
         query = request.validated_query_data
@@ -568,6 +645,7 @@ class ConnectorCatalogListView(_ConnectorCatalogBaseView):
             page=page_num,
             limit=limit,
             rest_runtime_configured=_rest_runtime_configured(),
+            pre_enriched=has_pre_enriched,
         )
 
         return Response(
@@ -964,12 +1042,16 @@ def _annotate_managed_provider_readiness(
         if problem is not None:
             connect["reason"] = problem[0]
 
-    return {
+    pricing_summary = _safe_managed_pricing_summary(app_id)
+    out: dict[str, Any] = {
         **provider,
         "managed_ready": is_ready,
         "credential": cred,
         "connect": connect,
     }
+    if pricing_summary is not None:
+        out["managed_pricing"] = pricing_summary
+    return out
 
 
 def _apply_effective_managed_readiness(
@@ -1046,6 +1128,19 @@ def _apply_effective_managed_readiness(
         managed_ready=managed_ready,
     )
     effective.update(caps)
+    if managed_ready:
+        managed_prov_pricing = next(
+            (
+                p.get("managed_pricing")
+                for p in eff_providers
+                if managed_catalog.is_managed_vendor_provider(p)
+                and p.get("managed_ready") is True
+                and isinstance(p.get("managed_pricing"), Mapping)
+            ),
+            None,
+        )
+        if managed_prov_pricing is not None:
+            effective["managed_pricing"] = dict(managed_prov_pricing)
     return effective
 
 
