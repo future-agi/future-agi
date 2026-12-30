@@ -13,6 +13,10 @@ from accounts.services.gateway_content import (
     still_refused,
 )
 from accounts.services.hard_erase import HardEraseRefused
+from accounts.services.hard_erase_stripe import (
+    ensure_no_active_stripe_subscriptions,
+    stripe_check_completed,
+)
 from accounts.services.offboarding import hard_erase_organization
 from tfc.routers import force_primary
 
@@ -73,6 +77,23 @@ class Command(BaseCommand):
                 "Files and responses in a gateway's state folder stay there."
             ),
         )
+        stripe_group = parser.add_mutually_exclusive_group()
+        stripe_group.add_argument(
+            "--cancel-stripe-subscriptions",
+            action="store_true",
+            help=(
+                "Cancel any non-ended live or test Stripe subscriptions for this "
+                "organization and verify cancellation before erasing database rows."
+            ),
+        )
+        stripe_group.add_argument(
+            "--skip-stripe-check",
+            action="store_true",
+            help=(
+                "Emergency override: skip checking Stripe for active subscriptions "
+                "before erasing the organization."
+            ),
+        )
 
     def handle(self, *args, **options):
         org_id = _parse_uuid(options["organization_id"], "--organization-id")
@@ -96,10 +117,18 @@ class Command(BaseCommand):
         target_id = str(org.pk)
         gateway: dict | str = "skipped"
         try:
-            with transaction.atomic():
-                hard_erase_organization(org)
-                if not options["skip_gateway"]:
-                    gateway = remove_gateway_content(target_id)
+            stripe_result = ensure_no_active_stripe_subscriptions(
+                [org.pk],
+                cancel_stripe_subscriptions=bool(
+                    options["cancel_stripe_subscriptions"]
+                ),
+                skip_stripe_check=bool(options["skip_stripe_check"]),
+            )
+            with stripe_check_completed([org.pk]):
+                with transaction.atomic():
+                    hard_erase_organization(org)
+                    if not options["skip_gateway"]:
+                        gateway = remove_gateway_content(target_id)
         except HardEraseRefused as exc:
             raise CommandError(str(exc), returncode=1) from None
         except BaseException as exc:
@@ -120,6 +149,7 @@ class Command(BaseCommand):
                     "erased": True,
                     "gateway": gateway,
                     "organization_id": target_id,
+                    "stripe": stripe_result,
                 },
                 sort_keys=True,
             )

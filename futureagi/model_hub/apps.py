@@ -81,6 +81,7 @@ OPERATOR_STARTUP_MUTATION_COMMANDS = frozenset(
     {
         "migrate_simulate_credit_caps",
         "sync_billing_config",
+        "expire_promotional_credits",
         "ch25_apply_schema",
         "ch25_remove_pg",
         "backfill_harness_agent_prompts",

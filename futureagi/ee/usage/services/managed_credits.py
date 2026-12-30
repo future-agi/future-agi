@@ -917,11 +917,224 @@ def take_back(
 
 
 def expire(
-    org: Organization, micros: int, *, idempotency_key: str
+    org: Organization,
+    micros: int,
+    *,
+    idempotency_key: str,
+    note: str = "",
+    related_entry_id: Any = None,
 ) -> tuple[ManagedCreditEntry, bool]:
     """Remove ``micros`` of promotional credit; a negative ``expiry`` entry."""
     key = _caller_key(Kind.EXPIRY, org, idempotency_key)
-    return _write(org, Kind.EXPIRY, -_positive(micros), key, bucket=Bucket.PROMO)
+    fields: dict[str, Any] = {}
+    if note:
+        fields["note"] = note
+    if related_entry_id is not None:
+        fields["related_entry_id"] = related_entry_id
+    return _write(
+        org, Kind.EXPIRY, -_positive(micros), key, bucket=Bucket.PROMO, **fields
+    )
+
+
+def expire_promotional_credits_for_org(
+    org: Organization,
+    *,
+    as_of: datetime | None = None,
+    dry_run: bool = False,
+) -> dict[str, Any]:
+    """Expire unspent portions of expired promotional wallet grants for ``org``.
+
+    Computes each grant's unspent balance via ``funding.promotional_remaining``
+    (earliest expiry first, non-expiring grants last) under the org's
+    ``ManagedCreditAccount`` row lock, then writes one idempotent ``expiry``
+    entry per expired grant with deterministic key ``expiry:<grant_id>``.
+
+    Monthly scoped credit grants (e.g. Startup plan credits) live in
+    ``ScopedCreditGrant`` and enforce their own windows; they are untouched.
+    Never expires more than the remaining promotional bucket balance so expiry
+    can never create wallet debt.
+    """
+    now = as_of or timezone.now()
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=UTC)
+
+    expired_items: list[dict[str, Any]] = []
+    expired_micros = 0
+
+    with transaction.atomic():
+        if dry_run:
+            account = ManagedCreditAccount.objects.filter(organization=org).first()
+        else:
+            account = (
+                ManagedCreditAccount.objects.select_for_update()
+                .filter(organization=org)
+                .first()
+            )
+        if account is None or account.promo_balance_micros <= 0:
+            return {
+                "org_id": str(org.pk),
+                "dry_run": dry_run,
+                "expired_grants": 0,
+                "expired_micros": 0,
+                "grants": [],
+            }
+
+        grants = list(
+            ManagedCreditEntry.objects.filter(
+                organization=org,
+                kind__in=[Kind.GRANT, Kind.ADJUSTMENT],
+                amount_micros__gt=0,
+            )
+            .filter(Q(funding=Bucket.PROMO.value) | Q(funding=""))
+            .values_list("id", "amount_micros", "expires_at", "occurred_at")
+        )
+        if not grants:
+            return {
+                "org_id": str(org.pk),
+                "dry_run": dry_run,
+                "expired_grants": 0,
+                "expired_micros": 0,
+                "grants": [],
+            }
+
+        far = datetime.max.replace(tzinfo=UTC)
+        grants.sort(key=lambda g: (g[2] or far, g[3], str(g[0])))
+        total_granted = sum(amount for _, amount, _, _ in grants)
+        consumed = max(total_granted - account.promo_balance_micros, 0)
+        remaining = funding.promotional_remaining(
+            [
+                (amount, (expires_at, grant_id))
+                for grant_id, amount, expires_at, _ in grants
+            ],
+            consumed,
+        )
+
+        available_promo = account.promo_balance_micros
+        for left_micros, meta in remaining:
+            expires_at, grant_id = cast(tuple[datetime | None, Any], meta)
+            if expires_at is None or expires_at > now:
+                continue
+            to_expire = min(left_micros, available_promo)
+            if to_expire <= 0:
+                continue
+            idem_key = f"expiry:{grant_id}"
+            full_key = _caller_key(Kind.EXPIRY, org, idem_key)
+            if _existing(full_key, org, Kind.EXPIRY) is not None:
+                continue
+            if dry_run:
+                expired_items.append(
+                    {
+                        "grant_id": str(grant_id),
+                        "amount_micros": to_expire,
+                        "expires_at": expires_at.isoformat(),
+                    }
+                )
+                expired_micros += to_expire
+                available_promo -= to_expire
+                continue
+
+            entry, created = expire(
+                org,
+                to_expire,
+                idempotency_key=idem_key,
+                note=f"Promotional credit grant {grant_id} expired",
+                related_entry_id=grant_id,
+            )
+            if created:
+                expired_items.append(
+                    {
+                        "grant_id": str(grant_id),
+                        "entry_id": str(entry.pk),
+                        "amount_micros": to_expire,
+                        "expires_at": expires_at.isoformat(),
+                    }
+                )
+                expired_micros += to_expire
+                available_promo -= to_expire
+
+    return {
+        "org_id": str(org.pk),
+        "dry_run": dry_run,
+        "expired_grants": len(expired_items),
+        "expired_micros": expired_micros,
+        "grants": expired_items,
+    }
+
+
+def expire_promotional_credits(
+    *,
+    as_of: datetime | None = None,
+    dry_run: bool = False,
+    organization_id: str | uuid.UUID | None = None,
+) -> dict[str, Any]:
+    """Sweep all organizations with expired promotional grants and expire them.
+
+    Idempotent: a second call after expiry produces zero new entries and
+    expires 0 micros. Pass ``dry_run=True`` to preview balances that would
+    expire without writing to the ledger.
+    """
+    now = as_of or timezone.now()
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=UTC)
+
+    expired_org_ids = (
+        ManagedCreditEntry.objects.filter(
+            kind__in=[Kind.GRANT, Kind.ADJUSTMENT],
+            amount_micros__gt=0,
+            expires_at__isnull=False,
+            expires_at__lte=now,
+        )
+        .filter(Q(funding=Bucket.PROMO.value) | Q(funding=""))
+        .values_list("organization_id", flat=True)
+        .distinct()
+    )
+    accounts = ManagedCreditAccount.objects.filter(
+        promo_balance_micros__gt=0,
+        organization_id__in=expired_org_ids,
+    ).select_related("organization")
+    if organization_id is not None:
+        accounts = accounts.filter(organization_id=organization_id)
+
+    checked_orgs = 0
+    orgs_with_expiry = 0
+    expired_grants = 0
+    expired_micros = 0
+    errors = 0
+    details: list[dict[str, Any]] = []
+
+    for account in accounts.order_by("organization_id"):
+        checked_orgs += 1
+        try:
+            org_result = expire_promotional_credits_for_org(
+                account.organization,
+                as_of=now,
+                dry_run=dry_run,
+            )
+        except Exception:
+            errors += 1
+            logger.exception(
+                "promotional_credit_expiry_org_failed",
+                org_id=str(account.organization_id),
+                dry_run=dry_run,
+            )
+            continue
+
+        if org_result["expired_grants"] > 0:
+            orgs_with_expiry += 1
+            expired_grants += org_result["expired_grants"]
+            expired_micros += org_result["expired_micros"]
+            details.append(org_result)
+
+    return {
+        "as_of": now.isoformat(),
+        "dry_run": dry_run,
+        "checked_orgs": checked_orgs,
+        "orgs_with_expiry": orgs_with_expiry,
+        "expired_grants": expired_grants,
+        "expired_micros": expired_micros,
+        "errors": errors,
+        "details": details,
+    }
 
 
 def debit_usage(
