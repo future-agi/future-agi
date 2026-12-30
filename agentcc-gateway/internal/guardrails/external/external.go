@@ -6,7 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log/slog"
+	"math"
 	"net/http"
 	"os"
 	"strings"
@@ -119,6 +119,12 @@ func build(name string, cfg map[string]interface{}, mkClient func(time.Duration)
 		return g
 	}
 
+	if g.configErr == nil {
+		if err := validateExternalThresholds(name, cfg); err != nil {
+			g.configErr = err
+		}
+	}
+
 	if v, ok := cfg["retry"]; ok {
 		switch n := v.(type) {
 		case int:
@@ -141,7 +147,6 @@ func build(name string, cfg map[string]interface{}, mkClient func(time.Duration)
 	case "azure_content_safety":
 		g.adapter = newAzureAdapter(cfg)
 	case "presidio":
-		warnScoreThreshold(name, cfg)
 		g.adapter = newPresidioAdapter(cfg)
 	case "llama_guard":
 		g.adapter = newLlamaGuardAdapter(cfg)
@@ -293,8 +298,8 @@ func (g *ExternalGuardrail) doCallOnce(ctx context.Context, text string, allowTo
 							return nil, retryErr
 						}
 						// A failed re-mint (for example HTTP 429) must keep the
-						// misconfigured/auth classification, so the reply and the
-						// log entry name the rejected key.
+						// misconfigured/auth classification so block mode refuses
+						// instead of failing open.
 						return nil, fmt.Errorf("%w: token refresh after HTTP %d failed: %v", guardrails.ErrMisconfigured, resp.StatusCode, retryErr)
 					}
 					return body, nil
@@ -409,25 +414,29 @@ func getFloatConfig(cfg map[string]interface{}, key string, defaultVal float64) 
 	return defaultVal
 }
 
-// warnScoreThreshold names a presidio check whose score_threshold is not a
-// number from 0 to 1. The check runs all the same: getFloatConfig reads a value
-// that is no number as the default, and no score reaches one above 1. The other
-// providers read no such setting.
-func warnScoreThreshold(name string, cfg map[string]interface{}) {
-	switch n := cfg["score_threshold"].(type) {
-	case nil:
-		return
-	case float64:
-		if n >= 0 && n <= 1 {
-			return
+// validateExternalThresholds rejects non-numeric, non-finite, or out-of-range
+// [0, 1] threshold settings in an external provider config so misconfigured
+// checks fail closed instead of silently bypassing or triggering on every call.
+func validateExternalThresholds(name string, cfg map[string]interface{}) error {
+	for _, key := range []string{"confidence_threshold", "score_threshold"} {
+		raw, present := cfg[key]
+		if !present || raw == nil {
+			continue
 		}
-	case int:
-		if n >= 0 && n <= 1 {
-			return
+		var val float64
+		switch n := raw.(type) {
+		case float64:
+			val = n
+		case int:
+			val = float64(n)
+		default:
+			return fmt.Errorf("external guardrail %q: %s must be a number in [0, 1]", name, key)
+		}
+		if math.IsNaN(val) || math.IsInf(val, 0) || val < 0 || val > 1 {
+			return fmt.Errorf("external guardrail %q: %s must be finite and in [0, 1]", name, key)
 		}
 	}
-	slog.Warn("guardrail score_threshold is not a number from 0 to 1: text is read as the default, and above 1 the check finds nothing",
-		"guardrail", name)
+	return nil
 }
 
 // boundExternalDetail normalizes ASCII control characters to spaces and caps

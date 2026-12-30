@@ -590,14 +590,10 @@ func (p *GuardrailPlugin) buildOrgSnapshot(orgID string, revision uint64, cfg *t
 		if p.engine != nil && p.engine.HasRule(name) {
 			continue
 		}
-		if math.IsNaN(check.ConfidenceThreshold) || math.IsInf(check.ConfidenceThreshold, 0) {
+		if math.IsNaN(check.ConfidenceThreshold) || math.IsInf(check.ConfidenceThreshold, 0) || check.ConfidenceThreshold < 0 || check.ConfidenceThreshold > 1 {
 			failed = append(failed, name)
 			snap.checks[name] = unbuiltOrgCheck{name: name}
 			continue
-		}
-		if check.ConfidenceThreshold < 0 || check.ConfidenceThreshold > 1 {
-			slog.Warn("guardrail threshold is outside 0 to 1: above 1 the check never triggers on its score, below 0 it always does",
-				"org_id", orgID, "guardrail", name, "threshold", check.ConfidenceThreshold)
 		}
 		g, err := p.buildOrgCheck(orgID, name, check)
 		if err != nil {

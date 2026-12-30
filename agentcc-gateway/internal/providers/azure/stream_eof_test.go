@@ -13,9 +13,7 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
-// A stream that its server closes in good order is complete, with or without a finish
-// reason and [DONE]. One that finished some of its choices and not the others is broken.
-func TestAzureStreamChatCompletionCleanEOFCompletes(t *testing.T) {
+func TestAzureStreamChatCompletionCleanEOFRequiresTerminalSignal(t *testing.T) {
 	cases := []struct {
 		name       string
 		body       string
@@ -23,25 +21,29 @@ func TestAzureStreamChatCompletionCleanEOFCompletes(t *testing.T) {
 		wantChunks int
 	}{
 		{
-			name:       "text_without_done_or_finish_reason",
+			name:       "truncated_without_done_or_finish_reason",
 			body:       "data: {\"id\":\"a1\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"hi\"}}]}\n\n",
+			wantErr:    true,
 			wantChunks: 1,
 		},
 		{
-			name:       "legacy_function_call_without_done_or_finish_reason",
+			name:       "truncated_in_a_legacy_function_call",
 			body:       "data: {\"id\":\"a1\",\"choices\":[{\"index\":0,\"delta\":{\"function_call\":{\"name\":\"f\",\"arguments\":\"{\"}}}]}\n\n",
+			wantErr:    true,
 			wantChunks: 1,
 		},
 		{
 			name: "finish_reason_without_done_succeeds",
 			body: "data: {\"id\":\"a1\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"hi\"}}]}\n\n" +
 				"data: {\"id\":\"a1\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n",
+			wantErr:    false,
 			wantChunks: 2,
 		},
 		{
 			name: "done_sentinel_succeeds",
 			body: "data: {\"id\":\"a1\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"hi\"}}]}\n\n" +
 				"data: [DONE]\n\n",
+			wantErr:    false,
 			wantChunks: 1,
 		},
 		{

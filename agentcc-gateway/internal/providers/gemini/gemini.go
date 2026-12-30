@@ -737,10 +737,9 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 			data, err := nextStreamData(scanner)
 			if err != nil {
 				// Its finish reason ends the stream below, so none has come. A stream
-				// that closes in good order is complete without one. One that ends
-				// before any chunk is the server's to judge.
+				// that ends before any chunk is the server's to judge.
 				if err == io.EOF && ctx.Err() == nil && sent {
-					slog.Info("gemini: upstream stream ended without a finish reason", "provider", p.id)
+					errs <- models.ErrStreamEnded("upstream stream ended before completing")
 				}
 				if err != io.EOF && ctx.Err() == nil {
 					if errors.Is(err, errStreamDataTooLarge) || errors.Is(err, bufio.ErrTooLong) {

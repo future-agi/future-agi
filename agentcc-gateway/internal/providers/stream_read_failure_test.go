@@ -54,8 +54,7 @@ func awsEvent(kind, payload string) string {
 
 // A finish_reason completes a streamed answer, also when its connection breaks before the
 // event that closes the stream. Without one, an answer that breaks off is an error, and so
-// is a stream that stays open until its time is over. Servers in OpenAI's format may close
-// their stream in good order without a finish_reason: that answer is whole.
+// is a stream that stays open until its time is over.
 func TestAFailedReadBreaksOnlyAnUnfinishedStream(t *testing.T) {
 	const chatText = `data: {"id":"c","choices":[{"index":0,"delta":{"content":"half"}}]}` + "\n\n"
 	const chatFinish = `data: {"id":"c","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}` + "\n\n"
@@ -109,9 +108,6 @@ func TestAFailedReadBreaksOnlyAnUnfinishedStream(t *testing.T) {
 			{"a close before the finish", false, closes, http.StatusBadGateway, "ended before completing"},
 			{"the caller leaves", false, leaves, 0, ""},
 		} {
-			if tc.end == closes && !tc.finished && (name == "openai" || name == "azure") {
-				tc.status, tc.message = 0, ""
-			}
 			t.Run(name+"/"+tc.name, func(t *testing.T) {
 				upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 					_, _ = io.Copy(io.Discard, r.Body)

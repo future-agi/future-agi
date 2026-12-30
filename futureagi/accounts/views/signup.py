@@ -2320,10 +2320,9 @@ def _delete_organization_user(
     if error:
         return error, []
 
-    # Lock and revoke the active gateway agent and grant keys owned by target
-    # before target.delete() clears AgentccAPIKey.user via SET_NULL, and report
-    # the keys target created in this organization in the response. The ordinary
-    # ones stay with the organization.
+    # Lock and revoke active AI Gateway keys owned by target before
+    # target.delete() clears AgentccAPIKey.user via SET_NULL, and report the
+    # keys target created in this organization in the response.
     created_gateway_keys = revoke_member_gateway_keys_in_atomic(
         None,
         target.pk,

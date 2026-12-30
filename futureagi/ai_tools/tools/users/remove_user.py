@@ -172,9 +172,8 @@ class RemoveUserTool(BaseTool):
                     target_user.organization_id is not None
                     and target_user.organization_id != org.id
                 )
-                # Every organization's gateway agent and grant keys go with an
-                # account that is turned off, else only those of this
-                # organization. Ordinary keys stay with their organization.
+                # Every organization's AI Gateway keys go with an account that
+                # is turned off, else only those created in this organization.
                 revoke_member_gateway_keys_in_atomic(
                     org if has_other_orgs else None,
                     target_user.id,

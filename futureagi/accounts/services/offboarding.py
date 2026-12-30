@@ -229,9 +229,9 @@ def _close_member_sockets(organization_id, user_id):
 def revoke_organization_credentials(
     user_id, organization_id, *, using="default", actor=None
 ):
-    """Revoke only this tenant's personal and service keys, the gateway keys of the
-    person's agents and deployment grants, and scoped sessions. Other gateway keys
-    the person created stay active."""
+    """Revoke this tenant's personal and service keys, the AI Gateway keys
+    created by the person in this organization (including agent and deployment
+    grant keys), and scoped sessions."""
     if organization_id is None:
         raise ValueError("Tenant revocation requires an organization")
     revoke_personal_keys(user_id, organization_id, using=using, actor=actor)

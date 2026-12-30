@@ -382,13 +382,8 @@ func (p *Provider) streamOnChat(ctx context.Context, place *place, req *models.C
 		}
 		return nil
 	}
-	// A stream that closes in good order is complete, also without any finish reason
-	// and [DONE]. One that finished some of its choices and not the others is not.
-	if ctx.Err() == nil && sawFinishReason && !end.Complete() {
+	if ctx.Err() == nil && (sawOutput || sawFinishReason) && !end.Complete() {
 		return models.ErrUpstreamProvider(http.StatusBadGateway, "upstream stream ended before completing")
-	}
-	if ctx.Err() == nil && sawOutput && !sawFinishReason {
-		slog.Info("upstream stream ended without a finish reason", "provider", p.id)
 	}
 	return nil
 }

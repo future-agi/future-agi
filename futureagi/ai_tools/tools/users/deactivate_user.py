@@ -132,9 +132,8 @@ class DeactivateUserTool(BaseTool):
                 has_other_orgs = OrganizationMembership.no_workspace_objects.filter(
                     user=target_user, is_active=True
                 ).exists()
-                # Every organization's gateway agent and grant keys go with an
-                # account that is turned off, else only those of this
-                # organization. Ordinary keys stay with their organization.
+                # Every organization's AI Gateway keys go with an account that
+                # is turned off, else only those created in this organization.
                 revoke_member_gateway_keys_in_atomic(
                     org if has_other_orgs else None,
                     target_user.id,

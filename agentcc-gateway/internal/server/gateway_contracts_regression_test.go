@@ -448,10 +448,7 @@ func TestGetCallerKeyIncludesOrgKeyBudgetsByNameAndPrefix(t *testing.T) {
 	})
 }
 
-// The guardrail policy header governs the config file's rules. On a gateway
-// without any, or with guardrails off, any value of it leaves the call as it
-// is, as in v1.68.
-func TestAnyGuardrailPolicyPassesWithoutStaticRules(t *testing.T) {
+func TestInvalidGuardrailPolicyRejectedWithoutActiveGuardrails(t *testing.T) {
 	newTestServer := func(t *testing.T, withEmptyGuardrailPlugin bool) (*Server, string, *atomic.Int32) {
 		t.Helper()
 		var upstreamCalls atomic.Int32
@@ -516,10 +513,17 @@ func TestAnyGuardrailPolicyPassesWithoutStaticRules(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			srv, rawKey, calls := newTestServer(t, tc.withEmptyPlugin)
 
+			// Warm cache with a valid request first to ensure invalid policy cannot hit cache either.
+			if w := callerAPIReq(t, srv, http.MethodPost, "/v1/chat/completions", rawKey, chatBody,
+				"X-Guardrail-Policy", "log-only"); w.Code != http.StatusOK {
+				t.Fatalf("valid X-Guardrail-Policy status = %d, want 200; body=%s", w.Code, w.Body.String())
+			}
+			callsBeforeBad := calls.Load()
+
 			for headerName, headerVal := range map[string]string{
-				"X-Guardrail-Policy":         "none",
-				"X-Agentcc-Guardrail-Policy": "policy-1,policy-2",
-				"X-Agentcc-Config":           `{"guardrail-policy":"none"}`,
+				"X-Guardrail-Policy":         "bogus-policy",
+				"X-Agentcc-Guardrail-Policy": "bogus-policy",
+				"X-Agentcc-Config":           `{"guardrail-policy":"bogus-policy"}`,
 			} {
 				req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", bytes.NewBufferString(chatBody))
 				req.Header.Set("Content-Type", "application/json")
@@ -527,12 +531,15 @@ func TestAnyGuardrailPolicyPassesWithoutStaticRules(t *testing.T) {
 				req.Header.Set(headerName, headerVal)
 				w := httptest.NewRecorder()
 				srv.httpServer.Handler.ServeHTTP(w, req)
-				if w.Code != http.StatusOK {
-					t.Fatalf("%s=%q status = %d, want 200; body=%s", headerName, headerVal, w.Code, w.Body.String())
+				if w.Code != http.StatusBadRequest {
+					t.Fatalf("%s=%q status = %d, want 400; body=%s", headerName, headerVal, w.Code, w.Body.String())
+				}
+				if !strings.Contains(w.Body.String(), "invalid_policy") || !strings.Contains(w.Body.String(), "invalid X-Guardrail-Policy value") {
+					t.Fatalf("%s=%q unexpected error body: %s", headerName, headerVal, w.Body.String())
 				}
 			}
-			if calls.Load() == 0 {
-				t.Fatal("the provider was not called")
+			if calls.Load() != callsBeforeBad {
+				t.Fatalf("upstream called %d extra times on invalid X-Guardrail-Policy", calls.Load()-callsBeforeBad)
 			}
 		})
 	}

@@ -966,16 +966,10 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 		//   clean closes stay void (502) rather than network-drop (provider_0).
 		// - OpenAI-compatible upstreams that emitted the finish_reason of every
 		//   choice without a trailing [DONE] sentinel still complete normally.
-		// - So do those that close in good order after their output and send neither
-		//   mark: a caller gets the whole text. Only the log says that a mark is missing.
-		// - An upstream that sent the finish_reason of one choice and not of another
-		//   does send that mark, so the other choice is cut short: this fails.
-		if ctx.Err() == nil && sawFinishReason && !end.Complete() {
+		// - Clean EOF without [DONE] while a choice has no finish_reason fails,
+		//   also when another choice has one.
+		if ctx.Err() == nil && (sawOutput || sawFinishReason) && !end.Complete() {
 			errs <- models.ErrUpstreamProvider(http.StatusBadGateway, "upstream stream ended before completing")
-			return
-		}
-		if ctx.Err() == nil && sawOutput && !sawFinishReason {
-			slog.Info("upstream stream ended without a finish reason", "provider", p.id)
 		}
 	}()
 

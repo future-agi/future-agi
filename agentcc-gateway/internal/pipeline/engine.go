@@ -2,6 +2,7 @@ package pipeline
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"runtime/debug"
 	"slices"
@@ -10,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/guardrails/policy"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/routing"
 )
@@ -29,9 +31,25 @@ type RequestCommit func(ctx context.Context, rc *models.RequestContext) *models.
 // it is, so it carries a fixed message.
 type ResponseCommit func(ctx context.Context, rc *models.RequestContext) *models.APIError
 
-// guardrailPriority matches GuardrailPlugin.Priority(): the plugins from here
-// on read the request's body.
-const guardrailPriority = 34
+// guardrailPolicyPriority matches GuardrailPlugin.Priority() so an invalid
+// X-Guardrail-Policy header is refused after auth/RBAC and before cache,
+// rate-limit, budget, or provider dispatch even when guardrails are disabled.
+const guardrailPolicyPriority = 34
+
+func validateGuardrailPolicyHeader(rc *models.RequestContext) *models.APIError {
+	reqPolicyStr := rc.Metadata["x-guardrail-policy"]
+	if reqPolicyStr == "" {
+		return nil
+	}
+	if _, valid := policy.ParseRequestPolicy(reqPolicyStr); !valid {
+		rc.Flags.GuardrailRefused = true
+		return models.ErrBadRequest(
+			"invalid_policy",
+			fmt.Sprintf("invalid X-Guardrail-Policy value: %q (valid: log-only, disabled, strict)", reqPolicyStr),
+		)
+	}
+	return nil
+}
 
 // Engine orchestrates the plugin pipeline.
 //
@@ -160,12 +178,25 @@ func (e *Engine) process(ctx context.Context, rc *models.RequestContext, provide
 	boundProvider := rc.Provider
 
 	// Pre-plugins (always sequential — order matters for security gates).
+	guardrailPolicyChecked := false
 	for i, p := range e.plugins {
+		if !guardrailPolicyChecked && p.Priority() > guardrailPolicyPriority {
+			guardrailPolicyChecked = true
+			if err := validateGuardrailPolicyHeader(rc); err != nil {
+				rc.Flags.ShortCircuited = true
+				rc.AddError(err)
+				e.RunPostPlugins(ctx, rc)
+				return err
+			}
+		}
 		// A caller let in after its time ran out gets the timeout below. A
 		// plugin from here on would refuse it for a body it cannot read in time.
 		// The observers still see the request: the trace starts its span here.
-		if p.Priority() >= guardrailPriority && ctx.Err() != nil && !isObserver(p) {
+		if p.Priority() >= guardrailPolicyPriority && ctx.Err() != nil && !isObserver(p) {
 			continue
+		}
+		if p.Name() == "guardrails" {
+			guardrailPolicyChecked = true
 		}
 		start := time.Now()
 		result := p.ProcessRequest(pluginCtx, rc)
@@ -271,6 +302,15 @@ func (e *Engine) process(ctx context.Context, rc *models.RequestContext, provide
 				return err
 			}
 			return nil
+		}
+	}
+
+	if !guardrailPolicyChecked {
+		if err := validateGuardrailPolicyHeader(rc); err != nil {
+			rc.Flags.ShortCircuited = true
+			rc.AddError(err)
+			e.RunPostPlugins(ctx, rc)
+			return err
 		}
 	}
 
