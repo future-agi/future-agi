@@ -8,7 +8,6 @@ from collections.abc import Sequence
 from django.db.models import Q
 
 from accounts.permissions import RefusesSupportSession
-
 from tfc.utils.base_viewset import workspace_read_allowed
 from tracer.models.project import Project
 
@@ -19,7 +18,6 @@ __all__ = [
     "resolve_requested_project_ids",
     "is_authorized_empty_feed_scope",
 ]
-
 
 
 class ErrorFeedLicenseRequired:
