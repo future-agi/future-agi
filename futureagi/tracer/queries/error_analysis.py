@@ -6,7 +6,7 @@ from typing import Any, cast
 
 import structlog
 from django.conf import settings
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.db.models import Count, Max, Min, Q, QuerySet
 from django.db.models.functions import TruncDate, TruncHour
 from django.utils import timezone
@@ -1230,44 +1230,64 @@ class TraceErrorAnalysisDB:
 
     # ============= TraceErrorAnalysisTask Methods =============
 
+    @staticmethod
+    def _task_row_for_project(project) -> TraceErrorAnalysisTask | None:
+        # Primary: a task created or restored by the previous request must
+        # be found, not created again or restored over.
+        return (
+            TraceErrorAnalysisTask.all_objects.using("default")
+            .filter(project=project)
+            .first()
+        )
+
+    @staticmethod
+    def _found_task(
+        task: TraceErrorAnalysisTask, default_sampling_rate: float
+    ) -> tuple[TraceErrorAnalysisTask, bool]:
+        """Return an existing task, restoring it first if it was soft-deleted."""
+        if not task.deleted:
+            return task, False
+        task.deleted = False
+        task.deleted_at = None
+        task.sampling_rate = default_sampling_rate
+        task.status = TraceErrorTaskStatus.WAITING
+        task.save(
+            update_fields=[
+                "deleted",
+                "deleted_at",
+                "sampling_rate",
+                "status",
+                "updated_at",
+            ]
+        )
+        return task, True
+
     def get_or_create_task_for_project(self, project, default_sampling_rate=0.01):
         """
         Get or create a TraceErrorAnalysisTask for a project
         """
         try:
-            # Primary: a task created or restored by the previous request
-            # must be found, not created again or restored over.
-            task = (
-                TraceErrorAnalysisTask.all_objects.using("default")
-                .filter(project=project)
-                .first()
-            )
+            task = self._task_row_for_project(project)
             if task:
-                if task.deleted:
-                    task.deleted = False
-                    task.deleted_at = None
-                    task.sampling_rate = default_sampling_rate
-                    task.status = TraceErrorTaskStatus.WAITING
-                    task.save(
-                        update_fields=[
-                            "deleted",
-                            "deleted_at",
-                            "sampling_rate",
-                            "status",
-                            "updated_at",
-                        ]
-                    )
-                    return task, True
-                return task, False
+                return self._found_task(task, default_sampling_rate)
 
-            return (
-                TraceErrorAnalysisTask.objects.create(
-                    project=project,
-                    sampling_rate=default_sampling_rate,
-                    status=TraceErrorTaskStatus.WAITING,
-                ),
-                True,
-            )
+            try:
+                # Own savepoint: a lost race must not break an outer transaction.
+                with transaction.atomic():
+                    return (
+                        TraceErrorAnalysisTask.objects.create(
+                            project=project,
+                            sampling_rate=default_sampling_rate,
+                            status=TraceErrorTaskStatus.WAITING,
+                        ),
+                        True,
+                    )
+            except IntegrityError:
+                # A concurrent request or the beat made the row first.
+                task = self._task_row_for_project(project)
+                if task is None:
+                    raise
+                return self._found_task(task, default_sampling_rate)
         except Exception as e:
             logger.exception(f"Error in get_or_create_task_for_project: {str(e)}")
             return None, False

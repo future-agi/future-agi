@@ -336,9 +336,9 @@ func (p *Provider) streamOnChat(ctx context.Context, place *place, req *models.C
 		var failure *models.APIError
 		var err error
 		answer.EventInTurn(ctx, len(data), func() {
-			if failure, evidence = streamErrorEnvelope([]byte(data), p.apiKey); failure == nil {
-				err = json.Unmarshal([]byte(data), &chunk)
-			}
+			chunk, failure, evidence, err = common.ChatEvent([]byte(data), func(data []byte) (*models.APIError, models.StreamChunk) {
+				return streamErrorEnvelope(data, p.apiKey)
+			})
 		})
 		if failure != nil {
 			if evidence.Usage != nil || evidence.ID != "" || evidence.Model != "" {

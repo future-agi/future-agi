@@ -73,7 +73,7 @@ BRANCH_ID_RE: Final = re.compile(r"[a-z][a-z0-9_]{0,39}")
 CONFIG_KEY_RE: Final = re.compile(r"[a-z][a-z0-9_]*")
 _NUMBER_RE: Final = re.compile(r"[+-]?(\d+(\.\d*)?|\.\d+)([eE][+-]?\d+)?")
 _INT_RE: Final = re.compile(r"[+-]?\d+")
-_MUSTACHE_VAR_RE: Final = re.compile(r"\{\{\s*([^{}]+?)\s*\}\}")
+_MUSTACHE_VAR_RE: Final = re.compile(r"\{\{([^{}]+)\}\}")
 _JINJA_TAG_RE: Final = re.compile(r"\{\{(.*?)\}\}|\{%(.*?)%\}", re.DOTALL)
 _JINJA_REF_RE: Final = re.compile(
     r"\b([A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*)"

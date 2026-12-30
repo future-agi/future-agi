@@ -467,6 +467,18 @@ Proof: `TestCloneOfAnAnswerEqualsTheCopyThroughJSON`,
 
 Proof: `TestTheViewOfAMessagesRequestIsMadeForItsReader`.
 
+### Reading a stream of a provider takes less processor time
+
+- The gateway decodes each event of a chat stream or a text completion stream from an
+  OpenAI-compatible provider or from Azure once. It reads an event again only when the event
+  names an error or cannot be read as a part of the answer.
+- The fields that the gateway does not know, the errors and the answer stay the same.
+
+**Who notices:** people who run a gateway. **What to do:** nothing.
+
+Proof: `TestAnEventIsReadAsWhenItsErrorWasReadFirst`, `TestAnEventWithoutAnErrorIsDecodedOnce`,
+`TestTheExtraFieldsAreThoseOfAMap`, `TestAChunkIsDecodedOnce`.
+
 ### An answer that is cut in the middle of a tool call reaches a Messages client
 
 - A Messages client (`/v1/messages`, not streamed) with a model of a provider in OpenAI's

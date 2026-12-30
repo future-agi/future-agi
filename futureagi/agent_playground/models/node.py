@@ -14,6 +14,7 @@ from agent_playground.models.choices import (
 )
 from agent_playground.models.graph_version import GraphVersion
 from agent_playground.models.node_template import NodeTemplate
+from agent_playground.utils.jsonschema import validate as validate_jsonschema
 from tfc.utils.base_model import BaseModel
 
 # Keywords whose dict value maps names to subschemas (keep the names).
@@ -75,7 +76,7 @@ def validate_config_schema(
     if partial:
         schema = _strip_required(schema)
     try:
-        jsonschema.validate(instance=config, schema=schema)
+        validate_jsonschema(config, schema)
     except jsonschema.ValidationError as e:
         raise ValidationError(f"Invalid config: {e.message}") from e
 
