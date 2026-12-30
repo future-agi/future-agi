@@ -11,10 +11,8 @@ import (
 	"testing"
 )
 
-// A stream that the provider marks as failed, or an Anthropic or Bedrock stream that
-// ends after output without its terminal event, is an error for the caller; a Gemini
-// or Cohere stream that the provider closes in good order without a finish reason is
-// an answer. On credits all of them cost what they used.
+// A stream that the provider broke off is an error for the caller. On credits it costs
+// what it cost when the gateway took it for an answer that had ended.
 func TestABrokenStreamCostsWhatItDid(t *testing.T) {
 	const (
 		cohereStart = "data: {\"type\":\"message-start\",\"id\":\"c1\"}\n\n"
@@ -42,17 +40,16 @@ func TestABrokenStreamCostsWhatItDid(t *testing.T) {
 		adapter      int
 		stream       string
 		small, large int64 // with an output limit of 64 and of 4096 tokens
-		fails        bool
 	}{
-		"Gemini, nothing told":           {3, fmt.Sprintf(gemini, ""), 656, 40976, false},
-		"Gemini, thoughts told":          {3, fmt.Sprintf(gemini, `,"usageMetadata":{"promptTokenCount":10,"thoughtsTokenCount":500,"totalTokenCount":510}`) + fmt.Sprintf(gemini, ""), 5303, 40976, false},
-		"Cohere, nothing told":           {4, cohere, 656, 40976, false},
-		"Cohere, ERROR and usage":        {4, cohere + withUsage, 5271, 5271, true},
-		"Cohere, no text and usage":      {4, cohereStart + withUsage, 5271, 5271, true},
-		"Anthropic, the input told":      {2, claude("data: %s\n\n"), 656, 40976, true},
-		"Bedrock, the input told":        {5, claude(""), 656, 40976, true},
-		"Bedrock converse, nothing told": {6, aws("messageStart", `{"role":"assistant"}`) + aws("contentBlockDelta", `{"contentBlockIndex":0,"delta":{"text":"hello"}}`), 656, 40976, true},
-		"Cohere, no text, nothing told":  {4, cohereStart + "data: {\"type\":\"message-end\",\"delta\":{\"finish_reason\":\"ERROR\"}}\n\n", 0, 0, true},
+		"Gemini, nothing told":           {3, fmt.Sprintf(gemini, ""), 656, 40976},
+		"Gemini, thoughts told":          {3, fmt.Sprintf(gemini, `,"usageMetadata":{"promptTokenCount":10,"thoughtsTokenCount":500,"totalTokenCount":510}`) + fmt.Sprintf(gemini, ""), 5303, 40976},
+		"Cohere, nothing told":           {4, cohere, 656, 40976},
+		"Cohere, ERROR and usage":        {4, cohere + withUsage, 5271, 5271},
+		"Cohere, no text and usage":      {4, cohereStart + withUsage, 5271, 5271},
+		"Anthropic, the input told":      {2, claude("data: %s\n\n"), 656, 40976},
+		"Bedrock, the input told":        {5, claude(""), 656, 40976},
+		"Bedrock converse, nothing told": {6, aws("messageStart", `{"role":"assistant"}`) + aws("contentBlockDelta", `{"contentBlockIndex":0,"delta":{"text":"hello"}}`), 656, 40976},
+		"Cohere, no text, nothing told":  {4, cohereStart + "data: {\"type\":\"message-end\",\"delta\":{\"finish_reason\":\"ERROR\"}}\n\n", 0, 0},
 	} {
 		for limit, want := range map[int]int64{64: tc.small, 4096: tc.large} {
 			for _, path := range managedSurfaces {
@@ -71,8 +68,8 @@ func TestABrokenStreamCostsWhatItDid(t *testing.T) {
 					g := upInt2Gateway(t, a, up.URL)
 					w := postAs(g.srv, managedOrgKey, path, fmt.Sprintf(`{"model":%q,"stream":true,"max_tokens":%d,"messages":[{"role":"user","content":"hi"}]}`, a.model, limit))
 					spent, held := settledAccount(t, g)
-					if spent != want || held != 0 || strings.Contains(w.Body.String(), `"error"`) != tc.fails {
-						t.Errorf("charged %d, held %d, want %d and an error: %t: %s", spent, held, want, tc.fails, w.Body.String())
+					if spent != want || held != 0 || !strings.Contains(w.Body.String(), `"error"`) {
+						t.Errorf("charged %d, held %d, want %d and an error: %s", spent, held, want, w.Body.String())
 					}
 				})
 			}

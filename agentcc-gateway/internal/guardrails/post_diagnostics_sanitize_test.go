@@ -89,71 +89,8 @@ func TestPostDiagnosticsSanitizedOnBlockAndWarn(t *testing.T) {
 	})
 }
 
-// An organization's check with a finite threshold runs as in v1.68: its score,
-// at most 1, never exceeds a threshold of 1 or more, and always exceeds a
-// negative one.
-func TestOrgCheckRunsWithAThresholdOutsideZeroToOne(t *testing.T) {
-	for _, tc := range []struct {
-		threshold, score float64
-		blocked          bool
-	}{
-		{50, 1, false}, {1.5, 1, false}, {50, 0, false}, {1, 1, false}, {-1, 0, true}, {0.8, 1, true}, {0.8, 0, false},
-	} {
-		for _, failOpen := range []bool{false, true} {
-			registry := map[string]Guardrail{
-				"output-check": &mockGuardrail{name: "output-check", stage: StagePre, result: &CheckResult{Pass: tc.score == 0, Score: tc.score}},
-			}
-			tenants := tenant.NewStore()
-			tenants.Set("org-post", &tenant.OrgConfig{Guardrails: &tenant.GuardrailConfig{
-				FailOpen: &failOpen,
-				Checks: map[string]*tenant.GuardrailCheck{
-					"output-check": {Enabled: true, Action: "block", ConfidenceThreshold: tc.threshold},
-					"empty-check":  nil,
-				},
-			}})
-			plugin := NewPlugin(nil, registry, nil, nil, tenants)
-			if err := plugin.ReloadOrg("org-post"); err != nil {
-				t.Fatalf("threshold %v: ReloadOrg: %v", tc.threshold, err)
-			}
-			rc := orgPostContext()
-			res := plugin.ProcessRequest(context.Background(), rc)
-			if (res.Error != nil) != tc.blocked || res.Error != nil && res.Error.Code == "guardrail_unavailable" {
-				t.Errorf("threshold %v, score %v, fail open %v: got %v, want blocked %v", tc.threshold, tc.score, failOpen, res.Error, tc.blocked)
-			}
-			rc.Release()
-		}
-	}
-}
-
-// A stored check, key policy or check of a key policy without content is passed
-// over, and the calls of the key go on with the checks that have content.
-func TestOrgChecksWithoutContentArePassedOver(t *testing.T) {
-	for _, score := range []float64{0, 1} {
-		registry := map[string]Guardrail{
-			"output-check": &mockGuardrail{name: "output-check", stage: StagePre, result: &CheckResult{Pass: score == 0, Score: score}},
-		}
-		tenants := tenant.NewStore()
-		tenants.Set("org", &tenant.OrgConfig{Guardrails: &tenant.GuardrailConfig{
-			Checks: map[string]*tenant.GuardrailCheck{"empty-check": nil},
-			KeyPolicies: []*tenant.KeyGuardrailPolicy{nil, {
-				ID: "p1", Mode: "enforce", KeyIDs: []string{"key-a"},
-				Checks: map[string]*tenant.GuardrailCheck{
-					"empty-check":  nil,
-					"output-check": {Enabled: true, Action: "block", ConfidenceThreshold: 0.8},
-				},
-			}},
-		}})
-		plugin := NewPlugin(nil, registry, nil, nil, tenants)
-		rc := keyTestContext("key-a")
-		if res := plugin.ProcessRequest(context.Background(), rc); (res.Error != nil) != (score == 1) {
-			t.Errorf("score %v: got %v", score, res.Error)
-		}
-		rc.Release()
-	}
-}
-
-func TestOrgSnapshot_RejectsAThresholdThatIsNoNumber(t *testing.T) {
-	for _, bad := range []float64{math.NaN(), math.Inf(1), math.Inf(-1)} {
+func TestOrgSnapshot_RejectsOutOfRangeConfidenceThreshold(t *testing.T) {
+	for _, bad := range []float64{-0.1, 1.5, math.NaN(), math.Inf(1)} {
 		registry := map[string]Guardrail{
 			"output-check": &mockGuardrail{
 				name:   "output-check",

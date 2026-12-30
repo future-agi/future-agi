@@ -667,11 +667,10 @@ func (h *Handlers) handleGenAIStream(ctx context.Context, w http.ResponseWriter,
 	events := streaming.NewEventReader(flushes.Before(stream))
 	// The error chunk the upstream sent in its stream, relayed as it came.
 	var sentErr *models.APIError
-	var began, sawTerminal bool
+	var sawTerminal bool
 	for {
 		ev, readErr := events.Next()
 		if !keepsAlive(ev) {
-			began = true
 			models.StreamStarted(ctx)
 		}
 		// The usage is counted before any read error: tokens a cut-off event
@@ -732,16 +731,10 @@ func (h *Handlers) handleGenAIStream(ctx context.Context, w http.ResponseWriter,
 			}
 		}
 		if readErr == io.EOF {
-			// A stream that closes in good order is complete, also without a finish
-			// reason, and as one JSON array in place of events. One that sent
-			// nothing is no answer.
-			if !began {
+			if !sawTerminal {
 				nativeReason = capbudget.NativeProviderDisconnected
 				fail(incompleteStreamError())
 				return
-			}
-			if !sawTerminal {
-				slog.Info("genai stream ended without a finish reason", "request_id", rc.RequestID, "provider", rc.Provider)
 			}
 			nativeReason = capbudget.NativeCompleted
 			finalize(false)
