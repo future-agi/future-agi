@@ -93,17 +93,17 @@ def _compose_config(*overlays: Path, **variables: str) -> dict[str, object]:
 def test_distributed_compose_leaves_the_mcp_secret_to_env_files() -> None:
     """``environment`` wins over ``env_file``: an empty default there would hide the
     secret that ``.env`` or an overlay's own ``env_file`` sets."""
-    services = _compose_config()["services"]
+    # The file itself: some Compose versions leave env_file out of `config`.
+    written = yaml.safe_load(_read(COMPOSE_FILE))["services"]
 
-    assert {
-        name
-        for name, service in services.items()
-        if "AGENTCC_MCP_DJANGO_SECRET" in service.get("environment", {})
-    } == set()
+    for services in (written, _compose_config()["services"]):
+        assert {
+            name
+            for name, service in services.items()
+            if "AGENTCC_MCP_DJANGO_SECRET" in service.get("environment", {})
+        } == set()
     for name in ("backend", "worker", "agentcc-gateway"):
-        assert [Path(entry["path"]).name for entry in services[name]["env_file"]] == [
-            ".env"
-        ]
+        assert [entry["path"] for entry in written[name]["env_file"]] == [".env"]
 
 
 @pytest.mark.parametrize("source", ["env", "overlay"])
@@ -140,7 +140,9 @@ def test_distributed_compose_passes_on_the_mcp_secret(
     )
     assert result.returncode == 0, result.stderr
     services = json.loads(result.stdout)["services"]
-    for name in ("backend", "agentcc-gateway"):
+    # The workers read .env too; the overlay names only the other two.
+    workers = ["worker"] if source == "env" else []
+    for name in ("backend", "agentcc-gateway", *workers):
         assert services[name]["environment"]["AGENTCC_MCP_DJANGO_SECRET"] == secret
 
 
