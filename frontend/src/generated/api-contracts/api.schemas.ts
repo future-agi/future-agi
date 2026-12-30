@@ -7129,6 +7129,11 @@ export interface ManagedCreditStatementApi {
   opening_balance: number;
   credits_by_kind: CreditsByKindApi;
   spend_by_model: SpendByModelApi[];
+  /** Platform usage debited from the credit wallet during the month. */
+  platform_usage_usd?: number;
+  platform_usage_count?: number;
+  /** Net amount of any other ledger entries (expiries, reversals, disputes). */
+  other_adjustments_usd?: number;
   /** opening_balance plus every entry of the month. */
   closing_balance: number;
 }
@@ -97466,6 +97471,10 @@ export interface UsageOverviewDimensionApi {
   usage_pct: number;
 }
 
+export type UsageOverviewResultApiBilledFamiliesItem = {
+  [key: string]: string;
+};
+
 export interface UsageOverviewResultApi {
   /** @minLength 1 */
   plan: string;
@@ -97475,11 +97484,23 @@ export interface UsageOverviewResultApi {
   /** @minLength 1 */
   period: string;
   /** @minLength 1 */
+  period_end?: string;
+  is_multi_month_range?: boolean;
+  months_in_range?: number;
+  /** @minLength 1 */
   billing_period_start: string;
   /** @minLength 1 */
   billing_period_end: string;
+  is_annual_prepaid?: boolean;
+  prepaid_minimum_usd?: number;
+  prepaid_minimum_covered_usd?: number;
   total_estimated_cost: number;
   total_with_platform: number;
+  free_tier_savings_usd?: number;
+  billed_families?: UsageOverviewResultApiBilledFamiliesItem[];
+  billed_families_total?: number;
+  active_billed_families?: number;
+  is_billing_admin?: boolean;
   dimensions: UsageOverviewDimensionApi[];
   pending_cancel: boolean;
   /** @minLength 1 */
@@ -97526,6 +97547,7 @@ export interface UsageWorkspaceBreakdownResultApi {
   period: string;
   /** @minLength 1 */
   period_end: string;
+  is_partial?: boolean;
   workspaces: UsageWorkspaceBreakdownItemApi[];
 }
 
