@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: aventuro
+version: 1.0.0
+name: Aventuro
+description: Find travel places (sights, museums, parks, beaches) and read place cards. Read-only, no auth.
+vendor:
+  name: Aventuro
+  domains:
+  - aventuro.io
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://mcp.aventuro.io/
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://mcp.aventuro.io/
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

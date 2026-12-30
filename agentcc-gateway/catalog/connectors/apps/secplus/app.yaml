@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: secplus
+version: 1.0.0
+name: Security+ exam prep by Certocrates
+description: 'Security+ exam prep: practice questions with a Socratic tutor that runs in your chat.'
+vendor:
+  name: Security+ exam prep by Certocrates
+  domains:
+  - certocrates.com
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://certocrates.com/secplus
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://certocrates.com/secplus
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

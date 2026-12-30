@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: dedicatedmac
+version: 1.0.0
+name: DedicatedMac
+description: Compare dedicated Mac mini rental plans, check live stock and create a checkout link.
+vendor:
+  name: DedicatedMac
+  domains:
+  - dedicatedmac.io
+eeCategory: data
+group: other
+categories:
+- finance
+- data
+tags:
+- finance
+- payments
+docsUrl: https://dedicatedmac.io/docs/mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://dedicatedmac.io/docs/mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

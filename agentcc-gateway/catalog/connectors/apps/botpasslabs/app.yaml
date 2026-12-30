@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: botpasslabs
+version: 1.0.0
+name: Botpass Labs
+description: Official information and actions of Botpass Labs (botpasslabs.com)
+vendor:
+  name: Botpass Labs
+  domains:
+  - botpass.io
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://botpasslabs.com
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://botpasslabs.com
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

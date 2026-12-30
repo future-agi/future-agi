@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: rankcycle-seo
+version: 1.0.0
+name: RankCycle
+description: 'AI SEO from your Search Console data: find pages losing clicks, fix them, measure every change.'
+vendor:
+  name: RankCycle
+  domains:
+  - rankcycle.ai
+eeCategory: data
+group: other
+categories:
+- sales
+- marketing
+tags:
+- crm
+- sales
+docsUrl: https://rankcycle.ai
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://rankcycle.ai
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

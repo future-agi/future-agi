@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: birthday-rarity
+version: 1.0.0
+name: Canopy Birthday Rarity
+description: How rare a birth chart was over 2,000 years, a birthday's U.S. rank, and search of canopyastro.com.
+vendor:
+  name: Canopy Birthday Rarity
+  domains:
+  - canopyastro.com
+eeCategory: research
+group: other
+categories:
+- research
+- search
+tags:
+- search
+- research
+docsUrl: https://canopyastro.com/birthday-rarity.html
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://canopyastro.com/birthday-rarity.html
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

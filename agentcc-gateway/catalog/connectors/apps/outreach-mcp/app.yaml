@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: outreach-mcp
+version: 1.0.0
+name: 'GetSales: Outreach MCP Server'
+description: 'Drive a GetSales workspace: tables, people, companies, enrichment, workflows, inbox, tasks, signals.'
+vendor:
+  name: 'GetSales: Outreach MCP Server'
+  domains:
+  - getsales.io
+eeCategory: data
+group: other
+categories:
+- sales
+- marketing
+tags:
+- crm
+- sales
+docsUrl: https://getsales.io/mcp/
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://getsales.io/mcp/
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

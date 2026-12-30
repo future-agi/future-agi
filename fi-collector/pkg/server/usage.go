@@ -62,6 +62,9 @@ type pendingUsage struct {
 	// items written to trajectory_items (commitRecords: no content),
 	// recorded once the request is settled.
 	items []trajectory.Item
+	// reservation holds the request's bytes against the org's byte allowance
+	// until this usage is counted, or is nil.
+	reservation *auth.IngestReservation
 }
 
 // billingKeyFor is the request's org-scoped usage event key, or "" for a
@@ -151,6 +154,7 @@ func (s *Server) buildPendingUsage(ctx context.Context, traces ptrace.Traces, re
 		dedupKey:    dedupKey,
 		report:      report,
 		acceptedAt:  time.Now().UTC(),
+		reservation: heldIngestReservation(ctx),
 	}
 }
 
@@ -247,6 +251,8 @@ func (s *Server) emitRequestUsage(ctx context.Context, traces ptrace.Traces, rep
 		s.emitUsageWithReport(ctx, traces, report)
 		return
 	}
+	// The rows are accepted: u's reservation is settled with its usage.
+	handOffIngestReservation(ctx)
 	if u.kind == usageRequestTime {
 		s.emitIngestion(u, nil)
 	}
@@ -262,13 +268,14 @@ func (s *Server) emitIngestion(u *pendingUsage, claim *auth.BilledClaim) {
 	if u.traceKey != "" && s.paysForTracesAndSpans(u.orgID) {
 		trace, spans := *u, *u
 		trace.spanCount, trace.rawBytes, trace.dedupKey, trace.traceKey = 0, 0, u.traceKey, ""
+		trace.reservation = nil // the spans' event carries the bytes
 		spans.traceCount, spans.traceKey = 0, ""
 		s.emitIngestion(&spans, claim)
 		s.emitIngestion(&trace, nil)
 		return
 	}
 	if we, ok := s.usage.(WorkspaceUsageEmitter); ok {
-		owner := auth.UsageOwner{OrgID: u.orgID, WorkspaceID: u.workspaceID}
+		owner := auth.UsageOwner{OrgID: u.orgID, WorkspaceID: u.workspaceID, Reservation: u.reservation}
 		if claim != nil {
 			we.EmitIngestionClaimedFor(owner, u.traceCount, u.spanCount, u.rawBytes, u.dedupKey, claim)
 			return
@@ -304,6 +311,7 @@ func (s *Server) emitUsageWithReport(ctx context.Context, traces ptrace.Traces, 
 	if u == nil {
 		return
 	}
+	handOffIngestReservation(ctx)
 	s.emitIngestion(u, s.devPathClaim(traces, u.dedupKey))
 }
 
@@ -415,7 +423,7 @@ func (s *Server) checkIngestBytes(ctx context.Context, traces ptrace.Traces) (au
 		return auth.CheckResult{Allowed: true}, true
 	}
 	if bm, ok := s.metering.(IngestBytesMeter); ok {
-		check := bm.CheckIngestBytes(ctx, result.OrgID, payloadBytes)
+		check := s.admitIngestBytes(ctx, bm, result.OrgID, payloadBytes)
 		if !check.Allowed {
 			return check, false
 		}

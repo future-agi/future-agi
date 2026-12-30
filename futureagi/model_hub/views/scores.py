@@ -201,6 +201,103 @@ def _check_explicit_queue_item_access(queue_item, user) -> None:
         )
 
 
+def _check_review_lock(queue_item, annotator, *, may_start: bool) -> None:
+    """Refuse a change of ``annotator``'s answers while the item is under review.
+
+    Open rework for them lifts the lock. With ``may_start``, so does having no
+    answer yet on an item that others answered: they can still add theirs.
+    """
+    from model_hub.views.annotation_queues import (
+        _has_open_rework_for_user,
+        _scores_for_queue_item,
+    )
+
+    if (
+        not queue_item.queue.requires_review
+        or queue_item.review_status != "pending_review"
+        or _has_open_rework_for_user(queue_item, annotator)
+    ):
+        return
+    if may_start:
+        item_scores = _scores_for_queue_item(queue_item)
+        if (
+            item_scores.exists()
+            and not item_scores.filter(annotator=annotator).exists()
+        ):
+            return
+    raise QueueItemAccessError(
+        status.HTTP_400_BAD_REQUEST,
+        "This item is waiting for review. It can be edited after a "
+        "reviewer requests changes.",
+    )
+
+
+def _check_item_assignment(queue_item, *users) -> None:
+    """Refuse the item unless its assignment admits one of ``users``.
+
+    A default queue takes answers from everybody who can open the source.
+    """
+    from model_hub.views.annotation_queues import _manual_assignment_denial_reason
+
+    queue = queue_item.queue
+    if queue.is_default:
+        return
+    reason = None
+    for user in users:
+        reason = _manual_assignment_denial_reason(queue, queue_item, user)
+        if not reason:
+            return
+    if reason:
+        raise QueueItemAccessError(status.HTTP_403_FORBIDDEN, reason)
+
+
+def _check_new_answers(queue_item, user, *, takes_back: bool = False) -> None:
+    """The review and assignment rules of ``annotations/submit`` for a POST.
+
+    ``takes_back`` is a save that only clears answers. As with DELETE, that is
+    open during a review, and the item goes back to work.
+    """
+    if not takes_back:
+        _check_review_lock(queue_item, user, may_start=True)
+    _check_item_assignment(queue_item, user)
+
+
+def _check_score_edit(score: Score, user) -> None:
+    """The rules of ``annotations/submit`` for a PUT or PATCH of one score.
+
+    An organization admin can edit another person's score. The item's review
+    and rework are then those of the score's annotator, and the assignment may
+    admit either of the two.
+    """
+    from model_hub.views.annotation_queues import _targeted_rework_denies_user
+
+    queue_item = score.queue_item
+    if queue_item is None:
+        return
+    annotator = score.annotator
+    is_own = score.annotator_id == user.pk
+    if not queue_item.queue.is_default:
+        _check_explicit_queue_item_access(queue_item, user)
+        if not is_own and _targeted_rework_denies_user(queue_item, annotator):
+            raise QueueItemAccessError(
+                status.HTTP_403_FORBIDDEN,
+                "This item was sent back to a different annotator.",
+            )
+    _check_review_lock(queue_item, annotator, may_start=False)
+    if is_own or annotator is None:
+        _check_item_assignment(queue_item, user)
+    else:
+        _check_item_assignment(queue_item, annotator, user)
+
+
+def _is_changed_answer(own_values: list[Any], value: Any) -> bool:
+    """Whether ``value`` differs from the current one (see _own_values)."""
+    if not own_values:
+        return True
+    current = own_values[0]
+    return bool(current != value) or type(current) is not type(value)
+
+
 def _resolve_queue_item(queue_item_id, source_type, source_obj, organization, user):
     """Return a ``QueueItem`` to attribute a score to.
 
@@ -210,10 +307,16 @@ def _resolve_queue_item(queue_item_id, source_type, source_obj, organization, us
     """
     if queue_item_id:
         try:
-            queue_item = QueueItem.objects.select_related("queue").get(
-                pk=queue_item_id,
-                organization=organization,
-                deleted=False,
+            # Held until the save is done, so that a review that starts or ends
+            # meanwhile waits. Only the item, not the queue joined to it.
+            queue_item = (
+                QueueItem.objects.select_related("queue")
+                .select_for_update(of=("self",), no_key=True)
+                .get(
+                    pk=queue_item_id,
+                    organization=organization,
+                    deleted=False,
+                )
             )
         except QueueItem.DoesNotExist:
             # An item that an answer made goes with that answer. Whoever gives
@@ -264,11 +367,11 @@ def _resolve_and_hold_queue_item(
         queue_item = _resolve_queue_item(
             queue_item_id, source_type, source_obj, organization, user
         )
-        if (
-            queue_item is None
-            or not queue_item.queue.is_default
-            or hold_queue_item(queue_item.pk)
-        ):
+        if queue_item is None or not queue_item.queue.is_default:
+            return queue_item
+        if hold_queue_item(queue_item.pk):
+            # It was read before it was held.
+            queue_item.refresh_from_db(fields=["status", "review_status"])
             return queue_item
 
 
@@ -548,6 +651,44 @@ def _settle_queue_item(queue_item_id):
         item.reviewed_at = None
         update_fields += ["review_status", "reviewed_by", "reviewed_at"]
     item.save(update_fields=update_fields)
+
+
+def _reopen_approved_item(queue_item) -> None:
+    """Take back an approval once an answer it covered has changed.
+
+    The item goes to the reviewers again if it still has all its answers, as
+    when an annotator completes it. Else it is work to do, as after a DELETE.
+    """
+    from model_hub.views.annotation_queues import (
+        _item_has_required_label_coverage,
+        _scores_for_queue_item,
+    )
+
+    if queue_item.review_status != "approved":
+        return
+    queue = queue_item.queue
+    annotators = (
+        _scores_for_queue_item(queue_item).values("annotator").distinct().count()
+    )
+    required = max(int(queue.annotations_required or 1), 1)
+    has_coverage = _item_has_required_label_coverage(queue_item)
+    is_answered = annotators >= required and has_coverage
+    if queue.requires_review or not is_answered:
+        queue_item.status = QueueItemStatus.IN_PROGRESS.value
+    queue_item.review_status = (
+        "pending_review" if queue.requires_review and is_answered else None
+    )
+    queue_item.reviewed_by = None
+    queue_item.reviewed_at = None
+    queue_item.save(
+        update_fields=[
+            "status",
+            "review_status",
+            "reviewed_by",
+            "reviewed_at",
+            "updated_at",
+        ]
+    )
 
 
 def _auto_create_queue_items_for_default_queues(
@@ -1042,6 +1183,8 @@ class ScoreViewSet(viewsets.ModelViewSet):
                     request.organization,
                     request.user,
                 )
+                if queue_item is not None:
+                    _check_new_answers(queue_item, request.user)
             except DefaultQueueArchived:
                 return self._gm.bad_request(DEFAULT_QUEUE_ARCHIVED_MESSAGE)
             except QueueItemAccessError as exc:
@@ -1124,6 +1267,8 @@ class ScoreViewSet(viewsets.ModelViewSet):
                     ),
                 },
             )
+            if _is_changed_answer(own_values, data["value"]):
+                _reopen_approved_item(queue_item)
 
             # Run queue side-effects AFTER the transaction commits — see
             # https://docs.djangoproject.com/en/5.1/topics/db/transactions/#django.db.transaction.on_commit
@@ -1162,6 +1307,8 @@ class ScoreViewSet(viewsets.ModelViewSet):
     @action(detail=False, methods=["post"], url_path="bulk")
     def bulk_create(self, request):
         """Create multiple scores on a single source (e.g. from inline annotator)."""
+        from model_hub.views.annotation_queues import _annotation_value_is_blank
+
         data = request.validated_data
 
         source_type = data["source_type"]
@@ -1248,6 +1395,16 @@ class ScoreViewSet(viewsets.ModelViewSet):
                     request.organization,
                     request.user,
                 )
+                if queue_item is not None:
+                    _check_new_answers(
+                        queue_item,
+                        request.user,
+                        takes_back=span_notes is None
+                        and all(
+                            _annotation_value_is_blank(score_data["value"])
+                            for score_data in data["scores"]
+                        ),
+                    )
             except DefaultQueueArchived:
                 return self._gm.bad_request(DEFAULT_QUEUE_ARCHIVED_MESSAGE)
             except QueueItemAccessError as exc:
@@ -1285,11 +1442,10 @@ class ScoreViewSet(viewsets.ModelViewSet):
                     queue_item, active_label_ids, project_id=tracer_project_id
                 )
 
-            from model_hub.views.annotation_queues import _annotation_value_is_blank
-
             written_label_ids: list[uuid.UUID] = []
             failed_reasons: dict[str, str] = {}
             cleared_any = False
+            changed_any = False
             for score_data in data["scores"]:
                 label_id = score_data["label_id"]
                 value = score_data["value"]
@@ -1361,6 +1517,10 @@ class ScoreViewSet(viewsets.ModelViewSet):
                 )
                 created_scores.append(score)
                 written_label_ids.append(label.pk)
+                changed_any = changed_any or _is_changed_answer(own_values, value)
+
+            if changed_any:
+                _reopen_approved_item(queue_item)
 
             # span_notes is None when the field was omitted from the request.
             # For call annotations, labels save on the trace while item notes
@@ -1529,14 +1689,18 @@ class ScoreViewSet(viewsets.ModelViewSet):
                 return self._gm.bad_request(
                     "You do not have permission to update this score."
                 )
+            try:
+                _check_score_edit(score, request.user)
+            except QueueItemAccessError as exc:
+                return self._gm.custom_error_response(exc.status_code, exc.message)
+            is_changed = False
             if "value" in request.validated_data:
-                value_error = _single_score_value_error(
-                    score.label,
-                    request.validated_data["value"],
-                    _own_values((score.value, score.value_history)),
-                )
+                value = request.validated_data["value"]
+                own_values = _own_values((score.value, score.value_history))
+                value_error = _single_score_value_error(score.label, value, own_values)
                 if value_error:
                     return self._gm.bad_request(value_error)
+                is_changed = _is_changed_answer(own_values, value)
 
             update_fields = []
             for field_name in ("value", "notes", "score_source"):
@@ -1544,6 +1708,8 @@ class ScoreViewSet(viewsets.ModelViewSet):
                     setattr(score, field_name, request.validated_data[field_name])
                     update_fields.append(field_name)
             score.save(update_fields=[*update_fields, "updated_at"])
+            if is_changed and score.queue_item is not None:
+                _reopen_approved_item(score.queue_item)
         gate = ScoreRecordingGate.for_request(request)
         return Response(gate.serve_score(score, ScoreSerializer(score).data))
 

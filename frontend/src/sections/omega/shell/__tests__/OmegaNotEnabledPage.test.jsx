@@ -154,13 +154,13 @@ describe("console off page", () => {
     expect(details).toHaveTextContent(/restart the frontend/i);
   });
 
-  it("tells admins the automatic path needs only a page reload, not a restart", () => {
+  it("tells admins the automatic path needs neither a reload nor a restart", () => {
     renderPage({ standalone: true });
     fireEvent.click(screen.getByRole("button", { name: "For admins" }));
     const details = screen.getByTestId("feature-off-admin-details");
     const [, automatic, explicit] = details.querySelectorAll("p");
     expect(automatic).toHaveTextContent(
-      "Left empty, the frontend turns them on by itself when the agent gateway answers its health check. It asks once per page load, so reload the page after the gateway answers. No restart is needed.",
+      "Left empty, the frontend turns them on by itself when the agent gateway answers its health check. While this page is open it asks again every 30 seconds, and opens when the gateway answers. No restart is needed.",
     );
     expect(explicit).toHaveTextContent(
       "To turn them on without asking, set VITE_OMEGA_CONSOLE=1 in the frontend's runtime config. Then restart the frontend.",

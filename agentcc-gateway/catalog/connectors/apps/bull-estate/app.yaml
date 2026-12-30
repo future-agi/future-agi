@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: bull-estate
+version: 1.0.0
+name: Bull Estate
+description: 'Real-estate video studio: floor plans and listing photos to 3D models, staging and narrated tours.'
+vendor:
+  name: Bull Estate
+  domains:
+  - bullestate.co
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://bullestate.co
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://bullestate.co
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

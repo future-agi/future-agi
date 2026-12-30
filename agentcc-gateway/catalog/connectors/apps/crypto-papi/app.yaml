@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: crypto-papi
+version: 1.0.0
+name: Crypto Papi
+description: Live and historical crypto prices since 2011 in 170+ fiat currencies, at central-bank rates.
+vendor:
+  name: Crypto Papi
+  domains:
+  - cryptopapi.dev
+eeCategory: data
+group: other
+categories:
+- finance
+- data
+tags:
+- finance
+- payments
+docsUrl: https://cryptopapi.dev/en/mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://cryptopapi.dev/en/mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

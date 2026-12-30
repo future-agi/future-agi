@@ -32,6 +32,7 @@ const MODEL = 'gpt-4o';
 const V1_THRESHOLD = 0.5;
 const V2_THRESHOLD = 0.6;
 const OWN_PERCENT = 80;
+const CHOICE_SCORES = { Yes: 1, No: 0 };
 
 interface Created { result: { id: string } }
 interface VersionRow { id: string; version_number: number; is_default: boolean }
@@ -40,6 +41,7 @@ interface SelectedEval { id: string; name: string; required: boolean; pass_thres
 interface EnvironmentDetail { overview: { name: string }; evaluations: { selected: SelectedEval[] } }
 interface StoredConfig {
   required: string | null; pass_threshold: string | null; version_pin: string | null; pinned_version_id: string | null;
+  scores: Record<string, number> | null; earlier_judge_scores: Record<string, number> | null;
 }
 
 test(
@@ -53,7 +55,7 @@ test(
         'A person opens the settings of an evaluation that is required, has its own pass threshold and is pinned to an earlier version, and saves them. It is still required, still passes at the same score, and opens again on the same version. Not claimed: changing a setting in the same save, choosing Default version, and the other pages that share this editor.',
       steps: [
         'seed a built environment (lib/simulate-seed.ts, seedHarnessEnvironment)',
-        'through the API, create an agent evaluation with threshold 0.5 (V1), change its threshold to 0.6 (V2, the default), add it to the environment pinned to V1, and make it required with a threshold of its own, 0.8',
+        'through the API, create an agent evaluation with threshold 0.5 (V1), change its threshold to 0.6 (V2, the default), add it to the environment pinned to V1, and make it required with a threshold of its own, 0.8; its run_config also holds the choice scores an earlier decision model judge left',
         'sign in through the sign-in page',
         'reach the environment by clicks: Environments in the sidebar, a search for the seeded name, its row, then its Evaluations tab',
         'choose Edit on the evaluation, then Update Evaluation',
@@ -62,6 +64,7 @@ test(
       backendChecks: [
         'before and after the save the environment detail lists exactly the minted evaluation under evaluations.selected, required, with pass_threshold 0.8',
         'after the save simulate_eval_config.config holds required true, pass_threshold 0.8, version_pin v1 and the id of V1',
+        'the save moves the choice scores out of run_config, where they would win over later edits of the scores',
       ],
       browserChecks: [
         'after the save the evaluation\'s Required switch is still on and its threshold still reads "pass ≥ 80%"',
@@ -87,7 +90,7 @@ test(
       mode: 'quick',
       output_type: 'deterministic',
       pass_threshold: V1_THRESHOLD,
-      choice_scores: { Yes: 1, No: 0 },
+      choice_scores: CHOICE_SCORES,
       model: MODEL,
       instructions: 'Answer Yes when {{summary}} says the refund was issued.',
       check_internet: false,
@@ -111,6 +114,9 @@ test(
           version_pin: 'v1',
           run_config: {
             model: MODEL, agent_mode: 'quick', check_internet: false, version_pin: 'v1', pinned_version_id: pinnedId,
+            // A decision model judge keeps its scores here (serializeEvalConfig.js getDecisionRunConfigOverrides); the
+            // editor sends them back beside run_config for any other judge.
+            choice_scores: CHOICE_SCORES,
           },
         },
       }],
@@ -168,10 +174,12 @@ test(
     expect(after.evaluations.selected).toEqual(kept);
     const stored = await probe.pg<StoredConfig>(
       `SELECT config ->> 'required' AS required, config ->> 'pass_threshold' AS pass_threshold,
-              config ->> 'version_pin' AS version_pin, config -> 'run_config' ->> 'pinned_version_id' AS pinned_version_id
+              config ->> 'version_pin' AS version_pin, config -> 'run_config' ->> 'pinned_version_id' AS pinned_version_id,
+              config -> 'choice_scores' AS scores, config -> 'run_config' -> 'choice_scores' AS earlier_judge_scores
          FROM simulate_eval_config WHERE id = $1 AND deleted = false`, [configId]);
     expect(stored).toEqual([{
       required: 'true', pass_threshold: String(OWN_PERCENT / 100), version_pin: 'v1', pinned_version_id: pinnedId,
+      scores: CHOICE_SCORES, earlier_judge_scores: null,
     }]);
 
     await test.step('open the settings again on the pinned version', async () => {

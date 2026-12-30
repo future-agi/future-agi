@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: adlab
+version: 1.0.0
+name: AdLab
+description: Track paid traffic and run campaigns, routing, postbacks and optimization rules in AdLab.
+vendor:
+  name: AdLab
+  domains:
+  - adlab.ai
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://adlab.ai/ai-assistants
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://adlab.ai/ai-assistants
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

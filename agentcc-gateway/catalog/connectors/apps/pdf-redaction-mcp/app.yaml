@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: pdf-redaction-mcp
+version: 1.0.0
+name: PDF Redaction MCP
+description: MCP server for detecting and redacting PII (Personally Identifiable Information) in PDF documents.
+vendor:
+  name: PDF Redaction MCP
+  domains:
+  - pdf-redaction.com
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://pdf-redaction.com
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://pdf-redaction.com
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

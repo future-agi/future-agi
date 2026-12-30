@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: app-21st
+version: 1.0.0
+name: 21st
+description: 'Give your agent taste: find real UI with its code, show options, check UI, make product videos.'
+vendor:
+  name: 21st
+  domains:
+  - 21st.dev
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://21st.dev/mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://21st.dev/mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

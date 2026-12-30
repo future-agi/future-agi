@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: seo
+version: 1.0.0
+name: Bunzy SEO
+description: 'SEO autopilot for your blog: SEO articles, Google Search Console results and keyword research.'
+vendor:
+  name: Bunzy SEO
+  domains:
+  - bunzy.io
+eeCategory: data
+group: other
+categories:
+- sales
+- marketing
+tags:
+- crm
+- sales
+docsUrl: https://bunzy.io/docs/mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://bunzy.io/docs/mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

@@ -103,8 +103,8 @@ def _per_million_tokens(usd_per_million: str, dimension: str) -> Decimal:
 
 def _mock_dimension_unit_usd(dimension: str, *, org_id: str | None = None, config=None):
     rates = {
-        "sandbox_vcpu_hours": Decimal("0.048"),
-        "sandbox_ram_gib_hours": Decimal("0.015"),
+        "sandbox_vcpu_hours": Decimal("0.030"),
+        "sandbox_ram_gib_hours": Decimal("0.008"),
         "rl_environment_model_usd": Decimal("1.00"),
     }
     if dimension in ("text_sim_tokens", "simulate_text_tokens"):
@@ -182,13 +182,13 @@ def test_rl_sandbox_and_episode_settlement_write_reconciled_ledger_entries(monke
         "sandbox_ram_gib_seconds",
         "text_sim_tokens",
     }
-    # 2 vCPU * 120s = 240 vCPU-s = 240/3600 * $0.048 = $0.0032 = 3,200 micros
-    assert by_dim["sandbox_vcpu_seconds"].amount_micros == -3_200
+    # 2 vCPU * 120s = 240 vCPU-s = 240/3600 * $0.030 = $0.0020 = 2,000 micros
+    assert by_dim["sandbox_vcpu_seconds"].amount_micros == -2_000
     assert by_dim["sandbox_vcpu_seconds"].product == "sandboxes"
     assert by_dim["sandbox_vcpu_seconds"].source_kind == "rl_session"
     assert by_dim["sandbox_vcpu_seconds"].source_ref == str(session.id)
-    # 4 GiB * 120s = 480 GiB-s = 480/3600 * $0.015 = $0.0020 = 2,000 micros
-    assert by_dim["sandbox_ram_gib_seconds"].amount_micros == -2_000
+    # 4 GiB * 120s = 480 GiB-s = 480/3600 * $0.008 = $0.001067 = 1,067 micros
+    assert by_dim["sandbox_ram_gib_seconds"].amount_micros == -1_067
     assert by_dim["sandbox_ram_gib_seconds"].product == "sandboxes"
     # 50,000 tokens / 1,000,000 * $2.00 = $0.10 = 100,000 micros
     assert by_dim["text_sim_tokens"].amount_micros == -100_000
@@ -226,9 +226,9 @@ def test_rl_sandbox_and_episode_settlement_write_reconciled_ledger_entries(monke
     )
     assert charges.sandbox_entry_count == 2
     assert charges.model_entry_count == 1
-    assert charges.sandbox_credits == Decimal("0.0052")
+    assert charges.sandbox_credits == Decimal("0.003067")
     assert charges.model_credits == Decimal("0.1000")
-    assert charges.total_credits == Decimal("0.1052")
+    assert charges.total_credits == Decimal("0.103067")
 
     balance_after = Decimal(
         managed_credits.ledger_balance(org).balance_micros
@@ -237,14 +237,14 @@ def test_rl_sandbox_and_episode_settlement_write_reconciled_ledger_entries(monke
         balance_before,
         balance_after,
         active_sec=Decimal("120"),
-        sandbox_rate_per_sec=Decimal("0.00004333"),
+        sandbox_rate_per_sec=Decimal("0.00002556"),
         session_id=str(session.id),
         session_charges=charges,
         require_ledger_entries=True,
     )
     assert delta_check.passed is True
-    assert delta_check.observed_delta == "0.1052"
-    assert delta_check.expected_delta == "0.1052"
+    assert delta_check.observed_delta == "0.103067"
+    assert delta_check.expected_delta == "0.103067"
 
 
 @pytest.mark.django_db
@@ -601,7 +601,7 @@ def test_ac3_documented_fixture_ledger_path_passes_and_legacy_org_is_explained(
         before_snap.balance_credits,
         after_snap.balance_credits,
         active_sec=Decimal("60"),
-        sandbox_rate_per_sec=Decimal("0.00004333"),
+        sandbox_rate_per_sec=Decimal("0.00002556"),
         session_id=str(session.id),
         session_charges=charges,
         require_ledger_entries=True,

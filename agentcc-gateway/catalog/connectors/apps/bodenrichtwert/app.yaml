@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: bodenrichtwert
+version: 1.0.0
+name: bodenrichtwert.ai — Amtliche Bodenrichtwerte
+description: Official German land values (Bodenrichtwerte) for any German address — OAuth-secured MCP server.
+vendor:
+  name: bodenrichtwert.ai — Amtliche Bodenrichtwerte
+  domains:
+  - bodenrichtwert.ai
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://bodenrichtwert.ai
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://bodenrichtwert.ai
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

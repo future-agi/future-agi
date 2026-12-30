@@ -4459,6 +4459,108 @@ export interface ConnectorConnectionScopeResponseApi {
   result: ConnectorConnectionScopeResultApi;
 }
 
+export interface ConnectorManagedAppIconApi {
+  light?: string;
+  dark?: string;
+  color?: string;
+}
+
+export interface ConnectorManagedAppApi {
+  /** @minLength 1 */
+  id: string;
+  /** @minLength 1 */
+  name: string;
+  vendor: string;
+  icon_url: string;
+  description: string;
+  icon?: ConnectorManagedAppIconApi;
+}
+
+export type ConnectorManagedPageResultApiPosture =
+  (typeof ConnectorManagedPageResultApiPosture)[keyof typeof ConnectorManagedPageResultApiPosture];
+
+export const ConnectorManagedPageResultApiPosture = {
+  platform_key: "platform_key",
+  platform_oauth: "platform_oauth",
+  dcr: "dcr",
+  no_auth: "no_auth",
+  org_oauth: "org_oauth",
+  api_key: "api_key",
+} as const;
+
+export interface ConnectorManagedEndpointApi {
+  /** @minLength 1 */
+  url: string;
+  /** @minLength 1 */
+  slug: string;
+  virtual_server_id: string;
+  client_oauth_enabled: boolean;
+}
+
+export type ConnectorManagedConnectionApiState =
+  (typeof ConnectorManagedConnectionApiState)[keyof typeof ConnectorManagedConnectionApiState];
+
+export const ConnectorManagedConnectionApiState = {
+  connected: "connected",
+  needs_sign_in: "needs_sign_in",
+  not_synced: "not_synced",
+  disabled: "disabled",
+} as const;
+
+export type ConnectorManagedConnectionApiScope =
+  (typeof ConnectorManagedConnectionApiScope)[keyof typeof ConnectorManagedConnectionApiScope];
+
+export const ConnectorManagedConnectionApiScope = {
+  personal: "personal",
+  workspace: "workspace",
+} as const;
+
+export interface ConnectorManagedConnectionApi {
+  state: ConnectorManagedConnectionApiState;
+  scope: ConnectorManagedConnectionApiScope;
+  /** @minLength 1 */
+  account_label?: string;
+  /** @minLength 1 */
+  connected_at?: string;
+  can_reconnect: boolean;
+  can_disconnect: boolean;
+}
+
+export type ConnectorManagedToolApiAccess =
+  (typeof ConnectorManagedToolApiAccess)[keyof typeof ConnectorManagedToolApiAccess];
+
+export const ConnectorManagedToolApiAccess = {
+  allow: "allow",
+  ask: "ask",
+  deny: "deny",
+} as const;
+
+export interface ConnectorManagedToolApi {
+  /** @minLength 1 */
+  name: string;
+  title: string;
+  description: string;
+  access: ConnectorManagedToolApiAccess;
+}
+
+export interface ConnectorManagedPageResultApi {
+  app: ConnectorManagedAppApi;
+  posture: ConnectorManagedPageResultApiPosture;
+  /** @minLength 1 */
+  server_id: string;
+  provider_id: string;
+  endpoint: ConnectorManagedEndpointApi;
+  connection: ConnectorManagedConnectionApi;
+  requested_scopes: string[];
+  tools: ConnectorManagedToolApi[];
+  gateway_synced: boolean;
+}
+
+export interface ConnectorManagedPageResponseApi {
+  status: boolean;
+  result: ConnectorManagedPageResultApi;
+}
+
 export type MCPOAuthConfigurationApiMode =
   (typeof MCPOAuthConfigurationApiMode)[keyof typeof MCPOAuthConfigurationApiMode];
 
@@ -4608,6 +4710,110 @@ export interface ConnectorPartValuesResultApi {
 export interface ConnectorPartValuesResponseApi {
   status: boolean;
   result: ConnectorPartValuesResultApi;
+}
+
+export type ConnectorQuickConnectRequestApiScope =
+  (typeof ConnectorQuickConnectRequestApiScope)[keyof typeof ConnectorQuickConnectRequestApiScope];
+
+export const ConnectorQuickConnectRequestApiScope = {
+  personal: "personal",
+  workspace: "workspace",
+} as const;
+
+export type ConnectorQuickConnectRequestApiUrlVariables = {
+  [key: string]: string;
+};
+
+export interface ConnectorQuickConnectRequestApi {
+  /** @maxLength 64 */
+  provider_id?: string;
+  scope?: ConnectorQuickConnectRequestApiScope;
+  url_variables?: ConnectorQuickConnectRequestApiUrlVariables;
+  /** @maxLength 512 */
+  return_to?: string;
+}
+
+export type ConnectorQuickConnectResultApiStatus =
+  (typeof ConnectorQuickConnectResultApiStatus)[keyof typeof ConnectorQuickConnectResultApiStatus];
+
+export const ConnectorQuickConnectResultApiStatus = {
+  connected: "connected",
+  redirect: "redirect",
+  requires_input: "requires_input",
+} as const;
+
+export type ConnectorQuickConnectResultApiMode =
+  (typeof ConnectorQuickConnectResultApiMode)[keyof typeof ConnectorQuickConnectResultApiMode];
+
+export const ConnectorQuickConnectResultApiMode = {
+  instant: "instant",
+  no_auth: "no_auth",
+  oauth_dcr: "oauth_dcr",
+  oauth_platform: "oauth_platform",
+  api_key: "api_key",
+  own_oauth_app: "own_oauth_app",
+  url_variables: "url_variables",
+} as const;
+
+export type ConnectorQuickConnectResultApiScope =
+  (typeof ConnectorQuickConnectResultApiScope)[keyof typeof ConnectorQuickConnectResultApiScope];
+
+export const ConnectorQuickConnectResultApiScope = {
+  personal: "personal",
+  workspace: "workspace",
+} as const;
+
+export type ConnectorQuickConnectFieldApiType =
+  (typeof ConnectorQuickConnectFieldApiType)[keyof typeof ConnectorQuickConnectFieldApiType];
+
+export const ConnectorQuickConnectFieldApiType = {
+  secret: "secret",
+  text: "text",
+} as const;
+
+export interface ConnectorQuickConnectFieldApi {
+  /** @minLength 1 */
+  name: string;
+  /** @minLength 1 */
+  label: string;
+  type: ConnectorQuickConnectFieldApiType;
+  required: boolean;
+  help?: string;
+  help_url?: string;
+  default?: string;
+  pattern?: string;
+}
+
+export interface ConnectorQuickConnectResultApi {
+  status: ConnectorQuickConnectResultApiStatus;
+  mode: ConnectorQuickConnectResultApiMode;
+  /** @minLength 1 */
+  app_id: string;
+  provider_id?: string;
+  /** @minLength 1 */
+  server_id?: string;
+  scope?: ConnectorQuickConnectResultApiScope;
+  tools_count?: number;
+  mcp_url?: string;
+  virtual_server_id?: string;
+  already_connected?: boolean;
+  /** @minLength 1 */
+  authorize_url?: string;
+  expires_in?: number;
+  mcp_enabled?: boolean;
+  mcp_turned_on?: boolean;
+  gateway_synced?: boolean;
+  gateway_warning?: string;
+  reason?: string;
+  message?: string;
+  fields?: ConnectorQuickConnectFieldApi[];
+  redirect_uri?: string;
+  client_group?: string;
+}
+
+export interface ConnectorQuickConnectResponseApi {
+  status: boolean;
+  result: ConnectorQuickConnectResultApi;
 }
 
 export type ConnectorCatalogListResponseApiResultsItem = {
@@ -6923,6 +7129,11 @@ export interface ManagedCreditStatementApi {
   opening_balance: number;
   credits_by_kind: CreditsByKindApi;
   spend_by_model: SpendByModelApi[];
+  /** Platform usage debited from the credit wallet during the month. */
+  platform_usage_usd?: number;
+  platform_usage_count?: number;
+  /** Net amount of any other ledger entries (expiries, reversals, disputes). */
+  other_adjustments_usd?: number;
   /** opening_balance plus every entry of the month. */
   closing_balance: number;
 }
@@ -17279,6 +17490,16 @@ export interface TraceFiltersApi {
   conditions?: TraceConditionApi[];
 }
 
+export type SourceApiWindow =
+  (typeof SourceApiWindow)[keyof typeof SourceApiWindow];
+
+export const SourceApiWindow = {
+  "24h": "24h",
+  "7d": "7d",
+  "14d": "14d",
+  "30d": "30d",
+} as const;
+
 export type SourceApiColumnMap = { [key: string]: string };
 
 export interface SourceApi {
@@ -17311,6 +17532,7 @@ export interface SourceApi {
   column_map?: SourceApiColumnMap;
   project_version?: string;
   filters?: TraceFiltersApi;
+  window?: SourceApiWindow;
 }
 
 export interface NewTargetApi {
@@ -17437,6 +17659,8 @@ export interface DatasetImportPreviewItemApi {
   session_id?: string;
   /** @minLength 1 */
   trace_id?: string;
+  source_session_ids?: string[];
+  source_trace_ids?: string[];
 }
 
 export interface DatasetImportUnmatchedItemsApi {
@@ -71869,6 +72093,74 @@ export interface BulkAnnotationResponseApi {
   result: BulkAnnotationResponseResultApi;
 }
 
+export type BulkExportStatusApiRowType =
+  (typeof BulkExportStatusApiRowType)[keyof typeof BulkExportStatusApiRowType];
+
+export const BulkExportStatusApiRowType = {
+  traces: "traces",
+  spans: "spans",
+  sessions: "sessions",
+} as const;
+
+export type BulkExportStatusApiFormat =
+  (typeof BulkExportStatusApiFormat)[keyof typeof BulkExportStatusApiFormat];
+
+export const BulkExportStatusApiFormat = {
+  csv: "csv",
+  parquet: "parquet",
+} as const;
+
+export type BulkExportStatusApiCompression =
+  (typeof BulkExportStatusApiCompression)[keyof typeof BulkExportStatusApiCompression];
+
+export const BulkExportStatusApiCompression = {
+  none: "none",
+  gzip: "gzip",
+} as const;
+
+export type BulkExportStatusApiStatus =
+  (typeof BulkExportStatusApiStatus)[keyof typeof BulkExportStatusApiStatus];
+
+export const BulkExportStatusApiStatus = {
+  queued: "queued",
+  running: "running",
+  completed: "completed",
+  failed: "failed",
+} as const;
+
+export type BulkExportStatusApiFields = { [key: string]: unknown };
+
+export interface BulkExportStatusApi {
+  readonly id?: string;
+  readonly project_id?: string;
+  readonly row_type?: BulkExportStatusApiRowType;
+  readonly format?: BulkExportStatusApiFormat;
+  readonly fields?: BulkExportStatusApiFields;
+  readonly compression?: BulkExportStatusApiCompression;
+  readonly status?: BulkExportStatusApiStatus;
+  readonly row_count?: number;
+  /** @minLength 1 */
+  readonly error?: string;
+  readonly created_at?: string;
+  readonly updated_at?: string;
+  readonly started_at?: string;
+  readonly finished_at?: string;
+  /** @minLength 1 */
+  readonly download_url?: string;
+}
+
+export interface BulkExportColumnApi {
+  /** @minLength 1 */
+  id: string;
+  /** @minLength 1 */
+  name: string;
+}
+
+export interface BulkExportListResponseApi {
+  jobs?: BulkExportStatusApi[];
+  fields?: BulkExportColumnApi[];
+}
+
 export type BulkExportCreateApiCompression =
   (typeof BulkExportCreateApiCompression)[keyof typeof BulkExportCreateApiCompression];
 
@@ -71904,62 +72196,6 @@ export interface BulkExportCreateApi {
   row_type: BulkExportCreateApiRowType;
   filters?: BulkExportCreateApiFilters;
   format?: BulkExportCreateApiFormat;
-}
-
-export type BulkExportStatusApiRowType =
-  (typeof BulkExportStatusApiRowType)[keyof typeof BulkExportStatusApiRowType];
-
-export const BulkExportStatusApiRowType = {
-  traces: "traces",
-  spans: "spans",
-  sessions: "sessions",
-} as const;
-
-export type BulkExportStatusApiFormat =
-  (typeof BulkExportStatusApiFormat)[keyof typeof BulkExportStatusApiFormat];
-
-export const BulkExportStatusApiFormat = {
-  csv: "csv",
-  parquet: "parquet",
-} as const;
-
-export type BulkExportStatusApiFields = { [key: string]: unknown };
-
-export type BulkExportStatusApiCompression =
-  (typeof BulkExportStatusApiCompression)[keyof typeof BulkExportStatusApiCompression];
-
-export const BulkExportStatusApiCompression = {
-  none: "none",
-  gzip: "gzip",
-} as const;
-
-export type BulkExportStatusApiStatus =
-  (typeof BulkExportStatusApiStatus)[keyof typeof BulkExportStatusApiStatus];
-
-export const BulkExportStatusApiStatus = {
-  queued: "queued",
-  running: "running",
-  completed: "completed",
-  failed: "failed",
-} as const;
-
-export interface BulkExportStatusApi {
-  readonly id?: string;
-  readonly project_id?: string;
-  readonly row_type?: BulkExportStatusApiRowType;
-  readonly format?: BulkExportStatusApiFormat;
-  readonly fields?: BulkExportStatusApiFields;
-  readonly compression?: BulkExportStatusApiCompression;
-  readonly status?: BulkExportStatusApiStatus;
-  readonly row_count?: number;
-  /** @minLength 1 */
-  readonly error?: string;
-  readonly created_at?: string;
-  readonly updated_at?: string;
-  readonly started_at?: string;
-  readonly finished_at?: string;
-  /** @minLength 1 */
-  readonly download_url?: string;
 }
 
 export type FetchGraphResponseApiResultMetricStatistic =
@@ -73068,6 +73304,7 @@ export interface DashboardQuerySeriesPointApi {
 export interface DashboardQuerySeriesApi {
   name: string;
   data: DashboardQuerySeriesPointApi[];
+  aggregate_value?: number;
 }
 
 export type DerivedMetricInputApiSource =
@@ -73671,6 +73908,16 @@ export type DatasetSourcePreviewApiFiltersItem = {
   filter_config: DatasetSourcePreviewApiFiltersItemFilterConfig;
 };
 
+export type DatasetSourcePreviewApiWindow =
+  (typeof DatasetSourcePreviewApiWindow)[keyof typeof DatasetSourcePreviewApiWindow];
+
+export const DatasetSourcePreviewApiWindow = {
+  "24h": "24h",
+  "7d": "7d",
+  "14d": "14d",
+  "30d": "30d",
+} as const;
+
 export interface DatasetSourcePreviewApi {
   project: string;
   source_kind: DatasetSourcePreviewApiSourceKind;
@@ -73685,6 +73932,7 @@ export interface DatasetSourcePreviewApi {
   span_ids?: string[];
   /** @maxItems 200 */
   session_ids?: string[];
+  window?: DatasetSourcePreviewApiWindow;
 }
 
 export interface DatasetSourceItemApi {
@@ -85795,6 +86043,10 @@ export interface TraceDetailResultApi {
   summary: TraceDetailResultApiSummary;
   cost_coverage?: CostCoverageApi;
   capture_coverage?: CaptureCoverageApi;
+  /** True when the trace has more spans than this response can hold. observation_spans then holds its first 1,000 spans in order of time, and summary, graph and scores cover only those. Left out when every span is here. */
+  spans_truncated?: boolean;
+  /** How many spans the trace has. Sent only with spans_truncated; the span list filtered by the trace ID returns all of them. */
+  trace_span_count?: number;
   graph: TraceDetailResultApiGraph;
   issues?: TraceErrorFeedIssueApi[];
   /** @minLength 1 */
@@ -97223,6 +97475,10 @@ export interface UsageOverviewDimensionApi {
   usage_pct: number;
 }
 
+export type UsageOverviewResultApiBilledFamiliesItem = {
+  [key: string]: string;
+};
+
 export interface UsageOverviewResultApi {
   /** @minLength 1 */
   plan: string;
@@ -97232,11 +97488,23 @@ export interface UsageOverviewResultApi {
   /** @minLength 1 */
   period: string;
   /** @minLength 1 */
+  period_end?: string;
+  is_multi_month_range?: boolean;
+  months_in_range?: number;
+  /** @minLength 1 */
   billing_period_start: string;
   /** @minLength 1 */
   billing_period_end: string;
+  is_annual_prepaid?: boolean;
+  prepaid_minimum_usd?: number;
+  prepaid_minimum_covered_usd?: number;
   total_estimated_cost: number;
   total_with_platform: number;
+  free_tier_savings_usd?: number;
+  billed_families?: UsageOverviewResultApiBilledFamiliesItem[];
+  billed_families_total?: number;
+  active_billed_families?: number;
+  is_billing_admin?: boolean;
   dimensions: UsageOverviewDimensionApi[];
   pending_cancel: boolean;
   /** @minLength 1 */
@@ -97283,6 +97551,7 @@ export interface UsageWorkspaceBreakdownResultApi {
   period: string;
   /** @minLength 1 */
   period_end: string;
+  is_partial?: boolean;
   workspaces: UsageWorkspaceBreakdownItemApi[];
 }
 
@@ -99193,6 +99462,16 @@ export type AgentccConnectorsCatalogListParams = {
    */
   tier?: string;
   auth_mode?: AgentccConnectorsCatalogListAuthMode;
+  auth?: AgentccConnectorsCatalogListAuth;
+  one_click?: AgentccConnectorsCatalogListOneClick;
+  instant?: AgentccConnectorsCatalogListInstant;
+  /**
+   * @minLength 1
+   * @pattern ^[a-z][a-z0-9_-]{0,47}$
+   */
+  intent?: string;
+  has_triggers?: AgentccConnectorsCatalogListHasTriggers;
+  sort?: AgentccConnectorsCatalogListSort;
   connected?: AgentccConnectorsCatalogListConnected;
   /**
    * @minimum 1
@@ -99213,6 +99492,52 @@ export const AgentccConnectorsCatalogListAuthMode = {
   api_key: "api_key",
   managed: "managed",
   no_auth: "no_auth",
+} as const;
+
+export type AgentccConnectorsCatalogListAuth =
+  (typeof AgentccConnectorsCatalogListAuth)[keyof typeof AgentccConnectorsCatalogListAuth];
+
+export const AgentccConnectorsCatalogListAuth = {
+  oauth: "oauth",
+  instant: "instant",
+  no_auth: "no_auth",
+  api_key: "api_key",
+  managed: "managed",
+} as const;
+
+export type AgentccConnectorsCatalogListOneClick =
+  (typeof AgentccConnectorsCatalogListOneClick)[keyof typeof AgentccConnectorsCatalogListOneClick];
+
+export const AgentccConnectorsCatalogListOneClick = {
+  true: "true",
+  false: "false",
+} as const;
+
+export type AgentccConnectorsCatalogListInstant =
+  (typeof AgentccConnectorsCatalogListInstant)[keyof typeof AgentccConnectorsCatalogListInstant];
+
+export const AgentccConnectorsCatalogListInstant = {
+  true: "true",
+  false: "false",
+} as const;
+
+export type AgentccConnectorsCatalogListHasTriggers =
+  (typeof AgentccConnectorsCatalogListHasTriggers)[keyof typeof AgentccConnectorsCatalogListHasTriggers];
+
+export const AgentccConnectorsCatalogListHasTriggers = {
+  true: "true",
+  false: "false",
+} as const;
+
+export type AgentccConnectorsCatalogListSort =
+  (typeof AgentccConnectorsCatalogListSort)[keyof typeof AgentccConnectorsCatalogListSort];
+
+export const AgentccConnectorsCatalogListSort = {
+  popular: "popular",
+  recommended: "recommended",
+  most_tools: "most_tools",
+  alpha: "alpha",
+  a_z: "a_z",
 } as const;
 
 export type AgentccConnectorsCatalogListConnected =
@@ -104758,6 +105083,8 @@ export type OmegaHubV1ReviewPublishersUnsuspendCreateBody = {
   note: string;
   /** Bring back the entries that this suspension removed, as they were */
   restoreEntries?: boolean;
+  /** The removedBySuspension of the page that was decided on. Refused with 409 when it has changed */
+  shownEntries?: string[];
 };
 
 export type OmegaHubV1ReviewPublishersUnverifyCreateBody = {
@@ -112666,7 +112993,7 @@ export type UsageLedgerV1InvoicesListParams = {
    */
   limit?: number;
   /**
-   * Invoice kinds, comma-separated.
+   * Invoice kinds, comma-separated. usage: a renewal that bills usage, also when the fee for the next period is on the same invoice, or one with nothing to bill. plan: a purchase, a change or a renewal that bills only fees. one_off: an invoice outside a subscription. topup and legacy are not given at present.
    */
   kind?: UsageLedgerV1InvoicesListKindItem[];
   /**

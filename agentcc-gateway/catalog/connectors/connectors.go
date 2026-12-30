@@ -55,24 +55,38 @@ func readExternalBundle(explicitPath string, defaults []string) ([]byte, error) 
 	return nil, fmt.Errorf("connector catalog bundle not found at %s (set %s): %w", strings.Join(defaults, ", "), envConnectorCatalogFile, lastErr)
 }
 
-// BundleJSON is dist/catalog.json as built (decompressed from the gzipped catalog bundle).
-var BundleJSON = mustGunzip(loadBundleJSONGzip())
+// bundleGzip is dist/catalog.json.gz, read once when the process starts and
+// kept packed: whatever needs the bundle later unpacks these same bytes, also
+// when the file they came from has changed since. bundleSize is its size
+// unpacked.
+var bundleGzip, bundleSize = mustCheckGzip(loadBundleJSONGzip())
 
-// Capture the build-embedded bytes before any external caller can mutate the
-// legacy exported slice. Admission and revision evidence use this same copy.
-var embeddedCatalogJSON = string(BundleJSON)
-
-func mustGunzip(gz []byte) []byte {
+// mustCheckGzip reads gz to its end and keeps nothing of it, so a damaged
+// archive stops the start and not the request that first unpacks it.
+func mustCheckGzip(gz []byte) ([]byte, int64) {
+	var size int64
 	r, err := gzip.NewReader(bytes.NewReader(gz))
+	if err == nil {
+		size, err = io.Copy(io.Discard, r)
+	}
 	if err != nil {
 		panic("connectors: invalid embedded dist/catalog.json.gz: " + err.Error())
 	}
-	defer r.Close()
-	out, err := io.ReadAll(r)
+	return gz, size
+}
+
+// BundleJSON unpacks the bundle that the process started with. Unpacked it is
+// many times the size of bundleGzip, so a caller takes what it needs and lets it go.
+func BundleJSON() []byte {
+	data := make([]byte, bundleSize)
+	r, err := gzip.NewReader(bytes.NewReader(bundleGzip))
+	if err == nil {
+		_, err = io.ReadFull(r, data)
+	}
 	if err != nil {
 		panic("connectors: failed decompressing embedded dist/catalog.json.gz: " + err.Error())
 	}
-	return out
+	return data
 }
 
 // Catalog is a loaded connector catalog and where it came from.
@@ -82,18 +96,19 @@ type Catalog struct {
 	// Source names it in logs: the embedded bundle's version and sha256, or
 	// the operator's directory.
 	Source string
-	// Set only by Embedded after validation of the exact embedded bytes.
+	// Set only by LoadSealed after validation of the exact embedded bytes.
 	runtimeSnapshot *runtimeSnapshot
 }
 
-// Embedded decodes the embedded bundle and checks its records, once.
+// Embedded decodes the embedded bundle and checks its records, once. Its
+// catalog holds the records and none of the bundle's bytes (see LoadSealed).
 var Embedded = sync.OnceValues(func() (*Catalog, error) {
-	return embeddedFrom([]byte(embeddedCatalogJSON))
+	return embeddedFrom(BundleJSON())
 })
 
 // embeddedFrom is the admission of the embedded bundle's bytes: decoded,
-// checked as the catalog's own records are, refused if it holds a test-only
-// record, and captured as the runtime snapshot.
+// checked as the catalog's own records are, and refused if it holds no
+// provider or a test-only record.
 func embeddedFrom(data []byte) (*Catalog, error) {
 	b, err := bundle.Decode(data)
 	if err != nil {
@@ -103,14 +118,13 @@ func embeddedFrom(data []byte) (*Catalog, error) {
 	if err != nil {
 		return nil, fmt.Errorf("the embedded connector catalog (dist/catalog.json): %w", err)
 	}
+	if len(b.Providers) == 0 {
+		return nil, errors.New("the embedded connector catalog (dist/catalog.json) holds no provider")
+	}
 	if err := checkNoTestOnly(cat); err != nil {
 		return nil, fmt.Errorf("the embedded connector catalog (dist/catalog.json): %w", err)
 	}
-	snapshot, err := captureRuntimeSnapshot(cat, data)
-	if err != nil {
-		return nil, err
-	}
-	return &Catalog{Records: cat, Source: "embedded bundle " + b.Version + " (sha256 " + b.SHA256 + ")", runtimeSnapshot: snapshot}, nil
+	return &Catalog{Records: cat, Source: "embedded bundle " + b.Version + " (sha256 " + b.SHA256 + ")"}, nil
 }
 
 // LoadDir reads an operator's catalog directory (the catalog/connectors
@@ -157,4 +171,22 @@ func Load(dir string) (*Catalog, error) {
 		return LoadDir(dir)
 	}
 	return Embedded()
+}
+
+// LoadSealed is Load for a process that attests the bytes it serves
+// (RuntimeSnapshot): the embedded bundle's catalog also keeps every provider
+// record as the bundle states it. A directory is never sealed.
+func LoadSealed(dir string) (*Catalog, error) {
+	if dir != "" {
+		return LoadDir(dir)
+	}
+	data := BundleJSON()
+	cat, err := embeddedFrom(data)
+	if err != nil {
+		return nil, err
+	}
+	if cat.runtimeSnapshot, err = captureRuntimeSnapshot(cat.Records, data); err != nil {
+		return nil, err
+	}
+	return cat, nil
 }

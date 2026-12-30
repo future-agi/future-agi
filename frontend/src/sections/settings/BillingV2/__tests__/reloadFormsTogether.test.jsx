@@ -2,7 +2,14 @@ import React from "react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, render, screen, waitFor, within } from "src/utils/test-utils";
+import {
+  act,
+  cleanup,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "src/utils/test-utils";
 
 import AutoReloadSettingsCard from "../AutoReloadSettingsCard";
 import AutoReloadForm from "../gateway-credits/AutoReloadForm";
@@ -21,6 +28,7 @@ const NEW_SERVER = {
   saves: 0,
   summaryWait: 0,
   earlier: false,
+  idle: null,
 };
 const FIRST = { id: "pm_unit_4242", brand: "visa", last4: "4242" };
 const SECOND = { id: "pm_unit_5555", brand: "visa", last4: "5555" };
@@ -50,7 +58,7 @@ const reload = () => ({
   next_payment_method: state.default,
   next_daily_count_cap: 3,
   next_daily_amount_cap_usd: null,
-  idle_reason: null,
+  idle_reason: server.idle,
   last_failure_reason:
     server.enabled && !server.gone ? null : server.reason,
 });
@@ -281,6 +289,60 @@ describe("the two forms of automatic reload on one page", () => {
       expect(form().queryByText(/set up earlier is still on/)).toBeNull(),
     );
     expect(card().queryByText("Enabled")).toBeNull();
+  });
+
+  // The credits form opened alone: nothing has read the reload before it.
+  const openTheFormAlone = () => {
+    cleanup();
+    client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={client}>
+        <AutoReloadForm summary={summary()} canBuy />
+      </QueryClientProvider>,
+    );
+  };
+
+  it("ends no earlier reload before it could say that one is on", async () => {
+    const user = userEvent.setup();
+    Object.assign(server, { earlier: true, wait: 300 });
+    openTheFormAlone();
+    await user.click(form().getByRole("button", { name: "Save" }));
+    expect(form().getByRole("alert")).toHaveTextContent(/^Checking whether/);
+    expect(server.saves).toBe(0);
+    expect(server.earlier).toBe(true);
+
+    expect(await form().findByText(/set up earlier is still on/)).toBeVisible();
+    expect(form().queryByText(/^Checking whether/)).toBeNull();
+    await user.click(form().getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(server.saves).toBe(1));
+  });
+
+  it("says that an earlier reload may be on when nobody could tell", async () => {
+    const user = userEvent.setup();
+    Object.assign(server, { earlier: true, fails: true });
+    openTheFormAlone();
+    expect(
+      await form().findByText(/could not be checked.*saving this form ends it/i),
+    ).toBeVisible();
+    // The alert can still be changed then.
+    await user.click(form().getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(server.saves).toBe(1));
+  });
+
+  it("says in both forms that the limit for today is used", async () => {
+    Object.assign(server, {
+      enabled: true,
+      card: FIRST,
+      idle: "daily_limit_reached",
+    });
+    await act(() => client.invalidateQueries());
+    await waitFor(() =>
+      expect(
+        screen.getAllByText(/adds nothing because the limit for today is used/),
+      ).toHaveLength(2),
+    );
   });
 
   it("shows in the credits form what was turned off on the card", async () => {

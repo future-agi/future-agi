@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/future-agi/future-agi/fi-collector/pkg/chwriter"
 	"github.com/future-agi/future-agi/fi-collector/pkg/curatedwriter"
@@ -74,6 +75,8 @@ func TestDrainDropsSpansAndCuratedTracesForDeletedTraces(t *testing.T) {
 	if err != nil {
 		t.Fatalf("chwriter.New: %v", err)
 	}
+	now := time.Date(2026, 12, 29, 12, 0, 0, 0, time.UTC)
+	writer.SetClock(func() time.Time { return now })
 
 	const projID = "11111111-1111-1111-1111-111111111111"
 	lookup := &stubDeletedTraceLookup{
@@ -92,7 +95,11 @@ func TestDrainDropsSpansAndCuratedTracesForDeletedTraces(t *testing.T) {
 	curated.AddTrace(curatedwriter.Trace{ProjectID: projID, ID: "trace-live", Name: "live"})
 
 	s.enqueue(batch, curated)
+	now = now.Add(5 * time.Second)
 	s.drainNow(context.Background())
+	if got := writer.MetricsSnapshot(); got.QueueDepth != 0 || got.IngestLagSeconds != 5 {
+		t.Fatalf("partial delete changed queue metrics %+v, want zero depth and preserved lag", got)
+	}
 
 	mu.Lock()
 	defer mu.Unlock()
@@ -101,6 +108,30 @@ func TestDrainDropsSpansAndCuratedTracesForDeletedTraces(t *testing.T) {
 	}
 	if len(insertedTraces) != 1 || insertedTraces[0] != "trace-live" {
 		t.Fatalf("insertedTraces=%v, want [trace-live]", insertedTraces)
+	}
+}
+
+func TestDrainAllDeletedRowsClearsQueueLag(t *testing.T) {
+	ch := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer ch.Close()
+	writer, err := chwriter.New(chwriter.Config{URL: ch.URL, DeadLetterFile: t.TempDir() + "/dl.jsonl"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer writer.Close()
+	now := time.Date(2026, 12, 29, 12, 0, 0, 0, time.UTC)
+	writer.SetClock(func() time.Time { return now })
+	project := "11111111-1111-1111-1111-111111111111"
+	s := New(Config{}, writer, nil, nil, nil, WithDeletedTraceLookup(&stubDeletedTraceLookup{
+		deleted: map[string]map[string]bool{project: {"deleted": true}},
+	}))
+	s.enqueue([]map[string]any{{"project_id": project, "trace_id": "deleted", "id": "one"}}, nil)
+	now = now.Add(5 * time.Second)
+	s.drainNow(context.Background())
+	if got := writer.MetricsSnapshot(); got.QueueDepth != 0 || got.IngestLagSeconds != 0 {
+		t.Fatalf("all deleted rows left queue metrics %+v, want zero depth and lag", got)
 	}
 }
 

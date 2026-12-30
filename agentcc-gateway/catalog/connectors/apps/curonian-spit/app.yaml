@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: curonian-spit
+version: 1.0.0
+name: Nida and the Curonian Spit
+description: Weather, places with coordinates and travel pages for Nida, Lithuania, in EN, DE and LT.
+vendor:
+  name: Nida and the Curonian Spit
+  domains:
+  - dunehouseclub.com
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://dunehouseclub.com
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://dunehouseclub.com
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

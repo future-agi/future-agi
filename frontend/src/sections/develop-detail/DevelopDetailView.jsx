@@ -469,7 +469,11 @@ const DevelopDetailView = () => {
         {isSurfaceShown("dataset.sdkRunTraces") &&
         typeof params.run === "string" &&
         params.run ? (
-          <ExperimentRunTracesPanel key={params.run} runId={params.run} />
+          <ExperimentRunTracesPanel
+            key={params.run}
+            runId={params.run}
+            datasetId={dataset}
+          />
         ) : null}
         <ShowComponent condition={currentTab === "experiments"}>
           <>

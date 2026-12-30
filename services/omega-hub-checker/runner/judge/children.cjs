@@ -19,27 +19,45 @@
  * loader's global folders ($HOME/.node_modules, $HOME/.node_libraries, computed once before this file
  * runs) are not on the tmpfs entry code can write. Then HOME goes back to the runner's /tmp, which the
  * CLI scrubs from recordings and hands to the entry's children, as before.
+ *
+ * OMEGA_HOME: the CLI looks for its own files under it, and under $HOME/.omega without it. An entry may
+ * leave a private $HOME/.omega (uid 10001, mode 0700), which the judge has no capability to open, and
+ * the CLI then masks its output, the result line's schema too. So the judge's own is the root-owned
+ * directory beside this file, and no child gets the variable.
  */
 "use strict";
 const childProcess = require("node:child_process");
 const { syncBuiltinESMExports } = require("node:module");
+const path = require("node:path");
 
 const ENTRY_UID = 10001;
 const ENTRY_HOME = "/tmp";
+const JUDGE_OMEGA_HOME = path.join(__dirname, "home");
 
 if (process.getuid() !== 0 || process.getgid() !== 0) {
   process.stderr.write(`omega-hub-judge: the judge node runs as ${process.getuid()}:${process.getgid()}, not root; it cannot start entry code as uid ${ENTRY_UID}\n`);
   process.exit(71);
 }
 
+/** `env` (the judge's own when a call names none) without the judge's OMEGA_HOME. */
+const entryEnv = (env) => {
+  const out = { ...(env ?? process.env) };
+  if (out.OMEGA_HOME === JUDGE_OMEGA_HOME) delete out.OMEGA_HOME;
+  return out;
+};
+
 /** A copy of `options` with the entries' uid and gid; whatever the caller asked for is overridden. */
-const asEntry = (options) => ({ ...(options && typeof options === "object" ? options : {}), uid: ENTRY_UID, gid: ENTRY_UID });
+const asEntry = (options) => {
+  const given = options && typeof options === "object" ? options : {};
+  return { ...given, env: entryEnv(given.env), uid: ENTRY_UID, gid: ENTRY_UID };
+};
 
 const spawnChild = childProcess.ChildProcess.prototype.spawn;
 childProcess.ChildProcess.prototype.spawn = function spawn(options) {
   if (options && typeof options === "object") {
     options.uid = ENTRY_UID;
     options.gid = ENTRY_UID;
+    options.envPairs = options.envPairs?.filter((pair) => pair !== `OMEGA_HOME=${JUDGE_OMEGA_HOME}`);
   }
   return spawnChild.call(this, options);
 };
@@ -59,3 +77,4 @@ childProcess.execSync = function (command, options) {
 syncBuiltinESMExports();
 
 process.env.HOME = ENTRY_HOME;
+process.env.OMEGA_HOME = JUDGE_OMEGA_HOME;

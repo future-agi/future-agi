@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: contentos
+version: 1.0.0
+name: ContentOS for LinkedIn and X
+description: Plan LinkedIn and X content, review performance, and save drafts in ContentOS.
+vendor:
+  name: ContentOS for LinkedIn and X
+  domains:
+  - trycos.ai
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://trycos.ai/docs/mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://trycos.ai/docs/mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

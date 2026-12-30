@@ -54,6 +54,41 @@ type capturedChoice struct {
 	audio              *models.MessageAudio
 	audioData          strings.Builder
 	transcript         strings.Builder
+
+	// pieces are the parts of content by the message that each came in, for a stream
+	// that names its messages (responsesEvents.inMessage).
+	pieces []messagePiece
+}
+
+// messagePiece is a part of a choice's content that is all of one message: from the end
+// of the last piece up to its own.
+type messagePiece struct {
+	message responsesItemKey
+	end     int
+}
+
+// messageTexts is the text of each message in content, in the order of their places in
+// the answer, or nil when it has one alone.
+func (cc *capturedChoice) messageTexts() []string {
+	content, start := cc.content.String(), 0
+	parts := make(map[responsesItemKey][]string)
+	var messages []responsesItemKey
+	for _, piece := range cc.pieces {
+		if _, begun := parts[piece.message]; !begun {
+			messages = append(messages, piece.message)
+		}
+		parts[piece.message] = append(parts[piece.message], content[start:piece.end])
+		start = piece.end
+	}
+	if len(messages) < 2 {
+		return nil
+	}
+	slices.SortStableFunc(messages, func(a, b responsesItemKey) int { return cmp.Compare(a.place, b.place) })
+	texts := make([]string, len(messages))
+	for i, message := range messages {
+		texts[i] = strings.Join(parts[message], "")
+	}
+	return texts
 }
 
 type capturedTool struct {
@@ -434,6 +469,7 @@ func (c *streamCapture) applyTo(resp *models.ChatCompletionResponse) {
 			Message:            msg,
 			FinishReason:       cc.finishReason,
 			NativeFinishReason: cc.nativeFinishReason,
+			MessageTexts:       cc.messageTexts(),
 		})
 	}
 	if len(choices) > 0 {

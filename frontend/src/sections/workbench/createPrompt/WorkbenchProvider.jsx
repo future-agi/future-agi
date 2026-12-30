@@ -122,6 +122,20 @@ const finishAllDraftCreations = (pending) => {
   for (const columnId of pending.keys()) finishDraftCreation(pending, columnId);
 };
 
+// The page CreatePrompt shows in place of the editor when the prompt's read is
+// refused: `no_saved_version` (a viewer opened a prompt nobody saved yet) or
+// `forbidden`. Null for any other failure.
+const promptAccessStateOf = (error) => {
+  const status = error?.statusCode ?? error?.response?.status ?? error?.status;
+  if (status !== 403) return null;
+  const code =
+    error?.code ??
+    error?.error_code ??
+    error?.response?.data?.code ??
+    error?.response?.data?.error_code;
+  return code === "no_saved_version" ? "no_saved_version" : "forbidden";
+};
+
 const WorkbenchProvider = ({ children }) => {
   const { id } = useParams();
   const location = useLocation();
@@ -384,22 +398,11 @@ const WorkbenchProvider = ({ children }) => {
       return failureCount < 2;
     },
     enabled: !isNewPromptDraft && selectedVersions.length <= 1,
+    // CreatePrompt says these on the page; any other failure keeps its toast.
+    meta: { errorHandled: (err) => promptAccessStateOf(err) !== null },
   });
 
-  const promptAccessState = useMemo(() => {
-    if (!promptLoadError) return null;
-    const status =
-      promptLoadError?.statusCode ??
-      promptLoadError?.response?.status ??
-      promptLoadError?.status;
-    if (status !== 403) return null;
-    const code =
-      promptLoadError?.code ??
-      promptLoadError?.error_code ??
-      promptLoadError?.response?.data?.code ??
-      promptLoadError?.response?.data?.error_code;
-    return code === "no_saved_version" ? "no_saved_version" : "forbidden";
-  }, [promptLoadError]);
+  const promptAccessState = promptAccessStateOf(promptLoadError);
 
   const {
     data: compareVersionData,
@@ -482,7 +485,8 @@ const WorkbenchProvider = ({ children }) => {
   const getStreamingIds = useCallback((versions) => {
     return Object.entries(streamingIds.current || {}).reduce(
       (acc, [version, id]) => {
-        if (versions.includes(version)) {
+        // A version whose run is over keeps a null id: it has no session.
+        if (id && versions.includes(version)) {
           acc.push(id);
         }
         return acc;
@@ -711,7 +715,10 @@ const WorkbenchProvider = ({ children }) => {
               isAnimating: false,
             }));
 
-            streamingIds.current[version] = null;
+            // One row of a run over several rows is done; the run goes on
+            // under the same session until `all_completed`. Dropping the id
+            // here left Stop Generating nothing to stop.
+            if (noOfResult === 1) streamingIds.current[version] = null;
             queryClient.invalidateQueries({
               queryKey: ["prompt-versions", id],
             });

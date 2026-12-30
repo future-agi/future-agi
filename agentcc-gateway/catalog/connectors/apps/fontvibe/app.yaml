@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: fontvibe
+version: 1.0.0
+name: FontVibe
+description: Design and generate images, especially strong at text and lettering. Posters, logos, thumbnails.
+vendor:
+  name: FontVibe
+  domains:
+  - fontvibe.ai
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://fontvibe.ai/developers/mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://fontvibe.ai/developers/mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

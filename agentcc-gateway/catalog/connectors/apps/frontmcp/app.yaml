@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: frontmcp
+version: 1.0.0
+name: FrontMCP docs
+description: 'FrontMCP''s docs for coding agents: search, pages, APIs, examples and upgrades, by FrontMCP release.'
+vendor:
+  name: FrontMCP docs
+  domains:
+  - frontmcp.dev
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://frontmcp.dev/learn/docs-for-your-agent
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://frontmcp.dev/learn/docs-for-your-agent
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: funeral-marketplace
+version: 1.0.0
+name: 'Eternal Dream: funeral home marketplace'
+description: Find license-verified US funeral homes, read their itemized price lists and request consultations.
+vendor:
+  name: 'Eternal Dream: funeral home marketplace'
+  domains:
+  - eternaldream.io
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://eternaldream.io
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://eternaldream.io
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: australian-manufacturing-directory
+version: 1.0.0
+name: Australian Manufacturing Directory
+description: Search 118,000+ Australian manufacturers by category and state, with Business contact access.
+vendor:
+  name: Australian Manufacturing Directory
+  domains:
+  - ausmanufacturingdirectory.com
+eeCategory: research
+group: other
+categories:
+- research
+- search
+tags:
+- search
+- research
+docsUrl: https://ausmanufacturingdirectory.com/developers
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://ausmanufacturingdirectory.com/developers
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

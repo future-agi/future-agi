@@ -257,6 +257,61 @@ describe("useWorkflowExecution", () => {
     });
   });
 
+  describe("an inactive version", () => {
+    const openInactive = () => {
+      setupNodes([createPromptNode("n1")]);
+      useAgentPlaygroundStore.setState({
+        currentAgent: {
+          id: "graph-123",
+          version_id: "v1",
+          version_name: "Version 2",
+          version_status: "inactive",
+        },
+      });
+      mockFetchGraphDataset.mockResolvedValue({
+        rows: [{ cells: [{ value: "ok" }] }],
+      });
+      mockExecuteDataset.mockResolvedValue({
+        data: { result: { execution_ids: ["exec-1"] } },
+      });
+    };
+
+    it("asks first: Run neither activates it nor runs", async () => {
+      openInactive();
+      const { result } = renderHook(() => useWorkflowExecution());
+      await act(async () => {
+        await result.current.runWorkflow();
+      });
+
+      expect(mockActivateVersion).not.toHaveBeenCalled();
+      expect(mockExecuteDataset).not.toHaveBeenCalled();
+      expect(useWorkflowRunStore.getState().runInactiveDialogOpen).toBe(true);
+      expect(useWorkflowRunStore.getState().workflowState).toBe(
+        WORKFLOW_STATE.IDLE,
+      );
+      expect(result.current.isInitiating).toBe(false);
+    });
+
+    it("makes it active and runs it once confirmed", async () => {
+      openInactive();
+      mockActivateVersion.mockResolvedValue({});
+      const { result } = renderHook(() => useWorkflowExecution());
+      await act(async () => {
+        await result.current.runWorkflow({ activateInactive: true });
+      });
+
+      expect(mockActivateVersion).toHaveBeenCalledWith({
+        graphId: "graph-123",
+        versionId: "v1",
+      });
+      expect(mockExecuteDataset).toHaveBeenCalledTimes(1);
+      expect(useAgentPlaygroundStore.getState().currentAgent).toMatchObject({
+        version_status: "active",
+        version_name: "Version 2",
+      });
+    });
+  });
+
   describe("stopWorkflow", () => {
     it("clears states, sets IDLE, shows info snackbar", async () => {
       useWorkflowRunStore.getState().setWorkflowState(WORKFLOW_STATE.RUNNING);

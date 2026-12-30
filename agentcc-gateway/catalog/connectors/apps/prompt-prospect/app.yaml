@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: prompt-prospect
+version: 1.0.0
+name: Prompt Prospect
+description: Find who to talk to at business events, with the public evidence for each person and company.
+vendor:
+  name: Prompt Prospect
+  domains:
+  - promptprospect.ai
+eeCategory: data
+group: other
+categories:
+- sales
+- marketing
+tags:
+- crm
+- sales
+docsUrl: https://www.promptprospect.ai
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://www.promptprospect.ai
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

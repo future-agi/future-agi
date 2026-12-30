@@ -50,6 +50,96 @@ _MANAGED_CREDENTIAL_MODES = frozenset({"managed", "managed_vendor"})
 _PROTECTED_MANAGED_FIELDS = ("url", "catalog_ref", "transport")
 
 
+STANDARD_VENDOR_KEY_ENV_MAP: dict[str, tuple[str, ...]] = {
+    "perplexity": ("PERPLEXITY_API_KEY",),
+    "elevenlabs": ("ELEVENLABS_API_KEY", "XI_API_KEY"),
+    "deepgram": ("DEEPGRAM_API_KEY",),
+    "jina-ai": ("JINA_API_KEY",),
+    "jina": ("JINA_API_KEY",),
+    "tavily": ("TAVILY_API_KEY",),
+    "exa": ("EXA_API_KEY",),
+    "firecrawl": ("FIRECRAWL_API_KEY",),
+    "serpapi": ("SERPAPI_API_KEY",),
+    "serper": ("SERPER_API_KEY",),
+    "brave-search": ("BRAVE_API_KEY", "BRAVE_SEARCH_API_KEY"),
+    "apify": ("APIFY_API_TOKEN", "APIFY_API_KEY"),
+    "browserbase": ("BROWSERBASE_API_KEY",),
+    "brightdata": ("BRIGHTDATA_API_KEY",),
+    "scrapegraphai": ("SCRAPEGRAPHAI_API_KEY",),
+    "scrapingbee": ("SCRAPINGBEE_API_KEY",),
+    "you-com": ("YOU_API_KEY", "YDC_API_KEY"),
+    "parallel-search": ("PARALLEL_API_KEY",),
+    "parallel-task": ("PARALLEL_API_KEY",),
+    "diffbot": ("DIFFBOT_API_TOKEN", "DIFFBOT_API_KEY"),
+    "kagi": ("KAGI_API_KEY",),
+    "linkup": ("LINKUP_API_KEY",),
+    "zenrows": ("ZENROWS_API_KEY",),
+    "spider-cloud": ("SPIDER_API_KEY",),
+    "valyu": ("VALYU_API_KEY",),
+    "apollo": ("APOLLO_API_KEY",),
+    "hunter": ("HUNTER_API_KEY",),
+    "peopledatalabs": ("PEOPLEDATALABS_API_KEY", "PDL_API_KEY"),
+    "ahrefs": ("AHREFS_API_KEY",),
+    "semrush": ("SEMRUSH_API_KEY",),
+    "dataforseo": ("DATAFORSEO_API_KEY",),
+    "alphavantage": ("ALPHAVANTAGE_API_KEY",),
+    "finnhub": ("FINNHUB_API_KEY",),
+    "twelvedata": ("TWELVEDATA_API_KEY",),
+    "etherscan": ("ETHERSCAN_API_KEY",),
+    "accuweather": ("ACCUWEATHER_API_KEY",),
+    "fal-ai": ("FAL_KEY", "FAL_API_KEY"),
+    "higgsfield": ("HIGGSFIELD_API_KEY",),
+    "luma-labs": ("LUMA_API_KEY", "LUMAAI_API_KEY"),
+    "pdf-co": ("PDF_CO_API_KEY",),
+    "photoroom": ("PHOTOROOM_API_KEY",),
+    "agentmail": ("AGENTMAIL_API_KEY",),
+    "yelp": ("YELP_API_KEY",),
+    "openai": ("OPENAI_API_KEY",),
+    "gemini": ("GEMINI_API_KEY", "GOOGLE_API_KEY"),
+    "deepseek": ("DEEPSEEK_API_KEY",),
+    "mistral": ("MISTRAL_API_KEY",),
+    "openrouter": ("OPENROUTER_API_KEY",),
+    "minimax": ("MINIMAX_API_KEY",),
+    "cohere": ("COHERE_API_KEY",),
+    "groq": ("GROQ_API_KEY",),
+    "fireworks": ("FIREWORKS_API_KEY",),
+    "together": ("TOGETHER_API_KEY",),
+    "xai": ("XAI_API_KEY",),
+    "huggingface": ("HUGGINGFACE_API_KEY", "HF_TOKEN"),
+    "voyage": ("VOYAGE_API_KEY",),
+    "cerebras": ("CEREBRAS_API_KEY",),
+    "sambanova": ("SAMBANOVA_API_KEY",),
+    "dashscope": ("DASHSCOPE_API_KEY",),
+    "nvidia": ("NVIDIA_API_KEY",),
+    "cartesia": ("CARTESIA_API_KEY",),
+    "e2b": ("E2B_API_KEY",),
+    "daytona": ("DAYTONA_API_KEY",),
+    "vapi": ("VAPI_API_KEY",),
+    "mailgun": ("MAILGUN_API_KEY",),
+    "anthropic": ("ANTHROPIC_API_KEY",),
+}
+
+_MANAGED_BRIDGE_FLAGS = (
+    "AGENTCC_MANAGED_VENDOR_ENABLED",
+    "AGENTCC_MANAGED_VENDOR_BRIDGE_STANDARD_KEYS",
+)
+
+
+def managed_vendor_standard_key_bridge_enabled() -> bool:
+    """Return True only when managed vendor standard-key bridging is explicitly enabled."""
+    for flag in _MANAGED_BRIDGE_FLAGS:
+        raw = getattr(settings, flag, None)
+        if raw is None:
+            raw = os.environ.get(flag)
+        if isinstance(raw, bool):
+            if raw:
+                return True
+            continue
+        if isinstance(raw, str) and raw.strip().lower() in ("1", "true", "yes", "on"):
+            return True
+    return False
+
+
 def env_key_name(app_id: str) -> str:
     """Return the environment / settings variable name for a managed vendor key."""
     normalized = app_id.strip().upper().replace("-", "_")
@@ -134,10 +224,13 @@ def resolve_platform_vendor_key(app_id: str) -> tuple[str | None, str]:
     """Resolve Future AGI's platform-managed vendor API key for ``app_id``.
 
     Reads Django settings or process environment variable
-    ``MANAGED_VENDOR_KEY_<APP_ID>``.
+    ``MANAGED_VENDOR_KEY_<APP_ID>``. When managed vendor mode is explicitly
+    enabled (``AGENTCC_MANAGED_VENDOR_ENABLED`` or
+    ``AGENTCC_MANAGED_VENDOR_BRIDGE_STANDARD_KEYS``), falls back cleanly to
+    standard vendor key env vars (e.g. ``PERPLEXITY_API_KEY``).
 
-    Returns ``(secret, source)`` where ``source`` is ``"env"`` or
-    ``"unconfigured"``. Never logs or raises on missing keys.
+    Returns ``(secret, source)`` where ``source`` is ``"env"``,
+    ``"env_bridged"``, or ``"unconfigured"``. Never logs or raises on missing keys.
     """
     if not is_valid_managed_app_id(app_id):
         return None, "unconfigured"
@@ -148,6 +241,14 @@ def resolve_platform_vendor_key(app_id: str) -> tuple[str | None, str]:
         configured = os.environ.get(var_name, "")
     if isinstance(configured, str) and configured.strip():
         return configured.strip(), "env"
+
+    if managed_vendor_standard_key_bridge_enabled():
+        for fallback_var in STANDARD_VENDOR_KEY_ENV_MAP.get(app_id.strip().lower(), ()):
+            fallback_val = getattr(settings, fallback_var, None)
+            if not fallback_val:
+                fallback_val = os.environ.get(fallback_var, "")
+            if isinstance(fallback_val, str) and fallback_val.strip():
+                return fallback_val.strip(), "env_bridged"
 
     return None, "unconfigured"
 
@@ -163,8 +264,12 @@ def is_managed_vendor_provider(record: Mapping[str, Any] | None) -> bool:
     if not isinstance(record, Mapping):
         return False
     auth = record.get("auth")
-    if isinstance(auth, Mapping) and auth.get("kind") == MANAGED_VENDOR_AUTH_KIND:
-        return True
+    if isinstance(auth, Mapping):
+        auth_kind = str(auth.get("kind") or "").strip().lower()
+        if auth_kind == "none":
+            return False
+        if auth_kind == MANAGED_VENDOR_AUTH_KIND:
+            return True
     cred = record.get("credential")
     return isinstance(cred, Mapping) and cred.get("kind") == MANAGED_VENDOR_AUTH_KIND
 
@@ -680,12 +785,17 @@ def active_managed_vault_slots() -> set[str]:
 
 
 def _dcr_one_click_enabled() -> bool:
-    raw = (
-        str(os.environ.get("AGENTCC_MCP_DCR_ONE_CLICK_ENABLED", "") or "")
-        .strip()
-        .lower()
-    )
-    return raw in ("1", "true", "yes", "on")
+    try:
+        from agentcc import mcp_features
+
+        return mcp_features.dcr_one_click_enabled()
+    except Exception:  # noqa: BLE001 - boundary exception handling
+        raw = (
+            str(os.environ.get("AGENTCC_MCP_DCR_ONE_CLICK_ENABLED", "") or "")
+            .strip()
+            .lower()
+        )
+        return raw in ("1", "true", "yes", "on")
 
 
 def is_platform_oauth_client_configured(
@@ -733,25 +843,10 @@ def is_platform_oauth_client_configured(
     if kind == "mcp_oauth":
         if _dcr_one_click_enabled():
             return True
-        # Without explicit DCR opt-in, require a configured platform OAuth client.
         try:
-            from agentcc.services import connector_oauth_clients as oauth_clients
-            from agentcc.services import microsoft_client_identity as ms_identity
+            from agentcc.services import connector_oauth_readiness as readiness
 
-            if not oauth_clients.CATALOG_NAME.fullmatch(app_id):
-                return False
-            id_name, secret_name = oauth_clients.env_names(app_id)
-            if (os.environ.get(id_name) or "").strip() and (
-                os.environ.get(secret_name) or ""
-            ).strip():
-                return True
-            clients_path = (
-                os.environ.get(oauth_clients.CLIENTS_FILE_ENV) or ""
-            ).strip()
-            if not clients_path:
-                return False
-            entries, problem = ms_identity.file_metadata(clients_path)
-            return problem is None and app_id in entries
+            return readiness.provider_platform_client_installed(record, app_id=app_id)
         except Exception:  # noqa: BLE001 - boundary exception handling
             return False
 
@@ -767,33 +862,8 @@ def is_platform_oauth_client_configured(
         return False
 
     try:
-        from agentcc.services import connector_oauth_clients as oauth_clients
-        from agentcc.services import microsoft_client_identity as ms_identity
-        from agentcc.services import microsoft_connect_gate as microsoft
+        from agentcc.services import connector_oauth_readiness as readiness
 
-        group = str(oauth2.get("clientGroup") or app_id).strip()
-        if not oauth_clients.CATALOG_NAME.fullmatch(group):
-            return False
-        if not microsoft.platform_allowed(app_id=app_id, client_group=group):
-            return False
-
-        token_url = str(oauth2.get("tokenUrl") or "")
-        rev = oauth2.get("revocation")
-        rev_url = str(rev.get("url") or "") if isinstance(rev, Mapping) else None
-        if oauth_clients._endpoint_set_by_variable(token_url, rev_url) is not None:
-            return False
-
-        if app_id not in oauth_clients.PREREGISTERED_PLATFORM_APPS:
-            id_name, secret_name = oauth_clients.env_names(group)
-            if (os.environ.get(id_name) or "").strip() and (
-                os.environ.get(secret_name) or ""
-            ).strip():
-                return True
-
-        clients_path = (os.environ.get(oauth_clients.CLIENTS_FILE_ENV) or "").strip()
-        if not clients_path:
-            return False
-        entries, problem = ms_identity.file_metadata(clients_path)
-        return problem is None and group in entries
+        return readiness.provider_platform_client_installed(record, app_id=app_id)
     except Exception:  # noqa: BLE001 - boundary exception handling
         return False

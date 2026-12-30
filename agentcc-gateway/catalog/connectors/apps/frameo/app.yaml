@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: frameo
+version: 1.0.0
+name: Frameo
+description: 'AI video production, idea to final cut: generate, edit and assemble films, ads and social video.'
+vendor:
+  name: Frameo
+  domains:
+  - frameo.ai
+eeCategory: data
+group: other
+categories:
+- sales
+- marketing
+tags:
+- crm
+- sales
+docsUrl: https://frameo.ai
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://frameo.ai
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

@@ -199,7 +199,7 @@ def test_session_graph_identity_is_versioned(monkeypatch):
 )
 @pytest.mark.parametrize(
     "earlier",
-    [None, 1, 3, 4, 5, 6],
+    [None, 1, 3, 4, 5, 6, 7, 9],
     ids=[
         "unversioned",
         "median-v1",
@@ -207,6 +207,8 @@ def test_session_graph_identity_is_versioned(monkeypatch):
         "root-only-session-usage-v4",
         "weekly-month-long-window-v5",
         "bars-of-spans-v6",
+        "session-message-in-v7",
+        "latency-fallback-ttft-talk-v9",
     ],
 )
 def test_versioned_identity_never_reads_an_earlier_snapshot(namespace, earlier):

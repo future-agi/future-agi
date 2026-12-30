@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: switch402-mcp
+version: 1.0.0
+name: Switch406
+description: 'x402 grid: Polymarket arb, alpha scan, deep extract, quorum oracle & paywalls'
+vendor:
+  name: Switch406
+  domains:
+  - switch406.com
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://switch406.com
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://switch406.com
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

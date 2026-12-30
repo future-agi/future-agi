@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: wabi
+version: 1.0.0
+name: Wabi
+description: 'WhatsApp Business on Meta''s Cloud API: team inbox, templates, AI support agents and analytics.'
+vendor:
+  name: Wabi
+  domains:
+  - getwabi.dev
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://getwabi.dev
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://getwabi.dev
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

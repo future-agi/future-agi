@@ -22,15 +22,12 @@ Output:
 """
 
 import json
-import re
 from typing import Any
 
 from agent_playground.services.engine.node_runner import BaseNodeRunner, register_runner
 from agent_playground.services.engine.utils.json_path import resolve_variable
+from agent_playground.utils.placeholders import render_placeholders
 from agentic_eval.core_evals.run_prompt.litellm_response import RunPrompt
-
-# Regex pattern to match {{variable}} placeholders (with optional whitespace)
-_PLACEHOLDER_PATTERN = re.compile(r"\{\{\s*(?P<placeholder>.*?)\s*\}\}")
 
 
 class LLMPromptRunner(BaseNodeRunner):
@@ -182,7 +179,7 @@ class LLMPromptRunner(BaseNodeRunner):
             messages: Messages from prompt_config_snapshot
             inputs: Input port values for variable resolution
             model: Model name (needed for media capability checks)
-            template_format: "jinja" for Jinja2 rendering, otherwise regex replacement
+            template_format: "jinja" for Jinja2 rendering, otherwise plain replacement
 
         Returns:
             List of rendered messages ready for RunPrompt
@@ -236,7 +233,7 @@ class LLMPromptRunner(BaseNodeRunner):
         Args:
             text: Text containing {{variable}} or Jinja2 placeholders
             inputs: Input port values for variable resolution
-            template_format: "jinja" for Jinja2 rendering, otherwise regex replacement
+            template_format: "jinja" for Jinja2 rendering, otherwise plain replacement
 
         Returns:
             Text with all resolvable placeholders replaced
@@ -273,9 +270,8 @@ class LLMPromptRunner(BaseNodeRunner):
 
             return render_template(text, context, TEMPLATE_FORMAT_JINJA2)
 
-        # Default: regex-based placeholder replacement
-        def replacer(match: re.Match) -> str:
-            variable_str = match.group("placeholder").strip()
+        # Default: plain {{variable}} replacement
+        def replacer(variable_str: str) -> str:
             try:
                 value = resolve_variable(variable_str, inputs)
                 return str(value) if not isinstance(value, str) else value
@@ -285,7 +281,7 @@ class LLMPromptRunner(BaseNodeRunner):
                     f"Available inputs: {list(inputs.keys())}"
                 )
 
-        return _PLACEHOLDER_PATTERN.sub(replacer, text)
+        return render_placeholders(text, replacer)
 
     def _format_response(
         self,

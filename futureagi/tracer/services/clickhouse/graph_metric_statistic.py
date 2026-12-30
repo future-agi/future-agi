@@ -38,17 +38,23 @@ _TOKEN_SUMS = dict.fromkeys(
     "sum",
 )
 
-# Trace and span graphs (``TimeSeriesQueryBuilder.format_result``), also the
-# series of the project ChartsView bundle.
-TRACE_METRIC_STATISTICS: Mapping[str, str] = {
+_SHARED_METRIC_STATISTICS: Mapping[str, str] = {
     LATENCY_METRIC: LATENCY_STATISTIC,
     **_TOKEN_SUMS,
     "traffic": "count",
     "cost": "mean",
     "error_rate": "percentage",
 }
+
+# Trace and span graphs (``TimeSeriesQueryBuilder.format_result``), also the
+# series of the project ChartsView bundle.
+TRACE_METRIC_STATISTICS: Mapping[str, str] = {
+    **_SHARED_METRIC_STATISTICS,
+    "time_to_first_token": "mean",
+    "agent_talk_percentage": "mean",
+}
 SESSION_METRIC_STATISTICS: Mapping[str, str] = {
-    **TRACE_METRIC_STATISTICS,
+    **_SHARED_METRIC_STATISTICS,
     "session_count": "count",
     "total_cost": "sum",
     "avg_duration": "mean",
@@ -56,7 +62,7 @@ SESSION_METRIC_STATISTICS: Mapping[str, str] = {
     "total_traces_count": "sum",
 }
 USER_METRIC_STATISTICS: Mapping[str, str] = {
-    **TRACE_METRIC_STATISTICS,
+    **_SHARED_METRIC_STATISTICS,
     "active_users": "count",
     "total_cost": "sum",
     "avg_cost_per_user": "mean",

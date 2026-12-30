@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: edgarstack
+version: 1.0.0
+name: EdgarStack
+description: SEC EDGAR financials, ratios, peer comps, filing diffs and Excel models. Free beta to 31 Dec 2026.
+vendor:
+  name: EdgarStack
+  domains:
+  - edgarstack.com
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://edgarstack.com
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://edgarstack.com
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

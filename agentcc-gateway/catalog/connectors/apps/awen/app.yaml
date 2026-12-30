@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: awen
+version: 1.0.0
+name: awen
+description: Make and edit images, videos, 3D models and documents with awen's creative agent.
+vendor:
+  name: awen
+  domains:
+  - awen.ai
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://www.awen.ai
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://www.awen.ai
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

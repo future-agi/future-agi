@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: affonso
+version: 1.0.0
+name: Affonso
+description: Manage affiliate programs, partners, referrals, commissions, and payouts through Affonso.
+vendor:
+  name: Affonso
+  domains:
+  - affonso.io
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://affonso.io/agents/mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://affonso.io/agents/mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

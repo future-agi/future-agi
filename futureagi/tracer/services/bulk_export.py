@@ -30,8 +30,10 @@ from tracer.services.export_destination import (
     PRIVATE_EXPORT_PREFIX,
     WAREHOUSE_TYPES,
     ExportConfigurationError,
+    StorageExportDestination,
     get_export_destination,
 )
+from tracer.services.private_boundary_log import PrivateBoundaryLogger
 from tracer.utils.bounded_csv import _format_csv_cell
 from tracer.utils.media_offload import (
     MAX_RESPONSE_RESOLVED_BYTES,
@@ -45,6 +47,8 @@ if TYPE_CHECKING:
     from tracer.models.project import Project
 
 logger = structlog.get_logger(__name__)
+# Logs the error class only, never the message, which can name private data.
+private_logger = PrivateBoundaryLogger(__name__)
 
 # Every page repeats the list's fixed reads, so fewer, larger pages finish
 # sooner. A session page stays within the candidates one session read examines.
@@ -80,6 +84,9 @@ EXPORT_BOOKMARKS_MESSAGE = (
     "Export without the bookmark filter."
 )
 EXPORT_LIMIT_MESSAGES = frozenset({EXPORT_TIMED_OUT_MESSAGE, EXPORT_BOOKMARKS_MESSAGE})
+
+# A cancelled export is stored as failed with this text.
+EXPORT_CANCELLED_MESSAGE = "Cancelled by user."
 
 
 class ExportLimitReached(Exception):
@@ -344,14 +351,18 @@ def forget_warehouse_credentials(job_id):
 
 
 def fail_export(job_id, message="Export could not be completed. Please retry."):
+    """Fail a queued or running job. True when this call failed it."""
     now = timezone.now()
-    BulkExportJob.objects.filter(pk=job_id, status__in=["queued", "running"]).update(
+    failed = BulkExportJob.objects.filter(
+        pk=job_id, status__in=["queued", "running"]
+    ).update(
         status="failed",
         error=message,
         finished_at=now,
         updated_at=now,
     )
     forget_warehouse_credentials(job_id)
+    return bool(failed)
 
 
 def expire_queued_export(job_id, *, now=None):
@@ -463,7 +474,11 @@ def _notify_export_completed(job, *, row_count):
         )
         msg.attach_alternative(html_body, "text/html")
         msg.send(fail_silently=False)
-    except Exception as exc:  # noqa: BLE001 - best-effort notification boundary
+    except Exception as exc:
+        # Best-effort notification boundary.
+        private_logger.exception(
+            "bulk_export_email_notification_failed", exc, job_id=str(job.id)
+        )
         logger.warning(
             "bulk_export_email_notification_failed",
             job_id=str(job.id),
@@ -471,10 +486,119 @@ def _notify_export_completed(job, *, row_count):
         )
 
 
+def _notify_export_failed(job_id):
+    """Best-effort failure email to the requesting user for one-off exports.
+
+    Covers one-shot exports to the default storage, for a requester who can
+    still open the project. The reason is included only when it is one of
+    ``EXPORT_LIMIT_MESSAGES``; the email otherwise carries the same safe job
+    metadata as the completion email. Errors are logged and leave the job as is.
+    """
+    try:
+        from tfc.utils.email import _default_from_email, _default_reply_to
+        from tracer.utils.workspace_scope import project_for_member
+
+        job = (
+            BulkExportJob.objects.select_related(
+                "project__organization",
+                "created_by",
+            )
+            .filter(
+                pk=job_id,
+                status="failed",
+                schedule__isnull=True,
+                destination={},
+            )
+            .first()
+        )
+        if job is None or job.created_by is None:
+            return
+        user = job.created_by
+        organization = job.project.organization
+        recipient = (user.email or "").strip()
+        if not recipient or not user.can_access_organization(organization):
+            return
+        # The same project and workspace access an export page read needs.
+        project = project_for_member(user, organization.id, job.project_id)
+        if project is None:
+            return
+        project_name = (project.name or "Observe project").strip()
+        row_label = dict(BulkExportJob.ROW_TYPES).get(job.row_type, job.row_type)
+        fmt_label = dict(BulkExportJob.FORMATS).get(job.format, job.format.upper())
+        base_url = (getattr(settings, "APP_BASE_URL", "") or "").rstrip("/")
+        downloads_url = f"{base_url}/dashboard/observe/{job.project_id}/downloads"
+        next_step = (
+            job.error
+            if job.error in EXPORT_LIMIT_MESSAGES
+            else "Please start the export again."
+        )
+        subject = f"Your {row_label.lower()} export failed ({project_name})"
+        text_body = (
+            f"Your {fmt_label} export of {row_label.lower()} for {project_name} "
+            f"could not be completed.\n\n{next_step}\n\n"
+            f"See your exports in the project's Downloads tab:\n{downloads_url}\n"
+        )
+        safe_project = html.escape(project_name)
+        safe_row = html.escape(row_label.lower())
+        safe_fmt = html.escape(fmt_label)
+        safe_url = html.escape(downloads_url, quote=True)
+        html_body = (
+            f"<p>Your {safe_fmt} export of {safe_row} for "
+            f"<strong>{safe_project}</strong> could not be completed.</p>"
+            f"<p>{html.escape(next_step)}</p>"
+            f'<p><a href="{safe_url}">Open project Downloads</a></p>'
+        )
+        msg = EmailMultiAlternatives(
+            subject=subject,
+            body=text_body,
+            from_email=_default_from_email(),
+            to=[recipient],
+            reply_to=_default_reply_to(),
+        )
+        msg.attach_alternative(html_body, "text/html")
+        msg.send(fail_silently=False)
+    except Exception as exc:
+        # Best-effort notification boundary.
+        private_logger.exception(
+            "bulk_export_email_notification_failed", exc, job_id=str(job_id)
+        )
+        logger.warning(
+            "bulk_export_email_notification_failed",
+            job_id=str(job_id),
+            error_class=type(exc).__name__,
+        )
+
+
+def _remove_unused_upload(job_id, destination, location):
+    """Best-effort removal of a file whose job ended while it was uploaded.
+
+    Only for the private export storage, where the key belongs to this job
+    alone; nothing is ever deleted from a customer's bucket or warehouse.
+    """
+    if not isinstance(destination, StorageExportDestination):
+        return
+    from tfc.utils.storage_client import get_storage_client
+
+    try:
+        get_storage_client().remove_object(destination._bucket(location), location)
+    except Exception as exc:
+        # The error class only: provider messages can name buckets or keys.
+        private_logger.exception(
+            "bulk_export_unused_upload_not_removed", exc, job_id=str(job_id)
+        )
+        logger.warning(
+            "bulk_export_unused_upload_not_removed",
+            job_id=str(job_id),
+            error_class=type(exc).__name__,
+        )
+
+
 def run_export(job_id, *, destination=None, read_page=None):
     """Claim once; expose no file until every page and upload has succeeded."""
     now = timezone.now()
-    expire_queued_export(job_id, now=now)
+    if expire_queued_export(job_id, now=now):
+        _notify_export_failed(job_id)
+        return
     if not BulkExportJob.objects.filter(pk=job_id, status="queued").update(
         status="running",
         started_at=now,
@@ -520,9 +644,12 @@ def run_export(job_id, *, destination=None, read_page=None):
                             json.dumps(row, default=str, ensure_ascii=False) + "\n"
                         )
                     row_count += len(page.rows)
-                    BulkExportJob.objects.filter(pk=job_id, status="running").update(
-                        row_count=row_count, updated_at=timezone.now()
-                    )
+                    if not BulkExportJob.objects.filter(
+                        pk=job_id, status="running"
+                    ).update(row_count=row_count, updated_at=timezone.now()):
+                        # Cancelled or timed out meanwhile: stop reading, since
+                        # the job no longer counts against the export cap.
+                        return
                     if not page.has_more:
                         break
                     cursor = page.next_cursor
@@ -542,7 +669,13 @@ def run_export(job_id, *, destination=None, read_page=None):
             prefix = "observe-exports/" if job.destination else PRIVATE_EXPORT_PREFIX
             # A warehouse window keeps one run key across its retries.
             run_key = (job.destination or {}).get("run_key") or job.id
-            location = f"{prefix}{job.project.organization_id}/{job.project_id}/{run_key}.{extension}"
+            location = (
+                f"{prefix}{job.project.organization_id}/{job.project_id}/"
+                f"{run_key}.{extension}"
+            )
+            # A job that ended while its file was written uploads nothing.
+            if not BulkExportJob.objects.filter(pk=job_id, status="running").exists():
+                return
             # The destination stops at the same deadline as the page loop.
             destination.deadline = now.timestamp() + JOB_TIMEOUT_SECONDS
             with output.open("rb") as stream:
@@ -552,10 +685,17 @@ def run_export(job_id, *, destination=None, read_page=None):
             completed = complete_scheduled_export(
                 job, location=location, row_count=row_count
             )
+            if not completed:
+                # Cancelled or timed out during the upload: that result stands.
+                _remove_unused_upload(job_id, destination, location)
             if completed and job.schedule_id is None and not job.destination:
                 _notify_export_completed(job, row_count=row_count)
     except (ExportConfigurationError, ExportLimitReached) as exc:
-        fail_export(job_id, str(exc))
-    except Exception:  # noqa: BLE001 - top-level export job boundary; mark failed without leaking vendor errors
+        if fail_export(job_id, str(exc)):
+            _notify_export_failed(job_id)
+    except Exception as exc:
+        # Top-level export job boundary: mark the job failed.
         # Never persist vendor errors, filter values or credentials in status.
-        fail_export(job_id)
+        private_logger.exception("bulk_export_failed", exc, job_id=str(job_id))
+        if fail_export(job_id):
+            _notify_export_failed(job_id)

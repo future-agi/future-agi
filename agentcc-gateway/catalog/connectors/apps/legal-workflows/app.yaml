@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: legal-workflows
+version: 1.0.0
+name: GenieAI Legal MCP
+description: 'Agentic legal AI: draft, review, redline and negotiate contracts in Word, checked and cited.'
+vendor:
+  name: GenieAI Legal MCP
+  domains:
+  - genieai.co
+eeCategory: research
+group: other
+categories:
+- research
+- search
+tags:
+- search
+- research
+docsUrl: https://www.genieai.co/what-is-genieai
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://www.genieai.co/what-is-genieai
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

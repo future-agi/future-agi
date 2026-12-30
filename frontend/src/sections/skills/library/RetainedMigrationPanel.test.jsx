@@ -99,7 +99,7 @@ it('explains export-file preparation beside the picker before any upload', () =>
   expect(screen.getByRole('combobox', { name: 'Source' })).toHaveTextContent('Langfuse export file (JSON)');
   expect(screen.getByText('Use a Langfuse skills export file.')).toBeVisible();
   expect(screen.queryByText(/exchange/i)).not.toBeInTheDocument();
-  expect(screen.getByRole('link', { name: 'How to prepare the file' })).toHaveAttribute('href', 'https://docs.futureagi.com/docs/skills/migration#before-migration');
+  expect(screen.getByRole('link', { name: 'How to prepare the file' })).toHaveAttribute('href', 'https://docs.futureagi.com/docs/skills/guides/import-skills#before-migration');
   expect(screen.getByRole('button', { name: 'Choose export file' })).toBeVisible();
 });
 

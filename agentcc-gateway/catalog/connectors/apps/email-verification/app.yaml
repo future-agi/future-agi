@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: email-verification
+version: 1.0.0
+name: Emaillistchecker.io Email Verification
+description: 'Verify emails (valid/invalid/risky/unknown): MX, SMTP, catch-all, disposable. Free agent key.'
+vendor:
+  name: Emaillistchecker.io Email Verification
+  domains:
+  - emaillistchecker.io
+eeCategory: communication
+group: other
+categories:
+- communication
+- productivity
+tags:
+- messaging
+- meetings
+docsUrl: https://platform.emaillistchecker.io/agent-gateway
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://platform.emaillistchecker.io/agent-gateway
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/future-agi/future-agi/fi-collector/pkg/auth"
+	"github.com/future-agi/future-agi/fi-collector/pkg/curatedwriter"
 	"github.com/future-agi/future-agi/fi-collector/pkg/detid"
 	"github.com/future-agi/future-agi/fi-collector/pkg/piiscrub"
 	"github.com/future-agi/future-agi/fi-collector/pkg/piiscrub/recognize"
@@ -342,6 +343,64 @@ func TestPIIScrubGRPC(t *testing.T) {
 		t.Fatalf("redacting project rows = %d, want one", len(rows[piiOnProject]))
 	}
 	piiAssertScrubbedRow(t, rows[piiOnProject][0])
+}
+
+// Normalization copies langfuse.trace.tags to the tags column and decodes a
+// JSON string in langfuse.observation.output into the output column. Both
+// columns must hold tokens in the span and trace rows of a redacting project.
+func TestPIIScrubLangfuseTagsAndOutputColumns(t *testing.T) {
+	const email, card = "reader@example.org", "4111111111111111"
+	rawTags, cleanTags := []string{"prod", "owner:" + email}, []string{"prod", "owner:<EMAIL_ADDRESS>"}
+	for _, form := range []string{"native tags", "JSON tags"} {
+		t.Run(form, func(t *testing.T) {
+			td := piiTraces("pii-on", "pii-off", "pii-second", "pii-no-key")
+			for i := 0; i < td.ResourceSpans().Len(); i++ {
+				rs := td.ResourceSpans().At(i)
+				rs.Resource().Attributes().PutStr("project_type", "observe")
+				a := rs.ScopeSpans().At(0).Spans().At(0).Attributes()
+				if form == "JSON tags" {
+					a.PutStr("langfuse.trace.tags", `["prod", "owner:`+email+`"]`)
+				} else {
+					list := a.PutEmptySlice("langfuse.trace.tags")
+					for _, tag := range rawTags {
+						list.AppendEmpty().SetStr(tag)
+					}
+				}
+				a.PutStr("langfuse.observation.output", `"Card:\n`+card+`\nKey:\t`+piiSecret+`"`)
+			}
+			ch, writer := newCHBodies(t)
+			s, resp := piiAcceptedExport(t, "application/x-protobuf", td, func(s *Server) {
+				s.writer, s.curated = writer, curatedwriter.New(writer)
+			})
+			if resp.PartialSuccess().RejectedSpans() != 0 {
+				t.Fatal("export rejected spans")
+			}
+			s.drainNow(t.Context())
+			for _, table := range []string{"spans", "traces"} {
+				for project, row := range piiWrittenByProject(t, ch, table) {
+					wantTags, wantOutput := cleanTags, "Card:\n<CREDIT_CARD>\nKey:\t<API_KEY>"
+					if project == piiOffProject {
+						wantTags, wantOutput = rawTags, "Card:\n"+card+"\nKey:\t"+piiSecret
+					} else {
+						all := piiRowJSON(t, row)
+						for _, raw := range []string{email, card, piiSecret} {
+							if strings.Contains(all, raw) {
+								t.Fatalf("%s row of a redacting project contains a test value", table)
+							}
+						}
+					}
+					var tags []string
+					text, _ := row["tags"].(string)
+					if err := json.Unmarshal([]byte(text), &tags); err != nil || !slices.Equal(tags, wantTags) {
+						t.Errorf("%s tags = %q, want %q", table, text, wantTags)
+					}
+					if row["output"] != wantOutput {
+						t.Errorf("%s output = %q, want %q", table, row["output"], wantOutput)
+					}
+				}
+			}
+		})
+	}
 }
 
 // FI_PII_PHONE_MATCHER reaches the walk through both receivers. "555-0100"

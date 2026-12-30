@@ -98,6 +98,9 @@ export const useActivateVersion = (options = {}) => {
       axios.post(endpoints.agentPlayground.activateVersion(graphId, versionId)),
     onSuccess: (res, variables, context) => {
       queryClient.invalidateQueries({
+        queryKey: ["agent-playground", "graphs"],
+      });
+      queryClient.invalidateQueries({
         queryKey: ["agent-playground", "graph", variables.graphId],
       });
       queryClient.invalidateQueries({

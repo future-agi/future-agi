@@ -1,12 +1,14 @@
 import json
 import uuid
+from dataclasses import fields, replace
 from datetime import datetime
 from unittest.mock import MagicMock, patch
 
 import pytest
+from rest_framework.exceptions import ValidationError
 
 from model_hub.models.choices import StatusType
-from tracer.services.clickhouse.v2.span_reader import CHSpan
+from tracer.services.clickhouse.v2.span_reader import CHSpan, SpanScalarMetrics
 from tracer.utils.replay_session import (
     _build_trace_query,
     _chspan_to_legacy_dict,
@@ -14,6 +16,7 @@ from tracer.utils.replay_session import (
     _extract_voice_trace_original_config,
     _get_transcripts_from_session_query,
     _get_transcripts_from_trace_query,
+    _is_voice_trace_query,
     _update_agent_definition,
     create_scenario,
     get_agent_suggestions,
@@ -23,6 +26,69 @@ from tracer.utils.replay_session import (
 )
 
 _PROJECT_ID = "11111111-1111-4111-8111-111111111111"
+
+
+class _SpanStore:
+    """A ClickHouse reader over the given spans, scoped by project like the real
+    one. ``reads`` lists the trace ids each method was asked for."""
+
+    def __init__(self, *spans: CHSpan):
+        self.spans = sorted(spans, key=lambda s: (s.trace_id, s.start_time))
+        self.reads: list[tuple[str, list[str]]] = []
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_exc):
+        return False
+
+    def _find(self, method, trace_ids, project_ids):
+        self.reads.append((method, list(trace_ids)))
+        return [
+            span
+            for span in self.spans
+            if span.trace_id in trace_ids and span.project_id in project_ids
+        ]
+
+    def session_trace_ids_map(self, project_id, session_ids):
+        return {
+            session_id: [
+                span.trace_id
+                for span in self.spans
+                if span.project_id == project_id and span.trace_session_id == session_id
+            ]
+            for session_id in session_ids
+        }
+
+    def per_trace_root_span_start_times(self, trace_ids, project_ids):
+        starts = dict.fromkeys(trace_ids)
+        for span in self._find("starts", trace_ids, project_ids):
+            if not span.parent_span_id and starts[span.trace_id] is None:
+                starts[span.trace_id] = span.start_time
+        return starts
+
+    def scalar_metrics_by_trace_ids(
+        self, trace_ids, *, project_id=None, project_ids=()
+    ):
+        names = [field.name for field in fields(SpanScalarMetrics)]
+        return [
+            SpanScalarMetrics(**{name: getattr(span, name) for name in names})
+            for span in self._find("scalars", trace_ids, project_ids or [project_id])
+        ]
+
+    def roots_by_trace_ids(self, trace_ids, *, project_id):
+        found = self._find("roots", trace_ids, [project_id])
+        return [span for span in found if not span.parent_span_id]
+
+    def list_by_trace_ids(self, trace_ids, *, project_id=None, project_ids=()):
+        return self._find("spans", trace_ids, project_ids or [project_id])
+
+
+@pytest.fixture
+def empty_clickhouse():
+    """No picked id has a span, and the test needs no live ClickHouse."""
+    with patch("tracer.services.clickhouse.v2.get_reader", return_value=_SpanStore()):
+        yield
 
 
 @pytest.mark.unit
@@ -189,6 +255,7 @@ class TestGetSystemPrompt:
 
 
 @pytest.mark.unit
+@pytest.mark.usefixtures("empty_clickhouse")
 class TestGetAgentSuggestions:
     """Tests for get_agent_suggestions function."""
 
@@ -498,6 +565,7 @@ class TestGetOrCreateAgentDefinition:
 
 
 @pytest.mark.unit
+@pytest.mark.usefixtures("empty_clickhouse")
 class TestGetTranscripts:
     """Tests for get_transcripts function."""
 
@@ -1041,6 +1109,23 @@ def _ch_conversation_span(raw_log_json: str) -> CHSpan:
         attributes_extra="{}",
         attrs_string={"raw_log": raw_log_json, "gen_ai.system": "vapi"},
     )
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("observation_type", "expected"), [("conversation", True), ("llm", False)]
+)
+def test_voice_detection_reads_no_span_content(observation_type, expected):
+    span = replace(_ch_conversation_span("{}"), observation_type=observation_type)
+    store = _SpanStore(span)
+    trace_query = MagicMock()
+    trace_query.values_list.return_value = [(span.trace_id, span.project_id)]
+
+    with patch("tracer.services.clickhouse.v2.get_reader", return_value=store):
+        assert _is_voice_trace_query(trace_query) is expected
+
+    # The scalar read is the only one: no input, output or attributes.
+    assert store.reads == [("scalars", [span.trace_id])]
 
 
 @pytest.mark.unit
@@ -1777,6 +1862,241 @@ class TestGetTranscriptsLimit:
             str(traces[-2].id),
             str(traces[-3].id),
         }
+
+
+def _hour(hours: int) -> datetime:
+    """A naive UTC time, as the ClickHouse driver returns it."""
+    return datetime(2026, 1, 1 + hours // 24, hours % 24)
+
+
+def _new_id() -> str:
+    return str(uuid.uuid4())
+
+
+@pytest.mark.django_db
+class TestGetTranscriptsAcrossStores:
+    """Picked ids whose traces are in ClickHouse, in Postgres, or in both."""
+
+    @staticmethod
+    def _span(project, trace_id, hours, text="", **changes) -> CHSpan:
+        fields = {
+            "id": uuid.uuid4().hex[:16],
+            "project_id": str(project.id),
+            "trace_id": trace_id,
+            "start_time": _hour(hours),
+            "observation_type": "llm",
+            "input": text,
+            "output": json.dumps({"reply": text}),
+            **changes,
+        }
+        return replace(_ch_conversation_span("{}"), **fields)
+
+    @staticmethod
+    def _pg_trace(project, session_id, hours, text) -> str:
+        from datetime import UTC
+
+        from tracer.models.trace import Trace
+
+        trace = Trace.no_workspace_objects.create(
+            project=project, session_id=session_id, input=text, output=f"out-{text}"
+        )
+        Trace.no_workspace_objects.filter(id=trace.id).update(
+            created_at=_hour(hours).replace(tzinfo=UTC)
+        )
+        return str(trace.id)
+
+    @staticmethod
+    def _replay(store, project, replay_type, ids, select_all=False, limit=None):
+        sim_lookup = (
+            "tracer.utils.replay_session.trace_ids_with_simulator_call_execution_id"
+        )
+        with (
+            patch("tracer.services.clickhouse.v2.get_reader", return_value=store),
+            patch(sim_lookup, return_value=set()),
+        ):
+            return get_transcripts(
+                str(project.id), replay_type, ids, select_all, limit=limit, aliases={}
+            )
+
+    def test_clickhouse_only_session_uses_all_turns(self, project):
+        session, first, second = _new_id(), _new_id(), _new_id()
+        store = _SpanStore(
+            self._span(project, second, 2, "two", trace_session_id=session),
+            self._span(project, first, 1, "one", trace_session_id=session),
+        )
+
+        result = self._replay(store, project, "session", [session])
+
+        assert set(result) == {session}
+        assert result[session]["replay_type"] == "session"
+        assert json.loads(result[session]["transcript"]) == [
+            {"input": "one", "output": {"reply": "one"}},
+            {"input": "two", "output": {"reply": "two"}},
+        ]
+
+    def test_clickhouse_only_trace_uses_its_root_span(self, project):
+        trace_id = _new_id()
+        store = _SpanStore(
+            self._span(project, trace_id, 1, "root"),
+            self._span(project, trace_id, 0, "child", parent_span_id="root-id"),
+        )
+
+        result = self._replay(store, project, "trace", [trace_id])
+
+        assert set(result) == {trace_id}
+        turns = json.loads(result[trace_id]["transcript"])
+        assert [turn["input"] for turn in turns] == ["root"]
+
+    def test_session_in_both_stores_has_each_turn_once_in_time_order(self, project):
+        session, before, after = _new_id(), _new_id(), _new_id()
+        stored = self._pg_trace(project, session, 5, "stored")
+        store = _SpanStore(
+            self._span(project, after, 6, "after", trace_session_id=session),
+            self._span(project, stored, 5, "mirrored", trace_session_id=session),
+            self._span(project, before, 4, "before", trace_session_id=session),
+        )
+
+        result = self._replay(store, project, "session", [session], limit=20)
+
+        turns = json.loads(result[session]["transcript"])
+        assert [turn["input"] for turn in turns] == ["before", "stored", "after"]
+
+    @pytest.mark.parametrize(("limit", "kept"), [(20, 20), (1000, 50)])
+    def test_limit_counts_the_newest_sessions_of_both_stores(
+        self, project, limit, kept
+    ):
+        sessions, spans, ch_traces = [], [], {}
+        for hours in range(60):
+            session = _new_id()
+            sessions.append(session)
+            if hours % 2:
+                self._pg_trace(project, session, hours, "stored")
+                continue
+            ch_traces[session] = _new_id()
+            spans.append(
+                self._span(
+                    project, ch_traces[session], hours, "ch", trace_session_id=session
+                )
+            )
+        store = _SpanStore(*spans)
+
+        result = self._replay(store, project, "session", sessions, limit=limit)
+
+        newest = sessions[-kept:]
+        assert set(result) == set(newest)
+        # Content is read for the kept sessions alone.
+        content = [set(ids) for method, ids in store.reads if method == "roots"]
+        assert content == [{ch_traces[s] for s in newest if s in ch_traces}]
+
+    def test_limit_counts_the_newest_traces_of_both_stores(self, project):
+        old, new = _new_id(), _new_id()
+        old_stored = self._pg_trace(project, None, 0, "old stored")
+        new_stored = self._pg_trace(project, None, 3, "new stored")
+        store = _SpanStore(
+            self._span(project, old, 1, "old"), self._span(project, new, 2, "new")
+        )
+        picks = [old, new, old_stored, new_stored]
+
+        result = self._replay(store, project, "trace", picks, limit=2)
+
+        assert set(result) == {new_stored, new}
+
+    @pytest.mark.parametrize("replay_type", ["session", "trace"])
+    def test_every_voice_call_is_kept_under_its_own_trace(self, project, replay_type):
+        from tracer.utils.otel import ConversationAttributes
+
+        recording = (
+            f"{ConversationAttributes.CONVERSATION_RECORDING}"
+            f".{ConversationAttributes.MONO_COMBINED}"
+        )
+        url = "https://example.com/call.wav"
+        session, oldest, spoken, recorded = (_new_id() for _ in range(4))
+        call = {"trace_session_id": session, "observation_type": "conversation"}
+        raw_log = {"raw_log": json.dumps(_VAPI_RAW_LOG)}
+        store = _SpanStore(
+            self._span(project, oldest, 0, attrs_string=raw_log, **call),
+            self._span(project, spoken, 1, attrs_string=raw_log, **call),
+            self._span(project, recorded, 2, attrs_string={recording: url}, **call),
+        )
+        picks = [session] if replay_type == "session" else [oldest, spoken, recorded]
+
+        result = self._replay(store, project, replay_type, picks, limit=2)
+
+        assert set(result) == {spoken, recorded}
+        assert result[recorded] == {"replay_type": replay_type, "audio_url": url}
+        assert json.loads(result[spoken]["transcript"]) == [
+            {"input": "When do you open?", "output": "We open at nine."}
+        ]
+        # Full spans are read for the kept calls alone.
+        full = [set(ids) for method, ids in store.reads if method == "spans"]
+        assert full == [{spoken, recorded}]
+
+    def test_reads_stay_in_the_replayed_project(self, project):
+        session, trace_id, foreign = _new_id(), _new_id(), _new_id()
+        other = {"project_id": _new_id(), "trace_session_id": session}
+        store = _SpanStore(
+            self._span(project, trace_id, 1, "mine", trace_session_id=session),
+            self._span(project, trace_id, 0, "same trace id", **other),
+            self._span(project, foreign, 2, "same session id", **other),
+        )
+
+        by_session = self._replay(store, project, "session", [session])
+        by_trace = self._replay(store, project, "trace", [trace_id, foreign])
+
+        assert set(by_session) == {session}
+        assert set(by_trace) == {trace_id}
+        for entry in (by_session[session], by_trace[trace_id]):
+            turns = json.loads(entry["transcript"])
+            assert [turn["input"] for turn in turns] == ["mine"]
+
+    @pytest.mark.parametrize("replay_type", ["session", "trace"])
+    def test_picks_without_a_transcript_are_refused(self, project, replay_type):
+        with pytest.raises(ValidationError, match="No transcripts were found"):
+            self._replay(_SpanStore(), project, replay_type, [_new_id()], limit=20)
+
+    def test_select_all_does_not_read_the_rows_left_out(self, project):
+        left_out = _new_id()
+        store = _SpanStore(self._span(project, left_out, 1, "left out"))
+
+        result = self._replay(store, project, "trace", [left_out], select_all=True)
+
+        assert result is None
+        assert store.reads == []
+
+    @pytest.mark.parametrize(
+        "method",
+        [
+            "session_trace_ids_map",
+            "per_trace_root_span_start_times",
+            "scalar_metrics_by_trace_ids",
+            "roots_by_trace_ids",
+        ],
+    )
+    def test_a_failed_clickhouse_read_raises(self, project, method):
+        session = _new_id()
+        self._pg_trace(project, session, 0, "stored")
+        store = _SpanStore(
+            self._span(project, _new_id(), 1, "ch", trace_session_id=session)
+        )
+
+        with (
+            patch.object(store, method, side_effect=ConnectionError("unreachable")),
+            pytest.raises(ConnectionError),
+        ):
+            self._replay(store, project, "session", [session], limit=20)
+
+    def test_suggestions_recognise_a_clickhouse_only_voice_call(self, project):
+        trace_id = _new_id()
+        store = _SpanStore(
+            self._span(project, trace_id, 1, observation_type="conversation")
+        )
+
+        with patch("tracer.services.clickhouse.v2.get_reader", return_value=store):
+            _, suggestions, _ = get_agent_suggestions(
+                project, "trace", [trace_id], False
+            )
+
+        assert suggestions["agent_type"] == "voice"
 
 
 @pytest.mark.unit

@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: fullmakt
+version: 1.0.0
+name: Fullmakt
+description: 'Credential broker for AI agents: scoped, revocable API access with policy enforcement and audit.'
+vendor:
+  name: Fullmakt
+  domains:
+  - fullmakt.ai
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://fullmakt.ai
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://fullmakt.ai
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

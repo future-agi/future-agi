@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: engagefast
+version: 1.0.0
+name: EngageFast
+description: See, qualify and follow up with your LinkedIn leads, draft DMs, and run your EngageFast AI agent.
+vendor:
+  name: EngageFast
+  domains:
+  - engagefast.ai
+eeCategory: data
+group: other
+categories:
+- sales
+- marketing
+tags:
+- crm
+- sales
+docsUrl: https://www.engagefast.ai/mcp/
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://www.engagefast.ai/mcp/
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

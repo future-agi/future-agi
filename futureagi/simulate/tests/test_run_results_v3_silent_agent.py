@@ -1123,7 +1123,7 @@ class TestRerunAndDownstreamReaders:
         assert _status_of(reg, receipts[str(reg.id)]) == "inconclusive"
         assert _scenario_status(reg) == "inconclusive"
 
-        (env_result,) = _results(receipts)
+        (env_result,) = _results(job, receipts)
         assert env_result["status"] == "inconclusive"
         evals_by_name = {ev["name"]: ev for ev in env_result["evaluations"]}
         assert evals_by_name["booked"]["passed"] is None

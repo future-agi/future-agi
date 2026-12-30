@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: iceflower
+version: 1.0.0
+name: Iceflower
+description: 'Consumer spend by brand from a card and bank transaction panel: reach, cross-shopping, stores.'
+vendor:
+  name: Iceflower
+  domains:
+  - iceflower.ai
+eeCategory: data
+group: other
+categories:
+- finance
+- data
+tags:
+- finance
+- payments
+docsUrl: https://www.iceflower.ai/docs/mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://www.iceflower.ai/docs/mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: catalyst
+version: 1.0.0
+name: Diagrid Catalyst
+description: Build and operate Dapr Workflows and Durable Agents on Diagrid Catalyst. Sign-in required.
+vendor:
+  name: Diagrid Catalyst
+  domains:
+  - diagrid.io
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://www.diagrid.io/catalyst
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://www.diagrid.io/catalyst
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

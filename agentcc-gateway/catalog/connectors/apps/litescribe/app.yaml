@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: litescribe
+version: 1.0.0
+name: LiteScribe
+description: 'Search, read and act on your LiteScribe recordings: transcripts, summaries, action items, quotes.'
+vendor:
+  name: LiteScribe
+  domains:
+  - litescribe.ai
+eeCategory: research
+group: other
+categories:
+- research
+- search
+tags:
+- search
+- research
+docsUrl: https://litescribe.ai/integrations/mcp/
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://litescribe.ai/integrations/mcp/
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

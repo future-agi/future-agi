@@ -431,6 +431,7 @@ import type {
   BulkDestroyAnnotationsRequestApi,
   BulkDestroyAnnotationsResponseApi,
   BulkExportCreateApi,
+  BulkExportListResponseApi,
   BulkExportStatusApi,
   BulkRedeliverRequestApi,
   BulkRemoveItemsApi,
@@ -517,8 +518,11 @@ import type {
   ConnectorCatalogListResponseApi,
   ConnectorConnectionScopeRequestApi,
   ConnectorConnectionScopeResponseApi,
+  ConnectorManagedPageResponseApi,
   ConnectorPartValuesRequestApi,
   ConnectorPartValuesResponseApi,
+  ConnectorQuickConnectRequestApi,
+  ConnectorQuickConnectResponseApi,
   ConnectorRemoveResponseApi,
   ConnectorVirtualBundleListResponseApi,
   ConnectorVirtualBundleRequestApi,
@@ -17959,6 +17963,75 @@ export const agentccConnectorsAppsConnectionPartialUpdate = async (
   );
 };
 
+export type agentccConnectorsAppsManagedListResponse200 = {
+  data: ConnectorManagedPageResponseApi;
+  status: 200;
+};
+
+export type agentccConnectorsAppsManagedListResponse400 = {
+  data: AgentccErrorResponseApi;
+  status: 400;
+};
+
+export type agentccConnectorsAppsManagedListResponse401 = {
+  data: AgentccErrorResponseApi;
+  status: 401;
+};
+
+export type agentccConnectorsAppsManagedListResponse403 = {
+  data: AgentccErrorResponseApi;
+  status: 403;
+};
+
+export type agentccConnectorsAppsManagedListResponse404 = {
+  data: AgentccErrorResponseApi;
+  status: 404;
+};
+
+export type agentccConnectorsAppsManagedListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 401 | 403 | 404>;
+};
+
+export type agentccConnectorsAppsManagedListResponseSuccess =
+  agentccConnectorsAppsManagedListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccConnectorsAppsManagedListResponseError = (
+  | agentccConnectorsAppsManagedListResponse400
+  | agentccConnectorsAppsManagedListResponse401
+  | agentccConnectorsAppsManagedListResponse403
+  | agentccConnectorsAppsManagedListResponse404
+  | agentccConnectorsAppsManagedListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentccConnectorsAppsManagedListResponse =
+  | agentccConnectorsAppsManagedListResponseSuccess
+  | agentccConnectorsAppsManagedListResponseError;
+
+export const getAgentccConnectorsAppsManagedListUrl = (appId: string) => {
+  return `/agentcc/connectors/apps/${appId}/managed/`;
+};
+
+/**
+ * GET ``/agentcc/connectors/apps/<app_id>/managed/`` — secret-free
+dedicated Managed MCP page state, posture, endpoint, and saved tool policy.
+ */
+export const agentccConnectorsAppsManagedList = async (
+  appId: string,
+  options?: RequestInit,
+): Promise<agentccConnectorsAppsManagedListResponse> => {
+  return apiMutator<agentccConnectorsAppsManagedListResponse>(
+    getAgentccConnectorsAppsManagedListUrl(appId),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
 export type agentccConnectorsAppsOauthListResponse200 = {
   data: MCPOAuthConfigurationResponseApi;
   status: 200;
@@ -18306,6 +18379,101 @@ export const agentccConnectorsAppsPartValuesUpdate = async (
       method: "PUT",
       headers: { "Content-Type": "application/json", ...options?.headers },
       body: JSON.stringify(connectorPartValuesRequestApi),
+    },
+  );
+};
+
+export type agentccConnectorsAppsQuickConnectCreateResponse200 = {
+  data: ConnectorQuickConnectResponseApi;
+  status: 200;
+};
+
+export type agentccConnectorsAppsQuickConnectCreateResponse400 = {
+  data: AgentccErrorResponseApi;
+  status: 400;
+};
+
+export type agentccConnectorsAppsQuickConnectCreateResponse401 = {
+  data: AgentccErrorResponseApi;
+  status: 401;
+};
+
+export type agentccConnectorsAppsQuickConnectCreateResponse403 = {
+  data: AgentccErrorResponseApi;
+  status: 403;
+};
+
+export type agentccConnectorsAppsQuickConnectCreateResponse404 = {
+  data: AgentccErrorResponseApi;
+  status: 404;
+};
+
+export type agentccConnectorsAppsQuickConnectCreateResponse409 = {
+  data: AgentccErrorResponseApi;
+  status: 409;
+};
+
+export type agentccConnectorsAppsQuickConnectCreateResponse502 = {
+  data: AgentccErrorResponseApi;
+  status: 502;
+};
+
+export type agentccConnectorsAppsQuickConnectCreateResponse503 = {
+  data: AgentccErrorResponseApi;
+  status: 503;
+};
+
+export type agentccConnectorsAppsQuickConnectCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<
+    HTTPStatusCodes,
+    200 | 400 | 401 | 403 | 404 | 409 | 502 | 503
+  >;
+};
+
+export type agentccConnectorsAppsQuickConnectCreateResponseSuccess =
+  agentccConnectorsAppsQuickConnectCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccConnectorsAppsQuickConnectCreateResponseError = (
+  | agentccConnectorsAppsQuickConnectCreateResponse400
+  | agentccConnectorsAppsQuickConnectCreateResponse401
+  | agentccConnectorsAppsQuickConnectCreateResponse403
+  | agentccConnectorsAppsQuickConnectCreateResponse404
+  | agentccConnectorsAppsQuickConnectCreateResponse409
+  | agentccConnectorsAppsQuickConnectCreateResponse502
+  | agentccConnectorsAppsQuickConnectCreateResponse503
+  | agentccConnectorsAppsQuickConnectCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentccConnectorsAppsQuickConnectCreateResponse =
+  | agentccConnectorsAppsQuickConnectCreateResponseSuccess
+  | agentccConnectorsAppsQuickConnectCreateResponseError;
+
+export const getAgentccConnectorsAppsQuickConnectCreateUrl = (
+  appId: string,
+) => {
+  return `/agentcc/connectors/apps/${appId}/quick-connect/`;
+};
+
+/**
+ * POST ``/agentcc/connectors/apps/<app_id>/quick-connect/`` — true 1-click
+connector provisioning and OAuth start in a single HTTP round-trip.
+ */
+export const agentccConnectorsAppsQuickConnectCreate = async (
+  appId: string,
+  connectorQuickConnectRequestApi: ConnectorQuickConnectRequestApi,
+  options?: RequestInit,
+): Promise<agentccConnectorsAppsQuickConnectCreateResponse> => {
+  return apiMutator<agentccConnectorsAppsQuickConnectCreateResponse>(
+    getAgentccConnectorsAppsQuickConnectCreateUrl(appId),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(connectorQuickConnectRequestApi),
     },
   );
 };
@@ -32198,14 +32366,24 @@ export type agentccWebhookLogsCreateResponse400 = {
   status: 400;
 };
 
+export type agentccWebhookLogsCreateResponse401 = {
+  data: AgentccErrorResponseApi;
+  status: 401;
+};
+
 export type agentccWebhookLogsCreateResponse500 = {
   data: AgentccErrorResponseApi;
   status: 500;
 };
 
+export type agentccWebhookLogsCreateResponse503 = {
+  data: AgentccErrorResponseApi;
+  status: 503;
+};
+
 export type agentccWebhookLogsCreateResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 200 | 400 | 500>;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 401 | 500 | 503>;
 };
 
 export type agentccWebhookLogsCreateResponseSuccess =
@@ -32214,7 +32392,9 @@ export type agentccWebhookLogsCreateResponseSuccess =
   };
 export type agentccWebhookLogsCreateResponseError = (
   | agentccWebhookLogsCreateResponse400
+  | agentccWebhookLogsCreateResponse401
   | agentccWebhookLogsCreateResponse500
+  | agentccWebhookLogsCreateResponse503
   | agentccWebhookLogsCreateResponseDefault
 ) & {
   headers: ApiResponseHeaders;
@@ -32253,14 +32433,24 @@ export type agentccWebhookShadowResultsCreateResponse400 = {
   status: 400;
 };
 
+export type agentccWebhookShadowResultsCreateResponse401 = {
+  data: AgentccErrorResponseApi;
+  status: 401;
+};
+
 export type agentccWebhookShadowResultsCreateResponse500 = {
   data: AgentccErrorResponseApi;
   status: 500;
 };
 
+export type agentccWebhookShadowResultsCreateResponse503 = {
+  data: AgentccErrorResponseApi;
+  status: 503;
+};
+
 export type agentccWebhookShadowResultsCreateResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 200 | 400 | 500>;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 401 | 500 | 503>;
 };
 
 export type agentccWebhookShadowResultsCreateResponseSuccess =
@@ -32269,7 +32459,9 @@ export type agentccWebhookShadowResultsCreateResponseSuccess =
   };
 export type agentccWebhookShadowResultsCreateResponseError = (
   | agentccWebhookShadowResultsCreateResponse400
+  | agentccWebhookShadowResultsCreateResponse401
   | agentccWebhookShadowResultsCreateResponse500
+  | agentccWebhookShadowResultsCreateResponse503
   | agentccWebhookShadowResultsCreateResponseDefault
 ) & {
   headers: ApiResponseHeaders;
@@ -144833,23 +145025,48 @@ export const tracerBulkAnnotationCreate = async (
 };
 
 export type tracerBulkExportsListResponse200 = {
-  data: void;
+  data: BulkExportListResponseApi;
   status: 200;
+};
+
+export type tracerBulkExportsListResponse400 = {
+  data: ApiErrorResponseApi;
+  status: 400;
+};
+
+export type tracerBulkExportsListResponse401 = {
+  data: ApiErrorResponseApi;
+  status: 401;
+};
+
+export type tracerBulkExportsListResponse403 = {
+  data: ApiErrorResponseApi;
+  status: 403;
+};
+
+export type tracerBulkExportsListResponse404 = {
+  data: ApiErrorResponseApi;
+  status: 404;
 };
 
 export type tracerBulkExportsListResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 200>;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 401 | 403 | 404>;
 };
 
 export type tracerBulkExportsListResponseSuccess =
   tracerBulkExportsListResponse200 & {
     headers: ApiResponseHeaders;
   };
-export type tracerBulkExportsListResponseError =
-  tracerBulkExportsListResponseDefault & {
-    headers: ApiResponseHeaders;
-  };
+export type tracerBulkExportsListResponseError = (
+  | tracerBulkExportsListResponse400
+  | tracerBulkExportsListResponse401
+  | tracerBulkExportsListResponse403
+  | tracerBulkExportsListResponse404
+  | tracerBulkExportsListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
 
 export type tracerBulkExportsListResponse =
   | tracerBulkExportsListResponseSuccess
@@ -145024,6 +145241,166 @@ export const tracerBulkExportsRead = async (
     {
       ...options,
       method: "GET",
+    },
+  );
+};
+
+export type tracerBulkExportsCancelCreateResponse200 = {
+  data: BulkExportStatusApi;
+  status: 200;
+};
+
+export type tracerBulkExportsCancelCreateResponse400 = {
+  data: ApiErrorResponseApi;
+  status: 400;
+};
+
+export type tracerBulkExportsCancelCreateResponse401 = {
+  data: ApiErrorResponseApi;
+  status: 401;
+};
+
+export type tracerBulkExportsCancelCreateResponse403 = {
+  data: ApiErrorResponseApi;
+  status: 403;
+};
+
+export type tracerBulkExportsCancelCreateResponse404 = {
+  data: ApiErrorResponseApi;
+  status: 404;
+};
+
+export type tracerBulkExportsCancelCreateResponse409 = {
+  data: ApiErrorResponseApi;
+  status: 409;
+};
+
+export type tracerBulkExportsCancelCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 401 | 403 | 404 | 409>;
+};
+
+export type tracerBulkExportsCancelCreateResponseSuccess =
+  tracerBulkExportsCancelCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type tracerBulkExportsCancelCreateResponseError = (
+  | tracerBulkExportsCancelCreateResponse400
+  | tracerBulkExportsCancelCreateResponse401
+  | tracerBulkExportsCancelCreateResponse403
+  | tracerBulkExportsCancelCreateResponse404
+  | tracerBulkExportsCancelCreateResponse409
+  | tracerBulkExportsCancelCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type tracerBulkExportsCancelCreateResponse =
+  | tracerBulkExportsCancelCreateResponseSuccess
+  | tracerBulkExportsCancelCreateResponseError;
+
+export const getTracerBulkExportsCancelCreateUrl = (jobId: string) => {
+  return `/tracer/bulk-exports/${jobId}/cancel/`;
+};
+
+/**
+ * Stop the caller's queued or running one-off export.
+ */
+export const tracerBulkExportsCancelCreate = async (
+  jobId: string,
+  emptyRequestApi: EmptyRequestApi,
+  options?: RequestInit,
+): Promise<tracerBulkExportsCancelCreateResponse> => {
+  return apiMutator<tracerBulkExportsCancelCreateResponse>(
+    getTracerBulkExportsCancelCreateUrl(jobId),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(emptyRequestApi),
+    },
+  );
+};
+
+export type tracerBulkExportsRetryCreateResponse202 = {
+  data: BulkExportStatusApi;
+  status: 202;
+};
+
+export type tracerBulkExportsRetryCreateResponse400 = {
+  data: ApiErrorResponseApi;
+  status: 400;
+};
+
+export type tracerBulkExportsRetryCreateResponse401 = {
+  data: ApiErrorResponseApi;
+  status: 401;
+};
+
+export type tracerBulkExportsRetryCreateResponse403 = {
+  data: ApiErrorResponseApi;
+  status: 403;
+};
+
+export type tracerBulkExportsRetryCreateResponse404 = {
+  data: ApiErrorResponseApi;
+  status: 404;
+};
+
+export type tracerBulkExportsRetryCreateResponse409 = {
+  data: ApiErrorResponseApi;
+  status: 409;
+};
+
+export type tracerBulkExportsRetryCreateResponse429 = {
+  data: ApiErrorResponseApi;
+  status: 429;
+};
+
+export type tracerBulkExportsRetryCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 202 | 400 | 401 | 403 | 404 | 409 | 429>;
+};
+
+export type tracerBulkExportsRetryCreateResponseSuccess =
+  tracerBulkExportsRetryCreateResponse202 & {
+    headers: ApiResponseHeaders;
+  };
+export type tracerBulkExportsRetryCreateResponseError = (
+  | tracerBulkExportsRetryCreateResponse400
+  | tracerBulkExportsRetryCreateResponse401
+  | tracerBulkExportsRetryCreateResponse403
+  | tracerBulkExportsRetryCreateResponse404
+  | tracerBulkExportsRetryCreateResponse409
+  | tracerBulkExportsRetryCreateResponse429
+  | tracerBulkExportsRetryCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type tracerBulkExportsRetryCreateResponse =
+  | tracerBulkExportsRetryCreateResponseSuccess
+  | tracerBulkExportsRetryCreateResponseError;
+
+export const getTracerBulkExportsRetryCreateUrl = (jobId: string) => {
+  return `/tracer/bulk-exports/${jobId}/retry/`;
+};
+
+/**
+ * Start a failed or cancelled one-off export again as a new job.
+ */
+export const tracerBulkExportsRetryCreate = async (
+  jobId: string,
+  emptyRequestApi: EmptyRequestApi,
+  options?: RequestInit,
+): Promise<tracerBulkExportsRetryCreateResponse> => {
+  return apiMutator<tracerBulkExportsRetryCreateResponse>(
+    getTracerBulkExportsRetryCreateUrl(jobId),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(emptyRequestApi),
     },
   );
 };
@@ -183863,7 +184240,7 @@ export const getUsageLedgerV1InvoicesListUrl = (
 };
 
 /**
- * Read the authenticated organization's billing ledger. Organization Owner or Admin access is required. No payment-provider request is made. Unknown query parameters are rejected. The ledger does not hold invoices yet: not_included names the address that has them. JSON only; format=csv is not supported.
+ * Read the authenticated organization's billing ledger. Organization Owner or Admin access is required. Unknown query parameters are rejected. Invoices are read at the payment provider. When it does not answer, or the billing page's list shows something that is not here, not_included names the address of that list. Card payments for credits are such a case: they have no invoice. Purchases for the credit balance are also read at /usage/ledger/v1/entries/?kind=topup. JSON only; format=csv is not supported.
  */
 export const usageLedgerV1InvoicesList = async (
   params?: UsageLedgerV1InvoicesListParams,

@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: b2a-gateway
+version: 1.0.0
+name: CobaltSuite B2A Intelligence, Markets & PII Guard MCP
+description: '6 B2A tools: PII redaction, Polymarket/Kalshi odds, ATS jobs, email verify, RAG & app ASO.'
+vendor:
+  name: CobaltSuite B2A Intelligence, Markets & PII Guard MCP
+  domains:
+  - cobaltsuite.dev
+eeCategory: communication
+group: other
+categories:
+- communication
+- productivity
+tags:
+- messaging
+- meetings
+docsUrl: https://cobaltsuite.dev/docs.html
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://cobaltsuite.dev/docs.html
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

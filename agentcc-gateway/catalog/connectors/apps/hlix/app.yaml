@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: hlix
+version: 1.0.0
+name: Hlix
+description: 'Build software with your Hlix cloud team: start work, check progress, preview, review and ship.'
+vendor:
+  name: Hlix
+  domains:
+  - hlix.ai
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://docs.hlix.ai/mcp/
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://docs.hlix.ai/mcp/
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

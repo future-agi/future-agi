@@ -1,6 +1,7 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   act,
+  cleanup,
   fireEvent,
   render,
   screen,
@@ -17,12 +18,13 @@ import { ASK_AGAIN_AFTER_MS } from "../exactCharge";
 
 const mockGet = vi.fn();
 const mockPost = vi.fn();
+const mockPut = vi.fn();
 
 vi.mock("src/utils/axios", () => ({
   default: {
     get: (...args) => mockGet(...args),
     post: (...args) => mockPost(...args),
-    put: vi.fn(),
+    put: (...args) => mockPut(...args),
   },
   endpoints: {
     settings: {
@@ -192,6 +194,10 @@ describe("PricingPage, from monthly to yearly payment", () => {
     mockPost.mockImplementation((url) =>
       url === PREVIEW ? previewAnswer() : changeAnswer(),
     );
+  });
+  afterEach(() => {
+    sessionStorage.clear();
+    window.history.replaceState({}, "", "/");
   });
 
   it("shows the amount before anything is changed, then changes the payment", async () => {
@@ -393,6 +399,86 @@ describe("PricingPage, from monthly to yearly payment", () => {
     // The same window can be confirmed again.
     fireEvent.click(confirmButton(dialog));
     await waitFor(() => expect(callsTo(CHANGE)).toHaveLength(2));
+  });
+
+  it("offers no yearly payment for a plan that cannot be read just now", async () => {
+    const card = await renderPage({ billing_data_unread: true });
+    showYearlyPrices();
+
+    expect(
+      within(card).getByRole("button", { name: "Current plan" }),
+    ).toBeDisabled();
+    expect(
+      within(card).queryByRole("button", { name: /yearly payment/ }),
+    ).toBeNull();
+  });
+
+  it("closes and says why the bank asks when it wants a confirmation", async () => {
+    changeAnswer = () =>
+      Promise.resolve({
+        data: { result: { requires_action: true, checkout_url: "#bank" } },
+      });
+    const dialog = await openWindow();
+    await within(dialog).findByTestId("exact-charge");
+
+    fireEvent.click(confirmButton(dialog));
+    const notice = await screen.findByTestId("bank-payment-notice");
+    expect(notice).toHaveTextContent("You are not charged twice");
+    expect(within(notice).getByRole("link", { hidden: true })).toHaveAttribute(
+      "href",
+      "#bank",
+    );
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(window.location.hash).toBe("");
+    sessionStorage.clear();
+  });
+
+  describe("over the card page", () => {
+    const bankNotice = () => screen.queryByTestId("bank-payment-notice");
+    // There is no card yet, and then the bank asks about the payment.
+    const comeBackToTheQuestionOfTheBank = async () => {
+      changeAnswer = () =>
+        Promise.resolve({ data: { result: { checkout_url: "#card-page" } } });
+      const dialog = await openWindow();
+      await within(dialog).findByTestId("exact-charge");
+      fireEvent.click(confirmButton(dialog));
+      await waitFor(() => expect(window.location.hash).toBe("#card-page"));
+      cleanup();
+
+      mockPut.mockResolvedValue({
+        data: {
+          result: {
+            plan: "team",
+            requires_action: true,
+            checkout_url: "#bank",
+          },
+        },
+      });
+      const back = "/pricing?upgrade=success&session_id=cs_1";
+      window.history.replaceState({}, "", back);
+      await renderPage();
+    };
+
+    it("says why the bank asks", async () => {
+      await comeBackToTheQuestionOfTheBank();
+
+      await waitFor(() => expect(bankNotice()).toBeInTheDocument());
+      expect(within(bankNotice()).getByRole("link")).toHaveAttribute(
+        "href",
+        "#bank",
+      );
+      expect(enqueueSnackbar).not.toHaveBeenCalled();
+    });
+
+    it("still knows that yearly payment was chosen, and when it is there", async () => {
+      await comeBackToTheQuestionOfTheBank();
+      expect(yearlySwitch()).toBeChecked();
+      await waitFor(() => expect(bankNotice()).toBeInTheDocument());
+
+      mockGet.mockResolvedValue(plansReply({ billing_interval: "annual" }));
+      await act(() => client.invalidateQueries());
+      await waitFor(() => expect(bankNotice()).not.toBeInTheDocument());
+    });
   });
 
   it("does not say the payment changed while the bank waits for a confirmation", async () => {

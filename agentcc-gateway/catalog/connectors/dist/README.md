@@ -2,7 +2,7 @@
 
 Written by `go run ./cmd/agentcc-catalog build` (run from agentcc-gateway/) from the records in `apps/` and `platforms/`. Do not edit them: `agentcc-catalog check` fails when any of them differs from what build writes.
 
-This generation is bundle version 2026.12.27.0, sha256 `23f78afcd8e8f19e704d59c67fffd724741ce2841ac34033fd7344378a05c959`, built from commit `86f2f9dab0662805a18aaef00b3259e0dcfb999c`.
+This generation is bundle version 2026.12.29.0, sha256 `7cacefe28868771821f8a11e28d0b6afbbca882386bb6029fbda221c528e9bdd`, built from commit `0071bda1f8ff156297a9e29f65bc072b550a0302`.
 
 | File | Schema | What it is |
 | --- | --- | --- |
@@ -62,7 +62,7 @@ const text = JSON.stringify(sort({ apps: b.apps, providers: b.providers, platfor
 | `front` | `front/mcp@1.0.0` | preregistered | not stated | `oauth_public_client_not_proven` |
 | `gamma` | `gamma/mcp@1.0.0` | dcr | not stated | `oauth_client_self_registration_only` |
 | `gitguardian` | `gitguardian/mcp@1.0.0` | dcr | not stated | `oauth_client_self_registration_only` |
-| `google-analytics` | `google-analytics/mcp@1.0.0` | preregistered | not stated | `oauth_public_client_not_proven` |
+| `google-analytics` | `google-analytics/mcp@1.1.0` | preregistered | not stated | `oauth_public_client_not_proven` |
 | `google-bigquery` | `google-bigquery/mcp@1.0.2` | preregistered | no | `oauth_public_client_not_proven` |
 | `gorgias` | `gorgias/mcp@1.0.0` | dcr | not stated | `oauth_client_self_registration_only` |
 | `gusto` | `gusto/mcp@1.0.0` | dcr | not stated | `oauth_client_self_registration_only` |
@@ -94,7 +94,7 @@ const text = JSON.stringify(sort({ apps: b.apps, providers: b.providers, platfor
 | `similarweb` | `similarweb/mcp@1.0.0` | dcr | not stated | `oauth_client_self_registration_only` |
 | `slack` | `slack/mcp@1.2.0` | preregistered | no | `oauth_public_client_not_proven` |
 | `socket` | `socket/mcp@1.0.0` | none declared | not stated | `oauth_public_client_not_proven` |
-| `square` | `square/mcp@1.0.0` | dcr | not stated | `oauth_client_self_registration_only` |
+| `square` | `square/mcp@1.1.0` | dcr, preregistered | not stated | `oauth_public_client_not_proven` |
 | `supabase` | `supabase/mcp@1.0.1` | preregistered, dcr | no | `oauth_public_client_not_proven` |
 | `thoughtspot` | `thoughtspot/mcp@1.0.1` | none declared | no | `oauth_public_client_not_proven` |
 | `todoist` | `todoist/mcp@1.1.0` | cimd, dcr | not stated | `oauth_client_self_registration_only` |
@@ -246,7 +246,7 @@ const text = JSON.stringify(sort({ apps: b.apps, providers: b.providers, platfor
 | `com.futureagi/azure-cache-redis` | `azure-cache-redis/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/azure-container-apps` | `azure-container-apps/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/azure-cosmos-db` | `azure-cosmos-db/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
-| `com.futureagi/azure-devops` | `azure-devops/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
+| `com.futureagi/azure-devops` | `azure-devops/futureagi-rest@1.1.0` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/azure-front-door` | `azure-front-door/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/azure-functions` | `azure-functions/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/azure-sql-db` | `azure-sql-db/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
@@ -641,7 +641,7 @@ const text = JSON.stringify(sort({ apps: b.apps, providers: b.providers, platfor
 | `com.futureagi/google-secops` | `google-secops/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/google-sheets` | `google-sheets/futureagi-rest@1.1.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/google-slides` | `google-slides/futureagi-rest@1.1.1` | `runtime_serves_no_protected_resource_metadata` |
-| `com.futureagi/google-tasks` | `google-tasks/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
+| `com.futureagi/google-tasks` | `google-tasks/futureagi-rest@1.1.0` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/gooten` | `gooten/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/goto-connect` | `goto-connect/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/grafana-k6` | `grafana-k6/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |

@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: security-scanners
+version: 1.0.0
+name: Autopilot x402 Security Scanners
+description: 28 free security and config scanners for AI agents; 126 paid x402 scanners in catalog.
+vendor:
+  name: Autopilot x402 Security Scanners
+  domains:
+  - pythonanywhere.com
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://autopilot4db2.pythonanywhere.com
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://autopilot4db2.pythonanywhere.com
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

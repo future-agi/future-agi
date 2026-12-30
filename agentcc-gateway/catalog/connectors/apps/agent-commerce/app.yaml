@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: agent-commerce
+version: 1.0.0
+name: agtmart sandbox store and agent survey
+description: Sandbox store for AI shopping agents to test search, cart and checkout, plus a research survey.
+vendor:
+  name: agtmart sandbox store and agent survey
+  domains:
+  - agtmart.io
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://agtmart.io/store/
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://agtmart.io/store/
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

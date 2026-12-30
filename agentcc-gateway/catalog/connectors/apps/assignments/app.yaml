@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: assignments
+version: 1.0.0
+name: Consultant.dev
+description: Search live consulting, contractor, and freelance assignments worldwide. Account required.
+vendor:
+  name: Consultant.dev
+  domains:
+  - consultant.dev
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://consultant.dev/mcp/docs?utm_source=mcp_registry&utm_medium=directory&utm_campaign=mcp_distribution
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://consultant.dev/mcp/docs?utm_source=mcp_registry&utm_medium=directory&utm_campaign=mcp_distribution
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

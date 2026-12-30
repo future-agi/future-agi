@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: ai-in-research
+version: 1.0.0
+name: LivingMeta — AI in Research
+description: 'Read-only MCP over the LivingMeta AI-in-Research corpus: 12,400 papers, gaps, priority agenda.'
+vendor:
+  name: LivingMeta — AI in Research
+  domains:
+  - livingmeta.ai
+eeCategory: research
+group: other
+categories:
+- research
+- search
+tags:
+- search
+- research
+docsUrl: https://ai-in-research.livingmeta.ai
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://ai-in-research.livingmeta.ai
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

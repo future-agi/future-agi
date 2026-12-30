@@ -210,7 +210,7 @@ def resolve_report(
     elif action == "suspend_publisher":
         moderation.suspend_publisher(user, entry.publisher, note)
     elif action == "restore":
-        moderation.restore_entry(user, entry, note)
+        moderation.restore_entry(user, entry, note, only_removed=True)
     report.status = (
         Report.Status.DISMISSED if action == "dismiss" else Report.Status.ACTIONED
     )

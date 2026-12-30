@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: nibware
+version: 1.0.0
+name: Nibware
+description: Search 1,300+ native SwiftUI components and screens, then drop their code into your iOS app.
+vendor:
+  name: Nibware
+  domains:
+  - nibware.dev
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://nibware.dev/mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://nibware.dev/mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: easy2257-mcp
+version: 1.0.0
+name: Easy2257
+description: 'Read your 18 U.S.C. 2257 compliance records: what is outstanding, expiring, or certified.'
+vendor:
+  name: Easy2257
+  domains:
+  - easy2257.com
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://easy2257.com/ai-assistant
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://easy2257.com/ai-assistant
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

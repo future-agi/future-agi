@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: adray
+version: 1.0.0
+name: Adray
+description: 'Marketing attribution: your verified orders and leads next to what each ad platform claims.'
+vendor:
+  name: Adray
+  domains:
+  - adray.ai
+eeCategory: data
+group: other
+categories:
+- sales
+- marketing
+tags:
+- crm
+- sales
+docsUrl: https://adray.ai
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://adray.ai
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

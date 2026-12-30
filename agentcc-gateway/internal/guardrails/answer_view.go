@@ -87,6 +87,7 @@ func (v *answerView) writeBack() error {
 		}
 		refusal := text
 		v.resp.Choices[t.choice].Message.Refusal = &refusal
+		v.resp.Choices[t.choice].Logprobs = nil
 	}
 	copy(v.orig.Choices, v.resp.Choices[:v.own])
 	return nil

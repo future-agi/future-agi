@@ -126,6 +126,11 @@ export const useWorkflowRunStore = create(
           "stopRun",
         ),
 
+      // Asked before a run that would make an inactive version active
+      runInactiveDialogOpen: false,
+      setRunInactiveDialogOpen: (open) =>
+        set({ runInactiveDialogOpen: open }, false, "setRunInactiveDialogOpen"),
+
       // Execution stop confirmation dialog (shared by Tabs + Header)
       executionStopDialog: {
         open: false,

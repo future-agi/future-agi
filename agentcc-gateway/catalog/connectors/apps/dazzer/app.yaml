@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: dazzer
+version: 1.0.0
+name: Dazzer
+description: 'Your company''s memory: ask what your team knows and decided, save each new decision with its source.'
+vendor:
+  name: Dazzer
+  domains:
+  - dazzer.io
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://dazzer.io/connect
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://dazzer.io/connect
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

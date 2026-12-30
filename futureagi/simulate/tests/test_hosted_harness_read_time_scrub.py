@@ -31,6 +31,7 @@ from simulate.models import (
     CallExecution,
     CallLogEntry,
     HarnessAgentVersionRuntime,
+    HarnessBenchmarkImport,
     HostedHarnessConversation,
     HostedHarnessConversationEvent,
     HostedHarnessConversationMessage,
@@ -47,6 +48,8 @@ from simulate.models import (
 )
 from simulate.selectors.live_events import list_live_run_events
 from simulate.services import rl_ui
+from simulate.services.harness_environment import _receipts, _results
+from simulate.services.harness_fit import adaptation_failure
 from simulate.services.harness_provider import serialize_job
 from simulate.services.hosted_harness import (
     canonical_digest,
@@ -55,6 +58,8 @@ from simulate.services.hosted_harness import (
 )
 from simulate.services.hosted_harness_conversation import (
     conversation_history,
+    conversation_overview,
+    conversation_runs,
     serialize_conversation,
 )
 from simulate.services.hosted_harness_diagnostics import (
@@ -64,6 +69,10 @@ from simulate.services.hosted_harness_diagnostics import (
 from simulate.services.hosted_harness_read_scrub import (
     HELD_SECRETS_WITHHELD_MARKER,
     resolve_job_read_scrub_context,
+)
+from simulate.services.public_benchmarks import (
+    _PUBLIC_BENCHMARK_SPECS,
+    serialize_benchmark_import,
 )
 from simulate.services.sandbox_logs import (
     SandboxLogFilters,
@@ -473,6 +482,63 @@ def _seed_legacy_job_records(
     )
 
 
+def _trial_url(seeded) -> str:
+    return (
+        f"/simulate/v3/test-executions/{seeded.test_execution.id}"
+        f"/live/trials/{seeded.call_exec.id}/"
+    )
+
+
+def _seed_live_turn(seeded, *, sentinel: str, benign: str, pattern_secret: str) -> None:
+    """A trial still without a receipt, with one stored turn and its tool call."""
+    HostedHarnessReceipt.no_workspace_objects.filter(job=seeded.job).delete()
+    HostedHarnessEvent.no_workspace_objects.create(
+        event_id=f"ev-turn-{uuid.uuid4().hex[:10]}",
+        attempt=seeded.attempt,
+        sequence=3,
+        live_seq=2,
+        stage="running",
+        event_type=str(LiveViewEventType.SCENARIO_TURN),
+        payload={
+            "scenario_key": "exec-1",
+            "turn": 1,
+            "role": "assistant",
+            "participant": "Agent",
+            # The value lies across the length at which a turn's text is cut.
+            "text": f"{benign} {pattern_secret} ".ljust(3990, ".") + sentinel,
+            "tool_calls": [
+                {
+                    "id": "tool-1",
+                    "name": "lookup",
+                    "arguments": {"query": f"{benign} {sentinel}"},
+                    "result": f"{benign} {sentinel} {pattern_secret}",
+                }
+            ],
+        },
+        digest=canonical_digest({"seq": 3}),
+        emitted_at=timezone.now(),
+        accepted=True,
+    )
+
+
+def _seed_graded_receipt(
+    seeded, *, sentinel: str, benign: str, pattern_secret: str
+) -> None:
+    text = f"{benign} {sentinel} {pattern_secret}"
+    receipt = HostedHarnessReceipt.no_workspace_objects.get(job=seeded.job)
+    receipt.body = {
+        **receipt.body,
+        "scenario_key": "exec-1",
+        "sub_goals": [
+            {"name": "greets", "held": False, "judged": True, "reason": text}
+        ],
+        "evaluations": [
+            {"name": "politeness", "score": 0.5, "passed": False, "reason": text}
+        ],
+    }
+    receipt.save(update_fields=["body", "updated_at"])
+
+
 class TestHostedHarnessReadTimeScrub:
     def test_load_sandbox_diagnostics_scrubs_patterns_held_values_and_withholds(
         self, fake_storage
@@ -799,6 +865,7 @@ class TestHostedHarnessReadTimeScrub:
             f"/simulate/v3/test-executions/{seeded.test_execution.id}/sandbox-logs/",
             f"/simulate/v3/call-executions/{seeded.call_exec.id}/sandbox-logs/",
             f"/simulate/v3/test-executions/{seeded.test_execution.id}/live/events/",
+            _trial_url(seeded),
         ]
 
         for url in protected_urls:
@@ -1048,3 +1115,290 @@ class TestHostedHarnessReadTimeScrub:
         assert pattern_secret not in rendered
         assert "super-secret-token-12345" not in rendered
         assert "plain readable log line" in rendered
+
+    @pytest.mark.parametrize("available", [True, False])
+    @pytest.mark.parametrize("graded", [False, True])
+    @override_settings(SIMULATE_LIVE_VIEW_ENABLED=True)
+    def test_live_trial_reader_scrubs_or_withholds_stored_text(
+        self,
+        auth_client,
+        user,
+        organization,
+        workspace,
+        fake_storage,
+        graded,
+        available,
+    ):
+        sentinel = _random_sentinel("trial")
+        benign = "benign-trial-control"
+        pattern_secret = "-".join(["sk", "proj", "5555666677778888999900001111"])
+        seeded = _seed_legacy_job_records(
+            organization=organization,
+            workspace=workspace,
+            user=user,
+            storage=fake_storage,
+            sentinel=sentinel,
+            benign=benign,
+            pattern_secret=pattern_secret,
+            create_secret_row=available,
+        )
+        seed = _seed_graded_receipt if graded else _seed_live_turn
+        seed(seeded, sentinel=sentinel, benign=benign, pattern_secret=pattern_secret)
+
+        response = auth_client.get(_trial_url(seeded))
+
+        assert response.status_code == status.HTTP_200_OK
+        evidence = response.json()
+        assert evidence["final"] is graded
+        if graded:
+            (subgoal,) = evidence["subgoals"]
+            (evaluation,) = evidence["evals"]
+            assert (subgoal["name"], subgoal["result"]) == ("greets", "failed")
+            assert (evaluation["name"], evaluation["score"]) == ("politeness", 0.5)
+            texts = [subgoal["reason"], evaluation["reason"]]
+        else:
+            (turn,) = evidence["turns"]
+            assert (turn["turn"], turn["role"]) == (1, "agent")
+            (tool,) = turn["tool_calls"]
+            texts = [turn["text"], tool["args_preview"], tool["result_preview"]]
+        body = json.dumps(evidence)
+        assert sentinel[:9] not in body
+        assert pattern_secret not in body
+        for text in texts:
+            assert (benign if available else HELD_SECRETS_WITHHELD_MARKER) in text
+            assert available or benign not in text
+
+    @pytest.mark.parametrize("available", [True, False])
+    @pytest.mark.parametrize(
+        ("recorded", "state"),
+        [
+            (False, HostedHarnessJob.State.FAILED),
+            (True, HostedHarnessJob.State.FAILED),
+            (True, HostedHarnessJob.State.COMPLETED),
+            (True, HostedHarnessJob.State.RUNNING),
+        ],
+    )
+    def test_benchmark_import_reader_scrubs_or_withholds_the_failure_message(
+        self, user, organization, workspace, fake_storage, recorded, state, available
+    ):
+        sentinel = _random_sentinel("import")
+        benign = "benign-import-control"
+        pattern_secret = "-".join(["sk", "proj", "2222333344445555666677778888"])
+        seeded = _seed_legacy_job_records(
+            organization=organization,
+            workspace=workspace,
+            user=user,
+            storage=fake_storage,
+            sentinel=sentinel,
+            benign=benign,
+            pattern_secret=pattern_secret,
+            create_secret_row=available,
+        )
+        seeded.job.state = state
+        seeded.job.save(update_fields=["state"])
+        benchmark_import = HarnessBenchmarkImport.no_workspace_objects.create(
+            organization=organization,
+            workspace=workspace,
+            benchmark_id=_PUBLIC_BENCHMARK_SPECS[0].id,
+            upstream_revision="r1",
+            release_id="legacy-release",
+            name="Legacy import",
+            parity_job=seeded.job,
+            job_failure=dict(seeded.job.failure) if recorded else None,
+        )
+
+        failure = serialize_benchmark_import(benchmark_import)["job_failure"]
+
+        assert (failure["code"], failure["stage"]) == ("agent_error", "running")
+        assert sentinel not in failure["message"]
+        assert pattern_secret not in failure["message"]
+        expected = benign if available else HELD_SECRETS_WITHHELD_MARKER
+        assert expected in failure["message"]
+
+    @pytest.mark.parametrize("available", [True, False])
+    def test_chat_overview_messages_are_scrubbed_or_withheld(
+        self, user, organization, workspace, fake_storage, available
+    ):
+        sentinel = _random_sentinel("excerpt")
+        benign = "benign-excerpt-control"
+        pattern_secret = "-".join(["sk", "proj", "3333444455556666777788889999"])
+        seeded = _seed_legacy_job_records(
+            organization=organization,
+            workspace=workspace,
+            user=user,
+            storage=fake_storage,
+            sentinel=sentinel,
+            benign=benign,
+            pattern_secret=pattern_secret,
+            create_secret_row=available,
+        )
+
+        (earlier,) = conversation_overview(seeded.conversation)["earlier_messages"]
+
+        assert sentinel not in earlier["text"]
+        assert pattern_secret not in earlier["text"]
+        expected = benign if available else HELD_SECRETS_WITHHELD_MARKER
+        assert expected in earlier["text"]
+
+    @pytest.mark.parametrize("audience", ["customer", "staff"])
+    @pytest.mark.parametrize("available", [True, False])
+    def test_result_readers_scrub_or_withhold_stored_reasons(
+        self, user, organization, workspace, fake_storage, available, audience
+    ):
+        sentinel = _random_sentinel("result")
+        benign = "benign-result-control"
+        pattern_secret = "-".join(["sk", "proj", "4444555566667777888899990000"])
+        seed = {
+            "sentinel": sentinel,
+            "benign": benign,
+            "pattern_secret": pattern_secret,
+        }
+        seeded = _seed_legacy_job_records(
+            organization=organization,
+            workspace=workspace,
+            user=user,
+            storage=fake_storage,
+            create_secret_row=available,
+            **seed,
+        )
+        _seed_graded_receipt(seeded, **seed)
+        run = seeded.job
+        environment, _ = create_hosted_job(
+            organization,
+            _payload(),
+            idempotency_key=f"legacy-read-environment-{uuid.uuid4().hex}",
+            workspace=workspace,
+        )
+        run.environment = environment
+        run.save(update_fields=["environment", "updated_at"])
+        conversation = HostedHarnessConversation(job=environment)
+
+        listed = conversation_runs(conversation, audience=audience)
+        detail = conversation_runs(conversation, run_id=str(run.id), audience=audience)
+        results = _results(run, _receipts(run))
+        failure = adaptation_failure(run, audience=audience)
+
+        assert [row["run_id"] for row in listed["runs"]] == [str(run.id)]
+        (call,) = detail["calls"]
+        (subgoal,) = call["sub_goals"]
+        (evaluation,) = call["evaluations"]
+        assert (subgoal["name"], subgoal["held"]) == ("greets", False)
+        assert (evaluation["name"], evaluation["score"]) == ("politeness", 0.5)
+        ((greets, politeness),) = [one["evaluations"] for one in results]
+        assert (greets["name"], greets["passed"]) == ("greets", False)
+        assert failure["code"] == "agent_error"
+        rendered = json.dumps([listed, detail, results, failure], default=str)
+        assert sentinel not in rendered
+        assert pattern_secret not in rendered
+        for text in (
+            subgoal["reason"],
+            evaluation["reason"],
+            greets["reason"],
+            politeness["reason"],
+        ):
+            assert (benign if available else HELD_SECRETS_WITHHELD_MARKER) in text
+            assert available or benign not in text
+
+    @pytest.mark.parametrize("audience", ["customer", "staff"])
+    @pytest.mark.parametrize("attribution", [False, True])
+    def test_run_that_failed_before_any_attempt_reads_as_on_the_job_page(
+        self, organization, workspace, settings, attribution, audience
+    ):
+        settings.HARNESS_FAILURE_ATTRIBUTION_ENABLED = attribution
+        pattern_secret = "-".join(["sk", "proj", "6666777788889999000011112222"])
+        environment, _ = create_hosted_job(
+            organization,
+            _payload(),
+            idempotency_key=f"unstarted-environment-{uuid.uuid4().hex}",
+            workspace=workspace,
+        )
+        payload = _payload()
+        payload["agent"]["secret_refs"] = {
+            "UNSEEDED_KEY": {
+                "manager": "platform-vault",
+                "key": f"unseeded-{uuid.uuid4().hex[:8]}",
+                "version": "1",
+                "purpose": "target_provider",
+            }
+        }
+        payload["metadata"]["adjustments"] = [
+            {"id": "adj-1", "instruction": f"use the test key {pattern_secret}"}
+        ]
+        run, _ = create_hosted_job(
+            organization,
+            payload,
+            idempotency_key=f"unstarted-run-{uuid.uuid4().hex}",
+            workspace=workspace,
+        )
+        run.environment = environment
+        run.state = HostedHarnessJob.State.FAILED
+        run.failure = {
+            "domain": "configuration",
+            "stage": "acquiring_source",
+            "code": "secret_not_found",
+            "message": (
+                f"platform secret not found for alias UNSEEDED_KEY ({pattern_secret})"
+            ),
+        }
+        run.save(update_fields=["environment", "state", "failure", "updated_at"])
+        conversation, _ = (
+            HostedHarnessConversation.no_workspace_objects.update_or_create(
+                job=run,
+                defaults={
+                    "organization": organization,
+                    "workspace": workspace,
+                    "current_stage": "build",
+                    "next_message_sequence": 2,
+                },
+            )
+        )
+        HostedHarnessConversationMessage.no_workspace_objects.create(
+            conversation=conversation,
+            sequence=1,
+            role=HostedHarnessConversationMessage.Role.USER,
+            kind=HostedHarnessConversationMessage.Kind.MESSAGE,
+            state=HostedHarnessConversationMessage.State.FAILED,
+            stage="build",
+            content=f"please build it with {pattern_secret}",
+        )
+        benchmark_import = HarnessBenchmarkImport.no_workspace_objects.create(
+            organization=organization,
+            workspace=workspace,
+            benchmark_id=_PUBLIC_BENCHMARK_SPECS[0].id,
+            upstream_revision="r1",
+            release_id="unstarted-release",
+            name="Unstarted import",
+            parity_job=run,
+        )
+
+        page = serialize_job(run, audience=audience)
+        overview = conversation_overview(conversation, audience=audience)
+        detail = conversation_runs(conversation, run_id=str(run.id), audience=audience)
+        adaptation = adaptation_failure(run, audience=audience)
+        imported = serialize_benchmark_import(benchmark_import)["job_failure"]
+
+        shown = {
+            key: page["status"][key]
+            for key in ("failure", "public_failure")
+            if key in page["status"]
+        }
+        own = "public_failure" if attribution and audience != "staff" else "failure"
+        (listed,) = overview["recent_runs"]
+        assert {
+            "list": {key: listed[key] for key in shown},
+            "detail": {key: detail[key] for key in shown},
+            "adaptation": adaptation,
+            "change": overview["build_changes"][0]["instruction"],
+            "chat": overview["earlier_messages"][0]["text"],
+            "import": imported["message"],
+        } == {
+            "list": shown,
+            "detail": shown,
+            "adaptation": shown[own],
+            "change": page["adjustments"][0]["instruction"],
+            "chat": page["conversation"]["messages"][0]["content"],
+            "import": "platform secret not found for alias UNSEEDED_KEY ([REDACTED])",
+        }
+        rendered = json.dumps([page["status"], overview, detail, imported], default=str)
+        assert HELD_SECRETS_WITHHELD_MARKER not in rendered
+        assert pattern_secret not in rendered

@@ -17,17 +17,27 @@ import (
 // front of every gate, so each of them judges the request, and reads its key, as
 // one on Google's API.
 func serveGoogleV1(next http.Handler) http.Handler {
-	const root, models = "/v1", "/v1/models/"
+	const models = "/models/"
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if name, ok := strings.CutPrefix(r.URL.Path, models); ok && r.Method == http.MethodPost && httppath.Canonical(r.URL.Path) == r.URL.Path {
-			if _, _, err := genaifmt.ExtractModelFromPath(name); err == nil {
-				served := *r.URL
-				served.Path = middleware.GenAIRoot + strings.TrimPrefix(r.URL.Path, root)
-				if escaped, ok := strings.CutPrefix(r.URL.RawPath, root); ok {
-					served.RawPath = middleware.GenAIRoot + escaped
+		root := ""
+		for _, candidate := range []string{"/v1", "/v1alpha"} {
+			if strings.HasPrefix(r.URL.Path, candidate+models) {
+				root = candidate
+				break
+			}
+		}
+		if root != "" {
+			name, ok := strings.CutPrefix(r.URL.Path, root+models)
+			if ok && r.Method == http.MethodPost && httppath.Canonical(r.URL.Path) == r.URL.Path {
+				if _, _, err := genaifmt.ExtractModelFromPath(name); err == nil {
+					served := *r.URL
+					served.Path = middleware.GenAIRoot + strings.TrimPrefix(r.URL.Path, root)
+					if escaped, ok := strings.CutPrefix(r.URL.RawPath, root); ok {
+						served.RawPath = middleware.GenAIRoot + escaped
+					}
+					r = r.WithContext(r.Context()) // a copy: the caller's request keeps its URL
+					r.URL = &served
 				}
-				r = r.WithContext(r.Context()) // a copy: the caller's request keeps its URL
-				r.URL = &served
 			}
 		}
 		next.ServeHTTP(w, r)

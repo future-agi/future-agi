@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: eu-ai-act-demo
+version: 1.0.0
+name: MCPable EU AI Act demo
+description: 'Unofficial EU AI Act demo. Not legal advice. By using, you accept Terms & Privacy: mcpable.dev/demo'
+vendor:
+  name: MCPable EU AI Act demo
+  domains:
+  - mcpable.dev
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://mcpable.dev/demo
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://mcpable.dev/demo
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

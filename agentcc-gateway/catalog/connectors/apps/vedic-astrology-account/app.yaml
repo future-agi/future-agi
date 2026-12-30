@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: vedic-astrology-account
+version: 1.0.0
+name: Kundaly — your charts and the Guru
+description: Your Kundaly charts, your month and the Guru's answers, on your own credits. Sign in to link.
+vendor:
+  name: Kundaly — your charts and the Guru
+  domains:
+  - kundaly.com
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://kundaly.com
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://kundaly.com
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

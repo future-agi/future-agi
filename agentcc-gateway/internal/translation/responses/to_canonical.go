@@ -174,6 +174,22 @@ func translateInput(raw json.RawMessage) ([]models.Message, error) {
 	}
 
 	var msgs []models.Message
+	var pendingReasoning strings.Builder
+	flushReasoningToAssistant := func() {
+		if pendingReasoning.Len() == 0 {
+			return
+		}
+		// Reasoning belongs only to an adjacent assistant turn. Never scan
+		// backward across a user, tool, or system boundary and never synthesize
+		// an orphan assistant message at the end of the request.
+		if len(msgs) > 0 && msgs[len(msgs)-1].Role == "assistant" {
+			if msgs[len(msgs)-1].ReasoningContent != "" {
+				msgs[len(msgs)-1].ReasoningContent += "\n"
+			}
+			msgs[len(msgs)-1].ReasoningContent += pendingReasoning.String()
+		}
+		pendingReasoning.Reset()
+	}
 	for i, item := range items {
 		itemType := item.Type
 		if itemType == "" && item.Role != "" {
@@ -188,14 +204,21 @@ func translateInput(raw json.RawMessage) ([]models.Message, error) {
 			if role == "" {
 				return nil, models.ErrBadRequest("invalid_input", fmt.Sprintf("input[%d]: message role is required", i))
 			}
-			content, err := translateMessageContent(item.Content)
+			content, err := translateMessageContent(role, item.Content)
 			if err != nil {
 				return nil, err
 			}
-			msgs = append(msgs, models.Message{
-				Role:    role,
-				Content: content,
-			})
+			if role != "assistant" {
+				// A new non-assistant turn ends any pending reasoning from the
+				// preceding turn; discard it instead of leaking it forward.
+				pendingReasoning.Reset()
+			}
+			msg := models.Message{Role: role, Content: content}
+			if role == "assistant" && pendingReasoning.Len() > 0 {
+				msg.ReasoningContent = pendingReasoning.String()
+				pendingReasoning.Reset()
+			}
+			msgs = append(msgs, msg)
 
 		case "function_call":
 			callID := strings.TrimSpace(item.CallID)
@@ -221,15 +244,26 @@ func translateInput(raw json.RawMessage) ([]models.Message, error) {
 			// immediately preceding assistant message) so parallel calls
 			// preserve strict role alternation on Gemini/Anthropic upstreams.
 			if len(msgs) > 0 && msgs[len(msgs)-1].Role == "assistant" {
+				if pendingReasoning.Len() > 0 {
+					if msgs[len(msgs)-1].ReasoningContent != "" {
+						msgs[len(msgs)-1].ReasoningContent += "\n"
+					}
+					msgs[len(msgs)-1].ReasoningContent += pendingReasoning.String()
+					pendingReasoning.Reset()
+				}
 				msgs[len(msgs)-1].ToolCalls = append(msgs[len(msgs)-1].ToolCalls, tc)
 			} else {
-				msgs = append(msgs, models.Message{
-					Role:      "assistant",
-					ToolCalls: []models.ToolCall{tc},
-				})
+				msg := models.Message{Role: "assistant", ToolCalls: []models.ToolCall{tc}}
+				if pendingReasoning.Len() > 0 {
+					msg.ReasoningContent = pendingReasoning.String()
+					pendingReasoning.Reset()
+				}
+				msgs = append(msgs, msg)
 			}
 
 		case "function_call_output":
+			// Tool output starts a new non-assistant boundary.
+			pendingReasoning.Reset()
 			callID := strings.TrimSpace(item.CallID)
 			if callID == "" {
 				return nil, models.ErrBadRequest("invalid_input", fmt.Sprintf("input[%d]: function_call_output requires call_id", i))
@@ -246,8 +280,19 @@ func translateInput(raw json.RawMessage) ([]models.Message, error) {
 			})
 
 		case "reasoning":
-			// Safe no-op: OpenAI Agents SDK and @ai-sdk/openai echo prior
-			// reasoning items back into multi-turn input.
+			// Responses clients echo reasoning summaries in the next request.
+			// Preserve that context for non-native providers instead of silently
+			// dropping it. Attach it to the following assistant item when one is
+			// present; otherwise flush it as a standalone assistant message.
+			for _, part := range item.Summary {
+				if strings.TrimSpace(part.Text) == "" {
+					continue
+				}
+				if pendingReasoning.Len() > 0 {
+					pendingReasoning.WriteString("\n")
+				}
+				pendingReasoning.WriteString(part.Text)
+			}
 			continue
 
 		case "item_reference":
@@ -263,11 +308,12 @@ func translateInput(raw json.RawMessage) ([]models.Message, error) {
 			)
 		}
 	}
+	flushReasoningToAssistant()
 
 	return msgs, nil
 }
 
-func translateMessageContent(raw json.RawMessage) (json.RawMessage, error) {
+func translateMessageContent(role string, raw json.RawMessage) (json.RawMessage, error) {
 	trimmed := bytes.TrimSpace(raw)
 	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
 		return json.RawMessage(`""`), nil
@@ -338,12 +384,25 @@ func translateMessageContent(raw json.RawMessage) (json.RawMessage, error) {
 				}
 				return nil, models.ErrBadRequest("invalid_input", "input_file requires file_data or file_url")
 			}
+			fileURL := models.FileLink(p.FileURL)
+			if fileURL == "" && strings.TrimSpace(p.FileURL) != "" {
+				return nil, models.ErrBadRequest("invalid_input", "input_file file_url must be an http:// or https:// URL")
+			}
+			if fileURL != "" && role != "user" {
+				// Anthropic and Gemini take instructions as text only, and no
+				// provider takes a file in an earlier answer. File data in the
+				// same part does not change this: the link would be lost.
+				return nil, models.ErrBadRequest(
+					"unsupported_responses_feature",
+					"input_file with file_url is only supported in user messages when translating /v1/responses to a non-native provider",
+				)
+			}
 			fileObj := map[string]any{}
 			if p.FileData != "" {
 				fileObj["file_data"] = p.FileData
 			}
-			if p.FileURL != "" {
-				fileObj["file_url"] = p.FileURL
+			if fileURL != "" {
+				fileObj["file_url"] = fileURL
 			}
 			if p.Filename != "" {
 				fileObj["filename"] = p.Filename

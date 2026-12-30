@@ -207,6 +207,7 @@ func (p *Provider) chatOnChat(ctx context.Context, place *place, req *models.Cha
 	deployment := resolveDeployment(req.Model)
 
 	reqCopy := common.ChatRequestForUpstream(req, false)
+	reqCopy.Messages = common.WithJSONWord(req, reqCopy.Messages)
 	reqCopy.Stream = false
 	// Azure ignores the model field in the body — routing is via URL deployment name.
 	p.normalizeMaxTokens(&reqCopy)
@@ -266,6 +267,7 @@ func (p *Provider) streamOnChat(ctx context.Context, place *place, req *models.C
 
 	deployment := resolveDeployment(req.Model)
 	reqCopy := common.ChatRequestForUpstream(req, false)
+	reqCopy.Messages = common.WithJSONWord(req, reqCopy.Messages)
 	reqCopy.Stream = true
 	// Azure tells the usage of a stream only when asked, and not every API of the
 	// gateway asks. An api-version before the one that brought stream_options, with
@@ -307,6 +309,7 @@ func (p *Provider) streamOnChat(ctx context.Context, place *place, req *models.C
 		}
 		return p.refusal(resp, respBody)
 	}
+	models.MarkStreamAccepted(ctx)
 
 	scanner := bufio.NewScanner(resp.Body)
 	scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
@@ -317,10 +320,10 @@ func (p *Provider) streamOnChat(ctx context.Context, place *place, req *models.C
 		if line == "" {
 			continue
 		}
-		if !strings.HasPrefix(line, "data: ") {
+		if !strings.HasPrefix(line, "data:") {
 			continue
 		}
-		data := strings.TrimPrefix(line, "data: ")
+		data := strings.TrimSpace(strings.TrimPrefix(line, "data:"))
 		if data == "[DONE]" {
 			return nil
 		}

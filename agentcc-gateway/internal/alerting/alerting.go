@@ -55,6 +55,7 @@ type Rule struct {
 	Filter   *Filter
 	counter  *WindowCounter
 	cooldown *CooldownState
+	shared   *tally // set when all gateways count for the rule together
 }
 
 // CooldownState is when a rule last fired. A rule rebuilt from a new config
@@ -305,6 +306,9 @@ func (r *Rule) WithCooldownState(state *CooldownState) *Rule {
 func (r *Rule) KeepCounts(prev *Rule) *Rule {
 	if prev != nil && prev.Metric == r.Metric && prev.Window == r.Window && reflect.DeepEqual(prev.Filter, r.Filter) {
 		r.counter = prev.counter
+		if r.quiet() {
+			r.shared = prev.shared
+		}
 	}
 	return r
 }
@@ -334,10 +338,16 @@ func (m *Manager) Record(metric string, value float64) {
 func (m *Manager) RecordRequest(req Request, metrics map[string]float64) {
 	for _, r := range m.rules {
 		value, ok := metrics[r.Metric]
-		if !ok || !r.Filter.Matches(req) {
-			continue
+		ok = ok && r.Filter.Matches(req)
+		if ok {
+			r.counter.Record(value)
 		}
-		r.counter.Record(value)
+		if r.shared != nil {
+			if !ok {
+				value = 0
+			}
+			r.shared.add(value)
+		}
 	}
 }
 
@@ -358,7 +368,8 @@ func (r *Rule) value() (value float64, ok bool) {
 // meets it. Such a rule comes true while nothing is counted, so it is also
 // checked on a timer (Sender.EvaluateQuiet) and when a request ends a pause
 // (Sender.EvaluatePause), and only over a whole window of counts: until then a
-// low count says when the counting began.
+// low count says when the counting began. With ShareCounts neither checks it, but
+// Sender.ReportShared does.
 func (r *Rule) quiet() bool {
 	switch r.Condition {
 	case "<", "<=", "==":
@@ -371,6 +382,15 @@ func (r *Rule) quiet() bool {
 // threshold is met by a window without a request.
 func QuietCondition(metric, condition string, threshold float64) bool {
 	return (&Rule{Metric: metric, Condition: condition, Threshold: threshold}).quiet()
+}
+
+// pauseCooldown is r's cooldown where no request limits how often it is checked: a
+// rule without one reports a pause once per window.
+func (r *Rule) pauseCooldown() time.Duration {
+	if r.Cooldown == 0 {
+		return r.Window
+	}
+	return r.Cooldown
 }
 
 // delivery is one alert for one of its rule's channels.
@@ -403,6 +423,9 @@ func (m *Manager) fire(paused func(r *Rule) bool, admit func(rule string, sends 
 	var due []delivery
 	now := time.Now()
 	for _, r := range m.rules {
+		if r.shared != nil {
+			continue
+		}
 		quiet, cooldown := r.quiet(), r.Cooldown
 		if quiet && r.counter.Age() < r.Window {
 			continue
@@ -411,60 +434,66 @@ func (m *Manager) fire(paused func(r *Rule) bool, admit func(rule string, sends 
 			if !quiet || !paused(r) {
 				continue
 			}
-			// No request limits how often a pause is checked, so a rule
-			// without a cooldown reports it once per window.
-			if cooldown == 0 {
-				cooldown = r.Window
-			}
+			cooldown = r.pauseCooldown()
 		}
 		value, ok := r.value()
 		if !ok || !conditionMet(value, r.Condition, r.Threshold) {
 			continue
 		}
 
-		sends := 0
-		for _, chName := range r.Channels {
-			if _, ok := m.channels[chName]; ok {
-				sends++
-			}
-		}
-		if !r.cooldown.claim(now, cooldown, func() bool { return admit(r.Name, sends) }) {
+		if !r.cooldown.claim(now, cooldown, func() bool { return admit(r.Name, m.sends(r)) }) {
 			continue
 		}
-
-		scope := "gateway"
-		if m.orgID != "" {
-			scope = "organization"
-		}
-		alert := Alert{
-			SchemaVersion: "1",
-			AlertID:       newAlertID(),
-			Name:          r.Name,
-			Rule:          r.Name,
-			Severity:      r.Severity,
-			Metric:        r.Metric,
-			Value:         value,
-			Threshold:     r.Threshold,
-			Condition:     r.Condition,
-			Window:        r.Window.String(),
-			FiredAt:       now,
-			Service:       "agentcc-gateway",
-			Org:           m.orgID,
-			Scope:         scope,
-			Dashboard:     m.dashboardURL,
-			Filters:       r.Filter,
-		}
-
-		for _, chName := range r.Channels {
-			ch, ok := m.channels[chName]
-			if !ok {
-				slog.Warn("alert channel not found", "channel", chName, "rule", r.Name)
-				continue
-			}
-			due = append(due, delivery{name: chName, channel: ch, alert: alert})
-		}
+		due = append(due, m.deliveries(r, value, now)...)
 	}
 	return due
+}
+
+// sends is how many channels an alert of r goes to.
+func (m *Manager) sends(r *Rule) int {
+	n := 0
+	for _, chName := range r.Channels {
+		if _, ok := m.channels[chName]; ok {
+			n++
+		}
+	}
+	return n
+}
+
+// deliveries is the alert of r, which fired at now with value, for its channels.
+func (m *Manager) deliveries(r *Rule, value float64, now time.Time) []delivery {
+	scope := "gateway"
+	if m.orgID != "" {
+		scope = "organization"
+	}
+	alert := Alert{
+		SchemaVersion: "1",
+		AlertID:       newAlertID(),
+		Name:          r.Name,
+		Rule:          r.Name,
+		Severity:      r.Severity,
+		Metric:        r.Metric,
+		Value:         value,
+		Threshold:     r.Threshold,
+		Condition:     r.Condition,
+		Window:        r.Window.String(),
+		FiredAt:       now,
+		Service:       "agentcc-gateway",
+		Org:           m.orgID,
+		Scope:         scope,
+		Dashboard:     m.dashboardURL,
+		Filters:       r.Filter,
+	}
+	var out []delivery
+	for _, chName := range r.Channels {
+		ch, ok := m.channels[chName]
+		if !ok {
+			slog.Warn("alert channel not found", "channel", chName, "rule", r.Name)
+			continue
+		}
+		out = append(out, delivery{name: chName, channel: ch, alert: alert})
+	}
+	return out
 }
 
 // RuleCount returns the number of rules.

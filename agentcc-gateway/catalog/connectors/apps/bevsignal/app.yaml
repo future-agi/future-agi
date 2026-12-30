@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: bevsignal
+version: 1.0.0
+name: BevSignal
+description: Canadian liquor prices and store stock from 11 retailers. Observed public listings; not affiliated.
+vendor:
+  name: BevSignal
+  domains:
+  - bevsignal.io
+eeCategory: data
+group: other
+categories:
+- finance
+- data
+tags:
+- finance
+- payments
+docsUrl: https://bevsignal.io/docs
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://bevsignal.io/docs
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

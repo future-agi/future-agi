@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: elaichi
+version: 1.0.0
+name: Elaichi
+description: Governed AI agents for the software your company already runs. 400+ connectors, one endpoint.
+vendor:
+  name: Elaichi
+  domains:
+  - elaichi.ai
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://elaichi.ai
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://elaichi.ai
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude
