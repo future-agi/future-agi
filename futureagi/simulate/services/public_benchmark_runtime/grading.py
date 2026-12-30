@@ -232,10 +232,7 @@ def sanitize_benchmark_verdict_payload(verdict: Mapping[str, Any]) -> dict[str, 
             and lowered not in _TOP_LEVEL_VERDICT_SAFE_HASH_KEYS
         ):
             continue
-        if key_str == "details":
-            cleaned[key_str] = _sanitize_verdict_value(value)
-        else:
-            cleaned[key_str] = value
+        cleaned[key_str] = _sanitize_verdict_value(value)
     return cleaned
 
 

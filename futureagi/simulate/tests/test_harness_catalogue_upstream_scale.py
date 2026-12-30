@@ -739,7 +739,13 @@ class TestCatalogueUpstreamScaleAndTiers:
 
 
 def test_benchmark_verdict_serializer_accepts_bounded_world_state():
-    from simulate.serializers.harness_benchmark import HarnessBenchmarkVerdictSerializer
+    from simulate.serializers.harness_benchmark import (
+        MAX_WORLD_STATE_BYTES,
+        HarnessBenchmarkVerdictSerializer,
+    )
+    from simulate.services.public_benchmark_runtime.grading import (
+        sanitize_benchmark_verdict_payload,
+    )
 
     payload = {
         "schema_version": "futureagi.benchmark-verdict.v1",
@@ -769,10 +775,43 @@ def test_benchmark_verdict_serializer_accepts_bounded_world_state():
     assert ser.is_valid(), ser.errors
     assert ser.validated_data["world_state"]["components"] == {"score": 1.0}
 
-    oversized = {**payload, "world_state": {"blob": "x" * 70000}}
-    bad_ser = HarnessBenchmarkVerdictSerializer(data=oversized)
-    assert not bad_ser.is_valid()
-    assert "world_state" in bad_ser.errors
+    # None is accepted; non-dict is rejected.
+    null_ser = HarnessBenchmarkVerdictSerializer(data={**payload, "world_state": None})
+    assert null_ser.is_valid(), null_ser.errors
+    bad_type = HarnessBenchmarkVerdictSerializer(
+        data={**payload, "world_state": ["not-a-dict"]}
+    )
+    assert not bad_type.is_valid()
+    assert "world_state" in bad_type.errors
+
+    # Exact 64 KiB boundary: 65,536 bytes passes, 65,537 bytes fails.
+    overhead = len('{"a":""}'.encode("utf-8"))
+    exact_ser = HarnessBenchmarkVerdictSerializer(
+        data={**payload, "world_state": {"a": "x" * (MAX_WORLD_STATE_BYTES - overhead)}}
+    )
+    assert exact_ser.is_valid(), exact_ser.errors
+    over_ser = HarnessBenchmarkVerdictSerializer(
+        data={
+            **payload,
+            "world_state": {"a": "x" * (MAX_WORLD_STATE_BYTES - overhead + 1)},
+        }
+    )
+    assert not over_ser.is_valid()
+    assert "world_state" in over_ser.errors
+
+    # Sanitizer recursively strips held-out ground-truth keys nested under world_state.
+    leaky = {
+        **payload,
+        "world_state": {
+            "expected_answer": "42",
+            "nested": {"gold_patch": "diff", "safe": "ok"},
+            "items": [{"expected_outputs": ["secret"], "kept": 1}],
+        },
+    }
+    scrubbed = sanitize_benchmark_verdict_payload(leaky)
+    assert "expected_answer" not in scrubbed["world_state"]
+    assert scrubbed["world_state"]["nested"] == {"safe": "ok"}
+    assert scrubbed["world_state"]["items"] == [{"kept": 1}]
 
 
 

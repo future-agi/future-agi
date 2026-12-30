@@ -138342,6 +138342,7 @@ export const SimulateApiHarnessAttemptsResultsBody = zod.object({
       judge_prompt_digest: zod.string().optional(),
       graded_at: zod.string().optional(),
       details: zod.record(zod.string(), zod.string()).optional(),
+      world_state: zod.record(zod.string(), zod.string()).optional(),
     })
     .optional(),
   digest: zod
@@ -139156,37 +139157,6 @@ export const SimulateApiHubEnvironmentsModerateCreateResponse = zod.object({
 });
 
 /**
- * POST /simulate/api/hub/environments/{handle}/{name}/prepare/.
- */
-export const SimulateApiHubEnvironmentsPrepareCreateParams = zod.object({
-  handle: zod.string(),
-  name: zod.string(),
-});
-
-export const simulateApiHubEnvironmentsPrepareCreateBodyVersionMax = 32;
-
-export const SimulateApiHubEnvironmentsPrepareCreateBody = zod.object({
-  version: zod
-    .string()
-    .max(simulateApiHubEnvironmentsPrepareCreateBodyVersionMax)
-    .optional(),
-});
-
-export const SimulateApiHubEnvironmentsPrepareCreateResponse = zod.object({
-  status: zod.enum(["sealed", "materializing", "certifying"]),
-  ref: zod.string().optional(),
-  handle: zod.string().optional(),
-  name: zod.string().optional(),
-  version: zod.string().optional(),
-  package_digest: zod.string().optional(),
-  environment_digest: zod.string().optional(),
-  suite_digest: zod.string().optional(),
-  workflow_id: zod.string().optional(),
-  poll_after_seconds: zod.number().min(1).optional(),
-  pin_id: zod.guid().optional(),
-});
-
-/**
  * POST /simulate/api/hub/environments/{handle}/{name}/pull/ — 10-minute train-only signed URLs.
  */
 export const SimulateApiHubEnvironmentsPullCreateParams = zod.object({
@@ -139734,63 +139704,6 @@ export const SimulateApiHubPublicEnvironmentsTasksListResponse = zod.object({
     kinds: zod.array(zod.string().min(1)),
     answer_exposure: zod.enum(["withheld", "public_upstream"]),
   }),
-});
-
-/**
- * Stateless read-only MCP endpoint at `/simulate/api/hub/public/mcp/`.
- */
-
-export const SimulateApiHubPublicMcpCreateResponse = zod.object({
-  jsonrpc: zod.enum(["2.0"]),
-  id: zod.looseObject({}).describe("Any valid JSON value."),
-  result: zod
-    .object({
-      protocolVersion: zod.string().min(1).optional(),
-      capabilities: zod
-        .record(
-          zod.string(),
-          zod.looseObject({}).describe("Any valid JSON value."),
-        )
-        .optional(),
-      serverInfo: zod
-        .record(
-          zod.string(),
-          zod.looseObject({}).describe("Any valid JSON value."),
-        )
-        .optional(),
-      instructions: zod.string().optional(),
-      tools: zod
-        .array(
-          zod.record(
-            zod.string(),
-            zod.looseObject({}).describe("Any valid JSON value."),
-          ),
-        )
-        .optional(),
-      content: zod
-        .array(
-          zod.record(
-            zod.string(),
-            zod.looseObject({}).describe("Any valid JSON value."),
-          ),
-        )
-        .optional(),
-      structuredContent: zod
-        .record(
-          zod.string(),
-          zod.looseObject({}).describe("Any valid JSON value."),
-        )
-        .optional(),
-      isError: zod.boolean().optional(),
-    })
-    .optional(),
-  error: zod
-    .object({
-      code: zod.number(),
-      message: zod.string().min(1),
-      data: zod.looseObject({}).optional().describe("Any valid JSON value."),
-    })
-    .optional(),
 });
 
 /**
@@ -220391,4 +220304,92 @@ export const WorkspaceConfigStateListResponse = zod.object({
       )
       .optional(),
   }),
+});
+
+/**
+ * POST /simulate/api/hub/environments/{handle}/{name}/prepare/.
+ */
+export const SimulateApiHubEnvironmentsPrepareCreateParams = zod.object({
+  handle: zod.string(),
+  name: zod.string(),
+});
+
+export const simulateApiHubEnvironmentsPrepareCreateBodyVersionMax = 32;
+
+export const SimulateApiHubEnvironmentsPrepareCreateBody = zod.object({
+  version: zod
+    .string()
+    .max(simulateApiHubEnvironmentsPrepareCreateBodyVersionMax)
+    .optional(),
+});
+
+export const SimulateApiHubEnvironmentsPrepareCreateResponse = zod.object({
+  status: zod.enum(["sealed", "materializing", "certifying"]),
+  ref: zod.string().optional(),
+  handle: zod.string().optional(),
+  name: zod.string().optional(),
+  version: zod.string().optional(),
+  package_digest: zod.string().optional(),
+  environment_digest: zod.string().optional(),
+  suite_digest: zod.string().optional(),
+  workflow_id: zod.string().optional(),
+  poll_after_seconds: zod.number().min(1).optional(),
+  pin_id: zod.guid().optional(),
+});
+
+/**
+ * Stateless read-only MCP endpoint at `/simulate/api/hub/public/mcp/`.
+ */
+
+export const SimulateApiHubPublicMcpCreateResponse = zod.object({
+  jsonrpc: zod.enum(["2.0"]),
+  id: zod.looseObject({}).describe("Any valid JSON value."),
+  result: zod
+    .object({
+      protocolVersion: zod.string().min(1).optional(),
+      capabilities: zod
+        .record(
+          zod.string(),
+          zod.looseObject({}).describe("Any valid JSON value."),
+        )
+        .optional(),
+      serverInfo: zod
+        .record(
+          zod.string(),
+          zod.looseObject({}).describe("Any valid JSON value."),
+        )
+        .optional(),
+      instructions: zod.string().optional(),
+      tools: zod
+        .array(
+          zod.record(
+            zod.string(),
+            zod.looseObject({}).describe("Any valid JSON value."),
+          ),
+        )
+        .optional(),
+      content: zod
+        .array(
+          zod.record(
+            zod.string(),
+            zod.looseObject({}).describe("Any valid JSON value."),
+          ),
+        )
+        .optional(),
+      structuredContent: zod
+        .record(
+          zod.string(),
+          zod.looseObject({}).describe("Any valid JSON value."),
+        )
+        .optional(),
+      isError: zod.boolean().optional(),
+    })
+    .optional(),
+  error: zod
+    .object({
+      code: zod.number(),
+      message: zod.string().min(1),
+      data: zod.looseObject({}).optional().describe("Any valid JSON value."),
+    })
+    .optional(),
 });

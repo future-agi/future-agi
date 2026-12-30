@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import Mapping
 
 from rest_framework import serializers
 
 from simulate.models import HostedHarnessJob
 from tfc.utils.api_serializers import ViewerReadOnlyErrorSerializer
+
+MAX_WORLD_STATE_BYTES = 64 * 1024
 
 
 class HarnessBenchmarkImportForbiddenSerializer(ViewerReadOnlyErrorSerializer):
@@ -170,10 +173,12 @@ class HarnessBenchmarkVerdictSerializer(serializers.Serializer):
 
     def validate_world_state(self, value):
         if value is not None:
-            import json
-
-            encoded = json.dumps(value, separators=(",", ":"), default=str).encode("utf-8")
-            if len(encoded) > 65536:
+            encoded = json.dumps(
+                value,
+                separators=(",", ":"),
+                ensure_ascii=False,
+            ).encode("utf-8")
+            if len(encoded) > MAX_WORLD_STATE_BYTES:
                 raise serializers.ValidationError(
                     "world_state payload exceeds the 64 KiB limit."
                 )

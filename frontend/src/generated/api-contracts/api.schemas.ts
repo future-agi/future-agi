@@ -61811,6 +61811,8 @@ export const HarnessBenchmarkVerdictApiGradingStatus = {
 
 export type HarnessBenchmarkVerdictApiDetails = { [key: string]: string };
 
+export type HarnessBenchmarkVerdictApiWorldState = { [key: string]: string };
+
 export interface HarnessBenchmarkVerdictApi {
   schema_version?: HarnessBenchmarkVerdictApiSchemaVersion;
   /** @minLength 1 */
@@ -61847,6 +61849,7 @@ export interface HarnessBenchmarkVerdictApi {
   judge_prompt_digest?: string;
   graded_at?: string;
   details?: HarnessBenchmarkVerdictApiDetails;
+  world_state?: HarnessBenchmarkVerdictApiWorldState;
 }
 
 export interface HarnessResultReceiptApi {
@@ -62552,46 +62555,6 @@ export interface EnvHubModerationResponseApi {
   blocked_digests?: string[];
 }
 
-export interface UpstreamPrepareRequestApi {
-  /** @maxLength 32 */
-  version?: string;
-}
-
-export type UpstreamPrepareResponseApiStatus =
-  (typeof UpstreamPrepareResponseApiStatus)[keyof typeof UpstreamPrepareResponseApiStatus];
-
-export const UpstreamPrepareResponseApiStatus = {
-  sealed: "sealed",
-  materializing: "materializing",
-  certifying: "certifying",
-} as const;
-
-export interface UpstreamPrepareResponseApi {
-  status: UpstreamPrepareResponseApiStatus;
-  ref?: string;
-  handle?: string;
-  name?: string;
-  version?: string;
-  package_digest?: string;
-  environment_digest?: string;
-  suite_digest?: string;
-  workflow_id?: string;
-  /** @minimum 1 */
-  poll_after_seconds?: number;
-  pin_id?: string;
-}
-
-export interface UpstreamPrepareErrorResponseApi {
-  message?: string;
-  code?: string;
-  statusCode?: number;
-  hint?: string;
-  cli_command?: string;
-  upstream_url?: string;
-  license_spdx?: string;
-  pin_id?: string;
-}
-
 export interface EnvHubPullRequestApi {
   /** @maxLength 32 */
   version?: string;
@@ -63049,115 +63012,6 @@ export interface EnvHubPublicEnvironmentTasksResponseApi {
   version: string;
   tasks: EnvHubPublicTaskCardApi[];
   withheld: EnvHubPublicWithheldSummaryApi;
-}
-
-export type JsonRpcRequestApiJsonrpc =
-  (typeof JsonRpcRequestApiJsonrpc)[keyof typeof JsonRpcRequestApiJsonrpc];
-
-export const JsonRpcRequestApiJsonrpc = {
-  "20": "2.0",
-} as const;
-
-/**
- * Any valid JSON value.
- */
-export type JsonRpcRequestApiId = { [key: string]: unknown };
-
-export type JsonRpcRequestApiParams = {
-  [key: string]: { [key: string]: unknown };
-};
-
-export interface JsonRpcRequestApi {
-  jsonrpc: JsonRpcRequestApiJsonrpc;
-  /** Any valid JSON value. */
-  id?: JsonRpcRequestApiId;
-  /** @minLength 1 */
-  method: string;
-  params?: JsonRpcRequestApiParams;
-}
-
-export type JsonRpcResponseApiJsonrpc =
-  (typeof JsonRpcResponseApiJsonrpc)[keyof typeof JsonRpcResponseApiJsonrpc];
-
-export const JsonRpcResponseApiJsonrpc = {
-  "20": "2.0",
-} as const;
-
-/**
- * Any valid JSON value.
- */
-export type JsonRpcResponseApiId = { [key: string]: unknown };
-
-export type JsonRpcResultApiCapabilities = {
-  [key: string]: { [key: string]: unknown };
-};
-
-export type JsonRpcResultApiServerInfo = {
-  [key: string]: { [key: string]: unknown };
-};
-
-export type JsonRpcResultApiToolsItem = {
-  [key: string]: { [key: string]: unknown };
-};
-
-export type JsonRpcResultApiContentItem = {
-  [key: string]: { [key: string]: unknown };
-};
-
-export type JsonRpcResultApiStructuredContent = {
-  [key: string]: { [key: string]: unknown };
-};
-
-export interface JsonRpcResultApi {
-  /** @minLength 1 */
-  protocolVersion?: string;
-  capabilities?: JsonRpcResultApiCapabilities;
-  serverInfo?: JsonRpcResultApiServerInfo;
-  instructions?: string;
-  tools?: JsonRpcResultApiToolsItem[];
-  content?: JsonRpcResultApiContentItem[];
-  structuredContent?: JsonRpcResultApiStructuredContent;
-  isError?: boolean;
-}
-
-/**
- * Any valid JSON value.
- */
-export type JsonRpcErrorApiData = { [key: string]: unknown };
-
-export interface JsonRpcErrorApi {
-  code: number;
-  /** @minLength 1 */
-  message: string;
-  /** Any valid JSON value. */
-  data?: JsonRpcErrorApiData;
-}
-
-export interface JsonRpcResponseApi {
-  jsonrpc: JsonRpcResponseApiJsonrpc;
-  /** Any valid JSON value. */
-  id: JsonRpcResponseApiId;
-  result?: JsonRpcResultApi;
-  error?: JsonRpcErrorApi;
-}
-
-export type JsonRpcErrorResponseApiJsonrpc =
-  (typeof JsonRpcErrorResponseApiJsonrpc)[keyof typeof JsonRpcErrorResponseApiJsonrpc];
-
-export const JsonRpcErrorResponseApiJsonrpc = {
-  "20": "2.0",
-} as const;
-
-/**
- * Any valid JSON value.
- */
-export type JsonRpcErrorResponseApiId = { [key: string]: unknown };
-
-export interface JsonRpcErrorResponseApi {
-  jsonrpc: JsonRpcErrorResponseApiJsonrpc;
-  /** Any valid JSON value. */
-  id: JsonRpcErrorResponseApiId;
-  error: JsonRpcErrorApi;
 }
 
 export type EnvHubPublisherClaimRequestApiKind =
@@ -98059,6 +97913,155 @@ export interface WorkspaceConfigStateResponseApi {
   workspace: WorkspaceRefApi;
   items: ManagedSettingItemApi[];
   document: WorkspaceSettingsDocumentApi;
+}
+
+export interface UpstreamPrepareRequestApi {
+  /** @maxLength 32 */
+  version?: string;
+}
+
+export type UpstreamPrepareResponseApiStatus =
+  (typeof UpstreamPrepareResponseApiStatus)[keyof typeof UpstreamPrepareResponseApiStatus];
+
+export const UpstreamPrepareResponseApiStatus = {
+  sealed: "sealed",
+  materializing: "materializing",
+  certifying: "certifying",
+} as const;
+
+export interface UpstreamPrepareResponseApi {
+  status: UpstreamPrepareResponseApiStatus;
+  ref?: string;
+  handle?: string;
+  name?: string;
+  version?: string;
+  package_digest?: string;
+  environment_digest?: string;
+  suite_digest?: string;
+  workflow_id?: string;
+  /** @minimum 1 */
+  poll_after_seconds?: number;
+  pin_id?: string;
+}
+
+export interface UpstreamPrepareErrorResponseApi {
+  message?: string;
+  code?: string;
+  statusCode?: number;
+  hint?: string;
+  cli_command?: string;
+  upstream_url?: string;
+  license_spdx?: string;
+  pin_id?: string;
+}
+
+export type JsonRpcRequestApiJsonrpc =
+  (typeof JsonRpcRequestApiJsonrpc)[keyof typeof JsonRpcRequestApiJsonrpc];
+
+export const JsonRpcRequestApiJsonrpc = {
+  "20": "2.0",
+} as const;
+
+/**
+ * Any valid JSON value.
+ */
+export type JsonRpcRequestApiId = { [key: string]: unknown };
+
+export type JsonRpcRequestApiParams = {
+  [key: string]: { [key: string]: unknown };
+};
+
+export interface JsonRpcRequestApi {
+  jsonrpc: JsonRpcRequestApiJsonrpc;
+  /** Any valid JSON value. */
+  id?: JsonRpcRequestApiId;
+  /** @minLength 1 */
+  method: string;
+  params?: JsonRpcRequestApiParams;
+}
+
+export type JsonRpcResponseApiJsonrpc =
+  (typeof JsonRpcResponseApiJsonrpc)[keyof typeof JsonRpcResponseApiJsonrpc];
+
+export const JsonRpcResponseApiJsonrpc = {
+  "20": "2.0",
+} as const;
+
+/**
+ * Any valid JSON value.
+ */
+export type JsonRpcResponseApiId = { [key: string]: unknown };
+
+export type JsonRpcResultApiCapabilities = {
+  [key: string]: { [key: string]: unknown };
+};
+
+export type JsonRpcResultApiServerInfo = {
+  [key: string]: { [key: string]: unknown };
+};
+
+export type JsonRpcResultApiToolsItem = {
+  [key: string]: { [key: string]: unknown };
+};
+
+export type JsonRpcResultApiContentItem = {
+  [key: string]: { [key: string]: unknown };
+};
+
+export type JsonRpcResultApiStructuredContent = {
+  [key: string]: { [key: string]: unknown };
+};
+
+export interface JsonRpcResultApi {
+  /** @minLength 1 */
+  protocolVersion?: string;
+  capabilities?: JsonRpcResultApiCapabilities;
+  serverInfo?: JsonRpcResultApiServerInfo;
+  instructions?: string;
+  tools?: JsonRpcResultApiToolsItem[];
+  content?: JsonRpcResultApiContentItem[];
+  structuredContent?: JsonRpcResultApiStructuredContent;
+  isError?: boolean;
+}
+
+/**
+ * Any valid JSON value.
+ */
+export type JsonRpcErrorApiData = { [key: string]: unknown };
+
+export interface JsonRpcErrorApi {
+  code: number;
+  /** @minLength 1 */
+  message: string;
+  /** Any valid JSON value. */
+  data?: JsonRpcErrorApiData;
+}
+
+export interface JsonRpcResponseApi {
+  jsonrpc: JsonRpcResponseApiJsonrpc;
+  /** Any valid JSON value. */
+  id: JsonRpcResponseApiId;
+  result?: JsonRpcResultApi;
+  error?: JsonRpcErrorApi;
+}
+
+export type JsonRpcErrorResponseApiJsonrpc =
+  (typeof JsonRpcErrorResponseApiJsonrpc)[keyof typeof JsonRpcErrorResponseApiJsonrpc];
+
+export const JsonRpcErrorResponseApiJsonrpc = {
+  "20": "2.0",
+} as const;
+
+/**
+ * Any valid JSON value.
+ */
+export type JsonRpcErrorResponseApiId = { [key: string]: unknown };
+
+export interface JsonRpcErrorResponseApi {
+  jsonrpc: JsonRpcErrorResponseApiJsonrpc;
+  /** Any valid JSON value. */
+  id: JsonRpcErrorResponseApiId;
+  error: JsonRpcErrorApi;
 }
 
 export type AttachmentCompletedRecordingImportApiMimeType =
