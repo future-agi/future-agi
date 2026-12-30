@@ -4,11 +4,12 @@ import time
 from datetime import UTC, datetime, timedelta
 
 import structlog
-from django.db import DatabaseError
+from django.db import DatabaseError, transaction
 from django.db.models import F, Q
 from django.db.models.expressions import RawSQL
 
 from integrations.models.integration_connection import EXPORT_PLATFORMS
+from integrations.services.diagnostic_projection import PAUSED_DURING_SYNC
 from integrations.services.export_failures import (
     NOT_FOUND,
     REQUEST_REFUSED,
@@ -296,6 +297,97 @@ def _heartbeat_sync_claim(connection_id) -> None:
         )
 
 
+def _lock_connection(connection_id):
+    """The connection's row, locked until the transaction ends.
+
+    None once the connection is deleted. Call it inside ``transaction.atomic()``
+    and ahead of any write to the row's sync log: every path locks the
+    connection first, so two of them cannot deadlock.
+    """
+    from integrations.models import IntegrationConnection
+
+    return (
+        IntegrationConnection.no_workspace_objects.select_for_update()
+        .filter(id=connection_id, deleted=False)
+        .first()
+    )
+
+
+def _claim_import(connection_id, syncable):
+    """Move the connection to SYNCING and return its row as it is now.
+
+    Returns None, and starts nothing, when the row was deleted or left its
+    syncable state since the caller read it, or when its project is gone. The
+    lock ends with the claim, so a pause never waits for the import.
+    """
+    from integrations.models import ConnectionStatus
+
+    with transaction.atomic():
+        connection = _lock_connection(connection_id)
+        if connection is None or connection.status not in syncable:
+            logger.info(
+                "Connection left its syncable state, sync not started",
+                connection_id=connection_id,
+            )
+            return None
+        if not connection.project_id:
+            logger.warning(
+                "Connection project deleted, pausing",
+                connection_id=connection_id,
+            )
+            connection.status = ConnectionStatus.PAUSED
+            connection.status_message = (
+                "Target project was deleted. Please reconfigure."
+            )
+            connection.save(update_fields=["status", "status_message", "updated_at"])
+            return None
+        connection.status = ConnectionStatus.SYNCING
+        connection.save(update_fields=["status", "updated_at"])
+    return connection
+
+
+class _SyncPaused(Exception):
+    """The connection was paused while its import runs."""
+
+
+def _stop_if_paused(connection_id) -> None:
+    """Raise ``_SyncPaused`` once the connection is paused.
+
+    Reads on primary, where the pause was written: a replica could lag it.
+    """
+    from integrations.models import ConnectionStatus, IntegrationConnection
+
+    if (
+        IntegrationConnection.no_workspace_objects.using("default")
+        .filter(id=connection_id, status=ConnectionStatus.PAUSED)
+        .exists()
+    ):
+        raise _SyncPaused
+
+
+def _save_import_outcome(connection, update_fields) -> None:
+    """Save how an import run ended, without undoing a pause or a delete.
+
+    The row is locked while its status is read and the outcome is saved, so a
+    pause lands either ahead of this save, which then keeps the row's status
+    and message and saves the import's progress only, or after it. Nothing is
+    saved on a deleted connection.
+    """
+    from integrations.models import ConnectionStatus
+
+    with transaction.atomic():
+        current = _lock_connection(connection.id)
+        if current is None:
+            return
+        if current.status == ConnectionStatus.PAUSED:
+            update_fields = [
+                field
+                for field in update_fields
+                if field not in ("status", "status_message")
+            ]
+        connection.save(update_fields=update_fields)
+
+
 class _SyncHeartbeat:
     """Keeps a running sync's row fresh for the poller's stale-claim check."""
 
@@ -479,19 +571,9 @@ def sync_integration_connection(connection_id: str, retry: bool = False):
         _sync_export_integration(connection, retry=retry)
         return
 
-    if not connection.project_id:
-        logger.warning(
-            "Connection project deleted, pausing",
-            connection_id=connection_id,
-        )
-        connection.status = ConnectionStatus.PAUSED
-        connection.status_message = "Target project was deleted. Please reconfigure."
-        connection.save(update_fields=["status", "status_message", "updated_at"])
+    connection = _claim_import(connection_id, syncable)
+    if connection is None:
         return
-
-    # Set status to syncing
-    connection.status = ConnectionStatus.SYNCING
-    connection.save(update_fields=["status", "updated_at"])
 
     run_started = time.monotonic()
     now = datetime.now(UTC)
@@ -593,8 +675,8 @@ def sync_integration_connection(connection_id: str, retry: bool = False):
                     "PII redaction is on, but its engines are unavailable; "
                     "nothing was synced. The next sync retries this time range."
                 )
-                connection.save(
-                    update_fields=["status", "status_message", "updated_at"]
+                _save_import_outcome(
+                    connection, ["status", "status_message", "updated_at"]
                 )
                 sync_log.status = SyncStatus.FAILED
                 sync_log.error_message = str(e)[:1000]
@@ -612,34 +694,56 @@ def sync_integration_connection(connection_id: str, retry: bool = False):
                 id=connection_id, project__isnull=False, deleted=False
             ).exists()
             if not still_linked:
-                logger.warning(
-                    "project_deleted_during_sync",
-                    connection_id=connection_id,
-                    traces_synced_before_abort=total_traces_fetched,
-                )
-                connection.refresh_from_db()
-                connection.status = ConnectionStatus.PAUSED
-                connection.status_message = (
-                    "Target project was deleted during sync. Please reconfigure."
-                )
-                connection.save(
-                    update_fields=["status", "status_message", "updated_at"]
-                )
-                sync_log.status = (
-                    SyncStatus.PARTIAL
-                    if total_traces_fetched > 0
-                    else SyncStatus.FAILED
-                )
-                sync_log.completed_at = datetime.now(UTC)
-                sync_log.traces_fetched = total_traces_fetched
-                sync_log.traces_created = total_traces_created
-                sync_log.traces_updated = total_traces_updated
-                sync_log.spans_synced = total_spans
-                sync_log.scores_synced = total_scores
-                sync_log.error_message = "Project deleted during sync"
-                _note_refused_rows(sync_log, total_refused)
-                sync_log.save()
-                return
+                with transaction.atomic():
+                    # Decided on the locked row: the read above can be behind.
+                    current = _lock_connection(connection_id)
+                    stopped = current is None or not current.project_id
+                    if stopped:
+                        # Nothing is written on a deleted connection.
+                        if current is not None:
+                            current.status = ConnectionStatus.PAUSED
+                            current.status_message = (
+                                "Target project was deleted during sync. "
+                                "Please reconfigure."
+                            )
+                            current.save(
+                                update_fields=[
+                                    "status",
+                                    "status_message",
+                                    "updated_at",
+                                ]
+                            )
+                        sync_log.status = (
+                            SyncStatus.PARTIAL
+                            if total_traces_fetched > 0
+                            else SyncStatus.FAILED
+                        )
+                        sync_log.completed_at = datetime.now(UTC)
+                        sync_log.traces_fetched = total_traces_fetched
+                        sync_log.traces_created = total_traces_created
+                        sync_log.traces_updated = total_traces_updated
+                        sync_log.spans_synced = total_spans
+                        sync_log.scores_synced = total_scores
+                        sync_log.error_message = (
+                            "Connection deleted during sync"
+                            if current is None
+                            else "Project deleted during sync"
+                        )
+                        _note_refused_rows(sync_log, total_refused)
+                        sync_log.save()
+                if stopped:
+                    logger.warning(
+                        "connection_deleted_during_sync"
+                        if current is None
+                        else "project_deleted_during_sync",
+                        connection_id=connection_id,
+                        traces_synced_before_abort=total_traces_fetched,
+                    )
+                    return
+
+            # The page saved after the last one read is where a resumed
+            # connection goes on.
+            _stop_if_paused(connection_id)
 
             # Fetch page of traces (with 429 retry)
             result = _retry_on_429(
@@ -774,6 +878,7 @@ def sync_integration_connection(connection_id: str, retry: bool = False):
             )
             time.sleep(5)  # Wait for rate limit window to reset
             for position, trace_id in enumerate(failed_trace_ids):
+                _stop_if_paused(connection_id)
                 if (
                     budget_reached
                     and time.monotonic() - run_started
@@ -875,6 +980,7 @@ def sync_integration_connection(connection_id: str, retry: bool = False):
             # Wait for Langfuse to finish processing observations
             time.sleep(5)
             for inc_trace in incomplete_traces:
+                _stop_if_paused(connection_id)
                 try:
                     full_trace = _retry_on_429(
                         service.fetch_trace_detail,
@@ -946,14 +1052,15 @@ def sync_integration_connection(connection_id: str, retry: bool = False):
                 f"Backfill in progress: {pages_completed} page(s) completed, "
                 "continuing on next sync."
             )
-            connection.save(
-                update_fields=[
+            _save_import_outcome(
+                connection,
+                [
                     "status",
                     "status_message",
                     "sync_cursor",
                     "backfill_progress",
                     "updated_at",
-                ]
+                ],
             )
             IntegrationConnection.no_workspace_objects.filter(id=connection_id).update(
                 total_traces_synced=F("total_traces_synced") + total_traces_created,
@@ -1019,7 +1126,7 @@ def sync_integration_connection(connection_id: str, retry: bool = False):
         if connection.backfill_progress:
             connection.backfill_progress = {}
             update_fields.append("backfill_progress")
-        connection.save(update_fields=update_fields)
+        _save_import_outcome(connection, update_fields)
 
         # Atomically update counters. They count each row once, when it was
         # first stored: a trace re-read in the overlap adds nothing.
@@ -1064,6 +1171,38 @@ def sync_integration_connection(connection_id: str, retry: bool = False):
             id_refusals=id_refusals,
             redaction_failed=redaction_failed,
             backfill_redaction_failed=backfill_redaction_failed,
+        )
+
+    except _SyncPaused:
+        # The row keeps its status, its sync time and the page saved last: once
+        # resumed, the next sync goes on from there. A trace read again is
+        # updated in place. The totals and the log are saved together, whether
+        # the connection is still paused or was resumed since; a deleted one
+        # gets the log only.
+        with transaction.atomic():
+            if _lock_connection(connection_id) is not None:
+                IntegrationConnection.no_workspace_objects.filter(
+                    id=connection_id
+                ).update(
+                    total_traces_synced=F("total_traces_synced") + total_traces_created,
+                    total_spans_synced=F("total_spans_synced") + total_spans_created,
+                    total_scores_synced=F("total_scores_synced") + total_scores_created,
+                )
+            sync_log.status = SyncStatus.PARTIAL
+            sync_log.completed_at = datetime.now(UTC)
+            sync_log.traces_fetched = total_traces_fetched
+            sync_log.traces_created = total_traces_created
+            sync_log.traces_updated = total_traces_updated
+            sync_log.spans_synced = total_spans
+            sync_log.scores_synced = total_scores
+            sync_log.error_message = PAUSED_DURING_SYNC
+            _note_refused_rows(sync_log, total_refused)
+            sync_log.save()
+        logger.info(
+            "sync_stopped_by_pause",
+            connection_id=connection_id,
+            pages_completed=pages_completed,
+            traces=total_traces_fetched,
         )
 
     except Exception as e:
@@ -1149,7 +1288,7 @@ def sync_integration_connection(connection_id: str, retry: bool = False):
                 **(connection.sync_cursor or {}),
                 UNSUPPORTED_SINCE: sync_log.started_at.isoformat(),
             }
-        connection.save(update_fields=update_fields)
+        _save_import_outcome(connection, update_fields)
 
         sync_log.error_message = " ".join(
             filter(None, [redaction_message, failure.message])
@@ -1189,8 +1328,6 @@ def _refused_rows_sentence(refused_rows):
 
 def _sync_export_integration(connection, *, retry=False):
     """Own a fresh connection row through delivery and cursor acknowledgement."""
-    from django.db import transaction
-
     from integrations.models import ConnectionStatus, IntegrationConnection
 
     # Dispatch is deliberately cheap; ownership is taken here, before reading
