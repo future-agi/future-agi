@@ -5,9 +5,10 @@ import (
 	"encoding/json"
 	"math/rand/v2"
 	"reflect"
-	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/futureagi/agentcc-gateway/internal/testutil/allocated"
 )
 
 // answerViaJSON is the copy that Clone of an answer must equal.
@@ -46,7 +47,7 @@ func randomAnswer(r *rand.Rand) *ChatCompletionResponse {
 	if r.IntN(3) == 0 {
 		resp.Usage = &Usage{PromptTokens: 3, CompletionTokens: r.IntN(3), TotalTokens: 5}
 	}
-	other := json.RawMessage(`[{"index":4,"message":{"role":"assistant","name":"other"}},{},{},{},{}]`)
+	other := json.RawMessage(`[{"index":4,"message":{"role":"assistant","content":"other"}},{},{},{},{}]`)
 	switch r.IntN(16) {
 	case 0:
 		resp.Extra = map[string]json.RawMessage{"citations": json.RawMessage(`[ "https://user:pass@example.com/<a>" ]`)}
@@ -170,15 +171,14 @@ func answerOfText(size int) *ChatCompletionResponse {
 // The text of an answer is written once for a copy.
 func TestCloneOfALongAnswerWritesItsTextOnce(t *testing.T) {
 	resp := answerOfText(1 << 20)
-	var before, after runtime.MemStats
-	runtime.ReadMemStats(&before)
-	if _, err := resp.Clone(); err != nil {
-		t.Fatal(err)
-	}
-	runtime.ReadMemStats(&after)
-	text := uint64(len(resp.Choices[0].Message.Content))
-	if took := after.TotalAlloc - before.TotalAlloc; took > 5*text {
-		t.Errorf("the copy of a text of %d bytes takes %d", text, took)
+	got := allocated.PerByte(len(resp.Choices[0].Message.Content), func() {
+		if _, err := resp.Clone(); err != nil {
+			t.Fatal(err)
+		}
+	})
+	t.Logf("%.1f bytes for each byte of the text", got)
+	if got > 3 {
+		t.Errorf("the copy takes %.1f bytes for each byte of the text, want 3 at most", got)
 	}
 }
 
