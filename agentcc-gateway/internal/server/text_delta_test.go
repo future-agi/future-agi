@@ -176,7 +176,7 @@ func TestTheUsageOfACutEventIsThatOfItsWholeBytes(t *testing.T) {
 // A stream that breaks off in the middle of a large event sends nothing of it, so the relay does
 // not put it together: it takes memory for the bytes as they arrive, and little more.
 func TestARelayDoesNotPutTogetherAnEventThatWasCut(t *testing.T) {
-	const size = 4 << 20
+	const size = 16 << 20 // much more than runEvents holds of an event
 	text := strings.Repeat("word ", size/5)
 	upstream := func(head, event string) http.HandlerFunc {
 		return func(w http.ResponseWriter, _ *http.Request) {

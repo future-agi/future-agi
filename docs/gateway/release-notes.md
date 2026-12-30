@@ -42,6 +42,9 @@ Proof: `TestMiniMaxThinkingStaysWithItsMessage`.
   gateway sends nothing of that event. It now also keeps only the start and the end of it, on
   `/v1/messages`, `/v1/responses` and the streams of the Assistants API.
 - The usage and the charge are the same as before.
+- When the connection to the provider breaks in the middle of such an event, the caller always
+  gets the error for that. Before, an event with a very large number of entries could give
+  "more entries than the gateway reads" instead.
 
 **Who notices:** people who run the gateway. **What to do:** nothing.
 
