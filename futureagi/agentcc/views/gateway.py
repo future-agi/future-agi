@@ -253,6 +253,7 @@ from agentcc.services.mcp_credentials import (
     vault_write,
     without_kept_secret,
 )
+from agentcc.services.mcp_plan_limit import enforce_mcp_server_limit
 from agentcc.services.mcp_server_health import server_status
 from agentcc.services.org_budget import ORG_BUDGET_LEVELS, settle_org_budget
 from agentcc.services.org_config_secrets import (
@@ -4393,6 +4394,7 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
             validate_org_config(new_config)
             reject_changed_bad_values(new_config, active_config)
             require_licence_to_turn_on(active_config, new_config)
+            enforce_mcp_server_limit(active_config, new_config, org=org)
             refuse_mode_not_offered(active_config, new_config)
             require_cap_ledger_for_activation(active_config, new_config)
             new_config.save()

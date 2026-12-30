@@ -126,6 +126,9 @@ def _write_config_version_locked(
         **kwargs,
     )
     updater(config)
+    from agentcc.services.mcp_plan_limit import enforce_mcp_server_limit
+
+    enforce_mcp_server_limit(active, config, org=org)
     config_push.validate_org_config(config)
     if active is not None:
         org_config_versions(org).filter(is_active=True).update(is_active=False)

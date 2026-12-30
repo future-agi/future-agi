@@ -105,6 +105,7 @@ from agentcc.services.mcp_credentials import (
     sent_servers,
     vault_sent_tokens,
 )
+from agentcc.services.mcp_plan_limit import enforce_mcp_server_limit
 from agentcc.services.org_budget import settle_org_budget
 from agentcc.services.org_config_history import record_activation, with_history
 from agentcc.services.org_config_secrets import (
@@ -689,6 +690,7 @@ class AgentccOrgConfigViewSet(
                     config,
                     self_hosted=[feature for feature, on in sent_on.items() if on],
                 )
+                enforce_mcp_server_limit(active, config, org=org)
                 refuse_mode_not_offered(active, config)
                 require_cap_ledger_for_activation(active, config)
                 # A program, or a page that was open during the update, posts the
@@ -832,6 +834,7 @@ class AgentccOrgConfigViewSet(
                         AgentccOrgConfigSerializer(active).data
                     )
                 require_licence_to_turn_on(active, instance)
+                enforce_mcp_server_limit(active, instance, org=org)
                 if caps_enabled(instance) and not caps_enabled(active):
                     # Daily caps can't be turned on in this release. The version
                     # is restored all the same, as a copy with daily caps off.

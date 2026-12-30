@@ -1064,7 +1064,10 @@ class IDPUploadViews(SamlSSOLicenseRequired, viewsets.ModelViewSet):
         data = form.cleaned_data.copy()
         # ChoiceField returns strings, while the persisted field is an integer.
         if data.get("identity_type"):
-            data["identity_type"] = int(data["identity_type"])
+            try:
+                data["identity_type"] = int(data["identity_type"])
+            except (TypeError, ValueError):
+                return None, "Invalid identity type."
         else:
             data.pop("identity_type", None)
         metadata_file = data.pop("file", None)
@@ -1180,6 +1183,8 @@ class IDPUploadViews(SamlSSOLicenseRequired, viewsets.ModelViewSet):
         data, error = self._request_data(request)
         if data is None or organization is None:
             return self._gm.bad_request(error or "Please select a XML file.")
+        if "identity_type" not in data:
+            return self._gm.bad_request("Please select a valid identity type.")
         if SAMLMetadataModel.objects.filter(
             deleted=False, organization=organization
         ).exists():

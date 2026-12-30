@@ -346,6 +346,9 @@ def write_config_version_with(
         )
         require_capture_admin(active, config, user)
         config.mcp = _enforced_mcp(active, config)
+        from agentcc.services.mcp_plan_limit import enforce_mcp_server_limit
+
+        enforce_mcp_server_limit(active, config, org=org)
         _revoke_server_clients_left_behind(org, config.mcp, active)
         _enforce_tools(active, config)
         config_push.refuse_new_routing_secrets(
