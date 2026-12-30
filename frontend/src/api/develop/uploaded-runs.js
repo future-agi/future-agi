@@ -27,12 +27,11 @@ const uploadedOf = (data) =>
  * GET /model-hub/datasets/{id}/experiment-runs/.
  */
 export function useUploadedRuns(datasetId) {
-  const url = datasetId && endpoints.develop?.experimentRuns?.list?.(datasetId);
   const query = useInfiniteQuery({
     queryKey: ["develop", "uploaded-runs", datasetId],
     queryFn: async ({ pageParam, signal }) =>
       readEnvelope(
-        await axios.get(url, {
+        await axios.get(endpoints.develop.experimentRuns.list(datasetId), {
           params: { limit: LIST_PAGE, offset: pageParam },
           signal,
         }),
@@ -40,7 +39,9 @@ export function useUploadedRuns(datasetId) {
     initialPageParam: 0,
     getNextPageParam: (last) =>
       last.has_more ? last.offset + last.limit : undefined,
-    enabled: Boolean(url),
+    enabled: Boolean(
+      datasetId && endpoints.develop?.experimentRuns?.list?.(datasetId),
+    ),
     refetchInterval: ({ state }) =>
       uploadedOf(state.data).some((run) => OPEN_STATUSES.has(run.status))
         ? OPEN_POLL_MS
@@ -56,12 +57,11 @@ export function useUploadedRuns(datasetId) {
  * results read for that run alone.
  */
 export function useUploadedRunResults(datasetId, runId, page) {
-  const url = datasetId && endpoints.develop?.datasetRuns?.results?.(datasetId);
   return useQuery({
     queryKey: ["develop", "uploaded-run-results", datasetId, runId, page],
     queryFn: async ({ signal }) =>
       readEnvelope(
-        await axios.get(url, {
+        await axios.get(endpoints.develop.datasetRuns.results(datasetId), {
           params: {
             runs: runId,
             baseline: "none",
@@ -71,7 +71,11 @@ export function useUploadedRunResults(datasetId, runId, page) {
           signal,
         }),
       ),
-    enabled: Boolean(url && runId),
+    enabled: Boolean(
+      datasetId &&
+        endpoints.develop?.datasetRuns?.results?.(datasetId) &&
+        runId,
+    ),
     placeholderData: keepPreviousData,
     meta: { errorHandled: true },
   });
@@ -84,12 +88,11 @@ const FAILED_ITEMS_LIMIT = 500;
  * `error` but leaves its message out; the run's items carry it.
  */
 export function useUploadedRunErrors(runId, enabled) {
-  const url = runId && endpoints.develop?.experimentRuns?.items?.(runId);
   return useQuery({
     queryKey: ["develop", "uploaded-run-errors", runId],
     queryFn: async ({ signal }) =>
       readEnvelope(
-        await axios.get(url, {
+        await axios.get(endpoints.develop.experimentRuns.items(runId), {
           params: { status: "failed", limit: FAILED_ITEMS_LIMIT },
           signal,
         }),
@@ -98,7 +101,9 @@ export function useUploadedRunErrors(runId, enabled) {
       Object.fromEntries(
         (page.items ?? []).map((item) => [item.example_id, item.error]),
       ),
-    enabled: Boolean(url && enabled),
+    enabled: Boolean(
+      runId && endpoints.develop?.experimentRuns?.items?.(runId) && enabled,
+    ),
     meta: { errorHandled: true },
   });
 }
