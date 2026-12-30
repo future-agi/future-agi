@@ -87,13 +87,11 @@ import json
 import os
 import re
 import secrets
-import socket
 import time
 import uuid
 from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
-from typing import Any
 from urllib.parse import parse_qs, urlencode, urlsplit, urlunsplit
 
 import structlog
@@ -660,11 +658,7 @@ def internal_secret() -> str | None:
     not the gateway admin token. None refuses every use."""
     from agentcc.services import gateway_client
 
-    # Django settings are the testable/deployment configuration source, while
-    # direct environment lookup keeps ``monkeypatch.setenv`` and lightweight
-    # workers (which do not materialize every setting) compatible.  Prefer an
-    # explicit setting so an intentionally blank setting can still disable the
-    # channel even when a stale process environment contains a value.
+    # The setting first; a blank one falls back to the process environment.
     value = getattr(settings, INTERNAL_SECRET_ENV, "") or os.environ.get(
         INTERNAL_SECRET_ENV, ""
     )
@@ -945,6 +939,8 @@ def discover(server_url: str, *, timeout: float | None = None) -> Discovery:
     if timeout is not None and timeout <= 0:
         raise _discovery("OAuth metadata discovery exceeded time budget")
     deadline = time.monotonic() + timeout if timeout is not None else None
+    resource = server_url
+    resource_scopes: tuple[str, ...] = ()
     try:
         prm, from_root = _protected_resource(server_url, deadline=deadline)
     except ConnectRefused as exc:
@@ -955,19 +951,16 @@ def discover(server_url: str, *, timeout: float | None = None) -> Discovery:
         parts = urlsplit(server_url)
         origin = urlunsplit((parts.scheme, parts.netloc, "", "", ""))
         meta = _authorization_server(origin, deadline=deadline)
-        resource: str = server_url
-        servers: list[Any] = [meta.get("issuer") or origin]
-        resource_scopes: tuple[str, ...] = ()
+        issuer = str(meta.get("issuer") or origin)
     else:
-        raw_resource = prm.get("resource")
-        resource: str | None = raw_resource if isinstance(raw_resource, str) else None
-        if not isinstance(resource, str) or not _resource_covers(
-            resource, server_url, from_root
+        named = prm.get("resource")
+        if not isinstance(named, str) or not _resource_covers(
+            named, server_url, from_root
         ):
             raise _discovery("the server's resource metadata names another resource")
+        resource = named
         resource_scopes = _scope_list(prm.get("scopes_supported"))
-        raw_servers = prm.get("authorization_servers")
-        servers: list[Any] = raw_servers if isinstance(raw_servers, list) else []
+        servers = prm.get("authorization_servers")
         if (
             not isinstance(servers, list)
             or not servers
@@ -978,7 +971,6 @@ def discover(server_url: str, *, timeout: float | None = None) -> Discovery:
             )
         issuer = servers[0]
         meta = _authorization_server(issuer, deadline=deadline)
-    issuer = str(servers[0])
     if (meta.get("issuer") or "").rstrip("/") != issuer.rstrip("/"):
         raise _discovery("the authorization server's metadata names another issuer")
     methods = meta.get("code_challenge_methods_supported")
@@ -1026,11 +1018,7 @@ def cap_scopes(found: Discovery, listed) -> Discovery:
     anything is stored."""
     if not listed:
         return found
-    if not found.scopes:
-        # RFC 9728 makes PRM scopes_supported optional; trust the catalog's
-        # declared scopes when the resource metadata omits the field.
-        return replace(found, scopes=tuple(listed))
-    offered = set(found.scopes)
+    offered = found.scopes or found.issuer_scopes or tuple(listed)
     scopes = tuple(scope for scope in listed if scope in offered)
     if not scopes:
         raise ConnectRefused("scopes_not_offered", SCOPES_NOT_OFFERED, 502)
@@ -1147,35 +1135,6 @@ def _resource_covers(resource: str, server_url: str, from_root: bool) -> bool:
 # --- The client ---------------------------------------------------------------
 
 
-def _is_public_cimd_url(url: str) -> bool:
-    """CIMD is safe only when every address for its HTTPS host is public."""
-    try:
-        parts = urlsplit(url)
-    except ValueError:
-        return False
-    if parts.scheme.lower() != "https" or not parts.hostname:
-        return False
-    host = parts.hostname.rstrip(".").lower()
-    private_names = {name.lstrip(".") for name in _PRIVATE_NAMES}
-    if host in private_names or any(host.endswith(name) for name in _PRIVATE_NAMES):
-        return False
-    try:
-        literal = ipaddress.ip_address(host.strip("[]"))
-    except ValueError:
-        literal = None
-    if literal is not None:
-        return mcp_safe_fetch.classify(literal) == mcp_safe_fetch.PUBLIC
-    try:
-        infos = socket.getaddrinfo(host, parts.port or 443, type=socket.SOCK_STREAM)
-    except (socket.gaierror, UnicodeError, OSError):
-        return False
-    addresses = {str(info[4][0]).split("%", 1)[0] for info in infos}
-    return bool(addresses) and all(
-        mcp_safe_fetch.classify(address) == mcp_safe_fetch.PUBLIC
-        for address in addresses
-    )
-
-
 def choose_client(
     org: Organization, server_id: str, found: Discovery, *, hosted: bool = False
 ) -> connect_clients.Client:
@@ -1195,6 +1154,7 @@ def choose_client(
             cimd=found.cimd_supported,
             dcr=bool(found.registration_endpoint),
             auth_methods=found.auth_methods,
+            issuer=found.issuer,
         )
     except ConnectorOAuthClientError as error:
         refused, chosen = (error.code, str(error)), None
@@ -1211,14 +1171,11 @@ def choose_client(
     registers_at = confirmed_host(org, server_id)
     if hosted or (registers_at and has_catalog_ref_key(entry)):
         require_app_registration()
-    cimd_url = (
-        app_client_metadata_url(org, found.scopes, issuer_part(found))
-        if hosted
-        else client_metadata_url(issuer_part(found))
-    )
-    if uses_client_document(found, registers_at) and _is_public_cimd_url(cimd_url):
+    if uses_client_document(found, registers_at):
         return connect_clients.Client(
-            cimd_url,
+            app_client_metadata_url(org, found.scopes, issuer_part(found))
+            if hosted
+            else client_metadata_url(issuer_part(found)),
             AgentccMCPConnectState.ClientKind.CIMD,
         )
     if found.registration_endpoint:
@@ -2002,7 +1959,9 @@ def _sign_in_client(
         client = connect_clients.Client(
             client_ref.client_id,
             connect_clients.ORG,
-            connect_clients.auth_method(None, found.auth_methods)
+            connect_clients.auth_method(
+                connect_clients.declared_auth(entry), found.auth_methods
+            )
             or connect_clients.POST,
         )
         return found, client, True, callback_url()
@@ -2955,6 +2914,7 @@ def _revoke_upstream(
     encrypted_access,
     *,
     org_only=False,
+    origin=None,
 ):
     from agentcc.services.mcp_revocation import revoke
 
@@ -2966,6 +2926,7 @@ def _revoke_upstream(
         encrypted_refresh,
         encrypted_access,
         org_only=org_only,
+        origin=origin,
     )
 
 

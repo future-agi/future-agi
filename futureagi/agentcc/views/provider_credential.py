@@ -168,12 +168,6 @@ def _validate_header_api_key(api_key: object) -> None:
         raise ValueError(_INVALID_CREDENTIAL_FORMAT_ERROR)
 
 
-# Google answers an invalid key with 400 and the reason API_KEY_INVALID, not
-# with 401 or 403.
-_GOOGLE_KEY_REJECTED_REASONS = frozenset({"API_KEY_INVALID"})
-# xAI answers 400 too, with its reason as the text of ``error``.
-_XAI_KEY_REJECTED = "incorrect api key provided"
-
 PROVIDER_REDIRECT_MESSAGE = (
     "Models could not be loaded because the provider returned an HTTP 3xx response, "
     "and redirects are not followed. Check the Base URL and API Path Prefix."
@@ -251,11 +245,7 @@ def _provider_test_error_outcome(exc):
         return "error", str(exc), "invalid"
 
     if isinstance(exc, http_requests.exceptions.HTTPError):
-        if status_code in (401, 403) or (
-            status_code == 400
-            and response is not None
-            and _key_rejected_as_bad_request(response)
-        ):
+        if status_code in (401, 403) or key_rejected_as_bad_request(response):
             return (
                 "refused",
                 "Provider rejected the credential. Check its permissions or rotate it, then retry.",
@@ -350,9 +340,6 @@ class ProviderTestOrgThrottle(SimpleRateThrottle):
         return self.cache_format % {"scope": self.scope, "ident": org.pk}
 
 
-_key_rejected_as_bad_request = key_rejected_as_bad_request
-
-
 def _url_host(url: str) -> str:
     return (urlsplit(url).hostname or "").lower() if url else ""
 
@@ -381,13 +368,6 @@ def _vercel_gateway_key_url(base_url: str) -> str:
     return urlunsplit(
         (parsed.scheme, parsed.netloc, _VERCEL_AI_GATEWAY_KEY_PATH, "", "")
     )
-
-
-def _perplexity_key_url(base_url: str) -> str:
-    if not base_url:
-        return _PERPLEXITY_BASE_URL + _PERPLEXITY_KEY_PATH
-    parsed = urlsplit(base_url)
-    return urlunsplit((parsed.scheme, parsed.netloc, _PERPLEXITY_KEY_PATH, "", ""))
 
 
 def _is_openrouter_provider(provider_name: str | None, base_url: str) -> bool:
@@ -1101,10 +1081,12 @@ class AgentccProviderCredentialViewSet(
             api_format = requested_format or api_format
             if "api_path_prefix" in request.data:
                 api_path_prefix = request.data.get("api_path_prefix")
+            if not base_url:
+                base_url = _PRESET_DEFAULT_BASE_URLS.get(
+                    (provider_name or "").strip().lower(), ""
+                )
         api_key = request.data.get("api_key") or api_key or ""
-        base_url = base_url or _PRESET_DEFAULT_BASE_URLS.get(
-            (provider_name or "").strip().lower(), ""
-        )
+        base_url = base_url or ""
         api_format = api_format or "openai"
 
         if not api_key:
@@ -1200,9 +1182,7 @@ class AgentccProviderCredentialViewSet(
                         "code": "provider_authentication_failed",
                     }
                 )
-            if status in (401, 403) or (
-                status == 400 and _key_rejected_as_bad_request(response)
-            ):
+            if status in (401, 403) or key_rejected_as_bad_request(response):
                 return self._gm.custom_error_response(
                     502,
                     "Provider denied model lookup. Check the API key and permissions.",
@@ -1265,9 +1245,7 @@ class AgentccProviderCredentialViewSet(
                 code=InvalidProviderCredentialContext.code,
             )
         api_key = decrypted.get("api_key") or fallback.get("api_key", "")
-        base_url = (
-            cred.base_url.rstrip("/") if cred.base_url else ""
-        ) or _PRESET_DEFAULT_BASE_URLS.get((cred.provider_name or "").lower(), "")
+        base_url = cred.base_url.rstrip("/") if cred.base_url else ""
         api_format = cred.api_format or "openai"
         api_path_prefix = stated_api_path_prefix(cred.extra_config)
         if api_format in _SYSTEM_ONE_API_FORMATS:
@@ -1288,12 +1266,21 @@ class AgentccProviderCredentialViewSet(
                     api_path_prefix,
                     refuse_redirects=True,
                 )
+            elif _is_perplexity_host(base_url) or (
+                not base_url
+                and (cred.provider_name or "").strip().lower() == "perplexity"
+            ):
+                # Its models are not listed under the address of its chat calls,
+                # so this check is the whole test and every failure of it counts.
+                self._probe_key(
+                    _KEY_CHECK_URLS[_PERPLEXITY_HOST],
+                    api_key,
+                    within=_KEY_CHECK_SECONDS,
+                )
             else:
                 self._refuse_key_of_public_listing(
                     base_url, api_key, provider_name=cred.provider_name
                 )
-                if _is_perplexity_host(base_url):
-                    return outcome("connected", "Connected.")
                 self._fetch_models_from_provider(
                     cred.provider_name,
                     base_url,
@@ -1329,10 +1316,10 @@ class AgentccProviderCredentialViewSet(
     def _refuse_key_of_public_listing(
         self, base_url: str, api_key: str, *, provider_name: str | None = None
     ) -> None:
-        """Raise the refusal of a key whose provider lists its models to anybody.
+        """Raise the refusal of a key whose model listing says nothing about it.
 
-        OpenRouter and Hugging Face do, so listing models says nothing about
-        the key. Only their own hosts are asked: another address under the same
+        OpenRouter, Hugging Face and Vercel list their models for any key, and
+        Perplexity's list is elsewhere. Only their own hosts are asked: another address under the same
         provider name may answer such a path in any way. Any other failure of
         this check is no verdict on the key: the listing goes on and reports
         its own error.
@@ -1345,23 +1332,27 @@ class AgentccProviderCredentialViewSet(
                 not base_url and (provider_name or "").lower() == "huggingface"
             ):
                 refusals = (401,)
-                self._probe_key(_HUGGING_FACE_KEY_URL, api_key, within=_KEY_CHECK_SECONDS)
+                self._probe_key(
+                    _HUGGING_FACE_KEY_URL, api_key, within=_KEY_CHECK_SECONDS
+                )
             elif _is_vercel_gateway_host(base_url) or (
                 not base_url
                 and (provider_name or "").lower() in ("vercel", "vercel-ai-gateway")
             ):
                 refusals = (401,)
                 self._probe_key(
-                    _vercel_gateway_key_url(base_url), api_key, base_url=base_url, within=_KEY_CHECK_SECONDS
+                    _vercel_gateway_key_url(base_url),
+                    api_key,
+                    base_url=base_url,
+                    within=_KEY_CHECK_SECONDS,
                 )
-            elif (check_url := _KEY_CHECK_URLS.get(_url_host(base_url))) or (
+            elif _is_perplexity_host(base_url) or (
                 not base_url and (provider_name or "").lower() == "perplexity"
             ):
                 refusals = (401,)
                 self._probe_key(
-                    check_url or _perplexity_key_url(base_url),
+                    _KEY_CHECK_URLS[_PERPLEXITY_HOST],
                     api_key,
-                    base_url=base_url,
                     within=_KEY_CHECK_SECONDS,
                 )
         except http_requests.HTTPError as e:

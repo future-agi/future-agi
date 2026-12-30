@@ -603,19 +603,23 @@ class AccountPoolsCollectionView(APIView):
         payload["auth_type"] = str(data["auth_type"]).strip().lower()
         # Ownership is always the verified caller, never a client-supplied id.
         payload["owner_user_id"] = user_id
-        original_provider = payload.get("provider")
-        original_oauth_provider = payload.get("oauth_provider")
         payload["scope"] = _account_scope(payload.get("scope"))
-        blocked = _codex_workspace_sharing_error(
-            org_id, original_provider or original_oauth_provider, payload.get("scope")
+        # Either field can name a Codex login, and the gateway stores it under
+        # "openai": the sharing rule is checked before that rewrite.
+        codex = next(
+            (
+                name
+                for name in (payload.get("provider"), payload.get("oauth_provider"))
+                if _is_codex_provider(name)
+            ),
+            None,
         )
-        if _is_codex_provider(original_provider) or _is_codex_provider(
-            original_oauth_provider
-        ):
-            payload["provider"] = "openai"
-            payload.setdefault("oauth_provider", "openai-codex")
+        blocked = _codex_workspace_sharing_error(org_id, codex, payload["scope"])
         if blocked is not None:
             return blocked
+        if codex is not None:
+            payload["provider"] = "openai"
+            payload.setdefault("oauth_provider", "openai-codex")
         gw_status, body = _forward_gateway(
             "POST", "/-/account-pools", caller, json_body=payload
         )
@@ -674,7 +678,10 @@ class AccountPoolsUsageRefreshView(APIView):
 
     permission_classes = [IsAuthenticated]
 
-    @swagger_auto_schema(responses={200: AccountPoolUsageSnapshotSerializer})
+    @validated_request(
+        request_serializer=AgentccEmptyRequestSerializer,
+        responses={200: AccountPoolUsageSnapshotSerializer},
+    )
     def post(self, request, account_id):
         if not _SAFE_ID_RE.fullmatch(str(account_id)):
             return Response(

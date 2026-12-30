@@ -136,71 +136,40 @@ def _has_invalid_key_chars(api_key: Any) -> bool:
     return any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in cleaned)
 
 
-_XAI_KEY_REJECTED_PREFIX = "incorrect api key provided"
+_GOOGLE_KEY_REJECTED_REASON = "API_KEY_INVALID"
+_XAI_KEY_REJECTED = "incorrect api key provided"
+_KEY_REJECTED_WORDS = ("invalid api key", "api key not valid", "api_key_invalid")
 
 
 def key_rejected_as_bad_request(response: Any) -> bool:
-    """Return whether a 400 response explicitly identifies the API key."""
+    """Whether a 400 gives the key itself as the reason, as Google and xAI do.
+
+    Google names the reason in ``error.details`` or in ``error.message``, xAI in
+    the text of ``error`` or in ``error.message``. The body is neither logged nor
+    returned.
+    """
     if getattr(response, "status_code", None) != HTTPStatus.BAD_REQUEST:
         return False
     try:
         body = response.json()
     except (ValueError, TypeError, AttributeError, RecursionError):
+        # A malformed or deeply nested body is not a key rejection, and callers
+        # ask from an error handler, so this must not raise.
         return False
     error = body.get("error") if isinstance(body, dict) else None
-    if _xai_key_rejected(response) or _google_key_rejected(response):
-        return True
-    if isinstance(error, str):
-        return error.lower().startswith(_XAI_KEY_REJECTED_PREFIX)
-    if not isinstance(error, dict):
-        return False
-    details = error.get("details")
+    details = error.get("details") if isinstance(error, dict) else None
     if isinstance(details, list) and any(
-        isinstance(item, dict) and item.get("reason") == "API_KEY_INVALID"
+        isinstance(item, dict) and item.get("reason") == _GOOGLE_KEY_REJECTED_REASON
         for item in details
     ):
         return True
-    message = str(error.get("message") or "").lower()
-    return "api key not valid" in message or "api_key_invalid" in message
-
-
-def _xai_key_rejected(response: Any) -> bool:
-    if getattr(response, "status_code", None) != HTTPStatus.BAD_REQUEST:
+    text = error.get("message") if isinstance(error, dict) else error
+    if not isinstance(text, str):
         return False
-    try:
-        body = response.json()
-    except (ValueError, TypeError, AttributeError):
-        return False
-    error = body.get("error") if isinstance(body, dict) else None
-    if isinstance(error, str):
-        low = error.lower()
-    elif isinstance(error, dict):
-        low = str(error.get("message") or "").lower()
-    else:
-        return False
-    return low.startswith(_XAI_KEY_REJECTED_PREFIX) or "invalid api key" in low
-
-
-def _google_key_rejected(response: Any) -> bool:
-    """Detect Google Generative Language API's 400 API_KEY_INVALID payload."""
-    if getattr(response, "status_code", None) != HTTPStatus.BAD_REQUEST:
-        return False
-    try:
-        body = response.json()
-    except (ValueError, TypeError, AttributeError):
-        return False
-    if not isinstance(body, dict):
-        return False
-    err = body.get("error")
-    if not isinstance(err, dict):
-        return False
-    details = err.get("details")
-    if isinstance(details, list):
-        for item in details:
-            if isinstance(item, dict) and item.get("reason") == "API_KEY_INVALID":
-                return True
-    msg = str(err.get("message") or "").lower()
-    return "api key not valid" in msg or "api_key_invalid" in msg
+    text = text.lower()
+    return text.startswith(_XAI_KEY_REJECTED) or any(
+        words in text for words in _KEY_REJECTED_WORDS
+    )
 
 
 def should_validate_provider_keys_on_save() -> bool:

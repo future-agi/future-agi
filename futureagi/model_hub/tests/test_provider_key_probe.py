@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import threading
 from types import SimpleNamespace
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock, Mock, patch
 
 import pytest
 import requests
@@ -14,6 +14,7 @@ from model_hub.utils.provider_key_probe import (
     KEY_MALFORMED_MESSAGE,
     KEY_REJECTED_MESSAGE,
     ProviderKeyValidationError,
+    key_rejected_as_bad_request,
     validate_provider_api_key,
 )
 
@@ -185,3 +186,41 @@ def test_a_provider_that_does_not_answer_holds_the_save_for_one_limit(settings):
         assert not end.is_set()
     finally:
         end.set()
+
+
+@pytest.mark.parametrize(
+    "body, rejected",
+    [
+        ({"error": "Incorrect API key provided: ab***"}, True),
+        ({"error": {"message": "Incorrect API key provided: ab***"}}, True),
+        ({"error": {"message": "Invalid API key"}}, True),
+        ({"error": {"message": "API key not valid. Please pass one."}}, True),
+        ({"error": {"details": [{"reason": "API_KEY_INVALID"}]}}, True),
+        ({"error": {"message": "Unknown model", "details": [None, "x"]}}, False),
+        ({"error": {"message": {"text": "Incorrect API key provided"}}}, False),
+        ({"error": None}, False),
+        (["Incorrect API key provided"], False),
+    ],
+)
+def test_a_400_names_the_key_or_says_nothing_about_it(body, rejected):
+    answer = Mock(status_code=400)
+    answer.json.return_value = body
+    assert key_rejected_as_bad_request(answer) is rejected
+    answer.json.assert_called_once_with()
+    answer.status_code = 500
+    assert key_rejected_as_bad_request(answer) is False
+
+
+@pytest.mark.parametrize("error", [ValueError, RecursionError])
+def test_a_400_that_cannot_be_read_is_no_rejection(error):
+    answer = Mock(status_code=400)
+    answer.json.side_effect = error
+    assert key_rejected_as_bad_request(answer) is False
+
+
+@pytest.mark.parametrize("status_code", [500, 503])
+@pytest.mark.parametrize("provider", ["perplexity", "vercel"])
+def test_a_provider_that_fails_does_not_verify_the_key(settings, provider, status_code):
+    settings.VALIDATE_PROVIDER_KEYS_ON_SAVE = True
+    with patch(_GET, return_value=SimpleNamespace(status_code=status_code)):
+        assert validate_provider_api_key(provider, "a-key") == "not_verified"

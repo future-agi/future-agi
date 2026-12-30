@@ -72,6 +72,7 @@ def _vendor_cleanup(row, trigger, *, terminal=False):
         row.encrypted_refresh,
         row.encrypted_secret,
         org_only=row.oauth_org_only,
+        origin=row.origin,
     )
     # Keep the historical fake seam usable without declaring False confirmed.
     if not isinstance(result, Revocation):

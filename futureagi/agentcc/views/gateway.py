@@ -244,7 +244,6 @@ from agentcc.services.managed_connector_catalog import (
     mcp_managed_servers_write_error,
 )
 from agentcc.services.managed_tool_usage import tool_policy_switch_error
-from agentcc.services.mcp_server_health import server_status
 from agentcc.services.mcp_credentials import (
     MCPCredentialError,
     console_server_entry,
@@ -254,6 +253,7 @@ from agentcc.services.mcp_credentials import (
     vault_write,
     without_kept_secret,
 )
+from agentcc.services.mcp_server_health import server_status
 from agentcc.services.org_budget import ORG_BUDGET_LEVELS, settle_org_budget
 from agentcc.services.org_config_secrets import (
     MASKED_SECTIONS,
@@ -3784,68 +3784,9 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
         elif caps.get("reason"):
             payload["reason"] = caps["reason"]
         org = self._current_org(request)
-        if org and payload.get("enabled") is True and not caps.get("reason"):
-            try:
-                live = get_gateway_client().mcp_status(org_id=str(org.id))
-                if isinstance(live, dict):
-                    for key in ("sessions", "tools", "resources", "prompts"):
-                        if key in live:
-                            payload[key] = int(live.get(key) or 0)
-                    if isinstance(live.get("access_default"), str):
-                        payload["access_default"] = live["access_default"]
-                    if isinstance(live.get("servers"), list):
-                        safe_live = server_status(str(org.id), servers)
-                        safe_rows = safe_live.get("servers")
-                        live_by_id = {
-                            str(item.get("id")): item
-                            for item in (safe_rows if isinstance(safe_rows, list) else [])
-                            if isinstance(item, dict) and item.get("id")
-                        }
-                        merged = []
-                        for saved_id in servers:
-                            info = live_by_id.get(str(saved_id))
-                            if info is None:
-                                merged.append({"id": saved_id, "status": "configured"})
-                            else:
-                                health = info.get("mcp_server_health")
-                                server_status = (
-                                    health.get("server_status")
-                                    if isinstance(health, dict)
-                                    else None
-                                )
-                                merged.append(
-                                    {
-                                        **info,
-                                        "id": saved_id,
-                                        "server_id": saved_id,
-                                        "status": server_status
-                                        or (
-                                            "connected"
-                                            if info.get("healthy") is True
-                                            else (
-                                                "error"
-                                                if info.get("last_error")
-                                                else "connecting"
-                                            )
-                                        ),
-                                    }
-                                )
-                        for sid, info in live_by_id.items():
-                            if sid not in {str(v) for v in servers}:
-                                merged.append(info)
-                        payload["servers"] = merged
-            except GatewayClientError as e:
-                if not (
-                    e.status_code == 404
-                    and (e.error_code or e.plain_error_code) == "org_not_found"
-                ):
-                    logger.warning(
-                        "mcp_status_gateway_read_failed",
-                        org_id=str(org.id),
-                        status_code=e.status_code,
-                        error_code=e.error_code or e.plain_error_code,
-                    )
-                    payload["live_status_unavailable"] = True
+        asks = payload["enabled"] and "reason" not in payload
+        if org and servers and isinstance(servers, dict) and asks:
+            payload |= server_status(str(org.id), servers)
         if "tools_enabled" in caps:
             payload["gateway_tools_enabled"] = caps["tools_enabled"]
         elif profile == "hosted":
@@ -4046,7 +3987,11 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                     {"servers": {server_id: server_config}}, stored_mcp=mcp_cfg
                 ):
                     raise SettingsRefused(reason)
-                if mcp_cfg.get("enabled") is not True:
+                # Saving a server that is switched off is no reason to turn MCP on.
+                if (
+                    mcp_cfg.get("enabled") is not True
+                    and server_config.get("enabled", True) is not False
+                ):
                     mcp_cfg["enabled"] = True
                     outcome["turned_on"] = True
                 servers = dict(mcp_cfg.get("servers") or {})
