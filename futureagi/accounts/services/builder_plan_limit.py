@@ -52,7 +52,7 @@ def is_builder_role_string(role: str | None) -> bool:
 
 
 def workspace_access_grants_builder(
-    workspace_access: Iterable[Mapping[str, Any]] | None,
+    workspace_access: Iterable[Any] | None,
 ) -> bool:
     """True when any workspace access entry grants a level above Viewer."""
     if not workspace_access:
@@ -71,7 +71,7 @@ def workspace_access_grants_builder(
 
 def invite_grants_builder(
     org_level: int | None,
-    workspace_access: Iterable[Mapping[str, Any]] | None = None,
+    workspace_access: Iterable[Any] | None = None,
 ) -> bool:
     """True when an invite grants a builder seat at org or workspace scope."""
     return is_builder_level(org_level) or workspace_access_grants_builder(
