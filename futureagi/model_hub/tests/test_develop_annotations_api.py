@@ -851,6 +851,135 @@ class TestAnnotationsViewSet:
         annotation.refresh_from_db()
         assert annotation.deleted is True
 
+    def test_unassigned_member_cannot_self_assign_to_delete_annotation(
+        self, annotation, user, other_user, organization, workspace
+    ):
+        url = f"/model-hub/annotations/{annotation.id}/"
+        with _annotation_delete_client(
+            other_user,
+            organization,
+            workspace,
+            org_level=Level.MEMBER,
+            ws_level=Level.WORKSPACE_MEMBER,
+        ) as client:
+            update_response = client.patch(
+                url, {"assigned_users": [str(other_user.id)]}, format="json"
+            )
+            delete_response = client.delete(url)
+
+        assert update_response.status_code == status.HTTP_403_FORBIDDEN
+        assert delete_response.status_code == status.HTTP_403_FORBIDDEN
+        annotation.refresh_from_db()
+        assert annotation.deleted is False
+        assert set(annotation.assigned_users.values_list("id", flat=True)) == {user.id}
+
+    @pytest.mark.parametrize("method", ["put", "patch"])
+    @pytest.mark.parametrize(
+        ("org_level", "ws_level"),
+        [
+            (Level.MEMBER, Level.WORKSPACE_MEMBER),
+            (Level.VIEWER, Level.WORKSPACE_VIEWER),
+        ],
+    )
+    def test_unassigned_caller_cannot_update_annotation(
+        self,
+        annotation,
+        annotation_label,
+        row,
+        user,
+        other_user,
+        organization,
+        workspace,
+        org_level,
+        ws_level,
+        method,
+    ):
+        column, cell = _add_generated_annotation_data(annotation, annotation_label, row)
+        dataset = annotation.dataset
+        original_order = list(dataset.column_order)
+        original_config = dict(dataset.column_config)
+        with _annotation_delete_client(
+            other_user,
+            organization,
+            workspace,
+            org_level=org_level,
+            ws_level=ws_level,
+        ) as client:
+            response = getattr(client, method)(
+                f"/model-hub/annotations/{annotation.id}/",
+                {
+                    "name": "Refused Annotation Name",
+                    "dataset": str(dataset.id),
+                    "assigned_users": [str(user.id)],
+                    "labels": [],
+                    "responses": 1,
+                },
+                format="json",
+            )
+
+        assert response.status_code == status.HTTP_403_FORBIDDEN
+        annotation.refresh_from_db()
+        column.refresh_from_db()
+        cell.refresh_from_db()
+        dataset.refresh_from_db()
+        assert annotation.name == "Test Annotation"
+        assert list(annotation.labels.values_list("id", flat=True)) == [
+            annotation_label.id
+        ]
+        assert column.deleted is False
+        assert cell.deleted is False
+        assert dataset.column_order == original_order
+        assert dataset.column_config == original_config
+
+    def test_assigned_annotator_can_update_annotation(
+        self, annotation, other_user, organization, workspace
+    ):
+        annotation.assigned_users.add(other_user)
+        with _annotation_delete_client(
+            other_user,
+            organization,
+            workspace,
+            org_level=Level.MEMBER,
+            ws_level=Level.WORKSPACE_MEMBER,
+        ) as client:
+            response = client.patch(
+                f"/model-hub/annotations/{annotation.id}/",
+                {"name": "Renamed By Assignee"},
+                format="json",
+            )
+
+        assert response.status_code == status.HTTP_200_OK
+        annotation.refresh_from_db()
+        assert annotation.name == "Renamed By Assignee"
+
+    @pytest.mark.parametrize(
+        ("org_level", "ws_level"),
+        [
+            (Level.MEMBER, Level.WORKSPACE_ADMIN),
+            (Level.ADMIN, None),
+        ],
+    )
+    def test_unassigned_admin_can_reassign_annotation(
+        self, annotation, other_user, organization, workspace, org_level, ws_level
+    ):
+        with _annotation_delete_client(
+            other_user,
+            organization,
+            workspace,
+            org_level=org_level,
+            ws_level=ws_level,
+        ) as client:
+            response = client.patch(
+                f"/model-hub/annotations/{annotation.id}/",
+                {"assigned_users": [str(other_user.id)]},
+                format="json",
+            )
+
+        assert response.status_code == status.HTTP_200_OK
+        assert set(annotation.assigned_users.values_list("id", flat=True)) == {
+            other_user.id
+        }
+
     def test_bulk_destroy_annotations(self, auth_client, annotation):
         """Test bulk deleting annotations."""
         payload = {"annotation_ids": [str(annotation.id)]}
