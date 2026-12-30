@@ -1,0 +1,51 @@
+schema: connector-manifest/v1#provider
+app: nws-weather
+id: futureagi-rest
+version: 1.0.0
+kind: rest
+hostKind: vendor_saas
+publisher: futureagi
+vendorStatus:
+  label: unknown
+transport:
+  kind: http
+  url: https://{connectorsHost}/nws-weather/mcp
+  variant: streamable
+hosted: true
+trusted: false
+accountModes:
+- agent
+auth:
+  kind: none
+tools:
+  source: operations
+  defaultPosture: ask
+  generated: tools.generated.json
+pricing:
+  model: vendor_plan
+upstream:
+  spec:
+    url: https://api.weather.gov/openapi.json
+    format: openapi-3
+    sha256: 70b5bf949a65658546758d176da955587103fb71d9ee363af7ce8fe5f4c09657
+    licence: Vendor API specification at weather.gov
+quality:
+  tier: listed
+  owner: connectors
+lifecycle:
+  status: active
+sources:
+- fact: upstream.spec
+  url: https://api.weather.gov/openapi.json
+  fetchedAt: '2026-12-30'
+x-omega:
+  ee: exclude
+  oss: exclude
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+    - connect
+    - list_tools
+    - invoke

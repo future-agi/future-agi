@@ -1,0 +1,60 @@
+schema: connector-manifest/v1#provider
+app: listen-notes
+id: futureagi-rest
+version: 1.0.0
+kind: rest
+hostKind: vendor_saas
+publisher: futureagi
+vendorStatus:
+  label: unknown
+transport:
+  kind: http
+  url: https://{connectorsHost}/listen-notes/mcp
+  variant: streamable
+hosted: true
+trusted: false
+accountModes:
+- agent
+auth:
+  kind: api_key
+  credentialParts:
+  - in: header
+    name: X-ListenAPI-Key
+    secret: true
+    label: Listen Notes API key
+    help: API key from your Listen Notes dashboard, sent in the X-ListenAPI-Key header.
+    helpUrl: https://www.listennotes.com/api/docs/
+  verify:
+    tool: search_podcasts
+tools:
+  source: operations
+  defaultPosture: ask
+  generated: tools.generated.json
+pricing:
+  model: vendor_plan
+upstream:
+  spec:
+    url: https://api.apis.guru/v2/specs/listennotes.com/2.0/openapi.json
+    format: openapi-3
+    sha256: 207da32ba60af608172f9be4775a2c97ca7613eaa7512e0ce039a96357817b5b
+    licence: Vendor API specification at listennotes.com
+quality:
+  tier: listed
+  owner: connectors
+lifecycle:
+  status: active
+sources:
+- fact: upstream.spec
+  url: https://api.apis.guru/v2/specs/listennotes.com/2.0/openapi.json
+  fetchedAt: '2026-12-30'
+x-omega:
+  ee: exclude
+  oss: exclude
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+    - connect
+    - list_tools
+    - invoke

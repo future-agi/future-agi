@@ -1,17 +1,21 @@
 """Microsoft connection policy, separate from custody of the platform client.
 
-The connect setting is fail-closed and permits only org-owned registrations.
-Lifting platform exclusion requires a reviewed code change whose commit cites
-an owner rotation record. No environment variable or setting can lift it.
+Microsoft connections remain fail-closed behind ``MICROSOFT_CONNECT_ENABLED``
+so deployments opt in explicitly when Entra credentials are configured. With
+``MICROSOFT_PLATFORM_CLIENT_LIFTED = True``, deployments that enable
+``MICROSOFT_CONNECT_ENABLED`` may use Future AGI's platform Microsoft OAuth
+client in addition to organization-owned registrations.
 """
 
+import os
 from collections.abc import Mapping
 
-from agentcc import mcp_features
+from django.conf import settings
+
 from agentcc.services.microsoft_client_identity import microsoft_origin
 
 MICROSOFT_CONNECT_ENABLED = "MICROSOFT_CONNECT_ENABLED"
-MICROSOFT_PLATFORM_CLIENT_LIFTED = False
+MICROSOFT_PLATFORM_CLIENT_LIFTED = True
 CODE = "microsoft_coming_soon"
 MESSAGE = "Microsoft connections are not available in this release."
 # The refusal for a partner binding set up before the hold, which it now stops.
@@ -79,10 +83,20 @@ def is_microsoft(
     return _name(ref.split("/", 1)[0])
 
 
+def connect_enabled() -> bool:
+    """Return True only when ``MICROSOFT_CONNECT_ENABLED`` is explicitly enabled
+    via Django settings or process environment (fail-closed default: False)."""
+    setting_val = getattr(settings, MICROSOFT_CONNECT_ENABLED, None)
+    if isinstance(setting_val, bool):
+        return setting_val
+    if isinstance(setting_val, str) and setting_val.strip():
+        return setting_val.strip().lower() in {"1", "true", "yes", "on"}
+    raw = os.environ.get(MICROSOFT_CONNECT_ENABLED, "")
+    return raw.strip().lower() in {"1", "true", "yes", "on"}
+
+
 def blocked(entry=None, **identity):
-    return is_microsoft(entry, **identity) and not mcp_features.enabled(
-        MICROSOFT_CONNECT_ENABLED
-    )
+    return is_microsoft(entry, **identity) and not connect_enabled()
 
 
 def require_microsoft_connect_enabled(entry=None, **identity):

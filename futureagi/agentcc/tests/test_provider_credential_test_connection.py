@@ -314,3 +314,94 @@ def test_invalid_header_answers_400_without_the_key(auth_client, organization):
         response = _call(auth_client, cred)
     assert response.status_code == 400
     assert FIXED_KEY[:16] not in response.content.decode()
+
+
+ANSWER = "agentcc.views.provider_credential.http_requests.get"
+PERPLEXITY_CHECK = "https://api.perplexity.ai/orchestrator/v1/models"
+
+
+def _answer(status_code, payload=None):
+    response = requests.Response()
+    response.status_code = status_code
+    response._content = json.dumps(payload or {}).encode()
+    return response
+
+
+@pytest.mark.parametrize("base_url", ["https://api.perplexity.ai", ""])
+@pytest.mark.parametrize(
+    "answer, outcome",
+    [
+        (_answer(200), "connected"),
+        (_answer(401), "refused"),
+        (_answer(403), "refused"),
+        (requests.exceptions.ReadTimeout("slow"), "timeout"),
+    ],
+    ids=["200", "401", "403", "timeout"],
+)
+def test_the_perplexity_check_is_the_verdict(
+    auth_client, organization, base_url, answer, outcome
+):
+    cred = _make_cred(organization, name="perplexity", base_url=base_url)
+    with patch(ANSWER, side_effect=[answer]) as asked, patch(PROBE) as listing:
+        out = _result(_call(auth_client, cred))
+    assert out["outcome"] == outcome
+    assert asked.call_args.args == (PERPLEXITY_CHECK,)
+    listing.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        _answer(500),
+        _answer(503),
+        _answer(429),
+        requests.exceptions.ConnectionError("unreachable"),
+    ],
+    ids=["500", "503", "429", "unreachable"],
+)
+def test_a_failed_perplexity_check_is_not_connected(auth_client, organization, answer):
+    cred = _make_cred(
+        organization, name="perplexity", base_url="https://api.perplexity.ai"
+    )
+    with patch(ANSWER, side_effect=[answer]):
+        response = _call(auth_client, cred)
+    out = _result(response)
+    assert out["outcome"] not in ("connected", "refused")
+    assert out["code"]
+    assert FIXED_KEY not in json.dumps(response.json())
+
+
+def test_a_vercel_key_is_checked_before_its_public_model_list(
+    auth_client, organization
+):
+    cred = _make_cred(
+        organization, name="vercel", base_url="https://ai-gateway.vercel.sh"
+    )
+    checked = (
+        "agentcc.views.provider_credential.AgentccProviderCredentialViewSet._probe_key"
+    )
+    with patch(checked, side_effect=_http_error(401)) as check, patch(PROBE) as listing:
+        out = _result(_call(auth_client, cred))
+    assert out["outcome"] == "refused"
+    assert check.call_args.args[0] == "https://ai-gateway.vercel.sh/v1/credits"
+    listing.assert_not_called()
+
+    with (
+        patch(checked, side_effect=_http_error(503)),
+        patch(PROBE, return_value=[MODEL_ID]),
+    ):
+        assert _result(_call(auth_client, cred))["outcome"] == "connected"
+
+
+def test_a_refused_xai_key_and_a_deeply_nested_answer(auth_client, organization):
+    cred = _make_cred(organization, name="xai", base_url="https://api.x.ai")
+    named = _http_error(400, {"error": {"message": "Incorrect API key provided: x"}})
+    with patch(PROBE, side_effect=named):
+        assert _result(_call(auth_client, cred))["outcome"] == "refused"
+    nested = _http_error(400)
+    nested.response._content = b"[" * 200_000
+    with patch(PROBE, side_effect=nested):
+        assert _result(_call(auth_client, cred))["outcome"] not in (
+            "refused",
+            "connected",
+        )

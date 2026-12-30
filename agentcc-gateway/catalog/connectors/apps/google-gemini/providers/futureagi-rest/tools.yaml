@@ -1,0 +1,36 @@
+schema: connector-gen/rest-overlay/v1
+server: https://generativelanguage.googleapis.com
+serverSource: https://generativelanguage.googleapis.com/$discovery/rest?version=v1beta
+tools:
+- name: list_models
+  title: List Gemini models
+  description: List available Gemini models and their supported generation methods.
+  operation:
+    method: GET
+    path: /v1beta/models
+  annotations:
+    readOnlyHint: true
+    destructiveHint: false
+    idempotentHint: true
+    openWorldHint: true
+  posture: auto
+  params:
+    describe:
+      pageSize: Maximum models to return.
+- name: get_model
+  title: Get Gemini model
+  description: Retrieve capabilities and token limits for a specific Gemini model.
+  operation:
+    method: GET
+    path: /v1beta/models/{model}
+  annotations:
+    readOnlyHint: true
+    destructiveHint: false
+    idempotentHint: true
+    openWorldHint: true
+  posture: auto
+  params:
+    describe:
+      model: Model identifier such as gemini-2.5-flash.
+    required:
+    - model

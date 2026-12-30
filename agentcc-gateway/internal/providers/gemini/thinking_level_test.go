@@ -39,13 +39,13 @@ func TestGeminiGetsALevelThatItsModelHas(t *testing.T) {
 		{"gemini-2.5-flash-lite", `"reasoning_effort":"medium"`, budget("8192"), ""},
 		{"gemini-2.5-flash-lite-preview-09-2025", `"reasoning_effort":"high"`, budget("24576"), ""},
 		{"gemini-2.5-flash-lite", `"reasoning_effort":"none"`, `{"thinkingBudget":0}`, ""},
-		// The Gemini API answers these with Gemini 3, Vertex AI does not.
-		{"gemini-2.5-flash", `"reasoning_effort":"low"`, level("low"), budget("1024")},
-		{"gemini-2.5-pro", `"reasoning_effort":"high"`, level("high"), budget("24576")},
-		{"gemini-2.5-pro", `"reasoning_effort":"none"`, level("low"), budget("128")},
-		{"gemini-2.5-pro", `"reasoning_effort":"xhigh"`, level("high"), budget("24576")},
-		{"gemini-2.5-flash", `"reasoning_effort":"none"`, level("minimal"), `{"thinkingBudget":0}`},
-		{"gemini-2.5-flash", `"reasoning_effort":"max"`, level("high"), budget("24576")},
+		// Gemini 2.5 accepts numeric thinkingBudget on every endpoint.
+		{"gemini-2.5-flash", `"reasoning_effort":"low"`, budget("1024"), ""},
+		{"gemini-2.5-pro", `"reasoning_effort":"high"`, budget("24576"), ""},
+		{"gemini-2.5-pro", `"reasoning_effort":"none"`, budget("128"), ""},
+		{"gemini-2.5-pro", `"reasoning_effort":"xhigh"`, budget("24576"), ""},
+		{"gemini-2.5-flash", `"reasoning_effort":"none"`, `{"thinkingBudget":0}`, ""},
+		{"gemini-2.5-flash", `"reasoning_effort":"max"`, budget("24576"), ""},
 		{"gemini-3.7-flash", `"reasoning_effort":"minimal"`, level("low"), ""},
 		{"gemini-3.7-flash", `"reasoning_effort":"max"`, level("high"), ""},
 		{"gemini-3.5-flash", `"reasoning_effort":"none"`, level("minimal"), ""},
@@ -92,5 +92,22 @@ func TestGeminiGetsALevelThatItsModelHas(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+func TestFitLevelClearsBudgetForGemini3AndKeepsBoundedBudgetFor25(t *testing.T) {
+	levelConfig := &geminiThinkingConfig{IncludeThoughts: true, ThinkingLevel: "high", ThinkingBudget: func() *int { n := 64000; return &n }()}
+	fitLevel(levelConfig, "gemini-3.1-pro", false)
+	if levelConfig.ThinkingBudget != nil || levelConfig.ThinkingLevel != "high" {
+		t.Fatalf("Gemini 3 config = %+v, want level=high budget=nil", levelConfig)
+	}
+	for _, level := range []string{"low", "medium", "high"} {
+		t.Run(level, func(t *testing.T) {
+			c := &geminiThinkingConfig{IncludeThoughts: true, ThinkingLevel: level}
+			fitLevel(c, "gemini-2.5-flash", false)
+			if c.ThinkingLevel != "" || c.ThinkingBudget == nil || *c.ThinkingBudget <= 0 || *c.ThinkingBudget > 24576 {
+				t.Fatalf("Gemini 2.5 config = %+v, want bounded budget", c)
+			}
+		})
 	}
 }

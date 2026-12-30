@@ -550,9 +550,40 @@ class GatewayClient:
 
     # --- MCP ---
 
-    def mcp_status(self, org_id=None):
-        """Get MCP gateway status: enabled, sessions, tools, servers."""
-        params = {"org_id": str(org_id)} if org_id else None
+    def key_limits(self, key_id, org_id=None):
+        params = {"key_id": str(key_id)}
+        if org_id is not None:
+            params["org_id"] = str(org_id)
+            try:
+                payload = self._request(
+                    "GET",
+                    f"/-/orgs/{quote(str(org_id), safe='')}/limits/usage",
+                    params=params,
+                )
+            except GatewayClientError as exc:
+                if exc.status_code not in (404, 405):
+                    raise
+                payload = self._request(
+                    "GET", f"/-/keys/{quote(str(key_id), safe='')}/limits"
+                )
+        else:
+            payload = self._request(
+                "GET", f"/-/keys/{quote(str(key_id), safe='')}/limits"
+            )
+        if not isinstance(payload, dict):
+            payload = {}
+        result = {**payload, "object": "gateway.limits", "key_id": str(key_id)}
+        result.setdefault("rate_limits", {})
+        result.setdefault("budgets", [])
+        result.setdefault("credits", {})
+        result.setdefault("account_pools", [])
+        if "reset_at" in result and "resets_at" not in result:
+            result["resets_at"] = result.pop("reset_at")
+        return result
+
+    def mcp_status(self, org_id: str | None = None):
+        """Get org-scoped live MCP runtime status from the gateway."""
+        params = {"org_id": str(org_id).strip()} if org_id else None
         return self._request("GET", "/-/mcp/status", params=params)
 
     def mcp_probe(self, payload):
@@ -616,13 +647,15 @@ class GatewayClient:
         )
         return result if isinstance(result, dict) else {}
 
-    def mcp_resources(self, org_id):
-        """The resources that an organization's own MCP servers list."""
-        return self._request("GET", "/-/mcp/resources", params={"org_id": str(org_id)})
+    def mcp_resources(self, org_id: str | None = None):
+        """Get registered MCP resources for org_id."""
+        params = {"org_id": str(org_id).strip()} if org_id else None
+        return self._request("GET", "/-/mcp/resources", params=params)
 
-    def mcp_prompts(self, org_id):
-        """The prompts that an organization's own MCP servers list."""
-        return self._request("GET", "/-/mcp/prompts", params={"org_id": str(org_id)})
+    def mcp_prompts(self, org_id: str | None = None):
+        """Get registered MCP prompts for org_id."""
+        params = {"org_id": str(org_id).strip()} if org_id else None
+        return self._request("GET", "/-/mcp/prompts", params=params)
 
     def mcp_read_resource(self, org_id, uri, vs=None):
         """Read an MCP resource via the org-scoped admin endpoint, through the

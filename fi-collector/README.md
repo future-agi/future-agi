@@ -833,7 +833,7 @@ pod's memory limit. On replicated ClickHouse, point `FI_CH_URL` at one
 replica, not a load balancer, so the existence check sees the run's own
 inserts.
 
-By hand, use `clickhouse-client`, setting both input settings explicitly
+By hand, use `clickhouse-client`, passing all three settings explicitly
 rather than relying on the server's or the user profile's defaults, and
 reconcile the file against the table first (see below). Spans inserted this
 way keep their old `_version`, so continuous evaluation tasks do not pick them
@@ -843,8 +843,13 @@ up; use the tool when they should be evaluated:
 clickhouse-client --database "$FI_CH_DATABASE" \
   --input_format_skip_unknown_fields=1 \
   --input_format_null_as_default=1 \
+  --type_json_skip_duplicated_paths=1 \
   -q "INSERT INTO spans FORMAT JSONEachRow" < dead_letter.jsonl
 ```
+
+`type_json_skip_duplicated_paths=1` stores the first value of a path that a row
+repeats in a JSON column (`resource_attrs`); without it, ClickHouse refuses the
+whole insert.
 
 A row that could not be JSON-encoded (a NaN or infinite number, an
 unsupported value) is written with those values as null and an extra

@@ -141,15 +141,19 @@ test('AGENT-E2E-009: building an environment from a saved agent with no workspac
   });
 
   const listed = await test.step('ui: the agent\'s Environments tab lists exactly the new environment', async () => {
-    const responsePromise = page.waitForResponse(response => {
-      const url = new URL(response.url());
-      return response.request().method() === 'GET' && url.pathname === ENVIRONMENTS
-        && url.searchParams.get('agent_definition_id') === seed.agentDefinitionId;
-    }, { timeout: UI_READY });
-    await page.goto(TAB(seed.agentDefinitionId), { waitUntil: 'domcontentloaded' });
-    const response = await responsePromise;
-    expect(response.status()).toBe(200);
-    const body = await response.json() as EnvironmentsPage;
+    const [body] = await Promise.all([
+      page
+        .waitForResponse(response => {
+          const url = new URL(response.url());
+          return response.request().method() === 'GET' && url.pathname === ENVIRONMENTS
+            && url.searchParams.get('agent_definition_id') === seed.agentDefinitionId;
+        }, { timeout: UI_READY })
+        .then(async (response) => {
+          expect(response.status()).toBe(200);
+          return (await response.json()) as EnvironmentsPage;
+        }),
+      page.goto(TAB(seed.agentDefinitionId), { waitUntil: 'domcontentloaded' }),
+    ]);
     await testInfo.attach('tab-list-response', { contentType: 'application/json', body: JSON.stringify(body, null, 2) });
 
     const rows = page.locator(`[data-testid^="${ROW_PREFIX}"]`);

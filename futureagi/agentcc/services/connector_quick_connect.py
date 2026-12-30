@@ -1127,12 +1127,36 @@ def _render_provider_server_url(
         else None
     )
     parsed_vars = connector_catalog_oauth.parse_url_variables(url_template, raw_vars)
+    auth = provider.get("auth")
+    oauth2 = auth.get("oauth2") if isinstance(auth, Mapping) else None
+    oauth2_raw_vars = (
+        oauth2.get("urlVariables")
+        if isinstance(oauth2, Mapping)
+        and isinstance(oauth2.get("urlVariables"), Mapping)
+        else None
+    )
+    transport_supplied = {
+        k: v
+        for k, v in url_variables.items()
+        if k in parsed_vars or not (oauth2_raw_vars and k in oauth2_raw_vars)
+    }
     try:
         rendered, values = connector_catalog_oauth.render_url(
-            url_template, parsed_vars, url_variables
+            url_template, parsed_vars, transport_supplied
         )
     except connector_catalog_oauth.ConnectorCatalogError as exc:
         raise QuickConnectError(exc.code, str(exc), status=400) from None
+    if oauth2_raw_vars:
+        extracted_oauth_vars = connector_k2.extract_variables(
+            {"url_variables": dict(url_variables)}, oauth2_raw_vars
+        )
+        if extracted_oauth_vars is None:
+            raise QuickConnectError(
+                "invalid_url_variables",
+                "One or more OAuth URL variables are missing or invalid.",
+                status=400,
+            )
+        values = {**values, **extracted_oauth_vars}
     return rendered, values
 
 

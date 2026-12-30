@@ -53,15 +53,18 @@ func TestInsertConfirmationRequestSettings(t *testing.T) {
 				w.client.Transport = confirmationRoundTripper(func(r *http.Request) (*http.Response, error) {
 					calls++
 					q := r.URL.Query()
-					wantAsync, wantWait, wantParams := "0", "", 3
+					wantAsync, wantWait, wantSkip, wantParams := "0", "", "1", 4
 					if async {
-						wantAsync, wantWait, wantParams = "1", "0", 4
+						wantAsync, wantWait, wantParams = "1", "0", 5
 					}
 					table := "spans"
 					if curated {
-						table = "end_users"
+						// Only span inserts set type_json_skip_duplicated_paths.
+						table, wantSkip = "end_users", ""
+						wantParams--
 					}
-					if q.Get("async_insert") != wantAsync || q.Get("wait_for_async_insert") != wantWait || len(q) != wantParams {
+					if q.Get("async_insert") != wantAsync || q.Get("wait_for_async_insert") != wantWait ||
+						q.Get("type_json_skip_duplicated_paths") != wantSkip || len(q) != wantParams {
 						t.Errorf("unexpected insert settings: %v", q)
 					}
 					if q.Get("database") != cfg.Database || q.Get("query") != "INSERT INTO "+table+" FORMAT JSONEachRow" || r.Method != http.MethodPost {

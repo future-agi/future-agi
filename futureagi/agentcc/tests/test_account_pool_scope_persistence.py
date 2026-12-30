@@ -44,7 +44,7 @@ def test_update_persisted_account_preserves_scope_on_null_or_blank():
         assert rec.scope == "workspace_pool"
 
 
-def test_rehydrate_org_accounts_normalizes_empty_scope_to_personal():
+def test_an_account_without_a_scope_is_personal_and_not_replayed():
     rec = SimpleNamespace(
         gateway_account_id="acct-empty-scope",
         provider="openai",
@@ -84,8 +84,5 @@ def test_rehydrate_org_accounts_normalizes_empty_scope_to_personal():
             fake_client, "org-1", {"X-Org-Id": "org-1"}
         )
 
-    assert count == 1
-    assert fake_client.account_pools_request.call_count == 1
-    post_call = fake_client.account_pools_request.call_args_list[0]
-    assert post_call.args[0] == "POST"
-    assert post_call.kwargs["json_body"]["scope"] == "personal"
+    assert count == 0
+    fake_client.account_pools_request.assert_not_called()

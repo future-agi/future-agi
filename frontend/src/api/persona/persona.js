@@ -4,12 +4,24 @@ import {
   useQuery,
   useQueryClient,
 } from "@tanstack/react-query";
+import { useOrganization } from "src/contexts/OrganizationContext";
+import { useWorkspace } from "src/contexts/WorkspaceContext";
 import axios, { endpoints } from "src/utils/axios";
 import { normalizePersonas } from "src/sections/persona/personaApiShape";
 
+// Persona lists belong to one workspace, so every list key names it right after
+// "personas". Mutations invalidate the ["personas"] prefix.
 export const useGetPersonas = (search, type) => {
+  const { currentOrganizationId } = useOrganization();
+  const { currentWorkspaceId } = useWorkspace();
   const queryData = useInfiniteQuery({
-    queryKey: ["personas", type, search],
+    queryKey: [
+      "personas",
+      currentOrganizationId,
+      currentWorkspaceId,
+      type,
+      search,
+    ],
     queryFn: ({ pageParam }) =>
       axios.get(endpoints.persona.list, {
         params: {
@@ -48,9 +60,13 @@ export const useGetPersonasPaginated = ({
   simulationType = null,
   enabled = true,
 } = {}) => {
+  const { currentOrganizationId } = useOrganization();
+  const { currentWorkspaceId } = useWorkspace();
   return useQuery({
     queryKey: [
       "personas",
+      currentOrganizationId,
+      currentWorkspaceId,
       "paginated",
       page,
       pageSize,

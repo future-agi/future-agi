@@ -80,6 +80,18 @@ GOOGLE_WORKSPACE_APPS = frozenset(
     }
 )
 
+MICROSOFT_365_APPS = frozenset(
+    {
+        "microsoft-entra",
+        "microsoft-entra-id",
+        "microsoft-excel",
+        "microsoft-onedrive",
+        "microsoft-outlook",
+        "microsoft-sharepoint",
+        "microsoft-teams",
+    }
+)
+
 MAX_CLIENTS_FILE_BYTES = 1 << 20
 MAX_CLIENT_ID_CHARS = URL_MAX_LENGTH
 MAX_SECRET_CHARS = 8192
@@ -242,6 +254,8 @@ def resolve(
                         )
                         if ref is not None:
                             break
+            if ref is None and app_id in MICROSOFT_365_APPS and group != "microsoft":
+                ref = _platform_client("microsoft", file_only=platform_file_only)
             if ref is None and app_id != group:
                 ref = _platform_client(app_id, file_only=platform_file_only)
         else:

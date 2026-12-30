@@ -66,7 +66,7 @@ func TestAnthropicOAuth_CatalogBuiltinAndNormalization(t *testing.T) {
 		!spec.SupportsPKCE || spec.SupportsDevice {
 		t.Fatalf("unexpected anthropic-oauth spec: %+v", spec)
 	}
-	wantScopes := []string{"org:create_api_key", "user:profile", "user:inference"}
+	wantScopes := []string{"org:create_api_key", "user:profile", "user:inference", "user:mcp_servers", "user:sessions:claude_code", "user:file_upload"}
 	if strings.Join(spec.DefaultScopes, ",") != strings.Join(wantScopes, ",") {
 		t.Fatalf("scopes = %v, want %v", spec.DefaultScopes, wantScopes)
 	}
@@ -122,7 +122,7 @@ func TestAnthropicOAuth_StartAuthorization(t *testing.T) {
 	if q.Get("code_challenge_method") != "S256" || q.Get("code_challenge") == "" {
 		t.Fatal("missing PKCE S256 challenge")
 	}
-	if q.Get("scope") != "org:create_api_key user:profile user:inference" {
+	if q.Get("scope") != "org:create_api_key user:profile user:inference user:mcp_servers user:sessions:claude_code user:file_upload" {
 		t.Fatalf("unexpected scope: %q", q.Get("scope"))
 	}
 

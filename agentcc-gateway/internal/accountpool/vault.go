@@ -350,6 +350,7 @@ type PolicyStore interface {
 type OAuthConfigStore interface {
 	GetOAuthClientConfig(workspaceID, provider string) (StoredOAuthClientConfig, bool)
 	PutOAuthClientConfig(workspaceID string, cfg StoredOAuthClientConfig) error
+	DeleteOAuthClientConfig(workspaceID, provider string) error
 	ListOAuthClientConfigs(workspaceID string) []StoredOAuthClientConfig
 }
 
@@ -807,6 +808,25 @@ func (s *FileStore) PutOAuthClientConfig(workspaceID string, cfg StoredOAuthClie
 			s.oauthClientConfigs[workspaceID][cfg.Provider] = prev
 		} else {
 			delete(s.oauthClientConfigs[workspaceID], cfg.Provider)
+		}
+		return err
+	}
+	return nil
+}
+
+// DeleteOAuthClientConfig removes a persisted OAuth client registration.
+func (s *FileStore) DeleteOAuthClientConfig(workspaceID, provider string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	byProv := s.oauthClientConfigs[workspaceID]
+	if byProv == nil {
+		return nil
+	}
+	prev, existed := byProv[provider]
+	delete(byProv, provider)
+	if err := s.persistLocked(); err != nil {
+		if existed {
+			byProv[provider] = prev
 		}
 		return err
 	}

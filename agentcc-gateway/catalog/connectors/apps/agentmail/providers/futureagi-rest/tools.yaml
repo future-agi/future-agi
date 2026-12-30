@@ -1,0 +1,75 @@
+schema: connector-gen/rest-overlay/v1
+server: https://api.agentmail.to
+serverSource: https://docs.agentmail.to/openapi.json
+tools:
+- name: list_inboxes
+  title: List AgentMail inboxes
+  description: List agent email inboxes in your AgentMail workspace.
+  operation:
+    method: GET
+    path: /v0/inboxes
+  annotations:
+    readOnlyHint: true
+    destructiveHint: false
+    idempotentHint: true
+    openWorldHint: true
+  posture: auto
+  params:
+    describe:
+      limit: Maximum number of inboxes to return.
+      page_token: Pagination cursor token.
+- name: get_inbox
+  title: Get AgentMail inbox
+  description: Retrieve metadata for a specific AgentMail inbox.
+  operation:
+    method: GET
+    path: /v0/inboxes/{inbox_id}
+  annotations:
+    readOnlyHint: true
+    destructiveHint: false
+    idempotentHint: true
+    openWorldHint: true
+  posture: auto
+  params:
+    describe:
+      inbox_id: Inbox identifier or email address.
+    required:
+    - inbox_id
+- name: list_messages
+  title: List AgentMail messages
+  description: List messages in an AgentMail inbox.
+  operation:
+    method: GET
+    path: /v0/inboxes/{inbox_id}/messages
+  annotations:
+    readOnlyHint: true
+    destructiveHint: false
+    idempotentHint: true
+    openWorldHint: true
+  posture: auto
+  params:
+    describe:
+      inbox_id: Inbox identifier or email address.
+      limit: Maximum number of messages to return.
+      page_token: Pagination cursor token.
+    required:
+    - inbox_id
+- name: list_threads
+  title: List AgentMail threads
+  description: List email threads in an AgentMail inbox.
+  operation:
+    method: GET
+    path: /v0/inboxes/{inbox_id}/threads
+  annotations:
+    readOnlyHint: true
+    destructiveHint: false
+    idempotentHint: true
+    openWorldHint: true
+  posture: auto
+  params:
+    describe:
+      inbox_id: Inbox identifier or email address.
+      limit: Maximum number of threads to return.
+      page_token: Pagination cursor token.
+    required:
+    - inbox_id

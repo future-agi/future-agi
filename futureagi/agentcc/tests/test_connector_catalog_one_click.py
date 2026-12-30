@@ -858,3 +858,48 @@ def test_enrich_app_one_click_prefers_ready_instant_over_dcr_and_no_auth_ignores
         )
         == "no_auth"
     )
+
+
+@pytest.mark.unit
+def test_wave2_standard_key_bridging_matches_catalog_ids_and_excludes_infra_secrets(
+    monkeypatch,
+):
+    """Wave 2: Standard vendor key bridging covers all active managed_vendor
+    catalog IDs (including hyphenated IDs like hugging-face, google-gemini,
+    google-maps, mistral-ai, alpha-vantage, twelve-data, bright-data) and NEVER
+    bridges internal infra/billing/analytics secrets.
+    """
+    _clear_oauth_and_managed_env(monkeypatch)
+    samples = {
+        "google-gemini": ("GEMINI_API_KEY", "AIza-test-gemini-key"),
+        "google-maps": ("GOOGLE_MAPS_API_KEY", "AIza-test-maps-key"),
+        "brave-search": ("BRAVE_SEARCH_API_KEY", "bsa-test-key"),
+        "perplexity": ("PERPLEXITY_API_KEY", "pplx-test-key"),
+    }
+    for env_var, val in samples.values():
+        monkeypatch.setenv(env_var, val)
+
+    # Off by default: bridging stays disabled when flag is unset
+    for app_id in samples:
+        key, source = managed_catalog.resolve_platform_vendor_key(app_id)
+        assert key is None and source == "unconfigured", (app_id, source)
+
+    # On with AGENTCC_MANAGED_VENDOR_BRIDGE_STANDARD_KEYS=true
+    monkeypatch.setenv("AGENTCC_MANAGED_VENDOR_BRIDGE_STANDARD_KEYS", "true")
+    for app_id, (_, expected_val) in samples.items():
+        key, source = managed_catalog.resolve_platform_vendor_key(app_id)
+        assert key == expected_val and source == "env_bridged", (app_id, source)
+
+    # Internal infrastructure / billing / analytics secrets MUST NEVER be bridged
+    for forbidden_app in (
+        "stripe",
+        "posthog",
+        "aws",
+        "cloudflare",
+        "supabase",
+        "vercel",
+        "resend",
+        "sentry",
+        "mailgun",
+    ):
+        assert forbidden_app not in managed_catalog.STANDARD_VENDOR_KEY_ENV_MAP

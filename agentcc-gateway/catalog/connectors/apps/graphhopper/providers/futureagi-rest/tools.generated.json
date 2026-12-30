@@ -1,0 +1,48 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://api.apis.guru/v2/specs/graphhopper.com/1.0.0/openapi.json",
+    "sha256": "e67c462ca0667fe11206fef17e0b66141e39d6c6e16e0c0968680da5d4fbe4af"
+  },
+  "tools": [
+    {
+      "name": "geocode_location",
+      "title": "Geocode location",
+      "description": "Convert an address or place query into geographic coordinates.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/1/geocode"
+      },
+      "inputSchema": {
+        "type": "object",
+        "x-origin": "https://graphhopper.com",
+        "additionalProperties": false,
+        "required": [
+          "q"
+        ],
+        "properties": {
+          "q": {
+            "type": "string",
+            "description": "Address or place query."
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 20,
+            "description": "Max results."
+          }
+        }
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

@@ -1,6 +1,6 @@
 import React from "react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { HelmetProvider } from "react-helmet-async";
 import { BrowserRouter } from "react-router-dom";
@@ -146,6 +146,10 @@ describe("Connected Accounts OAuth callback & origin gating", () => {
       expect(
         screen.queryByTestId("oauth-http-warning"),
       ).not.toBeInTheDocument();
+      // Google signs in through the workspace's own OAuth app.
+      fireEvent.change(screen.getByTestId("pool-oauth-client-id-input"), {
+        target: { value: "cid-1" },
+      });
       expect(screen.getByTestId("pool-start-oauth-btn")).not.toBeDisabled();
       unmount();
     }

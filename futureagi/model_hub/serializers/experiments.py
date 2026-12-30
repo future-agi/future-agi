@@ -892,6 +892,8 @@ class A2aExperimentSettingsSerializer(_HttpStrictSerializer):
         try:
             HttpExperimentSettingsSerializer().validate_url(url)
         except serializers.ValidationError as exc:
+            if exc.get_codes() == ["credential_query"]:
+                raise serializers.ValidationError({"card": exc.detail}) from exc
             raise serializers.ValidationError(
                 {
                     "card": (
@@ -981,6 +983,8 @@ class McpToolServerSerializer(_HttpStrictSerializer):
                 raise serializers.ValidationError("required")
             HttpExperimentSettingsSerializer().validate_url(url)
         except serializers.ValidationError as exc:
+            if exc.get_codes() == ["credential_query"]:
+                raise serializers.ValidationError({"url": exc.detail}) from exc
             raise serializers.ValidationError(
                 {
                     "url": (

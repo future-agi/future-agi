@@ -1,0 +1,59 @@
+schema: connector-gen/rest-overlay/v1
+server: https://places.googleapis.com
+serverSource: https://places.googleapis.com/$discovery/rest?version=v1
+tools:
+- name: autocomplete_places
+  title: Autocomplete Google Maps places
+  description: Suggest places and addresses matching partial text input via Google Places API v1.
+  operation:
+    method: POST
+    path: /v1/places:autocomplete
+  annotations:
+    readOnlyHint: true
+    destructiveHint: false
+    idempotentHint: true
+    openWorldHint: true
+  posture: auto
+  params:
+    describe:
+      body: Autocomplete request payload with input query string.
+    required:
+    - body
+- name: search_places
+  title: Search Google Maps places
+  description: Search places by natural-language text query via Google Places API v1.
+  operation:
+    method: POST
+    path: /v1/places:searchText
+  annotations:
+    readOnlyHint: true
+    destructiveHint: false
+    idempotentHint: true
+    openWorldHint: true
+  posture: auto
+  params:
+    describe:
+      fields: Fixed Google Places field mask.
+      body: Text search payload with textQuery and optional maxResultCount.
+    required:
+    - fields
+    - body
+- name: get_place
+  title: Get Google Maps place details
+  description: Fetch full place metadata by Google Place ID via Google Places API v1.
+  operation:
+    method: GET
+    path: /v1/places/{placeId}
+  annotations:
+    readOnlyHint: true
+    destructiveHint: false
+    idempotentHint: true
+    openWorldHint: true
+  posture: auto
+  params:
+    describe:
+      placeId: Google Place ID.
+      fields: Fixed Google Places field mask.
+    required:
+    - placeId
+    - fields

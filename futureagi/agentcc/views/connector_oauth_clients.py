@@ -1,7 +1,8 @@
 """Organization-managed OAuth client endpoints under /agentcc/connectors/oauth-clients/.
 
 Every method (reads and writes) requires an org Owner or Admin
-(``IsOrgGatewayAdmin``) and a resolved ``request.organization``. Client secrets
+(``IsOrgGatewayAdmin``) and a resolved ``request.organization``. Writes also
+refuse a session started by support (``RefusesSupportSession``). Client secrets
 are write-only, sealed at serializer validation time, encrypted at rest with
 Fernet in the vault, and never echoed in responses, logs, or errors.
 """
@@ -10,10 +11,11 @@ from __future__ import annotations
 
 import structlog
 from rest_framework import serializers
-from rest_framework.permissions import IsAuthenticated
+from rest_framework.permissions import SAFE_METHODS, IsAuthenticated
 from rest_framework.status import HTTP_201_CREATED, HTTP_404_NOT_FOUND
 from rest_framework.views import APIView
 
+from accounts.permissions import RefusesSupportSession
 from agentcc.permissions import IsOrgGatewayAdmin
 from agentcc.serializers.contracts import AgentccErrorResponseSerializer
 from agentcc.services import mcp_credentials as vault
@@ -119,6 +121,12 @@ class _OAuthClientView(APIView):
 
     permission_classes = [IsAuthenticated, IsOrgGatewayAdmin]
     _gm = GeneralMethods()
+
+    def get_permissions(self):
+        permissions = list(super().get_permissions())
+        if self.request.method not in SAFE_METHODS:
+            permissions.append(RefusesSupportSession())
+        return permissions
 
     def _client(self, request, credential_id):
         org = getattr(request, "organization", None)
