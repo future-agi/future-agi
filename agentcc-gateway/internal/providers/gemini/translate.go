@@ -1025,6 +1025,7 @@ func translateMessage(msg models.Message, toolCallNames map[string]string) gemin
 // OpenAI: [{"type":"text","text":"..."}, {"type":"image_url","image_url":{"url":"data:image/png;base64,..."}}]
 // OpenAI: [{"type":"input_audio","input_audio":{"data":"<base64>","format":"wav"}}]
 // OpenAI: [{"type":"file","file":{"file_id":"https://example.com/video.mp4","format":"video/mp4"}}]
+// Responses: [{"type":"file","file":{"file_url":"https://example.com/invoice.pdf"}}]
 // Gemini: [{text:"..."}, {inlineData:{mimeType:"image/png",data:"..."}}]
 func translateVisionContent(content json.RawMessage) []geminiPart {
 	if len(content) == 0 {
@@ -1045,6 +1046,7 @@ func translateVisionContent(content json.RawMessage) []geminiPart {
 		File *struct {
 			FileID   string `json:"file_id"`
 			FileData string `json:"file_data"`
+			FileURL  string `json:"file_url"`
 			Filename string `json:"filename"`
 			Format   string `json:"format"`
 		} `json:"file"`
@@ -1100,13 +1102,23 @@ func translateVisionContent(content json.RawMessage) []geminiPart {
 			// used for uploaded PDFs and documents that the caller has
 			// already base64-encoded. ``file_id`` carries a fetchable URL
 			// (Gemini will fetch it via fileUri). Either is acceptable.
+			// ``file_url`` is the link of a Responses ``input_file``.
 			if p.File.FileData != "" {
 				if part := parseImageURLToPart(p.File.FileData); part != nil {
 					geminiParts = append(geminiParts, *part)
+					continue
 				}
+			}
+			if link := models.FileLink(p.File.FileURL); link != "" {
+				geminiParts = append(geminiParts, geminiPart{
+					FileData: &geminiFileData{
+						MimeType: models.FileLinkMediaType(p.File.Format, p.File.Filename, link),
+						FileURI:  link,
+					},
+				})
 				continue
 			}
-			if p.File.FileID == "" {
+			if p.File.FileData != "" || p.File.FileID == "" {
 				continue
 			}
 			// ``format`` carries the MIME type (e.g. "video/mp4"); fall

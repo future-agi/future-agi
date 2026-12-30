@@ -23,6 +23,7 @@ var toolCallReaders = map[string]string{
 	// The calls themselves.
 	"internal/models/cache_marks.go":    "counts them: a mark stands on a block of a Messages client, whose own tools are functions",
 	"internal/models/custom_tool.go":    "the form on the wire",
+	"internal/models/file_link.go":      "whether there is one, custom or not: a file_url beside it is named as left out",
 	"internal/models/function_calls.go": "lists them with the others",
 	"internal/models/request.go":        "the type",
 	"internal/models/response.go":       "the type; HasCalls only",

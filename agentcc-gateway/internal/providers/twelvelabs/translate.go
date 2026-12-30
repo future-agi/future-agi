@@ -60,6 +60,10 @@ func translateAnalyzeRequest(req *models.ChatCompletionRequest) (*analyzeRequest
 	default:
 		return nil, models.ErrToolRefusal("invalid_tool_choice", msgToolChoiceInvalid)
 	}
+	// Pegasus reads one video and a prompt. A file behind a link is refused, not left out.
+	if models.HasFileLink(req.Messages) {
+		return nil, models.ErrBadRequest("unsupported_content", "twelvelabs: a file part with file_url is not supported; send the video as a video_url part")
+	}
 
 	model := resolveModelName(req.Model)
 	if model == "" {

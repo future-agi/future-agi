@@ -413,13 +413,16 @@ func translateMessage(msg models.Message) (anthropicMessage, error) {
 // OpenAI: [{"type":"input_audio","input_audio":{"data":"<base64>","format":"wav"}}]
 // OpenAI: [{"type":"file","file":{"file_id":"https://example.com/video.mp4","format":"video/mp4"}}]
 // OpenAI: [{"type":"file","file":{"file_data":"data:application/pdf;base64,...","filename":"..."}}]
+// Responses: [{"type":"file","file":{"file_url":"https://example.com/invoice.pdf"}}]
 // Anthropic: [{"type":"text","text":"..."}, {"type":"image","source":{"type":"base64","media_type":"image/png","data":"..."}}]
 //
 //	[{"type":"document","source":{"type":"base64","media_type":"application/pdf","data":"..."}}]
+//	[{"type":"document","source":{"type":"url","url":"https://example.com/invoice.pdf"}}]
 //
 // A file part whose file_data is an inline data: URI for a PDF or an image maps
-// onto an Anthropic base64 document or image block (see inlineFileBlock). Any
-// other file part keeps the file_id handling.
+// onto an Anthropic base64 document or image block (see inlineFileBlock), and one
+// with an http(s) file_url onto a document block with that address. Any other
+// file part keeps the file_id handling.
 func translateVisionContent(content json.RawMessage) []anthropicContentBlock {
 	if len(content) == 0 {
 		return nil
@@ -440,6 +443,7 @@ func translateVisionContent(content json.RawMessage) []anthropicContentBlock {
 		File *struct {
 			FileID   string `json:"file_id"`
 			FileData string `json:"file_data"`
+			FileURL  string `json:"file_url"`
 			Format   string `json:"format"`
 		} `json:"file"`
 	}
@@ -491,6 +495,15 @@ func translateVisionContent(content json.RawMessage) []anthropicContentBlock {
 			if block := inlineFileBlock(p.File.FileData, p.File.Format); block != nil {
 				block.CacheControl = cc
 				blocks = append(blocks, *block)
+				continue
+			}
+			// A link is a document: https://platform.claude.com/docs/en/build-with-claude/pdf-support
+			if link := models.FileLink(p.File.FileURL); link != "" {
+				blocks = append(blocks, anthropicContentBlock{
+					Type:         "document",
+					Source:       &imageSource{Type: "url", URL: link},
+					CacheControl: cc,
+				})
 				continue
 			}
 			if p.File.FileID == "" {
