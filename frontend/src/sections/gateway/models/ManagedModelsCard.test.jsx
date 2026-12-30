@@ -12,6 +12,11 @@ import {
   QueryClient,
   QueryClientProvider,
 } from "@tanstack/react-query";
+import { GATEWAY_CONFIG_QUERY_KEY } from "../providers/hooks/gatewayConfigCache";
+import {
+  MANAGED_MODELS_QUERY_KEY,
+  useManagedModelsStatus,
+} from "./hooks/useManagedModels";
 import ManagedModelsCard from "./ManagedModelsCard";
 
 const { post, get, snackbars } = vi.hoisted(() => ({
@@ -25,6 +30,7 @@ vi.mock("src/utils/axios", () => ({
   endpoints: {
     gateway: {
       updateConfig: (id) => `/gateway/${id}/config/update`,
+      managedModels: "/managed-models",
     },
   },
 }));
@@ -40,16 +46,15 @@ const STATUS = {
   markup_percent: 5,
 };
 
-const renderCard = (props = {}) =>
+const newClient = () =>
+  new QueryClient({
+    mutationCache: new MutationCache({ onError: () => {} }),
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  });
+
+const renderCard = (props = {}, client = newClient()) =>
   render(
-    <QueryClientProvider
-      client={
-        new QueryClient({
-          mutationCache: new MutationCache({ onError: () => {} }),
-          defaultOptions: { mutations: { retry: false } },
-        })
-      }
-    >
+    <QueryClientProvider client={client}>
       <ManagedModelsCard
         status={STATUS}
         gatewayId="gw-1"
@@ -275,21 +280,110 @@ describe("ManagedModelsCard", () => {
 describe("the data-collection switch", () => {
   const dataSwitch = () =>
     screen.getByTestId("managed-allow-data-collection-switch");
+  const noDataSwitch = () =>
+    screen.queryByTestId("managed-allow-data-collection-switch");
+  const clientWithSavedConfig = (managedModels) => {
+    const client = newClient();
+    client.setQueryData([GATEWAY_CONFIG_QUERY_KEY, "gw-1"], {
+      managed_models: managedModels,
+    });
+    return client;
+  };
 
-  it("is off until the saved setting says otherwise, and saves only that setting", async () => {
+  it.each([
+    [true, false],
+    [false, true],
+  ])(
+    "shows the live status (%s) over an older saved config (%s)",
+    (live, cached) => {
+      renderCard(
+        { status: { ...STATUS, allow_data_collection: live } },
+        clientWithSavedConfig({ enabled: true, allow_data_collection: cached }),
+      );
+      expect(dataSwitch().checked).toBe(live);
+      expect(screen.queryByText("Unknown")).toBeNull();
+    },
+  );
+
+  it.each([true, false])(
+    "uses the saved config (%s) when the status does not report the setting",
+    (cached) => {
+      renderCard(
+        {},
+        clientWithSavedConfig({ enabled: true, allow_data_collection: cached }),
+      );
+      expect(dataSwitch().checked).toBe(cached);
+    },
+  );
+
+  it.each([
+    ["no saved config is read", undefined],
+    ["the saved config has no value either", { enabled: true }],
+  ])("says unknown, not off, when %s", (_case, managedModels) => {
+    renderCard(
+      {},
+      managedModels ? clientWithSavedConfig(managedModels) : newClient(),
+    );
+    expect(screen.getByText("Unknown")).toBeInTheDocument();
+    expect(noDataSwitch()).toBeNull();
+    expect(post).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["Turn off", false],
+    ["Turn on", true],
+  ])("can %s collection while the setting is unknown", async (verb, allow) => {
     post.mockResolvedValue({ data: { result: { gateway_synced: true } } });
     renderCard();
+    await userEvent.click(
+      screen.getByRole("button", {
+        name: `${verb} unverified data-collection catalogs`,
+      }),
+    );
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
+    expect(post.mock.calls[0][1]).toEqual({
+      managed_models: { allow_data_collection: allow },
+    });
+  });
+
+  it("stays off until it is turned on, and saves only that setting", async () => {
+    post.mockResolvedValue({ data: { result: { gateway_synced: true } } });
+    renderCard({ status: { ...STATUS, allow_data_collection: false } });
     expect(dataSwitch()).not.toBeChecked();
+    expect(post).not.toHaveBeenCalled();
     await userEvent.click(dataSwitch());
     await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
-    expect(JSON.stringify(post.mock.calls[0])).toContain(
-      '"managed_models":{"allow_data_collection":true}',
-    );
+    // The whole body: no zero-data-retention or other policy field goes along.
+    expect(post.mock.calls[0][1]).toEqual({
+      managed_models: { allow_data_collection: true },
+    });
     await waitFor(() =>
       expect(snackbars.map((s) => s.message)).toEqual([
         "Data-collection policy updated",
       ]),
     );
+  });
+
+  it("shows the saved value when the status cannot be read again", async () => {
+    post.mockResolvedValue({ data: { result: { gateway_synced: true } } });
+    get.mockRejectedValue(new Error("down"));
+    const client = newClient();
+    client.setQueryData([MANAGED_MODELS_QUERY_KEY], {
+      ...STATUS,
+      allow_data_collection: false,
+    });
+    const LiveCard = () => {
+      const { data } = useManagedModelsStatus();
+      return <ManagedModelsCard status={data} gatewayId="gw-1" canWrite />;
+    };
+    render(
+      <QueryClientProvider client={client}>
+        <LiveCard />
+      </QueryClientProvider>,
+    );
+    await userEvent.click(dataSwitch());
+    await waitFor(() => expect(get).toHaveBeenCalled());
+    await waitFor(() => expect(dataSwitch()).toBeChecked());
   });
 
   it("shows a saved opt-in, and does not call a setting the gateway missed applied", async () => {
@@ -302,7 +396,16 @@ describe("the data-collection switch", () => {
   });
 
   it("is read-only for a member", () => {
-    renderCard({ canWrite: false });
+    renderCard({
+      canWrite: false,
+      status: { ...STATUS, allow_data_collection: false },
+    });
     expect(dataSwitch()).toBeDisabled();
+  });
+
+  it("gives a member no choice to make while the setting is unknown", () => {
+    renderCard({ canWrite: false });
+    expect(screen.getByText("Unknown")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Turn o/ })).toBeNull();
   });
 });

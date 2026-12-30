@@ -142,18 +142,19 @@ const ManagedModelsCard = ({
       ? formatBalance(rawBalance)
       : "$0.00";
 
-  // The saved config when it is already read, else the status. Neither says:
-  // off, which is what the gateway enforces.
+  // The live status first: the saved config in the cache can be older. When
+  // neither has the value it is unknown, never shown as off.
   const savedConfig = gatewayId
     ? queryClient?.getQueryData([GATEWAY_CONFIG_QUERY_KEY, gatewayId])
     : null;
   const allowDataCollection =
-    (savedConfig?.managed_models?.allow_data_collection ??
-      status.allow_data_collection) === true;
+    status.allow_data_collection ??
+    savedConfig?.managed_models?.allow_data_collection;
+  const dataCollectionUnknown = typeof allowDataCollection !== "boolean";
 
-  const handleDataCollectionChange = (event) => {
+  const saveDataCollection = (allow) => {
     dataCollectionMutation.mutate(
-      { gatewayId, allowDataCollection: event.target.checked },
+      { gatewayId, allowDataCollection: allow },
       {
         onSuccess: (result) => {
           if (result?.gateway_synced === false) {
@@ -287,18 +288,44 @@ const ManagedModelsCard = ({
               data-collection policy is unreported.
             </Typography>
           </Box>
-          <GatewayAdminOnly allowed={Boolean(canWrite)}>
-            <Switch
-              size="small"
-              checked={allowDataCollection}
-              disabled={!canWrite || dataCollectionMutation.isPending}
-              onChange={handleDataCollectionChange}
-              inputProps={{
-                "aria-label": "Allow unverified data-collection catalogs",
-                "data-testid": "managed-allow-data-collection-switch",
-              }}
-            />
-          </GatewayAdminOnly>
+          {dataCollectionUnknown ? (
+            // A switch would have to show on or off, and an unchecked one
+            // could only turn collection on. Both choices stay reachable.
+            <Stack
+              direction="row"
+              spacing={1}
+              alignItems="center"
+              sx={{ flexShrink: 0 }}
+            >
+              <GatewayStatusChip tone="neutral" label="Unknown" />
+              {canWrite &&
+                [false, true].map((allow) => (
+                  <Button
+                    key={String(allow)}
+                    size="small"
+                    variant="outlined"
+                    disabled={dataCollectionMutation.isPending}
+                    onClick={() => saveDataCollection(allow)}
+                    aria-label={`Turn ${allow ? "on" : "off"} unverified data-collection catalogs`}
+                  >
+                    {allow ? "Turn on" : "Turn off"}
+                  </Button>
+                ))}
+            </Stack>
+          ) : (
+            <GatewayAdminOnly allowed={Boolean(canWrite)}>
+              <Switch
+                size="small"
+                checked={allowDataCollection}
+                disabled={!canWrite || dataCollectionMutation.isPending}
+                onChange={(event) => saveDataCollection(event.target.checked)}
+                inputProps={{
+                  "aria-label": "Allow unverified data-collection catalogs",
+                  "data-testid": "managed-allow-data-collection-switch",
+                }}
+              />
+            </GatewayAdminOnly>
+          )}
         </Stack>
 
         <ConfirmDialog

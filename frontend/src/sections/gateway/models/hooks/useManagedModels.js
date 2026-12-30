@@ -159,12 +159,23 @@ export function useSetManagedDataCollection() {
         },
         "Saving the data-collection policy",
       ),
-    onSuccess: () =>
-      refreshAfterConfigSave(
+    onSuccess: (_result, { allowDataCollection }) => {
+      // The card reads the status first, so the saved value goes in at once:
+      // a slow or failed re-read must not leave the old one on screen.
+      queryClient.setQueryData([MANAGED_MODELS_QUERY_KEY], (previous) =>
+        previous
+          ? {
+              ...previous,
+              allow_data_collection: allowDataCollection === true,
+            }
+          : previous,
+      );
+      return refreshAfterConfigSave(
         queryClient,
         [MANAGED_MODELS_QUERY_KEY],
         [MANAGED_CATALOG_QUERY_KEY],
-      ),
+      );
+    },
     meta: { errorHandled: true },
   });
 }
