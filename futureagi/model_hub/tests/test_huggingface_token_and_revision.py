@@ -530,19 +530,14 @@ def test_create_without_a_row_count_uses_the_requested_subset(
 
 
 @pytest.mark.django_db
-@pytest.mark.parametrize(
-    "requested_rows",
-    [{}, {"num_rows": 2}],
-    ids=["no-row-count", "row-count"],
-)
 def test_create_with_an_unknown_subset_returns_the_lookup_error(
-    auth_client, organization, import_boundary, monkeypatch, requested_rows
+    auth_client, organization, import_boundary, monkeypatch
 ):
     _size_reply(monkeypatch, SUBSET_SIZES)
 
     response = auth_client.post(
         CREATE_URL,
-        _subset_request(huggingface_dataset_config="Unknown", **requested_rows),
+        _subset_request(huggingface_dataset_config="Unknown"),
         format="json",
     )
 
@@ -553,6 +548,63 @@ def test_create_with_an_unknown_subset_returns_the_lookup_error(
     assert not Row.no_workspace_objects.filter(
         dataset__organization=organization
     ).exists()
+
+
+def _size_failure(monkeypatch, failure):
+    def fake_get(url, headers=None, timeout=None):
+        if isinstance(failure, Exception):
+            raise failure
+        return failure
+
+    monkeypatch.setattr(f"{CREATE_MODULE}.requests.get", fake_get)
+
+
+SIZE_LOOKUP_FAILURES = pytest.mark.parametrize(
+    "failure",
+    [
+        requests.exceptions.ConnectionError("size service unreachable"),
+        _http_response(503),
+        _http_response(200, {"size": {"splits": SUBSET_SIZES[:1]}}),
+    ],
+    ids=["unreachable", "server-error", "subset-not-listed"],
+)
+
+
+@pytest.mark.django_db
+@SIZE_LOOKUP_FAILURES
+def test_create_with_a_row_count_continues_when_the_size_lookup_fails(
+    auth_client, import_boundary, monkeypatch, failure
+):
+    _size_failure(monkeypatch, failure)
+
+    response = auth_client.post(CREATE_URL, _subset_request(num_rows=2), format="json")
+
+    assert response.status_code == status.HTTP_200_OK, response.json()
+    dataset = Dataset.no_workspace_objects.get(
+        id=response.json()["result"]["dataset_id"]
+    )
+    rows = Row.no_workspace_objects.filter(dataset=dataset, deleted=False)
+    assert rows.count() == 2
+    _, usage_kwargs = import_boundary["usage"][0]
+    assert usage_kwargs["config"] == {"total_rows": 2}
+    _, args, _ = import_boundary["activity"][0]
+    assert args[1:4] == (REPO, "SelfRC", "train")
+    assert args[5] == 2
+    assert len(args[7]) == 2
+
+
+@pytest.mark.django_db
+@SIZE_LOOKUP_FAILURES
+def test_create_without_a_row_count_stops_when_the_size_lookup_fails(
+    auth_client, organization, import_boundary, monkeypatch, failure
+):
+    _size_failure(monkeypatch, failure)
+
+    response = auth_client.post(CREATE_URL, _subset_request(), format="json")
+
+    assert response.status_code == status.HTTP_500_INTERNAL_SERVER_ERROR
+    assert import_boundary == {"preview": [], "activity": [], "usage": []}
+    assert not Dataset.no_workspace_objects.filter(organization=organization).exists()
 
 
 # --- configuration: one resolved commit -------------------------------------

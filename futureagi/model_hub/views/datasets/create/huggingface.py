@@ -337,8 +337,9 @@ class CreateDatasetFromHuggingFaceView(CreateAPIView):
                         dataset_info = self.get_huggingface_dataset_info(
                             dataset_name, split, organization.id, config_name
                         )
-                        if not isinstance(dataset_info, dict):
+                        if not num_rows and not isinstance(dataset_info, dict):
                             # The lookup failed and answered with its error.
+                            # A supplied row count does not need the lookup.
                             return dataset_info
                         rows_in_dataset = (
                             int(num_rows)
