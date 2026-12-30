@@ -35,6 +35,10 @@ export const EvalPickerContext = createContext({
   // Existing evals (to prevent duplicates)
   existingEvals: [],
 
+  // Names already in use where the eval is added, for hosts that let the same
+  // eval be added again and so leave existingEvals empty.
+  takenEvalNames: [],
+
   // Callbacks
   onEvalAdded: (_evalConfig) => {},
   onClose: () => {},
