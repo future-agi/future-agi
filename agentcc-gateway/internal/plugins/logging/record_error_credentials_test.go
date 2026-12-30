@@ -44,9 +44,9 @@ func TestRequestLogErrorMessageRedactsCredentials(t *testing.T) {
 			}
 
 			// What the gateway posts to the platform.
-			traced, entry := w2B1Log(t, rc, nil, nil)
-			if strings.Contains(traced.ErrorMessage, syntheticKey) {
-				t.Errorf("the trace record's error_message carries the credential: %s", traced.ErrorMessage)
+			record, entry := w2B1Log(t, rc, nil, nil)
+			if strings.Contains(record.ErrorMessage, syntheticKey) {
+				t.Errorf("the buffered record's error_message carries the credential: %s", record.ErrorMessage)
 			}
 			body, err := json.Marshal(entry)
 			if err != nil {

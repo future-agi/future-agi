@@ -255,8 +255,9 @@ export const applyQuickFilters =
 export const projectSchema = z.object({
   projectName: z
     .string()
-    .min(1, { message: "Project Name cannot be empty" })
-    .trim(),
+    .trim()
+    .min(1, "Project Name cannot be empty")
+    .max(255, "Project Name must be at most 255 characters"),
   samplingRate: z.number().min(0).max(100).optional(),
   samplingContactAttribute: z.string().max(200).optional(),
   piiRedactionEnabled: z.boolean().optional(),

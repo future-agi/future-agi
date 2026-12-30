@@ -100,7 +100,7 @@ from simulate.utils.verdicts import (
 from tfc.constants.api_calls import FIX_CHECK_RUN_EVAL_SOURCE
 from tfc.logging.temporal import try_activity_info
 from tfc.utils.case import to_camel_case, to_snake_case
-from tfc.utils.evaluation_denials import EvaluationDenied
+from tfc.utils.evaluation_denials import EvaluationDenied, record_usage_limit_denial
 from tfc.utils.safe_traceback import sanitized_exception_traceback
 from tfc.utils.storage_client import server_reachable_url
 
@@ -3257,6 +3257,7 @@ def _run_tool_evaluation_standalone(
 
                 usage_check = check_usage(str(organization.id), api_call_type)
                 if not usage_check.allowed:
+                    record_usage_limit_denial(organization.id, usage_check)
                     raise EvalConfigError(usage_check.reason or "Usage limit exceeded")
 
                 api_call_log_row = log_and_deduct_cost_for_api_request(

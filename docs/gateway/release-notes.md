@@ -7,6 +7,21 @@ no test is not listed here as a feature.
 
 ## Unreleased
 
+### The thinking of a MiniMax model goes back with its own answer
+
+- A chat call can carry the thinking of earlier answers, in `thinking_blocks` or
+  `reasoning_content`. For MiniMax the gateway puts it at the start of the answer that it
+  belongs to.
+- After two or more tool results in one turn, after two user messages in a row, or with a
+  `developer` message, it went into a later message or was lost. Now it always goes to its own
+  answer.
+- An answer with empty `thinking_blocks` and a `reasoning_content` keeps its thinking, too.
+
+**Who notices:** clients that send the thinking of earlier answers to a model of MiniMax, above
+all agents that call several tools in one turn. **What to do:** nothing.
+
+Proof: `TestMiniMaxThinkingStaysWithItsMessage`.
+
 ### Calls to Anthropic with many tool results in a row are prepared faster
 
 - The gateway puts tool results and user messages that follow each other into one message for
