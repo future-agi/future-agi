@@ -59,7 +59,7 @@ KNOWN_PROVIDER_NAMES = frozenset(
 VERCEL_PROVIDERS = frozenset({"vercel", "vercel-ai-gateway"})
 
 # The modes of the gateway's model listing that a chat can run.
-_CHAT_MODES = frozenset({"", "chat", "completion", "responses"})
+_CHAT_MODES = frozenset({"chat", "completion", "responses"})
 
 # Providers of connected accounts: the sign-ins the gateway offers, and the
 # clients they belong to. An organization's own OIDC app stays "custom".
@@ -95,6 +95,14 @@ _ACCOUNT_VENDORS = {
 
 _NON_CHAT_SUFFIX = (
     r"(?:image|audio|realtime|transcribe|tts|embed|embedding|guard|video|search)"
+)
+# Names of models a chat cannot run, for a listing that does not say the mode.
+_NON_CHAT_NAME_RE = re.compile(
+    rf"(?:^|[/-])(?:{_NON_CHAT_SUFFIX}|decider|decisions?|happywan|live|rerank"
+    r"|seedance|seedream|stt|veo|voice|wan|whisper)(?=[-.]|$)"
+    r"|^(?:assemblyai|bfl|deepgram|elevenlabs|fish-audio|heygen|klingai|recraft"
+    r"|topaz|voyage)/",
+    re.IGNORECASE,
 )
 _FLAGSHIP_VAR = rf"(?:-(?!mini\b|nano\b|{_NON_CHAT_SUFFIX}\b)[a-z]+(?:-(?!{_NON_CHAT_SUFFIX}\b)[a-z]+)*)?"
 _ANY_VAR = rf"(?:-(?!{_NON_CHAT_SUFFIX}\b)[a-z]+(?:-(?!{_NON_CHAT_SUFFIX}\b)[a-z]+)*)?"
@@ -214,6 +222,12 @@ def _account_vendor(name):
     return _ACCOUNT_VENDORS.get(name, name)
 
 
+def _runs_a_chat(model, mode):
+    if mode:
+        return mode in _CHAT_MODES
+    return _NON_CHAT_NAME_RE.search(model) is None
+
+
 def _vercel_catalog_models(client, org_id, providers, model_map):
     """What the org's Vercel keys without a model list serve, and why not.
 
@@ -245,7 +259,7 @@ def _vercel_catalog_models(client, org_id, providers, model_map):
         model = entry.get("id")
         if (
             not isinstance(model, str)
-            or (entry.get("mode") or "") not in _CHAT_MODES
+            or not _runs_a_chat(model, entry.get("mode"))
             or model.endswith("-batch")
             or _byok_provider(model, providers, model_map) is not None
         ):

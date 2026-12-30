@@ -132,6 +132,48 @@ def test_the_vercel_catalog_leaves_out_what_a_chat_cannot_run(listing):
     assert set(rows) == {"openai/gpt-6.2-sol"}
 
 
+def test_without_a_mode_the_name_says_what_a_chat_cannot_run(listing):
+    chats = [
+        "openai/gpt-6.2-sol",
+        "anthropic/claude-sonnet-5.5",
+        "google/gemini-4-neon",
+        "perplexity/sonar-pro",
+        "alibaba/qwen4-max",
+        "minimax/minimax-m3",
+    ]
+    others = [
+        "alibaba/wan-v2.6-t2v",
+        "bfl/flux-2-pro",
+        "bytedance/seedance-2.5",
+        "bytedance/seedream-5.0-pro",
+        "cohere/embed-v5.0-pro",
+        "cohere/rerank-v5-pro",
+        "deepgram/nova-3",
+        "elevenlabs/eleven-v4",
+        "google/gemini-3.1-flash-image",
+        "google/gemini-3.8-flash-tts",
+        "google/gemini-decision-2",
+        "google/veo-3.1-generate-001",
+        "openai/gpt-image-2",
+        "openai/gpt-live-1",
+        "openai/gpt-realtime-2",
+        "openai/text-embedding-3-large",
+        "openai/whisper-1",
+        "voyage/voyage-4",
+    ]
+
+    rows = listing(
+        providers={"vercel-ai-gateway": []},
+        gateway=[
+            *(_entry(model, mode="") for model in chats + others),
+            # What the gateway does say goes before the name.
+            _entry("acme/live-chat", mode="chat"),
+        ],
+    )
+
+    assert set(rows) == {*chats, "acme/live-chat"}
+
+
 def test_a_provider_that_names_the_model_keeps_it(listing):
     rows = listing(
         providers={"vercel": [], "xai": ["x-ai/grok-4.7"]},
