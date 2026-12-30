@@ -5002,7 +5002,6 @@ export const agentccAccountPoolsModelsListResponseModelsItemAuthTypesDefault =
 export const agentccAccountPoolsModelsListResponseModelsItemDefault = {
   scopes: [],
   auth_types: [],
-  quota: null,
 };
 export const agentccAccountPoolsModelsListResponseModelsDefault = [];
 export const agentccAccountPoolsModelsListResponseDataItemScopesDefault = [];
@@ -5010,7 +5009,6 @@ export const agentccAccountPoolsModelsListResponseDataItemAuthTypesDefault = [];
 export const agentccAccountPoolsModelsListResponseDataItemDefault = {
   scopes: [],
   auth_types: [],
-  quota: null,
 };
 export const agentccAccountPoolsModelsListResponseDataDefault = [];
 
@@ -5101,7 +5099,6 @@ export const agentccAccountPoolsModelsRefreshCreateResponseModelsItemAuthTypesDe
 export const agentccAccountPoolsModelsRefreshCreateResponseModelsItemDefault = {
   scopes: [],
   auth_types: [],
-  quota: null,
 };
 export const agentccAccountPoolsModelsRefreshCreateResponseModelsDefault = [];
 

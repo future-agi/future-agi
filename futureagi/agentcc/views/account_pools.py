@@ -661,8 +661,8 @@ class AccountPoolsUsageView(APIView):
     @swagger_auto_schema(responses={200: AccountPoolUsageSnapshotSerializer})
     def get(self, request, account_id):
         if not _SAFE_ID_RE.fullmatch(str(account_id)):
-            return Response(
-                {"error": "invalid account id"}, status=status.HTTP_400_BAD_REQUEST
+            return _pool_error(
+                status.HTTP_400_BAD_REQUEST, "invalid_account_id", "Invalid account ID."
             )
         caller, err = _verified_caller_context(request)
         if err is not None:
@@ -684,8 +684,8 @@ class AccountPoolsUsageRefreshView(APIView):
     )
     def post(self, request, account_id):
         if not _SAFE_ID_RE.fullmatch(str(account_id)):
-            return Response(
-                {"error": "invalid account id"}, status=status.HTTP_400_BAD_REQUEST
+            return _pool_error(
+                status.HTTP_400_BAD_REQUEST, "invalid_account_id", "Invalid account ID."
             )
         caller, err = _verified_caller_context(request)
         if err is not None:

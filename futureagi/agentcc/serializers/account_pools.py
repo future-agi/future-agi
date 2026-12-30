@@ -352,9 +352,7 @@ class AccountPoolModelSummarySerializer(serializers.Serializer):
     auth_types = serializers.ListField(
         child=serializers.CharField(), required=False, default=list
     )
-    quota = serializers.DictField(
-        child=JsonValueField(allow_null=True), required=False, allow_null=True
-    )
+    quota = serializers.DictField(child=JsonValueField(allow_null=True), required=False)
 
 
 class AccountPoolsModelsResponseSerializer(serializers.Serializer):

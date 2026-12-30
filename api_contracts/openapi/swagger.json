@@ -186274,14 +186274,12 @@
                         "x-nullable": true,
                         "x-json-value": true,
                         "description": "Any valid JSON value."
-                    },
-                    "x-nullable": true
+                    }
                 }
             },
             "default": {
                 "scopes": [],
-                "auth_types": [],
-                "quota": null
+                "auth_types": []
             }
         },
         "AccountPoolsModelsResponse": {
