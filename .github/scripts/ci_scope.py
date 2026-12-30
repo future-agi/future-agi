@@ -54,6 +54,8 @@ BACKEND_READS = (
     # simulate/tests/test_agent_fix_quotas.py checks OUR_FAILURES parity.
     "frontend/src/api/simulate-environments/fixRuns.js",
     "frontend/src/api/skills/**",
+    # agentcc/tests/test_provider_catalog.py compares the page's provider lists.
+    "frontend/src/components/custom-model-dropdown/KeysHelper.js",
     "frontend/src/generated/**",
     # model_hub/tests/test_derived_metrics.py loads it.
     "frontend/src/sections/common/DerivedMetrics/__tests__/derived-metric-conformance.json",
@@ -61,6 +63,9 @@ BACKEND_READS = (
     "frontend/src/sections/derived-metrics/__tests__/fixtures/**",
     "frontend/src/sections/evals/components/SimulationTestMode.jsx",
     "frontend/src/sections/evals/constant.js",
+    # agentcc/tests/test_provider_catalog.py, as above.
+    "frontend/src/sections/gateway/providers/byok-presets.js",
+    "frontend/src/sections/gateway/providers/utils.js",
     "frontend/src/sections/omega/embed/reauth-stepup.js",
     # tracer/tests/test_why_tool_lane.py checks its tool proof against it.
     "frontend/src/sections/topics/why/__tests__/toolControl.json",

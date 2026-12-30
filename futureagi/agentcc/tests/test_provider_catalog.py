@@ -21,7 +21,8 @@ from agentcc.services.provider_catalog import (
 )
 
 ROOT = Path(__file__).resolve().parents[3]
-PAGE = ROOT / "frontend/src/sections/gateway/providers"
+PAGE_PRESETS = ROOT / "frontend/src/sections/gateway/providers/byok-presets.js"
+PAGE_CONSTANTS = ROOT / "frontend/src/sections/gateway/providers/utils.js"
 GO = ROOT / "agentcc-gateway/internal"
 
 # Has a Settings entry here before LiteLlmModelProvider has the value: Grok models
@@ -79,11 +80,11 @@ def _page_presets():
     constants = dict(
         re.findall(
             r'^export const ([A-Z_]+) = "([^"]*)";',
-            (PAGE / "utils.js").read_text(),
+            PAGE_CONSTANTS.read_text(),
             re.MULTILINE,
         )
     )
-    source = (PAGE / "byok-presets.js").read_text()
+    source = PAGE_PRESETS.read_text()
     presets = _objects(
         _section(source, "const NATIVE_PRESETS = {\n", "\n};"), constants
     )
@@ -107,7 +108,7 @@ def _page_presets():
 
 
 def _page_group_ids():
-    source = (PAGE / "byok-presets.js").read_text()
+    source = PAGE_PRESETS.read_text()
     groups = _section(
         source, "export const PROVIDER_GROUPS = Object.freeze([\n", "\n]);"
     )
@@ -246,7 +247,7 @@ def test_the_catalog_has_the_dialogs_kind_of_credentials():
 
 
 def test_the_catalog_has_the_pages_aliases():
-    source = (PAGE / "byok-presets.js").read_text()
+    source = PAGE_PRESETS.read_text()
     aliases = _section(
         source, "export const PRESET_ID_ALIASES = Object.freeze({", "});"
     )
