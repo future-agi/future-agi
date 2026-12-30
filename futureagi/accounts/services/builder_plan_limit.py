@@ -79,11 +79,21 @@ def invite_grants_builder(
     )
 
 
+def _organization_id(organization: Any) -> Any:
+    """The id to filter by, from an organization object or a bare id.
+
+    The seat queries filter on ids, so an object that is not an
+    ``Organization`` instance never reaches a UUID column.
+    """
+    return getattr(organization, "id", getattr(organization, "pk", organization))
+
+
 def count_active_builders(organization) -> int:
     """Count distinct users holding an active org or workspace builder seat."""
+    org_id = _organization_id(organization)
     org_ids = set(
         OrganizationMembership.no_workspace_objects.filter(
-            organization=organization,
+            organization_id=org_id,
             is_active=True,
             deleted=False,
             level__gt=Level.VIEWER,
@@ -91,7 +101,7 @@ def count_active_builders(organization) -> int:
     )
     ws_ids = set(
         WorkspaceMembership.no_workspace_objects.filter(
-            workspace__organization=organization,
+            workspace__organization_id=org_id,
             workspace__is_active=True,
             is_active=True,
             deleted=False,
@@ -106,9 +116,10 @@ def active_builder_user_ids(organization, user_ids: Iterable[UUID]) -> set[UUID]
     ids = [uid for uid in user_ids if uid is not None]
     if not ids:
         return set()
+    org_id = _organization_id(organization)
     org_ids = set(
         OrganizationMembership.no_workspace_objects.filter(
-            organization=organization,
+            organization_id=org_id,
             user_id__in=ids,
             is_active=True,
             deleted=False,
@@ -117,7 +128,7 @@ def active_builder_user_ids(organization, user_ids: Iterable[UUID]) -> set[UUID]
     )
     ws_ids = set(
         WorkspaceMembership.no_workspace_objects.filter(
-            workspace__organization=organization,
+            workspace__organization_id=org_id,
             workspace__is_active=True,
             user_id__in=ids,
             is_active=True,
@@ -174,6 +185,34 @@ def _builders_plan_limit(
     return limit, False
 
 
+def _builders_limit_applies() -> bool:
+    """True on Cloud, the only deployment with a builders plan limit."""
+    try:
+        from ee.usage.deployment import DeploymentMode
+    except ImportError:
+        return False
+    return DeploymentMode.is_cloud()
+
+
+def enforce_new_builder_seats(organization, user_ids: Iterable[UUID | None]) -> None:
+    """Refuse builder seats for ``user_ids`` once the org would exceed its plan limit.
+
+    Users who already hold a builder seat take no new one. ``None`` stands for
+    an invited address without an account and always takes one. Without a plan
+    limit (OSS and self-hosted) no seat is looked up.
+    """
+    if not _builders_limit_applies():
+        return
+    ids = list(user_ids)
+    existing = active_builder_user_ids(
+        organization, [uid for uid in ids if uid is not None]
+    )
+    enforce_builders_plan_limit(
+        organization,
+        increment=sum(1 for uid in ids if uid is None or uid not in existing),
+    )
+
+
 def enforce_builders_plan_limit(organization, *, increment: int = 1) -> None:
     """Refuse adding ``increment`` builder seat(s) once the org would exceed its plan limit.
 
@@ -182,13 +221,7 @@ def enforce_builders_plan_limit(organization, *, increment: int = 1) -> None:
     so concurrent invites, acceptances, promotions, or reactivations cannot race
     past the cap.
     """
-    if increment <= 0:
-        return
-    try:
-        from ee.usage.deployment import DeploymentMode
-    except ImportError:
-        return
-    if not DeploymentMode.is_cloud():
+    if increment <= 0 or not _builders_limit_applies():
         return
 
     with transaction.atomic():

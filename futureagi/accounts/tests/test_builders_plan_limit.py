@@ -248,7 +248,7 @@ def test_developer_second_builder_is_refused_with_upgrade_link(org, env):
     assert env["calls"] == [(str(org.id), "builders_limit", False)]
     assert env["members"].filters == [
         {
-            "organization": org,
+            "organization_id": org.id,
             "is_active": True,
             "deleted": False,
             "level__gt": Level.VIEWER,
@@ -256,7 +256,7 @@ def test_developer_second_builder_is_refused_with_upgrade_link(org, env):
     ]
     assert env["ws_members"].filters == [
         {
-            "workspace__organization": org,
+            "workspace__organization_id": org.id,
             "workspace__is_active": True,
             "is_active": True,
             "deleted": False,
@@ -290,7 +290,32 @@ def test_self_hosted_is_uncapped_and_never_reads_entitlements(org, env):
     env["cloud"] = False
     env["active"], env["limit"] = 10, 1
     bpl.enforce_builders_plan_limit(org, increment=1)
+    bpl.enforce_new_builder_seats(org, [uuid.uuid4(), None])
     assert env["calls"] == []
+    assert env["members"].filters == []
+    assert env["ws_members"].filters == []
+
+
+def test_new_builder_seats_counts_only_users_without_a_seat(org, env):
+    org_builder, ws_builder, newcomer = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+    env["org_ids"], env["ws_ids"] = [org_builder], [ws_builder]
+    env["limit"] = 2
+
+    # At the limit, users who already hold a seat need no new one.
+    bpl.enforce_new_builder_seats(org, [org_builder, ws_builder])
+    assert env["calls"] == []
+
+    # A user without a seat, or an address without an account, does.
+    for user_ids in ([newcomer], [None], [org_builder, newcomer]):
+        with pytest.raises(FeatureUnavailable) as exc:
+            bpl.enforce_new_builder_seats(org, user_ids)
+        assert exc.value.error_code == "ENTITLEMENT_LIMIT"
+
+    # Every new seat in a batch counts: 2 held + 2 new > 3.
+    env["limit"] = 3
+    bpl.enforce_new_builder_seats(org, [org_builder, newcomer])
+    with pytest.raises(FeatureUnavailable):
+        bpl.enforce_new_builder_seats(org, [newcomer, None])
 
 
 def test_v2_reader_wins_and_refusal_reports_limit(org, env, monkeypatch):
@@ -425,6 +450,14 @@ def test_db_count_active_builders_counts_workspace_member_on_org_viewer():
         owner.pk,
         viewer.pk,
     }
+
+    # A bare id or any object carrying the id finds the same seats.
+    for ref in (org.id, str(org.id), SimpleNamespace(id=org.id)):
+        assert bpl.count_active_builders(ref) == 2
+        assert bpl.active_builder_user_ids(ref, [owner.pk, viewer.pk]) == {
+            owner.pk,
+            viewer.pk,
+        }
 
 
 @pytest.mark.django_db

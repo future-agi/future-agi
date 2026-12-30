@@ -78,8 +78,7 @@ from accounts.serializers.workspace import (
     WorkspaceListSerializer,
 )
 from accounts.services.builder_plan_limit import (
-    active_builder_user_ids,
-    enforce_builders_plan_limit,
+    enforce_new_builder_seats,
     is_builder_level,
     is_builder_role_string,
 )
@@ -817,23 +816,13 @@ class WorkspaceInviteAPIView(APIView):
                             get_error_message("CANNOT_INVITE_ADDRESS")
                         )
                 if is_builder_role_string(role):
-                    existing_builder_ids = active_builder_user_ids(
+                    enforce_new_builder_seats(
                         organization,
                         [
-                            target.pk
+                            target.pk if target is not None else None
                             for _, target in resolved_batch
-                            if target is not None
                         ],
                     )
-                    new_builders = sum(
-                        1
-                        for _, target in resolved_batch
-                        if target is None or target.pk not in existing_builder_ids
-                    )
-                    if new_builders > 0:
-                        enforce_builders_plan_limit(
-                            organization, increment=new_builders
-                        )
                 for email, target_user in resolved_batch:
                     if target_user is not None:
                         org_mem = locked_org_mems.get(target_user.pk)
@@ -1732,12 +1721,8 @@ class UserRoleUpdateAPIView(APIView):
                 ):
                     return self._gm.bad_request("Cannot demote the last owner")
 
-                if (
-                    is_builder_level(new_level) or is_builder_level(workspace_level)
-                ) and target_user.pk not in active_builder_user_ids(
-                    organization, [target_user.pk]
-                ):
-                    enforce_builders_plan_limit(organization, increment=1)
+                if is_builder_level(new_level) or is_builder_level(workspace_level):
+                    enforce_new_builder_seats(organization, [target_user.pk])
 
                 if target_user.organization_id == organization.pk:
                     target_user.organization_role = new_role
@@ -1941,12 +1926,8 @@ class UserRoleUpdateAPIView(APIView):
                         "Only organization owners/admins can change workspace admin roles"
                     )
 
-                if is_builder_level(
-                    workspace_level
-                ) and target_user.pk not in active_builder_user_ids(
-                    organization, [target_user.pk]
-                ):
-                    enforce_builders_plan_limit(organization, increment=1)
+                if is_builder_level(workspace_level):
+                    enforce_new_builder_seats(organization, [target_user.pk])
 
                 if (
                     existing_membership is not None

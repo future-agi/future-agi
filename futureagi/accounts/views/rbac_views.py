@@ -57,8 +57,8 @@ from accounts.serializers.rbac import (
 )
 from accounts.services import member_role_service
 from accounts.services.builder_plan_limit import (
-    active_builder_user_ids,
     enforce_builders_plan_limit,
+    enforce_new_builder_seats,
     invite_grants_builder,
     is_builder_level,
 )
@@ -541,19 +541,13 @@ class InviteCreateAPIView(APIView):
 
             with transaction.atomic():
                 if invite_grants_builder(target_org_level, workspace_access):
-                    existing_builder_ids = active_builder_user_ids(
+                    enforce_new_builder_seats(
                         organization,
-                        [acc.pk for _, acc in targets.values() if acc is not None],
+                        [
+                            acc.pk if acc is not None else None
+                            for _, acc in targets.values()
+                        ],
                     )
-                    new_builders = sum(
-                        1
-                        for _, acc in targets.values()
-                        if acc is None or acc.pk not in existing_builder_ids
-                    )
-                    if new_builders > 0:
-                        enforce_builders_plan_limit(
-                            organization, increment=new_builders
-                        )
                 for key in sorted(targets, key=lambda k: (k.lower(), k)):
                     address, account = targets[key]
                     try:
@@ -3116,11 +3110,8 @@ class WorkspaceMemberRoleUpdateAPIView(APIView):
                         get_error_message("WS_ROLE_ASSIGN_FORBIDDEN")
                     )
 
-            if is_builder_level(new_ws_level) and (
-                target_user.pk
-                not in active_builder_user_ids(organization, [target_user.pk])
-            ):
-                enforce_builders_plan_limit(organization, increment=1)
+            if is_builder_level(new_ws_level):
+                enforce_new_builder_seats(organization, [target_user.pk])
 
             old_level = ws_membership.level_or_legacy
             ws_membership.level = new_ws_level

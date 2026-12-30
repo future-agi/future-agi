@@ -695,17 +695,14 @@ class InviteUsersTool(BaseTool):
                     # it rewrites an invite someone else sent, so accept()
                     # writes the memberships as invited by this inviter.
                     from accounts.services.builder_plan_limit import (
-                        active_builder_user_ids,
-                        enforce_builders_plan_limit,
+                        enforce_new_builder_seats,
                         invite_grants_builder,
                     )
 
-                    if invite_grants_builder(invite_level, workspace_access) and (
-                        target_user is None
-                        or target_user.pk
-                        not in active_builder_user_ids(org, [target_user.pk])
-                    ):
-                        enforce_builders_plan_limit(org, increment=1)
+                    if invite_grants_builder(invite_level, workspace_access):
+                        enforce_new_builder_seats(
+                            org, [target_user.pk if target_user is not None else None]
+                        )
 
                     invite = persist_pending_org_invite(
                         organization=org,
