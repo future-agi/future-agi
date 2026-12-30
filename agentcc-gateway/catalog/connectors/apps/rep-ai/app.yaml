@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: rep-ai
+version: 1.0.0
+name: REP AI
+description: 'Ask about your Shopify store''s AI sales and support: revenue, shopper problems, and answer fixes.'
+vendor:
+  name: REP AI
+  domains:
+  - hellorep.ai
+eeCategory: data
+group: other
+categories:
+- sales
+- marketing
+tags:
+- crm
+- sales
+docsUrl: https://www.hellorep.ai/mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://www.hellorep.ai/mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

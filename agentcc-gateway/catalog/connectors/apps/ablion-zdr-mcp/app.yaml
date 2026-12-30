@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: ablion-zdr-mcp
+version: 1.0.0
+name: ABLION
+description: Run AI chat, coordinate agents with Legion, and use ABLION tools for search and image generation.
+vendor:
+  name: ABLION
+  domains:
+  - ablion.ai
+eeCategory: communication
+group: other
+categories:
+- communication
+- productivity
+tags:
+- messaging
+- meetings
+docsUrl: https://www.ablion.ai/docs
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://www.ablion.ai/docs
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

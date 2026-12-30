@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: plusvibe
+version: 1.0.0
+name: PlusVibe
+description: 'Cold email built around warm-up and deliverability: mailboxes, placement tests, campaigns, replies.'
+vendor:
+  name: PlusVibe
+  domains:
+  - plusvibe.ai
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://plusvibe.ai
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://plusvibe.ai
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

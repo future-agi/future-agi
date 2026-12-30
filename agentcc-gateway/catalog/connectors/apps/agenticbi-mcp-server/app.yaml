@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: agenticbi-mcp-server
+version: 1.0.0
+name: AgenticBI
+description: Connect Claude, Cursor, or ChatGPT to your business data. Ask questions, get answers.
+vendor:
+  name: AgenticBI
+  domains:
+  - agenticbi.com
+eeCategory: communication
+group: other
+categories:
+- communication
+- productivity
+tags:
+- messaging
+- meetings
+docsUrl: https://agenticbi.com
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://agenticbi.com
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

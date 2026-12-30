@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: beeblio
+version: 1.0.0
+name: Beeblio
+description: Text difficulty for language learners, frequent-word lists, a 24-word level check, graded readings.
+vendor:
+  name: Beeblio
+  domains:
+  - beebl.io
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://beebl.io/tools
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://beebl.io/tools
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

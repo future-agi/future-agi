@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: great-arrow
+version: 1.0.0
+name: Great Arrow
+description: Shared memory and actions for Claude, Kiro, OpenAI, Cursor, and other MCP-compatible AI clients.
+vendor:
+  name: Great Arrow
+  domains:
+  - greatarrow.ai
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://www.greatarrow.ai/
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://www.greatarrow.ai/
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

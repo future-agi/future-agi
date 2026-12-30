@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: nimblefox
+version: 1.0.0
+name: Nimble Fox
+description: 'Host and share web games on Nimble Fox: upload a build, share it by link and release new versions.'
+vendor:
+  name: Nimble Fox
+  domains:
+  - nimblefox.ai
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://nimblefox.ai/docs/agents
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://nimblefox.ai/docs/agents
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

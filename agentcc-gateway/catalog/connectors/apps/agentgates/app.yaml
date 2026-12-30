@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: agentgates
+version: 1.0.0
+name: Agentgates
+description: Confidential compute and inference sold to agents over x402 USDC, plus an agent wallet over MCP.
+vendor:
+  name: Agentgates
+  domains:
+  - agentgates.ai
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://agentgates.ai
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://agentgates.ai
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

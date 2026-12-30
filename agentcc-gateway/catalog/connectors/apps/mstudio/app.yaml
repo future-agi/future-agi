@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: mstudio
+version: 1.0.0
+name: mStudio
+description: 'Turn a story or screenplay into a finished film: script, shots, stills, video, sound, export.'
+vendor:
+  name: mStudio
+  domains:
+  - mstudio.ai
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://mstudio.ai/mcp-server
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://mstudio.ai/mcp-server
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

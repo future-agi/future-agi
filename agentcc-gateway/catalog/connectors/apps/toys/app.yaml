@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: toys
+version: 1.0.0
+name: Second Spin Toys
+description: Search and get details on vintage and collectible toys for sale at Second Spin Toys (buy on eBay).
+vendor:
+  name: Second Spin Toys
+  domains:
+  - secondspintoys.com
+eeCategory: research
+group: other
+categories:
+- research
+- search
+tags:
+- search
+- research
+docsUrl: https://www.secondspintoys.com
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://www.secondspintoys.com
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

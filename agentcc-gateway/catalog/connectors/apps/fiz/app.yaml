@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: fiz
+version: 1.0.0
+name: FIZ
+description: 'Certified Portuguese invoicing: issue faturas reported to AT, customers, items, bank and expenses.'
+vendor:
+  name: FIZ
+  domains:
+  - fiz.co
+eeCategory: data
+group: other
+categories:
+- finance
+- data
+tags:
+- finance
+- payments
+docsUrl: https://fiz.co/api/
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://fiz.co/api/
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

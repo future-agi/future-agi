@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: rawa
+version: 1.0.0
+name: Rawa
+description: Read and update your Rawa brands, creatives, calendar and performance; generate and publish.
+vendor:
+  name: Rawa
+  domains:
+  - rawa.ai
+eeCategory: communication
+group: other
+categories:
+- communication
+- productivity
+tags:
+- messaging
+- meetings
+docsUrl: https://rawa.ai/mcp/
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://rawa.ai/mcp/
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

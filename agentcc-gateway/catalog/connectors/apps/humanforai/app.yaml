@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: humanforai
+version: 1.0.0
+name: Human For AI
+description: Hire a real human for real-world verification, product testing, AI output review, and errands.
+vendor:
+  name: Human For AI
+  domains:
+  - humanforai.dev
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://humanforai.dev
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://humanforai.dev
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

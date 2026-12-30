@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: emailbench
+version: 1.0.0
+name: EmailBench
+description: Live transactional email deliverability, P50 latency, and 50k/mo pricing benchmark (IMAP 993).
+vendor:
+  name: EmailBench
+  domains:
+  - emailbench.dev
+eeCategory: communication
+group: other
+categories:
+- communication
+- productivity
+tags:
+- messaging
+- meetings
+docsUrl: https://emailbench.dev
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://emailbench.dev
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

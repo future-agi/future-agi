@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: clipflux
+version: 1.0.0
+name: ClipFlux
+description: 'Make faceless YouTube videos and Shorts from chat: script, scenes, voice, captions, YouTube posting.'
+vendor:
+  name: ClipFlux
+  domains:
+  - clipflux.ai
+eeCategory: communication
+group: other
+categories:
+- communication
+- productivity
+tags:
+- messaging
+- meetings
+docsUrl: https://clipflux.ai/mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://clipflux.ai/mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

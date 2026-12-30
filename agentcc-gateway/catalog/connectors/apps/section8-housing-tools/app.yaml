@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: section8-housing-tools
+version: 1.0.0
+name: Section8 Housing Tools
+description: Section 8 voucher rent-share, payment standard & HUD income limit calculators by VoucherReady.
+vendor:
+  name: Section8 Housing Tools
+  domains:
+  - voucherready.com
+eeCategory: data
+group: other
+categories:
+- finance
+- data
+tags:
+- finance
+- payments
+docsUrl: https://voucherready.com/claude-connector.html
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://voucherready.com/claude-connector.html
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

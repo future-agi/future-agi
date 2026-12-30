@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: boltclaw
+version: 1.0.0
+name: Bolt Claw
+description: Schedule posts, answer comments and DMs, auto-DM commenters, run link-in-bio pages and referrals.
+vendor:
+  name: Bolt Claw
+  domains:
+  - boltclaw.ai
+eeCategory: data
+group: other
+categories:
+- data
+- analytics
+tags:
+- analytics
+- data
+docsUrl: https://boltclaw.ai/docs/mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://boltclaw.ai/docs/mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: pickshot
+version: 1.0.0
+name: Pickshot
+description: Make AI images, videos, music and speech from your assistant. Sign in, see each price first.
+vendor:
+  name: Pickshot
+  domains:
+  - pickshot.ai
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://pickshot.ai/en/developers/mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://pickshot.ai/en/developers/mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

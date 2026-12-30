@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: builders-prompt-library
+version: 1.0.0
+name: The Builder's Prompt Library
+description: Search 3,323 graded AI prompts for software builders; fetch any prompt by slug. No key needed.
+vendor:
+  name: The Builder's Prompt Library
+  domains:
+  - buildersprompt.com
+eeCategory: research
+group: other
+categories:
+- research
+- search
+tags:
+- search
+- research
+docsUrl: https://buildersprompt.com/mcp-server
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://buildersprompt.com/mcp-server
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

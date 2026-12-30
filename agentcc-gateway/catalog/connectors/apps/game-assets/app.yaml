@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: game-assets
+version: 1.0.0
+name: Ludo AI Game Assets
+description: 'Generate game assets with AI: sprites, animations, 3D models with rigging, video, music, SFX, voices'
+vendor:
+  name: Ludo AI Game Assets
+  domains:
+  - ludo.ai
+eeCategory: communication
+group: other
+categories:
+- communication
+- productivity
+tags:
+- messaging
+- meetings
+docsUrl: https://ludo.ai
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://ludo.ai
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

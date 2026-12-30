@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: eor
+version: 1.0.0
+name: Cosec
+description: Indicative UAE Employer of Record estimates and Cosec's published prices. Not binding quotes.
+vendor:
+  name: Cosec
+  domains:
+  - cosecdubai.com
+eeCategory: data
+group: other
+categories:
+- data
+- analytics
+tags:
+- analytics
+- data
+docsUrl: https://cosecdubai.com
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://cosecdubai.com
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

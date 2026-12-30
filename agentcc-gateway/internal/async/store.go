@@ -361,16 +361,7 @@ func cloneRoutingOptions(r *models.RoutingOptions) *models.RoutingOptions {
 	if r == nil {
 		return nil
 	}
-	raw, err := json.Marshal(r)
-	if err != nil {
-		cp := *r
-		return &cp
-	}
-	var cp models.RoutingOptions
-	if err := json.Unmarshal(raw, &cp); err != nil {
-		fallback := *r
-		return &fallback
-	}
+	cp := r.Clone()
 	return &cp
 }
 

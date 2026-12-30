@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: mentionagent
+version: 1.0.0
+name: MentionAgent
+description: 'Link building outreach from your agent: review drafts, send the batch, answer publisher replies.'
+vendor:
+  name: MentionAgent
+  domains:
+  - mentionagent.ai
+eeCategory: data
+group: other
+categories:
+- sales
+- marketing
+tags:
+- crm
+- sales
+docsUrl: https://mentionagent.ai/mcp/
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://mentionagent.ai/mcp/
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

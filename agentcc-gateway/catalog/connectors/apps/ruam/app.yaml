@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: ruam
+version: 1.0.0
+name: ruam.ai
+description: 'Track time for remote teams and AI agents: hours, timesheets, approvals and agent runs per client.'
+vendor:
+  name: ruam.ai
+  domains:
+  - ruam.ai
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://ruam.ai
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://ruam.ai
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

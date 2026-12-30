@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: agiflow
+version: 1.0.0
+name: Agiflow
+description: Project board for ChatGPT, Claude and coding agents, with scoped MCP access to projects and tasks.
+vendor:
+  name: Agiflow
+  domains:
+  - agiflow.io
+eeCategory: communication
+group: other
+categories:
+- communication
+- productivity
+tags:
+- messaging
+- meetings
+docsUrl: https://agiflow.io
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://agiflow.io
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

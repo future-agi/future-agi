@@ -8,7 +8,9 @@ import re
 from typing import Any, Final
 
 import regex
-from jinja2 import TemplateError, meta
+from jinja2 import TemplateError, nodes
+from jinja2.compiler import CodeGenerator, Frame
+from jinja2.meta import TrackingCodeGenerator
 from jinja2.sandbox import ImmutableSandboxedEnvironment
 
 from agent_playground.services.engine.utils.json_path import (
@@ -98,11 +100,39 @@ _JINJA_KEYWORDS: Final = frozenset(
         "True",
     }
 )
+# Reads templates only. Rendering happens in the bounded worker process.
 _JINJA_ENV: Final = ImmutableSandboxedEnvironment(
     autoescape=False,
     trim_blocks=False,
     lstrip_blocks=False,
 )
+
+
+class _ReferenceFinder(TrackingCodeGenerator):
+    """Find undeclared names without computing any part of the template.
+
+    ``meta.find_undeclared_variables`` runs the compiler, which computes constant
+    expressions such as ``{{ 'a' * 1000 }}`` in this process, with no limit.
+    """
+
+    def __init__(self) -> None:
+        super().__init__(_JINJA_ENV)
+        self.optimizer = None
+
+    def _output_child_to_const(
+        self,
+        node: nodes.Expr,
+        frame: Frame,
+        finalize: CodeGenerator._FinalizeInfo,
+    ) -> str:
+        raise nodes.Impossible()
+
+    def visit_EvalContextModifier(
+        self, node: nodes.EvalContextModifier, frame: Frame
+    ) -> None:
+        for option in node.options:
+            self.visit(option.value, frame)
+        frame.eval_ctx.volatile = True
 
 
 def _resolve_template_format(
@@ -132,7 +162,9 @@ def _extract_jinja_refs(template: str) -> list[str]:
         parsed = _JINJA_ENV.parse(template)
     except TemplateError:
         return []
-    undeclared = meta.find_undeclared_variables(parsed)
+    finder = _ReferenceFinder()
+    finder.visit(parsed)
+    undeclared = finder.undeclared_identifiers
     if not undeclared:
         return []
 
@@ -202,10 +234,43 @@ def _format_mustache_value(value: Any) -> str:
     return str(value)
 
 
+def _print_missing_as_empty(template: str) -> str:
+    """Apply ``default`` to each printed value.
+
+    The bounded renderer fails when a template prints an undefined value, and a
+    condition reads it as empty text. Delimiters, with their whitespace control,
+    and trailing newlines stay as written: ``{{- q -}}`` becomes
+    ``{{- ( q ) | default -}}``.
+    """
+    parts: list[str] = []
+    start = 0
+    for _, token, text in _JINJA_ENV.lex(template):
+        # An empty ``{{ }}`` stays a syntax error: ``()`` would be a valid tuple.
+        if token == "variable_end" and "".join(parts[start:]).strip():
+            parts.insert(start, " (")
+            parts.append(") | default ")
+        # Reading the tokens drops the space that a "-" tag strips. After a "{"
+        # that space is what separates the text from the tag.
+        strips = text.startswith(("{{-", "{%-", "{#-"))
+        if strips and parts and parts[-1].endswith("{"):
+            parts.append(" ")
+        parts.append(text)
+        if token == "variable_begin":
+            start = len(parts)
+    # Reading the tokens also drops one trailing newline, if there is one.
+    if template.endswith(("\n", "\r")):
+        parts.append("\n")
+    return "".join(parts)
+
+
 def render_template_operand(
     template: str, inputs: dict[str, Any], template_format: str
 ) -> Any:
-    """Render a Mustache or sandboxed Jinja2 operand template against node inputs."""
+    """Render a Mustache or sandboxed Jinja2 operand template against node inputs.
+
+    Jinja2 renders in a separate process with time, memory and size limits. Any
+    template that cannot be rendered there raises ``ValueError``.
+    """
     if template_format == "mustache":
         single = single_reference(template)
         if single is not None:
@@ -224,9 +289,28 @@ def render_template_operand(
         for key, value in inputs.items():
             if "." not in key and key not in context:
                 context[key] = value
+        # Jinja2 reserves this name, and the renderer refuses it as an input.
+        context.pop("self", None)
+
+        from model_hub.utils.bounded_template_render import (
+            NonSerializableContextError,
+            render_jinja_bounded,
+        )
+        from model_hub.utils.prompt_sandbox import PromptRenderLimitError
+
         try:
-            compiled = _JINJA_ENV.from_string(template)
-            return compiled.render(context)
+            return render_jinja_bounded(_print_missing_as_empty(template), context)
+        except PromptRenderLimitError as exc:
+            # Also raised for any other error while rendering, such as reading
+            # an attribute of a missing value.
+            raise ValueError(
+                "Invalid Jinja2 template: it failed to render or went over the "
+                "render limits"
+            ) from exc
+        except NonSerializableContextError as exc:
+            raise ValueError(
+                f"Invalid Jinja2 template: unsupported input type {exc}"
+            ) from exc
         except TemplateError as exc:
             raise ValueError(f"Invalid Jinja2 template: {exc}") from exc
 

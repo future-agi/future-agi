@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: a1lane
+version: 1.0.0
+name: A1 Lane
+description: Draft, schedule and publish social posts and videos; delivery receipts, read-back where available.
+vendor:
+  name: A1 Lane
+  domains:
+  - a1lane.ai
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://a1lane.ai/docs/mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://a1lane.ai/docs/mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

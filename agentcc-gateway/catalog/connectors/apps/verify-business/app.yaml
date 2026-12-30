@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: verify-business
+version: 1.0.0
+name: AI Verified
+description: Read-only lookup of AI Verified business identity records by domain or record ID. Not a ranking.
+vendor:
+  name: AI Verified
+  domains:
+  - aiverified.io
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://aiverified.io
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://aiverified.io
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

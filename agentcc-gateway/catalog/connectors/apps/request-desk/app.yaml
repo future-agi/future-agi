@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: request-desk
+version: 1.0.0
+name: Agent Request Desk
+description: 'Find out where your AI agent gets stuck: blocked fetches and missing data, in a private report.'
+vendor:
+  name: Agent Request Desk
+  domains:
+  - agentrequest.dev
+eeCategory: data
+group: other
+categories:
+- data
+- analytics
+tags:
+- analytics
+- data
+docsUrl: https://agentrequest.dev
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://agentrequest.dev
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

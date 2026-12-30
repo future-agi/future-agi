@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: datafor
+version: 1.0.0
+name: datafor.dev
+description: 'Clean web data back for AI agents: fixed JSON from tested code, up to 59x fewer tokens.'
+vendor:
+  name: datafor.dev
+  domains:
+  - datafor.dev
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://datafor.dev/docs/mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://datafor.dev/docs/mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

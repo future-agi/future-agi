@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: brain
+version: 1.0.0
+name: Agently Brain
+description: Company brain for AI agents — temporal knowledge graph search, exploration, and durable memory.
+vendor:
+  name: Agently Brain
+  domains:
+  - agently.dev
+eeCategory: research
+group: other
+categories:
+- research
+- search
+tags:
+- search
+- research
+docsUrl: https://agently.dev/docs/mcp-server
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://agently.dev/docs/mcp-server
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

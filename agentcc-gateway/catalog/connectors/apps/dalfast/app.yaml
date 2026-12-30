@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: dalfast
+version: 1.0.0
+name: DALFAST AI
+description: 'Business design, docs & brand: flyers, posts, invoices and decks from chat, finished in DALFAST AI.'
+vendor:
+  name: DALFAST AI
+  domains:
+  - dalfast.ai
+eeCategory: data
+group: other
+categories:
+- finance
+- data
+tags:
+- finance
+- payments
+docsUrl: https://dalfast.ai/connect
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://dalfast.ai/connect
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: motyv
+version: 1.0.0
+name: 'Motyv: Ukrainian law and court decisions'
+description: 'Ukrainian law: Supreme Court positions with quotes, court decisions, statutes, judges, companies.'
+vendor:
+  name: 'Motyv: Ukrainian law and court decisions'
+  domains:
+  - motyv.ai
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://motyv.ai/en/mcp/
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://motyv.ai/en/mcp/
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude
