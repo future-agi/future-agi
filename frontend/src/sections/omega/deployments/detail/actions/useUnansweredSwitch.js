@@ -19,6 +19,7 @@ import { leavesOpen, startedSwitch } from "../../lib/switchover";
  *    `isOvertaken`: the question speaks of a deployment that is no longer the
  *    one on screen; `isStale`: because another revision is live.
  *    `isOver`: a request was refused because of another change, which has ended.
+ *    `isUnanswered`: a request got no answer, in this press or one before.
  */
 export function useUnansweredSwitch(
   deployment,
@@ -28,8 +29,11 @@ export function useUnansweredSwitch(
   const request = useRef(null);
   const told = useRef(false);
   const { operation, liveRevision } = deployment;
-  if (request.current && !isPending && leavesOpen(error))
+  if (request.current && !isPending && leavesOpen(error)) {
     request.current.error = error;
+    // Refused because of another change: that is an answer.
+    if (error.code !== "deployment_busy") request.current.unanswered = true;
+  }
 
   const seen = isPending
     ? ""
@@ -40,6 +44,11 @@ export function useUnansweredSwitch(
         before: request.current?.seq ?? null,
       });
   const isStale = !isPending && seen !== "asked" && liveRevision !== expected;
+  const isOver =
+    error?.code === "deployment_busy" &&
+    Boolean(operation && request.current) &&
+    !isBusy(operation.status) &&
+    (operation.seq > request.current.seq || request.current.wasBusy);
   const isDone = isStale && Boolean(onDone) && liveRevision === revision;
 
   useEffect(() => {
@@ -52,20 +61,19 @@ export function useUnansweredSwitch(
   return {
     noteSent: () => {
       // The one before may still be on its way.
-      if (seen === "" && request.current?.error) return;
+      const { error: open, unanswered } = request.current ?? {};
+      if (seen === "" && open && (unanswered || !isOver)) return;
       request.current = {
         seq: operation?.seq ?? 0,
         wasBusy: isBusy(operation?.status),
         error: null,
+        unanswered: false,
       };
     },
     isOvertaken: seen === "other" || isStale,
     isStale,
-    isOver:
-      error?.code === "deployment_busy" &&
-      Boolean(operation && request.current) &&
-      !isBusy(operation.status) &&
-      (operation.seq > request.current.seq || request.current.wasBusy),
+    isOver,
+    isUnanswered: Boolean(request.current?.unanswered),
   };
 }
 

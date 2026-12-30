@@ -14,6 +14,8 @@ import {
   SIGN_IN_EXPIRED_DESCRIPTION,
   SIGN_IN_EXPIRED_TITLE,
 } from "src/sections/omega/shared";
+import { isReauthNeeded } from "src/sections/omega/shared/omegaStates";
+import { useOmegaReauth } from "src/sections/omega/shared/reauth/reauthContext";
 import { OMEGA_PART } from "src/sections/omega/shell/rollout";
 import { projectWords } from "src/sections/omega/shell/switches";
 import { useOmegaPart } from "src/sections/omega/shell/useOmegaPart";
@@ -120,7 +122,8 @@ function SecretsButton() {
   if (!credentials.data && !credentials.error) return null;
   return (
     <>
-      {errorWithoutData(credentials) && (
+      {/* The strip above the page says it already. */}
+      {errorWithoutData(credentials) && !isReauthNeeded(credentials.error) && (
         <DeploymentErrorState
           compact
           error={credentials.error}
@@ -145,6 +148,7 @@ function SecretsButton() {
 
 function ListBody() {
   const words = useProjectWords();
+  const { needed } = useOmegaReauth();
   const list = useNamedChanges(useDeploymentList());
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
@@ -312,7 +316,7 @@ function ListBody() {
               >
                 {SIGN_IN_EXPIRED_ACTION}
               </Button>
-            ) : (
+            ) : needed && isReauthNeeded(list.error) ? null : (
               <Button
                 size="small"
                 color="inherit"

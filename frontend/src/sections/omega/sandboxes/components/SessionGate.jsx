@@ -7,6 +7,10 @@ import {
   useOmegaSession,
   useSignInExpiredCheck,
 } from "src/sections/omega/shared";
+import { isReauthNeeded } from "src/sections/omega/shared/omegaStates";
+import OmegaReauth from "src/sections/omega/shared/reauth/OmegaReauth";
+import ReauthNotice from "src/sections/omega/shared/reauth/ReauthNotice";
+import { useGateReauth } from "src/sections/omega/shared/reauth/useGateReauth";
 
 import { useOmegaInstall } from "../lib/installProbe";
 import SandboxErrorState from "./SandboxErrorState";
@@ -41,18 +45,9 @@ const CHECK_SIGN_IN_CODES = new Set([
   "invalid_session_exchange_response",
 ]);
 
-/**
- * Renders the tab when this browser session can use Omega in the selected
- * workspace (the platform's useOmegaSession: a minted customer assertion
- * plus a live gateway), and also when only the gateway check failed: the
- * tab's own call then says what is wrong. Every other state is a calm panel.
- */
-export default function SessionGate({
-  children,
-  fallbackFrame = (node) => node,
-  renderAbsent = null,
-}) {
+function Gate({ children, fallbackFrame, renderAbsent }) {
   const session = useOmegaSession();
+  const reauth = useGateReauth(session);
   const notReady =
     session.state !== "checking" && session.state !== OMEGA_STATE.READY;
   // With `renderAbsent`, a session that isn't ready first asks whether this
@@ -94,10 +89,7 @@ export default function SessionGate({
     return renderAbsent({ session, install });
   if (session.state === "checking") return fallbackFrame(<LoadingRows />);
   if (waitingInstall) return fallbackFrame(<LoadingRows />);
-  if (probeOnly) {
-    return children;
-  }
-  if (session.state !== OMEGA_STATE.READY) {
+  if (!probeOnly && session.state !== OMEGA_STATE.READY) {
     return fallbackFrame(
       <SandboxErrorState
         error={{
@@ -111,10 +103,44 @@ export default function SessionGate({
             : {}),
         }}
         onRetry={session.recheck}
+        reauth={isReauthNeeded(session) ? reauth : null}
       />,
     );
   }
-  return children;
+  return (
+    <>
+      <ReauthNotice />
+      {children}
+    </>
+  );
+}
+
+Gate.propTypes = {
+  children: PropTypes.node,
+  fallbackFrame: PropTypes.func.isRequired,
+  renderAbsent: PropTypes.func,
+};
+
+/**
+ * Renders the tab when this browser session can use Omega in the selected
+ * workspace (the platform's useOmegaSession: a minted customer assertion
+ * plus a live gateway), and also when only the gateway check failed: the
+ * tab's own call then says what is wrong. Every other state is a calm panel.
+ * It also holds the page's way to confirm it's them (shared/reauth), for the
+ * panel here and for a page that is open already.
+ */
+export default function SessionGate({
+  children,
+  fallbackFrame = (node) => node,
+  renderAbsent = null,
+}) {
+  return (
+    <OmegaReauth>
+      <Gate fallbackFrame={fallbackFrame} renderAbsent={renderAbsent}>
+        {children}
+      </Gate>
+    </OmegaReauth>
+  );
 }
 
 SessionGate.propTypes = {

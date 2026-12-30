@@ -9,6 +9,8 @@ import Typography from "@mui/material/Typography";
 import LoadingButton from "@mui/lab/LoadingButton";
 import { useNavigate } from "react-router-dom";
 
+import ReauthNotice from "src/sections/omega/shared/reauth/ReauthNotice";
+import useReauthNote from "src/sections/omega/shared/reauth/useReauthNote";
 import { useOmegaProducts } from "src/sections/omega/shell/useOmegaProducts";
 
 import { isMade, makeErrorText, useMakeOnce } from "../api/makeOnce";
@@ -140,6 +142,8 @@ export default function CreateSandboxDrawer({
       },
     },
   );
+
+  const note = useReauthNote(create.error, "Press Launch Sandbox to send it.");
 
   useEffect(() => {
     if (open) {
@@ -305,13 +309,17 @@ export default function CreateSandboxDrawer({
             borderColor: "divider",
           }}
         >
+          {/* The page's own strip is behind the drawer. */}
+          {!create.error && <ReauthNotice testId="create-reauth" />}
           {create.error && (
             <Alert
               severity={isMade(create.error) ? "info" : "error"}
               sx={{ mb: 1.5 }}
               data-testid="create-error"
+              action={note?.action}
             >
-              {networkRefusalText(create.error) ??
+              {note?.text ??
+                networkRefusalText(create.error) ??
                 makeErrorText(create.error, {
                   what: "The sandbox",
                   where: "the list of sandboxes",

@@ -1539,3 +1539,61 @@ describe("when a request may be sent again", () => {
     expect(isUnanswered(error)).toBe(unanswered);
   });
 });
+
+// Omega wants a recent check that it's this person: no request leaves before.
+describe("a request that waits for a sign-in check", () => {
+  const needsCheck = () =>
+    new OmegaError({
+      state: OMEGA_STATE.REAUTH,
+      status: 401,
+      code: "omega_reauthentication_required",
+    });
+
+  it("is not sent again by the page and says nothing of something made", () => {
+    expect(isUnanswered(needsCheck())).toBe(false);
+    expect(maySendAgain(0, needsCheck(), 500)).toBe(false);
+    expect(
+      makeErrorText(needsCheck(), { what: "The copy", where: "the list" }),
+    ).not.toMatch(/may have been made/);
+  });
+
+  it("may have been made when an earlier send of it had left", () => {
+    const error = leftBefore(needsCheck());
+    expect(isUnanswered(error)).toBe(true);
+    expect(maySendAgain(0, error, 500)).toBe(false);
+    expect(
+      makeErrorText(error, { what: "The copy", where: "the list" }),
+    ).toMatch(/The copy may have been made all the same/);
+  });
+
+  it("does not forget the lost answer before it, and goes out under the first key", async () => {
+    const { call, made } = server(["lost"], copy);
+    const fork = vi.fn(async (...args) => {
+      if (fork.waits) throw needsCheck();
+      try {
+        return await call(...args);
+      } catch (error) {
+        fork.waits = true;
+        throw error;
+      }
+    });
+    renderSandboxes(<DetailActions sandbox={sandbox} />, {
+      api: fakeApi({ fork }),
+    });
+    fireEvent.click(screen.getByTestId("sandbox-fork"));
+    expect(
+      await screen.findByText(/The copy may have been made all the same/),
+    ).toBeInTheDocument();
+    const sends = fork.mock.calls.length;
+    await giveUp();
+    expect(fork).toHaveBeenCalledTimes(sends);
+
+    fork.waits = false;
+    await waitFor(() =>
+      expect(screen.getByTestId("sandbox-fork")).toBeEnabled(),
+    );
+    fireEvent.click(screen.getByTestId("sandbox-fork"));
+    expect(await screen.findByText(/^The copy is there/)).toBeInTheDocument();
+    expect(made).toHaveLength(1);
+  });
+});
