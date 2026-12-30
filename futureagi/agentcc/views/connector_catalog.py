@@ -142,6 +142,46 @@ def _managed_vendor_env_fingerprint() -> tuple[str, ...]:
     return tuple(parts)
 
 
+_SIGN_IN_OFFER_KEYS = (
+    "connect",
+    "one_click_ready",
+    "account_modes",
+    "url_template",
+    "url_variables",
+    "catalog_ref",
+)
+
+
+def _add_catalog_available() -> bool:
+    """Return whether the add-plan connector catalog bundle is currently readable."""
+    from agentcc.services import connector_catalog as _catalog_service
+
+    try:
+        _catalog_service.load_bundle()
+    except _catalog_service.ConnectorCatalogError:
+        return False
+    return True
+
+
+def _strip_sign_in_offers(app: Mapping[str, Any]) -> dict[str, Any]:
+    """Strip sign-in connect metadata from non-managed providers when the
+    add-plan catalog is unavailable, without mutating cached bundle dicts."""
+    out = dict(app)
+    providers = out.get("providers")
+    if isinstance(providers, list):
+        cleaned: list[Any] = []
+        for p in providers:
+            if isinstance(
+                p, Mapping
+            ) and not managed_catalog.is_managed_vendor_provider(p):
+                p_copy = {k: v for k, v in p.items() if k not in _SIGN_IN_OFFER_KEYS}
+                cleaned.append(p_copy)
+            else:
+                cleaned.append(p)
+        out["providers"] = cleaned
+    return out
+
+
 def _overlay_managed_pricing(
     app: Mapping[str, Any],
     summaries: Mapping[str, dict[str, Any]],
@@ -667,8 +707,12 @@ class ConnectorCatalogListView(_ConnectorCatalogBaseView):
         )
 
         pricing_summaries = managed_tool_pricing.get_all_managed_pricing_summaries()
+        add_catalog_ok = _add_catalog_available()
         page_results = [
-            _overlay_managed_pricing(item, pricing_summaries)
+            _overlay_managed_pricing(
+                item if add_catalog_ok else _strip_sign_in_offers(item),
+                pricing_summaries,
+            )
             for item in paged["results"]
         ]
 
@@ -720,6 +764,8 @@ class ConnectorCatalogAppView(_ConnectorCatalogBaseView):
                 ),
                 rest_runtime_configured=runtime_flag,
             )
+        if not _add_catalog_available():
+            base_app = _strip_sign_in_offers(base_app)
         detail_pricing = managed_tool_pricing.get_managed_pricing_summary(app["id"])
         effective_app = (
             _overlay_managed_pricing(base_app, {app["id"]: detail_pricing})
