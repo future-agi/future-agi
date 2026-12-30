@@ -143,7 +143,10 @@ from agentcc.services.settings_errors import (
 )
 from tfc.ee_gating import EEFeature, FeatureUnavailable
 from tfc.utils.api_contracts import ExplicitQueryAutoSchema, validated_request
-from tfc.utils.base_viewset import BaseModelViewSetMixinWithUserOrg
+from tfc.utils.base_viewset import (
+    BaseModelViewSetMixinWithUserOrg,
+    for_request_organization,
+)
 from tfc.utils.general_methods import GeneralMethods
 
 logger = structlog.get_logger(__name__)
@@ -263,7 +266,12 @@ class AgentccOrgConfigViewSet(
         return permissions
 
     def get_queryset(self):
-        return super().get_queryset().order_by("-version")
+        # The workspace records where a version was saved, not who can read
+        # it: activation replaces the configuration for the entire org.
+        qs = self.queryset.all().filter(deleted=False)
+        if not self._no_workspace_read_allowed(self.request):
+            return qs.none()
+        return for_request_organization(qs, self.request).order_by("-version")
 
     def _failed(self, event, error, message=SAVE_FAILED, worded=WORDED_ERRORS):
         """The 400 answer to an action that raised ``error``.

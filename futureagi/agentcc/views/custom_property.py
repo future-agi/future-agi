@@ -1,5 +1,6 @@
 import structlog
 from django.db import IntegrityError, transaction
+from django.db.models import Q
 from django.http import Http404
 from rest_framework.decorators import action
 from rest_framework.permissions import SAFE_METHODS, IsAuthenticated
@@ -11,7 +12,11 @@ from agentcc.permissions import GatewaySettingsWritePermissionMixin
 from agentcc.serializers.custom_property import AgentccCustomPropertySchemaSerializer
 from agentcc.services.metadata_validation import validate_metadata
 from agentcc.services.org_config_service import get_or_create_org_config
-from tfc.utils.base_viewset import BaseModelViewSetMixinWithUserOrg
+from tfc.utils.base_viewset import (
+    BaseModelViewSetMixinWithUserOrg,
+    for_request_organization,
+    workspace_q,
+)
 from tfc.utils.general_methods import GeneralMethods
 
 logger = structlog.get_logger(__name__)
@@ -39,7 +44,20 @@ class AgentccCustomPropertySchemaViewSet(
         return permissions
 
     def get_queryset(self):
-        qs = super().get_queryset()
+        # Properties created by the console have no project and belong to
+        # the organization. Switching workspaces must not hide them. Keep
+        # project-owned schemas restricted to their project's workspace.
+        qs = for_request_organization(
+            self.queryset.all().filter(deleted=False), self.request
+        )
+        workspace = getattr(self.request, "workspace", None)
+        if workspace is not None:
+            qs = qs.filter(
+                Q(project__isnull=True)
+                | workspace_q(workspace, "project__workspace", qs.model)
+            )
+        elif not self._no_workspace_read_allowed(self.request):
+            return qs.none()
         project_id = self.request.query_params.get("project_id")
         if project_id:
             qs = qs.filter(project_id=project_id)
