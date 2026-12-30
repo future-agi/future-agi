@@ -81,9 +81,11 @@ class TestValidateVersionForActivation:
         """A version with valid nodes and ports passes without errors."""
         validate_version_for_activation(graph_version)
 
-    def test_empty_version_passes(self, db, graph_version):
-        """A version with no nodes/ports passes (nothing to validate)."""
-        validate_version_for_activation(graph_version)
+    def test_empty_version_is_refused(self, db, graph_version):
+        """A version with no nodes has nothing to run."""
+        with pytest.raises(ValidationError) as exc_info:
+            validate_version_for_activation(graph_version)
+        assert exc_info.value.messages == ["Graph must contain at least one node"]
 
     def test_node_reserved_chars_in_name(self, db, graph_version, node_template):
         """Node with reserved characters in name is caught."""

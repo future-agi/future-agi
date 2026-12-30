@@ -13708,8 +13708,9 @@ export const getAgentPlaygroundGraphsVersionsDeleteUrl = (
 };
 
 /**
- * Cannot delete if this is the only version for the graph.
-Can delete active version - graph will then have no active version.
+ * Cannot delete the only version of a graph, the active version, or a
+version another version links to. Finished runs of the version stay in
+the execution history; unfinished runs are cancelled and removed.
  * @summary Soft-delete a specific version and its content (nodes, ports, edges).
  */
 export const agentPlaygroundGraphsVersionsDelete = async (

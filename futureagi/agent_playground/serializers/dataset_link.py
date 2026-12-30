@@ -64,6 +64,7 @@ class ExecuteRequestSerializer(serializers.Serializer):
     task_queue = serializers.CharField(
         required=False,
         default="tasks_l",
+        help_text="Deprecated and ignored. The server chooses the queue.",
     )
     max_concurrent_nodes = serializers.IntegerField(
         required=False,
