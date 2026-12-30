@@ -233,9 +233,18 @@ function ExperimentDataView() {
       : "";
   const noPin = useEvalMovementRefusal(experimentId, datasetId, eligible);
 
-  const refresh = useCallback(() => {
-    queryClient.invalidateQueries({ queryKey: runResultsKey(datasetId) });
-    queryClient.invalidateQueries({ queryKey: ["experiment", experimentId] });
+  const refresh = useCallback(async () => {
+    const readResults = () =>
+      queryClient.invalidateQueries({ queryKey: runResultsKey(datasetId) });
+    readResults();
+    // A quick evaluator can finish between these two reads: the detail then
+    // says Completed (so nothing polls) while the results were read before
+    // the scores landed. Results read after the detail cannot miss them; one
+    // still scoring is followed by the header (useScoringResultsRefresh).
+    await queryClient.invalidateQueries({
+      queryKey: ["experiment", experimentId],
+    });
+    readResults();
   }, [queryClient, datasetId, experimentId]);
 
   // Column options for the Evaluate drawer's mapping (user columns only).

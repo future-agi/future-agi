@@ -32,6 +32,7 @@ import {
   experimentStatusRefreshInterval,
   isExperimentPending,
 } from "src/api/develop/experiment-status-refresh";
+import { useScoringResultsRefresh } from "src/api/develop/experiment-scoring-refresh";
 import { useDevelopDatasetList } from "src/api/develop/develop-detail";
 import {
   pollIntervalFor,
@@ -221,11 +222,15 @@ const ExperimentRow = () => {
       ? "matrix"
       : "data";
 
-  const { data: experiment } = useExperimentDetail(experimentId, {
+  const detail = useExperimentDetail(experimentId, {
     refetchInterval: (query) =>
       pollIntervalFor(query.state.data?.data?.result?.runs ?? []) ||
       experimentStatusRefreshInterval(query),
   });
+  const { data: experiment } = detail;
+  // The header is on every tab of the experiment, so an evaluation scored on
+  // finished runs reaches whichever tab is open.
+  useScoringResultsRefresh(experimentId, detail);
   const runs = useMemo(() => experiment?.runs ?? [], [experiment]);
   const runIds = runs.map((r) => r.run_id);
   const datasetId = experiment?.dataset_id;

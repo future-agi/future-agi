@@ -225,6 +225,25 @@ const EvaluationDrawerChild = ({
 
   const SavedEvals = data?.evals;
 
+  // An experiment add is refused a name its dataset's own evals use, so the
+  // picker's default name avoids those as well as the experiment's.
+  const { data: datasetEvals } = useEvalsList(
+    module === "experiment" && evalPickerOpen ? id : undefined,
+    { eval_type: "user" },
+    "dataset",
+    undefined,
+    { refetchInterval: false },
+  );
+  const takenEvalNames = useMemo(
+    () =>
+      module === "experiment"
+        ? [...(SavedEvals ?? []), ...(datasetEvals?.evals ?? [])].map(
+            (e) => e.name,
+          )
+        : [],
+    [module, SavedEvals, datasetEvals],
+  );
+
   // When "Edit Eval" is invoked from the data-grid column menu, the column's
   // sourceId is dropped into pendingEditEvalId. Once the saved-evals list
   // loads, locate the matching user eval and route it through the same
@@ -903,6 +922,7 @@ const EvaluationDrawerChild = ({
             : []
         }
         existingEvals={existingEvals}
+        takenEvalNames={takenEvalNames}
         requiredColumnId={requiredColumnIds || ""}
         onEvalAdded={async (evalConfig) => {
           const { handleRun } = actionButtonConfig;

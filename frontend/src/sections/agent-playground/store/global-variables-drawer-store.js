@@ -13,7 +13,13 @@ export const useGlobalVariablesDrawerStore = create(
   devtools(
     (set, get, store) => ({
       open: false,
-      setOpen: (open) => set({ open }),
+      // Dataset row the drawer edits: { id, number, params } with the page
+      // params that load it, or null for the first row.
+      targetRow: null,
+      // Closing keeps the row, so the drawer does not change while it slides
+      // out; the next opening sets it again.
+      setOpen: (open, targetRow = null) =>
+        set(open ? { open, targetRow } : { open }),
       pendingRun: false,
       setPendingRun: (pending) => set({ pendingRun: pending }),
       currentView: VIEW.MANUAL_FORM,
