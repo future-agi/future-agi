@@ -46,6 +46,7 @@ from agentcc.services import (
 from agentcc.services.api_key_scope import scope_api_keys_for_request, workspace_of
 from agentcc.services.auth_bridge import SecretRotationRefused
 from agentcc.services.gateway_client import GatewayClientError, get_gateway_client
+from agentcc.services.ip_allowlist import adds_ip_entries
 from agentcc.services.key_budget_follow import (
     follow_key_budget_after_rename,
     follow_key_budget_on_rotation,
@@ -333,7 +334,13 @@ class AgentccAPIKeyViewSet(
                 else request.user
             )
 
-            if data.get("allowed_ips"):
+            # A key that replaces another one may have the addresses of that key,
+            # or fewer, without the Security Pack: a leaked key must stay
+            # replaceable. Any other address needs the pack.
+            if adds_ip_entries(
+                data.get("allowed_ips"),
+                key_allowed_ips(source_key.metadata) if source_key is not None else [],
+            ):
                 check_ee_feature(EEFeature.IP_ALLOWLIST, org_id=str(org.id))
 
             provision_kwargs = {
@@ -665,12 +672,9 @@ class AgentccAPIKeyViewSet(
             ):
                 return self._gm.forbidden_response(refusal)
 
-            if (
-                org is not None
-                and "allowed_ips" in data
-                and data["allowed_ips"]
-                and list(data["allowed_ips"])
-                != list(key_allowed_ips(api_key.metadata) or [])
+            # Addresses can be taken off without the Security Pack.
+            if org is not None and adds_ip_entries(
+                data.get("allowed_ips"), key_allowed_ips(api_key.metadata)
             ):
                 check_ee_feature(EEFeature.IP_ALLOWLIST, org_id=str(org.id))
 

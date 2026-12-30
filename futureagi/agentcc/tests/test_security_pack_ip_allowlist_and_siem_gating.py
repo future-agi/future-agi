@@ -6,8 +6,11 @@ import uuid
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
+import pytest
 from rest_framework.test import APIRequestFactory, force_authenticate
 
+from agentcc.models import AgentccAPIKey, AgentccOrgConfig
+from agentcc.services.ip_allowlist import adds_ip_entries
 from agentcc.views.api_key import AgentccAPIKeyViewSet
 from agentcc.views.siem import (
     SIEMConnectionTestView,
@@ -32,6 +35,19 @@ class _StubCloudPlanResolver:
 
     def get_upgrade_cta(self, org_id: str, feature_id: str) -> dict | None:
         return {"text": "Add Security Pack", "plan": "business"}
+
+
+@pytest.fixture(autouse=True)
+def _restore_the_deployment(monkeypatch):
+    """Put back what ``_configure_cloud`` changes for the whole process."""
+    for name in (
+        "_license_resolver",
+        "_cloud_plan_resolver",
+        "_deployment_flavor",
+        "_deployment_location",
+        "_configured",
+    ):
+        monkeypatch.setattr(cap_service, name, getattr(cap_service, name))
 
 
 def _configure_cloud(allowed_features: set[str]) -> None:
@@ -85,12 +101,6 @@ class TestCapabilityRegistration:
 
 
 class TestAPIKeyIPAllowlistSecurityPackGate:
-    def teardown_method(self):
-        if hasattr(cap_service, "_reset_for_tests"):
-            cap_service._reset_for_tests()
-        elif hasattr(cap_service, "reset_for_testing"):
-            cap_service.reset_for_testing()
-
     def test_create_with_allowed_ips_denied_402_without_security_pack(self):
         _configure_cloud(set())
         org_id = uuid.uuid4()
@@ -272,12 +282,6 @@ class TestAPIKeyIPAllowlistSecurityPackGate:
 
 
 class TestSIEMExportSecurityPackGate:
-    def teardown_method(self):
-        if hasattr(cap_service, "_reset_for_tests"):
-            cap_service._reset_for_tests()
-        elif hasattr(cap_service, "reset_for_testing"):
-            cap_service.reset_for_testing()
-
     def test_siem_create_denied_402_without_security_pack_and_allowed_with_pack(self):
         org_id = uuid.uuid4()
         rf = APIRequestFactory()
@@ -458,7 +462,6 @@ class TestOrgWideIpAclSecurityPackGating:
     """Org-wide gateway ip_acl must require EEFeature.IP_ALLOWLIST on Cloud."""
 
     def test_require_licence_gates_ip_acl_turn_on_and_edit_but_allows_disable(self):
-        from agentcc.models import AgentccOrgConfig
         from agentcc.services.config_licence import require_licence_to_turn_on
 
         org_id = uuid.uuid4()
@@ -511,7 +514,6 @@ class TestOrgWideIpAclSecurityPackGating:
         require_licence_to_turn_on(cfg_on, cfg_edited)
 
     def test_gateway_update_config_ip_acl_returns_402_without_security_pack(self):
-        from agentcc.models import AgentccOrgConfig
         from agentcc.services.config_licence import require_licence_to_turn_on
         from agentcc.views.gateway import AgentccGatewayViewSet
 
@@ -580,3 +582,246 @@ class TestOrgWideIpAclSecurityPackGating:
         ):
             resp_ok = view(req_ok, pk="default")
         assert resp_ok.status_code == 200
+
+
+OFFICE = "203.0.113.0/24"
+BAD = "198.51.100.7"
+NEW = "192.0.2.0/24"
+
+
+@pytest.mark.parametrize(
+    ("entries", "stored", "adds"),
+    [
+        ([OFFICE, BAD], [OFFICE, BAD], False),
+        ([BAD, OFFICE], [OFFICE, BAD], False),
+        ([OFFICE], [OFFICE, BAD], False),
+        ([], [OFFICE], False),
+        (None, [OFFICE], False),
+        # Other spellings of a saved entry.
+        ([" 198.51.100.7/32 ", "203.0.113.9/24"], [OFFICE, BAD], False),
+        (["2001:DB8:0::/32"], ["2001:db8::/32"], False),
+        ([NEW], [OFFICE], True),
+        ([OFFICE, NEW], [OFFICE], True),
+        ([OFFICE], [], True),
+        ([OFFICE], None, True),
+        # One entry off and one on is still a new entry.
+        ([NEW], [OFFICE, BAD], True),
+        # Neither a wider range nor one inside a saved range is a saved entry.
+        (["203.0.0.0/16"], [OFFICE], True),
+        (["203.0.113.8/32"], [OFFICE], True),
+        (["not-an-ip"], [OFFICE], True),
+    ],
+)
+def test_adds_ip_entries(entries, stored, adds):
+    assert adds_ip_entries(entries, stored) is adds
+
+
+@pytest.fixture
+def cloud_without_the_pack():
+    _configure_cloud(set())
+
+
+@pytest.fixture
+def key_gateway():
+    client = MagicMock()
+    client.create_key.return_value = {
+        "id": "gw-ip-new",
+        "key": "sk-agentcc-replacement-secret",
+        "key_prefix": "sk-agentcc-re",
+    }
+    with patch("agentcc.services.auth_bridge.get_gateway_client", return_value=client):
+        yield client
+
+
+@pytest.mark.integration
+@pytest.mark.api
+@pytest.mark.django_db
+class TestExistingKeyListWithoutTheSecurityPack:
+    """An organization with a list from before, through the real key API."""
+
+    @pytest.fixture
+    def key(self, organization, user, cloud_without_the_pack):
+        return AgentccAPIKey.no_workspace_objects.create(
+            gateway_key_id="gw-ip-old",
+            name="limited",
+            organization=organization,
+            user=user,
+            metadata={"auth_allowed_ips": [OFFICE, BAD]},
+        )
+
+    @staticmethod
+    def _stored(key):
+        key.refresh_from_db()
+        return key.metadata.get("auth_allowed_ips", [])
+
+    def _replace(self, client, key, **settings):
+        return client.post(
+            "/agentcc/api-keys/",
+            {
+                "name": key.name,
+                "rotates_key_id": str(key.id),
+                "revoke_rotated_key": True,
+                **settings,
+            },
+            format="json",
+        )
+
+    @pytest.mark.parametrize("left", [[OFFICE], [BAD], [BAD, OFFICE], []])
+    def test_entries_can_be_removed(self, auth_client, key, key_gateway, left):
+        response = auth_client.patch(
+            f"/agentcc/api-keys/{key.id}/", {"allowed_ips": left}, format="json"
+        )
+
+        assert response.status_code == 200, response.json()
+        assert self._stored(key) == left
+        assert key_gateway.update_key.call_args.kwargs["allowed_ips"] == left
+
+    @pytest.mark.parametrize("asked", [[OFFICE, BAD, NEW], [OFFICE, NEW], [NEW]])
+    def test_a_new_entry_needs_the_pack(self, auth_client, key, key_gateway, asked):
+        response = auth_client.patch(
+            f"/agentcc/api-keys/{key.id}/", {"allowed_ips": asked}, format="json"
+        )
+
+        assert response.status_code == 402, response.json()
+        assert self._stored(key) == [OFFICE, BAD]
+        key_gateway.update_key.assert_not_called()
+
+    @pytest.mark.parametrize(
+        ("settings", "kept"),
+        [
+            ({}, [OFFICE, BAD]),
+            ({"allowed_ips": [OFFICE, BAD]}, [OFFICE, BAD]),
+            ({"allowed_ips": [OFFICE]}, [OFFICE]),
+            ({"allowed_ips": []}, []),
+        ],
+        ids=["copied", "same", "fewer", "none"],
+    )
+    def test_a_leaked_key_can_be_replaced(
+        self, auth_client, key, key_gateway, settings, kept
+    ):
+        response = self._replace(auth_client, key, **settings)
+
+        assert response.status_code == 201, response.json()
+        assert response.json()["result"]["allowed_ips"] == kept
+        assert (
+            key_gateway.create_key.call_args.kwargs.get("allowed_ips") or []
+        ) == kept
+        key.refresh_from_db()
+        assert key.status == AgentccAPIKey.REVOKED
+
+    def test_a_replacement_with_a_new_entry_needs_the_pack(
+        self, auth_client, key, key_gateway
+    ):
+        response = self._replace(auth_client, key, allowed_ips=[OFFICE, NEW])
+
+        assert response.status_code == 402, response.json()
+        key_gateway.create_key.assert_not_called()
+        key.refresh_from_db()
+        assert key.status == AgentccAPIKey.ACTIVE
+
+    def test_a_key_that_replaces_none_needs_the_pack(
+        self, auth_client, key, key_gateway
+    ):
+        # The same list as another key of the organization does not help.
+        response = auth_client.post(
+            "/agentcc/api-keys/",
+            {"name": "brand-new", "allowed_ips": [OFFICE]},
+            format="json",
+        )
+
+        assert response.status_code == 402, response.json()
+        key_gateway.create_key.assert_not_called()
+
+
+@pytest.mark.integration
+@pytest.mark.api
+@pytest.mark.django_db
+class TestExistingOrgListWithoutTheSecurityPack:
+    """The organization-wide list, through every route that makes one active."""
+
+    SAVED = {"enabled": True, "allow": [OFFICE, BAD], "deny": [NEW]}
+
+    @pytest.fixture(autouse=True)
+    def _saved(self, organization, cloud_without_the_pack):
+        AgentccOrgConfig.no_workspace_objects.create(
+            organization=organization, version=1, is_active=True, ip_acl=self.SAVED
+        )
+        with (
+            patch("agentcc.services.config_push.push_org_config", return_value=True),
+            patch("agentcc.views.gateway.push_org_config", return_value=True),
+        ):
+            yield
+
+    @staticmethod
+    def _active(organization):
+        return AgentccOrgConfig.no_workspace_objects.get(
+            organization=organization, is_active=True, deleted=False
+        )
+
+    @pytest.fixture(params=["save", "update-config", "activate"])
+    def put(self, request, auth_client, organization):
+        def put(ip_acl):
+            if request.param == "save":
+                return auth_client.post(
+                    "/agentcc/org-configs/", {"ip_acl": ip_acl}, format="json"
+                )
+            if request.param == "update-config":
+                return auth_client.post(
+                    "/agentcc/gateways/default/update-config/",
+                    {"ip_acl": ip_acl},
+                    format="json",
+                )
+            older = AgentccOrgConfig.no_workspace_objects.create(
+                organization=organization, version=2, is_active=False, ip_acl=ip_acl
+            )
+            return auth_client.post(
+                f"/agentcc/org-configs/{older.id}/activate/", {}, format="json"
+            )
+
+        return put
+
+    @pytest.mark.parametrize(
+        "change",
+        [
+            {"allow": [OFFICE]},
+            {"deny": []},
+            {"allow": [BAD, OFFICE]},
+            {"enabled": False},
+        ],
+        ids=["allow-entry-off", "deny-entry-off", "reordered", "list-off"],
+    )
+    def test_the_list_can_shrink(self, put, organization, change):
+        wanted = {**self.SAVED, **change}
+
+        response = put(wanted)
+
+        assert response.status_code == 200, response.json()
+        assert self._active(organization).ip_acl == wanted
+
+    @pytest.mark.parametrize(
+        "change",
+        [
+            {"allow": [OFFICE, BAD, "192.0.2.9"]},
+            {"allow": ["192.0.2.9"]},
+            {"deny": [NEW, "192.0.2.9"]},
+            # From one list to the other is a new entry there.
+            {"allow": [OFFICE, NEW], "deny": []},
+        ],
+        ids=["allow-added", "allow-swapped", "deny-added", "moved"],
+    )
+    def test_a_new_entry_needs_the_pack(self, put, organization, change):
+        response = put({**self.SAVED, **change})
+
+        assert response.status_code == 402, response.json()
+        assert self._active(organization).ip_acl == self.SAVED
+
+    def test_turning_the_saved_list_on_needs_the_pack(self, put, organization):
+        off = {**self.SAVED, "enabled": False}
+        AgentccOrgConfig.no_workspace_objects.filter(organization=organization).update(
+            ip_acl=off
+        )
+
+        response = put(self.SAVED)
+
+        assert response.status_code == 402, response.json()
+        assert self._active(organization).ip_acl == off
