@@ -528,7 +528,7 @@ describe("PromptNodePopper", () => {
     expect(onClose).toHaveBeenCalled();
   });
 
-  it("keeps saved prompt selection on the version-fetch path", async () => {
+  it("copies the saved prompt's version into the node without linking to it", async () => {
     const onClose = vi.fn();
     const onNodeSelect = vi.fn();
     useGetPromptTemplatesInfinite.mockReturnValue(
@@ -552,8 +552,8 @@ describe("PromptNodePopper", () => {
       "node-template-llm-prompt",
       expect.objectContaining({
         name: savedPrompt.name,
-        prompt_template_id: savedPrompt.id,
-        prompt_version_id: promptVersion.id,
+        prompt_template_id: null,
+        prompt_version_id: null,
         modelConfig: expect.objectContaining({ model: "gpt-4o" }),
       }),
     );
