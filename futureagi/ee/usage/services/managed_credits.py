@@ -47,7 +47,7 @@ from django.utils import timezone
 from accounts.models.organization import Organization
 from accounts.models.user import User
 from ee.usage.models.managed_credits import ManagedCreditAccount, ManagedCreditEntry
-from ee.usage.services import funding, money_freeze
+from ee.usage.services import funding, money_freeze, month_settlement
 from ee.usage.services.auto_topup import (  # re-exported: BL-STRIPE's interface
     claim_auto_topup as claim_auto_topup,
 )
@@ -944,6 +944,18 @@ def expire_promotional_credits_for_org(
 ) -> dict[str, Any]:
     """Expire unspent portions of expired promotional wallet grants for ``org``.
 
+    A grant is held, not expired, until usage from before its ``expires_at`` is
+    settled (``month_settlement``). Platform usage reaches the ledger only when
+    its month is closed, so before that the balance still includes what the
+    customer has used. A $50 grant that ends on 15 January with $40 used by then
+    stays at $50 until January is closed; the close takes $40 and the sweep then
+    expires $10.
+
+    The boundary is the calendar month, because the close debits whole months.
+    Until it is settled the grant stays spendable, also by gateway requests and
+    by platform usage from later in that month: the wallet has one promotional
+    balance and neither the close nor the gateway can tell the days apart.
+
     Computes each grant's unspent balance via ``funding.promotional_remaining``
     (earliest expiry first, non-expiring grants last) under the org's
     ``ManagedCreditAccount`` row lock, then writes one idempotent ``expiry``
@@ -954,12 +966,11 @@ def expire_promotional_credits_for_org(
     Never expires more than the remaining promotional bucket balance so expiry
     can never create wallet debt.
     """
-    now = as_of or timezone.now()
-    if now.tzinfo is None:
-        now = now.replace(tzinfo=UTC)
+    now = _expiry_moment(as_of, dry_run=dry_run)
 
     expired_items: list[dict[str, Any]] = []
     expired_micros = 0
+    held_items: list[dict[str, Any]] = []
 
     with transaction.atomic():
         if dry_run:
@@ -977,6 +988,7 @@ def expire_promotional_credits_for_org(
                 "expired_grants": 0,
                 "expired_micros": 0,
                 "grants": [],
+                "held": [],
             }
 
         grants = list(
@@ -995,6 +1007,7 @@ def expire_promotional_credits_for_org(
                 "expired_grants": 0,
                 "expired_micros": 0,
                 "grants": [],
+                "held": [],
             }
 
         far = datetime.max.replace(tzinfo=UTC)
@@ -1020,6 +1033,18 @@ def expire_promotional_credits_for_org(
             idem_key = f"expiry:{grant_id}"
             full_key = _caller_key(Kind.EXPIRY, org, idem_key)
             if _existing(full_key, org, Kind.EXPIRY) is not None:
+                continue
+            # Asked under the account lock, which the close takes for its debits.
+            held_for = month_settlement.unsettled_reason(org.pk, expires_at, now=now)
+            if held_for is not None:
+                held_items.append(
+                    {
+                        "grant_id": str(grant_id),
+                        "amount_micros": to_expire,
+                        "expires_at": expires_at.isoformat(),
+                        "reason": held_for,
+                    }
+                )
                 continue
             if dry_run:
                 expired_items.append(
@@ -1058,7 +1083,20 @@ def expire_promotional_credits_for_org(
         "expired_grants": len(expired_items),
         "expired_micros": expired_micros,
         "grants": expired_items,
+        "held": held_items,
     }
+
+
+def _expiry_moment(as_of: datetime | None, *, dry_run: bool) -> datetime:
+    """``as_of`` in UTC. Only a dry run may look ahead: a live one would remove
+    credit before the usage it pays for is settled."""
+    actual = timezone.now()
+    now = as_of or actual
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=UTC)
+    if now > actual and not dry_run:
+        raise ManagedCreditError("credit cannot be expired as of a future moment")
+    return now
 
 
 def expire_promotional_credits(
@@ -1071,11 +1109,10 @@ def expire_promotional_credits(
 
     Idempotent: a second call after expiry produces zero new entries and
     expires 0 micros. Pass ``dry_run=True`` to preview balances that would
-    expire without writing to the ledger.
+    expire without writing to the ledger. ``held_grants`` counts expired grants
+    that still wait for their month to be settled.
     """
-    now = as_of or timezone.now()
-    if now.tzinfo is None:
-        now = now.replace(tzinfo=UTC)
+    now = _expiry_moment(as_of, dry_run=dry_run)
 
     expired_org_ids = (
         ManagedCreditEntry.objects.filter(
@@ -1099,6 +1136,7 @@ def expire_promotional_credits(
     orgs_with_expiry = 0
     expired_grants = 0
     expired_micros = 0
+    held_grants = 0
     errors = 0
     details: list[dict[str, Any]] = []
 
@@ -1123,6 +1161,8 @@ def expire_promotional_credits(
             orgs_with_expiry += 1
             expired_grants += org_result["expired_grants"]
             expired_micros += org_result["expired_micros"]
+        held_grants += len(org_result["held"])
+        if org_result["grants"] or org_result["held"]:
             details.append(org_result)
 
     return {
@@ -1132,6 +1172,7 @@ def expire_promotional_credits(
         "orgs_with_expiry": orgs_with_expiry,
         "expired_grants": expired_grants,
         "expired_micros": expired_micros,
+        "held_grants": held_grants,
         "errors": errors,
         "details": details,
     }

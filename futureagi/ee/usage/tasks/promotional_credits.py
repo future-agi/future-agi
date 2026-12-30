@@ -45,6 +45,7 @@ def run_promotional_credit_expiry(
         orgs_with_expiry=result["orgs_with_expiry"],
         expired_grants=result["expired_grants"],
         expired_micros=result["expired_micros"],
+        held_grants=result.get("held_grants", 0),
         errors=result["errors"],
     )
     return result

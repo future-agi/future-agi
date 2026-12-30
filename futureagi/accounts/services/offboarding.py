@@ -557,13 +557,19 @@ def hard_erase_organization(
     """Fail-closed hard erasure of an organization and its scoped credentials.
 
     Before deleting any rows, verifies that no non-ended Stripe subscriptions
-    exist for the organization's live or test Stripe customer IDs (or cancels
-    and verifies them when ``cancel_stripe_subscriptions=True``). Refuses
+    exist for the organization's live or test Stripe customer IDs. Refuses
     fail-closed if Stripe cannot be queried unless ``skip_stripe_check=True``.
+
+    With ``cancel_stripe_subscriptions=True`` they are cancelled as the last step
+    before the commit, when the preflight, the deletes and the deferred
+    constraints have all passed. A refused erase cancels nothing. A caller with
+    its own outer transaction and further steps does the check and the cancel
+    itself (see the ``hard_erase_organization`` command).
     """
     from django.db import DEFAULT_DB_ALIAS
 
     from accounts.models.service_grant import ServiceGrant
+    from accounts.services.gateway_content import require_commit_possible
     from accounts.services.hard_erase import (
         HardEraseRefused,
         _delete_without_recheck,
@@ -571,7 +577,8 @@ def hard_erase_organization(
         locked_preflight,
     )
     from accounts.services.hard_erase_stripe import (
-        ensure_no_active_stripe_subscriptions,
+        cancel_checked_subscriptions,
+        check_stripe_before_erase,
         is_stripe_checked,
         stripe_check_completed,
     )
@@ -590,11 +597,12 @@ def hard_erase_organization(
             "Hard erase refused: target organization must be persisted"
         )
 
+    stripe_check = None
     if not is_stripe_checked(organization.pk):
-        ensure_no_active_stripe_subscriptions(
+        stripe_check = check_stripe_before_erase(
             [organization.pk],
             using=using,
-            cancel_stripe_subscriptions=cancel_stripe_subscriptions,
+            will_cancel=cancel_stripe_subscriptions,
             skip_stripe_check=skip_stripe_check,
         )
 
@@ -610,5 +618,8 @@ def hard_erase_organization(
                     [organization], using=using, origin=organization
                 ) as collector:
                     deleted_count, deleted_map = _delete_without_recheck(collector)
-                    organization.pk = None
+            if stripe_check is not None and cancel_stripe_subscriptions:
+                require_commit_possible()
+                cancel_checked_subscriptions(stripe_check)
+    organization.pk = None
     return deleted_count, deleted_map

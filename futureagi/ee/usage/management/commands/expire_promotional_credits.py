@@ -47,7 +47,8 @@ class Command(BaseCommand):
             "--as-of",
             default="",
             metavar="ISO8601",
-            help="Evaluate expiry against this UTC timestamp instead of now.",
+            help="Evaluate expiry against this UTC timestamp instead of now. "
+            "A future one needs --dry-run.",
         )
         parser.add_argument(
             "--json",
@@ -69,11 +70,14 @@ class Command(BaseCommand):
 
         as_of = _parse_as_of(options["as_of"]) if options["as_of"] else None
 
-        result = managed_credits.expire_promotional_credits(
-            as_of=as_of,
-            dry_run=dry_run,
-            organization_id=org_id,
-        )
+        try:
+            result = managed_credits.expire_promotional_credits(
+                as_of=as_of,
+                dry_run=dry_run,
+                organization_id=org_id,
+            )
+        except managed_credits.ManagedCreditError as exc:
+            raise CommandError(str(exc)) from exc
 
         if options["as_json"]:
             self.stdout.write(json.dumps(result, sort_keys=True))
@@ -86,6 +90,7 @@ class Command(BaseCommand):
             f"orgs_with_expiry={result['orgs_with_expiry']} "
             f"expired_grants={result['expired_grants']} "
             f"expired_usd=${total_usd:.6f} "
+            f"held_grants={result['held_grants']} "
             f"errors={result['errors']}"
         )
         for org_detail in result["details"]:
@@ -96,4 +101,13 @@ class Command(BaseCommand):
                     f"grant={grant_item['grant_id']} "
                     f"amount_usd=${grant_usd:.6f} "
                     f"expires_at={grant_item['expires_at']}"
+                )
+            for grant_item in org_detail["held"]:
+                grant_usd = Decimal(grant_item["amount_micros"]) / _MICROS_PER_USD
+                self.stdout.write(
+                    f"  {prefix}held org={org_detail['org_id']} "
+                    f"grant={grant_item['grant_id']} "
+                    f"amount_usd=${grant_usd:.6f} "
+                    f"expires_at={grant_item['expires_at']} "
+                    f"reason={grant_item['reason']}"
                 )

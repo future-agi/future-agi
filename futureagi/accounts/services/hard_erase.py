@@ -296,7 +296,7 @@ def locked_preflight(roots, *, using, origin=None):
         scope.update(root_org_ids)
         if root_org_ids:
             from accounts.services.hard_erase_stripe import (
-                ensure_no_active_stripe_subscriptions,
+                check_stripe_before_erase,
                 is_stripe_checked,
             )
 
@@ -304,7 +304,7 @@ def locked_preflight(roots, *, using, origin=None):
                 org_id for org_id in root_org_ids if not is_stripe_checked(org_id)
             ]
             if unchecked_orgs:
-                ensure_no_active_stripe_subscriptions(unchecked_orgs, using=using)
+                check_stripe_before_erase(unchecked_orgs, using=using)
         initial, initial_roots = _collect_groups(groups, using, origin)
         keys = closure_keys(initial, initial_roots)
         with lifecycle_lock(using, keys=keys):
