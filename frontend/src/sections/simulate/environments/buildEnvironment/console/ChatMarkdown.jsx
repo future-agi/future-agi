@@ -10,6 +10,7 @@ import {
   safeUrlTransform,
 } from "src/utils/safe-markdown";
 import { isBasicHtmlTag } from "./basicHtml";
+import { normalizeInlineLatex } from "./normalizeInlineLatex";
 
 const MONO = "ui-monospace, Menlo, monospace";
 
@@ -44,7 +45,7 @@ export default function ChatMarkdown({ text, dim, small, sx, basicHtml }) {
         components={safeMarkdownComponents}
         urlTransform={safeUrlTransform}
       >
-        {text || ""}
+        {normalizeInlineLatex(text || "")}
       </ReactMarkdown>
     ),
     [text, basicHtml],

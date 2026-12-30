@@ -153,8 +153,11 @@ describe("EpochsPage", () => {
         screen.getByRole("button", { name: "Verify a change" }),
       ).toBeDisabled();
       expect(
-        screen.getAllByLabelText("You don't have permission to start runs."),
-      ).toHaveLength(2);
+        screen.getByLabelText("You don't have permission to start epochs."),
+      ).toBeInTheDocument();
+      expect(
+        screen.getByLabelText("You don't have permission to verify changes."),
+      ).toBeInTheDocument();
       expect(rowIds()).toEqual(["fix-b2", "fix-b1", "fix-r1"]);
     },
   );
@@ -415,5 +418,30 @@ describe("EpochsPage", () => {
     expect(screen.getByTestId("epoch-queue-position-fix-q1")).toHaveTextContent(
       "· #2",
     );
+  });
+
+  it("locks both Verify a change and New epoch with ViewerLock for Viewers", async () => {
+    const user = userEvent.setup();
+    show("Viewer");
+
+    const verifyButton = screen.getByRole("button", {
+      name: "Verify a change",
+    });
+    const newEpochButton = screen.getByRole("button", { name: "New epoch" });
+    expect(verifyButton).toBeDisabled();
+    expect(newEpochButton).toBeDisabled();
+
+    await user.hover(verifyButton.parentElement!);
+    expect(
+      await screen.findByText("You don't have permission to verify changes."),
+    ).toBeInTheDocument();
+
+    await user.hover(newEpochButton.parentElement!);
+    expect(
+      await screen.findByText("You don't have permission to start epochs."),
+    ).toBeInTheDocument();
+
+    expect(screen.queryByText("Verify change drawer")).toBeNull();
+    expect(screen.queryByText("New epoch drawer")).toBeNull();
   });
 });

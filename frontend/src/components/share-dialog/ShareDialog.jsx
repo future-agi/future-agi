@@ -131,6 +131,13 @@ const isGrant = (entry) =>
   Boolean(entry.email.trim());
 const normalizedEmail = (email) => email.trim().toLowerCase();
 
+const linkPlaceholderText = ({ permissionDenied, generating, verifying }) => {
+  if (permissionDenied) return "Share link not available";
+  if (generating) return "Generating share link...";
+  if (verifying) return "Checking share link...";
+  return "Share link not available";
+};
+
 /* ── ShareDialog ──────────────────────────────── */
 
 const TracerShareDialog = ({
@@ -471,13 +478,9 @@ const TracerShareDialog = ({
             />
             {loading || !shareUrl ? (
               <Typography
-                sx={{ flex: 1, fontSize: 11, color: "text.disabled" }}
+                sx={{ flex: 1, typography: "s3", color: "text.disabled" }}
               >
-                {link.generating
-                  ? "Generating share link..."
-                  : link.verifying
-                    ? "Checking share link..."
-                    : "Share link not available"}
+                {linkPlaceholderText(link)}
               </Typography>
             ) : (
               // The link names its share token, so replay records it as a
@@ -529,11 +532,20 @@ const TracerShareDialog = ({
               direction="row"
               alignItems="center"
               spacing={1}
-              role="status"
+              role={notice.severity === "error" ? "alert" : "status"}
               aria-live="polite"
               sx={{ mt: -1, mb: 2 }}
             >
-              <Typography sx={{ flex: 1, fontSize: 11, color: "warning.dark" }}>
+              <Typography
+                sx={{
+                  flex: 1,
+                  typography: "s3",
+                  color:
+                    notice.severity === "error"
+                      ? "status.danger.fg"
+                      : "warning.dark",
+                }}
+              >
                 {notice.message}
               </Typography>
               {notice.action && (

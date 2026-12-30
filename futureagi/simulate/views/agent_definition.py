@@ -70,6 +70,7 @@ from simulate.services.agent_overview import (
     hydrate_agent_rows,
     observability_on,
     observe_project_detail,
+    order_agent_queryset,
     public_benchmark_placeholder_ids,
     recent_agent_runs,
     version_list_context,
@@ -528,11 +529,15 @@ class AgentDefinitionView(APIView):
                         default=models.Value(1),
                         output_field=models.IntegerField(),
                     )
-                ).order_by("_pin_order", "-updated_at", "-created_at", "-id")
-            else:
-                agents = agents.order_by("-updated_at", "-created_at", "-id")
+                )
+            agents = order_agent_queryset(
+                agents,
+                validated.get("ordering"),
+                workspace=workspace,
+                first=("_pin_order",) if required_agent_id else (),
+            )
 
-            # The order is total (the last use, then creation, then id), so two
+            # The order is total (it ends in the last use, creation, then id), so two
             # requests at the same moment never repeat or drop a row. Paging is
             # by page number because clients ask for a page by number (the
             # agents grid sends ?page=N); an agent used between two page

@@ -4,6 +4,7 @@ import {
   upstreamUpdateFromApi,
 } from "src/api/harness/publicBenchmarks.adapters";
 import { environmentName, HARNESS_STAGE, terminalStages } from "./harnessJob";
+import { runStateFor } from "./runLifecycle";
 import {
   AWAITING_APPROVAL_STAGE,
   AWAITING_USER_INPUT_STAGE,
@@ -273,12 +274,26 @@ const sent = (obj, key) =>
   obj && Object.hasOwn(obj, key) ? obj[key] : NOT_PROVIDED;
 
 // The last run's pass rate as its run page and the Runs list read it
-// (`graded_pass_rate`), not the receipt-based `pass_rate`.
-const lastRunOf = (run) => {
+// (`graded_pass_rate`), not the receipt-based `pass_rate`, along with its
+// lifecycle status (`status`, `runState`) and the newest completed run's rate
+// so a stopping/cancelled/running run never wipes completed history to a dash.
+const lastRunOf = (run, lastCompletedRun = null) => {
   if (!run) return null;
+  const runState =
+    runStateFor(run.status, run.stop, null, run.status_reason) ?? null;
+  const lastCompleted =
+    lastCompletedRun && lastCompletedRun.graded_pass_rate != null
+      ? {
+          rate: lastCompletedRun.graded_pass_rate,
+          ordinal: lastCompletedRun.run_number ?? null,
+        }
+      : null;
   return {
     rate: run.graded_pass_rate ?? null,
     ordinal: run.run_number ?? null,
+    status: run.status ?? null,
+    runState,
+    lastCompleted,
   };
 };
 
@@ -336,7 +351,7 @@ export function harnessEnvToRow(item) {
     lastRun:
       sent(item, "last_run") === NOT_PROVIDED
         ? NOT_PROVIDED
-        : lastRunOf(item.last_run),
+        : lastRunOf(item.last_run, item.last_completed_run),
     benchmarkRelease: benchmarkReleaseFromApi(item?.benchmark_release),
     upstreamUpdate: upstreamUpdateFromApi(item?.upstream_update),
   };

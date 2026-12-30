@@ -1,12 +1,12 @@
-const errorStatus = (error) =>
+export const errorStatus = (error) =>
   error?.statusCode ?? error?.response?.status ?? error?.status;
+
+// The person's role is refused: asking again gives the same answer.
+export const isPermissionError = (error) => errorStatus(error) === 403;
 
 // The server refused a create because the resource already has an active
 // link (e.g. a duplicate of a create whose response was lost).
 export const isActiveLinkConflict = (error) => errorStatus(error) === 409;
-
-// The person's role is refused: asking again gives the same answer.
-export const isAccessRefusal = (error) => errorStatus(error) === 403;
 
 export const NEEDS_EDIT_ACCESS =
   "Sharing needs edit access to this workspace. Ask a workspace admin for Member access.";

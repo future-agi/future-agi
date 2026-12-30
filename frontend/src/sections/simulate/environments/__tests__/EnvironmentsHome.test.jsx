@@ -13,6 +13,7 @@ import CssBaseline from "@mui/material/CssBaseline";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { AuthContext } from "src/auth/context/jwt/auth-context";
 import { palette } from "src/theme/palette";
+import { WORKSPACE_COPY } from "../workspace/workspace.constants";
 import {
   resetEnvironmentsStore,
   useEnvironmentsStore,
@@ -435,5 +436,30 @@ describe("EnvironmentsHome", () => {
       "aria-selected",
       "true",
     );
+  });
+
+  it("locks Build environment and blocks opening the build drawer for Viewers", async () => {
+    const user = userEvent.setup();
+    renderHome(
+      "/dashboard/simulate/environments?tab=my-environments",
+      "Viewer",
+    );
+
+    const buildButton = await screen.findByRole("button", {
+      name: "Build environment",
+    });
+    expect(buildButton).toBeDisabled();
+    await user.hover(buildButton.parentElement);
+    expect(
+      await screen.findByText(WORKSPACE_COPY.viewer.create),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Connect your agent")).toBeNull();
+  });
+
+  it("does not open the build drawer via ?tab=build for Viewers", async () => {
+    renderHome("/dashboard/simulate/environments?tab=build", "Viewer");
+
+    await screen.findByText("Billing Chat Agent");
+    expect(screen.queryByText("Connect your agent")).toBeNull();
   });
 });

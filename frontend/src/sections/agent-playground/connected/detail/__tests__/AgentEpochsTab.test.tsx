@@ -247,7 +247,7 @@ describe("AgentEpochsTab", () => {
       renderTab(undefined, role);
       expect(screen.getByTestId("agent-epochs-new-button")).toBeDisabled();
       expect(
-        screen.getByLabelText("You don't have permission to start runs."),
+        screen.getByLabelText("You don't have permission to start epochs."),
       ).toBeInTheDocument();
     },
   );
@@ -400,5 +400,26 @@ describe("AgentEpochsTab", () => {
     ).toBeInTheDocument();
     expect(screen.queryByRole("table")).toBeNull();
     expect(container.querySelectorAll(".MuiSkeleton-root")).toHaveLength(0);
+  });
+
+  it("locks New epoch with ViewerLock for Viewers in both list and empty states", async () => {
+    const user = userEvent.setup();
+    const { unmount } = renderTab(undefined, "Viewer");
+
+    const listBtn = screen.getByTestId("agent-epochs-new-button");
+    expect(listBtn).toBeDisabled();
+    await user.hover(listBtn.parentElement!);
+    expect(
+      await screen.findByText("You don't have permission to start epochs."),
+    ).toBeInTheDocument();
+    expect(screen.queryByTestId("mock-new-epoch-drawer")).toBeNull();
+    unmount();
+
+    served = [];
+    menu = [];
+    renderTab(undefined, "Viewer");
+    const emptyBtn = screen.getByTestId("agent-epochs-new-button");
+    expect(emptyBtn).toBeDisabled();
+    expect(screen.queryByTestId("mock-new-epoch-drawer")).toBeNull();
   });
 });

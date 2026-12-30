@@ -231,6 +231,7 @@ def test_template_stream_query_budget_and_forced_org_revocation(
         with django_assert_num_queries(1):
             async_to_sync(consumer.handle_subscribe)({"uuid": target})
         consumer.send_json.reset_mock()
+        consumer._membership.cache_org_2fa(True)
         with django_assert_num_queries(16):
             async_to_sync(stream)()
         assert consumer.send_json.await_count == 1000

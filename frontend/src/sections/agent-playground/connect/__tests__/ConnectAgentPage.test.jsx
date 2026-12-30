@@ -26,6 +26,7 @@ import {
   LIVE_FRAMEWORK_IDS,
   PAGE_CATALOG_ITEMS,
 } from "../connectSources";
+import useSimulationAccess from "src/sections/simulate/environments/hooks/useSimulationAccess";
 
 const mockNavigate = vi.fn();
 const mockAvailability = vi.fn();
@@ -128,6 +129,11 @@ const row = (name) => screen.getByRole("button", { name: `Connect ${name}` });
 describe("ConnectAgentPage", () => {
   beforeEach(() => {
     auth.role = "Member";
+    vi.mocked(useSimulationAccess).mockReturnValue({
+      canCreate: true,
+      canEdit: true,
+      canRun: true,
+    });
     mockNavigate.mockReset();
     mockStartScan.mockReset();
     mockStartInstall.mockReset();
@@ -565,9 +571,18 @@ describe("ConnectAgentPage", () => {
     },
   );
 
-  it("lets a viewer toggle and copy snippets and gates GitHub install when clicking a live framework", async () => {
+  it("shows a viewer banner, disables connect/upload actions, and still lets a viewer toggle and copy snippets", async () => {
     auth.role = "Viewer";
+    vi.mocked(useSimulationAccess).mockReturnValue({
+      canCreate: false,
+      canEdit: false,
+      canRun: false,
+    });
     renderPage();
+
+    expect(
+      screen.getByTestId("connect-agent-viewer-banner"),
+    ).toHaveTextContent(/view-only access/i);
 
     fireEvent.click(screen.getByRole("button", { name: "Python SDK" }));
     expect(screen.getByText(/from fi import Client/)).toBeInTheDocument();
@@ -578,13 +593,17 @@ describe("ConnectAgentPage", () => {
       await screen.findByRole("button", { name: "Copied" }),
     ).toBeInTheDocument();
 
-    fireEvent.click(row("CrewAI"));
-    expect(new URLSearchParams(window.location.search).get("source")).toBe(
-      "github",
-    );
+    expect(row("GitHub")).toBeDisabled();
+    expect(row("CrewAI")).toBeDisabled();
     expect(
-      screen.getByRole("button", { name: "Install GitHub App" }),
+      screen.getByRole("button", { name: "Browse folder" }),
     ).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Choose a ZIP" })).toBeDisabled();
+
+    fireEvent.click(row("CrewAI"));
+    expect(
+      new URLSearchParams(window.location.search).get("source"),
+    ).toBeNull();
   });
 
   it.each(["fw-langgraph", "fw-mastra"])(
@@ -882,10 +901,24 @@ describe("ConnectAgentPage", () => {
     open.mockRestore();
   });
 
-  it("won't let a viewer install the GitHub App", async () => {
+  it("won't let a viewer connect GitHub or install the GitHub App even on direct ?source=github deep link", async () => {
     auth.role = "Viewer";
-    renderPage();
-    fireEvent.click(row("GitHub"));
+    vi.mocked(useSimulationAccess).mockReturnValue({
+      canCreate: false,
+      canEdit: false,
+      canRun: false,
+    });
+    renderPage("/dashboard/agents/connect?source=github");
+
+    expect(
+      screen.getByTestId("connect-agent-viewer-banner"),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("radio", { name: /Connect GitHub/ }),
+    ).toBeDisabled();
+    expect(
+      screen.getByRole("radio", { name: /Paste a repo link/ }),
+    ).toBeDisabled();
 
     const install = screen.getByRole("button", { name: "Install GitHub App" });
     expect(install).toBeDisabled();
@@ -893,6 +926,7 @@ describe("ConnectAgentPage", () => {
     expect(
       await screen.findByText("You don't have permission to connect GitHub."),
     ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^Continue/ })).toBeDisabled();
     expect(mockNavigate).not.toHaveBeenCalled();
   });
 

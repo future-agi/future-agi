@@ -422,6 +422,8 @@ class HostedHarnessScenario(BaseModel):
     draft_sources: list[Any]
     draft_must_pass: bool
     draft_negative_controls: list[dict[str, Any]]
+    draft_behavioural_change: bool
+    draft_sources_changed: bool
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     job = models.ForeignKey(

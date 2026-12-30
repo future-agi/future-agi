@@ -464,6 +464,8 @@ describe("ShareDialog retry (R2, R3)", () => {
     );
     view.rerender(dialog());
     expect(screen.getByText(/needs edit access/i)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+    expect(screen.queryByText(/Generating share link/)).toBeNull();
 
     mocks.useGetSharedLinks.mockReturnValue(
       linksState({
@@ -488,6 +490,42 @@ describe("ShareDialog retry (R2, R3)", () => {
       screen.getByText(/Couldn't load the share link/),
     ).toBeInTheDocument();
     expect(screen.queryByText(/Network Error/)).not.toBeInTheDocument();
+  });
+
+  it("HTTP 403 on create stops showing Generating share link, shows permission error, and hides Retry", async () => {
+    mocks.useGetSharedLinks.mockReturnValue(linksState({ data: [] }));
+    emptyRead();
+    const view = render(
+      dialog({ resourceType: "call_execution", resourceId: "call-403" }),
+    );
+    await waitFor(() => expect(createMutate).toHaveBeenCalledTimes(1));
+
+    mocks.useCreateSharedLink.mockReturnValue(
+      createState({
+        isError: true,
+        error: { statusCode: 403, message: "Forbidden" },
+        variables: {
+          resource_type: "call_execution",
+          resource_id: "call-403",
+          access_type: "restricted",
+        },
+      }),
+    );
+    view.rerender(
+      dialog({ resourceType: "call_execution", resourceId: "call-403" }),
+    );
+
+    expect(screen.queryByText("Generating share link...")).toBeNull();
+    expect(screen.getByText("Share link not available")).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "Sharing needs edit access to this workspace. Ask a workspace admin for Member access.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Recheck" })).toBeNull();
+    expect(copyButton()).toBeDisabled();
+    expect(createMutate).toHaveBeenCalledTimes(1);
   });
 
   it("AC09: retry works from the keyboard and disabled access options ignore Enter/Space", async () => {

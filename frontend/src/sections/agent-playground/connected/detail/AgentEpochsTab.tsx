@@ -31,7 +31,6 @@ import {
 } from "src/sections/simulate/environments/workspace/improvements/fixRunView";
 import ViewerLock from "src/sections/simulate/environments/components/ViewerLock";
 import useSimulationAccess from "src/sections/simulate/environments/hooks/useSimulationAccess";
-import { WORKSPACE_COPY } from "src/sections/simulate/environments/workspace/workspace.constants";
 import { useAuthContext } from "src/auth/hooks";
 
 import {
@@ -45,6 +44,7 @@ const COPY = {
   search: "Search by environment",
   allEnvironments: "All environments",
   newEpoch: "New epoch",
+  viewerNewEpoch: "You don't have permission to start epochs.",
   emptyTitle: "No epochs for this agent yet",
   emptyFiltered: "Nothing matches.",
   failedTitle: "Couldn't load epochs",
@@ -86,6 +86,10 @@ function useLastEnvironments(
 /** Epochs: every epoch for this agent across its environments, newest first. */
 export default function AgentEpochsTab() {
   const { agentId, agent } = useAgentRoute();
+  const { role } = useAuthContext() as { role?: string };
+  const { canEdit, canRun } = useSimulationAccess();
+  // Off for a role known to read only; a role not known yet holds nothing back.
+  const cannotStart = Boolean(role) && !(canEdit && canRun);
   const [params, setParams] = useSearchParams();
   const location = useLocation();
 
@@ -181,19 +185,18 @@ export default function AgentEpochsTab() {
       ? environments
       : [...environments, { id: envId, name: "Selected environment" }];
 
-  const { role } = useAuthContext() as { role?: string };
-  const { canRun } = useSimulationAccess();
-  // Off for a role known to read only; a role not known yet holds nothing back.
-  const cannotRun = Boolean(role) && !canRun;
   const newEpochButton = (
-    <ViewerLock locked={cannotRun} title={WORKSPACE_COPY.viewer.run}>
+    <ViewerLock locked={cannotStart} title={COPY.viewerNewEpoch}>
       <Button
         size="small"
         variant="contained"
         color="primary"
-        disabled={!presetAgent || cannotRun}
+        disabled={!presetAgent || cannotStart}
         startIcon={<Iconify icon="solar:add-linear" width={14} />}
-        onClick={() => setCreating(true)}
+        onClick={() => {
+          if (cannotStart) return;
+          setCreating(true);
+        }}
         data-testid="agent-epochs-new-button"
       >
         {COPY.newEpoch}
@@ -349,7 +352,7 @@ export default function AgentEpochsTab() {
           )}
         </>
       )}
-      {creating && presetAgent && (
+      {creating && !cannotStart && presetAgent && (
         <NewEpochDrawer
           open
           agent={presetAgent}

@@ -44442,6 +44442,105 @@ export const HarnessRunSummaryApiKind = {
   simulate: "simulate",
 } as const;
 
+/**
+ * requested until the agent's side is seen to stop, confirmed once it is, unconfirmed when the provider check gave up, cleanup_failed when it stayed unverified for 10 minutes.
+ */
+export type RunStopApiStatus =
+  (typeof RunStopApiStatus)[keyof typeof RunStopApiStatus];
+
+export const RunStopApiStatus = {
+  requested: "requested",
+  confirmed: "confirmed",
+  unconfirmed: "unconfirmed",
+  cleanup_failed: "cleanup_failed",
+} as const;
+
+/**
+ * How a stop can be confirmed: our sandbox, the provider's calls, or never for an agent at its own URL.
+ */
+export type RunStopApiKind =
+  (typeof RunStopApiKind)[keyof typeof RunStopApiKind];
+
+export const RunStopApiKind = {
+  sandbox: "sandbox",
+  provider: "provider",
+  endpoint: "endpoint",
+} as const;
+
+/**
+ * Mechanism or outcome that settled the stop confirmation, or null while pending.
+ */
+export type RunStopApiConfirmedBy =
+  (typeof RunStopApiConfirmedBy)[keyof typeof RunStopApiConfirmedBy];
+
+export const RunStopApiConfirmedBy = {
+  sandbox_absent: "sandbox_absent",
+  provider_call_ended: "provider_call_ended",
+  cleanup_failed: "cleanup_failed",
+  provider_call_open: "provider_call_open",
+  provider_unchecked: "provider_unchecked",
+  unchecked_no_key: "unchecked_no_key",
+  unchecked_key_rejected: "unchecked_key_rejected",
+  unchecked_no_target: "unchecked_no_target",
+  unchecked_no_calls: "unchecked_no_calls",
+  unchecked_too_many_calls: "unchecked_too_many_calls",
+} as const;
+
+/**
+ * Why the provider could not be checked, when confirmed_by is provider_unchecked.
+ */
+export type RunStopApiReason =
+  (typeof RunStopApiReason)[keyof typeof RunStopApiReason];
+
+export const RunStopApiReason = {
+  no_key: "no_key",
+  key_rejected: "key_rejected",
+  no_target: "no_target",
+  no_calls: "no_calls",
+  too_many_calls: "too_many_calls",
+} as const;
+
+/**
+ * The run's Stop and how far it got confirmed; null for a run never stopped.
+ */
+export interface RunStopApi {
+  /** requested until the agent's side is seen to stop, confirmed once it is, unconfirmed when the provider check gave up, cleanup_failed when it stayed unverified for 10 minutes. */
+  status: RunStopApiStatus;
+  /** How a stop can be confirmed: our sandbox, the provider's calls, or never for an agent at its own URL. */
+  kind: RunStopApiKind;
+  /**
+   * Provider display name when kind is provider or LiveKit; null otherwise.
+   * @minLength 1
+   */
+  provider: string;
+  /** Timestamp when the stop was requested. */
+  requested_at: string;
+  /** Timestamp when stop confirmation completed, or null while pending. */
+  confirmed_at: string;
+  /** Mechanism or outcome that settled the stop confirmation, or null while pending. */
+  confirmed_by: RunStopApiConfirmedBy;
+  /** Why the provider could not be checked, when confirmed_by is provider_unchecked. */
+  reason: RunStopApiReason;
+  /** How long the provider check waits for open calls to end. */
+  check_window_minutes: number;
+  /** How long a stop stays unverified before it reads cleanup_failed. */
+  cleanup_grace_minutes: number;
+}
+
+/**
+ * Why a failed or cancelled run ended; null for live, completed, or unclassified runs.
+ */
+export type HarnessRunSummaryApiStatusReason =
+  (typeof HarnessRunSummaryApiStatusReason)[keyof typeof HarnessRunSummaryApiStatusReason];
+
+export const HarnessRunSummaryApiStatusReason = {
+  stopped: "stopped",
+  timed_out: "timed_out",
+  usage_limit: "usage_limit",
+  platform_error: "platform_error",
+  could_not_start: "could_not_start",
+} as const;
+
 export type AgentVersionRefApi = {
   id: string;
   version_number: number;
@@ -44512,6 +44611,9 @@ export interface HarnessRunSummaryApi {
   run_number: number;
   /** @minLength 1 */
   status: string;
+  stop?: RunStopApi;
+  /** Why a failed or cancelled run ended; null for live, completed, or unclassified runs. */
+  status_reason?: HarnessRunSummaryApiStatusReason;
   environment: RunEnvironmentRefApi;
   agent_version: AgentVersionRefApi | null;
   environment_version: EnvironmentVersionRefApi;
@@ -45469,6 +45571,7 @@ export interface StoredAgentApi {
   name: string;
   provider_ref: StoredProviderRefApi;
   behaviour: StoredBehaviourUnitApi[];
+  flow_entry: string | null;
   tools: StoredToolApi[];
   model: StoredModelApi;
   voice: StoredVoiceApi;
@@ -50991,6 +51094,7 @@ export interface HarnessEnvironmentApi {
   created_at: string;
   agent: HarnessEnvironmentAgentRefApi;
   last_run: HarnessRunSummaryApi;
+  last_completed_run?: HarnessRunSummaryApi;
   /** Whether Run Epoch can be picked for it: an uploaded or GitHub agent, with or without its agent version yet. Once picked, the plan says what is still missing. */
   epoch_pickable: boolean;
 }
@@ -55052,91 +55156,6 @@ export interface RunLockedVersionLabelApi {
   /** @minLength 1 */
   readonly label?: string;
   readonly locked?: boolean;
-}
-
-/**
- * requested until the agent's side is seen to stop, confirmed once it is, unconfirmed when the provider check gave up, cleanup_failed when it stayed unverified for 10 minutes.
- */
-export type RunStopApiStatus =
-  (typeof RunStopApiStatus)[keyof typeof RunStopApiStatus];
-
-export const RunStopApiStatus = {
-  requested: "requested",
-  confirmed: "confirmed",
-  unconfirmed: "unconfirmed",
-  cleanup_failed: "cleanup_failed",
-} as const;
-
-/**
- * How a stop can be confirmed: our sandbox, the provider's calls, or never for an agent at its own URL.
- */
-export type RunStopApiKind =
-  (typeof RunStopApiKind)[keyof typeof RunStopApiKind];
-
-export const RunStopApiKind = {
-  sandbox: "sandbox",
-  provider: "provider",
-  endpoint: "endpoint",
-} as const;
-
-/**
- * Mechanism or outcome that settled the stop confirmation, or null while pending.
- */
-export type RunStopApiConfirmedBy =
-  (typeof RunStopApiConfirmedBy)[keyof typeof RunStopApiConfirmedBy];
-
-export const RunStopApiConfirmedBy = {
-  sandbox_absent: "sandbox_absent",
-  provider_call_ended: "provider_call_ended",
-  cleanup_failed: "cleanup_failed",
-  provider_call_open: "provider_call_open",
-  provider_unchecked: "provider_unchecked",
-  unchecked_no_key: "unchecked_no_key",
-  unchecked_key_rejected: "unchecked_key_rejected",
-  unchecked_no_target: "unchecked_no_target",
-  unchecked_no_calls: "unchecked_no_calls",
-  unchecked_too_many_calls: "unchecked_too_many_calls",
-} as const;
-
-/**
- * Why the provider could not be checked, when confirmed_by is provider_unchecked.
- */
-export type RunStopApiReason =
-  (typeof RunStopApiReason)[keyof typeof RunStopApiReason];
-
-export const RunStopApiReason = {
-  no_key: "no_key",
-  key_rejected: "key_rejected",
-  no_target: "no_target",
-  no_calls: "no_calls",
-  too_many_calls: "too_many_calls",
-} as const;
-
-/**
- * The run's Stop and how far it got confirmed; null for a run never stopped.
- */
-export interface RunStopApi {
-  /** requested until the agent's side is seen to stop, confirmed once it is, unconfirmed when the provider check gave up, cleanup_failed when it stayed unverified for 10 minutes. */
-  status: RunStopApiStatus;
-  /** How a stop can be confirmed: our sandbox, the provider's calls, or never for an agent at its own URL. */
-  kind: RunStopApiKind;
-  /**
-   * Provider display name when kind is provider or LiveKit; null otherwise.
-   * @minLength 1
-   */
-  provider: string;
-  /** Timestamp when the stop was requested. */
-  requested_at: string;
-  /** Timestamp when stop confirmation completed, or null while pending. */
-  confirmed_at: string;
-  /** Mechanism or outcome that settled the stop confirmation, or null while pending. */
-  confirmed_by: RunStopApiConfirmedBy;
-  /** Why the provider could not be checked, when confirmed_by is provider_unchecked. */
-  reason: RunStopApiReason;
-  /** How long the provider check waits for open calls to end. */
-  check_window_minutes: number;
-  /** How long a stop stays unverified before it reads cleanup_failed. */
-  cleanup_grace_minutes: number;
 }
 
 /**
@@ -66882,6 +66901,59 @@ export interface DefaultBaselineResponseApi {
   readonly scenarios_flaky?: number;
 }
 
+export type RunExecutionCostSummaryApiBasis =
+  (typeof RunExecutionCostSummaryApiBasis)[keyof typeof RunExecutionCostSummaryApiBasis];
+
+export const RunExecutionCostSummaryApiBasis = {
+  list_rate: "list_rate",
+} as const;
+
+export type RunExecutionCostSummaryApiState =
+  (typeof RunExecutionCostSummaryApiState)[keyof typeof RunExecutionCostSummaryApiState];
+
+export const RunExecutionCostSummaryApiState = {
+  running: "running",
+  provisional: "provisional",
+  final: "final",
+} as const;
+
+export type RunExecutionCostSummaryApiStoppedBy =
+  (typeof RunExecutionCostSummaryApiStoppedBy)[keyof typeof RunExecutionCostSummaryApiStoppedBy];
+
+export const RunExecutionCostSummaryApiStoppedBy = {
+  run_limit: "run_limit",
+  org_limit: "org_limit",
+} as const;
+
+export type RunExecutionCostSummaryApiReason =
+  (typeof RunExecutionCostSummaryApiReason)[keyof typeof RunExecutionCostSummaryApiReason];
+
+export const RunExecutionCostSummaryApiReason = {
+  billing_off: "billing_off",
+  pricing_unavailable: "pricing_unavailable",
+} as const;
+
+/**
+ * Header-level run cost summary at list rates matching Run Detail; null when unavailable.
+ */
+export interface RunExecutionCostSummaryApi {
+  /** @minimum 0 */
+  credits: number;
+  basis: RunExecutionCostSummaryApiBasis;
+  state: RunExecutionCostSummaryApiState;
+  readonly max_credits?: number;
+  limit_reached_at: string;
+  stopped_by: RunExecutionCostSummaryApiStoppedBy;
+  /** @minimum 0 */
+  not_started: number;
+  /** @minimum 0 */
+  final_credits: number;
+  cost_final_at: string;
+  cost_adjusted_at: string;
+  late_usage_credits: number;
+  reason?: RunExecutionCostSummaryApiReason;
+}
+
 export interface TestExecutionItemResponseApi {
   /** Calls that passed. */
   graded_passed: number;
@@ -66988,6 +67060,9 @@ export interface TestExecutionItemResponseApi {
   /** 1-based chronological ordinal of the run within its run test. */
   readonly run_number?: number;
   default_baseline?: DefaultBaselineResponseApi;
+  /** Sum of per-call total_tokens across non-deleted calls in the run; null when no call recorded tokens. */
+  readonly total_tokens?: number;
+  cost?: RunExecutionCostSummaryApi;
 }
 
 export interface RunTestExecutionsResponseApi {
@@ -106308,6 +106383,10 @@ export type SimulateAgentDefinitionsListParams = {
    */
   view?: SimulateAgentDefinitionsListView;
   /**
+   * Agents with no value come last either way. Without it, the last updated first.
+   */
+  ordering?: SimulateAgentDefinitionsListOrdering;
+  /**
    * @minimum 1
    */
   page?: number;
@@ -106361,6 +106440,28 @@ export type SimulateAgentDefinitionsListView =
 
 export const SimulateAgentDefinitionsListView = {
   options: "options",
+} as const;
+
+export type SimulateAgentDefinitionsListOrdering =
+  (typeof SimulateAgentDefinitionsListOrdering)[keyof typeof SimulateAgentDefinitionsListOrdering];
+
+export const SimulateAgentDefinitionsListOrdering = {
+  agent_name: "agent_name",
+  "-agent_name": "-agent_name",
+  agent_type: "agent_type",
+  "-agent_type": "-agent_type",
+  source: "source",
+  "-source": "-source",
+  latest_version: "latest_version",
+  "-latest_version": "-latest_version",
+  observe_project: "observe_project",
+  "-observe_project": "-observe_project",
+  environment_count: "environment_count",
+  "-environment_count": "-environment_count",
+  updated_at: "updated_at",
+  "-updated_at": "-updated_at",
+  created_at: "created_at",
+  "-created_at": "-created_at",
 } as const;
 
 export type SimulateAgentDefinitionsBuildPreflightListParams = {

@@ -105,8 +105,8 @@ from simulate.services.run_results_v3_expressions import (
     NormalizedEvalNumber,
     PercentileCont,
     _json_text,
-    _safe_json_float,
     project_annotation,
+    safe_json_float,
 )
 from simulate.services.run_results_v3_scoring import (
     CANCELLED_CALL_STATUSES,
@@ -1487,13 +1487,13 @@ def run_calls_queryset(
         ),
         result_latency_ms=Coalesce(
             Cast("avg_agent_latency_ms", FloatField()),
-            _safe_json_float("conversation_metrics_data", "avg_latency_ms"),
+            safe_json_float("conversation_metrics_data", "avg_latency_ms"),
         ),
         result_turn_count=Coalesce(
-            _safe_json_float("conversation_metrics_data", "turn_count"),
-            _safe_json_float("conversation_metrics_data", "bot_message_count"),
+            safe_json_float("conversation_metrics_data", "turn_count"),
+            safe_json_float("conversation_metrics_data", "bot_message_count"),
         ),
-        result_tokens=_safe_json_float("conversation_metrics_data", "total_tokens"),
+        result_tokens=safe_json_float("conversation_metrics_data", "total_tokens"),
         result_cost_cents=Cast("customer_cost_cents", FloatField()),
         result_provider=call_agent_provider_expression(),
         result_scenario_key=Coalesce(
@@ -1515,17 +1515,17 @@ def run_calls_queryset(
             When(
                 Q(
                     GreaterThanOrEqual(
-                        _safe_json_float("conversation_metrics_data", "csat_score"),
+                        safe_json_float("conversation_metrics_data", "csat_score"),
                         Value(0.0),
                     )
                 )
                 & Q(
                     LessThanOrEqual(
-                        _safe_json_float("conversation_metrics_data", "csat_score"),
+                        safe_json_float("conversation_metrics_data", "csat_score"),
                         Value(10.0),
                     )
                 ),
-                then=_safe_json_float("conversation_metrics_data", "csat_score"),
+                then=safe_json_float("conversation_metrics_data", "csat_score"),
             ),
             default=None,
             output_field=FloatField(),

@@ -27,6 +27,7 @@ import type {
 import { simulateApiHarnessEnvironmentsEvidenceImportsBodyIdsMax } from "src/generated/api-contracts/api.zod";
 import {
   ENVIRONMENT_UPDATE_RESOURCE,
+  MIN_FALLBACK_POLL_MS,
   useEnvironmentStatusSocket,
 } from "src/hooks/useEnvironmentStatusSocket";
 import {
@@ -130,6 +131,7 @@ export const draftingLeft = (review?: EvidenceReview | null) =>
 // Read again while batches draft, while private reproduce runs check drafts,
 // or while the baseline of Run Epoch runs.
 export const reviewMoving = (review?: EvidenceReview | null) =>
+  Boolean(review?.drafting) ||
   draftingLeft(review) > 0 ||
   Boolean(review?.reproducing) ||
   review?.epoch?.state === "measuring";
@@ -160,7 +162,7 @@ export function useEvidenceReview(
   const queryClient = useQueryClient();
   const isEnabled = Boolean(enabled && envId && importId);
   const queryKey = evidenceReviewKey(envId, importId);
-  useEnvironmentStatusSocket({
+  const { fallbackRefetchInterval } = useEnvironmentStatusSocket({
     enabled: isEnabled,
     matches: (event) =>
       (event.resource === ENVIRONMENT_UPDATE_RESOURCE.EVIDENCE_IMPORT &&
@@ -183,9 +185,11 @@ export function useEvidenceReview(
     // Polled with the socket up too: a draft's verdict and an Epoch's launch are
     // written by background ticks that send this screen no event.
     refetchInterval: (query) =>
-      reviewMoving(query.state.data as EvidenceReview | undefined)
-        ? REVIEW_POLL_MS
-        : false,
+      fallbackRefetchInterval(query, {
+        active: reviewMoving(query.state.data as EvidenceReview | undefined),
+        baseMs: MIN_FALLBACK_POLL_MS,
+        connectedPollMs: REVIEW_POLL_MS,
+      }),
     retry: false,
     meta: { errorHandled: true },
   });

@@ -44,6 +44,7 @@ from simulate.constants.remote_browser import (
 )
 from simulate.constants.run_outcome import OUTCOME_STATUSES
 from simulate.constants.run_plan import RunPlanEditableField
+from simulate.constants.run_unfinished import RUN_STATUS_REASON_CHOICES
 from simulate.constants.scenario_faults import FAULT_MODES
 from simulate.models import HarnessNudge, HostedHarnessJob
 from simulate.models.harness_named_suites import MAX_SCENARIO_KEY_LENGTH
@@ -65,6 +66,7 @@ from simulate.serializers.harness_job import (
     HarnessRunPinnedVersionsSerializer,
     HarnessRunWarningSerializer,
     RunLockedVersionLabelSerializer,
+    RunStopSerializer,
 )
 from simulate.serializers.harness_named_suites import (
     HarnessScenarioNamedSuiteRefSerializer,
@@ -425,6 +427,17 @@ class HarnessRunSummarySerializer(
     run_test_name = serializers.CharField(allow_blank=True)
     run_number = serializers.IntegerField(allow_null=True)
     status = serializers.CharField()
+    stop = RunStopSerializer(
+        allow_null=True,
+        required=False,
+        help_text="The run's Stop and how far it got confirmed; null for a run never stopped.",
+    )
+    status_reason = serializers.ChoiceField(
+        choices=RUN_STATUS_REASON_CHOICES,
+        allow_null=True,
+        required=False,
+        help_text="Why a failed or cancelled run ended; null for live, completed, or unclassified runs.",
+    )
     environment = RunEnvironmentRefSerializer(allow_null=True)
     agent_version = AgentVersionRefSerializer(allow_null=True)
     environment_version = EnvironmentVersionRefSerializer(allow_null=True)
@@ -476,6 +489,11 @@ class HarnessEnvironmentAgentRefSerializer(serializers.Serializer):
 class HarnessEnvironmentSerializer(HarnessEnvironmentFieldsSerializer):
     agent = HarnessEnvironmentAgentRefSerializer(allow_null=True)
     last_run = HarnessRunSummarySerializer(allow_null=True)
+    last_completed_run = HarnessRunSummarySerializer(
+        allow_null=True,
+        required=False,
+        help_text="Newest completed run of this environment, preserving completed pass rate while a newer run is live, stopping, cancelled, or failed.",
+    )
     epoch_pickable = serializers.BooleanField(
         help_text="Whether Run Epoch can be picked for it: an uploaded or GitHub agent,"
         " with or without its agent version yet. Once picked, the plan says what is"
