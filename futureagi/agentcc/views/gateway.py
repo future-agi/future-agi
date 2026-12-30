@@ -3794,19 +3794,12 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                     if isinstance(live.get("access_default"), str):
                         payload["access_default"] = live["access_default"]
                     if isinstance(live.get("servers"), list):
+                        safe_live = server_status(str(org.id), servers)
+                        safe_rows = safe_live.get("servers")
                         live_by_id = {
-                            str(
-                                item.get("server_id")
-                                or item.get("server")
-                                or item.get("id")
-                            ): item
-                            for item in live["servers"]
-                            if isinstance(item, dict)
-                            and (
-                                item.get("server_id")
-                                or item.get("server")
-                                or item.get("id")
-                            )
+                            str(item.get("id")): item
+                            for item in (safe_rows if isinstance(safe_rows, list) else [])
+                            if isinstance(item, dict) and item.get("id")
                         }
                         merged = []
                         for saved_id in servers:
