@@ -466,7 +466,10 @@ const DevelopDetailView = () => {
         <ShowComponent condition={currentTab === "optimization"}>
           <OptimizeTab />
         </ShowComponent>
-        {isSurfaceShown("dataset.sdkRunTraces") &&
+        {/* `run=` can stay in the URL on another tab; its panel belongs to
+            Experiments alone. */}
+        {currentTab === "experiments" &&
+        isSurfaceShown("dataset.sdkRunTraces") &&
         typeof params.run === "string" &&
         params.run ? (
           <ExperimentRunTracesPanel

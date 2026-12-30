@@ -62,6 +62,16 @@ const traceHref = (row) =>
     ? `/dashboard/observe/${row.project_id}/trace/${row.trace_id}`
     : null;
 
+// Why the list is empty. "Yet" is only for a recorded trace the store does not
+// hold; a run uploaded without trace ids (a file, the CLI) has none to wait for.
+const emptyTracesText = (page) => {
+  if (!(page.items_with_trace > 0))
+    return "No traces were recorded for this run.";
+  return page.not_joined.some((row) => row.reason === "not_found")
+    ? "No trace of this run is in the trace store yet."
+    : "None of this run's recorded traces can be listed.";
+};
+
 // The run named by the page's run= parameter (the run's app_url opens this
 // tab with it): its rows with their outputs and scores, then its traces,
 // joined by run id: only traces whose root span carries this run's
@@ -149,8 +159,12 @@ const ExperimentRunTracesPanel = ({ runId, datasetId }) => {
       {page && !failed ? (
         <>
           {page.traces.length === 0 ? (
-            <Typography variant="s2" color="text.secondary">
-              No trace of this run is in the trace store yet.
+            <Typography
+              variant="s2"
+              color="text.secondary"
+              data-testid="experiment-run-traces-empty"
+            >
+              {emptyTracesText(page)}
             </Typography>
           ) : (
             <Box

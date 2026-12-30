@@ -62,6 +62,21 @@ describe("post-create local command", () => {
       );
     });
   });
+  it("starts a harness run with its own runner and limits", () => {
+    const wait = waitingOf({
+      ...run,
+      config: {
+        kind: "harness",
+        harness: { id: "claude_code" },
+        execution: { mode: "local" },
+        limits: { tries: 3, concurrency: 2, timeout_s: 90 },
+      },
+    });
+    expect(wait.way).toBe("harness");
+    expect(wait.command).toBe(
+      "python run_harness_and_upload.py --workdir . --run created-run-id --trials 3 --concurrency 2 --timeout-s 90",
+    );
+  });
   it("does not offer a local runner for uncreated or nonlocal runs", () => {
     expect(terminalRunOf({ ...run, run_id: null })).toBeNull();
     for (const mode of ["ci", "sandbox", "remote", "upload"]) {

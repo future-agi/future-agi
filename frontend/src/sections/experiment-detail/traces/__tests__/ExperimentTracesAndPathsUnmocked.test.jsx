@@ -360,7 +360,7 @@ describe("Unmocked ExperimentRunTracesPanel + experiment-run-traces.js + axios e
 
     await waitFor(() =>
       expect(
-        screen.getByText("No trace of this run is in the trace store yet."),
+        screen.getByText("No traces were recorded for this run."),
       ).toBeInTheDocument(),
     );
     expect(screen.getByText("SDK run run-empty")).toBeInTheDocument();
