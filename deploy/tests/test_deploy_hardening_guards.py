@@ -3,17 +3,6 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 
 
-def test_bin_install_provisions_sql_workbench_principal():
-    install_text = (ROOT / "bin" / "install").read_text(encoding="utf-8")
-    secrets_text = (ROOT / "bin" / "lib" / "secrets.sh").read_text(encoding="utf-8")
-
-    assert "provision_sql_service" in install_text
-    assert "SQL_WORKBENCH_CH_USER" in install_text
-    assert "SQL_WORKBENCH_CH_PASSWORD" in install_text
-    assert "SQL_WORKBENCH_CH_USER" in secrets_text
-    assert "SQL_WORKBENCH_CH_PASSWORD" in secrets_text
-
-
 def test_helm_networkpolicy_defines_serving_egress_policy():
     np_text = (
         ROOT / "deploy" / "helm" / "futureagi" / "templates" / "networkpolicy.yaml"

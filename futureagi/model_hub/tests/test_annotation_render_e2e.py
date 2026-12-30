@@ -198,16 +198,16 @@ def _create_trace_graph(*, project):
         resource_attributes={"service.name": "annotation-render-test"},
         metadata={"span": "child"},
     )
-    from tracer.tests._ch_seed import (
-        seed_ch_span,
-        seed_ch_trace,
-        seed_ch_trace_sessions,
+    from tracer.tests._tdb_seed import (
+        seed_span,
+        seed_trace,
+        seed_trace_sessions,
     )
 
-    seed_ch_trace_sessions([session])
-    seed_ch_trace(trace)
-    seed_ch_span(root)
-    seed_ch_span(child)
+    seed_trace_sessions([session])
+    seed_trace(trace)
+    seed_span(root)
+    seed_span(child)
 
     return session, trace, root, child
 

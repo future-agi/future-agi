@@ -41,13 +41,11 @@ TEMPORAL_ACTIVITY_MODULES = [
     "model_hub.tasks.experiment_runner",
     "model_hub.tasks.user_evaluation",
     "model_hub.tasks.insights",
-    "model_hub.tasks.agent",
     "model_hub.tasks.dataset_embeddings",
     "model_hub.tasks.optimize_vector_tables",
     # Few-shot vector tombstones of cascaded feedback deletes
     "model_hub.tasks.feedback_vectors",
     "model_hub.tasks.optimisation_runner",
-    "model_hub.tasks.prompt_template_optimizer",
     "model_hub.tasks.develop_dataset",
     "model_hub.tasks.annotation_automation",
     "model_hub.tasks.annotation_export",
@@ -71,7 +69,7 @@ TEMPORAL_ACTIVITY_MODULES = [
     "tracer.tasks.trace_scanner",
     "tracer.tasks.eval_task_sweeper",
     "tracer.tasks.eval_block_alerts",
-    # ClickHouse span tombstones of Postgres trace, session and version deletes
+    # TrajectDB span tombstones of Postgres trace, session and version deletes
     "tracer.tasks.span_tombstones",
     # The Topics hours recounted after a write changed them
     "tracer.tasks.topic_hour_counts",

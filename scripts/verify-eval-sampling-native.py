@@ -1,8 +1,14 @@
 #!/usr/bin/env python3
-"""Small real-ClickHouse sampling proof without a server or shared Docker.
+"""Small sampling proof on a real TrajectDB, without Docker or a shared server.
 
-Run with the backend's Python environment and an installed, verified ClickHouse
-25.8+ binary: python scripts/verify-eval-sampling-native.py --clickhouse /path/to/clickhouse
+Run with the backend's Python environment and a TrajectDB binary
+(futureagi/.ci/trajectdb-binary.sh copies one out of the pinned image):
+
+    python scripts/verify-eval-sampling-native.py --trajectdb /path/to/trajectdb
+
+Every case gets a server of its own on a free loopback port, with the
+application's schema pack and rows from the application's span writer. The
+servers and their data are removed at the end.
 This is a SQL correctness fixture, not a production-scale benchmark or a
 substitute for PostgreSQL migrations and the managed browser flow.
 """
@@ -10,12 +16,16 @@ substitute for PostgreSQL migrations and the managed browser flow.
 from __future__ import annotations
 
 import argparse
-import json
+import contextlib
 import os
+import shutil
+import socket
 import subprocess
 import sys
 import tempfile
+import time
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -23,33 +33,56 @@ from types import SimpleNamespace
 ROOT = Path(__file__).resolve().parents[1]
 PROJECT = "ba052ed0-921f-4aa9-972d-7bbbc79e5d30"
 NOW = datetime(2026, 10, 21, tzinfo=UTC)
-DDL = """
-CREATE TABLE spans (
- project_id UUID, project_version_id Nullable(UUID), id String, trace_id String, trace_session_id Nullable(UUID), end_user_id Nullable(UUID),
- parent_span_id String DEFAULT '', start_time DateTime64(6,'UTC'), created_at DateTime64(6,'UTC'), updated_at DateTime64(6,'UTC') DEFAULT created_at,
- end_time Nullable(DateTime64(6,'UTC')), cost Float64 DEFAULT 0, total_tokens Int32 DEFAULT 0,
- observation_type String DEFAULT 'llm', service_name String DEFAULT '', name String DEFAULT '', status String DEFAULT 'OK',
- attrs_string Map(String,String), attrs_number Map(String,Float64), attrs_bool Map(String,UInt8),
- attributes_extra JSON, resource_attrs JSON, metadata JSON, is_deleted UInt8 DEFAULT 0, _version UInt64 DEFAULT 1
-) ENGINE=ReplacingMergeTree(_version,is_deleted) PARTITION BY toDate(start_time)
-ORDER BY (project_id,observation_type,service_name,toStartOfHour(start_time),trace_id,id);
-CREATE TABLE trace_session_id_remap (old_id UUID,new_id UUID,version UInt64 DEFAULT 1)
-ENGINE=ReplacingMergeTree(version) ORDER BY old_id;
-CREATE TABLE end_user_id_remap (old_id UUID,new_id UUID,version UInt64 DEFAULT 1)
-ENGINE=ReplacingMergeTree(version) ORDER BY old_id;
-"""
+STARTED = datetime(2026, 10, 19, 12, tzinfo=UTC)
 
 
-def generate(directory: Path) -> None:
-    # Separate process: importing the app must not patch the parent subprocess
-    # transport used to run an independent native ClickHouse binary.
+def load_application() -> None:
     sys.path.insert(0, str(ROOT / "futureagi"))
     os.environ.setdefault("DJANGO_SETTINGS_MODULE", "tfc.settings.test")
     import django
 
     django.setup()
-    from clickhouse_driver.util.escape import escape_param, escape_params
 
+
+def span_rows(rows: list[dict]) -> list[dict]:
+    """The stored form of the fixture rows, made by the application's writer."""
+    from tracer.services.trajectdb.writers.adapter import (
+        SPAN_FIELDS,
+        epoch_ns,
+        span_row,
+    )
+
+    created = STARTED + timedelta(seconds=1)
+    stored = []
+    for row in rows:
+        span = {
+            **dict.fromkeys(SPAN_FIELDS),
+            "project_id": PROJECT,
+            "trace_id": row["trace"],
+            "id": row["id"],
+            "parent_span_id": row.get("parent", ""),
+            "trace_session_id": row.get("session"),
+            "end_user_id": row.get("user"),
+            "observation_type": row.get("type", "llm"),
+            "status": "OK",
+            "start_time": STARTED,
+            "end_time": created,
+            "created_at": created,
+            "updated_at": created,
+            "span_attributes": {
+                **row.get("attributes", {}),
+                **row.get("numbers", {}),
+                "positive": bool(row.get("positive", False)),
+            },
+        }
+        converted = span_row(span, ingested_at_ns=epoch_ns(created))
+        if "version" in row:
+            converted["_version"] = row["version"]
+        stored.append(converted)
+    return stored
+
+
+def build_cases() -> list[SimpleNamespace]:
     from tracer.services.eval_tasks.sampling.policy import (
         rate_selects,
         unit_hash,
@@ -59,9 +92,6 @@ def generate(directory: Path) -> None:
         SamplingQuery,
         native_parameters,
     )
-
-    def literal(value):
-        return escape_param(value, None)
 
     def identity(name):
         return str(uuid.uuid5(uuid.NAMESPACE_URL, name))
@@ -86,48 +116,6 @@ def generate(directory: Path) -> None:
                 )
         return rows
 
-    def insert(rows):
-        values = []
-        for row in rows:
-            attributes = row.get("attributes", {})
-            map_sql = (
-                "map("
-                + ",".join(
-                    str(literal(value)) for pair in attributes.items() for value in pair
-                )
-                + ")"
-            )
-            numbers = row.get("numbers", {})
-            number_sql = (
-                "map("
-                + ",".join(
-                    str(literal(value)) for pair in numbers.items() for value in pair
-                )
-                + ")"
-            )
-            boolean_sql = f"map('positive',{int(row.get('positive', False))})"
-            fields = [
-                PROJECT,
-                row["id"],
-                row["trace"],
-                row.get("session"),
-                row.get("user"),
-                row.get("parent", ""),
-                "2026-10-19 12:00:00",
-                "2026-10-19 12:00:01",
-                row.get("type", "llm"),
-            ]
-            values.append(
-                "("
-                + ",".join(str(literal(value)) for value in fields)
-                + f",{map_sql},{number_sql},{boolean_sql},{row.get('version', 1)})"
-            )
-        return (
-            "INSERT INTO spans (project_id,id,trace_id,trace_session_id,end_user_id,parent_span_id,start_time,created_at,observation_type,attrs_string,attrs_number,attrs_bool,_version) VALUES "
-            + ",".join(values)
-            + ";\n"
-        )
-
     base = {
         "version": 1,
         "sampling_unit": "session",
@@ -144,7 +132,7 @@ def generate(directory: Path) -> None:
         method,
         expected,
         *,
-        remap="",
+        remap=None,
         row_type="spans",
         filters=None,
         row_options=None,
@@ -165,13 +153,16 @@ def generate(directory: Path) -> None:
             )
         else:
             sql, parameters = getattr(query, method)(**(row_options or {}))
-        parameters = native_parameters(parameters)
-        rendered = sql % escape_params(parameters, None)
-        path = directory / f"{name}.sql"
-        path.write_text(
-            DDL + insert(rows) + remap + rendered + " FORMAT JSONEachRow;\n"
+        cases.append(
+            SimpleNamespace(
+                name=name,
+                rows=span_rows(rows),
+                remap=remap,
+                sql=sql,
+                parameters=native_parameters(parameters),
+                expected=expected,
+            )
         )
-        cases.append({"name": name, "sql": str(path), "expected": expected})
 
     rows = contact("first") + contact("second")
     units = [f"session:{identity(name)}" for name in ("first", "second")]
@@ -293,7 +284,10 @@ def generate(directory: Path) -> None:
                     for row in contact(f"mapped-{unit}-{index}")[:1]
                 ]
             )
-        remap = f"INSERT INTO {table} (old_id,new_id) VALUES ('{old_a}','{new}'),('{old_b}','{new}');\n"
+        remap = (
+            table,
+            [{"old_id": old, "new_id": new, "version": 1} for old in (old_a, old_b)],
+        )
         case(
             f"canonical-{unit}",
             mapped,
@@ -371,7 +365,7 @@ def generate(directory: Path) -> None:
             "unit_ids": [f"session:{late_rows[-1]['session']}"],
         },
     )
-    # A JSON 42 and 42.0 are one number. ClickHouse renders a stored Float64
+    # A JSON 42 and 42.0 are one number. TrajectDB renders a stored Float64
     # 42 as '42', so numeric predicates must compare numbers, not text.
     scores = {
         "score-int": contact("score-int", numbers={"score": 42}),
@@ -423,101 +417,137 @@ def generate(directory: Path) -> None:
                 "populations": [100],
             },
         )
-    (directory / "cases.json").write_text(json.dumps(cases))
+    return cases
 
 
-def verify(args) -> None:
+def free_port() -> int:
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        return int(probe.getsockname()[1])
+
+
+@contextlib.contextmanager
+def server(binary: str, data: Path):
+    """A client of a TrajectDB on ``data``; the server is killed at the end."""
+    from tracer.services.trajectdb.client import TrajectDbClient
+    from tracer.services.trajectdb.errors import TrajectDbError
+
+    # The server reads TRAJECTDB_* too: keep the caller's settings out of it.
+    environment = {
+        key: value
+        for key, value in os.environ.items()
+        if not key.startswith("TRAJECTDB_")
+    }
+    address = f"127.0.0.1:{free_port()}"
+    log = data.with_suffix(".log")
+    with log.open("w") as output:
+        process = subprocess.Popen(
+            [binary, "serve", "--data", str(data), "--bind", address]
+            + ["--health-bind", f"127.0.0.1:{free_port()}"]
+            + ["--allow-insecure-bind", "--max-query-memory-mb", "512"],
+            stdin=subprocess.DEVNULL,
+            stdout=output,
+            stderr=subprocess.STDOUT,
+            env=environment,
+        )
+    client = TrajectDbClient(f"http://{address}", timeout_seconds=30)
+    try:
+        for _ in range(200):
+            if process.poll() is not None:
+                raise RuntimeError(f"TrajectDB stopped: {log.read_text()[-2000:]}")
+            try:
+                client.select_one()
+                break
+            except TrajectDbError:
+                time.sleep(0.05)
+        else:
+            raise RuntimeError("TrajectDB did not become ready")
+        yield client, address
+    finally:
+        client.close()
+        process.terminate()
+        try:
+            process.wait(timeout=20)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait()
+
+
+def check(expected: dict, rows: list[dict]) -> None:
+    if "units" in expected:
+        assert sorted(row["unit_id"] for row in rows) == sorted(expected["units"]), rows
+        assert (
+            sorted({row["inclusion_probability"] for row in rows})
+            == expected["probabilities"]
+        ), rows
+        assert (
+            sorted({int(row["population_size"]) for row in rows})
+            == expected["populations"]
+        ), rows
+    elif "row_ids" in expected:
+        assert sorted(row["row_id"] for row in rows) == expected["row_ids"], rows
+    elif "witness_span_ids" in expected:
+        assert (
+            sorted(row["filter_witness_0"][0] for row in rows)
+            == expected["witness_span_ids"]
+        ), rows
+    elif "selected_row_ids" in expected:
+        assert (
+            sorted(row["row_id"] for row in rows if row["selected"])
+            == expected["selected_row_ids"]
+        ), rows
+    else:
+        assert len(rows) == expected["cells"], rows
+        for key in ("eligible_units", "selected_units", "selected_rows"):
+            assert sum(int(row[key]) for row in rows) == expected[key], (key, rows)
+
+
+def verify(binary: str) -> None:
+    from tracer.services.trajectdb.apply_schema import main as apply_schema
+    from tracer.services.trajectdb.errors import TrajectDbError
+
+    def run(case: SimpleNamespace) -> bool:
+        data = directory / case.name
+        shutil.copytree(empty, data)
+        with server(binary, data) as (client, _):
+            client.insert_rows("spans", case.rows)
+            if case.remap:
+                client.insert_rows(*case.remap)
+            try:
+                check(
+                    case.expected, client.query(case.sql, case.parameters).as_dicts()
+                )
+            except (AssertionError, KeyError, TrajectDbError) as error:
+                # The client keeps the server's own words out of its message.
+                said = getattr(error, "detail", "")
+                reason = f"{type(error).__name__}: {str(error)[:600]} {said}"
+                print(f"FAIL {case.name}: {reason}", flush=True)
+                return False
+        print(f"PASS {case.name}", flush=True)
+        return True
+
+    cases = build_cases()
     with tempfile.TemporaryDirectory(prefix="sampling-native-") as temporary:
         directory = Path(temporary)
-        subprocess.run(
-            [
-                args.backend_python or sys.executable,
-                str(Path(__file__).resolve()),
-                "--generate",
-                str(directory),
-            ],
-            check=True,
-            cwd=ROOT,
-        )
-        cases = json.loads((directory / "cases.json").read_text())
-        for case in cases:
-            # Local mode auto-detects piped input; close stdin explicitly so
-            # a non-interactive agent terminal cannot leave it waiting for data.
-            result = subprocess.run(
-                [
-                    args.clickhouse,
-                    "local",
-                    "--max_threads=2",
-                    "--max_memory_usage=268435456",
-                    "--max_execution_time=10",
-                    "--multiquery",
-                    "--query",
-                    Path(case["sql"]).read_text(),
-                ],
-                check=False,
-                capture_output=True,
-                text=True,
-                timeout=30,
-                cwd=ROOT,
-                stdin=subprocess.DEVNULL,
-            )
-            if result.returncode:
-                raise SystemExit(f"FAIL {case['name']}: {result.stderr[:6000]}")
-            rows = [json.loads(line) for line in result.stdout.splitlines() if line]
-            expected = case["expected"]
-            if "units" in expected:
-                assert sorted(row["unit_id"] for row in rows) == sorted(
-                    expected["units"]
-                ), (case["name"], rows)
-                assert (
-                    sorted({row["inclusion_probability"] for row in rows})
-                    == expected["probabilities"]
-                ), (case["name"], rows)
-                assert (
-                    sorted({int(row["population_size"]) for row in rows})
-                    == expected["populations"]
-                ), (case["name"], rows)
-            elif "row_ids" in expected:
-                assert sorted(row["row_id"] for row in rows) == expected["row_ids"], (
-                    case["name"],
-                    rows,
-                )
-            elif "witness_span_ids" in expected:
-                assert (
-                    sorted(row["filter_witness_0"][0] for row in rows)
-                    == expected["witness_span_ids"]
-                ), (case["name"], rows)
-            elif "selected_row_ids" in expected:
-                assert (
-                    sorted(row["row_id"] for row in rows if row["selected"])
-                    == expected["selected_row_ids"]
-                ), (case["name"], rows)
-            else:
-                assert len(rows) == expected["cells"], (case["name"], rows)
-                for key in ("eligible_units", "selected_units", "selected_rows"):
-                    assert sum(int(row[key]) for row in rows) == expected[key], (
-                        case["name"],
-                        key,
-                        rows,
-                    )
-            print(f"PASS {case['name']}")
-        print(
-            f"PASS {len(cases)} native ClickHouse cases (at most 220 spans per case; not a load benchmark)"
-        )
+        # The schema pack is applied once; every case starts from a copy.
+        empty = directory / "empty"
+        with server(binary, empty) as (_, address):
+            if apply_schema(["--url", f"http://{address}"]):
+                raise SystemExit("The TrajectDB schema pack did not apply")
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            failed = list(pool.map(run, cases)).count(False)
+    if failed:
+        raise SystemExit(f"FAIL {failed} of {len(cases)} TrajectDB sampling cases")
+    print(
+        f"PASS {len(cases)} TrajectDB sampling cases (at most 220 spans per case; not a load benchmark)"
+    )
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--clickhouse")
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument(
-        "--backend-python",
-        help="Backend virtualenv interpreter used only to compile queries",
+        "--trajectdb", required=True, help="Path of the TrajectDB executable"
     )
-    parser.add_argument("--generate", type=Path, help=argparse.SUPPRESS)
     options = parser.parse_args()
-    if options.generate:
-        generate(options.generate)
-    elif options.clickhouse:
-        verify(options)
-    else:
-        parser.error("--clickhouse requires a verified ClickHouse executable")
+    load_application()
+    verify(options.trajectdb)

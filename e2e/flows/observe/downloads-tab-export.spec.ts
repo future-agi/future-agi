@@ -35,7 +35,7 @@ test('OBS-E2E-084: the project Downloads tab lists a background export until it 
       'press Download and read the exported file',
     ],
     backendChecks: [
-      'the trace is in CH spans and traces (FINAL) ahead of the export',
+      'the trace is in TrajectDB spans and curated_traces ahead of the export',
       'POST /tracer/bulk-exports/ answers 202 for a CSV export of this project\'s traces',
       'GET /tracer/bulk-exports/ with project_id and no row_type returns exactly that job, completed with one row and no download link',
       'GET /tracer/bulk-exports/{id}/ answers 200 with a download link',
@@ -68,15 +68,15 @@ test('OBS-E2E-084: the project Downloads tab lists a background export until it 
         [projectName, actor.organizationId]);
       expect(projects).toHaveLength(1);
       await expect.poll(async () => {
-        const rows = await probe.ch<{ n: string }>(
+        const rows = await probe.tdb<{ n: string }>(
           'SELECT count() AS n FROM spans FINAL WHERE project_id = {p:UUID} AND trace_id = {t:String}',
           { p: projects[0].id, t: seeded.traceId });
         return Number(rows[0].n);
       }, POLL.SPAN_VISIBLE).toBe(seeded.spanIds.length);
       // The collector writes the curated trace row in an insert of its own.
       await expect.poll(async () => {
-        const rows = await probe.ch<{ id: string }>(
-          'SELECT id FROM traces FINAL WHERE id = {t:UUID}', { t: seeded.traceId });
+        const rows = await probe.tdb<{ id: string }>(
+          'SELECT trace_id AS id FROM curated_traces FINAL WHERE trace_id = {t:UUID}', { t: seeded.traceId });
         return rows.length;
       }, POLL.SPAN_VISIBLE).toBe(1);
       return { projectId: projects[0].id, traceId: seeded.traceId };

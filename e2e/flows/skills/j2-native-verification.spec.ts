@@ -89,7 +89,7 @@ test('SKILLS-E2E-022: verify a context repair on the real application and hold f
     const trace = await sendTrace(request, { collectorUrl: E2E.collectorUrl, apiKey: actor.apiKey, secretKey: actor.secretKey, projectName, rootName: 'Synthetic refund failure', startTimeUnixNano: start,
       rootAttributes: { 'input.value': JSON.stringify({ messages: [{ role: 'system', content: 'Hidden system' }, { role: 'user', content: REQUESTS.refund }, { role: 'tool', content: JSON.stringify({ 'support-order': STATE.refund }) }, { role: 'assistant', content: 'False refund success' }] }),
         'output.value': 'False refund success', 'fi.context.id': contextId, 'fi.context.version_id': v4.id, 'fi.context.digest': v4.digest } });
-    await expect.poll(async () => (await probe.ch<{ n: string }>('SELECT count() AS n FROM spans FINAL WHERE trace_id={t:String}', { t: trace.traceId }))[0].n, POLL.SPAN_VISIBLE).toBe('2');
+    await expect.poll(async () => (await probe.tdb<{ n: string }>('SELECT count() AS n FROM spans FINAL WHERE trace_id={t:String}', { t: trace.traceId }))[0].n, POLL.SPAN_VISIBLE).toBe('2');
     const projects = await probe.pg<{ id: string }>('SELECT id FROM tracer_project WHERE name=$1 AND organization_id=$2', [projectName, actor.organizationId]);
     if (process.env.J2_COHORT === 'configured') {
       const created = await req('POST', `contexts/${contextId}/native/targets/`, { version: 4 });
@@ -100,7 +100,7 @@ test('SKILLS-E2E-022: verify a context repair on the real application and hold f
     const production = await req('POST', `contexts/${contextId}/bindings/`, { name: 'support-app production', kind: 'runtime', selector: { version: 6 }, update_mode: 'manual', profile: 'support-app', profile_version: '1', repository: null, expected_report_interval_seconds: 3600 });
     await writeFile(process.env.J2_PREPARE_OUT!, JSON.stringify({
       userId: (await actor.api.get<{ id: string }>('/accounts/user-info/')).id, v4Id: v4.id, production: { bindingId: production.id, revision: production.revision }, apiKey: actor.apiKey, secretKey: actor.secretKey, collectorInternalUrl: 'http://app:4318',
-      appUrl: E2E.appUrl, apiUrl: E2E.apiUrl, pgUrl: E2E.pgUrl, chUrl: E2E.chUrl, chPassword: E2E.chPassword, fixtureOrigin: `http://localhost:${process.env.E2E_SKILLS_FIXTURE_PORT ?? '28085'}`,
+      appUrl: E2E.appUrl, apiUrl: E2E.apiUrl, pgUrl: E2E.pgUrl, tdbUrl: E2E.tdbUrl, tdbApiKey: E2E.tdbApiKey, fixtureOrigin: `http://localhost:${process.env.E2E_SKILLS_FIXTURE_PORT ?? '28085'}`,
       providerNamespace: nativeNamespace, runtimeContainer: RUNTIME_CONTAINER, contextId, contextName: `${prefix}-support`,
       versions: { recorded: 4, head: 6 }, skills, requests: REQUESTS, recordedRoot: ROOT.recorded, recordedRootSha256: createHash('sha256').update(ROOT.recorded).digest('hex'),
       controlRoots: { wordingOnly: ROOT.wordingOnly, overbroad: ROOT.overbroad },
@@ -135,7 +135,7 @@ test('SKILLS-E2E-022: verify a context repair on the real application and hold f
     const trace = await sendTrace(request, { collectorUrl: E2E.collectorUrl, apiKey: actor.apiKey, secretKey: actor.secretKey, projectName, rootName: 'Synthetic refund failure', startTimeUnixNano: start,
       rootAttributes: { 'input.value': JSON.stringify({ messages: [{ role: 'system', content: 'Hidden system' }, { role: 'user', content: REQUESTS.refund }, { role: 'tool', content: stateText }, { role: 'assistant', content: 'False refund success' }] }),
         'output.value': 'False refund success', 'fi.context.id': contextId, 'fi.context.version_id': v4.version.id, 'fi.context.digest': v4.version.digest } });
-    await expect.poll(async () => (await probe.ch<{ n: string }>('SELECT count() AS n FROM spans FINAL WHERE trace_id={t:String}', { t: trace.traceId }))[0].n, POLL.SPAN_VISIBLE).toBe('2');
+    await expect.poll(async () => (await probe.tdb<{ n: string }>('SELECT count() AS n FROM spans FINAL WHERE trace_id={t:String}', { t: trace.traceId }))[0].n, POLL.SPAN_VISIBLE).toBe('2');
 
     // Capture through the UI (physical identity carried, nothing retyped). The span names the context it
     // was delivered from, so the review opens in it directly with every supported segment preselected.
@@ -220,15 +220,12 @@ test('SKILLS-E2E-022: verify a context repair on the real application and hold f
     expect(credentials[0].n).toBe('0');
 
     // F8: the incident is retained, but completed native cells created no customer skill links.
-    const [incident] = await probe.ch<{ project: string }>('SELECT toString(project_id) AS project FROM spans FINAL WHERE trace_id={t:String} LIMIT 1', { t: trace.traceId });
+    const [incident] = await probe.tdb<{ project: string }>('SELECT toString(project_id) AS project FROM spans FINAL WHERE trace_id={t:String} LIMIT 1', { t: trace.traceId });
     expect(incident.project).toBeTruthy();
-    const [nativeLinks] = await probe.ch<{ n: string }>(`SELECT count() AS n FROM (
-      SELECT id FROM spans WHERE project_id={p:UUID}
-      GROUP BY project_id, trace_id, id
-      HAVING argMax(is_deleted, _version) = 0 AND argMax(name, _version) = 'skill.load'
-         AND argMax(attrs_string['fi.skill.version_id'], _version) != ''
-         AND argMax(start_time, _version) >= fromUnixTimestamp64Nano({start:Int64})
-    )`, { p: incident.project, start: String(start) });
+    const [nativeLinks] = await probe.tdb<{ n: string }>(`SELECT count() AS n FROM spans FINAL
+      WHERE project_id={p:UUID} AND is_deleted = 0 AND name = 'skill.load'
+        AND ifNull(attrs_string['fi.skill.version_id'], '') != ''
+        AND start_time >= fromUnixTimestamp64Nano({start:Int64})`, { p: incident.project, start: String(start) });
     expect(nativeLinks.n).toBe('0');
 
     // Human disagreement is appended beside the automatic grade.

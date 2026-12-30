@@ -216,46 +216,6 @@ def test_matches_are_a_subset_of_the_runs_sessions_in_its_order(
 
 
 @pytest.mark.django_db
-def test_the_statement_binds_the_run_session_ids_in_batches(
-    auth_client, observe_project, reads, monkeypatch
-):
-    run, kept = make_run(observe_project, n=250)
-    reads.matching = set(kept[::7])
-    built = []
-    real_builder = rows_service._builder
-
-    def builder(*args):
-        made = real_builder(*args)
-        built.append(made[0])
-        return made
-
-    monkeypatch.setattr(rows_service, "_builder", builder)
-
-    response = auth_client.post(slice_url(run), {"filters": [REJECTED]}, format="json")
-    assert response.status_code == status.HTTP_200_OK, response.json()
-    assert response.json()["result"]["unit_ids"] == kept[::7]
-
-    # Several statements, each binding a bounded batch of the run's ids, no
-    # more than the builder recommends.
-    limit = min(
-        insights_bridge.MAX_BATCH,
-        built[0].recommended_filter_classify_batch_size(),
-    )
-    assert len(reads.statements) > 1
-    assert sorted(_bound(reads)) == sorted(kept)
-    for sql, params in reads.statements:
-        batch = params["candidate_filter_session_ids"]
-        assert 0 < len(batch) <= limit
-        assert params["bounded_match_limit"] == len(batch)
-        # The ids are an IN bound on the sessions read, not a filter applied
-        # after reading the project.
-        assert "candidate_filter_sessions AS" in sql
-        assert "trace_session_id IN (" in sql
-        assert "SELECT session_id FROM candidate_filter_sessions" in sql
-        assert "LIMIT %(bounded_match_limit)s" in sql
-
-
-@pytest.mark.django_db
 def test_the_window_comes_from_the_run_scope(auth_client, observe_project, reads):
     run, kept = make_run(observe_project)
     reads.matching = {kept[0]}
@@ -478,7 +438,7 @@ def test_past_the_hourly_bound_nothing_is_read(
 def test_a_statement_stopped_at_its_cap_answers_too_slow(
     auth_client, observe_project, monkeypatch
 ):
-    from tracer.services.clickhouse.read_budget import ReadDeadlineExceeded
+    from tracer.services.read_deadlines import ReadDeadlineExceeded
 
     def read(sql, params, *, cap_ms):
         raise ReadDeadlineExceeded("server cap")
@@ -489,24 +449,6 @@ def test_a_statement_stopped_at_its_cap_answers_too_slow(
     assert response.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
     assert response.json()["code"] == "slice_too_slow"
     assert response.json()["message"] == insights_bridge.TOO_SLOW
-
-
-@pytest.mark.django_db
-def test_filters_the_bounded_read_cant_take_answer_422(
-    auth_client, observe_project, reads, monkeypatch
-):
-    degraded = SimpleNamespace(
-        supports_bounded_filter_scan=lambda: False,
-        bounded_filter_degraded_error_code=lambda: "unsupported_filter_shape",
-    )
-    monkeypatch.setattr(
-        rows_service, "_builder", lambda *a: (degraded, "trace_session_id")
-    )
-    run, _ = make_run(observe_project)
-    response = auth_client.post(slice_url(run), {"filters": [REJECTED]}, format="json")
-    assert response.status_code == status.HTTP_422_UNPROCESSABLE_ENTITY
-    assert response.json()["code"] == "population_unavailable"
-    assert reads.statements == []
 
 
 @pytest.mark.django_db

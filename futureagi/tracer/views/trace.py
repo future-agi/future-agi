@@ -4,7 +4,6 @@ import contextlib
 import functools
 import json
 import math
-import re
 from collections.abc import Container, Iterable, Mapping
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -77,13 +76,14 @@ from tracer.renderers import TraceDetailJSONRenderer
 from tracer.selectors.trace_filter_reads import (
     CURSOR_REQUIRED_CODE,
     CURSOR_REQUIRED_MESSAGE,
-    MAX_NUMBERED_PAGE_WORK_ROWS,
     PAGE_DEPTH_EXCEEDED_CODE,
     PAGE_DEPTH_EXCEEDED_MESSAGE,
     bounded_filter_floor_order,
-    bounded_numbered_page_depth_exceeded,
     long_filtered_read_requires_cursor,
     numbered_page_depth_exceeded,
+    read_bounded_filter_neighbors,
+    read_bounded_filter_page,
+    read_error_code,
 )
 from tracer.serializers.filters import (
     ObserveGraphDataQuerySerializer,
@@ -126,110 +126,7 @@ from tracer.serializers.trace import (
     UsersQuerySerializer,
     UsersResponseSerializer,
 )
-from tracer.services import trace_tags
 from tracer.services.attachments.control_plane import ControlPlaneReader
-from tracer.services.clickhouse.bounded_graph_reads import BoundedGraphReadError
-from tracer.services.clickhouse.graph_action_deadline import (
-    GraphActionUnavailable,
-    bounded_graph_action_request,
-    finish_graph_action_response,
-    graph_action_postgres_budget,
-    graph_action_remaining_ms,
-    start_graph_action_deadline,
-)
-from tracer.services.clickhouse.graph_dispatch import (
-    AnnotationLabelNotAvailableError,
-    enforce_exact_graph_data_contract,
-    fetch_agent_graph_ch,
-    fetch_annotation_graph_ch,
-    fetch_eval_graph_ch,
-    fetch_system_metric_graph_ch,
-    graph_payload_is_publishable,
-)
-from tracer.services.clickhouse.list_cursor import (
-    ListCursorError,
-    bounded_chunk_complete,
-    cursor_page_metadata,
-    cursor_scope_for_request,
-    decode_list_cursor,
-    encode_list_cursor,
-    exact_total_explicitly_required,
-    frozen_window_filter,
-    list_cursor_boundary_fingerprint,
-    pin_filter_seed_witness_slack,
-    read_filter_seed_witness_slack,
-    snapshot_cursor_supported,
-)
-from tracer.services.clickhouse.list_page_contract import list_page_exactness
-from tracer.services.clickhouse.list_request_deadline import (
-    bounded_list_postgres_reads,
-    bounded_list_request,
-)
-from tracer.services.clickhouse.page_dedup import paginate_deduped
-from tracer.services.clickhouse.query_builders.base import NIL_UUID, BaseQueryBuilder
-from tracer.services.clickhouse.query_builders.latest_filter_predicates import (
-    TRACE_SIMULATION_EXCLUSION_FILTER,
-    TRACE_SIMULATION_ONLY_FILTER,
-    UnsupportedFilterShapeError,
-)
-from tracer.services.clickhouse.query_builders.trace_list import (
-    choice_labels,
-    per_choice_from_str_lists,
-)
-from tracer.services.clickhouse.query_builders.user_list import (
-    UnsupportedBoundedUserListQuery,
-)
-from tracer.services.clickhouse.query_builders.voice_call_list import (
-    VOICE_CALL_ROOT_FILTER,
-    VOICE_CALL_SIMULATOR_EXCLUSION_FILTER,
-    VOICE_CALL_SIMULATOR_ONLY_FILTER,
-)
-from tracer.services.clickhouse.query_service import AnalyticsQueryService
-from tracer.services.clickhouse.read_budget import (
-    ReadDeadline,
-    ReadDeadlineExceeded,
-    is_clickhouse_api_read_unavailable_error,
-    is_clickhouse_query_error,
-    is_read_budget_error,
-)
-from tracer.services.clickhouse.skill_replay_errors import (
-    SKILL_LIST_TOO_LARGE_MESSAGE,
-    is_skill_replay_overflow,
-)
-from tracer.services.clickhouse.v2 import collector_tombstones
-from tracer.services.clickhouse.v2 import trajectory_hydration as _trajectory_hydration
-from tracer.services.clickhouse.v2.query_builders.agent_graph import (
-    AgentGraphQueryBuilderV2,
-)
-from tracer.services.clickhouse.v2.query_service import V2AnalyticsQueryService
-from tracer.services.clickhouse.v2.saved_tags_flag import saved_tags_enabled
-from tracer.services.clickhouse.v2.saved_tags_overlay import parse_ingested_tags
-from tracer.services.clickhouse.v2.saved_tags_writer import (
-    ENTITY_TRACE,
-    InvalidTagsError,
-    SavedTagsError,
-    clamp_redacted_tag_items,
-    normalize_tag_items,
-    trace_project_in_scope,
-    write_saved_tags,
-)
-from tracer.services.clickhouse.v2.span_reader import merge_span_attributes
-from tracer.services.clickhouse.v2.span_selectors import (
-    bound_observe_list_value,
-    flatten_span_attributes_into_entry,
-    merge_content_rows,
-    merged_row_span_attributes,
-)
-from tracer.services.clickhouse.v2.trace_detail_reads import (
-    TRACE_DETAIL_DEADLINE_MS,
-    TraceDetailNotFound,
-    TraceDetailReadUnavailable,
-    read_trace_detail,
-)
-from tracer.services.clickhouse.v2.trace_session_dict_reader import (
-    resolve_session_filter_values,
-)
-from tracer.services.clickhouse.v2.trace_writer import mirror_traces_on_commit
 from tracer.services.current_tags import current_tag_names
 from tracer.services.eval_tasks.entries import soft_delete_eval_results
 from tracer.services.eval_tiles import (
@@ -248,6 +145,31 @@ from tracer.services.filter_principal_context import (
 )
 from tracer.services.observability_providers import ObservabilityService
 from tracer.services.postgres_read_policy import ApplicationPostgresReadError
+from tracer.services.read_deadlines import ReadDeadline, ReadDeadlineExceeded
+from tracer.services.read_deadlines.graph_action_deadline import (
+    GraphActionUnavailable,
+    bounded_graph_action_request,
+    finish_graph_action_response,
+    graph_action_postgres_budget,
+    graph_action_remaining_ms,
+    start_graph_action_deadline,
+)
+from tracer.services.read_deadlines.list_cursor import (
+    ListCursorError,
+    bounded_chunk_complete,
+    cursor_page_metadata,
+    cursor_scope_for_request,
+    decode_list_cursor,
+    encode_list_cursor,
+    exact_total_explicitly_required,
+    frozen_window_filter,
+    list_cursor_boundary_fingerprint,
+)
+from tracer.services.read_deadlines.list_page_contract import list_page_exactness
+from tracer.services.read_deadlines.list_request_deadline import (
+    bounded_list_postgres_reads,
+    bounded_list_request,
+)
 from tracer.services.score_analytics import list_cell
 from tracer.services.simulation_recordings import (
     RecordingLookupUnavailable,
@@ -279,6 +201,85 @@ from tracer.services.topics.observe_filter import (
     topic_not_applied,
 )
 from tracer.services.trace_source_navigation import classify_trace_source
+from tracer.services.trajectdb.bounded_graph_reads import BoundedGraphReadError
+from tracer.services.trajectdb.errors import (
+    is_read_budget_error,
+    is_read_unavailable_error,
+)
+from tracer.services.trajectdb.exact_graph_reads import (
+    AnnotationLabelNotAvailableError,
+)
+from tracer.services.trajectdb.graph_dispatch import (
+    enforce_exact_graph_data_contract,
+    fetch_agent_graph_ch,
+    fetch_annotation_graph_ch,
+    fetch_eval_graph_ch,
+    fetch_system_metric_graph_ch,
+    graph_payload_is_publishable,
+)
+from tracer.services.trajectdb.query_builders.base import NIL_UUID, BaseQueryBuilder
+from tracer.services.trajectdb.query_builders.session_user_view_helpers import (
+    UnsupportedBoundedUserListQuery,
+)
+from tracer.services.trajectdb.query_builders.trace_view_helpers import (
+    TRACE_SIMULATION_EXCLUSION_FILTER,
+    TRACE_SIMULATION_ONLY_FILTER,
+    VOICE_CALL_ROOT_FILTER,
+    VOICE_CALL_SIMULATOR_EXCLUSION_FILTER,
+    VOICE_CALL_SIMULATOR_ONLY_FILTER,
+    ObserveTraceViewListBuilder,
+    PageContentIncomplete,
+    TraceViewListBuilder,
+    TraceViewQueryService,
+    UnsupportedFilterShapeError,
+    ViewQueryResult,
+    VoiceViewListBuilder,
+    apply_trace_rollup,
+    choice_labels,
+    per_choice_from_str_lists,
+    pivot_eval_counts,
+    pivot_eval_scores,
+    read_attribute_values,
+    read_page_content,
+    read_page_evals,
+    read_sorted_page,
+    read_trace_page_content,
+    read_trace_users,
+    retrieve_trace_detail,
+    view_cursor_supported,
+)
+from tracer.services.trajectdb.skill_replay_errors import (
+    SKILL_LIST_TOO_LARGE_MESSAGE,
+    is_skill_replay_overflow,
+)
+from tracer.services.trajectdb.span_reader import merge_span_attributes
+from tracer.services.trajectdb.span_selectors import (
+    bound_observe_list_value,
+    flatten_span_attributes_into_entry,
+    merge_content_rows,
+    merged_row_span_attributes,
+)
+from tracer.services.trajectdb.trace_detail_reads import (
+    TRACE_DETAIL_DEADLINE_MS,
+    TraceDetailNotFound,
+    TraceDetailReadUnavailable,
+    read_trace_detail,
+)
+from tracer.services.trajectdb.trace_session_dict_reader import (
+    resolve_session_filter_values,
+)
+from tracer.services.trajectdb.writers.deletes import delete_traces_on_commit
+from tracer.services.trajectdb.writers.tags import (
+    ENTITY_TRACE,
+    InvalidTagsError,
+    SavedTagsError,
+    clamp_redacted_tag_items,
+    normalize_tag_items,
+    parse_ingested_tags,
+    trace_project_in_scope,
+    write_saved_tags,
+)
+from tracer.services.trajectdb.writers.traces import store_traces_on_commit
 from tracer.services.users_list_manager import USER_EXPORT_PAGE_SIZE, UsersListManager
 from tracer.utils.annotations import (
     build_annotation_subqueries as _build_annotation_subqueries_impl,
@@ -331,14 +332,6 @@ ERROR_RESPONSES = {
 _TRACE_ROW_CORE_KEYS = frozenset(TraceListTableRowSerializer._declared_fields)
 _VOICE_CALL_ROW_CORE_KEYS = frozenset(TraceVoiceCallRowSerializer._declared_fields)
 
-# Trajectory-store read errors a list or export view leaves to the global
-# handler (accounts.authentication.custom_exception_handler): a 503, with
-# Retry-After when retrying can help, never a 500.
-_TRAJECTORY_READ_ERRORS = (
-    _trajectory_hydration.TrajectoryHydrationUnavailable,
-    _trajectory_hydration.TrajectoryContentUnavailable,
-)
-
 # Deterministic refusals: the same request is refused the same way every time,
 # so these messages say what to change instead of asking for a retry. Status
 # and code stay as they were, since clients may key on them.
@@ -352,10 +345,9 @@ TRACE_DETAIL_SPAN_LIMIT_MESSAGE = (
     "can open. Filter the span list by this trace ID to see its spans."
 )
 
-# All trace-list reads share a 9.5-second interactive ceiling.
-# Every candidate and enrichment statement receives only the request's
-# remaining time; concurrent finite page hydration therefore cannot extend the
-# endpoint beyond that wall deadline.
+# All trace-list reads share a 9.5-second interactive ceiling. Every statement
+# receives only the request's remaining time, so reads that run side by side
+# cannot extend the endpoint beyond that wall.
 TRACE_LIST_WALL_DEADLINE_MS = settings.INTERACTIVE_ANALYTICS_DEFAULT_WALL_MS
 # Upper bound on the bookmarked-trace id set bound into the list's IN/NOT IN
 # predicate (most recently bookmarked first).
@@ -363,64 +355,29 @@ TRACE_BOOKMARK_FILTER_MAX_IDS = 5000
 TRACE_LIST_CANDIDATE_DEADLINE_MS = settings.INTERACTIVE_ANALYTICS_DEFAULT_WALL_MS
 TRACE_LIST_ENRICHMENT_TIMEOUT_MS = settings.INTERACTIVE_ANALYTICS_DEFAULT_WALL_MS
 # The recording gate of a page of trace rows (the trace row list, the trace
-# comparison) runs under one wall of its own: each ClickHouse statement is
-# stopped by the server at what is left of it, no Postgres statement starts
-# after it, and a page whose gate does not finish within it is unavailable.
+# comparison) runs under one wall of its own: each statement is stopped at what
+# is left of it, no Postgres statement starts after it, and a page whose gate
+# does not finish within it is unavailable.
 TRACE_ROW_RECORDING_GATE_WALL_MS = TRACE_LIST_WALL_DEADLINE_MS
 # A cursor page of the observe trace list stops acquiring rows here and
 # publishes the rows found so far plus a resumable checkpoint. Numbered pages,
 # the prototype list and voice lanes cannot resume, so they keep the candidate
-# deadline above; hydration stays under the request wall.
+# deadline above.
 TRACE_LIST_PAGE_WALL_MS = settings.TRACE_LIST_PAGE_WALL_MS
-# Cap how long page-zero trace list requests wait on the optional
-# skill-links probe before returning the completed page without the hint.
+# How long the first page of a trace list waits for the optional skill-links
+# probe before it is returned without the hint.
 TRACE_LIST_SKILL_PROBE_WAIT_MS = int(
     getattr(settings, "TRACE_LIST_SKILL_PROBE_WAIT_MS", 1_000)
 )
-# Page-local content/attribute hydration is exact but can still make ClickHouse
-# read a wide part when a caller requests the serializer's 500-row maximum.
-# High-volume qualification showed 100 identities remain below the locked
-# 512 MiB per-query read ceiling while a single 500-identity replay can cross it
-# on a continuation page. Split only the finite public page; every chunk is
-# still required and the response fails closed if any chunk is unavailable.
+# The traces one content or attribute read of a page takes. Every part of a page
+# is required: the response fails when one of them is unavailable.
 TRACE_LIST_ENRICHMENT_CHUNK_SIZE = settings.TRACE_LIST_ENRICHMENT_CHUNK_SIZE
-# Enrichments are page-local and individually bounded, but fanning every
-# optional field out at once can exceed ClickHouse's admission limit on a busy
-# tenant. Two workers retain overlap without turning one list request into a
-# five-query concurrency spike.
+# A page's own reads overlap, but one list request does not take a slot of the
+# server for each of its columns.
 TRACE_LIST_ENRICHMENT_MAX_WORKERS = settings.TRACE_LIST_ENRICHMENT_MAX_WORKERS
-# The annotation relation is exact, but PostgreSQL score discovery must not
-# materialize an unbounded project history into one request. 50k scored span
-# identities is intentionally above the former 5,001-row regression while
-# still placing a hard ceiling on Python memory and the subsequent CH IN set.
-# Pages above this bound fail closed (503); they are never silently truncated.
+# The most scored spans a page looks up. A page above it is refused (503), never
+# cut without saying so.
 TRACE_LIST_ANNOTATION_SCORE_SPAN_LIMIT = settings.TRACE_LIST_ANNOTATION_SCORE_SPAN_LIMIT
-# WHICH KNOB BINDS. The selector merges its own _READ_SETTINGS (whose
-# max_threads is FILTER_SELECTOR_MAX_THREADS, still 1) UNDER whatever the
-# caller passes as read_settings, so on this path the dict below is what
-# reaches ClickHouse - FILTER_SELECTOR_MAX_THREADS is a different spec and does
-# not bind here. Verified server-side against system.query_log: every seed
-# statement of a measured read reported Settings['max_threads'] = the value
-# below. Two phases pin themselves lower regardless and are unaffected: root /
-# population time discovery clamp to 1, and the density probe to 1.
-#
-# Two workers, not one. Measured on the same statements at both settings: a
-# dense four-hour bounded-witness seed ran 3.8 s at one worker and 1.76 s at
-# two, and the heavy statement of a frozen-END read went ~11.0 s to 5.27 s with
-# byte-identical reads. One worker was leaving the interactive list read a
-# factor of two slower for no safety the byte and memory caps below do not
-# already provide.
-TRACE_LIST_READ_SETTINGS = {
-    "max_threads": 2,
-    "max_block_size": settings.OBSERVABILITY_LIST_MAX_BLOCK_SIZE,
-    "max_memory_usage": settings.OBSERVABILITY_LIST_MAX_MEMORY_BYTES,
-    "max_bytes_to_read": settings.OBSERVABILITY_LIST_MAX_BYTES,
-    "max_result_rows": settings.OBSERVABILITY_LIST_MAX_RESULT_ROWS,
-    "read_overflow_mode": "throw",
-    "result_overflow_mode": "throw",
-    "timeout_overflow_mode": "throw",
-}
-_VOICE_CONTENT_MAX_QUERY_ATTEMPTS = settings.VOICE_CONTENT_MAX_QUERY_ATTEMPTS
 VOICE_CALL_EXPORT_FIELDNAMES = (
     "ID",
     "Call ID",
@@ -439,33 +396,27 @@ VOICE_CALL_EXPORT_FIELDNAMES = (
     "Ended Reason",
     "Transcript",
 )
-TRACE_NAVIGATION_CANDIDATE_LIMIT = settings.OBSERVABILITY_NAVIGATION_CANDIDATE_LIMIT
-TRACE_NAVIGATION_SCAN_PAGE_SIZE = settings.OBSERVABILITY_NAVIGATION_SCAN_PAGE_SIZE
-TRACE_NAVIGATION_MAX_QUERIES = settings.OBSERVABILITY_NAVIGATION_MAX_QUERIES
 TRACE_NAVIGATION_WALL_DEADLINE_MS = settings.INTERACTIVE_ANALYTICS_DEFAULT_WALL_MS
 # The wall of the voice call detail's reads: the detail read and, where a span
 # of the call has stored rows the detail does not serve, its recording
 # evidence read. They share the trace detail's wall, which runs the same reads.
 VOICE_CALL_DETAIL_DEADLINE_MS = TRACE_DETAIL_DEADLINE_MS
-_CLICKHOUSE_ERROR_CODE_RE = re.compile(r"\bcode:\s*(\d+)\b", re.IGNORECASE)
-_OPTIONAL_USER_ENRICHMENT_ERROR_CODES = frozenset({497})
 
 
 class AnnotationScoreReadBoundExceeded(ReadDeadlineExceeded):
-    """Exact annotation hydration cannot fit its bounded read contract."""
+    """The annotations of a page do not fit its bounded read."""
 
 
-class VoiceContentHydrationIncomplete(RuntimeError):
-    """Exact selected voice-root content could not be reconstructed."""
-
-
-def _json_payload_bytes(rows) -> int:
+def _json_payload_bytes(rows: Any) -> int:
     """The bytes the page payload counter charges for ``rows``."""
-    return len(
-        json.dumps(rows, default=str, ensure_ascii=False, separators=(",", ":")).encode(
-            "utf-8"
-        )
-    )
+    text = json.dumps(rows, default=str, ensure_ascii=False, separators=(",", ":"))
+    return len(text.encode("utf-8"))
+
+
+def _row_chunks(rows: list[dict[str, Any]]) -> list[list[dict[str, Any]]]:
+    """A page's rows, as many as one content read takes at a time."""
+    size = TRACE_LIST_ENRICHMENT_CHUNK_SIZE
+    return [rows[start : start + size] for start in range(0, len(rows), size)]
 
 
 class TraceRowRecordingsUnavailable(RuntimeError):
@@ -496,10 +447,8 @@ def _trace_evidence_execute(
 ) -> list[dict[str, Any]]:
     """Run one statement of the evidence read of a page of trace rows.
 
-    As ``evidence_execute`` runs it: its own settings are sent as given,
-    merged with none of the page's read settings, and the server stops it at
-    ``timeout_ms`` (what is left of the page's wall), never later than one
-    enrichment read of the page.
+    As ``evidence_execute`` runs it, stopped at ``timeout_ms`` (what is left of
+    the page's wall), never later than one enrichment read of the page.
     """
     from tracer.services.simulation_recordings import evidence_execute
 
@@ -640,16 +589,11 @@ def _trace_row_gate(
 
 
 def _trace_list_row_tags(row: dict) -> Any:
-    """A trace list row's tags.
+    """A trace list row's tags, a list parsed from the JSON text the page read
+    returns (``parse_ingested_tags``): items keep their stored shape, an
+    ingested list the tag endpoints would refuse is kept as ingested, and
+    unreadable text gives no tags."""
 
-    With ``FI_SAVED_TAGS_ENABLED`` off, the value as read, as before saved
-    tags. With it on, a list parsed from the JSON text ClickHouse returns
-    (``parse_ingested_tags``): items keep their stored shape, an ingested list
-    the tag endpoints would refuse is kept as ingested, and unreadable text
-    gives no tags."""
-
-    if not saved_tags_enabled():
-        return row.get("trace_tags") or []
     return parse_ingested_tags(row.get("trace_tags"))
 
 
@@ -662,38 +606,12 @@ def _trace_row_session_id(row: dict) -> str | None:
 
 
 def _format_trace_list_created_at(value: datetime) -> str:
-    """Serialize a ClickHouse datetime as canonical RFC 3339 UTC."""
+    """Serialize a stored datetime as canonical RFC 3339 UTC."""
 
     normalized = (
         value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)
     )
     return normalized.isoformat().replace("+00:00", "Z")
-
-
-def _clickhouse_error_code(exc: Exception) -> int | None:
-    """Extract only the numeric CH code; never expose the server message."""
-
-    code = getattr(exc, "code", None)
-    if isinstance(code, int):
-        return code
-    match = _CLICKHOUSE_ERROR_CODE_RE.search(str(exc))
-    return int(match.group(1)) if match else None
-
-
-def _is_optional_user_enrichment_failure(exc: Exception) -> bool:
-    """Failures that may omit a label without invalidating the trace page.
-
-    Query compiler/programming errors deliberately do not qualify.  Code 497
-    covers the historical read-only privilege failure that affected this
-    optional presentation field; bounded-resource and transport failures use
-    the shared narrow classifiers.
-    """
-
-    return (
-        is_read_budget_error(exc)
-        or is_clickhouse_query_error(exc)
-        or _clickhouse_error_code(exc) in _OPTIONAL_USER_ENRICHMENT_ERROR_CODES
-    )
 
 
 def _collect_trace_enrichment_futures(
@@ -707,6 +625,9 @@ def _collect_trace_enrichment_futures(
     wait.  It is cancelled and omitted only when every required future is done.
     Any unfinished required phase, required exception, or user programming
     error still propagates to the endpoint's existing 503/error handling.
+
+    The second value names what kept the users out: the error's type and the
+    store's own code, never its message.
     """
 
     results: dict[str, Any] = {}
@@ -718,10 +639,10 @@ def _collect_trace_enrichment_futures(
         try:
             results[future_name] = future.result()
         except Exception as exc:
-            if future_name != "users" or not _is_optional_user_enrichment_failure(exc):
+            if future_name != "users" or not is_read_unavailable_error(exc):
                 raise
             results[future_name] = None
-            user_degradation = (type(exc).__name__, _clickhouse_error_code(exc))
+            user_degradation = (type(exc).__name__, read_error_code(exc))
 
     try:
         for future in concurrent.futures.as_completed(
@@ -789,16 +710,9 @@ def _trace_list_cursor_order_for_partial_page(
 ) -> tuple[Any, ...]:
     """Return a public boundary for a progressed empty transport page."""
 
-    # Guarded for a missing page exactly as the span list's is: this function
-    # asked for rows before it asked the page anything until the floor was
-    # added, and a caller without a bounded page must not start crashing on it.
-    if bounded_page is not None and bounded_page.has_more and rows:
+    if bounded_page.has_more and rows:
         return _trace_list_cursor_order_for_row(rows[-1], org_scope=org_scope)
-    floor = (
-        bounded_page.continuation_published_order_floor
-        if bounded_page is not None
-        else None
-    )
+    floor = bounded_page.continuation_published_order_floor
     if floor is not None:
         return bounded_filter_floor_order(
             floor, lowest_components=2 if org_scope else 1
@@ -807,23 +721,7 @@ def _trace_list_cursor_order_for_partial_page(
         return _trace_list_cursor_order_for_row(rows[-1], org_scope=org_scope)
     if cursor_state is not None:
         return tuple(cursor_state.order)
-    if bounded_page is None:
-        raise ValueError("trace cursor page has no row and no checkpoint")
-    # A checkpoint the reader could not name in result order: the pre-floor
-    # expression of the scan position, reached only on a first page with no
-    # rows and a keyset whose token is not the one this list publishes.
-    checkpoint_time = (
-        bounded_page.continuation_before_start_time
-        or bounded_page.continuation_slice_end
-    )
-    if checkpoint_time is None:
-        raise ValueError("partial trace page has no continuation checkpoint")
-    token = bounded_page.continuation_before_id
-    if org_scope:
-        if isinstance(token, tuple) and len(token) == 2:
-            return checkpoint_time, str(token[0]), str(token[1])
-        return checkpoint_time, "\U0010ffff", "\U0010ffff"
-    return checkpoint_time, str(token) if token is not None else "\U0010ffff"
+    raise ValueError("trace cursor page has no row and no checkpoint")
 
 
 class TraceNavigationReadUnavailable(RuntimeError):
@@ -837,29 +735,9 @@ class TagItemsField(serializers.ListField):
 
     drf-yasg drops a child's swagger_schema_fields, so the array schema is set
     here; the generated contract then accepts both item shapes, as the API does.
-
-    With ``FI_SAVED_TAGS_ENABLED`` off the field extracts ``name`` from
-    ``{name, ...}`` dicts and validates the result as a list of non-blank
-    strings, matching the legacy Postgres-only storage shape.
     """
 
     child = StringOrObjectField()
-
-    def to_internal_value(self, data: Any) -> list[Any]:
-        if not saved_tags_enabled():
-            if isinstance(data, list):
-                data = [
-                    item["name"]
-                    if isinstance(item, dict) and isinstance(item.get("name"), str)
-                    else item
-                    for item in data
-                ]
-            legacy = serializers.ListField(
-                child=serializers.CharField(), allow_empty=True
-            )
-            validated: list[Any] = legacy.run_validation(data)
-            return validated
-        return super().to_internal_value(data)
 
     class Meta:
         swagger_schema_fields = {
@@ -943,35 +821,18 @@ def _trace_bookmark_filter(bookmarked, project_ids):
 
 def _bookmark_reused_id_probe(analytics, project_ids, filters, *, timeout_ms):
     """Probe for bookmarked trace ids that also exist in another scoped project."""
-    scope = tuple(str(p) for p in project_ids if p)
 
     def probe(candidates):
-        start_date, end_date = BaseQueryBuilder.parse_time_range(filters)
-        params: dict[str, object] = {
-            "bookmark_probe_project_ids": scope,
-            "bookmark_probe_trace_ids": tuple(candidates),
-        }
-        where = [
-            "project_id IN %(bookmark_probe_project_ids)s",
-            "trace_id IN %(bookmark_probe_trace_ids)s",
-        ]
-        if start_date is not None and end_date is not None:
-            params["bookmark_probe_start"] = start_date
-            params["bookmark_probe_end"] = end_date
-            where.append(
-                "start_time >= %(bookmark_probe_start)s "
-                "AND start_time < %(bookmark_probe_end)s"
-            )
-        query = (
-            "SELECT DISTINCT toString(project_id) AS project_id, "
-            "toString(trace_id) AS trace_id FROM spans WHERE " + " AND ".join(where)
+        held = analytics.projects_holding_traces(
+            project_ids,
+            candidates,
+            window=BaseQueryBuilder.parse_time_range(filters),
+            timeout_ms=timeout_ms,
         )
-        result = analytics.execute_ch_query(query, params, timeout_ms=timeout_ms)
         return {
-            str(row.get("trace_id"))
-            for row in (result.data or [])
-            if str(row.get("project_id"))
-            not in candidates.get(str(row.get("trace_id")), ())
+            trace_id
+            for project_id, trace_id in held
+            if project_id not in candidates.get(trace_id, ())
         }
 
     return probe
@@ -994,17 +855,17 @@ def _bookmarked_trace_keys(pairs):
 
 
 class TraceTagsUpdateSerializer(serializers.Serializer):
-    # Each tag is a string or a {name, color} object. With saved tags on, the
-    # view checks them with normalize_tag_items after the trace lookup, the
-    # rule the span tags endpoint applies too.
+    # Each tag is a string or a {name, color} object. The view checks them with
+    # normalize_tag_items after the trace lookup, the rule the span tags
+    # endpoint applies too.
     tags = TagItemsField(allow_empty=True)
 
 
 def _sanitize_nonfinite_floats(value):
     """Recursively replace NaN/+-Infinity floats with ``None``.
 
-    ClickHouse aggregates (``avgIf``, ``sumIf`` over NULLs) and arbitrary
-    user-supplied metadata/span attributes can carry ``NaN``/``Infinity``
+    Aggregates over no rows and arbitrary user-supplied metadata/span
+    attributes can carry ``NaN``/``Infinity``
     floats through to the response. DRF's default ``json.dumps`` rejects
     them with ``Out of range float values are not JSON compliant`` and
     returns a 500, so scrub the payload once before serialization.
@@ -1022,76 +883,12 @@ def _sanitize_nonfinite_floats(value):
     return value
 
 
-def _trace_attribute_value_token(value: Any) -> tuple[str, str]:
-    """Return a stable exact token for heterogeneous custom-attribute values."""
-
-    if isinstance(value, (dict, list)):
-        return (
-            "structured",
-            json.dumps(
-                value,
-                sort_keys=True,
-                separators=(",", ":"),
-                ensure_ascii=False,
-            ),
-        )
-    if isinstance(value, bool):
-        return ("bool", str(value).lower())
-    return (type(value).__name__, str(value))
-
-
-def _append_trace_attribute_value(values: list[Any], value: Any) -> None:
-    """Append one value exactly once, including scalar/JSON type changes."""
-
-    normalized = str(value).lower() if isinstance(value, bool) else value
-    token = _trace_attribute_value_token(normalized)
-    if all(_trace_attribute_value_token(existing) != token for existing in values):
-        values.append(normalized)
-
-
-def _iter_merged_trace_attribute_rows(
-    replay_row: dict[str, Any],
-) -> Iterable[dict[str, Any]]:
-    """Yield legacy packed physical span attribute maps.
-
-    New CH25 trace-list reads project only explicitly requested keys and do not
-    use this packed shape: packing all physical rows into one ``groupArray``
-    bypasses row limits while retaining unbounded server/client memory.  This
-    helper remains for the historical expanded shape and focused compatibility
-    mocks.  The tuple keeps typed maps aligned with ``attributes_extra``;
-    merging them independently would incorrectly retain a typed value that the
-    same span's extra JSON overrides.
-    """
-
-    packed_rows = replay_row.get("attribute_rows")
-    if packed_rows is None:
-        yield merge_span_attributes(
-            replay_row.get("attrs_string"),
-            replay_row.get("attrs_number"),
-            replay_row.get("attrs_bool"),
-            replay_row.get("attributes_extra", "{}"),
-        )
-        return
-
-    for physical_row in packed_rows or ():
-        if not isinstance(physical_row, (list, tuple)) or len(physical_row) != 4:
-            raise ValueError("invalid packed trace attribute replay row")
-        attributes_extra, attrs_string, attrs_number, attrs_bool = physical_row
-        yield merge_span_attributes(
-            attrs_string,
-            attrs_number,
-            attrs_bool,
-            attributes_extra,
-        )
-
-
 def _decode_projected_trace_attribute_value(raw_value: Any) -> Any:
-    """Decode one exact JSON scalar/object projected by the CH25 attr reader.
+    """Decode one JSON value of the page's attribute read.
 
-    The query emits JSON for every storage family so strings remain distinct
-    from numbers/booleans and structured ``attributes_extra`` values retain
-    their shape.  Invalid payloads are never treated as missing data: callers
-    fail the read closed instead of publishing a silently incomplete column.
+    It returns JSON for every type, so a string stays distinct from a number or
+    a boolean and a structured value keeps its shape. An invalid value is never
+    treated as missing: the page fails rather than show an incomplete column.
     """
 
     if not isinstance(raw_value, str):
@@ -1163,29 +960,6 @@ def _is_uuid(value):
     return True
 
 
-def _safe_float(value, default=0.0):
-    try:
-        parsed = float(value or 0)
-    except (TypeError, ValueError):
-        return default
-    if not math.isfinite(parsed):
-        return default
-    return parsed
-
-
-def _voice_content_unavailable_marker(row: Mapping[str, Any]) -> dict[str, list[str]]:
-    """``{"content_unavailable": [...]}`` for a hydrated voice-detail row
-    whose input or output is only the stored preview, else ``{}`` (inline
-    rows and fully hydrated rows are unchanged)."""
-    from tracer.services.clickhouse.v2.trajectory_hydration import (
-        CONTENT_UNAVAILABLE_KEY,
-        content_unavailable_sides,
-    )
-
-    sides = content_unavailable_sides(row)
-    return {CONTENT_UNAVAILABLE_KEY: sides} if sides else {}
-
-
 # The span metadata as a dict, for the simulation call link it may hold, as
 # the shared link resolver reads it.
 _span_metadata_object = span_metadata_object
@@ -1198,10 +972,8 @@ def _pivot_voice_detail_eval_rows(
 ) -> dict[str, dict[str, Any]]:
     """Aggregate exact per-span eval rows into the voice-detail contract.
 
-    ``read_trace_detail`` has already replayed the latest physical version of
-    each eval row and removed tombstones.  This is intentionally a pure,
-    bounded Python reduction over that candidate set; it must not issue a
-    second trace-wide ClickHouse query after the reader's shared deadline.
+    ``read_trace_detail`` has read the live rows already: this only reduces
+    them, and must not read again after that read's deadline.
     """
 
     grouped: dict[str, list[dict[str, Any]]] = {}
@@ -1344,177 +1116,6 @@ def _pivot_voice_detail_eval_rows(
     return pivoted
 
 
-def _build_agent_graph_pg(project_id, filters, builder):
-    """Build a small PostgreSQL-backed agent graph when ClickHouse is unavailable."""
-    spans_qs = (
-        ObservationSpan.no_workspace_objects.filter(
-            project_id=project_id,
-            deleted=False,
-            trace__deleted=False,
-            project__deleted=False,
-            start_time__gte=builder.start_date,
-            start_time__lt=builder.end_date,
-        )
-        .exclude(start_time__isnull=True)
-        .order_by("-created_at")
-    )
-
-    span_rows = list(
-        spans_qs.values(
-            "id",
-            "trace_id",
-            "parent_span_id",
-            "name",
-            "observation_type",
-            "latency_ms",
-            "total_tokens",
-            "cost",
-            "status",
-            "created_at",
-            "start_time",
-        )[:5000]
-    )
-
-    span_objects = []
-    for row in span_rows:
-        obj = {
-            **row,
-            "id": str(row["id"]),
-            "trace_id": str(row["trace_id"]),
-            "parent_span_id": str(row["parent_span_id"] or ""),
-            "system_metrics": {
-                "latency": row.get("latency_ms"),
-                "latency_ms": row.get("latency_ms"),
-                "total_tokens": row.get("total_tokens"),
-                "tokens": row.get("total_tokens"),
-                "cost": row.get("cost"),
-                "status": row.get("status"),
-                "name": row.get("name"),
-                "span_name": row.get("name"),
-            },
-        }
-        span_objects.append(obj)
-
-    if filters:
-        try:
-            span_objects = FilterEngine(span_objects).apply_filters(filters)
-        except Exception as exc:
-            logger.warning(
-                "Agent graph PG fallback could not apply filters",
-                error=str(exc),
-            )
-
-    node_map = {}
-    edge_map: dict[tuple[Any, Any, Any, Any], dict[str, Any]] = {}
-    all_span_by_id = {str(row["id"]): row for row in span_rows}
-
-    def node_id(name, node_type):
-        return AgentGraphQueryBuilderV2._make_node_id(
-            str(name or ""),
-            str(node_type or "unknown"),
-        )
-
-    def ensure_node(name, node_type):
-        nid = node_id(name, node_type)
-        if nid not in node_map:
-            node_map[nid] = {
-                "id": nid,
-                "name": str(name or ""),
-                "type": str(node_type or "unknown"),
-                "span_count": 0,
-                "_latency_sum": 0.0,
-                "_latency_count": 0,
-                "total_tokens": 0,
-                "total_cost": 0.0,
-                "error_count": 0,
-                "_trace_ids": set(),
-            }
-        return node_map[nid]
-
-    for row in span_objects:
-        node = ensure_node(row.get("name"), row.get("observation_type"))
-        node["span_count"] += 1
-        latency = row.get("latency_ms")
-        if latency is not None:
-            node["_latency_sum"] += _safe_float(latency)
-            node["_latency_count"] += 1
-        node["total_tokens"] += int(row.get("total_tokens") or 0)
-        node["total_cost"] += _safe_float(row.get("cost"))
-        node["error_count"] += 1 if row.get("status") == "ERROR" else 0
-        node["_trace_ids"].add(str(row.get("trace_id")))
-
-    for child in span_objects:
-        parent_id = child.get("parent_span_id")
-        if not parent_id:
-            continue
-        parent = all_span_by_id.get(str(parent_id))
-        if not parent:
-            continue
-
-        source_name = parent.get("name")
-        source_type = parent.get("observation_type")
-        target_name = child.get("name")
-        target_type = child.get("observation_type")
-        ensure_node(source_name, source_type)
-        ensure_node(target_name, target_type)
-        key = (source_name, source_type, target_name, target_type)
-        edge = edge_map.setdefault(
-            key,
-            {
-                "source": node_id(source_name, source_type),
-                "target": node_id(target_name, target_type),
-                "transition_count": 0,
-                "_latency_sum": 0.0,
-                "_latency_count": 0,
-                "total_tokens": 0,
-                "total_cost": 0.0,
-                "error_count": 0,
-                "_trace_ids": set(),
-            },
-        )
-        edge["transition_count"] += 1
-        latency = child.get("latency_ms")
-        if latency is not None:
-            edge["_latency_sum"] += _safe_float(latency)
-            edge["_latency_count"] += 1
-        edge["total_tokens"] += int(child.get("total_tokens") or 0)
-        edge["total_cost"] += _safe_float(child.get("cost"))
-        edge["error_count"] += 1 if child.get("status") == "ERROR" else 0
-        edge["_trace_ids"].add(str(child.get("trace_id")))
-
-    nodes = []
-    for node in node_map.values():
-        latency_count = node.pop("_latency_count")
-        latency_sum = node.pop("_latency_sum")
-        trace_ids = node.pop("_trace_ids")
-        node["avg_latency_ms"] = (
-            round(latency_sum / latency_count, 2) if latency_count else 0
-        )
-        node["total_cost"] = round(node["total_cost"], 6)
-        node["trace_count"] = len(trace_ids)
-        nodes.append(node)
-
-    edges = []
-    for edge in edge_map.values():
-        latency_count = edge.pop("_latency_count")
-        latency_sum = edge.pop("_latency_sum")
-        trace_ids = edge.pop("_trace_ids")
-        edge["avg_latency_ms"] = (
-            round(latency_sum / latency_count, 2) if latency_count else 0
-        )
-        edge["total_cost"] = round(edge["total_cost"], 6)
-        edge["trace_count"] = len(trace_ids)
-        edge["is_self_loop"] = edge["source"] == edge["target"]
-        edges.append(edge)
-
-    nodes.sort(key=lambda item: item["span_count"], reverse=True)
-    edges.sort(key=lambda item: item["transition_count"], reverse=True)
-    return {
-        "nodes": nodes[: builder.max_nodes],
-        "edges": edges[: builder.max_edges],
-    }
-
-
 def _backfill_span_call_times(processed_log: Any, row: Mapping[str, Any]) -> None:
     """Collector-routed calls carry no raw_log (OTLP); the root span's
     start/end times are the call start and duration."""
@@ -1541,8 +1142,8 @@ def _get_request_organization(request):
 
 
 def _collector_trace_project(request, trace_id: Any) -> Project | None:
-    """The caller's project that holds ``trace_id`` in ClickHouse, for a trace
-    with no Postgres row; ``None`` when no project the caller can write holds it
+    """The caller's project that holds spans of ``trace_id``, for a trace with
+    no Postgres row; ``None`` when no project the caller can write holds it
     or the id is not a UUID."""
     try:
         parsed = UUID(str(trace_id))
@@ -1588,23 +1189,11 @@ _VOICE_ONLY_RECENT_WINDOW_DAYS = 30
 def _has_voice_conversation_roots(
     project_id: str, *, read_deadline: ReadDeadline
 ) -> bool:
-    """Detect the legacy voice-export modality with one bounded exact read."""
+    """Whether the project's export is one of voice calls."""
 
-    result = V2AnalyticsQueryService().execute_ch_query(
-        "SELECT 1 AS present FROM spans FINAL "
-        "WHERE is_deleted = 0 AND project_id = %(project_id)s "
-        "AND observation_type = 'conversation' AND parent_span_id = '' LIMIT 1",
-        {"project_id": project_id},
-        timeout_ms=read_deadline.remaining_ms(1_500),
-        settings={
-            "max_threads": 1,
-            "max_memory_usage": 512 * 1024 * 1024,
-            "max_bytes_to_read": 512 * 1024 * 1024,
-            "max_result_rows": 1,
-            "result_overflow_mode": "throw",
-        },
+    return TraceViewQueryService().has_root_span(
+        project_id, conversation=True, timeout_ms=read_deadline.remaining_ms(1_500)
     )
-    return bool(result.data)
 
 
 def _has_recent_voice_only_roots(
@@ -1617,37 +1206,21 @@ def _has_recent_voice_only_roots(
     Observe mode so Trace/Span lists, bulk export, bookmarks, and score
     analytics remain available.
     """
-    service = V2AnalyticsQueryService()
-    read_settings = {
-        "max_threads": 1,
-        "max_memory_usage": 512 * 1024 * 1024,
-        "max_bytes_to_read": 512 * 1024 * 1024,
-        "max_result_rows": 1,
-        "read_overflow_mode": "throw",
-        "result_overflow_mode": "throw",
-        "timeout_overflow_mode": "throw",
-    }
-    non_voice = service.execute_ch_query(
-        "SELECT 1 AS present FROM spans FINAL "
-        "WHERE is_deleted = 0 AND project_id = %(project_id)s "
-        f"AND start_time >= now() - INTERVAL {_VOICE_ONLY_RECENT_WINDOW_DAYS} DAY "
-        "AND parent_span_id = '' AND observation_type != 'conversation' LIMIT 1",
-        {"project_id": project_id},
+    service = TraceViewQueryService()
+    since = datetime.now(UTC) - timedelta(days=_VOICE_ONLY_RECENT_WINDOW_DAYS)
+    if service.has_root_span(
+        project_id,
+        conversation=False,
+        since=since,
         timeout_ms=read_deadline.remaining_ms(1_500),
-        settings=read_settings,
-    )
-    if non_voice.data:
+    ):
         return False
-    voice = service.execute_ch_query(
-        "SELECT 1 AS present FROM spans FINAL "
-        "WHERE is_deleted = 0 AND project_id = %(project_id)s "
-        f"AND start_time >= now() - INTERVAL {_VOICE_ONLY_RECENT_WINDOW_DAYS} DAY "
-        "AND parent_span_id = '' AND observation_type = 'conversation' LIMIT 1",
-        {"project_id": project_id},
+    return service.has_root_span(
+        project_id,
+        conversation=True,
+        since=since,
         timeout_ms=read_deadline.remaining_ms(1_500),
-        settings=read_settings,
     )
-    return bool(voice.data)
 
 
 def _has_configured_voice_agent(project: Project) -> bool:
@@ -1813,7 +1386,7 @@ def _soft_delete_trace_tree(traces, *, session_aliases=None):
     lock-order inversion.
 
     ``session_aliases`` is ``read_session_aliases`` of the traces' sessions, a
-    ClickHouse read, for a caller that has entered that writer or holds the
+    TrajectDB read, for a caller that has entered that writer or holds the
     project already; without it they are read here, before the project is
     locked.
     """
@@ -1867,9 +1440,7 @@ def _soft_delete_trace_tree(traces, *, session_aliases=None):
             retire_merged_copies_later(project_id, unchecked)
 
         now = timezone.now()
-        # CH25: queue ClickHouse tombstones for the traces' mirrored spans on commit.
         from tracer.models.eval_task import EvalTask
-        from tracer.services.clickhouse.v2 import span_writer
 
         for project_id in project_ids:
             project_trace_ids = [
@@ -1884,7 +1455,7 @@ def _soft_delete_trace_tree(traces, *, session_aliases=None):
             ObservationSpan.no_workspace_objects.filter(
                 trace_id__in=project_trace_ids, project_id=project_id
             ).update(deleted=True, deleted_at=now)
-            span_writer.retire_trace_spans_on_commit(project_id, project_trace_ids)
+            delete_traces_on_commit(project_id, project_trace_ids)
             if project_org_id is not None:
                 retire_trace_scores(
                     project_id,
@@ -2081,16 +1652,15 @@ def _annotation_score_span_ids(
     contain millions (or more) unannotated spans.  ``Score`` is authoritative
     for annotations and carries the indexed, denormalized tracer project id, so
     discover only observation-span ids that can contribute to the requested
-    label columns.  The subsequent ClickHouse lookup intersects this finite set
-    with the page's trace ids and time window.
+    label columns.  The span lookup that follows intersects this finite set with
+    the page's trace ids.
 
     ``Score.project_id`` is deliberately not used here; that FK belongs to the
     model-hub project id space.  ``tracer_project_id`` is the observability
     tenancy boundary and is populated/backfilled by the direct-write rollout.
 
     The ``LIMIT + 1`` sentinel is fail-closed: exceeding the explicit bound
-    raises before ClickHouse is contacted. It never publishes a partial
-    annotation map and never materializes the project's full score history.
+    raises before any span is read. It never publishes a partial annotation map and never materializes the project's full score history.
     A missing project scope with requested labels is also rejected; a trace id
     is customer-controlled and cannot serve as an organization tenant key.
     """
@@ -2098,7 +1668,7 @@ def _annotation_score_span_ids(
         return ()
     if not project_id:
         raise AnnotationScoreReadBoundExceeded(
-            "annotation score hydration requires an explicit tracer project"
+            "annotation scores require an explicit tracer project"
         )
     finite_limit = max(int(max_span_ids), 1)
     rows = tuple(
@@ -2132,9 +1702,9 @@ def _annotation_score_span_ids_by_project(
 
     The page's ``(project_id, trace_id)`` identities are the authorization and
     candidate boundary.  PostgreSQL can identify legacy span-linked scores by
-    tracer project but cannot join the direct-write ClickHouse span table, so
-    this reads only those candidate projects and lets one pair-scoped CH replay
-    intersect the finite score ids with the exact page trace identities.
+    tracer project but holds no spans to join, so this reads only those
+    candidate projects and lets one span lookup intersect the finite score ids
+    with the exact page trace identities.
     """
     candidate_project_ids = tuple(
         dict.fromkeys(
@@ -2204,21 +1774,16 @@ def _build_annotation_map_from_scores(
     span_trace_map=None,
     analytics=None,
     project_id=None,
-    start_date=None,
-    end_date=None,
     trace_identities=None,
     annotation_label_ids_by_project=None,
 ):
     """Fetch annotation values from PG Score table and build annotation_map.
 
-    Always reads from PG to guarantee read-after-write consistency —
-    annotations are written to PG first and CDC replication to ClickHouse
-    may lag, causing newly created annotations to be invisible.
+    Always reads the scores from PG: they are written there first, and the
+    mirror's lag would hide one that was just made.
 
-    ``project_id``/``start_date``/``end_date`` scope the span->trace CH
-    lookup when this builds the map itself (span_trace_map not supplied).
-    Direct-write callers supply their V2 analytics service; the fallback is
-    also explicitly V2 so routing flags can never select the legacy cluster.
+    ``project_id`` scopes the span->trace lookup when this builds the map
+    itself (``span_trace_map`` not supplied).
 
     Returns:
         Dict mapping trace_id -> label_id -> structured annotation data
@@ -2251,7 +1816,7 @@ def _build_annotation_map_from_scores(
                 for span_id in span_ids
             )
             if scored_span_identities:
-                analytics = analytics or V2AnalyticsQueryService()
+                analytics = analytics or TraceViewQueryService()
                 span_trace_map = analytics.get_span_trace_map(
                     trace_ids,
                     trace_identities=trace_identities,
@@ -2264,17 +1829,15 @@ def _build_annotation_map_from_scores(
                 annotation_label_ids, project_id
             )
             if scored_span_ids:
-                analytics = analytics or V2AnalyticsQueryService()
+                analytics = analytics or TraceViewQueryService()
                 span_trace_map = analytics.get_span_trace_map(
                     trace_ids,
                     project_id=project_id,
-                    start_date=start_date,
-                    end_date=end_date,
                     scored_span_ids=scored_span_ids,
                 )
             else:
                 # Direct trace-linked Score rows still need to be returned, but a
-                # project with no span-linked scores requires no ClickHouse query.
+                # project with no span-linked scores requires no span lookup.
                 span_trace_map = {}
     annotation_read_kwargs = {"project_id": project_id}
     if org_scoped:
@@ -2350,83 +1913,6 @@ def _add_annotation(trace_entry, lid, ltype, stored, uid, user_name):
         trace_entry.setdefault(lid, {"score": answer, "annotators": {}})
 
 
-def _build_annotation_map_from_scores_ch(trace_ids, annotation_label_ids, label_types):
-    """ClickHouse implementation of annotation map builder."""
-    import json
-
-    from accounts.models.user import User
-
-    analytics = AnalyticsQueryService()
-
-    sql = """
-    SELECT
-        toString(trace_id) AS trace_id,
-        toString(label_id) AS label_id,
-        value,
-        toString(annotator_id) AS annotator_id
-    FROM model_hub_score FINAL
-    WHERE trace_id IN %(trace_ids)s
-      AND label_id IN %(label_ids)s
-      AND _peerdb_is_deleted = 0
-    """
-    params = {
-        "trace_ids": tuple(str(t) for t in trace_ids),
-        "label_ids": tuple(str(lid) for lid in annotation_label_ids),
-    }
-    result = analytics.execute_ch_query(sql, params)
-
-    # Collect unique annotator IDs for name resolution
-    annotator_ids = set()
-    for row in result.data:
-        aid = row.get("annotator_id")
-        if aid and aid != "00000000-0000-0000-0000-000000000000":
-            annotator_ids.add(aid)
-
-    # Batch lookup annotator names from PG
-    user_name_map = {}
-    if annotator_ids:
-        users = User.objects.filter(id__in=list(annotator_ids)).values(
-            "id", "name", "email"
-        )
-        for u in users:
-            uid = str(u["id"])
-            user_name_map[uid] = u["name"] or u["email"] or "Unknown"
-
-    annotation_map: dict[str, dict[str, dict[str, Any]]] = {}
-    for row in result.data:
-        tid = row["trace_id"]
-        lid = row["label_id"]
-        uid = _annotator_column_key(row.get("annotator_id"))
-        user_name = user_name_map.get(uid, "Unknown")
-        ltype = label_types.get(lid, "").lower()
-        annotation_map.setdefault(tid, {})
-
-        # Parse the value JSON string from CH
-        raw_val = row.get("value", "{}")
-        if isinstance(raw_val, str):
-            try:
-                val = json.loads(raw_val)
-            except (json.JSONDecodeError, TypeError):
-                val = {}
-        else:
-            val = raw_val if isinstance(raw_val, dict) else {}
-        _add_annotation(annotation_map[tid], lid, ltype, val, uid, user_name)
-
-    # Strip internal accumulators before returning — same rationale as
-    # the PG path.
-    for trace_entry in annotation_map.values():
-        for label_entry in trace_entry.values():
-            label_entry.pop("_sum", None)
-            label_entry.pop("_count", None)
-            for anno in label_entry.get("annotators", {}).values():
-                anno.pop("_sum", None)
-                anno.pop("_count", None)
-                anno.pop("_up", None)
-                anno.pop("_down", None)
-
-    return annotation_map
-
-
 def _build_annotation_map_from_scores_pg(
     trace_ids,
     annotation_label_ids,
@@ -2437,7 +1923,7 @@ def _build_annotation_map_from_scores_pg(
     trace_identities=None,
     annotation_label_ids_by_project=None,
 ):
-    """PG fallback implementation of annotation map builder.
+    """``_build_annotation_map_from_scores`` once the scored spans are known.
 
     Per-queue scoring means a single (trace, label, annotator) can now
     have multiple Score rows — one per queue review context. The trace
@@ -2663,7 +2149,7 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
         except Exception as exc:  # noqa: BLE001 - request boundary, logs the class only
             logger.error("trace_write_failed", error_type=type(exc).__name__)
             raise APIException("The trace could not be stored.") from None
-        mirror_traces_on_commit([trace.id])
+        store_traces_on_commit([trace.id])
 
     def perform_create(self, serializer):
         self._save_trace(serializer)
@@ -2686,7 +2172,7 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
         """Round a numeric metric to an integer for display.
 
         Returns None for non-numeric or non-finite values.  This ensures
-        the API response matches the ClickHouse filter expressions so
+        the API response matches the list's filter expressions so
         that filtering and display always agree.
         """
         try:
@@ -2808,7 +2294,7 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
             cooperative_pg_response_writer,
         )
 
-        # A ClickHouse read, so before the writer: every other one waits for it.
+        # A TrajectDB read, so before the writer: every other one waits for it.
         session_aliases = read_session_aliases(
             [instance.session_id] if instance.session_id else []
         )
@@ -2845,10 +2331,6 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
           can read; the hidden simulation project of that run's agent is read
           in place of the caller's projects.
         """
-        from tracer.services.clickhouse.v2.trace_detail_reads import (
-            TraceDetailReadUnavailable,
-        )
-
         query = getattr(request, "validated_query_data", {})
         try:
             raw_trace_id = kwargs.get("pk")
@@ -2862,21 +2344,15 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                         trace_id = str(UUID(hex=candidate))
                     except ValueError:
                         trace_id = candidate
-            from tracer.services.clickhouse.v2.query_builders.trace_detail import (
-                TraceDetailHandlerV2,
-            )
-
-            handler = TraceDetailHandlerV2(
-                view=self,
-                request=request,
-                pk=trace_id,
-                analytics=V2AnalyticsQueryService(),
+            result = retrieve_trace_detail(
+                self,
+                request,
+                trace_id,
                 project_id=query.get("project_id"),
                 test_execution_id=query.get("test_execution_id"),
                 call_execution_id=query.get("call_execution_id"),
                 cluster_id=query.get("cluster_id"),
             )
-            result = handler.fetch()
             from tracer.services.attachments.view_enrichment import enrich_trace_detail
 
             enrich_trace_detail(
@@ -3401,15 +2877,10 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
     def update_tags(self, request, *args, **kwargs):
         """Update tags for a trace."""
         # The docstring above is the published API description; keep it as is.
-        # With FI_SAVED_TAGS_ENABLED off (the default) this edits the Postgres
-        # row (and mirrors it to ClickHouse) or, for a collector-only trace,
-        # the ClickHouse traces row directly. With it on, a trace that exists
-        # only in ClickHouse can be tagged too. The PII-scrubbed tags are saved
-        # to the Postgres row first, when there is one, and then to the
-        # saved-tags table. A failed saved-tags write answers 500 and leaves the
-        # Postgres edit in place.
-        if not saved_tags_enabled():
-            return self._update_tags_postgres_only(request, **kwargs)
+        # A trace the collector wrote has no Postgres row and can be tagged too.
+        # The PII-scrubbed tags are saved to the Postgres row first, when there
+        # is one, and then to the saved-tags table. A failed saved-tags write
+        # answers 500 and leaves the Postgres edit in place.
         try:
             trace_id = kwargs.get("pk")
             tags = request.validated_data["tags"]
@@ -3447,7 +2918,7 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
             if trace is not None:
                 trace.tags = tags
                 trace.save(update_fields=["tags", "updated_at"])
-                mirror_traces_on_commit([trace.id])
+                store_traces_on_commit([trace.id])
             write_saved_tags(
                 project_id=project.id,
                 entity_type=ENTITY_TRACE,
@@ -3460,57 +2931,6 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
             return self._gm.success_response({"id": entity_id, "tags": tags})
         except SavedTagsError:
             logger.exception("Error saving trace tags")
-            return self._gm.internal_server_error_response("Error updating tags")
-        except (OperationalError, InterfaceError):
-            raise
-        except Exception as e:  # noqa: BLE001 - request boundary, logs the class only
-            logger.error("trace_tags_update_failed", error_type=type(e).__name__)
-            return self._gm.bad_request("Error updating tags")
-
-    def _update_tags_postgres_only(self, request, **kwargs):
-        """The trace tags edit while ``FI_SAVED_TAGS_ENABLED`` is off: the
-        Postgres row and its ClickHouse copy, or the ClickHouse ``traces`` row
-        for a collector-only trace, with no saved-tags read or write."""
-        try:
-            trace_id = kwargs.get("pk")
-            tags = request.validated_data["tags"]
-            traces = self.get_queryset().using("default").select_related("project")
-            trace = traces.filter(id=trace_id).first()
-            if trace is not None:
-                row: dict[str, Any] = {"project": trace.project, "tags": tags}
-                scrub_pii_in_trace_rows([row])
-                trace.tags = row["tags"]
-                trace.save(update_fields=["tags", "updated_at"])
-                mirror_traces_on_commit([trace.id])
-                return self._gm.success_response(
-                    {"id": str(trace.id), "tags": trace.tags}
-                )
-            project = (
-                _collector_trace_project(request, trace_id)
-                if collector_tombstones.clickhouse_reads_enabled()
-                else None
-            )
-            if project is None:
-                return self._gm.bad_request("Trace not found")
-            row = {"project": project, "tags": tags}
-            scrub_pii_in_trace_rows([row])
-            try:
-                updated = trace_tags.update_collector_trace_tags(
-                    trace_id=str(UUID(str(trace_id))),
-                    project_ids=[project.id],
-                    tags=row["tags"],
-                )
-            except trace_tags.TraceTagsNotFound:
-                return self._gm.bad_request("Trace not found")
-            except Exception as exc:  # noqa: BLE001 - CH error, logs class only
-                logger.error(
-                    "collector_trace_tags_update_failed",
-                    error_type=type(exc).__name__,
-                )
-                return self._gm.internal_server_error_response("Error updating tags")
-            return self._gm.success_response(updated)
-        except SavedTagsError:
-            logger.error("trace_tags_update_failed", error_type="SavedTagsError")
             return self._gm.internal_server_error_response("Error updating tags")
         except (OperationalError, InterfaceError):
             raise
@@ -3534,7 +2954,6 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
         from django.db import transaction
 
         from tracer.models.trace import TraceOverlay
-        from tracer.services.trace_tags import _read_trace_rows
 
         try:
             trace_id = str(UUID(str(kwargs.get("pk"))))
@@ -3548,15 +2967,12 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
         if not exists:
             try:
                 exists = bool(
-                    _read_trace_rows(
-                        V2AnalyticsQueryService(),
-                        trace_id=trace_id,
-                        project_ids=[project_id],
-                        projection="project_id",
+                    TraceViewQueryService().projects_holding_traces(
+                        [project_id], [trace_id]
                     )
                 )
             except Exception as exc:
-                if not is_clickhouse_api_read_unavailable_error(exc):
+                if not is_read_unavailable_error(exc):
                     raise
                 return self._gm.custom_error_response(
                     status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -3630,22 +3046,9 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
 
             name = query.get("name")
 
-            # ClickHouse dispatch: resolve which eval config IDs have data
-            # Eval results live on CH25, while their physical table name is an
-            # independent rollout choice. The V2 service keeps the CH25
-            # connection and resolves the authoritative configured eval table.
-            analytics = V2AnalyticsQueryService()
-            # CH-only path. Legacy PG fallback removed: EvalLogger lives in
-            # CH now and the PG `tracer_evallogger` table is destined for
-            # deletion. If CH errors, propagate so the operator sees it.
-            #
-            # Resolve this project's configs from PG (project FK), then ask CH
-            # which have EVER produced eval data via the candidate-id fast path.
-            # window_days=None on purpose: the eval-name/metric picker must not
-            # depend on 30-day recency — a historically-run eval must stay
-            # listable. The custom_eval_config_id IN (…) scope hits the eval
-            # table's leading sort key, so unbounded-in-time stays memory-safe
-            # (no OOM) unlike the old trace-join discovery.
+            # The project's configs come from Postgres (the eval table has no
+            # project); TrajectDB says which of them ever produced a result.
+            # No window on purpose: an eval that ran long ago stays listable.
             project_configs = CustomEvalConfig.objects.filter(
                 _NOT_A_RESCORE_COPY, project_id=project_id, deleted=False
             )
@@ -3658,14 +3061,8 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
             project_config_ids = [
                 str(cid) for cid in project_configs.values_list("id", flat=True)
             ]
-            eval_config_ids = (
-                analytics.get_eval_config_ids_with_data_ch(
-                    str(project_id),
-                    candidate_config_ids=project_config_ids,
-                    window_days=None,
-                )
-                if project_config_ids
-                else []
+            eval_config_ids = TraceViewQueryService().get_eval_config_ids_with_data(
+                project_config_ids
             )
 
             # Config lookup always from PG (small config table)
@@ -3688,7 +3085,7 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
             return self._gm.success_response(list(configs))
 
         except Exception as exc:
-            if is_clickhouse_api_read_unavailable_error(exc):
+            if is_read_unavailable_error(exc):
                 logger.warning(
                     "evaluation_name_picker_query_unavailable",
                     project_id=str(project_id or ""),
@@ -3745,20 +3142,10 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
             if not project_version:
                 return self._gm.bad_request("Project version not found")
 
-            # CH-only path post-migration. D-027: the previous PG fallback
-            # body (Trace.objects.filter + 6 ObservationSpan Subquery
-            # annotations for node_type / trace_name / span_attributes /
-            # start_time / status + per-config EvalLogger metric pivot +
-            # build_annotation_subqueries + 4-stage filter combinator +
-            # Python pivot) was deleted. CH path lives in
-            # _list_traces_clickhouse via the direct-write CH25 builder. Bind
-            # the matching V2 service explicitly: routing configuration must
-            # never send authoritative telemetry reads to the legacy cluster.
-            analytics = V2AnalyticsQueryService()
-            trace_page = self._list_traces_clickhouse(
+            trace_page = self._list_traces(
                 request,
                 project_version_id,
-                analytics,
+                TraceViewQueryService(),
                 query_params,
                 read_deadline=kwargs.get("read_deadline"),
             )
@@ -3766,8 +3153,6 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
 
         except UnsupportedFilterShapeError:
             return self._gm.bad_request("Trace filter configuration is invalid")
-        except _TRAJECTORY_READ_ERRORS:
-            raise  # 503 (Retry-After when retryable) from the global handler
         except Exception as exc:
             if is_skill_replay_overflow(exc):
                 # A SKILL filter over more load keys than one exact replay
@@ -3781,7 +3166,7 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                     SKILL_LIST_TOO_LARGE_MESSAGE,
                     code="runtime_read_too_large",
                 )
-            if is_clickhouse_api_read_unavailable_error(exc):
+            if is_read_unavailable_error(exc):
                 logger.warning(
                     "trace_list_query_unavailable",
                     project_version_id=str(
@@ -3914,7 +3299,7 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                 return finish(self._gm.bad_request("Filter property type is not valid"))
             metric_id = req_data_config.get("id", "latency")
             # PostgreSQL remains authoritative for small config metadata and
-            # authorization only. Telemetry still comes exclusively from CH25.
+            # authorization only. Telemetry comes exclusively from TrajectDB.
             if metric_type == "EVAL":
                 with graph_action_postgres_budget(deadline):
                     eval_config_available = CustomEvalConfig.objects.filter(
@@ -3950,20 +3335,7 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                         )
                     )
 
-            # CH-only path post-migration. D-027: the previous PG fallback
-            # (root_span_qs / all_span_qs Subquery annotations over Trace
-            # + per-config metric pivot + Score subqueries for annotations
-            # + 4-stage filter combinator + dispatch into
-            # get_eval_graph_data / get_annotation_graph_data /
-            # get_system_metric_data with PG trace_ids_queryset) was
-            # deleted. CH path lives in the three fetch_*_graph_ch helpers.
-            # If neither TIME_SERIES (SYSTEM_METRIC) / EVAL_METRICS (EVAL)
-            # / ANNOTATION_GRAPH (ANNOTATION) is routed to CH, that's a
-            # config error — surface it as a 400.
-            # Graph telemetry is direct-write CH25 data. Bind explicitly to the
-            # pooled V2 client; the legacy CH connection and PostgreSQL span /
-            # trace models are never a fallback for this endpoint.
-            analytics = V2AnalyticsQueryService()
+            analytics = TraceViewQueryService()
             try:
                 try:
                     filters = resolve_session_filter_values(
@@ -3977,7 +3349,7 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                         "Graph action session filter lookup unavailable"
                     ) from exc
                 if body.get("split_by") == "skill_version":
-                    from tracer.services.clickhouse.skill_graph import (
+                    from tracer.services.trajectdb.skill_graph import (
                         fetch_skill_version_graph,
                     )
 
@@ -4052,20 +3424,19 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                     )
                 return finish(self._gm.success_response(graph))
             except Exception as exc:
-                if (
-                    isinstance(exc, BoundedGraphReadError)
-                    and exc.error_code == "runtime_read_too_large"
+                if is_skill_replay_overflow(exc) or (
+                    getattr(exc, "error_code", None) == "runtime_read_too_large"
                 ):
                     return finish(
                         self._gm.custom_error_response(
                             status.HTTP_503_SERVICE_UNAVAILABLE,
                             "Too many skill matches. Narrow the graph's time range or filters.",
-                            code=exc.error_code,
+                            code="runtime_read_too_large",
                         )
                     )
                 if not (
                     isinstance(exc, BoundedGraphReadError)
-                    or is_clickhouse_api_read_unavailable_error(exc)
+                    or is_read_unavailable_error(exc)
                 ):
                     # A programming defect is not a successful degraded graph.
                     # Re-raise into the outer sanitized handler, which records
@@ -4110,8 +3481,6 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
             return self._gm.bad_request("Graph filter configuration is invalid")
         except FilterPrincipalContextError as exc:
             return self._gm.bad_request(str(exc))
-        except _TRAJECTORY_READ_ERRORS:
-            raise  # 503 (Retry-After when retryable) from the global handler
         except Exception as exc:
             logger.exception(
                 "trace_graph_request_failed",
@@ -4180,7 +3549,7 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                         "Workspace access is not permitted"
                     )
                 added_traces = Trace.objects.bulk_create(traces)
-                mirror_traces_on_commit([trace.id for trace in added_traces])
+                store_traces_on_commit([trace.id for trace in added_traces])
             traceIds = [trace.id for trace in added_traces]
 
             return self._gm.success_response({"Trace IDs": traceIds})
@@ -4198,25 +3567,9 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
         """
         Compare traces across project versions with optimized queries.
         """
-        # CH25-TODO: this endpoint has no CH dispatch. It does:
-        #   1. Trace.objects + per-trace ObservationSpan Subquery to
-        #      derive node_type / avg_latency / avg_cost (the per-trace
-        #      part could be lifted to reader.per_trace_aggregate / the
-        #      per-trace rollup, but it's an ORM subquery, not a Python
-        #      walk).
-        #   2. EvalLogger pivot via .annotate(Round/Avg/Case/JSONObject)
-        #      that produces per-config float/bool/str_list rows — pure
-        #      PG EvalLogger reads.
-        #   3. get_observation_spans() helper
-        #      (observation_span.py:get_observation_spans), which is
-        #      documented KEEP-PG: it walks the orphaned-span tree and
-        #      constructs dummy parents, a schema-coupled pattern that
-        #      CHSpanReader doesn't expose.
-        # Migrating cleanly needs (a) a CH cross-version comparison
-        # reader (eval pivots across project_versions in one query) and
-        # (b) the orphaned-span tree builder lifted to CH. Until both
-        # exist, or compare_traces is retired in favor of the per-trace
-        # CH retrieve path, this stays PG.
+        # This comparison reads Postgres only: prototype traces, their evals
+        # (one pivot across project versions) and get_observation_spans(),
+        # which builds parents for orphaned spans.
         try:
             project_version_ids = self.request.data.get("project_version_ids", [])
             index = self.request.data.get("index", 0)
@@ -4498,22 +3851,8 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
         """
         Get the previous and next trace id by index using efficient database queries.
         """
-        # CH25-TODO: PG-only prev/next navigation for experiment traces
-        # (project_version-scoped). Needs the same eval/annotation
-        # filter pivot the CH TraceListQueryBuilder produces plus a
-        # "by-start_time prev/next" step.
-        #
-        # Wave-3 partial coverage (commit 93c5c415f): the reader exposes
-        # `prev_next_trace_by_start_time(*, project_id, trace_id,
-        # project_version_id=None)` which does an unfiltered walk and
-        # returns (prev_trace_id, next_trace_id) — the correct return
-        # shape. It does NOT accept the eval/annotation/span-attribute
-        # filters this endpoint applies (FilterEngine pivots +
-        # _build_annotation_subqueries) before walking. The frontend
-        # always sends `filters` (verified in
-        # components/traceDetailDrawer/trace-detail-drawer.jsx) so a
-        # drop-in swap would silently change the navigation set under
-        # any non-empty filter. Staying PG-only.
+        # Navigation between the traces of one prototype run, read from Postgres
+        # with this endpoint's own eval, annotation and attribute filters.
         #
         # Reader-gap proposal:
         #   prev_next_trace_by_start_time_with_filters(*, project_id,
@@ -4802,18 +4141,11 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                 request, project_of_query, TRACE_LIST_MAX_IDS
             )
             export = kwargs.get("export", False) if kwargs else False
-            # CH-only path doesn't honor export=True (no unbounded-walk
-            # surface in TraceListQueryBuilder yet). Fail loud rather
-            # than serve a silently truncated CSV. Tracked as a
-            # follow-up: move the export to a Temporal job that streams
-            # unbounded rows from CH.
+            # The list always paginates: refuse rather than serve a CSV that was
+            # cut without saying so.
             if export:
                 return self._gm.bad_request(
-                    "Non-voice trace export beyond the first page is not "
-                    "supported by the CH-only path post-migration. The "
-                    "legacy PG export skipped pagination; the CH path "
-                    "always paginates. Follow-up: a Temporal-driven "
-                    "unbounded-walk export against CH."
+                    "Non-voice trace export beyond the first page is not supported."
                 )
 
             validated_data = dict(request.validated_query_data)
@@ -4848,7 +4180,7 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                 )
                 # No visible observe/experiment project is an exact empty
                 # scope. An empty list would fall back to the single-project
-                # predicate and bind ``project_id=None`` in ClickHouse.
+                # predicate and read with ``project_id=None``.
                 if not org_project_ids:
                     return attach_topic_meta(
                         self._gm.success_response(
@@ -4870,24 +4202,11 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                     )
                 org_project_ids = None
 
-            # CH-only path post-migration. D-027: the previous PG fallback
-            # body (Trace.objects + _root_span_qs / _all_span_qs /
-            # _end_user_span_qs Subquery annotations + per-config EvalLogger
-            # metric pivot + build_annotation_subqueries + 4-stage filter
-            # combinator + Python pivot) was deleted. CH path lives in
-            # _list_traces_of_session_clickhouse via the direct-write CH25
-            # builder. Routing flags are intentionally not consulted for this
-            # authoritative telemetry path. (NOTE: the legacy PG path supported
-            # export=True by skipping pagination; the CH path always
-            # paginates. Export of traces-of-session beyond the first page
-            # is unsupported post-migration — feature parity tracked as a
-            # follow-up if needed.)
-            analytics = V2AnalyticsQueryService()
-            trace_page = self._list_traces_of_session_clickhouse(
+            trace_page = self._list_traces_of_session(
                 request,
                 project_id,
                 validated_data,
-                analytics,
+                TraceViewQueryService(),
                 org_project_ids=org_project_ids,
                 org=org,
                 read_deadline=kwargs.get("read_deadline"),
@@ -4903,8 +4222,6 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
             return self._gm.bad_request("Trace filter configuration is invalid")
         except FilterPrincipalContextError as exc:
             return self._gm.bad_request(str(exc))
-        except _TRAJECTORY_READ_ERRORS:
-            raise  # 503 (Retry-After when retryable) from the global handler
         except Exception as exc:
             if is_skill_replay_overflow(exc):
                 # A SKILL filter over more load keys than one exact replay
@@ -4918,7 +4235,7 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                     SKILL_LIST_TOO_LARGE_MESSAGE,
                     code="runtime_read_too_large",
                 )
-            if is_clickhouse_api_read_unavailable_error(exc) or isinstance(
+            if is_read_unavailable_error(exc) or isinstance(
                 exc, ApplicationPostgresReadError
             ):
                 logger.warning(
@@ -5025,23 +4342,12 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
             if project is None:
                 raise Project.DoesNotExist
 
-            # CH-only path post-migration. D-027: the previous PG fallback
-            # body (Trace.objects + has_conversation_root Exists +
-            # span_attributes Subquery from root_span_qs + per-config
-            # EvalLogger metric pivot via self.get_eval_configs +
-            # build_annotation_subqueries + 5-stage filter combinator +
-            # ExtendedPageNumberPagination + populate_call_logs_result on
-            # the PG queryset) was deleted. CH path lives in
-            # _list_voice_calls_clickhouse via VoiceCallListQueryBuilder.
-            # Per-query routing gate was removed in the CH25 close-out — CH
-            # is the single source of truth; CH failures propagate.
-            analytics = V2AnalyticsQueryService()
-            calls = self._list_voice_calls_clickhouse(
+            calls = self._list_voice_calls(
                 request,
                 project_id,
                 validated_data,
                 remove_simulation_calls,
-                analytics,
+                TraceViewQueryService(),
                 include_export_fields=bounded_export,
                 read_deadline=kwargs.get("read_deadline"),
             )
@@ -5059,8 +4365,6 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
             return self._gm.bad_request("Voice call filter configuration is invalid")
         except FilterPrincipalContextError as exc:
             return self._gm.bad_request(str(exc))
-        except _TRAJECTORY_READ_ERRORS:
-            raise  # 503 (Retry-After when retryable) from the global handler
         except Exception as exc:
             if is_skill_replay_overflow(exc):
                 # The same fixed size refusal as on the trace lists.
@@ -5074,8 +4378,7 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                     code="runtime_read_too_large",
                 )
             if (
-                is_read_budget_error(exc)
-                or is_clickhouse_query_error(exc)
+                is_read_unavailable_error(exc)
                 or isinstance(exc, ApplicationPostgresReadError)
             ):
                 logger.warning(
@@ -5120,18 +4423,6 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
             return {}
         return {"system_metrics": metrics}
 
-    def _compute_voice_system_metrics_from_ch(self, child_rows: list) -> dict:
-        """Aggregate child span latencies from ClickHouse rows."""
-        metrics: dict[str, int] = {}
-        for child in child_rows:
-            metric_key = self._SPAN_TYPE_TO_METRIC.get(child.get("observation_type"))
-            latency = child.get("latency_ms")
-            if metric_key and latency:
-                metrics[metric_key] = metrics.get(metric_key, 0) + latency
-        if not metrics:
-            return {}
-        return {"system_metrics": metrics}
-
     @validated_request(
         query_serializer=TraceVoiceCallDetailQuerySerializer,
         responses={
@@ -5160,10 +4451,9 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
         try:
             trace_id = str(request.validated_query_data["trace_id"])
 
-            # Scope the ClickHouse identity read up front.  The exact reader
-            # resolves latest span versions/tombstones inside only these
-            # authorized projects, so a colliding public trace id cannot select
-            # another tenant via an arbitrary LIMIT 1.  A project_id pins the
+            # Scope the identity read up front.  The reader looks only inside
+            # these authorized projects, so a colliding public trace id cannot
+            # select another tenant.  A project_id pins the
             # read to the project the call was opened from; outside the
             # caller's scope it resolves like a missing trace. A run the caller
             # can read replaces the caller's projects with the hidden project
@@ -5215,29 +4505,19 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                 eval_configs_by_project[str(selected_project_id)] = eval_configs
                 return eval_config_ids
 
-            analytics = V2AnalyticsQueryService()
             read_deadline = ReadDeadline.start(VOICE_CALL_DETAIL_DEADLINE_MS)
-            analytics = V2AnalyticsQueryService()
             detail = read_trace_detail(
-                analytics=analytics,
                 project_ids=project_ids,
                 trace_id=str(trace_id),
                 eval_config_ids_resolver=resolve_eval_config_ids,
                 # Voice detail renders call/provider fields and eval outputs;
-                # it never consumes annotation rows.  Avoid coupling this
-                # endpoint to the legacy score table (and spending an extra
-                # query) when annotations cannot affect the response.
+                # it never consumes annotation rows, so none are read.
                 include_annotations=False,
                 deadline_ms=VOICE_CALL_DETAIL_DEADLINE_MS,
             )
             eval_configs = eval_configs_by_project.get(str(detail.project_id), [])
-            return self._voice_call_detail_clickhouse(
-                request,
-                trace_id,
-                detail,
-                eval_configs,
-                read_deadline=read_deadline,
-                analytics=analytics,
+            return self._voice_call_detail(
+                request, trace_id, detail, eval_configs, read_deadline=read_deadline
             )
         except TraceDetailNotFound:
             return self._gm.not_found("trace_id not found")
@@ -5276,25 +4556,14 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                 code="server_error",
             )
 
-    def _voice_call_detail_clickhouse(
-        self,
-        request,
-        trace_id,
-        detail,
-        eval_configs,
-        *,
-        read_deadline=None,
-        analytics=None,
+    def _voice_call_detail(
+        self, request, trace_id, detail, eval_configs, *, read_deadline=None
     ):
-        """Return heavy voice-call detail fields from ClickHouse.
+        """The heavy fields of a voice call, from its trace as read.
 
-        ``read_deadline`` is the wall the detail read started, and
-        ``analytics`` the service it read with. The recording evidence read
-        and its candidate probe run under what is left of that wall, the
-        probe through that service; where no wall is given, one of their own
-        starts only where a statement (the probe or the read) is sent, and
-        where no service is given, the probe gets one of its own only where
-        the trace has a stored row the detail does not serve."""
+        ``read_deadline`` is the wall the detail read started: the recording
+        evidence read runs under what is left of it, or, where none is given,
+        under one of its own."""
         # Eval navigation must prove its evaluated span in the exact snapshot
         # rendered below, on every load/retry. An earlier readiness read cannot
         # authorize a changed tree, and this payload omits some root ancestry.
@@ -5321,7 +4590,7 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
             and str(span.get("observation_type") or "").lower() == "conversation"
         ]
         if not root_rows:
-            return self._gm.not_found("No conversation root span found in CH")
+            return self._gm.not_found("No conversation root span found")
 
         # ``read_trace_detail`` returns exact rows ordered by physical start
         # identity. Voice traces normally have one conversation root; choosing
@@ -5361,8 +4630,8 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
         provider = ObservabilityService.resolve_voice_provider(
             row.get("provider"), span_attrs
         )
-        # eval_attributes is not a top-level column on the CH `spans` table,
-        # but the adapter merges it into `attributes_extra` under the key
+        # eval_attributes is not a column of `spans`, but the writer puts it
+        # among the span's attributes under the key
         # "eval_attributes". Extract it so simulation_context can resolve
         # fi.simulator.call_execution_id and similar keys.
         eval_attrs = span_attrs.get("eval_attributes", {}) or {}
@@ -5413,10 +4682,6 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                 "provider": provider,
                 "span_attributes": span_attrs,
                 "metadata": metadata,
-                # A side whose full content could not be read is only the
-                # stored preview: its promoted attribute is absent from
-                # span_attributes, and the UI marks it (inline: no key).
-                **_voice_content_unavailable_marker(row),
             }
         ]
 
@@ -5477,9 +4742,6 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                     "span_attributes": child_span_attrs,
                     "metadata": nonspan_attributes(child.get("metadata_json")),
                     "tags": child.get("tags") or [],
-                    # input/output above are the stored preview for a side
-                    # listed here, never the full content.
-                    **_voice_content_unavailable_marker(child),
                 }
             )
 
@@ -5663,14 +4925,14 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
         # serves a withheld trace.
         from simulate.utils.recording_visibility import withhold_every_url
         from tracer.services import simulation_recordings
-        from tracer.services.clickhouse.v2.query_builders.trace_detail import (
-            _names_a_provider_call_id,
-        )
         from tracer.services.simulation_recordings import (
             PageRecordingGate,
             request_organization,
             span_call_links,
             trace_row_metadata,
+        )
+        from tracer.services.trajectdb.query_builders.trace_view_helpers import (
+            _names_a_provider_call_id,
         )
 
         # Every link and the provider call id are read by the resolver every
@@ -5730,35 +4992,24 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
             gate_attributes.append({})
             gate_metadata.append(trace_metadata)
             gate_resources.append(None)
-        # A deleted or superseded stored row of the trace is not served, yet
-        # the recording verdict of the trace detail and the lists reads every
-        # stored row: read their evidence, not their content, as the trace
-        # detail does, where the rows served, the organization or one probe
-        # of every stored row start the read (the same gate as the trace
-        # detail and the span detail, ``read_detail_trace_evidence``). Where
-        # no wall is given, one starts only where a statement, the probe or
-        # the read, is sent. A read or a probe that fails leaves the detail
-        # unavailable. A detail read that does not say whether every stored
-        # row was served is treated as one that left some unserved.
+        # What the spans served named before they were replaced, and what a
+        # live span left out names, count for the recording verdict too
+        # (``read_detail_trace_evidence``). A read that fails leaves the
+        # detail unavailable. A detail read that does not say whether every
+        # span was served is treated as one that left some out.
         organization = request_organization(request)
-        unserved_rows = not hasattr(detail, "has_unserved_span_rows") or bool(
-            detail.has_unserved_span_rows
-        )
-        if analytics is None and unserved_rows:
-            analytics = V2AnalyticsQueryService()
         trace_evidence = simulation_recordings.read_detail_trace_evidence(
-            organization,
-            list(zip(gate_attributes, gate_metadata, gate_resources, strict=True)),
             project_id,
             trace_id,
-            unserved_rows=unserved_rows,
+            unserved_rows=(
+                not hasattr(detail, "has_unserved_span_rows")
+                or bool(detail.has_unserved_span_rows)
+            ),
             deadline=(
                 read_deadline
                 if read_deadline is not None
                 else lambda: ReadDeadline.start(VOICE_CALL_DETAIL_DEADLINE_MS)
             ),
-            analytics=analytics,
-            memo=simulation_recordings.request_recording_memo(request),
         )
         evidence_strict = trace_evidence.strict
         span_evidence = trace_evidence.elements
@@ -5802,50 +5053,24 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
             )
         return self._gm.success_response(result)
 
-    def _get_trace_id_by_index_observe_clickhouse(
-        self, request, trace_id, project_id, filters, analytics
-    ):
+    def _get_trace_id_by_index_observe(self, trace_id, project_id, filters, analytics):
         """Return exact adjacent ids from the same bounded list order."""
-        from tracer.selectors.trace_filter_reads import read_bounded_filter_neighbors
-        from tracer.services.clickhouse.v2.query_builders.trace_list import (
-            TraceListQueryBuilderV2,
-        )
-
         resolved_filters = resolve_session_filter_values(
             list(filters or []),
             project_ids=[str(project_id)],
             analytics=analytics,
             timeout_ms=TRACE_NAVIGATION_WALL_DEADLINE_MS,
         )
-        builder = TraceListQueryBuilderV2(
-            project_id=str(project_id),
-            page_number=0,
-            page_size=TRACE_NAVIGATION_CANDIDATE_LIMIT,
-            eval_count_mode=True,
-            filters=resolved_filters,
-            bounded_internal_scan=True,
-            bounded_identity_only=True,
-            bounded_bulk_scan=True,
-            # Navigation consumes only membership and canonical root order.
-            # Omitting physical filter witnesses raises the exact classifier's
-            # safe batch from 20 to 100 without changing filter membership.
-            bounded_include_filter_witnesses=False,
+        builder = TraceViewListBuilder(
+            project_id=str(project_id), filters=resolved_filters
         )
-        error_code = builder.bounded_filter_degraded_error_code()
-        if error_code or not builder.supports_bounded_filter_scan():
-            raise TraceNavigationReadUnavailable(
-                error_code or "unsupported_filter_shape"
-            )
         neighbors = read_bounded_filter_neighbors(
             builder=builder,
             analytics=analytics,
             filters=resolved_filters,
             key_field="trace_id",
             target_id=str(trace_id),
-            scan_limit=TRACE_NAVIGATION_CANDIDATE_LIMIT,
-            page_size=TRACE_NAVIGATION_SCAN_PAGE_SIZE,
             deadline_ms=TRACE_NAVIGATION_WALL_DEADLINE_MS,
-            max_query_count=TRACE_NAVIGATION_MAX_QUERIES,
         )
         if not neighbors.complete or neighbors.current is None:
             code = neighbors.error_code or "read_incomplete"
@@ -5885,17 +5110,8 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
 
             filters = query["filters"]
 
-            # CH-only path post-migration. D-027: the previous PG fallback
-            # body (Trace.objects + 4 ObservationSpan Subquery annotations
-            # for node_type / trace_name / user_id / span_attributes +
-            # per-config EvalLogger metric pivot + build_annotation_subqueries
-            # + 4-stage filter combinator + by-start_time prev/next pick)
-            # was deleted. CH path lives in
-            # _get_trace_id_by_index_observe_clickhouse and uses the spans
-            # table directly with cursor-style start_time comparisons.
-            analytics = V2AnalyticsQueryService()
-            return self._get_trace_id_by_index_observe_clickhouse(
-                request, trace_id, project_id, filters, analytics
+            return self._get_trace_id_by_index_observe(
+                trace_id, project_id, filters, TraceViewQueryService()
             )
 
         except TraceNavigationReadUnavailable as exc:
@@ -5916,7 +5132,7 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
             )
         except Exception as exc:
             logger.exception("trace_navigation_failed", error_type=type(exc).__name__)
-            if is_read_budget_error(exc) or is_clickhouse_query_error(exc):
+            if is_read_unavailable_error(exc):
                 return self._gm.custom_error_response(
                     status.HTTP_503_SERVICE_UNAVAILABLE,
                     "Trace navigation is temporarily unavailable. Please retry.",
@@ -5954,10 +5170,9 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
 
             # A configured voice agent is the canonical project-level signal.
             # Do not spend 1.5s of the shared export deadline rediscovering it
-            # with ``spans FINAL``. A simulator project can also host a text
-            # agent, so source alone is intentionally insufficient. Keep the
-            # bounded CH probe as compatibility fallback for older/provider-only
-            # voice projects.
+            # among the spans. A simulator project can also host a text agent,
+            # so source alone is intentionally insufficient. The bounded span
+            # probe answers for older/provider-only voice projects.
             is_voice_export = _has_configured_voice_agent(
                 project
             ) or _has_voice_conversation_roots(project_id, read_deadline=read_deadline)
@@ -6014,10 +5229,8 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                 filename=f"{project.name or 'project'}_traces.csv",
             )
 
-        except _TRAJECTORY_READ_ERRORS:
-            raise  # 503 (Retry-After when retryable) from the global handler
         except Exception as exc:
-            if is_clickhouse_api_read_unavailable_error(exc):
+            if is_read_unavailable_error(exc):
                 logger.warning(
                     "trace_export_query_unavailable",
                     project_id=str(
@@ -6042,7 +5255,7 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                 code="server_error",
             )
 
-    def _list_traces_of_session_clickhouse(
+    def _list_traces_of_session(
         self,
         request,
         project_id,
@@ -6053,20 +5266,11 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
         read_deadline=None,
         bounded_export=False,
     ):
-        """List traces-of-session using ClickHouse backend.
+        """The Observe trace list, and the CSV page of it.
 
-        When ``org_project_ids`` is provided (cross-project user-detail
-        mode), the builder is constructed with `project_ids=...` and the
-        view falls back to a PG-side EvalLogger lookup scoped to those
-        projects (the CH dict-lookup path requires a single project_id).
-
-        Telemetry is direct-write-only, so this path always uses the CH25
-        builder paired with the V2 query service supplied by its endpoint.
+        When ``org_project_ids`` is provided (cross-project user-detail mode),
+        the list is over those projects.
         """
-        from tracer.services.clickhouse.v2.query_builders.trace_list import (
-            apply_trace_rollup,
-        )
-
         read_deadline = read_deadline or ReadDeadline.start(TRACE_LIST_WALL_DEADLINE_MS)
 
         org_scope = bool(org_project_ids)
@@ -6197,11 +5401,8 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
             deadline=read_deadline,
         )
 
-        # Eval configuration metadata is small and remains in PostgreSQL. Never
-        # discover data-bearing configs through PG Trace/EvalLogger telemetry:
-        # direct-write CH25 is authoritative and those rows need not exist in
-        # PostgreSQL. In org mode, including a config with no page result only
-        # adds an empty column; it is safer than silently losing CH-only data.
+        # Eval configuration metadata is small and lives in PostgreSQL. A config
+        # with no result on the page only adds an empty column.
         eval_config_ids = []
         if org_scope:
             eval_configs = CustomEvalConfig.objects.filter(
@@ -6211,12 +5412,6 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
             ).select_related("eval_template")
             eval_config_ids = [str(c.id) for c in eval_configs]
         else:
-            # Config metadata is already a finite project-scoped PG read. Do
-            # not put a second, window-wide CH discovery query in front of the
-            # authoritative page read: on large tenants that optional column
-            # pruning phase consumed the whole endpoint deadline. Empty configs
-            # merely render empty cells; page-scoped eval hydration below stays
-            # finite by trace IDs + this finite config set.
             eval_configs = list(
                 CustomEvalConfig.objects.filter(
                     _NOT_A_RESCORE_COPY, project_id=project_id, deleted=False
@@ -6270,10 +5465,8 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
             ]
         }
 
-        cursor_supported = snapshot_cursor_supported(
-            filters,
-            resource="observe_traces",
-            project_ids=org_project_ids if org_scope else project_id,
+        cursor_supported = view_cursor_supported(
+            filters, grain="trace", project_ids=scope_project_ids
         )
         if cursor_state is not None and not cursor_supported:
             raise ListCursorError(
@@ -6281,59 +5474,26 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                 "Cursor pagination is unavailable for this query shape.",
             )
         cursor_enabled = cursor_requested and cursor_supported
-        from tracer.services.clickhouse.runtime_cohorts import LATENCY_DESC
-        from tracer.services.clickhouse.v2.query_builders.observe_runtime import (
-            RuntimeLatencyQueryBuilderV2,
-        )
-        from tracer.services.clickhouse.v2.query_builders.observe_usage import (
-            ObserveTraceListQueryBuilderV2,
-        )
-        from tracer.services.clickhouse.v2.query_builders.trace_list import (
-            TraceListQueryBuilderV2,
-        )
 
         list_sort = validated_data.get("sort_params") or []
-        # Typed as the shared base, as the former conditional expression inferred it.
-        builder: TraceListQueryBuilderV2
-        if list_sort == LATENCY_DESC:
-            builder = RuntimeLatencyQueryBuilderV2(
-                project_id=None if org_scope else str(project_id),
-                project_ids=[str(p) for p in org_project_ids] if org_scope else None,
-                filters=filters,
-                page_number=page_number,
-                page_size=page_size,
-                eval_config_ids=eval_config_ids,
-                annotation_label_ids=annotation_label_ids,
-                annotation_label_ids_by_project=annotation_label_ids_by_project,
-                eval_count_mode=True,
-                simulation_filter=simulation_filter,
-            )
-        else:
-            builder = ObserveTraceListQueryBuilderV2(
-                project_id=None if org_scope else str(project_id),
-                project_ids=[str(p) for p in org_project_ids] if org_scope else None,
-                filters=filters,
-                page_number=page_number,
-                page_size=page_size,
-                eval_config_ids=eval_config_ids,
-                annotation_label_ids=annotation_label_ids,
-                annotation_label_ids_by_project=annotation_label_ids_by_project,
-                eval_count_mode=True,
-                simulation_filter=simulation_filter,
-            )
-        pin_filter_seed_witness_slack(builder, cursor_state)
-        requires_cursor = (
-            not list_sort and builder.requires_cursor_for_long_filtered_read()
+        builder = ObserveTraceViewListBuilder(
+            project_id=None if org_scope else str(project_id),
+            project_ids=[str(p) for p in org_project_ids] if org_scope else None,
+            filters=filters,
+            page_number=page_number,
+            page_size=page_size,
+            eval_config_ids=eval_config_ids,
+            annotation_label_ids=annotation_label_ids,
+            annotation_label_ids_by_project=annotation_label_ids_by_project,
+            simulation_filter=simulation_filter,
         )
-        if requires_cursor and not cursor_supported:
-            # A long filtered request must never escape to the legacy broad
-            # query merely because its filter shape cannot carry a cursor.
-            # Fail before the first ClickHouse call; the public endpoint
-            # converts this domain error into its sanitized invalid-filter
-            # response.
-            raise UnsupportedFilterShapeError(
-                "Long-window trace filter is not cursor-safe"
-            )
+        # A filter no cursor can carry is one the list cannot state: the page
+        # read below refuses it.
+        requires_cursor = (
+            not list_sort
+            and cursor_supported
+            and builder.requires_cursor_for_long_filtered_read()
+        )
         if not cursor_requested and requires_cursor:
             if "cursor_mode" in getattr(
                 getattr(request, "validated_query_serializer", None),
@@ -6354,21 +5514,10 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                 project_id=str(project_id) if project_id else None,
                 page_number=page_number,
             )
-        # Continuations freeze only the request window and ordered scan
-        # checkpoint. ReplacingMergeTree version predicates are not snapshots:
-        # background merges may remove the older row they depend on. Every
-        # page therefore classifies current latest state under the same finite
-        # read settings.
-        page_read_settings = TRACE_LIST_READ_SETTINGS
-
-        # Phase 1: Paginated traces (light columns only — no input/output)
+        # Phase 1: Paginated traces (light columns only — no input/output). A
+        # continuation freezes the request window and the place in it; every
+        # page reads the rows as they are now.
         bounded_page = None
-        count_result = None
-        bounded_error_code = builder.bounded_filter_degraded_error_code()
-        if bounded_error_code == "unsupported_filter_shape":
-            raise UnsupportedFilterShapeError(
-                "Trace filter cannot be evaluated by the bounded list reader"
-            )
         try:
             # Only a cursor page can stop early and still resume exactly, so
             # only a cursor page runs its acquisition at the page wall.
@@ -6383,92 +5532,16 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                 "Trace data is temporarily unavailable. Please retry.",
                 code="service_unavailable",
             )
-        if isinstance(builder, RuntimeLatencyQueryBuilderV2):
-            from tracer.services.clickhouse.query_service import QueryResult
-
-            if not analytics.supports_per_query_read_settings:
-                return self._gm.custom_error_response(
-                    status.HTTP_503_SERVICE_UNAVAILABLE,
-                    "Bounded latency ordering is unavailable on this connection.",
-                    code="service_unavailable",
-                )
-
-            def read_page(statement, parameters):
-                remaining = read_deadline.remaining_ms()
-                return analytics.execute_ch_query(
-                    statement,
-                    parameters,
-                    timeout_ms=remaining,
-                    server_execution_cap_ms=remaining,
-                    settings={
-                        **page_read_settings,
-                        "max_memory_usage": min(
-                            page_read_settings["max_memory_usage"], 512 * 1024**2
-                        ),
-                    },
-                )
-
-            count_result = read_page(*builder.build_runtime_latency_page(list_sort))
-            (receipt,) = count_result.data
-            total_count = receipt["total"]
-            ranked = builder.runtime_latency_page_rows(receipt["page"])
-            result = QueryResult([], 0, "clickhouse", 0.0)
-            if ranked:
-                result = read_page(*builder.build_filter_page_hydration_query(ranked))
-                # Light replay returns newest first. Reassemble only after proving
-                # it hydrated every ranked physical winner, version and latency.
-                by_trace = {row["trace_id"]: row for row in result.data}
-                if not builder.content_root_rows_match(ranked, result.data) or any(
-                    row["latency_ms"] != by_trace[row["trace_id"]]["latency_ms"]
-                    for row in ranked
-                ):
-                    return self._gm.custom_error_response(
-                        status.HTTP_503_SERVICE_UNAVAILABLE,
-                        "Trace data changed while loading this page. Please retry.",
-                        code="service_unavailable",
-                    )
-                result.data = [by_trace[row["trace_id"]] for row in ranked]
-        elif list_sort:
-            query, params = builder.build_usage_sorted_query(
-                list_sort, include_total=True
+        if list_sort:
+            result, total_count = read_sorted_page(
+                analytics, builder, list_sort, timeout_ms=read_deadline.remaining_ms
             )
-            remaining = read_deadline.remaining_ms()
-            result = analytics.execute_ch_query(
-                query,
-                params,
-                timeout_ms=remaining,
-                server_execution_cap_ms=remaining,
-                settings=page_read_settings,
-            )
-            if result.data and "_total_rows" in result.data[0]:
-                total_count = int(result.data[0]["_total_rows"])
-                for row in result.data:
-                    row.pop("_total_rows", None)
-            elif not result.data and page_number == 0:
-                total_count = 0
-            else:
-                count_query, count_params = builder.build_usage_sorted_query(
-                    list_sort, count_only=True
-                )
-                remaining = read_deadline.remaining_ms()
-                count_result = analytics.execute_ch_query(
-                    count_query,
-                    count_params,
-                    timeout_ms=remaining,
-                    server_execution_cap_ms=remaining,
-                    settings=page_read_settings,
-                )
-                total_count = count_result.data[0]["total"]
-        elif builder.supports_bounded_filter_scan():
-            from tracer.selectors.trace_filter_reads import read_bounded_filter_page
-            from tracer.services.clickhouse.query_service import QueryResult
-
-            # A first-page caller may explicitly opt in to a bounded, visibly
-            # degraded result when the exact ordered prefix cannot be proven.
-            # The selector publishes only latest-state-classified matches, never
-            # raw candidates. Omitted/false, numbered page N, and cursor
-            # continuations remain fail-closed so an incomplete working set can
-            # never be mistaken for an exact continuation.
+        else:
+            # A first-page caller may explicitly opt in to a visibly degraded
+            # page when the list could not be read to the end of the page. Its
+            # rows are the first ones of the list. Omitted/false and numbered
+            # page N are refused instead, so an incomplete page can never be
+            # mistaken for a whole one.
             publish_bounded_partial = bool(
                 (cursor_enabled or validated_data.get("allow_sampled") is True)
                 and page_number == 0
@@ -6489,44 +5562,11 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                 cursor_order_token=(
                     cursor_order_token if cursor_state is not None else None
                 ),
-                read_settings=page_read_settings,
                 include_incomplete_rows=publish_bounded_partial,
-                continuation_slice_start=(
-                    cursor_state.scan_slice_start if cursor_state is not None else None
-                ),
                 continuation_slice_end=(
                     cursor_state.scan_slice_end if cursor_state is not None else None
                 ),
-                continuation_before_start_time=(
-                    cursor_state.scan_before_start_time
-                    if cursor_state is not None
-                    else None
-                ),
-                continuation_before_id=(
-                    cursor_state.scan_before_id if cursor_state is not None else None
-                ),
                 bounded_continuation=cursor_enabled,
-                carry_continuation_slice_width=cursor_enabled,
-                # Only project-scoped CH25 Observe trace cursors opt in. Keep
-                # org-user direct seeds, numbered/exact-total and session-detail
-                # reads unchanged; never replace an unfinished keyset.
-                root_time_discovery=bool(
-                    cursor_enabled
-                    and page_number == 0
-                    and not org_scope
-                    and not session_id
-                    and not validated_data.get("require_exact_total", False)
-                    and not exact_total_explicitly_required(request, validated_data)
-                    and (
-                        cursor_state is None
-                        or (
-                            cursor_state.scan_slice_end is not None
-                            and cursor_state.scan_before_start_time is None
-                            and cursor_state.scan_before_id is None
-                        )
-                    )
-                    and builder.supports_filter_root_time_discovery()
-                ),
             )
             if not bounded_page.complete:
                 if bounded_page.error_code == PAGE_DEPTH_EXCEEDED_CODE:
@@ -6610,86 +5650,22 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                     TRACE_LIST_EXACT_TOTAL_UNAVAILABLE_MESSAGE,
                     code="service_unavailable",
                 )
-            result = QueryResult(
-                data=bounded_page.rows,
-                row_count=len(bounded_page.rows),
-                backend_used="clickhouse",
-                query_time_ms=bounded_page.elapsed_ms,
+            result = ViewQueryResult(
+                bounded_page.rows, len(bounded_page.rows), bounded_page.elapsed_ms
             )
             total_count = bounded_page.total_rows_lower_bound
-        elif bounded_error_code:
-            logger.warning(
-                "trace_list_filter_unsupported",
-                project_id=str(project_id) if project_id else None,
-                page_number=page_number,
-                error_code=bounded_error_code,
-            )
-            return self._gm.custom_error_response(
-                status.HTTP_503_SERVICE_UNAVAILABLE,
-                "Filtered trace data is temporarily unavailable. Please retry.",
-                code="service_unavailable",
-            )
+
+        if bounded_page is not None:
+            query_count = bounded_page.query_count
+            query_rows_returned = bounded_page.rows_returned
+            query_result_payload_bytes = bounded_page.result_payload_bytes
         else:
-            if cursor_state is not None:
-                raise ListCursorError(
-                    "cursor_unsupported",
-                    "Cursor pagination is unavailable for this query shape.",
-                )
-            query, params = builder.build()
-            result = analytics.execute_ch_query(
-                query,
-                params,
-                timeout_ms=read_deadline.remaining_ms(1_200),
-                settings=page_read_settings,
-            )
+            query_count = result.query_count
+            query_rows_returned = len(result.data)
+            query_result_payload_bytes = _json_payload_bytes(result.data)
 
-            # De-duplicate the common sorted prefix before slicing page N.
-            result.data, _has_more = paginate_deduped(
-                result.data,
-                ("project_id", "trace_id") if org_scope else "trace_id",
-                page_number,
-                page_size,
-            )
-
-            count_query, count_params = builder.build_count_query()
-            count_result = analytics.execute_ch_query(
-                count_query,
-                count_params,
-                timeout_ms=read_deadline.remaining_ms(1_200),
-                settings=page_read_settings,
-            )
-            total_count = (
-                count_result.data[0].get("total", 0) if count_result.data else 0
-            )
-
-        count_rows = count_result.data if count_result is not None else []
-        query_count = (
-            bounded_page.query_count
-            if bounded_page is not None
-            else (1 if count_result is None else 2)
-        )
-        query_rows_returned = (
-            bounded_page.rows_returned
-            if bounded_page is not None
-            else len(result.data) + len(count_rows or [])
-        )
-        query_result_payload_bytes = (
-            bounded_page.result_payload_bytes
-            if bounded_page is not None
-            else len(
-                json.dumps(
-                    [result.data, count_rows],
-                    default=str,
-                    ensure_ascii=False,
-                    separators=(",", ":"),
-                ).encode("utf-8")
-            )
-        )
-
-        # Every page-scoped ClickHouse enrichment shares the request's one wall
-        # deadline. They are independent once the trace page is known, so run
-        # them concurrently: endpoint latency is selector + max(enrichment),
-        # never selector + the serial sum of five independent queries.
+        # The page's own reads share the request's one wall. They are
+        # independent once the page is known, so they run side by side.
         trace_ids = [str(row.get("trace_id", "")) for row in result.data]
         trace_user_identities = tuple(
             dict.fromkeys(
@@ -6701,14 +5677,6 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                 if (row.get("project_id") or project_id) and row.get("trace_id")
             )
         )
-        bounded_user_resolver = getattr(
-            builder, "resolve_user_ids_for_trace_identities", None
-        )
-        user_params: dict[str, Any]
-        if callable(bounded_user_resolver):
-            user_query, user_params = "", {}
-        else:
-            user_query, user_params = builder.build_user_id_query(trace_ids)
         eval_output_types = {
             str(config.id): eval_output_type_for_config(config)
             for config in eval_configs
@@ -6718,20 +5686,14 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
             for config in eval_configs
             if getattr(config, "eval_template", None) is not None
         }
-        eval_target_types: dict[str, str | None] = {}
-        eval_observed_choice_labels: dict[str, list[str]] = {}
-        # Observe lists show exact count tiles. The prototype trace list and
-        # other non-Observe readers keep their average / percentage projection.
-        eval_query, eval_params = builder.build_eval_replay_query(
-            trace_ids, count_mode=True
-        )
 
-        def _execute_enrichment(query, params):
-            return analytics.execute_ch_query(
-                query,
-                params,
+        def _read(read, *args, **kwargs):
+            """One of the page's reads, under what is left of the wall."""
+            return read(
+                analytics,
+                *args,
                 timeout_ms=read_deadline.remaining_ms(TRACE_LIST_ENRICHMENT_TIMEOUT_MS),
-                settings=page_read_settings,
+                **kwargs,
             )
 
         def _fetch_span_trace_map():
@@ -6754,7 +5716,6 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                     timeout_ms=read_deadline.remaining_ms(
                         TRACE_LIST_ENRICHMENT_TIMEOUT_MS
                     ),
-                    settings=page_read_settings,
                 )
 
             scored_span_ids = _annotation_score_span_ids(
@@ -6766,175 +5727,9 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
             return analytics.get_span_trace_map(
                 trace_ids,
                 project_id=str(project_id),
-                start_date=builder.params.get("start_date"),
-                end_date=builder.params.get("end_date"),
                 timeout_ms=read_deadline.remaining_ms(TRACE_LIST_ENRICHMENT_TIMEOUT_MS),
-                settings=page_read_settings,
                 scored_span_ids=scored_span_ids,
             )
-
-        tasks: dict[str, Any] = {}
-
-        def _probe_skill_links(client, compiler, probe_deadline, probe_expires_at):
-            # Discover across the project, not just this page's traces. Only an
-            # elected load inside the *full* time filter proves availability.
-            # ``compiler`` arrives with its B7 denials already resolved on the
-            # request thread, so this worker thread never touches Postgres.
-            from tracer.services.clickhouse.application_read_policy import (
-                application_read_context,
-            )
-            from tracer.services.clickhouse.query_builders.filters import (
-                SkillEvidenceWindow,
-            )
-            from tracer.services.clickhouse.query_service import QueryResult
-            from tracer.services.clickhouse.skill_replay_errors import (
-                SkillReplayBudgetExceeded,
-            )
-            from tracer.services.clickhouse.v2.query_builders.skill_runtime import (
-                iter_runtime_load_replays,
-            )
-
-            start, end = builder.parse_time_range(filters)
-            assert start is not None and end is not None
-            window = SkillEvidenceWindow.from_bounds(start, end, filters)
-            calls = rows = payload_bytes = 0
-            expires_at = probe_expires_at
-
-            def read_rows(sql, params):
-                nonlocal calls, rows, payload_bytes
-                # The optional native lane takes a permit without waiting or
-                # retrying. It clamps max_execution_time at send_query, after
-                # connection setup, to the lesser of timeout_ms and the wall.
-                remaining = min(
-                    read_deadline.remaining_ms(TRACE_LIST_ENRICHMENT_TIMEOUT_MS),
-                    probe_deadline.remaining_ms(TRACE_LIST_ENRICHMENT_TIMEOUT_MS),
-                )
-                calls += 1
-                with application_read_context(execution_cap_ms=remaining):
-                    raw, columns, elapsed, _, _ = client.execute_read_with_progress(
-                        sql,
-                        params,
-                        timeout_ms=remaining,
-                        settings=page_read_settings,
-                        retained_until=expires_at,
-                    )
-                data = QueryResult.from_clickhouse_rows(raw, columns, elapsed).data
-                rows += len(data)
-                payload_bytes += len(
-                    json.dumps(
-                        data, default=str, ensure_ascii=False, separators=(",", ":")
-                    ).encode("utf-8")
-                )
-                return data
-
-            try:
-                for replay, params in iter_runtime_load_replays(
-                    compiler,
-                    read_rows,
-                    skill_window=window,
-                    max_keys=page_read_settings["max_result_rows"],
-                ):
-                    if read_rows(f"SELECT 1 FROM ({replay}) LIMIT 1", params):
-                        return True, calls, rows, payload_bytes
-            except Exception as exc:
-                if not (
-                    isinstance(
-                        exc, (SkillReplayBudgetExceeded, TimeoutError, ConnectionError)
-                    )
-                    or is_read_budget_error(exc)
-                    or is_clickhouse_query_error(exc)
-                ):
-                    raise
-                # A local admission refusal, server limit, or incomplete scan
-                # establishes no negative. Keep the page without the hint.
-                return None, calls, rows, payload_bytes
-            return False, calls, rows, payload_bytes
-
-        from tracer.services.clickhouse.v2.trajectory_hydration import (
-            TrajectoryReadState,
-            pinned_read_state,
-            trajectory_read_state,
-        )
-
-        # One read state for the content SQL and its hydration below. A
-        # second read could differ (a READY from the fallback probe or a true
-        # flag is not latched), and a NOT_READY at hydration time would serve
-        # the previews of rows read with pointers. An empty page builds no
-        # content SQL and reads no state.
-        content_read_state = (
-            trajectory_read_state() if result.data else TrajectoryReadState.NOT_READY
-        )
-        content_task_names: list[str] = []
-        attribute_task_names: list[str] = []
-        attribute_task_expected_rows: dict[str, int] = {}
-        for chunk_index, chunk_start in enumerate(
-            range(0, len(result.data), TRACE_LIST_ENRICHMENT_CHUNK_SIZE)
-        ):
-            chunk_rows = result.data[
-                chunk_start : chunk_start + TRACE_LIST_ENRICHMENT_CHUNK_SIZE
-            ]
-            chunk_trace_ids = list(
-                dict.fromkeys(
-                    str(row.get("trace_id") or "")
-                    for row in chunk_rows
-                    if row.get("trace_id")
-                )
-            )
-            chunk_trace_identities = tuple(
-                dict.fromkeys(
-                    (
-                        str(row.get("project_id") or project_id or ""),
-                        str(row.get("trace_id") or ""),
-                    )
-                    for row in chunk_rows
-                    if (row.get("project_id") or project_id) and row.get("trace_id")
-                )
-            )
-            try:
-                content_kwargs: dict[str, Any] = {
-                    "root_identities": builder.content_root_identities_for_rows(
-                        chunk_rows
-                    ),
-                    # Whole-trace usage and the first LLM span's content, for
-                    # traces whose root carries neither (OpenRouter Broadcast).
-                    "include_trace_rollup": True,
-                }
-                # The page and the CSV both read the pointers (only while the
-                # store is readable; otherwise this is the dev statement).
-                content_kwargs["include_trajectory"] = True
-                with pinned_read_state(content_read_state):
-                    content_query, content_params = builder.build_content_query(
-                        chunk_trace_ids,
-                        **content_kwargs,
-                    )
-            except ValueError:
-                # Never publish a cursor checkpoint for roots that cannot be
-                # replayed. Retrying the input cursor revisits these matches.
-                return self._gm.custom_error_response(
-                    status.HTTP_503_SERVICE_UNAVAILABLE,
-                    "Trace data is temporarily unavailable. Please retry.",
-                    code="service_unavailable",
-                )
-            if content_query:
-                task_name = f"content:{chunk_index}"
-                tasks[task_name] = (content_query, content_params)
-                content_task_names.append(task_name)
-            attr_query, attr_params = builder.build_span_attributes_query(
-                chunk_trace_ids,
-                attribute_keys=requested_attribute_keys,
-                trace_identities=chunk_trace_identities,
-            )
-            if attr_query:
-                task_name = f"attributes:{chunk_index}"
-                tasks[task_name] = (attr_query, attr_params)
-                attribute_task_names.append(task_name)
-                attribute_task_expected_rows[task_name] = len(
-                    chunk_trace_identities
-                ) * len(requested_attribute_keys)
-        if user_query:
-            tasks["users"] = (user_query, user_params)
-        if eval_query and trace_ids and eval_config_ids:
-            tasks["evals"] = (eval_query, eval_params)
 
         enrichment_results: dict[str, Any] = {}
         pool = concurrent.futures.ThreadPoolExecutor(
@@ -6942,19 +5737,30 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
         )
         future_names: dict[concurrent.futures.Future, str] = {}
         try:
-            for task_name, (task_query, task_params) in tasks.items():
-                future = pool.submit(_execute_enrichment, task_query, task_params)
-                future_names[future] = task_name
-            if callable(bounded_user_resolver) and trace_user_identities:
-                user_future = pool.submit(
-                    bounded_user_resolver,
-                    trace_user_identities,
-                    analytics,
-                    settings=page_read_settings,
-                    timeout_ms_provider=lambda: read_deadline.remaining_ms(
-                        TRACE_LIST_ENRICHMENT_TIMEOUT_MS
-                    ),
+            for index, chunk in enumerate(_row_chunks(result.data)):
+                # The content of the roots, with what a row shows of the rest
+                # of its trace (usage, and the model calls' text for a root
+                # that has none).
+                content_future = pool.submit(_read, read_trace_page_content, chunk)
+                future_names[content_future] = f"content:{index}"
+                if requested_attribute_keys:
+                    attribute_future = pool.submit(
+                        _read,
+                        read_attribute_values,
+                        [(row["project_id"], row["trace_id"]) for row in chunk],
+                        requested_attribute_keys,
+                    )
+                    future_names[attribute_future] = f"attributes:{index}"
+            if trace_ids and eval_config_ids:
+                eval_future = pool.submit(
+                    _read,
+                    read_page_evals,
+                    trace_ids=trace_ids,
+                    config_ids=eval_config_ids,
                 )
+                future_names[eval_future] = "evals"
+            if trace_user_identities:
+                user_future = pool.submit(_read, read_trace_users, trace_user_identities)
                 future_names[user_future] = "users"
             if trace_ids and annotation_label_ids:
                 span_map_future = pool.submit(_fetch_span_trace_map)
@@ -6969,7 +5775,7 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                 logger.warning(
                     "trace_list_user_enrichment_degraded",
                     error_type=user_degradation[0],
-                    clickhouse_error_code=user_degradation[1],
+                    store_error_code=user_degradation[1],
                     project_id=str(project_id) if project_id else None,
                     page_number=page_number,
                 )
@@ -7005,7 +5811,12 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                 page_number=page_number,
                 exc_info=True,
             )
-            if not (is_read_budget_error(exc) or is_clickhouse_query_error(exc)):
+            # A root deleted since the page was read leaves the page incomplete:
+            # reading it again gives a whole one.
+            if not (
+                is_read_unavailable_error(exc)
+                or isinstance(exc, PageContentIncomplete)
+            ):
                 raise
             return self._gm.custom_error_response(
                 status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -7018,107 +5829,27 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
         if set(enrichment_results) != set(future_names.values()):
             raise AssertionError("trace enrichment futures did not all complete")
 
-        def _chunked_enrichment_rows(task_names: list[str]) -> list[dict[str, Any]]:
-            rows: list[dict[str, Any]] = []
-            for task_name in task_names:
-                task_result = enrichment_results.get(task_name)
-                if task_result is not None:
-                    rows.extend(task_result.data or [])
-            return rows
+        def _chunk_rows(kind: str) -> list[dict[str, Any]]:
+            return [
+                row
+                for name, rows in enrichment_results.items()
+                if name.startswith(kind)
+                for row in rows
+            ]
 
+        user_result = enrichment_results.get("users")
         query_count += len(future_names)
-        resolved_users = enrichment_results.get("users")
-        query_count += max(0, getattr(resolved_users, "query_count", 1) - 1)
+        if user_result is not None:
+            query_count += max(0, user_result.query_count - 1)
         for task_result in enrichment_results.values():
-            task_rows = (
-                task_result.data if hasattr(task_result, "data") else task_result
-            )
+            task_rows = getattr(task_result, "data", task_result)
             if isinstance(task_rows, dict):
                 task_rows = list(task_rows.items())
             if isinstance(task_rows, (list, tuple)):
                 query_rows_returned += len(task_rows)
-                query_result_payload_bytes += len(
-                    json.dumps(
-                        task_rows,
-                        default=str,
-                        ensure_ascii=False,
-                        separators=(",", ":"),
-                    ).encode("utf-8")
-                )
+                query_result_payload_bytes += _json_payload_bytes(task_rows)
 
-        content_rows = _chunked_enrichment_rows(content_task_names)
-        if not org_scope:
-            for content_row in content_rows:
-                content_row.setdefault("project_id", str(project_id or ""))
-        expected_content_identities = tuple(trace_user_identities)
-        actual_content_identities = tuple(
-            (
-                str(content_row.get("project_id") or ""),
-                str(content_row.get("trace_id") or ""),
-            )
-            for content_row in content_rows
-        )
-        if content_task_names and (
-            len(expected_content_identities) != len(result.data)
-            or len(actual_content_identities) != len(expected_content_identities)
-            or set(actual_content_identities) != set(expected_content_identities)
-            or not builder.content_root_rows_match(result.data, content_rows)
-        ):
-            logger.warning(
-                "trace_list_content_replay_incomplete",
-                returned=len(actual_content_identities),
-                requested=len(expected_content_identities),
-                project_id=str(project_id) if project_id else None,
-            )
-            return self._gm.custom_error_response(
-                status.HTTP_503_SERVICE_UNAVAILABLE,
-                "Trace data is temporarily unavailable. Please retry.",
-                code="service_unavailable",
-            )
-        if content_rows:
-            from tracer.services.clickhouse.v2.query_builders.trace_list import (
-                hydrate_trace_content_rows,
-            )
-            from tracer.services.clickhouse.v2.trajectory_hydration import (
-                TrajectoryHydrationUnavailable,
-            )
-            from tracer.services.clickhouse.v2.trajectory_refs import (
-                analytics_items_query,
-            )
-
-            try:
-                # The state the content SQL was built under, never a new read.
-                read_state = content_read_state
-                if read_state.projects_pointers:
-                    before = _json_payload_bytes(content_rows)
-                    hydrate_trace_content_rows(
-                        content_rows,
-                        analytics_items_query(
-                            analytics,
-                            timeout_ms=lambda: read_deadline.remaining_ms(
-                                TRACE_LIST_ENRICHMENT_TIMEOUT_MS
-                            ),
-                            base_settings=page_read_settings,
-                        ),
-                        project_id_fallback=None if org_scope else str(project_id),
-                        state=read_state,
-                        surface="trace_csv" if bounded_export else "trace_list",
-                    )
-                    # Hydrated content counts toward the page payload.
-                    query_result_payload_bytes += max(
-                        0, _json_payload_bytes(content_rows) - before
-                    )
-            except TrajectoryHydrationUnavailable as exc:
-                logger.warning(
-                    "trace_list_trajectory_hydration_unavailable",
-                    error_code=exc.code,
-                    project_id=str(project_id) if project_id else None,
-                )
-                return self._gm.custom_error_response(
-                    status.HTTP_503_SERVICE_UNAVAILABLE,
-                    "Trace data is temporarily unavailable. Please retry.",
-                    code="service_unavailable",
-                )
+        content_rows = _chunk_rows("content:")
         content_map = merge_content_rows(
             result.data,
             content_rows,
@@ -7134,87 +5865,32 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                 "has_resource_mark",
             ),
         )
-        from tracer.services.clickhouse.v2.trajectory_hydration import (
-            CONTENT_STATE_KEY,
-            CONTENT_UNAVAILABLE_KEY,
-            content_unavailable_sides,
-            mark_csv_unavailable_previews,
-        )
-
-        if any(CONTENT_STATE_KEY in content_row for content_row in content_rows):
-            # Only hydrated rows carry a content state; dev rows never do.
-            merge_content_rows(
-                result.data,
-                content_rows,
-                id_key=("project_id", "trace_id"),
-                keys=(CONTENT_STATE_KEY,),
-            )
-
-        # metadata needs JSON-parsing from the raw CH column
         for row in result.data:
             content = content_map.get(
-                (
-                    str(row.get("project_id") or project_id or ""),
-                    str(row.get("trace_id", "")),
-                ),
-                {},
+                (str(row.get("project_id") or ""), str(row.get("trace_id", ""))), {}
             )
             apply_trace_rollup(row, content)
-            if bounded_export:
-                # The CSV keeps a missing side's preview, marked as such.
-                mark_csv_unavailable_previews((row,))
             # Call links stay for the recording gate; file-read evidence goes.
             row["metadata"] = nonspan_attributes(content.get("metadata", "{}"))
 
-        user_result = enrichment_results.get("users")
-        user_id_map: dict[tuple[str, str], str] = {}
-        for user_row in user_result.data if user_result is not None else []:
-            row_project_id = user_row.get("project_id")
-            # A trace id is not globally unique.  Legacy single-project rows do
-            # not carry project_id, so add the known request scope only when it
-            # is unambiguous; organization-scoped unqualified labels fail closed.
-            if not row_project_id and not org_scope:
-                row_project_id = project_id
-            if row_project_id and user_row.get("trace_id") and user_row.get("user_id"):
-                user_id_map[(str(row_project_id), str(user_row["trace_id"]))] = str(
-                    user_row["user_id"]
-                )
+        user_id_map = {
+            (str(user["project_id"]), str(user["trace_id"])): str(user["user_id"])
+            for user in (user_result.data if user_result is not None else ())
+        }
 
-        # Phase 2: page-scoped eval scores.
-        eval_map = {}
-        eval_result = enrichment_results.get("evals")
-        if eval_result is not None:
-            try:
-                expanded_eval_rows = builder.expand_eval_replay_rows(
-                    eval_result.data, count_mode=True
-                )
-                eval_map = builder.pivot_eval_results(
-                    [(list(row.values())) for row in expanded_eval_rows],
-                    (list(expanded_eval_rows[0].keys()) if expanded_eval_rows else []),
-                    count_mode=True,
-                    output_types=eval_output_types,
-                    declared_choices=eval_declared_choices,
-                )
-                eval_target_types, eval_observed_choice_labels = count_column_metadata(
-                    expanded_eval_rows, eval_map, eval_output_types
-                )
-            except (TypeError, ValueError) as exc:
-                logger.warning(
-                    "trace_list_eval_replay_invalid",
-                    error_type=type(exc).__name__,
-                    project_id=str(project_id) if project_id else None,
-                    page_number=page_number,
-                )
-                return self._gm.custom_error_response(
-                    status.HTTP_503_SERVICE_UNAVAILABLE,
-                    "Trace data is temporarily unavailable. Please retry.",
-                    code="service_unavailable",
-                )
+        # Phase 2: page-scoped eval scores, as exact count tiles. The prototype
+        # trace list keeps averages and percentages.
+        eval_rows = enrichment_results.get("evals") or []
+        eval_map = pivot_eval_counts(
+            eval_rows,
+            output_types=eval_output_types,
+            declared_choices=eval_declared_choices,
+        )
+        eval_target_types, eval_observed_choice_labels = count_column_metadata(
+            eval_rows, eval_map, eval_output_types
+        )
 
-        # Phase 3: Annotations — PG values, span->trace resolved via CH.
-        # In org-scoped mode the page spans multiple projects, so scope the
-        # map on the window only (a single project_id would drop other
-        # projects' spans).
+        # Phase 3: Annotations — PG values, by the traces of the scored spans.
         span_trace_map = enrichment_results.get("span_trace_map", {})
         annotation_map = _build_annotation_map_from_scores(
             trace_ids,
@@ -7230,7 +5906,7 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
             read_deadline.remaining_ms()
         except ReadDeadlineExceeded as exc:
             logger.warning(
-                "trace_list_annotation_hydration_deadline_exceeded",
+                "trace_list_annotation_deadline_exceeded",
                 error_type=type(exc).__name__,
                 project_id=str(project_id) if project_id else None,
                 page_number=page_number,
@@ -7241,75 +5917,20 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                 code="service_unavailable",
             )
 
-        # Phase 4: Aggregated span attributes for custom columns
-        _SKIP_ATTR_PREFIXES = (
-            "raw.",
-            "llm.input_messages",
-            "llm.output_messages",
-            "input.value",
-            "output.value",
-        )
-        # (project_id, trace_id) -> {attr_key -> values}
-        aggregated_attrs: dict[tuple[str, str], dict[str, list[Any]]] = {}
-        for task_name in attribute_task_names:
-            task_result = enrichment_results.get(task_name)
-            task_rows = task_result.data if task_result is not None else []
-            # The query returns at most one row for every exact page identity
-            # and requested key. A larger replay is impossible for valid SQL
-            # and therefore indicates a malformed/cross-tenant result rather
-            # than a legitimate high-fanout trace.
-            expected_rows = attribute_task_expected_rows.get(task_name, 0)
-            if len(task_rows or ()) > expected_rows:
-                logger.warning(
-                    "trace_list_attribute_result_bound_exceeded",
-                    returned=len(task_rows),
-                    expected_rows=expected_rows,
-                    requested_key_count=len(requested_attribute_keys),
-                    project_id=str(project_id) if project_id else None,
-                    page_number=page_number,
-                )
-                return self._gm.custom_error_response(
-                    status.HTTP_503_SERVICE_UNAVAILABLE,
-                    "Trace data is temporarily unavailable. Please retry.",
-                    code="service_unavailable",
-                )
-
+        # Phase 4: the requested attributes, for custom columns:
+        # (project_id, trace_id) -> {attr_key -> value}
+        aggregated_attrs: dict[tuple[str, str], dict[str, Any]] = {}
         requested_attribute_key_set = set(requested_attribute_keys)
         try:
-            for attr_row in _chunked_enrichment_rows(attribute_task_names):
-                tid = str(attr_row.get("trace_id", ""))
-                attr_project_id = str(
-                    attr_row.get("project_id") or (project_id if not org_scope else "")
+            for attr_row in _chunk_rows("attributes:"):
+                held = aggregated_attrs.setdefault(
+                    (str(attr_row["project_id"]), str(attr_row["trace_id"])), {}
                 )
-                if not tid or not attr_project_id:
-                    continue
-                attr_identity = (attr_project_id, tid)
-                aggregated_attrs.setdefault(attr_identity, {})
-
-                # Current CH25 shape: one exact distinct value per requested
-                # (project, trace, key).  Values are JSON across every typed
-                # storage family, so decoding retains scalar/structured type.
-                if "attribute_key" in attr_row:
-                    projected = projected_attribute_value(
-                        attr_row,
-                        requested_attribute_key_set,
-                        aggregated_attrs[attr_identity],
-                    )
-                    if projected is not None:
-                        key, value = projected
-                        aggregated_attrs[attr_identity][key] = [value]
-                    continue
-
-                # Historical expanded/packed rows remain accepted by tests and
-                # rolling-version callers, but retain their legacy exclusions.
-                for attrs in _iter_merged_trace_attribute_rows(attr_row):
-                    for key, value in attrs.items():
-                        if key.startswith(_SKIP_ATTR_PREFIXES):
-                            continue
-                        if isinstance(value, str) and len(value) > 500:
-                            continue
-                        values = aggregated_attrs[attr_identity].setdefault(key, [])
-                        _append_trace_attribute_value(values, value)
+                projected = projected_attribute_value(
+                    attr_row, requested_attribute_key_set, held
+                )
+                if projected is not None:
+                    held[projected[0]] = projected[1]
         except ValueError as exc:
             logger.warning(
                 "trace_list_attribute_replay_invalid",
@@ -7448,11 +6069,6 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                 if label_id in trace_annotations:
                     entry[label_id] = trace_annotations[label_id]
 
-            unavailable = content_unavailable_sides(row)
-            if unavailable:
-                # The stored preview is shown and marked as not the full content.
-                entry[CONTENT_UNAVAILABLE_KEY] = unavailable
-
             # Root-span attributes for custom columns (typed maps + attributes_extra)
             flatten_span_attributes_into_entry(entry, row, span_attributes)
 
@@ -7473,11 +6089,9 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
             trace_attrs = aggregated_attrs.get(
                 (str(row.get("project_id") or project_id or ""), trace_id), {}
             )
-            for key, values in trace_attrs.items():
-                if key in _TRACE_ROW_CORE_KEYS:
-                    continue
-                vals = sorted(values, key=_trace_attribute_value_token)
-                entry[key] = vals[0] if len(vals) == 1 else vals
+            for key, value in trace_attrs.items():
+                if key not in _TRACE_ROW_CORE_KEYS:
+                    entry[key] = value
 
             # Price availability, apart from the amount: "unknown" (no price
             # for some usage, cost null) or "known" (an explicit or estimated
@@ -7616,7 +6230,6 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                 org_scope=org_scope,
             )
             next_cursor = encode_list_cursor(
-                witness_slack_hours=read_filter_seed_witness_slack(builder),
                 resource="observe_traces",
                 scope=cursor_scope,
                 query=cursor_query,
@@ -7625,23 +6238,8 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                 window_end=window_end,
                 order=cursor_order,
                 seen_rows=cursor_seen_rows,
-                scan_slice_start=(
-                    bounded_page.continuation_slice_start
-                    if not bounded_page.has_more
-                    else None
-                ),
                 scan_slice_end=(
                     bounded_page.continuation_slice_end
-                    if not bounded_page.has_more
-                    else None
-                ),
-                scan_before_start_time=(
-                    bounded_page.continuation_before_start_time
-                    if not bounded_page.has_more
-                    else None
-                ),
-                scan_before_id=(
-                    bounded_page.continuation_before_id
                     if not bounded_page.has_more
                     else None
                 ),
@@ -7663,9 +6261,8 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
             metadata_total_rows = max(metadata_total_rows - bookmark_rows_dropped, 0)
 
         metadata = {"total_rows": metadata_total_rows}
-        # Only spend the remaining wall on the optional project-wide scan once
-        # the required page is complete. A stalled probe must neither occupy a
-        # required worker slot nor make a later required deadline check fail.
+        # Only spend the remaining wall on the optional project-wide probe once
+        # the required page is complete.
         if (
             project_id
             and validated_data.get("include_skill_links")
@@ -7675,81 +6272,27 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
             # later continuations would only repeat the project-wide scan.
             and (cursor_state is None or cursor_state.seen_rows < page_size)
         ):
-            from tracer.services.clickhouse.client import ClickHouseClient
-
-            client = getattr(analytics, "ch_client", None)
-            if getattr(
-                analytics, "supports_per_query_read_settings", False
-            ) and isinstance(client, ClickHouseClient):
-                from tracer.services.clickhouse.v2.query_builders.filters import (
-                    ClickHouseFilterBuilderV2,
+            query_count += 1
+            try:
+                metadata["skill_links_exist"] = analytics.has_skill_load(
+                    str(project_id),
+                    filters,
+                    timeout_ms=read_deadline.remaining_ms(
+                        TRACE_LIST_SKILL_PROBE_WAIT_MS
+                    ),
                 )
-
-                probe_compiler = ClickHouseFilterBuilderV2(project_id=str(project_id))
-                probe_pool = concurrent.futures.ThreadPoolExecutor(max_workers=1)
-                try:
-                    read_deadline.remaining_ms()
-                    # B7 workspace denials read Postgres. Resolve them here on the
-                    # request thread, not on the throwaway probe thread. A failed
-                    # read degrades this optional hint and fails closed: the
-                    # project takes every workspace's denials.
-                    degraded = False
-                    try:
-                        probe_compiler.prime_skill_load_via_exclusions()
-                    except (DatabaseError, InterfaceError) as exc:
-                        logger.warning(
-                            "trace_list_skill_links_denylist_degraded",
-                            error_type=type(exc).__name__,
-                            project_id=str(project_id),
-                            page_number=page_number,
-                            exc_info=True,
-                        )
-                        probe_compiler.deny_every_workspace_skill_load_via()
-                        degraded = True
-                    probe_cap_ms = min(
-                        TRACE_LIST_SKILL_PROBE_WAIT_MS,
-                        max(0, read_deadline.total_ms - read_deadline.elapsed_ms()),
-                    )
-                    probe_started = (
-                        read_deadline.started + read_deadline.elapsed_ms() / 1000
-                    )
-                    probe_deadline = ReadDeadline(
-                        total_ms=int(probe_cap_ms),
-                        started=probe_started,
-                    )
-                    probe_expires_at = min(
-                        read_deadline.started + read_deadline.total_ms / 1000,
-                        probe_started + probe_cap_ms / 1000,
-                    )
-                    future = probe_pool.submit(
-                        _probe_skill_links,
-                        client,
-                        probe_compiler,
-                        probe_deadline,
-                        probe_expires_at,
-                    )
-                    wait_ms = min(
-                        TRACE_LIST_SKILL_PROBE_WAIT_MS,
-                        max(0, read_deadline.total_ms - read_deadline.elapsed_ms()),
-                    )
-                    verdict, calls, rows, payload_bytes = future.result(
-                        timeout=wait_ms / 1000
-                    )
-                    query_count += calls
-                    query_rows_returned += rows
-                    query_result_payload_bytes += payload_bytes
-                    # Denying every workspace's vias can hide a link the real
-                    # denylist keeps, so a degraded probe proves only True.
-                    if (
-                        verdict is not None
-                        and (verdict or not degraded)
-                        and read_deadline.elapsed_ms() < read_deadline.total_ms
-                    ):
-                        metadata["skill_links_exist"] = verdict
-                except TimeoutError:
-                    pass  # A pending probe is unknown, not a failed trace page.
-                finally:
-                    probe_pool.shutdown(wait=False, cancel_futures=True)
+            except Exception as exc:
+                # No answer is not a "no": the page is served without the hint.
+                if not (
+                    is_read_unavailable_error(exc)
+                    or isinstance(exc, (DatabaseError, InterfaceError))
+                ):
+                    raise
+                logger.info(
+                    "trace_list_skill_links_unknown",
+                    error_type=type(exc).__name__,
+                    project_id=str(project_id),
+                )
         if bounded_page is not None:
             published_has_more = (
                 bool(bounded_page.complete and bounded_page.has_more) or cursor_has_more
@@ -7892,7 +6435,7 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
 
         return self._gm.success_response(response)
 
-    def _list_voice_calls_clickhouse(
+    def _list_voice_calls(
         self,
         request,
         project_id,
@@ -7903,27 +6446,7 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
         include_export_fields=False,
         read_deadline=None,
     ):
-        """List voice calls using ClickHouse backend.
-
-        Telemetry is direct-write-only, so this path always uses CH25 query
-        builders paired with the V2 query service supplied by its endpoint.
-        """
-        from tracer.services.clickhouse.read_budget import is_read_budget_error
-        from tracer.services.clickhouse.v2.query_builders.trace_list import (
-            TraceListQueryBuilderV2,
-        )
-        from tracer.services.clickhouse.v2.query_builders.voice_call_list import (
-            VOICE_PROMOTED_UNAVAILABLE_KEYS,
-            VoiceCallListQueryBuilderV2,
-        )
-        from tracer.services.clickhouse.v2.trajectory_hydration import (
-            CONTENT_UNAVAILABLE_KEY,
-            CSV_UNAVAILABLE_PREFIX,
-            TrajectoryHydrationUnavailable,
-            pinned_read_state,
-            trajectory_read_state,
-        )
-
+        """The voice call list, and the CSV page of it."""
         read_deadline = read_deadline or ReadDeadline.start(TRACE_LIST_WALL_DEADLINE_MS)
 
         filters = list(validated_data.get("filters", []) or [])
@@ -7940,8 +6463,6 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
             default=SIMULATION_FILTER_INCLUDE,
         )
         sim_flag = simulation_filter == SIMULATION_FILTER_EXCLUDE
-        # Old checkpoints used a different root-winner identity and cannot
-        # attest an exact continuation under the CH25 physical replay contract.
         cursor_query = {
             key: value
             for key, value in validated_data.items()
@@ -7971,38 +6492,9 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
             filters.append(frozen_window_filter(cursor_state))
             page_number = 0
 
-        filters = resolve_session_filter_values(
-            filters,
-            project_ids=[str(project_id)],
-            analytics=analytics,
-            deadline=read_deadline,
-        )
-
-        # Reject unsupported numbered-page depths before any PG or ClickHouse
-        # work.  The builder's scan recommendations depend only on the request
-        # shape; eval and annotation projections do not affect this bound.
-        preflight_builder = VoiceCallListQueryBuilderV2(
-            project_id=str(project_id),
-            filters=filters,
-            page_number=page_number,
-            page_size=page_size,
-            eval_config_ids=[],
-            remove_simulation_calls=sim_flag,
-            simulation_filter=simulation_filter,
-            eval_count_mode=True,
-            annotation_label_ids=[],
-        )
-        preflight_classify_batch_size = int(
-            preflight_builder.recommended_filter_classify_batch_size() or 50
-        )
-        preflight_seed_batch_size = int(
-            preflight_builder.recommended_filter_seed_batch_size()
-        )
-        if not cursor_requested and bounded_numbered_page_depth_exceeded(
-            page_number=page_number,
-            page_size=page_size,
-            classify_batch_size=preflight_classify_batch_size,
-            seed_batch_size=preflight_seed_batch_size,
+        # Refuse a numbered page that is too deep before anything is read.
+        if not cursor_requested and numbered_page_depth_exceeded(
+            page_number=page_number, page_size=page_size
         ):
             logger.info(
                 "voice_call_list_page_depth_exceeded_preflight",
@@ -8016,8 +6508,13 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                 code=PAGE_DEPTH_EXCEEDED_CODE,
             )
 
-        # Eval configs for the project, from PG (indexed) — replaces the
-        # unbounded CH dictGet discovery scan.
+        filters = resolve_session_filter_values(
+            filters,
+            project_ids=[str(project_id)],
+            analytics=analytics,
+            deadline=read_deadline,
+        )
+
         eval_configs, eval_config_ids = get_project_eval_configs(project_id)
 
         # Get annotation labels that have actual annotations/scores for this project
@@ -8025,12 +6522,8 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
         annotation_label_ids = [str(label.id) for label in annotation_labels]
         label_types = {str(label.id): label.type for label in annotation_labels}
 
-        # A voice-call page is a trace-root page over the same versioned spans
-        # table. Reuse the trace cursor eligibility check so independently
-        # mutable eval/annotation relations continue to use numbered pages
-        # instead of receiving a snapshot guarantee we cannot uphold.
-        cursor_supported = snapshot_cursor_supported(
-            filters, resource="observe_traces", project_ids=project_id
+        cursor_supported = view_cursor_supported(
+            filters, grain="trace", project_ids=[str(project_id)]
         )
         if cursor_state is not None and not cursor_supported:
             raise ListCursorError(
@@ -8039,30 +6532,23 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
             )
         cursor_enabled = cursor_requested and cursor_supported
 
-        builder = VoiceCallListQueryBuilderV2(
+        builder = VoiceViewListBuilder(
             project_id=str(project_id),
             filters=filters,
             page_number=page_number,
             page_size=page_size,
             eval_config_ids=eval_config_ids,
-            remove_simulation_calls=sim_flag,
             simulation_filter=simulation_filter,
-            eval_count_mode=True,
             annotation_label_ids=annotation_label_ids,
         )
-        pin_filter_seed_witness_slack(builder, cursor_state)
         voice_request_start, voice_request_end = builder.parse_time_range(filters)
-        requires_cursor = long_filtered_read_requires_cursor(
+        # A filter no cursor can carry is one the list cannot state: the page
+        # read below refuses it.
+        requires_cursor = cursor_supported and long_filtered_read_requires_cursor(
             filters,
             request_start=voice_request_start,
             request_end=voice_request_end,
         )
-        if requires_cursor and not cursor_supported:
-            # Cursor-ineligible long filters cannot safely fall through to a
-            # broad voice-root scan.
-            raise UnsupportedFilterShapeError(
-                "Long-window voice-call filter is not cursor-safe"
-            )
         if not cursor_requested and requires_cursor:
             if "cursor_mode" in getattr(
                 getattr(request, "validated_query_serializer", None),
@@ -8079,24 +6565,11 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                 project_id=str(project_id),
                 page_number=page_number,
             )
-        # The signed cursor carries the immutable window and keyset progress;
-        # each page resolves current latest state. A raw version ceiling cannot
-        # survive ReplacingMergeTree background merges.
-        page_read_settings = TRACE_LIST_READ_SETTINGS
-
-        # Phase 1: bounded, newest-first latest-state voice roots. This is used
-        # for the healthy path too: the previous raw count scanned the complete
-        # project/window and dominated latency even when the first page itself
-        # was cheap. The selector proves the requested prefix and exposes a
-        # lower-bound count/has-more marker without a second broad aggregation.
-        from tracer.selectors.trace_filter_reads import read_bounded_filter_page
-        from tracer.services.clickhouse.query_service import QueryResult
-
-        # A caller must opt in explicitly before an incomplete prefix can be
-        # published. The bounded selector exposes only fully classified matches,
-        # never raw candidates, and permits this contract only for page zero.
-        # Omitted/false remain fail-closed so existing clients cannot silently
-        # reinterpret a partial page as an exact ordered result.
+        # Phase 1: the page's calls, newest first, with a has-more marker and a
+        # lower-bound count: an exact one would read the whole window.
+        # A caller must opt in explicitly before a page that could not be read
+        # to its end is published, and only for page zero. Omitted/false are
+        # refused instead, so no client mistakes it for a whole page.
         publish_bounded_partial = bool(
             (cursor_enabled or validated_data.get("allow_sampled") is True)
             and page_number == 0
@@ -8116,24 +6589,11 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
             cursor_order_token=(
                 cursor_order_token if cursor_state is not None else None
             ),
-            read_settings=page_read_settings,
             include_incomplete_rows=publish_bounded_partial,
-            continuation_slice_start=(
-                cursor_state.scan_slice_start if cursor_state is not None else None
-            ),
             continuation_slice_end=(
                 cursor_state.scan_slice_end if cursor_state is not None else None
             ),
-            continuation_before_start_time=(
-                cursor_state.scan_before_start_time
-                if cursor_state is not None
-                else None
-            ),
-            continuation_before_id=(
-                cursor_state.scan_before_id if cursor_state is not None else None
-            ),
             bounded_continuation=cursor_enabled,
-            carry_continuation_slice_width=cursor_enabled,
         )
         if not bounded_page.complete:
             if bounded_page.error_code == PAGE_DEPTH_EXCEEDED_CODE:
@@ -8192,216 +6652,54 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                     "Voice call data is temporarily unavailable. Please retry.",
                     code="service_unavailable",
                 )
-        result = QueryResult(
-            data=bounded_page.rows,
-            row_count=len(bounded_page.rows),
-            backend_used="clickhouse",
-            query_time_ms=bounded_page.elapsed_ms,
-        )
-
-        # Phase 1b: hydrate only the exact physical roots selected above.
-        # Replay the complete CH25 physical identity and selected version. The
-        # exact timestamp alone is mutable, and an id can occur in more than
-        # one service. No broad FINAL scan is used.
-        page_rows = result.data
-        attrs_map = {}
-        # Statements issued past the selector, counted where they are made so
-        # the published ``query_count`` is the page's real ClickHouse cost.
-        content_query_attempts = 0
-        eval_query_attempts = 0
-        if page_rows:
-            normalized_root_identities = [
-                builder.bounded_filter_page_hydration_identity(row) for row in page_rows
-            ]
-            if any(identity is None for identity in normalized_root_identities) or len(
-                set(normalized_root_identities)
-            ) != len(normalized_root_identities):
-                logger.warning(
-                    "voice_call_content_identity_invalid",
-                    project_id=str(project_id),
-                    page_number=page_number,
-                )
-                return self._gm.custom_error_response(
-                    status.HTTP_503_SERVICE_UNAVAILABLE,
-                    "Voice call data is temporarily unavailable. Please retry.",
-                    code="service_unavailable",
-                )
-
-            content_batch_size = settings.VOICE_CONTENT_MAX_BATCH_SIZE
-            content_min_remaining_ms = settings.VOICE_CONTENT_MIN_REMAINING_MS
-
-            def hydrate_content_batch(
-                batch_rows: list[dict[str, Any]],
-            ) -> list[dict[str, Any]]:
-                """Hydrate exact roots, splitting only a CH memory failure."""
-
-                nonlocal content_query_attempts
-                if content_query_attempts >= _VOICE_CONTENT_MAX_QUERY_ATTEMPTS:
-                    raise ReadDeadlineExceeded(
-                        "voice content hydration query budget exceeded"
-                    )
-                batch_identities = builder.content_root_identities_for_rows(batch_rows)
-                with pinned_read_state(voice_read_state):
-                    attrs_query, attrs_params = builder.build_content_query(
-                        [identity[2] for identity in batch_identities],
-                        root_identities=batch_identities,
-                    )
-                content_query_attempts += 1
-                try:
-                    content_timeout_ms = read_deadline.remaining_ms(
-                        content_min_remaining_ms
-                    )
-                    attrs_result = analytics.execute_ch_query(
-                        attrs_query,
-                        attrs_params,
-                        timeout_ms=content_timeout_ms,
-                        settings={
-                            **page_read_settings,
-                            "max_result_rows": len(batch_identities),
-                            "result_overflow_mode": "throw",
-                        },
-                    )
-                except Exception as exc:
-                    if _clickhouse_error_code(exc) != 241 or len(batch_identities) == 1:
-                        raise
-                    midpoint = len(batch_identities) // 2
-                    return hydrate_content_batch(
-                        batch_rows[:midpoint],
-                    ) + hydrate_content_batch(
-                        batch_rows[midpoint:],
-                    )
-
-                if not builder.content_root_rows_match(batch_rows, attrs_result.data):
-                    raise VoiceContentHydrationIncomplete(
-                        "voice content hydration identity mismatch"
-                    )
-                return list(attrs_result.data)
-
-            try:
-                # One read state for every content batch's SQL and the
-                # restore below; a second read could differ (a READY from the
-                # fallback probe or a true flag is not latched).
-                voice_read_state = trajectory_read_state()
-                hydrated_rows = []
-                for batch_start in range(0, len(page_rows), content_batch_size):
-                    batch_end = batch_start + content_batch_size
-                    hydrated_rows.extend(
-                        hydrate_content_batch(
-                            page_rows[batch_start:batch_end],
-                        )
-                    )
-
-                if not builder.content_root_rows_match(page_rows, hydrated_rows):
-                    raise VoiceContentHydrationIncomplete(
-                        "voice content hydration global identity mismatch"
-                    )
-                if any("payload_encoding" in arow for arow in hydrated_rows):
-                    # The replay carried the trajectory columns: rebuild the
-                    # attribute each items_v1 root's sentinel stands for.
-                    from tracer.services.clickhouse.v2.query_builders.voice_call_list import (
-                        restore_voice_promoted_attributes,
-                    )
-                    from tracer.services.clickhouse.v2.trajectory_refs import (
-                        analytics_items_query,
-                    )
-
-                    run_items = analytics_items_query(
-                        analytics,
-                        timeout_ms=lambda: read_deadline.remaining_ms(
-                            content_min_remaining_ms
-                        ),
-                        base_settings=page_read_settings,
-                    )
-
-                    def counted_items_query(sql, params):
-                        nonlocal content_query_attempts
-                        content_query_attempts += 1
-                        return run_items(sql, params)
-
-                    restore_voice_promoted_attributes(
-                        hydrated_rows,
-                        counted_items_query,
-                        # The state the content SQL was built under.
-                        state=voice_read_state,
-                        surface=(
-                            "voice_call_csv"
-                            if include_export_fields
-                            else "voice_call_list"
-                        ),
-                        project_id_fallback=str(project_id),
-                    )
-            except TrajectoryHydrationUnavailable as exc:
-                logger.warning(
-                    "voice_call_trajectory_hydration_unavailable",
-                    project_id=str(project_id),
-                    page_number=page_number,
-                    error_code=exc.code,
-                )
-                return self._gm.custom_error_response(
-                    status.HTTP_503_SERVICE_UNAVAILABLE,
-                    "Voice call data is temporarily unavailable. Please retry.",
-                    code="service_unavailable",
-                )
-            except VoiceContentHydrationIncomplete:
-                logger.warning(
-                    "voice_call_content_replay_incomplete",
-                    project_id=str(project_id),
-                    page_number=page_number,
-                )
-                return self._gm.custom_error_response(
-                    status.HTTP_503_SERVICE_UNAVAILABLE,
-                    "Voice call data is temporarily unavailable. Please retry.",
-                    code="service_unavailable",
-                )
-            except Exception as exc:
-                if not is_read_budget_error(exc):
-                    raise
-                logger.warning(
-                    "voice_call_content_read_budget_exceeded",
-                    project_id=str(project_id),
-                    page_number=page_number,
-                    error_code=_clickhouse_error_code(exc),
-                )
-                return self._gm.custom_error_response(
-                    status.HTTP_503_SERVICE_UNAVAILABLE,
-                    "Voice call data is temporarily unavailable. Please retry.",
-                    code="service_unavailable",
-                )
-
-            for arow in hydrated_rows:
-                attr_identity = builder.bounded_filter_page_hydration_identity(arow)
-                raw = arow.get("span_attributes", "{}")
-                try:
-                    parsed = json.loads(raw) if isinstance(raw, str) else (raw or {})
-                except (json.JSONDecodeError, TypeError):
-                    parsed = {}
-                if not isinstance(parsed, dict):
-                    parsed = {}
-                # Union typed Maps over attributes_extra: voice spans split call.* scalars
-                # into the Maps and overflow keys into attributes_extra, so never skip the Maps.
-                for k, v in (arow.get("attrs_string") or {}).items():
-                    parsed.setdefault(k, v)
-                for k, v in (arow.get("attrs_number") or {}).items():
-                    parsed.setdefault(k, v)
-                for k, v in (arow.get("attrs_bool") or {}).items():
-                    parsed.setdefault(k, bool(v))
-                # The list row and the CSV copy these scalars as the voice
-                # call detail serves them: without the file-read evidence.
-                parsed = stored_file_attributes(parsed, ch_numbers=True)
-                attrs_map[attr_identity] = {
-                    "span_attributes": parsed,
-                    "provider": arow.get("provider"),
-                    CONTENT_UNAVAILABLE_KEY: arow.get(CONTENT_UNAVAILABLE_KEY),
-                    VOICE_PROMOTED_UNAVAILABLE_KEYS: arow.get(
-                        VOICE_PROMOTED_UNAVAILABLE_KEYS
+        # Phase 1b: the content of the calls' root spans, a few at a time since
+        # a call's raw log can be large.
+        page_rows = bounded_page.rows
+        attrs_map: dict[str, dict[str, Any]] = {}
+        # Reads past the page's own, for the published ``query_count``.
+        content_reads = eval_reads = 0
+        batch_size = settings.VOICE_CONTENT_MAX_BATCH_SIZE
+        try:
+            for start in range(0, len(page_rows), batch_size):
+                content_reads += 1
+                for root in read_page_content(
+                    analytics,
+                    page_rows[start : start + batch_size],
+                    timeout_ms=read_deadline.remaining_ms(
+                        settings.VOICE_CONTENT_MIN_REMAINING_MS
                     ),
-                    # Read only for the row's simulation call link, as the
-                    # voice-call detail reads the span metadata for it
-                    # (``span_call_links`` decodes it the same way).
-                    "metadata": _span_metadata_object(arow.get("metadata")),
-                    # Only starts the evidence read; never served.
-                    "has_resource_mark": arow.get("has_resource_mark"),
-                }
+                ):
+                    attrs_map[str(root["trace_id"])] = {
+                        # Without the file-read evidence, as the voice call
+                        # detail serves the attributes.
+                        "span_attributes": merge_span_attributes(
+                            root["attrs_string"],
+                            root["attrs_number"],
+                            root["attrs_bool"],
+                            root["attributes_extra"],
+                        ),
+                        # Read only for the row's simulation call link.
+                        "metadata": _span_metadata_object(root["metadata"]),
+                        # Only starts the evidence read; never served.
+                        "has_resource_mark": root["has_resource_mark"],
+                    }
+        except Exception as exc:
+            # A call deleted since the page was read leaves the page incomplete:
+            # reading it again gives a whole one.
+            if not (is_read_budget_error(exc) or isinstance(exc, PageContentIncomplete)):
+                raise
+            logger.warning(
+                "voice_call_content_unavailable",
+                project_id=str(project_id),
+                page_number=page_number,
+                error_type=type(exc).__name__,
+                error_code=read_error_code(exc),
+            )
+            return self._gm.custom_error_response(
+                status.HTTP_503_SERVICE_UNAVAILABLE,
+                "Voice call data is temporarily unavailable. Please retry.",
+                code="service_unavailable",
+            )
 
         cursor_seen_before = cursor_state.seen_rows if cursor_state is not None else 0
         total_count = (
@@ -8421,64 +6719,39 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
         eval_target_types: dict[str, str] = {}
         eval_observed_choice_labels: dict[str, list[str]] = {}
         if trace_ids and eval_config_ids:
-            eval_query, eval_params = builder.build_eval_query(
-                trace_ids, count_mode=True
+            try:
+                eval_reads += 1
+                eval_rows = read_page_evals(
+                    analytics,
+                    trace_ids=trace_ids,
+                    config_ids=eval_config_ids,
+                    timeout_ms=read_deadline.remaining_ms(1_500),
+                )
+            except Exception as exc:
+                if not is_read_budget_error(exc):
+                    raise
+                logger.warning(
+                    "voice_call_eval_read_budget_exceeded",
+                    project_id=str(project_id),
+                    page_number=page_number,
+                )
+                return self._gm.custom_error_response(
+                    status.HTTP_503_SERVICE_UNAVAILABLE,
+                    "Voice call data is temporarily unavailable. Please retry.",
+                    code="service_unavailable",
+                )
+            eval_map = pivot_eval_counts(
+                eval_rows,
+                output_types=eval_output_types,
+                declared_choices={
+                    str(config.id): list(config.eval_template.choices or [])
+                    for config in eval_configs
+                    if getattr(config, "eval_template", None) is not None
+                },
             )
-            if eval_query:
-                try:
-                    eval_timeout_ms = read_deadline.remaining_ms(1_500)
-                    eval_query_attempts += 1
-                    eval_result = analytics.execute_ch_query(
-                        eval_query,
-                        eval_params,
-                        timeout_ms=eval_timeout_ms,
-                        settings={
-                            "max_threads": 1,
-                            "max_memory_usage": 36 * 1024 * 1024 * 1024,
-                            "max_bytes_to_read": 36 * 1024 * 1024 * 1024,
-                            "read_overflow_mode": "throw",
-                            "max_result_rows": 5001,
-                            "result_overflow_mode": "throw",
-                        },
-                    )
-                except Exception as exc:
-                    if not is_read_budget_error(exc):
-                        raise
-                    logger.warning(
-                        "voice_call_eval_read_budget_exceeded",
-                        project_id=str(project_id),
-                        page_number=page_number,
-                    )
-                    return self._gm.custom_error_response(
-                        status.HTTP_503_SERVICE_UNAVAILABLE,
-                        "Voice call data is temporarily unavailable. Please retry.",
-                        code="service_unavailable",
-                    )
-                if len(eval_result.data) > 5000:
-                    logger.warning(
-                        "voice_call_eval_result_limit_exceeded",
-                        project_id=str(project_id),
-                        page_number=page_number,
-                    )
-                    return self._gm.custom_error_response(
-                        status.HTTP_503_SERVICE_UNAVAILABLE,
-                        "Voice call data is temporarily unavailable. Please retry.",
-                        code="service_unavailable",
-                    )
-                eval_map = TraceListQueryBuilderV2.pivot_eval_results(
-                    [(list(row.values())) for row in eval_result.data],
-                    list(eval_result.data[0].keys()) if eval_result.data else [],
-                    count_mode=True,
-                    output_types=eval_output_types,
-                    declared_choices={
-                        str(config.id): list(config.eval_template.choices or [])
-                        for config in eval_configs
-                        if getattr(config, "eval_template", None) is not None
-                    },
-                )
-                eval_target_types, eval_observed_choice_labels = count_column_metadata(
-                    eval_result.data, eval_map, eval_output_types
-                )
+            eval_target_types, eval_observed_choice_labels = count_column_metadata(
+                eval_rows, eval_map, eval_output_types
+            )
 
         # Phase 3: Annotations — fetch from PG Score (unified annotation system)
         try:
@@ -8488,8 +6761,6 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                 label_types,
                 analytics=analytics,
                 project_id=str(project_id),
-                start_date=builder.params.get("start_date"),
-                end_date=builder.params.get("end_date"),
             )
         except AnnotationScoreReadBoundExceeded:
             return self._gm.custom_error_response(
@@ -8526,19 +6797,17 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
             trace_id = str(row.get("trace_id", ""))
             span_id = str(row.get("root_span_id") or row.get("span_id") or "")
 
-            # Get span_attributes from CH CDC table (Phase 1b)
-            attr_identity = builder.bounded_filter_page_hydration_identity(row)
-            attr_row = attrs_map.get(attr_identity, {})
+            attr_row = attrs_map.get(trace_id, {})
             span_attrs = attr_row.get("span_attributes") or {}
-            # The same voice provider the list's ClickHouse predicate resolves.
+            # The same voice provider the list's own filters resolve.
             provider = ObservabilityService.resolve_voice_provider(
-                attr_row.get("provider") or row.get("provider"), span_attrs
+                row.get("provider"), span_attrs
             )
 
             raw_log = span_raw_log(span_attrs, span_id=span_id)
-            # Parity backstop: simulator_call_sql already dropped these in
-            # ClickHouse when Phase 1 selected the page.
-            if sim_flag and VoiceCallListQueryBuilderV2.is_simulator_call(
+            # Backstop: the page's own filter already left these out, except a
+            # number written in a way it does not read.
+            if sim_flag and builder.is_simulator_call(
                 raw_log, provider, span_attributes=span_attrs
             ):
                 continue
@@ -8610,8 +6879,7 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
 
             # Ordinary list responses keep heavy content in the detail API.
             # The bounded compatibility CSV needs the historical transcript
-            # and recording columns, and content hydration is already limited
-            # to this finite page before provider processing reaches here.
+            # and recording columns of this one page.
             if not include_export_fields:
                 for key in self._VOICE_CALL_HEAVY_KEYS:
                     entry.pop(key, None)
@@ -8650,16 +6918,6 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                     continue
                 if isinstance(value, (str, int, float, bool)):
                     entry[key] = value
-
-            unavailable_sides = attr_row.get(CONTENT_UNAVAILABLE_KEY)
-            if unavailable_sides:
-                # An items_v1 root whose promoted attribute could not be
-                # rebuilt: the attribute is absent, never a preview, and the
-                # row says so. The CSV cell carries the fixed marker.
-                entry[CONTENT_UNAVAILABLE_KEY] = list(unavailable_sides)
-                if include_export_fields:
-                    for key in attr_row.get(VOICE_PROMOTED_UNAVAILABLE_KEYS) or ():
-                        entry.setdefault(key, CSV_UNAVAILABLE_PREFIX.rstrip())
 
             # Add eval metrics
             trace_evals = eval_map.get(trace_id, {})
@@ -8861,7 +7119,6 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
         ):
             window_start, window_end = builder.parse_time_range(filters)
             next_cursor = encode_list_cursor(
-                witness_slack_hours=read_filter_seed_witness_slack(builder),
                 resource="voice_calls",
                 scope=cursor_scope,
                 query=cursor_query,
@@ -8875,23 +7132,8 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                     org_scope=False,
                 ),
                 seen_rows=cursor_seen_rows,
-                scan_slice_start=(
-                    bounded_page.continuation_slice_start
-                    if not bounded_page.has_more
-                    else None
-                ),
                 scan_slice_end=(
                     bounded_page.continuation_slice_end
-                    if not bounded_page.has_more
-                    else None
-                ),
-                scan_before_start_time=(
-                    bounded_page.continuation_before_start_time
-                    if not bounded_page.has_more
-                    else None
-                ),
-                scan_before_id=(
-                    bounded_page.continuation_before_id
                     if not bounded_page.has_more
                     else None
                 ),
@@ -8928,9 +7170,7 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
             "query_status": (
                 "complete" if public_chunk_complete else bounded_page.status
             ),
-            "query_count": (
-                bounded_page.query_count + content_query_attempts + eval_query_attempts
-            ),
+            "query_count": bounded_page.query_count + content_reads + eval_reads,
             **list_page_exactness(complete=public_chunk_complete),
         }
         if include_export_fields:
@@ -8977,7 +7217,7 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
 
         return Response(response_data)
 
-    def _list_traces_clickhouse(
+    def _list_traces(
         self,
         request,
         project_version_id,
@@ -8986,15 +7226,7 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
         *,
         read_deadline=None,
     ):
-        """List traces using ClickHouse backend.
-
-        Telemetry is direct-write-only, so this path always uses the CH25
-        builder paired with the V2 query service supplied by its endpoint.
-        """
-        from tracer.services.clickhouse.v2.query_builders.trace_list import (
-            TraceListQueryBuilderV2,
-        )
-
+        """The trace list of one project version (a prototype run)."""
         read_deadline = read_deadline or ReadDeadline.start(TRACE_LIST_WALL_DEADLINE_MS)
 
         filters = query_params["filters"]
@@ -9029,13 +7261,7 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
             deadline=read_deadline,
         )
 
-        # Eval configuration metadata is a finite project-scoped PG read. Do
-        # not put a separate window-wide ClickHouse discovery query in front of
-        # the authoritative trace page: that optional column-pruning step used
-        # to carry its own wall timeout and could consume the request before
-        # the list query started. Page-scoped eval hydration below remains
-        # bounded by the selected trace IDs and this finite config set; configs
-        # without page data simply render empty cells.
+        # A config with no result on the page simply renders empty cells.
         project_configs = list(
             CustomEvalConfig.objects.filter(
                 _NOT_A_RESCORE_COPY, project_id=project_id, deleted=False
@@ -9051,159 +7277,22 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
         annotation_label_ids = [str(label.id) for label in annotation_labels]
         label_types = {str(label.id): label.type for label in annotation_labels}
 
-        builder = TraceListQueryBuilderV2(
+        builder = TraceViewListBuilder(
             project_id=project_id,
             filters=filters,
             page_number=page_number,
             page_size=page_size,
-            sort_params=sort_params,
             eval_config_ids=eval_config_ids,
             annotation_label_ids=annotation_label_ids,
             project_version_id=str(project_version_id),
         )
 
-        # Phase 1: Get paginated traces. Project-version-scoped task/eval
-        # selectors use the same bounded latest-state reader as Observe; the
-        # project_version_id is pushed into both seed and classifier reads.
-        bounded_page = None
-        bounded_error_code = builder.bounded_filter_degraded_error_code()
-        if bounded_error_code == "unsupported_filter_shape":
-            raise UnsupportedFilterShapeError(
-                "Trace filter cannot be evaluated by the bounded list reader"
-            )
-        try:
-            candidate_deadline_ms = read_deadline.remaining_ms(
-                TRACE_LIST_CANDIDATE_DEADLINE_MS
-            )
-        except ReadDeadlineExceeded:
-            return self._gm.custom_error_response(
-                status.HTTP_503_SERVICE_UNAVAILABLE,
-                "Trace data is temporarily unavailable. Please retry.",
-                code="service_unavailable",
-            )
-        if builder.supports_bounded_filter_scan():
-            from tracer.selectors.trace_filter_reads import read_bounded_filter_page
-            from tracer.services.clickhouse.query_service import QueryResult
-
-            bounded_page = read_bounded_filter_page(
-                builder=builder,
-                analytics=analytics,
-                filters=filters,
-                key_field="trace_id",
-                page_number=page_number,
-                page_size=page_size,
-                deadline_ms=candidate_deadline_ms,
-            )
-            if not bounded_page.complete:
-                if bounded_page.error_code == PAGE_DEPTH_EXCEEDED_CODE:
-                    logger.info(
-                        "prototype_trace_list_page_depth_exceeded",
-                        project_version_id=str(project_version_id),
-                        page_number=page_number,
-                        page_size=page_size,
-                    )
-                    return self._gm.custom_error_response(
-                        status.HTTP_422_UNPROCESSABLE_ENTITY,
-                        PAGE_DEPTH_EXCEEDED_MESSAGE,
-                        code=PAGE_DEPTH_EXCEEDED_CODE,
-                    )
-                logger.warning(
-                    "non_observe_trace_list_bounded_read_incomplete",
-                    project_id=project_id,
-                    project_version_id=str(project_version_id),
-                    page_number=page_number,
-                    error_code=bounded_page.error_code,
-                )
-                return self._gm.custom_error_response(
-                    status.HTTP_503_SERVICE_UNAVAILABLE,
-                    "Filtered trace data is temporarily unavailable. Please retry.",
-                    code="service_unavailable",
-                )
-            result = QueryResult(
-                data=bounded_page.rows,
-                row_count=len(bounded_page.rows),
-                backend_used="clickhouse",
-                query_time_ms=bounded_page.elapsed_ms,
-            )
-            total_count = bounded_page.total_rows_lower_bound
-        elif bounded_error_code:
-            logger.warning(
-                "non_observe_trace_list_filter_unsupported",
-                project_id=project_id,
-                project_version_id=str(project_version_id),
-                page_number=page_number,
-                error_code=bounded_error_code,
-            )
-            return self._gm.custom_error_response(
-                status.HTTP_503_SERVICE_UNAVAILABLE,
-                "Filtered trace data is temporarily unavailable. Please retry.",
-                code="service_unavailable",
-            )
-        else:
-            # The content replay below needs each page row's root identity.
-            # Page and count read each physical root's latest version only.
-            # Root-only metric leaves are compared on that row, so the row,
-            # its project version and every such leaf are one root; other
-            # span leaves match spans of the same project version. The count
-            # uses the same predicates and counts traces exactly.
-            query, params = builder.build(
-                include_root_identity=True,
-                root_row_metrics=True,
-            )
-
-            # Prefix-dedup pagination (Phase 1 fetches the sorted prefix
-            # [0, offset + 2*page_size); dedup by trace id + slice — see
-            # TraceListQueryBuilder.build and page_dedup.py). Several matching
-            # roots of one trace fill several prefix rows, so widen the prefix
-            # until it holds the requested distinct traces or the source is
-            # exhausted. A short prefix is never published as a full page.
-            required_traces = (page_number + 1) * page_size
-            prefix_limit = int(params["limit"])
-            while True:
-                result = analytics.execute_ch_query(
-                    query,
-                    {**params, "limit": prefix_limit},
-                    timeout_ms=read_deadline.remaining_ms(1_200),
-                    settings=TRACE_LIST_READ_SETTINGS,
-                )
-                prefix_traces = {str(row.get("trace_id", "")) for row in result.data}
-                if (
-                    len(prefix_traces) >= required_traces
-                    or len(result.data) < prefix_limit
-                ):
-                    break
-                if prefix_limit >= MAX_NUMBERED_PAGE_WORK_ROWS:
-                    logger.warning(
-                        "non_observe_trace_list_prefix_incomplete",
-                        project_id=project_id,
-                        project_version_id=str(project_version_id),
-                        page_number=page_number,
-                        prefix_rows=prefix_limit,
-                    )
-                    return self._gm.custom_error_response(
-                        status.HTTP_503_SERVICE_UNAVAILABLE,
-                        "Trace data is temporarily unavailable. Please retry.",
-                        code="service_unavailable",
-                    )
-                prefix_limit = min(prefix_limit * 2, MAX_NUMBERED_PAGE_WORK_ROWS)
-
-            result.data, _has_more = paginate_deduped(
-                result.data, "trace_id", page_number, page_size
-            )
-
-            count_query, count_params = builder.build_count_query(
-                root_row_metrics=True,
-                exact=True,
-            )
-            count_result = analytics.execute_ch_query(
-                count_query,
-                count_params,
-                timeout_ms=read_deadline.remaining_ms(1_200),
-                settings=TRACE_LIST_READ_SETTINGS,
-            )
-            total_count = (
-                count_result.data[0].get("total", 0) if count_result.data else 0
-            )
+        # Phase 1: the page in its order, and the exact number of traces: a run
+        # is small enough to be counted.
+        result, total_count = read_sorted_page(
+            analytics, builder, sort_params, timeout_ms=read_deadline.remaining_ms
+        )
+        page_payload_bytes = _json_payload_bytes(result.data)
 
         def _finite_float(raw: Any) -> float:
             try:
@@ -9213,18 +7302,15 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
             return value if math.isfinite(value) else 0.0
 
         aggregates = None
-        if page_number == 0 and not builder.search and not bounded_error_code:
+        if page_number == 0:
             try:
-                aggregate_query, aggregate_params = builder.build_aggregate_query()
-                aggregate_result = analytics.execute_ch_query(
-                    aggregate_query,
-                    aggregate_params,
+                totals_sql, totals_params = builder.totals_query()
+                totals = analytics.run(
+                    totals_sql,
+                    totals_params,
                     timeout_ms=read_deadline.remaining_ms(1_200),
-                    settings=TRACE_LIST_READ_SETTINGS,
-                )
-                aggregate_row = (
-                    aggregate_result.data[0] if aggregate_result.data else {}
-                )
+                ).data
+                aggregate_row = totals[0] if totals else {}
                 aggregates = {
                     "total_traces": int(aggregate_row.get("total_traces") or 0),
                     "total_cost": _finite_float(aggregate_row.get("total_cost")),
@@ -9243,10 +7329,8 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                 )
                 aggregates = None
 
-        # Every page-scoped ClickHouse enrichment shares the same request wall
-        # deadline and finite read settings. Content, eval, and user reads are
-        # independent after page selection, so run them concurrently instead of
-        # stacking the former independent per-query timeouts.
+        # The page's own reads share the request's wall. They are independent
+        # once the page is known, so they run side by side.
         trace_ids = [str(row.get("trace_id", "")) for row in result.data]
         trace_user_identities = tuple(
             dict.fromkeys(
@@ -9255,86 +7339,37 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                 if row.get("trace_id")
             )
         )
-        bounded_user_resolver = getattr(
-            builder, "resolve_user_ids_for_trace_identities", None
-        )
-        from tracer.services.clickhouse.v2.trajectory_hydration import (
-            TrajectoryReadState,
-            pinned_read_state,
-            trajectory_read_state,
-        )
 
-        # One read state for the content SQL and its hydration below. A
-        # second read could differ (a READY from the fallback probe or a true
-        # flag is not latched), and a NOT_READY at hydration time would serve
-        # the previews of rows read with pointers. An empty page builds no
-        # content SQL and reads no state.
-        content_read_state = (
-            trajectory_read_state() if trace_ids else TrajectoryReadState.NOT_READY
-        )
-        try:
-            # Reads the pointers only while the store is readable; otherwise
-            # this is the dev statement.
-            with pinned_read_state(content_read_state):
-                content_query, content_params = builder.build_content_query(
-                    trace_ids,
-                    root_identities=builder.content_root_identities_for_rows(
-                        result.data
-                    ),
-                    include_trajectory=True,
-                )
-        except ValueError:
-            return self._gm.custom_error_response(
-                status.HTTP_503_SERVICE_UNAVAILABLE,
-                "Trace data is temporarily unavailable. Please retry.",
-                code="service_unavailable",
-            )
-        eval_query, eval_params = builder.build_eval_query(trace_ids)
-        user_params: dict[str, Any]
-        if callable(bounded_user_resolver):
-            user_query, user_params = "", {}
-        else:
-            user_query, user_params = builder.build_user_id_query(trace_ids)
-
-        def _execute_project_version_enrichment(query, params):
-            return analytics.execute_ch_query(
-                query,
-                params,
+        def _read(read, *args, **kwargs):
+            """One of the page's reads, under what is left of the wall."""
+            return read(
+                analytics,
+                *args,
                 timeout_ms=read_deadline.remaining_ms(TRACE_LIST_ENRICHMENT_TIMEOUT_MS),
-                settings=TRACE_LIST_READ_SETTINGS,
+                **kwargs,
             )
-
-        tasks: dict[str, tuple[str, dict[str, Any]]] = {}
-        if content_query:
-            tasks["content"] = (content_query, content_params)
-        if eval_query and trace_ids and eval_config_ids:
-            tasks["evals"] = (eval_query, eval_params)
-        if user_query:
-            tasks["users"] = (user_query, user_params)
 
         enrichment_results: dict[str, Any] = {}
-        if tasks or (callable(bounded_user_resolver) and trace_user_identities):
+        if trace_ids:
             pool = concurrent.futures.ThreadPoolExecutor(
-                max_workers=min(
-                    TRACE_LIST_ENRICHMENT_MAX_WORKERS,
-                    len(tasks) + int(callable(bounded_user_resolver)),
-                )
+                max_workers=TRACE_LIST_ENRICHMENT_MAX_WORKERS
             )
+            # A row of this list is its root alone: no usage of other spans.
             future_names = {
-                pool.submit(_execute_project_version_enrichment, query, params): name
-                for name, (query, params) in tasks.items()
+                pool.submit(
+                    _read, read_trace_page_content, result.data, rollup=False
+                ): "content",
+                pool.submit(_read, read_trace_users, trace_user_identities): "users",
             }
-            if callable(bounded_user_resolver) and trace_user_identities:
-                user_future = pool.submit(
-                    bounded_user_resolver,
-                    trace_user_identities,
-                    analytics,
-                    settings=TRACE_LIST_READ_SETTINGS,
-                    timeout_ms_provider=lambda: read_deadline.remaining_ms(
-                        TRACE_LIST_ENRICHMENT_TIMEOUT_MS
-                    ),
+            if eval_config_ids:
+                eval_future = pool.submit(
+                    _read,
+                    read_page_evals,
+                    trace_ids=trace_ids,
+                    config_ids=eval_config_ids,
+                    newest_per_span=False,
                 )
-                future_names[user_future] = "users"
+                future_names[eval_future] = "evals"
             try:
                 wait_seconds = read_deadline.remaining_ms() / 1000
                 (
@@ -9348,7 +7383,7 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                     logger.warning(
                         "non_observe_trace_list_user_enrichment_degraded",
                         error_type=user_degradation[0],
-                        clickhouse_error_code=user_degradation[1],
+                        store_error_code=user_degradation[1],
                         project_id=project_id,
                         project_version_id=str(project_version_id),
                         page_number=page_number,
@@ -9378,7 +7413,12 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                     page_number=page_number,
                     exc_info=True,
                 )
-                if not (is_read_budget_error(exc) or is_clickhouse_query_error(exc)):
+                # A root deleted since the page was read leaves the page
+                # incomplete: reading it again gives a whole one.
+                if not (
+                    is_read_unavailable_error(exc)
+                    or isinstance(exc, PageContentIncomplete)
+                ):
                     raise
                 return self._gm.custom_error_response(
                     status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -9388,74 +7428,18 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
             finally:
                 pool.shutdown(wait=False, cancel_futures=True)
 
-        content_result = enrichment_results.get("content")
-        content_rows = content_result.data if content_result is not None else []
-        for content_row in content_rows:
-            content_row.setdefault("project_id", str(project_id))
-        if content_query and not builder.content_root_rows_match(
-            result.data, content_rows
-        ):
-            return self._gm.custom_error_response(
-                status.HTTP_503_SERVICE_UNAVAILABLE,
-                "Trace data is temporarily unavailable. Please retry.",
-                code="service_unavailable",
-            )
-        from tracer.services.clickhouse.v2.trajectory_hydration import (
-            CONTENT_STATE_KEY,
-            CONTENT_UNAVAILABLE_KEY,
-            TrajectoryHydrationUnavailable,
-            content_unavailable_sides,
-            hydrate_span_dicts,
-        )
-        from tracer.services.clickhouse.v2.trajectory_refs import (
-            analytics_items_query,
-        )
-
-        content_keys: tuple[str, ...] = (
-            "input",
-            "output",
-            "trace_tags",
-            "attrs_string",
-            "attrs_number",
-            "attrs_bool",
-            "attributes_extra",
-        )
-        if content_rows:
-            try:
-                # The state the content SQL was built under, never a new read.
-                read_state = content_read_state
-                if read_state.projects_pointers:
-                    hydrate_span_dicts(
-                        content_rows,
-                        analytics_items_query(
-                            analytics,
-                            timeout_ms=lambda: read_deadline.remaining_ms(1_200),
-                            base_settings=TRACE_LIST_READ_SETTINGS,
-                        ),
-                        project_id_fallback=str(project_id),
-                        attr_key="attributes_extra",
-                        state=read_state,
-                        surface="trace_list",
-                    )
-                    if any(CONTENT_STATE_KEY in r for r in content_rows):
-                        content_keys += (CONTENT_STATE_KEY,)
-            except TrajectoryHydrationUnavailable as exc:
-                logger.warning(
-                    "trace_list_trajectory_hydration_unavailable",
-                    error_code=exc.code,
-                    project_id=str(project_id) if project_id else None,
-                )
-                return self._gm.custom_error_response(
-                    status.HTTP_503_SERVICE_UNAVAILABLE,
-                    "Trace data is temporarily unavailable. Please retry.",
-                    code="service_unavailable",
-                )
         merge_content_rows(
             result.data,
-            content_rows,
+            enrichment_results.get("content") or [],
             id_key=("project_id", "trace_id"),
-            keys=content_keys
-            + (
+            keys=(
+                "input",
+                "output",
+                "trace_tags",
+                "attrs_string",
+                "attrs_number",
+                "attrs_bool",
+                "attributes_extra",
                 # Read only for the simulation call link the recording gate
                 # below reads; not served.
                 "metadata",
@@ -9465,31 +7449,23 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
             ),
         )
 
-        eval_map = {}
-        eval_result = enrichment_results.get("evals")
-        if eval_result is not None:
-            eval_map = builder.pivot_eval_results(
-                [(list(row.values())) for row in eval_result.data],
-                list(eval_result.data[0].keys()) if eval_result.data else [],
-                # Same type source as session detail and the call drawer.
-                output_types={
-                    str(config.id): (
-                        derive_output_type(config.eval_template)
-                        if config.eval_template
-                        else None
-                    )
-                    for config in eval_configs
-                },
-            )
+        eval_map = pivot_eval_scores(
+            enrichment_results.get("evals") or [],
+            # Same type source as session detail and the call drawer.
+            output_types={
+                str(config.id): (
+                    derive_output_type(config.eval_template)
+                    if config.eval_template
+                    else None
+                )
+                for config in eval_configs
+            },
+        )
 
         user_result = enrichment_results.get("users")
         user_id_map = {
-            (
-                str(row.get("project_id") or project_id),
-                str(row.get("trace_id", "")),
-            ): str(row["user_id"])
-            for row in (user_result.data if user_result is not None else [])
-            if row.get("trace_id") and row.get("user_id")
+            (str(user["project_id"]), str(user["trace_id"])): str(user["user_id"])
+            for user in (user_result.data if user_result is not None else ())
         }
 
         # Phase 3: Annotations — fetch from PG Score (unified annotation system)
@@ -9500,8 +7476,6 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                 label_types,
                 analytics=analytics,
                 project_id=str(project_id),
-                start_date=builder.params.get("start_date"),
-                end_date=builder.params.get("end_date"),
             )
         except AnnotationScoreReadBoundExceeded:
             return self._gm.custom_error_response(
@@ -9600,10 +7574,6 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                     (str(row.get("project_id") or project_id), trace_id)
                 ),
             }
-            unavailable = content_unavailable_sides(row)
-            if unavailable:
-                # The stored preview is shown and marked as not the full content.
-                entry[CONTENT_UNAVAILABLE_KEY] = unavailable
 
             # Add eval metrics matching PG format
             trace_evals = eval_map.get(trace_id, {})
@@ -9634,33 +7604,19 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
             # A list row serves no attachment reference, in any column.
             table_data.append(without_attachment_attributes(entry))
 
-        metadata = {"total_rows": total_count}
-        if bounded_page is not None:
-            total_rows_is_lower_bound = not (
-                bounded_page.complete and not bounded_page.has_more
-            )
-            metadata.update(
-                {
-                    "total_rows_is_lower_bound": total_rows_is_lower_bound,
-                    "has_more": bounded_page.has_more,
-                    "query_complete": bounded_page.complete,
-                    "query_status": bounded_page.status,
-                    "query_error_code": bounded_page.error_code,
-                    "query_elapsed_ms": round(bounded_page.elapsed_ms, 3),
-                    "query_count": bounded_page.query_count,
-                    "query_rows_returned": bounded_page.rows_returned,
-                    "query_result_payload_bytes": bounded_page.result_payload_bytes,
-                    **list_page_exactness(complete=bounded_page.complete),
-                }
-            )
-        if metadata.get(
-            "total_rows_is_lower_bound"
-        ) and exact_total_explicitly_required(request, query_params):
-            return self._gm.custom_error_response(
-                status.HTTP_503_SERVICE_UNAVAILABLE,
-                "Trace data is temporarily unavailable. Please retry.",
-                code="service_unavailable",
-            )
+        metadata = {
+            "total_rows": total_count,
+            "total_rows_is_lower_bound": False,
+            "has_more": (page_number + 1) * page_size < total_count,
+            "query_complete": True,
+            "query_status": "complete",
+            "query_error_code": None,
+            "query_elapsed_ms": round(result.query_time_ms, 3),
+            "query_count": result.query_count,
+            "query_rows_returned": len(result.data),
+            "query_result_payload_bytes": page_payload_bytes,
+            **list_page_exactness(complete=True),
+        }
         response = {
             "column_config": column_config,
             "metadata": metadata,
@@ -9747,7 +7703,7 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
         except (UnsupportedFilterShapeError, FilterPrincipalContextError):
             return self._gm.bad_request("Agent graph filter configuration is invalid")
         except Exception as exc:
-            if is_clickhouse_api_read_unavailable_error(exc):
+            if is_read_unavailable_error(exc):
                 logger.warning(
                     "agent_graph_query_unavailable",
                     project_id=str(project_id or ""),
@@ -9847,8 +7803,8 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                 instance.metadata = strict_mode_value(instance.metadata)
                 instance.error = strict_mode_value(instance.error)
                 instance.save(update_fields=["input", "output", "metadata", "error"])
-                # The ClickHouse copy was written with the values just replaced.
-                mirror_traces_on_commit([instance.id])
+                # The TrajectDB copy was written with the values just replaced.
+                store_traces_on_commit([instance.id])
             if isinstance(response.data, dict):
                 strict_mode_payload(response.data)
         elif isinstance(response.data, dict):
@@ -9883,7 +7839,7 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
         except Exception as exc:  # noqa: BLE001 - re-raised unless unavailable
             if not (
                 isinstance(exc, (DatabaseError, TraceEvidenceUnavailable))
-                or is_clickhouse_api_read_unavailable_error(exc)
+                or is_read_unavailable_error(exc)
             ):
                 raise
             logger.warning(
@@ -9902,12 +7858,10 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
         of ``read_deadline`` where it is given, never more than
         ``TRACE_ROW_RECORDING_GATE_WALL_MS``.
 
-        Each row's trace is decided by every physical row of it, with the
+        Each row's trace is decided by every stored span of it, with the
         evidence read of the rows' traces, read once for the page; each
-        ClickHouse statement is sent with its own settings
-        (``_trace_evidence_execute``) and what is left of
-        ``TRACE_ROW_RECORDING_GATE_WALL_MS`` as its server-side execution
-        cap. Where the read runs, a row whose trace has no row in the trace
+        statement (``_trace_evidence_execute``) stops at what is left of
+        ``TRACE_ROW_RECORDING_GATE_WALL_MS``. Where the read runs, a row whose trace has no row in the trace
         store is served in strict mode too. No Postgres lookup starts after
         the wall, and each runs under its own statement timeout. A read that
         fails or runs out of time, or a gate that ends past the wall, raises
@@ -9931,7 +7885,7 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
         # A caller passing ``read_deadline`` runs under ``bounded_list_request``,
         # whose reads stop at the request wall (a gate past its own wall is
         # unavailable all the same, below). A second policy on that connection
-        # would hold a transaction open across the gate's ClickHouse reads.
+        # would hold a transaction open across the gate's TrajectDB reads.
         postgres_reads = (
             contextlib.nullcontext()
             if read_deadline is not None
@@ -9950,7 +7904,7 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
         except Exception as exc:  # noqa: BLE001 - re-raised unless unavailable
             if not (
                 isinstance(exc, (DatabaseError, TraceEvidenceUnavailable))
-                or is_clickhouse_api_read_unavailable_error(exc)
+                or is_read_unavailable_error(exc)
             ):
                 raise
             logger.warning(
@@ -10025,8 +7979,8 @@ class UsersView(APIView):
                 )
 
             # Workspace isolation is request-bound, so resolve the allowed
-            # projects here and pass the plain list to the manager (CH25: the
-            # curated source has no workspace_id column to filter on).  The
+            # projects here and pass the plain list to the manager (the curated
+            # source has no workspace_id column to filter on).  The
             # same read supplies each project's display name: a Users row is
             # one user within one project, and the row names that project.
             try:
@@ -10061,7 +8015,7 @@ class UsersView(APIView):
 
             if export:
                 # Finish the finite cursor read before publishing HTTP 200.
-                # Read-budget/ClickHouse failures can then remain sanitized
+                # Read-budget/TrajectDB failures can then remain sanitized
                 # retryable responses instead of header-only CSV downloads.
                 # The export is not a list page: it keeps filling its bounded
                 # page instead of stopping at the cursor page wall.
@@ -10157,10 +8111,8 @@ class UsersView(APIView):
                 "This user sort is not available for the selected filters. Clear the sort and retry.",
                 code="user_sort_unsupported",
             )
-        except _TRAJECTORY_READ_ERRORS:
-            raise  # 503 (Retry-After when retryable) from the global handler
         except Exception as exc:
-            if is_clickhouse_api_read_unavailable_error(exc):
+            if is_read_unavailable_error(exc):
                 logger.warning(
                     "users_list_query_unavailable",
                     error_type=type(exc).__name__,

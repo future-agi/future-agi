@@ -3,16 +3,10 @@ Root conftest.py for core-backend tests.
 Provides common fixtures for all test modules.
 """
 
-import ipaddress
 import os
-import re
 import sys
 import types
-import uuid
-from collections.abc import Callable, Iterator, Mapping
-from contextlib import contextmanager
 from pathlib import Path
-from typing import NamedTuple
 
 import pytest
 
@@ -32,33 +26,8 @@ EE_AVAILABLE = has_ee("ee")
 _EE_CLOUD_DIR = _project_root / "ee" / "cloud"
 
 
-# Session suites that create their own databases; only the owned-session
-# Backend CI job sets FI_OWNED_SESSION_TESTS=1 and runs them. Every other run
-# (shards, collection, GCE legs) leaves them uncollected instead of failing.
-# Keep in step with .ci/owned-session-modules.txt (.ci/test_owned_sessions.py).
-OWNED_SESSION_MODULES = frozenset(
-    {
-        "model_hub/tests/test_ch25_annotation_queue_session_validation_sliceE.py",
-        "tracer/tests/test_ch25_session_bulkselect_and_scorecol_sliceF.py",
-        "tracer/tests/test_ch25_session_eval_candidate_and_target_sliceC.py",
-        "tracer/tests/test_ch25_session_trace_ids_sliceD.py",
-        "tracer/tests/test_ch25_trace_session_fields_reader.py",
-    }
-)
-
-
-def _is_owned_session_module(collection_path) -> bool:
-    try:
-        relative = Path(collection_path).resolve().relative_to(_project_root.resolve())
-    except ValueError:
-        return False
-    return relative.as_posix() in OWNED_SESSION_MODULES
-
-
 def pytest_ignore_collect(collection_path, config):
     """Keep cloud-only suites out of non-cloud test runs.
-
-    The owned session suites are collected only when FI_OWNED_SESSION_TESTS=1.
 
     ee/cloud tests exercise Django apps (ee.cloud.control_plane, cloud
     billing/temporal) that only cloud-mode settings install. Collecting
@@ -66,8 +35,6 @@ def pytest_ignore_collect(collection_path, config):
     isn't in an application in INSTALLED_APPS"), so ignore the tree unless
     the control-plane app is installed.
     """
-    if _is_owned_session_module(collection_path):
-        return None if os.getenv("FI_OWNED_SESSION_TESTS") == "1" else True
     try:
         Path(collection_path).relative_to(_EE_CLOUD_DIR)
     except ValueError:
@@ -191,32 +158,20 @@ def pytest_configure(config):
     if str(project_root) not in sys.path:
         sys.path.insert(0, str(project_root))
 
-    if os.getenv("FI_OWNED_SESSION_TESTS") == "1":
-        # Owned session suites create their own database; an xdist worker
-        # would reset a shared worker database first, so refuse -n here.
-        if getattr(config, "workerinput", None):
-            raise pytest.UsageError("owned session suites run without pytest -n")
-        # Before pytest-django's db fixture can create or migrate anything.
-        from tracer.tests.owned_session_db import preflight_owned_session_settings
+    _configure_xdist_worker(config)
+    # Under -n the controller runs no tests; each worker prepares its own server.
+    if not _is_xdist_controller(config):
+        from tfc.settings.xdist_isolation import isolate_xdist_worker
+        from tfc.tests.trajectdb_schema import apply_schema_for_tests
 
-        preflight_owned_session_settings()
-        os.environ["FI_SKIP_CH25_MIGRATION"] = "1"
-    else:
-        _configure_xdist_worker(config)
-        # Under -n the controller runs no tests; each worker applies its own schema.
-        if not _is_xdist_controller(config):
-            _apply_ch25_schema_for_tests()
-
-
-def pytest_unconfigure(config):
-    if getattr(config, "workerinput", None):
-        _reset_xdist_worker_ch_database(recreate=False)
+        # The test settings do this too, but load only after this hook.
+        isolate_xdist_worker()
+        apply_schema_for_tests()
 
 
 # --- Opt-in pytest-xdist support. Without -n none of this runs. -------------
 
 _XDIST_SERIAL_GROUP = "serial"
-_XDIST_WORKER_CH_DATABASE = re.compile(r"^_?test_[a-z0-9_]+_gw\d+$", re.IGNORECASE)
 
 
 def pytest_cmdline_main(config):
@@ -287,530 +242,22 @@ class _SerialGroupPlugin:
 
 
 def _configure_xdist_worker(config: pytest.Config) -> None:
-    workerinput = getattr(config, "workerinput", None)
-    if not workerinput:
-        return
-    if config.getoption("loadgroup", False):
+    if getattr(config, "workerinput", None) and config.getoption("loadgroup", False):
         config.pluginmanager.register(_SerialGroupPlugin(), "fi-xdist-serial-group")
-    _reset_xdist_worker_ch_database(recreate=True)
 
 
-def _reset_xdist_worker_ch_database(*, recreate: bool) -> None:
-    """Drop (and optionally recreate) this xdist worker's ClickHouse database.
+# Files that fail at collection. .ci/shard_plan.py leaves the same ones out.
+_IGNORE_PATH = Path(__file__).parent / "tracer" / "tests" / "_ch25_ignore.txt"
 
-    Recreating at start also clears what a killed earlier worker left behind.
-    Uses the live-test guards (named port, no forwarded port, sidecar proof).
-    Unreachable ClickHouse warns, like the schema apply; at start
-    ``FI_CH25_SCHEMA_APPLY_STRICT`` makes it fatal. Unsafe targets always raise.
-    """
 
-    if os.getenv("FI_SKIP_CH25_SCHEMA_APPLY", "").lower() in ("1", "true", "yes"):
-        return
-    database = os.environ.get("CH25_DATABASE", "")
-    if database != os.environ.get("CH_DATABASE"):
-        raise pytest.UsageError(
-            "pytest -n needs CH_DATABASE and CH25_DATABASE to name one database"
-        )
-    if not _XDIST_WORKER_CH_DATABASE.fullmatch(database):
-        raise UnsafeClickHouseTestTarget(
-            f"Refusing to reset {database!r}: an xdist worker database must be "
-            "test_<name>_gwN"
-        )
-    # Same host fallback as _apply_ch25_schema_for_tests.
-    env_host = os.getenv("CH_HOST")
-    host = os.getenv("CH25_HOST") or (
-        env_host if env_host and env_host != "clickhouse" else "localhost"
-    )
-    _require_safe_ch25_test_target(host=host, database=database)
-    try:
-        target = _ch_test_http_port()
-    except pytest.skip.Exception as exc:
-        if recreate:
-            # Without a worker database every CH test on this worker would fail.
-            raise pytest.UsageError(
-                f"pytest -n needs a named ClickHouse test port: {exc}"
-            ) from exc
-        print(f"⚠️  xdist worker ClickHouse reset skipped: {exc}", file=sys.stderr)
-        return
-    # The schema apply and the app use _ch25_http_port(); never reset another server.
-    if target.port != _ch25_http_port():
-        raise UnsafeClickHouseTestTarget(
-            f"Refusing to reset {database!r} on port {target.port}: the schema "
-            f"apply and the app use port {_ch25_http_port()}"
-        )
-    try:
-        import clickhouse_connect
-
-        client = clickhouse_connect.get_client(
-            host=host,
-            port=target.port,
-            username=os.getenv("CH25_USER") or os.getenv("CH_USERNAME") or "default",
-            password=os.getenv("CH25_PASSWORD") or os.getenv("CH_PASSWORD") or "",
-        )
-        try:
-            _require_ch_test_sidecar(
-                target, lambda statement: client.query(statement).result_rows
-            )
-            client.command(f"DROP DATABASE IF EXISTS {database} SYNC")
-            if recreate:
-                client.command(f"CREATE DATABASE {database}")
-        finally:
-            client.close()
-    except UnsafeClickHouseTestTarget:
-        raise
-    except (Exception, pytest.skip.Exception) as exc:
-        if recreate and _strict_ch25_apply():
-            raise RuntimeError(f"xdist worker ClickHouse reset failed: {exc}") from exc
-        print(f"⚠️  xdist worker ClickHouse reset skipped: {exc}", file=sys.stderr)
-
-
-def _ch25_http_port() -> int:
-    return int(os.getenv("CH25_HTTP_PORT") or os.getenv("CH_HTTP_PORT") or 18123)
-
-
-def _strict_ch25_apply() -> bool:
-    import os as _os
-
-    return _os.getenv("FI_CH25_SCHEMA_APPLY_STRICT", "").lower() in ("1", "true", "yes")
-
-
-class UnsafeClickHouseTestTarget(RuntimeError):
-    """Raised before a test helper can mutate an unsafe ClickHouse target."""
-
-
-_CLICKHOUSE_DATABASE_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
-_CLICKHOUSE_TEST_DATABASE_NAME = re.compile(r"^_?test_[a-z0-9_]+$", re.IGNORECASE)
-
-
-def _is_loopback_ch25_host(host: str) -> bool:
-    """Return true only for explicit loopback names or literal addresses.
-
-    Hostnames are deliberately not DNS-resolved here: a mutable DNS answer must
-    not be able to turn a non-local test target into an implicitly trusted one.
-    """
-
-    normalized = str(host or "").strip().lower().rstrip(".")
-    if normalized == "localhost":
-        return True
-    if normalized.startswith("[") and normalized.endswith("]"):
-        normalized = normalized[1:-1]
-    try:
-        address = ipaddress.ip_address(normalized)
-    except ValueError:
-        return False
-    if address.is_loopback:
-        return True
-    mapped = getattr(address, "ipv4_mapped", None)
-    return bool(mapped and mapped.is_loopback)
-
-
-def _require_safe_ch25_test_target(*, host: str, database: str) -> None:
-    """Fail closed before pytest issues ClickHouse DDL or mutation commands.
-
-    Literal loopback targets are trusted for local development. A Docker/CI
-    sidecar addressed by a non-loopback hostname must be opted into explicitly
-    with ``FI_ALLOW_NONLOCAL_CH25_TEST_MUTATIONS=true`` and must use a database
-    beginning with ``test_`` (or ``_test_``). Never set that opt-in for a shared
-    or production ClickHouse service.
-    """
-
-    normalized_host = str(host or "").strip()
-    normalized_database = str(database or "").strip()
-    if not normalized_host:
-        raise UnsafeClickHouseTestTarget(
-            "Refusing ClickHouse test mutations without an explicit host."
-        )
-    if not _CLICKHOUSE_DATABASE_NAME.fullmatch(normalized_database):
-        raise UnsafeClickHouseTestTarget(
-            "Refusing ClickHouse test mutations without a valid database name."
-        )
-    if _is_loopback_ch25_host(normalized_host):
-        return
-
-    opted_in = (
-        os.getenv("FI_ALLOW_NONLOCAL_CH25_TEST_MUTATIONS", "").strip().lower() == "true"
-    )
-    if not opted_in or not _CLICKHOUSE_TEST_DATABASE_NAME.fullmatch(
-        normalized_database
-    ):
-        raise UnsafeClickHouseTestTarget(
-            "Refusing ClickHouse test mutations on non-loopback host "
-            f"{normalized_host!r} with database {normalized_database!r}. "
-            "An isolated sidecar requires "
-            "FI_ALLOW_NONLOCAL_CH25_TEST_MUTATIONS=true and a test_* database."
-        )
-
-
-# Ports an operator host forwards a remote ClickHouse onto. A live test never
-# takes one of them from a general port variable, whatever else the environment
-# says, and never defaults to a port: with no port named, it skips.
-_FORWARDED_CH_PORTS = frozenset({19010, 19000, 19001, 19002, 18230, 18231, 18232})
-_GENERAL_CH_NATIVE_PORT_VARIABLES = (
-    "CH25_NATIVE_PORT",
-    "CH25_TCP_PORT",
-    "CH_NATIVE_PORT",
-)
-# CI's own ClickHouse is published on 19000 (``docker-compose.test.yml``), one
-# of those ports, so the CI job names it through this variable instead. A port
-# taken from it is trusted only after the server proves it is the test sidecar:
-# ``.ci/clickhouse-test-config.xml`` sets the replica macro below, and no
-# production server carries it. Every client proves it before its caller can
-# issue a statement.
-CH_TEST_SIDECAR_NATIVE_PORT_VARIABLE = "FI_CH_TEST_SIDECAR_NATIVE_PORT"
-# The same for the sidecar's HTTP interface (published on 18123).
-_GENERAL_CH_HTTP_PORT_VARIABLES = ("CH25_HTTP_PORT", "CH_HTTP_PORT")
-CH_TEST_SIDECAR_HTTP_PORT_VARIABLE = "FI_CH_TEST_SIDECAR_HTTP_PORT"
-_CH_TEST_SIDECAR_REPLICA = "test-01"
-_CH_TEST_SIDECAR_STATEMENT = "SELECT getMacro('replica')"
-
-
-class ClickHouseTestPort(NamedTuple):
-    port: int
-    requires_test_sidecar: bool
-
-
-def _resolve_ch_test_port(
-    environ: Mapping[str, str], *, opt_in: str, general: tuple[str, ...]
-) -> ClickHouseTestPort:
-    """Resolve a live test's port, refusing a forwarded one before any socket."""
-
-    opted_in = (environ.get(opt_in) or "").strip()
-    if opted_in:
-        return ClickHouseTestPort(int(opted_in), requires_test_sidecar=True)
-    port_text = next(
-        (text for name in general if (text := (environ.get(name) or "").strip())),
-        "",
-    )
-    if not port_text:
-        pytest.skip(f"no test ClickHouse named: set {' or '.join((opt_in, *general))}")
-    port = int(port_text)
-    if port in _FORWARDED_CH_PORTS:
-        raise UnsafeClickHouseTestTarget(
-            f"Refusing ClickHouse test statements on forwarded port {port}. A"
-            f" disposable ClickHouse on such a port is named through {opt_in},"
-            " which requires the server to prove it is the test sidecar."
-        )
-    return ClickHouseTestPort(port, requires_test_sidecar=False)
-
-
-def _ch_test_native_port(
-    environ: Mapping[str, str] = os.environ, *, allow_legacy_ch_port: bool = False
-) -> ClickHouseTestPort:
-    # Only legacy callers that explicitly named a CH25 host used CH_PORT.
-    general: tuple[str, ...] = _GENERAL_CH_NATIVE_PORT_VARIABLES
-    if allow_legacy_ch_port and environ.get("CH25_HOST"):
-        general += ("CH_PORT",)
-    return _resolve_ch_test_port(
-        environ,
-        opt_in=CH_TEST_SIDECAR_NATIVE_PORT_VARIABLE,
-        general=general,
-    )
-
-
-def _ch_test_http_port(
-    environ: Mapping[str, str] = os.environ,
-) -> ClickHouseTestPort:
-    return _resolve_ch_test_port(
-        environ,
-        opt_in=CH_TEST_SIDECAR_HTTP_PORT_VARIABLE,
-        general=_GENERAL_CH_HTTP_PORT_VARIABLES,
-    )
-
-
-def _require_ch_test_sidecar(
-    target: ClickHouseTestPort, query_rows: Callable[[str], object]
-) -> None:
-    """Refuse an opted-in port until its server proves it is the test sidecar."""
-
-    if not target.requires_test_sidecar:
-        return
-    try:
-        rows = [tuple(row) for row in query_rows(_CH_TEST_SIDECAR_STATEMENT)]
-    except Exception as exc:
-        # A server with no replica macro at all raises here (code 139).
-        raise UnsafeClickHouseTestTarget(
-            f"Refusing ClickHouse test statements on port {target.port}: the server"
-            " did not report a replica macro, so it is not the test sidecar"
-            f" ({type(exc).__name__})."
-        ) from exc
-    if rows != [(_CH_TEST_SIDECAR_REPLICA,)]:
-        raise UnsafeClickHouseTestTarget(
-            f"Refusing ClickHouse test statements on port {target.port}: its replica"
-            f" macro is not {_CH_TEST_SIDECAR_REPLICA!r}, so it is not the test sidecar."
-        )
-
-
-def _open_ch_test_native_client(
-    *,
-    database: str = "default",
-    owned_database: str | None = None,
-    allow_legacy_ch_port: bool = False,
-    environ: Mapping[str, str] = os.environ,
-    **client_kwargs,
-):
-    """A native client on a safe test ClickHouse, or skip. The caller disconnects.
-
-    Nothing is constructed for a forwarded or unnamed port. On an opted-in port
-    the server proves it is the test sidecar before this returns, so before the
-    caller's first statement. ``owned_database`` names a database the caller
-    will create; the mutation policy is checked against it.
-    """
-
-    from clickhouse_driver import Client
-
-    target = _ch_test_native_port(environ, allow_legacy_ch_port=allow_legacy_ch_port)
-    host = environ.get("CH25_HOST", "127.0.0.1")
-    _require_safe_ch25_test_target(host=host, database=owned_database or database)
-    options = {
-        "user": environ.get("CH25_USER") or environ.get("CH_USERNAME") or "default",
-        "password": environ.get("CH25_PASSWORD") or environ.get("CH_PASSWORD") or "",
-        "connect_timeout": 3,
-        **client_kwargs,
-    }
-    client = Client(host=host, port=target.port, database=database, **options)
-    try:
-        try:
-            client.execute("SELECT 1")
-        except Exception as exc:
-            pytest.skip(
-                f"test ClickHouse is not reachable on {host}:{target.port} ({exc!r})"
-            )
-        _require_ch_test_sidecar(target, client.execute)
-    except BaseException:
-        client.disconnect()
-        raise
-    return client
-
-
-@contextmanager
-def _ch_test_native_client(**kwargs) -> Iterator:
-    """``_open_ch_test_native_client`` as a context manager that disconnects."""
-
-    client = _open_ch_test_native_client(**kwargs)
-    try:
-        yield client
-    finally:
-        client.disconnect()
-
-
-@contextmanager
-def _ch_test_owned_database(
-    prefix: str, *, environ: Mapping[str, str] = os.environ
-) -> Iterator[str]:
-    """Create one uniquely named test database and drop it on exit."""
-
-    database = f"{prefix}{uuid.uuid4().hex}"
-    with _ch_test_native_client(owned_database=database, environ=environ) as admin:
-        admin.execute(f"CREATE DATABASE {database}")
-        try:
-            yield database
-        finally:
-            admin.execute(f"DROP DATABASE IF EXISTS {database} SYNC")
-
-
-def _open_ch_test_http_client(
-    *,
-    database: str = "default",
-    environ: Mapping[str, str] = os.environ,
-    **client_kwargs,
-):
-    """``_open_ch_test_native_client`` over HTTP. The caller closes the client."""
-
-    import clickhouse_connect
-
-    target = _ch_test_http_port(environ)
-    host = environ.get("CH25_HOST", "127.0.0.1")
-    _require_safe_ch25_test_target(host=host, database=database)
-    options = {
-        "username": environ.get("CH25_USER") or environ.get("CH_USERNAME") or "default",
-        "password": environ.get("CH25_PASSWORD") or environ.get("CH_PASSWORD") or "",
-        **client_kwargs,
-    }
-    try:
-        client = clickhouse_connect.get_client(
-            host=host, port=target.port, database=database, **options
-        )
-    except Exception as exc:
-        pytest.skip(
-            f"test ClickHouse is not reachable on {host}:{target.port} ({exc!r})"
-        )
-    try:
-        _require_ch_test_sidecar(
-            target, lambda statement: client.query(statement).result_rows
-        )
-    except BaseException:
-        client.close()
-        raise
-    return client
-
-
-def _ch_test_apply_v2_schema(
-    database: str, *, environ: Mapping[str, str] = os.environ
-) -> None:
-    """Apply the repo's v2 schema to one owned test database, or fail the test."""
-
-    from tracer.services.clickhouse.v2 import apply_schema
-
-    _open_ch_test_http_client(database=database, environ=environ).close()
-    rc = apply_schema.main(
-        [
-            "--schema-dir",
-            str(
-                Path(__file__).parent
-                / "tracer"
-                / "services"
-                / "clickhouse"
-                / "v2"
-                / "schema"
-            ),
-            "--ch-host",
-            environ.get("CH25_HOST", "127.0.0.1"),
-            "--ch-http-port",
-            str(_ch_test_http_port(environ).port),
-            "--ch-user",
-            environ.get("CH25_USER") or environ.get("CH_USERNAME") or "default",
-            "--ch-password",
-            environ.get("CH25_PASSWORD") or environ.get("CH_PASSWORD") or "",
-            "--ch-database",
-            database,
-            # Test databases carry the full schema, gated files included.
-            apply_schema.ALLOW_GATED_FLAG,
-        ]
-    )
-    assert rc == 0, f"v2 schema apply failed with rc={rc}"
-
-
-def _apply_ch25_schema_for_tests():
-    """Apply the CH 25.3 v2 schema to the test ClickHouse BEFORE
-    Django app startup runs `model_hub.apps._ensure_analytics_schema`.
-
-    The legacy analytics path creates a `spans` table with the old
-    `metadata_map` / `_peerdb_is_deleted` / `span_attributes_raw` columns.
-    The CH25 reader needs the v2 typed-JSON `spans` table (`metadata` as
-    JSON, `is_deleted` UInt8, `attributes_extra` String). Both layers try
-    to own the same table name. Running v2 schema FIRST means the legacy
-    `CREATE TABLE IF NOT EXISTS spans` issued during Django startup is a
-    no-op (table already exists) and the v2 typed-JSON schema wins.
-
-    Production matches this ordering via `manage.py ch25_apply_schema` in
-    the deploy entrypoint, which runs before gunicorn boots. Tests don't
-    have that entrypoint, so we hook it in here.
-
-    Skipped if not running tests with a configured CH host, or if
-    `FI_SKIP_CH25_SCHEMA_APPLY=1`. Apply failures print a warning and
-    continue unless `FI_CH25_SCHEMA_APPLY_STRICT=1`, which re-raises them
-    (CI sets this so a broken schema apply fails the session loudly).
-    """
-    import os as _os
-
-    if _os.getenv("FI_SKIP_CH25_SCHEMA_APPLY", "").lower() in ("1", "true", "yes"):
-        return
-
-    # Outside Docker, the `clickhouse` hostname from the dev .env doesn't
-    # resolve; force the test sidecar at localhost:18123.
-    is_test = (
-        _os.getenv("DJANGO_SETTINGS_MODULE", "").endswith(".test")
-        or _os.getenv("TESTING") == "true"
-    )
-    ch_host = _os.getenv("CH25_HOST")
-    if not ch_host:
-        env_host = _os.getenv("CH_HOST")
-        if env_host and env_host != "clickhouse":
-            ch_host = env_host
-        else:
-            ch_host = "localhost" if is_test else env_host
-    if not ch_host:
-        return
-
-    ch_http_port = _ch25_http_port()
-    ch_user = _os.getenv("CH25_USER") or _os.getenv("CH_USERNAME") or "default"
-    ch_db = _os.getenv("CH25_DATABASE") or _os.getenv("CH_DATABASE") or "test_tfc"
-    ch_password = _os.getenv("CH25_PASSWORD") or _os.getenv("CH_PASSWORD") or ""
-
-    # This must remain outside the broad schema-apply error handler below. A
-    # safety-policy failure is never a best-effort warning.
-    _require_safe_ch25_test_target(host=ch_host, database=ch_db)
-
-    schema_dir = (
-        Path(__file__).parent / "tracer" / "services" / "clickhouse" / "v2" / "schema"
-    )
-    if not schema_dir.is_dir():
-        return
-
-    try:
-        _os.environ.setdefault("CH_PASSWORD", ch_password)
-
-        from tracer.services.clickhouse.v2 import apply_schema as _v2_apply
-
-        rc = _v2_apply.main(
-            [
-                "--schema-dir",
-                str(schema_dir),
-                "--ch-host",
-                ch_host,
-                "--ch-http-port",
-                str(ch_http_port),
-                "--ch-user",
-                ch_user,
-                "--ch-database",
-                ch_db,
-                # Test databases carry the full schema, gated files included.
-                _v2_apply.ALLOW_GATED_FLAG,
-            ]
-        )
-        if rc not in (0, 2):
-            if _strict_ch25_apply():
-                raise RuntimeError(f"CH25 schema apply failed with rc={rc}")
-            import sys as _sys
-
-            print(
-                f"⚠️  CH25 schema apply returned rc={rc} during pytest_configure",
-                file=_sys.stderr,
-            )
-    except Exception as exc:
-        if _strict_ch25_apply():
-            raise
-        import sys as _sys
-
-        print(
-            f"⚠️  CH25 schema apply skipped during pytest_configure: {exc}",
-            file=_sys.stderr,
-        )
-
-
-_CH25_SKIP_PATH = Path(__file__).parent / "tracer" / "tests" / "_ch25_skip.txt"
-_CH25_IGNORE_PATH = Path(__file__).parent / "tracer" / "tests" / "_ch25_ignore.txt"
-_CH25_SKIP_REASON = (
-    "CH25 migration test debt — see internal-docs repo: "
-    "clickhouse-analytics/migration-to-ch25/MIGRATION_TEST_DEBT.md"
-)
-
-
-def _load_ch25_ignore_paths():
-    if not _CH25_IGNORE_PATH.exists():
+def _load_ignore_paths():
+    if not _IGNORE_PATH.exists():
         return []
-    paths = []
-    for raw in _CH25_IGNORE_PATH.read_text().splitlines():
-        line = raw.strip()
-        if not line or line.startswith("#"):
-            continue
-        paths.append(line)
-    return paths
+    lines = (raw.strip() for raw in _IGNORE_PATH.read_text().splitlines())
+    return [line for line in lines if line and not line.startswith("#")]
 
 
-collect_ignore_glob = _load_ch25_ignore_paths()
-
-
-def _load_ch25_skip_set():
-    if not _CH25_SKIP_PATH.exists():
-        return frozenset()
-    ids = set()
-    for raw in _CH25_SKIP_PATH.read_text().splitlines():
-        line = raw.strip()
-        if not line or line.startswith("#"):
-            continue
-        ids.add(line)
-    return frozenset(ids)
+collect_ignore_glob = _load_ignore_paths()
 
 
 _QUARANTINE_PATH = Path(__file__).parent / ".test_quarantine.json"
@@ -839,11 +286,9 @@ def _load_quarantine_entries():
 
 
 def pytest_collection_modifyitems(config, items):
-    """Auto-skip requires_ee tests when ee/ is absent + the CH25 frozen skip list."""
+    """Auto-skip requires_ee tests when ee/ is absent, and apply the quarantine."""
     import pytest as _pytest
 
-    skip_ids = _load_ch25_skip_set()
-    ch25_marker = _pytest.mark.skip(reason=_CH25_SKIP_REASON) if skip_ids else None
     ee_marker = (
         _pytest.mark.skip(reason="requires ee/ (skipped in OSS lane)")
         if not EE_AVAILABLE
@@ -854,8 +299,6 @@ def pytest_collection_modifyitems(config, items):
     loadgroup = config.getoption("loadgroup", False)
     for item in items:
         nodeid = _xdist_base_nodeid(item) if loadgroup else item.nodeid
-        if ch25_marker is not None and nodeid in skip_ids:
-            item.add_marker(ch25_marker)
         if ee_marker is not None and item.get_closest_marker("requires_ee") is not None:
             item.add_marker(ee_marker)
         for entry in quarantine:
@@ -893,121 +336,6 @@ def _url_conf_loaded_before_tests():
     from django.conf import settings
 
     import_module(settings.ROOT_URLCONF)
-
-
-@pytest.fixture(autouse=True, scope="session")
-def _drop_legacy_ch_spans_mvs():
-    """Drop the legacy ``spans_mv`` / ``span_metrics_hourly_mv`` once Django
-    has finished booting. These MVs are recreated by
-    ``model_hub.apps._ensure_analytics_schema`` and they read
-    ``_peerdb_is_deleted`` from ``spans`` — a column that doesn't exist on
-    the v2 typed-JSON schema (the v2 column is ``is_deleted``). Every test
-    seed INSERT into ``spans`` would otherwise blow up trying to feed those
-    MVs.
-
-    Runs AFTER Django startup (pytest fixture order guarantees this) so the
-    drop sticks; the same MVs are not re-created by anything else.
-    """
-    if os.getenv("FI_OWNED_SESSION_TESTS") == "1":
-        # Only the owned fixture may write CH schema in this mode.
-        yield
-        return
-    try:
-        import clickhouse_connect
-
-        from tracer.services.clickhouse.v2 import get_v2_config
-
-        cfg = get_v2_config()
-        host = cfg["host"]
-        # `clickhouse` is the dev compose hostname; in tests force localhost.
-        if host == "clickhouse":
-            host = "localhost"
-        _require_safe_ch25_test_target(host=host, database=cfg["database"])
-        client = clickhouse_connect.get_client(
-            host=host,
-            port=cfg["http_port"],
-            username=cfg["user"],
-            password=cfg["password"],
-            database=cfg["database"],
-        )
-        try:
-            for mv in ("spans_mv", "span_metrics_hourly_mv"):
-                client.command(f"DROP VIEW IF EXISTS {mv}")
-        finally:
-            client.close()
-    except UnsafeClickHouseTestTarget:
-        # Never let the fixture's best-effort cleanup behavior swallow the
-        # fail-closed target policy.
-        raise
-    except Exception:
-        # Don't fail the suite if the CH test sidecar isn't reachable; the
-        # tests that actually need CH will fail with a clearer error.
-        pass
-    yield
-
-
-@pytest.fixture(autouse=True, scope="session")
-def _ensure_test_score_tenant_column():
-    """Mirror the deployed Score tenant column in disposable CH25 tests only.
-
-    Production and dev already have ``model_hub_score.tracer_project_id``.
-    The legacy schema constant used to bootstrap a fresh CI sidecar does not,
-    and changing that production bootstrap is outside this no-schema-change
-    release. This fixture runs only under pytest and inherits the same
-    fail-closed test-target policy as all other ClickHouse test mutations.
-    """
-    if os.getenv("FI_OWNED_SESSION_TESTS") == "1":
-        # Only the owned fixture may write CH schema in this mode.
-        yield
-        return
-    try:
-        import clickhouse_connect
-
-        from tracer.services.clickhouse.schema import (
-            CDC_MODEL_HUB_SCORE,
-            _to_single_node_engine,
-        )
-        from tracer.services.clickhouse.v2 import get_v2_config
-
-        cfg = get_v2_config()
-        host = cfg["host"]
-        if host == "clickhouse":
-            host = "localhost"
-        _require_safe_ch25_test_target(host=host, database=cfg["database"])
-        client = clickhouse_connect.get_client(
-            host=host,
-            port=cfg["http_port"],
-            username=cfg["user"],
-            password=cfg["password"],
-            database=cfg["database"],
-        )
-        try:
-            # The CH25 SQL set owns direct-write span tables only; a pristine
-            # CI sidecar therefore needs the legacy CDC Score table bootstrapped
-            # explicitly before its deployed tenant column can be mirrored.
-            # Worker databases are single-node (see tfc/settings/xdist_isolation.py).
-            client.command(
-                _to_single_node_engine(CDC_MODEL_HUB_SCORE)
-                if os.environ.get("PYTEST_XDIST_WORKER")
-                else CDC_MODEL_HUB_SCORE
-            )
-            client.command(
-                "ALTER TABLE model_hub_score "
-                "ADD COLUMN IF NOT EXISTS tracer_project_id UUID"
-            )
-        finally:
-            client.close()
-    except UnsafeClickHouseTestTarget:
-        raise
-    except Exception as exc:
-        # A missing sidecar is handled by the tests that require ClickHouse;
-        # the integration fixture repeats this parity ALTER after its schema
-        # bootstrap so fixture ordering cannot hide a missing column.
-        print(
-            f"⚠️  Score tenant-column test parity skipped: {exc}",
-            file=sys.stderr,
-        )
-    yield
 
 
 @pytest.fixture(autouse=True, scope="session")

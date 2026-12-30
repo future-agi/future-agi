@@ -20,35 +20,14 @@ from model_hub.services.skills_hub.runtime_reads import (
     query_identity,
 )
 from model_hub.services.skills_hub.runtime_usage import read_runtime_statement
-from tracer.services.clickhouse.query_builders.latest_filter_predicates import (
+from tracer.services.read_deadlines import ReadDeadline
+from tracer.services.trajectdb.errors import TrajectDbQueryError
+from tracer.services.trajectdb.query_builders.skill_runtime import RuntimeReadSession
+from tracer.services.trajectdb.query_builders.trace_skills import (
+    TraceSkillsQueryBuilder,
     UnsupportedFilterShapeError,
 )
-from tracer.services.clickhouse.read_budget import ReadDeadline
-from tracer.services.clickhouse.v2.query_builders.skill_runtime import (
-    RuntimeReadSession,
-)
-from tracer.services.clickhouse.v2.query_builders.trace_skills import (
-    CohortStatementTooLarge,
-    ServerBoundCohort,
-    TraceSkillsQueryBuilder,
-)
-from tracer.services.clickhouse.v2.query_service import V2AnalyticsQueryService
-
-
-class _TraceProjectionSession(RuntimeReadSession):
-    def _read(self, sql, params):
-        if not isinstance(params, ServerBoundCohort):
-            return super()._read(sql, params)
-        # The locked replica path strips even driver-only query settings. Do
-        # not submit unbound SQL there or silently return a partial population.
-        if not getattr(self.service, "supports_per_query_read_settings", False):
-            raise CohortStatementTooLarge("Server-bound cohort reads unavailable")
-        return self.service.execute_ch_query(
-            sql,
-            params,
-            settings={"server_side_params": True},
-            timeout_ms=self.deadline.remaining_ms(),
-        )
+from tracer.services.trajectdb.query_service import TrajectDbQueryService
 
 
 def _uuid(value):
@@ -178,8 +157,8 @@ def trace_skills_projection(*, principal, workspace, query):
         raise SkillsHubError(
             "invalid_runtime_query", "Restart this trace read.", status=400
         ) from exc
-    session = _TraceProjectionSession(
-        V2AnalyticsQueryService(),
+    session = RuntimeReadSession(
+        TrajectDbQueryService(),
         deadline=ReadDeadline.start(projection_wall_ms(query["projection"])),
     )
     if query["projection"] == "cohort":
@@ -195,7 +174,9 @@ def trace_skills_projection(*, principal, workspace, query):
                 ),
                 max_rows=1,
             )[0]
-        except CohortStatementTooLarge as exc:
+        except TrajectDbQueryError as exc:
+            if exc.error_class != "payload_too_large":
+                raise
             raise SkillsHubError(
                 "runtime_read_too_large",
                 "Narrow the time window or the filters for this cohort read.",

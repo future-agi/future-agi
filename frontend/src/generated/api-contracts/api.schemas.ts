@@ -10581,104 +10581,123 @@ export interface DeploymentInfoResponseApi {
   result: DeploymentInfoResultApi;
 }
 
-export type ClickHouseHealthResponseApiStatus =
-  (typeof ClickHouseHealthResponseApiStatus)[keyof typeof ClickHouseHealthResponseApiStatus];
+/**
+ * The worse of TrajectDB and its PostgreSQL mirror; a problem with the mirror or its tables alone is degraded. Only this field is returned without the internal monitoring credential.
+ */
+export type TrajectDbHealthResponseApiStatus =
+  (typeof TrajectDbHealthResponseApiStatus)[keyof typeof TrajectDbHealthResponseApiStatus];
 
-export const ClickHouseHealthResponseApiStatus = {
+export const TrajectDbHealthResponseApiStatus = {
+  healthy: "healthy",
+  degraded: "degraded",
+  unhealthy: "unhealthy",
+} as const;
+
+/**
+ * degraded: the mirror answers but is still copying or lags. disabled: no mirror is configured.
+ */
+export type PgMirrorHealthApiStatus =
+  (typeof PgMirrorHealthApiStatus)[keyof typeof PgMirrorHealthApiStatus];
+
+export const PgMirrorHealthApiStatus = {
   healthy: "healthy",
   degraded: "degraded",
   unhealthy: "unhealthy",
   disabled: "disabled",
 } as const;
 
-/**
- * Per-table lag in seconds. In outbox mode with an empty outbox, every ready mirror reports 0 without a ClickHouse sample, even if the mirror is empty. Otherwise -1 means unverified, including empty mirrors.
- */
-export type ClickHouseHealthResponseApiCdcLag = { [key: string]: number };
-
-/**
- * In outbox mode with an empty outbox, true for every ready mirror, including empty mirrors; metadata coverage is not evaluated. Otherwise true only for complete relevant coverage on every destination with an observed sync timestamp. Incomplete coverage alone does not degrade health.
- */
-export type ClickHouseHealthResponseApiCdcLagVerified = {
-  [key: string]: boolean;
-};
-
-export type ClickHouseHealthResponseApiRouting = {
-  [key: string]: { [key: string]: unknown };
-};
-
-export interface ClickHouseHealthResponseApi {
-  status: ClickHouseHealthResponseApiStatus;
-  clickhouse_connected: boolean;
-  /** Per-table lag in seconds. In outbox mode with an empty outbox, every ready mirror reports 0 without a ClickHouse sample, even if the mirror is empty. Otherwise -1 means unverified, including empty mirrors. */
-  cdc_lag: ClickHouseHealthResponseApiCdcLag;
-  /** In outbox mode with an empty outbox, true for every ready mirror, including empty mirrors; metadata coverage is not evaluated. Otherwise true only for complete relevant coverage on every destination with an observed sync timestamp. Incomplete coverage alone does not degrade health. */
-  cdc_lag_verified?: ClickHouseHealthResponseApiCdcLagVerified;
-  routing: ClickHouseHealthResponseApiRouting;
-  /** @minLength 1 */
-  error?: string;
+export interface PgMirrorHealthApi {
+  /** degraded: the mirror answers but is still copying or lags. disabled: no mirror is configured. */
+  status: PgMirrorHealthApiStatus;
+  ready: boolean;
+  snapshot_complete: boolean;
+  lag_alert_active: boolean;
+  wal_lag_bytes: number | null;
+  replication_lag_ms: number | null;
+  error_type: string | null;
 }
 
-export type ClickHouseHealthErrorResponseApiType =
-  (typeof ClickHouseHealthErrorResponseApiType)[keyof typeof ClickHouseHealthErrorResponseApiType];
+/**
+ * unhealthy: PostgreSQL changes do not arrive. degraded: they arrive late, or some are missing. disabled: no mirror is configured.
+ */
+export type CdcHealthApiStatus =
+  (typeof CdcHealthApiStatus)[keyof typeof CdcHealthApiStatus];
 
-export const ClickHouseHealthErrorResponseApiType = {
-  validation_error: "validation_error",
-  authentication_error: "authentication_error",
-  payment_required: "payment_required",
-  entitlement_error: "entitlement_error",
-  permission_error: "permission_error",
-  not_found: "not_found",
-  conflict: "conflict",
-  client_error: "client_error",
-  rate_limit: "rate_limit",
-  server_error: "server_error",
-  service_unavailable: "service_unavailable",
-  timeout: "timeout",
-  api_error: "api_error",
+export const CdcHealthApiStatus = {
+  healthy: "healthy",
+  degraded: "degraded",
+  unhealthy: "unhealthy",
+  disabled: "disabled",
 } as const;
 
-export type ClickHouseHealthErrorResponseApiDetails = {
+export interface CdcHealthApi {
+  /** unhealthy: PostgreSQL changes do not arrive. degraded: they arrive late, or some are missing. disabled: no mirror is configured. */
+  status: CdcHealthApiStatus;
+  /** Fixed codes for what is wrong; empty when healthy. */
+  problems: string[];
+  missing_tables: string[];
+  /** Tables whose name is taken by something the mirror cannot write to. */
+  blocked_tables: string[];
+  dead_lettered_rows: number | null;
+}
+
+export interface TrajectDbHealthResponseApi {
+  /** The worse of TrajectDB and its PostgreSQL mirror; a problem with the mirror or its tables alone is degraded. Only this field is returned without the internal monitoring credential. */
+  status: TrajectDbHealthResponseApiStatus;
+  alive?: boolean;
+  ready?: boolean;
+  /** A query ran with the application's credential. */
+  query_ok?: boolean;
+  latency_ms?: number | null;
+  error_type?: string | null;
+  pg_mirror?: PgMirrorHealthApi;
+  cdc?: CdcHealthApi;
+}
+
+export type TrajectDbHealthErrorResponseApiDetails = {
   [key: string]: string[];
 };
 
-export type ClickHouseHealthErrorResponseApiHealthStatus =
-  (typeof ClickHouseHealthErrorResponseApiHealthStatus)[keyof typeof ClickHouseHealthErrorResponseApiHealthStatus];
+export type TrajectDbHealthErrorResponseApiHealthStatus =
+  (typeof TrajectDbHealthErrorResponseApiHealthStatus)[keyof typeof TrajectDbHealthErrorResponseApiHealthStatus];
 
-export const ClickHouseHealthErrorResponseApiHealthStatus = {
+export const TrajectDbHealthErrorResponseApiHealthStatus = {
   healthy: "healthy",
   degraded: "degraded",
   unhealthy: "unhealthy",
-  disabled: "disabled",
 } as const;
 
-export type ClickHouseHealthErrorResponseApiCdcLag = { [key: string]: number };
-
-export type ClickHouseHealthErrorResponseApiCdcLagVerified = {
-  [key: string]: boolean;
-};
-
-export type ClickHouseHealthErrorResponseApiRouting = {
-  [key: string]: { [key: string]: unknown };
-};
-
-export interface ClickHouseHealthErrorResponseApi {
+export interface TrajectDbHealthErrorResponseApi {
   status?: boolean;
-  type?: ClickHouseHealthErrorResponseApiType;
-  code?: string;
-  detail?: string;
-  /** @minLength 1 */
-  result?: string;
-  /** @minLength 1 */
-  message?: string;
-  error?: string;
-  attr?: string;
-  details?: ClickHouseHealthErrorResponseApiDetails;
-  health_status?: ClickHouseHealthErrorResponseApiHealthStatus;
-  clickhouse_connected?: boolean;
-  cdc_lag?: ClickHouseHealthErrorResponseApiCdcLag;
-  cdc_lag_verified?: ClickHouseHealthErrorResponseApiCdcLagVerified;
-  routing?: ClickHouseHealthErrorResponseApiRouting;
+  type?:
+    | "validation_error"
+    | "authentication_error"
+    | "payment_required"
+    | "entitlement_error"
+    | "permission_error"
+    | "not_found"
+    | "conflict"
+    | "client_error"
+    | "rate_limit"
+    | "server_error"
+    | "service_unavailable"
+    | "timeout"
+    | "api_error"
+    | null;
+  code?: string | null;
+  detail?: string | null;
+  result?: string | null;
+  message?: string | null;
+  error?: string | null;
+  attr?: string | null;
+  details?: TrajectDbHealthErrorResponseApiDetails;
+  health_status: TrajectDbHealthErrorResponseApiHealthStatus;
+  alive?: boolean;
+  ready?: boolean;
+  query_ok?: boolean;
+  error_type?: string | null;
+  pg_mirror?: PgMirrorHealthApi;
+  cdc?: CdcHealthApi;
 }
 
 export type HostUpdateStatusResponseApiResultApiSchemaVersion =
@@ -17279,6 +17298,16 @@ export interface TraceFiltersApi {
   conditions?: TraceConditionApi[];
 }
 
+export type SourceApiWindow =
+  (typeof SourceApiWindow)[keyof typeof SourceApiWindow];
+
+export const SourceApiWindow = {
+  "24h": "24h",
+  "7d": "7d",
+  "14d": "14d",
+  "30d": "30d",
+} as const;
+
 export type SourceApiColumnMap = { [key: string]: string };
 
 export interface SourceApi {
@@ -17311,6 +17340,7 @@ export interface SourceApi {
   column_map?: SourceApiColumnMap;
   project_version?: string;
   filters?: TraceFiltersApi;
+  window?: SourceApiWindow;
 }
 
 export interface NewTargetApi {
@@ -17437,6 +17467,8 @@ export interface DatasetImportPreviewItemApi {
   session_id?: string;
   /** @minLength 1 */
   trace_id?: string;
+  source_session_ids?: string[];
+  source_trace_ids?: string[];
 }
 
 export interface DatasetImportUnmatchedItemsApi {
@@ -27671,8 +27703,8 @@ export interface ExperimentDetailV2Api {
   readonly max_concurrency?: number;
   readonly prompt_configs?: string;
   /** An experiment from before snapshots keeps its prompts only inline:
-          one entry per prompt and model, for a copy to run them. Empty for any
-          other experiment. Reading creates nothing. */
+  one entry per prompt and model, for a copy to run them. Empty for any
+  other experiment. Reading creates nothing. */
   readonly inline_prompt_configs?: readonly InlinePromptConfigOutputApi[];
   readonly agent_configs?: string;
   readonly http_configs?: readonly HttpExperimentConfigOutputApi[];
@@ -27846,8 +27878,8 @@ export interface ExperimentUpdateV2ResultApi {
   readonly max_concurrency?: number;
   readonly prompt_configs?: string;
   /** An experiment from before snapshots keeps its prompts only inline:
-          one entry per prompt and model, for a copy to run them. Empty for any
-          other experiment. Reading creates nothing. */
+  one entry per prompt and model, for a copy to run them. Empty for any
+  other experiment. Reading creates nothing. */
   readonly inline_prompt_configs?: readonly InlinePromptConfigOutputApi[];
   readonly agent_configs?: string;
   readonly http_configs?: readonly HttpExperimentConfigOutputApi[];
@@ -71869,6 +71901,74 @@ export interface BulkAnnotationResponseApi {
   result: BulkAnnotationResponseResultApi;
 }
 
+export type BulkExportStatusApiRowType =
+  (typeof BulkExportStatusApiRowType)[keyof typeof BulkExportStatusApiRowType];
+
+export const BulkExportStatusApiRowType = {
+  traces: "traces",
+  spans: "spans",
+  sessions: "sessions",
+} as const;
+
+export type BulkExportStatusApiFormat =
+  (typeof BulkExportStatusApiFormat)[keyof typeof BulkExportStatusApiFormat];
+
+export const BulkExportStatusApiFormat = {
+  csv: "csv",
+  parquet: "parquet",
+} as const;
+
+export type BulkExportStatusApiCompression =
+  (typeof BulkExportStatusApiCompression)[keyof typeof BulkExportStatusApiCompression];
+
+export const BulkExportStatusApiCompression = {
+  none: "none",
+  gzip: "gzip",
+} as const;
+
+export type BulkExportStatusApiStatus =
+  (typeof BulkExportStatusApiStatus)[keyof typeof BulkExportStatusApiStatus];
+
+export const BulkExportStatusApiStatus = {
+  queued: "queued",
+  running: "running",
+  completed: "completed",
+  failed: "failed",
+} as const;
+
+export type BulkExportStatusApiFields = { [key: string]: unknown };
+
+export interface BulkExportStatusApi {
+  readonly id?: string;
+  readonly project_id?: string;
+  readonly row_type?: BulkExportStatusApiRowType;
+  readonly format?: BulkExportStatusApiFormat;
+  readonly fields?: BulkExportStatusApiFields;
+  readonly compression?: BulkExportStatusApiCompression;
+  readonly status?: BulkExportStatusApiStatus;
+  readonly row_count?: number;
+  /** @minLength 1 */
+  readonly error?: string;
+  readonly created_at?: string;
+  readonly updated_at?: string;
+  readonly started_at?: string;
+  readonly finished_at?: string;
+  /** @minLength 1 */
+  readonly download_url?: string;
+}
+
+export interface BulkExportColumnApi {
+  /** @minLength 1 */
+  id: string;
+  /** @minLength 1 */
+  name: string;
+}
+
+export interface BulkExportListResponseApi {
+  jobs?: BulkExportStatusApi[];
+  fields?: BulkExportColumnApi[];
+}
+
 export type BulkExportCreateApiCompression =
   (typeof BulkExportCreateApiCompression)[keyof typeof BulkExportCreateApiCompression];
 
@@ -71904,62 +72004,6 @@ export interface BulkExportCreateApi {
   row_type: BulkExportCreateApiRowType;
   filters?: BulkExportCreateApiFilters;
   format?: BulkExportCreateApiFormat;
-}
-
-export type BulkExportStatusApiRowType =
-  (typeof BulkExportStatusApiRowType)[keyof typeof BulkExportStatusApiRowType];
-
-export const BulkExportStatusApiRowType = {
-  traces: "traces",
-  spans: "spans",
-  sessions: "sessions",
-} as const;
-
-export type BulkExportStatusApiFormat =
-  (typeof BulkExportStatusApiFormat)[keyof typeof BulkExportStatusApiFormat];
-
-export const BulkExportStatusApiFormat = {
-  csv: "csv",
-  parquet: "parquet",
-} as const;
-
-export type BulkExportStatusApiFields = { [key: string]: unknown };
-
-export type BulkExportStatusApiCompression =
-  (typeof BulkExportStatusApiCompression)[keyof typeof BulkExportStatusApiCompression];
-
-export const BulkExportStatusApiCompression = {
-  none: "none",
-  gzip: "gzip",
-} as const;
-
-export type BulkExportStatusApiStatus =
-  (typeof BulkExportStatusApiStatus)[keyof typeof BulkExportStatusApiStatus];
-
-export const BulkExportStatusApiStatus = {
-  queued: "queued",
-  running: "running",
-  completed: "completed",
-  failed: "failed",
-} as const;
-
-export interface BulkExportStatusApi {
-  readonly id?: string;
-  readonly project_id?: string;
-  readonly row_type?: BulkExportStatusApiRowType;
-  readonly format?: BulkExportStatusApiFormat;
-  readonly fields?: BulkExportStatusApiFields;
-  readonly compression?: BulkExportStatusApiCompression;
-  readonly status?: BulkExportStatusApiStatus;
-  readonly row_count?: number;
-  /** @minLength 1 */
-  readonly error?: string;
-  readonly created_at?: string;
-  readonly updated_at?: string;
-  readonly started_at?: string;
-  readonly finished_at?: string;
-  /** @minLength 1 */
-  readonly download_url?: string;
 }
 
 export type FetchGraphResponseApiResultMetricStatistic =
@@ -73672,11 +73716,21 @@ export type DatasetSourcePreviewApiFiltersItem = {
   filter_config: DatasetSourcePreviewApiFiltersItemFilterConfig;
 };
 
+export type DatasetSourcePreviewApiWindow =
+  (typeof DatasetSourcePreviewApiWindow)[keyof typeof DatasetSourcePreviewApiWindow];
+
+export const DatasetSourcePreviewApiWindow = {
+  "24h": "24h",
+  "7d": "7d",
+  "14d": "14d",
+  "30d": "30d",
+} as const;
+
 export interface DatasetSourcePreviewApi {
   project: string;
   source_kind: DatasetSourcePreviewApiSourceKind;
   failures_only?: boolean;
-  /** On trace, span, session, graph, and eval-task bounded reads, created_at/start_time datetime filters support equals, greater_than, greater_than_or_equal, less_than, less_than_or_equal, between, not_equals, not_between, is_null, and is_not_null. Missing bounds retain the finite default window: 30 days ago for the lower bound and request-time now for the upper bound. Between and not_between use half-open [start, end) ranges; not_equals excludes one DateTime64(6) microsecond. Because the physical created_at/start_time field is non-null, is_null returns an exact empty result without a ClickHouse read and is_not_null preserves the base window. Valid contradictions also return an exact empty result. */
+  /** On trace, span, session, graph, and eval-task bounded reads, created_at/start_time datetime filters support equals, greater_than, greater_than_or_equal, less_than, less_than_or_equal, between, not_equals, not_between, is_null, and is_not_null. Missing bounds retain the finite default window: 30 days ago for the lower bound and request-time now for the upper bound. Between and not_between use half-open [start, end) ranges; not_equals excludes one microsecond. Because every span has a created_at/start_time, is_null returns an exact empty result without reading any data and is_not_null preserves the base window. Valid contradictions also return an exact empty result. */
   filters?: DatasetSourcePreviewApiFiltersItem[];
   /** @maxItems 200 */
   exclude_ids?: string[];
@@ -73686,6 +73740,7 @@ export interface DatasetSourcePreviewApi {
   span_ids?: string[];
   /** @maxItems 200 */
   session_ids?: string[];
+  window?: DatasetSourcePreviewApiWindow;
 }
 
 export interface DatasetSourceItemApi {
@@ -80848,7 +80903,7 @@ export type ObserveGraphDataRequestApiReqDataConfig = {
 
 export interface ObserveGraphDataRequestApi {
   project_id: string;
-  /** On trace, span, session, graph, and eval-task bounded reads, created_at/start_time datetime filters support equals, greater_than, greater_than_or_equal, less_than, less_than_or_equal, between, not_equals, not_between, is_null, and is_not_null. Missing bounds retain the finite default window: 30 days ago for the lower bound and request-time now for the upper bound. Between and not_between use half-open [start, end) ranges; not_equals excludes one DateTime64(6) microsecond. Because the physical created_at/start_time field is non-null, is_null returns an exact empty result without a ClickHouse read and is_not_null preserves the base window. Valid contradictions also return an exact empty result. */
+  /** On trace, span, session, graph, and eval-task bounded reads, created_at/start_time datetime filters support equals, greater_than, greater_than_or_equal, less_than, less_than_or_equal, between, not_equals, not_between, is_null, and is_not_null. Missing bounds retain the finite default window: 30 days ago for the lower bound and request-time now for the upper bound. Between and not_between use half-open [start, end) ranges; not_equals excludes one microsecond. Because every span has a created_at/start_time, is_null returns an exact empty result without reading any data and is_not_null preserves the base window. Valid contradictions also return an exact empty result. */
   filters?: ObserveGraphDataRequestApiFiltersItem[];
   interval?: ObserveGraphDataRequestApiInterval;
   /** Accepted for older clients and ignored for SYSTEM_METRIC graphs: each system metric has one statistic, named by the response's metric_statistic. Latency is always the mean (avg) span latency. */
@@ -81240,7 +81295,7 @@ export interface PageDepthExceededErrorApi {
 export interface SpanListQueryApi {
   project_version_id: string;
   /**
-   * JSON-encoded canonical filter list. On trace, span, session, graph, and eval-task bounded reads, created_at/start_time datetime filters support equals, greater_than, greater_than_or_equal, less_than, less_than_or_equal, between, not_equals, not_between, is_null, and is_not_null. Missing bounds retain the finite default window: 30 days ago for the lower bound and request-time now for the upper bound. Between and not_between use half-open [start, end) ranges; not_equals excludes one DateTime64(6) microsecond. Because the physical created_at/start_time field is non-null, is_null returns an exact empty result without a ClickHouse read and is_not_null preserves the base window. Valid contradictions also return an exact empty result.
+   * JSON-encoded canonical filter list. On trace, span, session, graph, and eval-task bounded reads, created_at/start_time datetime filters support equals, greater_than, greater_than_or_equal, less_than, less_than_or_equal, between, not_equals, not_between, is_null, and is_not_null. Missing bounds retain the finite default window: 30 days ago for the lower bound and request-time now for the upper bound. Between and not_between use half-open [start, end) ranges; not_equals excludes one microsecond. Because every span has a created_at/start_time, is_null returns an exact empty result without reading any data and is_not_null preserves the base window. Valid contradictions also return an exact empty result.
    * @minLength 1
    */
   filters?: string;
@@ -81275,7 +81330,7 @@ export interface SpanObserveListQueryApi {
   project_id?: string;
   user_id?: string;
   /**
-   * JSON-encoded canonical filter list. On trace, span, session, graph, and eval-task bounded reads, created_at/start_time datetime filters support equals, greater_than, greater_than_or_equal, less_than, less_than_or_equal, between, not_equals, not_between, is_null, and is_not_null. Missing bounds retain the finite default window: 30 days ago for the lower bound and request-time now for the upper bound. Between and not_between use half-open [start, end) ranges; not_equals excludes one DateTime64(6) microsecond. Because the physical created_at/start_time field is non-null, is_null returns an exact empty result without a ClickHouse read and is_not_null preserves the base window. Valid contradictions also return an exact empty result.
+   * JSON-encoded canonical filter list. On trace, span, session, graph, and eval-task bounded reads, created_at/start_time datetime filters support equals, greater_than, greater_than_or_equal, less_than, less_than_or_equal, between, not_equals, not_between, is_null, and is_not_null. Missing bounds retain the finite default window: 30 days ago for the lower bound and request-time now for the upper bound. Between and not_between use half-open [start, end) ranges; not_equals excludes one microsecond. Because every span has a created_at/start_time, is_null returns an exact empty result without reading any data and is_not_null preserves the base window. Valid contradictions also return an exact empty result.
    * @minLength 1
    */
   filters?: string;
@@ -82634,7 +82689,7 @@ export interface TraceUiDeleteResponseApi {
   deleted: string[];
   /** Requested ids that are not live traces of the project (absent, already deleted or in another project). */
   not_found: string[];
-  /** Only on a 207: ids whose ClickHouse tombstones could not be written; retry with just these ids. Ids in `deleted` are done. */
+  /** Only on a 207: ids whose spans could not be erased; retry with just these ids. Ids in `deleted` are done. */
   failed?: string[];
 }
 
@@ -83790,7 +83845,7 @@ export interface PublicSessionDeleteRequestApi {
 export interface PublicSessionDeleteResponseApi {
   /** Number of the session's traces deleted by this call. */
   deleted: number;
-  /** Trace ids whose ClickHouse tombstones could not be written; they are still live. Retry the call to delete them. */
+  /** Trace ids whose deletion could not be stored; they are still live. Retry the call to delete them. */
   failed: string[];
 }
 
@@ -83873,7 +83928,7 @@ export interface PublicTraceBulkDeleteResponseApi {
   deleted: string[];
   /** Requested ids that are not live traces of the project (absent, already deleted or in another project). */
   not_found: string[];
-  /** Only on a 207: ids whose ClickHouse tombstones could not be written; retry with just these ids. Ids in `deleted` are done. */
+  /** Only on a 207: ids whose deletion could not be stored; retry with just these ids. Ids in `deleted` are done. */
   failed?: string[];
 }
 
@@ -83896,7 +83951,7 @@ export interface PublicTraceTagsResponseApi {
   unchanged: string[];
   /** Requested ids that are not live traces of the project (absent, deleted or in another project). */
   not_found: string[];
-  /** Only on a 207: ids whose ClickHouse tag write could not be done; retry with just these ids. */
+  /** Only on a 207: ids whose tags could not be stored; retry with just these ids. */
   failed?: string[];
 }
 
@@ -84104,7 +84159,7 @@ export interface CreateReplaySessionApi {
   /** The picked ids; with select_all, the rows left out of the selection. */
   ids?: string[];
   select_all?: boolean;
-  /** On trace, span, session, graph, and eval-task bounded reads, created_at/start_time datetime filters support equals, greater_than, greater_than_or_equal, less_than, less_than_or_equal, between, not_equals, not_between, is_null, and is_not_null. Missing bounds retain the finite default window: 30 days ago for the lower bound and request-time now for the upper bound. Between and not_between use half-open [start, end) ranges; not_equals excludes one DateTime64(6) microsecond. Because the physical created_at/start_time field is non-null, is_null returns an exact empty result without a ClickHouse read and is_not_null preserves the base window. Valid contradictions also return an exact empty result. */
+  /** On trace, span, session, graph, and eval-task bounded reads, created_at/start_time datetime filters support equals, greater_than, greater_than_or_equal, less_than, less_than_or_equal, between, not_equals, not_between, is_null, and is_not_null. Missing bounds retain the finite default window: 30 days ago for the lower bound and request-time now for the upper bound. Between and not_between use half-open [start, end) ranges; not_equals excludes one microsecond. Because every span has a created_at/start_time, is_null returns an exact empty result without reading any data and is_not_null preserves the base window. Valid contradictions also return an exact empty result. */
   filters?: CreateReplaySessionApiFiltersItem[];
 }
 
@@ -84338,6 +84393,14 @@ export interface ReplaySessionResponseApi {
   readonly selected_count?: number;
 }
 
+export type SQLSavedApiDialect =
+  (typeof SQLSavedApiDialect)[keyof typeof SQLSavedApiDialect];
+
+export const SQLSavedApiDialect = {
+  sql: "sql",
+  atql: "atql",
+} as const;
+
 export type SQLSavedApiVisibility =
   (typeof SQLSavedApiVisibility)[keyof typeof SQLSavedApiVisibility];
 
@@ -84355,6 +84418,7 @@ export interface SQLSavedApi {
   readonly name?: string;
   /** @minLength 1 */
   readonly sql?: string;
+  readonly dialect?: SQLSavedApiDialect;
   readonly visibility?: SQLSavedApiVisibility;
   readonly chart?: SQLSavedApiChart;
   readonly window_hours?: number;
@@ -84368,6 +84432,14 @@ export interface SQLSavedListApi {
   items: SQLSavedApi[];
   has_more: boolean;
 }
+
+export type SQLSaveApiDialect =
+  (typeof SQLSaveApiDialect)[keyof typeof SQLSaveApiDialect];
+
+export const SQLSaveApiDialect = {
+  sql: "sql",
+  atql: "atql",
+} as const;
 
 export type SQLSaveApiVisibility =
   (typeof SQLSaveApiVisibility)[keyof typeof SQLSaveApiVisibility];
@@ -84411,6 +84483,7 @@ export interface SQLSaveApi {
    * @maxLength 32768
    */
   sql: string;
+  dialect?: SQLSaveApiDialect;
   visibility?: SQLSaveApiVisibility;
   chart?: SQLChartApi;
   /**
@@ -85807,6 +85880,14 @@ export interface TraceDetailResponseApi {
   result: TraceDetailResultApi;
 }
 
+export type SQLExecutionApiDialect =
+  (typeof SQLExecutionApiDialect)[keyof typeof SQLExecutionApiDialect];
+
+export const SQLExecutionApiDialect = {
+  sql: "sql",
+  atql: "atql",
+} as const;
+
 export type SQLExecutionApiState =
   (typeof SQLExecutionApiState)[keyof typeof SQLExecutionApiState];
 
@@ -85825,7 +85906,17 @@ export interface SQLColumnApi {
   type: string;
 }
 
+export type SQLResultApiDialect =
+  (typeof SQLResultApiDialect)[keyof typeof SQLResultApiDialect];
+
+export const SQLResultApiDialect = {
+  sql: "sql",
+  atql: "atql",
+} as const;
+
 export type SQLResultApiRowsItemItem = JsonValueApi;
+
+export type SQLResultApiDetail = { [key: string]: unknown };
 
 export interface SQLResultApi {
   columns?: SQLColumnApi[];
@@ -85840,6 +85931,9 @@ export interface SQLResultApi {
   page_row_count?: number;
   previewed?: boolean;
   retrieval_note?: string;
+  text?: string;
+  detail?: SQLResultApiDetail;
+  dialect?: SQLResultApiDialect;
 }
 
 export interface SQLExecutionApi {
@@ -85847,6 +85941,7 @@ export interface SQLExecutionApi {
   project_id: string;
   /** @minLength 1 */
   sql: string;
+  dialect: SQLExecutionApiDialect;
   state: SQLExecutionApiState;
   created_at: string;
   expires_at: string;
@@ -85862,6 +85957,16 @@ export interface SQLHistoryApi {
   has_more: boolean;
 }
 
+export type SQLCatalogApiDialectsItem =
+  (typeof SQLCatalogApiDialectsItem)[keyof typeof SQLCatalogApiDialectsItem];
+
+export const SQLCatalogApiDialectsItem = {
+  sql: "sql",
+  atql: "atql",
+} as const;
+
+export type SQLCatalogApiAtql = { [key: string]: unknown };
+
 export interface SQLDatasetApi {
   available: boolean;
   unavailable_reason: string;
@@ -85871,6 +85976,14 @@ export interface SQLDatasetApi {
   description: string;
   columns: SQLColumnApi[];
 }
+
+export type SQLExampleApiDialect =
+  (typeof SQLExampleApiDialect)[keyof typeof SQLExampleApiDialect];
+
+export const SQLExampleApiDialect = {
+  sql: "sql",
+  atql: "atql",
+} as const;
 
 export interface SQLExampleApi {
   /** @minLength 1 */
@@ -85882,6 +85995,7 @@ export interface SQLExampleApi {
   /** @minLength 1 */
   sql: string;
   datasets: string[];
+  dialect?: SQLExampleApiDialect;
 }
 
 export interface SQLCatalogApi {
@@ -85889,6 +86003,8 @@ export interface SQLCatalogApi {
   identity_semantics: string;
   version: number;
   datasets: SQLDatasetApi[];
+  dialects: SQLCatalogApiDialectsItem[];
+  atql: SQLCatalogApiAtql;
   examples: SQLExampleApi[];
   max_rows: number;
   max_window_days: number;
@@ -85897,6 +86013,14 @@ export interface SQLCatalogApi {
   /** @minLength 1 */
   query_unavailable_reason?: string;
 }
+
+export type SQLQueryInputApiDialect =
+  (typeof SQLQueryInputApiDialect)[keyof typeof SQLQueryInputApiDialect];
+
+export const SQLQueryInputApiDialect = {
+  sql: "sql",
+  atql: "atql",
+} as const;
 
 export interface SQLQueryInputApi {
   project_id: string;
@@ -85907,6 +86031,7 @@ export interface SQLQueryInputApi {
   sql: string;
   start: string;
   end: string;
+  dialect?: SQLQueryInputApiDialect;
 }
 
 export type SQLEstimateApiStatus =
@@ -85943,6 +86068,14 @@ export interface SQLRunSavedApi {
   end?: string;
 }
 
+export type SQLRunApiDialect =
+  (typeof SQLRunApiDialect)[keyof typeof SQLRunApiDialect];
+
+export const SQLRunApiDialect = {
+  sql: "sql",
+  atql: "atql",
+} as const;
+
 export interface SQLRunApi {
   project_id: string;
   /**
@@ -85952,6 +86085,7 @@ export interface SQLRunApi {
   sql: string;
   start: string;
   end: string;
+  dialect?: SQLRunApiDialect;
   reuse?: boolean;
 }
 
@@ -90501,7 +90635,7 @@ export type TraceSessionGraphDataRequestApiReqDataConfig = {
 
 export interface TraceSessionGraphDataRequestApi {
   project_id: string;
-  /** On trace, span, session, graph, and eval-task bounded reads, created_at/start_time datetime filters support equals, greater_than, greater_than_or_equal, less_than, less_than_or_equal, between, not_equals, not_between, is_null, and is_not_null. Missing bounds retain the finite default window: 30 days ago for the lower bound and request-time now for the upper bound. Between and not_between use half-open [start, end) ranges; not_equals excludes one DateTime64(6) microsecond. Because the physical created_at/start_time field is non-null, is_null returns an exact empty result without a ClickHouse read and is_not_null preserves the base window. Valid contradictions also return an exact empty result. */
+  /** On trace, span, session, graph, and eval-task bounded reads, created_at/start_time datetime filters support equals, greater_than, greater_than_or_equal, less_than, less_than_or_equal, between, not_equals, not_between, is_null, and is_not_null. Missing bounds retain the finite default window: 30 days ago for the lower bound and request-time now for the upper bound. Between and not_between use half-open [start, end) ranges; not_equals excludes one microsecond. Because every span has a created_at/start_time, is_null returns an exact empty result without reading any data and is_not_null preserves the base window. Valid contradictions also return an exact empty result. */
   filters?: TraceSessionGraphDataRequestApiFiltersItem[];
   interval?: TraceSessionGraphDataRequestApiInterval;
   /** Accepted for older clients and ignored for SYSTEM_METRIC graphs: each system metric has one statistic, named by the response's metric_statistic. Latency is always the mean (avg) span latency. */
@@ -90847,7 +90981,7 @@ export interface TraceSessionListTopicQueryApi {
   user_id?: string;
   bookmarked?: boolean;
   /**
-   * JSON-encoded canonical filter list. On trace, span, session, graph, and eval-task bounded reads, created_at/start_time datetime filters support equals, greater_than, greater_than_or_equal, less_than, less_than_or_equal, between, not_equals, not_between, is_null, and is_not_null. Missing bounds retain the finite default window: 30 days ago for the lower bound and request-time now for the upper bound. Between and not_between use half-open [start, end) ranges; not_equals excludes one DateTime64(6) microsecond. Because the physical created_at/start_time field is non-null, is_null returns an exact empty result without a ClickHouse read and is_not_null preserves the base window. Valid contradictions also return an exact empty result.
+   * JSON-encoded canonical filter list. On trace, span, session, graph, and eval-task bounded reads, created_at/start_time datetime filters support equals, greater_than, greater_than_or_equal, less_than, less_than_or_equal, between, not_equals, not_between, is_null, and is_not_null. Missing bounds retain the finite default window: 30 days ago for the lower bound and request-time now for the upper bound. Between and not_between use half-open [start, end) ranges; not_equals excludes one microsecond. Because every span has a created_at/start_time, is_null returns an exact empty result without reading any data and is_not_null preserves the base window. Valid contradictions also return an exact empty result.
    * @minLength 1
    */
   filters?: string;
@@ -91264,7 +91398,7 @@ export const TraceGraphDataRequestApiSimulationFilter = {
 
 export interface TraceGraphDataRequestApi {
   project_id: string;
-  /** On trace, span, session, graph, and eval-task bounded reads, created_at/start_time datetime filters support equals, greater_than, greater_than_or_equal, less_than, less_than_or_equal, between, not_equals, not_between, is_null, and is_not_null. Missing bounds retain the finite default window: 30 days ago for the lower bound and request-time now for the upper bound. Between and not_between use half-open [start, end) ranges; not_equals excludes one DateTime64(6) microsecond. Because the physical created_at/start_time field is non-null, is_null returns an exact empty result without a ClickHouse read and is_not_null preserves the base window. Valid contradictions also return an exact empty result. */
+  /** On trace, span, session, graph, and eval-task bounded reads, created_at/start_time datetime filters support equals, greater_than, greater_than_or_equal, less_than, less_than_or_equal, between, not_equals, not_between, is_null, and is_not_null. Missing bounds retain the finite default window: 30 days ago for the lower bound and request-time now for the upper bound. Between and not_between use half-open [start, end) ranges; not_equals excludes one microsecond. Because every span has a created_at/start_time, is_null returns an exact empty result without reading any data and is_not_null preserves the base window. Valid contradictions also return an exact empty result. */
   filters?: TraceGraphDataRequestApiFiltersItem[];
   interval?: TraceGraphDataRequestApiInterval;
   /** Accepted for older clients and ignored for SYSTEM_METRIC graphs: each system metric has one statistic, named by the response's metric_statistic. Latency is always the mean (avg) span latency. */
@@ -91389,7 +91523,7 @@ export interface TraceListTopicQueryApi {
   project_version_id: string;
   trace_ids?: string;
   /**
-   * JSON-encoded canonical filter list. On trace, span, session, graph, and eval-task bounded reads, created_at/start_time datetime filters support equals, greater_than, greater_than_or_equal, less_than, less_than_or_equal, between, not_equals, not_between, is_null, and is_not_null. Missing bounds retain the finite default window: 30 days ago for the lower bound and request-time now for the upper bound. Between and not_between use half-open [start, end) ranges; not_equals excludes one DateTime64(6) microsecond. Because the physical created_at/start_time field is non-null, is_null returns an exact empty result without a ClickHouse read and is_not_null preserves the base window. Valid contradictions also return an exact empty result.
+   * JSON-encoded canonical filter list. On trace, span, session, graph, and eval-task bounded reads, created_at/start_time datetime filters support equals, greater_than, greater_than_or_equal, less_than, less_than_or_equal, between, not_equals, not_between, is_null, and is_not_null. Missing bounds retain the finite default window: 30 days ago for the lower bound and request-time now for the upper bound. Between and not_between use half-open [start, end) ranges; not_equals excludes one microsecond. Because every span has a created_at/start_time, is_null returns an exact empty result without reading any data and is_not_null preserves the base window. Valid contradictions also return an exact empty result.
    * @minLength 1
    */
   filters?: string;
@@ -91507,7 +91641,7 @@ export interface TraceObserveListTopicQueryApi {
   /** true lists only traces bookmarked in the project, false only non-bookmarked traces; omit for all traces. */
   bookmarked?: boolean;
   /**
-   * JSON-encoded canonical filter list. On trace, span, session, graph, and eval-task bounded reads, created_at/start_time datetime filters support equals, greater_than, greater_than_or_equal, less_than, less_than_or_equal, between, not_equals, not_between, is_null, and is_not_null. Missing bounds retain the finite default window: 30 days ago for the lower bound and request-time now for the upper bound. Between and not_between use half-open [start, end) ranges; not_equals excludes one DateTime64(6) microsecond. Because the physical created_at/start_time field is non-null, is_null returns an exact empty result without a ClickHouse read and is_not_null preserves the base window. Valid contradictions also return an exact empty result.
+   * JSON-encoded canonical filter list. On trace, span, session, graph, and eval-task bounded reads, created_at/start_time datetime filters support equals, greater_than, greater_than_or_equal, less_than, less_than_or_equal, between, not_equals, not_between, is_null, and is_not_null. Missing bounds retain the finite default window: 30 days ago for the lower bound and request-time now for the upper bound. Between and not_between use half-open [start, end) ranges; not_equals excludes one microsecond. Because every span has a created_at/start_time, is_null returns an exact empty result without reading any data and is_not_null preserves the base window. Valid contradictions also return an exact empty result.
    * @minLength 1
    */
   filters?: string;
@@ -91736,7 +91870,7 @@ export interface TraceSkillsRequestApi {
    * @maxLength 256
    */
   trace_id?: string;
-  /** On trace, span, session, graph, and eval-task bounded reads, created_at/start_time datetime filters support equals, greater_than, greater_than_or_equal, less_than, less_than_or_equal, between, not_equals, not_between, is_null, and is_not_null. Missing bounds retain the finite default window: 30 days ago for the lower bound and request-time now for the upper bound. Between and not_between use half-open [start, end) ranges; not_equals excludes one DateTime64(6) microsecond. Because the physical created_at/start_time field is non-null, is_null returns an exact empty result without a ClickHouse read and is_not_null preserves the base window. Valid contradictions also return an exact empty result. */
+  /** On trace, span, session, graph, and eval-task bounded reads, created_at/start_time datetime filters support equals, greater_than, greater_than_or_equal, less_than, less_than_or_equal, between, not_equals, not_between, is_null, and is_not_null. Missing bounds retain the finite default window: 30 days ago for the lower bound and request-time now for the upper bound. Between and not_between use half-open [start, end) ranges; not_equals excludes one microsecond. Because every span has a created_at/start_time, is_null returns an exact empty result without reading any data and is_not_null preserves the base window. Valid contradictions also return an exact empty result. */
   filters?: TraceSkillsRequestApiFiltersItem[];
   to?: string;
   /**
@@ -110219,7 +110353,16 @@ export type TracerSqlQueryListParams = {
 
 export type TracerSqlQueryCatalogParams = {
   project_id: string;
+  dialect?: TracerSqlQueryCatalogDialect;
 };
+
+export type TracerSqlQueryCatalogDialect =
+  (typeof TracerSqlQueryCatalogDialect)[keyof typeof TracerSqlQueryCatalogDialect];
+
+export const TracerSqlQueryCatalogDialect = {
+  sql: "sql",
+  atql: "atql",
+} as const;
 
 export type TracerSqlQueryReadParams = {
   project_id: string;

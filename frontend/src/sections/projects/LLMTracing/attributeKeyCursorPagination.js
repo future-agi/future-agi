@@ -96,7 +96,7 @@ export const getAttributeKeyNextCursor = (page) => {
 /**
  * Read one visible attribute-key page.
  *
- * ClickHouse can advance a signed cursor after proving that a bounded physical
+ * The server can advance a signed cursor after proving that a bounded physical
  * slice contains no new keys. Such a response is a transport checkpoint, not
  * proof of exhaustion. Publish that checkpoint immediately so the next
  * explicit Load more gesture can advance its signed cursor. One browser

@@ -15,11 +15,9 @@ from collections.abc import Iterable, Mapping
 from copy import deepcopy
 from typing import Any
 
-from tracer.services.clickhouse.query_builders.eval_status import (
-    NON_TERMINAL_STATUS_RANK,
-)
-
-_NON_COMPLETED_STATUSES = frozenset({"pending", "running", "skipped", "errored"})
+# Which status a tile shows when its rows have several: the highest wins.
+NON_TERMINAL_STATUS_RANK = {"pending": 1, "running": 2, "skipped": 3}
+_NON_COMPLETED_STATUSES = frozenset({*NON_TERMINAL_STATUS_RANK, "errored"})
 
 
 def _output_kind(output_type: str | None) -> str:

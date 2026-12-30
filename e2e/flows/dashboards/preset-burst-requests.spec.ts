@@ -92,10 +92,10 @@ test('DASH-E2E-018: rapid date presets query only the final range, custom Done a
   const traceIds = seeded.map(s => s.traceId), spanIds = seeded.flatMap(s => s.spanIds);
   const params = Object.fromEntries(traceIds.map((t, i) => [`t${i}`, t]));
   const inList = traceIds.map((_, i) => `{t${i}:String}`).join(',');
-  await expect.poll(async () => Number((await probe.ch<{ n: string }>(
+  await expect.poll(async () => Number((await probe.tdb<{ n: string }>(
     `SELECT count() AS n FROM spans FINAL WHERE trace_id IN (${inList})`, params))[0].n),
   POLL.SPAN_VISIBLE).toBe(spanIds.length);
-  const [{ project_id: projectId }] = await probe.ch<{ project_id: string }>(
+  const [{ project_id: projectId }] = await probe.tdb<{ project_id: string }>(
     'SELECT DISTINCT project_id FROM spans FINAL WHERE trace_id = {t0:String}', params);
 
   const dashboard = await actor.api.post<{ result: { id: string } }>('/tracer/dashboard/',

@@ -4,7 +4,6 @@ import json
 import math
 import uuid
 from collections import defaultdict
-from collections.abc import Mapping
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -227,26 +226,17 @@ from tfc.utils.safe_traceback import sanitized_exception_traceback
 from tracer.models.custom_eval_config import CustomEvalConfig, InlineEval, ModelChoices
 from tracer.models.external_eval_config import ExternalEvalConfig
 from tracer.models.observation_span import EvalLogger
-from tracer.services.clickhouse.client import is_clickhouse_enabled
-from tracer.services.clickhouse.query_builders.base import (
-    BaseQueryBuilder,
-    BoundedDateTimeRange,
-)
-from tracer.services.clickhouse.read_budget import ReadDeadline, ReadDeadlineExceeded
-from tracer.services.clickhouse.v2.trajectory_hydration import (
-    CONTENT_UNAVAILABLE_KEY,
-    CONTENT_UNAVAILABLE_TEXT,
-    TrajectoryContentUnavailable,
-    TrajectoryHydrationUnavailable,
-    require_full_content,
-    unavailable_sides,
-)
 from tracer.services.eval_tasks.entries import soft_delete_eval_results
 from tracer.services.exact_aggregation_cache import (
     mark_refresh_failed,
     publish_exact_snapshot,
     read_exact_snapshot,
     read_or_schedule_exact_snapshot,
+)
+from tracer.services.read_deadlines import ReadDeadline, ReadDeadlineExceeded
+from tracer.services.trajectdb.query_builders.base import (
+    BaseQueryBuilder,
+    BoundedDateTimeRange,
 )
 from tracer.utils.sdk_urls import sdk_api_url, sdk_base_url_export
 
@@ -3173,8 +3163,8 @@ class EvalTemplateListChartsView(APIView):
     POST /model-hub/eval-templates/list-charts/
 
     Returns 30-day chart data (run counts + error rates) for a list of template IDs.
-    Uses ClickHouse for fast analytics. Called separately from the list API so the
-    table renders instantly while charts load async.
+    Called separately from the list API so the table renders instantly while charts
+    load async.
     """
 
     _gm = GeneralMethods()
@@ -6490,177 +6480,11 @@ def _persist_composite_evaluation(
         return None
 
 
-COMPOSITE_EVAL_CONSUMER = "composite_eval"
-
-# The sides of a span a mapped value can be read from, as the browser maps
-# them (frontend/src/sections/evals/utils/rowPathWalker.js and
-# components/traceDetailDrawer/contentUnavailable.js): a dotted path whose
-# key is ``input`` or ``output`` or lies under one, except
-# ``<side>.mime_type``. An explicit ``span_attributes`` prefix reads the same
-# span's sides; ``spans.N`` (trace detail) and ``observation_span.N`` (voice
-# call detail) address one span of the trace by index. A path to a whole span
-# (``spans.N``) or a whole collection (``spans``) is stringified with every
-# side of the span(s) it addresses, so it reads them all.
-_MAPPED_SIDES = ("input", "output")
-_ATTRIBUTE_BAG_KEYS = ("span_attributes", "spanAttributes")
-_SPAN_COLLECTION_KEYS = ("spans", "observation_span")
-
-
-def _mapped_side(segments) -> str | None:
-    """The side of one span that the path ``segments`` (relative to that span)
-    reads, else None."""
-    if segments and segments[0] in _ATTRIBUTE_BAG_KEYS:
-        segments = segments[1:]
-    key = ".".join(segments)
-    for side in _MAPPED_SIDES:
-        if key == side or (key.startswith(f"{side}.") and key != f"{side}.mime_type"):
-            return side
-    return None
-
-
-def _mapped_paths(mapping, mapping_paths) -> dict[str, str] | None:
-    """The dotted path each mapped variable's value was resolved from, by
-    variable. ``{}`` with no mapped value. None when a mapped variable comes
-    without its path: that value cannot be tied to a side, so every side of
-    every span counts as read (fail closed)."""
-    if not isinstance(mapping, dict) or not mapping:
-        return {}
-    paths = mapping_paths if isinstance(mapping_paths, dict) else {}
-    resolved = {}
-    for variable in mapping:
-        path = paths.get(variable)
-        if not isinstance(path, str) or not path:
-            return None
-        resolved[variable] = path
-    return resolved
-
-
-def _path_reads_a_side(path: str) -> bool:
-    segments = path.split(".")
-    if segments[0] in _SPAN_COLLECTION_KEYS:
-        if len(segments) <= 2:
-            # A whole span or a whole collection: every side it holds.
-            return True
-        segments = segments[2:]
-    return _mapped_side(segments) is not None
-
-
-def _context_sides_read(paths: dict[str, str] | None) -> set[str]:
-    """The sides of a posted span_context / trace_context (the row itself)
-    that the mapped values were read from. A ``spans.N.<key>`` /
-    ``observation_span.N.<key>`` path reads one span of the trace, not the
-    posted row. A whole span or collection (``spans``, ``spans.N``) may be
-    or hold the root, whose sides the posted row carries, and which span an
-    index names is not known here: it counts as reading every side of the
-    posted row (fail closed)."""
-    if paths is None:
-        return set(_MAPPED_SIDES)
-    sides: set[str] = set()
-    for path in paths.values():
-        segments = path.split(".")
-        if segments[0] in _SPAN_COLLECTION_KEYS:
-            if len(segments) <= 2:
-                sides.update(_MAPPED_SIDES)
-            continue
-        side = _mapped_side(segments)
-        if side is not None:
-            sides.add(side)
-    return sides
-
-
-def _require_full_mapped_context(context, paths, *, consumer: str):
-    """Refuse a posted context whose side a mapped value was read from is only
-    the stored preview (``TrajectoryContentUnavailable``, 503 from the global
-    handler). A marked side no mapped value reads is not refused: the context
-    handed to the evaluator holds the fixed marker there instead of the
-    preview, so ``{{span}}`` / ``{{span.input}}`` never render a preview as
-    content. Returns that context. Any other shape is checked whole (any
-    marked side is refused)."""
-    if not isinstance(context, dict):
-        return require_full_content(context, consumer=consumer)
-    require_full_content(context, consumer=consumer, sides=_context_sides_read(paths))
-    sides = unavailable_sides(context)
-    if not sides:
-        return context
-    return {**context, **dict.fromkeys(sides, CONTENT_UNAVAILABLE_TEXT)}
-
-
-def _require_full_composite_context(req) -> None:
-    """A span_context (or trace_context) the client built from a span or
-    trace row whose full content was not read carries the
-    ``content_unavailable`` marker. Only the sides the mapped values were
-    read from are refused (the browser's per-variable rule); their paths
-    come in ``config.mapping_paths``, which is taken out of the config the
-    children run with. Without a path for every mapped value, any marked
-    side is refused. No child evaluates a preview as content."""
-    mapping_paths = (
-        req.config.pop("mapping_paths", None) if isinstance(req.config, dict) else None
-    )
-    paths = _mapped_paths(req.mapping, mapping_paths)
-    req.span_context = _require_full_mapped_context(
-        req.span_context, paths, consumer=COMPOSITE_EVAL_CONSUMER
-    )
-    req.trace_context = _require_full_mapped_context(
-        req.trace_context, paths, consumer=COMPOSITE_EVAL_CONSUMER
-    )
-
-
-# Evaluators that read a posted span_context / trace_context whole, not only
-# the mapped values: the agent renders {{span}} / {{span.X}} and loads the
-# context into its tools, and a code eval hands every kwarg, the contexts
-# included, to the user's code.
-_WHOLE_CONTEXT_EVAL_TYPE_IDS = frozenset({"AgentEvaluator", "CustomCodeEval"})
-
-
-def _reads_whole_context(template) -> bool:
-    """Whether ``template``'s evaluator reads a posted context whole. Keyed on
-    the evaluator type ``run_eval_func`` runs (``config.eval_type_id``), never
-    on the saved ``data_injection``, which a run can override."""
-    config = getattr(template, "config", None)
-    type_id = config.get("eval_type_id") if isinstance(config, dict) else None
-    return type_id in _WHOLE_CONTEXT_EVAL_TYPE_IDS
-
-
-def _holds_a_preview(obj: Mapping[str, Any]) -> bool:
-    """Whether a posted context, or a span nested in one, lists any column at
-    all under ``content_unavailable`` (a session row's ``first_message`` /
-    ``last_message`` as well as a span's ``input`` / ``output``), or has a
-    side ``unavailable_sides`` reads."""
-    marked = obj.get(CONTENT_UNAVAILABLE_KEY)
-    if isinstance(marked, (list, tuple, set, frozenset)) and marked:
-        return True
-    return bool(unavailable_sides(obj))
-
-
-def _require_full_whole_read_contexts(templates, contexts, *, consumer: str) -> None:
-    """Refuse (``TrajectoryContentUnavailable``, 503) the posted ``contexts``
-    (span, trace, session and call contexts) when one of ``templates`` reads
-    them whole and any of them holds a stored preview, whatever the mapping
-    reads: the marker in place of the preview would still be evaluated as the
-    content. That is a context listing any column under
-    ``content_unavailable``, or a span nested in it (``spans`` /
-    ``observation_span``) that does. The per-mapped-path rule holds for every
-    other evaluator."""
-    if not any(_reads_whole_context(template) for template in templates):
-        return
-    for context in contexts:
-        if not isinstance(context, Mapping):
-            if context is not None:
-                require_full_content(context, consumer=consumer)
-            continue
-        objs = [context]
-        for key in _SPAN_COLLECTION_KEYS:
-            spans = context.get(key)
-            if isinstance(spans, list):
-                objs.extend(one for one in spans if isinstance(one, Mapping))
-        marked = [obj for obj in objs if _holds_a_preview(obj)]
-        if marked:
-            raise TrajectoryContentUnavailable(
-                f"{consumer}: full content unavailable for {len(marked)} "
-                "item(s) of a context read whole",
-                span_ids=tuple(str(obj.get("id") or "") for obj in marked),
-                surface=consumer,
-            )
+def _drop_mapping_paths(req) -> None:
+    """``config.mapping_paths`` says where the browser read each mapped value from. The
+    children do not run with it."""
+    if isinstance(req.config, dict):
+        req.config.pop("mapping_paths", None)
 
 
 class CompositeEvalExecuteView(APIView):
@@ -6700,7 +6524,7 @@ class CompositeEvalExecuteView(APIView):
 
                 return self._gm.bad_request(format_request_error(e))
 
-            _require_full_composite_context(req)
+            _drop_mapping_paths(req)
 
             org = _request_organization(request)
             if org is None:
@@ -6720,19 +6544,6 @@ class CompositeEvalExecuteView(APIView):
             )
             if not child_links:
                 return self._gm.bad_request("Composite eval has no children.")
-
-            # An agent or code child reads the contexts whole: any marked
-            # side or column is refused, not only the sides the mapping reads.
-            _require_full_whole_read_contexts(
-                [link.child for link in child_links],
-                (
-                    req.span_context,
-                    req.trace_context,
-                    req.session_context,
-                    req.call_context,
-                ),
-                consumer=COMPOSITE_EVAL_CONSUMER,
-            )
 
             prepared_children = {
                 str(link.child_id): prepare_composite_child(link, org=org)
@@ -6821,10 +6632,6 @@ class CompositeEvalExecuteView(APIView):
             )
             return self._gm.success_response(response.model_dump())
 
-        except (TrajectoryContentUnavailable, TrajectoryHydrationUnavailable):
-            # The global handler answers 503: never a preview evaluated as
-            # content, never a 400 that reads like a bad request.
-            raise
         except Exception as exc:  # noqa: BLE001 - request boundary; fixed 400, sanitized log
             logger.error(
                 "composite_eval_execute_failed",
@@ -6881,7 +6688,7 @@ class CompositeEvalAdhocExecuteView(APIView):
 
                 return self._gm.bad_request(format_request_error(e))
 
-            _require_full_composite_context(req)
+            _drop_mapping_paths(req)
 
             if req.aggregation_function not in AGGREGATION_FUNCTIONS:
                 return self._gm.bad_request(
@@ -6915,19 +6722,6 @@ class CompositeEvalAdhocExecuteView(APIView):
                 return self._gm.bad_request(
                     "One or more child template IDs are invalid or not accessible."
                 )
-
-            # An agent or code child reads the contexts whole: any marked
-            # side or column is refused, not only the sides the mapping reads.
-            _require_full_whole_read_contexts(
-                children_by_id.values(),
-                (
-                    req.span_context,
-                    req.trace_context,
-                    req.session_context,
-                    req.call_context,
-                ),
-                consumer=COMPOSITE_EVAL_CONSUMER,
-            )
 
             # Build an unsaved parent template carrying the aggregation config
             # the runner reads. Never .save() this — it must stay in-memory.
@@ -7028,10 +6822,6 @@ class CompositeEvalAdhocExecuteView(APIView):
             )
             return self._gm.success_response(response.model_dump())
 
-        except (TrajectoryContentUnavailable, TrajectoryHydrationUnavailable):
-            # The global handler answers 503: never a preview evaluated as
-            # content, never a 400 that reads like a bad request.
-            raise
         except Exception as exc:  # noqa: BLE001 - request boundary; fixed 400, sanitized log
             logger.error(
                 "composite_eval_adhoc_execute_failed",
@@ -7508,18 +7298,6 @@ def _round_to_usage_bucket(ts, bucket_minutes):
     return ts.replace(minute=rounded_minute, second=0, microsecond=0)
 
 
-def _finite_usage_metric(value):
-    """Return a finite float, or ``None`` for empty CH aggregate sentinels."""
-
-    if value is None:
-        return None
-    try:
-        normalized = float(value)
-    except (TypeError, ValueError):
-        return None
-    return normalized if math.isfinite(normalized) else None
-
-
 def _pending_eval_usage_payload(template_id, page, page_size):
     """Return the normal usage shape without publishing false zero totals."""
 
@@ -7648,7 +7426,7 @@ def _eval_usage_source_project_ids(request, workspace, template_id) -> list[str]
     project_ids = readable_source_project_ids(request, workspace_id)
     if project_ids is not None:
         return project_ids
-    # Past the bound one ClickHouse read may bind: keep the readable projects
+    # Past the bound one TrajectDB read may bind: keep the readable projects
     # that run this eval now, still bounded, rather than drop every trace log.
     logger.warning(
         "eval_usage.source_project_scope_too_large",
@@ -7800,17 +7578,12 @@ class EvalUsageStatsView(APIView):
                 end_date = timezone.now()
                 start_date = end_date - period_delta
 
-            clickhouse_usage_enabled = (
-                settings.EVAL_USAGE_CLICKHOUSE_ENABLED and is_clickhouse_enabled()
+            source_project_ids = _eval_usage_source_project_ids(
+                request, workspace, template_id
             )
-            source_project_ids = configured_project_ids = None
-            if clickhouse_usage_enabled:
-                source_project_ids = _eval_usage_source_project_ids(
-                    request, workspace, template_id
-                )
-                configured_project_ids = _eval_usage_configured_project_ids(
-                    organization, workspace, template_id
-                )
+            configured_project_ids = _eval_usage_configured_project_ids(
+                organization, workspace, template_id
+            )
             cache_identity = {
                 "organization_id": str(organization.id),
                 "workspace_id": str(workspace.id) if workspace else None,
@@ -7847,7 +7620,7 @@ class EvalUsageStatsView(APIView):
             # Snapshots and their refreshes belong to one workspace. A request
             # with no current workspace (an organization Admin or Owner here)
             # reads its rows directly and schedules no refresh.
-            uses_snapshots = clickhouse_usage_enabled and workspace is not None
+            uses_snapshots = workspace is not None
             if uses_snapshots:
                 previous_exact = read_exact_snapshot("eval-usage", cache_identity)
                 if not eval_usage_snapshot_is_servable(previous_exact):
@@ -7884,190 +7657,59 @@ class EvalUsageStatsView(APIView):
             else:
                 bucket_minutes = 1440
 
-            usage_read = None
-            period_qs = None
-            read_completeness = EvalUsageReadCompleteness.COMPLETE.value
-            unavailable_fields: list[str] = []
-            if clickhouse_usage_enabled:
-                usage_read = read_eval_usage(
-                    organization_id=str(organization.id),
-                    workspace_id=str(workspace.id) if workspace else None,
-                    project_ids=source_project_ids or [],
-                    configured_project_ids=configured_project_ids or [],
-                    template_id=str(template_id),
-                    start_date=start_date,
-                    end_date=end_date,
-                    bucket_minutes=bucket_minutes,
-                    page=page,
-                    page_size=page_size,
-                )
-                total_runs = usage_read.total_runs
-                runs_period = usage_read.runs_period
-                read_completeness = usage_read.completeness.value
-                unavailable_fields = list(usage_read.unavailable_fields)
-            else:
-                # Local/OSS fallback. Production has CH enabled and uses the
-                # bounded selector above; keeping this path preserves the
-                # standalone development contract without a second live-data
-                # source in production.
-                base_qs = APICallLog.objects.filter(
-                    organization=organization,
-                    source_id=str(template_id),
-                    status=APICallStatusChoices.SUCCESS.value,
-                    deleted=False,
-                )
-                if workspace:
-                    base_qs = base_qs.filter(workspace=workspace)
-                total_runs = base_qs.count()
-                # Half-open like the ClickHouse read: end_date is exclusive.
-                period_qs = base_qs.filter(
-                    created_at__gte=start_date, created_at__lt=end_date
-                )
-                runs_period = period_qs.count()
+            usage_read = read_eval_usage(
+                organization_id=str(organization.id),
+                workspace_id=str(workspace.id) if workspace else None,
+                project_ids=source_project_ids,
+                configured_project_ids=configured_project_ids,
+                template_id=str(template_id),
+                start_date=start_date,
+                end_date=end_date,
+                bucket_minutes=bucket_minutes,
+                page=page,
+                page_size=page_size,
+            )
+            total_runs = usage_read.total_runs
+            runs_period = usage_read.runs_period
+            read_completeness = usage_read.completeness.value
+            unavailable_fields = list(usage_read.unavailable_fields)
 
-            # Chart data — aggregate by time bucket
-            from collections import defaultdict
-
+            # Chart data — one entry per time bucket, a zero where nothing ran
             chart_data = []
-            if usage_read is not None:
-                chart_by_bucket = {
-                    bucket.bucket.isoformat(): bucket for bucket in usage_read.chart
-                }
-                current_bucket = _round_to_usage_bucket(start_date, bucket_minutes)
-                # An empty half-open range [t, t) has no bucket, even when t
-                # falls inside one; the fallback below charts none either.
-                while start_date < end_date and current_bucket < end_date:
-                    ts_key = current_bucket.isoformat()
-                    bucket = chart_by_bucket.get(ts_key)
-                    avg_duration = _finite_usage_metric(
-                        bucket.avg_duration if bucket else None
-                    )
-                    avg_score = _finite_usage_metric(
-                        bucket.avg_score if bucket else None
-                    )
-                    chart_data.append(
-                        {
-                            "timestamp": ts_key,
-                            "calls": bucket.calls if bucket else 0,
-                            "avg_latency_ms": (
-                                round(avg_duration * 1000)
-                                if avg_duration is not None and avg_duration < 100
-                                else round(avg_duration or 0)
-                            ),
-                            "avg_score": (
-                                round(avg_score, 3) if avg_score is not None else None
-                            ),
-                            "pass_count": bucket.pass_count if bucket else 0,
-                            "fail_count": bucket.fail_count if bucket else 0,
-                        }
-                    )
-                    if bucket_minutes >= 1440:
-                        current_bucket += timedelta(days=1)
-                    else:
-                        current_bucket += timedelta(minutes=bucket_minutes)
-            elif runs_period > 0:
-                buckets_calls = defaultdict(int)
-                buckets_latency = defaultdict(list)
-                buckets_scores = defaultdict(list)
-                buckets_pass = defaultdict(int)
-                buckets_fail = defaultdict(int)
+            chart_by_bucket = {
+                bucket.bucket.isoformat(): bucket for bucket in usage_read.chart
+            }
+            current_bucket = _round_to_usage_bucket(start_date, bucket_minutes)
+            # An empty half-open range [t, t) has no bucket, even when t falls
+            # inside one.
+            while start_date < end_date and current_bucket < end_date:
+                ts_key = current_bucket.isoformat()
+                bucket = chart_by_bucket.get(ts_key)
+                avg_duration = bucket.avg_duration if bucket else None
+                avg_score = bucket.avg_score if bucket else None
+                chart_data.append(
+                    {
+                        "timestamp": ts_key,
+                        "calls": bucket.calls if bucket else 0,
+                        "avg_latency_ms": (
+                            round(avg_duration * 1000)
+                            if avg_duration is not None and avg_duration < 100
+                            else round(avg_duration or 0)
+                        ),
+                        "avg_score": (
+                            round(avg_score, 3) if avg_score is not None else None
+                        ),
+                        "pass_count": bucket.pass_count if bucket else 0,
+                        "fail_count": bucket.fail_count if bucket else 0,
+                    }
+                )
+                if bucket_minutes >= 1440:
+                    current_bucket += timedelta(days=1)
+                else:
+                    current_bucket += timedelta(minutes=bucket_minutes)
 
-                for log in period_qs.values("created_at", "config", "status"):
-                    bucket_key = _round_to_usage_bucket(
-                        log["created_at"], bucket_minutes
-                    ).isoformat()
-                    buckets_calls[bucket_key] += 1
-
-                    # Extract latency + score from config
-                    config = log.get("config")
-                    if isinstance(config, str):
-                        try:
-                            config = json.loads(config)
-                        except Exception:
-                            config = {}
-                    if isinstance(config, dict):
-                        duration = config.get("duration") or config.get("response_time")
-                        if duration:
-                            try:
-                                buckets_latency[bucket_key].append(float(duration))
-                            except (ValueError, TypeError):
-                                pass
-
-                        # Extract score/result from output
-                        output = config.get("output", {})
-                        if isinstance(output, dict):
-                            is_composite = config.get("composite") is True
-                            score = output.get("output")
-                            if isinstance(score, int | float):
-                                buckets_scores[bucket_key].append(float(score))
-                                # Composite logs carry aggregate_pass
-                                if is_composite:
-                                    agg_pass = output.get("aggregate_pass")
-                                    if agg_pass is True:
-                                        buckets_pass[bucket_key] += 1
-                                    elif agg_pass is False:
-                                        buckets_fail[bucket_key] += 1
-                            elif isinstance(score, dict):
-                                # Choice-format output {label, score} — was
-                                # previously skipped, leaving the chart empty
-                                # for choice evals even when logs exist.
-                                numeric = score.get("score")
-                                if isinstance(numeric, int | float):
-                                    buckets_scores[bucket_key].append(float(numeric))
-                                label = score.get("label", "")
-                                if label in ("Passed", "Pass"):
-                                    buckets_pass[bucket_key] += 1
-                                elif label in ("Failed", "Fail"):
-                                    buckets_fail[bucket_key] += 1
-                            elif score in ("Passed", "Pass"):
-                                buckets_pass[bucket_key] += 1
-                                buckets_scores[bucket_key].append(1.0)
-                            elif score in ("Failed", "Fail"):
-                                buckets_fail[bucket_key] += 1
-                                buckets_scores[bucket_key].append(0.0)
-
-                # Zero-fill: generate all buckets in the range, rounded with
-                # the SAME function as the per-log keys so they line up.
-                current_bucket = _round_to_usage_bucket(start_date, bucket_minutes)
-                all_bucket_keys = []
-                while current_bucket < end_date:
-                    all_bucket_keys.append(current_bucket.isoformat())
-                    if bucket_minutes >= 1440:
-                        current_bucket += timedelta(days=1)
-                    else:
-                        current_bucket += timedelta(minutes=bucket_minutes)
-
-                for ts_key in all_bucket_keys:
-                    latencies = buckets_latency.get(ts_key, [])
-                    scores = buckets_scores.get(ts_key, [])
-                    avg_latency = sum(latencies) / len(latencies) if latencies else 0
-                    avg_score = sum(scores) / len(scores) if scores else None
-                    chart_data.append(
-                        {
-                            "timestamp": ts_key,
-                            "calls": buckets_calls.get(ts_key, 0),
-                            "avg_latency_ms": (
-                                round(avg_latency * 1000)
-                                if avg_latency < 100
-                                else round(avg_latency)
-                            ),
-                            "avg_score": (
-                                round(avg_score, 3) if avg_score is not None else None
-                            ),
-                            "pass_count": buckets_pass.get(ts_key, 0),
-                            "fail_count": buckets_fail.get(ts_key, 0),
-                        }
-                    )
-
-            # Paginated logs. The CH path already selected only this page; the
-            # local fallback keeps the historical ORM behavior.
-            if usage_read is not None:
-                total_logs = runs_period
-                logs_page = usage_read.logs
-            else:
-                logs_qs = period_qs.order_by("-created_at")
-                total_logs = logs_qs.count()
-                logs_page = logs_qs[page * page_size : (page + 1) * page_size]
+            total_logs = runs_period
+            logs_page = usage_read.logs
 
             # Batch-fetch feedbacks for this page's log IDs
             log_ids = [str(log.log_id) for log in logs_page]
@@ -8395,7 +8037,7 @@ class EvalUsageStatsView(APIView):
             )
             # Unexpected application defects must retain their original type and
             # traceback.  The global API exception handler owns 500 sanitization;
-            # this boundary only maps the selector's typed CH failures to 503.
+            # this boundary only maps the selector's typed read failures to 503.
             raise
 
 
@@ -8592,34 +8234,29 @@ class VersionCompareView(APIView):
 
 
 def _playground_trace_and_spans_bounded(
-    trace_id, org, project_id=None, *, bounded=False, content=True
+    trace_id, org, project_id=None, *, bounded=False
 ):
     """``(trace, spans, read_note)`` for a trace among the caller's projects.
 
     The caller's projects are ``org``'s projects as ``Project.objects`` lists
-    them, which narrows them to the request's workspace. ``Trace`` has no
-    workspace field of its own, so the Postgres lookup is pinned to those
-    projects as well: a trace id from another workspace of the same
-    organization resolves to nothing, and nothing of it is read.
+    them, which narrows them to the request's workspace: a trace id from
+    another workspace of the same organization resolves to nothing, and
+    nothing of it is read.
 
     ``project_id`` (already verified by the caller) pins the read to that
     project, e.g. the project of a span the caller is evaluating; it is used
-    only if it is one of the caller's projects.
+    only if it is one of the caller's projects. Otherwise a trace id that
+    several of the projects hold means the copy written last.
 
     ``bounded`` reads the spans through ``list_by_trace_bounded`` (the read
     behind the span input/output digest); ``read_note`` then says when the
     cap was reached. Otherwise every span is read, heavy columns included.
 
-    With ``content=False`` the spans carry metadata only
-    (``scalar_metrics_by_trace_ids``, ``bounded`` ignored): no input/output
-    is read and nothing is hydrated, so items of an items_v1 span not
-    readable yet cannot fail it.
     Returns ``(None, [], None)`` when the trace is not found.
     """
     from tracer.models.project import Project
-    from tracer.models.trace import Trace
-    from tracer.services.clickhouse.v2 import get_reader
-    from tracer.services.clickhouse.v2.eval_loader import trace_from_ch_row
+    from tracer.services.trajectdb.eval_loader import trace_from_row
+    from tracer.services.trajectdb.span_reader import get_reader
     from tracer.utils.eval import (
         TRACE_CONTEXT_IO_READ_MAX_CHARS,
         TRACE_CONTEXT_SPAN_READ_CAP,
@@ -8637,56 +8274,36 @@ def _playground_trace_and_spans_bounded(
         scoped_project_ids = [str(project_id)]
     if not scoped_project_ids:
         return not_found
-    trace = Trace.objects.filter(
-        id=trace_id,
-        project__organization=org,
-        project_id__in=scoped_project_ids,
-    ).first()
     read_note = None
     with get_reader() as reader:
-        if trace is None:
-            # Collector traces need not have a PG row. Resolve duplicate trace IDs
-            # only among the caller's projects, then pin both reads to the winner.
-            project_id = reader.newest_trace_project(str(trace_id), scoped_project_ids)
-            if not project_id:
-                return not_found
-            row = reader.get_trace_row(str(trace_id), project_id=project_id)
-            trace = (
-                trace_from_ch_row(row)
-                if row
-                else Trace(id=trace_id, project_id=project_id)
-            )
-        if not content:
-            spans = reader.scalar_metrics_by_trace_ids(
-                [str(trace.id)], project_id=str(trace.project_id)
-            )
-        elif bounded:
+        owner = (
+            scoped_project_ids[0]
+            if project_id
+            else reader.newest_trace_project(str(trace_id), scoped_project_ids)
+        )
+        row = owner and reader.get_trace_row(str(trace_id), project_id=owner)
+        if not row:
+            return not_found
+        trace = trace_from_row(row)
+        if bounded:
             page = reader.list_by_trace_bounded(
-                str(trace.id),
+                str(trace_id),
                 limit=TRACE_CONTEXT_SPAN_READ_CAP,
                 io_max_chars=TRACE_CONTEXT_IO_READ_MAX_CHARS,
-                project_id=str(trace.project_id),
+                project_id=owner,
             )
-            if hasattr(page, "spans") and isinstance(page.spans, (list, tuple)):
-                spans = list(page.spans)
-                read_note = trace_read_note(len(spans), page.total)
-            else:
-                spans = reader.list_by_trace(
-                    str(trace.id), project_id=str(trace.project_id)
-                )
+            spans = page.spans
+            read_note = trace_read_note(len(spans), page.total)
         else:
-            spans = reader.list_by_trace(
-                str(trace.id), project_id=str(trace.project_id)
-            )
+            spans = reader.list_by_trace(str(trace_id), project_id=owner)
     return trace, spans, read_note
 
 
-def _playground_trace_and_spans(trace_id, org, *, content=True):
+def _playground_trace_and_spans(trace_id, org):
     """``(trace, spans)`` for a trace among the caller's projects, in
-    (start_time, id) order. With ``content=False`` the spans carry metadata
-    only (see ``_playground_trace_and_spans_bounded``)."""
+    (start_time, id) order."""
     trace, spans, _read_note = _playground_trace_and_spans_bounded(
-        trace_id, org, bounded=False, content=content
+        trace_id, org, bounded=False
     )
     return trace, spans
 
@@ -8694,95 +8311,7 @@ def _playground_trace_and_spans(trace_id, org, *, content=True):
 _ORIG_PLAYGROUND_TRACE_AND_SPANS = _playground_trace_and_spans
 
 
-def _mapped_trace_sides(spans, paths: dict[str, str]) -> list[tuple[Any, str]]:
-    """The (span, side) pairs the mapped ``paths`` read, resolved as the
-    browser resolved them against the trace or voice-call detail.
-
-    ``spans.N`` is the Nth span of the trace in (start_time, id) order (the
-    order of ``spans``). ``observation_span.N`` is the voice detail's list:
-    the conversation root first, then every child span. Any other path reads
-    the detail's top level, which copies the root span's input and output
-    (the first parentless span, and for a voice call its conversation root).
-    A whole span (``spans.N``) reads every side of that span, and a whole
-    collection (``spans``, ``observation_span``) every side of every span in
-    it.
-    """
-    parentless = [s for s in spans if not s.parent_span_id]
-    conversation = next(
-        (s for s in parentless if s.observation_type == "conversation"), None
-    )
-    roots = parentless[:1]
-    if conversation is not None and conversation is not roots[0]:
-        roots.append(conversation)
-    voice = [conversation or (parentless[0] if parentless else None)]
-    voice += [s for s in spans if s.parent_span_id]
-    read: list[tuple[Any, str]] = []
-    for path in paths.values():
-        segments = path.split(".")
-        targets = roots
-        whole = False
-        if segments[0] in _SPAN_COLLECTION_KEYS:
-            ordered = spans if segments[0] == "spans" else voice
-            if len(segments) == 1:
-                targets = ordered
-            elif segments[1].isdecimal() and int(segments[1]) < len(ordered):
-                targets = [ordered[int(segments[1])]]
-            else:
-                continue
-            segments = segments[2:]
-            whole = not segments
-        side = _mapped_side(segments)
-        sides = _MAPPED_SIDES if whole else (side,) if side is not None else ()
-        read.extend((s, sd) for s in targets if s is not None for sd in sides)
-    return read
-
-
-def _require_full_mapped_trace_content(spans, paths) -> None:
-    """Refuse (``TrajectoryContentUnavailable``, 503) a trace row whose span
-    side a mapped value was read from is only the stored preview. Without a
-    path for every mapped value, any span with such a side is refused."""
-    if paths is None:
-        require_full_content(spans, consumer=EVAL_PLAYGROUND_CONSUMER)
-        return
-    for span, side in _mapped_trace_sides(spans, paths):
-        require_full_content(span, consumer=EVAL_PLAYGROUND_CONSUMER, sides=(side,))
-
-
-def _digest_spans_without_previews(spans) -> tuple[list[Any], bool]:
-    """``spans`` for the ``span_io`` digest, each side whose full content
-    could not be read holding the fixed marker instead of its stored preview,
-    and whether any side was replaced. With no such side ``spans`` comes back
-    as it is."""
-    import copy
-    import dataclasses
-
-    marked = False
-    digest_spans: list[Any] = []
-    for span in spans:
-        sides = unavailable_sides(span)
-        if not sides:
-            digest_spans.append(span)
-            continue
-        marked = True
-        swap = dict.fromkeys(sides, CONTENT_UNAVAILABLE_TEXT)
-        if dataclasses.is_dataclass(span) and not isinstance(span, type):
-            masked = dataclasses.replace(span, **swap)
-        else:
-            masked = copy.copy(span)
-            for side, text in swap.items():
-                setattr(masked, side, text)
-        digest_spans.append(masked)
-    return (digest_spans, True) if marked else (spans, False)
-
-
-def _playground_trace_context(
-    trace_id,
-    org,
-    project_id=None,
-    *,
-    mapped_paths: dict[str, str] | None = None,
-    check_mapped: bool = False,
-) -> dict | None:
+def _playground_trace_context(trace_id, org, project_id=None) -> dict | None:
     """The playground ``trace_context`` for a trace in the caller's projects
     (``org``'s, narrowed to the request's workspace), else None.
 
@@ -8791,15 +8320,6 @@ def _playground_trace_context(
     carries ``span_io``, the clipped span input/output digest, and the spans
     are read capped (``list_by_trace_bounded``); when the cap bites the
     totals cover the spans read and ``span_read_truncated`` says so.
-
-    ``check_mapped`` refuses (``TrajectoryContentUnavailable``, 503) the
-    trace when a span side the ``mapped_paths`` read is only the stored
-    preview (``_require_full_mapped_trace_content``; None checks every
-    span). When the capped read reached its cap a ``spans.N`` index may name
-    a span not read, so every span read is checked then. A side in the
-    ``span_io`` digest whose full content could not be read holds the fixed
-    marker, and the context then lists ``span_io`` under
-    ``content_unavailable`` so an evaluator that reads it whole is refused.
     """
     from tracer.utils.eval import (
         TRACE_CONTEXT_IO_READ_MAX_CHARS,
@@ -8812,28 +8332,24 @@ def _playground_trace_context(
         project_id is None
         and _playground_trace_and_spans is not _ORIG_PLAYGROUND_TRACE_AND_SPANS
     ):
-        _t, _ch_spans = _playground_trace_and_spans(trace_id, org)
+        _t, _spans = _playground_trace_and_spans(trace_id, org)
         _read_note = None
     else:
-        _t, _ch_spans, _read_note = _playground_trace_and_spans_bounded(
+        _t, _spans, _read_note = _playground_trace_and_spans_bounded(
             trace_id, org, project_id=project_id, bounded=digest
         )
     if not _t:
         return None
-    if check_mapped:
-        _require_full_mapped_trace_content(
-            _ch_spans, None if _read_note else mapped_paths
-        )
     # Aggregate the live spans read (all of them unless the capped read
     # reached its cap); the inline list is capped at 200 too.
-    _span_count = len(_ch_spans)
-    _error_count = sum(1 for s in _ch_spans if s.status == "ERROR")
-    _additive = _additive_trace_usage_spans(_ch_spans)
+    _span_count = len(_spans)
+    _error_count = sum(1 for s in _spans if s.status == "ERROR")
+    _additive = _additive_trace_usage_spans(_spans)
     _total_tokens = sum((s.total_tokens or 0) for s in _additive)
     _total_cost = sum((s.cost or 0.0) for s in _additive)
-    _total_latency = sum((s.latency_ms or 0) for s in _ch_spans)
-    _start_times = [s.start_time for s in _ch_spans if s.start_time]
-    _end_times = [s.end_time for s in _ch_spans if s.end_time]
+    _total_latency = sum((s.latency_ms or 0) for s in _spans)
+    _start_times = [s.start_time for s in _spans if s.start_time]
+    _end_times = [s.end_time for s in _spans if s.end_time]
     _agg_start = min(_start_times) if _start_times else None
     _agg_end = max(_end_times) if _end_times else None
 
@@ -8853,7 +8369,7 @@ def _playground_trace_context(
             "cost": s.cost,
             "parent_span_id": s.parent_span_id or None,
         }
-        for s in _ch_spans[:200]
+        for s in _spans[:200]
     ]
 
     payload = {
@@ -8880,13 +8396,9 @@ def _playground_trace_context(
         if _read_note:
             payload["span_read_truncated"] = _read_note
         # Clipped span inputs/outputs (tool spans first), bounded; the span
-        # summaries above carry metadata only. A stored preview never goes in
-        # as content: its side holds the fixed marker.
-        _digest_spans, _digest_marked = _digest_spans_without_previews(_ch_spans)
-        if _digest_marked:
-            payload[CONTENT_UNAVAILABLE_KEY] = ["span_io"]
+        # summaries above carry metadata only.
         payload["span_io"] = build_span_io_digest(
-            _digest_spans,
+            _spans,
             source_clip_chars=TRACE_CONTEXT_IO_READ_MAX_CHARS,
             read_note=_read_note,
         )
@@ -8894,7 +8406,7 @@ def _playground_trace_context(
     # call of this organization whose run keeps no recordings is handed over
     # without them, as its spans are. Set only once checked, so a failed check
     # hands over no trace context at all.
-    _trace_span_views = [_chspan_to_eval_playground_view(s) for s in _ch_spans]
+    _trace_span_views = [_chspan_to_eval_playground_view(s) for s in _spans]
     _trace_memo: dict = {}
     _trace_evidence = read_trace_context_evidence(
         _t.id,
@@ -8922,15 +8434,8 @@ def _playground_session_context(
 ) -> dict | None:
     """The playground ``session_context`` for a session in ``org``, else None.
 
-    Resolve the session identity from CH (Slice D, DESIGN §5 /
-    PG_ORM_READ_MIGRATION), NOT PG ``TraceSession``: a net-new session (first
-    seen post-flip) has no PG row, and a straddler queried by its NEW
-    deterministic id would 404 the old ``.first()``. ``resolve_session_fields``
-    is remap-aware (straddler old|new id → ONE survivor) and returns
-    external_session_id / first_seen / project_id / bookmarked /
-    display_name. Absent → None (no error). The org scope is enforced by
-    validating the CH-derived project_id belongs to ``org``, so a net-new
-    session in another tenant cannot leak.
+    ``resolve_session_fields`` answers to every id of a migrated session and
+    reads only ``org``'s projects, so a session of another tenant is absent.
 
     ``project_id``, when the caller already verified the row's project,
     narrows the session read to that project; the org check still applies.
@@ -8941,8 +8446,7 @@ def _playground_session_context(
     """
     from tracer.models.project import Project
     from tracer.models.trace_session import TraceSession
-    from tracer.services.clickhouse.v2 import get_reader
-    from tracer.services.clickhouse.v2.trace_session_dict_reader import (
+    from tracer.services.trajectdb.trace_session_dict_reader import (
         resolve_session_fields,
     )
     from tracer.utils.eval import (
@@ -8958,11 +8462,11 @@ def _playground_session_context(
         if str(project_id) not in set(_ss_org_project_ids):
             return None
         _ss_fields = resolve_session_fields(
-            [session_id], project_id=str(project_id)
+            [session_id], project_id=str(project_id), include_canonical_id=True
         ).get(str(session_id))
     elif _ss_org_project_ids:
         _ss_fields = resolve_session_fields(
-            [session_id], project_ids=_ss_org_project_ids
+            [session_id], project_ids=_ss_org_project_ids, include_canonical_id=True
         ).get(str(session_id))
     else:
         _ss_fields = None
@@ -8976,16 +8480,11 @@ def _playground_session_context(
         resolved_out["project_id"] = str(_ss_project_id) if _ss_in_org else None
     if not (_ss_fields and _ss_in_org):
         return None
-    # The builder's span read expects the survivor id, not a remapped alias.
-    # Resolve only after the project check.
-    with get_reader() as reader:
-        _canonical_session_id = reader._resolve_session_ids_to_canonical(
-            [str(session_id)]
-        )[str(session_id)]
     import inspect
 
+    # The builder reads the spans of the surviving id.
     _session_vehicle = TraceSession(
-        id=_canonical_session_id,
+        id=_ss_fields["canonical_session_id"],
         project_id=_ss_project_id,
         name=(_ss_fields["display_name"] or _ss_fields["external_session_id"]),
         bookmarked=bool(_ss_fields["bookmarked"]),
@@ -9056,7 +8555,7 @@ def _playground_row_trace_and_session(
 ):
     """``(trace_id, session_id, project_id)`` of the evaluated span or trace.
 
-    All three are None when the row cannot be verified. Read from ClickHouse
+    All three are None when the row cannot be verified. Read from TrajectDB
     inside the caller's organization's projects. Ids in a client-sent
     ``span_context`` are only lookup keys: the span is read again (pinned to
     its project when that project is the caller's), and only the stored
@@ -9068,7 +8567,7 @@ def _playground_row_trace_and_session(
     the same lookup production eval tasks use.
     """
     from tracer.models.project import Project
-    from tracer.services.clickhouse.v2 import get_reader
+    from tracer.services.trajectdb.span_reader import get_reader
 
     unresolved = (None, None, None)
     lookup_span_id = span_id
@@ -9128,46 +8627,32 @@ def _playground_row_trace_and_session(
 
 
 def _additive_trace_usage_spans(spans: list[Any]) -> list[Any]:
-    """Return spans whose usage contributes to trace totals."""
-    from tracer.services.clickhouse.query_builders.trace_usage import (
-        repeated_usage_summary_ids,
+    """Return the spans of one trace whose usage contributes to its totals."""
+    from model_hub.utils.span_usage import usage_row
+    from tracer.services.trajectdb.span_reader import billable_spans
+
+    counted, _price_unknown = billable_spans(
+        [{**usage_row(vars(span)), "span": span} for span in spans]
     )
-
-    repeated_ids = repeated_usage_summary_ids([vars(s) for s in spans])
-    additive: list[Any] = []
-    for span in spans:
-        attrs = (
-            getattr(span, "span_attributes", None)
-            or getattr(span, "attrs_string", None)
-            or {}
-        )
-        if attrs.get("fi.usage.contribution") == "none":
-            continue
-        if span.observation_type != "llm" and span.id in repeated_ids:
-            continue
-        additive.append(span)
-    return additive
+    return [row["span"] for row in counted]
 
 
-def _chspan_to_eval_playground_view(ch_span):
+def _chspan_to_eval_playground_view(span):
     """Build a span-shaped namespace that `_build_span_context` can consume.
 
     `_build_span_context` was written against the Django ``ObservationSpan``
     model and reads ``span.span_attributes`` / ``span.resource_attributes``
-    as already-deserialized dicts plus a handful of scalar fields. CHSpan
-    stores the same payload across the typed Map columns + ``attributes_extra``
-    (merged in ``to_django_dict``) and ``resource_attrs`` (raw JSON string),
-    so this shim reassembles the fields under the names the template helper
-    expects. Keeping the helper unchanged avoids touching the voice-eval
-    enrichment branch on this refactor.
+    as already-deserialized dicts plus a handful of scalar fields. A stored
+    span keeps its attributes by type (merged in ``to_django_dict``) and
+    ``resource_attrs`` as JSON text.
     """
     from types import SimpleNamespace
 
-    from tracer.services.clickhouse.v2.span_reader import CHSpanReader
+    from tracer.services.trajectdb.span_reader import TrajectDbSpanReader
     from tracer.utils.skill_files_read import nonspan_attributes
 
-    d = CHSpanReader.to_django_dict(ch_span)
-    resource_attributes = nonspan_attributes(ch_span.resource_attrs)
+    d = TrajectDbSpanReader.to_django_dict(span)
+    resource_attributes = nonspan_attributes(span.resource_attrs)
     return SimpleNamespace(
         id=d["id"],
         trace_id=d["trace"],
@@ -9183,9 +8668,9 @@ def _chspan_to_eval_playground_view(ch_span):
         provider=d["provider"],
         # Pass the raw datetime objects (not the to_django_dict isoformat
         # string) so `_build_span_context`'s `str(span.start_time)` matches
-        # what the Django model emitted before this migration.
-        start_time=ch_span.start_time,
-        end_time=ch_span.end_time,
+        # what the Django model emits.
+        start_time=span.start_time,
+        end_time=span.end_time,
         latency_ms=d["latency_ms"],
         cost=d["cost"],
         prompt_tokens=d["prompt_tokens"],
@@ -9193,13 +8678,7 @@ def _chspan_to_eval_playground_view(ch_span):
         total_tokens=d["total_tokens"],
         metadata=d["metadata"] or {},
         tags=d["tags"] or [],
-        # A side whose full content could not be read holds a preview: the
-        # marker travels with it so the playground refuses it.
-        content_unavailable=d.get("content_unavailable") or [],
     )
-
-
-EVAL_PLAYGROUND_CONSUMER = "eval_playground"
 
 
 def _execute_playground_eval(
@@ -9292,10 +8771,6 @@ def _execute_playground_eval(
             "in AI Gateway > Providers or Settings > AI Providers.",
         )
         return gm.bad_request(msg)
-    except (TrajectoryContentUnavailable, TrajectoryHydrationUnavailable):
-        # Trace content the evaluator read could not be read in full:
-        # the global handler answers 503, never a retry-me 400.
-        raise
     except Exception as exc:  # noqa: BLE001 - playground run boundary; fixed reply, class only
         from agentic_eval.core.llm.provider_keys import ProviderKeyMissingError
 
@@ -9408,42 +8883,14 @@ class EvalPlayGroundAPIView(APIView):
                 ).exists():
                     return self._gm.bad_request("The selected project is unavailable.")
                 _pinned_project_id = str(_project_id)
-            # A span_context or trace_context the client built from a detail
-            # whose content was not all read carries the marker. As for a
-            # composite, only the sides the mapped values were read from
-            # (their paths in ``mapping_paths``) are refused (503), and
-            # without a path for every mapped value any marked side is. Any
-            # other marked side reaches the evaluator as the fixed marker,
-            # never as the preview. An evaluator that reads the contexts
-            # whole is checked again once its template is known.
-            _posted_paths = _mapped_paths(mapping, mapping_paths)
-            if span_context is not None:
-                span_context = _require_full_mapped_context(
-                    span_context, _posted_paths, consumer=EVAL_PLAYGROUND_CONSUMER
-                )
-            if trace_context is not None:
-                trace_context = _require_full_mapped_context(
-                    trace_context, _posted_paths, consumer=EVAL_PLAYGROUND_CONSUMER
-                )
             if span_context is None and _span_id:
                 try:
-                    # Codex consolidated review P1 (2026-05-26): the legacy ORM
-                    # path was unscoped, but the eval playground accepts a
-                    # caller-supplied span_id and renders its content into a
-                    # template — that's a cross-org read surface. We now
-                    # require org-scope verification via a Project lookup on
-                    # the span's project_id (CH spans store project_id as a
-                    # UUID string).
-                    #
-                    # CHSpan attribute names differ from the Django model in
-                    # two places that _build_span_context reads:
-                    # `span_attributes` (typed maps + attributes_extra merge →
-                    # use to_django_dict) and `resource_attributes` (CH stores
-                    # as JSON string in `resource_attrs`). The shim namespace
-                    # below maps both.
+                    # The playground takes a caller-supplied span_id and renders
+                    # its content into a template, so the span must be of one of
+                    # the organization's projects.
                     from tracer.models.project import Project
-                    from tracer.services.clickhouse.v2 import get_reader
                     from tracer.services.simulation_recordings import trace_row_metadata
+                    from tracer.services.trajectdb.span_reader import get_reader
 
                     # Pinned to the org's projects: the same span id can
                     # exist in another organization.
@@ -9475,8 +8922,7 @@ class EvalPlayGroundAPIView(APIView):
                         # with no URL at all, and a probe or read that fails
                         # hands no span context over.
                         _span_context = _build_span_context(
-                            _chspan_to_eval_playground_view(_s),
-                            consumer=EVAL_PLAYGROUND_CONSUMER,
+                            _chspan_to_eval_playground_view(_s)
                         )
                         _memo: dict = {}
                         with get_reader() as reader:
@@ -9497,10 +8943,6 @@ class EvalPlayGroundAPIView(APIView):
                                 _s.trace_id, _s.project_id
                             ),
                         )
-                except (TrajectoryContentUnavailable, TrajectoryHydrationUnavailable):
-                    # Never evaluated against a preview or without the span
-                    # it names: the request answers 503.
-                    raise
                 except Exception as _e:  # noqa: BLE001 - no span context then
                     logger.warning(
                         "playground_span_context_unavailable",
@@ -9508,32 +8950,11 @@ class EvalPlayGroundAPIView(APIView):
                     )
             if trace_context is None and _trace_id:
                 try:
-                    # Trace and voice rows send the ``mapping`` values the
-                    # browser resolved from the trace or voice detail, with
-                    # their paths in ``mapping_paths`` (spans.N.input, input,
-                    # ...). Only the span sides those paths read are refused
-                    # when they are only the stored preview (503), checked on
-                    # the spans the trace context is built from. The spans
-                    # are always read with their content, never through the
-                    # metadata-only read: the recording gate needs every
-                    # span's attributes and metadata, so items not readable
-                    # yet answer 503 here too.
-                    _paths = _mapped_paths(mapping, mapping_paths)
-                    _reads_content = _paths is None or any(
-                        _path_reads_a_side(path) for path in _paths.values()
-                    )
                     trace_context = _playground_trace_context(
                         _trace_id,
                         org,
                         project_id=_pinned_project_id,
-                        mapped_paths=_paths,
-                        check_mapped=_reads_content,
                     )
-                except (TrajectoryContentUnavailable, TrajectoryHydrationUnavailable):
-                    # A mapped value is never evaluated against a preview, nor
-                    # without the span content it was read from because its
-                    # items were not readable yet: the request answers 503.
-                    raise
                 except Exception as _e:  # noqa: BLE001 - no trace context then
                     logger.warning(
                         "playground_trace_context_unavailable",
@@ -9545,19 +8966,14 @@ class EvalPlayGroundAPIView(APIView):
             if session_context is None and _session_id:
                 _resolved_out: dict[str, Any] = {}
                 try:
-                    # CH-resolved, org-checked, recording-withholding applied;
-                    # see _playground_session_context.
+                    # Org-checked, recording-withholding applied; see
+                    # _playground_session_context.
                     session_context = _playground_session_context(
                         _session_id,
                         org,
                         project_id=_pinned_project_id,
                         resolved_out=_resolved_out,
                     )
-                except (TrajectoryContentUnavailable, TrajectoryHydrationUnavailable):
-                    # The evaluator asked for the session context: it never
-                    # runs without it because span content could not be read.
-                    # The request answers 503 (Retry-After when retryable).
-                    raise
                 except Exception as _e:  # noqa: BLE001 - no session context then
                     session_context = None
                     logger.warning(
@@ -9622,10 +9038,7 @@ class EvalPlayGroundAPIView(APIView):
             if _session_id and isinstance(mapping_paths, dict) and mapping_paths:
                 from tracer.models.project import Project
                 from tracer.models.trace_session import TraceSession
-                from tracer.services.clickhouse.v2.eval_loader import (
-                    SpanContentUnavailable,
-                )
-                from tracer.services.clickhouse.v2.trace_session_dict_reader import (
+                from tracer.services.trajectdb.trace_session_dict_reader import (
                     resolve_session_fields,
                 )
                 from tracer.utils.eval import (
@@ -9634,16 +9047,10 @@ class EvalPlayGroundAPIView(APIView):
                     session_mapping_limits,
                 )
 
-                # Resolve the session identity from CH (Slice D, DESIGN §5 /
-                # PG_ORM_READ_MIGRATION) and build an UNSAVED ``TraceSession``
-                # vehicle, NOT ``TraceSession.objects.first()`` — the same shape
-                # ``evaluate_trace_session_observe`` uses (Slice C). A net-new
-                # session has no PG row (old ``.first()`` → None → 400) and a
-                # straddler-by-new-id would 404; CH resolves all three states.
-                # ``project_id`` is set on the vehicle so the downstream
-                # ``_resolve_session_path`` (``traces`` branch) can re-derive the
-                # session's trace set from CH spans (the dead ``Trace.session`` FK
-                # is None post-flip). Absent → 400, preserving the old contract.
+                # The session is read from TrajectDB into an unsaved
+                # ``TraceSession``, the shape ``evaluate_trace_session_observe``
+                # uses. ``project_id`` is set on it because
+                # ``_resolve_session_path`` finds the session's traces by it.
                 # Same org check as the session_context branch above: a session
                 # whose project is outside ``org`` is treated as absent.
                 # Pinned to the org's projects, as the span_id branch is. An
@@ -9721,16 +9128,6 @@ class EvalPlayGroundAPIView(APIView):
                         error_type=type(ve).__name__,
                     )
                     return self._gm.bad_request("Session mapping could not be resolved")
-                except SpanContentUnavailable as exc:
-                    # A mapped span's full content is gone, and its preview is
-                    # never evaluated: the global handler answers the typed
-                    # 503, as for a span or trace row, not a 400.
-                    raise TrajectoryContentUnavailable(
-                        f"{EVAL_PLAYGROUND_CONSUMER}: full content unavailable "
-                        "for a mapped session span",
-                        span_ids=(exc.span_id,),
-                        surface=EVAL_PLAYGROUND_CONSUMER,
-                    ) from exc
                 except TraceSpansUnavailable as _unavailable:
                     logger.warning(
                         "playground_session_mapping_recordings_unavailable",
@@ -9804,15 +9201,6 @@ class EvalPlayGroundAPIView(APIView):
                         eval_template, resolved_version
                     )
 
-            # An agent or code eval reads the span, trace, session and call
-            # contexts whole, not only the mapped values: any marked side or
-            # column is refused (503), whatever the mapping reads.
-            _require_full_whole_read_contexts(
-                [eval_template],
-                (span_context, trace_context, session_context, call_context),
-                consumer=EVAL_PLAYGROUND_CONSUMER,
-            )
-
             from model_hub.utils.jev_templates import validate_jev_binding
 
             jev_error = validate_jev_binding(
@@ -9844,81 +9232,41 @@ class EvalPlayGroundAPIView(APIView):
             if is_tool_call_loop_eval(eval_template) and _trace_id:
                 from tracer.models.project import Project
                 from tracer.models.trace import Trace
-                from tracer.services.clickhouse.v2 import get_reader
-                from tracer.services.clickhouse.v2.eval_loader import (
+                from tracer.services.trajectdb.eval_loader import (
                     EvalTelemetryReadError,
-                    eval_read_source,
                     get_trace,
                 )
+                from tracer.services.trajectdb.span_reader import get_reader
 
-                # Observe preview uses the same authoritative store as the
-                # trace-task engine, including traces that have no PG row.
                 try:
-                    with eval_read_source("clickhouse"):
-                        active_project_ids = [
-                            str(p)
-                            for p in Project.objects.filter(
-                                organization=org
-                            ).values_list("id", flat=True)
-                        ]
-                        loop_project_id = _pinned_project_id or ""
-                        if not loop_project_id and active_project_ids:
-                            pg_pid = (
-                                Trace.objects.filter(
-                                    id=_trace_id,
-                                    project_id__in=active_project_ids,
-                                )
-                                .values_list("project_id", flat=True)
-                                .first()
-                            )
-                            if pg_pid:
-                                loop_project_id = str(pg_pid)
-                            else:
-                                with get_reader() as _loop_reader:
-                                    loop_project_id = (
-                                        _loop_reader.newest_trace_project(
-                                            str(_trace_id), active_project_ids
-                                        )
-                                        or ""
-                                    )
-                        if not loop_project_id:
-                            deleted_project_ids = [
-                                str(p)
-                                for p in Project.all_objects.filter(
-                                    organization=org, deleted=True
-                                ).values_list("id", flat=True)
-                            ]
-                            if deleted_project_ids:
-                                del_pg_pid = (
-                                    Trace.objects.filter(
-                                        id=_trace_id,
-                                        project_id__in=deleted_project_ids,
-                                    )
-                                    .values_list("project_id", flat=True)
-                                    .first()
-                                )
-                                if del_pg_pid:
-                                    loop_project_id = str(del_pg_pid)
-                                else:
-                                    with get_reader() as _loop_reader:
-                                        loop_project_id = (
-                                            _loop_reader.newest_trace_project(
-                                                str(_trace_id), deleted_project_ids
-                                            )
-                                            or ""
-                                        )
-                        loop_trace = get_trace(
-                            str(_trace_id), project_id=loop_project_id
+                    loop_project_id = _pinned_project_id
+                    if not loop_project_id:
+                        # A trace of a deleted project is looked up too: it is
+                        # refused by name below, not as unreadable telemetry.
+                        loop_projects = (
+                            Project.objects.filter(organization=org),
+                            Project.all_objects.filter(organization=org, deleted=True),
                         )
-                        if not Project.objects.filter(
-                            id=loop_trace.project_id, organization=org
-                        ).exists():
-                            return self._gm.bad_request(
-                                "The selected trace is unavailable."
-                            )
-                        mapping = trace_tool_call_input(
-                            loop_trace, eval_template, runtime_config
+                        with get_reader() as _loop_reader:
+                            for projects in loop_projects:
+                                loop_project_id = _loop_reader.newest_trace_project(
+                                    str(_trace_id),
+                                    [str(p) for p in projects.values_list("id", flat=True)],
+                                )
+                                if loop_project_id:
+                                    break
+                    loop_trace = get_trace(
+                        str(_trace_id), project_id=loop_project_id or ""
+                    )
+                    if not Project.objects.filter(
+                        id=loop_trace.project_id, organization=org
+                    ).exists():
+                        return self._gm.bad_request(
+                            "The selected trace is unavailable."
                         )
+                    mapping = trace_tool_call_input(
+                        loop_trace, eval_template, runtime_config
+                    )
                 except ValueError as exc:
                     return self._gm.bad_request(str(exc))
                 except (EvalTelemetryReadError, Trace.DoesNotExist):
@@ -9961,10 +9309,6 @@ class EvalPlayGroundAPIView(APIView):
                             need_session=_need_session,
                         )
                     )
-                except (TrajectoryContentUnavailable, TrajectoryHydrationUnavailable):
-                    # The row's span could not be read yet: 503, as for the
-                    # contexts it leads to.
-                    raise
                 except Exception as _e:  # noqa: BLE001 - read; context skipped
                     logger.warning(
                         "eval_playground_row_context_ids_failed",
@@ -9978,14 +9322,6 @@ class EvalPlayGroundAPIView(APIView):
                         trace_context = _playground_trace_context(
                             _row_trace_id, org, project_id=_row_project_id
                         )
-                    except (
-                        TrajectoryContentUnavailable,
-                        TrajectoryHydrationUnavailable,
-                    ):
-                        # The evaluator asked for the trace context: it never
-                        # runs without it because span content could not be
-                        # read. The request answers 503.
-                        raise
                     except Exception as _e:  # noqa: BLE001 - read; context skipped
                         logger.warning(
                             "eval_playground_derived_trace_context_failed",
@@ -9997,12 +9333,6 @@ class EvalPlayGroundAPIView(APIView):
                         session_context = _playground_session_context(
                             _row_session_id, org, project_id=_row_project_id
                         )
-                    except (
-                        TrajectoryContentUnavailable,
-                        TrajectoryHydrationUnavailable,
-                    ):
-                        # As for the trace context: 503, never run without it.
-                        raise
                     except Exception as _e:  # noqa: BLE001 - read; context skipped
                         logger.warning(
                             "eval_playground_derived_session_context_failed",
@@ -10014,16 +9344,6 @@ class EvalPlayGroundAPIView(APIView):
                     trace_built=_need_trace and trace_context is not None,
                     session_requested=_need_session,
                     session_built=_need_session and session_context is not None,
-                )
-                # A context derived here was not built when the contexts were
-                # checked above: an agent or code eval reads it whole too.
-                _require_full_whole_read_contexts(
-                    [eval_template],
-                    (
-                        trace_context if _need_trace else None,
-                        session_context if _need_session else None,
-                    ),
-                    consumer=EVAL_PLAYGROUND_CONSUMER,
                 )
 
             from model_hub.services.knowledge_base_scope import (
@@ -10124,10 +9444,6 @@ class EvalPlayGroundAPIView(APIView):
                 actor_user_id=str(request.user.pk),
             )
 
-        except (TrajectoryContentUnavailable, TrajectoryHydrationUnavailable):
-            # The global handler answers 503: never a preview evaluated as
-            # content, never a 400 that reads like a bad request.
-            raise
         except Exception as exc:  # noqa: BLE001 - request boundary; fixed reply, class only
             logger.error(
                 "eval_playground_request_failed",

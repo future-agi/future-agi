@@ -169,7 +169,7 @@ class TestEvaluateWithAgentClickHouseAndScope:
         )
         reader = _FakeCHReader([ch_span])
 
-        with patch("tracer.services.clickhouse.v2.get_reader", return_value=reader):
+        with patch("tracer.services.trajectdb.span_reader.get_reader", return_value=reader):
             assert _source_is_visible("span", "52f9f7958b644085", ctx_a) is True
             assert _source_is_visible("trace", "trace-ch-001", ctx_a) is True
             assert _source_is_visible("session", "sess-ch-001", ctx_a) is True
@@ -202,7 +202,7 @@ class TestEvaluateWithAgentClickHouseAndScope:
             output="pg-out-a",
         )
 
-        with patch("tracer.services.clickhouse.v2.get_reader", return_value=reader):
+        with patch("tracer.services.trajectdb.span_reader.get_reader", return_value=reader):
             # Owner reads ClickHouse-only span/trace/session
             span_summary = build_input_summary(
                 "span",
@@ -268,7 +268,7 @@ class TestEvaluateWithAgentClickHouseAndScope:
         )
 
         with (
-            patch("tracer.services.clickhouse.v2.get_reader", return_value=reader),
+            patch("tracer.services.trajectdb.span_reader.get_reader", return_value=reader),
             patch("ee.agenthub.eval_orchestrator.orchestrator.TuringClient"),
             patch("ee.agenthub.eval_orchestrator.orchestrator.LLM"),
         ):
@@ -336,7 +336,7 @@ class TestEvaluateWithAgentClickHouseAndScope:
         reader = _FakeCHReader([ch_span])
 
         with (
-            patch("tracer.services.clickhouse.v2.get_reader", return_value=reader),
+            patch("tracer.services.trajectdb.span_reader.get_reader", return_value=reader),
             patch("ee.agenthub.eval_orchestrator.orchestrator.TuringClient"),
             patch("ee.agenthub.eval_orchestrator.orchestrator.LLM"),
         ):

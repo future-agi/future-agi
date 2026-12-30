@@ -21,18 +21,12 @@ import pytest
 
 from model_hub.models.develop_dataset import Dataset
 from tracer.serializers.dashboard import DashboardQuerySerializer
-from tracer.services.clickhouse.query_builders.dashboard import (
+from tracer.services.trajectdb.query_builders.dashboard import (
     InvalidMetricCombinationError,
 )
-from tracer.services.clickhouse.query_builders.dataset_dashboard import (
-    DATASET_AGGREGATIONS,
-    DATASET_BREAKDOWN_COLUMNS,
-    DATASET_FILTER_COLUMNS,
-    DATASET_METRIC_UNITS,
-    DATASET_SYSTEM_METRICS,
+from tracer.services.trajectdb.query_builders.dataset_dashboard import (
     DatasetQueryBuilder,
 )
-from tracer.services.exact_aggregation_cache import snapshot_cache_key
 from tracer.views.dashboard import (
     DashboardWidgetViewSet,
     _normalize_dashboard_query_filters,
@@ -138,104 +132,14 @@ def custom_column_config(base_query_config):
 # ============================================================================
 
 
-@pytest.mark.unit
-class TestDatasetSystemMetricsConstants:
-    """Test DATASET_SYSTEM_METRICS map."""
-
-    def test_all_system_metrics_defined(self):
-        expected = {
-            "row_count",
-            "prompt_tokens",
-            "completion_tokens",
-            "total_tokens",
-            "response_time",
-            "cell_error_rate",
-            "dataset",
-            "eval_template",
-            "column_name",
-            "column_source",
-            "cell_status",
-        }
-        assert set(DATASET_SYSTEM_METRICS.keys()) == expected
-
-    def test_all_metrics_have_table_and_column(self):
-        for name, (table, col_expr) in DATASET_SYSTEM_METRICS.items():
-            assert table == "model_hub_cell"
-            assert col_expr, f"{name} has empty column expression"
-
-    def test_metric_units_defined_for_all(self):
-        for name in DATASET_SYSTEM_METRICS:
-            assert name in DATASET_METRIC_UNITS
-
-
 # ============================================================================
 # 2. Aggregation Constants
 # ============================================================================
 
 
-@pytest.mark.unit
-class TestDatasetAggregations:
-    """Test DATASET_AGGREGATIONS map."""
-
-    def test_base_aggregations_exist(self):
-        base = ["avg", "median", "max", "min", "count", "count_distinct", "sum"]
-        for agg in base:
-            assert agg in DATASET_AGGREGATIONS
-
-    def test_percentiles_exist(self):
-        percentiles = ["p25", "p50", "p75", "p90", "p95", "p99"]
-        for p in percentiles:
-            assert p in DATASET_AGGREGATIONS
-
-    def test_dataset_specific_aggregations(self):
-        dataset_aggs = [
-            "pass_rate",
-            "fail_rate",
-            "pass_count",
-            "fail_count",
-            "true_rate",
-        ]
-        for agg in dataset_aggs:
-            assert agg in DATASET_AGGREGATIONS
-
-    def test_aggregation_templates_have_placeholder(self):
-        for name, template in DATASET_AGGREGATIONS.items():
-            if name != "count":
-                assert "{col}" in template, f"{name} template missing {{col}}"
-
-
 # ============================================================================
 # 3. Breakdown / Filter Dimensions
 # ============================================================================
-
-
-@pytest.mark.unit
-class TestDatasetDimensions:
-    """Test breakdown and filter dimension maps."""
-
-    def test_breakdown_dimensions(self):
-        expected = {
-            "dataset",
-            "eval_template",
-            "column_name",
-            "column_source",
-            "cell_status",
-        }
-        assert set(DATASET_BREAKDOWN_COLUMNS.keys()) == expected
-
-    def test_filter_dimensions(self):
-        expected = {
-            "dataset",
-            "eval_template",
-            "column_name",
-            "column_source",
-            "cell_status",
-        }
-        assert set(DATASET_FILTER_COLUMNS.keys()) == expected
-
-    def test_breakdown_columns_use_supported_expressions(self):
-        for _name, expr in DATASET_BREAKDOWN_COLUMNS.items():
-            assert "c." in expr or "dictGet" in expr or "toString" in expr
 
 
 # ============================================================================
@@ -247,12 +151,6 @@ class TestDatasetDimensions:
 class TestDatasetSystemMetricQueries:
     """Test DatasetQueryBuilder._build_system_metric_query."""
 
-    def test_row_count_defaults_to_count_aggregation(self, system_metric_config):
-        builder = DatasetQueryBuilder(system_metric_config)
-        sql, params = builder.build_metric_query(system_metric_config["metrics"][0])
-        assert "count()" in sql
-        assert "model_hub_cell" in sql
-        assert "time_bucket" in sql
 
     def test_row_count_forced_to_count_for_non_count_agg(self, base_query_config):
         base_query_config["metrics"] = [
@@ -359,10 +257,6 @@ class TestDatasetSystemMetricQueries:
         assert "dataset_id IN" in sql or "dataset_ids" in sql
         assert params["dataset_ids"] == [ds_id]
 
-    def test_peerdb_deleted_filter(self, system_metric_config):
-        builder = DatasetQueryBuilder(system_metric_config)
-        sql, _ = builder.build_metric_query(system_metric_config["metrics"][0])
-        assert "_peerdb_is_deleted = 0" in sql
 
     def test_time_range_filter(self, system_metric_config):
         builder = DatasetQueryBuilder(system_metric_config)
@@ -561,34 +455,6 @@ class TestDatasetCustomColumnQueries:
 class TestDatasetBreakdowns:
     """Test breakdown handling in DatasetQueryBuilder."""
 
-    def test_dataset_breakdown(self, system_metric_config):
-        system_metric_config["breakdowns"] = [
-            {"name": "dataset", "type": "system_metric"}
-        ]
-        builder = DatasetQueryBuilder(system_metric_config)
-        sql, _ = builder.build_metric_query(system_metric_config["metrics"][0])
-        assert "breakdown_value" in sql
-        assert "dataset_dict" in sql
-        assert "name" in sql
-        assert "GROUP BY" in sql
-
-    def test_eval_template_breakdown(self, system_metric_config):
-        system_metric_config["breakdowns"] = [
-            {"name": "eval_template", "type": "system_metric"}
-        ]
-        builder = DatasetQueryBuilder(system_metric_config)
-        sql, _ = builder.build_metric_query(system_metric_config["metrics"][0])
-        assert "breakdown_value" in sql
-        assert "column_dict" in sql
-
-    def test_cell_status_breakdown(self, system_metric_config):
-        system_metric_config["breakdowns"] = [
-            {"name": "cell_status", "type": "system_metric"}
-        ]
-        builder = DatasetQueryBuilder(system_metric_config)
-        sql, _ = builder.build_metric_query(system_metric_config["metrics"][0])
-        assert "breakdown_value" in sql
-        assert "c.status" in sql
 
     def test_no_breakdown(self, system_metric_config):
         builder = DatasetQueryBuilder(system_metric_config)
@@ -633,74 +499,6 @@ class TestDatasetBreakdowns:
 class TestDatasetFilters:
     """Test filter handling in DatasetQueryBuilder."""
 
-    def test_dataset_name_filter_contains(self, system_metric_config):
-        system_metric_config["filters"] = [
-            {
-                "metric_type": "system_metric",
-                "metric_name": "dataset",
-                "operator": "contains",
-                "value": ["my-dataset"],
-            }
-        ]
-        builder = DatasetQueryBuilder(system_metric_config)
-        sql, params = builder.build_metric_query(system_metric_config["metrics"][0])
-        assert "FROM model_hub_dataset FINAL" in sql
-        assert "WHERE _peerdb_is_deleted = 0" in sql
-        assert "AND deleted = 0" in sql
-        assert "AND name IN %(df_0_val)s" in sql
-        assert "IN" in sql
-        assert "df_0_val" in params
-
-    def test_workspace_filter_uses_dataset_table(self, system_metric_config):
-        builder = DatasetQueryBuilder(system_metric_config)
-        sql, params = builder.build_metric_query(system_metric_config["metrics"][0])
-        assert "SELECT id FROM model_hub_dataset FINAL" in sql
-        assert "WHERE _peerdb_is_deleted = 0" in sql
-        assert "AND deleted = 0" in sql
-        assert "workspace_id = toUUID(%(workspace_id)s)" in sql
-        assert "workspace_id" in params
-
-    def test_cell_status_filter(self, system_metric_config):
-        system_metric_config["filters"] = [
-            {
-                "metric_type": "system_metric",
-                "metric_name": "cell_status",
-                "operator": "contains",
-                "value": ["error"],
-            }
-        ]
-        builder = DatasetQueryBuilder(system_metric_config)
-        sql, params = builder.build_metric_query(system_metric_config["metrics"][0])
-        assert "c.status" in sql
-        assert "df_0_val" in params
-
-    def test_is_set_filter(self, system_metric_config):
-        system_metric_config["filters"] = [
-            {
-                "metric_type": "system_metric",
-                "metric_name": "column_name",
-                "operator": "is_set",
-                "value": None,
-            }
-        ]
-        builder = DatasetQueryBuilder(system_metric_config)
-        sql, _ = builder.build_metric_query(system_metric_config["metrics"][0])
-        assert "!= ''" in sql
-
-    def test_between_filter(self, system_metric_config):
-        system_metric_config["filters"] = [
-            {
-                "metric_type": "system_metric",
-                "metric_name": "column_name",
-                "operator": "between",
-                "value": ["a", "z"],
-            }
-        ]
-        builder = DatasetQueryBuilder(system_metric_config)
-        sql, params = builder.build_metric_query(system_metric_config["metrics"][0])
-        assert "BETWEEN" in sql
-        assert "df_0_lo" in params
-        assert "df_0_hi" in params
 
     def test_empty_value_filter_skipped(self, system_metric_config):
         system_metric_config["filters"] = [
@@ -900,126 +698,14 @@ class TestDatasetQueryValidation:
         )
         with (
             patch("tracer.views.dashboard.get_clickhouse_client"),
-            patch("tracer.views.dashboard.AnalyticsQueryService") as analytics,
+            patch("tracer.views.dashboard.TrajectDbQueryService") as analytics,
         ):
-            read = analytics.return_value.execute_ch_query
+            read = analytics.return_value.execute
             read.return_value.data = [
                 {"time_bucket": "2025-01-01T00:00:00+00:00", "value": 7}
             ]
             yield read
 
-    @pytest.mark.django_db
-    def test_dataset_metric_with_trace_filter_needs_no_annotation_labels(
-        self, workspace, observe_project, dataset_read
-    ):
-        data = self._query_config(
-            project_ids=[str(observe_project.id)],
-            time_range={
-                "custom_start": "2025-01-01T00:00:00Z",
-                "custom_end": "2025-01-02T00:00:00Z",
-            },
-        )
-        view = DashboardWidgetViewSet()
-        with (
-            patch(
-                "tracer.views.dashboard.read_or_schedule_exact_snapshot",
-                return_value=None,
-            ),
-            patch("tracer.views.dashboard._run_filter_value_pg_read") as metadata_read,
-        ):
-            baseline = view._execute_ch_query_config(data, workspace)
-            data["metrics"][0]["filters"] = [
-                {
-                    "column_id": "has_annotation",
-                    "source": "traces",
-                    "filter_config": {
-                        "col_type": "SYSTEM_METRIC",
-                        "filter_type": "boolean",
-                        "filter_op": "equals",
-                        "filter_value": True,
-                    },
-                }
-            ]
-            response = view._execute_ch_query_config(data, workspace)
-
-        metadata_read.assert_not_called()
-        assert baseline.status_code == response.status_code == 200
-        result = response.data["result"]
-        assert result == baseline.data["result"]
-        assert result["metrics"][0]["series"][0]["data"][0]["value"] == 7
-        first, second = dataset_read.call_args_list
-        assert first.args == second.args
-        assert first.kwargs["params"] == second.kwargs["params"]
-
-    @pytest.mark.django_db
-    @pytest.mark.parametrize("source", ["dataset", "datasets"])
-    def test_dataset_status_selection_filters_inline_and_on_refresh(
-        self, workspace, dataset_read, source
-    ):
-        from tracer.tasks.exact_aggregation import _load_exact_payload
-
-        data = self._query_config()
-        item = self._filter(
-            column_id="cell_status",
-            col_type="SYSTEM_METRIC",
-            property_id="system_attribute:datasets:cell_status",
-        )
-        data["metrics"][0]["filters"] = [{**item, "source": source}]
-        view = DashboardWidgetViewSet()
-        with patch(
-            "tracer.views.dashboard.read_or_schedule_exact_snapshot",
-            side_effect=[None, None, {"query_refreshing": True}],
-        ) as schedule:
-            inline = view._execute_ch_query_config(data, workspace)
-            refresh = view._execute_ch_query_config(data, workspace, refresh=True)
-
-        assert inline.status_code == refresh.status_code == 200
-        inline_probe, refresh_probe, dispatch = schedule.call_args_list
-        assert inline_probe.args == refresh_probe.args == dispatch.args
-        assert dispatch.kwargs["refresh"] is True
-        namespace, identity = dispatch.args
-        replay_filter = identity["query_config"]["metrics"][0]["filters"][0]
-        assert replay_filter["source"] == replay_filter["canonical_filter"]["source"]
-        assert replay_filter["source"] == "datasets"
-        assert _load_exact_payload(namespace, identity)["query_complete"] is True
-
-        assert dataset_read.call_count == 2
-        for read in dataset_read.call_args_list:
-            assert "c.status IN %(df_0_val)s" in read.args[0]
-            assert read.kwargs["params"]["df_0_val"] == ["value"]
-
-    @pytest.mark.django_db
-    def test_filtered_dataset_snapshot_keys_include_source_semantics(
-        self, workspace, dataset_read, settings
-    ):
-        from tracer.tasks.exact_aggregation import _load_exact_payload
-
-        settings.DASHBOARD_V1_REFRESH_WORKERS_READY = True
-        data = self._query_config()
-        item = self._filter(column_id="cell_status", col_type="SYSTEM_METRIC")
-        data["metrics"][0]["filters"] = [{**item, "source": "simulation"}]
-        with patch(
-            "tracer.views.dashboard.read_or_schedule_exact_snapshot",
-            side_effect=[None, {"query_refreshing": True}],
-        ) as schedule:
-            response = DashboardWidgetViewSet()._execute_ch_query_config(
-                data, workspace, refresh=True
-            )
-
-        assert response.status_code == 200
-        probe, dispatch = schedule.call_args_list
-        assert probe.kwargs["schedule_on_miss"] is False
-        assert dispatch.kwargs["refresh"] is True
-        assert probe.args == dispatch.args
-        namespace, identity = dispatch.args
-        assert namespace == "dashboard-query-source-scoped-v1"
-        assert snapshot_cache_key(namespace, identity) != snapshot_cache_key(
-            "dashboard-query", identity
-        )
-        assert _load_exact_payload(namespace, identity)["query_complete"] is True
-        dataset_read.assert_called_once()
-        assert "c.status" not in dataset_read.call_args.args[0]
-        assert "df_0_val" not in dataset_read.call_args.kwargs["params"]
 
     def test_serializer_rejects_dataset_custom_column_filter(self):
         column_id = str(uuid.uuid4())

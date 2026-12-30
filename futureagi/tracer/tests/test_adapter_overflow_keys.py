@@ -3,13 +3,10 @@ fi-collector/pkg/adapter/adapter.go (TestSplit covers the same keys)."""
 
 from __future__ import annotations
 
-import json
-import uuid
-from datetime import UTC, datetime
 
 import pytest
 
-from tracer.services.clickhouse.v2.adapter import adapt, split_attributes
+from tracer.services.trajectdb.writers.adapter import split_attributes
 
 pytestmark = pytest.mark.unit
 
@@ -29,21 +26,3 @@ def test_split_keeps_the_prompt_template_version_typed():
         assert key not in strings
 
 
-def test_adapt_writes_the_prompt_template_version_to_attrs_string():
-    row = adapt(
-        {
-            "project_id": str(uuid.uuid4()),
-            "trace_id": str(uuid.uuid4()),
-            "id": "span-1",
-            "name": "llm",
-            "observation_type": "llm",
-            "start_time": datetime(2026, 12, 1, tzinfo=UTC),
-            "span_attributes": dict(ATTRS),
-        }
-    )
-    extra = json.loads(row.attributes_extra)
-    assert row.attrs_string["llm.prompt_template.version"] == "v2.4"
-    assert "llm.prompt_template.version" not in extra
-    for key in ("llm.prompt_template.template", "llm.prompt.0.role"):
-        assert extra[key] == ATTRS[key]
-        assert key not in row.attrs_string

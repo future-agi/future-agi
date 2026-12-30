@@ -32,7 +32,6 @@ from tracer.serializers.public_annotation_queues import (
     PublicQueueItemsAddRequestSerializer,
     PublicQueueItemsAddResponseSerializer,
 )
-from tracer.services.clickhouse.application_read_policy import application_read_context
 from tracer.services.public_query.annotation_queues import (
     OBJECT_TYPES,
     list_items,
@@ -40,7 +39,6 @@ from tracer.services.public_query.annotation_queues import (
     project_items,
     project_queue,
 )
-from tracer.services.public_query.service import _timeout_ms
 from tracer.views.public_query import (
     _LIST_ERRORS,
     PublicApiWriteScope,
@@ -218,22 +216,21 @@ class PublicQueueItemsView(_QueueView):
             for ref in refs
         ]
         try:
-            with application_read_context(execution_cap_ms=_timeout_ms()):
-                # Raise mode: a failed ClickHouse read must not read as absent.
-                resolved = cast(Any, app_queues).resolve_source_objects_bulk(
-                    items_data,
-                    project_id=str(project.pk),
-                    organization=request.organization,
-                    workspace=getattr(request, "workspace", None),
-                    raise_on_error=True,
-                )
-                response = cast(Any, viewset)._add_items_enumerated(
-                    request,
-                    queue,
-                    items_data,
-                    project_id=str(project.pk),
-                    resolved=resolved,
-                )
+            # Raise mode: a failed read must not read as absent.
+            resolved = cast(Any, app_queues).resolve_source_objects_bulk(
+                items_data,
+                project_id=str(project.pk),
+                organization=request.organization,
+                workspace=getattr(request, "workspace", None),
+                raise_on_error=True,
+            )
+            response = cast(Any, viewset)._add_items_enumerated(
+                request,
+                queue,
+                items_data,
+                project_id=str(project.pk),
+                resolved=resolved,
+            )
         except Exception as exc:  # noqa: BLE001 - mapped to a fixed 503
             return self._unavailable("public_queue_add_failed", exc)
         # The app answers 400 with the same result when nothing was added.
@@ -361,17 +358,14 @@ class PublicQueueItemCompleteView(_QueueView):
         if item is None:
             return self._not_found("Item")
         try:
-            with application_read_context(execution_cap_ms=_timeout_ms()):
-                # The app's checks and saved state, without the next item
-                # the app's screen moves on to.
-                item_viewset = cast(Any, QueueItemViewSet())
-                complete_item_state = getattr(
-                    item_viewset, "_complete_item_state", None
-                )
-                if complete_item_state is not None:
-                    denied = complete_item_state(request, item)
-                else:
-                    denied = _fallback_complete_item_state(item_viewset, request, item)
+            # The app's checks and saved state, without the next item the app's
+            # screen moves on to.
+            item_viewset = cast(Any, QueueItemViewSet())
+            complete_item_state = getattr(item_viewset, "_complete_item_state", None)
+            if complete_item_state is not None:
+                denied = complete_item_state(request, item)
+            else:
+                denied = _fallback_complete_item_state(item_viewset, request, item)
         except Exception as exc:  # noqa: BLE001 - mapped to a fixed 503
             return self._unavailable("public_queue_complete_failed", exc)
         if denied is not None:

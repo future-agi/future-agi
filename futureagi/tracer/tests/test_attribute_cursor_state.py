@@ -11,8 +11,8 @@ from threading import Barrier
 import pytest
 from django.core.cache import cache
 
-from tracer.services.clickhouse import attribute_cursor_state as cursor_state
-from tracer.services.clickhouse.attribute_cursor_state import (
+from tracer.services.read_deadlines import attribute_cursor_state as cursor_state
+from tracer.services.read_deadlines.attribute_cursor_state import (
     ATTRIBUTE_CURSOR_STATE_MAX_DIGESTS,
     AttributeCursorSeenState,
     AttributeCursorStateError,

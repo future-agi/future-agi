@@ -243,19 +243,19 @@ def validate_resources(res):
         "resources.postgres.active_plus_idle_in_tx_peak",
         _key("resources.postgres", pg, "active_plus_idle_in_tx_peak"),
     )
-    ch = _object("resources.clickhouse", _key("resources", res, "clickhouse"))
+    tdb = _object("resources.trajectdb", _key("resources", res, "trajectdb"))
     _number(
-        "resources.clickhouse.memory_peak_bytes",
-        _key("resources.clickhouse", ch, "memory_peak_bytes"),
+        "resources.trajectdb.memory_peak_bytes",
+        _key("resources.trajectdb", tdb, "memory_peak_bytes"),
     )
     _number(
-        "resources.clickhouse.memory_limit_bytes",
-        _key("resources.clickhouse", ch, "memory_limit_bytes"),
+        "resources.trajectdb.memory_limit_bytes",
+        _key("resources.trajectdb", tdb, "memory_limit_bytes"),
         minimum=1,
     )
     _integer(
-        "resources.clickhouse.pool_wait_timeouts",
-        _key("resources.clickhouse", ch, "pool_wait_timeouts"),
+        "resources.trajectdb.pool_wait_timeouts",
+        _key("resources.trajectdb", tdb, "pool_wait_timeouts"),
     )
     cores = _object("resources.stack_cores", _key("resources", res, "stack_cores"))
     _number(

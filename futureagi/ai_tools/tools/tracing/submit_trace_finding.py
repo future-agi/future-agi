@@ -112,8 +112,8 @@ class SubmitTraceFindingTool(BaseTool):
             )
 
         # Verify trace access. Check PG Trace first for legacy traces; for
-        # collector traces (stored only in ClickHouse), resolve the authorized
-        # project from ClickHouse within the caller's project scope.
+        # collector traces (stored only in TrajectDB), resolve the authorized
+        # project from TrajectDB within the caller's project scope.
         from tracer.models.project import Project
 
         pg_trace = None

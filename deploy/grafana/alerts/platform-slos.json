@@ -17,7 +17,7 @@
       },
       "annotations": {
         "summary": "Trace collector lost {{ $values.B.Value }} span rows in the last 5m on {{ $labels.instance }}",
-        "description": "fi_collector_writer_rows_lost_total or fi_collector_writer_dead_letter_write_failures_total increased over 5m. Spans were neither confirmed in ClickHouse nor durably written to the dead-letter file. Check ClickHouse health, collector PVC disk space, and collector logs."
+        "description": "fi_collector_writer_rows_lost_total or fi_collector_writer_dead_letter_write_failures_total increased over 5m. Spans were neither confirmed in TrajectDB nor durably written to the dead-letter file. Check TrajectDB health, collector PVC disk space, and collector logs."
       },
       "data": [
         {

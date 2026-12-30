@@ -26,6 +26,7 @@ from deploy.tests.test_update_compatibility import bind_proof, restore_release
 from deploy.tests.test_update_runner_state import registration
 from deploy.tests.test_update_scheduler_install import Manager
 from deploy.tests.test_update_trust import raw_settings
+from deploy.update import contracts
 from deploy.update import enrollment as en
 from deploy.update import scheduler_install as si
 from deploy.update.automatic import BackupConfiguration
@@ -35,7 +36,7 @@ from deploy.update.discovery import DiscoveredRelease, DiscoveryResult
 from deploy.update.envfile import read_env
 from deploy.update.host_facts import PATH_WRITABLE
 from deploy.update.manifest import canonical_json, manifest_hash
-from deploy.update.orchestrator import GuardRefused
+from deploy.update.orchestrator import GuardRefused, ManualByDesign
 from deploy.update.receipt import StateDir
 from deploy.update.runner_state import RunnerStateStore, StoreError
 from deploy.update.standalone_backup import BackupBinding, BackupPolicy
@@ -68,7 +69,8 @@ class InstallationFixture:
         return services
 
     def containers(self):
-        rows = [{'id': 'a' * 64, 'service': 'app', 'status': 'running', 'image_id': 'sha256:' + 'd' * 64}]
+        rows = [{'id': 'a' * 64, 'service': 'app', 'status': 'running', 'image_id': 'sha256:' + 'd' * 64},
+                {'id': 'c' * 64, 'service': self.f.store_service, 'status': 'running', 'image_id': 'sha256:' + 'f' * 64}]
         if getattr(self.f, 'include_code_executor', False):
             rows.append({'id': 'b' * 64, 'service': 'code-executor', 'status': 'running',
                          'image_id': 'sha256:' + 'e' * 64})
@@ -260,7 +262,8 @@ class EnrollmentTests(unittest.TestCase):
         self.tags = []
         self.source_build = False
         self.restart_policy = 'unless-stopped'
-        self.model = {'services': {name: {'restart': 'unless-stopped'} for name in ('app', 'postgres', 'clickhouse')}}
+        self.store_service = 'trajectdb'
+        self.model = {'services': {name: {'restart': 'unless-stopped'} for name in contracts.STANDALONE_SERVICES}}
         self.options = SimpleNamespace(mode='apply', yes=True, public_key=str(self.keys / 'cosign.pub'),
             backup_destination=str(self.base / 'backups'), scheduler='cron', cron_service='cron', window='always')
         self.options_policy = en.configuration(self.store, self.options, 'dedicated-context')[0].policy
@@ -363,6 +366,21 @@ class EnrollmentTests(unittest.TestCase):
             self.assertEqual(self.tags, [])
         del self.model['services']['code-executor']
         en.qualify_restart_policies(InstallationFixture(self))
+
+    def test_an_install_whose_data_is_in_clickhouse_is_manual_by_design(self):
+        # Refused before anything is read from the network, tagged or written, with the crossing's own name.
+        self.store_service = 'clickhouse'
+        with self.assertRaises(ManualByDesign) as caught:
+            self.setup()
+        self.assertEqual(caught.exception.reason_code, ReasonCode.UNSUPPORTED_INSTALLATION)
+        self.assertEqual(caught.exception.crossing, 'trajectdb_crossing')
+        self.assertEqual(self.tags, [])
+        self.assertEqual((self.root / '.env').read_bytes(), self.env_bytes)
+        from deploy.update.__main__ import setup_refusal_lines
+        text = '\n'.join(setup_refusal_lines('unsupported_installation', prerequisite=caught.exception.prerequisite))
+        self.assertIn('futureagi-migrate-to-trajectdb preflight', text)
+        self.assertIn('docs/MIGRATION_TRAJECTDB.md', text)
+        self.assertNotIn(str(self.root), text)
 
     def test_default_four_service_standalone_with_code_executor_enrolls_and_pins_both(self):
         from deploy.update.compatibility import topology_profile

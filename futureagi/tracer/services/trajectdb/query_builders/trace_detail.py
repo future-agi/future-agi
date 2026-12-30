@@ -42,7 +42,7 @@ class TraceDetailQueryBuilder(BaseQueryBuilder):
     def build(self) -> tuple[str, dict[str, Any]]:
         if not self.trace_id: raise ValueError("trace_id is required")
         self.params["trace_id"] = self.trace_id
-        return f"SELECT project_id, trace_id, span_id AS id, parent_span_id, name, kind, observation_type, status, start_ns, end_ns, duration_ms, cost_usd, cost_unknown, input_tokens, output_tokens, total_tokens, user_id, session_id, trace_session_id, input_text, output_text, input, output, attributes, attributes_extra, tags FROM {self.TABLE} AS s WHERE {self.project_predicate('s')} AND s.trace_id = {{trace_id:String}} AND ifNull(s.is_deleted, 0) = 0 ORDER BY s.start_ns, s.span_id", dict(self.params)
+        return f"SELECT project_id, trace_id, span_id AS id, parent_span_id, name, kind, observation_type, status, start_ns, end_ns, duration_ms, cost_usd, cost_unknown, input_tokens, output_tokens, total_tokens, user_id, session_id, trace_session_id, input_text, output_text, input, output, attributes, attributes_extra, tags FROM {self.TABLE} WHERE {self.project_where()} AND trace_id = {{trace_id:String}} ORDER BY start_ns, span_id", dict(self.params)
 
 
 TraceDetailHandler = TraceDetailQueryBuilder

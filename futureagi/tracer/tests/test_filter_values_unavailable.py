@@ -12,7 +12,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 from tfc.utils.error_codes import get_error_message
-from tracer.services.clickhouse.read_budget import ReadDeadlineExceeded
+from tracer.services.read_deadlines import ReadDeadlineExceeded
 from tracer.tests.test_filter_value_http_deadline import _ProjectScopeStub
 from tracer.views import dashboard as dashboard_view
 
@@ -76,7 +76,7 @@ def test_picker_deadline_answers_the_registered_message(monkeypatch):
         "cursor_scope_for_request",
         lambda *_args, **_kwargs: {"principal": "unit"},
     )
-    monkeypatch.setattr(dashboard_view, "V2AnalyticsQueryService", lambda: object())
+    monkeypatch.setattr(dashboard_view, "TrajectDbQueryService", lambda: object())
     request = SimpleNamespace(
         validated_query_data={
             "metric_name": "ended_reason",

@@ -27,7 +27,7 @@ from model_hub.models.custom_models import CustomAIModel
 from tracer.models.observation_span import ObservationSpan
 from tracer.models.project import Project
 from tracer.models.trace import Trace
-from tracer.services.clickhouse.v2.deterministic_id import deterministic_end_user_id
+from tracer.services.trajectdb.deterministic_id import deterministic_end_user_id
 from tracer.tests.id_tokens import (
     TEST_ID_TOKEN_SECRET,
     assert_collision_logged,

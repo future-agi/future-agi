@@ -20,7 +20,7 @@ from accounts.tests.legacy_org_helpers import (
 from model_hub.models.ai_model import AIModel
 from tfc.middleware.workspace_context import clear_workspace_context
 from tracer.models.project import Project
-from tracer.services.clickhouse.v2.trace_detail_reads import TraceDetailRead
+from tracer.services.trajectdb.trace_detail_reads import TraceDetailRead
 from tracer.services.observability_providers import ObservabilityService
 from tracer.views import trace as trace_view
 from tracer.views.trace import TraceView, UsersView
@@ -157,7 +157,7 @@ class TestTracerHelpersRequireRequestOrganization:
             side_effect=AssertionError("must not query without request organization")
         )
         monkeypatch.setattr(trace_view, "_project_queryset_for_request", forbidden)
-        monkeypatch.setattr(trace_view, "V2AnalyticsQueryService", forbidden)
+        monkeypatch.setattr(trace_view, "TraceViewQueryService", forbidden)
 
         response = TraceView.list_traces_of_session.__wrapped__(TraceView(), request)
 
@@ -165,7 +165,7 @@ class TestTracerHelpersRequireRequestOrganization:
         assert response.data["code"] == "server_error"
         forbidden.assert_not_called()
 
-    def test_voice_call_detail_clickhouse_raises_without_request_org(self, monkeypatch):
+    def test_voice_call_detail_raises_without_request_org(self, monkeypatch):
         org_a = SimpleNamespace(id="org-a")
         project_id = str(uuid.uuid4())
         trace_id = str(uuid.uuid4())
@@ -190,7 +190,7 @@ class TestTracerHelpersRequireRequestOrganization:
         )
 
         with pytest.raises(ValueError, match="request organization is required"):
-            TraceView()._voice_call_detail_clickhouse(
+            TraceView()._voice_call_detail(
                 request,
                 trace_id,
                 _voice_detail(project_id, trace_id),
@@ -241,9 +241,9 @@ class TestTracerHttpEndpointsFollowRequestOrganization:
             )
 
         monkeypatch.setattr(
-            TraceView, "_list_traces_of_session_clickhouse", fake_clickhouse_list
+            TraceView, "_list_traces_of_session", fake_clickhouse_list
         )
-        monkeypatch.setattr(trace_view, "V2AnalyticsQueryService", MagicMock)
+        monkeypatch.setattr(trace_view, "TraceViewQueryService", MagicMock)
 
         client = signed_in(user, org_b, ws_b)
         ok_response = client.get(LIST_TRACES_URL, {"project_id": str(project_b.id)})
@@ -272,7 +272,7 @@ class TestTracerHttpEndpointsFollowRequestOrganization:
             return {}
 
         monkeypatch.setattr(
-            "tracer.views.trace.V2AnalyticsQueryService", lambda: object()
+            "tracer.views.trace.TraceViewQueryService", lambda: object()
         )
         monkeypatch.setattr(
             "tracer.views.trace.read_trace_detail",

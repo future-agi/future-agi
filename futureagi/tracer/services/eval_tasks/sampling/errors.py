@@ -1,7 +1,7 @@
 """Typed, sanitized sampling failures.
 
 Deterministic contract failures subclass ``EvalTaskSelectionRejected`` so the
-task activity fails fast with the message below instead of retrying a query
+task activity fails fast with the message below instead of retrying a read
 that cannot succeed. Transient read pressure and concurrent writers subclass
 ``EvalTaskReadBudgetExceeded`` so the bounded retry/deferral policy applies.
 No message carries SQL, parameters or attribute values.
@@ -9,21 +9,14 @@ No message carries SQL, parameters or attribute values.
 
 from __future__ import annotations
 
-import re
-
 from tracer.selectors.eval_tasks.row_resolver import (
     EvalTaskReadBudgetExceeded,
     EvalTaskSelectionRejected,
 )
+from tracer.services.trajectdb.errors import is_read_budget_error
 
-OVERSIZED_UNIT_MARKER = "EVAL_SAMPLING_OVERSIZED_UNIT"
-OVERSIZED_GROUP_MARKER = "EVAL_SAMPLING_OVERSIZED_GROUP_"
 MAX_UNIT_ID_BYTES = 2048
 MAX_GROUP_VALUE_BYTES = 1024
-# ClickHouse error codes: TOO_MANY_ROWS, TOO_MANY_BYTES, TOO_MANY_ROWS_OR_BYTES.
-READ_CEILING_CODES = frozenset({158, 307, 396})
-# TIMEOUT_EXCEEDED, TOO_SLOW, MEMORY_LIMIT_EXCEEDED.
-READ_PRESSURE_CODES = frozenset({159, 160, 241})
 
 
 class SamplingFilterRejected(EvalTaskSelectionRejected):
@@ -34,12 +27,8 @@ class SamplingValueTooLarge(EvalTaskSelectionRejected):
     """A unit identity or group-by value exceeds its documented byte bound."""
 
 
-class SamplingStatementTooLarge(EvalTaskSelectionRejected):
-    """The compiled sampling statement exceeds its compiler budget."""
-
-
 class SamplingReadCeilingExceeded(EvalTaskSelectionRejected):
-    """A sampling read would exceed its configured row/byte ceiling."""
+    """A sampling read would exceed its configured row ceiling."""
 
 
 class SamplingProofBoundExceeded(SamplingReadCeilingExceeded):
@@ -58,36 +47,24 @@ class SamplingLeaseLost(EvalTaskReadBudgetExceeded):
     """This reconcile's lease or task revision changed; nothing more is written."""
 
 
-# The server message starts with the thrown marker, then echoes the failing
-# expression, which can quote the *other* bound checks' markers too. Only the
-# leftmost marker is the one that was actually thrown.
-_MARKER = re.compile(
-    re.escape(OVERSIZED_UNIT_MARKER)
-    + "|"
-    + re.escape(OVERSIZED_GROUP_MARKER)
-    + r"(\d+)"
-)
+def oversized_unit_message(policy: dict) -> str:
+    """Name the bound a value broke, using only the policy's own keys. Values are
+    never truncated, hashed or silently dropped from the population."""
+
+    unit = policy.get("sampling_unit", "sampling")
+    detail = ""
+    if unit == "attribute":
+        key = (policy.get("unit_attribute") or {}).get("key", "")
+        detail = f" (contact attribute {key!r})"
+    return (
+        f"One {unit} sampling unit ID{detail} exceeds {MAX_UNIT_ID_BYTES} "
+        "bytes in this window. Exclude those rows with a task filter or "
+        "choose another sampling unit."
+    )
 
 
-def oversized_message(policy: dict | None, text: str) -> str | None:
-    """Name the bound a query rejected, using only the policy's own keys."""
-
-    match = _MARKER.search(text)
-    if match is None:
-        return None
-    if match.group(1) is None:
-        unit = (policy or {}).get("sampling_unit", "sampling")
-        detail = ""
-        if unit == "attribute":
-            key = ((policy or {}).get("unit_attribute") or {}).get("key", "")
-            detail = f" (contact attribute {key!r})"
-        return (
-            f"One {unit} sampling unit ID{detail} exceeds {MAX_UNIT_ID_BYTES} "
-            "bytes in this window. Exclude those rows with a task filter or "
-            "choose another sampling unit."
-        )
-    index = int(match.group(1))
-    groups = (policy or {}).get("group_by") or []
+def oversized_group_message(policy: dict, index: int) -> str:
+    groups = policy.get("group_by") or []
     key = groups[index]["key"] if index < len(groups) else f"#{index + 1}"
     return (
         f"Group-by attribute {key!r} has a value longer than "
@@ -96,30 +73,26 @@ def oversized_message(policy: dict | None, text: str) -> str | None:
     )
 
 
-def classify_read_error(
-    exc: BaseException, *, policy: dict | None = None, proof: bool = False
-) -> Exception | None:
-    """Map a driver failure to a typed sampling error, or ``None`` to re-raise."""
+def ceiling_exceeded(*, proof: bool) -> SamplingReadCeilingExceeded:
+    if proof:
+        return SamplingProofBoundExceeded(
+            "The live first-admission proof for new contacts exceeds its read "
+            "ceiling. Start a new live policy with a later start or narrow the "
+            "task filters; no partial decision was saved."
+        )
+    return SamplingReadCeilingExceeded(
+        "This sampling read exceeds its row ceiling. Narrow the window, "
+        "task filters or group-by attributes."
+    )
+
+
+def read_pressure(exc: BaseException) -> SamplingReadPressure | None:
+    """The typed error of a read that ran out of time or of the server's limits,
+    or ``None`` to raise ``exc`` itself."""
 
     if isinstance(exc, EvalTaskReadBudgetExceeded):
         return None
-    text = str(exc)
-    message = oversized_message(policy, text)
-    if message is not None:
-        return SamplingValueTooLarge(message)
-    code = getattr(exc, "code", None)
-    if code in READ_CEILING_CODES:
-        if proof:
-            return SamplingProofBoundExceeded(
-                "The live first-admission proof for new contacts exceeds its read "
-                "ceiling. Start a new live policy with a later start or narrow the "
-                "task filters; no partial decision was saved."
-            )
-        return SamplingReadCeilingExceeded(
-            "This sampling read exceeds its row/byte ceiling. Narrow the window, "
-            "task filters or group-by attributes."
-        )
-    if code in READ_PRESSURE_CODES or isinstance(exc, TimeoutError):
+    if isinstance(exc, TimeoutError) or is_read_budget_error(exc):
         return SamplingReadPressure(
             "The sampling read exceeded its time or memory budget. Retry later or "
             "narrow the window."

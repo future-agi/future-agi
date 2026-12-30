@@ -5040,7 +5040,7 @@ function ValuePicker({
         : matchValue.toLowerCase() === customSearchValue.toLowerCase(),
     ),
   );
-  // Native session filters bind against ClickHouse UUID columns; never offer
+  // Native session filters match the session's UUID in TrajectDB; never offer
   // `+ Specify` for display labels or while suggestions are still loading.
   const isSessionUuidField =
     metricType === "system_metric" &&

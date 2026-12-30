@@ -62,7 +62,7 @@ test(
         'see drafting finish, open the review and add both drafts to the suite',
       ],
       backendChecks: [
-        'both seeded sessions are stored for the minted project in ClickHouse trace_sessions (FINAL)',
+        'both seeded sessions are stored for the minted project in TrajectDB curated_trace_sessions',
         'the Actions menu is exactly "Create environment test", first, then "Add to annotation queue": no Replay for an environment-only org',
         "the hand-off lands on the linked environment's Scenarios tab with the drawer on From production, and the picker shows exactly the two seeded sessions, both picked",
         'simulate_evidence_import has one row for the actor org, the seeded environment and the minted project, goal reproduce, with two cases whose source ids are the seeded sessions; its import re-reads Observe with the minted ask and the minted email redacted',
@@ -112,8 +112,8 @@ test(
     // Check 1: both sessions stored.
     let stored: { trace_session_id: string; external_session_id: string }[] = [];
     await expect.poll(async () => {
-      stored = await probe.ch<{ trace_session_id: string; external_session_id: string }>(
-        'SELECT toString(trace_session_id) AS trace_session_id, external_session_id FROM trace_sessions FINAL WHERE project_id={p:UUID} AND is_deleted=0',
+      stored = await probe.tdb<{ trace_session_id: string; external_session_id: string }>(
+        'SELECT trace_session_id, external_session_id FROM curated_trace_sessions FINAL WHERE project_id={p:UUID} AND is_deleted=0',
         { p: projectId });
       return stored.map((s) => s.external_session_id).sort();
     }, POLL.SPAN_VISIBLE).toEqual([...sessions].sort());

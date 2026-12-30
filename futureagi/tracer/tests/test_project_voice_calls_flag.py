@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from types import SimpleNamespace
+from datetime import UTC, datetime, timedelta
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -12,7 +12,7 @@ from model_hub.models.ai_model import AIModel
 from tracer.models.attachment import AttachmentScope
 from tracer.models.project import Project, ProjectSourceChoices
 from tracer.serializers.project import ProjectDetailResponseSerializer
-from tracer.services.clickhouse.read_budget import ReadDeadline
+from tracer.services.read_deadlines import ReadDeadline
 from tracer.views.trace import _has_recent_voice_only_roots
 
 pytestmark = pytest.mark.django_db
@@ -131,12 +131,12 @@ def test_retrieve_mixed_text_and_voice_project_keeps_observe_mode(
         "Mixed Text And Voice Project",
         source=ProjectSourceChoices.PROTOTYPE.value,
     )
-    mock_ch = MagicMock()
     # Non-conversation recent root exists -> short-circuit to False on query 1.
-    mock_ch.execute_ch_query.return_value = SimpleNamespace(data=[{"present": 1}])
+    service = MagicMock()
+    service.has_root_span.return_value = True
     with (
         patch("tracer.views.project._project_has_traces", return_value=True),
-        patch("tracer.views.trace.V2AnalyticsQueryService", return_value=mock_ch),
+        patch("tracer.views.trace.TraceViewQueryService", return_value=service),
     ):
         response = auth_client.get(
             f"/tracer/project/{project.id}/",
@@ -145,49 +145,41 @@ def test_retrieve_mixed_text_and_voice_project_keeps_observe_mode(
 
     assert response.status_code == status.HTTP_200_OK
     assert response.json()["result"]["has_voice_calls"] is False
-    assert mock_ch.execute_ch_query.call_count == 1
-    query = mock_ch.execute_ch_query.call_args[0][0]
-    assert "INTERVAL 30 DAY" in query
-    assert "observation_type != 'conversation'" in query
+    _assert_recent_root_reads(service, [False])
 
 
-def test_has_recent_voice_only_roots_distinguishes_voice_only_mixed_and_stale():
-    deadline = ReadDeadline.start(2_000)
+def _assert_recent_root_reads(service, conversation):
+    """One read per value of ``conversation``, each over the last 30 days."""
+    reads = service.has_root_span.call_args_list
+    assert [read.kwargs["conversation"] for read in reads] == conversation
+    for read in reads:
+        age = datetime.now(UTC) - read.kwargs["since"]
+        assert timedelta(days=30) <= age < timedelta(days=30, minutes=5)
 
-    # Pure recent voice project: no non-conversation roots, >=1 conversation root.
-    mock_voice = MagicMock()
-    mock_voice.execute_ch_query.side_effect = [
-        SimpleNamespace(data=[]),
-        SimpleNamespace(data=[{"present": 1}]),
-    ]
-    with patch("tracer.views.trace.V2AnalyticsQueryService", return_value=mock_voice):
-        assert (
-            _has_recent_voice_only_roots("proj-voice", read_deadline=deadline) is True
+
+@pytest.mark.parametrize(
+    ("answers", "voice_only", "reads"),
+    [
+        # Pure recent voice project: only conversation roots.
+        ([False, True], True, [False, True]),
+        # Mixed project: a recent other root short-circuits immediately.
+        ([True], False, [False]),
+        # Stale-only voice project (no roots within the window).
+        ([False, False], False, [False, True]),
+    ],
+    ids=["voice-only", "mixed", "stale"],
+)
+def test_has_recent_voice_only_roots_distinguishes_voice_only_mixed_and_stale(
+    answers, voice_only, reads
+):
+    service = MagicMock()
+    service.has_root_span.side_effect = answers
+    with patch("tracer.views.trace.TraceViewQueryService", return_value=service):
+        found = _has_recent_voice_only_roots(
+            "proj", read_deadline=ReadDeadline.start(2_000)
         )
-    assert mock_voice.execute_ch_query.call_count == 2
-    assert "INTERVAL 30 DAY" in mock_voice.execute_ch_query.call_args_list[0][0][0]
-    assert "INTERVAL 30 DAY" in mock_voice.execute_ch_query.call_args_list[1][0][0]
-
-    # Mixed project: recent non-conversation root short-circuits immediately.
-    mock_mixed = MagicMock()
-    mock_mixed.execute_ch_query.return_value = SimpleNamespace(data=[{"present": 1}])
-    with patch("tracer.views.trace.V2AnalyticsQueryService", return_value=mock_mixed):
-        assert (
-            _has_recent_voice_only_roots("proj-mixed", read_deadline=deadline) is False
-        )
-    assert mock_mixed.execute_ch_query.call_count == 1
-
-    # Stale-only voice project (no roots within 30-day window): False.
-    mock_stale = MagicMock()
-    mock_stale.execute_ch_query.side_effect = [
-        SimpleNamespace(data=[]),
-        SimpleNamespace(data=[]),
-    ]
-    with patch("tracer.views.trace.V2AnalyticsQueryService", return_value=mock_stale):
-        assert (
-            _has_recent_voice_only_roots("proj-stale", read_deadline=deadline) is False
-        )
-    assert mock_stale.execute_ch_query.call_count == 2
+    assert found is voice_only
+    _assert_recent_root_reads(service, reads)
 
 
 def test_retrieve_text_project_and_probe_error_fail_open_to_false(

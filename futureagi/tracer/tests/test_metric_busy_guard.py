@@ -16,7 +16,7 @@ from tracer.tests.test_derived_metric_admission import (  # noqa: F401
     enabled,
     state_factory,
 )
-from tracer.tests.test_derived_metric_api import ROOT, saved  # noqa: F401
+from tracer.tests.derived_metric_api_support import ROOT, saved  # noqa: F401
 
 pytestmark = pytest.mark.django_db(transaction=True)
 

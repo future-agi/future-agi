@@ -19,7 +19,7 @@ test('OBS-E2E-029: an exactly-full final page ends pagination without offering a
             "open the project's trace list at page size 10",
             'walk forward to the third page',
             'confirm no fourth page is offered, Next is disabled, and the grid is not empty'],
-    backendChecks: ['all 30 seeded trace_ids present in CH `spans` (FINAL) under the auto-created project'],
+    backendChecks: ['all 30 seeded trace_ids present in TrajectDB `spans` under the auto-created project'],
   }),
 }, async ({ page, actor, probe }) => {
   test.setTimeout(180_000);
@@ -74,7 +74,7 @@ test('OBS-E2E-030: has_more without a strictly greater total promises no page nu
             'intercept the page-2 response to report has_more=true with a total equal to the rows already seen',
             'walk to page 2',
             'confirm no cur+1 page number is offered, while Next stays enabled'],
-    backendChecks: ['all 25 seeded trace_ids present in CH `spans` (FINAL) under the auto-created project'],
+    backendChecks: ['all 25 seeded trace_ids present in TrajectDB `spans` under the auto-created project'],
   }),
 }, async ({ page, actor, probe }) => {
   test.setTimeout(180_000);
@@ -152,7 +152,7 @@ test('OBS-E2E-033: changing page size changes the outbound page_size, the render
             "open the project's trace list at the default page size",
             'change the page size control to 10',
             'confirm the outbound request carries page_size=10, the grid renders 10 rows, and the pager is back on page 1'],
-    backendChecks: ['all 60 seeded trace_ids present in CH `spans` (FINAL) under the auto-created project'],
+    backendChecks: ['all 60 seeded trace_ids present in TrajectDB `spans` under the auto-created project'],
   }),
 }, async ({ page, actor, probe }) => {
   test.setTimeout(180_000);

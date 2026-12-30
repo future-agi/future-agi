@@ -3,12 +3,12 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { test, expect } from '@playwright/test';
 import { catalogLifecycleTest as live, H5_PIN, h5DockerSocket, validateH5Environment, validateRuntime,
-  validateSelection, validateSourceGrants, validateProgress, validateCLIResult, selectionBinding,
+  validateSelection, validateSourceKey, validateProgress, validateCLIResult, selectionBinding,
   validateOwnedContainer, parseOffsets, reachedOffsetBarrier,
   type Container, type Progress, type Selection, type RuntimePins } from '../lib/catalog-lifecycle';
 import { E2E } from '../lib/env';
 import { sendTrace, type SeededTrace, type SendTraceConfig } from '../lib/otlp';
-import { POLL } from '../lib/state-probe';
+import { POLL, spanAttributes, type SpanAttributes } from '../lib/state-probe';
 
 // Harness prerequisite H5; OBS-E2E-010 owns the separate browser journey.
 // No @flow annotation or shared catalog/config changes.
@@ -16,13 +16,13 @@ const DECLARED_CONTEXT = 'e2e-h5-declared-context';
 const DECLARED_SOCKET = 'unix:///var/run/docker.sock';
 const guardEnv = { E2E_H5_LIVE: '1', E2E_H5_DOCKER_CONTEXT: DECLARED_CONTEXT,
   DOCKER_CONTEXT: DECLARED_CONTEXT,
-  E2E_H5_CH_USER: 'h5_source_reader', E2E_H5_CH_PASSWORD: 'offline-placeholder' };
+  E2E_H5_TRAJECTDB_API_KEY: 'offline-reader-placeholder' };
 // Synthetic guard data only; live runtime pins are read from external evidence.
 const offlinePins: RuntimePins = { socket: DECLARED_SOCKET,
   networkId: 'a'.repeat(64), image: 'sha256:' + 'b'.repeat(64), auditImage: 'sha256:' + 'c'.repeat(64),
   sourcePorts: { http: 34318, admin: 39464 },
   partitions: 6,
-  containers: Object.fromEntries(['fi-collector', 'fi-property-catalog-consumer', 'clickhouse',
+  containers: Object.fromEntries(['fi-collector', 'fi-property-catalog-consumer', 'trajectdb',
     'property-catalog-kafka', 'postgres', 'redis', 'backend', 'frontend'].map((s, i) =>
     [s, { id: String(i + 1).repeat(64), image: 'sha256:' + 'b'.repeat(64) }])) };
 const historicalStart = () => Math.floor((Date.now() - 2 * 86_400_000) / 3_600_000) * 3_600_000 + 600_000;
@@ -34,15 +34,16 @@ function selection(): Selection {
 }
 function checkpoint(s = selection()): Progress {
   return { binding: selectionBinding(s), hour: new Date(Math.floor(Date.parse(s.since) / 3_600_000) * 3_600_000).toISOString(),
-    after: { Observation: 'llm', Service: 'e2e-h5-offline', Trace: s.project, Span: '0000000000000001' },
+    after: { Trace: s.project, Span: '0000000000000001' },
     published_pages: 2, source_rows: 4, scan_complete: false };
 }
 function runtime(): Container[] {
-  const source = { FI_CH_URL: 'http://clickhouse:8123', FI_CH_DATABASE: 'default',
+  const source = { FI_TRAJECTDB_URL: 'http://trajectdb:4318', FI_TRAJECTDB_DATABASE: 'default',
     FI_AUTH_REDIS_ADDR: 'redis:6379', FI_OBSERVED_CATALOG_MODE: 'kafka',
-    FI_PG_WRITE: 'postgres://user:offline@postgres:5432/futureagi?sslmode=disable',
-    FI_PG_READ: 'postgres://user:offline@postgres:5432/futureagi?sslmode=disable' };
-  return ['fi-collector', 'fi-property-catalog-consumer', 'clickhouse', 'property-catalog-kafka',
+    ...Object.fromEntries(['FI_PG_WRITE', 'FI_PG_READ'].flatMap(key => [[key + '_HOST', 'postgres'],
+      [key + '_PORT', '5432'], [key + '_DATABASE', 'futureagi'], [key + '_USER', 'user'],
+      [key + '_PASSWORD', 'offline']])) };
+  return ['fi-collector', 'fi-property-catalog-consumer', 'trajectdb', 'property-catalog-kafka',
     'postgres', 'redis', 'backend', 'frontend'].map((service, i) => ({
     Id: String(i + 1).repeat(64), Name: '/futureagi-e2e-' + service + '-1', Image: offlinePins.image,
     State: { Running: true, ExitCode: 0, OOMKilled: false },
@@ -50,12 +51,11 @@ function runtime(): Container[] {
     Config: { User: 'nonroot', Labels: { 'com.docker.compose.project': H5_PIN.project,
       'com.docker.compose.service': service },
     Env: Object.entries({ ...source, FI_OBSERVED_CATALOG_KAFKA_BROKERS: H5_PIN.broker,
-      FI_OBSERVED_CATALOG_KAFKA_TOPIC: H5_PIN.topic, FI_OBSERVED_CATALOG_KAFKA_GROUP: H5_PIN.group,
-      FI_OBSERVED_CATALOG_CH_URL: 'http://clickhouse:8123',
-      FI_OBSERVED_CATALOG_CH_DATABASE: 'property_catalog' }).map(([k, v]) => k + '=' + v) },
+      FI_OBSERVED_CATALOG_KAFKA_TOPIC: H5_PIN.topic,
+      FI_OBSERVED_CATALOG_KAFKA_GROUP: H5_PIN.group }).map(([k, v]) => k + '=' + v) },
     NetworkSettings: { Networks: { [H5_PIN.network]: { NetworkID: offlinePins.networkId } }, Ports: {
-      '4318/tcp': [{ HostIp: '127.0.0.1', HostPort: '24318' }],
-      '8123/tcp': [{ HostIp: '127.0.0.1', HostPort: '28123' }],
+      // Both listen on 4318 in their containers.
+      '4318/tcp': [{ HostIp: '127.0.0.1', HostPort: service === 'trajectdb' ? '24318' : '24328' }],
       '5432/tcp': [{ HostIp: '127.0.0.1', HostPort: '25432' }],
       '80/tcp': [{ HostIp: '0.0.0.0', HostPort: service === 'frontend' ? '3100' : '8100' }],
     } }, Mounts: [],
@@ -72,15 +72,16 @@ test.describe('H5 offline guards', { tag: '@h5-guard' }, () => {
       [{ ...guardEnv, E2E_H5_DOCKER_CONTEXT: undefined }, E2E],
       [{ ...guardEnv, E2E_H5_DOCKER_CONTEXT: '', DOCKER_CONTEXT: '' }, E2E],
       [{ ...guardEnv, DOCKER_HOST: 'tcp://remote:2375' }, E2E],
-      [{ ...guardEnv, E2E_H5_CH_USER: 'default' }, E2E],
-      [{ ...guardEnv, E2E_H5_CH_USER: 'observed_catalog_writer' }, E2E],
-      [{ ...guardEnv, E2E_H5_CH_USER: 'reader; touch /tmp/oops' }, E2E],
-      [{ ...guardEnv, E2E_H5_CH_PASSWORD: '' }, E2E],
+      [{ ...guardEnv, E2E_H5_TRAJECTDB_API_KEY: undefined }, E2E],
+      [{ ...guardEnv, E2E_H5_TRAJECTDB_API_KEY: '' }, E2E],
+      [{ ...guardEnv, E2E_H5_TRAJECTDB_API_KEY: 'too-short' }, E2E],
+      [{ ...guardEnv, E2E_H5_TRAJECTDB_API_KEY: 'offline-reader,admin:placeholder' }, E2E],
+      [guardEnv, { ...E2E, tdbApiKey: guardEnv.E2E_H5_TRAJECTDB_API_KEY }],
       [guardEnv, { ...E2E, apiUrl: 'https://api.futureagi.com' }],
       [guardEnv, { ...E2E, collectorUrl: 'http://localhost:4318' }],
-      [guardEnv, { ...E2E, chUrl: 'http://localhost:28123?readonly=0' }],
+      [guardEnv, { ...E2E, tdbUrl: 'http://localhost:24318?readonly=0' }],
       [guardEnv, { ...E2E, pgUrl: 'postgresql://user:password@remote:5432/futureagi' }],
-      [guardEnv, { ...E2E, chDatabase: 'property_catalog' }],
+      [guardEnv, { ...E2E, tdbDatabase: 'property_catalog' }],
     ];
     let mutations = 0;
     for (const [env, endpoints] of changes) expect(() => {
@@ -105,8 +106,11 @@ test.describe('H5 offline guards', { tag: '@h5-guard' }, () => {
       c => { c[1].Image = 'sha256:' + '0'.repeat(64); },
       c => { c[0].State.Running = false; },
       c => { c[0].Config.Env.push('FI_OBSERVED_CATALOG_KAFKA_BROKERS=remote:9092'); },
-      c => { c[1].Config.Env.push('FI_OBSERVED_CATALOG_CH_DATABASE=default'); },
+      c => { c[0].Config.Env.push('FI_TRAJECTDB_URL=https://trajectdb.example.com'); },
+      c => { c[1].Config.Env.push('FI_TRAJECTDB_DATABASE=property_catalog'); },
+      c => { c[1].Config.Env.push('FI_OBSERVED_CATALOG_TRAJECTDB_URL=http://other:4318'); },
       c => { c[0].Config.Env.push('FI_PG_WRITE=postgres://user:password@db:5432/tfc'); },
+      c => { c[0].Config.Env.push('FI_PG_READ_HOST=db'); },
       c => { c[0].Config.Env.push('FI_OBSERVED_CATALOG_MAX_KEYS_PER_SPAN=256'); },
       c => { c[6].NetworkSettings.Ports['80/tcp']![0].HostPort = '80'; },
     ];
@@ -118,16 +122,20 @@ test.describe('H5 offline guards', { tag: '@h5-guard' }, () => {
     expect(() => validateRuntime(runtime(), 'tcp://remote:2375', offlinePins)).toThrow('runtime/socket');
   });
 
-  test('requires actual source SELECT with no writes, grant option or unresolved roles', () => {
-    const read = { access_type: 'SELECT', database: 'default', table: 'spans', is_partial_revoke: 0, grant_option: 0 };
-    expect(() => validateSourceGrants([read], 0)).not.toThrow();
-    expect(() => validateSourceGrants([{ ...read, database: 'property_catalog', table: 'observed_attribute_keys' }], 0))
-      .toThrow('missing SELECT ON default.spans');
-    for (const invalid of [{ ...read, access_type: 'INSERT' }, { ...read, grant_option: 1 },
-      { ...read, is_partial_revoke: 1 }])
-      expect(() => validateSourceGrants([read, invalid], 0)).toThrow('SELECT-only');
-    expect(() => validateSourceGrants([read], 1)).toThrow('roles');
-    expect(() => validateSourceGrants([], 0)).toThrow('SELECT-only');
+  test('requires a source key that is a reader key and nothing else', () => {
+    const key = guardEnv.E2E_H5_TRAJECTDB_API_KEY, keys = `admin:offline-admin-placeholder,reader:${key}`;
+    expect(() => validateSourceKey(keys, key, 'reader')).not.toThrow();
+    expect(() => validateSourceKey(keys, 'offline-admin-placeholder', 'admin')).toThrow('not reader-only');
+    // The same key under a second role would write with it.
+    expect(() => validateSourceKey(`${keys},app:${key}`, key, 'reader')).toThrow('not reader-only');
+    expect(() => validateSourceKey(`reader-admin:${key}`, key, 'reader')).toThrow('not reader-only');
+    for (const list of ['', 'admin:offline-admin-placeholder', `reader:${key}-other`])
+      expect(() => validateSourceKey(list, key, 'reader')).toThrow('not one of the running');
+    // The server's own word counts as well: the container's list may not be all it loaded.
+    expect(() => validateSourceKey(keys, key, 'admin')).toThrow('as a reader');
+    let message = '';
+    try { validateSourceKey('', key, 'reader'); } catch (error) { message = String(error); }
+    expect(message).not.toContain(key);
   });
 
   test('validates created containers before Docker has assigned a network ID', () => {
@@ -161,23 +169,23 @@ test.describe('H5 offline guards', { tag: '@h5-guard' }, () => {
     expect(selectionBinding({ ...s, project: s.workspace })).not.toBe(p.binding);
   });
 
-  test('uses the CLI v2 binding and only accepts a descending completion checkpoint', () => {
+  test('uses the CLI v3 binding and only accepts a descending completion checkpoint', () => {
     const s = selection(), p = checkpoint(s);
-    // main.go scanBinding versions newest-hour-first checkpoints as 2. Keep
+    // main.go scanBinding versions checkpoints of a TrajectDB source as 3. Keep
     // this independent of selectionBinding so changing both sides cannot hide
-    // a return to the incompatible ascending format.
+    // a return to an incompatible format.
     const bindingFor = (version: number) => createHash('sha256').update(JSON.stringify([
-      version, 'spans', 'http://clickhouse:8123', 'default',
+      version, 'http://trajectdb:4318', 'default',
       { organization_id: s.organization, workspace_id: s.workspace, project_id: s.project },
       s.since.replace('.000Z', 'Z'), s.until.replace('.000Z', 'Z'),
-      ['property-catalog-kafka:9092'], 'futureagi.observed-attributes.v1', 0, 0, '',
+      ['property-catalog-kafka:9092'], 'futureagi.observed-attributes.v1',
       { MaxKeysPerSpan: 128, MaxArrayMembersPerSpan: 256 },
     ])).digest('hex');
-    expect(p.binding).toBe(bindingFor(2));
-    expect(() => validateProgress({ ...p, binding: bindingFor(1) }, s)).toThrow('binding mismatch');
+    expect(p.binding).toBe(bindingFor(3));
+    expect(() => validateProgress({ ...p, binding: bindingFor(2) }, s)).toThrow('binding mismatch');
     const completed: Progress = { ...p, scan_complete: true,
       hour: new Date(Date.parse(p.hour) - 3_600_000).toISOString(),
-      after: { Observation: '', Service: '', Trace: '', Span: '' } };
+      after: { Trace: '', Span: '' } };
     expect(() => validateProgress(completed, s, p)).not.toThrow();
     expect(() => validateProgress({ ...completed,
       hour: new Date(Date.parse(p.hour) + 3_600_000).toISOString() }, s, p)).toThrow('outside scan');
@@ -222,9 +230,8 @@ test.describe('H5 offline guards', { tag: '@h5-guard' }, () => {
   });
 });
 
-interface SourceRow {
+interface SourceRow extends SpanAttributes {
   id: string; trace_id: string; org_id: string; project_id: string; name: string; start_us: string;
-  attrs_string: Record<string, string>; attrs_number: Record<string, number>; attrs_bool: Record<string, number>;
   extra: string; version: string;
 }
 type Fixture = { label: string; cfg: SendTraceConfig; seeded: SeededTrace };
@@ -311,10 +318,12 @@ live.describe('H5 bounded local backfill', { tag: '@h5-local' }, () => {
       fixtures.push(fixture);
       return fixture;
     };
-    const source = () => h5.sourceSelect<SourceRow>(
+    const source = async (): Promise<SourceRow[]> => (await h5.sourceSelect<Omit<SourceRow, keyof SpanAttributes>
+      & { attributes: Record<string, unknown> | null }>(
       'SELECT id, trace_id, org_id, project_id, name, toString(toUnixTimestamp64Micro(start_time)) AS start_us,'
-      + ' attrs_string, attrs_number, attrs_bool, toString(attributes_extra) AS extra, toString(_version) AS version'
-      + ' FROM spans FINAL WHERE service_name={n:String} ORDER BY id', { n: prefix });
+      + ' attributes, attributes_extra AS extra, toString(_version) AS version'
+      + ' FROM spans WHERE service_name={n:String} ORDER BY id', { n: prefix }))
+      .map(({ attributes, ...row }) => ({ ...row, ...spanAttributes(attributes) }));
     const sourceReady = async () => {
       await expect.poll(async () => (await source()).map(r => r.id).sort(), POLL.SPAN_VISIBLE)
         .toEqual(fixtures.flatMap(f => f.seeded.spanIds).sort());
@@ -328,18 +337,18 @@ live.describe('H5 bounded local backfill', { tag: '@h5-local' }, () => {
         for (const [key, value] of Object.entries(f.cfg.rootAttributes!)) {
           if (typeof value === 'string') expect(root.attrs_string[key]).toBe(value);
           else if (typeof value === 'number') expect(root.attrs_number[key]).toBe(value);
-          else if (typeof value === 'boolean') expect(root.attrs_bool[key]).toBe(value ? 1 : 0);
+          else if (typeof value === 'boolean') expect(root.attrs_bool[key]).toBe(value);
           else expect(JSON.parse(root.extra)[key]).toEqual(value);
         }
       }
       return rows;
     };
-    // AggregatingMergeTree requires grouped min/max, not FINAL or physical counts.
-    const index = (values: boolean) => probe.ch<Tuple>('SELECT attribute_key, attribute_type,'
+    // The index can hold a key or value more than once: group it, never count rows.
+    const index = (values: boolean) => probe.tdb<Tuple>('SELECT attribute_key, attribute_type,'
       + (values ? ' value_json, value_fingerprint,' : '')
       + ' toString(toUnixTimestamp64Micro(min(first_seen))) AS first_us,'
-      + ' toString(toUnixTimestamp64Micro(max(last_seen))) AS last_us FROM property_catalog.'
-      + (values ? 'observed_attribute_values' : 'observed_attribute_keys')
+      + ' toString(toUnixTimestamp64Micro(max(last_seen))) AS last_us FROM '
+      + (values ? 'fi_observed_attribute_values' : 'fi_observed_attribute_keys')
       + ' WHERE organization_id={o:String} AND workspace_id={w:String} AND project_id={p:String}'
       + ' AND source_kind=\'custom_attribute\' AND startsWith(attribute_key, {n:String})'
       + ' GROUP BY attribute_key, attribute_type' + (values ? ', value_json, value_fingerprint' : '')

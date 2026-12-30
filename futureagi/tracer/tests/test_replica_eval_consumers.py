@@ -657,7 +657,7 @@ def test_r4_1_rerun_right_after_create_saves_the_result(
     """Re-running a config created a moment ago: the request finds it, the
     evaluation it dispatches finds it, and the result is saved. Only the
     model call, the cost log and the ClickHouse span listing are stubbed."""
-    import tracer.services.clickhouse.v2 as ch_v2
+    import tracer.services.trajectdb.span_reader as span_reader
     import tracer.utils.eval as eval_module
     import tracer.views.custom_eval_config as custom_eval_config_view
 
@@ -692,7 +692,7 @@ def test_r4_1_rerun_right_after_create_saves_the_result(
     assert not CustomEvalConfig.objects.filter(pk=config_id).exists()
 
     reader = _Spans([SimpleNamespace(id=span.id)])
-    monkeypatch.setattr(ch_v2, "get_reader", reader)
+    monkeypatch.setattr(span_reader, "get_reader", reader)
     # The worker runs the dispatched evaluation in place. run_evaluation
     # dispatches through ``apply_async`` (it sets a start deadline).
     run_in_place = eval_module.evaluate_observation_span._original_func

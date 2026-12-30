@@ -285,10 +285,7 @@ class TestGetCompletionNonRetryableRefusalsAndFallbackPricing:
         monkeypatch.setattr(
             "agentic_eval.core.llm.llm.calculate_total_cost", fake_calc_cost
         )
-        with (
-            patch("agentic_eval.core.llm.llm.RETRY_DELAY", 0),
-            patch("agentic_eval.core.llm.llm.log_to_clickhouse"),
-        ):
+        with patch("agentic_eval.core.llm.llm.RETRY_DELAY", 0):
             out = llm._get_completion_content([{"role": "user", "content": "hi"}])
 
         assert out == "ok"

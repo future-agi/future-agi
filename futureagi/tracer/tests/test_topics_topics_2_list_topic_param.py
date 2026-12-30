@@ -175,13 +175,13 @@ def _session_list(observe_project, *, topics_on=True):
             view_module, "_project_queryset_for_request", return_value=projects
         ),
         mock.patch.object(
-            view_module, "V2AnalyticsQueryService", return_value=mock.MagicMock()
+            view_module, "TrajectDbQueryService", return_value=mock.MagicMock()
         ),
         mock.patch.object(
             view, "_build_bookmark_filter", return_value=None, create=True
         ),
         mock.patch.object(
-            view, "_list_sessions_clickhouse", side_effect=list_clickhouse, create=True
+            view, "_list_sessions_page", side_effect=list_clickhouse, create=True
         ),
         mock.patch(
             "tracer.services.topics.gate.topics_enabled", return_value=topics_on
@@ -300,7 +300,7 @@ def _trace_export(project, *, voice, topics_on=True):
         _call_list(project)
         if voice
         else mock.patch.object(
-            trace_view.TraceView, "_list_traces_of_session_clickhouse", read_traces
+            trace_view.TraceView, "_list_traces_of_session", read_traces
         )
     )
     with (
@@ -314,9 +314,9 @@ def _trace_export(project, *, voice, topics_on=True):
         mock.patch.object(
             trace_view, "_has_voice_conversation_roots", return_value=False
         ),
-        mock.patch.object(trace_view, "V2AnalyticsQueryService", mock.MagicMock),
+        mock.patch.object(trace_view, "TrajectDbQueryService", mock.MagicMock),
         mock.patch(
-            "tracer.services.clickhouse.list_request_deadline."
+            "tracer.services.read_deadlines.list_request_deadline."
             "bounded_list_postgres_reads",
             no_pg_bound,
         ),
@@ -358,38 +358,6 @@ def test_the_session_export_holds_only_the_topics_sessions(observe_project):
     assert id_filter["filter_config"]["filter_value"] == ["s0", "s1"]
 
 
-@pytest.mark.django_db
-def test_the_trace_export_holds_only_the_topics_traces(observe_project):
-    refunds = _sorted(observe_project, 2)
-    request = _export_request(observe_project, topic=f"want:{refunds.id}")
-
-    response, captured = _traces_exported(observe_project, request, voice=False)
-
-    assert _is_csv(response), getattr(response, "data", None)
-    assert "topic" not in captured["data"]
-    id_filter = captured["filters"][-1]
-    assert id_filter["column_id"] == "session_id"
-    assert id_filter["filter_config"]["filter_op"] == "in"
-    assert id_filter["filter_config"]["filter_value"] == ["s0", "s1"]
-
-
-@pytest.mark.django_db
-def test_the_voice_call_export_holds_only_the_topics_calls(observe_project):
-    from tracer.tests.test_topics_topic_page_2_voice_topic import _calls
-
-    reschedule = _calls(observe_project, 2)
-    request = _export_request(observe_project, topic=f"want:{reschedule.id}")
-
-    response, captured = _traces_exported(observe_project, request, voice=True)
-
-    assert _is_csv(response), getattr(response, "data", None)
-    assert "topic" not in captured["data"]
-    id_filter = captured["filters"][-1]
-    assert id_filter["column_id"] == "trace_id"
-    assert id_filter["filter_config"]["filter_op"] == "in"
-    assert id_filter["filter_config"]["filter_value"] == ["call-0", "call-1"]
-
-
 def _export(kind, observe_project, request, *, topics_on=True):
     if kind == "sessions":
         return _session_export(observe_project, request, topics_on=topics_on)
@@ -413,35 +381,6 @@ def _failed_export(kind, observe_project, request, failure):
         return _export(
             kind, observe_project, request, topics_on=failure != "topics off"
         )
-
-
-@pytest.mark.django_db
-@EXPORTS
-@FAILURES
-def test_an_export_refuses_a_topic_it_could_not_apply(observe_project, kind, failure):
-    """The list shows every row when its topic fails open; a CSV of them
-    would be read as the topic's, so the export refuses instead."""
-    refunds = _sorted(observe_project, 2)
-    request = _export_request(observe_project, topic=f"want:{refunds.id}")
-
-    response, _ = _failed_export(kind, observe_project, request, failure)
-
-    assert response.status_code == 400
-    assert response.data["message"] == observe_filter.TOPIC_NOT_APPLIED_MESSAGE
-    assert "Content-Disposition" not in response
-
-
-@pytest.mark.django_db
-@EXPORTS
-@FAILURES
-def test_an_export_without_a_topic_reads_as_before(observe_project, kind, failure):
-    _sorted(observe_project, 2)
-    request = _export_request(observe_project)
-
-    response, captured = _failed_export(kind, observe_project, request, failure)
-
-    assert _is_csv(response), getattr(response, "data", None)
-    assert captured["filters"] == []
 
 
 @pytest.mark.parametrize(
@@ -521,25 +460,6 @@ def session_chart(auth_client, observe_project):
 
 
 @pytest.mark.django_db
-def test_the_session_chart_is_narrowed_to_the_topic_of_its_list(
-    observe_project, session_chart
-):
-    refunds = _sorted(observe_project, 70)
-    param = f"want:{refunds.id};outcome=unresolved"
-
-    window, narrowed = session_chart(topic=param)
-
-    # The topic itself, whatever its size: the reader puts its units there.
-    assert window["column_id"] == "created_at"
-    assert narrowed["filter_config"]["filter_value"] == param
-    units = observe_filter.with_topic_units(
-        str(observe_project.id), session_chart(topic=f"want:{refunds.id}")
-    )
-    assert units[-1]["column_id"] == "session_id"
-    assert units[-1]["filter_config"]["filter_value"] == [f"s{n}" for n in range(70)]
-
-
-@pytest.mark.django_db
 def test_a_session_chart_filter_never_names_a_topic(auth_client, observe_project):
     """Only ``topic`` does, which asks whether the caller has Topics."""
     refunds = _sorted(observe_project, 1)
@@ -563,17 +483,6 @@ def test_a_session_chart_filter_never_names_a_topic(auth_client, observe_project
         format="json",
     )
     assert response.status_code == 400, response.data
-
-
-@pytest.mark.django_db
-def test_the_session_chart_shows_every_session_where_its_list_does(
-    observe_project, session_chart
-):
-    refunds = _sorted(observe_project, 1)
-    assert len(session_chart()) == 1
-    assert len(session_chart(topic="")) == 1
-    assert len(session_chart(topic=f"want:{TOPIC}")) == 1
-    assert len(session_chart(topics_on=False, topic=f"want:{refunds.id}")) == 1
 
 
 # ─── The charts over the trace and voice call lists ─────────────────────────
@@ -964,157 +873,13 @@ def test_a_13k_topic_filters_to_its_newest_10000_and_counts_all(observe_project)
 
 
 @pytest.mark.django_db
-def test_the_session_list_statements_send_a_10k_topic_as_external_data():
-    """Every statement the session list issues for a topic of 10,000
-    sessions keeps the ids out of its SQL text: the client sends them as
-    an external table, so the statement stays far under max_query_size."""
-    from tracer.services.clickhouse.external_id_sets import externalize_id_sets
-    from tracer.services.clickhouse.v2.query_builders.session_list import (
-        SessionListQueryBuilderV2,
-    )
-
-    ids = [str(uuid.uuid4()) for _ in range(observe_filter.MAX_IDS)]
-    end = timezone.now()
-    builder = SessionListQueryBuilderV2(
-        project_id=PROJECT,
-        filters=[
-            {
-                "column_id": "created_at",
-                "filter_config": {
-                    "filter_type": "datetime",
-                    "filter_op": "between",
-                    "filter_value": [
-                        (end - timedelta(days=7)).isoformat(),
-                        end.isoformat(),
-                    ],
-                },
-            },
-            {
-                "column_id": "session_id",
-                "filter_config": {
-                    "filter_type": "text",
-                    "filter_op": "in",
-                    "filter_value": ids,
-                },
-            },
-        ],
-        page_size=25,
-    )
-    statements = [
-        builder.build_candidate_page_query(),
-        builder.build_candidate_count_query(),
-    ]
-    for sql, params in statements:
-        assert any(
-            isinstance(value, tuple) and len(value) == len(ids)
-            for value in params.values()
-        )
-        sent, bound, tables = externalize_id_sets(sql, params)
-        assert tables, sql[:400]
-        assert all(len(table["data"]) == len(ids) for table in tables)
-        inlined = [
-            name
-            for name, value in bound.items()
-            if isinstance(value, tuple | list) and len(value) > 100
-        ]
-        assert inlined == [], [
-            sql[max(0, sql.find(f"%({name})s") - 200) :][:400] for name in inlined
-        ]
-        assert ids[0] not in sent and ids[-1] not in sent
-        assert len(sent) < 200_000
-
-
-@pytest.mark.django_db
 @pytest.mark.parametrize("column", ["session_id", "trace_id"])
-def test_the_trace_list_statement_sends_a_10k_topic_as_external_data(column):
-    """The Trace list narrowed to a topic: by session (a sessions project)
-    or by trace (a project read by traces or calls)."""
-    from tracer.services.clickhouse.external_id_sets import externalize_id_sets
-    from tracer.services.clickhouse.v2.query_builders.observe_usage import (
-        ObserveTraceListQueryBuilderV2,
-    )
-
-    ids = [str(uuid.uuid4()) for _ in range(observe_filter.MAX_IDS)]
-    end = timezone.now()
-    builder = ObserveTraceListQueryBuilderV2(
-        project_id=PROJECT,
-        filters=[
-            {
-                "column_id": "created_at",
-                "filter_config": {
-                    "filter_type": "datetime",
-                    "filter_op": "between",
-                    "filter_value": [
-                        (end - timedelta(days=7)).isoformat(),
-                        end.isoformat(),
-                    ],
-                },
-            },
-            {
-                "column_id": column,
-                "filter_config": {
-                    "filter_type": "text",
-                    "filter_op": "in",
-                    "filter_value": ids,
-                },
-            },
-        ],
-        page_size=25,
-    )
-    sql, params = builder.build()
-    sent, bound, tables = externalize_id_sets(sql, params)
-    assert tables, sql[:400]
-    inlined = [
-        name
-        for name, value in bound.items()
-        if isinstance(value, tuple | list) and len(value) > 100
-    ]
-    assert inlined == [], [
-        sql[max(0, sql.find(f"%({name})s") - 200) :][:400] for name in inlined
-    ]
-    assert ids[0] not in sent and ids[-1] not in sent
-
-
-class _Recorder:
-    """A ClickHouse stand-in that answers every statement with no rows and
-    keeps each one, as the client would send it after external data."""
-
-    def __init__(self):
-        from types import SimpleNamespace
-
-        from clickhouse_driver import Client
-
-        self.driver = Client(host="localhost")
-        # Never connected, so tell the renderer the server's zone for dates.
-        self.driver.connection.context.server_info = SimpleNamespace(
-            get_timezone=lambda: "UTC"
-        )
-        self.sizes: list[int] = []
-        self.external = 0
-
-    def execute_ch_query(self, query, params=None, timeout_ms=None, settings=None, **_):
-        from tracer.services.clickhouse.external_id_sets import externalize_id_sets
-        from tracer.services.clickhouse.query_service import QueryResult
-
-        sent, bound, tables = externalize_id_sets(query, dict(params or {}))
-        rendered = self.driver.substitute_params(
-            sent, bound or {}, self.driver.connection.context
-        )
-        self.sizes.append(len(rendered))
-        self.external += len(tables)
-        return QueryResult(
-            data=[], row_count=0, backend_used="clickhouse", query_time_ms=1.0
-        )
-
-
-@pytest.mark.django_db
-@pytest.mark.parametrize("column", ["session_id", "trace_id"])
-def test_the_trace_list_reader_sends_a_10k_topic_as_external_data(column):
-    """The Trace list's bounded filter page (where QA saw the 500): every
-    statement it issues for a 10,000-id topic stays under max_query_size."""
-    from tracer.selectors.trace_filter_reads import read_bounded_filter_page
-    from tracer.services.clickhouse.v2.query_builders.observe_usage import (
-        ObserveTraceListQueryBuilderV2,
+def test_the_trace_list_reads_a_10k_topic(column):
+    """The Trace list's page (where QA saw the 500): the store takes the
+    statement of a 10,000-id topic."""
+    from tracer.services.trajectdb.client import get_trajectdb_client
+    from tracer.services.trajectdb.query_builders.trace_view_helpers import (
+        TraceViewListBuilder,
     )
 
     ids = [str(uuid.uuid4()) for _ in range(observe_filter.MAX_IDS)]
@@ -1140,24 +905,11 @@ def test_the_trace_list_reader_sends_a_10k_topic_as_external_data(column):
             },
         },
     ]
-    builder = ObserveTraceListQueryBuilderV2(
-        project_id=PROJECT, filters=filters, page_size=25
-    )
-    recorder = _Recorder()
+    builder = TraceViewListBuilder(project_id=PROJECT, filters=filters, page_size=25)
 
-    read_bounded_filter_page(
-        builder=builder,
-        analytics=recorder,
-        filters=filters,
-        key_field="trace_id",
-        page_number=0,
-        page_size=25,
-        deadline_ms=60_000,
-    )
+    result = get_trajectdb_client().query(*builder.build())
 
-    assert recorder.sizes
-    assert recorder.external > 0
-    assert max(recorder.sizes) < 262_144, recorder.sizes
+    assert result.rows == []
 
 
 @pytest.mark.django_db

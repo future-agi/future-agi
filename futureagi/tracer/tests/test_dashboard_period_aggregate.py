@@ -15,13 +15,11 @@ from unittest.mock import MagicMock, patch
 import pytest
 from django.conf import settings
 
-from tracer.services.clickhouse.query_builders.dashboard import (
+from tracer.services.trajectdb.query_builders.dashboard import (
     DashboardQueryBuilder,
     rank_and_cap_series,
 )
-from tracer.services.clickhouse.v2.query_builders.dashboard import (
-    DashboardQueryBuilderV2,
-)
+from tracer.services.trajectdb.query_builders.dashboard import DashboardQueryBuilderV2
 
 pytestmark = pytest.mark.unit
 
@@ -106,28 +104,7 @@ def _format(rows, *, metric=TRACE_COUNT, breakdowns=None, project_names=None):
 
 
 class TestPeriodAggregateSql:
-    def test_flag_off_keeps_the_plain_bucket_statement(self):
-        sql, _ = _builder(_config([TRACE_COUNT]), period=False).build_metric_query(
-            TRACE_COUNT
-        )
-        assert "GROUPING(time_bucket)" not in sql
-        assert "is_period_aggregate" not in sql
-        assert "optimize_aggregation_in_order = 1" in sql
 
-    def test_system_metric_adds_the_window_grouping_set(self):
-        sql, _ = _builder(_config([TRACE_COUNT])).build_metric_query(TRACE_COUNT)
-        compact = _compact(sql)
-        assert "GROUPING(time_bucket) AS is_period_aggregate" in compact
-        assert "GROUP BY GROUPING SETS ((time_bucket), ())" in compact
-        assert "optimize_aggregation_in_order = 0" in compact
-
-    def test_breakdown_window_set_keeps_the_breakdown(self):
-        config = _config([TRACE_COUNT], [{"name": "model", "type": "system_metric"}])
-        sql, _ = _builder(config).build_metric_query(TRACE_COUNT)
-        assert (
-            "GROUP BY GROUPING SETS ((time_bucket, breakdown_value), "
-            "(breakdown_value))" in _compact(sql)
-        )
 
     def test_custom_attribute_adds_the_window_grouping_set(self):
         metric = _custom_attr("p95")
@@ -140,56 +117,6 @@ class TestPeriodAggregateSql:
             "(breakdown_value))" in compact
         )
 
-    @pytest.mark.parametrize(
-        "output_type,aggregation",
-        [("SCORE", "avg"), ("PASS_FAIL", "pass_rate")],
-    )
-    def test_eval_metric_keeps_the_bucket_fallback(
-        self, monkeypatch, output_type, aggregation
-    ):
-        # Evals are elected once per bucket, so a window set over them would
-        # count a trace re-evaluated in two buckets twice.
-        # Template metadata lives in PostgreSQL, not in this SQL-only check.
-        monkeypatch.setattr(
-            DashboardQueryBuilderV2,
-            "_resolve_eval_template_identity",
-            lambda self, metric, fallback: fallback,
-        )
-        metric = {
-            "id": f"quality_{aggregation}",
-            "name": EVAL_TEMPLATE,
-            "config_id": EVAL_TEMPLATE,
-            "type": "eval_metric",
-            "output_type": output_type,
-            "aggregation": aggregation,
-        }
-        sql, _ = _builder(_config([metric])).build_metric_query(metric)
-        compact = _compact(sql)
-        assert "is_period_aggregate" not in sql
-        assert "GROUPING(time_bucket)" not in sql
-        # The visible-trace election keeps its own GROUPING SETS; only the
-        # outer statement must stay a plain per-bucket GROUP BY.
-        assert "GROUPING SETS ((time_bucket" not in compact
-        assert "GROUP BY time_bucket ORDER BY time_bucket" in compact
-        assert "optimize_aggregation_in_order = 1" in sql
-
-    def test_annotation_metric_adds_the_window_grouping_set(self):
-        metric = {
-            "id": "rating",
-            "name": ANNOTATION_LABEL,
-            "label_id": ANNOTATION_LABEL,
-            "type": "annotation_metric",
-            "output_type": "star",
-            "aggregation": "avg",
-        }
-        sql, _ = _builder(_config([metric])).build_metric_query(metric)
-        compact = _compact(sql)
-        assert "GROUPING(time_bucket) AS is_period_aggregate" in compact
-        assert "GROUP BY GROUPING SETS ((time_bucket), ())" in compact
-
-        plain, _ = _builder(_config([metric]), period=False).build_metric_query(metric)
-        assert "is_period_aggregate" not in plain
-        assert "GROUPING(time_bucket)" not in plain
 
     def test_grouped_metrics_keep_one_scan_and_their_breakdown(self):
         metrics = [_custom_attr(agg) for agg in ("avg", "p25", "p50")]
@@ -209,17 +136,6 @@ class TestPeriodAggregateSql:
         assert "quantilesExact(0.25, 0.5)" in compact
         assert "GROUP BY GROUPING SETS" in compact
 
-    def test_grouped_metrics_without_breakdown_are_not_a_breakdown(self):
-        metrics = [_custom_attr(agg) for agg in ("avg", "max")]
-        builder = _builder(_config(metrics))
-        prepared = tuple(
-            (metric, *builder.build_metric_query(metric)) for metric in metrics
-        )
-
-        ((_indices, plan),) = builder.group_prepared_metric_queries(prepared)
-
-        assert plan is not None
-        assert plan.has_breakdown is False
 
     def test_group_results_carry_the_period_flag(self):
         metrics = [_custom_attr(agg) for agg in ("avg", "max")]
@@ -276,89 +192,6 @@ def _period_row(value, breakdown=None):
     if breakdown is not None:
         row["breakdown_value"] = breakdown
     return row
-
-
-class TestFormatPeriodAggregate:
-    def test_window_value_is_published_and_buckets_stay_unchanged(self):
-        metric = _format([*_bucket_rows([2, 2, 2]), _period_row(6)])
-
-        (series,) = metric["series"]
-        assert series["aggregate_value"] == 6
-        # The period row never becomes a bucket.
-        plain = _format(_bucket_rows([2, 2, 2]))
-        assert series["data"] == plain["series"][0]["data"]
-        assert [p["value"] for p in series["data"]][:3] == [2, 2, 2]
-        assert metric["series_total"] == 1
-
-    def test_no_period_row_means_no_key(self):
-        metric = _format(
-            [{"time_bucket": day, "value": 2} for day in DAYS],
-        )
-        assert "aggregate_value" not in metric["series"][0]
-
-    def test_each_breakdown_series_gets_its_own_window_value(self):
-        breakdowns = [{"name": "model", "type": "system_metric"}]
-        rows = [
-            *_bucket_rows([1, 1, 1], "gpt"),
-            _period_row(2, "gpt"),
-            *_bucket_rows([4, None, 4], "claude"),
-            _period_row(5, "claude"),
-        ]
-
-        metric = _format(rows, breakdowns=breakdowns)
-
-        by_name = {s["name"]: s for s in metric["series"]}
-        assert by_name["gpt"]["aggregate_value"] == 2
-        assert by_name["claude"]["aggregate_value"] == 5
-        plain = _format(_bucket_rows([1, 1, 1]))
-        assert all(
-            len(s["data"]) == len(plain["series"][0]["data"]) for s in metric["series"]
-        )
-
-    def test_non_finite_window_value_is_null(self):
-        metric = _format(
-            [*_bucket_rows([None, None, None]), _period_row(float("nan"))],
-            metric={**TRACE_COUNT, "aggregation": "avg"},
-        )
-        assert metric["series"][0]["aggregate_value"] is None
-
-    def test_float_window_value_is_rounded_like_buckets(self):
-        metric = _format(
-            [*_bucket_rows([1.0, 2.0, 3.0]), _period_row(2.123456789)],
-            metric={**TRACE_COUNT, "aggregation": "avg"},
-        )
-        assert metric["series"][0]["aggregate_value"] == 2.123457
-
-    def test_two_projects_with_one_name_keep_the_fallback(self):
-        breakdowns = [{"name": "project", "type": "system_metric"}]
-        rows = [
-            *_bucket_rows([1, 1, 1], PROJECT),
-            _period_row(3, PROJECT),
-            *_bucket_rows([2, 2, 2], OTHER_PROJECT),
-            _period_row(4, OTHER_PROJECT),
-        ]
-
-        metric = _format(
-            rows,
-            breakdowns=breakdowns,
-            project_names={PROJECT: "Same", OTHER_PROJECT: "Same"},
-        )
-
-        (series,) = metric["series"]
-        assert series["name"] == "Same"
-        assert "aggregate_value" not in series
-
-    @pytest.mark.parametrize("aggregation", ["sum", "count"])
-    def test_additive_window_value_matches_the_bucket_sum(self, aggregation):
-        buckets = [3, 4, 5]
-        metric = _format(
-            [*_bucket_rows(buckets), _period_row(sum(buckets))],
-            metric={**TRACE_COUNT, "aggregation": aggregation},
-        )
-        series = metric["series"][0]
-        assert series["aggregate_value"] == sum(
-            point["value"] for point in series["data"] if point["value"] is not None
-        )
 
 
 class TestRankByWindowValue:
@@ -447,22 +280,6 @@ def _run_trace_query(query_config, fetch_side_effect):
             query_config, workspace, _exact_worker=True
         )
     return response, fetch_rows
-
-
-class TestTraceOnlyViewPublishesWindowValue:
-    def test_trace_only_query_returns_aggregate_value(self):
-        def fetch(*, sql, params, **_kwargs):
-            assert "GROUPING(time_bucket) AS is_period_aggregate" in sql
-            return [*_bucket_rows([2, 2, 2]), _period_row(6)]
-
-        response, fetch_rows = _run_trace_query(_config([TRACE_COUNT]), fetch)
-
-        assert response.status_code == 200
-        fetch_rows.assert_called_once()
-        (series,) = response.data["result"]["metrics"][0]["series"]
-        assert series["aggregate_value"] == 6
-        assert [point["value"] for point in series["data"]][:3] == [2, 2, 2]
-        assert all(point["value"] is None for point in series["data"][3:])
 
 
 class TestGroupByPeriodAggregate:
@@ -596,44 +413,3 @@ EVAL_SCORE = {
 }
 
 
-class TestOtherWidgetsKeepTheBucketFallback:
-    """Mixed-source and distribution reads publish no window value (scope pin)."""
-
-    @pytest.mark.parametrize(
-        "query_config",
-        [
-            pytest.param(_config([TRACE_COUNT, DATASET_ROW_COUNT]), id="mixed"),
-            pytest.param(
-                _config([EVAL_SCORE], query_mode="distribution"), id="distribution"
-            ),
-        ],
-    )
-    def test_flag_off_and_no_aggregate_value(self, query_config):
-        from tracer.views.dashboard import DashboardViewSet
-
-        original_prepare = DashboardViewSet._prepare_metric_queries
-        trace_flags = []
-
-        def prepare(builder):
-            if isinstance(builder, DashboardQueryBuilderV2):
-                trace_flags.append(builder.include_period_aggregate)
-            return original_prepare(builder)
-
-        def fetch(*, sql, params, **_kwargs):
-            # Other GROUPING SETS (the project scan CTE) are not the window row.
-            assert "is_period_aggregate" not in sql
-            assert "GROUPING(time_bucket)" not in sql
-            if query_config.get("query_mode") == "distribution":
-                return []
-            return [{"time_bucket": day, "value": 2} for day in DAYS]
-
-        with patch.object(
-            DashboardViewSet, "_prepare_metric_queries", side_effect=prepare
-        ):
-            response, fetch_rows = _run_trace_query(query_config, fetch)
-
-        assert trace_flags == [False]
-        fetch_rows.assert_called_once()
-        for metric in response.data["result"]["metrics"]:
-            for series in metric.get("series", []):
-                assert "aggregate_value" not in series

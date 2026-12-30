@@ -1,4 +1,4 @@
-"""Unit tests for ``tracer.services.clickhouse.v2.deterministic_id``.
+"""Unit tests for ``tracer.services.trajectdb.deterministic_id``.
 
 PURE — no DB, no Django. The id formula is a FROZEN byte contract shared by the
 historical remap (``ch25_build_id_remap``) and the future ingestion path (P3b
@@ -21,7 +21,7 @@ from __future__ import annotations
 import unittest
 import uuid
 
-from tracer.services.clickhouse.v2.deterministic_id import (
+from tracer.services.trajectdb.deterministic_id import (
     NS_ENDUSER,
     NS_SESSION,
     deterministic_end_user_id,

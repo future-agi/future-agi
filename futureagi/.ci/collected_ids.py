@@ -58,21 +58,21 @@ def receipt_nodeid(nodeid, full_nodeids):
     return nodeid if full_nodeids else nodeid[:SHOWN_ID_LENGTH]
 
 
-# tfc/settings/xdist_isolation.py gives pytest-xdist worker gwN the ClickHouse
-# database <base>_gwN and records <base> in this variable.
-XDIST_BASE_CH_DATABASE = "FI_XDIST_BASE_CH_DATABASE"
+# tfc/settings/xdist_isolation.py points pytest-xdist worker gwN at a TrajectDB
+# server of its own. Pytest loads this plugin before the settings, so here the
+# variable still holds the address that one process uses.
+SHARED_TRAJECTDB_URL = os.environ.get("TRAJECTDB_URL")
 
 
-def worker_neutral_reason(reason, environ=os.environ):
-    """A skip reason as one process words it: <base>, not the worker's <base>_gwN.
+def worker_neutral_reason(reason, environ=os.environ, shared=SHARED_TRAJECTDB_URL):
+    """A skip reason as one process words it: the shared server, not the worker's.
 
     A runtime-skip rule (runtime-skips.json) then matches the same exact text in
-    both modes. Outside xdist no base is recorded and the reason is unchanged.
+    both modes. In one process the two addresses are equal and nothing changes.
     """
-    base = environ.get(XDIST_BASE_CH_DATABASE)
-    database = environ.get("CH25_DATABASE")
-    if base and database and database != base:
-        return reason.replace(database, base)
+    own = environ.get("TRAJECTDB_URL")
+    if shared and own and own != shared:
+        return reason.replace(own, shared)
     return reason
 
 
@@ -633,7 +633,7 @@ class ExclusiveTests:
     """Under pytest-xdist, runs each `exclusive` test while no other worker runs one.
 
     For tests whose deadlines or page budgets do not hold under the CPU and
-    ClickHouse load of the other workers. The `serial` xdist group only keeps
+    database load of the other workers. The `serial` xdist group only keeps
     tests on one worker, and needs --dist loadgroup. Registered on xdist
     workers only, so one process and the shard's -n 0 retry never wait.
     """
@@ -653,7 +653,7 @@ class ExclusiveTests:
 class HangWatchdog:
     """Ends the process, with every thread's stack, when one test runs too long.
 
-    A test that blocks in native code (chdb, a database driver) never returns
+    A test that blocks in native code (a database driver) never returns
     to the interpreter, so a Python timer or signal.alarm handler cannot run
     until the job's own cancel, which leaves no stack and skips the receipt
     uploads. faulthandler.dump_traceback_later arms a watchdog thread written

@@ -9,6 +9,7 @@ from typing import Any, Literal, TypedDict
 
 from simulate.services.harness_worker_matching import MatchRow, shown_by_spans
 from simulate.services.harness_worker_text import (
+    CONTENT_UNAVAILABLE_TEXT,
     HAND_OFF_CHARS,
     digest,
     epoch_iso,
@@ -33,7 +34,6 @@ from simulate.types import (
     WorkerSpan,
     WorkerTimeline,
 )
-from tracer.services.clickhouse.v2.trajectory_hydration import CONTENT_UNAVAILABLE_TEXT
 
 AGENT_KIND = "agent"
 TOOL_KIND = "tool"

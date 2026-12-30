@@ -49,7 +49,7 @@ def lifecycle_schedules() -> list[ScheduleConfig]:
             catchup_window_seconds=600,
             queue="tasks_s",
             overlap_policy=ScheduleOverlapPolicy.SKIP,
-            description="Tombstone attachments whose parent span left ClickHouse",
+            description="Tombstone attachments whose parent span left TrajectDB",
         ),
     ]
 

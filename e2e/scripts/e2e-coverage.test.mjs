@@ -116,14 +116,17 @@ const cases = [
   ["futureagi/simulate/serializers/scenario.py", "B3", "simulate"],
   ["futureagi/simulate/migrations/0078_alk.py", "B4", "simulate"],
   [
-    "futureagi/tracer/services/clickhouse/v2/schema/002_spans_v2.sql",
+    "futureagi/tracer/services/trajectdb/schema/002_core_tables.sql",
     "B4",
     "observe",
   ],
   ["fi-collector/pkg/server/server.go", "B5", "observe"],
   ["agentcc-gateway/internal/providers/openai/client.go", "B6", "gateway"],
   ["agentcc-gateway/internal/server/handlers.go", "B6", "gateway"],
-  ["futureagi/tracer/services/clickhouse/query_service.py", "E5", "observe"],
+  ["futureagi/tracer/services/trajectdb/query_service.py", "E5", "observe"],
+  ["futureagi/tracer/services/trajectdb/query_builders/dashboard.py", "E5", "dashboards"],
+  ["futureagi/tracer/services/trajectdb/query_builders/dashboard_base.py", "E5", "dashboards"],
+  ["futureagi/tracer/services/trajectdb/query_builders/trace_list.py", "E5", "observe"],
   ["frontend/src/utils/format-number.js", "B2", null],
   ["agentcc-gateway/internal/plugins/cache/store.go", "B6", "gateway"],
   ["agentcc-gateway/internal/plugins/audit/x.go", "E6", "gateway"],
@@ -238,7 +241,8 @@ const SPEC = `
 test('OBS-E2E-001: SDK trace appears', {tag:['@flow']}, async ({page, probe}) => {
   const SPAN_LIST_PATH = "/tracer/observation-span/list_spans_observe/";
   await page.goto('/dashboard/observe', { waitUntil: 'domcontentloaded' });
-  await probe.ch('SELECT count() AS n FROM spans FINAL WHERE trace_id = {t:String}', {});
+  await probe.tdb('SELECT count() AS n FROM spans WHERE trace_id = {t:String}', {});
+  await probe.tdb('SELECT value FROM pg_model_hub_score WHERE id = {s:String}', {});
   await probe.pg('SELECT id FROM tracer_project WHERE name = $1', []);
   page.locator('.ag-row [col-id="trace_name"]');
   const url = \`/dashboard/observe/\${projectId}/llm-tracing?tab=traces\`;
@@ -258,6 +262,9 @@ test("buildPinnedIndex extracts endpoints, segments, tables and selectors per fl
   assert.equal(lits["/dashboard/observe"].kind, "endpoint");
   assert.equal(lits["/dashboard/observe/"].kind, "endpoint");
   assert.equal(lits["spans"].kind, "table");
+  // A mirrored table also pins the Postgres table it copies.
+  assert.equal(lits["pg_model_hub_score"].kind, "table");
+  assert.equal(lits["model_hub_score"].kind, "table");
   assert.equal(lits["tracer_project"].kind, "table");
   assert.equal(lits['col-id="trace_name"'].kind, "selector");
   assert.ok(!("/" in lits));

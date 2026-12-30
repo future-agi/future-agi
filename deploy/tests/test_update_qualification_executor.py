@@ -24,18 +24,18 @@ def envelope_fixture():
     refs = {key: dict(engine=key[0], table=key[1], rows=100000, bytes=1000000)}
     tables = [dict(engine=key[0], table=key[1], reference_rows=100000, reference_bytes=1000000)]
     target = {'components': {'standalone': {'image': 'futureagi/standalone:v1.55.0', 'digest': 'sha256:'+'a'*64}}}
-    images = {service: 'sha256:'+str(index)*64 for index,service in enumerate(('app','postgres','clickhouse'),1)}
+    images = {service: 'sha256:'+str(index)*64 for index,service in enumerate(resources.SERVICES,1)}
     binding = dict(daemon='unit-daemon', project='unit-project', images=images,
         volumes={role: {'Name':'unit-project_'+role,'CreatedAt':'2026-10-29T00:00:00Z'} for role in p.VOLUME_ROLES},
         volume_root_ids={role: '1:'+str(index) for index,role in enumerate(p.VOLUME_ROLES,1)})
     inventory = {'binding':binding}
-    inspection = dict(Id='sha256:'+'4'*64, Os='linux', Architecture='amd64',
+    inspection = dict(Id='sha256:'+'9'*64, Os='linux', Architecture='amd64',
         RepoDigests=['futureagi/standalone@'+target['components']['standalone']['digest']])
     containers = {}
     identity = dict(daemon_id=binding['daemon'], project=binding['project'],
         target_repository='futureagi/standalone', target_digest=target['components']['standalone']['digest'],
         target_app_image_id=inspection['Id'], containers={}, volumes={})
-    for index,service in enumerate(('app','postgres','clickhouse'),1):
+    for index,service in enumerate(resources.SERVICES,1):
         cid=str(index)*64
         row=dict(Id=cid, Image=inspection['Id'] if service=='app' else images[service], Created='2026-10-29T00:00:01Z',
             RestartCount=0, State={'Running':True,'Health':{'Status':'healthy'}},
@@ -65,7 +65,7 @@ def envelope_fixture():
         measurement=copy.deepcopy(measurement),samples=samples)
     probe=dict(program_sha256=p.sha(p.target_table_scope_probe().encode()),
         target_image_digest=target['components']['standalone']['digest'],target_inventory_sha256='c'*64,
-        source_applied_sha256='b'*64,database_schemas={'postgres':'public','clickhouse':'default'},
+        source_applied_sha256='b'*64,database_schemas={'postgres':'public','trajectdb':'default'},
         pending_migration_tables=copy.deepcopy(scope))
     corpus=dict(target_pending_plan=plan,pending_migration_tables=scope,pending_table_scope_probe=probe,
         bootstrap_envelope=raw,source_snapshot_inventory=inventory,target_image_inspection=inspection,
@@ -337,7 +337,6 @@ class ExactPairPlanTests(unittest.TestCase):
     def test_exact_executor_assembles_the_authenticated_retained_map_without_docker(self):
         from deploy.tests.test_update_qualify_assembly import SyntheticExecutor
         from deploy.update.manifest import hash_path
-        from deploy.update.standalone_backup import BINDS
         with tempfile.TemporaryDirectory(dir=Path.home()) as temporary:
             root = Path(temporary).resolve()
             source = root/'retained'
@@ -351,8 +350,8 @@ class ExactPairPlanTests(unittest.TestCase):
                 budgets=p.Budgets(), row=row, target=fixture.target, registry=p.load_high_volume_registry(),
                 qualification=None, deadline=time.monotonic()+19800)
             driver = q.QualificationRehearsal(args)
-            from scripts.update_rehearsal_spool import ObservedSpoolWitness
-            ObservedSpoolWitness(driver)  # Constructor ownership contract only; no product operations.
+            from scripts.update_rehearsal_spool import DeadLetterWitness
+            DeadLetterWitness(driver)  # Constructor ownership contract only; no product operations.
             with mock.patch.object(driver, '_docker') as docker:
                 driver.assemble()
             docker.assert_not_called()
@@ -361,8 +360,6 @@ class ExactPairPlanTests(unittest.TestCase):
             self.assertEqual(driver.execution, execution)
             for name,digest in execution['files'].items():
                 self.assertEqual(hash_path(driver.root,name),digest)
-            for name in BINDS['clickhouse'].values():
-                self.assertEqual((driver.root/name).stat().st_mode & 0o777,0o644)
             self.assertFalse((driver.root/'.env').exists())
             for module in ('qualification', 'resources', 'spool', 'milestone'):
                 self.assertEqual((driver.root/('scripts/update_rehearsal_'+module+'.py')).read_bytes(),

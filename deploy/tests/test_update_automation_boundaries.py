@@ -14,6 +14,7 @@ ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 from deploy.tests.test_update_apply import UpdaterCase, BACKUP  # noqa: E402
+from deploy.update import contracts  # noqa: E402
 from deploy.update.apply import Updater, FailedBeforeRollout  # noqa: E402
 from deploy.update.contracts import ReasonCode  # noqa: E402
 from deploy.update.settings import load_settings  # noqa: E402
@@ -52,13 +53,15 @@ class RuntimeComponentWorld:
             migration_timeout_seconds=1, migration_stall_timeout_seconds=1,
             disk_watermark_reserve_bytes=1)
         self.estimate = AutomaticUpdateEstimate(1, 0, 1, 0, 100, 100, 10, 100, 100, 200, 0, 1)
-        c.inst.third_party['clickhouse'] = 'clickhouse/clickhouse-server:25.3'
-        c.inst.local_images['clickhouse/clickhouse-server:25.3'] = 'sha256:' + '8' * 64
-        c.inst.metadata['sha256:' + '8' * 64] = {'repo_digests': ['clickhouse/clickhouse-server@sha256:' + '8' * 64], 'version': ''}
+        store = 'ghcr.io/future-agi/trajectdb'
+        c.inst.third_party.update({'trajectdb': store + ':v1.14.2', 'trajectdb-pg-mirror': store + ':v1.14.2'})
+        c.inst.local_images[store + ':v1.14.2'] = 'sha256:' + '8' * 64
+        c.inst.metadata['sha256:' + '8' * 64] = {'repo_digests': [store + '@sha256:' + '8' * 64], 'version': ''}
         target = c.inst.registry['futureagi/standalone:v1.1.0']
         c.inst.local_images['futureagi/standalone:v1.1.0'] = target
         self.source_images = {'app': c.inst.local_images['futureagi/standalone:v1.0.0'],
-                             'postgres': 'sha256:' + '7' * 64, 'clickhouse': 'sha256:' + '8' * 64}
+                             'postgres': 'sha256:' + '7' * 64, 'trajectdb': 'sha256:' + '8' * 64,
+                             'trajectdb-pg-mirror': 'sha256:' + '8' * 64}
         self.rows, self.serial = {}, 0
         raw_config = c.inst.config
         def config(refresh=False):
@@ -72,10 +75,10 @@ class RuntimeComponentWorld:
             self.serial += 1
             model = config()
             self.rows = {}
-            for service in ('app', 'postgres', 'clickhouse'):
+            for service in contracts.STANDALONE_SERVICES:
                 cid = hashlib.sha256((service + str(self.serial)).encode()).hexdigest()
                 image = c.inst.local_images[model['services'][service]['image']]
-                role = {'app': 'app-data', 'postgres': 'postgres-data', 'clickhouse': 'clickhouse-data'}[service]
+                role = {owner: role for role, (owner, _) in contracts.STANDALONE_STORES.items()}[service]
                 self.rows[cid] = {'Id': cid, 'Image': image, 'Created': 'fixed',
                     'Config': {'Image': model['services'][service]['image'], 'Labels': {
                         'com.docker.compose.project': c.inst.project, 'com.docker.compose.service': service}},
@@ -130,7 +133,7 @@ class RuntimeComponentWorld:
         destination = c.root / 'backups'
         destination.mkdir(mode=0o700)
         self.expected = BackupExpectation('a' * 32, 'b' * 64, 'f' * 64, 'v1.0.0', self.now,
-            ('clickhouse', 'object_store', 'postgres_app', 'shared_files', 'temporal'))
+            contracts.PERSISTENT_DOMAINS)
         self.ledger = None
         self.guard = NS(automatic=None, metadata={}, attempt=None, proof=None, recovery_required=False,
             approved_env_sha256=None, dependency_image_ids=None, first_mutation_at=None,
@@ -139,8 +142,8 @@ class RuntimeComponentWorld:
             def __init__(self):
                 self.destination, self.binding, self.policy = destination, NS(raw=b'{}'), BackupPolicy()
                 self.b = {'project': c.inst.project, 'daemon': 'daemon', 'images': world.source_images,
-                    'volumes': {role: {'Name': role} for role in ('app-data', 'postgres-data', 'clickhouse-data')},
-                    'volume_root_ids': {role: '1:1' for role in ('app-data', 'postgres-data', 'clickhouse-data')}}
+                    'volumes': {role: {'Name': role} for role in contracts.AUTOMATIC_VOLUMES},
+                    'volume_root_ids': {role: '1:1' for role in contracts.AUTOMATIC_VOLUMES}}
             def run_quiesced(self, expected, ledger, observation, **kwargs):
                 world.event('backup_before')
                 ledger.checkpoint('quiescing', containers={c['Config']['Labels']['com.docker.compose.service']: _identity(c)
@@ -263,7 +266,7 @@ class RuntimeComponentWorld:
                 world.event('restore_before')
                 for row in world.rows.values():
                     row['State'].update(Running=False, Status='exited')
-                for role in ('app-data', 'postgres-data', 'clickhouse-data'):
+                for role in contracts.AUTOMATIC_VOLUMES:
                     if ledger.snapshot['volumes'].get(role) == 'verified':
                         continue
                     if ledger.snapshot['volumes'].get(role) is not None:
@@ -854,7 +857,7 @@ class AutomaticRuntimeComponentTests(unittest.TestCase):
         raw = leaf.read_bytes()
         self.assertLessEqual(len(raw), 128 * 1024)
         self.assertEqual(stat.S_IMODE(leaf.stat().st_mode), 0o600)
-        self.assertEqual(set(json.loads(raw)['services']), {'app', 'postgres', 'clickhouse'})
+        self.assertEqual(set(json.loads(raw)['services']), set(contracts.STANDALONE_SERVICES))
         self.assertTrue(all(row['status'] == 'retained' for row in json.loads(raw)['services'].values()))
         self.assertEqual(w.engine.automatic_outcome, 'restored')
         AutomaticRuntime(w.case.inst, w.engine.automatic_ledger, w.backup.b).retain_failed_logs()
@@ -1163,7 +1166,7 @@ class ColdScheduledGuardTests(unittest.TestCase):
         self.guard.proof_directory = os.open(self.directory, os.O_RDONLY | os.O_DIRECTORY)
         self.guard.expectation = BackupExpectation(self.obs.attempt_id, self.obs.installation_fingerprint,
             self.prepared.plan['manifest_hash'], self.obs.runtime_observation.release_version,
-            self.obs.reserved_at, ('clickhouse', 'object_store', 'postgres_app', 'shared_files', 'temporal'))
+            self.obs.reserved_at, contracts.PERSISTENT_DOMAINS)
         self.guard.attempt = NS(attempt_id=self.obs.attempt_id, operation_token=self.obs.operation_token,
                                reserved_at=self.obs.reserved_at)
         self.guard.facts = mock.Mock(return_value=(self.obs, self.controls))
@@ -1191,8 +1194,8 @@ class HostRuntimeProgressTests(unittest.TestCase):
         from deploy.update.automatic_runtime import HostRuntimeObserver
         self.inst = mock.Mock()
         binding = {'images': {'app': 'sha256:' + '1' * 64},
-            'volumes': {role: {'Name': role} for role in ('app-data', 'postgres-data', 'clickhouse-data')},
-            'volume_root_ids': {role: '1:1' for role in ('app-data', 'postgres-data', 'clickhouse-data')}}
+            'volumes': {role: {'Name': role} for role in contracts.AUTOMATIC_VOLUMES},
+            'volume_root_ids': {role: '1:1' for role in contracts.AUTOMATIC_VOLUMES}}
         return HostRuntimeObserver(self.inst, NS(binding=NS()), binding)
 
     def test_fixed_pg_queries_and_product_phase_and_migration_are_the_only_progress(self):
@@ -1301,7 +1304,7 @@ class HostRuntimeProgressTests(unittest.TestCase):
         from deploy.update.automatic_runtime import RuntimeRefused
         observer = self.observer()
         rows = [NS(role=role, name=role, root_identity='1:1', free_bytes=100 + i)
-                for i, role in enumerate(('app-data', 'postgres-data', 'clickhouse-data'))]
+                for i, role in enumerate(contracts.AUTOMATIC_VOLUMES)]
         with mock.patch('deploy.update.docker_host.inspect_volume_storage',
                         return_value=NS(status='available', volumes=rows)) as inspect:
             self.assertEqual(observer.free_bytes(), 100)
@@ -1725,9 +1728,10 @@ class DependencyImageCheckTests(unittest.TestCase):
     def setUp(self):
         from deploy.update.compatibility import RuntimeImage, topology_profile
         self.layout = topology_profile('standalone', ())
-        self.digest = {'postgres': 'sha256:' + 'a' * 64, 'clickhouse': 'sha256:' + 'b' * 64}
-        self.ids = {'postgres': 'sha256:' + '1' * 64, 'clickhouse': 'sha256:' + '2' * 64}
-        self.references = {'postgres': 'postgres:16', 'clickhouse': 'clickhouse/clickhouse-server:24.8'}
+        self.digest = {'postgres': 'sha256:' + 'a' * 64, 'trajectdb': 'sha256:' + 'b' * 64, 'trajectdb-pg-mirror': 'sha256:' + 'b' * 64}
+        self.ids = {'postgres': 'sha256:' + '1' * 64, 'trajectdb': 'sha256:' + '2' * 64, 'trajectdb-pg-mirror': 'sha256:' + '2' * 64}
+        self.references = {'postgres': 'postgres:16', 'trajectdb': 'ghcr.io/future-agi/trajectdb:v1.14.2',
+                           'trajectdb-pg-mirror': 'ghcr.io/future-agi/trajectdb:v1.14.2'}
         self.certified = {name: (RuntimeImage(self.references[name], self.digest[name], self.ids[name]),)
                           for name in self.references}
         self.services = {name: {'image': ref} for name, ref in self.references.items()}
@@ -1761,7 +1765,7 @@ class DependencyImageCheckTests(unittest.TestCase):
             'no digests': (lambda: self.local['postgres:16'].update(repo_digests=[]), ReasonCode.IMAGE_DIGEST_MISMATCH),
             'digest of another repository': (lambda: self.local['postgres:16'].update(
                 repo_digests=['other/postgres@' + self.digest['postgres']]), ReasonCode.IMAGE_DIGEST_MISMATCH),
-            'not on this host': (lambda: self.local.pop('clickhouse/clickhouse-server:24.8'),
+            'not on this host': (lambda: self.local.pop('ghcr.io/future-agi/trajectdb:v1.14.2'),
                                  ReasonCode.IMAGE_DIGEST_MISMATCH),
             'one of two replicas differs': (lambda: self.certified.update(postgres=(
                 self.certified['postgres'][0], replace(self.certified['postgres'][0], image_id='sha256:' + '8' * 64))),
@@ -1786,7 +1790,7 @@ class DependencyImageCheckTests(unittest.TestCase):
 
     def test_the_check_never_pulls_starts_or_stops_anything(self):
         self.check()
-        self.assertEqual([call[0] for call in self.installation.method_calls], ['config', 'image', 'image'])
+        self.assertEqual([call[0] for call in self.installation.method_calls], ['config', 'image', 'image', 'image'])
 
 
 class ScheduledGuardTests(unittest.TestCase):
@@ -2297,7 +2301,7 @@ class ScheduledGuardTests(unittest.TestCase):
     def test_unchanged_dependencies_succeed_and_are_certified_once(self):
         result = self.run_guarded()
         self.assertEqual(result['disposition'], 'applied', result)
-        for service in ('postgres', 'clickhouse'):
+        for service in ('postgres', 'trajectdb'):
             before = self.source_daemon['images'][service]
             self.assertEqual(self.context.daemon.images[service], before)
             self.assertEqual(self.guard.dependency_image_ids[service], frozenset({before}))

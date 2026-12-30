@@ -55,7 +55,7 @@ jobs:
           PROFILE: tuned
           UV_CACHE_HIT: ${{ steps.uv.outputs.cache-hit }}
           UV_PYTHON: "3.12.3"
-          SERVICES: test-db test-redis test-clickhouse
+          SERVICES: test-db test-redis test-trajectdb
           INCLUDE_TORCH: "false"
         run: |
           date +%s > "$RUNNER_TEMP/backend-setup-start"
@@ -64,7 +64,8 @@ jobs:
       - name: Run SDK eval quickstart contract and run_eval regression tests
         working-directory: futureagi
         env:
-          CH_HTTP_PORT: "18123"
+          # Migration 0078 applies the TrajectDB schema there.
+          TRAJECTDB_URL: http://127.0.0.1:14318
         run: |
           uv run pytest --create-db -q \
             sdk/tests/test_sdk_eval_quickstart_contract.py \

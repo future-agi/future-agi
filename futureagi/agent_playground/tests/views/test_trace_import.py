@@ -157,7 +157,7 @@ class _Copies:
 def clickhouse(monkeypatch):
     """Every test reads this fake; empty unless a test adds copies."""
     reader = _Copies()
-    monkeypatch.setattr("tracer.services.clickhouse.v2.get_reader", lambda: reader)
+    monkeypatch.setattr("tracer.services.trajectdb.span_reader.get_reader", lambda: reader)
     return reader
 
 
@@ -542,40 +542,6 @@ class TestTraceToGraphAPI:
         assert not _graphs_from(trace_id).exists()
         assert not Node.no_workspace_objects.filter(name=foreign_secret).exists()
 
-    def test_project_scope_over_the_trace_detail_cap_is_refused(
-        self, authenticated_client, replayed_trace, llm_node_template, monkeypatch
-    ):
-        # Trace detail's cap, lowered: the caller has two projects in scope.
-        monkeypatch.setattr(
-            "tracer.services.clickhouse.v2.trace_detail_reads._MAX_ACCESSIBLE_PROJECTS",
-            1,
-        )
-
-        unpinned = authenticated_client.post(
-            self.URL,
-            data={"trace_id": str(replayed_trace.trace_id)},
-            format="json",
-        )
-
-        assert unpinned.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
-        assert unpinned.data["code"] == "service_unavailable"
-        assert unpinned.data["detail"] == (
-            "Trace details are temporarily unavailable. Please retry."
-        )
-        assert not _graphs_from(replayed_trace.trace_id).exists()
-
-        # A pinned call is one project, under the cap.
-        pinned = authenticated_client.post(
-            self.URL,
-            data={
-                "trace_id": str(replayed_trace.trace_id),
-                "project_id": str(replayed_trace.older.id),
-            },
-            format="json",
-        )
-
-        assert pinned.status_code == status.HTTP_201_CREATED, pinned.data
-        assert _node_names(pinned) == ["older call"]
 
     def test_unauthenticated(self, api_client, trace_with_llm_spans):
         response = api_client.post(

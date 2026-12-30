@@ -5,7 +5,7 @@ from uuid import UUID
 
 import pytest
 
-from tracer.services.clickhouse.v2.property_catalog.codec import (
+from tracer.services.property_catalog.codec import (
     MAX_DEFINITION_JSON_BYTES,
     CatalogCodecError,
     canonical_json,

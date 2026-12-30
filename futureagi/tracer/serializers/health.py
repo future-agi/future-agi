@@ -21,12 +21,32 @@ class PgMirrorHealthSerializer(serializers.Serializer):
     error_type = serializers.CharField(allow_null=True)
 
 
+class CdcHealthSerializer(serializers.Serializer):
+    status = serializers.ChoiceField(
+        choices=(*_TRAJECTDB_STATUSES, "disabled"),
+        help_text=(
+            "unhealthy: PostgreSQL changes do not arrive. degraded: they arrive "
+            "late, or some are missing. disabled: no mirror is configured."
+        ),
+    )
+    problems = serializers.ListField(
+        child=serializers.CharField(),
+        help_text="Fixed codes for what is wrong; empty when healthy.",
+    )
+    missing_tables = serializers.ListField(child=serializers.CharField())
+    blocked_tables = serializers.ListField(
+        child=serializers.CharField(),
+        help_text="Tables whose name is taken by something the mirror cannot write to.",
+    )
+    dead_lettered_rows = serializers.IntegerField(allow_null=True)
+
+
 class TrajectDbHealthResponseSerializer(serializers.Serializer):
     status = serializers.ChoiceField(
         choices=_TRAJECTDB_STATUSES,
         help_text=(
-            "The worse of TrajectDB and its PostgreSQL mirror; a mirror problem "
-            "alone is degraded. Only this field is returned without the "
+            "The worse of TrajectDB and its PostgreSQL mirror; a problem with the "
+            "mirror or its tables alone is degraded. Only this field is returned without the "
             "internal monitoring credential."
         ),
     )
@@ -39,6 +59,7 @@ class TrajectDbHealthResponseSerializer(serializers.Serializer):
     latency_ms = serializers.FloatField(required=False, allow_null=True)
     error_type = serializers.CharField(required=False, allow_null=True)
     pg_mirror = PgMirrorHealthSerializer(required=False)
+    cdc = CdcHealthSerializer(required=False)
 
 
 class TrajectDbHealthErrorResponseSerializer(ApiTextErrorResponseSerializer):
@@ -48,43 +69,4 @@ class TrajectDbHealthErrorResponseSerializer(ApiTextErrorResponseSerializer):
     query_ok = serializers.BooleanField(required=False)
     error_type = serializers.CharField(required=False, allow_null=True)
     pg_mirror = PgMirrorHealthSerializer(required=False)
-
-
-class ClickHouseHealthResponseSerializer(serializers.Serializer):
-    status = serializers.ChoiceField(
-        choices=("healthy", "degraded", "unhealthy", "disabled")
-    )
-    clickhouse_connected = serializers.BooleanField()
-    cdc_lag = serializers.DictField(
-        child=serializers.FloatField(),
-        help_text=(
-            "Per-table lag in seconds. In outbox mode with an empty outbox, every "
-            "ready mirror reports 0 without a ClickHouse sample, even if the mirror "
-            "is empty. Otherwise -1 means unverified, including empty mirrors."
-        ),
-    )
-    cdc_lag_verified = serializers.DictField(
-        child=serializers.BooleanField(),
-        required=False,
-        help_text=(
-            "In outbox mode with an empty outbox, true for every ready mirror, "
-            "including empty mirrors; metadata coverage is not evaluated. Otherwise "
-            "true only for complete relevant coverage on every destination with an "
-            "observed sync timestamp. Incomplete coverage alone does not degrade health."
-        ),
-    )
-    routing = serializers.DictField(child=serializers.JSONField())
-    error = serializers.CharField(required=False)
-
-
-class ClickHouseHealthErrorResponseSerializer(ApiTextErrorResponseSerializer):
-    health_status = serializers.ChoiceField(
-        choices=("healthy", "degraded", "unhealthy", "disabled"),
-        required=False,
-    )
-    clickhouse_connected = serializers.BooleanField(required=False)
-    cdc_lag = serializers.DictField(child=serializers.FloatField(), required=False)
-    cdc_lag_verified = serializers.DictField(
-        child=serializers.BooleanField(), required=False
-    )
-    routing = serializers.DictField(child=serializers.JSONField(), required=False)
+    cdc = CdcHealthSerializer(required=False)

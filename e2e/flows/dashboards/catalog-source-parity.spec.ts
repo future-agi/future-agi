@@ -116,8 +116,9 @@ test('DASH-E2E-002: a saved trace-metric widget preserves its project, cohort an
   // Check2's independent wire witness; changing this to projectIds[1] must fail.
   const expectedProjectFilterId = projectIds[0];
   // converter.go: current physical span facts, not dashboard aggregate SQL.
-  const sourceSql = `SELECT id, trace_id, project_id, org_id, parent_span_id, observation_type, name,
-    model, status, prompt_tokens, completion_tokens, total_tokens, latency_ms,
+  const sourceSql = `SELECT id, trace_id, project_id, org_id, ifNull(parent_span_id, '') AS parent_span_id, observation_type, name,
+    model, status, toUInt32(input_tokens) AS prompt_tokens, toUInt32(output_tokens) AS completion_tokens,
+    toUInt32(total_tokens) AS total_tokens, latency_ms,
     attrs_string[{key:String}] AS cohort, toUnixTimestamp64Micro(start_time) AS start_us,
     toUnixTimestamp64Micro(end_time) AS end_us, toString(_version) AS version, is_deleted
     FROM spans FINAL WHERE project_id IN ({primary:UUID}, {sibling:UUID}, {foreign:UUID}) ORDER BY id`;
@@ -132,13 +133,13 @@ test('DASH-E2E-002: a saved trace-metric widget preserves its project, cohort an
     latency_ms: seed.ms, cohort: seed.cohort, start_us: String(start / 1000n),
     end_us: String(start / 1000n + BigInt(seed.ms) * 1000n), is_deleted: 0,
   }))).sort((a, b) => a.id.localeCompare(b.id));
-  await expect.poll(async () => (await probe.ch<Span>(sourceSql, sourceParams)).map(({ version, ...row }) => row),
+  await expect.poll(async () => (await probe.tdb<Span>(sourceSql, sourceParams)).map(({ version, ...row }) => row),
     POLL.SPAN_VISIBLE).toEqual(expectedSources);
-  const initialSources = await probe.ch<Span>(sourceSql, sourceParams);
-  const traceSql = 'SELECT id, project_id FROM traces FINAL WHERE project_id IN ({primary:UUID}, {sibling:UUID}, {foreign:UUID}) ORDER BY toString(id)';
+  const initialSources = await probe.tdb<Span>(sourceSql, sourceParams);
+  const traceSql = 'SELECT trace_id AS id, project_id FROM curated_traces FINAL WHERE project_id IN ({primary:UUID}, {sibling:UUID}, {foreign:UUID}) ORDER BY trace_id';
   const expectedTraces = seeds.map(seed => ({ id: seed.traceId, project_id: projectIds[seed.project] }))
     .sort((a, b) => a.id.localeCompare(b.id));
-  await expect.poll(() => probe.ch(traceSql, projectParams), POLL.SPAN_VISIBLE).toEqual(expectedTraces);
+  await expect.poll(() => probe.tdb(traceSql, projectParams), POLL.SPAN_VISIBLE).toEqual(expectedTraces);
   await testInfo.attach('source-identities', { contentType: 'application/json', body: JSON.stringify({ projects, spans: initialSources, traces: expectedTraces }) });
 
   const context = await scopeActors.openContext(browser, actor);
@@ -343,8 +344,8 @@ test('DASH-E2E-002: a saved trace-metric widget preserves its project, cohort an
           for (const selected of ['Project', cohortKey, 'Model', 'alpha']) {
             await expect(page.getByText(selected, { exact: true })).toBeVisible({ timeout: UI_READY });
           }
-          expect(await probe.ch<Span>(sourceSql, sourceParams)).toEqual(initialSources);
-          expect(await probe.ch(traceSql, projectParams)).toEqual(expectedTraces);
+          expect(await probe.tdb<Span>(sourceSql, sourceParams)).toEqual(initialSources);
+          expect(await probe.tdb(traceSql, projectParams)).toEqual(expectedTraces);
         }
         await testInfo.attach(`${stage}-table`, { contentType: 'image/png', body: await page.screenshot() });
 

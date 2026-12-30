@@ -1056,7 +1056,7 @@ def patch(*lines):
 
 
 MIGRATION = "futureagi/tracer/migrations/0121_x.py"
-CH = "futureagi/tracer/services/clickhouse/v2/schema/039_x.sql"
+TDB = "futureagi/tracer/services/trajectdb/schema/039_x.sql"
 
 
 class FloorTests(unittest.TestCase):
@@ -1077,7 +1077,7 @@ class FloorTests(unittest.TestCase):
             "e2e/playwright.config.ts",
             "futureagi/pytest.ini",
             "futureagi/pyproject.toml",
-            "deploy/update/clickhouse-sources.json",
+            "deploy/update/raw-sql-sources.json",
             ".agents/skills/reviewing-prs/SKILL.md",
             ".claude/settings.json",
         ):
@@ -1108,9 +1108,24 @@ class RiskScanTests(unittest.TestCase):
         hits = scan({"filename": MIGRATION, "status": "modified", "patch": "+x"}, head={MIGRATION: "migrations.RunPython(f)"})
         self.assertEqual(hits, [f"{MIGRATION} adds RunPython"])
 
-    def test_clickhouse_destructive_statements_hit_and_comments_do_not(self):
-        self.assertEqual(scan({"filename": CH, "status": "added", "patch": patch("+DROP TABLE x;")}), [f"{CH} adds DROP"])
-        self.assertEqual(scan({"filename": CH, "status": "added", "patch": patch("+-- DROP old", "+ALTER TABLE x ADD COLUMN y")}), [])
+    def test_trajectdb_destructive_statements_hit_and_comments_do_not(self):
+        for line, found in (
+            ("+DROP TABLE x;", "DROP"),
+            ("+PURGE TRACE 'a';", "PURGE"),
+            ("+ALTER TABLE x DELETE WHERE id = 'a';", "ALTER TABLE ... DELETE"),
+        ):
+            with self.subTest(line=line):
+                hits = scan({"filename": TDB, "status": "added", "patch": patch(line)})
+                self.assertEqual(hits, [f"{TDB} adds {found}"])
+        self.assertEqual(scan({"filename": TDB, "status": "added", "patch": patch("+-- DROP old", "+ALTER TABLE x ADD COLUMN y")}), [])
+
+    def test_the_schema_pack_itself_is_in_scope_of_the_scan(self):
+        # A moved or renamed schema folder would switch the rule off silently.
+        schema = Path(da.__file__).resolve().parents[2] / "futureagi/tracer/services/trajectdb/schema"
+        files = sorted(schema.glob("*.sql"))
+        self.assertGreater(len(files), 5)
+        for path in files:
+            self.assertTrue(da.is_migration(f"futureagi/tracer/services/trajectdb/schema/{path.name}"))
 
     def test_manifest_dependency_changes_hit(self):
         path = "frontend/package.json"

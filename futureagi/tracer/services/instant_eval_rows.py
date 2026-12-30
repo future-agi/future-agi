@@ -1,18 +1,17 @@
 """Which rows an Instant eval run reads, and what each row is grouped by.
 
 A run is asked about a view: its unit, its filters and its date window. The
-server resolves that population itself, with the same ClickHouse list builders
-as the view's grid, so a run is not limited to the ids a browser can collect.
+server resolves that population itself, with the same list builders as the
+view's grid (``EligibleRows``), so a run is not limited to the ids a browser can
+collect.
 
-- ``count_population`` is the grid's own count query.
-- ``pick_rows`` takes the next ``n`` rows of the view in ``cityHash64(row id)``
+- ``count_population`` counts the rows of the view.
+- ``pick_rows`` takes the next ``n`` rows of the view in ``cityhash64(row id)``
   order. That order is a uniform random sample, the same every time, and it
   extends: the next pick continues after the largest hash already read.
 - ``read_facets`` reads, for those rows, what the Ask page groups by (time,
-  user, model, turns, duration, error, a short excerpt) in a few ClickHouse
-  reads, and ``write_rows`` stores them once in ``tracer_instant_eval_row``.
-  It reads the rows in the order their spans start, so each read covers a
-  slice of the window; the pick hands it when each row's spans start.
+  user, model, turns, duration, error, a short excerpt), and ``write_rows``
+  stores them once in ``tracer_instant_eval_row``.
 
 ``resolve_instant_rows`` is the eval-task resolver's hook: the first reconcile
 of a run (and the one after "Read more") picks and stores the rows, and every
@@ -21,37 +20,37 @@ reconcile returns the run's rows in sample order.
 
 from __future__ import annotations
 
+import heapq
 import json
 import re
 from collections import defaultdict
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import structlog
 from django.db import transaction
 from django.db.models.constants import OnConflict
+
+from tracer.utils.cityhash import cityhash64
+
+if TYPE_CHECKING:
+    from tracer.selectors.eval_tasks.eligible_rows import EligibleRows
+    from tracer.services.read_deadlines import ReadDeadline
 
 logger = structlog.get_logger(__name__)
 
 EXCERPT_CHARS = 280
 # Enough of a span's input to find its first user message.
 _RAW_INPUT_CHARS = 6000
-_FACET_BATCH = 5000
+# Rows whose spans one statement reads, and spans whose input one does.
+_FACET_BATCH = 2000
+_INPUT_BATCH = 200
 _WRITE_BATCH = 5000
-# Users per label lookup: it binds their ids three times over, at some 40
-# bytes each, and ClickHouse parses at most 256 KiB of a statement. A lookup
-# past that fails, and comes back with no labels.
-_LABEL_BATCH = 1000
 SESSIONS_PER_USER = 5
-
-# The eval task row type and the id column each grid's builder emits.
-_BUILDER = {
-    "traces": ("TRACE_LIST", "trace_id"),
-    "spans": ("SPAN_LIST", "id"),
-    "sessions": ("SESSION_LIST", "session_id"),
-}
+# A count or a pick reads the ids of the whole view.
+_VIEW_READ_MS = 120_000
 
 # Set in the task's filters by the start endpoint: the task reads the rows its
 # run stored, not a filter query of its own.
@@ -99,7 +98,7 @@ def _frozen_filters(
     """The view's filters with its window pinned to absolute times, so the
     run reads the same rows whenever its resolver runs."""
     from tracer.selectors.eval_tasks.row_resolver import _task_ui_filters
-    from tracer.services.clickhouse.query_builders.base import BaseQueryBuilder
+    from tracer.services.trajectdb.query_builders.base import BaseQueryBuilder
 
     try:
         ui_filters = _task_ui_filters(
@@ -137,7 +136,7 @@ def window_problem(filters: list[dict]) -> str | None:
     """Why a view's window can't be read, refused as the bounded lists
     refuse it, rather than read as the last 30 days: a range that ends before
     it starts, or a date that can't be read. None when it reads."""
-    from tracer.services.clickhouse.query_builders.base import BaseQueryBuilder
+    from tracer.services.trajectdb.query_builders.base import BaseQueryBuilder
 
     try:
         BaseQueryBuilder.parse_time_range(filters, strict=True)
@@ -151,18 +150,28 @@ def window_problem(filters: list[dict]) -> str | None:
 _USER_OPS = {"in", "equals", "not_in", "not_equals", "is_null", "is_not_null"}
 
 
-def _session_user_filters(
-    project_id: str, filters: list[dict], *, lookup=None
-) -> list[dict]:
+def _users_named(project_id: str, label: str) -> list[str]:
+    """The ids the Sessions page knows the project's users of this label by. Of
+    a merged user that is the one id all of its ids stand for."""
+    from tracer.services.trajectdb.end_user_dict_reader import (
+        resolve_end_user_ids_by_user_id,
+    )
+    from tracer.services.trajectdb.span_reader import USER_REMAP, get_reader
+
+    ids = resolve_end_user_ids_by_user_id(label, project_id=str(project_id))
+    if not ids:
+        return []
+    with get_reader() as reader:
+        survivors = reader.remap_groups(USER_REMAP, ids)
+    return list(dict.fromkeys(survivors.get(one, one) for one in ids))
+
+
+def _session_user_filters(project_id: str, filters: list[dict]) -> list[dict]:
     """A User ID filter as the Sessions grid reads it: its view resolves each
     label to the users' ids first (the session builder can't read the label),
     a positive set of no one matching nothing and a negative one restricting
-    nothing. ``lookup`` maps a label to its user ids; by default each label
-    is read on its own."""
-    from tracer.services.clickhouse.query_builders.base import NIL_UUID
-    from tracer.services.clickhouse.v2.end_user_dict_reader import (
-        resolve_end_user_ids_by_user_id,
-    )
+    nothing."""
+    from tracer.services.trajectdb.query_builders.base import NIL_UUID
     from tracer.services.user_filter_capabilities import is_native_user_id_filter
     from tracer.utils.filters import FilterEngine
 
@@ -188,13 +197,7 @@ def _session_user_filters(
             ids: list[str] = []
             for value in dict.fromkeys(values):
                 if value not in resolved:
-                    resolved[value] = (
-                        lookup(value)
-                        if lookup is not None
-                        else resolve_end_user_ids_by_user_id(
-                            value, project_id=str(project_id)
-                        )
-                    )
+                    resolved[value] = _users_named(project_id, value)
                 ids.extend(resolved[value])
             negated = op in ("not_in", "not_equals")
             if not ids:
@@ -207,59 +210,65 @@ def _session_user_filters(
     return out
 
 
-def _builder(project_id: str, row_type: str, ui_filters: list[dict]):
-    from tracer.services.clickhouse.v2.dispatch import get_v2_class
+def view_rows(project_id: str, row_type: str, filters: list[dict]) -> EligibleRows:
+    """The rows of the view with these filters, whose window is pinned
+    (``_frozen_filters``). Raises ``PopulationUnavailable`` for a filter that
+    can't be read, never leaving it out."""
+    from tracer.selectors.eval_tasks.row_resolver import eligible_rows_for_filters
 
-    query_type, id_col = _BUILDER[row_type]
-    if row_type == "sessions":
-        ui_filters = _session_user_filters(project_id, ui_filters)
-    return (
-        get_v2_class(query_type)(project_id=str(project_id), filters=ui_filters),
-        id_col,
-    )
+    try:
+        return eligible_rows_for_filters(str(project_id), row_type, filters)
+    except PopulationUnavailable:
+        raise
+    except (TypeError, ValueError) as exc:
+        raise PopulationUnavailable(
+            "These filters can't be read on the server."
+        ) from exc
 
 
-def _ch(sql: str, params: dict, *, cap_ms: int | None = None) -> list[dict]:
-    """The statement's rows; with ``cap_ms``, raising once it ran that long."""
-    from tracer.services.clickhouse.v2.query_service import V2AnalyticsQueryService
+def view_deadline(cap_ms: int = _VIEW_READ_MS) -> ReadDeadline:
+    from tracer.services.read_deadlines import ReadDeadline
 
-    cap: dict[str, Any] = {} if cap_ms is None else {"server_execution_cap_ms": cap_ms}
-    return (
-        V2AnalyticsQueryService()
-        .execute_ch_query(sql, params, timeout_ms=None, settings={}, **cap)
-        .data
-    )
+    return ReadDeadline.start(cap_ms)
 
 
 def count_population(
     project_id: str, unit: str, filters: list[dict], *, search: str | None = None
 ) -> Population:
-    """How many rows the view holds, from the grid's own count query (for
-    users, the Users list's: ``instant_eval_users``, with its search text).
-    Traces are counted exactly, from the root rows ``pick_rows`` reads: the
-    grid's quick total keeps counting a trace deleted since."""
+    """How many rows the view holds: those ``pick_rows`` picks from, counted
+    exactly (for users, the Users list's: ``instant_eval_users``, with its
+    search text)."""
     if unit == "users":
         from tracer.services.instant_eval_users import count_users
 
         return count_users(project_id, filters, search=search)
     row_type = ROW_TYPE[unit]
     pinned, start, end = _frozen_filters(filters, row_type)
-    try:
-        builder, _ = _builder(project_id, row_type, pinned)
-        # The grids build their page first; that binds the window the count
-        # query reads.
-        builder.build()
-        exact = {"exact": True} if row_type == "traces" else {}
-        sql, params = builder.build_count_query(**exact)
-    except PopulationUnavailable:
-        raise
-    except ValueError as exc:
-        raise PopulationUnavailable(
-            "These filters can't be counted on the server."
-        ) from exc
-    rows = _ch(sql, params)
-    total = int((rows[0].get("total") if rows else 0) or 0)
+    total = view_rows(project_id, row_type, pinned).count(deadline=view_deadline())
     return Population(total, False, start, end, pinned)
+
+
+def lowest_hashes(
+    id_batches: Iterable[Iterable[str]], n: int, after: int | None
+) -> list[tuple[str, int]]:
+    """The first ``n`` ids past ``after`` in hash order, as (id, hash). Holds a
+    batch and about twice ``n`` ids at a time, however many there are."""
+    kept: dict[str, int] = {}
+    floor = -1 if after is None else int(after)
+
+    def first() -> list[tuple[str, int]]:
+        return heapq.nsmallest(n, kept.items(), key=lambda item: (item[1], item[0]))
+
+    for batch in id_batches:
+        ids = [one for one in batch if one]
+        kept.update(
+            (one, hashed)
+            for one, hashed in zip(ids, cityhash64(ids), strict=True)
+            if hashed > floor
+        )
+        if len(kept) > 2 * n:
+            kept = dict(first())
+    return first()
 
 
 def pick_rows(
@@ -269,16 +278,9 @@ def pick_rows(
     *,
     n: int,
     after: int | None,
-    extents: dict[str, Extent | None] | None = None,
-    window: tuple[datetime | None, datetime | None] = (None, None),
     search: str | None = None,
 ) -> list[tuple[str, int]]:
-    """The next ``n`` rows of the view in hash order, as (row id, hash).
-
-    Given ``extents``, the same statement also fills it with each row's
-    ``Extent`` in the facet window of the run's ``window``, or None for a row
-    with no spans there: what ``read_facets`` batches and bounds its reads
-    by. The rows are picked again inside it, rather than bound as ids. Users
+    """The next ``n`` rows of the view in hash order, as (row id, hash). Users
     are the Users list's (``instant_eval_users``), with its search text."""
     if n <= 0:
         return []
@@ -286,65 +288,15 @@ def pick_rows(
         from tracer.services.instant_eval_users import pick_users
 
         return pick_users(project_id, filters, n=n, after=after, search=search)
-    row_type = ROW_TYPE[unit]
-    builder, id_col = _builder(project_id, row_type, filters)
-    inner, params = builder.build_id_query()
-    params = dict(params)
-    params["ie_n"] = int(n)
-    where = ""
-    if after is not None:
-        params["ie_after"] = int(after)
-        where = "WHERE h > %(ie_after)s"
-    sql = (
-        "SELECT rid, h FROM ("
-        f"SELECT toString({id_col}) AS rid, cityHash64(toString({id_col})) AS h "
-        f"FROM ({inner})) {where} ORDER BY h, rid LIMIT %(ie_n)s"
-    )
-    if extents is None:
-        return [(str(r["rid"]), int(r["h"])) for r in _ch(sql, params) if r.get("rid")]
-    span_window, window_params = _facet_window(*window, prefix="ie_")
-    params.update(window_params, ie_pid=str(project_id))
-    spans = _extent_sql(
-        row_type, f"(SELECT rid FROM ({sql}))", span_window, pid="ie_pid"
-    )
-    rows = _ch(
-        "SELECT p.rid AS rid, p.h AS h, e.rid AS spanned, e.t0 AS t0, e.t1 AS t1 "
-        f"FROM ({sql}) AS p LEFT JOIN ({spans}) AS e ON p.rid = e.rid "
-        "ORDER BY h, rid",
-        params,
-    )
-    picked = []
-    for r in rows:
-        if not r.get("rid"):
-            continue
-        rid = str(r["rid"])
-        picked.append((rid, int(r["h"])))
-        extents[rid] = (
-            Extent(_naive_utc(r["t0"]), _naive_utc(r["t1"]))
-            if r.get("spanned")
-            else None
-        )
-    return picked
-
-
-# Hand-over ids hashed in one statement. The ids go inline, about 40 bytes
-# each, and ClickHouse parses at most max_query_size (256 KiB) of a statement;
-# a topic's run holds up to max_rows() ids, so they are hashed a part at a time.
-ROW_HASH_BATCH = 5000
-_ROW_HASH_SQL = (
-    "SELECT x AS rid, cityHash64(x) AS h FROM (SELECT arrayJoin(%(ids)s) AS x)"
-)
+    view = view_rows(project_id, ROW_TYPE[unit], filters)
+    return lowest_hashes(view.id_batches(deadline=view_deadline()), n, after)
 
 
 def row_hashes(ids: Iterable[str]) -> dict[str, int]:
-    """cityHash64 of hand-over ids, so they are read in the same order a sample
-    would read them. ``ROW_HASH_BATCH`` ids are hashed per statement."""
+    """The hash of hand-over ids, so they are read in the same order a sample
+    would read them."""
     ids = [str(i) for i in ids if i]
-    hashes: dict[str, int] = {}
-    for chunk in _chunks(ids, ROW_HASH_BATCH):
-        rows = _ch(_ROW_HASH_SQL, {"ids": chunk})
-        hashes.update((str(r["rid"]), int(r["h"])) for r in rows)
-    return hashes
+    return dict(zip(ids, cityhash64(ids), strict=True))
 
 
 # Rows written at once past which the planner is told about them straight
@@ -815,7 +767,7 @@ def _parts_content(parts) -> str | None:
 def _user_labels(end_user_ids) -> dict[str, str]:
     """Each user's label from the end-user dictionary, for the users that
     have one; none when the dictionary can't be read."""
-    from tracer.services.clickhouse.v2.end_user_dict_reader import resolve_user_ids
+    from tracer.services.trajectdb.end_user_dict_reader import resolve_user_ids
 
     try:
         return {k: v for k, v in resolve_user_ids(end_user_ids).items() if v}
@@ -841,385 +793,204 @@ def excerpt_of(raw: str | None) -> str:
     return text if len(text) <= EXCERPT_CHARS else text[: EXCERPT_CHARS - 1] + "…"
 
 
-def _naive_utc(value):
-    if isinstance(value, datetime) and value.tzinfo is not None:
-        return value.astimezone(UTC).replace(tzinfo=None)
-    return value
-
-
 def _aware(value) -> datetime | None:
     if not isinstance(value, datetime):
         return None
     return value if value.tzinfo else value.replace(tzinfo=UTC)
 
 
-# The rows of a batch, for a statement that names them more than once: written
-# in it once, since they take most of the 256 KiB ClickHouse parses.
-_ASKED_SQL = "WITH asked AS (SELECT arrayJoin(%(ids)s) AS rid) "
-
-
-# Keeps, of the spans ``found_by`` finds, each one's newest version, and only
-# when that version is not deleted. ``spans`` is a ReplacingMergeTree: until its
-# parts merge, a deleted span still has the rows it had before, words and all,
-# and ``is_deleted = 0`` alone brings them back. ``found_by`` and the hours may
-# only filter what every version of a span shares, as in the span reader's
-# ``_dedup_sql``. The versions to read are named, rather than the rows reduced,
-# so no input is held while versions are compared. The whole sort key names one:
-# a span id can be written under two (another type, service or hour), and the two
-# can share a version.
-_SPAN_KEY = "observation_type, service_name, toStartOfHour(start_time), trace_id, id"
-_NEWEST_SPANS_SQL = (
-    f"AND ({_SPAN_KEY}, _version) IN ("
-    f"SELECT {_SPAN_KEY}, max(_version) FROM spans "
-    "WHERE project_id = %(pid)s AND {found_by} {{hours}} "
-    f"GROUP BY {_SPAN_KEY} HAVING argMax(is_deleted, _version) = 0) "
+# The column a row's spans are found by.
+_FACET_KEY = {"sessions": "session_id", "traces": "trace_id", "spans": "span_id"}
+_FACET_FIELDS = (
+    "id",
+    "trace_id",
+    "name",
+    "observation_type",
+    "start_time",
+    "end_time",
+    "latency_ms",
+    "status",
+    "model",
+    "end_user_id",
+    "trace_session_id",
+    "prompt_version_id",
+    "created_at",
 )
-
-# One ClickHouse read per batch of rows. Errors count on any span of the row:
-# a failed tool call is a child span. A span can move to another session, so a
-# session's are looked for in every trace it ever had one in.
-_FACET_SQL = {
-    "sessions": (
-        f"{_ASKED_SQL}SELECT toString(trace_session_id) AS rid, min(start_time) AS t, min(created_at) AS source_created_at, "
-        "anyIf(end_user_id, end_user_id IS NOT NULL) AS uid, "
-        "uniqExactIf(trace_id, parent_span_id = '' OR parent_span_id IS NULL) AS turns, "
-        "dateDiff('millisecond', min(start_time), max(coalesce(end_time, start_time))) AS dur, "
-        "max(status = 'ERROR') AS err, argMinIf(model, start_time, model != '') AS m, "
-        "argMinIf(substringUTF8(if(attrs_string['input.value'] != '', attrs_string['input.value'], input), 1, %(raw)s), "
-        "start_time, parent_span_id = '' OR parent_span_id IS NULL) AS raw, '' AS tid, '' AS kind, '' AS name, "
-        # What a session read under several ids needs to be put together.
-        "max(coalesce(end_time, start_time)) AS t_end, "
-        "groupUniqArrayIf(trace_id, parent_span_id = '' OR parent_span_id IS NULL) AS traces, "
-        "minIf(start_time, model != '') AS m_at, "
-        "minIf(start_time, parent_span_id = '' OR parent_span_id IS NULL) AS raw_at "
-        ", groupUniqArrayIf(toString(trace_session_id), isNotNull(trace_session_id)) AS source_session_ids "
-        "FROM spans WHERE project_id = %(pid)s AND is_deleted = 0 "
-        + _NEWEST_SPANS_SQL.format(
-            found_by="trace_id IN (SELECT trace_id FROM spans "
-            "WHERE project_id = %(pid)s AND toString(trace_session_id) IN "
-            "(SELECT rid FROM asked) {hours})"
-        )
-        + "AND toString(trace_session_id) IN (SELECT rid FROM asked) {window} "
-        "GROUP BY trace_session_id"
-    ),
-    "traces": (
-        f"{_ASKED_SQL}SELECT trace_id AS rid, minIf(start_time, parent_span_id = '' OR parent_span_id IS NULL) AS t, min(created_at) AS source_created_at, "
-        "anyIf(end_user_id, end_user_id IS NOT NULL) AS uid, toUInt64(0) AS turns, "
-        "maxIf(latency_ms, parent_span_id = '' OR parent_span_id IS NULL) AS dur, "
-        "max(status = 'ERROR') AS err, argMinIf(model, start_time, model != '') AS m, "
-        "argMinIf(substringUTF8(if(attrs_string['input.value'] != '', attrs_string['input.value'], input), 1, %(raw)s), "
-        "start_time, parent_span_id = '' OR parent_span_id IS NULL) AS raw, '' AS tid, '' AS kind, '' AS name "
-        ", groupUniqArrayIf(toString(trace_session_id), isNotNull(trace_session_id)) AS source_session_ids "
-        "FROM spans WHERE project_id = %(pid)s AND is_deleted = 0 "
-        + _NEWEST_SPANS_SQL.format(found_by="trace_id IN (SELECT rid FROM asked)")
-        + "AND trace_id IN (SELECT rid FROM asked) {window} GROUP BY trace_id"
-    ),
-    "spans": (
-        f"{_ASKED_SQL}SELECT id AS rid, any(start_time) AS t, min(created_at) AS source_created_at, any(end_user_id) AS uid, toUInt64(0) AS turns, "
-        "any(latency_ms) AS dur, max(status = 'ERROR') AS err, any(model) AS m, "
-        "any(substringUTF8(if(attrs_string['input.value'] != '', attrs_string['input.value'], input), 1, %(raw)s)) AS raw, "
-        "any(trace_id) AS tid, any(observation_type) AS kind, any(name) AS name "
-        ", groupUniqArrayIf(toString(trace_session_id), isNotNull(trace_session_id)) AS source_session_ids "
-        "FROM spans WHERE project_id = %(pid)s AND is_deleted = 0 "
-        + _NEWEST_SPANS_SQL.format(found_by="id IN (SELECT rid FROM asked)")
-        + "AND id IN (SELECT rid FROM asked) {window} GROUP BY id"
-    ),
-}
-
-
-# The excerpt source each facet read selects: the first characters of a span's
-# ``input.value`` attribute, else of its input.
-_RAW_VALUE_SQL = (
-    "substringUTF8(if(attrs_string['input.value'] != '', attrs_string['input.value'], "
-    "input), 1, %(raw)s)"
+# The first characters of a span's ``input.value`` attribute, else of its input.
+_EXCERPT_SOURCE_SQL = (
+    "substringUTF8(if(attrs_string['input.value'] != '', "
+    "attrs_string['input.value'], input), 1, {chars:UInt32})"
 )
+_EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
+
+# When a span started and its id: which of several came first.
+_Place = tuple[datetime, str]
 
 
-def _facet_sql(row_type: str, state=None) -> str:
-    """The facet read for ``row_type``.
-
-    While the trajectory store is readable the excerpt source is a content
-    ref (``trajectory_refs``) in the same aggregate, so it names the span the
-    dev read would; ``read_facets`` turns it into the first ``_RAW_INPUT_CHARS``
-    characters of that span's full input. A value taken from the ``input.value``
-    attribute is marked inline: it is never compacted.
-
-    ``state`` is the read state the caller hydrates under (``read_facets``
-    resolves it once); without it the current state is read."""
-    sql = _FACET_SQL[row_type]
-    from tracer.services.clickhouse.v2.trajectory_hydration import (
-        trajectory_read_state,
-    )
-
-    if state is None:
-        state = trajectory_read_state()
-    if not state.projects_pointers:
-        return sql
-    from tracer.services.clickhouse.v2.trajectory_refs import content_ref_sql
-
-    ref = content_ref_sql(
-        "input",
-        text_sql=_RAW_VALUE_SQL,
-        encoding_sql=(
-            "if(attrs_string['input.value'] != '', 'inline', "
-            "toString(payload_encoding))"
-        ),
-    )
-    if _RAW_VALUE_SQL not in sql:
-        raise RuntimeError(f"facet read for {row_type!r} no longer selects its excerpt")
-    return sql.replace(_RAW_VALUE_SQL, ref, 1)
+def _first_of(held: tuple[_Place, Any] | None, place: _Place, value: Any):
+    return (place, value) if held is None or place < held[0] else held
 
 
-def _hydrate_excerpt_sources(
-    rows: list[dict], state=None, *, project_id: str | None = None
-) -> None:
-    """Replace each row's excerpt-source ref with the first
-    ``_RAW_INPUT_CHARS`` characters of the span's full input, in place (one
-    batched items read).
+class _RowSpans:
+    """What the spans of one row add up to, in whatever order they come. Errors
+    count on any span: a failed tool call is a child span."""
 
-    A side whose content is gone (an unreadable envelope, the kill switch,
-    an invalid template, lost items) is never cut from its stored preview:
-    its source becomes ``""`` and the row carries ``excerpt_unavailable``.
+    def __init__(self) -> None:
+        self.started = datetime.max.replace(tzinfo=UTC)
+        self.ended = self.created = None
+        self.error = False
+        # (place, value) of the first that has one.
+        self.span = self.root = self.model = self.user = self.version = None
+        self.root_latency_ms: int | None = None
+        self.traces: set[str] = set()
+        self.root_traces: set[str] = set()
+        self.sessions: set[str] = set()
 
-    ``state`` is the read state the refs were selected under
-    (``read_facets`` passes the one it built the SQL with), pinned for the
-    hydration: a state read again here could have turned NOT_READY and
-    passed every ref's preview on as inline text."""
-    from tracer.services.clickhouse.v2.query_service import V2AnalyticsQueryService
-    from tracer.services.clickhouse.v2.trajectory_hydration import (
-        TrajectoryHydrationUnavailable,
-        pinned_read_state,
-        trajectory_read_state,
-    )
-    from tracer.services.clickhouse.v2.trajectory_refs import (
-        UNIT_CHARS,
-        analytics_items_query,
-        hydrate_ref_prefixes,
-        is_content_ref,
-    )
-
-    refs = [row for row in rows if is_content_ref(row.get("raw"))]
-    if not refs:
-        return
-    if state is None:
-        state = trajectory_read_state()
-    if not state.projects_pointers:
-        # Refs are only selected while pointers are projected: a state that
-        # no longer projects them would pass each preview on as inline text.
-        raise TrajectoryHydrationUnavailable("read_state_changed")
-    with pinned_read_state(state):
-        prefixes = hydrate_ref_prefixes(
-            [row["raw"] for row in refs],
-            column="input",
-            limit=_RAW_INPUT_CHARS,
-            unit=UNIT_CHARS,
-            query_fn=analytics_items_query(V2AnalyticsQueryService()),
-            state=state,
-            surface="instant_eval_excerpt",
-            project_id=project_id,
-        )
-    for row, prefix in zip(refs, prefixes, strict=True):
-        if prefix.missing:
-            # "" rather than None: the session merge compares sources.
-            row["raw"] = ""
-            row["excerpt_unavailable"] = True
-        else:
-            row["raw"] = prefix.text
-
-
-# The column a row's spans are found by, as each facet read matches it.
-_FACET_KEY = {
-    "sessions": "toString(trace_session_id)",
-    "traces": "trace_id",
-    "spans": "id",
-}
-# Read only while Ask's split by version is on, after the facet read and over
-# the same spans: the prompt version of a row's first LLM span linked to one,
-# first by start and then by span id. Each LLM span counts at its latest
-# revision, so a version since cleared, a start since corrected or a span
-# since deleted counts as it is now. A span's revisions share the hour of its
-# start, not always the start itself, so the read takes whole hours and the
-# facet read's own bounds apply to each span's latest start after. One state
-# per LLM span read, then one per row, whatever the number of versions.
-_VERSION_SQL = (
-    "SELECT rid, argMin(v, (t, sid)) AS pv, min(t) AS pv_at, "
-    "argMin(sid, (t, sid)) AS pv_sid FROM ("
-    "SELECT rid, sid, tupleElement(cur, 1) AS t, "
-    "toString(assumeNotNull(tupleElement(cur, 2))) AS v FROM ("
-    "SELECT {key} AS rid, id AS sid, "
-    "argMax(tuple(start_time, prompt_version_id, is_deleted), _version) AS cur "
-    "FROM spans WHERE project_id = %(pid)s AND observation_type = 'llm' "
-    "AND {key} IN %(ids)s {hours}"
-    "GROUP BY rid, sid, toStartOfHour(start_time)"
-    ") WHERE tupleElement(cur, 3) = 0 AND isNotNull(tupleElement(cur, 2)) "
-    "{after}) GROUP BY rid"
-)
-
-
-def _version_sql(row_type: str, edges: tuple[tuple[str, str], ...] = ()) -> str:
-    """The version read of ``row_type``'s rows inside ``edges``, each
-    ``(op, param)`` on a span's start: as whole hours (``_whole_hours``)
-    before a span's revisions are collapsed, as given after."""
-    after = "".join(f"AND tupleElement(cur, 1) {op} %({name})s " for op, name in edges)
-    return _VERSION_SQL.format(
-        key=_FACET_KEY[row_type], hours=_hours_sql(edges), after=after
-    )
-
-
-def _hours_sql(edges: tuple[tuple[str, str], ...]) -> str:
-    """``edges`` as whole hours (``_whole_hours``), which every revision of a
-    span shares: what may narrow the spans before they are collapsed."""
-    return "".join(
-        f"AND start_time {'>=' if op[0] == '>' else '<'} %(h_{name})s "
-        for op, name in edges
-    )
-
-
-def _whole_hours(edges: tuple[tuple[str, str], ...], values: dict[str, Any]) -> dict:
-    """The ``h_`` parameters of ``_hours_sql``: a lower edge moved back to
-    the start of its hour, an upper one on to the start of the next."""
-    out: dict[str, datetime] = {}
-    for op, name in edges:
-        hour = _naive_utc(values[name]).replace(minute=0, second=0, microsecond=0)
-        out[f"h_{name}"] = hour if op[0] == ">" else hour + timedelta(hours=1)
-    return out
-
-
-# A batch reads a minute either side of its rows' spans: bound parameters
-# keep whole seconds.
-_EDGE = timedelta(minutes=1)
-
-
-@dataclass(frozen=True)
-class Extent:
-    """When a row's spans start inside the facet window: the first and the
-    last of them."""
-
-    first: datetime
-    last: datetime
+    def add(self, span: dict, *, is_root: bool) -> None:
+        start = span["start_time"] or _EPOCH
+        end = span["end_time"] or start
+        place = start, span["id"]
+        self.started = min(self.started, start)
+        self.ended = end if self.ended is None else max(self.ended, end)
+        created = span["created_at"]
+        if created is not None:
+            self.created = min(self.created or created, created)
+        self.error = self.error or span["status"] == "ERROR"
+        self.span = _first_of(self.span, place, span)
+        self.traces.add(span["trace_id"])
+        if is_root:
+            self.root = _first_of(self.root, place, span)
+            self.root_traces.add(span["trace_id"])
+            self.root_latency_ms = max(self.root_latency_ms or 0, span["latency_ms"])
+        if span["model"]:
+            self.model = _first_of(self.model, place, span["model"])
+        if span["end_user_id"]:
+            self.user = _first_of(self.user, place, span["end_user_id"])
+        if span["trace_session_id"]:
+            self.sessions.add(span["trace_session_id"])
+        if span["prompt_version_id"] and span["observation_type"] == "llm":
+            self.version = _first_of(self.version, place, span["prompt_version_id"])
 
 
 def _facet_window(
-    start: datetime | None, end: datetime | None, *, prefix: str = ""
-) -> tuple[str, dict[str, Any]]:
+    start: datetime | None, end: datetime | None
+) -> tuple[list[str], dict[str, Any]]:
     """The window a row's spans are read in: the run's window and a day either
     side, since sessions and traces run past its edges. Unbounded without a
     run window (hand-overs name rows from any time)."""
+    from tracer.services.trajectdb.span_reader import to_ns
+
     if start is None or end is None:
-        return "", {}
-    return (
-        f"AND start_time >= %({prefix}w_start)s AND start_time < %({prefix}w_end)s",
-        {
-            f"{prefix}w_start": _naive_utc(start) - timedelta(days=1),
-            f"{prefix}w_end": _naive_utc(end) + timedelta(days=1),
-        },
-    )
+        return [], {}
+    return ["start_ns >= {low_ns:Int64}", "start_ns < {high_ns:Int64}"], {
+        "low_ns": to_ns(start - timedelta(days=1)),
+        "high_ns": to_ns(end + timedelta(days=1)),
+    }
 
 
-def _extent_sql(row_type: str, ids: str, window: str, *, pid: str = "pid") -> str:
-    """Each row's first and last span start, over the spans its facets read.
-    A span not merged yet counts at every start it was written with, so the
-    bounds hold its newest one: they can be wider than needed, never too
-    narrow."""
-    key = _FACET_KEY[row_type]
-    return (
-        f"SELECT {key} AS rid, min(start_time) AS t0, max(start_time) AS t1 "
-        f"FROM spans WHERE project_id = %({pid})s AND is_deleted = 0 "
-        f"AND {key} IN {ids} {window} GROUP BY rid"
-    )
-
-
-def _row_extents(
+def _span_batches(
     project_id: str,
     row_type: str,
     ids: list[str],
-    *,
-    start: datetime | None = None,
-    end: datetime | None = None,
-) -> dict[str, Extent]:
-    """Each row's ``Extent`` in the facet window, for rows the pick didn't
-    read it for (hand-overs, a user's sessions). One narrow read per batch of
-    rows; a row with no spans in the window is left out."""
+    start: datetime | None,
+    end: datetime | None,
+) -> Iterator[tuple[list[dict], set[tuple[str, str]]]]:
+    """The spans of these rows, and which (trace id, span id) of them are roots,
+    for a batch of the rows at a time: a smaller one when it is too much."""
+    from tracer.selectors.eval_tasks.eligible_rows import PART_BYTES, was_too_much
+    from tracer.services.trajectdb.query_service import TrajectDbQueryService
+    from tracer.services.trajectdb.span_reader import (
+        LIVE_SQL,
+        ROOT_SQL,
+        decode_rows,
+        select_sql,
+    )
+
+    service = TrajectDbQueryService()
     window, params = _facet_window(start, end)
-    sql = _extent_sql(row_type, "%(ids)s", window)
-    out: dict[str, Extent] = {}
-    for chunk in _chunks(ids, _FACET_BATCH):
-        for row in _ch(sql, {"pid": str(project_id), "ids": tuple(chunk), **params}):
-            out[str(row["rid"])] = Extent(_naive_utc(row["t0"]), _naive_utc(row["t1"]))
-    return out
+    where = " AND ".join(
+        [
+            "project_id = {project_id:String}",
+            f"{_FACET_KEY[row_type]} IN {{ids:Array(String)}}",
+            *window,
+            LIVE_SQL,
+        ]
+    )
+    batches = list(_chunks(ids, _FACET_BATCH))
+    while batches:
+        batch = batches.pop()
+        bound = {"project_id": str(project_id), "ids": batch, **params}
+        deadline = view_deadline()
+        try:
+            spans, roots = (
+                service.execute(
+                    f"SELECT {columns} FROM spans WHERE {test}",  # noqa: S608
+                    bound,
+                    deadline=deadline,
+                    max_response_bytes=PART_BYTES,
+                ).rows
+                for columns, test in (
+                    (select_sql(_FACET_FIELDS), where),
+                    ("trace_id, span_id", f"{where} AND {ROOT_SQL}"),
+                )
+            )
+        except Exception as exc:
+            if len(batch) == 1 or not was_too_much(exc):
+                raise
+            half = len(batch) // 2
+            batches += [batch[:half], batch[half:]]
+            continue
+        yield (
+            decode_rows(_FACET_FIELDS, spans),
+            {(str(trace_id), str(span_id)) for trace_id, span_id in roots},
+        )
+
+
+def _excerpt_sources(project_id: str, spans: list[dict]) -> dict[tuple[str, str], str]:
+    """The start of the input of each of these spans, by (trace id, span id)."""
+    from tracer.services.trajectdb.query_service import TrajectDbQueryService
+
+    service = TrajectDbQueryService()
+    wanted = {(span["trace_id"], span["id"]) for span in spans}
+    found = {}
+    for batch in _chunks(sorted({span_id for _, span_id in wanted}), _INPUT_BATCH):
+        for trace_id, span_id, text in service.execute(
+            f"SELECT trace_id, span_id, {_EXCERPT_SOURCE_SQL} AS source FROM spans "  # noqa: S608
+            "WHERE project_id = {project_id:String} AND is_deleted = 0 "
+            "AND span_id IN {ids:Array(String)}",
+            {"project_id": str(project_id), "ids": batch, "chars": _RAW_INPUT_CHARS},
+            deadline=view_deadline(),
+        ).rows:
+            if (trace_id, span_id) in wanted:
+                found[trace_id, span_id] = text or ""
+    return found
 
 
 def _resolve(row_type: str, ids: list[str]) -> tuple[dict, dict[str, str]]:
     """``({survivor: the ids asked that resolve to it}, {raw id: survivor})``:
-    a session through the id remap (``CHSpanReader.resolve_ids``); a trace or
-    a span is only itself."""
+    a session through the id remap (``TrajectDbSpanReader.resolve_ids``); a
+    trace or a span is only itself."""
     if row_type != "sessions":
         return {i: [i] for i in ids}, {i: i for i in ids}
-    from tracer.services.clickhouse.v2 import get_reader
+    from tracer.services.trajectdb.span_reader import SESSION_REMAP, get_reader
 
     with get_reader() as reader:
-        return reader.resolve_ids("trace_session_id_remap", ids)
+        return reader.resolve_ids(SESSION_REMAP, ids)
 
 
 def _user_survivors(user_ids: set[str]) -> dict[str, str]:
     """``{end user id: its survivor}`` for the ids a remap group holds."""
     if not user_ids:
         return {}
-    from tracer.services.clickhouse.v2 import get_reader
+    from tracer.services.trajectdb.span_reader import USER_REMAP, get_reader
 
     with get_reader() as reader:
-        return reader.remap_groups("end_user_id_remap", user_ids)
+        return reader.remap_groups(USER_REMAP, user_ids)
 
 
 def _ms(value: datetime) -> int:
-    """Whole milliseconds since the epoch, as ClickHouse's ``dateDiff``
-    counts them."""
-    return (_naive_utc(value) - datetime(1970, 1, 1)) // timedelta(milliseconds=1)
-
-
-def _merged(parts: list[dict]) -> dict:
-    """One session's facet row from its rows under each id it was read by:
-    its first start, user, model and message, every turn once, and the time
-    from its first start to its last end."""
-    if len(parts) == 1:
-        return parts[0]
-    parts = sorted(parts, key=lambda r: _naive_utc(r["t"]))
-    rooted = [r for r in parts if r["traces"]]
-    modelled = [r for r in parts if r["m"]]
-    t_end = max(_naive_utc(r["t_end"]) for r in parts)
-    # The excerpt and whether it could be read come from the same part. At
-    # the same instant a readable part wins over one whose content is gone.
-    source = (
-        min(
-            rooted,
-            key=lambda r: (
-                _naive_utc(r["raw_at"]),
-                bool(r.get("excerpt_unavailable")),
-                r["raw"],
-            ),
-        )
-        if rooted
-        else None
-    )
-    return {
-        **parts[0],
-        "uid": next((r["uid"] for r in parts if r["uid"]), None),
-        "source_created_at": min(_naive_utc(r["source_created_at"]) for r in parts)
-        if all(r.get("source_created_at") for r in parts)
-        else None,
-        "turns": len({trace for r in parts for trace in r["traces"]}),
-        "dur": _ms(t_end) - _ms(parts[0]["t"]),
-        "err": max(r["err"] for r in parts),
-        "m": (
-            min(modelled, key=lambda r: (_naive_utc(r["m_at"]), r["m"]))["m"]
-            if modelled
-            else ""
-        ),
-        "raw": source["raw"] if source is not None else "",
-        "excerpt_unavailable": bool(
-            source is not None and source.get("excerpt_unavailable")
-        ),
-    }
+    """Whole milliseconds since the epoch."""
+    return (value - _EPOCH) // timedelta(milliseconds=1)
 
 
 class FacetRows(dict):
@@ -1237,125 +1008,43 @@ def read_facets(
     *,
     start: datetime | None = None,
     end: datetime | None = None,
-    extents: dict[str, Extent | None] | None = None,
     versions: bool = False,
 ) -> dict[str, dict]:
     """What the Ask page shows and groups each row by. Rows with no spans in
     the project are left out, which is also how hand-over ids are checked.
     With ``versions`` (Ask's split by version is on), each row also carries
-    its ``prompt_version`` from a second read of the same spans; without,
-    the read is the same as it always was.
+    its ``prompt_version``: that of its first LLM span linked to one.
 
     A session reads through the id remap: a straddler's or a consolidated
     group's spans make one row, under every session id asked for that
-    resolves to the group, and every row's user is its survivor.
-
-    More rows than one read takes are read in the order their spans start,
-    and each read covers only its rows' spans (their ``extents``, from the
-    pick, or read here first) rather than the whole window: a sample spread
-    over a month reads each day about once. Every span a row reads starts
-    inside its batch's bounds, so its facets are what a read of the whole
-    window gives.
-
-    The trajectory read state is resolved once: the SQL is built and every
-    batch's excerpt sources are hydrated under that same state."""
+    resolves to the group, and every row's user is its survivor."""
     from tracer.services.analysis_retention import deleted_source_ids, source_generation
-    from tracer.services.clickhouse.v2.trajectory_hydration import (
-        trajectory_read_state,
-    )
 
     generation = source_generation(project_id)
     askers, aliases = _resolve(row_type, list(dict.fromkeys(str(i) for i in ids)))
-    raw_ids = list(aliases)
-    window, params_window = _facet_window(start, end)
-    read_state = trajectory_read_state()
-    template = _facet_sql(row_type, read_state)
-    # The bounds the read puts on a span's start.
-    edges: tuple[tuple[str, str], ...] = (
-        ((">=", "w_start"), ("<", "w_end")) if window else ()
-    )
-    batches: list[tuple[list[str], dict[str, Any]]] = [(raw_ids, {})] if raw_ids else []
-    if len(raw_ids) > _FACET_BATCH:
-        # Spans are read by the ids they carry, so batches are of those ids.
-        known = {i: e for i, e in (extents or {}).items() if i in aliases}
-        missing = [i for i in raw_ids if i not in known]
-        if missing:
-            known.update(dict.fromkeys(missing))
-            known.update(
-                _row_extents(project_id, row_type, missing, start=start, end=end)
+    parts: dict[str, _RowSpans] = defaultdict(_RowSpans)
+    asked_by = {"sessions": "trace_session_id", "traces": "trace_id", "spans": "id"}
+    for spans, roots in _span_batches(project_id, row_type, list(aliases), start, end):
+        for span in spans:
+            parts[aliases[span[asked_by[row_type]]]].add(
+                span, is_root=(span["trace_id"], span["id"]) in roots
             )
-        spanned = sorted(
-            (i for i in raw_ids if known.get(i) is not None),
-            key=lambda i: (known[i].first, i),
-        )
-        window += " AND start_time >= %(b_start)s AND start_time <= %(b_end)s"
-        edges += ((">=", "b_start"), ("<=", "b_end"))
-        batches = [
-            (
-                chunk,
-                {
-                    "b_start": min(known[i].first for i in chunk) - _EDGE,
-                    "b_end": max(known[i].last for i in chunk) + _EDGE,
-                },
-            )
-            for chunk in _chunks(spanned, _FACET_BATCH)
-        ]
-    sql = template.format(window=window, hours=_hours_sql(edges))
-    parts: dict[str, list[dict]] = defaultdict(list)
-    for chunk, bounds in batches:
-        given = {**params_window, **bounds}
-        rows = _ch(
-            sql,
-            {
-                "pid": str(project_id),
-                "ids": list(chunk),
-                "raw": _RAW_INPUT_CHARS,
-                **given,
-                **_whole_hours(edges, given),
-            },
-        )
-        _hydrate_excerpt_sources(rows, read_state, project_id=str(project_id))
-        for row in rows:
-            parts[aliases[str(row["rid"])]].append(row)
-    # A session read under several ids takes its earliest versioned span.
-    first: dict[str, tuple[tuple, str]] = {}
-    if versions:
-        version_sql = _version_sql(row_type, edges)
-        for chunk, bounds in batches:
-            given = {**params_window, **bounds}
-            for row in _ch(
-                version_sql,
-                {
-                    "pid": str(project_id),
-                    "ids": tuple(chunk),
-                    **given,
-                    **_whole_hours(edges, given),
-                },
-            ):
-                survivor = aliases[str(row["rid"])]
-                key = (_naive_utc(row["pv_at"]), str(row["pv_sid"]))
-                if survivor not in first or key < first[survivor][0]:
-                    first[survivor] = (key, str(row["pv"]))
+    # The span whose input the excerpt is of: the row's own, or its first root.
+    spoken = {
+        survivor: held[1]
+        for survivor, row in parts.items()
+        if (held := row.span if row_type == "spans" else row.root) is not None
+    }
+    sources = _excerpt_sources(project_id, list(spoken.values()))
     out = FacetRows(source_generation=generation)
-    raw_trace_ids = (
-        [str(row.get("tid") or rid) for rid, values in parts.items() for row in values]
-        if row_type != "sessions"
-        else [
-            str(trace_id)
-            for values in parts.values()
-            for row in values
-            for trace_id in row.get("traces", [])
-        ]
-    )
+    raw_trace_ids = [
+        trace_id
+        for row in parts.values()
+        for trace_id in (row.root_traces if row_type == "sessions" else row.traces)
+    ]
     # Trace/span copies also belong to sessions. Resolve their owning ids to
     # the same remap groups as session reads before consulting PG tombstones.
-    owning_sessions = {
-        str(sid)
-        for rows in parts.values()
-        for row in rows
-        for sid in row.get("source_session_ids", [])
-        if sid
-    }
+    owning_sessions = {sid for row in parts.values() for sid in row.sessions}
     session_aliases = (
         aliases
         if row_type == "sessions"
@@ -1370,15 +1059,9 @@ def read_facets(
         [*owning_sessions, *session_aliases, *session_aliases.values()],
         sessions_resolved=True,
     )
-    for survivor, rows in parts.items():
-        source_ids = (
-            {str(trace_id) for row in rows for trace_id in row.get("traces", [])}
-            if row_type == "sessions"
-            else {str(row.get("tid") or survivor) for row in rows}
-        )
-        session_ids = {
-            str(sid) for row in rows for sid in row.get("source_session_ids", []) if sid
-        }
+    for survivor, row in parts.items():
+        source_ids = row.root_traces if row_type == "sessions" else row.traces
+        session_ids = set(row.sessions)
         if row_type == "sessions":
             session_ids.update((survivor, *askers[survivor]))
         expanded = set(session_ids)
@@ -1386,41 +1069,36 @@ def read_facets(
             expanded.update(session_groups.get(session_aliases.get(sid, sid), ()))
         if source_ids & deleted_traces or expanded & deleted_sessions:
             continue
-        row = _merged(rows)
-        # A source whose content is gone is "" here, never its preview.
-        unavailable = bool(row.get("excerpt_unavailable"))
-        text = "" if unavailable else excerpt_of(row.get("raw"))
-        if row_type == "spans":
-            kind = str(row.get("kind") or "span").lower()
-            text = (
-                f"{kind} · {row.get('name') or ''}: {text}"
-                if text
-                else f"{kind} · {row.get('name') or ''}"
-            )
-        duration = row.get("dur")
+        said = spoken.get(survivor)
+        text = excerpt_of(sources.get((said["trace_id"], said["id"])) if said else "")
+        started: datetime | None = row.started
+        duration = _ms(row.ended) - _ms(row.started)
+        if row_type == "traces":
+            started = said["start_time"] if said else None
+            duration = row.root_latency_ms
+        elif row_type == "spans":
+            duration = said["latency_ms"]
+            kind = str(said["observation_type"] or "span").lower()
+            text = f"{kind} · {said['name']}{f': {text}' if text else ''}"
         facets = {
-            "time": _aware(row.get("t")),
-            "source_created_at": _aware(row.get("source_created_at")),
+            "time": started,
+            "source_created_at": row.created,
             "source_session_ids": sorted(
                 session_ids | {session_aliases.get(sid, sid) for sid in session_ids}
             ),
-            "end_user_id": str(row["uid"]) if row.get("uid") else None,
-            "model": str(row.get("m") or "")[:255],
+            "end_user_id": row.user[1] if row.user else None,
+            "model": row.model[1][:255] if row.model else "",
             "turns": (
-                int(row["turns"])
-                if row_type == "sessions" and row.get("turns")
-                else None
+                len(row.root_traces) or None if row_type == "sessions" else None
             ),
-            "duration_ms": (
-                int(duration) if duration is not None and int(duration) >= 0 else None
-            ),
-            "error": bool(row.get("err")),
+            "duration_ms": duration if duration is None or duration >= 0 else None,
+            "error": row.error,
             "excerpt": text,
-            "excerpt_unavailable": unavailable,
-            "trace_id": str(row.get("tid") or "") or None,
+            "excerpt_unavailable": False,
+            "trace_id": said["trace_id"] if row_type == "spans" else None,
         }
         if versions:
-            facets["prompt_version"] = first[survivor][1] if survivor in first else ""
+            facets["prompt_version"] = row.version[1] if row.version else ""
         for asker in askers[survivor]:
             out[asker] = dict(facets)
     survivors = _user_survivors(
@@ -1429,10 +1107,7 @@ def read_facets(
     for facets in out.values():
         user = facets["end_user_id"]
         facets["end_user_id"] = survivors.get(user, user) if user else user
-    labels = {}
-    users = list({f["end_user_id"] for f in out.values() if f["end_user_id"]})
-    for chunk in _chunks(users, _LABEL_BATCH):
-        labels.update(_user_labels(chunk))
+    labels = _user_labels({f["end_user_id"] for f in out.values() if f["end_user_id"]})
     for facets in out.values():
         facets["user_label"] = str(labels.get(facets["end_user_id"] or "", "") or "")[
             :255
@@ -1569,9 +1244,6 @@ def extend_run(run) -> int:
     )
     if users and (start is None or end is None):
         start, end = run.created_at - timedelta(days=30), run.created_at
-    # Past one facet read, when each picked row's spans start: each read
-    # then covers a slice of time.
-    extents: dict[str, Extent | None] = {}
     if explicit is not None:
         hashes = row_hashes(explicit)
         picked = sorted(hashes.items(), key=lambda x: (x[1], x[0]))
@@ -1584,8 +1256,6 @@ def extend_run(run) -> int:
             run.filters,
             n=wanted,
             after=after,
-            extents=extents if wanted > _FACET_BATCH else None,
-            window=(start, end),
             search=run.search,
         )
     if not picked:
@@ -1610,7 +1280,7 @@ def extend_run(run) -> int:
         versions = not stored.filter(prompt_version__isnull=True).exists()
     read = {"versions": True} if versions else {}
     facets = read_facets(
-        project_id, row_type, ranked_ids, start=start, end=end, extents=extents, **read
+        project_id, row_type, ranked_ids, start=start, end=end, **read
     )
     ranked = [(rid, rank_base + i) for i, rid in enumerate(ranked_ids)]
     with transaction.atomic():

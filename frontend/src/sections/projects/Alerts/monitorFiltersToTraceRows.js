@@ -10,7 +10,7 @@ import { FILTER_FOR_ERRORS } from "src/sections/projects/LLMTracing/common";
 const TRACE_LIST_SPAN_TYPE_FIELD = "node_type";
 
 // The condition each metric appends after the monitor's own filters, mirroring
-// build_metric_value_query in tracer/services/clickhouse/query_builders/
+// build_metric_value_query in tracer/services/trajectdb/query_builders/
 // monitor_metrics.py. It is not persisted on the monitor, so it has to be
 // restated here; keep the two in step. Without it a "73 errors" alert lands on
 // 89 traces, the extra 16 being traffic the rule watches that did not fail.

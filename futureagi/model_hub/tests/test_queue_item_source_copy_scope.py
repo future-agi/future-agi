@@ -41,7 +41,7 @@ from model_hub.utils.annotation_queue_helpers import (
 from model_hub.views.annotation_queues import _span_notes_target_for_queue_item
 from tracer.models.project import Project
 from tracer.models.span_notes import SpanNotes
-from tracer.services.clickhouse.v2.span_reader import CHSpan
+from tracer.services.trajectdb.span_reader import TrajectDbSpan as CHSpan
 
 QUEUE_URL = "/model-hub/annotation-queues/"
 
@@ -231,7 +231,7 @@ def copies(user, workspace, monkeypatch):
         for name in holders
     ]
     monkeypatch.setattr(
-        "tracer.services.clickhouse.v2.get_reader", lambda: _Copies(rows)
+        "tracer.services.trajectdb.span_reader.get_reader", lambda: _Copies(rows)
     )
     return SimpleNamespace(rows=rows, **projects)
 
@@ -388,7 +388,7 @@ def test_id_held_only_by_another_organization_renders_deleted(
 
 def _clickhouse_down(monkeypatch, copies):
     monkeypatch.setattr(
-        "tracer.services.clickhouse.v2.get_reader",
+        "tracer.services.trajectdb.span_reader.get_reader",
         lambda: _Copies(copies.rows, down=True),
     )
 
@@ -511,7 +511,7 @@ def test_submit_fails_closed_when_the_notes_target_read_errors(
 
     # The retry, with ClickHouse back, writes the note on the item's own copy.
     monkeypatch.setattr(
-        "tracer.services.clickhouse.v2.get_reader", lambda: _Copies(copies.rows)
+        "tracer.services.trajectdb.span_reader.get_reader", lambda: _Copies(copies.rows)
     )
     response = auth_client.post(url, payload, format="json")
     assert response.status_code == status.HTTP_200_OK, response.content

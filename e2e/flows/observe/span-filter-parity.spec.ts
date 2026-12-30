@@ -33,9 +33,9 @@ test('OBS-E2E-002: span table filter matches the API for the same query', {
     steps: ['seed two traces with distinct root-span names',
             "open the project's span table by its span-view URL",
             'filter by one span name', 'read the filtered table'],
-    backendChecks: ['all four spans of both traces present in CH `spans` (FINAL)',
+    backendChecks: ['all four spans of both traces present in TrajectDB `spans`',
                     'project row auto-created in PG tracer_project, scoped to the actor org',
-                    'UI row set equals the span-list API result for the equivalent filter (same CH dispatch)'],
+                    'UI row set equals the span-list API result for the equivalent filter (same storage dispatch)'],
   }),
 }, async ({ page, actor, probe }, testInfo) => {
   // Bounded waits chain to POLL.SPAN_VISIBLE + navigation + 3x UI_READY, past
@@ -53,7 +53,7 @@ test('OBS-E2E-002: span table filter matches the API for the same query', {
   const b = await sendTrace(req, { ...cfg, rootName: beta });
 
   await expect.poll(async () => {
-    const rows = await probe.ch<{ n: string }>(
+    const rows = await probe.tdb<{ n: string }>(
       'SELECT count() AS n FROM spans FINAL WHERE trace_id IN ({a:String}, {b:String})',
       { a: a.traceId, b: b.traceId });
     return Number(rows[0].n);

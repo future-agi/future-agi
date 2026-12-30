@@ -4,7 +4,7 @@ import { request, type Response } from '@playwright/test';
 import { test, expect } from '../../lib/scope-actors';
 import { sendTrace, type OtlpAttributes } from '../../lib/otlp';
 import { E2E } from '../../lib/env';
-import { POLL } from '../../lib/state-probe';
+import { POLL, typedAttribute } from '../../lib/state-probe';
 import { flowAnnotation } from '../../lib/flow-meta';
 import { readJsonWithin } from '../../lib/response-body';
 
@@ -124,15 +124,17 @@ test('DASH-E2E-004: a saved numeric attribute widget preserves numeric filtering
     workspace_id: index === 2 ? scopeActors.ownerB.workspaceId : actor.workspaceId })).sort((a, b) => a.name.localeCompare(b.name)));
   const projectIds = projectNames.map(name => projects.find(p => p.name === name)!.id);
   const projectParams = { primary: projectIds[0], sibling: projectIds[1], foreign: projectIds[2] };
-  // converter.go:368–406 / 002_spans_v2.sql: typed Maps, exact physical identities and version.
-  const sourceSql = `SELECT id, trace_id, project_id, org_id, parent_span_id, observation_type, name, model, status, cost,
-    attrs_number[{amountKey:String}] AS number_value, attrs_string[{amountKey:String}] AS string_value,
-    mapContains(attrs_number, {amountKey:String}) AS has_number, mapContains(attrs_string, {amountKey:String}) AS has_string,
-    attrs_string[{foreignKey:String}] AS foreign_value, mapContains(attrs_string, {foreignKey:String}) AS has_foreign,
-    toUnixTimestamp64Micro(start_time) AS start_us, toUnixTimestamp64Micro(end_time) AS end_us,
+  // converter.go: typed attributes, exact source identities and version.
+  const sourceSql = `SELECT id, trace_id, project_id, org_id, ifNull(parent_span_id, '') AS parent_span_id, observation_type, name, model, status, cost,
+    attributes, toUnixTimestamp64Micro(start_time) AS start_us, toUnixTimestamp64Micro(end_time) AS end_us,
     toString(_version) AS version, is_deleted FROM spans FINAL
     WHERE project_id IN ({primary:UUID}, {sibling:UUID}, {foreign:UUID}) ORDER BY id`;
-  const sourceParams = { ...projectParams, amountKey, foreignKey };
+  const readSources = async (): Promise<Span[]> => (await probe.tdb<Span & { attributes: Record<string, unknown> }>(
+    sourceSql, projectParams)).map(({ attributes, ...row }) => {
+    const amount = typedAttribute(attributes, amountKey), foreign = typedAttribute(attributes, foreignKey);
+    return { ...row, number_value: amount.number, has_number: amount.has_number, string_value: amount.string,
+      has_string: amount.has_string, foreign_value: foreign.string, has_foreign: foreign.has_string };
+  });
   const expectedSources = seeds.flatMap(seed => seed.spanIds.map((id, index) => ({ id, trace_id: seed.traceId,
     project_id: projectIds[seed.project], org_id: seed.project === 2 ? scopeActors.ownerB.organizationId : actor.organizationId,
     parent_span_id: index ? seed.spanIds[0] : '', observation_type: index ? 'llm' : 'chain',
@@ -145,13 +147,13 @@ test('DASH-E2E-004: a saved numeric attribute widget preserves numeric filtering
   }))).sort((a, b) => a.id.localeCompare(b.id));
   let initialSources: Span[] = [];
   await expect.poll(async () => {
-    initialSources = await probe.ch<Span>(sourceSql, sourceParams);
+    initialSources = await readSources();
     return initialSources.map(({ version, ...row }) => row);
   }, POLL.SPAN_VISIBLE).toEqual(expectedSources); // Keep THIS validated read, including versions.
-  const traceSql = 'SELECT id, project_id FROM traces FINAL WHERE project_id IN ({primary:UUID}, {sibling:UUID}, {foreign:UUID}) ORDER BY toString(id)';
+  const traceSql = 'SELECT trace_id AS id, project_id FROM curated_traces FINAL WHERE project_id IN ({primary:UUID}, {sibling:UUID}, {foreign:UUID}) ORDER BY trace_id';
   const expectedTraces = seeds.map(seed => ({ id: seed.traceId, project_id: projectIds[seed.project] }))
     .sort((a, b) => a.id.localeCompare(b.id));
-  await expect.poll(() => probe.ch(traceSql, projectParams), POLL.SPAN_VISIBLE).toEqual(expectedTraces);
+  await expect.poll(() => probe.tdb(traceSql, projectParams), POLL.SPAN_VISIBLE).toEqual(expectedTraces);
   await testInfo.attach('source-identities', { contentType: 'application/json', body: JSON.stringify({ projects, expectedSources, initialSources, expectedTraces }) });
 
   const numberProperty = { property_id: propertyId, property_kind: 'custom_attribute', category: 'custom_attribute',
@@ -505,8 +507,8 @@ test('DASH-E2E-004: a saved numeric attribute widget preserves numeric filtering
             await testInfo.attach(`${stage}-${action}-table`, { contentType: 'image/png', body: await page.screenshot() });
           }
           if (stage === 'disjoint') {
-            const finalSources = await probe.ch<Span>(sourceSql, sourceParams);
-            const finalTraces = await probe.ch(traceSql, projectParams);
+            const finalSources = await readSources();
+            const finalTraces = await probe.tdb(traceSql, projectParams);
             expect(finalSources).toEqual(initialSources);
             expect(finalTraces).toEqual(expectedTraces);
             const persisted = await probe.pg('SELECT id, name, dashboard_id, query_config, chart_config FROM tracer_dashboardwidget WHERE dashboard_id = $1 AND NOT deleted', [dashboardId]);

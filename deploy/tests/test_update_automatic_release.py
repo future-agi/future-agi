@@ -249,7 +249,7 @@ def snapshot_evidence_fixture(fields=None, *, target=None, predecessor_raw=None,
     project = 'fagi-upd-e2e-release-unit'
     registered = InstallationBinding('1'*32, '2'*64, '3'*64, root, root/'.env', root/'.env',
         'standalone', False, project, (root/'docker-compose.yml',), (), 'colima-fagi-update', 'synthetic-daemon', 501)
-    ids = dict(app='sha256:'+'a'*64, postgres='sha256:'+'b'*64, clickhouse='sha256:'+'c'*64)
+    ids = {service:'sha256:'+letter*64 for (service,_),letter in zip(VOLUMES.values(),'abcc')}  # one image for the server and its mirror
     expected_images = dict(app=(old['components']['standalone']['image'], old['components']['standalone']['digest']))
     expected_images.update({d['service']: (d['image'], d['digest']) for d in fields['dependencies']})
     runtime_images = {s:(RuntimeImage(image, digest, ids[s]),) for s,(image,digest) in expected_images.items()}
@@ -265,7 +265,7 @@ def snapshot_evidence_fixture(fields=None, *, target=None, predecessor_raw=None,
             Labels={'com.docker.compose.project':project,'com.docker.compose.volume':role})
         binding['volumes'][role] = volume
         mounts = [dict(Type='volume',Name=volume['Name'],Source=volume['Mountpoint'],Destination=destination,RW=True)]
-        mounts += [dict(Type='bind',Source=p if p=='/dev/null' else str(root/p),Destination=d,RW=False) for d,p in BINDS[service].items()]
+        mounts += [dict(Type='bind',Source=p if p=='/dev/null' else str(root/p),Destination=d,RW=False) for d,p in BINDS.get(service,{}).items()]
         containers[service] = dict(Id=str(index)*64, Image=ids[service], Created='2026-10-27T00:00:00Z', Mounts=mounts,
             Config={'Env':[], 'Labels':{'com.docker.compose.project':project,'com.docker.compose.service':service,
                 'com.docker.compose.oneoff':'False','com.docker.compose.project.working_dir':str(root),
@@ -287,7 +287,7 @@ def snapshot_evidence_fixture(fields=None, *, target=None, predecessor_raw=None,
     migration = fields['migration_evidence']
     source = RuntimeObservationV2(release_version=old['version'],manifest_sha256=manifest_hash(old),observed_at=stamp,
         binding_sha256=installation_binding_hash(registered),platform=fields['predecessor']['platform'],
-        product_images={'app':runtime_images['app']},dependency_images={s:runtime_images[s] for s in ('postgres','clickhouse')},
+        product_images={'app':runtime_images['app']},dependency_images={s:runtime_images[s] for s in runtime_images if s != 'app'},
         migration_inventory_sha256=migration['source_inventory_sha256'],applied_migrations_sha256=migration['source_applied_set_sha256'],
         active_app_mapping_sha256=migration['active_app_mapping_sha256'],deployment_sha256=manifest_hash(fields['execution_deployment']),
         env_sha256=files['.env'],config_sha256=manifest_hash(configuration),
@@ -354,7 +354,7 @@ def validate_measurements(fields, corpus):
 def transfer_fixture(fields, snapshot=None):
     snapshot = snapshot or snapshot_fixture()
     return dict(reference_volume_bytes=copy.deepcopy(fields['backup_measurement']['reference_volume_bytes']),
-                started_monotonic=10,completed_monotonic=13,snapshot_generation=producer.sha(canonical_json(snapshot)),
+                started_monotonic=10,completed_monotonic=14,snapshot_generation=producer.sha(canonical_json(snapshot)),
                 measurement_basis=producer.TRANSFER_BASIS)
 
 
@@ -409,7 +409,7 @@ class MeasurementAndExecutorTests(unittest.TestCase):
         path = producer.ROOT/'deploy/update/high-volume-tables.json'
         before = path.read_bytes()
         rows = producer.load_high_volume_registry()
-        self.assertEqual({r['database'] for r in rows}, {'postgres','clickhouse'})
+        self.assertEqual({r['database'] for r in rows}, {'postgres','trajectdb'})
         self.assertEqual(len(rows), len({(r['database'],r['table']) for r in rows}))
         self.assertEqual(path.read_bytes(), before)
 
@@ -430,14 +430,14 @@ class MeasurementAndExecutorTests(unittest.TestCase):
 
     def test_reference_seeds_every_table_and_independently_measures_scale(self):
         registry = ({'database':'postgres','table':'synthetic_table'},
-                    {'database':'clickhouse','table':'synthetic_table'})
+                    {'database':'trajectdb','table':'synthetic_table'})
         called = []
         def seed(entry, rows):
             called.append((entry['database'],rows))
         def measure(entry):
             return {'engine':entry['database'],'table':'public.'+entry['table'],'rows':100000,'bytes':1000000}
         result = producer.seed_reference_tables(registry,seed,measure)
-        self.assertEqual(called,[('postgres',100000),('clickhouse',100000)])
+        self.assertEqual(called,[('postgres',100000),('trajectdb',100000)])
         self.assertEqual(len(result),2)
         for change in ({'rows':99999},{'bytes':0},{'engine':'mysql'}):
             with self.subTest(change=change), self.assertRaises(producer.ManualRelease):
@@ -501,7 +501,7 @@ class MeasurementAndExecutorTests(unittest.TestCase):
             if change=='rss': bad['resource_samples'][0]['samples'][0]['rss_bytes'] = 0
             elif change=='order': bad['target_pending_plan'][0]['name'] = '0000_other'
             elif change=='unrun': bad['resource_samples'] = []
-            else: bad['restore_transfer']['completed_monotonic'] = 14
+            else: bad['restore_transfer']['completed_monotonic'] = 15
             with self.subTest(change=change), self.assertRaises(producer.RehearsalError):
                 validate_measurements(fields,bad)
 
@@ -516,7 +516,7 @@ class MeasurementAndExecutorTests(unittest.TestCase):
         self.assertEqual((result,events),('snapshot',['executed']))
         members = {role: entry['members'] for role, entry in corpus['source_snapshot_inventory']['archives'].items()}
         self.assertEqual(measured,{'reference_volume_bytes':volumes,'reference_volume_members':members,
-                                   'throughput_bytes_per_second':150})
+                                   'throughput_bytes_per_second':200})
         self.assertEqual(raw, dict(reference_volume_bytes=volumes,reference_volume_members=members,
             started_monotonic=10,completed_monotonic=12,
             snapshot_generation=producer.sha(canonical_json(corpus['source_snapshot_inventory'])),measurement_basis=producer.TRANSFER_BASIS))
@@ -532,22 +532,24 @@ class MeasurementAndExecutorTests(unittest.TestCase):
         _, measured, raw = producer.measure_transfer(lambda: None, capture, clock=iter((10, 40)).__next__,
                                                      interval=lambda: (12, 14))
         self.assertEqual((raw['started_monotonic'], raw['completed_monotonic']), (12, 14))
-        self.assertEqual(measured['throughput_bytes_per_second'], 150)
+        self.assertEqual(measured['throughput_bytes_per_second'], 200)
         for inner in ((9, 14), (12, 41), (14, 14), (14, 12), [12, 14], ('12', 14)):
             with self.subTest(inner=inner), self.assertRaisesRegex(producer.RehearsalError, 'outside its shipping'):
                 producer.measure_transfer(lambda: None, capture, clock=iter((10, 40)).__next__,
                                           interval=lambda: inner)
 
     def test_witnesses_require_every_domain_and_real_origins(self):
-        origins = {'postgres_app':'product_api','clickhouse':'collector_ingestion','object_store':'bundled_s3_api',
-                   'temporal':'completed_product_workflow','shared_files':'product_spool'}
+        origins = {'postgres_app':'product_api','trajectdb':'collector_ingestion','pg_mirror':'product_api_replicated',
+                   'object_store':'bundled_s3_api','temporal':'completed_product_workflow',
+                   'shared_files':'collector_dead_letter'}
         rows = [dict(domain=d,identity='synthetic-'+d,payload_sha256='1'*64,origin=o) for d,o in origins.items()]
-        self.assertEqual(len(producer.witness_inventory(rows)),5)
+        self.assertEqual(len(producer.witness_inventory(rows)),6)
         with self.assertRaises(producer.ManualRelease):
             producer.witness_inventory(rows[:-1])
         with self.assertRaises(producer.RehearsalError):
             producer.witness_inventory(rows+[rows[0]])
-        for domain,origin in (('shared_files','arbitrary_file_named_spool'),('temporal','unfinished_signal')):
+        for domain,origin in (('shared_files','arbitrary_file_named_spool'),('temporal','unfinished_signal'),
+                              ('pg_mirror','product_api')):
             bad = copy.deepcopy(rows)
             next(r for r in bad if r['domain']==domain)['origin'] = origin
             with self.assertRaises(producer.RehearsalError):
@@ -606,8 +608,9 @@ class MeasurementAndExecutorTests(unittest.TestCase):
                            copy.deepcopy(old['deployment']),old['source_sha'],tuple(proof['predecessors'][0]['dependencies']))
         values = {k:copy.deepcopy(proof['predecessors'][0][k]) for k in packager.MEASURED_FIELDS
                   if k not in ('executor_sha256','evidence_inventory_sha256')}
-        origins = {'postgres_app':'product_api','clickhouse':'collector_ingestion','object_store':'bundled_s3_api',
-                   'temporal':'completed_product_workflow','shared_files':'product_spool'}
+        origins = {'postgres_app':'product_api','trajectdb':'collector_ingestion','pg_mirror':'product_api_replicated',
+                   'object_store':'bundled_s3_api','temporal':'completed_product_workflow',
+                   'shared_files':'collector_dead_letter'}
         witnesses = [dict(domain=d,identity='SYNTHETIC-CONTRACT-ONLY-'+d,payload_sha256='1'*64,origin=o)
                      for d,o in origins.items()]
         binding = row.binding()
@@ -847,8 +850,9 @@ class ResourceCoverageRegressionTests(unittest.TestCase):
         from deploy.update.trust import Verifier
         from deploy.update.settings import load_settings
         fields, valid = self.valid()
-        origins = {'postgres_app':'product_api','clickhouse':'collector_ingestion',
-                   'object_store':'bundled_s3_api','temporal':'completed_product_workflow','shared_files':'product_spool'}
+        origins = {'postgres_app':'product_api','trajectdb':'collector_ingestion','pg_mirror':'product_api_replicated',
+                   'object_store':'bundled_s3_api','temporal':'completed_product_workflow',
+                   'shared_files':'collector_dead_letter'}
         witnesses = [dict(domain=d,identity='SYNTHETIC-REVIEW-ONLY-'+d,payload_sha256='1'*64,origin=o)
                      for d,o in origins.items()]
         for change in ('valid', 'missing_reference', 'inflated_reference', 'single_sample', 'three_field_snapshot',
@@ -889,7 +893,7 @@ class ResourceCoverageRegressionTests(unittest.TestCase):
                     target_image_digest=candidate['components']['standalone']['digest'],
                     target_inventory_sha256=row['migration_evidence']['target_inventory_sha256'],
                     source_applied_sha256=row['migration_evidence']['source_applied_set_sha256'],
-                    database_schemas=dict(postgres='public',clickhouse='default'),
+                    database_schemas=dict(postgres='public',trajectdb='default'),
                     pending_migration_tables=copy.deepcopy(corpus['pending_migration_tables']))
                 corpus['qualification_driver'] = dict(run_id=42, candidate_sha256=producer.sha(canonical_json(candidate)),
                     implementation_sha256=producer.sha((producer.ROOT/'scripts/update_rehearsal_milestone.py').read_bytes()),
@@ -1042,7 +1046,7 @@ class SnapshotTransferRegressionTests(unittest.TestCase):
         volumes = {role:entry['logical_bytes'] for role,entry in captured['source_snapshot_inventory']['archives'].items()}
         for role in ('backup','restore'):
             corpus[role+'_transfer'].update(reference_volume_bytes=volumes,snapshot_generation=generation)
-            fields[role+'_measurement'] = dict(reference_volume_bytes=volumes,throughput_bytes_per_second=sum(volumes.values())/3)
+            fields[role+'_measurement'] = dict(reference_volume_bytes=volumes,throughput_bytes_per_second=sum(volumes.values())/4)
         validate_measurements(fields,corpus)
         self.assertEqual(set(volumes.values()),{len(b'private persistent record')})
         corpus['source_snapshot_inventory']['expectation']['target_manifest_hash'] = 'e'*64

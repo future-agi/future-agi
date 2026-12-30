@@ -9,9 +9,10 @@ from django.db.models import Q
 
 from model_hub.models import prompt_label
 from model_hub.models.run_prompt import PromptVersion
-from tracer.services.clickhouse.v2.query_builders.why_events import (
+from tracer.services.trajectdb.query_builders.why_events import (
     prompt_linked_query,
     prompt_unlinked_query,
+    timed_rows,
 )
 from tracer.services.why import lanes
 from tracer.utils.prompt_linking import prompt_template_scope
@@ -248,8 +249,8 @@ def collect(project, start, end, run) -> tuple[str, list[dict]]:
     """
     since = start - lanes.LOOKBACK
     rows = [
-        *run(*prompt_linked_query(project.id, since, end)),
-        *run(*prompt_unlinked_query(project.id, since, end)),
+        *timed_rows(run(*prompt_linked_query(project.id, since, end))),
+        *timed_rows(run(*prompt_unlinked_query(project.id, since, end))),
     ]
     linked = {row["version_id"] for row in rows} - {""}
     pairs = {_pair(row) for row in rows} - {None}

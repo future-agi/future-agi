@@ -15,7 +15,7 @@ from rest_framework.test import APIRequestFactory, force_authenticate
 from accounts.models.organization import Organization
 from accounts.models.user import User
 from accounts.models.workspace import Workspace
-from tracer.services.clickhouse.list_cursor import (
+from tracer.services.read_deadlines.list_cursor import (
     ListCursorError,
     cursor_scope_for_request,
     decode_list_cursor,

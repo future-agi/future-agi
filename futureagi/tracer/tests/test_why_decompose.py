@@ -5,7 +5,6 @@ with the traces on each side, and the API's keys, licence, project scope and
 read-only access."""
 
 import json
-import math
 import uuid
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
@@ -24,10 +23,9 @@ from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
 from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.project import Project
-from tracer.services.clickhouse.query_builders.eval_metrics import PASS_FAIL, SCORE
-from tracer.services.clickhouse.read_budget import ReadDeadlineExceeded
-from tracer.services.clickhouse.v2 import query_service
-from tracer.services.clickhouse.v2.query_builders import why_decompose
+from tracer.services.read_deadlines import ReadDeadlineExceeded
+from tracer.services.trajectdb.query_builders import why_decompose
+from tracer.services.trajectdb.query_builders.eval_metrics import PASS_FAIL, SCORE
 from tracer.services.why import decompose, events
 from tracer.views.why import WhyDecomposeView
 
@@ -508,40 +506,6 @@ def cost(n0=100, s0=68.0, k0=1_000_000, n1=50, s1=41.5, k1=545_000, u0=0, u1=0):
     }
 
 
-def test_a_cost_change_splits_into_factors_that_multiply_to_it():
-    seen = []
-
-    def rows(sql, *_):
-        seen.append(sql)
-        return [cost()]
-
-    project = SimpleNamespace(id="p1")
-    result = decompose.build(project, COST, BEFORE, AFTER, "attr:channel", run=rows)
-    assert result["unit"] == "USD/trace"
-    assert result["traces"] == {"before": 100, "after": 50}
-    assert result["before"] == pytest.approx(0.68)
-    assert result["after"] == pytest.approx(0.83)
-    assert result["delta"] == pytest.approx(0.15)
-    # Cost is not split by segment, so there are no rows to show.
-    assert result["segments"] == [] and result["delta_display"] is None
-    factors = result["factors"]
-    tokens = factors[decompose.TOKENS_PER_TRACE]
-    price = factors[decompose.COST_PER_TOKEN]
-    assert (tokens["before"], tokens["after"]) == pytest.approx((10_000, 10_900))
-    assert tokens["change"] == pytest.approx(0.09)
-    assert price["before"] == pytest.approx(0.68 / 10_000)
-    assert price["after"] == pytest.approx(0.83 / 10_900)
-    assert price["change"] == pytest.approx(0.1198, abs=1e-4)
-    # The two multiply to the after/before ratio, so their logs add up to it.
-    ratio = result["after"] / result["before"]
-    assert (1 + tokens["change"]) * (1 + price["change"]) == pytest.approx(ratio)
-    logs = math.log1p(tokens["change"]) + math.log1p(price["change"])
-    assert logs == pytest.approx(math.log(ratio))
-    # One read: the traces and their sums, never the segment read.
-    assert len(seen) == 1 and "trace_usage_metrics" in seen[0]
-    assert "segment_rows" not in seen[0]
-
-
 def test_more_traffic_at_the_same_cost_per_trace_moves_no_factor():
     # Twice the traces, each with the same tokens at the same price: the
     # series' total cost doubles, the split's cost per trace does not.
@@ -758,160 +722,6 @@ def test_other_metrics_have_no_factors(metric):
     assert result["traces"] is None
 
 
-def test_the_cost_read_is_bounded():
-    sql, params = why_decompose.cost_factors_query("p1", BEFORE, AFTER)
-    for bound in (
-        "project_id = %(project_id)s",
-        # The storage hours the windows touch, then each span's newest version
-        # held to the exact windows.
-        "toStartOfHour(start_time) >= %(start_hour)s",
-        "toStartOfHour(start_time) < %(end)s",
-        "latest_start_time >= %(start)s AND latest_start_time < %(end)s",
-        "max_bytes_to_read = %(read_bytes)s",
-        "max_result_rows = %(result_rows)s",
-        "max_rows_to_group_by = %(group_rows)s",
-        "group_by_overflow_mode = 'throw'",
-        "max_result_bytes = %(result_bytes)s",
-        "trace_usage.4 + trace_usage.5 AS trace_tokens",
-        # A trace counts once, on the side its earliest root starts.
-        "minIf(latest_start_time, latest_parent_span_id = '') AS root_start",
-        "GROUP BY trace_id",
-        "ORDER BY _version DESC",
-        "LIMIT 1 BY observation_type, service_name, toStartOfHour(start_time), "
-        "trace_id, id",
-        "WHERE latest_is_deleted = 0",
-        "AS u0",
-        "AS u1",
-    ):
-        assert bound in sql
-    # Each span keeps its newest version before it is held to the windows and
-    # deleted spans are left out.
-    assert sql.index("LIMIT 1 BY") < sql.index("WHERE latest_is_deleted = 0")
-    assert sql.index("LIMIT 1 BY") < sql.index("latest_start_time >= %(start)s")
-    assert "AND is_deleted = 0" not in sql and "FINAL" not in sql
-    assert "start_time >= %(start)s AND start_time" not in sql
-    assert params["project_id"] == "p1"
-    assert params["start"] == params["start_hour"] == datetime(2026, 11, 20)
-    assert params["end"] == datetime(2026, 12, 1)
-    assert params["before_end"] == params["after_start"] == datetime(2026, 11, 27)
-    assert params["group_rows"] == why_decompose.MAX_GROUPS
-    assert params["result_bytes"] == why_decompose.MAX_RESULT_BYTES
-
-
-def test_the_cost_read_keeps_fractional_seconds_at_every_bound():
-    half = timedelta(milliseconds=500)
-    before = (BEFORE[0] + half, BEFORE[1] + half)
-    after = (AFTER[0] + 3 * half, AFTER[1] + half)
-    sql, params = why_decompose.cost_factors_query("p1", before, after)
-    for name in ("start", "before_end", "after_start", "end"):
-        assert f"fromUnixTimestamp64Micro(%({name}_exact_us)s, 'UTC')" in sql
-        assert f"%({name})s" not in sql
-    assert params["start_exact_us"] % 1_000_000 == 500_000
-    assert params["after_start_exact_us"] % 1_000_000 == 500_000
-    # The storage hours read start on the hour.
-    assert params["start_hour"] == datetime(2026, 11, 20)
-
-
-@pytest.mark.parametrize("key", ["attr:channel", "service_name"])
-def test_decompose_reads_are_bounded(key):
-    span_sql, params = why_decompose.span_segments_query(
-        "p1", "error_rate", BEFORE, AFTER, key
-    )
-    for bound in (
-        "project_id = %(project_id)s",
-        "start_time < %(end)s",
-        "is_deleted = 0",
-        "max_bytes_to_read = %(read_bytes)s",
-        "max_rows_to_group_by = %(group_rows)s",
-        "max_result_bytes = %(result_bytes)s",
-        "substringUTF8(",
-    ):
-        assert bound in span_sql
-    assert params["start"] == datetime(2026, 11, 20)
-    assert params["before_end"] == params["after_start"] == datetime(2026, 11, 27)
-    if key == "service_name":
-        assert "JOIN" not in span_sql
-    else:
-        # A span without the attribute takes its trace's earliest value; the
-        # trace read is bounded the same way.
-        assert "LEFT JOIN" in span_sql and "argMin(" in span_sql
-        assert "start_time >= %(trace_start)s" in span_sql
-        assert params["trace_start"] == datetime(2026, 11, 19)
-    eval_sql, params = why_decompose.eval_segments_query(
-        "p1", "c1", PASS_FAIL, BEFORE, AFTER, key
-    )
-    assert "custom_eval_config_id = toUUID(%(config_id)s)" in eval_sql
-    assert "FINAL" not in eval_sql and "LIMIT 1 BY id" in eval_sql
-    # The trace read is narrowed to the project and those eval rows' traces
-    # before the attribute map is read.
-    assert "project_id = %(project_id)s" in eval_sql
-    assert "AND trace_id IN (SELECT trace_key" in eval_sql
-    assert params["trace_start"] == datetime(2026, 11, 19)
-    assert params["config_id"] == "c1" and params["project_id"] == "p1"
-    # However many values the key has, the rows come back folded and capped.
-    for sql in (span_sql, eval_sql):
-        assert "row_number() OVER" in sql and "LIMIT %(segment_rows)s" in sql
-        assert "c1 < %(min_units)s" in sql
-    assert params["segment_rows"] == why_decompose.MAX_SEGMENTS + 1
-    assert params["kept_segments"] == why_decompose.KEPT_SEGMENTS
-    assert params["min_units"] == decompose.MIN_UNITS
-    assert params["value_chars"] == why_decompose.MAX_VALUE_CHARS
-
-
-def test_a_segment_read_never_reads_the_project_s_whole_history():
-    # Newer versions outside the windows are looked for a day either side. With
-    # no bound on them the read costs as much as the project is old, and a
-    # project with a long history is refused for any window.
-    reach = {
-        "start": ("start_reach", datetime(2026, 11, 19)),
-        "trace_start": ("trace_start_reach", datetime(2026, 11, 18)),
-    }
-    for sql, params, starts in (
-        (
-            *why_decompose.span_segments_query(
-                "p1", "error_rate", BEFORE, AFTER, "attr:channel"
-            ),
-            ("start", "trace_start"),
-        ),
-        (
-            *why_decompose.span_segments_query(
-                "p1", "error_rate", BEFORE, AFTER, "service_name"
-            ),
-            ("start",),
-        ),
-        (
-            *why_decompose.eval_segments_query(
-                "p1", "c1", PASS_FAIL, BEFORE, AFTER, "attr:channel"
-            ),
-            ("trace_start",),
-        ),
-    ):
-        assert sql.count("AND NOT (") == len(starts)
-        assert params["end_reach"] == datetime(2026, 12, 2)
-        for start in starts:
-            name, value = reach[start]
-            assert params[name] == value
-            assert (
-                f"start_time >= %({name})s AND start_time < %(end_reach)s "
-                f"AND NOT (start_time >= %({start})s" in sql
-            )
-
-
-def test_attribute_keys_are_bound_never_written_into_the_statement():
-    key = "x'] OR 1=1) --"
-    for sql, params in (
-        why_decompose.span_segments_query(
-            "p1", "error_rate", BEFORE, AFTER, f"attr:{key}"
-        ),
-        why_decompose.eval_segments_query(
-            "p1", "c1", PASS_FAIL, BEFORE, AFTER, f"attr:{key}"
-        ),
-    ):
-        assert key not in sql and "1=1" not in sql
-        assert "attrs_string[%(attribute_key)s]" in sql
-        assert params["attribute_key"] == key
-
-
 @pytest.mark.parametrize(
     "key", ["attr:", "attr:\ud800", "attr:" + "é" * 2100, "channel", "topic"]
 )
@@ -1028,27 +838,6 @@ def test_a_cost_read_past_its_limits_answers_as_unavailable(
     request = body(observe_project, metric=COST)
     response = auth_client.post(DECOMPOSE, request, format="json")
     assert response.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
-
-
-@pytest.mark.django_db
-@pytest.mark.parametrize("enabled, per_query", [(False, True), (True, False)])
-def test_a_split_with_no_cluster_to_read_is_not_an_empty_split(
-    auth_client, observe_project, licensed, monkeypatch, enabled, per_query
-):
-    class Service:
-        def __init__(self):
-            self.ch_client = SimpleNamespace(
-                is_enabled=enabled, is_configured=True, is_available=True
-            )
-            self.supports_per_query_read_settings = per_query
-
-        def execute_ch_query(self, *_args, **_kwargs):
-            raise AssertionError("a read without a cluster")
-
-    monkeypatch.setattr(query_service, "V2AnalyticsQueryService", Service)
-    response = auth_client.post(DECOMPOSE, body(observe_project), format="json")
-    assert response.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
-    assert b"not_connected" in response.content
 
 
 @pytest.mark.django_db

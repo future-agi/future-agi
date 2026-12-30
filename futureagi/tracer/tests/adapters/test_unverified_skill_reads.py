@@ -14,10 +14,9 @@ from unittest.mock import patch
 import pytest
 
 from model_hub.services.skills_hub import limits
-from tracer.services.clickhouse.query_builders.filters import (
+from tracer.services.trajectdb.query_builders.trace_skills import (
     validate_skill_filter_item,
 )
-from tracer.services.clickhouse.v2.adapter import adapt
 from tracer.utils.adapters import normalize_span_attributes, skill_reads
 from tracer.utils.adapters.base import _ADAPTER_REGISTRY, BaseTraceAdapter
 from tracer.utils.otel import _convert_single_span
@@ -500,31 +499,17 @@ def test_only_the_langfuse_and_otel_genai_adapters_override_span_dispatch():
         pytest.param("execute_tool Read", _otel_attributes(), id="otel-genai"),
     ],
 )
-def test_unverified_read_reaches_clickhouse_as_a_plain_span(name, attributes):
+def test_unverified_read_is_stored_as_a_plain_span(name, attributes):
     span = _span(name, "UNSET", attributes)
     normalize_span_attributes([span])
     row = _row(span)
     assert row["name"] == name
-
-    ch = adapt(
-        {
-            "project_id": PROJECT_ID,
-            "trace_id": row["trace_id"],
-            "id": row["id"],
-            "name": row["name"],
-            "observation_type": row["observation_type"],
-            "start_time": row["start_time"],
-            "status": row["status"],
-            "span_attributes": row["span_attributes"],
-        }
-    )
-    assert ch.name == name
-    assert ch.name != "skill.load"
+    stored = row["span_attributes"]
     for key, value in MARKER.items():
-        assert ch.attrs_string[key] == value
+        assert stored[key] == value
     for key in ("fi.skill.version_id", "fi.skill.id", "fi.skill.digest"):
-        assert key not in ch.attrs_string
-    assert not [key for key in ch.attrs_string if key.startswith(VERIFIED_PREFIXES)]
+        assert key not in stored
+    assert not [key for key in stored if key.startswith(VERIFIED_PREFIXES)]
 
 
 @pytest.mark.unit
@@ -538,7 +523,7 @@ def test_unverified_evidence_is_not_a_skill_evidence_filter_value():
 def test_read_markers_match_collector_vectors():
     fixture = (
         Path(__file__).resolve().parents[4]
-        / "fi-collector/exporter/clickhouse25exporter/testdata/skill_reads.json"
+        / "fi-collector/exporter/trajectdbexporter/testdata/skill_reads.json"
     )
     for case in json.loads(fixture.read_text(encoding="utf-8")):
         span = _span(case["name"], case["status"], case["attributes"])

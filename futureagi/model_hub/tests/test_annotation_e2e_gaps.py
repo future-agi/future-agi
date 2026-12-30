@@ -662,7 +662,6 @@ class TestCrossOrgIsolation:
         numeric_label,
         user,
     ):
-        from tracer.models.observation_span import ObservationSpan
 
         span = observation_span_factory()
         score = Score.objects.create(
@@ -796,7 +795,7 @@ class TestSubmitNextItemRoundTrip:
         )
         from tracer.models.observation_span import ObservationSpan
         from tracer.models.trace import Trace
-        from tracer.tests._ch_seed import seed_ch_span
+        from tracer.tests._tdb_seed import seed_span
 
         # Two spans on the same project so we can have two queue items
         traces = [
@@ -831,7 +830,7 @@ class TestSubmitNextItemRoundTrip:
         ]
         # Tracer sources resolve CH-native — mirror the spans into ClickHouse.
         for _span in spans:
-            seed_ch_span(_span)
+            seed_span(_span)
 
         # Active queue with one required label and the user as annotator
         queue = AnnotationQueue.objects.create(
@@ -1107,7 +1106,6 @@ class TestDefaultQueueAutoCreateRace:
 
         def post_score(value):
             try:
-                from rest_framework.test import APIClient
 
                 # Each thread gets its own client to avoid shared state.
                 from conftest import WorkspaceAwareAPIClient
@@ -1167,7 +1165,7 @@ def observation_span_factory(db, project, organization, workspace):
     """Factory fixture so tests can mint multiple spans on demand."""
     from tracer.models.observation_span import ObservationSpan
     from tracer.models.trace import Trace
-    from tracer.tests._ch_seed import seed_ch_span
+    from tracer.tests._tdb_seed import seed_span
 
     def _make():
         trace = Trace.objects.create(
@@ -1196,7 +1194,7 @@ def observation_span_factory(db, project, organization, workspace):
             status="OK",
         )
         # Tracer sources resolve CH-native — mirror the span into ClickHouse.
-        seed_ch_span(span)
+        seed_span(span)
         return span
 
     return _make

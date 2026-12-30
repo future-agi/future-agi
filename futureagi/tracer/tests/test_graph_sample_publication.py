@@ -6,7 +6,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from tracer.services.clickhouse.graph_dispatch import graph_payload_is_publishable
+from tracer.services.trajectdb.graph_dispatch import graph_payload_is_publishable
 
 
 def _sampled_series(**overrides):
@@ -147,7 +147,7 @@ def test_project_system_graph_view_fails_closed_without_opt_in(monkeypatch):
 def test_users_aggregate_graph_view_fails_closed_without_opt_in(monkeypatch):
     from tracer.views import project as project_view
 
-    monkeypatch.setattr(project_view, "V2AnalyticsQueryService", MagicMock)
+    monkeypatch.setattr(project_view, "TrajectDbQueryService", MagicMock)
     monkeypatch.setattr(
         project_view,
         "fetch_annotation_graph_ch",
@@ -245,11 +245,11 @@ def test_session_graph_view_fails_closed_without_opt_in_and_clears_points(
         "_project_queryset_for_request",
         lambda _request: project_scope,
     )
-    monkeypatch.setattr(session_view, "V2AnalyticsQueryService", MagicMock)
+    monkeypatch.setattr(session_view, "TrajectDbQueryService", MagicMock)
     monkeypatch.setattr(
         session_view,
-        "fetch_session_graph_ch",
-        lambda **_kwargs: _sampled_series(metric_name="session_count"),
+        "_session_system_graph",
+        lambda *_args, **_kwargs: _sampled_series(metric_name="session_count"),
     )
     view = session_view.TraceSessionView()
 

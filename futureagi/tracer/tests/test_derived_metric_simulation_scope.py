@@ -17,7 +17,7 @@ from tracer.models.metric_pg_revision import MetricPgResponseRevision
 from tracer.models.project import Project
 from tracer.services.derived_metrics import admission, service
 from tracer.services.simulation_project import ensure_simulation_project
-from tracer.tests.test_derived_metric_api import ROOT, RUNS, body, run_body
+from tracer.tests.derived_metric_api_support import ROOT, RUNS, body, run_body
 
 # A rollout 404 must not mask the project-authorization boundary under test.
 pytestmark = [pytest.mark.django_db, pytest.mark.usefixtures("enabled_metrics")]
@@ -45,7 +45,7 @@ def test_metric_authoring_refuses_hidden_project_before_reading(
     auth_client, hidden_metric_project, action
 ):
     with patch(
-        "tracer.services.derived_metrics.service.get_clickhouse_client"
+        "tracer.services.derived_metrics.service.get_trajectdb_client"
     ) as client:
         if action == "evaluators/":
             response = auth_client.get(
@@ -78,7 +78,7 @@ def test_stored_hidden_metric_is_refused_by_reads_and_worker(
         fingerprint=uuid4().hex,
     )
     with patch(
-        "tracer.services.derived_metrics.service.get_clickhouse_client"
+        "tracer.services.derived_metrics.service.get_trajectdb_client"
     ) as client:
         for path in (
             f"{ROOT}{metric.id}/",

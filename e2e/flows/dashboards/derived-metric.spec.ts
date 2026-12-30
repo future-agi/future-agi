@@ -1,7 +1,7 @@
 import { request, type Locator } from '@playwright/test';
 import { test, expect } from '../../lib/fixtures';
 import { sendTrace, type SeededTrace } from '../../lib/otlp';
-import { POLL } from '../../lib/state-probe';
+import { POLL, typedAttribute } from '../../lib/state-probe';
 import { E2E } from '../../lib/env';
 import { flowAnnotation } from '../../lib/flow-meta';
 import { setMetricSettle } from '../../lib/metric-settle';
@@ -23,8 +23,8 @@ const THRESHOLD = 0.75;
 const UI_READY = 60_000;
 // Server-time waits, pinned from the product. A conversation unit stays open
 // until settle_minutes after its LAST arrival (tracer/services/derived_metrics/
-// settle.py evaluate_settle; arrival is spans.updated_at, DEFAULT now64() in
-// clickhouse/v2/schema/002_spans_v2.sql, so it cannot be aged on the wire).
+// settle.py evaluate_settle; arrival is spans._version, the collector's own
+// clock when it converts the span, so it cannot be aged on the wire).
 // The product defaults are 30 minutes and 900 seconds
 // (tracer/models/derived_metric.py), per project, and a backend unit test
 // pins them. This flow gives its OWN project the product minimum of 1 minute
@@ -207,7 +207,7 @@ test('DASH-E2E-017: a saved custom-formula metric persists a correct value, rend
       body: JSON.stringify({ projectName, metricName, monitorName, dashboardName, windowStart, windowEnd, traces }) });
 
     const sessions = await test.step('backendCheck 1: exact source identities, values and project scope', async () => {
-      await expect.poll(async () => Number((await probe.ch<{ n: string }>(
+      await expect.poll(async () => Number((await probe.tdb<{ n: string }>(
         'SELECT count() AS n FROM spans FINAL WHERE project_id = {p:UUID} AND trace_id IN ({a:String}, {b:String})',
         { p: projectId, a: traces[0].traceId, b: traces[1].traceId }))[0].n), POLL.SPAN_VISIBLE).toBe(EXPECTED_SOURCE_SPANS);
       const [projects, rows] = await Promise.all([
@@ -216,11 +216,16 @@ test('DASH-E2E-017: a saved custom-formula metric persists a correct value, rend
           // when the actor is in its default workspace.
           'SELECT id FROM tracer_project WHERE name = $1 AND organization_id = $2 AND (workspace_id = $3 OR workspace_id IS NULL) AND NOT deleted',
           [projectName, actor.organizationId, actor.workspaceId]),
-        probe.ch<Span>(`SELECT id, trace_id, project_id, toString(trace_session_id) AS trace_session_id,
-          mapContains(attrs_number, 'resolved') AS has_resolved, mapContains(attrs_number, 'escalated') AS has_escalated,
-          attrs_number['resolved'] AS resolved, attrs_number['escalated'] AS escalated
+        probe.tdb<Omit<Span, 'has_resolved' | 'has_escalated' | 'resolved' | 'escalated'>
+          & { attributes: Record<string, unknown> }>(
+          `SELECT id, trace_id, project_id, trace_session_id, attributes
           FROM spans FINAL WHERE project_id = {p:UUID} AND trace_id IN ({a:String}, {b:String})`,
-        { p: projectId, a: traces[0].traceId, b: traces[1].traceId }),
+          { p: projectId, a: traces[0].traceId, b: traces[1].traceId })
+          .then(stored => stored.map(({ attributes, ...row }): Span => {
+            const resolved = typedAttribute(attributes, 'resolved'), escalated = typedAttribute(attributes, 'escalated');
+            return { ...row, resolved: resolved.number, has_resolved: resolved.has_number,
+              escalated: escalated.number, has_escalated: escalated.has_number };
+          })),
       ]);
       expect(projects).toHaveLength(1);
       expect(projects[0].id).toBe(projectId);
@@ -280,8 +285,8 @@ test('DASH-E2E-017: a saved custom-formula metric persists a correct value, rend
     const kpiPath = `${METRICS}${metric.id}/kpi/`;
     // The product's last arrival is never earlier than the newest stored span
     // (settle.py: the committed arrival is a floor).
-    const lastArrivalMs = Number((await probe.ch<{ ms: string }>(
-      'SELECT toUnixTimestamp64Milli(max(updated_at)) AS ms FROM spans FINAL WHERE project_id = {p:UUID} AND trace_id IN ({a:String}, {b:String})',
+    const lastArrivalMs = Number((await probe.tdb<{ ms: string }>(
+      'SELECT intDiv(max(_version), 1000000) AS ms FROM spans FINAL WHERE project_id = {p:UUID} AND trace_id IN ({a:String}, {b:String})',
       { p: projectId, a: traces[0].traceId, b: traces[1].traceId }))[0].ms);
     expect(lastArrivalMs).toBeGreaterThan(Date.now() - 10 * 60_000);
 
@@ -397,15 +402,15 @@ test('DASH-E2E-017: a saved custom-formula metric persists a correct value, rend
     expect(unmuted.status).toBe(true);
 
     await test.step('backendCheck 4: the snapshot froze the two conversations and committed the exact result', async () => {
-      // derived_metric_inputs is an immutable MergeTree (028_derived_metrics.sql); no FINAL.
+      // derived_metric_inputs is an immutable MergeTree (004_derived_metrics.sql); no FINAL.
       const [frozen, persisted, commits] = await Promise.all([
-        probe.ch<{ unit_id: string }>(
+        probe.tdb<{ unit_id: string }>(
           `SELECT unit_id FROM derived_metric_inputs WHERE org_id = {o:UUID} AND workspace_id = {w:UUID}
            AND project_id = {p:UUID} AND snapshot_id = {s:UUID} ORDER BY unit_id`,
         { o: actor.organizationId, w: actor.workspaceId, p: projectId, s: run.snapshot_id! }),
         actor.api.get<ResultPage>(`${RUNS}${run.id}/results/`, { rollup: 'overall' }),
-        probe.ch<{ result_id: string }>(
-          'SELECT toString(result_id) AS result_id FROM derived_metric_commits FINAL WHERE run_id = {r:UUID} AND project_id = {p:UUID}',
+        probe.tdb<{ result_id: string }>(
+          'SELECT result_id FROM derived_metric_commits FINAL WHERE run_id = {r:UUID} AND project_id = {p:UUID}',
         { r: run.id, p: projectId }),
       ]);
       expect(frozen).toHaveLength(EXPECTED_UNITS);
@@ -496,9 +501,9 @@ test('DASH-E2E-017: a saved custom-formula metric persists a correct value, rend
       await testInfo.attach('metric-refresh-state', { contentType: 'application/json', body: JSON.stringify(refresh) });
     }
     // metric_refresh_failed carries no cause. Record whether the stack provisioned
-    // the Metrics ClickHouse schema (028-038), the first suspect for a refresh
+    // the Metrics schema (004_derived_metrics.sql), the first suspect for a refresh
     // that never publishes.
-    const schema = await probe.ch<{ name: string }>(
+    const schema = await probe.tdb<{ name: string }>(
       `SELECT name FROM system.tables WHERE database = currentDatabase()
        AND (startsWith(name, 'derived_metric') OR startsWith(name, 'metric_') OR startsWith(name, 'list_current_'))
        ORDER BY name`)

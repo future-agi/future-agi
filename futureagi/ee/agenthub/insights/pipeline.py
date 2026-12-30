@@ -418,12 +418,12 @@ def prepare(run_id: str) -> list[int]:
     v2 = insight_agent.is_v2(engine)
     read_options: dict[str, Any] = {}
     if v2:
-        from ee.agenthub.insights.evidence import version_of
+        from ee.agenthub.insights.evidence_reads import epoch_ns
 
         read_options = {
             "keep_empty": True,
             "read_steps": False,
-            "version_cutoff": version_of(run.created_at),
+            "version_cutoff": epoch_ns(run.created_at),
         }
     if run.test_execution_id:
         read_options["test_execution_id"] = str(run.test_execution_id)

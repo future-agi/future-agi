@@ -315,7 +315,7 @@ class ResourceEnvelopeTests(unittest.TestCase):
             outside = root/'outside'; outside.write_bytes(b'x'*65536)
             payload = owned/'payload'; payload.write_bytes(b'data'*2048)
             os.link(payload, owned/'hardlink')
-            link = owned/'clickhouse-link'; link.symlink_to(outside)
+            link = owned/'relative-link'; link.symlink_to(outside)
             fifo = owned/'supervisor-pipe'; os.mkfifo(fifo)
             expected = sum(path.lstat().st_blocks*512 for path in (owned, payload, link, fifo))
             fd = os.open(owned, os.O_RDONLY | os.O_DIRECTORY)

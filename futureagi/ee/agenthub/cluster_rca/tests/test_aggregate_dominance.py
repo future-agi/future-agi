@@ -47,11 +47,7 @@ from tracer.models.trace_investigation import (
     TraceInvestigationFinding,
     TraceInvestigationReport,
 )
-from tracer.services.clickhouse.span_attribute_lookups import AttributeBucket
-from tracer.services.clickhouse.v2.trajectory_hydration import (
-    TrajectoryReadState,
-    pinned_read_state,
-)
+from tracer.services.trajectdb.span_attribute_lookups import AttributeBucket
 
 
 @pytest.fixture
@@ -850,20 +846,16 @@ class TestDegenerateSingleBucketMarker:
 
 
 class TestFailedReadsAreNotEmptyResults:
-    """A read ClickHouse refuses reaches the agent as an error, never as "this
+    """A read the trace store refuses reaches the agent as an error, never as "this
     cluster has none", which it is told to accept as a settled fact."""
 
     @pytest.fixture
-    def refusing_clickhouse(self):
-        with (
-            patch(
-                "tracer.services.clickhouse.cluster_rca_spans._analytics."
-                "execute_ch_query",
-                side_effect=RuntimeError("Max query size exceeded"),
-            ) as execute,
-            pinned_read_state(TrajectoryReadState.NOT_READY),
-        ):
-            yield execute
+    def refusing_store(self):
+        with patch(
+            "tracer.services.trajectdb.client.TrajectDbClient.query",
+            side_effect=RuntimeError("Max query size exceeded"),
+        ) as query:
+            yield query
 
     @pytest.mark.parametrize(
         ("tool", "args"),
@@ -879,7 +871,7 @@ class TestFailedReadsAreNotEmptyResults:
         ],
     )
     def test_a_refused_read_is_a_retryable_tool_error(
-        self, project, refusing_clickhouse, tool, args
+        self, project, refusing_store,tool, args
     ):
         cluster, _ = _make_cluster(project, "S-REFUSED1")
         agent = _make_agent(cluster, project)
@@ -894,7 +886,7 @@ class TestFailedReadsAreNotEmptyResults:
 
     @pytest.mark.parametrize("source", [ClusterSource.SCANNER, ClusterSource.EVAL])
     def test_the_manifest_does_not_report_an_unknown_span_count_as_zero(
-        self, project, refusing_clickhouse, source
+        self, project, refusing_store,source
     ):
         cluster, trace_ids = _make_cluster(project, "S-MANIFEST", source=source)
         agent = _make_agent(cluster, project)

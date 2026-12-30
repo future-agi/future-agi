@@ -52,15 +52,15 @@ const SEND_CONCURRENCY = 10;
 
 /**
  * Seeds `count` traces into one fresh project and waits for all of them to
- * land in CH before returning the project id.
+ * land in TrajectDB before returning the project id.
  *
  * The first trace goes alone so the collector's project auto-create settles
  * before the rest arrive in parallel: the remaining sends then target an
  * already-known project row instead of racing its creation. The collector
  * inserts that row while it handles the request (fi-collector PGResolver
  * GetOrCreateProject), so the real condition to wait on is the `tracer_project`
- * row, not the trace's later appearance in ClickHouse. The sends then keep a
- * sliding window of ten in flight, and the first-trace and whole-set CH waits
+ * row, not the trace's later appearance in TrajectDB. The sends then keep a
+ * sliding window of ten in flight, and the first-trace and whole-set storage waits
  * run side by side.
  */
 export async function seedTraceProject(
@@ -93,13 +93,13 @@ export async function seedTraceProject(
 
   await Promise.all([
     expect.poll(async () => {
-      const rows = await probe.ch<{ n: string }>(
+      const rows = await probe.tdb<{ n: string }>(
         'SELECT count() AS n FROM spans FINAL WHERE project_id = {p:UUID} AND trace_id = {t:String}',
         { p: projectId, t: first.traceId });
       return Number(rows[0].n);
     }, FIRST_TRACE_VISIBLE).toBe(first.spanIds.length),
     expect.poll(async () => {
-      const rows = await probe.ch<{ n: string }>(
+      const rows = await probe.tdb<{ n: string }>(
         'SELECT count(DISTINCT trace_id) AS n FROM spans FINAL WHERE project_id = {p:UUID}', { p: projectId });
       return Number(rows[0].n);
     }, ALL_TRACES_VISIBLE).toBe(count),

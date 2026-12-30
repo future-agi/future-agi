@@ -542,8 +542,11 @@ class KBIndexer:
         if not dataset_id or not kb_id or not organization_id:
             raise ValueError("dataset_id, kb_id and organization_id are required")
         db_client = self.embedding_manager.db_client
-        table_rows = db_client.execute_read(f"EXISTS TABLE {KB_TABLE_NAME}")
-        if not table_rows or not table_rows[0][0]:
+        table_rows = db_client.execute_read(
+            "SELECT count() FROM system.tables WHERE name = {t:String}",
+            params={"t": KB_TABLE_NAME},
+        )
+        if not table_rows or not int(table_rows[0][0]):
             # The first upsert creates the table; nothing is stored before it.
             return
         db_client.mark_deleted_by_metadata(

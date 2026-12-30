@@ -57,7 +57,7 @@ INSTANT_MAX_CONCURRENT = 32
 # A worker that dies mid-answer is noticed after a minute, not five.
 INSTANT_HEARTBEAT_S = 60
 # An answer still being read after five minutes has wedged (the judge call
-# gives up at 90 s, each ClickHouse read at 30 s): its attempt ends and is
+# gives up at 90 s, each TrajectDB read at 30 s): its attempt ends and is
 # retried, and after the last attempt the row counts as one Jev couldn't
 # answer, so the run finishes instead of waiting out three half-hour attempts.
 INSTANT_RUN_ENTRY_TIMEOUT_S = 300

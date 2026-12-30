@@ -33,5 +33,5 @@ class SQLBenchmarkProfileTests(unittest.TestCase):
         self.assertIn('"fixture_count_independently_verified": False', source)
         self.assertIn('job.get("result", {}).get("row_count", 0) == 0', source)
         self.assertNotRegex(
-            source, re.compile(r"clickhouse_driver|CH_USERNAME|CH_PASSWORD")
+            source, re.compile(r"TRAJECTDB_API_KEY|CH_USERNAME|CH_PASSWORD")
         )

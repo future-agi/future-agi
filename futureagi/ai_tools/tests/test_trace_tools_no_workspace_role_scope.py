@@ -26,7 +26,7 @@ from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
 from tfc.middleware.workspace_context import workspace_context
 from tracer.models.project import Project
-from tracer.services.clickhouse.v2.span_reader import CHSpan
+from tracer.services.trajectdb.span_reader import TrajectDbSpan as CHSpan
 from tracer.tests._falcon_analysis import install_reader
 
 pytestmark = pytest.mark.django_db
@@ -165,7 +165,7 @@ def _install_explorer_reader(monkeypatch, spans_by_id: dict[str, CHSpan]):
     reader.get.side_effect = get_span
     cm = MagicMock()
     cm.__enter__.return_value = reader
-    monkeypatch.setattr("tracer.services.clickhouse.v2.get_reader", lambda: cm)
+    monkeypatch.setattr("tracer.services.trajectdb.span_reader.get_reader", lambda: cm)
     # The explorer reads the recording evidence of every served trace and
     # refuses a trace that has no evidence row. These spans carry no recording
     # marks, so each trace answers with one plain row per span.

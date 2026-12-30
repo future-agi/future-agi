@@ -58,7 +58,7 @@ test('EVAL-E2E-014: an eval log opens the exact trace span it evaluated from the
       'reopen the grandchild log, delete its project, then View trace: unavailable, with no trace and no link',
       'read the log through the API without the opt-in'],
     backendChecks: ['the task completes with the child and grandchild evaluations completed and the unmapped root errored',
-      'the usage ledger holds one successful Observe log per evaluated span, stamped with its exact project, trace and span, and both reach the ClickHouse mirror the Usage tab reads',
+      'the usage ledger holds one successful Observe log per evaluated span, stamped with its exact project, trace and span, and both reach the TrajectDB mirror the Usage tab reads',
       'the Usage tab lists exactly those two logs, as source tracer',
       'opening a log asks for its source with the opt-in and gets ready/trace with the exact project, trace and span',
       'the trace opens on the evaluated span (grandchild, then child), not the root or the sibling',
@@ -67,7 +67,7 @@ test('EVAL-E2E-014: an eval log opens the exact trace span it evaluated from the
   }),
 }, async ({ page, actor, probe, mockModel }, testInfo) => {
   // Sequential named budgets: SPAN_VISIBLE (15 s) + EVAL_RESULT (90 s) + ASYNC_JOB (60 s,
-  // PG ledger) + CDC_VISIBLE (180 s, ledger mirror) + 14 * UI_READY (840 s): Usage rows,
+  // PG ledger) + MIRROR_VISIBLE (60 s, ledger mirror) + 14 * UI_READY (840 s): Usage rows,
   // Usage response, two source responses, View trace, drawer, span, Back, child row, child
   // source, child span, two Esc, unavailable state. Add 30 s for seeding and navigation; a
   // per-flow ceiling, not a sum of every default-budget operation.
@@ -88,12 +88,12 @@ test('EVAL-E2E-014: an eval log opens the exact trace span it evaluated from the
         attributes: { [MAPPED_ATTRIBUTE]: 'tool' } }],
     });
     expect(seeded.spanIds).toEqual([rootSpanId, childSpanId, grandchildSpanId]);
-    await expect.poll(async () => (await probe.ch<{ id: string; parent_span_id: string | null }>(
+    await expect.poll(async () => (await probe.tdb<{ id: string; parent_span_id: string | null }>(
       'SELECT id, parent_span_id FROM spans FINAL WHERE trace_id={t:String} ORDER BY id', { t: seeded.traceId }))
       .map(({ id, parent_span_id: parent }) => [id, parent || null]),
     POLL.SPAN_VISIBLE).toEqual([[rootSpanId, null], [childSpanId, rootSpanId], [grandchildSpanId, childSpanId]]
       .sort(([a], [b]) => (a! < b! ? -1 : 1)));
-    const [{ project_id: projectId }] = await probe.ch<{ project_id: string }>(
+    const [{ project_id: projectId }] = await probe.tdb<{ project_id: string }>(
       'SELECT DISTINCT project_id FROM spans FINAL WHERE trace_id={t:String}', { t: seeded.traceId });
     await testInfo.attach('fixture.json', { contentType: 'application/json', body: JSON.stringify({
       projectId, projectName, organizationId: actor.organizationId, workspaceId: actor.workspaceId,
@@ -163,13 +163,13 @@ test('EVAL-E2E-014: an eval log opens the exact trace span it evaluated from the
       return { child: logFor(childSpanId), grandchild: logFor(grandchildSpanId) };
     });
 
-    await test.step('storage lane: both logs reach the ClickHouse mirror the Usage tab reads', async () => {
-      // EvalUsageStatsView reads usage_apicalllog from ClickHouse (model_hub/selectors/eval_usage.py),
-      // fed from Postgres by the PeerDB CDC mirror; FINAL folds the processing → success versions.
-      await expect.poll(async () => (await probe.ch<{ log_id: string }>(
-        `SELECT toString(log_id) AS log_id FROM usage_apicalllog FINAL
-         WHERE source_id={t:String} AND status='success' AND deleted=0 AND _peerdb_is_deleted=0`,
-        { t: templateId })).map(({ log_id: logId }) => logId).sort(), POLL.CDC_VISIBLE)
+    await test.step('storage lane: both logs reach the TrajectDB mirror the Usage tab reads', async () => {
+      // EvalUsageStatsView reads pg_usage_apicalllog from TrajectDB (model_hub/selectors/eval_usage.py),
+      // fed from Postgres by trajectdb-pg-mirror; a read returns the latest of the processing → success versions.
+      await expect.poll(async () => (await probe.tdb<{ log_id: string }>(
+        `SELECT log_id FROM pg_usage_apicalllog FINAL
+         WHERE source_id={t:String} AND status='success' AND NOT deleted`,
+        { t: templateId })).map(({ log_id: logId }) => logId).sort(), POLL.MIRROR_VISIBLE)
         .toEqual([logs.child, logs.grandchild].sort());
     });
 

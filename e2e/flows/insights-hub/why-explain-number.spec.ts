@@ -16,7 +16,7 @@ import { changesPath, openLicensedTopics } from './hub-seed';
 //   standalone app env (docker-compose.standalone-e2e.yml): with it off, POST /tracer/why/explanations/
 //   answers 404 (tracer/views/why.py why_gated) and the dialog shows why-save-error.
 // - VITE_INSIGHTS_HUB, VITE_TOPICS_TAB and VITE_WHY_EXPLAINER enable Topics and project changes.
-// No LLM, CDC or new service: the run reads ClickHouse and Postgres only. Nothing is stubbed.
+// No LLM, mirror or new service: the run reads TrajectDB and Postgres only. Nothing is stubbed.
 //
 // What it does not claim: cause attribution, release markers, marking a change as expected, or
 // alerts. The seeded project has no prompt, model, tool span, release marker or eval config, so no
@@ -28,7 +28,7 @@ const UI_READY = 60_000;
 const ui = expect.configure({ timeout: UI_READY });
 // A change explanation's workflow reaching a terminal status. Spec-local, as no shared POLL budget
 // waits on it: futureagi/tfc/temporal/why/client.py (RUN_TIMEOUT comment) says each stage makes a
-// few ClickHouse reads capped at 20 s, so a run takes minutes, over workflows.py STAGES. Spec-local
+// few TrajectDB reads capped at 20 s, so a run takes minutes, over workflows.py STAGES. Spec-local
 // budgets have precedent in flows/dashboards/derived-metric.spec.ts (VALUE_FINAL, ALERT_RECORDED).
 // The first managed run measures snapshot_at - created_at (attached below); narrow this if it is
 // far below 180 s.
@@ -140,7 +140,7 @@ const SEED = [
 ];
 const MID_HOUR_MS = 30 * 60_000;
 const SPAN_NS = 50_000_000n; // lib/otlp.ts's default span length, 50 ms.
-// OTLP STATUS_CODE_ERROR; fi-collector/exporter/clickhouse25exporter/converter.go maps it to "ERROR",
+// OTLP STATUS_CODE_ERROR; fi-collector/exporter/trajectdbexporter/converter.go maps it to "ERROR",
 // the status the error rate counts. Omitted, lib/otlp.ts sends code 1 (OK).
 const ERRORED: OtlpStatus = { code: 2 };
 // The newest seeded trace starts at least 2.5 h before now.
@@ -187,7 +187,7 @@ test('INSIGHTSHUB-E2E-022: explain a change in error rate from Topics and reopen
       'Return to Changes, reopen the saved analysis, and follow the weekly breadcrumb.',
     ],
     backendChecks: [
-      'ClickHouse spans FINAL holds the 24 seeded spans under one project, across 12 distinct hours, the newest at least 2 hours old',
+      'TrajectDB spans holds the 24 seeded spans under one project, across 12 distinct hours, the newest at least 2 hours old',
       'Start sends POST /tracer/why/explanations/ for the project with metric {type: system_metric, id: error_rate}, bucket: hour and a window of exactly 7 days ending on a whole hour. It answers 200 with an explanation id and status pending',
       'PG tracer_why_explanation holds exactly one live row for the project with that id, in the actor\'s org, created by the actor (accounts_user.email), workflow id why-explanation-<id>, and request metric error_rate with hour buckets. The row reaches status completed with an empty error',
       'The page reads the explanation through GET /tracer/why/explanations/<id>/ (200, completed). The snapshot\'s change is not noise, starts at 0 (segments[0].mean) and steps up 100 points (onset.delta). Its verdict has kind unknown and headline Not sure yet, and its family is null. The page shows that question, and the answer\'s h3 reads exactly "Not sure yet"',
@@ -238,14 +238,13 @@ test('INSIGHTSHUB-E2E-022: explain a change in error rate from Topics and reopen
     }
   });
 
-  const projectId = await test.step('backend check 1: ClickHouse holds the 24 spans under one project, in 12 hours, the newest at least 2 hours old', async () => {
+  const projectId = await test.step('backend check 1: TrajectDB holds the 24 spans under one project, in 12 hours, the newest at least 2 hours old', async () => {
     const idsLiteral = spanIds.map(id => `'${id}'`).join(','); // harness-generated 16-hex ids, not request input
     let rows: SpanRow[] = [];
     try {
-      // spans columns: tracer/services/clickhouse/v2/schema/002_spans_v2.sql (start_time is
-      // DateTime64(6, 'UTC')). status is attached only: it is check 4's input.
+      // status is attached only: it is check 4's input.
       await expect.poll(async () => {
-        rows = await probe.ch<SpanRow>(
+        rows = await probe.tdb<SpanRow>(
           `SELECT id, toString(project_id) AS project_id,
              toString(toUnixTimestamp64Milli(start_time)) AS at_ms, status
            FROM spans FINAL WHERE id IN (${idsLiteral})`);

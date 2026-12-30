@@ -25935,23 +25935,23 @@
             },
             "parameters": []
         },
-        "/api/health/clickhouse/": {
+        "/api/health/trajectdb/": {
             "get": {
-                "operationId": "api_health_clickhouse_list",
-                "summary": "Health check endpoint for the ClickHouse analytics backend.",
-                "description": "Returns JSON with:\n- status: healthy | degraded | unhealthy | disabled\n- clickhouse_connected: bool\n- cdc_lag: per-table replication lag in seconds; -1 means unverified\n- cdc_lag_verified: optional per-table boolean. In outbox mode with an empty\n  outbox, every ready mirror reports lag 0 and verified true, even if the\n  mirror is empty. No ClickHouse sample is taken or metadata coverage evaluated.\n  In PeerDB mode or with a non-empty outbox, verification requires complete\n  coverage and an observed sync timestamp on every relevant destination.\n  Incomplete coverage alone does not degrade health; metadata denial during\n  sampling does.\n- routing: per-query-type routing configuration\n\nUnauthenticated readiness checks receive only the readiness status.\nInternal monitoring callers authenticated with ``INTERNAL_API_SECRET``\nreceive the full replication and routing diagnostics.",
+                "operationId": "api_health_trajectdb_list",
+                "summary": "Readiness of the trace store.",
+                "description": "200 when it is healthy or degraded, 503 when queries do not run. A caller\nauthenticated with ``INTERNAL_API_SECRET`` also gets the single checks, the\nmirror's lag and the state of its tables; anyone else gets the status only.",
                 "parameters": [],
                 "responses": {
                     "200": {
                         "description": "",
                         "schema": {
-                            "$ref": "#/definitions/ClickHouseHealthResponse"
+                            "$ref": "#/definitions/TrajectDbHealthResponse"
                         }
                     },
                     "503": {
                         "description": "",
                         "schema": {
-                            "$ref": "#/definitions/ClickHouseHealthErrorResponse"
+                            "$ref": "#/definitions/TrajectDbHealthErrorResponse"
                         }
                     },
                     "default": {
@@ -52455,7 +52455,7 @@
             "post": {
                 "operationId": "model-hub_eval-templates_list-charts_create",
                 "summary": "POST /model-hub/eval-templates/list-charts/",
-                "description": "Returns 30-day chart data (run counts + error rates) for a list of template IDs.\nUses ClickHouse for fast analytics. Called separately from the list API so the\ntable renders instantly while charts load async.",
+                "description": "Returns 30-day chart data (run counts + error rates) for a list of template IDs.\nCalled separately from the list API so the table renders instantly while charts\nload async.",
                 "parameters": [
                     {
                         "name": "data",
@@ -66580,7 +66580,7 @@
                                         "good": {
                                             "type": "array",
                                             "items": {
-                                                "description": "Chart row returned by ClickHouse, for example [timestamp, value].",
+                                                "description": "Chart row, for example [timestamp, value].",
                                                 "type": "array",
                                                 "items": {
                                                     "type": "string"
@@ -66590,7 +66590,7 @@
                                         "bad": {
                                             "type": "array",
                                             "items": {
-                                                "description": "Chart row returned by ClickHouse, for example [timestamp, value].",
+                                                "description": "Chart row, for example [timestamp, value].",
                                                 "type": "array",
                                                 "items": {
                                                     "type": "string"
@@ -66601,7 +66601,7 @@
                                     "additionalProperties": {
                                         "type": "array",
                                         "items": {
-                                            "description": "Chart row returned by ClickHouse, for example [timestamp, value].",
+                                            "description": "Chart row, for example [timestamp, value].",
                                             "type": "array",
                                             "items": {
                                                 "type": "string"
@@ -66687,7 +66687,7 @@
                             "additionalProperties": {
                                 "type": "array",
                                 "items": {
-                                    "description": "Chart row returned by ClickHouse, for example [timestamp, value].",
+                                    "description": "Chart row, for example [timestamp, value].",
                                     "type": "array",
                                     "items": {
                                         "type": "string"
@@ -130469,7 +130469,34 @@
                 ],
                 "responses": {
                     "200": {
-                        "description": ""
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/BulkExportListResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
                     },
                     "default": {
                         "description": "Default error response",
@@ -130481,7 +130508,8 @@
                 "tags": [
                     "tracer"
                 ],
-                "x-runtime-request-validation": true
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
             },
             "post": {
                 "operationId": "tracer_bulk-exports_create",
@@ -132118,7 +132146,7 @@
         "/tracer/dashboard/{dashboard_pk}/widgets/{id}/query/": {
             "post": {
                 "operationId": "tracer_dashboard_widgets_execute_query",
-                "description": "Execute the widget's query_config against ClickHouse and return results.",
+                "description": "Execute the widget's query_config and return its chart data.",
                 "parameters": [
                     {
                         "name": "data",
@@ -142364,7 +142392,7 @@
         "/tracer/observation-span/root-spans/": {
             "get": {
                 "operationId": "tracer_observation-span_root_spans",
-                "description": "Given a list of trace_ids, return the root span ID for each trace.\nRoot span = the span where parent_span_id IS NULL for that trace.\n\nQuery params (repeated): trace_ids (required,\n?trace_ids=<id>&trace_ids=<id>) + optional project_ids (prunes the CH\nscan). Response: { \"result\": { \"<trace_id>\": \"<span_id>\", ... } }",
+                "description": "Given a list of trace_ids, return the root span ID for each trace.\nRoot span = the span where parent_span_id IS NULL for that trace.\n\nQuery params (repeated): trace_ids (required,\n?trace_ids=<id>&trace_ids=<id>) + optional project_ids (narrows the\nread). Response: { \"result\": { \"<trace_id>\": \"<span_id>\", ... } }",
                 "parameters": [
                     {
                         "name": "page",
@@ -144730,7 +144758,7 @@
             "get": {
                 "operationId": "tracer_project_list_projects",
                 "summary": "List projects filtered by organization ID.",
-                "description": "Volume counts come from ClickHouse (fast) instead of a PG\nJOIN on observation_spans (was 12+ seconds).",
+                "description": "Volume counts come from TrajectDB, not from a PG JOIN on\nobservation_spans (was 12+ seconds).",
                 "parameters": [
                     {
                         "name": "name",
@@ -145591,7 +145619,7 @@
             "post": {
                 "operationId": "tracer_project_traces_delete",
                 "summary": "Delete up to 1,000 traces of a project",
-                "description": "Soft-deletes the project's traces, including traces that exist only in ClickHouse. `confirm_count` must equal the number of distinct ids. Ids that are not live traces of the project come back in `not_found`; nothing outside the project is deleted.",
+                "description": "Deletes the project's traces and erases their spans, including traces recorded only by the collector. `confirm_count` must equal the number of distinct ids. Ids that are not live traces of the project come back in `not_found`; nothing outside the project is deleted.",
                 "parameters": [
                     {
                         "name": "data",
@@ -149499,7 +149527,7 @@
             "post": {
                 "operationId": "tracer_public_v1_traces_tags",
                 "summary": "Add or remove tags on up to 1,000 traces of a project",
-                "description": "``POST /tracer/public/v1/projects/<project_id>/traces/tags``.\n\nAdds and removes tags on up to 1,000 traces of the project. Per trace the\nnew list is ``(old + add) - remove`` by name, old tags first, so a repeated\ncall changes nothing and reports the traces as ``unchanged``. Postgres and\ncollector-only traces both go through ``tracer.services.trace_tags``.\n\nRate limits: there is no general public write throttle, so this route\nshares the trace delete routes' budget (``PublicTraceDeleteThrottle``,\n``TRACER_PUBLIC_TRACE_DELETE_*_THROTTLE_RATE``): tags and deletes of one\norganization or key count against the same windows.\n\nIds without a Postgres row cost at most three ClickHouse calls per request:\nthe live span count the trace delete uses, one read of the ``traces`` rows\n(aborted by the server after 5 s) and one insert; see\n``tracer.services.trace_tags.tag_traces``. A deleted trace (a deleted\nPostgres row, or a collector trace with no live span) is not found.\nPublic tag calls on one project run one after the other (one advisory lock\nper call); the Observe UI's tag edit does not take that lock.",
+                "description": "``POST /tracer/public/v1/projects/<project_id>/traces/tags``.\n\nAdds and removes tags on up to 1,000 traces of the project. Per trace the\nnew list is ``(old + add) - remove`` by name, old tags first, so a repeated\ncall changes nothing and reports the traces as ``unchanged``. Postgres and\ncollector-only traces both go through ``tracer.services.trace_tags``.\n\nRate limits: there is no general public write throttle, so this route\nshares the trace delete routes' budget (``PublicTraceDeleteThrottle``,\n``TRACER_PUBLIC_TRACE_DELETE_*_THROTTLE_RATE``): tags and deletes of one\norganization or key count against the same windows.\n\nIds without a Postgres row cost at most three TrajectDB calls per request:\nthe live span count the trace delete uses, one read of the ``traces`` rows\n(aborted by the server after 5 s) and one insert; see\n``tracer.services.trace_tags.tag_traces``. A deleted trace (a deleted\nPostgres row, or a collector trace with no live span) is not found.\nPublic tag calls on one project run one after the other (one advisory lock\nper call); the Observe UI's tag edit does not take that lock.",
                 "parameters": [
                     {
                         "name": "data",
@@ -204180,17 +204208,21 @@
                 }
             }
         },
-        "ClickHouseHealthResponse": {
+        "PgMirrorHealth": {
             "required": [
                 "status",
-                "clickhouse_connected",
-                "cdc_lag",
-                "routing"
+                "ready",
+                "snapshot_complete",
+                "lag_alert_active",
+                "wal_lag_bytes",
+                "replication_lag_ms",
+                "error_type"
             ],
             "type": "object",
             "properties": {
                 "status": {
                     "title": "Status",
+                    "description": "degraded: the mirror answers but is still copying or lags. disabled: no mirror is configured.",
                     "type": "string",
                     "enum": [
                         "healthy",
@@ -204199,41 +204231,139 @@
                         "disabled"
                     ]
                 },
-                "clickhouse_connected": {
-                    "title": "Clickhouse connected",
+                "ready": {
+                    "title": "Ready",
                     "type": "boolean"
                 },
-                "cdc_lag": {
-                    "title": "Cdc lag",
-                    "description": "Per-table lag in seconds. In outbox mode with an empty outbox, every ready mirror reports 0 without a ClickHouse sample, even if the mirror is empty. Otherwise -1 means unverified, including empty mirrors.",
-                    "type": "object",
-                    "additionalProperties": {
-                        "type": "number"
-                    }
+                "snapshot_complete": {
+                    "title": "Snapshot complete",
+                    "type": "boolean"
                 },
-                "cdc_lag_verified": {
-                    "title": "Cdc lag verified",
-                    "description": "In outbox mode with an empty outbox, true for every ready mirror, including empty mirrors; metadata coverage is not evaluated. Otherwise true only for complete relevant coverage on every destination with an observed sync timestamp. Incomplete coverage alone does not degrade health.",
-                    "type": "object",
-                    "additionalProperties": {
-                        "type": "boolean"
-                    }
+                "lag_alert_active": {
+                    "title": "Lag alert active",
+                    "type": "boolean"
                 },
-                "routing": {
-                    "title": "Routing",
-                    "type": "object",
-                    "additionalProperties": {
-                        "type": "object"
-                    }
+                "wal_lag_bytes": {
+                    "title": "Wal lag bytes",
+                    "type": "integer",
+                    "x-nullable": true
                 },
-                "error": {
-                    "title": "Error",
+                "replication_lag_ms": {
+                    "title": "Replication lag ms",
+                    "type": "integer",
+                    "x-nullable": true
+                },
+                "error_type": {
+                    "title": "Error type",
                     "type": "string",
-                    "minLength": 1
+                    "minLength": 1,
+                    "x-nullable": true
                 }
             }
         },
-        "ClickHouseHealthErrorResponse": {
+        "CdcHealth": {
+            "required": [
+                "status",
+                "problems",
+                "missing_tables",
+                "blocked_tables",
+                "dead_lettered_rows"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "description": "unhealthy: PostgreSQL changes do not arrive. degraded: they arrive late, or some are missing. disabled: no mirror is configured.",
+                    "type": "string",
+                    "enum": [
+                        "healthy",
+                        "degraded",
+                        "unhealthy",
+                        "disabled"
+                    ]
+                },
+                "problems": {
+                    "description": "Fixed codes for what is wrong; empty when healthy.",
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "missing_tables": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "blocked_tables": {
+                    "description": "Tables whose name is taken by something the mirror cannot write to.",
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "dead_lettered_rows": {
+                    "title": "Dead lettered rows",
+                    "type": "integer",
+                    "x-nullable": true
+                }
+            }
+        },
+        "TrajectDbHealthResponse": {
+            "required": [
+                "status"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "description": "The worse of TrajectDB and its PostgreSQL mirror; a problem with the mirror or its tables alone is degraded. Only this field is returned without the internal monitoring credential.",
+                    "type": "string",
+                    "enum": [
+                        "healthy",
+                        "degraded",
+                        "unhealthy"
+                    ]
+                },
+                "alive": {
+                    "title": "Alive",
+                    "type": "boolean"
+                },
+                "ready": {
+                    "title": "Ready",
+                    "type": "boolean"
+                },
+                "query_ok": {
+                    "title": "Query ok",
+                    "description": "A query ran with the application's credential.",
+                    "type": "boolean"
+                },
+                "latency_ms": {
+                    "title": "Latency ms",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "error_type": {
+                    "title": "Error type",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "pg_mirror": {
+                    "$ref": "#/definitions/PgMirrorHealth"
+                },
+                "cdc": {
+                    "$ref": "#/definitions/CdcHealth"
+                }
+            }
+        },
+        "TrajectDbHealthErrorResponse": {
+            "required": [
+                "health_status"
+            ],
             "type": "object",
             "properties": {
                 "status": {
@@ -204310,34 +204440,32 @@
                     "enum": [
                         "healthy",
                         "degraded",
-                        "unhealthy",
-                        "disabled"
+                        "unhealthy"
                     ]
                 },
-                "clickhouse_connected": {
-                    "title": "Clickhouse connected",
+                "alive": {
+                    "title": "Alive",
                     "type": "boolean"
                 },
-                "cdc_lag": {
-                    "title": "Cdc lag",
-                    "type": "object",
-                    "additionalProperties": {
-                        "type": "number"
-                    }
+                "ready": {
+                    "title": "Ready",
+                    "type": "boolean"
                 },
-                "cdc_lag_verified": {
-                    "title": "Cdc lag verified",
-                    "type": "object",
-                    "additionalProperties": {
-                        "type": "boolean"
-                    }
+                "query_ok": {
+                    "title": "Query ok",
+                    "type": "boolean"
                 },
-                "routing": {
-                    "title": "Routing",
-                    "type": "object",
-                    "additionalProperties": {
-                        "type": "object"
-                    }
+                "error_type": {
+                    "title": "Error type",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "pg_mirror": {
+                    "$ref": "#/definitions/PgMirrorHealth"
+                },
+                "cdc": {
+                    "$ref": "#/definitions/CdcHealth"
                 }
             }
         },
@@ -227942,6 +228070,16 @@
                 },
                 "filters": {
                     "$ref": "#/definitions/TraceFilters"
+                },
+                "window": {
+                    "title": "Window",
+                    "type": "string",
+                    "enum": [
+                        "24h",
+                        "7d",
+                        "14d",
+                        "30d"
+                    ]
                 }
             }
         },
@@ -228259,6 +228397,20 @@
                     "title": "Trace id",
                     "type": "string",
                     "minLength": 1
+                },
+                "source_session_ids": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "source_trace_ids": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
                 }
             }
         },
@@ -254905,7 +255057,7 @@
                     "readOnly": true
                 },
                 "inline_prompt_configs": {
-                    "description": "An experiment from before snapshots keeps its prompts only inline:\n        one entry per prompt and model, for a copy to run them. Empty for any\n        other experiment. Reading creates nothing.",
+                    "description": "An experiment from before snapshots keeps its prompts only inline:\none entry per prompt and model, for a copy to run them. Empty for any\nother experiment. Reading creates nothing.",
                     "type": "array",
                     "items": {
                         "$ref": "#/definitions/InlinePromptConfigOutput"
@@ -255279,7 +255431,7 @@
                     "readOnly": true
                 },
                 "inline_prompt_configs": {
-                    "description": "An experiment from before snapshots keeps its prompts only inline:\n        one entry per prompt and model, for a copy to run them. Empty for any\n        other experiment. Reading creates nothing.",
+                    "description": "An experiment from before snapshots keeps its prompts only inline:\none entry per prompt and model, for a copy to run them. Empty for any\nother experiment. Reading creates nothing.",
                     "type": "array",
                     "items": {
                         "$ref": "#/definitions/InlinePromptConfigOutput"
@@ -364543,6 +364695,42 @@
                 }
             }
         },
+        "BulkExportColumn": {
+            "required": [
+                "id",
+                "name"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                }
+            }
+        },
+        "BulkExportListResponse": {
+            "type": "object",
+            "properties": {
+                "jobs": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/BulkExportStatus"
+                    }
+                },
+                "fields": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/BulkExportColumn"
+                    }
+                }
+            }
+        },
         "FetchGraphResponse": {
             "required": [
                 "result"
@@ -367858,7 +368046,7 @@
                         ],
                         "additionalProperties": false
                     },
-                    "description": "On trace, span, session, graph, and eval-task bounded reads, created_at/start_time datetime filters support equals, greater_than, greater_than_or_equal, less_than, less_than_or_equal, between, not_equals, not_between, is_null, and is_not_null. Missing bounds retain the finite default window: 30 days ago for the lower bound and request-time now for the upper bound. Between and not_between use half-open [start, end) ranges; not_equals excludes one DateTime64(6) microsecond. Because the physical created_at/start_time field is non-null, is_null returns an exact empty result without a ClickHouse read and is_not_null preserves the base window. Valid contradictions also return an exact empty result.",
+                    "description": "On trace, span, session, graph, and eval-task bounded reads, created_at/start_time datetime filters support equals, greater_than, greater_than_or_equal, less_than, less_than_or_equal, between, not_equals, not_between, is_null, and is_not_null. Missing bounds retain the finite default window: 30 days ago for the lower bound and request-time now for the upper bound. Between and not_between use half-open [start, end) ranges; not_equals excludes one microsecond. Because every span has a created_at/start_time, is_null returns an exact empty result without reading any data and is_not_null preserves the base window. Valid contradictions also return an exact empty result.",
                     "x-boundedDatetimeOperators": [
                         "between",
                         "equals",
@@ -367906,6 +368094,16 @@
                         "minLength": 1
                     },
                     "maxItems": 200
+                },
+                "window": {
+                    "title": "Window",
+                    "type": "string",
+                    "enum": [
+                        "24h",
+                        "7d",
+                        "14d",
+                        "30d"
+                    ]
                 }
             }
         },
@@ -384571,7 +384769,7 @@
                         "additionalProperties": false
                     },
                     "default": [],
-                    "description": "On trace, span, session, graph, and eval-task bounded reads, created_at/start_time datetime filters support equals, greater_than, greater_than_or_equal, less_than, less_than_or_equal, between, not_equals, not_between, is_null, and is_not_null. Missing bounds retain the finite default window: 30 days ago for the lower bound and request-time now for the upper bound. Between and not_between use half-open [start, end) ranges; not_equals excludes one DateTime64(6) microsecond. Because the physical created_at/start_time field is non-null, is_null returns an exact empty result without a ClickHouse read and is_not_null preserves the base window. Valid contradictions also return an exact empty result.",
+                    "description": "On trace, span, session, graph, and eval-task bounded reads, created_at/start_time datetime filters support equals, greater_than, greater_than_or_equal, less_than, less_than_or_equal, between, not_equals, not_between, is_null, and is_not_null. Missing bounds retain the finite default window: 30 days ago for the lower bound and request-time now for the upper bound. Between and not_between use half-open [start, end) ranges; not_equals excludes one microsecond. Because every span has a created_at/start_time, is_null returns an exact empty result without reading any data and is_not_null preserves the base window. Valid contradictions also return an exact empty result.",
                     "x-boundedDatetimeOperators": [
                         "between",
                         "equals",
@@ -385450,7 +385648,7 @@
                     "type": "string",
                     "default": "[]",
                     "minLength": 1,
-                    "description": "JSON-encoded canonical filter list. On trace, span, session, graph, and eval-task bounded reads, created_at/start_time datetime filters support equals, greater_than, greater_than_or_equal, less_than, less_than_or_equal, between, not_equals, not_between, is_null, and is_not_null. Missing bounds retain the finite default window: 30 days ago for the lower bound and request-time now for the upper bound. Between and not_between use half-open [start, end) ranges; not_equals excludes one DateTime64(6) microsecond. Because the physical created_at/start_time field is non-null, is_null returns an exact empty result without a ClickHouse read and is_not_null preserves the base window. Valid contradictions also return an exact empty result.",
+                    "description": "JSON-encoded canonical filter list. On trace, span, session, graph, and eval-task bounded reads, created_at/start_time datetime filters support equals, greater_than, greater_than_or_equal, less_than, less_than_or_equal, between, not_equals, not_between, is_null, and is_not_null. Missing bounds retain the finite default window: 30 days ago for the lower bound and request-time now for the upper bound. Between and not_between use half-open [start, end) ranges; not_equals excludes one microsecond. Because every span has a created_at/start_time, is_null returns an exact empty result without reading any data and is_not_null preserves the base window. Valid contradictions also return an exact empty result.",
                     "x-boundedDatetimeOperators": [
                         "between",
                         "equals",
@@ -385550,7 +385748,7 @@
                     "type": "string",
                     "default": "[]",
                     "minLength": 1,
-                    "description": "JSON-encoded canonical filter list. On trace, span, session, graph, and eval-task bounded reads, created_at/start_time datetime filters support equals, greater_than, greater_than_or_equal, less_than, less_than_or_equal, between, not_equals, not_between, is_null, and is_not_null. Missing bounds retain the finite default window: 30 days ago for the lower bound and request-time now for the upper bound. Between and not_between use half-open [start, end) ranges; not_equals excludes one DateTime64(6) microsecond. Because the physical created_at/start_time field is non-null, is_null returns an exact empty result without a ClickHouse read and is_not_null preserves the base window. Valid contradictions also return an exact empty result.",
+                    "description": "JSON-encoded canonical filter list. On trace, span, session, graph, and eval-task bounded reads, created_at/start_time datetime filters support equals, greater_than, greater_than_or_equal, less_than, less_than_or_equal, between, not_equals, not_between, is_null, and is_not_null. Missing bounds retain the finite default window: 30 days ago for the lower bound and request-time now for the upper bound. Between and not_between use half-open [start, end) ranges; not_equals excludes one microsecond. Because every span has a created_at/start_time, is_null returns an exact empty result without reading any data and is_not_null preserves the base window. Valid contradictions also return an exact empty result.",
                     "x-boundedDatetimeOperators": [
                         "between",
                         "equals",
@@ -388581,7 +388779,7 @@
                     }
                 },
                 "failed": {
-                    "description": "Only on a 207: ids whose ClickHouse tombstones could not be written; retry with just these ids. Ids in `deleted` are done.",
+                    "description": "Only on a 207: ids whose spans could not be erased; retry with just these ids. Ids in `deleted` are done.",
                     "type": "array",
                     "items": {
                         "type": "string",
@@ -391270,7 +391468,7 @@
                     "type": "integer"
                 },
                 "failed": {
-                    "description": "Trace ids whose ClickHouse tombstones could not be written; they are still live. Retry the call to delete them.",
+                    "description": "Trace ids whose deletion could not be stored; they are still live. Retry the call to delete them.",
                     "type": "array",
                     "items": {
                         "type": "string",
@@ -391475,7 +391673,7 @@
                     }
                 },
                 "failed": {
-                    "description": "Only on a 207: ids whose ClickHouse tombstones could not be written; retry with just these ids. Ids in `deleted` are done.",
+                    "description": "Only on a 207: ids whose deletion could not be stored; retry with just these ids. Ids in `deleted` are done.",
                     "type": "array",
                     "items": {
                         "type": "string",
@@ -391553,7 +391751,7 @@
                     }
                 },
                 "failed": {
-                    "description": "Only on a 207: ids whose ClickHouse tag write could not be done; retry with just these ids.",
+                    "description": "Only on a 207: ids whose tags could not be stored; retry with just these ids.",
                     "type": "array",
                     "items": {
                         "type": "string",
@@ -392025,7 +392223,7 @@
                         ],
                         "additionalProperties": false
                     },
-                    "description": "On trace, span, session, graph, and eval-task bounded reads, created_at/start_time datetime filters support equals, greater_than, greater_than_or_equal, less_than, less_than_or_equal, between, not_equals, not_between, is_null, and is_not_null. Missing bounds retain the finite default window: 30 days ago for the lower bound and request-time now for the upper bound. Between and not_between use half-open [start, end) ranges; not_equals excludes one DateTime64(6) microsecond. Because the physical created_at/start_time field is non-null, is_null returns an exact empty result without a ClickHouse read and is_not_null preserves the base window. Valid contradictions also return an exact empty result.",
+                    "description": "On trace, span, session, graph, and eval-task bounded reads, created_at/start_time datetime filters support equals, greater_than, greater_than_or_equal, less_than, less_than_or_equal, between, not_equals, not_between, is_null, and is_not_null. Missing bounds retain the finite default window: 30 days ago for the lower bound and request-time now for the upper bound. Between and not_between use half-open [start, end) ranges; not_equals excludes one microsecond. Because every span has a created_at/start_time, is_null returns an exact empty result without reading any data and is_not_null preserves the base window. Valid contradictions also return an exact empty result.",
                     "x-boundedDatetimeOperators": [
                         "between",
                         "equals",
@@ -392532,6 +392730,15 @@
                     "readOnly": true,
                     "minLength": 1
                 },
+                "dialect": {
+                    "title": "Dialect",
+                    "type": "string",
+                    "enum": [
+                        "sql",
+                        "atql"
+                    ],
+                    "readOnly": true
+                },
                 "visibility": {
                     "title": "Visibility",
                     "type": "string",
@@ -392647,6 +392854,15 @@
                     "maxLength": 32768,
                     "minLength": 1
                 },
+                "dialect": {
+                    "title": "Dialect",
+                    "type": "string",
+                    "enum": [
+                        "sql",
+                        "atql"
+                    ],
+                    "default": "sql"
+                },
                 "visibility": {
                     "title": "Visibility",
                     "type": "string",
@@ -392665,14 +392881,6 @@
                     "default": 24,
                     "maximum": 744,
                     "minimum": 1
-                },
-                "dialect": {
-                    "type": "string",
-                    "enum": [
-                        "sql",
-                        "atql"
-                    ],
-                    "default": "sql"
                 }
             }
         },
@@ -396363,20 +396571,24 @@
                     "title": "Retrieval note",
                     "type": "string"
                 },
+                "text": {
+                    "title": "Text",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "detail": {
+                    "title": "Detail",
+                    "type": "object",
+                    "x-nullable": true
+                },
                 "dialect": {
+                    "title": "Dialect",
                     "type": "string",
                     "enum": [
                         "sql",
                         "atql"
                     ]
-                },
-                "text": {
-                    "type": [
-                        "string",
-                        "null"
-                    ]
-                },
-                "detail": {}
+                }
             }
         },
         "SQLExecution": {
@@ -396384,6 +396596,7 @@
                 "id",
                 "project_id",
                 "sql",
+                "dialect",
                 "state",
                 "created_at",
                 "expires_at",
@@ -396408,6 +396621,14 @@
                     "title": "Sql",
                     "type": "string",
                     "minLength": 1
+                },
+                "dialect": {
+                    "title": "Dialect",
+                    "type": "string",
+                    "enum": [
+                        "sql",
+                        "atql"
+                    ]
                 },
                 "state": {
                     "title": "State",
@@ -396450,14 +396671,6 @@
                 "expired": {
                     "title": "Expired",
                     "type": "boolean"
-                },
-                "dialect": {
-                    "type": "string",
-                    "enum": [
-                        "sql",
-                        "atql"
-                    ],
-                    "default": "sql"
                 }
             }
         },
@@ -396552,6 +396765,15 @@
                         "type": "string",
                         "minLength": 1
                     }
+                },
+                "dialect": {
+                    "title": "Dialect",
+                    "type": "string",
+                    "enum": [
+                        "sql",
+                        "atql"
+                    ],
+                    "default": "sql"
                 }
             }
         },
@@ -396560,6 +396782,8 @@
                 "identity_semantics",
                 "version",
                 "datasets",
+                "dialects",
+                "atql",
                 "examples",
                 "max_rows",
                 "max_window_days",
@@ -396581,6 +396805,20 @@
                     "items": {
                         "$ref": "#/definitions/SQLDataset"
                     }
+                },
+                "dialects": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "enum": [
+                            "sql",
+                            "atql"
+                        ]
+                    }
+                },
+                "atql": {
+                    "title": "Atql",
+                    "type": "object"
                 },
                 "examples": {
                     "type": "array",
@@ -396644,6 +396882,7 @@
                     "format": "date-time"
                 },
                 "dialect": {
+                    "title": "Dialect",
                     "type": "string",
                     "enum": [
                         "sql",
@@ -396797,18 +397036,19 @@
                     "type": "string",
                     "format": "date-time"
                 },
-                "reuse": {
-                    "title": "Reuse",
-                    "type": "boolean",
-                    "default": true
-                },
                 "dialect": {
+                    "title": "Dialect",
                     "type": "string",
                     "enum": [
                         "sql",
                         "atql"
                     ],
                     "default": "sql"
+                },
+                "reuse": {
+                    "title": "Reuse",
+                    "type": "boolean",
+                    "default": true
                 }
             }
         },
@@ -409335,7 +409575,7 @@
                         "additionalProperties": false
                     },
                     "default": [],
-                    "description": "On trace, span, session, graph, and eval-task bounded reads, created_at/start_time datetime filters support equals, greater_than, greater_than_or_equal, less_than, less_than_or_equal, between, not_equals, not_between, is_null, and is_not_null. Missing bounds retain the finite default window: 30 days ago for the lower bound and request-time now for the upper bound. Between and not_between use half-open [start, end) ranges; not_equals excludes one DateTime64(6) microsecond. Because the physical created_at/start_time field is non-null, is_null returns an exact empty result without a ClickHouse read and is_not_null preserves the base window. Valid contradictions also return an exact empty result.",
+                    "description": "On trace, span, session, graph, and eval-task bounded reads, created_at/start_time datetime filters support equals, greater_than, greater_than_or_equal, less_than, less_than_or_equal, between, not_equals, not_between, is_null, and is_not_null. Missing bounds retain the finite default window: 30 days ago for the lower bound and request-time now for the upper bound. Between and not_between use half-open [start, end) ranges; not_equals excludes one microsecond. Because every span has a created_at/start_time, is_null returns an exact empty result without reading any data and is_not_null preserves the base window. Valid contradictions also return an exact empty result.",
                     "x-boundedDatetimeOperators": [
                         "between",
                         "equals",
@@ -410110,7 +410350,7 @@
                     "type": "string",
                     "default": "[]",
                     "minLength": 1,
-                    "description": "JSON-encoded canonical filter list. On trace, span, session, graph, and eval-task bounded reads, created_at/start_time datetime filters support equals, greater_than, greater_than_or_equal, less_than, less_than_or_equal, between, not_equals, not_between, is_null, and is_not_null. Missing bounds retain the finite default window: 30 days ago for the lower bound and request-time now for the upper bound. Between and not_between use half-open [start, end) ranges; not_equals excludes one DateTime64(6) microsecond. Because the physical created_at/start_time field is non-null, is_null returns an exact empty result without a ClickHouse read and is_not_null preserves the base window. Valid contradictions also return an exact empty result.",
+                    "description": "JSON-encoded canonical filter list. On trace, span, session, graph, and eval-task bounded reads, created_at/start_time datetime filters support equals, greater_than, greater_than_or_equal, less_than, less_than_or_equal, between, not_equals, not_between, is_null, and is_not_null. Missing bounds retain the finite default window: 30 days ago for the lower bound and request-time now for the upper bound. Between and not_between use half-open [start, end) ranges; not_equals excludes one microsecond. Because every span has a created_at/start_time, is_null returns an exact empty result without reading any data and is_not_null preserves the base window. Valid contradictions also return an exact empty result.",
                     "x-boundedDatetimeOperators": [
                         "between",
                         "equals",
@@ -410853,7 +411093,7 @@
                         "additionalProperties": false
                     },
                     "default": [],
-                    "description": "On trace, span, session, graph, and eval-task bounded reads, created_at/start_time datetime filters support equals, greater_than, greater_than_or_equal, less_than, less_than_or_equal, between, not_equals, not_between, is_null, and is_not_null. Missing bounds retain the finite default window: 30 days ago for the lower bound and request-time now for the upper bound. Between and not_between use half-open [start, end) ranges; not_equals excludes one DateTime64(6) microsecond. Because the physical created_at/start_time field is non-null, is_null returns an exact empty result without a ClickHouse read and is_not_null preserves the base window. Valid contradictions also return an exact empty result.",
+                    "description": "On trace, span, session, graph, and eval-task bounded reads, created_at/start_time datetime filters support equals, greater_than, greater_than_or_equal, less_than, less_than_or_equal, between, not_equals, not_between, is_null, and is_not_null. Missing bounds retain the finite default window: 30 days ago for the lower bound and request-time now for the upper bound. Between and not_between use half-open [start, end) ranges; not_equals excludes one microsecond. Because every span has a created_at/start_time, is_null returns an exact empty result without reading any data and is_not_null preserves the base window. Valid contradictions also return an exact empty result.",
                     "x-boundedDatetimeOperators": [
                         "between",
                         "equals",
@@ -411260,7 +411500,7 @@
                     "type": "string",
                     "default": "[]",
                     "minLength": 1,
-                    "description": "JSON-encoded canonical filter list. On trace, span, session, graph, and eval-task bounded reads, created_at/start_time datetime filters support equals, greater_than, greater_than_or_equal, less_than, less_than_or_equal, between, not_equals, not_between, is_null, and is_not_null. Missing bounds retain the finite default window: 30 days ago for the lower bound and request-time now for the upper bound. Between and not_between use half-open [start, end) ranges; not_equals excludes one DateTime64(6) microsecond. Because the physical created_at/start_time field is non-null, is_null returns an exact empty result without a ClickHouse read and is_not_null preserves the base window. Valid contradictions also return an exact empty result.",
+                    "description": "JSON-encoded canonical filter list. On trace, span, session, graph, and eval-task bounded reads, created_at/start_time datetime filters support equals, greater_than, greater_than_or_equal, less_than, less_than_or_equal, between, not_equals, not_between, is_null, and is_not_null. Missing bounds retain the finite default window: 30 days ago for the lower bound and request-time now for the upper bound. Between and not_between use half-open [start, end) ranges; not_equals excludes one microsecond. Because every span has a created_at/start_time, is_null returns an exact empty result without reading any data and is_not_null preserves the base window. Valid contradictions also return an exact empty result.",
                     "x-boundedDatetimeOperators": [
                         "between",
                         "equals",
@@ -411513,7 +411753,7 @@
                     "type": "string",
                     "default": "[]",
                     "minLength": 1,
-                    "description": "JSON-encoded canonical filter list. On trace, span, session, graph, and eval-task bounded reads, created_at/start_time datetime filters support equals, greater_than, greater_than_or_equal, less_than, less_than_or_equal, between, not_equals, not_between, is_null, and is_not_null. Missing bounds retain the finite default window: 30 days ago for the lower bound and request-time now for the upper bound. Between and not_between use half-open [start, end) ranges; not_equals excludes one DateTime64(6) microsecond. Because the physical created_at/start_time field is non-null, is_null returns an exact empty result without a ClickHouse read and is_not_null preserves the base window. Valid contradictions also return an exact empty result.",
+                    "description": "JSON-encoded canonical filter list. On trace, span, session, graph, and eval-task bounded reads, created_at/start_time datetime filters support equals, greater_than, greater_than_or_equal, less_than, less_than_or_equal, between, not_equals, not_between, is_null, and is_not_null. Missing bounds retain the finite default window: 30 days ago for the lower bound and request-time now for the upper bound. Between and not_between use half-open [start, end) ranges; not_equals excludes one microsecond. Because every span has a created_at/start_time, is_null returns an exact empty result without reading any data and is_not_null preserves the base window. Valid contradictions also return an exact empty result.",
                     "x-boundedDatetimeOperators": [
                         "between",
                         "equals",
@@ -411993,7 +412233,7 @@
                         "additionalProperties": false
                     },
                     "default": [],
-                    "description": "On trace, span, session, graph, and eval-task bounded reads, created_at/start_time datetime filters support equals, greater_than, greater_than_or_equal, less_than, less_than_or_equal, between, not_equals, not_between, is_null, and is_not_null. Missing bounds retain the finite default window: 30 days ago for the lower bound and request-time now for the upper bound. Between and not_between use half-open [start, end) ranges; not_equals excludes one DateTime64(6) microsecond. Because the physical created_at/start_time field is non-null, is_null returns an exact empty result without a ClickHouse read and is_not_null preserves the base window. Valid contradictions also return an exact empty result.",
+                    "description": "On trace, span, session, graph, and eval-task bounded reads, created_at/start_time datetime filters support equals, greater_than, greater_than_or_equal, less_than, less_than_or_equal, between, not_equals, not_between, is_null, and is_not_null. Missing bounds retain the finite default window: 30 days ago for the lower bound and request-time now for the upper bound. Between and not_between use half-open [start, end) ranges; not_equals excludes one microsecond. Because every span has a created_at/start_time, is_null returns an exact empty result without reading any data and is_not_null preserves the base window. Valid contradictions also return an exact empty result.",
                     "x-boundedDatetimeOperators": [
                         "between",
                         "equals",

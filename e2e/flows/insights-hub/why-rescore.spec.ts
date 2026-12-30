@@ -33,7 +33,7 @@ import { changesPath, hubTab, openLicensedTopics } from './hub-seed';
 const UI_READY = 60_000;
 const ui = expect.configure({ timeout: UI_READY });
 // An explanation's workflow reaching a terminal status, as INSIGHTSHUB-E2E-022 waits for it
-// (tfc/temporal/why/client.py RUN_TIMEOUT: a few ClickHouse reads per stage).
+// (tfc/temporal/why/client.py RUN_TIMEOUT: a few TrajectDB reads per stage).
 const WHY_RUN = { timeout: 180_000, intervals: [2_000, 5_000] };
 
 // tracer/views/eval_task.py: pause_eval_task stops a running task's workflow; a task that is not
@@ -180,7 +180,7 @@ test('INSIGHTSHUB-E2E-025: re-score an eval\'s own change from its Why page with
       'wait for the re-score to finish, reload the page and open More actions again',
     ],
     backendChecks: [
-      'ClickHouse spans FINAL holds the 12 seeded traces under one project, and the eval logger mirror (newest version of each row) holds the eval\'s 12 results at the seeded hours, the earlier 6 passed and the later 6 failed',
+      'TrajectDB spans holds the 12 seeded traces under one project, and the eval logger mirror (newest version of each row) holds the eval\'s 12 results at the seeded hours, the earlier 6 passed and the later 6 failed',
       'PG tracer_why_explanation: the explanation the API started completes with family measurement and verdict eval_changed, and its cause is the eval\'s change to version 2 (event kind eval, diff.new_version_id the version 2 id, diff.old_version_id the version 1 id, diff.version 2)',
       'Opening Re-score sends POST /tracer/why/rescore/ with the explanation id alone. It answers 409 confirm_required with the estimate: traces, 6 before and 6 after, 24 answers, versions "<eval> v1" and "<eval> v2". PG tracer_why_rescore then holds no row for the explanation',
       'Re-score sends POST /tracer/why/rescore/ with confirmed_rows 12 and confirm equal to the estimate\'s needs_confirm, and answers 201 with a running re-score over traces from v1 to v2 with 6 rows a side',
@@ -196,7 +196,7 @@ test('INSIGHTSHUB-E2E-025: re-score an eval\'s own change from its Why page with
     ],
   }),
 }, async ({ page, actor, probe }, testInfo) => {
-  // SPAN_VISIBLE 15 + CDC_VISIBLE 180 + WHY_RUN 180 + EVAL_RESULT 90 + sign-in and the hub pick
+  // SPAN_VISIBLE 15 + MIRROR_VISIBLE 60 + WHY_RUN 180 + EVAL_RESULT 90 + sign-in and the hub pick
   // (2 x 2 UI_READY) 240 + nine UI_READY browser waits 540 + API calls, the seed script and PG
   // reads 155.
   test.setTimeout(1_400_000);
@@ -228,10 +228,10 @@ test('INSIGHTSHUB-E2E-025: re-score an eval\'s own change from its Why page with
     }
   });
 
-  const projectId = await test.step('backend check 1a: ClickHouse holds the 12 traces under one project', async () => {
+  const projectId = await test.step('backend check 1a: TrajectDB holds the 12 traces under one project', async () => {
     let rows: { project_id: string; trace_id: string }[] = [];
     await expect.poll(async () => {
-      rows = await probe.ch<{ project_id: string; trace_id: string }>(
+      rows = await probe.tdb<{ project_id: string; trace_id: string }>(
         `SELECT DISTINCT toString(project_id) AS project_id, trace_id FROM spans FINAL
           WHERE trace_id IN (SELECT arrayJoin(JSONExtract({ids:String}, 'Array(String)')))`,
         { ids: JSON.stringify(traces.map(t => t.traceId)) });
@@ -289,20 +289,19 @@ test('INSIGHTSHUB-E2E-025: re-score an eval\'s own change from its Why page with
   });
 
   await test.step('backend check 1b: the eval logger mirror holds the 12 results at their hours', async () => {
-    // tracer_eval_logger is the PeerDB mirror (eval_logger_table.py DEFAULT_EVAL_LOGGER_TABLE);
+    // tracer_eval_logger is mirrored as pg_tracer_eval_logger (trajectdb-pg-mirror);
     // the newest version of each row, as the product reads it (why_events.py _scored_rows), so
     // the planted created_at is what is read.
     let rows: LoggedRow[] = [];
     try {
       await expect.poll(async () => {
-        rows = await probe.ch<LoggedRow>(
-          `SELECT toString(trace_id) AS trace_id, toUInt8(output_bool) AS passed,
-             toString(toUnixTimestamp64Milli(toDateTime64(created_at, 3))) AS at_ms
-           FROM (SELECT * FROM tracer_eval_logger WHERE toString(custom_eval_config_id) = {c:String}
-             ORDER BY _peerdb_version DESC LIMIT 1 BY id)`,
+        rows = await probe.tdb<LoggedRow>(
+          `SELECT trace_id, toUInt8(output_bool) AS passed,
+             toString(toUnixTimestamp64Milli(parseDateTime64BestEffort(created_at, 6))) AS at_ms
+           FROM pg_tracer_eval_logger FINAL WHERE custom_eval_config_id = {c:String}`,
           { c: seeded.configId });
         return rows.map(row => `${row.trace_id}:${Number(row.passed)}:${new Date(Number(row.at_ms)).toISOString()}`).sort();
-      }, POLL.CDC_VISIBLE).toEqual(traces.map(t => `${t.traceId}:${t.passed ? 1 : 0}:${t.at}`).sort());
+      }, POLL.MIRROR_VISIBLE).toEqual(traces.map(t => `${t.traceId}:${t.passed ? 1 : 0}:${t.at}`).sort());
     } finally {
       await testInfo.attach('eval-mirror', { contentType: 'application/json', body: JSON.stringify(rows) });
     }

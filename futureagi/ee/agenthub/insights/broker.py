@@ -2,7 +2,7 @@
 
 An insights-agent/v2 run's units are read by the agent through Django's
 internal evidence endpoints (``tracer/views/insights_evidence.py``), never
-through ClickHouse or a URL of its own. Each agent request carries a
+through TrajectDB or a URL of its own. Each agent request carries a
 capability signed here for that one call: the run, which of its units, which
 operations, until when, and how many bytes and calls. Every evidence call
 checks it again together with the run (the same organization and project,
@@ -365,9 +365,9 @@ def sweep() -> None:
 
 
 def _analytics():
-    from tracer.services.clickhouse.v2.query_service import V2AnalyticsQueryService
+    from tracer.services.trajectdb import TrajectDbQueryService
 
-    return V2AnalyticsQueryService()
+    return TrajectDbQueryService()
 
 
 def _lookup_ids(kind: str, key: str) -> list[str]:

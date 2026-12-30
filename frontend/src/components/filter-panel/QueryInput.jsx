@@ -803,7 +803,7 @@ const QueryInput = forwardRef(function QueryInput(
       const fd = fieldMap[partialField];
       // Static choices: gate on choices presence so categorical / thumbs /
       // annotator fields (which carry their real type tag) also pick up.
-      // Dynamic values from parent (fetched from CH)
+      // Dynamic values from parent (fetched from TrajectDB)
       if (valueOptions.length > 0) {
         return valueOptions.map((o) => {
           const val = typeof o === "string" ? o : o.value ?? o.label;

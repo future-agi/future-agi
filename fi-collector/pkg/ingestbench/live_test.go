@@ -142,14 +142,17 @@ func TestLiveTrajectDBCollectorPipeline(t *testing.T) {
 		l.LowerFromScheduled.Count != l.FromScheduled.Count || l.QueryErrors != 0 {
 		t.Fatalf("read-visible sentinels on real TrajectDB: %+v", l)
 	}
-	if p := r.Provenance.TrajectDB; len(p.CreateTableSHA256) != 64 || p.SessionInsertSettings["async_insert"] == "" || p.MergeTreeSettings["fsync_after_insert"] == "" ||
+	if p := r.Provenance.TrajectDB; len(p.CreateTableSHA256) != 64 || p.SessionInsertSettings["version"] == "" ||
 		p.StorageBefore == nil || p.StorageBefore.Error != "" || p.StorageAfter == nil || p.StorageAfter.Error != "" || p.StorageAfter.Rows < p.StorageBefore.Rows {
 		t.Fatalf("v3 provenance on real TrajectDB: %+v settings error %q", p, p.SettingsError)
 	}
 	t.Logf("real TrajectDB lag: %d of %d sentinels seen; read-visible upper p50/p99 %.0f/%.0f ms (lower p50 %.0f ms) from the scheduled send; insert lag p50/p99 %.0f/%.0f ms over %d stored spans; clock offset %.3f +/- %.3f ms",
 		r.Lag.FromScheduled.Count, r.Lag.Sampled, r.Lag.FromScheduled.P50, r.Lag.FromScheduled.P99, r.Lag.LowerFromScheduled.P50, r.Verification.DurableLag.Lag.P50, r.Verification.DurableLag.Lag.P99,
 		r.Verification.DurableLag.Rows, r.Clock.Start.OffsetMS, r.Clock.Start.UncertaintyMS)
-	if p := r.Provenance.TrajectDB; p.Version == "" || p.TableEngine == "" || p.Hardware.Error != "" || p.Hardware.OSMemoryBytes == 0 || p.Hardware.MaxThreads == "" {
+	if p := r.Provenance.TrajectDB; p.Version == "" || p.TableEngine == "" ||
+		// TrajectDB 1.14.2 reports neither MergeTree settings nor its hardware: the
+		// result must say so and never state a value.
+		p.SettingsError == "" || len(p.MergeTreeSettings) != 0 || p.Hardware.Error == "" || p.Hardware.OSMemoryBytes != 0 {
 		t.Fatalf("TrajectDB provenance missing: %+v", r.Provenance.TrajectDB)
 	}
 	for _, d := range r.DirectReads {
@@ -189,10 +192,11 @@ func TestLiveTrajectDBBackpressureAccounting(t *testing.T) {
 
 // BM-T01 fallibility on real TrajectDB: 3 rows of acknowledged spans never
 // reach storage and 3 spans are stored twice (by a proxy in front of the real
-// server); count() stays 20 but the exact-ID SQL must report 3 missing and 3 duplicates.
+// server). TrajectDB keeps one row per span ID, so the exact-ID SQL must report 3
+// missing and no duplicate row.
 func TestLiveTrajectDBVerifierCountsDroppedAndDuplicatedSpans(t *testing.T) {
 	lt := requireLiveTarget(t)
-	r := runTamperCase(t, lt.url, lt.headers, lt.writer, lt.apply)
+	r := runTamperCase(t, 0, lt.url, lt.headers, lt.writer, lt.apply)
 	writeLiveArtifact(t, "OTLPBENCH_LIVE_TAMPER_RESULT", r)
 	t.Logf("real TrajectDB %s: missing %d (acknowledged-but-missing %d), duplicate rows %d, distinct %d of %d, run_id=%s",
 		r.Provenance.TrajectDB.Version, r.Verification.Missing, r.Verification.MissingBy.AcknowledgedMissing, r.Verification.DuplicateRows,
@@ -216,7 +220,7 @@ func TestLiveTrajectDBLatencyBucketsMatchGo(t *testing.T) {
 	c := testConfig()
 	c.TrajectDBURL, c.Database, c.Table = lt.url, lt.database, lt.table
 	ch := trajectDB{cfg: c, client: c.readClient(), headers: lt.headers}
-	body, err := ch.queryWith(context.Background(), "WITH "+latencyExponentSQL+" SELECT lag_us, "+latencyBucketSQL+" AS b FROM (SELECT toInt64(arrayJoin(["+strings.Join(list, ",")+"])) AS lag_us) ORDER BY lag_us", nil, c.controlLimits())
+	body, err := ch.queryWith(context.Background(), bucketedLags("SELECT toInt64(arrayJoin(["+strings.Join(list, ",")+"])) AS lag_us")+" ORDER BY lag_us", nil, c.controlLimits())
 	if err != nil {
 		t.Fatal(err)
 	}

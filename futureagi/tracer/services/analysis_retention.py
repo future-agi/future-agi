@@ -154,7 +154,7 @@ def _session_aliases(session_ids) -> dict[str, str]:
     ids = _uuids(session_ids)
     if not ids:
         return {}
-    from tracer.services.clickhouse.v2 import get_reader
+    from tracer.services.trajectdb.span_reader import get_reader
 
     with get_reader() as reader:
         _, aliases = reader.resolve_ids("trace_session_id_remap", ids)

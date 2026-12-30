@@ -2127,7 +2127,7 @@ class TestTitles:
                 return list(sessions)
 
         monkeypatch.undo()
-        monkeypatch.setattr("tracer.services.clickhouse.v2.get_reader", Reader)
+        monkeypatch.setattr("tracer.services.trajectdb.span_reader.get_reader", Reader)
         return calls
 
     def _ref(self, trace_id, session_id=None):
@@ -2226,7 +2226,7 @@ class TestFirstItem:
                 return TestFirstItem.PROJECT_BEGAN
 
         monkeypatch.undo()
-        monkeypatch.setattr("tracer.services.clickhouse.v2.get_reader", Reader)
+        monkeypatch.setattr("tracer.services.trajectdb.span_reader.get_reader", Reader)
         return calls
 
     def _answer(self, source_type="trace", trace_id=None, session_id=None):
@@ -2286,7 +2286,7 @@ class TestFirstItem:
             def __exit__(self, *exc):
                 return False
 
-        monkeypatch.setattr("tracer.services.clickhouse.v2.get_reader", Away)
+        monkeypatch.setattr("tracer.services.trajectdb.span_reader.get_reader", Away)
         answers = [self._answer(trace_id="t")]
         assert score_details.first_item_at(project, answers) is None
         assert score_details.lists_begin_at(project, answers) is None

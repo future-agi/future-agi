@@ -7,7 +7,7 @@ from django.db import connection
 
 from tracer.models.eval_task import EvalTask
 from tracer.models.instant_eval import InstantEvalRun
-from tracer.services.clickhouse.v2.query_builders import why_series
+from tracer.services.trajectdb.query_builders import why_series
 from tracer.services.why import events
 from tracer.services.why.lanes import utc
 
@@ -140,8 +140,7 @@ def build(
     (``[{key, op, value}]``) narrow a system metric to the spans that match
     them all; an eval metric cannot be narrowed. An Ask answer's run is one
     the caller has checked belongs to ``project`` (``ask_question_readable``);
-    its points come from Postgres, and a bucket with no answered row has none.
-    Raises ``events.NotConnected`` when there is no cluster to read."""
+    its points come from Postgres, and a bucket with no answered row has none."""
     run = run or events.connected_rows
     step = timedelta(days=1) if bucket == "day" else timedelta(hours=1)
     start = _floor(start, bucket)
@@ -162,7 +161,7 @@ def build(
     unit = unit_of(metric)
     points = [
         {"t": utc(row["t"]), "value": float(row["value"]), "n": int(row["units"])}
-        for row in run(*query)
+        for row in why_series.series_rows(run(*query))
         if row["value"] is not None and math.isfinite(row["value"])
     ]
     if metric["type"] == SYSTEM_METRIC and metric["id"] in ZERO_WHEN_EMPTY:

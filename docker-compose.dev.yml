@@ -14,8 +14,8 @@
 # Docker Desktop and Colima bind mounts deliver no inotify events for edits
 # made on the host, so both reloaders poll.
 #
-# For changes that need the Distributed topology (PeerDB, per-queue workers,
-# Kafka catalog) use ./bin/dev --distributed (docker-compose.distributed.dev.yml).
+# For changes that need the Distributed topology (per-queue workers, Kafka
+# catalog) use ./bin/dev --distributed (docker-compose.distributed.dev.yml).
 # ============================================================================
 services:
   app:

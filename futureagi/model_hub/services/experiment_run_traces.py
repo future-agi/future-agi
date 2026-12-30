@@ -7,8 +7,7 @@ SDK writes the link twice: every stored run item carries its trial's
 as ``fi.experiment.run_id``. This read joins on both: it takes a page of the
 run's items, reads the page's root spans from the span store inside the
 caller's project scope (one bounded read for the whole page:
-``tracer.services.clickhouse.v2.trace_root_reads``, two queries whatever the
-page size), and lists a trace only when its root span names THIS run.
+``tracer.services.trajectdb.trace_root_reads``), and lists a trace only when its root span names THIS run.
 
 A trace whose root names another run, or names none, is never listed as this
 run's; it is reported in ``not_joined`` with the reason, as is a trace the
@@ -31,7 +30,7 @@ from django.db.models import Q
 from model_hub.models.experiments import ExperimentRun, ExperimentRunItem
 
 if TYPE_CHECKING:
-    from tracer.services.clickhouse.v2.trace_root_reads import TraceRoot
+    from tracer.services.trajectdb.trace_root_reads import TraceRoot
 
 RUN_ID_ATTRIBUTE = "fi.experiment.run_id"
 EXAMPLE_ATTRIBUTE = "fi.experiment.example_id"
@@ -445,7 +444,7 @@ ReadTraces = Callable[[list[tuple[str, str | None]]], dict[str, "TraceRoot"]]
 
 
 def _attributes(row: dict[str, Any]) -> dict[str, Any]:
-    from tracer.services.clickhouse.v2.span_reader import merge_span_attributes
+    from tracer.services.trajectdb.span_reader import merge_span_attributes
 
     return merge_span_attributes(
         row.get("attrs_string"),
@@ -462,15 +461,10 @@ def _iso(value: Any) -> str | None:
 
 
 def _default_reader(project_ids: list[str]) -> ReadTraces:
-    from tracer.services.clickhouse.v2.query_service import V2AnalyticsQueryService
-    from tracer.services.clickhouse.v2.trace_root_reads import read_trace_roots
-
-    analytics = V2AnalyticsQueryService()
+    from tracer.services.trajectdb.trace_root_reads import read_trace_roots
 
     def read(wanted: list[tuple[str, str | None]]) -> dict[str, TraceRoot]:
-        return read_trace_roots(
-            analytics=analytics, project_ids=project_ids, wanted=wanted
-        )
+        return read_trace_roots(project_ids=project_ids, wanted=wanted)
 
     return read
 
@@ -513,7 +507,7 @@ def list_run_traces(
         for item, (trace_id, _) in zip(page, wanted, strict=True)
     )
     if wanted:
-        from tracer.services.clickhouse.v2.trace_detail_reads import (
+        from tracer.services.trajectdb.trace_detail_reads import (
             TraceDetailReadUnavailable,
         )
 

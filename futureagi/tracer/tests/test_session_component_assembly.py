@@ -13,7 +13,7 @@ from rest_framework.test import APIRequestFactory
 from tracer.models.metric_pg_revision import MetricPgResponseRevision
 from tracer.models.project import Project
 from tracer.models.trace_session import TraceSessionOverlay
-from tracer.services.clickhouse.read_budget import ReadDeadline
+from tracer.services.read_deadlines import ReadDeadline
 from tracer.services.derived_metrics.base_list_current_pg_capture import (
     PgResponseCapture,
     assemble_pg_response,

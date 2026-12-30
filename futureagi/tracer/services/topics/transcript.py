@@ -641,8 +641,8 @@ def load_exchanges(project_id, unit: str, unit_id: str) -> dict:
             "exchanges": [{"trace_id": unit_id}],
         }
     from tracer.services.analysis_retention import retained_spans
-    from tracer.services.clickhouse.read_budget import ReadDeadline
-    from tracer.services.clickhouse.v2 import get_reader
+    from tracer.services.read_deadlines import ReadDeadline
+    from tracer.services.trajectdb.span_reader import get_reader
 
     wall_ms = getattr(settings, "INTERACTIVE_READ_DEFAULT_WALL_MS", 30_000)
     with get_reader() as reader:
@@ -844,30 +844,33 @@ def in_broken_reply(quotes: list[dict], turns: list[dict]) -> list[dict]:
 
 def deleted_units(project_id, unit: str, unit_ids, *, live=()) -> set[str]:
     """Which of these units were deleted, rather than aged out or never kept:
-    they are marked deleted in Postgres, or every span ClickHouse still holds
-    of them is a tombstone (a trace sent by a collector has no Postgres row).
+    they are marked deleted in Postgres, or TrajectDB holds their deletion and
+    no live span (a trace sent by a collector has no Postgres row).
     A session is looked for under its merged ids too. One look at each store
-    for a whole list; ClickHouse is not asked about the ones that are ``live``,
+    for a whole list; TrajectDB is not asked about the ones that are ``live``,
     whose text was just read there. Raises when either can't be read."""
     from tracer.services.analysis_retention import stored_session_ids
-    from tracer.services.clickhouse.v2 import collector_tombstones
+    from tracer.services.trajectdb.writers.deletes import (
+        every_span_deleted,
+        span_counts,
+    )
 
     ids = {str(unit_id) for unit_id in unit_ids if unit_id}
     gone = _marked(project_id, unit, ids)
     left = sorted(ids - gone - {str(unit_id) for unit_id in live})
-    if not left or not collector_tombstones.clickhouse_reads_enabled():
+    if not left:
         return gone
     if unit == "traces":
         stored = {unit_id: [unit_id] for unit_id in left}
-        counts = collector_tombstones.span_counts(project_id, trace_ids=left)
+        counts = span_counts(project_id, trace_ids=left)
     else:
         stored = stored_session_ids(left)
         every = {one for spellings in stored.values() for one in spellings}
-        counts = collector_tombstones.span_counts(project_id, session_ids=sorted(every))
+        counts = span_counts(project_id, session_ids=sorted(every))
     return gone | {
         unit_id
         for unit_id, spellings in stored.items()
-        if collector_tombstones.every_span_deleted(
+        if every_span_deleted(
             counts[one] for one in spellings if one in counts
         )
     }

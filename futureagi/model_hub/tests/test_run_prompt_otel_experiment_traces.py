@@ -33,7 +33,7 @@ from model_hub.services.experiment_run_traces import list_run_traces
 from model_hub.tests import test_native_run_binding as binding_fixtures
 from model_hub.tests.test_native_run_binding import bind
 from model_hub.views.experiment_runner import ExperimentRunner, _process_row_impl
-from tracer.services.clickhouse.v2.trace_root_reads import TraceRoot
+from tracer.services.trajectdb.trace_root_reads import TraceRoot
 
 # Expose shared PostgreSQL fixture by name so pytest discovers it here.
 native_world = binding_fixtures.native_world

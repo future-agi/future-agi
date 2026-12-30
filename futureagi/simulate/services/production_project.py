@@ -46,9 +46,6 @@ from tfc.routers import force_primary
 from tfc.utils.api_errors import build_error_envelope
 from tracer.models.observability_provider import ObservabilityProvider, ProviderChoices
 from tracer.models.project import Project, ProjectSourceChoices
-from tracer.services.clickhouse.read_budget import ReadDeadline, WallCappedAnalytics
-from tracer.services.clickhouse.v2.project_live_spans import project_has_live_span
-from tracer.services.clickhouse.v2.query_service import V2AnalyticsQueryService
 from tracer.services.observability_switch import (
     _workspace_lock_key,
     lock_org_project_links,
@@ -57,6 +54,7 @@ from tracer.services.simulation_project import (
     RESERVED_PROJECT_NAME_MESSAGE,
     agent_id_in_simulation_project_name,
 )
+from tracer.services.trajectdb import TrajectDbQueryService
 from tracer.utils.helper import get_default_project_version_config
 
 logger = structlog.get_logger(__name__)
@@ -81,18 +79,6 @@ HOSTED_VOICE_PROVIDERS = frozenset(
 )
 
 _HAS_TRACES_TIMEOUT_MS = 2_000
-_HAS_TRACES_READ_SETTINGS = {
-    "max_threads": 2,
-    "max_block_size": 8_192,
-    "read_overflow_mode": "throw",
-    "max_bytes_to_read": 256 * 1024 * 1024,
-    "max_memory_usage": 256 * 1024 * 1024,
-    "max_result_rows": 1,
-    "max_result_bytes": 1024 * 1024,
-    "result_overflow_mode": "throw",
-    "timeout_overflow_mode": "throw",
-}
-
 _OTHER_DEFAULT_IGNORABLE_CODE_POINTS = frozenset(
     {
         0x034F,  # COMBINING GRAPHEME JOINER
@@ -927,46 +913,22 @@ def selection_writes_existing_agent(
 
 
 def project_has_traces(project_id: uuid.UUID | str) -> bool | None:
-    """Whether an Observe project has at least one trace in ClickHouse.
+    """Whether an Observe project has at least one trace in TrajectDB.
 
-    Bounded detail-only read (never called from list endpoints).
-    ``trace_count_rollup`` says whether the project ever had a trace, but never
-    takes a deleted one back, so ``project_has_live_span`` decides. When that
-    read fails or cannot tell, a project that had traces reads as active.
-    Fails open to ``None`` on ClickHouse error or timeout so callers render a
-    neutral state instead of falsely claiming zero traces.
+    Bounded detail-only read (never called from list endpoints). A deleted
+    trace has no spans to find. Fails open to ``None`` on a TrajectDB error or
+    timeout so callers render a neutral state instead of falsely claiming zero
+    traces.
     """
     pid = str(project_id)
     try:
-        service = V2AnalyticsQueryService()
-        if not service.supports_per_query_read_settings:
-            raise RuntimeError("has_traces requires enforced per-query limits")
-        deadline = ReadDeadline.start(_HAS_TRACES_TIMEOUT_MS)
-        capped = WallCappedAnalytics(service, deadline, floor_ms=25)
-
-        def read(sql: str, params: dict[str, Any]) -> list[dict[str, Any]]:
-            return list(
-                capped.execute_ch_query(
-                    sql,
-                    params,
-                    timeout_ms=deadline.remaining_ms(),
-                    settings=_HAS_TRACES_READ_SETTINGS,
-                ).data
-            )
-
-        had_traces = bool(
-            read(
-                "SELECT 1 AS hit FROM trace_count_rollup PREWHERE project_id = %(pid)s LIMIT 1",
-                {"pid": pid},
-            )
+        found = TrajectDbQueryService().execute(
+            "SELECT span_id FROM spans "
+            "WHERE project_id = {project_id:String} AND is_deleted = 0 LIMIT 1",
+            {"project_id": pid},
+            timeout_ms=_HAS_TRACES_TIMEOUT_MS,
         )
-        live: bool | None = None
-        try:
-            live = project_has_live_span(read, pid)
-        except Exception:  # noqa: BLE001 - the rollup answers when this read can't
-            if not had_traces:
-                raise
-        return True if live is None else live
+        return bool(found.rows)
     except Exception as exc:  # noqa: BLE001 - intentional fail-open boundary with logging
         logger.warning(
             "project_has_traces_unavailable",

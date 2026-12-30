@@ -87,6 +87,11 @@ const PROXY_OR_PRELOAD = /^(https?_proxy|all_proxy|node_options|ld_preload|pytho
 /** Licence, notification and credential settings, refused wherever the inspection
  * is strict: the Distributed background opt-in, and always in Standalone. */
 const CREDENTIAL_OVERRIDE = /^(EE_LICENSE_KEY|SENTRY_DSN|SLACK_.*|DEPLOYMENT_TELEMETRY_SLACK_WEBHOOK|ERROR_LOGS_WEBHOOK|MIX_PANEL_TOKEN|MAILGUN_.*|SMTP_.*|SENDGRID_.*|RESEND_.*|AWS_SESSION_TOKEN|GOOGLE_APPLICATION_CREDENTIALS|DAYTONA_API_KEY|E2B_API_KEY)$/;
+/** Keys to the stack's own TrajectDB, never a provider's. Each goes to the
+ * TRAJECTDB_URL (or the collector's FI_TRAJECTDB_URL) beside it, so a key is
+ * refused when that URL is any other server. */
+const STORE_KEY = /^(FI_)?TRAJECTDB_(?:ADMIN_|READER_)?API_KEY$/;
+const STORE_URL = 'http://trajectdb:4318';
 const MOCK_SLACK_ENV: Record<string, string> = {
   SLACK_CLIENT_ID: 'e2e-client',
   SLACK_CLIENT_SECRET: 'e2e-secret',
@@ -139,7 +144,11 @@ export function validateEnvironmentEntries(service: string, env: Record<string, 
       (key === 'AGENTCC_HARNESS_API_KEY' && value === MOCK_KEY) ||
       ((key === 'AGENTCC_LOG_FLUSH_INTERVAL' || key === 'AGENTCC_OTLP_FLUSH_INTERVAL') && value === '250ms'),
     `${service} has an unsupported gateway override (${key})`);
-    if (/_API_KEY$/.test(key) || ['AWS_ACCESS_KEY_ID', 'AWS_SECRET_ACCESS_KEY'].includes(key)) {
+    const store = STORE_KEY.exec(key);
+    if (store) {
+      requireSafe(env[`${store[1] ?? ''}TRAJECTDB_URL`] === STORE_URL,
+        `${service} has a TrajectDB key for another server (${key})`);
+    } else if (/_API_KEY$/.test(key) || ['AWS_ACCESS_KEY_ID', 'AWS_SECRET_ACCESS_KEY'].includes(key)) {
       requireSafe(value === MOCK_KEY || value === 'e2e-mock', `${service} has a non-mock provider key (${key})`);
     }
     if (!strict) continue;
@@ -330,7 +339,7 @@ export function validateFixtureNetwork(net: { Driver: string; Internal: boolean;
 }
 
 function inspectMockStack(stack: MockStack, evalBackground: boolean): MockReceipt {
-  for (const endpoint of [E2E.appUrl, E2E.apiUrl, E2E.gatewayUrl, E2E.pgUrl, E2E.chUrl, E2E.slackMockUrl, E2E.googleMockUrl]) {
+  for (const endpoint of [E2E.appUrl, E2E.apiUrl, E2E.gatewayUrl, E2E.pgUrl, E2E.tdbUrl, E2E.slackMockUrl, E2E.googleMockUrl]) {
     requireSafe(new URL(endpoint).hostname === 'localhost', 'requires localhost endpoints');
   }
   const context = process.env.DOCKER_CONTEXT || (process.env.CI ? 'default' : '');
@@ -400,13 +409,13 @@ function inspectMockStack(stack: MockStack, evalBackground: boolean): MockReceip
 function distributedMockStack(evalBackground: boolean): MockStack {
   return {
     extraNetworks: { backend: ['link-public'], worker: ['link-public'] },
-    services: ['agentcc-gateway', 'mock-llm', 'mock-slack', 'mock-google', 'backend', 'worker', 'frontend', 'postgres', 'clickhouse',
+    services: ['agentcc-gateway', 'mock-llm', 'mock-slack', 'mock-google', 'backend', 'worker', 'frontend', 'postgres', 'trajectdb',
       ...(evalBackground ? ['temporal'] : [])],
     endpoints: [
       ['mock-google', '28443/tcp', E2E.googleMockUrl],
       ['frontend', '8080/tcp', E2E.appUrl], ['backend', '80/tcp', E2E.apiUrl],
       ['agentcc-gateway', '8080/tcp', E2E.gatewayUrl], ['postgres', '5432/tcp', E2E.pgUrl],
-      ['clickhouse', '8123/tcp', E2E.chUrl], ['mock-slack', '8080/tcp', E2E.slackMockUrl],
+      ['trajectdb', '4318/tcp', E2E.tdbUrl], ['mock-slack', '8080/tcp', E2E.slackMockUrl],
     ],
     sources: [
       ['mock-google', '/srv/server.py', `${root}e2e/stack/mock-google/server.py`, ['/srv/server.py']],

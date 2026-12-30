@@ -24,11 +24,7 @@ from tracer.models.trace_error_analysis import (
     TraceErrorGroup,
 )
 from tracer.queries import feed
-from tracer.services.clickhouse.v2 import get_reader
-from tracer.services.clickhouse.v2.query_builders.trace_list import (
-    TraceListQueryBuilderV2,
-)
-from tracer.tests._ch_seed import _get_ch_client, seed_ch_spans, truncate_ch_spans
+from tracer.services.trajectdb.span_reader import get_reader
 
 pytestmark = pytest.mark.django_db
 
@@ -68,22 +64,6 @@ def _span_row(
     }
 
 
-def _trace_list_latency_by_id(project_id: str) -> dict[str, int | None]:
-    sql, params = TraceListQueryBuilderV2(project_id=project_id).build()
-    client = _get_ch_client()
-    try:
-        res = client.query(sql, parameters=params)
-    finally:
-        client.close()
-    cols = list(res.column_names)
-    out: dict[str, int | None] = {}
-    for row in res.result_rows:
-        rec = dict(zip(cols, row, strict=False))
-        lat = rec.get("latency_ms")
-        out[str(rec["trace_id"])] = int(lat) if lat is not None else None
-    return out
-
-
 def _make_project_and_cluster(
     cluster_id: str, trace_id: str
 ) -> tuple[Organization, Project]:
@@ -106,13 +86,13 @@ def _make_project_and_cluster(
     return org, project
 
 
-def test_totals_uses_root_latency_and_sums_tokens(ch_seed):
+def test_totals_uses_root_latency_and_sums_tokens(store_spans):
     pid = str(uuid.uuid4())
     oid = str(uuid.uuid4())
     tid = str(uuid.uuid4())
     root_id = str(uuid.uuid4())
 
-    ch_seed(
+    store_spans(
         [
             _span_row(
                 span_id=root_id,
@@ -141,13 +121,13 @@ def test_totals_uses_root_latency_and_sums_tokens(ch_seed):
     assert totals[tid] == (2000, 30, 12)
 
 
-def test_totals_root_with_empty_string_parent_span_id(ch_seed):
+def test_totals_root_with_empty_string_parent_span_id(store_spans):
     pid = str(uuid.uuid4())
     oid = str(uuid.uuid4())
     tid = str(uuid.uuid4())
     root_id = str(uuid.uuid4())
 
-    ch_seed(
+    store_spans(
         [
             _span_row(
                 span_id=root_id,
@@ -176,12 +156,12 @@ def test_totals_root_with_empty_string_parent_span_id(ch_seed):
     assert totals[tid] == (2000, 30, 12)
 
 
-def test_totals_child_only_trace_returns_none_latency_and_tokens(ch_seed):
+def test_totals_child_only_trace_returns_none_latency_and_tokens(store_spans):
     pid = str(uuid.uuid4())
     oid = str(uuid.uuid4())
     tid = str(uuid.uuid4())
 
-    ch_seed(
+    store_spans(
         [
             _span_row(
                 trace_id=tid,
@@ -200,14 +180,14 @@ def test_totals_child_only_trace_returns_none_latency_and_tokens(ch_seed):
     assert totals[tid] == (None, 20, 7)
 
 
-def test_totals_two_child_levels_uses_root_latency(ch_seed):
+def test_totals_two_child_levels_uses_root_latency(store_spans):
     pid = str(uuid.uuid4())
     oid = str(uuid.uuid4())
     tid = str(uuid.uuid4())
     root_id = str(uuid.uuid4())
     child_id = str(uuid.uuid4())
 
-    ch_seed(
+    store_spans(
         [
             _span_row(
                 span_id=root_id,
@@ -246,257 +226,24 @@ def test_totals_two_child_levels_uses_root_latency(ch_seed):
     assert totals[tid] == (2000, 35, 15)
 
 
-def test_totals_unmerged_root_versions_picks_newest():
-    pid = str(uuid.uuid4())
-    oid = str(uuid.uuid4())
-    tid = str(uuid.uuid4())
-    root_id = str(uuid.uuid4())
-    t0 = timezone.now() - timedelta(minutes=5)
-    t1 = t0 + timedelta(seconds=10)
-
-    try:
-        seed_ch_spans(
-            [
-                _span_row(
-                    span_id=root_id,
-                    trace_id=tid,
-                    project_id=pid,
-                    org_id=oid,
-                    parent_span_id="",
-                    latency_ms=5000,
-                    created_at=t0,
-                ),
-                _span_row(
-                    span_id=root_id,
-                    trace_id=tid,
-                    project_id=pid,
-                    org_id=oid,
-                    parent_span_id="",
-                    latency_ms=2000,
-                    created_at=t1,
-                ),
-            ],
-            version_from_created_at=True,
-        )
-        with get_reader() as reader:
-            totals = reader.totals_by_trace_ids([tid], [pid])
-        assert totals[tid][0] == 2000
-    finally:
-        truncate_ch_spans()
 
 
-def test_totals_unmerged_soft_deleted_root_returns_none_latency():
-    pid = str(uuid.uuid4())
-    oid = str(uuid.uuid4())
-    tid = str(uuid.uuid4())
-    root_id = str(uuid.uuid4())
-    t0 = timezone.now() - timedelta(minutes=5)
-    t1 = t0 + timedelta(seconds=10)
-
-    try:
-        seed_ch_spans(
-            [
-                _span_row(
-                    span_id=root_id,
-                    trace_id=tid,
-                    project_id=pid,
-                    org_id=oid,
-                    parent_span_id="",
-                    latency_ms=2000,
-                    created_at=t0,
-                    deleted=False,
-                ),
-                _span_row(
-                    span_id=root_id,
-                    trace_id=tid,
-                    project_id=pid,
-                    org_id=oid,
-                    parent_span_id="",
-                    latency_ms=2000,
-                    created_at=t1,
-                    deleted=True,
-                ),
-                _span_row(
-                    trace_id=tid,
-                    project_id=pid,
-                    org_id=oid,
-                    parent_span_id=root_id,
-                    latency_ms=1500,
-                    prompt_tokens=12,
-                    completion_tokens=4,
-                    created_at=t0,
-                ),
-            ],
-            version_from_created_at=True,
-        )
-        with get_reader() as reader:
-            totals = reader.totals_by_trace_ids([tid], [pid])
-        assert totals[tid][0] is None
-    finally:
-        truncate_ch_spans()
 
 
-def test_totals_reparented_span_excluded_from_root_latency():
-    pid = str(uuid.uuid4())
-    oid = str(uuid.uuid4())
-    tid = str(uuid.uuid4())
-    root_id = str(uuid.uuid4())
-    reparented_id = str(uuid.uuid4())
-    t0 = timezone.now() - timedelta(minutes=5)
-    t1 = t0 + timedelta(seconds=10)
-
-    try:
-        seed_ch_spans(
-            [
-                _span_row(
-                    span_id=root_id,
-                    trace_id=tid,
-                    project_id=pid,
-                    org_id=oid,
-                    parent_span_id="",
-                    latency_ms=2000,
-                    created_at=t0,
-                ),
-                _span_row(
-                    span_id=reparented_id,
-                    trace_id=tid,
-                    project_id=pid,
-                    org_id=oid,
-                    parent_span_id="",
-                    latency_ms=9000,
-                    created_at=t0,
-                ),
-                _span_row(
-                    span_id=reparented_id,
-                    trace_id=tid,
-                    project_id=pid,
-                    org_id=oid,
-                    parent_span_id=root_id,
-                    latency_ms=9000,
-                    created_at=t1,
-                ),
-            ],
-            version_from_created_at=True,
-        )
-        with get_reader() as reader:
-            totals = reader.totals_by_trace_ids([tid], [pid])
-        assert totals[tid][0] == 2000
-    finally:
-        truncate_ch_spans()
 
 
-def test_feed_rows_and_aggregates_match_trace_list_single_version(ch_seed):
-    tid = str(uuid.uuid4())
-    root_id = str(uuid.uuid4())
-    cluster_id = f"E-ROOT-LAT-{uuid.uuid4().hex[:6]}"
-    org, project = _make_project_and_cluster(cluster_id, tid)
-    pid = str(project.id)
-    oid = str(org.id)
-    t0 = timezone.now() - timedelta(minutes=5)
-
-    ch_seed(
-        [
-            _span_row(
-                span_id=root_id,
-                trace_id=tid,
-                project_id=pid,
-                org_id=oid,
-                parent_span_id=None,
-                latency_ms=2000,
-                prompt_tokens=10,
-                completion_tokens=5,
-                created_at=t0,
-            ),
-            _span_row(
-                trace_id=tid,
-                project_id=pid,
-                org_id=oid,
-                parent_span_id=root_id,
-                latency_ms=1500,
-                prompt_tokens=20,
-                completion_tokens=7,
-                created_at=t0,
-            ),
-        ]
-    )
-
-    rows, total, _ = feed._fetch_trace_rows(
-        cluster_id, pid, limit=50, offset=0, organization=org
-    )
-    agg = feed._fetch_traces_aggregates(cluster_id, pid)
-    list_latencies = _trace_list_latency_by_id(pid)
-
-    assert total == 1
-    assert rows[0].latency_ms == 2000
-    assert agg.p50_latency == 2000
-    assert rows[0].latency_ms == list_latencies[tid]
 
 
-def test_feed_rows_and_aggregates_match_trace_list_multi_version():
-    tid = str(uuid.uuid4())
-    root_id = str(uuid.uuid4())
-    cluster_id = f"E-ROOT-VER-{uuid.uuid4().hex[:6]}"
-    org, project = _make_project_and_cluster(cluster_id, tid)
-    pid = str(project.id)
-    oid = str(org.id)
-    t0 = timezone.now() - timedelta(minutes=5)
-    t1 = t0 + timedelta(seconds=10)
-
-    try:
-        seed_ch_spans(
-            [
-                _span_row(
-                    span_id=root_id,
-                    trace_id=tid,
-                    project_id=pid,
-                    org_id=oid,
-                    parent_span_id="",
-                    latency_ms=5000,
-                    created_at=t0,
-                ),
-                _span_row(
-                    span_id=root_id,
-                    trace_id=tid,
-                    project_id=pid,
-                    org_id=oid,
-                    parent_span_id="",
-                    latency_ms=2000,
-                    created_at=t1,
-                ),
-                _span_row(
-                    trace_id=tid,
-                    project_id=pid,
-                    org_id=oid,
-                    parent_span_id=root_id,
-                    latency_ms=1500,
-                    created_at=t0,
-                ),
-            ],
-            version_from_created_at=True,
-        )
-
-        rows, total, _ = feed._fetch_trace_rows(
-            cluster_id, pid, limit=50, offset=0, organization=org
-        )
-        agg = feed._fetch_traces_aggregates(cluster_id, pid)
-        list_latencies = _trace_list_latency_by_id(pid)
-
-        assert total == 1
-        assert rows[0].latency_ms == 2000
-        assert agg.p50_latency == 2000
-        assert rows[0].latency_ms == list_latencies[tid]
-    finally:
-        truncate_ch_spans()
 
 
-def test_representative_trace_fallback_scopes_totals_by_project(ch_seed):
+def test_representative_trace_fallback_scopes_totals_by_project(store_spans):
     tid = str(uuid.uuid4())
     pid_a = str(uuid.uuid4())
     pid_b = str(uuid.uuid4())
     oid_a = str(uuid.uuid4())
     oid_b = str(uuid.uuid4())
 
-    ch_seed(
+    store_spans(
         [
             _span_row(
                 trace_id=tid,

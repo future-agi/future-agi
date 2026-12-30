@@ -14,7 +14,7 @@ failing tests it would have skipped.
            function in a file that imports the changed file (one hop).
 
 An arm runs the whole main suite (it skips nothing) when the change reaches a
-global input, a migration or the ClickHouse schema; when the map is missing,
+global input, a migration or the TrajectDB schema; when the map is missing,
 stale or saw the path outside every test (arms 1 and 2); or when it would
 select FULL_SHARE or more of the main suite's time. Unknown inputs widen the
 plan, as in ci_scope.py: a test file the timings or the map do not know runs.
@@ -81,8 +81,8 @@ def full_input(path):
         return "global input"
     if path.startswith(BACKEND) and "/migrations/" in path:
         return "migration"
-    if path.startswith("futureagi/tracer/services/clickhouse/") and "/schema/" in path:
-        return "ClickHouse schema"
+    if path.startswith("futureagi/tracer/services/trajectdb/schema/"):
+        return "TrajectDB schema"
     return None
 
 

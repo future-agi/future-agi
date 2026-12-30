@@ -71,7 +71,7 @@ export const WENT_WRONG: SessionKey[] = ['twoTurns', 'escalated', 'leftMidway'];
 export const WENT_RIGHT: SessionKey[] = ['paidToCard', 'paidToBank'];
 
 export interface StoredSession {
-  /** Its canonical id, ClickHouse `trace_sessions.trace_session_id`. */
+  /** Its canonical id, TrajectDB `curated_trace_sessions.trace_session_id`. */
   id: string;
   externalId: string;
   /** One for each turn, in order. */
@@ -122,8 +122,8 @@ export async function seedLoopProject(actor: TestActor, probe: StateProbe, testI
   const storedIds = async (names: readonly string[]) => {
     const found = new Map<string, string>();
     await expect.poll(async () => {
-      const rows = await probe.ch<{ id: string; external_session_id: string }>(
-        `SELECT toString(trace_session_id) AS id, external_session_id FROM trace_sessions FINAL
+      const rows = await probe.tdb<{ id: string; external_session_id: string }>(
+        `SELECT trace_session_id AS id, external_session_id FROM curated_trace_sessions FINAL
           WHERE project_id = {p:UUID} AND is_deleted = 0`, { p: projectId });
       for (const row of rows) found.set(row.external_session_id, row.id);
       return names.map((name) => found.has(externalId(name)));
@@ -139,7 +139,7 @@ export async function seedLoopProject(actor: TestActor, probe: StateProbe, testI
   }));
   const ids = await storedIds(KEYS);
   // A session is there with its first turn, so its other turns are waited for too.
-  await expect.poll(async () => (await probe.ch<{ id: string }>(
+  await expect.poll(async () => (await probe.tdb<{ id: string }>(
     'SELECT DISTINCT trace_id AS id FROM spans FINAL WHERE project_id = {p:UUID}', { p: projectId }))
     .map((row) => row.id).sort(), POLL.SPAN_VISIBLE).toEqual(Object.values(traceIds).flat().sort());
   const sessions = Object.fromEntries(KEYS.map((key) => [key, {

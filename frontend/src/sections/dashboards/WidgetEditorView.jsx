@@ -3547,7 +3547,7 @@ function WidgetEditorBody() {
       // Preserve the typed-Map family returned by the metric catalog. Omitting
       // this field made the API default numeric attributes (for example
       // call.total_turns) to string and reject avg/percentile queries before
-      // ClickHouse was reached.
+      // TrajectDB was reached.
       base.attribute_type = normalizeWidgetDashboardDataType(
         m.dataType || m.data_type || "string",
       );

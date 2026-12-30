@@ -2,18 +2,14 @@
 
 Runs on every container start, before the API and the collector (both wait
 for /data/.bootstrap-ok). In ONE Django process it does what the distributed stack's
-one-shot jobs in docker-compose.distributed.yml do, minus PeerDB:
+one-shot jobs in docker-compose.distributed.yml do:
 
   postgres-schema-bootstrap    createcachetable, migrate, seed_system_evals and
                                register_temporal_schedules (entrypoint.sh with
                                SERVICE_TYPE=bootstrap)
-  clickhouse-native-bootstrap  oss_cdc_install --phase native --apply
-  property-catalog-clickhouse-bootstrap
-                               observed-attribute index database, users, grants
-  oss_outbox_cdc.ensure_installed()
-                               Postgres -> ClickHouse CDC as FI_CDC_MODE says:
-                               trigger capture plus its drain schedules for
-                               `outbox`, neither for `peerdb`/`off`
+  trajectdb-bootstrap          the TrajectDB schema, with the metrics tables and
+                               the observed-attribute index, then the tables
+                               the trajectdb-pg-mirror container fills
 
 Those steps are `manage.py bootstrap_install`'s (futureagi/tfc/management/
 commands/bootstrap_install.py, the Helm chart's bootstrap Job), imported and
@@ -25,7 +21,7 @@ collectstatic, and the first-run experience below.
 Database mutations are allowed only inside this process; the API and every
 `docker compose exec` keep the container's NO_STARTUP_DB_MUTATIONS=true. When
 the image and the applied migrations are unchanged since the last successful
-boot, migrate and the seeds are skipped. ClickHouse schema, CDC and the
+boot, migrate and the seeds are skipped. The TrajectDB schema, CDC and the
 Temporal schedules and search attributes are applied every time: those stores
 can be reset independently of Postgres.
 
@@ -101,10 +97,10 @@ VERTEX_KEY = Path("/etc/futureagi/secrets/vertex.json")
 # What the starting page and the API port say during each phase.
 PHASES = {
     "starting": "Starting services",
-    "waiting": "Waiting for Postgres, ClickHouse, Redis and Temporal",
+    "waiting": "Waiting for Postgres, TrajectDB, Redis and Temporal",
     "migrating": "Migrating the database. The first boot takes a few minutes",
-    "clickhouse": "Preparing the ClickHouse schema",
-    "cdc": "Connecting Postgres to ClickHouse",
+    "trajectdb": "Preparing the TrajectDB schema",
+    "cdc": "Connecting Postgres to TrajectDB",
     "schedules": "Registering scheduled jobs",
     "api": "Starting the API",
     "retrying": (
@@ -569,8 +565,9 @@ def configure_django() -> None:
     from here on; main() sets Django up once the datastores answer."""
     os.environ["NO_STARTUP_DB_MUTATIONS"] = "false"
     os.environ["SERVICE_TYPE"] = "bootstrap"
-    # Django's historical 0078 migration must never replay the ClickHouse SQL glob.
-    os.environ.setdefault("FI_SKIP_CH25_MIGRATION", "1")
+    # main() applies the TrajectDB schema after migrate; Django migration 0078
+    # must not, or its views take the names of the mirror's tables.
+    os.environ.setdefault("FI_SKIP_TRAJECTDB_MIGRATION", "1")
     os.environ.setdefault("DJANGO_SETTINGS_MODULE", "tfc.settings.settings")
     sys.path.insert(0, str(PROJECT_ROOT))
     os.chdir(PROJECT_ROOT)
@@ -586,9 +583,10 @@ def refuse_foreign_database() -> bool:
     differently, and its indexes would return wrong results.
 
     Returns True while a distributed install's database is being adopted
-    (FI_ADOPT_DISTRIBUTED_INSTALL_DATA). Once an adopted boot has succeeded, the
-    Temporal databases the distributed stack left behind no longer count, so the
-    flag can be removed; PeerDB slots always do (the CDC takeover drops them).
+    (FI_ADOPT_DISTRIBUTED_INSTALL_DATA). Once an adopted boot has succeeded, what
+    the distributed stack left behind (Temporal databases, the replication slots
+    of an earlier release's mirrors) no longer counts, so the flag can be
+    removed. The CDC step warns about slots nobody reads: they keep WAL on disk.
     """
     from django.db import connection
 
@@ -598,8 +596,8 @@ def refuse_foreign_database() -> bool:
             "SELECT count(*) FROM pg_replication_slots WHERE slot_name LIKE %s",
             ["peerflow%"],
         )
-        if cursor.fetchone()[0]:
-            reasons.append("it has PeerDB replication slots")
+        if cursor.fetchone()[0] and not ADOPTED.exists():
+            reasons.append("it has the replication slots of an earlier release")
         cursor.execute(
             "SELECT count(*) FROM pg_database WHERE datname IN (%s, %s)",
             ["temporal", "temporal_visibility"],
@@ -776,10 +774,8 @@ def main() -> None:
     django.setup()
     adopting = refuse_foreign_database()
     fingerprint = migrate_and_seed()
-    set_phase("clickhouse")
-    steps.clickhouse_native_schema(log, 600)
-    steps.metrics_schema(log)
-    steps.property_catalog(log)
+    set_phase("trajectdb")
+    steps.trajectdb_schema(log, 600)
     set_phase("schedules")
     steps.with_retries(
         "Temporal search attributes",

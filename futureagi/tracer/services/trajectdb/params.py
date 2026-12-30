@@ -112,6 +112,17 @@ def _quoted(text: str) -> str:
     return f"'{text.translate(_ESCAPES)}'"
 
 
+def text_literal(text: str) -> str:
+    """``text`` as a SQL literal for ``POST /``, where it cannot be bound.
+
+    Never double the quotes instead: that route also reads ``\\'`` as a quote,
+    so a text with a backslash before a quote would end its own literal and run
+    as SQL. ``/api/v1/query`` reads a backslash as itself under the standard
+    dialect, so a text with one must not go there.
+    """
+    return _quoted(text)
+
+
 def _unwrapped(ch_type: str) -> str:
     ch_type = ch_type.strip()
     for wrapper in ("Nullable(", "LowCardinality("):
@@ -216,4 +227,4 @@ def bind_parameters(
     return (_TOKEN.sub(replace, sql) if inlined else sql), url_params, inlined
 
 
-__all__ = ["bind_parameters", "datetime_text", "identifier"]
+__all__ = ["bind_parameters", "datetime_text", "identifier", "text_literal"]

@@ -22,9 +22,8 @@ from tracer.models.trace_investigation import (
     TraceInvestigationAttempt,
     TraceInvestigationAttemptStatus,
 )
-from tracer.services.clickhouse.v2 import get_reader
-from tracer.services.clickhouse.v2.span_reader import CHSpan
 from tracer.services.trace_investigation import InvestigationConflict, _token_digest
+from tracer.services.trajectdb.span_reader import TrajectDbSpan, get_reader
 from tracer.utils.attribute_accessor import span_raw_log
 from tracer.utils.otel import ConversationAttributes
 
@@ -230,7 +229,7 @@ def _provider_log_issues(attrs: Mapping[str, str]) -> list[Any] | None:
     return issues if isinstance(issues, list) else None
 
 
-def _raw_log_from_span(span: CHSpan) -> dict[str, Any]:
+def _raw_log_from_span(span: TrajectDbSpan) -> dict[str, Any]:
     """Resolve ``raw_log`` from ``attributes_extra`` and ``attrs_string``.
 
     Collector-ingested rows store ``raw_log`` in ``attributes_extra`` (as a
@@ -250,7 +249,7 @@ def _raw_log_from_span(span: CHSpan) -> dict[str, Any]:
     return span_raw_log(merged, span_id=span.id)
 
 
-def conversation_dossier(span: CHSpan) -> dict[str, Any] | None:
+def conversation_dossier(span: TrajectDbSpan) -> dict[str, Any] | None:
     """The compact call record of a provider conversation span.
 
     None when the span is not a provider call log this module can read in

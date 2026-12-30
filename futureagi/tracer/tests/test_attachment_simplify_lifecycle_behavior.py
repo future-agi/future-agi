@@ -759,7 +759,11 @@ def authority(monkeypatch):
         deleted_sessions=lambda p: (NS(exists=lambda: True), NS(exists=lambda: False)),
         deleted_session_ids=deleted_session_ids,
     )
-    module(monkeypatch, "tracer.services.clickhouse.v2", get_reader=lambda: object())
+    module(
+        monkeypatch,
+        "tracer.services.trajectdb.span_reader",
+        get_reader=lambda: object(),
+    )
     env = load(
         "authority",
         {"_aware", "source_state", "BatchSessionDeletion", "authorize_parent_batch"},

@@ -17,9 +17,7 @@ from mcp_server.tests.test_streamable_transport import (
     protocol_client as protocol_client,
 )
 from tracer.models.dashboard import Dashboard, DashboardWidget
-from tracer.services.clickhouse.v2.query_builders.dashboard import (
-    DashboardQueryBuilderV2,
-)
+from tracer.services.trajectdb.query_builders.dashboard import DashboardQueryBuilderV2
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -138,7 +136,7 @@ def chart_fixture(user, workspace):
 @asynccontextmanager
 async def _cached_chart_reads(value):
     """Serve every chart read from a finished cache entry and record the
-    cache identity each read asked for. Nothing reaches ClickHouse."""
+    cache identity each read asked for. Nothing reaches the trace store."""
     probed = []
 
     def probe(_namespace, identity, **_kwargs):
@@ -146,7 +144,6 @@ async def _cached_chart_reads(value):
         return _completed_chart(identity["query_config"], value)
 
     with (
-        patch("tracer.views.dashboard.is_clickhouse_enabled", return_value=True),
         patch(
             "tracer.views.dashboard.read_or_schedule_exact_snapshot",
             side_effect=probe,

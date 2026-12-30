@@ -4,28 +4,24 @@ from datetime import datetime
 from typing import Any
 from .base import BaseQueryBuilder
 from .dashboard_base import bucket_sql
-from .filters import TrajectDbFilterCompiler
+from .filters import span_filters
 
 class SessionTimeSeriesQueryBuilder(BaseQueryBuilder):
     def __init__(self, project_id: str, filters: list[dict[str, Any]] | None = None, interval: str = "day", **kwargs: Any) -> None:
         super().__init__(project_id, filters=filters, **kwargs); self.interval = interval
     def build(self) -> tuple[str, dict[str, Any]]:
-        params = dict(self.params); params.update(start_ns=int(self.start_date.timestamp()*1e9), end_ns=int(self.end_date.timestamp()*1e9))
-        compiler = TrajectDbFilterCompiler(alias="s"); extra, p = compiler.compile(self.filters); params.update(p)
-        where = f"{self.project_where('s')} AND s.start_ns >= {{start_ns:Int64}} AND s.start_ns < {{end_ns:Int64}} AND ifNull(s.session_id, '') != ''"
-        if extra != "1 = 1": where += f" AND ({extra})"
-        bucket = bucket_sql(self.interval, "session_start")
-        sql = f"""SELECT {bucket} AS time_bucket, count() AS session_count,
+        params = dict(self.params)
+        where = f"{self.span_scope(params)} AND session_id != '' AND ({span_filters(self.filters, params)})"
+        sql = f"""SELECT {bucket_sql(self.interval, "session_start")} AS time_bucket, count() AS session_count,
           avg(session_duration_ms) AS avg_duration, quantileExact(0.50)(session_duration_ms) AS p50_duration,
           quantileExact(0.95)(session_duration_ms) AS p95_duration, avg(session_traces) AS avg_traces_per_session,
-          sum(session_tokens) AS total_tokens, sumKahan(session_cost) AS total_cost,
-          countIf(session_error = 1) * 100.0 / greatest(count(), 1) AS error_rate
-        FROM (SELECT s.session_id, min(s.start_ns) AS session_start,
-          max(s.end_ns) / 1000000.0 - min(s.start_ns) / 1000000.0 AS session_duration_ms,
-          uniqExact(s.trace_id) AS session_traces, sum(ifNull(s.total_tokens, 0)) AS session_tokens,
-          sumKahan(ifNull(s.cost_usd, 0)) AS session_cost,
-          max(if(s.status = 'ERROR' OR s.status = 'error', 1, 0)) AS session_error
-        FROM spans AS s WHERE {where} GROUP BY s.session_id) AS sessions
+          sum(session_tokens) AS total_tokens, round(sum(session_cost), 12) AS total_cost,
+          countIf(session_errors > 0) * 100.0 / greatest(count(), 1) AS error_rate
+        FROM (SELECT session_id, min(start_ns) AS session_start,
+          (max(end_ns) - min(start_ns)) / 1000000.0 AS session_duration_ms,
+          uniqExact(trace_id) AS session_traces, sum(total_tokens) AS session_tokens,
+          sum(cost_usd) AS session_cost, countIf(status IN ('ERROR', 'error')) AS session_errors
+        FROM spans WHERE {where} GROUP BY session_id) AS sessions
         GROUP BY time_bucket ORDER BY time_bucket"""
         return sql, params
     def format_result(self, rows: list[tuple], columns: list[str], **_: Any) -> dict[str, list[dict[str, Any]]]:

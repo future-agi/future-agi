@@ -427,7 +427,7 @@ class FilesThatSayNull(unittest.TestCase):
     def test_a_ram_or_memory_limit_of_zero_is_refused(self):
         for path in (
             "resources.host.ram_total_bytes",
-            "resources.clickhouse.memory_limit_bytes",
+            "resources.trajectdb.memory_limit_bytes",
         ):
             with self.subTest(path=path):
                 self.assertEqual(
@@ -437,7 +437,7 @@ class FilesThatSayNull(unittest.TestCase):
     def test_a_ram_or_memory_limit_of_one_byte_is_read(self):
         for path in (
             "resources.host.ram_total_bytes",
-            "resources.clickhouse.memory_limit_bytes",
+            "resources.trajectdb.memory_limit_bytes",
         ):
             b = fx.mutate(fx.bundle("j1"), path, 1)
             with tempfile.TemporaryDirectory() as tmp:

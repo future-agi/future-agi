@@ -72,8 +72,7 @@ class OptimizeDataset(BaseModel):
             A stored name maps to its number. A run saved from the model
             Optimize drawer stores the number itself, as the text "1" to "4";
             that text, or the int 1 to 4, maps to the same number. Anything
-            else is None, which ClickHouse receives as NULL and which matches
-            no row.
+            else is None, which matches no row.
             """
             if isinstance(value, bool):
                 return None

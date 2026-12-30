@@ -128,8 +128,7 @@ def test_a_call_recorded_by_another_path_ends_own_key(direct_calls):
     llm = _judge(api_key="sk-customer")
     llm.call_llm(MESSAGES, "openai")
 
-    with patch.object(llm_module, "log_to_clickhouse"):
-        llm._get_completion_content(MESSAGES)
+    llm._get_completion_content(MESSAGES)
 
     assert direct_calls.call_count == 2
     assert llm.ran_only_on_own_key() is False

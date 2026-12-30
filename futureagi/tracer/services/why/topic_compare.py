@@ -52,8 +52,8 @@ from django.db.models.fields.json import KeyTextTransform
 from django.db.models.functions import Cast, Coalesce, Concat, TruncDay, TruncHour
 
 from model_hub.models.run_prompt import PromptVersion
-from tracer.services.clickhouse.query_builders.eval_metrics import PASS_FAIL
-from tracer.services.clickhouse.v2.query_builders import why_compare
+from tracer.services.trajectdb.query_builders import why_compare
+from tracer.services.trajectdb.query_builders.why_events import PASS_FAIL
 from tracer.services.topics import measures
 from tracer.services.topics.change_dimensions import PROMPT_TEMPLATE, PROMPT_VERSION_ID
 from tracer.services.why import compare, explain, topic_series

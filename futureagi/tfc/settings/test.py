@@ -2,7 +2,6 @@
 import os
 import sys
 import tempfile
-import traceback
 from pathlib import Path
 
 _project_root = Path(__file__).parent.parent.parent
@@ -23,8 +22,9 @@ os.environ.setdefault("EE_LICENSE_KEY", "test-license-key")
 os.environ.setdefault("REDIS_URL", "redis://localhost:16379/0")
 os.environ.setdefault("REDIS_LOCK_URL", "redis://localhost:16379/2")
 
-# Under pytest-xdist only: each worker gets its own ClickHouse database and
-# Redis db. Must run before the settings below read the environment.
+# Under pytest-xdist only: each worker gets its own Redis db and, where the run
+# provides them, TrajectDB server. Must run before the settings below read the
+# environment.
 from .xdist_isolation import isolate_xdist_worker  # noqa: E402
 
 isolate_xdist_worker()
@@ -43,17 +43,9 @@ TESTING = True
 DEBUG = False
 MCP_RATE_LIMIT_ALLOW_LOCAL_FALLBACK = True
 
-# EE usage endpoint contract fixtures create APICallLog rows directly in the
-# test database. ClickHouse selector behavior has dedicated tests; endpoint
-# contract tests should exercise the deterministic ORM fallback they seed.
-EVAL_USAGE_CLICKHOUSE_ENABLED = os.environ.get(
-    "EVAL_USAGE_CLICKHOUSE_ENABLED",
-    "false",
-).lower() in ("true", "1", "t", "yes", "y")
-
 # Test database configuration
-# Use different ports than dev (5432/9000) to avoid collisions
-# Dev: PG=5432, CH=9000 | Test: PG=15432, CH=19000
+# Another port than dev (5432) to avoid collisions. TRAJECTDB comes from
+# settings.py: its default URL is the port docker-compose.test.yml publishes.
 DATABASES = {
     "default": {
         "ENGINE": "django.db.backends.postgresql",
@@ -76,36 +68,6 @@ DATABASES["default_direct"] = {
     **DATABASES["default"],
     "TEST": {"MIRROR": "default"},
 }
-
-CLICKHOUSE = {
-    "CH_HOST": os.environ.get("CH_HOST", "localhost"),
-    "CH_PORT": os.environ.get("CH_PORT", "19000"),
-    "CH_USERNAME": os.environ.get("CH_USERNAME", "default"),
-    "CH_PASSWORD": os.environ.get("CH_PASSWORD", ""),
-    "CH_DATABASE": os.environ.get("CH_DATABASE", "test_tfc"),
-    "CH_ENABLED": os.environ.get("CH_ENABLED", "true").lower() in ("true", "1", "yes"),
-}
-
-# CHSpanReader / CH25 v2 service uses clickhouse-connect over HTTP. The TCP
-# port lives in `CLICKHOUSE['CH_PORT']` (19000) but the HTTP listener is on
-# 18123 in the test compose. Without this dict `get_v2_config()` would fall
-# back to the hardcoded HTTP default 8123 and hit the dev CH 24.10 instead.
-CLICKHOUSE_V2 = {
-    "CH25_HOST": os.environ.get("CH25_HOST", "localhost"),
-    "CH25_HTTP_PORT": int(os.environ.get("CH25_HTTP_PORT", "18123")),
-    "CH25_TCP_PORT": int(os.environ.get("CH25_TCP_PORT", "19000")),
-    "CH25_USER": os.environ.get("CH25_USER", "default"),
-    "CH25_PASSWORD": os.environ.get("CH25_PASSWORD", ""),
-    "CH25_DATABASE": os.environ.get("CH25_DATABASE", "test_tfc"),
-    "QUERY_TYPES_V2_PRIMARY": os.environ.get(
-        "CH25_QUERY_TYPES_V2_PRIMARY", "dashboard"
-    ),
-    "QUERY_TYPES_V2_ONLY": os.environ.get("CH25_QUERY_TYPES_V2_ONLY", ""),
-    "QUERY_TYPES_SHADOW": os.environ.get("CH25_QUERY_TYPES_SHADOW", ""),
-    "QUERY_TYPES_DISABLED": os.environ.get("CH25_QUERY_TYPES_DISABLED", ""),
-}
-
-CH25_EVAL_LOGGER_TABLE = os.environ.get("CH25_EVAL_LOGGER_TABLE", "tracer_eval_logger")
 
 # Test cache configuration
 CACHES = {
@@ -282,38 +244,5 @@ HARNESS_ALK_OBSERVE_LAUNCH_ENABLED = os.getenv(
 HARNESS_ALK_OBSERVE_REQUEST_SHAPE_ENABLED = os.getenv(
     "HARNESS_ALK_OBSERVE_REQUEST_SHAPE_ENABLED", ""
 ).lower() in ("1", "true", "yes")
-
-# Exercise the post-backfill reader in unit/API tests. Production defaults to
-# the bounded legacy reader until operators explicitly pass the readiness gate.
-
-
-def ensure_clickhouse_test_database():
-    """Ensure the ClickHouse test database exists"""
-    try:
-        from clickhouse_driver import Client
-
-        # Connect to ClickHouse without specifying a database
-        client = Client(
-            host=CLICKHOUSE["CH_HOST"],
-            port=int(CLICKHOUSE["CH_PORT"] or "9000"),
-            user=CLICKHOUSE["CH_USERNAME"],
-            password=CLICKHOUSE["CH_PASSWORD"],
-        )
-
-        # Create the test database if it doesn't exist
-        database_name = CLICKHOUSE["CH_DATABASE"]
-        client.execute(f"CREATE DATABASE IF NOT EXISTS {database_name}")
-
-        print(f"✅ ClickHouse test database '{database_name}' is ready")
-
-    except Exception as e:
-        print(f"⚠️  Warning: Could not setup ClickHouse test database: {e}")
-        traceback.print_exc()
-        print("   Tests that require ClickHouse may fail")
-
-
-# Only try to create the database if we're actually testing (not during collectstatic, etc.)
-if os.environ.get("TESTING") == "true" and os.getenv("FI_OWNED_SESSION_TESTS") != "1":
-    ensure_clickhouse_test_database()
 
 print("🧪 Test settings loaded successfully")

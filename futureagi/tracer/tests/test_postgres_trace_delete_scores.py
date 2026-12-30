@@ -18,11 +18,9 @@ from tracer.models.observation_span import ObservationSpan
 from tracer.models.project import Project
 from tracer.models.project_version import ProjectVersion
 from tracer.models.trace import Trace
-from tracer.models.trace_session import TraceSession
 from tracer.services.derived_metrics.pg_response_hooks import (
     cooperative_pg_response_writer,
 )
-from tracer.services.trace_delete import SOURCE_OBSERVE_UI, delete_traces
 from tracer.views.project_version import _soft_delete_project_version_tree
 from tracer.views.trace import _soft_delete_trace_tree
 
@@ -276,62 +274,6 @@ def test_project_version_delete_retires_trace_and_span_scores():
     assert Score.all_objects.get(id=span_score.id).deleted is True
 
 
-@override_settings(FI_SESSIONS_PG_REVISIONS_ENABLED=True)
-def test_pg_revisions_enabled_bumps_revision_for_delete_traces_and_version_delete(
-    monkeypatch,
-):
-    from tracer.services.clickhouse.v2 import collector_tombstones
-
-    monkeypatch.setattr(collector_tombstones, "clickhouse_reads_enabled", lambda: False)
-
-    org, ws, user, project = _make_org_project("Rev")
-    label = _make_label(name="rev-label", org=org, ws=ws, project=project)
-    trace1 = Trace.no_workspace_objects.create(project=project, name="rev-trace-1")
-    score1 = _make_score(
-        org=org,
-        ws=ws,
-        user=user,
-        label=label,
-        tracer_project_id=project.id,
-        trace_id=trace1.id,
-    )
-
-    deleted, failed = delete_traces(
-        project, [str(trace1.id)], actor=user, source=SOURCE_OBSERVE_UI
-    )
-
-    assert deleted == [str(trace1.id)]
-    assert failed == []
-    assert Score.all_objects.get(id=score1.id).deleted is True
-    rev1 = MetricPgResponseRevision.objects.get(project_id=project.pk).revision
-    assert rev1 >= 1
-
-    version = ProjectVersion.no_workspace_objects.create(
-        project=project,
-        name="rev-v1",
-        version="v1",
-    )
-    trace2 = Trace.no_workspace_objects.create(
-        project=project,
-        project_version=version,
-        name="rev-trace-2",
-    )
-    score2 = _make_score(
-        org=org,
-        ws=ws,
-        user=user,
-        label=label,
-        tracer_project_id=project.id,
-        trace_id=trace2.id,
-    )
-
-    _soft_delete_project_version_tree([version])
-
-    assert Score.all_objects.get(id=score2.id).deleted is True
-    rev2 = MetricPgResponseRevision.objects.get(project_id=project.pk).revision
-    assert rev2 > rev1
-
-
 _GATE = "pg_advisory_xact_lock"
 
 
@@ -345,70 +287,6 @@ def _assert_gate_before_project(queries) -> None:
         statements, f'FROM "{Project._meta.db_table}"', "FOR NO KEY UPDATE"
     )
     assert _first(statements, _GATE) < project_lock
-
-
-@override_settings(FI_SESSIONS_PG_REVISIONS_ENABLED=True)
-@pytest.mark.parametrize("route", ["view", "delete_traces", "version"])
-def test_a_trace_delete_asks_clickhouse_then_takes_the_writer_then_the_project(
-    monkeypatch, auth_client, organization, workspace, user, route
-):
-    """The writer is one gate for all score writes: no ClickHouse read is
-    waited for inside it, and no row is locked before it."""
-    from tracer.services import analysis_retention
-    from tracer.services.clickhouse.v2 import collector_tombstones
-    from tracer.views import project_version as project_version_views
-
-    monkeypatch.setattr(collector_tombstones, "clickhouse_reads_enabled", lambda: False)
-    project = Project.objects.create(
-        name=f"Order {route}",
-        organization=organization,
-        workspace=workspace,
-        user=user,
-        model_type="Numeric",
-        trace_type="observe",
-    )
-    version = ProjectVersion.no_workspace_objects.create(
-        project=project, name="order-v1", version="v1"
-    )
-    session = TraceSession.no_workspace_objects.create(project=project, name="order")
-    trace = Trace.no_workspace_objects.create(
-        project=project, project_version=version, session=session, name="order-trace"
-    )
-    label = _make_label(
-        name="order-label", org=organization, ws=workspace, project=project
-    )
-    score = _make_score(
-        org=organization,
-        ws=workspace,
-        user=user,
-        label=label,
-        tracer_project_id=project.id,
-        trace_id=trace.id,
-    )
-    inside_the_gate = []
-
-    def read_aliases(session_ids):
-        asked_after = queries.captured_queries
-        inside_the_gate.append(any(_GATE in q["sql"] for q in asked_after))
-        return {str(value): str(value) for value in session_ids}
-
-    monkeypatch.setattr(analysis_retention, "read_session_aliases", read_aliases)
-    monkeypatch.setattr(project_version_views, "read_session_aliases", read_aliases)
-
-    with CaptureQueriesContext(connection) as queries:
-        if route == "view":
-            response = auth_client.delete(f"/tracer/trace/{trace.id}/")
-            assert response.status_code in (200, 204), response.content
-        elif route == "delete_traces":
-            delete_traces(
-                project, [str(trace.id)], actor=user, source=SOURCE_OBSERVE_UI
-            )
-        else:
-            _soft_delete_project_version_tree([version])
-
-    assert inside_the_gate == [False]
-    _assert_gate_before_project(queries)
-    assert Score.all_objects.get(id=score.id).deleted is True
 
 
 @override_settings(FI_SESSIONS_PG_REVISIONS_ENABLED=True)

@@ -151,9 +151,9 @@ def _read(
     read in ``ms``. ``since``: when the first of them started, as stored. One
     not found from then on is looked for in every day before it is taken to have
     no span left, for that is never asked again; not so with ``sure`` False."""
-    from tracer.services.clickhouse.read_budget import ReadDeadline
-    from tracer.services.clickhouse.v2 import get_reader
+    from tracer.services.read_deadlines import ReadDeadline
     from tracer.services.topics.store import canonical_unit_id
+    from tracer.services.trajectdb.span_reader import get_reader
 
     deadline = ReadDeadline.start(ms)
     with get_reader() as reader:

@@ -17,7 +17,7 @@ from django.db.models import Count, Q
 
 from model_hub.models.annotation_queues import AnnotationQueue, QueueItem
 from model_hub.models.choices import QueueItemSourceType, QueueItemStatus
-from tracer.services.clickhouse.list_cursor import (
+from tracer.services.read_deadlines.list_cursor import (
     ListCursorError,
     decode_list_cursor,
     encode_list_cursor,

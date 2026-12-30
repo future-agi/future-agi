@@ -32,7 +32,7 @@ test('OBS-E2E-077: custom date picker refuses dates after today and applies a va
       'type today for both Start Date and End Date, click Done, and verify the applied Custom range',
     ],
     backendChecks: [
-      'both seeded traces have all their spans in ClickHouse spans (FINAL)',
+      'both seeded traces have all their spans in TrajectDB spans',
       'no trace-list request is sent while future dates are refused',
       'applying the valid today-to-today custom range sends POST /tracer/trace/list_traces_of_session/ with the exact half-open today window, updates the URL primaryTraceDateFilter to Custom, and lists only the today trace (excluding yesterday)',
     ],

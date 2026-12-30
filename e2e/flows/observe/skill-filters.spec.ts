@@ -192,7 +192,7 @@ test('OBS-E2E-069: F2 correlate the skill and agent within one load', { tag:['@f
   timed('obs-069.setup');
   const t = s.emit('python', [s.agent('agent-a',[s.refund],false),s.agent('agent-b',[s.tone],false)])!;
   timed('obs-069.emit');
-  const rows = () => probe.ch<{ project_id:string; agent_name:string; skill_id:string }>(`
+  const rows = () => probe.tdb<{ project_id:string; agent_name:string; skill_id:string }>(`
     SELECT project_id, argMax(if(attrs_string['gen_ai.agent.name'] != '',
              attrs_string['gen_ai.agent.name'], attrs_string['fi.context.name']), _version) AS agent_name,
            argMax(attrs_string['fi.skill.id'], _version) AS skill_id
@@ -225,7 +225,7 @@ test('OBS-E2E-070: reconcile scoped spans and skill-version cohorts', { tag:['@f
   timed('obs-070.emit');
   const [project] = await probe.pg<{id:string}>('SELECT id FROM tracer_project WHERE name=$1',[s.project]);
   const params = {p:project.id,t,v:s.refund.version.id};
-  const read = () => probe.ch<{id:string;name:string}>("SELECT id,name FROM spans FINAL WHERE project_id={p:UUID} AND trace_id={t:String} AND has(JSONExtract(attributes_extra,'fi.skills.version_ids','Array(String)'),{v:String}) ORDER BY id",params);
+  const read = () => probe.tdb<{id:string;name:string}>("SELECT id,name FROM spans FINAL WHERE project_id={p:UUID} AND trace_id={t:String} AND has(JSONExtract(attributes_extra,'fi.skills.version_ids','Array(String)'),{v:String}) ORDER BY id",params);
   await expect.poll(async () => (await read()).map(r=>r.name),POLL.SPAN_VISIBLE).toContain('prepare answer');
   timed('obs-070.spans-visible');
   const filter = [item('in_scope',s.refund.version.id)];

@@ -2,10 +2,14 @@
 
 import json
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
 
 import pytest
 
-from tracer.tests.test_skill_files_read_sanitizer import PATHS, _stored
+from tracer.services.trajectdb.writers.adapter import SPAN_FIELDS, span_row
+from tracer.tests.test_skill_files_read_sanitizer import PATHS
+from tracer.utils.otel import _convert_single_span
 from tracer.utils.skill_files_read import (
     _MAX_ESCAPED_LENGTH,
     _MAX_UNESCAPES,
@@ -110,9 +114,36 @@ def _assert_clean(value):
     assert '"files_read"' not in encoded
 
 
+def _stored(attributes):
+    """The converted span and its ``spans`` row for ``attributes`` as sent."""
+    span = {
+        "span_id": "01" * 8,
+        "trace_id": "02" * 16,
+        "name": "skill.load",
+        "scope": {"name": "futureagi.skills"},
+        "project_name": "test",
+        "project_type": "observe",
+        "start_time": 1792024600000000000,
+        "end_time": 1792024600000000000,
+        "status": "UNSET",
+        "attributes": attributes,
+    }
+    org = "11111111-1111-4111-8111-111111111111"
+    project = SimpleNamespace(
+        id="44444444-4444-4444-8444-444444444444", trace_type="observe"
+    )
+    with patch("tracer.utils.otel.calculate_cost_from_tokens", return_value=0):
+        converted = _convert_single_span(
+            span, {("test", org, "observe"): project}, {}, org
+        )
+    row = converted["observation_span"]
+    fields = {**dict.fromkeys(SPAN_FIELDS), **row, "project_id": project.id}
+    return row, span_row(fields, ingested_at_ns=1)
+
+
 def test_nested_maps_in_arrays_in_maps_are_removed_from_all_storage_forms():
     attributes = _nested_holder_attributes()
-    row, ch = _stored(attributes)
+    row, stored_row = _stored(attributes)
 
     for stored in (row["span_attributes"], row["eval_attributes"]):
         _assert_clean(stored)
@@ -121,11 +152,12 @@ def test_nested_maps_in_arrays_in_maps_are_removed_from_all_storage_forms():
         assert stored[DROPPED_COUNT_KEY] == MAX_COUNT
 
     _assert_clean(row["resource_attributes"])
-    _assert_clean(ch.attributes_extra)
-    assert json.loads(ch.attributes_extra)[ORDINAL_KEY] == list(range(MAX_ENTRIES))
+    _assert_clean(stored_row)
+    overflow = json.loads(stored_row["attributes_extra"])
+    assert overflow[ORDINAL_KEY] == list(range(MAX_ENTRIES))
     # Integer attributes are stored in the number map as floats.
-    assert ch.attrs_number[UNMANAGED_COUNT_KEY] == float(MAX_COUNT)
-    assert ch.attrs_number[DROPPED_COUNT_KEY] == float(MAX_COUNT)
+    assert stored_row["attrs_number"][UNMANAGED_COUNT_KEY] == float(MAX_COUNT)
+    assert stored_row["attrs_number"][DROPPED_COUNT_KEY] == float(MAX_COUNT)
 
 
 def test_trace_ingestion_converts_the_same_nested_shapes_without_file_text():
@@ -478,7 +510,7 @@ def test_nested_names_are_removed_from_resource_and_event_attributes():
 
 
 def test_the_exact_shape_reaches_no_stored_form():
-    row, ch = _stored(
+    row, stored_row = _stored(
         {
             "fi.skill": {"fi.skill.files_read.path": PRIVATE_PATH, "load": "kept"},
             "eval_attributes": {
@@ -490,7 +522,7 @@ def test_the_exact_shape_reaches_no_stored_form():
     )
     _assert_clean(row["span_attributes"])
     _assert_clean(row["eval_attributes"])
-    _assert_clean(ch.attributes_extra)
+    _assert_clean(stored_row)
 
 
 def test_ordinary_keys_outside_the_namespace_are_kept_as_sent():

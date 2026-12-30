@@ -639,24 +639,14 @@ def test_cleared_value_on_a_required_key_is_a_missing_attribute(
 CUSTOMER_MAPPING_VALUE = {"source": "span_attribute", "column_id": "output.value"}
 
 
-def test_customer_mapping_shape_fails_before_the_heavy_span_scan(
-    trace, eval_template, mocker
-):
-    mocker.patch(
-        "tracer.services.clickhouse.v2.eval_loader._read_source",
-        return_value="clickhouse",
-    )
+def test_customer_mapping_shape_fails_before_the_heavy_span_scan(trace, eval_template):
     with pytest.raises(ValueError, match="must be an attribute path string"):
         resolve_trace_mapping_lean_first(
             {"generated_value": CUSTOMER_MAPPING_VALUE}, trace, eval_template.id
         )
 
 
-def test_object_mapping_value_fails_lean_first_trace_path(trace, eval_template, mocker):
-    mocker.patch(
-        "tracer.services.clickhouse.v2.eval_loader._read_source",
-        return_value="clickhouse",
-    )
+def test_object_mapping_value_fails_lean_first_trace_path(trace, eval_template):
     with pytest.raises(ValueError, match="must be an attribute path string"):
         resolve_trace_mapping_lean_first(
             {"prompt": {"path": "spans.0.input"}}, trace, eval_template.id
@@ -664,12 +654,8 @@ def test_object_mapping_value_fails_lean_first_trace_path(trace, eval_template, 
 
 
 def test_object_mapping_value_fails_lean_first_session_path(
-    trace_session, eval_template, mocker
+    trace_session, eval_template
 ):
-    mocker.patch(
-        "tracer.services.clickhouse.v2.eval_loader._read_source",
-        return_value="clickhouse",
-    )
     with pytest.raises(ValueError, match="must be an attribute path string"):
         resolve_session_mapping_lean_first(
             {"prompt": {"path": "traces.0.spans.0.input"}},

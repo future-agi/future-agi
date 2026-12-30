@@ -117,19 +117,18 @@ FLOOR_PREFIXES = (
 FLOOR_FILES = (
     "futureagi/pytest.ini",
     "futureagi/pyproject.toml",
-    "deploy/update/clickhouse-sources.json",
+    "deploy/update/raw-sql-sources.json",
 )
 # The deterministic risk scan reads only the pull request's changed files, no
-# model: the floor, destructive Django operations and ClickHouse statements in
+# model: the floor, destructive Django operations and TrajectDB statements in
 # a migration, any change to a manifest's dependency tables, and any change to
 # a lockfile or a requirements*.txt.
 DJANGO_MIGRATION = re.compile(r"(^|/)migrations/(?!__init__\.py$)[^/]+\.py$")
 DJANGO_RISK = re.compile(r"\b(RemoveField|DeleteModel|RenameField|RenameModel|RunSQL|RunPython)\b")
-CLICKHOUSE_MIGRATION = re.compile(
-    r"^futureagi/tracer/services/clickhouse/(?:v2/)?(?:schema|oss_cdc_migrations)/[^/]+\.sql$"
-)
-CLICKHOUSE_RISK = re.compile(
-    r"\b(DROP|RENAME|TRUNCATE)\b|\bALTER\s+TABLE\b[^;]*?\b(DELETE|UPDATE)\b",
+TRAJECTDB_MIGRATION = re.compile(r"^futureagi/tracer/services/trajectdb/schema/[^/]+\.sql$")
+# PURGE TRACE erases a trace's spans and scores for good, in every project.
+TRAJECTDB_RISK = re.compile(
+    r"\b(DROP|RENAME|TRUNCATE|PURGE)\b|\bALTER\s+TABLE\b[^;]*?\b(DELETE|UPDATE)\b",
     re.IGNORECASE | re.DOTALL,
 )
 SQL_COMMENT = re.compile(r"--[^\n]*")
@@ -368,7 +367,7 @@ def is_lockfile(path: str) -> bool:
 
 
 def is_migration(path: str) -> bool:
-    return bool(CLICKHOUSE_MIGRATION.match(path) or DJANGO_MIGRATION.search(path))
+    return bool(TRAJECTDB_MIGRATION.match(path) or DJANGO_MIGRATION.search(path))
 
 
 def risk_scan(files: list, read) -> list:
@@ -408,10 +407,10 @@ def risk_scan(files: list, read) -> list:
             if text is None:
                 hits.append(f"{path} could not be read")
                 continue
-            if CLICKHOUSE_MIGRATION.match(path):
+            if TRAJECTDB_MIGRATION.match(path):
                 found = {
                     (m.group(1) or f"ALTER TABLE ... {m.group(2)}").upper()
-                    for m in CLICKHOUSE_RISK.finditer(SQL_COMMENT.sub("", text))
+                    for m in TRAJECTDB_RISK.finditer(SQL_COMMENT.sub("", text))
                 }
             else:
                 found = set(DJANGO_RISK.findall(text))

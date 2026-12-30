@@ -189,7 +189,7 @@ from simulate.utils.verdicts import (
     is_sealed_verdict,
     stored_eval_revision,
 )
-from tracer.services.clickhouse.client import CHError
+from tracer.services.trajectdb import TrajectDbError
 
 if TYPE_CHECKING:
     from simulate.services.harness_versioning.locked_versions import (
@@ -747,7 +747,7 @@ def check_run_status(
     if finished and traced:
         try:
             usage = _read_usage(run)
-        except (CHError, TimeoutError):
+        except (TrajectDbError, TimeoutError):
             logger.warning("agent_fix_span_read_failed", run=str(run.id), exc_info=True)
             unreadable = True
     latencies = _reply_latencies(calls) if finished else {}
@@ -1117,7 +1117,7 @@ def source_run_usage(source_run: HostedHarnessJob) -> dict[str, CallUsage]:
     frozen as untraced would never check what it could have."""
     try:
         return _read_usage(source_run)
-    except (CHError, TimeoutError) as exc:
+    except (TrajectDbError, TimeoutError) as exc:
         logger.warning(
             "agent_fix_source_span_read_failed", run=str(source_run.id), exc_info=True
         )

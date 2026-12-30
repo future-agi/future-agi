@@ -35,7 +35,7 @@ from tracer.models.trace import Trace
 from tracer.services.eval_tasks.config_hash import resolved_config_hash
 from tracer.services.eval_tasks.entries import soft_delete_live
 from tracer.services.eval_tasks.recovery import recover_stranded_tasks
-from tracer.tests._ch_seed import delete_ch_spans_for_project, seed_ch_spans
+from tracer.tests._tdb_seed import delete_spans_for_project, seed_spans
 
 _REAL_START = workflow_client.start_eval_task_workflow_sync
 
@@ -77,7 +77,7 @@ def seed_case(
         )
         span.refresh_from_db()
         spans[label] = span
-    seed_ch_spans(spans.values(), version_from_created_at=True)
+    seed_spans(spans.values(), arrived_when_created=True)
     cases = {}
     for name in names:
         cfg = CustomEvalConfig.objects.create(
@@ -309,7 +309,7 @@ async def test_conversion_recovery_excludes_pre_activation_arrivals(
                         pass
     finally:
         await env.shutdown()
-        await sync_to_async(delete_ch_spans_for_project)(project.id)
+        await sync_to_async(delete_spans_for_project)(project.id)
         await sync_to_async(close_old_connections)()
 
 
@@ -456,5 +456,5 @@ async def test_pre_deploy_rows_recover_from_their_last_acceptance(
                         pass
     finally:
         await env.shutdown()
-        await sync_to_async(delete_ch_spans_for_project)(project.id)
+        await sync_to_async(delete_spans_for_project)(project.id)
         await sync_to_async(close_old_connections)()

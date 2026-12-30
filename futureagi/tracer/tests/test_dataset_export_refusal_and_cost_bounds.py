@@ -11,7 +11,7 @@ from temporalio.exceptions import ApplicationError
 from model_hub.models.choices import StatusType
 from model_hub.models.develop_dataset import Dataset
 from tracer.services import dataset_export_scope as export_scope
-from tracer.services.clickhouse.v2.span_reader import ConflictingSpanOwnerError
+from tracer.services.trajectdb.span_reader import ConflictingSpanOwnerError
 from tracer.utils import otel
 from tracer.views import dataset as dataset_views
 

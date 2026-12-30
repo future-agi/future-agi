@@ -132,7 +132,7 @@ class TestCallImportProvenance:
                 side_effect=AssertionError("the review must not read Observe"),
             ),
             patch(
-                "tracer.services.clickhouse.v2.get_reader",
+                "tracer.services.trajectdb.span_reader.get_reader",
                 side_effect=AssertionError("the review must not read Observe"),
             ),
         ):

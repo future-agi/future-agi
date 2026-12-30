@@ -16,7 +16,7 @@ from simulate.models.agent_definition import AgentDefinition
 from simulate.models.run_test import RunTest
 from simulate.models.scenarios import Scenarios
 from simulate.models.test_execution import CallExecution, TestExecution
-from tracer.services.clickhouse.list_cursor import ListCursor
+from tracer.services.read_deadlines.list_cursor import ListCursor
 
 
 def _created_at_filter(operator: str, value) -> dict:

@@ -295,7 +295,7 @@ Rufe jedes Modell über denselben Endpunkt auf und prüfe dabei jede Anfrage.
   <img alt="Integrationen: Agenten-Frameworks (LangChain, LangGraph, LlamaIndex, CrewAI, OpenAI Agents SDK, Claude Agent SDK, Google ADK, PydanticAI, DSPy, Haystack, Mastra, Vercel AI SDK, smolagents, AutoGen, Instructor, LiteLLM), Modellanbieter (OpenAI, Anthropic, Gemini, Bedrock, Azure OpenAI, Mistral, Groq, OpenRouter, Ollama, vLLM, Hugging Face, xAI, DeepSeek, Together, Fireworks, Cohere), Sprache und Datenabruf (LiveKit, Pipecat, ElevenLabs, Qdrant, Milvus, MongoDB, Redis, pgvector) sowie Standards und Tools (OpenTelemetry, MCP, Agent2Agent, n8n, Guardrails AI, Elasticsearch, watsonx)." src="../../.github/assets/readme/integrations-light.png" width="100%">
 </picture>
 
-Future AGI nutzt offene Schnittstellen, sodass du dein Framework und deine Modelle beibehalten kannst: OpenTelemetry für Traces, eine OpenAI-kompatible API für das Gateway und SQL mit Postgres und ClickHouse für die Speicherung.
+Future AGI nutzt offene Schnittstellen, sodass du dein Framework und deine Modelle beibehalten kannst: OpenTelemetry für Traces, eine OpenAI-kompatible API für das Gateway und SQL mit Postgres und TrajectDB für die Speicherung.
 
 | Integration | Sprachen | Anbindung |
 |---|---|---|
@@ -334,7 +334,7 @@ Ebenfalls unterstützt: Pinecone, Weaviate, Chroma, LanceDB, Agno, Strands, Sema
 | | **Standalone** (Standard) | **Distributed** | **Kubernetes** |
 |---|---|---|---|
 | Installation | `./bin/install` | `./bin/install --distributed` | [Helm-Chart](../../deploy/helm/futureagi) |
-| Komponenten | Ein App-Container, Postgres, ClickHouse | Ein Container pro Dienst, PeerDB, Kafka | Distributed-Installation auf Kubernetes ab 1.27 |
+| Komponenten | Ein App-Container, Postgres, TrajectDB | Ein Container pro Dienst, Kafka | Distributed-Installation auf Kubernetes ab 1.27 |
 | Ressourcen | 2 vCPUs, 4 GB | Mindestens 4 vCPUs, 12–16 GB | Zum Ausprobieren etwa 4 CPUs und 8 GiB |
 
 **Wähle die Variante, bevor du Daten hinzufügst:** Es gibt keinen unterstützten Weg, die Daten einer Standalone-Installation später zu Distributed oder Helm zu migrieren ([Wechsel zwischen Varianten](../../INSTALLATION.md#switching-between-standalone-and-distributed)). Nimmt eine Installation an automatischen Updates teil, schließe den [sicheren Übergang zum manuellen Betrieb](../../deploy/update/README.md#safe-handoff-to-manual-operations) ab, bevor du die Installation stoppst oder deinstallierst.

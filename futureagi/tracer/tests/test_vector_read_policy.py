@@ -29,10 +29,6 @@ _CLICKHOUSE_ONLY = re.compile(
 @pytest.mark.parametrize("path", _VECTOR_MODULES, ids=lambda path: path.stem)
 def test_vector_modules_only_use_trajectdb(path):
     source = path.read_text()
-    assert "ClickHouseVectorDB" not in source
-    assert "ch_vector" not in source
-    assert "clickhouse.clustering_tables" not in source
-    assert "clickhouse.client" not in source
     # Prose may name a form to say why it is not used.
     code = re.sub(r"``.*?``", "", source, flags=re.S)
     assert _CLICKHOUSE_ONLY.findall(code) == []

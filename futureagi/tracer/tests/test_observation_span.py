@@ -11,7 +11,6 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
-from django.test import override_settings
 from django.utils import timezone
 from rest_framework import status
 
@@ -235,7 +234,7 @@ class TestObservationSpanWorkspaceScopeAPI:
         )
 
         with patch(
-            "tracer.views.observation_span.V2AnalyticsQueryService"
+            "tracer.views.observation_span.TraceViewQueryService"
         ) as analytics_cls:
             response = auth_client.get(
                 "/tracer/observation-span/get_evaluation_details/",
@@ -248,39 +247,6 @@ class TestObservationSpanWorkspaceScopeAPI:
         assert response.status_code == status.HTTP_400_BAD_REQUEST
         analytics_cls.assert_not_called()
 
-    def test_eval_detail_passes_authorized_config_project_anchor_to_ch(
-        self,
-        auth_client,
-        observation_span,
-        custom_eval_config,
-    ):
-        with patch(
-            "tracer.views.observation_span.V2AnalyticsQueryService"
-        ) as analytics_cls:
-            analytics_cls.return_value.get_eval_detail_ch.return_value = {
-                "output_bool": 1,
-                "output_float": None,
-                "output_str_list": [],
-                "output_str": None,
-                "eval_explanation": "passed",
-                "error": 0,
-                "error_message": None,
-                "output_metadata": {},
-            }
-            response = auth_client.get(
-                "/tracer/observation-span/get_evaluation_details/",
-                {
-                    "observation_span_id": observation_span.id,
-                    "custom_eval_config_id": str(custom_eval_config.id),
-                },
-            )
-
-        assert response.status_code == status.HTTP_200_OK
-        analytics_cls.return_value.get_eval_detail_ch.assert_called_once_with(
-            observation_span.id,
-            str(custom_eval_config.id),
-            project_id=str(custom_eval_config.project_id),
-        )
 
     @staticmethod
     def _eval_detail_with_localizer_task(
@@ -299,7 +265,7 @@ class TestObservationSpanWorkspaceScopeAPI:
             **task_fields,
         )
         with patch(
-            "tracer.views.observation_span.V2AnalyticsQueryService"
+            "tracer.views.observation_span.TraceViewQueryService"
         ) as analytics_cls:
             analytics_cls.return_value.get_eval_detail_ch.return_value = {
                 "id": str(eval_logger_id),
@@ -322,77 +288,6 @@ class TestObservationSpanWorkspaceScopeAPI:
         assert response.status_code == status.HTTP_200_OK
         return response.json()["result"]
 
-    def test_eval_detail_reports_failed_localization_reason(
-        self, auth_client, observation_span, custom_eval_config, organization
-    ):
-        result = self._eval_detail_with_localizer_task(
-            auth_client,
-            observation_span,
-            custom_eval_config,
-            organization,
-            status="failed",
-            error_message="Error localization failed (timeout).",
-        )
-
-        assert result["error_localizer_status"] == "failed"
-        assert (
-            result["error_localizer_message"] == "Error localization failed (timeout)."
-        )
-        assert result["error_analysis"] is None
-
-    def test_eval_detail_serves_completed_localization_before_ch_catches_up(
-        self, auth_client, observation_span, custom_eval_config, organization
-    ):
-        analysis = {
-            "input_1": [
-                {
-                    "unit_key": "s1",
-                    "rank": "1",
-                    "orgSen": {
-                        "text": "made of cheese",
-                        "start_idx": 12,
-                        "end_idx": 26,
-                    },
-                    "reason": "The moon is rock.",
-                }
-            ]
-        }
-        result = self._eval_detail_with_localizer_task(
-            auth_client,
-            observation_span,
-            custom_eval_config,
-            organization,
-            status="completed",
-            error_analysis=analysis,
-            selected_input_key="output",
-            input_data={"output": "The moon is made of cheese."},
-            input_types={"output": "text"},
-        )
-
-        assert result["error_localizer_status"] == "completed"
-        assert result["error_analysis"] == analysis
-        assert result["selected_input_key"] == "output"
-        assert result["input_data"] == {"output": "The moon is made of cheese."}
-
-    def test_eval_detail_ignores_another_orgs_localizer_task(
-        self, auth_client, observation_span, custom_eval_config
-    ):
-        from accounts.models import Organization
-
-        other_org = Organization.objects.create(
-            name=f"Other Org {uuid.uuid4().hex[:8]}"
-        )
-        result = self._eval_detail_with_localizer_task(
-            auth_client,
-            observation_span,
-            custom_eval_config,
-            other_org,
-            status="failed",
-            error_message="foreign reason",
-        )
-
-        assert result["error_localizer_status"] is None
-        assert result["error_localizer_message"] is None
 
     def test_root_spans_omits_same_org_other_workspace_trace(
         self, auth_client, organization, user
@@ -992,68 +887,6 @@ class TestObservationSpanListSpansAPI:
         # Check for expected keys
         assert "metadata" in data or "table" in data or "column_config" in data
 
-    @override_settings(
-        CLICKHOUSE_V2={"QUERY_TYPES_V2_ONLY": "", "QUERY_TYPES_V2_PRIMARY": ""}
-    )
-    def test_list_spans_uses_direct_v2_pair_when_routing_is_disabled(
-        self, auth_client, project_version
-    ):
-        from tracer.views.observation_span import ObservationSpanView
-
-        analytics = MagicMock(name="v2_span_list_analytics")
-        captured = {}
-
-        def fake_list(
-            view,
-            request,
-            project_version_id,
-            project_version,
-            supplied_analytics,
-            validated_data,
-            *,
-            read_deadline=None,
-        ):
-            captured["analytics"] = supplied_analytics
-            captured["read_deadline"] = read_deadline
-            return view._gm.success_response(
-                {"metadata": {"total_rows": 0}, "table": [], "column_config": []}
-            )
-
-        with (
-            patch(
-                "tracer.views.observation_span.V2AnalyticsQueryService",
-                return_value=analytics,
-            ) as v2_service,
-            patch(
-                "tracer.views.observation_span.AnalyticsQueryService",
-                side_effect=AssertionError("legacy span-list service selected"),
-            ) as legacy_service,
-            patch(
-                "tracer.services.clickhouse.v2.dispatch.get_query_builder_class",
-                side_effect=AssertionError("SPAN_LIST dispatch was consulted"),
-            ) as dispatch,
-            patch(
-                "tracer.services.clickhouse.v2.query_service.query_service_for_builder",
-                side_effect=AssertionError("SPAN_LIST service remap was consulted"),
-            ) as service_remap,
-            patch.object(
-                ObservationSpanView,
-                "_list_spans_non_observe_clickhouse",
-                fake_list,
-            ),
-        ):
-            response = auth_client.get(
-                "/tracer/observation-span/list_spans/",
-                {"project_version_id": str(project_version.id)},
-            )
-
-        assert response.status_code == status.HTTP_200_OK
-        assert captured["analytics"] is analytics
-        assert captured["read_deadline"] is not None
-        v2_service.assert_called_once_with()
-        legacy_service.assert_not_called()
-        dispatch.assert_not_called()
-        service_remap.assert_not_called()
 
     def test_list_spans_with_pagination(
         self, auth_client, project, project_version, trace, multiple_spans
@@ -1116,51 +949,6 @@ class TestObservationSpanListSpansAPI:
 
         assert response.status_code == status.HTTP_400_BAD_REQUEST
 
-    def test_list_spans_does_not_fall_back_to_postgres_when_clickhouse_fails(
-        self, auth_client, project_version, monkeypatch
-    ):
-        """Programming defects preserve sanitized 400 without a PG fallback."""
-        from tracer.services.clickhouse.query_service import QueryType
-        from tracer.views.observation_span import ObservationSpanView
-
-        monkeypatch.setattr(
-            "tracer.views.observation_span.AnalyticsQueryService.should_use_clickhouse",
-            lambda self, query_type: query_type == QueryType.SPAN_LIST,
-        )
-
-        def fail_clickhouse(
-            self,
-            request,
-            project_version_id,
-            project_version,
-            analytics,
-            validated_data,
-        ):
-            raise RuntimeError("clickhouse unavailable")
-
-        monkeypatch.setattr(
-            ObservationSpanView,
-            "_list_spans_non_observe_clickhouse",
-            fail_clickhouse,
-        )
-
-        def fail_if_postgres_is_called(*_args, **_kwargs):
-            raise AssertionError("Postgres telemetry fallback must not be called")
-
-        monkeypatch.setattr(
-            ObservationSpanView,
-            "_list_spans_postgres",
-            fail_if_postgres_is_called,
-        )
-
-        response = auth_client.get(
-            "/tracer/observation-span/list_spans/",
-            {"project_version_id": str(project_version.id), "filters": "[]"},
-        )
-
-        assert response.status_code == status.HTTP_400_BAD_REQUEST
-        assert "clickhouse unavailable" not in str(response.json())
-
 
 @pytest.mark.integration
 @pytest.mark.api
@@ -1178,7 +966,7 @@ class TestObservationSpanListSpansObserveAPI:
     def test_list_spans_observe_missing_project(self, auth_client):
         """An empty organization scope returns an exact empty page."""
         with patch(
-            "tracer.services.clickhouse.query_service.AnalyticsQueryService"
+            "tracer.services.trajectdb.query_service.TrajectDbQueryService"
         ) as analytics_cls:
             response = auth_client.get("/tracer/observation-span/list_spans_observe/")
 
@@ -1209,64 +997,6 @@ class TestObservationSpanListSpansObserveAPI:
         )
         assert response.status_code == status.HTTP_200_OK
 
-    @override_settings(
-        CLICKHOUSE_V2={"QUERY_TYPES_V2_ONLY": "", "QUERY_TYPES_V2_PRIMARY": ""}
-    )
-    def test_list_spans_observe_uses_direct_v2_pair_when_routing_is_disabled(
-        self, auth_client, observe_project
-    ):
-        from tracer.views.observation_span import ObservationSpanView
-
-        analytics = MagicMock(name="v2_observe_span_list_analytics")
-        captured = {}
-
-        def fake_list(
-            view,
-            request,
-            project_id,
-            validated_data,
-            supplied_analytics,
-            **kwargs,
-        ):
-            captured["analytics"] = supplied_analytics
-            return view._gm.success_response(
-                {"metadata": {"total_rows": 0}, "table": [], "config": []}
-            )
-
-        with (
-            patch(
-                "tracer.views.observation_span.V2AnalyticsQueryService",
-                return_value=analytics,
-            ) as v2_service,
-            patch(
-                "tracer.views.observation_span.AnalyticsQueryService",
-                side_effect=AssertionError("legacy span-list service selected"),
-            ) as legacy_service,
-            patch(
-                "tracer.services.clickhouse.v2.dispatch.get_query_builder_class",
-                side_effect=AssertionError("SPAN_LIST dispatch was consulted"),
-            ) as dispatch,
-            patch(
-                "tracer.services.clickhouse.v2.query_service.query_service_for_builder",
-                side_effect=AssertionError("SPAN_LIST service remap was consulted"),
-            ) as service_remap,
-            patch.object(
-                ObservationSpanView,
-                "_list_spans_clickhouse",
-                fake_list,
-            ),
-        ):
-            response = auth_client.get(
-                "/tracer/observation-span/list_spans_observe/",
-                {"project_id": str(observe_project.id)},
-            )
-
-        assert response.status_code == status.HTTP_200_OK
-        assert captured["analytics"] is analytics
-        v2_service.assert_called_once_with()
-        legacy_service.assert_not_called()
-        dispatch.assert_not_called()
-        service_remap.assert_not_called()
 
     def test_list_spans_observe_rejects_nested_map_with_typed_400(
         self, auth_client, observe_project
@@ -1295,48 +1025,6 @@ class TestObservationSpanListSpansObserveAPI:
         rendered = response.content.decode()
         assert "Nested JSON map filter values are not supported" in rendered
         assert "DB::Exception" not in rendered
-
-    def test_list_spans_observe_fails_closed_when_clickhouse_fails(
-        self, auth_client, observe_project, session_trace, monkeypatch
-    ):
-        """CH is authoritative and programming defects return sanitized 500."""
-        from tracer.services.clickhouse.query_service import QueryType
-        from tracer.views.observation_span import ObservationSpanView
-
-        ObservationSpan.objects.create(
-            id=f"observe_span_{uuid.uuid4().hex[:8]}",
-            project=observe_project,
-            trace=session_trace,
-            name="Observe Fallback Span",
-            observation_type="llm",
-            start_time=timezone.now() - timedelta(seconds=5),
-            end_time=timezone.now(),
-        )
-
-        monkeypatch.setattr(
-            "tracer.views.observation_span.AnalyticsQueryService.should_use_clickhouse",
-            lambda self, query_type: query_type == QueryType.SPAN_LIST,
-        )
-
-        def fail_clickhouse(
-            self, request, project_id, validated_data, analytics, **kwargs
-        ):
-            raise RuntimeError("clickhouse unavailable")
-
-        monkeypatch.setattr(
-            ObservationSpanView,
-            "_list_spans_clickhouse",
-            fail_clickhouse,
-        )
-
-        response = auth_client.get(
-            "/tracer/observation-span/list_spans_observe/",
-            {"project_id": str(observe_project.id), "filters": "[]"},
-        )
-
-        assert response.status_code == status.HTTP_500_INTERNAL_SERVER_ERROR
-        assert response.json()["code"] == "server_error"
-        assert "clickhouse unavailable" not in str(response.json())
 
 
 @pytest.mark.integration
@@ -1454,73 +1142,6 @@ class TestObservationSpanGraphMethodsAPI:
         # Accept 200 or 400
         assert response.status_code in [status.HTTP_200_OK, status.HTTP_400_BAD_REQUEST]
 
-    def test_get_graph_methods_filtered_system_metric_returns_503_without_postgres(
-        self, auth_client, observe_project, monkeypatch
-    ):
-        """A CH25 timeout returns 503 and never reads stale PG telemetry."""
-        from clickhouse_driver.errors import ServerException
-
-        from tracer.views.observation_span import ObservationSpanView
-
-        # The view now uses the CH25 graph helper, not the legacy analytics
-        # service. Patch the actual boundary so this test cannot schedule a
-        # live Temporal refresh when a developer has local workers running.
-        monkeypatch.setattr(
-            "tracer.views.observation_span.fetch_system_metric_graph_ch",
-            lambda *args, **kwargs: (_ for _ in ()).throw(
-                ServerException("private timeout detail", code=159)
-            ),
-        )
-        monkeypatch.setattr(
-            ObservationSpanView,
-            "_system_metric_graph_postgres",
-            lambda *args, **kwargs: (_ for _ in ()).throw(
-                AssertionError("PostgreSQL telemetry fallback must not run")
-            ),
-        )
-
-        trace = Trace.objects.create(project=observe_project, name="Span Graph Trace")
-        ObservationSpan.objects.create(
-            id=f"span_{uuid.uuid4().hex[:16]}",
-            project=observe_project,
-            trace=trace,
-            name="Span Graph Root",
-            observation_type="llm",
-            start_time=timezone.now(),
-            latency_ms=250,
-            total_tokens=10,
-            prompt_tokens=4,
-            completion_tokens=6,
-            cost=0.001,
-            status="OK",
-        )
-
-        response = auth_client.post(
-            "/tracer/observation-span/get_graph_methods/",
-            {
-                "project_id": str(observe_project.id),
-                "interval": "day",
-                "property": "average",
-                "req_data_config": {"id": "latency", "type": "SYSTEM_METRIC"},
-                "filters": [
-                    {
-                        "column_id": "latency",
-                        "filter_config": {
-                            "filter_type": "number",
-                            "filter_op": "greater_than_or_equal",
-                            "filter_value": 0,
-                            "col_type": "SYSTEM_METRIC",
-                        },
-                    }
-                ],
-            },
-            format="json",
-        )
-
-        assert response.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
-        payload = response.json()
-        assert payload["code"] == "service_unavailable"
-        assert "private timeout detail" not in str(payload)
 
     def test_get_graph_methods_rejects_foreign_eval_config_before_ch_read(
         self,

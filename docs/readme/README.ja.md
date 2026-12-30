@@ -295,7 +295,7 @@ await provider.shutdown(); // スクリプトの終了前にトレースを送�
   <img alt="連携先：エージェントフレームワーク（LangChain、LangGraph、LlamaIndex、CrewAI、OpenAI Agents SDK、Claude Agent SDK、Google ADK、PydanticAI、DSPy、Haystack、Mastra、Vercel AI SDK、smolagents、AutoGen、Instructor、LiteLLM）、モデルプロバイダー（OpenAI、Anthropic、Gemini、Bedrock、Azure OpenAI、Mistral、Groq、OpenRouter、Ollama、vLLM、Hugging Face、xAI、DeepSeek、Together、Fireworks、Cohere）、音声と検索（LiveKit、Pipecat、ElevenLabs、Qdrant、Milvus、MongoDB、Redis、pgvector）、標準規格とツール（OpenTelemetry、MCP、Agent2Agent、n8n、Guardrails AI、Elasticsearch、watsonx）。" src="../../.github/assets/readme/integrations-light.png" width="100%">
 </picture>
 
-Future AGI はオープンなインターフェースを使うので、既存のフレームワークやモデルをそのまま利用できます。トレースには OpenTelemetry、ゲートウェイには OpenAI 互換 API、ストレージには Postgres と ClickHouse 上の SQL を使います。
+Future AGI はオープンなインターフェースを使うので、既存のフレームワークやモデルをそのまま利用できます。トレースには OpenTelemetry、ゲートウェイには OpenAI 互換 API、ストレージには Postgres と TrajectDB 上の SQL を使います。
 
 | 連携先 | 言語 | 接続方法 |
 |---|---|---|
@@ -334,7 +334,7 @@ Future AGI はオープンなインターフェースを使うので、既存の
 | | <b>スタンドアロン構成</b>（デフォルト） | <b>分散構成</b> | <b>Kubernetes</b> |
 |---|---|---|---|
 | インストール | `./bin/install` | `./bin/install --distributed` | [Helm チャート](../../deploy/helm/futureagi) |
-| 稼働するサービス | アプリコンテナ 1 個、Postgres、ClickHouse | サービスごとにコンテナ 1 個、PeerDB、Kafka | Kubernetes 1.27 以降で動く分散構成 |
+| 稼働するサービス | アプリコンテナ 1 個、Postgres、TrajectDB | サービスごとにコンテナ 1 個、Kafka | Kubernetes 1.27 以降で動く分散構成 |
 | リソース | 2 vCPU、4 GB | 4 vCPU 以上、12～16 GB | 試用には約 4 CPU、8 GiB |
 
 <b>データを追加する前に構成を選んでください。</b> スタンドアロン構成のデータを後から分散構成や Helm に移行する方法はサポートされていません（[構成の切り替え](../../INSTALLATION.md#switching-between-standalone-and-distributed)）。自動更新に登録した環境を停止またはアンインストールする場合は、先に[手動運用への安全な引き継ぎ](../../deploy/update/README.md#safe-handoff-to-manual-operations)を完了してください。

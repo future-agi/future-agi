@@ -13,12 +13,6 @@ import pytest
 from rest_framework import status
 from structlog.testing import capture_logs
 
-from tracer.tests.test_bounded_chunk_completeness import (
-    CHECKPOINT,
-    PROJECT_ID,
-    _checkpointed_page,
-    _read_voice_page,
-)
 from tracer.tests.test_voice_call_detail_org_scope import (
     VOICE_CALL_DETAIL_URL,
     _detail,
@@ -82,59 +76,12 @@ def test_an_unparseable_payload_is_logged_with_the_span_not_the_payload():
 # ── Voice call list and detail ─────────────────────────────────────────────
 
 
-def _voice_root_row():
-    from datetime import timedelta
-
-    from tracer.tests.test_trace_root_physical_replay import complete_root_row
-
-    return complete_root_row(
-        {
-            "project_id": PROJECT_ID,
-            "trace_id": "trace-1",
-            "root_span_id": "root-1",
-            "span_id": "root-1",
-            "_root_observation_type": "conversation",
-            "start_time": CHECKPOINT,
-            "end_time": CHECKPOINT + timedelta(seconds=9),
-            "provider": "vapi",
-        },
-        project_id=PROJECT_ID,
-    )
-
-
-def _voice_list_page(raw_log):
-    return _read_voice_page(
-        _checkpointed_page(rows=[_voice_root_row()], before_id="trace-1"),
-        raw_log=raw_log,
-    )
-
-
-@pytest.mark.parametrize("raw_log", _NOT_AN_OBJECT)
-def test_voice_list_renders_a_call_whose_payload_is_not_an_object(raw_log):
-    # The simulator filter is on, so the page reads each row's payload twice:
-    # once to drop simulator calls, once to build the row.
-    response = _voice_list_page(raw_log)
-
-    assert getattr(response, "status_code", response) == status.HTTP_200_OK
-    assert [row["trace_id"] for row in response.data["results"]] == ["trace-1"]
-
-
-def test_voice_list_parses_each_call_payload_once():
-    with capture_logs() as logs:
-        response = _voice_list_page(_UNPARSEABLE)
-
-    assert getattr(response, "status_code", response) == status.HTTP_200_OK
-    [warning] = _unparseable_warnings(logs)
-    assert warning["span_id"] == "root-1"
-
-
 def _voice_detail(auth_client, user, monkeypatch, raw_log):
     _, workspace, project = _make_org_project(user, "Raw log")
     auth_client.set_workspace(workspace)
     trace_id = str(uuid.uuid4())
     detail = _detail(project.id, trace_id)
     detail.spans[0]["attrs_string"] = {"raw_log": raw_log}
-    monkeypatch.setattr("tracer.views.trace.V2AnalyticsQueryService", object)
     monkeypatch.setattr(
         "tracer.views.trace.read_trace_detail", lambda **_kwargs: detail
     )

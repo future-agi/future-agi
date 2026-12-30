@@ -88,7 +88,7 @@ STACKS = {
     ),
 }
 # Per-service keys hashed from compose files: changes to other services
-# (backend, worker, clickhouse, mocks, frontend) or to runtime-only Postgres
+# (backend, worker, trajectdb, mocks, frontend) or to runtime-only Postgres
 # flags (command, ports, healthcheck) do not change what `manage.py migrate`
 # writes, while image/environment/mounts on the migrate and Postgres services
 # always bust the key.

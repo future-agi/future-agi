@@ -22,7 +22,7 @@ test('EVAL-E2E-003: typed executed evaluations retain exact native results and r
       'execute malformed and semantic-invalid inputs and require visible errors without scored matches'],
     backendChecks: [
       'the task and exact source/config pairs belong to the actor scope and finish successfully',
-      'every typed result, explanation and mock usage reaches latest ClickHouse with its exact Postgres identity',
+      'every typed result, explanation and mock usage reaches TrajectDB with its exact Postgres identity',
       'native discovery, detail, filtered rows and numeric graph equal the independent outcome matrix',
       'invalid judge output is visibly errored and cannot masquerade as a successful typed result',
     ],

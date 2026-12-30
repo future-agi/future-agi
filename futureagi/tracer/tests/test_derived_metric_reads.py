@@ -13,7 +13,7 @@ from tracer.models.derived_metric import DerivedMetric, DerivedMetricVersion
 from tracer.services.derived_metrics import reads
 from tracer.services.derived_metrics.errors import MetricInputError
 from tracer.services.derived_metrics.service import MetricUnavailableError
-from tracer.tests.test_derived_metric_api import (  # noqa: F401
+from tracer.tests.derived_metric_api_support import (  # noqa: F401
     ROOT,
     body,
     run_body,

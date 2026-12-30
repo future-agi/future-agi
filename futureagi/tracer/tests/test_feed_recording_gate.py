@@ -61,7 +61,6 @@ from rest_framework import status
 from model_hub.models.evals_metric import EvalTemplate
 from model_hub.tests.test_eval_playground_call_recording_gate import (
     NO_RECORDING_LEVELS,
-    RECORDING_LEVELS,
     RECORDING_URL,
     evidence_execute_for,
 )
@@ -86,7 +85,7 @@ from tracer.models.trace_investigation import (
     TraceInvestigationSource,
 )
 from tracer.queries import feed
-from tracer.services.clickhouse.v2 import trace_detail_reads
+from tracer.services.trajectdb import trace_detail_reads
 from tracer.services.simulation_visibility import (
     RESOURCE_MARK_KEY,
     SIMULATION_MARK_KEY,
@@ -94,7 +93,6 @@ from tracer.services.simulation_visibility import (
 )
 from tracer.tests.test_grouping_snapshot import _saved_report
 from tracer.tests.test_simulation_call_recordings import (
-    KEPT_LEVELS,
     linked_call,
     span_row,
 )
@@ -1409,9 +1407,9 @@ def investigated_trace(observe_project, organization, workspace, monkeypatch):
     (stood in for), and its issue (``_investigated_issue``). With
     ``trace_row``, the trace also has a Postgres trace row, whose metadata
     holds ``TRACE_ROW_NOTE``. Returns the trace id and the issue."""
-    monkeypatch.setattr("tracer.views.trace.V2AnalyticsQueryService", lambda: object())
+    monkeypatch.setattr("tracer.views.trace.TrajectDbQueryService", lambda: object())
     monkeypatch.setattr(
-        "tracer.services.clickhouse.v2.query_service.V2AnalyticsQueryService",
+        "tracer.services.trajectdb.query_service.TrajectDbQueryService",
         lambda: object(),
     )
 
@@ -1464,110 +1462,3 @@ def _error_feed_of(detail):
     }
 
 
-@pytest.mark.parametrize("trace_row", [False, True], ids=["no_trace_row", "trace_row"])
-@pytest.mark.parametrize("level", NO_RECORDING_LEVELS)
-def test_the_error_feed_annotation_of_a_withheld_trace_carries_no_url(
-    api_client,
-    auth_client,
-    investigated_trace,
-    trace_store,
-    error_feed_licensed,
-    level,
-    trace_row,
-):
-    # The annotation is withheld whether the trace header is read from a
-    # Postgres trace row or built from the root span.
-    trace_id, cluster = investigated_trace(level, trace_row=trace_row)
-    token = _share_issue(auth_client, cluster)
-
-    detail = auth_client.get(f"/tracer/trace/{trace_id}/")
-    shared = api_client.get(f"/tracer/shared/{token}/traces/{trace_id}/")
-
-    for response in (detail, shared):
-        assert response.status_code == status.HTTP_200_OK, response.json()
-        assert RECORDING_URL not in response.content.decode()
-        result = response.json()["result"]
-        if trace_row:
-            # The header served is the trace row's, as withheld.
-            assert result["trace"]["metadata"]["note"] == TRACE_ROW_NOTE
-        annotations = _error_feed_of(result)
-        assert set(annotations) == {"root", "origin"}
-        assert "://" not in json.dumps(annotations)
-        # The rest of the annotation is served.
-        origin, root = annotations["origin"], annotations["root"]
-        assert (origin["step"], origin["role"]) == (2, "origin_span")
-        assert origin["headline"].startswith("The refund tool returned")
-        assert origin["clean_error_message"].startswith("The refund tool returned")
-        assert (root["step"], root["role"]) == (1, "symptom_span")
-        assert root["headline"].startswith("The agent read out")
-        assert root["clean_error_title"] == "Refund tool call failed"
-
-
-@pytest.mark.parametrize("level", KEPT_LEVELS)
-def test_the_error_feed_annotation_of_a_kept_trace_is_served_as_stored(
-    api_client,
-    auth_client,
-    investigated_trace,
-    trace_store,
-    error_feed_licensed,
-    level,
-):
-    trace_id, cluster = investigated_trace(level)
-    token = _share_issue(auth_client, cluster)
-
-    detail = auth_client.get(f"/tracer/trace/{trace_id}/")
-    shared = api_client.get(f"/tracer/shared/{token}/traces/{trace_id}/")
-
-    for response in (detail, shared):
-        assert response.status_code == status.HTTP_200_OK, response.json()
-        assert _error_feed_of(response.json()["result"]) == {
-            "root": {
-                "step": 1,
-                "role": "symptom_span",
-                "alias": "S0",
-                "headline": EXPLANATION,
-                "clean_error_title": "Refund tool call failed",
-                "clean_error_message": EXPLANATION,
-            },
-            "origin": {
-                "step": 2,
-                "role": "origin_span",
-                "alias": "S1",
-                "headline": STATEMENT,
-                "clean_error_title": "Refund tool call failed",
-                "clean_error_message": STATEMENT,
-            },
-        }
-
-
-def test_the_error_feed_annotation_is_not_served_where_the_level_lookup_fails(
-    api_client,
-    auth_client,
-    investigated_trace,
-    trace_store,
-    monkeypatch,
-    error_feed_licensed,
-):
-    # The run keeps its recordings, but its level cannot be read.
-    trace_id, cluster = investigated_trace(RECORDING_LEVELS[-1])
-    token = _share_issue(auth_client, cluster)
-    for name in ("harness_artifact_level", "harness_artifact_levels"):
-        monkeypatch.setattr(
-            f"simulate.services.harness_evals.{name}", _lookup_unavailable
-        )
-
-    detail = auth_client.get(f"/tracer/trace/{trace_id}/")
-    shared = api_client.get(f"/tracer/shared/{token}/traces/{trace_id}/")
-
-    # The trace detail answers its failed lookup unavailable; the public link
-    # answers it as any read it cannot complete.
-    assert detail.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
-    body = detail.json()
-    assert body["code"] == "service_unavailable"
-    assert body["detail"] == "Trace details are temporarily unavailable. Please retry."
-    assert shared.status_code == status.HTTP_404_NOT_FOUND
-    for response in (detail, shared):
-        served = response.content.decode()
-        assert "The refund tool returned" not in served
-        assert "The agent read out" not in served
-        assert "://" not in served

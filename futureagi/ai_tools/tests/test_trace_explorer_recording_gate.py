@@ -29,7 +29,7 @@ from tracer.services.simulation_visibility import (
     SIMULATION_ORIGIN_VALUE,
     SIMULATION_RUN_ID_KEY,
 )
-from tracer.tests._ch_seed import _get_ch_client, seed_ch_spans
+from tracer.tests._tdb_seed import seed_spans
 from tracer.tests.test_simulation_call_recordings import (
     _trace_reader,
     assert_no_recording,
@@ -106,7 +106,7 @@ def test_fetch_full_span_withholds_when_unserved_stored_row_carries_resource_mar
     """An org with no simulation calls still checks trace evidence across stored rows."""
     trace = make_trace(tool_context)
     span = _clean_span(trace)
-    monkeypatch.setattr("tracer.services.clickhouse.v2.get_reader", _reader_for([span]))
+    monkeypatch.setattr("tracer.services.trajectdb.span_reader.get_reader", _reader_for([span]))
     marked_resource = {
         RESOURCE_MARK_KEY: SIMULATION_ORIGIN_VALUE,
         SIMULATION_RUN_ID_KEY: str(uuid.uuid4()),
@@ -139,7 +139,7 @@ def test_fetch_full_span_withholds_when_pg_trace_row_metadata_links_not_served_c
     trace.metadata = {SIMULATION_MARK_KEY: str(call.id)}
     trace.save(update_fields=["metadata"])
     span = _clean_span(trace)
-    monkeypatch.setattr("tracer.services.clickhouse.v2.get_reader", _reader_for([span]))
+    monkeypatch.setattr("tracer.services.trajectdb.span_reader.get_reader", _reader_for([span]))
     monkeypatch.setattr(
         simulation_recordings,
         "evidence_execute",
@@ -174,7 +174,7 @@ def test_fetch_full_span_withholds_when_pg_only_sibling_span_carries_mark(
         },
     )
     span = _clean_span(trace)
-    monkeypatch.setattr("tracer.services.clickhouse.v2.get_reader", _reader_for([span]))
+    monkeypatch.setattr("tracer.services.trajectdb.span_reader.get_reader", _reader_for([span]))
     monkeypatch.setattr(
         simulation_recordings,
         "evidence_execute",
@@ -196,7 +196,7 @@ def test_fetch_full_span_serves_recordings_for_kept_trace(
     kept_call = linked_call(organization, workspace, "full")
     trace = make_trace(tool_context)
     span = _clean_span(trace)
-    monkeypatch.setattr("tracer.services.clickhouse.v2.get_reader", _reader_for([span]))
+    monkeypatch.setattr("tracer.services.trajectdb.span_reader.get_reader", _reader_for([span]))
     monkeypatch.setattr(
         simulation_recordings,
         "evidence_execute",
@@ -258,7 +258,7 @@ def test_fetch_full_span_scans_pg_spans_under_the_lookup_timeout(
     under its own statement timeout."""
     trace = make_trace(tool_context)
     span = _clean_span(trace)
-    monkeypatch.setattr("tracer.services.clickhouse.v2.get_reader", _reader_for([span]))
+    monkeypatch.setattr("tracer.services.trajectdb.span_reader.get_reader", _reader_for([span]))
     monkeypatch.setattr(
         simulation_recordings,
         "evidence_execute",
@@ -289,7 +289,7 @@ def test_fetch_full_span_fails_closed_when_pg_span_scan_times_out(
     """A Postgres sibling-span scan that times out serves no span."""
     trace = make_trace(tool_context)
     span = _clean_span(trace)
-    monkeypatch.setattr("tracer.services.clickhouse.v2.get_reader", _reader_for([span]))
+    monkeypatch.setattr("tracer.services.trajectdb.span_reader.get_reader", _reader_for([span]))
     monkeypatch.setattr(
         simulation_recordings,
         "evidence_execute",
@@ -315,7 +315,7 @@ def test_fetch_full_span_fails_closed_when_evidence_fails_without_org_calls(
     """Evidence failure fails closed even when the organization has no simulation calls."""
     trace = make_trace(tool_context)
     span = _clean_span(trace)
-    monkeypatch.setattr("tracer.services.clickhouse.v2.get_reader", _reader_for([span]))
+    monkeypatch.setattr("tracer.services.trajectdb.span_reader.get_reader", _reader_for([span]))
 
     def failing(sql, params, settings, timeout_ms):
         raise simulation_recordings.TraceEvidenceUnavailable("evidence unavailable")
@@ -354,7 +354,7 @@ def test_fetch_full_span_fails_closed_when_pg_sibling_rows_exceed_cap(
         )
     span = _clean_span(trace)
     monkeypatch.setattr(trace_explorer, "_EXPLORER_PG_SPAN_CAP", 1)
-    monkeypatch.setattr("tracer.services.clickhouse.v2.get_reader", _reader_for([span]))
+    monkeypatch.setattr("tracer.services.trajectdb.span_reader.get_reader", _reader_for([span]))
     monkeypatch.setattr(
         simulation_recordings,
         "evidence_execute",
@@ -382,7 +382,7 @@ def test_list_trace_spans_withholds_urls_for_not_served_trace_and_serves_kept_tr
     kept_span = _clean_span(kept_trace, name=f"Play {RECORDING_URL} kept label")
 
     monkeypatch.setattr(
-        "tracer.services.clickhouse.v2.get_reader",
+        "tracer.services.trajectdb.span_reader.get_reader",
         _reader_for([withheld_span, kept_span]),
     )
     marked_resource = {
@@ -417,7 +417,7 @@ def test_list_trace_spans_fails_closed_when_evidence_fails(tool_context, monkeyp
     """list_trace_spans returns a fixed error when trace evidence cannot be verified."""
     trace = make_trace(tool_context)
     span = _clean_span(trace, name=f"Play {RECORDING_URL} kept label")
-    monkeypatch.setattr("tracer.services.clickhouse.v2.get_reader", _reader_for([span]))
+    monkeypatch.setattr("tracer.services.trajectdb.span_reader.get_reader", _reader_for([span]))
 
     def failing(sql, params, settings, timeout_ms):
         raise simulation_recordings.TraceEvidenceUnavailable("evidence unavailable")
@@ -430,8 +430,8 @@ def test_list_trace_spans_fails_closed_when_evidence_fails(tool_context, monkeyp
     assert RECORDING_URL not in result.content
 
 
-def test_explorer_gates_live_clickhouse_unserved_span_version(tool_context):
-    """End-to-end live ClickHouse test with an earlier marked span version and clean latest row."""
+def test_explorer_gates_live_unserved_span_version(tool_context):
+    """End-to-end live test with an earlier marked span version and clean latest row."""
     trace = make_trace(tool_context)
     span_id = f"exp-live-{uuid.uuid4().hex[:12]}"
     trace_id = str(trace.id)
@@ -459,20 +459,13 @@ def test_explorer_gates_live_clickhouse_unserved_span_version(tool_context):
         "created_at": now,
     }
 
-    with _get_ch_client() as client:
-        client.command("SYSTEM STOP MERGES spans")
-    try:
-        seed_ch_spans([earlier_marked], version_from_created_at=True)
-        seed_ch_spans([latest_clean], version_from_created_at=True)
-
-        with workspace_context(
-            tool_context.workspace, organization=tool_context.organization
-        ):
-            served = _fetch_full_span(span_id)
-        list_res = _run_explorer("list_trace_spans", trace_id, tool_context)
-    finally:
-        with _get_ch_client() as client:
-            client.command("SYSTEM START MERGES spans")
+    seed_spans([earlier_marked], arrived_when_created=True)
+    seed_spans([latest_clean], arrived_when_created=True)
+    with workspace_context(
+        tool_context.workspace, organization=tool_context.organization
+    ):
+        served = _fetch_full_span(span_id)
+    list_res = _run_explorer("list_trace_spans", trace_id, tool_context)
 
     assert served is not None
     assert_no_recording(served)

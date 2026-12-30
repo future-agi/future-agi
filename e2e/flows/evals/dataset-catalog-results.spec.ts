@@ -2,7 +2,7 @@ import { type Request, type Response } from '@playwright/test';
 import { isDeepStrictEqual } from 'node:util';
 import { test, expect } from '../../lib/mock-model-fixtures';
 import { uploadFixture } from '../../lib/upload';
-import { POLL } from '../../lib/state-probe';
+import { mirroredTime, POLL } from '../../lib/state-probe';
 import { E2E } from '../../lib/env';
 import { flowAnnotation } from '../../lib/flow-meta';
 
@@ -24,13 +24,13 @@ const DASHBOARDS = '/tracer/dashboard/';
 const UI_READY = 60_000;
 const IMPORT_POLL = { timeout: POLL.ASYNC_JOB.timeout, intervals: [500, 1000] };
 const EVAL_POLL = { timeout: POLL.EVAL_RESULT.timeout, intervals: [1000, 1500] };
-const CDC_POLL = { timeout: POLL.CDC_VISIBLE.timeout, intervals: [1000, 2000] };
+const MIRROR_POLL = { timeout: POLL.MIRROR_VISIBLE.timeout, intervals: [1000, 2000] };
 
 // EXPECTATION-ONLY fallibility anchors. Never interpolate these into a prompt,
 // uploaded input, selected UI filter, or API setup body.
 const EXPECTED_QUANTITY_MAPPING: 'region' | 'quantity' = 'quantity'; // EVAL004_NEG_BINDING
 const EXPECTED_R7_API_NUMBER = 0.7; // EVAL004_NEG_TERMINAL_RESULT
-const EXPECTED_R3_CH_VALUE = '0.3'; // EVAL004_NEG_CDC_CELL
+const EXPECTED_R3_MIRROR_VALUE = '0.3'; // EVAL004_NEG_CDC_CELL
 const EXPECTED_NUMBER_ROWS: Alias[] = ['R7', 'R3']; // EVAL004_NEG_FILTER_BOUNDARY
 const EXPECTED_SUM = 1.2;
 type Alias = 'R2' | 'R7' | 'R3';
@@ -93,18 +93,18 @@ test('EVAL-E2E-004: executed dataset evaluations retain typed cells, exact filte
     userGoal: 'Evaluate new dataset rows and use their actual results in dataset filters and a saved dashboard widget',
     steps: ['upload the synthetic CSV and attach two local mock-backed evaluations through the dataset UI',
       'use native Run All once and read both completed evaluations and their result/reason cells',
-      'verify exact typed Postgres and latest ClickHouse cell identities with unchanged inputs',
+      'verify exact typed Postgres and latest TrajectDB cell identities with unchanged inputs',
       'select discovered choice, numeric boundary and intersection filters and read exact rows',
       'save and reopen a numeric Sum widget scoped to this dataset'],
     backendChecks: [
       'the imported input matrix and two save-only evaluation bindings retain exact tenant, model, version and column mappings',
       'both native Run All requests complete and the public table contains exactly six correct result and six reason cells',
-      'latest ClickHouse cells equal exact Postgres identities and independently expected typed values without changing imported inputs',
+      'latest TrajectDB cells equal exact Postgres identities and independently expected typed values without changing imported inputs',
       'native choice, numeric and intersection filters return exact row identities and the saved/reopened widget retains its scoped sum',
     ],
   }),
 }, async ({ page, actor, probe, mockModel }, testInfo) => {
-  test.setTimeout(630_000); // ASYNC60 + EVAL90 + CDC180 + 4*UI60 + setup/headroom60.
+  test.setTimeout(630_000); // ASYNC60 + EVAL90 + MIRROR60 + 4*UI60 + setup/headroom180.
   page.setDefaultTimeout(UI_READY);
   const ui = expect.configure({ timeout: UI_READY });
   const suffix = `${testInfo.workerIndex}-${Date.now().toString(36)}`;
@@ -125,7 +125,7 @@ test('EVAL-E2E-004: executed dataset evaluations retain typed cells, exact filte
   let datasetId = '';
   let inputCells: Cell[] = [];
   let finalPG: Cell[] = [];
-  let finalCH: Cell[] = [];
+  let finalMirror: Cell[] = [];
   let columns: Column[] = [];
   const requests = new Map<Request, number>();
   page.on('request', outgoing => requests.set(outgoing, Date.now()));
@@ -155,7 +155,7 @@ test('EVAL-E2E-004: executed dataset evaluations retain typed cells, exact filte
   };
   const readColumns = () => probe.pg<Column>(`SELECT id,dataset_id,name,data_type,source,source_id,status,metadata,deleted
     FROM model_hub_column WHERE dataset_id=$1 ORDER BY id::text`, [datasetId]);
-  // Cell/BaseModel + oss_cdc_source: retain microseconds, NULL and all payload fields.
+  // Cell/BaseModel + pg_model_hub_cell: retain microseconds, NULL and all payload fields.
   const cellFields = `id,dataset_id,column_id,row_id,value,value_infos,feedback_info,status,column_metadata,
     prompt_tokens,completion_tokens,response_time,deleted`;
   const readPG = () => probe.pg<Cell>(`SELECT ${cellFields},
@@ -163,22 +163,25 @@ test('EVAL-E2E-004: executed dataset evaluations retain typed cells, exact filte
     to_char(updated_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS updated_at,
     to_char(deleted_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS deleted_at
     FROM model_hub_cell WHERE dataset_id=$1 ORDER BY id::text`, [datasetId]);
-  const readCH = async () => {
-    const rows = await probe.ch<Omit<Cell, 'value_infos' | 'feedback_info' | 'column_metadata'> & {
-      value_infos: string | null; feedback_info: string | null; column_metadata: string | null; cdc_deleted: number }>(
-      `SELECT ${cellFields},toUInt8(_peerdb_is_deleted) AS cdc_deleted,
-      formatDateTime(created_at,'%Y-%m-%dT%H:%i:%S.%fZ','UTC') AS created_at,
-      formatDateTime(updated_at,'%Y-%m-%dT%H:%i:%S.%fZ','UTC') AS updated_at,
-      formatDateTime(deleted_at,'%Y-%m-%dT%H:%i:%S.%fZ','UTC') AS deleted_at
-      FROM model_hub_cell FINAL WHERE dataset_id={d:UUID} ORDER BY toString(id)`, { d: datasetId });
-    await attach('cell-cdc-raw-observation', rows);
-    return rows.map(({ cdc_deleted, value_infos, feedback_info, column_metadata, ...row }) => {
-      // Only the CDC system flag is projected as UInt8; never coerce nullable
-      // product fields (including the native Bool deleted column).
-      expect(cdc_deleted).toBe(0);
+  const readMirror = async () => {
+    const rows = await probe.tdb<Omit<Cell, 'value_infos' | 'feedback_info' | 'column_metadata'
+      | 'prompt_tokens' | 'completion_tokens' | 'created_at' | 'updated_at' | 'deleted_at'> & {
+      value_infos: string | null; feedback_info: string | null; column_metadata: string | null;
+      prompt_tokens: string | null; completion_tokens: string | null;
+      created_at: string; updated_at: string; deleted_at: string | null }>(
+      `SELECT ${cellFields},created_at,updated_at,deleted_at
+      FROM pg_model_hub_cell FINAL WHERE dataset_id={d:String} ORDER BY id`, { d: datasetId });
+    await attach('cell-mirror-raw-observation', rows);
+    const integer = (value: string | null) => value === null ? null : Number(value);
+    return rows.map(({ value_infos, feedback_info, column_metadata, ...row }) => {
+      // Never coerce nullable product fields (including the native Bool deleted
+      // column): only the 64-bit integers, which JSON carries as text.
       expect(typeof row.deleted).toBe('boolean');
       // One JSONField transport layer only; result value_infos remains a string.
-      return { ...row, value_infos: value_infos === null ? null : JSON.parse(value_infos),
+      return { ...row, prompt_tokens: integer(row.prompt_tokens), completion_tokens: integer(row.completion_tokens),
+        created_at: mirroredTime(row.created_at), updated_at: mirroredTime(row.updated_at),
+        deleted_at: mirroredTime(row.deleted_at),
+        value_infos: value_infos === null ? null : JSON.parse(value_infos),
         feedback_info: feedback_info === null ? null : JSON.parse(feedback_info),
         column_metadata: column_metadata === null ? null : JSON.parse(column_metadata) } as Cell;
     });
@@ -467,23 +470,27 @@ test('EVAL-E2E-004: executed dataset evaluations retain typed cells, exact filte
     }
   });
 
-  await test.step('backend check 3: nullable native CDC and independent cell matrix', async () => {
-    const schema = await probe.ch<{ name: string; type: string }>(
+  await test.step('backend check 3: nullable mirrored columns and independent cell matrix', async () => {
+    const schema = await probe.tdb<{ name: string; type: string }>(
       'SELECT name,type FROM system.columns WHERE database={db:String} AND table={table:String} ORDER BY name',
-      { db: E2E.chDatabase, table: 'model_hub_cell' });
+      { db: E2E.tdbDatabase, table: 'pg_model_hub_cell' });
     await attach('native-cell-schema', schema);
     const types = Object.fromEntries(schema.map(c => [c.name, c.type]));
-    expect(types).toMatchObject({ id: 'UUID', dataset_id: 'Nullable(UUID)', column_id: 'UUID', row_id: 'UUID',
-      value: 'Nullable(String)', value_infos: 'Nullable(String)', feedback_info: 'Nullable(String)',
-      column_metadata: 'Nullable(String)', prompt_tokens: 'Nullable(Int32)', completion_tokens: 'Nullable(Int32)',
-      response_time: 'Nullable(Float64)', deleted: 'Bool', created_at: 'DateTime64(6)',
-      updated_at: 'DateTime64(6)', deleted_at: 'Nullable(DateTime64(6))' });
-    await expect.poll(async () => { finalCH = await readCH(); return finalCH; }, CDC_POLL).toEqual(finalPG);
-    assertStoredMatrix(finalCH);
-    expect(finalCH.find(c => c.row_id === ids.R3 && c.column_id === number.columnId)!.value,
-      'EVAL004_NEG_CDC_CELL').toBe(EXPECTED_R3_CH_VALUE);
+    // tracer/services/trajectdb/schema/006_cdc_dicts_and_views.sql, and the types
+    // the mirror gives the columns it adds.
+    expect(types).toMatchObject({ id: 'String', dataset_id: 'Nullable(String)', column_id: 'Nullable(String)',
+      row_id: 'Nullable(String)', value: 'Nullable(String)', value_infos: 'Nullable(String)',
+      feedback_info: 'Nullable(String)', column_metadata: 'Nullable(String)',
+      prompt_tokens: 'Nullable(Int64)', completion_tokens: 'Nullable(Int64)',
+      response_time: 'Nullable(Float64)', deleted: 'Nullable(Bool)', created_at: 'Nullable(String)',
+      updated_at: 'Nullable(String)', deleted_at: 'Nullable(String)' });
+    await expect.poll(async () => { finalMirror = await readMirror(); return finalMirror; }, MIRROR_POLL)
+      .toEqual(finalPG);
+    assertStoredMatrix(finalMirror);
+    expect(finalMirror.find(c => c.row_id === ids.R3 && c.column_id === number.columnId)!.value,
+      'EVAL004_NEG_CDC_CELL').toBe(EXPECTED_R3_MIRROR_VALUE);
     expect(await readPG()).toEqual(finalPG);
-    await attach('native-cell-parity', { postgres: finalPG, clickhouse: finalCH });
+    await attach('native-cell-parity', { postgres: finalPG, trajectdb: finalMirror });
   });
 
   const gridCells = (columnId: string) => page.locator(`.ag-center-cols-container .ag-row [col-id="${columnId}"]`);
@@ -524,7 +531,7 @@ test('EVAL-E2E-004: executed dataset evaluations retain typed cells, exact filte
     await page.locator(`[data-filter-property-option="${family.columnId}"]`).click();
   };
   let choiceValuesReceipt: ValuesBody;
-  // Once all 18 cells have landed in PG and CH, run the read-only dataset
+  // Once all 18 cells have landed in PG and TrajectDB, run the read-only dataset
   // filters (UI walls 1–3 on `page`) in parallel with the independent dashboard
   // widget journey (UI wall 4 on a second page — 2 concurrent pages max).
   const dashPage = await page.context().newPage();
@@ -726,9 +733,9 @@ test('EVAL-E2E-004: executed dataset evaluations retain typed cells, exact filte
     ]);
     const uiWallsRejected = uiWallsSettled.find((r): r is PromiseRejectedResult => r.status === 'rejected');
     if (uiWallsRejected) throw uiWallsRejected.reason;
-    const [conservedPG, conservedCH] = await Promise.all([readPG(), readCH()]);
+    const [conservedPG, conservedMirror] = await Promise.all([readPG(), readMirror()]);
     expect(conservedPG).toEqual(finalPG);
-    expect(conservedCH).toEqual(finalCH);
+    expect(conservedMirror).toEqual(finalMirror);
   } finally {
     await dashPage.close();
   }

@@ -46,7 +46,7 @@ test('EVAL-E2E-020: sample whole contacts, retain late spans, and explicitly rer
       'reload the saved count, edit it to two, preview and explicitly Delete & rerun',
       'verify one new cohort with probability one and the exact expanded span set'],
     backendChecks: [
-      'all eight initial spans have two canonical session identities in ClickHouse',
+      'all eight initial spans have two canonical session identities in TrajectDB',
       'incoming 100 percent share preview selects both contacts and all eight spans with an open-ended live policy',
       'historical count preview returns exactly two eligible contacts, one selected contact and four selected spans',
       'created task evaluates exactly the independently hash-ranked contact with probability one half',
@@ -85,7 +85,7 @@ test('EVAL-E2E-020: sample whole contacts, retain late spans, and explicitly rer
     const idsLiteral = allIds.map(id => `'${id}'`).join(','); // harness-generated hex IDs, not request SQL
     let facts: { id: string; project_id: string; session_id: string }[] = [];
     await expect.poll(async () => {
-      facts = await probe.ch<{ id: string; project_id: string; session_id: string }>(
+      facts = await probe.tdb<{ id: string; project_id: string; session_id: string }>(
         `SELECT id,toString(project_id) AS project_id,toString(trace_session_id) AS session_id
          FROM spans FINAL WHERE id IN (${idsLiteral})`);
       return facts.map(row => row.id).sort();
@@ -201,7 +201,7 @@ test('EVAL-E2E-020: sample whole contacts, retain late spans, and explicitly rer
       contact.spanIds.push(...late.spanIds); allIds.push(...late.spanIds);
     }
     const lateIds = allIds.map(id => `'${id}'`).join(',');
-    await expect.poll(async () => (await probe.ch<{ id: string }>(
+    await expect.poll(async () => (await probe.tdb<{ id: string }>(
       `SELECT id FROM spans FINAL WHERE id IN (${lateIds})`)).map(row => row.id).sort(),
     POLL.SPAN_VISIBLE).toEqual([...allIds].sort());
     await page.reload();

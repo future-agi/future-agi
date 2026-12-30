@@ -48,7 +48,7 @@ intentional backpressure. Optional: `series` (`gateway_overhead_ms`, `relay_over
 **`resources.json`** (`scale-resources/1`): per container `name`, `oom_killed`, `restart_count`,
 `cgroup_oom_kill`, `memory_peak_bytes`; `host` (`oom_kill_delta`, `ram_peak_bytes`,
 `ram_total_bytes`); `postgres` (`total_connections_peak`, `active_plus_idle_in_tx_peak`);
-`clickhouse` (`memory_peak_bytes`, `memory_limit_bytes`, `pool_wait_timeouts`); `stack_cores`
+`trajectdb` (`memory_peak_bytes`, `memory_limit_bytes`, `pool_wait_timeouts`); `stack_cores`
 (`max_seconds_at_or_above_95_pct_during_hold`).
 
 **`probes.json`** (`scale-probes/1`): `journey`, `route`, `probe_count`, `main_content_p95_ms`,
@@ -76,7 +76,7 @@ Without a stored baseline for the journey only the absolute gates run, and the r
 | `errors.<phase>.unexpected_5xx / unexpected_429 / other` | at most 0.5% / 1.0% / 0.5% of the phase's requests; injected faults and intentional backpressure do not count |
 | `drain.in_flight`, `drain.checks`, `drain.required_checks`, `drain.infra`, `drain.timed_out`, `drain.seconds` | every state column read holds only finished values; every check the journey needs is present; no infra reading above zero; the drain finished within 300 s |
 | `work.submitted`, `work.failed_pct`, `work.reaped_pct` | the journey submitted work; unexpected failures at most 1.0% and sweeper-reaped or requeued work at most 0.5% of submitted work (in flight plus terminal) |
-| `resources.*` | no OOM kill or restart; Postgres at most 240 connections and 180 active-plus-idle-in-transaction; ClickHouse peak at most 85% of its limit with no pool-wait timeouts; host RAM at most 85%; stack cores not at or above 95% for more than 60 s |
+| `resources.*` | no OOM kill or restart; Postgres at most 240 connections and 180 active-plus-idle-in-transaction; TrajectDB peak at most 85% of its limit with no pool-wait timeouts; host RAM at most 85%; stack cores not at or above 95% for more than 60 s |
 | `regression.<metric>` | against the stored baseline: p95 as above; peak connections at most +25%; drain time at most +30%; reaped rate at most +0.5 points. A full run that leaves out a p95 the baseline holds (a phase left out, or a class under the sample floor) fails that metric: it cannot be compared |
 
 ## Baselines

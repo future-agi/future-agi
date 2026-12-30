@@ -830,7 +830,7 @@ jobs:
 
   # futureagi/standalone, the Standalone install's app image (docker-compose.yml).
   # Besides its own budget, each architecture's leg checks what a fresh
-  # standalone install downloads (standalone + postgres + clickhouse, distinct
+  # standalone install downloads (standalone + postgres + trajectdb, distinct
   # layers), and the growth over :latest may be at most
   # STANDALONE_SIZE_BUDGET_PERCENT (repository variable, default 10; 0 turns
   # that part off), or no tag moves.

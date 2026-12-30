@@ -119,7 +119,7 @@ def test_session_attribute_paths_include_indexed_traces_and_spans():
 def test_get_eval_attributes_list_exposes_indexed_span_and_trace_paths(monkeypatch):
     from rest_framework.test import APIRequestFactory, force_authenticate
 
-    from tracer.services.clickhouse.attribute_reads import (
+    from tracer.services.trajectdb.attribute_reads import (
         AttributeCardinalityRead,
         AttributeKeyRead,
         AttributeKeyRow,
@@ -228,10 +228,6 @@ def test_resolve_session_path_bare_indexed_trace_and_span_serialize_public_field
     trace = Trace(id=uuid.uuid4(), name="turn-0", input="hi", output="hello")
     session = SimpleNamespace(id=uuid.uuid4(), project_id=uuid.uuid4())
 
-    monkeypatch.setattr(
-        "tracer.services.clickhouse.v2.eval_loader._read_source",
-        lambda: "clickhouse",
-    )
     monkeypatch.setattr("tracer.utils.eval._session_traces_ch", lambda _s: [trace])
     monkeypatch.setattr("tracer.utils.eval._ordered_trace_spans", lambda _t: [span])
 

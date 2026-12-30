@@ -4,7 +4,7 @@ import { request, type Response } from '@playwright/test';
 import { test, expect } from '../../lib/scope-actors';
 import { sendTrace } from '../../lib/otlp';
 import { E2E } from '../../lib/env';
-import { POLL } from '../../lib/state-probe';
+import { POLL, typedAttribute } from '../../lib/state-probe';
 import { flowAnnotation } from '../../lib/flow-meta';
 import { readJsonWithin } from '../../lib/response-body';
 
@@ -130,16 +130,21 @@ test('DASH-E2E-007: a saved Session widget counts only the selected project sess
   const projectIds = projectNames.map(name => projects.find(project => project.name === name)!.id);
   expect(new Set(projectIds).size).toBe(3);
   const projectParams = { primary: projectIds[0], sibling: projectIds[1], foreign: projectIds[2] };
-  // Physical schema 002/015/018: spans UUID FK, typed Map presence, microsecond
-  // timestamps; curated sessions have no org column. Keep versions verbatim.
-  const sourceSql = `SELECT id, trace_id, project_id, org_id, parent_span_id, observation_type, name,
-    trace_session_id, attrs_string['session.id'] AS session, mapContains(attrs_string, 'session.id') AS has_session,
-    mapContains(attrs_number, 'session.id') AS has_number, mapContains(attrs_bool, 'session.id') AS has_bool,
+  // converter.go and curatedwriter.go: the span's session id, typed attribute
+  // presence, microsecond timestamps. Keep versions verbatim.
+  const sourceSql = `SELECT id, trace_id, project_id, org_id, ifNull(parent_span_id, '') AS parent_span_id, observation_type, name,
+    trace_session_id, attributes,
     toUnixTimestamp64Micro(start_time) AS start_us, toUnixTimestamp64Micro(end_time) AS end_us,
     toString(_version) AS version, is_deleted FROM spans FINAL
     WHERE project_id IN ({primary:UUID}, {sibling:UUID}, {foreign:UUID}) ORDER BY id`;
+  const readSources = async (): Promise<Span[]> => (await probe.tdb<Omit<Span, 'session'>
+    & { attributes: Record<string, unknown> }>(sourceSql, projectParams)).map(({ attributes, ...row }) => {
+    const session = typedAttribute(attributes as Record<string, unknown>, 'session.id');
+    return { ...row, session: session.string, has_session: session.has_string,
+      has_number: session.has_number, has_bool: session.has_bool } as unknown as Span;
+  });
   const sessionSql = `SELECT project_id, trace_session_id, external_session_id, toString(first_seen) AS first_seen,
-    toString(version) AS version, is_deleted FROM trace_sessions FINAL
+    toString(version) AS version, is_deleted FROM curated_trace_sessions FINAL
     WHERE project_id IN ({primary:UUID}, {sibling:UUID}, {foreign:UUID}) ORDER BY project_id, trace_session_id`;
   const expectedSessionFacts = [[0, S1], [0, S2], [1, S1], [2, S1]].map(([project, label]) => ({
     project_id: projectIds[Number(project)], external_session_id: String(label), is_deleted: 0,
@@ -156,7 +161,7 @@ test('DASH-E2E-007: a saved Session widget counts only the selected project sess
   try {
     await expect.poll(async () => {
       [initialSources, initialSessions] = await Promise.all([
-        probe.ch<Span>(sourceSql, projectParams), probe.ch<Session>(sessionSql, projectParams),
+        readSources(), probe.tdb<Session>(sessionSql, projectParams),
       ]);
       return {
         sessions: initialSessions.map(({ project_id, external_session_id, is_deleted }) => ({ project_id, external_session_id, is_deleted }))
@@ -176,7 +181,7 @@ test('DASH-E2E-007: a saved Session widget counts only the selected project sess
     expect(session.trace_session_id).toMatch(/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/);
     expect(session.trace_session_id).not.toBe('00000000-0000-0000-0000-000000000000');
     expect(session.trace_session_id).not.toBe(miss);
-    expect(session.first_seen).toMatch(/^\d{4}-\d{2}-\d{2} /); expect(session.version).toMatch(/^\d{4}-\d{2}-\d{2} /);
+    expect(session.first_seen).toMatch(/^\d{4}-\d{2}-\d{2} /); expect(BigInt(session.version)).toBeGreaterThan(0n);
   }
   for (const span of initialSources) expect(BigInt(span.version)).toBeGreaterThan(0n);
   // Check2: change ONLY this expected S1 to S2. The seed/readiness/query oracles stay canonical.
@@ -184,22 +189,22 @@ test('DASH-E2E-007: a saved Session widget counts only the selected project sess
   const sessionId = (project: number, label: string) => initialSessions.find(row => row.project_id === projectIds[project] && row.external_session_id === label)!.trace_session_id;
   const primaryS1 = sessionId(0, S1), primaryS2 = sessionId(0, S2);
   const siblingS1 = sessionId(1, S1), foreignS1 = sessionId(2, S1);
-  const traceSql = `SELECT id, project_id, name, session_id, toString(created_at) AS created_at,
-    toString(updated_at) AS updated_at, toString(_version) AS version, is_deleted FROM traces FINAL
-    WHERE project_id IN ({primary:UUID}, {sibling:UUID}, {foreign:UUID}) ORDER BY toString(id)`;
+  const traceSql = `SELECT trace_id AS id, project_id, name, trace_session_id AS session_id, toString(created_at) AS created_at,
+    toString(updated_at) AS updated_at, toString(version) AS version, is_deleted FROM curated_traces FINAL
+    WHERE project_id IN ({primary:UUID}, {sibling:UUID}, {foreign:UUID}) ORDER BY trace_id`;
   const expectedTraces = seeds.map(seed => ({ id: seed.traceId, project_id: projectIds[seed.project], is_deleted: 0 }))
     .sort((left, right) => left.id.localeCompare(right.id));
   let initialTraces: Trace[] = [];
   try {
     await expect.poll(async () => {
-      initialTraces = await probe.ch<Trace>(traceSql, projectParams);
+      initialTraces = await probe.tdb<Trace>(traceSql, projectParams);
       return initialTraces.map(({ id, project_id, is_deleted }) => ({ id, project_id, is_deleted }));
     }, POLL.SPAN_VISIBLE).toEqual(expectedTraces);
   } finally {
     await testInfo.attach('curated-traces', { contentType: 'application/json', body: JSON.stringify({ expectedTraces, initialTraces }) });
   }
   for (const trace of initialTraces) expect(BigInt(trace.version)).toBeGreaterThan(0n);
-  // 019_id_remap and models/trace_session.py: fresh sessions have no historical
+  // trace_session_id_remap and models/trace_session.py: fresh sessions have no historical
   // survivor or user overlay. Query only owned soft identities, without mutation.
   const ids = { s1: primaryS1, s2: primaryS2, sibling: siblingS1, foreign: foreignS1 };
   const remapSql = `SELECT old_id, new_id, toString(version) AS version FROM trace_session_id_remap FINAL
@@ -207,7 +212,7 @@ test('DASH-E2E-007: a saved Session widget counts only the selected project sess
        OR new_id IN ({s1:UUID}, {s2:UUID}, {sibling:UUID}, {foreign:UUID}) ORDER BY old_id`;
   const overlaySql = 'SELECT id, project_id, trace_session_id, display_name, bookmarked FROM trace_session_overlay WHERE project_id = ANY($1::uuid[]) OR trace_session_id = ANY($2::uuid[]) ORDER BY id';
   const sessionIds = Object.values(ids);
-  const initialRemaps = await probe.ch(remapSql, ids);
+  const initialRemaps = await probe.tdb(remapSql, ids);
   const initialOverlays = await probe.pg(overlaySql, [projectIds, sessionIds]);
   expect(initialRemaps).toEqual([]); expect(initialOverlays).toEqual([]);
   await testInfo.attach('bound-session-identities', { contentType: 'application/json', body: JSON.stringify({
@@ -641,8 +646,8 @@ test('DASH-E2E-007: a saved Session widget counts only the selected project sess
         });
         await assertEditorControls(S1); await saveWidget('restored-S1', canonicalS1, [1, 2, 4]);
         const [finalSources, finalSessions, finalTraces, finalRemaps, finalOverlays, finalProjects] = await Promise.all([
-          probe.ch<Span>(sourceSql, projectParams), probe.ch<Session>(sessionSql, projectParams), probe.ch<Trace>(traceSql, projectParams),
-          probe.ch(remapSql, ids), probe.pg(overlaySql, [projectIds, sessionIds]),
+          readSources(), probe.tdb<Session>(sessionSql, projectParams), probe.tdb<Trace>(traceSql, projectParams),
+          probe.tdb(remapSql, ids), probe.pg(overlaySql, [projectIds, sessionIds]),
           probe.pg<Project>('SELECT id, name, organization_id, workspace_id FROM tracer_project WHERE name = ANY($1) AND NOT deleted', [projectNames]),
         ]);
         await testInfo.attach('unchanged-source-and-versions', { contentType: 'application/json', body: JSON.stringify({

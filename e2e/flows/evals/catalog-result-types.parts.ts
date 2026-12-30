@@ -6,7 +6,7 @@ import { expect, test } from '../../lib/mock-model-fixtures';
 import type { registerMockModel } from '../../lib/managed-mock';
 import { sendTrace, type SeededTrace } from '../../lib/otlp';
 import type { TestActor } from '../../lib/provisioning';
-import { POLL, type StateProbe } from '../../lib/state-probe';
+import { mirroredTime, POLL, spanAttributes, type StateProbe } from '../../lib/state-probe';
 import { E2E } from '../../lib/env';
 
 // model_hub/serializers/contracts.py: EvalTemplateCreateV2/UpdateRequestSerializer;
@@ -21,12 +21,12 @@ const GRAPH = '/tracer/trace/get_graph_methods/';
 const METRICS = '/tracer/dashboard/metrics/';
 const VALUES = '/tracer/dashboard/filter_values/';
 const UI_READY = 60_000; // README: first-paint budget; step ceilings bound chaining.
-// Same conditions and timeouts as POLL.EVAL_RESULT / POLL.CDC_VISIBLE; only the retry interval is
+// Same conditions and timeouts as POLL.EVAL_RESULT / POLL.MIRROR_VISIBLE; only the retry interval is
 // shorter, so a task or mirror row that is ready is seen within 1-2 s instead of up to 5 s.
 const EVAL_DONE = { ...POLL.EVAL_RESULT, intervals: [1000, 2000] };
-const CDC_DONE = { ...POLL.CDC_VISIBLE, intervals: [1000, 2000] };
+const MIRROR_DONE = { ...POLL.MIRROR_VISIBLE, intervals: [1000, 2000] };
 // Same condition and intervals as POLL.SPAN_VISIBLE; only the timeout is wider. This flow seeds
-// OTLP traces while the shard's other workers ingest too, and the collector's ClickHouse insert can
+// OTLP traces while the shard's other workers ingest too, and the collector's TrajectDB insert can
 // land after 15 s under that load.
 const SEED_VISIBLE = { ...POLL.SPAN_VISIBLE, timeout: 90_000 };
 const MOCK_USAGE = { prompt_tokens: 7, completion_tokens: 7, total_tokens: 14 };
@@ -61,7 +61,7 @@ type Fact = {
   output_str_list: string[]; eval_explanation: string | null;
   output_metadata: { usage?: typeof MOCK_USAGE } | null; created_at: string;
 };
-type CHFact = Omit<Fact, 'output_str_list' | 'output_metadata'> & {
+type MirrorFact = Omit<Fact, 'output_str_list' | 'output_metadata'> & {
   output_str_list: string; output_metadata: string | null;
 };
 type Filter = { column_id: string; property_id: string; display_name: string; filter_config: {
@@ -71,7 +71,7 @@ type ListBody = { result: { table: { trace_id: string }[]; metadata: {
   has_more: boolean; next_cursor: string | null; query_complete: boolean;
   query_status: string; query_error_code: string | null; total_rows_is_lower_bound: boolean;
 } } };
-// observation_span.py:SpanObserveListResponseSerializer / _list_spans_clickhouse.
+// observation_span.py:SpanObserveListResponseSerializer and its span list.
 type SpanListBody = { status: boolean; result: {
   table: { project_id: string; trace_id: string; span_id: string; span_name: string }[];
   metadata: { total_rows: number } & Partial<ListBody['result']['metadata']>; config: unknown[];
@@ -108,7 +108,7 @@ function requestFilters(outgoing: Request): Filter[] {
   return new URL(outgoing.url()).pathname === GRAPH ? outgoing.postDataJSON().filters
     : JSON.parse(String(listParams(outgoing).filters));
 }
-// StateProbe.ch accepts scalar bindings only. Expand the small fixture ID set
+// StateProbe.tdb accepts scalar bindings only. Expand the small fixture ID set
 // into separately bound values; never interpolate the UUID/span values as SQL.
 function idBindings(ids: string[], type: 'String' | 'UUID') {
   expect(ids.length).toBeGreaterThan(0);
@@ -155,9 +155,9 @@ export async function runCatalogResultTypes(
   testInfo: TestInfo,
 ) {
   test.setTimeout(4_080_000);
-  // Approved ceiling: source 180 + valid task 90 + CDC 180 + UI edit 2*60 +
+  // Approved ceiling: source 180 + valid task 90 + mirror 60 + UI edit 2*60 +
   // 5*(discovery + 2 detail inspections + 4 filters)*60 + graph selection 120 +
-  // invalid tasks 180 + invalid CDC 180 + invalid UI (60 malformed detail +
+  // invalid tasks 180 + invalid mirror 60 + invalid UI (60 malformed detail +
   // 60 malformed filter + 60 API replays + 2 seeds * 5 families * 60 detail
   // inspections = 780) + invalid source 90 + setup headroom 60.
   page.setDefaultTimeout(UI_READY);
@@ -214,9 +214,9 @@ export async function runCatalogResultTypes(
   const attach = (name: string, value: unknown) => testInfo.attach(name, {
     contentType: 'application/json', body: JSON.stringify(value),
   });
-  // models/observation_span.py + oss_cdc_source.py: PG bool -> CH Bool,
-  // nullable scalar -> Nullable. JSON fields travel as String. Never infer NULL
-  // from false/zero/empty values left by a nonnullable retained mirror.
+  // models/observation_span.py + 006_cdc_dicts_and_views.sql: PG bool -> Bool,
+  // every column Nullable. JSON fields and times travel as text. Never infer NULL
+  // from false/zero/empty values.
   // nullable bool/float/string MUST remain null, not zero/empty substitutions.
   const columns = `id, custom_eval_config_id, eval_task_id, trace_id, observation_span_id,
     trace_session_id, target_type, status, error, error_message, skipped_reason,
@@ -225,11 +225,10 @@ export async function runCatalogResultTypes(
   const readPG = (taskIds: string[]) => probe.pg<Fact>(`SELECT ${columns},
     to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS created_at
     FROM tracer_eval_logger WHERE eval_task_id = ANY($1) ORDER BY id::text`, [taskIds]);
-  const readCH = async (taskIds: string[]) => {
+  const readMirror = async (taskIds: string[]) => {
     const bind = idBindings(taskIds, 'String');
-    return (await probe.ch<CHFact>(`SELECT ${columns},
-    formatDateTime(created_at, '%Y-%m-%dT%H:%i:%S.%fZ', 'UTC') AS created_at
-    FROM tracer_eval_logger FINAL WHERE eval_task_id IN (${bind.sql}) ORDER BY toString(id)`,
+    return (await probe.tdb<MirrorFact>(`SELECT ${columns}, created_at
+    FROM pg_tracer_eval_logger FINAL WHERE eval_task_id IN (${bind.sql}) ORDER BY id`,
     bind.params)).map(row => {
     expect(typeof row.error).toBe('boolean');
     expect(typeof row.deleted).toBe('boolean');
@@ -237,7 +236,7 @@ export async function runCatalogResultTypes(
     return { ...row,
       output_str_list: JSON.parse(row.output_str_list),
       output_metadata: row.output_metadata === null ? null : JSON.parse(row.output_metadata),
-      created_at: new Date(row.created_at).toISOString() } as Fact;
+      created_at: new Date(mirroredTime(row.created_at)).toISOString() } as Fact;
     });
   };
   const complete = (body: ListBody, soft = false) => (soft ? expect.soft : expect)(body.result.metadata).toMatchObject({
@@ -303,18 +302,18 @@ export async function runCatalogResultTypes(
       await attach(`source-${i}`, { seed: seeds[i], rootName: rootNames[i], childName: childNames[i],
         marker: markers[i], organizationId: actor.organizationId, workspaceId: actor.workspaceId });
     }
-    // ClickHouse/Postgres settlement polls hit storage directly, so overlap them with bounded
+    // TrajectDB/Postgres settlement polls hit storage directly, so overlap them with bounded
     // template creation (and the multi-choice UI edit) and bind configs once projectId is verified.
     const waitForSeedsSettled = async () => {
       const sourceStrings = idBindings(seeds.map(s => s.traceId), 'String');
       const sourceUUIDs = idBindings(seeds.map(s => s.traceId), 'UUID');
       await Promise.all([
-        expect.poll(async () => (await probe.ch<{ id: string }>(
+        expect.poll(async () => (await probe.tdb<{ id: string }>(
           `SELECT id FROM spans FINAL WHERE trace_id IN (${sourceStrings.sql}) ORDER BY id`,
           sourceStrings.params)).map(r => r.id), SEED_VISIBLE)
           .toEqual(seeds.flatMap(s => s.spanIds).sort()),
-        expect.poll(async () => (await probe.ch<{ id: string }>(
-          `SELECT id FROM traces FINAL WHERE id IN (${sourceUUIDs.sql}) ORDER BY toString(id)`,
+        expect.poll(async () => (await probe.tdb<{ id: string }>(
+          `SELECT trace_id AS id FROM curated_traces FINAL WHERE trace_id IN (${sourceUUIDs.sql}) ORDER BY trace_id`,
           sourceUUIDs.params)).map(r => r.id), SEED_VISIBLE)
           .toEqual(seeds.map(s => s.traceId).sort()),
       ]);
@@ -323,16 +322,16 @@ export async function runCatalogResultTypes(
       expect(projects).toHaveLength(1);
       expect(projects[0]).toMatchObject({ organization_id: actor.organizationId, workspace_id: actor.workspaceId });
       projectId = projects[0].id;
-      // 002_spans_v2.sql: the collector stores these OTLP string inputs in attrs_string.
+      // converter.go: the collector stores these OTLP string inputs among the span's attributes.
       await Promise.all(seeds.map(async (seed, i) => {
-        const sources = await probe.ch<{ id: string; project_id: string; trace_id: string; attributes: string }>(
-          'SELECT id, project_id, trace_id, toJSONString(attrs_string) AS attributes FROM spans FINAL WHERE project_id={p:UUID} AND trace_id={id:String} ORDER BY id',
+        const sources = await probe.tdb<{ id: string; project_id: string; trace_id: string; attributes: Record<string, unknown> }>(
+          'SELECT id, project_id, trace_id, attributes FROM spans FINAL WHERE project_id={p:UUID} AND trace_id={id:String} ORDER BY id',
           { p: projectId, id: seed.traceId });
         expect(sources.map(r => r.id).sort()).toEqual([...seed.spanIds].sort());
         for (const row of sources) expect(row).toMatchObject({ project_id: projectId, trace_id: seed.traceId });
-        const attrs = JSON.parse(sources.find(r => r.id === seed.spanIds[1])!.attributes);
+        const attrs = spanAttributes(sources.find(r => r.id === seed.spanIds[1])!.attributes).attrs_string;
         expect(attrs).toMatchObject({ ...Object.fromEntries(families.map(f => [f.attribute, f.answers[i]])), eval3_marker: markers[i] });
-        const root = JSON.parse(sources.find(r => r.id === seed.spanIds[0])!.attributes);
+        const root = spanAttributes(sources.find(r => r.id === seed.spanIds[0])!.attributes).attrs_string;
         for (const family of families) expect(root).not.toHaveProperty(family.attribute);
       }));
     };
@@ -456,7 +455,7 @@ export async function runCatalogResultTypes(
       }
     });
 
-    await test.step('backend check 2: typed values, mapped explanations, mock usage and exact CDC identities', async () => {
+    await test.step('backend check 2: typed values, mapped explanations, mock usage and exact mirrored identities', async () => {
       for (const f of families) for (const i of [0, 1]) {
         const row = validFacts.find(r => r.custom_eval_config_id === f.configId && r.observation_span_id === seeds[i].spanIds[1])!;
         expect({ output_bool: row.output_bool, output_float: row.output_float,
@@ -465,8 +464,8 @@ export async function runCatalogResultTypes(
         expect(row.eval_explanation).toBe(`${verdict} saw ${markers[i]}`);
         expect(row.output_metadata?.usage).toEqual(MOCK_USAGE);
       }
-      await expect.poll(() => readCH([allTaskIds[0]]), CDC_DONE).toEqual(validFacts);
-      await attach('valid-cdc', await readCH([allTaskIds[0]]));
+      await expect.poll(() => readMirror([allTaskIds[0]]), MIRROR_DONE).toEqual(validFacts);
+      await attach('valid-mirror', await readMirror([allTaskIds[0]]));
       // run_entry.py deliberately dispatches for BOTH .2 and .8 and the false
       // verdict. Assert the candidates survive; do not edit them to 1.
       const eligiblePairs = validFacts.filter(r => r.output_bool === false || (r.output_float !== null && r.output_float < 1))
@@ -998,17 +997,17 @@ export async function runCatalogResultTypes(
       }
       const semanticRun = async () => {
         const invalidBindings = idBindings(invalidSeeds.map(s => s.traceId), 'String');
-        await expect.poll(async () => (await probe.ch<{ id: string }>(
+        await expect.poll(async () => (await probe.tdb<{ id: string }>(
           `SELECT id FROM spans FINAL WHERE project_id={p:UUID} AND trace_id IN (${invalidBindings.sql}) ORDER BY id`,
           { ...invalidBindings.params, p: projectId })).map(r => r.id), SEED_VISIBLE)
           .toEqual(invalidSeeds.flatMap(s => s.spanIds).sort());
         await Promise.all([0, 1].map(async i => {
-          const source = await probe.ch<{ project_id: string; trace_id: string; attributes: string }>(
-            'SELECT project_id, trace_id, toJSONString(attrs_string) AS attributes FROM spans FINAL WHERE id={id:String} AND project_id={p:UUID}',
+          const source = await probe.tdb<{ project_id: string; trace_id: string; attributes: Record<string, unknown> }>(
+            'SELECT project_id, trace_id, attributes FROM spans FINAL WHERE id={id:String} AND project_id={p:UUID}',
             { id: invalidSeeds[i].spanIds[1], p: projectId });
           expect(source).toHaveLength(1);
           expect(source[0].trace_id).toBe(invalidSeeds[i].traceId);
-          expect(JSON.parse(source[0].attributes)).toMatchObject({
+          expect(spanAttributes(source[0].attributes).attrs_string).toMatchObject({
             ...Object.fromEntries(families.map(f => [f.attribute, f.invalidAnswers[i]])), eval3_marker: `invalid-${i}-${suffix}` });
         }));
         return createTask('semantic-invalid', families.map(f => f.configId), invalidSeeds);
@@ -1031,8 +1030,8 @@ export async function runCatalogResultTypes(
       }
       // Mirror parity is independent of whether the semantic oracle passes: a
       // faithfully mirrored WRONG completed result must remain a release failure.
-      await expect.poll(() => readCH([malformedTask, semanticTask]), CDC_DONE).toEqual(bad);
-      await attach('invalid-clickhouse-actual', await readCH([malformedTask, semanticTask]));
+      await expect.poll(() => readMirror([malformedTask, semanticTask]), MIRROR_DONE).toEqual(bad);
+      await attach('invalid-mirror-actual', await readMirror([malformedTask, semanticTask]));
       await clusteringEvidence('after-invalid');
 
       await test.step('API: invalid traces never enter a former valid result set', async () => {

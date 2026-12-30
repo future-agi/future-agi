@@ -41,8 +41,8 @@ test('SOURCE-SESSION: session completion and trace breadth use real collector ev
   await harness.ingest(project.name, 1, harness.at(-10), externalSession);
   let sessionId = '';
   await expect.poll(async () => {
-    const rows = await scopeProbe.ch<{ trace_session_id: string }>(
-      `SELECT trace_session_id FROM trace_sessions FINAL
+    const rows = await scopeProbe.tdb<{ trace_session_id: string }>(
+      `SELECT trace_session_id FROM curated_trace_sessions FINAL
        WHERE project_id={project:UUID} AND external_session_id={session:String} AND is_deleted=0`,
       { project: project.id, session: externalSession });
     if (rows.length === 1) sessionId = rows[0].trace_session_id;

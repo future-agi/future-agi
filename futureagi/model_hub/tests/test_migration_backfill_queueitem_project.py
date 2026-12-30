@@ -22,15 +22,15 @@ from model_hub.models.annotation_queues import (
 )
 from model_hub.models.choices import QueueItemSourceType, QueueItemStatus
 from tracer.models.project import Project
-from tracer.services.clickhouse.v2.span_reader import SpanScope
+from tracer.services.trajectdb.span_reader import SpanScope
 
 _migration = importlib.import_module(
     "model_hub.migrations.0117_backfill_queueitem_project"
 )
 
-GET_READER = "tracer.services.clickhouse.v2.get_reader"
+GET_READER = "tracer.services.trajectdb.span_reader.get_reader"
 SESSION_FIELDS = (
-    "tracer.services.clickhouse.v2.trace_session_dict_reader.resolve_session_fields"
+    "tracer.services.trajectdb.trace_session_dict_reader.resolve_session_fields"
 )
 
 

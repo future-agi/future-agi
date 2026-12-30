@@ -9,7 +9,7 @@ from datetime import UTC, datetime, timedelta
 
 from rest_framework import serializers
 
-from tracer.services.clickhouse.v2.query_builders.why_series import SYSTEM_METRICS
+from tracer.services.trajectdb.query_builders.why_series import SYSTEM_METRICS
 from tracer.services.why.collectors.model import SPEECH_PART
 from tracer.services.why.lanes import LANES
 from tracer.services.why.lookup import (

@@ -11,7 +11,7 @@ from structlog.testing import capture_logs
 from model_hub.services import eval_log_source_navigation as navigation
 from model_hub.utils.api_log_config import parse_api_log_config
 from tracer.models.custom_eval_config import CustomEvalConfig
-from tracer.services.clickhouse.v2.trace_detail_reads import (
+from tracer.services.trajectdb.trace_detail_reads import (
     TraceDetailNotFound,
     TraceDetailRead,
     TraceDetailReadUnavailable,

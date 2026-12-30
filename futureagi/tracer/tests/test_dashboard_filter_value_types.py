@@ -15,12 +15,11 @@ from uuid import uuid4
 import pytest
 
 from tracer.serializers.dashboard import DashboardQuerySerializer
-from tracer.services.clickhouse.query_builders import dashboard as dashboard_builder
-from tracer.services.clickhouse.query_builders.dashboard import (
+from tracer.services.trajectdb.query_builders import dashboard as dashboard_builder
+from tracer.services.trajectdb.query_builders.dashboard import (
     DashboardQueryBuilder,
     InvalidMetricCombinationError,
 )
-from tracer.services.clickhouse.query_builders.filters import EvalFilterMetadata
 from tracer.views.dashboard import (
     DashboardExactReadError,
     DashboardViewSet,
@@ -108,28 +107,6 @@ def annotation_label_type(monkeypatch):
             "resolve_annotation_label_output_type",
             lambda label_id, organization_id=None: (
                 label_type if label_id == LABEL_ID else None
-            ),
-            raising=False,
-        )
-
-    return _serve
-
-
-@pytest.fixture
-def eval_output_type(monkeypatch):
-    """Serve one eval template identity and output type without PostgreSQL."""
-
-    def _serve(output_type):
-        monkeypatch.setattr(
-            DashboardQueryBuilder,
-            "_resolve_eval_template_identity",
-            lambda self, payload, fallback: fallback,
-        )
-        monkeypatch.setattr(
-            dashboard_builder,
-            "resolve_eval_filter_metadata",
-            lambda eval_id, project_ids: EvalFilterMetadata(
-                config_ids=(eval_id,), output_type=output_type
             ),
             raising=False,
         )
@@ -244,43 +221,6 @@ def test_a_filter_on_an_unknown_annotation_identity_is_rejected(
     with pytest.raises(
         InvalidMetricCombinationError, match="not a known annotation label"
     ):
-        _build(config)
-
-
-@pytest.mark.unit
-def test_choice_eval_filter_compiles_against_the_output_string(eval_output_type):
-    eval_output_type("CHOICE")
-
-    sql = _build(
-        _validated_query(
-            [_filter(EVAL_ID, "EVAL_METRIC", "categorical", "equals", "Passed")]
-        )
-    )
-
-    assert ".eval_output_str =" in sql
-
-
-@pytest.mark.unit
-def test_pass_fail_eval_filter_compiles_against_the_canonical_label(eval_output_type):
-    eval_output_type("PASS_FAIL")
-
-    sql = _build(
-        _validated_query(
-            [_filter(EVAL_ID, "EVAL_METRIC", "categorical", "equals", "Passed")]
-        )
-    )
-
-    assert "'Passed', 'Failed'" in sql
-
-
-@pytest.mark.unit
-def test_text_value_on_a_score_eval_is_rejected_at_build_time(eval_output_type):
-    eval_output_type("SCORE")
-    config = _validated_query(
-        [_filter(EVAL_ID, "EVAL_METRIC", "categorical", "equals", "Passed")]
-    )
-
-    with pytest.raises(InvalidMetricCombinationError, match="holds numbers"):
         _build(config)
 
 

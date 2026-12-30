@@ -74,7 +74,7 @@ from .enrichment import (
     capture_db_query,
     capture_http_request,
 )
-from .instrumentation import (  # Core framework instrumentation; HTTP clients; Databases; LLM providers (via traceAI - https://github.com/future-agi/traceAI); Agent frameworks (via traceAI); All LLM instrumentation; Cloud services; Vector databases; ClickHouse custom instrumentation; Django Channels/WebSocket custom instrumentation; MinIO custom instrumentation; Messaging; Async and threading; Other
+from .instrumentation import (  # Core framework instrumentation; HTTP clients; Databases; LLM providers (via traceAI - https://github.com/future-agi/traceAI); Agent frameworks (via traceAI); All LLM instrumentation; Cloud services; Vector databases; TrajectDB custom instrumentation; Django Channels/WebSocket custom instrumentation; MinIO custom instrumentation; Messaging; Async and threading; Other
     instrument_aiohttp,
     instrument_all_llm_providers,
     instrument_all_vector_dbs,
@@ -84,7 +84,6 @@ from .instrumentation import (  # Core framework instrumentation; HTTP clients; 
     instrument_botocore,
     instrument_celery,
     instrument_chromadb,
-    instrument_clickhouse_client,
     instrument_crewai,
     instrument_django,
     instrument_for_celery,
@@ -114,8 +113,6 @@ from .instrumentation import (  # Core framework instrumentation; HTTP clients; 
     instrument_vertexai,
     instrument_weaviate,
     trace_channel_layer_send,
-    trace_clickhouse_query,
-    trace_clickhouse_query_async,
     trace_minio_operation,
     trace_trajectdb_call,
     trace_websocket_consumer,
@@ -205,10 +202,6 @@ __all__ = [
     "instrument_weaviate",
     "instrument_milvus",
     "instrument_all_vector_dbs",
-    # Instrumentation - ClickHouse (custom)
-    "trace_clickhouse_query",
-    "trace_clickhouse_query_async",
-    "instrument_clickhouse_client",
     # Instrumentation - TrajectDB (custom)
     "trace_trajectdb_call",
     "instrument_trajectdb_client",

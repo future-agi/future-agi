@@ -21,8 +21,6 @@ def main():
     # Suppress startup noise
     logging.disable(logging.DEBUG)
     for name in [
-        "clickhouse_driver",
-        "tfc.utils.clickhouse",
         "tracer",
         "agentic_eval.core.embeddings",
         "agentic_eval.core.database",

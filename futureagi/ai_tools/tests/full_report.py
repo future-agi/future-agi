@@ -86,27 +86,30 @@ for a in analyses.order_by("-analysis_date"):
         print(f"      Recommendation: {(d.recommendation or '')[:200]}")
         print(f"      Evidence: {str(d.evidence_snippets)[:200]}")
 
-# ── Section 3: ClickHouse logs ──
+# ── Section 3: conversation logs ──
 print(f"\n{'=' * 80}")
-print("  SECTION 3: CLICKHOUSE CONVERSATION LOGS")
+print("  SECTION 3: CONVERSATION LOGS")
 print("=" * 80)
 
 try:
-    from tracer.services.clickhouse.client import ClickHouseClient
+    from tracer.services.trajectdb import TrajectDbQueryService
 
-    ch = ClickHouseClient()
-    rows = ch.execute_read(
-        "SELECT conversation_id, trace_id, model, input_tokens, output_tokens, "
-        "tool_calls, response, errors_found, overall_score, recommended_priority, "
-        "started_at, completed_at "
-        "FROM falcon_analysis_log "
-        "WHERE project_id = %(pid)s "
-        "ORDER BY started_at",
-        {"pid": project_id},
+    rows = (
+        TrajectDbQueryService()
+        .execute(
+            "SELECT conversation_id, trace_id, model, input_tokens, output_tokens, "
+            "tool_calls, response, errors_found, overall_score, "
+            "recommended_priority, started_at, completed_at "
+            "FROM falcon_analysis_log "
+            "WHERE project_id = %(pid)s "
+            "ORDER BY started_at",
+            {"pid": project_id},
+        )
+        .rows
     )
 
     if not rows:
-        print("\n  No ClickHouse logs found.")
+        print("\n  No conversation logs found.")
     else:
         print(f"\n  Found {len(rows)} log entries\n")
         for row in rows:
@@ -161,7 +164,7 @@ try:
             print()
 
 except Exception as e:
-    print(f"\n  ClickHouse error: {e}")
+    print(f"\n  TrajectDB error: {e}")
 
 # ── Section 4: Summary ──
 print(f"{'=' * 80}")

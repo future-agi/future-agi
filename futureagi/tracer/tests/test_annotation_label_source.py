@@ -13,7 +13,7 @@ swap changes:
   * filter values and graph candidate decoration remain finite and project
     isolated without querying ``model_hub_score`` on the CH25 cluster.
 
-The behavior tests seed CH directly (no CDC in the test path) via ``_ch_seed``.
+The behavior tests seed TrajectDB directly (no CDC in the test path) via ``_tdb_seed``.
 """
 
 from __future__ import annotations
@@ -45,41 +45,12 @@ class TestDiscoveryQueryContract:
         return AnnotationLabelScoresCH._QUERY
 
     def _render_query(self) -> str:
-        from tracer.services.clickhouse.query_builders import SpanListQueryBuilder
+        from tracer.services.trajectdb.query_builders import SpanListQueryBuilder
 
         builder = SpanListQueryBuilder(project_id="p", annotation_label_ids=["l"])
         query, _ = builder.build_annotation_query(["s"])
         return query
 
-    def test_discovery_scopes_model_hub_score_via_spans(self):
-        q = self._discovery_query()
-        assert "model_hub_score" in q
-        assert "FROM spans" in q
-
-    @pytest.mark.parametrize(
-        ("source_predicate", "latest_render_predicate"),
-        [
-            ("deleted = false", "latest_soft_deleted = false"),
-            ("_peerdb_is_deleted = 0", "latest_cdc_deleted = 0"),
-        ],
-    )
-    def test_delete_predicates_match_render(
-        self, source_predicate, latest_render_predicate
-    ):
-        assert source_predicate in self._discovery_query()
-        assert latest_render_predicate in self._render_query()
-
-    def test_registry_routes_annotation_labels(self):
-        from tracer.services.annotation_label_source import (
-            AnnotationLabelScoresPG,
-            AnnotationLabelScoresProjectPG,
-        )
-        from tracer.services.clickhouse.v2.dispatch import get_v1_class, get_v2_class
-
-        # v2 discovery now answers from the denormalized tracer_project_id in PG
-        # (the CH spans-scan class is kept only for the dashboard filter reads).
-        assert get_v1_class("ANNOTATION_LABELS") is AnnotationLabelScoresPG
-        assert get_v2_class("ANNOTATION_LABELS") is AnnotationLabelScoresProjectPG
 
     @pytest.mark.parametrize(
         "routing",
@@ -204,122 +175,6 @@ def _make_score(*, label, span, organization, workspace, user):
     )
 
 
-def _seed_tombstoned_ch_score(score):
-    """Seed a CH model_hub_score row with _peerdb_is_deleted = 1 (CDC tombstone)
-    while the PG row stays deleted = false — the ghost-label condition."""
-    from tracer.tests._ch_seed import (
-        _SCORE_INSERT_COLUMNS,
-        _get_ch_client,
-        _score_row_from_django,
-    )
-
-    row = list(_score_row_from_django(score))
-    row[_SCORE_INSERT_COLUMNS.index("_peerdb_is_deleted")] = 1
-    client = _get_ch_client()
-    try:
-        client.insert(
-            "model_hub_score", [tuple(row)], column_names=_SCORE_INSERT_COLUMNS
-        )
-    finally:
-        client.close()
-
-
-def _labels_with_rendered_annotations(project_id, span_ids, label_ids):
-    """Run the annotation render query and return the set of label_ids that
-    actually come back — i.e. the labels the render would display."""
-    from tracer.services.clickhouse.client import get_clickhouse_client
-    from tracer.services.clickhouse.query_builders import SpanListQueryBuilder
-
-    builder = SpanListQueryBuilder(
-        project_id=str(project_id), annotation_label_ids=[str(x) for x in label_ids]
-    )
-    query, params = builder.build_annotation_query([str(s) for s in span_ids])
-    rows, columns, _ms = get_clickhouse_client().execute_read(query, params)
-    label_index = [column[0] for column in columns].index("label_id")
-    return {str(r[label_index]) for r in rows if r}
-
-
-@pytest.mark.django_db
-class TestAnnotationLabelSourceBehavior:
-    @pytest.mark.integration
-    def test_pg_and_ch_sources_return_same_labels(
-        self, organization, workspace, project, trace, user
-    ):
-        from tracer.services.annotation_label_source import (
-            AnnotationLabelScoresCH,
-            AnnotationLabelScoresPG,
-        )
-        from tracer.tests._ch_seed import seed_ch_score, seed_ch_span
-
-        labels, spans, scores = [], [], []
-        for _ in range(2):
-            label = _make_label(organization, workspace, project)
-            span = _make_span(project, trace)
-            seed_ch_span(span)
-            score = _make_score(
-                label=label,
-                span=span,
-                organization=organization,
-                workspace=workspace,
-                user=user,
-            )
-            seed_ch_score(score)
-            labels.append(str(label.id))
-            spans.append(span)
-            scores.append(score)
-
-        pg = set(AnnotationLabelScoresPG().label_ids_for_project(project.id))
-        ch = set(AnnotationLabelScoresCH().label_ids_for_project(project.id))
-
-        assert pg == set(labels)
-        assert ch == pg
-
-    @pytest.mark.integration
-    def test_cdc_tombstoned_label_excluded_by_discovery_and_render(
-        self, organization, workspace, project, trace, user
-    ):
-        from tracer.services.annotation_label_source import AnnotationLabelScoresCH
-        from tracer.tests._ch_seed import seed_ch_score, seed_ch_span
-
-        # Visible: normal score (CH _peerdb_is_deleted = 0).
-        visible_label = _make_label(organization, workspace, project)
-        visible_span = _make_span(project, trace)
-        seed_ch_span(visible_span)
-        visible_score = _make_score(
-            label=visible_label,
-            span=visible_span,
-            organization=organization,
-            workspace=workspace,
-            user=user,
-        )
-        seed_ch_score(visible_score)
-
-        # Ghost: CDC-tombstoned in CH (_peerdb_is_deleted = 1) but deleted=false in PG.
-        ghost_label = _make_label(organization, workspace, project)
-        ghost_span = _make_span(project, trace)
-        seed_ch_span(ghost_span)
-        ghost_score = _make_score(
-            label=ghost_label,
-            span=ghost_span,
-            organization=organization,
-            workspace=workspace,
-            user=user,
-        )
-        _seed_tombstoned_ch_score(ghost_score)
-
-        discovered = set(AnnotationLabelScoresCH().label_ids_for_project(project.id))
-        rendered = _labels_with_rendered_annotations(
-            project.id,
-            [visible_span.id, ghost_span.id],
-            [visible_label.id, ghost_label.id],
-        )
-
-        # Discovery agrees with the render: visible in both, ghost in neither.
-        assert str(visible_label.id) in discovered
-        assert str(ghost_label.id) not in discovered
-        assert discovered == rendered
-
-
 def _make_span_score(*, label, span, organization, workspace, user, project):
     """A span Score stamped with tracer_project_id (as the write-sites now do)."""
     score = _make_score(
@@ -380,34 +235,6 @@ class TestTracerProjectIdForSource:
 # --------------------------------------------------------------------------- #
 @pytest.mark.django_db
 class TestProjectPGDiscovery:
-    @pytest.mark.integration
-    def test_parity_with_ch_scope(self, organization, workspace, project, trace, user):
-        from tracer.services.annotation_label_source import (
-            AnnotationLabelScoresCH,
-            AnnotationLabelScoresProjectPG,
-        )
-        from tracer.tests._ch_seed import seed_ch_score, seed_ch_span
-
-        labels = []
-        for _ in range(2):
-            label = _make_label(organization, workspace, project)
-            span = _make_span(project, trace)
-            seed_ch_span(span)
-            score = _make_span_score(
-                label=label,
-                span=span,
-                organization=organization,
-                workspace=workspace,
-                user=user,
-                project=project,
-            )
-            seed_ch_score(score)
-            labels.append(str(label.id))
-
-        pg = set(AnnotationLabelScoresProjectPG().label_ids_for_project(project.id))
-        ch = set(AnnotationLabelScoresCH().label_ids_for_project(project.id))
-        assert pg == set(labels)
-        assert pg == ch  # PG source matches the CH spans-scope it replaces
 
     def test_session_only_score_excluded(self, organization, workspace, project, user):
         from tracer.models.trace_session import TraceSession
@@ -659,10 +486,10 @@ class TestBackfillTracerProject:
         from model_hub.management.commands.backfill_score_tracer_project import (
             backfill_tracer_project_ids,
         )
-        from tracer.tests._ch_seed import seed_ch_span
+        from tracer.tests._tdb_seed import seed_span
 
         span = _make_span(project, trace)
-        seed_ch_span(span)
+        seed_span(span)
         score = _make_score(
             label=_make_label(organization, workspace, project),
             span=span,

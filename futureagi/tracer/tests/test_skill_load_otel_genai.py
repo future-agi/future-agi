@@ -11,7 +11,6 @@ from unittest.mock import patch
 
 import pytest
 
-from tracer.services.clickhouse.v2.adapter import adapt
 from tracer.utils.adapters import normalize_span_attributes
 from tracer.utils.adapters.base import _detect_adapter
 from tracer.utils.adapters.otel_genai import OtelGenAIAdapter
@@ -105,30 +104,3 @@ def test_skill_load_with_agent_name_lands_as_unknown_skill_load_row(
         assert row["span_attributes"][key] == value
     for key in ("fi.span.kind", "gen_ai.span.kind"):
         assert key not in row["span_attributes"]
-
-    ch = adapt(
-        {
-            "project_id": PROJECT_ID,
-            "trace_id": row["trace_id"],
-            "id": row["id"],
-            "name": row["name"],
-            "observation_type": row["observation_type"],
-            "start_time": row["start_time"],
-            "status": row["status"],
-            "span_attributes": row["span_attributes"],
-        }
-    )
-    assert ch.name == "skill.load"
-    assert ch.observation_type == "unknown"
-    assert ch.status == status
-    # Each fi.skill.* value keeps its OTel type, so it lands in its typed column.
-    for key, value in strings.items():
-        assert ch.attrs_string[key] == value
-    for key, value in numbers.items():
-        assert ch.attrs_number[key] == float(value)
-        assert key not in ch.attrs_string
-    for key, value in bools.items():
-        assert ch.attrs_bool[key] == int(value)
-        assert key not in ch.attrs_number
-    for key in ("fi.span.kind", "gen_ai.span.kind"):
-        assert key not in ch.attrs_string

@@ -20,9 +20,7 @@ import uuid
 from collections.abc import Callable, Iterator
 from contextlib import AbstractContextManager, contextmanager, nullcontext
 from datetime import datetime, timedelta
-from heapq import merge
-from itertools import groupby, islice
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING
 
 from django.conf import settings
 from django.db import transaction
@@ -53,11 +51,9 @@ from tracer.services.eval_tasks.sampling.policy import (
 )
 from tracer.services.eval_tasks.sampling.query import (
     BATCH_SIZE,
-    READ_SETTINGS,
+    RowUnit,
     SamplingQuery,
-    live_scan_windows,
     sampling_clock,
-    stream_query,
 )
 from tracer.services.eval_tasks.sampling.witnesses import TraceWitnessReader
 
@@ -84,13 +80,12 @@ def _bounded_seconds(name: str, default: int, *, low: int, high: int) -> int:
 
 
 def closed_settle_margin() -> timedelta:
-    """Ingestion/replication allowance applied when a closed cohort freezes.
+    """Ingestion allowance applied when a closed cohort freezes.
 
     The freeze counts only rows that arrived at least this long before the
-    ClickHouse clock, and waits until that cutoff is at least this long after
+    database clock, and waits until that cutoff is at least this long after
     the window end. In-window rows arriving shortly after the window closes
-    are counted, and a replica lagging by less than the margin reads the same
-    population as the primary.
+    are counted.
     """
 
     return timedelta(
@@ -104,6 +99,11 @@ def reconcile_lease_duration() -> timedelta:
     return timedelta(
         seconds=_bounded_seconds("EVAL_SAMPLING_LEASE_SECONDS", 300, low=30, high=3600)
     )
+
+
+def _whole_window_read_ms() -> int:
+    """A read of a whole window ends while the lease that covers it still holds."""
+    return int(reconcile_lease_duration().total_seconds() * 800)
 
 
 def unit_key(unit_id: str) -> str:
@@ -231,10 +231,9 @@ def preview_policy(
 ) -> dict:
     now = now or sampling_clock()
     policy, version = task_policy(task, now=now)
-    cells = []
     query = SamplingQuery(task, policy, version, now)
     try:
-        statement = query.preview()
+        query.check()
     except EvalTaskSelectionRejected:
         raise
     except ValueError as exc:
@@ -243,7 +242,21 @@ def preview_policy(
         raise SamplingFilterRejected(
             f"These task filters cannot define a sampling population: {exc}"
         ) from exc
-    for block in stream_query(*statement):
+    strata = query.preview()
+    if len(strata) > 1000:
+        raise SamplingPreviewTooLarge(
+            "Preview exceeds 1000 strata. Narrow the group-by attributes or window."
+        )
+    cells = [
+        {
+            "stratum": name,
+            "eligible_units": population,
+            "eligible_rows": row_count,
+            "expected_units": expected,
+            "expected_rows": expected_rows,
+            "selected_units": selected,
+            "selected_rows": selected_rows,
+        }
         for (
             name,
             population,
@@ -252,22 +265,8 @@ def preview_policy(
             expected_rows,
             selected,
             selected_rows,
-        ) in block:
-            cells.append(
-                {
-                    "stratum": name,
-                    "eligible_units": population,
-                    "eligible_rows": row_count,
-                    "expected_units": expected,
-                    "expected_rows": expected_rows,
-                    "selected_units": selected,
-                    "selected_rows": selected_rows,
-                }
-            )
-            if len(cells) > 1000:
-                raise SamplingPreviewTooLarge(
-                    "Preview exceeds 1000 strata. Narrow the group-by attributes or window."
-                )
+        ) in strata
+    ]
     precision = preview_precision(cells)
     return {
         "policy_version": version,
@@ -380,48 +379,6 @@ def _locked_task(task_id, *, require_running: bool = False) -> EvalTask:
 WriteScope = Callable[[], AbstractContextManager]
 
 
-def _live_row_blocks(
-    task: EvalTask,
-    policy: dict,
-    version: str,
-    now: datetime,
-    floor: datetime | None,
-    windows: list[dict],
-) -> Iterator[list[tuple]]:
-    if task.row_type != "sessions":
-        for window in windows:
-            query = SamplingQuery(task, policy, version, now, scan_window=window)
-            yield from stream_query(*query.rows(arrival_floor=floor))
-        return
-
-    page_size = min(BATCH_SIZE, cast(int, READ_SETTINGS["max_result_rows"]))
-
-    def daily_ids(window: dict) -> Iterator[str]:
-        after = None
-        while True:
-            query = SamplingQuery(task, policy, version, now, scan_window=window)
-            read = stream_query(
-                *query.live_session_candidates(floor, limit=page_size, after=after)
-            )
-            # Finish the read before yielding so only one daily stream is open.
-            page = [str(row[0]) for block in read for row in block]
-            if not page:
-                return
-            if after is not None and page[0] <= after:
-                raise ValueError("Session discovery must advance in ID order.")
-            yield from page
-            if len(page) < page_size:
-                return
-            after = page[-1]
-
-    ordered = merge(*(daily_ids(window) for window in windows))
-    unique = (session_id for session_id, _ in groupby(ordered))
-    while ids := list(islice(unique, page_size)):
-        yield from stream_query(
-            *SamplingQuery(task, policy, version, now).live_session_rows(ids)
-        )
-
-
 def prepare_live_members(
     task: EvalTask,
     policy: dict,
@@ -431,21 +388,24 @@ def prepare_live_members(
     floor: datetime | None,
     *,
     write: WriteScope = transaction.atomic,
-) -> list[dict]:
+) -> list[list[RowUnit]]:
     """Freeze new-unit decisions from full snapshots, not first-day witnesses.
 
-    Discovery streams physical-arrival days. Each finite page of unseen unit
-    IDs is classified across every already-eligible row of those units before
-    any decision is persisted. Thus later day/page discovery cannot introduce
+    Discovery reads what arrived since ``floor`` and returns it. Each finite page
+    of unseen unit IDs is classified across every already-eligible row of those
+    units before any decision is persisted. Thus later discovery cannot introduce
     a different priority or group witness. Earlier polls' decisions stay fixed.
     A page is written only after its complete proof; a failed or bounded-out
     proof writes nothing for its units.
     """
     from tracer.services.eval_tasks.sampling.unit_scope import unit_batches
 
-    windows = list(live_scan_windows(task, policy, now, floor))
-    for block in _live_row_blocks(task, policy, version, now, floor, windows):
-        for units in unit_batches(row[1] for row in block):
+    query = SamplingQuery(
+        task, policy, version, now, read_ms=_whole_window_read_ms()
+    )
+    blocks = list(query.live_rows(floor))
+    for block in blocks:
+        for units in unit_batches(unit for _row, unit in block):
             existing = set(
                 EvalSamplingMember.objects.filter(
                     cohort=cohort, unit_key__in=[unit_key(unit) for unit in units]
@@ -454,25 +414,18 @@ def prepare_live_members(
             unseen = [unit for unit in units if unit not in existing]
             if not unseen:
                 continue
-            decisions = {}
-            for proof in stream_query(
-                *SamplingQuery(task, policy, version, now).live_member_decisions(unseen)
-            ):
-                for unit, stratum, probability, selected in proof:
-                    unit = str(unit)
-                    if unit not in unseen or unit in decisions:
-                        raise ValueError(
-                            "Live unit decision escaped or duplicated its candidate scope."
-                        )
-                    decisions[unit] = EvalSamplingMember(
-                        cohort=cohort,
-                        unit_key=unit_key(unit),
-                        unit_id=unit,
-                        stratum=str(stratum),
-                        selected=bool(selected),
-                        inclusion_probability=float(probability),
-                        population_size=None,
-                    )
+            decisions = {
+                made.unit_id: EvalSamplingMember(
+                    cohort=cohort,
+                    unit_key=unit_key(made.unit_id),
+                    unit_id=made.unit_id,
+                    stratum=made.stratum,
+                    selected=made.selected,
+                    inclusion_probability=made.probability,
+                    population_size=None,
+                )
+                for made in query.live_decisions(unseen)
+            }
             if set(decisions) != set(unseen):
                 raise ValueError(
                     "Live unit snapshot changed during first admission. Retry the bounded proof."
@@ -481,7 +434,7 @@ def prepare_live_members(
                 EvalSamplingMember.objects.bulk_create(
                     list(decisions.values()), batch_size=1000
                 )
-    return windows
+    return blocks
 
 
 def _selected_member_pages(cohort: EvalSamplingCohort) -> Iterator[list[str]]:
@@ -510,26 +463,22 @@ def iter_selected_row_blocks(
     now: datetime,
     floor: datetime | None,
     *,
-    live_windows: list[dict] | None = None,
-) -> Iterator[list[tuple]]:
+    live_blocks: list[list[RowUnit]] | None = None,
+) -> Iterator[list[RowUnit]]:
+    """``(row, unit)`` of the rows of the cohort. ``live_blocks`` is what
+    ``prepare_live_members`` read and decided on."""
     if policy["mode"] == "live":
-        yield from _live_row_blocks(
-            task, policy, version, now, floor, live_windows or []
-        )
+        yield from live_blocks or []
         return
-    # Transfer only selected closed-cohort rows, not the unsampled population,
-    # and push each page's unit IDs into the physical read so a page never
-    # rescans the whole window.
+    # Transfer only selected closed-cohort rows, not the unsampled population.
+    # One query for every page: what changed since ``floor`` is read once.
+    query = SamplingQuery(task, policy, version, now, read_ms=_whole_window_read_ms())
     for batch in _selected_member_pages(cohort):
-        yield from stream_query(
-            *SamplingQuery(task, policy, version, now).rows(
-                arrival_floor=floor, unit_ids=batch
-            )
-        )
+        yield from query.member_rows(batch, arrival_floor=floor)
 
 
 def _await_closed_settle(task: EvalTask) -> datetime:
-    """Return a ClickHouse clock reading at which a new closed cohort may freeze.
+    """Return a database clock reading at which a new closed cohort may freeze.
 
     Waits (without any transaction) at most twice the configured settle
     margin, which bounds the remaining time because closed windows must
@@ -631,21 +580,26 @@ def _freeze_closed(
     fence: _Fence,
 ) -> None:
     """Write the whole bottom-k membership, then certify it in one step."""
+    query = SamplingQuery(
+        task,
+        policy,
+        version,
+        cohort.frozen_at,
+        read_ms=_whole_window_read_ms(),
+    )
     try:
-        for block in stream_query(
-            *SamplingQuery(task, policy, version, cohort.frozen_at).members()
-        ):
+        for block in query.members():
             with fence.write():
                 EvalSamplingMember.objects.bulk_create(
                     [
                         EvalSamplingMember(
                             cohort=cohort,
-                            unit_key=unit_key(str(unit)),
-                            unit_id=str(unit),
-                            stratum=str(stratum),
+                            unit_key=unit_key(unit),
+                            unit_id=unit,
+                            stratum=stratum,
                             selected=True,
-                            inclusion_probability=float(probability),
-                            population_size=int(population),
+                            inclusion_probability=probability,
+                            population_size=population,
                         )
                         for unit, stratum, probability, population in block
                     ],
@@ -753,7 +707,7 @@ def reconcile_policy(
             dropped=_retire_pending_pages(stale, write=fence.write)
         )
         witnesses = TraceWitnessReader(task)
-        live_windows = (
+        live_blocks = (
             prepare_live_members(
                 task, policy, version, cohort, now, floor, write=fence.write
             )
@@ -763,9 +717,9 @@ def reconcile_policy(
         candidate_count = 0
         matched_count = 0
         for block in iter_selected_row_blocks(
-            task, policy, version, cohort, now, floor, live_windows=live_windows
+            task, policy, version, cohort, now, floor, live_blocks=live_blocks
         ):
-            keys = [unit_key(str(row[1])) for row in block]
+            keys = [unit_key(unit) for _row, unit in block]
             members = {
                 member.unit_id: member
                 for member in EvalSamplingMember.objects.filter(
@@ -774,8 +728,7 @@ def reconcile_policy(
             }
             metadata = {}
             candidates = []
-            for row in block:
-                identity, unit = str(row[0]), str(row[1])
+            for identity, unit in block:
                 candidates.append(identity)
                 member = members.get(unit)
                 if member is not None and member.selected:

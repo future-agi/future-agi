@@ -1,4 +1,4 @@
-"""Provider and ClickHouse boundaries for background Falcon worker tests."""
+"""Provider and TrajectDB boundaries for background Falcon worker tests."""
 
 import json
 from types import SimpleNamespace
@@ -38,7 +38,7 @@ def install_reader(monkeypatch, project, trace_id):
     ]
     cm = MagicMock()
     cm.__enter__.return_value = reader
-    monkeypatch.setattr("tracer.services.clickhouse.v2.get_reader", lambda: cm)
+    monkeypatch.setattr("tracer.services.trajectdb.span_reader.get_reader", lambda: cm)
     return reader
 
 

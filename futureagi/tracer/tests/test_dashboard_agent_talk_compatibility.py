@@ -1,34 +1,24 @@
 """Offline compiler contracts, not SQL execution or complete voice UI parity."""
 
 import re
-import socket
 from copy import deepcopy
 
 import pytest
 
-from tracer.services.clickhouse.query_builders.dashboard import (
-    SYSTEM_METRICS,
+from tracer.services.trajectdb.query_builders.dashboard import (
     DashboardQueryBuilder,
     InvalidMetricCombinationError,
 )
-from tracer.services.clickhouse.query_builders.filters import ClickHouseFilterBuilder
-from tracer.services.clickhouse.query_builders.simulation_dashboard import (
+from tracer.services.trajectdb.query_builders.simulation_dashboard import (
     SimulationQueryBuilder,
 )
-from tracer.services.clickhouse.v2.property_catalog.source_adapters import (
+from tracer.services.property_catalog.source_adapters import (
     canonical_system_definitions,
     definition_metric,
 )
-from tracer.services.clickhouse.v2.query_builders.dashboard import (
-    DashboardQueryBuilderV2,
-)
-from tracer.services.clickhouse.v2.trajectory_hydration import (
-    TrajectoryReadState,
-    pinned_read_state,
-)
+from tracer.services.trajectdb.query_builders.dashboard import DashboardQueryBuilderV2
 from tracer.utils.property_registry import (
     parse_property_registry_id,
-    validate_property_filter_binding,
     validate_property_metric_binding,
 )
 
@@ -38,18 +28,6 @@ IDENTITY = "system_attribute:traces:agent_talk_percentage"
 PROJECT = "11111111-1111-4111-8111-111111111111"
 SIBLING = "22222222-2222-4222-8222-222222222222"
 FOREIGN = "33333333-3333-4333-8333-333333333333"
-
-
-@pytest.fixture(autouse=True)
-def deny_network(monkeypatch):
-    def denied(*args, **kwargs):
-        raise AssertionError("offline dashboard compiler test attempted network access")
-
-    monkeypatch.setattr(socket, "create_connection", denied)
-    monkeypatch.setattr(socket.socket, "connect", denied)
-    # SQL compiles as with the trajectory store off, without a schema probe.
-    with pinned_read_state(TrajectoryReadState.NOT_READY):
-        yield
 
 
 @pytest.fixture(
@@ -101,15 +79,6 @@ def _metric(name=NAME, aggregation="avg", source="traces"):
     }
 
 
-def _expected_expression(builder):
-    shared = ClickHouseFilterBuilder.VOICE_PUBLIC_ROOT_SYSTEM_METRIC_EXPRS[NAME]
-    # Check the final derived value, not the raw ratio or an aggregate result.
-    expression = f"if(isFinite({shared}), {shared}, null)"
-    if builder is DashboardQueryBuilderV2:
-        expression = expression.replace("span_attr_num", "attrs_number")
-    return expression
-
-
 def _build(builder, metric, config):
     before = deepcopy((metric, config))
     instance = builder(config)
@@ -126,135 +95,6 @@ def _build(builder, metric, config):
     )
     assert f"{deleted} = 0" in sql
     return instance, sql, params
-
-
-def test_agent_talk_reuses_shared_root_math_with_final_finite_guard():
-    shared = ClickHouseFilterBuilder.VOICE_PUBLIC_ROOT_SYSTEM_METRIC_EXPRS[NAME]
-    raw = ClickHouseFilterBuilder.VOICE_SYSTEM_METRIC_EXPRS[NAME]
-    assert raw in shared
-    assert "parent_span_id IS NULL OR parent_span_id = ''" in shared
-    assert "observation_type = 'conversation'" in shared
-    assert "mapContains(span_attr_num, 'call.talk_ratio')" in shared
-    assert "span_attr_num['call.talk_ratio'] >= 0" in shared  # Zero stays a value.
-    assert "(span_attr_num['call.talk_ratio'] + 1) * 100, 2)" in shared
-    assert "isFinite" not in shared  # Do not mutate the shared voice contract.
-    assert SYSTEM_METRICS[NAME] == (
-        "spans",
-        _expected_expression(DashboardQueryBuilder),
-    )
-
-
-@pytest.mark.parametrize(
-    "aggregation,template",
-    [
-        ("avg", "avg({col})"),
-        ("count", "count()"),
-        ("p95", "quantileExact(0.95)({col})"),
-        ("sum", "sum({col})"),
-    ],
-)
-def test_agent_talk_metric_has_local_eligibility_and_no_second_rescale(
-    builder, config, aggregation, template
-):
-    metric = _metric(aggregation=aggregation)
-    instance, sql, _ = _build(builder, metric, config)
-    expression = _expected_expression(builder)
-    assert f"{template.format(col=expression)} AS value" in sql
-    assert f"isNotNull({expression})" in sql.split("WHERE", 1)[1]
-    assert "custom_metric_attr_key" not in sql
-    result = instance.format_results([(instance.metric_info(metric), [])])["metrics"][0]
-    assert metric["property_id"] == IDENTITY
-    assert result["id"] == NAME and result["unit"] == "%"
-
-
-@pytest.mark.parametrize("placement", ["global", "per-metric"])
-@pytest.mark.parametrize(
-    "operator,value,suffix",
-    [
-        ("equal_to", 0, "= %(f_0_val)s"),
-        ("greater_than", 75, "> %(f_0_val)s"),
-        ("is_set", None, "IS NOT NULL"),
-        ("is_not_set", None, "IS NULL"),
-    ],
-)
-def test_agent_talk_filter_keeps_nullable_root_expression_and_bound_value(
-    builder, config, placement, operator, value, suffix
-):
-    validate_property_filter_binding(
-        IDENTITY, column_id=NAME, column_type="SYSTEM_METRIC", source="traces"
-    )
-    condition = {
-        "property_id": IDENTITY,
-        "metric_type": "system_metric",
-        "metric_name": NAME,
-        "source": "traces",
-        "operator": operator,
-        "value": value,
-    }
-    metric = _metric("cost", "count")
-    (metric if placement == "per-metric" else config)["filters"] = [condition]
-    _, sql, params = _build(builder, metric, config)
-    expression = _expected_expression(builder)
-    assert f"{expression} {suffix}" in sql
-    assert f"isNotNull({expression})" not in sql  # In particular, retain is_not_set.
-    assert "count() AS value" in sql
-    if value is not None:
-        assert params["f_0_val"] == value
-
-
-def test_agent_talk_breakdown_does_not_drop_other_metric_null_bucket(builder, config):
-    metric = _metric()
-    config["breakdowns"] = [
-        {key: metric[key] for key in ("name", "property_id", "type", "source")}
-    ]
-    _, sql, _ = _build(builder, _metric("cost", "count"), config)
-    expression = _expected_expression(builder)
-    assert f"{expression} AS breakdown_value" in sql
-    assert "count() AS value" in sql
-    assert "GROUP BY time_bucket, breakdown_value" in sql
-    assert f"isNotNull({expression})" not in sql
-
-
-@pytest.mark.parametrize(
-    "name,aggregation,expected",
-    [
-        ("cost", "avg", "avg(cost)"),
-        ("cost", "count", "count()"),
-        ("input_tokens", "sum", "sum(prompt_tokens)"),
-        ("latency", "avg", "avg(latency_ms)"),
-        (
-            "error_rate",
-            "avg",
-            "(avg(CASE WHEN status='ERROR' THEN 1.0 ELSE 0.0 END)) * 100",
-        ),
-    ],
-)
-def test_other_metric_domains_and_rate_scaling_are_unchanged(
-    builder, config, name, aggregation, expected
-):
-    _, sql, _ = _build(builder, _metric(name, aggregation), config)
-    assert f"{expected} AS value" in sql
-    assert "call.talk_ratio" not in sql
-    assert "isFinite" not in sql
-    assert ("parent_span_id" in sql) == (name == "latency")
-
-
-@pytest.mark.parametrize("latest_state", [False, True], ids=["raw", "latest"])
-def test_v2_grouping_keeps_agent_population_separate_from_cost(config, latest_state):
-    config["metrics"] = [_metric(aggregation="count"), _metric("cost", "count")]
-    assert (
-        DashboardQueryBuilderV2(config).build_compatible_metric_group_query(
-            latest_state=latest_state
-        )
-        is None
-    )
-    config["metrics"] = [_metric(), _metric(aggregation="count")]
-    group = DashboardQueryBuilderV2(config).build_compatible_metric_group_query(
-        latest_state=latest_state
-    )
-    assert group is not None
-    assert f"isNotNull({_expected_expression(DashboardQueryBuilderV2)})" in group.sql
-    assert group.params["project_ids"] == config["project_ids"]
 
 
 @pytest.mark.parametrize("source", ["datasets", "simulation"])

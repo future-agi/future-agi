@@ -571,7 +571,7 @@ def test_an_oversized_result_is_refused_not_truncated(reader, statement):
 def test_deadline_and_inventory_remain_fail_closed(reader):
     from django.db import OperationalError, ProgrammingError
 
-    from tracer.services.clickhouse.read_budget import ReadDeadlineExceeded
+    from tracer.services.read_deadlines import ReadDeadlineExceeded
     from tracer.services.postgres_read_policy import ApplicationPostgresReadError
 
     reader.deadline.remaining_ms.side_effect = [DeadlineExceeded()]

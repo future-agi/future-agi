@@ -141,13 +141,13 @@ func (m *mockStorage) serve(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case strings.Contains(query, "now64(6)) AS t"):
 		_ = enc.Encode(map[string]any{"t": time.Now().Add(m.clockSkew).UnixMicro()})
-	case strings.Contains(query, "toUnixTimestamp64Micro(created_at)"):
+	case strings.Contains(query, "min(ingested_at_ns)"):
 		if m.failDurable {
 			http.Error(w, "Code: 241. DB::Exception: Memory limit exceeded (MEMORY_LIMIT_EXCEEDED)", 500)
 			return
 		}
 		m.durableLag(q, query, enc)
-	case strings.Contains(query, "FROM system.settings WHERE name IN"):
+	case strings.Contains(query, "FROM system.settings ORDER BY name"):
 		for _, kv := range [][2]string{{"async_insert", "0"}, {"insert_quorum", "0"}, {"wait_for_async_insert", "1"}} {
 			_ = enc.Encode(map[string]any{"name": kv[0], "value": kv[1]})
 		}
@@ -193,7 +193,7 @@ func (m *mockStorage) serve(w http.ResponseWriter, r *http.Request) {
 		_ = enc.Encode(map[string]any{"rows": n})
 	case strings.Contains(query, "SELECT DISTINCT id"):
 		for _, row := range m.matching(q) {
-			if strings.Contains(first(q, "param_ids"), row["id"].(string)) {
+			if strings.Contains(query, "'"+row["id"].(string)+"'") {
 				_ = enc.Encode(map[string]any{"id": row["id"]})
 			}
 		}
@@ -274,7 +274,7 @@ func (m *mockStorage) chunk(q map[string][]string, query string, enc *json.Encod
 	}
 	sort.Slice(keys, func(i, j int) bool { return keys[i] < keys[j] })
 	for _, k := range keys {
-		_ = enc.Encode(map[string]any{"r": k, "d": len(groups[k].d), "n": groups[k].n})
+		_ = enc.Encode(map[string]any{"r": int64(k), "d": len(groups[k].d), "n": groups[k].n})
 	}
 }
 
@@ -750,7 +750,9 @@ func (p *tamperProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // J further spans stored twice, the exact-ID verification must report exactly K
 // missing (all acknowledged-but-missing, data loss) and exactly J duplicate rows,
 // no unexpected row, and must not certify the run.
-func runTamperCase(t *testing.T, chURL string, headers http.Header, writer tdbwriter.Config, prepare func(Config) Config) Result {
+// visibleDup is how many of the 3 spans stored twice the storage shows as two
+// rows: TrajectDB keeps one row per span ID.
+func runTamperCase(t *testing.T, visibleDup uint64, chURL string, headers http.Header, writer tdbwriter.Config, prepare func(Config) Config) Result {
 	t.Helper()
 	// Equal counts deliberately hide corruption from a plain count(): only
 	// the exact identity verifier can distinguish the lost and duplicated rows.
@@ -784,8 +786,8 @@ func runTamperCase(t *testing.T, chURL string, headers http.Header, writer tdbwr
 		rangeSpans += m.MissingSpans
 	}
 	if !v.Complete || v.Missing != drop || v.MissingBy.AcknowledgedMissing != drop || !v.DataLossDetected || rangeSpans != drop ||
-		v.DuplicateRows != dup || v.DistinctExpected != 20-drop || v.Rows != 20-drop+dup || v.UnexpectedRows != 0 || v.ContractViolation {
-		t.Fatalf("the verifier did not report exactly %d missing and %d duplicates: %+v", drop, dup, v)
+		v.DuplicateRows != visibleDup || v.DistinctExpected != 20-drop || v.Rows != 20-drop+visibleDup || v.UnexpectedRows != 0 || v.ContractViolation {
+		t.Fatalf("the verifier did not report exactly %d missing and %d duplicates: %+v", drop, visibleDup, v)
 	}
 	if r.Status == "measured-profile-complete" {
 		t.Fatalf("a run with lost and duplicated spans was certified: %s", r.Status)
@@ -797,7 +799,7 @@ func TestVerifierCountsExactlyTheDroppedAndDuplicatedSpans(t *testing.T) {
 	store := &mockStorage{}
 	ch := httptest.NewServer(http.HandlerFunc(store.serve))
 	defer ch.Close()
-	runTamperCase(t, ch.URL, nil, tdbwriter.Config{URL: ch.URL, Table: "spans", Database: "default"}, func(c Config) Config {
+	runTamperCase(t, 3, ch.URL, nil, tdbwriter.Config{URL: ch.URL, Table: "spans", Database: "default"}, func(c Config) Config {
 		store.mu.Lock()
 		store.cfg = c
 		store.mu.Unlock()
@@ -941,7 +943,7 @@ func TestVerificationRejectsInvalidAndChangingResponses(t *testing.T) {
 				case mode == "changing" && chunkCalls.Add(1) > 1:
 					fmt.Fprint(w, `{"r":0,"d":1,"n":2}`)
 				case mode == "unexpected":
-					fmt.Fprint(w, "{\"r\":0,\"d\":1,\"n\":1}\n{\"r\":18446744073709551615,\"d\":0,\"n\":1}\n")
+					fmt.Fprint(w, "{\"r\":0,\"d\":1,\"n\":1}\n{\"r\":-1,\"d\":0,\"n\":1}\n")
 				default:
 					fmt.Fprint(w, `{"r":0,"d":1,"n":1}`)
 				}
@@ -1315,7 +1317,7 @@ func TestSlowDurableLagQueriesDoNotSpendTheExactIDBudget(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
 		switch q := string(body); {
-		case strings.Contains(q, "toUnixTimestamp64Micro(created_at)"):
+		case strings.Contains(q, "min(ingested_at_ns)"):
 			select {
 			case <-time.After(3 * time.Second):
 			case <-r.Context().Done():

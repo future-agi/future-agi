@@ -4,17 +4,10 @@ from datetime import UTC, datetime
 from types import SimpleNamespace
 
 import pytest
-from clickhouse_connect.driver.binding import finalize_query
 
 from tracer.models.observability_provider import ProviderChoices
-from tracer.services.clickhouse.filter_value_reads import (
-    read_span_system_filter_values,
-)
-from tracer.services.clickhouse.query_builders.exact_graph_predicates import (
-    compile_exact_graph_row_predicates,
-)
-from tracer.services.clickhouse.query_builders.filters import ClickHouseFilterBuilder
-from tracer.services.clickhouse.query_builders.voice_filter_expressions import (
+from tracer.services.trajectdb.filter_value_reads import read_span_system_filter_values
+from tracer.services.trajectdb.query_builders.voice_filter_expressions import (
     VOICE_ENDED_REASON_FILTER_EXPRESSION,
 )
 from tracer.services.observability_providers import ObservabilityService
@@ -110,32 +103,6 @@ def test_voice_ended_reason_expression_matches_provider_list_contract():
 
 
 @pytest.mark.unit
-def test_system_ended_reason_filter_is_provider_aware_and_root_scoped():
-    filter_item = {
-        "column_id": "ended_reason",
-        "filter_config": {
-            "filter_type": "text",
-            "filter_op": "equals",
-            "filter_value": "assistant-ended-call",
-            "col_type": "SYSTEM_METRIC",
-        },
-    }
-    where, _ = ClickHouseFilterBuilder().translate([filter_item])
-    graph_plan = compile_exact_graph_row_predicates(
-        [filter_item],
-        project_id=PROJECT_ID,
-        observe_type="trace",
-    )
-
-    for predicate in (where, " AND ".join(graph_plan.predicates)):
-        assert "'raw_log', 'endedReason'" in predicate
-        assert "'raw_log', 'disconnection_reason'" in predicate
-        assert "ended_reason']" in predicate
-        assert "parent_span_id IS NULL OR parent_span_id = ''" in predicate
-        assert "observation_type = 'conversation'" in predicate
-
-
-@pytest.mark.unit
 def test_system_ended_reason_value_sql_uses_the_same_canonical_expression():
     class Analytics:
         call = None
@@ -160,28 +127,3 @@ def test_system_ended_reason_value_sql_uses_the_same_canonical_expression():
     assert "latest_observation_type = 'conversation'" in query
 
 
-@pytest.mark.unit
-def test_raw_ended_reason_attribute_keeps_exact_attribute_semantics():
-    where, params = ClickHouseFilterBuilder().translate(
-        [
-            {
-                "column_id": "ended_reason",
-                "filter_config": {
-                    "filter_type": "text",
-                    "filter_op": "equals",
-                    "filter_value": "assistant-ended-call",
-                    "col_type": "SPAN_ATTRIBUTE",
-                },
-            }
-        ]
-    )
-
-    # The attribute key is bound, not inlined. Every assertion here is about a
-    # key literal, so all four must be made against the rendered statement or
-    # the negative ones would pass vacuously.
-    assert params["attr_key_1"] == "ended_reason"
-    rendered = finalize_query(where, params)
-    assert "span_attr_str['ended_reason']" in rendered
-    assert "'endedReason'" not in rendered
-    assert "'disconnection_reason'" not in rendered
-    assert "observation_type = 'conversation'" not in rendered

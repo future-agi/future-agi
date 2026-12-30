@@ -43,7 +43,7 @@ from model_hub.models.choices import (
 )
 from model_hub.models.develop_annotations import AnnotationsLabels
 from model_hub.models.score import Score
-from tracer.tests._ch_seed import seed_ch_span
+from tracer.tests._tdb_seed import seed_span
 
 # Reuse the fixtures from test_scores_api.py via pytest's collection. They
 # live in the same package so importing here would create a circular
@@ -73,7 +73,7 @@ def _seed_ch_trace_root(trace):
         end_time=timezone.now(),
         status="OK",
     )
-    seed_ch_span(span)  # CH only — NOT ObservationSpan.objects.create
+    seed_span(span)  # CH only — NOT ObservationSpan.objects.create
 
 
 # ---------------------------------------------------------------------------
@@ -143,7 +143,7 @@ def observation_span(db, observe_project, trace):
         model="gpt-4",
         status="OK",
     )
-    seed_ch_span(span)
+    seed_span(span)
     return span
 
 
@@ -635,7 +635,7 @@ class TestForSourceIsolation:
         """
         from unittest.mock import MagicMock
 
-        from tracer.services.clickhouse.v2.span_reader import SpanScope
+        from tracer.services.trajectdb.span_reader import SpanScope
 
         # Default queue scoped to the span's project; the span is NOT an item of
         # it, so it can only surface via the CH project scope check.
@@ -665,7 +665,7 @@ class TestForSourceIsolation:
             "for-source must not read full span rows (OOMs shared ClickHouse)"
         )
         mocker.patch(
-            "tracer.services.clickhouse.v2.get_reader", return_value=fake_reader
+            "tracer.services.trajectdb.span_reader.get_reader", return_value=fake_reader
         )
 
         sources = [

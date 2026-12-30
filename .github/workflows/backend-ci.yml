@@ -565,7 +565,7 @@ jobs:
       ENV_TYPE: local
       LITELLM_MODE: PRODUCTION
       NO_STARTUP_DB_MUTATIONS: "true"
-      FI_SKIP_CH25_MIGRATION: "1"
+      FI_SKIP_TRAJECTDB_MIGRATION: "1"
       FUTURE_AGI_TELEMETRY_DISABLED: "true"
     steps:
       - uses: actions/checkout@v4
@@ -649,29 +649,12 @@ jobs:
       LITELLM_MODE: PRODUCTION
       # Bundled price map: no fetch from raw.githubusercontent.com at import.
       LITELLM_LOCAL_MODEL_COST_MAP: "True"
-      CH25_DATABASE: test_tfc
-      CH_DATABASE: test_tfc
-      OBSERVED_CATALOG_TEST_CH_HOST: 127.0.0.1
-      OBSERVED_CATALOG_TEST_CH_PORT: "18123"
-      OBSERVED_CATALOG_TEST_CH_USER: default
-      OBSERVED_CATALOG_TEST_CH_PASSWORD: ""
-      OBSERVED_CATALOG_TEST_NATIVE_PORT: "19000"
-      # Native port docker-compose.test.yml publishes for this job's own
-      # ClickHouse. Live ClickHouse test modules issue DDL, so they take a
-      # forwarded port only from this variable, and only after the server
-      # reports the replica macro .ci/clickhouse-test-config.xml sets
-      # (conftest.py, _open_ch_test_native_client).
-      FI_CH_TEST_SIDECAR_NATIVE_PORT: "19000"
-      # The same sidecar's HTTP port, for modules that go over HTTP
-      # (conftest.py, _open_ch_test_http_client).
-      FI_CH_TEST_SIDECAR_HTTP_PORT: "18123"
+      # This job's own TrajectDB: docker-compose.test.yml publishes it on
+      # loopback, without API keys. .ci/prepare-trajectdb.sh applies the schema
+      # and gives each pytest worker a server of its own.
+      TRAJECTDB_URL: http://127.0.0.1:14318
+      TRAJECTDB_DATABASE: default
       PYTHONHASHSEED: "0"
-      FI_CH25_SCHEMA_APPLY_STRICT: "1"
-      # conftest applies every v2 schema file to test_tfc, 040 included, so
-      # the auto read state would be READY there. The suite keeps dev's
-      # flag-off SQL (false holds while test_tfc.trajectory_items is empty);
-      # the read-state tests pin or probe their own databases.
-      FI_TRAJECTORY_STORE_READ_ENABLED: "false"
       EE_REPO_BRANCH: ${{ needs.changes.outputs.queue_target || github.head_ref || github.ref_name }}
       EE_BASE_REF: ${{ needs.changes.outputs.queue_target || github.base_ref || 'dev' }}
       # Queue events identify a base branch, not the origin of every queued PR.
@@ -846,7 +829,7 @@ jobs:
           # Migrate needs no object store. MinIO is the one image from GHCR,
           # whose rate limit failed this step four times in one queue burst
           # (8 Dec), and every shard then migrated from zero.
-          services: test-db test-redis test-clickhouse
+          services: test-db test-redis test-trajectdb
           install-apt: "false"
           # Off the hosted pool, the caches stay apart as the shards' do.
           uv-cache: ${{ needs.queue-pool.outputs.pool == 'blacksmith' && 'false' || 'true' }}
@@ -1060,7 +1043,7 @@ jobs:
         # starts after the EE checkout, which drops its token, so the
         # candidate's script never runs beside that credential.
         env:
-          SERVICES: ${{ matrix.suite == 'metrics' && 'test-db test-redis test-clickhouse' || '' }}
+          SERVICES: ${{ matrix.suite == 'metrics' && 'test-db test-redis test-trajectdb' || '' }}
         run: |
           rm -f "$RUNNER_TEMP/service-pull.status"
           : > "$RUNNER_TEMP/service-pull.log"
@@ -1073,7 +1056,7 @@ jobs:
       - uses: ./.github/actions/backend-test-packages/environment
         with:
           profile: ${{ inputs.backend_setup || 'tuned' }}
-          services: ${{ matrix.suite == 'metrics' && 'test-db test-redis test-clickhouse' || '' }}
+          services: ${{ matrix.suite == 'metrics' && 'test-db test-redis test-trajectdb' || '' }}
           install-apt: ${{ matrix.suite != 'metrics' && 'true' || 'false' }}
           include-torch: ${{ matrix.suite == 'agentic_eval' && 'true' || 'false' }}
           # The same setup steps on either pool. Off the hosted pool (the guard
@@ -1090,8 +1073,16 @@ jobs:
         # 60 s, so this timeout is only a backstop.
         timeout-minutes: 2
         env:
-          SERVICES: ${{ matrix.suite == 'metrics' && 'test-db test-redis test-clickhouse' || '' }}
+          SERVICES: ${{ matrix.suite == 'metrics' && 'test-db test-redis test-trajectdb' || '' }}
         run: python3 -I .ci/service_receipt.py "$RUNNER_TEMP/shard-receipt/services.json"
+
+      - name: Prepare TrajectDB for the tests
+        # The restored dump already records Django migration 0078, so nothing
+        # else would create the TrajectDB tables on this job's server.
+        timeout-minutes: 5
+        env:
+          WORKERS: ${{ matrix.suite != 'agentic_eval' && needs.changes.outputs.pytest_workers || '0' }}
+        run: bash .ci/prepare-trajectdb.sh "$WORKERS"
 
       - name: Allow the attachment decoder sandbox to create user namespaces
         # Ubuntu 24.04 restricts unprivileged user namespaces through AppArmor.
@@ -1147,7 +1138,7 @@ jobs:
           (
             site=$(.venv/bin/python -c 'import sysconfig; print(sysconfig.get_paths()["purelib"])')
             hot=()
-            for pkg in django rest_framework pydantic pytest _pytest clickhouse_connect clickhouse_driver sqlglot litellm openai temporalio celery psycopg; do
+            for pkg in django rest_framework pydantic pytest _pytest urllib3 sqlglot litellm openai temporalio celery psycopg; do
               [[ -d "$site/$pkg" ]] && hot+=("$site/$pkg")
             done
             .venv/bin/python -m compileall -q -j 4 \
@@ -1159,8 +1150,8 @@ jobs:
           db=(docker compose -f docker-compose.test.yml -p futureagi-test exec -T test-db)
           "${db[@]}" createdb -U test_user test_tfc_test
           python3 -I .ci/db_dump.py restore "$RUNNER_TEMP/migrated-db/dump.sql.gz" test_user test_tfc_test "${db[@]}"
-          # conftest applies the ClickHouse schema to this runner's real
-          # sidecar with FI_CH25_SCHEMA_APPLY_STRICT. The dump is Postgres only.
+          # The dump is Postgres only; .ci/prepare-trajectdb.sh has applied the
+          # TrajectDB schema.
           CI_PRESEED_DIGEST="$RUNNER_TEMP/replayed" uv run pytest .ci/migrated_db.py -q
           cmp "$RUNNER_TEMP/replayed" "$RUNNER_TEMP/migrated-db/preseed"
           wait "$compile_pid" || true
@@ -1256,10 +1247,10 @@ jobs:
         run: |
           set -euo pipefail
           if [ -n "${ISOLATED_MODULE:-}" ]; then
-            # The service creates only test_tfc; these modules assert their own ClickHouse database.
-            curl -sS --fail --max-time 30 "http://127.0.0.1:${FI_CH_TEST_SIDECAR_HTTP_PORT}/" \
-              --data-binary "CREATE DATABASE IF NOT EXISTS ${ISOLATED_DB:-}"
-            exec env "${ISOLATED_GATE:-}=1" PG_TEST_DB="${ISOLATED_DB:-}" CH_DATABASE="${ISOLATED_DB:-}" CH25_DATABASE="${ISOLATED_DB:-}" \
+            # One module per runner, so this job's TrajectDB is the module's
+            # alone. A TrajectDB database would isolate nothing: spans, traces
+            # and scores exist only in "default".
+            exec env "${ISOLATED_GATE:-}=1" PG_TEST_DB="${ISOLATED_DB:-}" \
               uv run pytest -q -ra "tracer/tests/${ISOLATED_MODULE:-}.py" --junitxml="junit-${{ matrix.group }}.xml"
           fi
           mkdir -p "$RUNNER_TEMP/shard-receipt"
@@ -1463,11 +1454,8 @@ jobs:
     env:
       LITELLM_MODE: PRODUCTION
       LITELLM_LOCAL_MODEL_COST_MAP: "True"
-      CH25_DATABASE: test_tfc
-      CH_DATABASE: test_tfc
-      FI_CH_TEST_SIDECAR_NATIVE_PORT: "19000"
-      FI_CH_TEST_SIDECAR_HTTP_PORT: "18123"
-      FI_CH25_SCHEMA_APPLY_STRICT: "1"
+      TRAJECTDB_URL: http://127.0.0.1:14318
+      TRAJECTDB_DATABASE: default
       PYTHONHASHSEED: "0"
       UV_PYTHON: "3.12.3"
     steps:
@@ -1491,8 +1479,8 @@ jobs:
         # Only the pull retries; a failed `up` is a real service failure.
         run: |
           (
-            bash "$GITHUB_WORKSPACE/.github/scripts/registry-retry.sh" "Service image pull" docker compose -f docker-compose.test.yml -p futureagi-test pull --quiet test-db test-redis test-clickhouse &&
-            docker compose -f docker-compose.test.yml -p futureagi-test up -d --pull never --wait --wait-timeout 180 test-db test-redis test-clickhouse
+            bash "$GITHUB_WORKSPACE/.github/scripts/registry-retry.sh" "Service image pull" docker compose -f docker-compose.test.yml -p futureagi-test pull --quiet test-db test-redis test-trajectdb &&
+            docker compose -f docker-compose.test.yml -p futureagi-test up -d --pull never --wait --wait-timeout 180 test-db test-redis test-trajectdb
           ) > "$RUNNER_TEMP/saml-services.log" 2>&1 &
           service_pid=$!
           torch_pkgs=$(python3 -I .ci/lock_wheels.py skip-torch-cuda uv.lock)
@@ -1513,6 +1501,11 @@ jobs:
       - uses: ./.github/actions/backend-test-packages/lock-wheels
         with:
           built: "true"
+
+      - name: Prepare TrajectDB for the tests
+        # The restored dump already records Django migration 0078.
+        timeout-minutes: 5
+        run: bash .ci/prepare-trajectdb.sh 0
 
       - name: Key of the migrated database for this checkout
         id: db-key
@@ -1700,10 +1693,8 @@ jobs:
       LITELLM_LOCAL_MODEL_COST_MAP: "True"
       FUTURE_AGI_TELEMETRY_DISABLED: "true"
       NLTK_DOWNLOAD_MISSING: "false"
-      CH25_DATABASE: test_tfc
-      CH_DATABASE: test_tfc
-      FI_CH_TEST_SIDECAR_NATIVE_PORT: "19000"
-      FI_CH_TEST_SIDECAR_HTTP_PORT: "18123"
+      TRAJECTDB_URL: http://127.0.0.1:14318
+      TRAJECTDB_DATABASE: default
       PYTHONHASHSEED: "0"
       UV_PYTHON: "3.12.3"
     steps:
@@ -1722,8 +1713,8 @@ jobs:
         # Only the pull retries; a failed `up` is a real service failure.
         run: |
           (
-            bash "$GITHUB_WORKSPACE/.github/scripts/registry-retry.sh" "Service image pull" docker compose -f docker-compose.test.yml -p futureagi-test pull --quiet test-db test-redis test-clickhouse &&
-            docker compose -f docker-compose.test.yml -p futureagi-test up -d --pull never --wait --wait-timeout 180 test-db test-redis test-clickhouse
+            bash "$GITHUB_WORKSPACE/.github/scripts/registry-retry.sh" "Service image pull" docker compose -f docker-compose.test.yml -p futureagi-test pull --quiet test-db test-redis test-trajectdb &&
+            docker compose -f docker-compose.test.yml -p futureagi-test up -d --pull never --wait --wait-timeout 180 test-db test-redis test-trajectdb
           ) > "$RUNNER_TEMP/eval-services.log" 2>&1 &
           service_pid=$!
           sync_status=0
@@ -1736,6 +1727,10 @@ jobs:
             exit 1
           fi
       - uses: ./.github/actions/backend-test-packages/lock-wheels
+      - name: Prepare TrajectDB for the tests
+        # The restored dump already records Django migration 0078.
+        timeout-minutes: 5
+        run: bash .ci/prepare-trajectdb.sh 0
       - name: Key of the migrated database for this checkout
         id: db-key
         run: |
@@ -2188,101 +2183,42 @@ jobs:
           PG_TEST_DB_PREFIX: test_att_import_binding_
         run: uv run --no-sync pytest -c /dev/null --noconftest -p no:django tracer/tests/test_attachment_completed_import_binding_postgres.py -q
 
-  owned-session:
-    # Five ClickHouse session parity suites create and drop their own
-    # databases (tracer/tests/owned_session_db.py), so every other run leaves
-    # them uncollected (root conftest). This job runs exactly those modules on
-    # a disposable hosted runner with only loopback-published test services: no
-    # EE checkout, environment secrets or connection to an external database.
-    name: Owned CH25 session suites
-    # plan: this run's verified lock wheels (en-core-web-sm, hdbscan).
+  trajectdb-scale:
+    # Load, vector, tenant isolation, erasure and crash suites against the
+    # TrajectDB release docker-compose.test.yml pins, with this checkout's
+    # schema pack, at their small "ci" sizes (tests/trajectdb_scale/README.md).
+    # Each suite starts its own server on 127.0.0.1:14430-14435 and removes it,
+    # so the job starts no test service and needs no Django environment.
+    name: TrajectDB scale suites
     needs: [changes, plan, queue-pool]
     if: ${{ !cancelled() && needs.changes.result == 'success' && needs.plan.result == 'success' && needs.changes.outputs.backend == 'true' && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
     runs-on: ${{ (needs.queue-pool.outputs.pool == 'blacksmith') && 'blacksmith-4vcpu-ubuntu-2404' || 'ubuntu-24.04' }}
-    timeout-minutes: 40
+    timeout-minutes: 15
     permissions:
       contents: read
-    defaults:
-      run:
-        working-directory: futureagi
     env:
-      FI_TEST_COMPOSE_PROJECT: owned-session-ci
-      COMPOSE_PROJECT_NAME: owned-session-ci
-      COMPOSE_FILE: docker-compose.test.yml:docker-compose.test.own-stack.yml:.ci/owned-session-images.yml
-      FI_TEST_PG_PORT: "15432"
-      FI_TEST_REDIS_PORT: "16379"
-      FI_TEST_CH_NATIVE_PORT: "19000"
-      FI_TEST_CH_HTTP_PORT: "18123"
-      FI_TEST_MINIO_PORT: "19005"
-      FI_TEST_MINIO_CONSOLE_PORT: "19006"
-      FI_CH_TEST_SIDECAR_NATIVE_PORT: "19000"
-      FI_CH_TEST_SIDECAR_HTTP_PORT: "18123"
-      FI_OWNED_SESSION_TESTS: "1"
-      LITELLM_MODE: PRODUCTION
-      LITELLM_LOCAL_MODEL_COST_MAP: "True"
-      FUTURE_AGI_TELEMETRY_DISABLED: "true"
-      PYTHONHASHSEED: "0"
-      UV_PYTHON: "3.12.3"
+      TRAJECTDB_SCALE_PROFILE: ci
+      # Three small suites at a time: the runner is this job's own.
+      TRAJECTDB_SCALE_JOBS: "3"
+      # A missing binary fails the job instead of skipping every suite.
+      TRAJECTDB_SCALE_REQUIRED: "1"
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-
-      - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5
+      - uses: actions/setup-python@v5
         with:
-          enable-cache: ${{ needs.queue-pool.outputs.pool != 'blacksmith' }}
-          prune-cache: false
-          cache-suffix: no-torch-v2
-          cache-dependency-glob: futureagi/uv.lock
-
-      - uses: ./.github/actions/backend-test-packages
-        with:
-          cache-key-prefix: ${{ needs.queue-pool.outputs.pool == 'blacksmith' && 'mq-bs-' || '' }}
-
-      - name: Check session runner refusals and JUnit acceptance without services
-        run: |
-          bash .ci/test-owned-session-runner.sh
-          # Not -I: the test imports check_owned_sessions from its own directory.
-          python3 .ci/test_owned_sessions.py
-
-      - name: Start pinned session test services
-        # Overlap service image pull/startup with frozen dependency sync.
-        # Only the pull retries; a failed `up` is a real service failure.
-        run: |
-          (
-            bash "$GITHUB_WORKSPACE/.github/scripts/registry-retry.sh" "Session service image pull" docker compose pull --quiet test-db test-redis test-clickhouse &&
-            docker compose up -d --pull never --wait --wait-timeout 180 test-db test-redis test-clickhouse
-          ) > "$RUNNER_TEMP/session-services.log" 2>&1 &
-          service_pid=$!
-          torch_pkgs=$(python3 -I .ci/lock_wheels.py skip-torch-cuda uv.lock)
-          torch_skip_flags=()
-          while IFS= read -r pkg; do
-            [[ -n $pkg ]] && torch_skip_flags+=(--no-install-package "$pkg")
-          done <<< "$torch_pkgs"
-          sync_status=0
-          uv sync --frozen --all-extras --no-install-package en-core-web-sm --no-install-package hdbscan --no-compile-bytecode --link-mode hardlink ${torch_skip_flags[@]+"${torch_skip_flags[@]}"} || sync_status=$?
-          service_status=0
-          wait "$service_pid" || service_status=$?
-          cat "$RUNNER_TEMP/session-services.log"
-          if (( sync_status || service_status )); then
-            printf 'dependency sync=%d service health=%d\n' "$sync_status" "$service_status" >&2
-            exit 1
-          fi
-
-      - uses: ./.github/actions/backend-test-packages/lock-wheels
-        with:
-          built: "true"
-
-      - name: Run every owned session module without skips
-        run: |
-          mapfile -t modules < .ci/owned-session-modules.txt
-          [[ ${#modules[@]} == 5 ]] || { printf '%s\n' 'Expected five owned session modules' >&2; exit 1; }
-          bin/test --no-services --create-db -q -ra -m "" --junitxml="$RUNNER_TEMP/sessions.xml" "${modules[@]}"
-          python3 -I .ci/check_owned_sessions.py "$RUNNER_TEMP/sessions.xml"
-
-      - name: Dump session service logs on failure
-        if: failure()
-        run: docker compose logs --tail 100
+          python-version: "3.12"
+      - name: Install pytest (the suites need nothing else)
+        run: python -m pip install --quiet pytest==9.0.2
+      - name: Take the server binary out of the pinned image
+        timeout-minutes: 10
+        run: bash futureagi/.ci/trajectdb-binary.sh "$RUNNER_TEMP/trajectdb"
+      - name: Run the scale suites at ci size
+        timeout-minutes: 8
+        # The log is the record: this run's artifacts fill one API page of 100
+        # (test_gce_route.py, test_the_follow_on_bounds_match_their_makers).
+        run: TRAJECTDB_BIN="$RUNNER_TEMP/trajectdb" python -m pytest tests/trajectdb_scale
 
   gce:
     # Routed merge groups only: a read-only watchdog over the "Backend GCE
@@ -3034,7 +2970,7 @@ jobs:
         gce-rerun,
         collection,
         terminal-parity,
-        owned-session,
+        trajectdb-scale,
         saml-multiworker,
         migrated-database,
         agentic-eval,
@@ -3135,7 +3071,7 @@ jobs:
             ($m == ($p.shards | fromjson | .include | any(.suite == "metrics"))) and
             .["update-safety"].result == (($b or $u)|status) and
             .["code-executor-base-pin"].result == ($x|status) and
-            ([.plan, {result: shards($b)}, .["attachment-schema-isolated"], .collection, .["terminal-parity"], .["owned-session"], .["saml-multiworker"], .["migrated-database"],
+            ([.plan, {result: shards($b)}, .["attachment-schema-isolated"], .collection, .["terminal-parity"], .["trajectdb-scale"], .["saml-multiworker"], .["migrated-database"],
               .["agentic-eval"], .["slim-smoke"]] | all(.result == ($b|status)))
           ' <<<"$NEEDS"
       - name: Fail while the pull request is a draft

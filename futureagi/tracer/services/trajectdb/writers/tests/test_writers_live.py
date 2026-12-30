@@ -402,6 +402,8 @@ def test_an_as_of_read_can_select_on_ingested_at_ns(tdb):
 
 NAMES_OF_COLUMNS = (
     "project_id",
+    "workspace_id",
+    "id",
     "trace_session_id",
     "end_user_id",
     "input",
@@ -432,6 +434,8 @@ def test_a_senders_attributes_never_replace_a_column(tdb, field, known):
     row = read_one(tdb, trace_id, *NAMES_OF_COLUMNS, "session_id", "user_id")
     assert row == {
         "project_id": PROJECT,
+        "workspace_id": "",
+        "id": "00000000000000a1",
         "trace_session_id": ORG if known else "",
         "session_id": ORG if known else "",
         "end_user_id": ORG if known else "",
@@ -444,6 +448,98 @@ def test_a_senders_attributes_never_replace_a_column(tdb, field, known):
     if field == "span_attributes":
         extra = json.loads(read_one(tdb, trace_id, "attributes_extra")["attributes_extra"])
         assert extra["project_id"] == OTHER_PROJECT, "the sender's value is kept"
+
+
+LINK = {"call_execution_id": "0b9a3c1e-0000-4000-8000-0000000000ca"}
+
+
+@pytest.mark.parametrize(
+    ("column", "attribute", "metadata", "extra"),
+    [
+        # traceAI: only the attribute. It becomes the span's metadata.
+        (None, json.dumps(LINK), LINK, None),
+        (None, LINK, LINK, None),
+        # Both: joined, and nothing left over.
+        ({"plan": "pro"}, json.dumps(LINK), {**LINK, "plan": "pro"}, None),
+        ({"plan": "pro"}, json.dumps({**LINK, "plan": "pro"}), {**LINK, "plan": "pro"}, None),
+        # Both name the call: the span's own wins, the other is kept as sent.
+        (
+            {"call_execution_id": "own"},
+            json.dumps(LINK),
+            {"call_execution_id": "own"},
+            json.dumps(LINK),
+        ),
+        # Not an object: kept as sent.
+        ({"plan": "pro"}, "just text", {"plan": "pro"}, "just text"),
+        ({"plan": "pro"}, ["a"], {"plan": "pro"}, ["a"]),
+        ({"plan": "pro"}, 5, {"plan": "pro"}, 5.0),
+        ({"plan": "pro"}, "", {"plan": "pro"}, None),
+        ({"plan": "pro"}, None, {"plan": "pro"}, None),
+    ],
+)
+def test_the_metadata_attribute_is_never_lost(tdb, column, attribute, metadata, extra):
+    trace_id = new_trace()
+    sent = span(trace_id, metadata=column, span_attributes={"metadata": attribute})
+    spans.write_spans([sent], client=tdb)
+    row = read_one(tdb, trace_id, "metadata", "attributes", "attributes_extra")
+    assert json.loads(row["metadata"]) == metadata
+    assert json.loads(row["attributes"]["metadata"]) == metadata
+    assert json.loads(row["attributes_extra"]).get("metadata") == extra
+
+
+def test_metadata_cannot_replace_a_column_or_hide_the_span(tdb):
+    """The server spreads the metadata's keys over the span's attributes."""
+    trace_id = new_trace()
+    planted = {
+        **dict.fromkeys(NAMES_OF_COLUMNS, "planted"),
+        "project_id": OTHER_PROJECT,
+        "org_id": OTHER_PROJECT,
+        "tracer_project_id": OTHER_PROJECT,
+        "is_deleted": 1,
+        "_peerdb_is_deleted": 1,
+        "_version": "9999999999999999999",
+        "_peerdb_version": "9999999999999999999",
+        "ingested_at_ns": 1,
+    }
+    sent = span(trace_id, span_attributes={"metadata": json.dumps(planted)})
+    spans.write_spans([sent], client=tdb)
+    columns = ("project_id", "org_id", "id", "workspace_id", "_version", "is_deleted")
+    assert read_one(tdb, trace_id, *columns) == {
+        "project_id": PROJECT,
+        "org_id": ORG,
+        "id": sent["id"],
+        "workspace_id": "",
+        "_version": adapter.epoch_ns(START),
+        "is_deleted": 0,
+    }
+
+
+@pytest.mark.parametrize("metadata", [None, {"plan": "pro"}])
+@pytest.mark.parametrize("attribute", [None, json.dumps(LINK)])
+def test_a_removed_attribute_goes_whatever_the_metadata(tdb, metadata, attribute):
+    """With metadata in it, a row sent again was merged into the stored one."""
+    trace_id = new_trace()
+    sent = {"metadata": attribute} if attribute else {}
+    first = span(
+        trace_id,
+        metadata={**(metadata or {}), "old": "x"},
+        span_attributes={**sent, "gone": "x", "n": 1, "flag": True},
+    )
+    second = {
+        **first,
+        "metadata": metadata,
+        "span_attributes": {**sent, "kept": "y"},
+        "updated_at": START + timedelta(seconds=5),
+    }
+    spans.write_spans([first], client=tdb)
+    spans.write_spans([second], client=tdb)
+    row = read_one(tdb, trace_id, "attributes", "metadata")
+    assert row["attributes"]["kept"] == "y"
+    assert not {"gone", "n", "flag", "old"} & set(row["attributes"])
+    assert json.loads(row["metadata"]) == {
+        **(LINK if attribute else {}),
+        **(metadata or {}),
+    }
 
 
 def test_a_newer_write_replaces_the_span_and_an_older_one_does_not(tdb):
@@ -903,7 +999,9 @@ def _written_columns(table: str) -> set[str]:
     ],
 )
 def test_the_shipped_schema_has_every_column_written(tdb, table):
-    assert _written_columns(table) - SHIPPED_COLUMNS[table] == set()
+    # The server puts these three into ``attributes``; it does not list them.
+    spread = {"attrs_string", "attrs_number", "attrs_bool"} if table == "spans" else set()
+    assert _written_columns(table) - SHIPPED_COLUMNS[table] == spread
 
 
 # -- traces, dimensions, tags --------------------------------------------------------

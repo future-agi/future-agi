@@ -1433,14 +1433,16 @@ def test_agent_traces_evidence_keeps_default_job_scoped_read_without_late_root_f
     from simulate.services import run_traces_v3
 
     now = timezone.now().replace(microsecond=0)
-    calls = []
+    reads = []
 
-    class _FakeCH:
-        def execute_read(self, query, params=None, timeout_ms=None, settings=None):
-            calls.append(params)
-            if params and "trace_ids" in params:
-                return [("t-rootless", "late_root", now, "OK", 100)], [], 1.0
-            return [("t-rootless", False, "", now, "", 0, str(voice_call.id))], [], 1.0
+    def rows(sql, params, deadline):
+        """One trace of the call, with no root in its job."""
+        reads.append(params)
+        if "trace_ids" in params:
+            began = run_traces_v3._epoch_ns(now + timedelta(days=1))
+            named = {"first_start_ns": began, "call_mark": str(voice_call.id)}
+            return [{"trace_id": "t-rootless", **named}]
+        return [{"trace_id": "t-rootless"}] if "call_execution_id" in params else []
 
     source = run_traces_v3.RunTracesSource(
         job=SimpleNamespace(id=uuid.uuid4(), created_at=now, terminal_at=now),
@@ -1448,11 +1450,13 @@ def test_agent_traces_evidence_keeps_default_job_scoped_read_without_late_root_f
     )
     with (
         patch.object(reader, "run_traces_source", return_value=source),
-        patch.object(run_traces_v3, "get_clickhouse_client", return_value=_FakeCH()),
+        patch.object(run_traces_v3, "_rows", rows),
     ):
         evidence = _one(voice_call, Kind.AGENT_TRACES)
 
-    assert len(calls) == 1
+    # Its ids, their calls and their roots in the job; no look outside the job.
+    assert len(reads) == 3
+    assert not any("root_window_start_ns" in params for params in reads)
     assert evidence.state == State.PRESENT
     assert evidence.content == [
         {
@@ -2428,21 +2432,21 @@ def _unreadable_traces(voice_call, error):
 @pytest.mark.parametrize(
     "error",
     [
-        "clickhouse",
+        "trajectdb",
         "minio",
         "urllib3",
         "harness",
     ],
 )
 def test_a_store_error_makes_the_kind_unreadable(voice_call, error):
-    from clickhouse_driver.errors import Error as ClickHouseError
     from minio.error import ServerError
     from urllib3.exceptions import ProtocolError
 
     from simulate.services.hosted_harness import HostedHarnessError
+    from tracer.services.trajectdb import TrajectDbError
 
     raised = {
-        "clickhouse": ClickHouseError("server went away"),
+        "trajectdb": TrajectDbError("server went away"),
         "minio": ServerError("bad gateway", 502),
         "urllib3": ProtocolError("connection aborted"),
         "harness": HostedHarnessError("archive_unreadable", "archive unreadable"),

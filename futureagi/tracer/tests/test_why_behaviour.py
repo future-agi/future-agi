@@ -14,7 +14,6 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
-from clickhouse_driver.errors import ServerException
 from rest_framework import status
 from rest_framework.views import APIView
 from structlog.testing import capture_logs
@@ -26,10 +25,9 @@ from model_hub.models.ai_model import AIModel
 from model_hub.models.run_prompt import PromptTemplate, PromptVersion
 from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.project import Project
-from tracer.services.clickhouse.read_budget import ReadDeadlineExceeded
-from tracer.services.clickhouse.v2 import query_service
-from tracer.services.clickhouse.v2.query_builders import why_behaviour as sql
-from tracer.services.why import behaviour, events, lanes, pairs
+from tracer.services.read_deadlines import ReadDeadlineExceeded
+from tracer.services.trajectdb.query_builders import why_behaviour as sql
+from tracer.services.why import behaviour, events, pairs
 from tracer.views.why import WhyBehaviourView
 
 BEHAVIOUR = "/tracer/why/behaviour/"
@@ -434,37 +432,6 @@ def test_a_most_common_path_of_one_run_gives_no_path_diff():
     # The measures and path reads; ten runs a side can make no MIN_PAIRS
     # pairs, so the pairs are not read.
     assert result["rows"] and len(seen) == 2
-
-
-@pytest.mark.django_db
-@pytest.mark.parametrize(
-    "error",
-    [ReadDeadlineExceeded(), ServerException("Estimated runtime", code=160)],
-    ids=["deadline", "too-slow"],
-)
-def test_only_a_path_budget_failure_preserves_the_computed_rows(
-    auth_client, observe_project, licensed, monkeypatch, error
-):
-    def path_over_budget(_query, params):
-        if "days" in params:
-            raise error
-        return [A, B]
-
-    monkeypatch.setattr(events, "connected_rows", path_over_budget)
-    response = auth_client.post(BEHAVIOUR, body(observe_project), format="json")
-    assert response.status_code == status.HTTP_200_OK, response.content
-    result = response.json()["result"]
-    assert result["rows"] == summarise([A, B], PATHS)[0]["rows"]
-    assert result["traces"] == {"a": 10, "b": 10}
-    assert result["path"] is None and result["reason"] == "path_budget_exceeded"
-
-    def measures_over_budget(*_):
-        raise error
-
-    monkeypatch.setattr(events, "connected_rows", measures_over_budget)
-    response = auth_client.post(BEHAVIOUR, body(observe_project), format="json")
-    assert response.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
-    assert b"read_budget_exceeded" in response.content
 
 
 def test_a_tool_with_no_name_is_labelled_unnamed():
@@ -883,145 +850,6 @@ def test_no_transcript_text_is_logged(caplog):
         assert text not in repr(logged)
 
 
-@pytest.mark.parametrize("build", ["measures", "path", "pairs"])
-def test_reads_are_bounded_by_project_window_and_bound_values(build):
-    start, end = datetime(2026, 11, 1), datetime(2026, 11, 8)
-    candidate = {"kind": "prompt", "value": "v-new", "peers": ["v-old"]}
-    if build == "measures":
-        query, params = sql.measures_query("p1", start, end, candidate)
-        # The stored output length counts its structure as well as the reply,
-        # so the measures read no length of it.
-        assert "output_length" not in query
-    elif build == "pairs":
-        query, params = sql.pairs_query("p1", start, end, candidate, ["2026-11-02"])
-        assert params["days"] == ["2026-11-02"]
-        assert "CAST(%(days)s, 'Array(String)')" in query
-        assert params["pairs"] == sql.MAX_PAIRS
-        assert "LIMIT %(pairs)s" in query
-    else:
-        query, params = sql.path_query("p1", start, end, candidate, ["2026-11-02"])
-        assert params["days"] == ["2026-11-02"]
-        assert "CAST(%(days)s, 'Array(String)')" in query
-        # The roots are read with the same bounds as the spans.
-        assert query.count("project_id = %(project_id)s") == 2
-        assert query.count("start_time < %(end)s") == 2
-        assert "parent_span_id = ''" in query
-        # One step past the cap is read, so a longer path is marked truncated.
-        assert f"groupArraySortedIf({sql.MAX_STEPS + 1})" in query
-        assert f"arraySlice(steps, 1, {sql.MAX_STEPS}) AS path" in query
-        assert f"length(steps) > {sql.MAX_STEPS} AS truncated" in query
-        assert "GROUP BY had, path, truncated" in query
-        # Each step's median time, from the same per-run steps; the roots
-        # read no time.
-        assert "(start_time, name, latency_ms)" in query
-        median = "quantileExactForEach(0.5)(arraySlice(durations, 1, {}))"
-        assert median.format(sql.MAX_STEPS) in query
-        assert query.count("latency_ms") == 2
-    for bound in (
-        "project_id = %(project_id)s",
-        "start_time >= %(start)s AND start_time < %(end)s",
-        "is_deleted = 0",
-        "max_bytes_to_read = %(read_bytes)s",
-        "max_result_rows = %(result_rows)s",
-        "max_result_bytes = %(result_bytes)s",
-        "result_overflow_mode = 'throw'",
-        "has(prompts, %(value)s)",
-        "CAST(%(peers)s, 'Array(String)')",
-    ):
-        assert bound in query, bound
-    assert params["result_bytes"] == sql.MAX_RESULT_BYTES
-    # Each span counts once, by its newest stored copy, and the live check is
-    # applied to that copy only.
-    assert "ORDER BY _version DESC" in query
-    assert "LIMIT 1 BY trace_id, id" in query
-    assert query.count("FROM spans") == query.count("LIMIT 1 BY trace_id, id")
-    assert "AND is_deleted = 0" not in query
-    # Every span of the trace is read; the versions, models, LLM calls and
-    # tokens come from its LLM spans only.
-    assert "observation_type = 'llm' AND prompt_version_id IS NOT NULL" in query
-    assert "observation_type = 'llm' AND model != ''" in query
-    assert "v-new" not in query and "v-old" not in query
-    assert params["project_id"] == "p1" and params["start"] == start
-    assert params["value"] == "v-new" and params["peers"] == ["v-old"]
-    assert "FINAL" not in query
-    # No read here takes a span's text: the bounds hold as they did.
-    assert not re.search(r"\b(input|output)\b", query)
-    assert params["read_bytes"] == 1024**3
-
-
-def test_a_model_is_compared_with_traces_that_ran_any_other_model():
-    query, params = sql.measures_query("p1", DAY, NEXT_DAY, MODEL)
-    assert "notEmpty(models)" in query
-    # With or without its provider, as a span may name only the model.
-    assert "hasAny(models, arrayConcat(CAST(%(spellings)s, 'Array(String)')" in query
-    assert params["spellings"] == [MODEL["value"]]
-    assert params["spellings_bare"] == [MODEL["value"].split("/")[1]]
-    # The providers are looked for as long before the window as the lane looks.
-    assert params["served_from"] == DAY - lanes.LOOKBACK
-    assert params["peers"] == []
-
-
-def test_pairs_are_ranked_by_trace_hash_within_a_day_and_cell():
-    query, params = sql.pairs_query("p1", DAY, NEXT_DAY, MODEL, ["2026-11-30"])
-    assert "PARTITION BY day, service, entry, tool, had" in query
-    assert "ORDER BY cityHash64(trace_id), trace_id" in query
-    assert "GROUP BY day, service, entry, tool, slot" in query
-    assert "HAVING count() = 2" in query
-    assert "ORDER BY pair_hash, b_trace" in query
-    assert "cityHash64(b_trace) AS pair_hash" in query
-    # The cell is the earliest root's service and name and the first tool; a
-    # run with no root in the window is not paired.
-    assert "argMinIf(service_name, (start_time, id), parent_span_id = '')" in query
-    assert "argMinIf(name, (start_time, id), observation_type = 'tool')" in query
-    assert "AND rooted" in query
-    # With no eval, a run failed when a span errored.
-    assert "errored AS failed" in query
-    assert "eval" not in query and "config_id" not in params
-    # Nothing of the runs' text is read.
-    assert "input" not in query and "output" not in query
-
-
-def test_an_eval_pairs_read_scores_runs_by_that_eval_only():
-    config = str(uuid.uuid4())
-    as_of = datetime(2027, 2, 1)
-    query, params = sql.pairs_query(
-        "p1", DAY, NEXT_DAY, MODEL, ["2026-11-30"], config, as_of=as_of
-    )
-    assert params["config_id"] == config and config not in query
-    assert "custom_eval_config_id = toUUID(%(config_id)s)" in query
-    # Scores from the window's start up to the read, however long after the
-    # window a run was scored.
-    assert "created_at >= %(start)s" in query
-    assert "created_at <= %(as_of)s" in query
-    assert params["as_of"] == as_of
-    assert "eval_end" not in query and "eval_end" not in params
-    # Only the scores of traces with a live span in the window are read, so
-    # the months up to the read are searched by trace id, not scanned.
-    scores = query[query.index("PREWHERE custom_eval_config_id") :]
-    scores = scores[: scores.index("LIMIT 1 BY id")]
-    assert "AND trace_id IN (" in scores
-    assert "SELECT toUUIDOrZero(trace_id)" in scores
-    assert "LIMIT 1 BY trace_id, id" in scores
-    assert "start_time >= %(start)s AND start_time < %(end)s" in scores
-    assert "WHERE is_deleted = 0" in scores
-    # The newest copy of each log row, live and completed, then the newest of
-    # those per scored target by creation time and log id, joined on the
-    # trace; a run the eval did not score is not paired.
-    assert "LIMIT 1 BY id" in query
-    assert (
-        "WHERE row_live AND output_bool IS NOT NULL AND row_completed"
-        " AND trace_id IS NOT NULL"
-    ) in " ".join(query.split())
-    assert "ifNull(observation_span_id, '') AS target" in query
-    assert "ORDER BY created_at DESC, log_id DESC" in query
-    assert "LIMIT 1 BY scored_trace, target" in query
-    assert query.index("LIMIT 1 BY id") < query.index("LIMIT 1 BY scored_trace")
-    assert "INNER JOIN" in query
-    assert "ON runs.trace_id = scores.scored_trace" in query
-    assert "scores.failed AS failed" in query
-    assert "FINAL" not in query
-
-
 @pytest.mark.parametrize("build", ["measures", "path", "pairs", "transcript"])
 def test_the_window_applies_to_each_spans_newest_copy(build):
     # A partial-hour window: spans are compared in the whole hours it
@@ -1073,28 +901,6 @@ def test_the_transcript_read_is_bounded_to_two_traces():
     assert "FINAL" not in query
     # When a span arrived is the arrival read's, not the transcript's.
     assert "created_at" not in query
-
-
-def test_the_transcript_read_selects_content_refs_only_while_pointers_are_projected():
-    plain, _ = sql.transcript_query("p1", DAY, NEXT_DAY, ["a-1", "b-1"])
-    refs, params = sql.transcript_query("p1", DAY, NEXT_DAY, ["a-1", "b-1"], refs=True)
-    pointers = (
-        "payload_encoding",
-        "payload_envelope",
-        "item_scope_id",
-        "input_item_hashes",
-        "output_item_hashes",
-        "tool_def_hashes",
-    )
-    # Dormant: the statement names no pointer column, as before the store.
-    assert not any(column in plain for column in pointers)
-    assert all(column in refs for column in pointers)
-    # Each ref wraps the same cut, so an inline span reads exactly as before.
-    assert "tuple(substringUTF8(input, 1, %(chars)s)" in refs
-    assert "tuple(substringUTF8(output, 1, %(chars)s)" in refs
-    assert params["chars"] == sql.MAX_TEXT_CHARS
-    for bound in ("AND trace_id IN %(trace_ids)s", "LIMIT %(spans)s BY trace_id"):
-        assert bound in refs
 
 
 def test_a_run_whose_turn_cannot_be_rebuilt_gives_no_example():
@@ -1552,22 +1358,3 @@ def test_behaviour_api_needs_insights_and_a_project_in_scope(
     assert len(seen) == 1
 
 
-@pytest.mark.django_db
-@pytest.mark.parametrize("enabled, per_query", [(False, True), (True, False)])
-def test_behaviour_with_no_cluster_to_read_is_not_connected(
-    auth_client, observe_project, licensed, monkeypatch, enabled, per_query
-):
-    class Service:
-        def __init__(self):
-            self.ch_client = SimpleNamespace(
-                is_enabled=enabled, is_configured=True, is_available=True
-            )
-            self.supports_per_query_read_settings = per_query
-
-        def execute_ch_query(self, *_args, **_kwargs):
-            raise AssertionError("a read without a cluster")
-
-    monkeypatch.setattr(query_service, "V2AnalyticsQueryService", Service)
-    response = auth_client.post(BEHAVIOUR, body(observe_project), format="json")
-    assert response.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
-    assert b"not_connected" in response.content

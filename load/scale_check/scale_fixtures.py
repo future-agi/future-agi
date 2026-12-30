@@ -113,7 +113,7 @@ def bundle(journey="j1", mode=None):
                     "memory_peak_bytes": 2 * 1024**3,
                 },
                 {
-                    "name": "clickhouse",
+                    "name": "trajectdb",
                     "oom_killed": False,
                     "restart_count": 0,
                     "cgroup_oom_kill": 0,
@@ -129,7 +129,7 @@ def bundle(journey="j1", mode=None):
                 "total_connections_peak": 150,
                 "active_plus_idle_in_tx_peak": 100,
             },
-            "clickhouse": {
+            "trajectdb": {
                 "memory_peak_bytes": 2 * 1024**3,
                 "memory_limit_bytes": 3 * 1024**3,
                 "pool_wait_timeouts": 0,

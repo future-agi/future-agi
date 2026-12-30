@@ -683,7 +683,7 @@ def test_public_export_error_says_what_to_change_when_a_limit_stopped_it():
 
 
 def test_public_list_that_runs_out_of_time_suggests_a_shorter_range(monkeypatch):
-    from tracer.services.clickhouse.read_budget import ReadDeadlineExceeded
+    from tracer.services.read_deadlines import ReadDeadlineExceeded
     from tracer.views import public_query
 
     def out_of_time(*_args, **_kwargs):

@@ -83,7 +83,7 @@ from ee.agenthub.cluster_rca.validation import (
 from ee.agenthub.untrusted_content import json_data_block
 from ee.usage.services.gateway_llm_client import call_llm_raw, get_gateway_client
 from tracer.models.trace_error_analysis import ErrorClusterTraces
-from tracer.services.clickhouse.cluster_rca_spans import (
+from tracer.services.trajectdb.cluster_rca_spans import (
     ClusterReadUnavailable,
     aggregate_span_field,
     aggregate_trace_field,
@@ -99,8 +99,7 @@ from tracer.services.clickhouse.cluster_rca_spans import (
     trace_roots,
     traces_in_session,
 )
-from tracer.services.clickhouse.v2 import get_reader
-from tracer.services.clickhouse.span_attribute_lookups import (
+from tracer.services.trajectdb.span_attribute_lookups import (
     TraceAttributesUnavailable,
     aggregate_attribute_over_traces,
     list_attribute_keys_for_project,
@@ -108,6 +107,7 @@ from tracer.services.clickhouse.span_attribute_lookups import (
     list_attributes_for_trace,
     scoped_trace_ids,
 )
+from tracer.services.trajectdb.span_reader import get_reader
 from tracer.utils.skill_files_read import RESERVED_KEY_MESSAGE, reserved_value_key
 
 
@@ -289,7 +289,7 @@ def _build_root_block(
 ) -> dict:
     """Assemble trace.root with default-truncation + expand markers.
 
-    Takes raw input/output/error values (CH root-span I/O — strings — or any
+    Takes raw input/output/error values (TrajectDB root-span I/O — strings — or any
     JSON-able value). Output shape per field: `<field>` (value),
     `<field>_truncated` (bool), `<field>_full_chars` (int). The LLM sees the
     truncation flag and can re-call with expand=['root.<field>'] for the full.
@@ -457,7 +457,7 @@ class _AggUnknownGroupBy(Exception):
 
 
 def _parse_json_list(value: Any) -> list:
-    """Best-effort parse a JSON-array string (CH stores tags as String).
+    """Best-effort parse a JSON-array string (TrajectDB stores tags as String).
     Returns [] for null/blank/non-list."""
     if not value:
         return []
@@ -642,7 +642,7 @@ class ClusterAnalysisAgent:
         # call wants this; one DB round-trip per cluster is enough).
         self._cluster_trace_uuids_cache: dict[str, list[str]] = {}
         self._cluster_session_uuids_cache: dict[str, list[str]] = {}
-        # Per-run span caches — a trace's spans are read at most once from CH;
+        # Per-run span caches — a trace's spans are read at most once from TrajectDB;
         # _span_index flattens them by span_id for read(span) hits.
         self._trace_spans_cache: dict[str, list[dict]] = {}
         self._span_index: dict[str, dict] = {}
@@ -750,13 +750,12 @@ class ClusterAnalysisAgent:
     def _resolve_scoped_trace_uuids(
         self, filter: dict, cluster_uuid: str | None = None
     ) -> tuple[list[str] | None, dict | None]:
-        """Blast-radius reducer + ClickHouse filter narrowing.
+        """Blast-radius reducer + TrajectDB filter narrowing.
 
         cluster_id is NOT a filter — it's the scope. We resolve it to the
         cluster's stored trace_uuids (the blast radius), then narrow by any
-        attr.* / eval.* / ann.* / column filters via the prod-proven
-        ClickHouseFilterBuilder (CH-native; same machine the FE filter UI
-        drives). cluster_id never enters the filter builder.
+        attr.* / eval.* / ann.* / column filters via the Observe filter
+        compiler (the same machine the FE filter UI drives). cluster_id never enters the filter builder.
 
         Tenant enforce, not trust: for LLM-driven calls the scope is ALWAYS the
         agent's own init-validated ``self.cluster_uuid``. ``filter.cluster_id``
@@ -783,8 +782,8 @@ class ClusterAnalysisAgent:
         if not rest or not blast:
             return list(blast), None
 
-        # Canonical filter contract → ClickHouse WHERE (handles attr/eval/
-        # ann/column families). scoped_trace_ids returns None when CH is
+        # Canonical filter contract → TrajectDB WHERE (handles attr/eval/
+        # ann/column families). scoped_trace_ids returns None when it is
         # unavailable — surface that rather than silently returning the
         # unfiltered set (which would be a wrong, over-broad answer).
         rest = self._resolve_filter_aliases(rest)
@@ -793,8 +792,8 @@ class ClusterAnalysisAgent:
         if surviving is None:
             return None, tool_error(
                 ERROR_CODE_UNAVAILABLE,
-                "filter evaluation requires ClickHouse, which is "
-                "unavailable. Retry with cluster_id only, or once CH is back.",
+                "filter evaluation requires TrajectDB, which is "
+                "unavailable. Retry with cluster_id only, or once it is back.",
             )
         return surviving, None
 
@@ -827,11 +826,11 @@ class ClusterAnalysisAgent:
         return out
 
     def _spans_for_trace(self, trace_uuid: str) -> list[dict]:
-        """A trace's spans from ClickHouse, cached for the run.
+        """A trace's spans from TrajectDB, cached for the run.
 
         The blast-radius traces are read at most once each: the summarizer,
         read(trace) skeleton, and read(span) all funnel through here, so we
-        never re-query CH for spans of an already-touched trace. Also indexes
+        never re-query TrajectDB for spans of an already-touched trace. Also indexes
         every span by id so read(span) can serve from memory.
         """
         cached = self._trace_spans_cache.get(trace_uuid)
@@ -846,7 +845,7 @@ class ClusterAnalysisAgent:
 
     def _lookup_span(self, span_uuid: str) -> dict | None:
         """One span by id — from the per-run index if its trace was already
-        fetched, else a single CH read (which also indexes it)."""
+        fetched, else a single TrajectDB read (which also indexes it)."""
         hit = self._span_index.get(span_uuid)
         if hit is not None:
             return hit
@@ -873,8 +872,8 @@ class ClusterAnalysisAgent:
 
         out: set[str] = set(selectors.cluster_member_trace_ids(cluster_uuid))
 
-        # Fan session members out to their traces via ClickHouse: collector
-        # (CH-only) sessions have no PG Trace rows, so a PG ``session_id`` join
+        # Fan session members out to their traces via TrajectDB: collector
+        # (TrajectDB-only) sessions have no PG Trace rows, so a PG ``session_id`` join
         # resolves nothing. session_trace_ids reads the spans table and resolves
         # new->old straddler ids — the dead Trace.session walk did neither.
         session_uuids = self._cluster_session_uuids(cluster_uuid)
@@ -1975,7 +1974,7 @@ class ClusterAnalysisAgent:
         metric:   "trace_count" | "span_count" | "scan_issue_count"
         group_by: built-in keys (version, session_id, scan_issue_*,
                   span_tool_name|status|type, eval_metric), OR
-                  "attr.<key>" → ClickHouse value distribution.
+                  "attr.<key>" → TrajectDB value distribution.
                   eval.* / ann.* / time-bucket group_bys still deferred.
 
         Returns {buckets: [{key, count, pct}], total, group_by, metric},
@@ -2013,7 +2012,7 @@ class ClusterAnalysisAgent:
                 "metric": metric,
             }
 
-        # attr.<key> group_by → ClickHouse value distribution.
+        # attr.<key> group_by → TrajectDB value distribution.
         gb_type, gb_col = resolve_group_by(group_by)
         if gb_type == "SPAN_ATTRIBUTE":
             return self._agg_by_attribute(trace_uuids, gb_col, metric, group_by)
@@ -2087,12 +2086,12 @@ class ClusterAnalysisAgent:
         cluster_uuid: str,
         group_by: str,
     ) -> tuple[list[dict[str, Any]], int]:
-        """trace_count rollups grouped by version / session (CH) or
+        """trace_count rollups grouped by version / session or
         scan_issue category|group|fix_layer / eval metric (PG relational)."""
 
         total = len(trace_uuids)
 
-        # version / session_id → CH (denormalized trace columns on spans).
+        # version / session_id → TrajectDB (denormalized trace columns on spans).
         if group_by in ("version", "session_id"):
             result = aggregate_trace_field(self.project_id, trace_uuids, group_by)
             if result is None:
@@ -2160,7 +2159,7 @@ class ClusterAnalysisAgent:
         trace_uuids: list[str],
         group_by: str,
     ) -> tuple[list[dict[str, Any]], int]:
-        """span_count rollups across the cluster's spans (ClickHouse)."""
+        """span_count rollups across the cluster's spans (TrajectDB)."""
 
         result = aggregate_span_field(self.project_id, trace_uuids, group_by)
         if result is None:
@@ -2200,7 +2199,7 @@ class ClusterAnalysisAgent:
         metric: str,
         group_by_label: str,
     ) -> dict:
-        """attr.<key> value distribution via ClickHouse.
+        """attr.<key> value distribution via TrajectDB.
 
         metric='trace_count' → distinct traces per value;
         metric='span_count'  → spans per value.
@@ -2262,7 +2261,7 @@ class ClusterAnalysisAgent:
     def _tool_timeline(self, filter: dict, bucket: str = "hour") -> dict:
         """Failure count over time. bucket ∈ {minute, hour, day}.
 
-        v1: per-bucket distinct-trace count for the cluster (ClickHouse, by
+        v1: per-bucket distinct-trace count for the cluster (TrajectDB, by
         each trace's earliest span time). The agent uses this for 'when did
         this start' / 'is it spiking now'.
         """
@@ -2323,9 +2322,9 @@ class ClusterAnalysisAgent:
         # Provenance/created_at still come from junction rows where one exists;
         # session-expanded traces have none and report provenance 'unknown'.
         # Provenance comes from the junction itself (its own deleted=False is the
-        # membership truth) — do NOT join the PG ``trace`` FK: collector (CH-only)
+        # membership truth) — do NOT join the PG ``trace`` FK: collector (TrajectDB-only)
         # traces have no PG Trace row, so a ``trace__deleted`` join would drop them
-        # and lose their provenance/created_at. CH ``is_deleted`` already governs
+        # and lose their provenance/created_at. TrajectDB ``is_deleted`` already governs
         # whether a trace's telemetry surfaces.
         memberships = selectors.cluster_memberships(cluster_uuid, trace_uuids)
         finding_ids = selectors.current_finding_ids_by_trace(cluster_uuid, trace_uuids)
@@ -2389,7 +2388,7 @@ class ClusterAnalysisAgent:
         }
 
     def _list_spans(self, filter: dict, limit: int, offset: int = 0) -> dict:
-        """List spans across the cluster's (filtered) traces (ClickHouse).
+        """List spans across the cluster's (filtered) traces (TrajectDB).
         Lean skeleton — no I/O (drill via read(span))."""
         trace_uuids, err = self._resolve_scoped_trace_uuids(filter)
         if err:
@@ -2430,7 +2429,7 @@ class ClusterAnalysisAgent:
         }
 
     def _list_sessions(self, filter: dict, limit: int, offset: int = 0) -> dict:
-        """Distinct sessions present in the cluster's (filtered) traces (CH)."""
+        """Distinct sessions present in the cluster's (filtered) traces."""
         trace_uuids, err = self._resolve_scoped_trace_uuids(filter)
         if err:
             return err
@@ -2467,7 +2466,7 @@ class ClusterAnalysisAgent:
         return _rollup_to_list(agg, offset, limit)
 
     def _list_error_messages(self, filter: dict, limit: int, offset: int = 0) -> dict:
-        """Distinct ERROR-status span status_messages in (filtered) scope (CH)."""
+        """Distinct ERROR-status span status_messages in (filtered) scope."""
         trace_uuids, err = self._resolve_scoped_trace_uuids(filter)
         if err:
             return err
@@ -2605,7 +2604,7 @@ class ClusterAnalysisAgent:
         """Distinct span-attribute keys in scope.
 
         v1 honors filter.cluster_id by walking the cluster's traces' attrs
-        through ClickHouse. Falls back to project-scope when no cluster_id
+        through TrajectDB. Falls back to project-scope when no cluster_id
         is passed.
         """
         if filter.get("cluster_id"):
@@ -2653,7 +2652,7 @@ class ClusterAnalysisAgent:
 
     def _search_traces(self, query: str, filter: dict, limit: int) -> dict:
         """Substring search across scoped traces' span input/output/name/
-        status_message (ClickHouse). Returns distinct matching traces with
+        status_message (TrajectDB). Returns distinct matching traces with
         representative snippets and scoped prevalence counts."""
         if not query:
             return tool_error(
@@ -2677,8 +2676,8 @@ class ClusterAnalysisAgent:
         if matched is None:
             return tool_error(
                 ERROR_CODE_UNAVAILABLE,
-                "search(traces) requires ClickHouse, which is unavailable. "
-                "Retry once CH is back.",
+                "search(traces) requires TrajectDB, which is unavailable. "
+                "Retry once TrajectDB is back.",
             )
         try:
             roots = trace_roots(self.project_id, matched) if matched else {}
@@ -2707,7 +2706,7 @@ class ClusterAnalysisAgent:
         }
 
     def _search_spans(self, query: str, filter: dict, limit: int) -> dict:
-        """Substring search across span input/output/name/status_message (CH)."""
+        """Substring search across span input/output/name/status_message."""
         if not query:
             return tool_error(
                 ERROR_CODE_INVALID_ARGS,
@@ -2730,8 +2729,8 @@ class ClusterAnalysisAgent:
         if rows is None:
             return tool_error(
                 ERROR_CODE_UNAVAILABLE,
-                "search(spans) requires ClickHouse, which is unavailable. "
-                "Retry once CH is back.",
+                "search(spans) requires TrajectDB, which is unavailable. "
+                "Retry once TrajectDB is back.",
             )
         items = [
             {
@@ -2768,7 +2767,7 @@ class ClusterAnalysisAgent:
 
     def _search_sessions(self, query: str, filter: dict, limit: int) -> dict:
         """Search session-member traces' span input/output/name/status_message;
-        returns sessions whose any member trace matches (CH)."""
+        returns sessions whose any member trace matches."""
         if not query:
             return tool_error(
                 ERROR_CODE_INVALID_ARGS,
@@ -2791,8 +2790,8 @@ class ClusterAnalysisAgent:
         if sessions is None:
             return tool_error(
                 ERROR_CODE_UNAVAILABLE,
-                "search(sessions) requires ClickHouse, which is unavailable. "
-                "Retry once CH is back.",
+                "search(sessions) requires TrajectDB, which is unavailable. "
+                "Retry once TrajectDB is back.",
             )
         items = [{"session_id": self._mint_alias("session", sid)} for sid in sessions]
         total_count: int | None
@@ -3030,7 +3029,7 @@ class ClusterAnalysisAgent:
         depth='summary' (default):
           - verbatim root I/O (default-truncated 2KB, expandable)
           - span tree carrying budgeted verbatim I/O, ERROR spans served first
-          - notable_attributes from ClickHouse (per-trace attr.* roll-up)
+          - notable_attributes from TrajectDB (per-trace attr.* roll-up)
           - deterministic eval_scores join
         depth='spans' — the same tree with no payloads (cheapest lens).
         depth='full' — raised I/O budgets, root.input/output expanded by default.
@@ -3059,12 +3058,12 @@ class ClusterAnalysisAgent:
         if cache_key in self._trace_summary_cache:
             return self._trace_summary_cache[cache_key]
 
-        # ---- Trace telemetry from ClickHouse spans (cached for the run).
+        # ---- Trace telemetry from TrajectDB spans (cached for the run).
         spans_list = self._spans_for_trace(trace_uuid)
         if not spans_list:
             return tool_error(
                 ERROR_CODE_NOT_FOUND,
-                f"trace '{id}' has no spans in ClickHouse",
+                f"trace '{id}' has no spans in TrajectDB",
             )
 
         # Root span = no parent (or parent not in this trace's set). Trace I/O
@@ -3170,7 +3169,7 @@ class ClusterAnalysisAgent:
             entry.update(io_by_index.get(i, {}))
             spans_skeleton.append(entry)
 
-        # ---- Notable attributes (ClickHouse per-trace lookup). A failed lookup
+        # ---- Notable attributes (TrajectDB per-trace lookup). A failed lookup
         # leaves the read standing with the attributes marked unknown: an empty
         # dict would read as a trace that carries none. A trajectory refusal is
         # not caught here; the tool dispatch reports it.
@@ -3336,11 +3335,11 @@ class ClusterAnalysisAgent:
                 block[f"{f}_compressed"] = True
 
     def _read_span(self, id: str, expand: set[str] | None = None) -> dict:
-        """Read one span (ClickHouse) with full attributes. I/O default-
+        """Read one span (TrajectDB) with full attributes. I/O default-
         truncated 2KB; pass expand=['input'] / ['output'] for full values.
 
         Served from the per-run span index if its trace was already fetched,
-        else a single CH read. Span ids are OTEL hex (CharField), not UUIDs —
+        else a single TrajectDB read. Span ids are OTEL hex (CharField), not UUIDs —
         resolve via the alias map first.
         """
         expand = expand or set()
@@ -3423,13 +3422,13 @@ class ClusterAnalysisAgent:
         if session_uuid is None:
             return tool_error(ERROR_CODE_NOT_FOUND, f"session '{id}' not found")
 
-        # Member traces (chronological) from CH — sessions are typically
+        # Member traces (chronological) from TrajectDB — sessions are typically
         # <50 turns; the LLM sees snippets only.
         members = traces_in_session(self.project_id, session_uuid)
         if not members:
             return tool_error(
                 ERROR_CODE_NOT_FOUND,
-                f"session '{id}' has no traces in ClickHouse",
+                f"session '{id}' has no traces in TrajectDB",
             )
         ordered = sorted(members.items(), key=lambda kv: kv[1].get("first_start") or "")
         return {

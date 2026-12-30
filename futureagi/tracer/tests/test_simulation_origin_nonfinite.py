@@ -19,7 +19,7 @@ from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import (
 )
 
 from tracer.models.observation_span import ObservationSpan
-from tracer.services.clickhouse.v2.adapter import split_attributes
+from tracer.services.trajectdb.writers.adapter import split_attributes
 from tracer.services.simulation_recordings import _mark_and_runs, spans_name_a_link
 from tracer.services.simulation_visibility import is_marked_span_attributes
 from tracer.utils import trace_ingestion

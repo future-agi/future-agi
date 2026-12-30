@@ -36,13 +36,13 @@ from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.observation_span import EvalLogger
 from tracer.models.project import Project
 from tracer.models.trace import Trace
-from tracer.services.clickhouse.v2.span_reader import CHSpan
+from tracer.services.trajectdb.span_reader import TrajectDbSpan as CHSpan
 
 QUEUE_URL = "/model-hub/annotation-queues/"
 CONFIG_URL = "/tracer/custom-eval-config/"
-CH_READER_PATH = "tracer.services.clickhouse.v2.get_reader"
+CH_READER_PATH = "tracer.services.trajectdb.span_reader.get_reader"
 SESSION_FIELDS_PATH = (
-    "tracer.services.clickhouse.v2.trace_session_dict_reader.resolve_session_fields"
+    "tracer.services.trajectdb.trace_session_dict_reader.resolve_session_fields"
 )
 
 

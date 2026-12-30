@@ -529,30 +529,50 @@ def test_failed_trace_read_is_reported_missing_then_recovers(monkeypatch, settin
     """Within one eval run the first trace read fails and the second
     succeeds: the first eval is told the context is missing, the second
     gets the real digest (the failure was not cached)."""
+    from datetime import timedelta
     from unittest.mock import create_autospec
 
     import model_hub.tasks  # noqa: F401 -- break the eval/task import cycle
-    from tracer.services.clickhouse.v2.span_reader import (
+    from tracer.services.trajectdb.span_reader import (
         BoundedSpanList,
-        CHSpanReader,
+        TrajectDbSpanReader,
     )
+    from tracer.tests.test_eval_native_cost_coverage import START
     from tracer.tests.test_eval_task_context_digest import (
         TRACES,
         _eval_span,
-        _session_rows,
         _template,
     )
+    from tracer.tests.trajectory_consumer_support import span as _span
     from tracer.utils.eval import eval_context_cache, span_eval_contexts
 
     settings.AGENT_EVAL_CONTEXT_DIGEST_TASKS = True
-    reader = create_autospec(CHSpanReader, instance=True)
+    reader = create_autospec(TrajectDbSpanReader, instance=True)
     reader.__enter__.return_value = reader
-    rows = [r for r in _session_rows() if r.trace_id == TRACES[0]]
+    rows = [
+        _span(
+            id="tool-0",
+            trace_id=TRACES[0],
+            observation_type="tool",
+            name="lookup",
+            start_time=START,
+            input='{"order": "o-1"}',
+            output='{"state": "awaiting_review"}',
+        ),
+        _span(
+            id="reply-0",
+            trace_id=TRACES[0],
+            parent_span_id="tool-0",
+            start_time=START + timedelta(seconds=1),
+            input="question",
+            output="It is complete.",
+        ),
+    ]
     reader.list_by_trace_bounded.side_effect = [
         TimeoutError("synthetic"),
         BoundedSpanList(spans=rows, total=len(rows)),
     ]
-    monkeypatch.setattr("tracer.services.clickhouse.v2.get_reader", lambda: reader)
+    monkeypatch.setattr("tracer.services.trajectdb.span_reader.get_reader", lambda: reader)
     flags = {"run_config": {"data_injection": {"trace_context": True}}}
 
     with eval_context_cache():

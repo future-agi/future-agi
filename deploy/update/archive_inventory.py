@@ -111,9 +111,9 @@ def verify_archive(fd, inventory_fd, policy, *, deadline, volume_root=None, comp
                 target = posixpath.normpath(member.linkname if member.linkname.startswith('/') else
                                             posixpath.join(posixpath.dirname(name), member.linkname))
                 if member.linkname.startswith('/'):
-                    allowed_root = volume_root == '/var/lib/clickhouse' or (allow_legacy_absolute_links
-                        and volume_root in ('/data', '/var/lib/postgresql/data'))
-                    _need(allowed_root and (target == volume_root or target.startswith(volume_root + '/')))
+                    # No store this release writes needs one: only a v1 archive of a volume that may hold
+                    # them (standalone_backup.LEGACY_LINK_VOLUMES), and never out of its own root.
+                    _need(allow_legacy_absolute_links and volume_root is not None and (target == volume_root or target.startswith(volume_root + '/')))
                 else:
                     _need(target != '..' and not target.startswith('../'))
             if member.isfile():

@@ -23,7 +23,7 @@ from tfc.routers import primary_required
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_errors import build_error_envelope
 from tfc.utils.general_methods import GeneralMethods
-from tracer.services.clickhouse.v2.trace_detail_reads import TraceDetailReadUnavailable
+from tracer.services.trajectdb.trace_detail_reads import TraceDetailReadUnavailable
 
 
 class RunPathsView(APIView):

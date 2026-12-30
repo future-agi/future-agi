@@ -117,7 +117,7 @@ marks your evaluation runs.
 > `span_attributes_filters`, `observation_type`, `session_id`, `date_range`,
 > `created_at` and `project_id`. `trace_id` and `span_id` are accepted by the
 > API and stored on the task, then fall through the branch chain and are
-> ignored. The ClickHouse translator (`span_reader.py`) handles the same five
+> ignored. The TrajectDB translator (`span_reader.py`) handles the same five
 > keys and neither of these two. A task scoped that way silently evaluates, and
 > bills for, every span in the project window, which looks exactly like a broken
 > mapping. A fix is in review; this page will change when it lands.

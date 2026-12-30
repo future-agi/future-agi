@@ -3,16 +3,15 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 import pytest
-from clickhouse_driver.errors import ErrorCodes, ServerException
 from django.db import transaction
 
 from accounts.models import Organization, User
 from agentic_eval.core.database import tdb_vector
 from agentic_eval.core.embeddings import embedding_manager
-from conftest import _open_ch_test_native_client
 from model_hub.models.evals_metric import EvalTemplate, Feedback
 from model_hub.utils import optimization_feedback
 from model_hub.utils.optimization_feedback import DatasetFeedbackVectorDB
+from tracer.services.trajectdb.query_builders.tests.live_server import trajectdb
 
 
 @pytest.fixture
@@ -46,26 +45,19 @@ def feedback_factory(db):
     return create_feedback
 
 
+@pytest.fixture(scope="module")
+def trajectdb_url():
+    """A throwaway server, stopped at the end with its data."""
+    with trajectdb("feedback-vectors") as client:
+        yield client._base_url
+
+
 @pytest.fixture
-def vector_manager(monkeypatch):
-    database = f"test_feedback_lifecycle_{uuid.uuid4().hex}"
-    admin = _open_ch_test_native_client(owned_database=database)
-    admin.execute(f"CREATE DATABASE {database}")
-    # TrajectDBVectorDB connects with get_clickhouse_client_kwargs(), whose
-    # env defaults (clickhouse:9000) CI does not set. Give every vector client
-    # the sidecar target the guard just proved for the admin client.
-    host, port = admin.connection.hosts[0]
-    client_kwargs = {
-        "host": host,
-        "port": port,
-        "user": admin.connection.user,
-        "password": admin.connection.password,
-        "database": database,
-    }
-    monkeypatch.setattr(
-        tdb_vector, "get_clickhouse_client_kwargs", lambda: dict(client_kwargs)
-    )
-    monkeypatch.setenv("CH_DATABASE", database)
+def vector_manager(monkeypatch, trajectdb_url):
+    # The code under test opens stores of its own, so all of them are pointed at
+    # the server through the config they read.
+    config = {"url": trajectdb_url, "api_key": "", "database": "default", "ca_cert": ""}
+    monkeypatch.setattr(tdb_vector, "get_trajectdb_config", lambda: dict(config))
     monkeypatch.setattr(
         embedding_manager,
         "model_manager",
@@ -74,12 +66,15 @@ def vector_manager(monkeypatch):
     monkeypatch.setattr(embedding_manager, "serving_available", lambda: True)
     manager = embedding_manager.EmbeddingManager()
     try:
-        manager.db_client.create_table("feedbacks", database=database)
+        manager.db_client.create_table("feedbacks")
         yield manager
     finally:
-        manager.db_client.close()
-        admin.execute(f"DROP DATABASE {database} SYNC")
-        admin.disconnect()
+        if manager.db_client is not None:
+            manager.db_client.close()
+        # A store of its own: code under test may have closed the manager's.
+        cleanup = tdb_vector.TrajectDBVectorDB()
+        cleanup.drop_table("feedbacks")
+        cleanup.close()
 
 
 def embed_feedback(manager, feedback, inputs=("prompt", "response")):
@@ -99,10 +94,8 @@ def embed_feedback(manager, feedback, inputs=("prompt", "response")):
 
 
 def active_metadata(manager):
-    rows = manager.db_client.client.execute(
-        "SELECT metadata.key, metadata.value FROM feedbacks WHERE deleted = 0"
-    )
-    return [dict(zip(keys, values, strict=True)) for keys, values in rows]
+    """The metadata of every vector a search can still find."""
+    return [metadata for _, _, metadata in manager.db_client.fetch_all_vectors("feedbacks")]
 
 
 def formatted_context(manager, feedback):
@@ -215,7 +208,7 @@ def test_insert_failure_does_not_remove_previous_vectors(
         nonlocal insert_count
         insert_count += 1
         if insert_count == 2:
-            raise RuntimeError("clickhouse insert unavailable")
+            raise RuntimeError("vector insert unavailable")
         return original_insert(*args, **kwargs)
 
     monkeypatch.setattr(vector_manager, "insert_embedding", fail_on_second_insert)
@@ -376,7 +369,7 @@ def test_deleting_several_records_queues_one_tombstone_task(
             User.objects.filter(pk=author.pk).delete()
         queued_tombstones.assert_not_called()
 
-    # The request runs no ClickHouse mutation of its own.
+    # The request deletes no vectors itself.
     client.assert_not_called()
     queued_tombstones.assert_called_once()
     (queued_ids,) = queued_tombstones.call_args.kwargs["args"]
@@ -437,11 +430,11 @@ def test_the_tombstone_task_uses_one_connection_and_reports_failures():
         client.return_value.close.assert_called_once()
 
         # A store with no vectors yet has no table: nothing to tombstone.
-        mark.side_effect = ServerException("no table", ErrorCodes.UNKNOWN_TABLE)
+        mark.side_effect = RuntimeError("TrajectDB HTTP 404: UNKNOWN_TABLE")
         run(["a"])
         # Any other failure reaches the worker, which retries the task.
-        mark.side_effect = ServerException("stopped", ErrorCodes.TIMEOUT_EXCEEDED)
-        with pytest.raises(ServerException):
+        mark.side_effect = RuntimeError("TrajectDB HTTP 500: stopped")
+        with pytest.raises(RuntimeError, match="stopped"):
             run(["a"])
 
 
@@ -516,9 +509,7 @@ def test_runtime_grounding_retains_feedback_and_tenant_scope(
 
 
 def test_dataset_feedback_search_without_eligible_rows_runs_no_query():
-    with patch(
-        "agentic_eval.core.database.tdb_vector.clickhouse_driver.Client"
-    ) as client:
+    with patch.object(tdb_vector.TrajectDBVectorDB, "_request") as request:
         empty = DatasetFeedbackVectorDB([])
         scoped = DatasetFeedbackVectorDB([str(uuid.uuid4())])
         eval_id = str(uuid.uuid4())
@@ -533,7 +524,7 @@ def test_dataset_feedback_search_without_eligible_rows_runs_no_query():
             )
             == []
         )
-    client.return_value.execute.assert_not_called()
+    request.assert_not_called()
 
 
 @pytest.mark.integration

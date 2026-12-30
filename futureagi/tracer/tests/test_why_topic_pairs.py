@@ -558,7 +558,7 @@ def test_a_failing_sessions_root_is_the_exchange_it_broke_on(monkeypatch):
     ]
     reader = SimpleNamespace(roots_by_session_ids=lambda ids, *, project_id: found)
     monkeypatch.setattr(
-        "tracer.services.clickhouse.v2.get_reader", lambda: nullcontext(reader)
+        "tracer.services.trajectdb.span_reader.get_reader", lambda: nullcontext(reader)
     )
     # The retention sweep has taken the second session's last root.
     monkeypatch.setattr(

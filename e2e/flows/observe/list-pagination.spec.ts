@@ -53,7 +53,7 @@ test('OBS-E2E-027: trace list pager windows forward without an endless page coun
             'read the page-number window, ellipses and Next/Previous state at every page',
             'step back from the last page and walk forward again',
             'change the page size and confirm the API and the pager both follow'],
-    backendChecks: ['all 45 seeded trace_ids present in CH `spans` (FINAL) under the auto-created project',
+    backendChecks: ['all 45 seeded trace_ids present in TrajectDB `spans` under the auto-created project',
                     'project row auto-created in PG tracer_project, scoped to the actor org'],
   }),
 }, async ({ page, actor, probe }) => {
@@ -243,7 +243,7 @@ test('OBS-E2E-028: Next stays usable through a full Back-Back-Next-Next round tr
             'walk forward to the true last page',
             'step back twice, then forward twice',
             'confirm Next stays enabled throughout and the terminal page looks the same either way it was reached'],
-    backendChecks: ['all 25 seeded trace_ids present in CH `spans` (FINAL) under the auto-created project'],
+    backendChecks: ['all 25 seeded trace_ids present in TrajectDB `spans` under the auto-created project'],
   }),
 }, async ({ page, actor, probe }, testInfo) => {
   test.setTimeout(180_000);

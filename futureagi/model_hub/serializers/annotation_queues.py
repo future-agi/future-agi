@@ -46,9 +46,7 @@ from model_hub.utils.annotation_queue_helpers import (
     _coerce_range_value,
     duration_from_seconds,
     get_fk_field_name,
-    render_source_cache,
     resolve_source_object,
-    source_preview_unavailable,
 )
 from tfc.utils.serializer_fields import JsonValueField
 from tracer.serializers.eval_task_webhook import WebhookURLField
@@ -578,15 +576,13 @@ class AnnotationQueueSerializer(serializers.ModelSerializer):
 
 class QueueItemListSerializer(serializers.ListSerializer):
     """Builds one :class:`CollectorSourceCache` for the page so ``source_preview``
-    resolves collector spans/sessions from a single CH read instead of one point-read
+    resolves collector spans/sessions from a single TrajectDB read instead of one point-read
     per item. Stashed in context for the child's ``get_source_preview`` to pick up."""
 
     def to_representation(self, data):
         items = list(data)
-        # Items of other source types need the CH read only without a captured
-        # preview, so a fully captured page of them costs no ``spans FINAL``
-        # merge. When one item of the batch is not readable yet, each needed
-        # item is read on its own (render_source_cache).
+        # Items of other source types need the read only without a captured
+        # preview, so a fully captured page of them reads no span.
         # The span and trace items of the page are read whether captured or not:
         # a preview quotes their content, so it is served as the content is, by
         # one gate primed for the page (the evidence of each trace read once,
@@ -600,13 +596,8 @@ class QueueItemListSerializer(serializers.ListSerializer):
             if not item.source_preview
             or item.source_type in _TRACER_RECORDING_GATED_SOURCE_TYPES
         ]
-        # An item whose source content is not readable yet (items of an
-        # items_v1 span not visible on this replica) is left out of the cache
-        # and shown as such; the rest of the page renders, never a 503 for the
-        # whole list.
-        ch_cache, unreadable = render_source_cache(needed)
+        ch_cache = CollectorSourceCache.for_items(needed)
         self.context["ch_source_cache"] = ch_cache
-        self.context["ch_source_unreadable"] = unreadable
         gate = SourceRecordingGate(
             unavailable="withhold", wall_ms=SOURCE_RECORDING_LIST_WALL_MS
         )
@@ -724,26 +715,18 @@ class QueueItemSerializer(serializers.ModelSerializer):
     def get_source_preview(self, obj):
         if obj.source_type == "pairwise":
             return resolve_source_preview(obj)
-        # Captured at add time for CH-backed sources, so rendering a page costs no
-        # ``spans FINAL`` merge (TH-7211). NULL means "not captured" — a row added
-        # before this existed, or a Postgres-backed source that was always cheap —
-        # and falls back to the live read, same shape either way.
+        # Captured at add time for traced sources, so rendering a page reads no
+        # whole span (TH-7211). NULL means "not captured" — a row added before
+        # this existed, or a Postgres-backed source that was always cheap — and
+        # takes the live read, same shape either way.
         ch_cache = self.context.get("ch_source_cache")
-        unreadable = self.context.get("ch_source_unreadable") or {}
         needs_read = (
             not obj.source_preview or obj.source_type in _RECORDING_GATED_SOURCE_TYPES
         )
         if ch_cache is None and needs_read:
             # A single item (no list context) reads its source once, as a page
-            # does, so content not readable yet is shown as such instead of
-            # failing a request whose write is already done.
-            ch_cache, unreadable = render_source_cache([obj])
-        if not obj.source_preview:
-            # Not readable yet (render_source_cache): shown as such, with no
-            # content and no URL, before any live read.
-            error = unreadable.get(str(obj.pk))
-            if error is not None:
-                return source_preview_unavailable(obj, error)
+            # does.
+            ch_cache = CollectorSourceCache.for_items([obj])
         preview = (
             augment_experiment_result_preview(obj, obj.source_preview)
             if obj.source_preview
@@ -860,7 +843,7 @@ class QueueItemSerializer(serializers.ModelSerializer):
                     workspace=workspace,
                 )
                 if source_obj:
-                    # Store the soft id, not the FK object: a CH-resolved source
+                    # Store the soft id, not the FK object: a TrajectDB-resolved source
                     # isn't a Django instance. QueueItem FKs are db_constraint=False
                     # so a bare ``_id`` persists (and Django FKs accept it too).
                     source_pk = getattr(source_obj, "pk", None) or getattr(
@@ -1109,8 +1092,8 @@ class AddItemsSerializer(StrictInputSerializer):
     )
     selection = SelectionSerializer(required=False)
     # The project the enumerated items belong to (the add dialog is project-scoped, like
-    # filter mode). Lets the server scope the source-resolution reads to one tenant on
-    # the ClickHouse PK prefix; optional so existing clients keep working.
+    # filter mode). Lets the server scope the source-resolution reads to one tenant;
+    # optional so existing clients keep working.
     project_id = serializers.UUIDField(required=False)
 
     def validate_items(self, value):
@@ -2430,7 +2413,7 @@ class AnnotateDetailSerializer(serializers.Serializer):
         progress = instance["progress"]
         # Same page cache the view built, under the key ``get_source_preview``
         # already uses. content and preview resolve the SAME tracer source, so
-        # without it they each did their own CH point-read (TH-7104).
+        # without it they each did their own TrajectDB point-read (TH-7104).
         ch_cache = self.context.get("ch_source_cache")
         if ch_cache is None:
             ch_cache = CollectorSourceCache.for_items([item])

@@ -18,6 +18,7 @@ from .apply import Blocked, Updater, _digest_set
 from .backup_proof import BackupExpectation, read_backup_proof
 from .compatibility import (Controls, Observations, evaluate_automatic_apply, plain, topology_profile)
 from .contracts import InstallationBinding, PreparedUpdate, ReasonCode, installation_binding_hash
+from .crossing import CROSSING, REFUSAL, crossing_refusal
 from .envfile import EnvFileError
 from .install import ComposeCommand, Installation, resolve_compose_command
 from .manifest import ManifestError, hash_path, manifest_hash, parse_image_ref
@@ -44,6 +45,20 @@ class PrerequisiteRefused(GuardRefused):
     def __init__(self, reason_code: ReasonCode, prerequisite: str):
         super().__init__(reason_code)
         self.prerequisite = prerequisite
+
+
+class ManualByDesign(PrerequisiteRefused):
+    """A change this release leaves to the operator on purpose (crossing.py), by its fixed name."""
+
+    def __init__(self):
+        super().__init__(ReasonCode.UNSUPPORTED_INSTALLATION, REFUSAL)
+        self.crossing = CROSSING
+
+
+def refuse_crossing(installation):
+    """Raise ManualByDesign for an install whose data is still in ClickHouse."""
+    if crossing_refusal(installation, installation.containers()):
+        raise ManualByDesign()
 
 
 class StageConfigurationChanged(GuardRefused):

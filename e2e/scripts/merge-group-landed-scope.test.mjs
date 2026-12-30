@@ -32,7 +32,6 @@ const collectorJobs = [
   "collector",
   "integration",
   "otlp-benchmark-smoke",
-  "replicated",
   "compose",
 ];
 
@@ -308,21 +307,8 @@ test("the collector path lists cover every file outside fi-collector/ that its G
     );
   // Joins with a computed tail, keyed by test file and the literal head: the
   // files they read. A new one outside fi-collector/ must be listed here.
-  const computed = new Map([
-    [
-      "fi-collector/pkg/server/observed_integration_test.go futureagi/tracer/services/clickhouse/v2",
-      [
-        "futureagi/tracer/services/clickhouse/v2/schema/002_spans_v2.sql",
-        "futureagi/tracer/services/clickhouse/v2/schema/040_trajectory_items.sql",
-        "futureagi/tracer/services/clickhouse/v2/observed_catalog/schema.sql",
-      ],
-    ],
-    // trajectorycontract.FixtureDir.
-    [
-      "fi-collector/pkg/trajectory/contract_fixtures_test.go .",
-      ["futureagi/tracer/tests/fixtures/trajectory_contract/"],
-    ],
-  ]);
+  // `"<test file> <head>": ["<file it reads>", ...]`.
+  const computed = new Map();
   const unlisted = [];
   const tests = walk("fi-collector").filter((file) =>
     file.endsWith("_test.go"),
@@ -365,19 +351,16 @@ test("the collector path lists cover every file outside fi-collector/ that its G
   );
   const composeFiles = [
     ...new Set(
-      [...workflowText.matchAll(/-f (fi-collector\/[\w./-]+\.ya?ml)/g)].map(
+      [...workflowText.matchAll(/-f ([\w./-]+\/[\w.-]+\.ya?ml)/g)].map(
         (match) => match[1],
       ),
     ),
   ];
-  assert.ok(
-    composeFiles.includes("fi-collector/benchmark/ci-compose.yml"),
-    composeFiles.join(" "),
-  );
-  assert.ok(
-    composeFiles.includes("fi-collector/test/observed-catalog/replicated.yml"),
-    composeFiles.join(" "),
-  );
+  assert.deepEqual(composeFiles.toSorted(), [
+    "fi-collector/test/observed-catalog/compose.yml",
+    "futureagi/docker-compose.test.yml",
+  ]);
+  for (const file of composeFiles) add(file, "fi-collector-ci.yml");
   // Every volumes list anywhere in the file, x- anchors included.
   const sources = (node) => {
     if (Array.isArray(node)) return node.flatMap(sources);
@@ -402,14 +385,8 @@ test("the collector path lists cover every file outside fi-collector/ that its G
 
   // Positive controls: one input of each kind.
   assert.ok(inputs.has("futureagi/tracer/utils/helper.py"));
-  assert.ok(inputs.has("futureagi/.ci/clickhouse-storage-policy.xml"));
   assert.ok(inputs.has("futureagi/tracer/utils/normalization/"));
-  assert.ok(
-    inputs.has(
-      "futureagi/tracer/services/clickhouse/v2/observed_catalog/schema.sql",
-    ),
-  );
-  assert.ok(inputs.has("deploy/clickhouse/config.d/zz-access-control.xml"));
+  assert.ok(inputs.has("futureagi/docker-compose.test.yml"));
   for (const [file, source] of inputs) {
     // A directory is covered when a file inside it is.
     const probe = file.endsWith("/") ? `${file}x` : file;

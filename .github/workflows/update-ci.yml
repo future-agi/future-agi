@@ -75,13 +75,9 @@ on:
       # deploy/update/deployment-files.txt: a release hashes these, and its
       # generator refuses a git-tracked file the digest of a directory skips.
       - "agentcc-gateway/config.example.yaml"
-      - "deploy/clickhouse/users.d/**"
-      - "deploy/standalone/clickhouse/**"
-      - "futureagi/.ci/clickhouse-storage-policy.xml"
-      - "futureagi/config/peerdb/temporal-dynamicconfig.yaml"
-      - "futureagi/scripts/property_catalog_oss/**"
-      - "futureagi/tracer/services/clickhouse/v2/observed_catalog/**"
       - ".gitattributes"
+      # The crossing guard's tests check the guide it sends operators to.
+      - "docs/MIGRATION_TRAJECTDB.md"
   push:
     branches: [dev, main]
     paths:
@@ -129,13 +125,9 @@ on:
       # deploy/update/deployment-files.txt: a release hashes these, and its
       # generator refuses a git-tracked file the digest of a directory skips.
       - "agentcc-gateway/config.example.yaml"
-      - "deploy/clickhouse/users.d/**"
-      - "deploy/standalone/clickhouse/**"
-      - "futureagi/.ci/clickhouse-storage-policy.xml"
-      - "futureagi/config/peerdb/temporal-dynamicconfig.yaml"
-      - "futureagi/scripts/property_catalog_oss/**"
-      - "futureagi/tracer/services/clickhouse/v2/observed_catalog/**"
       - ".gitattributes"
+      # The crossing guard's tests check the guide it sends operators to.
+      - "docs/MIGRATION_TRAJECTDB.md"
   # No merge_group trigger: Update CI is not a required check, so a merge group
   # run gates nothing. The pull request and the push to dev run the same jobs.
   workflow_dispatch:
@@ -379,7 +371,7 @@ jobs:
         run: python3 -I futureagi/.ci/released_migrations.py --event schedule
       - name: Daemon-free safety fixtures
         run: python -m unittest discover -s deploy/tests -p test_update_safety_gate.py -v
-      - name: Compose layout, complete backup coverage, unattended env and ClickHouse risk
+      - name: Compose layout, complete backup coverage, unattended env and raw SQL risk
         run: |
           python -I scripts/check_update_safety.py --static --base "$UPDATE_SAFETY_BASE" --json \
             > "$RUNNER_TEMP/update-safety-layout.json"
@@ -832,11 +824,11 @@ jobs:
           retention-days: 30
 
   # automatic-upgrade exercises the published Standalone scheduler and its
-  # cold restore. Distributed cannot opt into that scheduler, and Standalone
-  # has no PeerDB. Run its real installer on a separate runner/volume set
-  # under the same base-owned upgrade decision, not inside the signed proof.
+  # cold restore. Distributed cannot opt into that scheduler. Run its real
+  # installer on a separate runner/volume set under the same base-owned
+  # upgrade decision, not inside the signed proof.
   distributed-trials-upgrade:
-    name: Distributed PeerDB trials after latest stable to exact PR head and rerun
+    name: Distributed mirror trials after latest stable to exact PR head and rerun
     needs: changes
     if: github.event_name == 'pull_request' && needs.changes.outputs.upgrade == 'true'
     runs-on: ubuntu-24.04
@@ -1154,6 +1146,6 @@ jobs:
           path: |
             ~/fagi-upd-e2e-real-backup-${{ github.run_id }}-${{ github.run_attempt }}/summary.json
             ~/fagi-upd-e2e-real-backup-${{ github.run_id }}-${{ github.run_attempt }}/test_home_bound_storage_helpers_and_crash_matrices.json
-            ~/fagi-upd-e2e-real-backup-${{ github.run_id }}-${{ github.run_attempt }}/test_small_postgres_and_clickhouse_same_volume_round_trip.json
+            ~/fagi-upd-e2e-real-backup-${{ github.run_id }}-${{ github.run_attempt }}/test_small_postgres_and_trajectdb_same_volume_round_trip.json
           if-no-files-found: warn
           retention-days: 7

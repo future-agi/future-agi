@@ -14,7 +14,6 @@ from model_hub.serializers.contracts import (
     MODEL_HUB_ERROR_RESPONSES,
     OverviewResponseSerializer,
 )
-from model_hub.utils.clickhouse import get_model_hourly_volume
 from model_hub.utils.workspace_scope import scoped_ai_model_queryset
 
 
@@ -42,26 +41,12 @@ class OverviewView(APIView):
         results = {"volume": {}, "issues": {}, "versions": {}}
 
         now = timezone.now()
-        if scoped_model_ids:
-            (
-                results["volume"]["volume"],
-                results["volume"]["total_count"],
-            ) = get_model_hourly_volume(model_ids=scoped_model_ids)
-            _, volume_48 = get_model_hourly_volume(model_ids=scoped_model_ids, hours=48)
-        else:
-            results["volume"]["volume"] = _hourly_zero_series(now, 24)
-            results["volume"]["total_count"] = 0
-            volume_48 = 0
-        volume_48_24 = volume_48 - results["volume"]["total_count"]
-
-        if volume_48_24 == 0 and results["volume"]["total_count"] == 0:
-            results["volume"]["change"] = 0
-        elif volume_48_24 == 0:
-            results["volume"]["change"] = None
-        else:
-            results["volume"]["change"] = (
-                (results["volume"]["total_count"] - volume_48_24) * 100 / volume_48_24
-            )
+        # The volume counted a model's logged events, a store that is retired.
+        results["volume"] = {
+            "volume": _hourly_zero_series(now, 24),
+            "total_count": 0,
+            "change": 0,
+        }
 
         current_hour = now.replace(minute=0, second=0, microsecond=0)
         twenty_four_hours_ago = now - timezone.timedelta(hours=24)

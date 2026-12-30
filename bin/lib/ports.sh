@@ -63,8 +63,8 @@ find_free_port() {
 # files publish them (futureagi/tests/test_oss_install_hardening.py compares
 # them). Data-store ports bind 127.0.0.1 in compose, but they still collide
 # with anything else on that interface (other docker stacks, SSH tunnels, host
-# services). The standalone install publishes no Postgres, ClickHouse, Redis
-# or Temporal port.
+# services). The standalone install publishes no Postgres, Redis or Temporal
+# port.
 stack_ports() { # distributed (0|1), COMPOSE_PROFILES
   local profiles=",$2,"
   if (( $1 == 1 )); then
@@ -75,20 +75,15 @@ stack_ports() { # distributed (0|1), COMPOSE_PROFILES
       SERVING_PORT:8080 \
       CODE_EXECUTOR_PORT:8060 \
       PG_PORT:5432 \
-      CH_HTTP_PORT:8123 \
-      CH_PORT:9000 \
+      TRAJECTDB_PORT:14318 \
       REDIS_PORT:6379 \
       MINIO_API_PORT:9005 \
       MINIO_CONSOLE_PORT:9006 \
       PROPERTY_CATALOG_KAFKA_PORT:29092 \
       FI_COLLECTOR_OTLP_PORT:4317 \
       FI_COLLECTOR_OTLP_HTTP_PORT:4318 \
-      FI_COLLECTOR_ADMIN_PORT:9464 \
-      PEERDB_PORT:9900
+      FI_COLLECTOR_ADMIN_PORT:9464
     # UIs that only run under a COMPOSE_PROFILES entry.
-    if [[ "$profiles" == *,all,* || "$profiles" == *,full,* || "$profiles" == *,peerdb,* ]]; then
-      printf '%s\n' PEERDB_UI_PORT:3001
-    fi
     if [[ "$profiles" == *,all,* || "$profiles" == *,full,* || "$profiles" == *,observability,* ]]; then
       printf '%s\n' TEMPORAL_UI_PORT:8085
     fi
@@ -99,7 +94,8 @@ stack_ports() { # distributed (0|1), COMPOSE_PROFILES
       FI_COLLECTOR_OTLP_PORT:4317 \
       FI_COLLECTOR_OTLP_HTTP_PORT:4318 \
       AGENTCC_GATEWAY_PORT:8090 \
-      MINIO_API_PORT:9005
+      MINIO_API_PORT:9005 \
+      TRAJECTDB_PORT:14318
   fi
   # Published by the Omega overlay's gateway.
   if [[ "$profiles" == *,omega,* ]]; then

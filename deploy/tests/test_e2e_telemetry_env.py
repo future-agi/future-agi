@@ -321,8 +321,7 @@ class E2ETelemetryEnvironmentTests(unittest.TestCase):
             "worker-exact-aggregation",
             "worker-sql-workbench",
             "postgres-schema-bootstrap",
-            "clickhouse-native-bootstrap",
-            "clickhouse-cdc-bootstrap",
+            "trajectdb-bootstrap",
             "metrics-schema-bootstrap",
             "post-rollout-reconcile",
         ):

@@ -12,7 +12,7 @@ import pytest
 from django.conf import settings
 
 from tracer.models.trace import Trace
-from tracer.services.clickhouse.v2.eval_loader import get_trace
+from tracer.services.trajectdb.eval_loader import get_trace
 
 pytestmark = [pytest.mark.unit, pytest.mark.django_db]
 

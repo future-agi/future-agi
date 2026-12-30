@@ -1,7 +1,7 @@
 """``EmbeddingManager.delete_kb_chunks`` drops every chunk of one KB.
 
-The ClickHouse client is faked, so this pins the query's scope: the KB id and
-the organization, both bound as parameters, and nothing per file.
+The vector store is faked, so this pins the scope of the delete: the KB id and
+the organization, and nothing per file.
 """
 
 from types import SimpleNamespace
@@ -11,38 +11,39 @@ import pytest
 
 from agentic_eval.core.embeddings.embedding_manager import EmbeddingManager
 
+TABLE_EXISTS = "SELECT count() FROM system.tables WHERE name = {t:String}"
 
-def _manager(table_exists=True):
-    client = MagicMock()
-    client.execute.side_effect = lambda query, *args: (
-        [[table_exists]] if query.startswith("EXISTS TABLE") else None
-    )
-    return SimpleNamespace(db_client=SimpleNamespace(client=client)), client
+
+def _manager(tables=1):
+    store = MagicMock()
+    store.execute_read.return_value = [(tables,)]
+    return SimpleNamespace(db_client=store), store
 
 
 def test_deletes_by_kb_and_organization_only():
-    manager, client = _manager()
+    manager, store = _manager()
 
     EmbeddingManager.delete_kb_chunks(manager, "kb-1", "syn", "org-1")
 
-    query, params = client.execute.call_args_list[-1].args
-    assert query.startswith("ALTER TABLE syn DELETE WHERE eval_id = %(kb_id)s")
-    assert "%(organization_id)s" in query
-    assert "file_id" not in query
-    assert params == {"kb_id": "kb-1", "organization_id": "org-1"}
+    store.execute_read.assert_called_once_with(TABLE_EXISTS, params={"t": "syn"})
+    store.mark_deleted_by_metadata.assert_called_once_with(
+        "syn", {"organization_id": "org-1"}, eval_id="kb-1"
+    )
 
 
-def test_missing_table_is_a_no_op():
-    manager, client = _manager(table_exists=False)
+# TrajectDB sends a count as text.
+@pytest.mark.parametrize("tables", [0, "0"])
+def test_missing_table_is_a_no_op(tables):
+    manager, store = _manager(tables=tables)
 
     EmbeddingManager.delete_kb_chunks(manager, "kb-1", "syn", "org-1")
 
-    assert client.execute.call_count == 1
+    store.mark_deleted_by_metadata.assert_not_called()
 
 
 def test_delete_errors_propagate():
-    manager, client = _manager()
-    client.execute.side_effect = [[[True]], RuntimeError("ch down")]
+    manager, store = _manager()
+    store.mark_deleted_by_metadata.side_effect = RuntimeError("store down")
 
-    with pytest.raises(RuntimeError, match="ch down"):
+    with pytest.raises(RuntimeError, match="store down"):
         EmbeddingManager.delete_kb_chunks(manager, "kb-1", "syn", "org-1")

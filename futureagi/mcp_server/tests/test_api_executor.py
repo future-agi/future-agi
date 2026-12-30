@@ -26,9 +26,7 @@ from tfc.middleware.workspace_context import (
 from tfc.tests.lagging_replica import lagging_replica  # noqa: F401
 from tracer.serializers.observation_span import SpanObserveListQuerySerializer
 from tracer.serializers.trace import TraceObserveListQuerySerializer
-from tracer.services.clickhouse.v2.query_builders.filters import (
-    ClickHouseFilterBuilderV2,
-)
+from tracer.services.trajectdb.query_builders.filters import TrajectDbFilterCompiler
 
 
 @pytest.mark.django_db(transaction=True)
@@ -243,15 +241,14 @@ def test_executor_passes_typed_metadata_span_attribute_filters_unchanged(
     assert serializer.is_valid(), serializer.errors
     assert serializer.validated_data["filters"] == filters
 
-    # Both list routes compile filters with the CH25 builder (attrs_* maps).
-    where, params = ClickHouseFilterBuilderV2(
-        table="spans", query_mode=query_mode
+    # Both list routes compile the filter with the key and the value bound.
+    where, params = TrajectDbFilterCompiler(
+        project_id=str(workspace.id), query_mode=query_mode
     ).translate(serializer.validated_data["filters"])
-    comparison = ">" if filter_op == "greater_than" else "="
-    assert f"{predicate}[%(attr_key_1)s] {comparison} %(attr_2)s" in where
-    assert params["attr_key_1"] == key
-    assert params["attr_2"] == bound_value
-    assert type(params["attr_2"]) is type(bound_value)
+    assert "attributes[" in where
+    assert key not in where
+    assert key in params.values()
+    assert filter_value in params.values()
 
 
 def _workspace_viewer(organization, workspace):

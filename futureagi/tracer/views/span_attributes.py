@@ -1,5 +1,5 @@
 """
-Span Attribute Discovery APIs for ClickHouse.
+Span Attribute Discovery APIs.
 
 Endpoints:
 1. GET /api/traces/span-attribute-keys/ - Discover all attribute keys for a project
@@ -7,15 +7,10 @@ Endpoints:
 3. GET /api/traces/span-attribute-detail/<key>/ - Full detail for a specific attribute key
 """
 
-import re
 from dataclasses import asdict, replace
 from datetime import UTC, datetime, timedelta
 
 import structlog
-from clickhouse_connect.driver.exceptions import (
-    DatabaseError as ClickHouseConnectDatabaseError,
-)
-from clickhouse_driver.errors import Error as ClickHouseError
 from django.db import connection, transaction
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
@@ -32,12 +27,22 @@ from tracer.serializers.span_attributes import (
     SpanAttributeValuesQuerySerializer,
     SpanAttributeValuesResponseSerializer,
 )
-from tracer.services.clickhouse.attribute_cursor_state import (
+from tracer.services.exact_aggregation_cache import read_or_schedule_exact_snapshot
+from tracer.services.postgres_read_policy import application_postgres_reads
+from tracer.services.property_catalog.cursor import decode_native_list_cursor
+from tracer.services.read_deadlines import ReadDeadline
+from tracer.services.read_deadlines.attribute_cursor_state import (
     AttributeCursorStateError,
     load_attribute_cursor_seen_state,
     persist_attribute_cursor_seen_state,
 )
-from tracer.services.clickhouse.attribute_reads import (
+from tracer.services.read_deadlines.list_cursor import (
+    ListCursorError,
+    cursor_scope_for_request,
+    encode_list_cursor,
+)
+from tracer.services.simulation_recordings import request_organization
+from tracer.services.trajectdb.attribute_reads import (
     ATTRIBUTE_PROPERTY_PICKER_WALL_TIMEOUT_MS,
     ATTRIBUTE_READ_EXPLICIT_SEGMENT,
     ATTRIBUTE_READ_MAX_PROJECTS,
@@ -45,21 +50,10 @@ from tracer.services.clickhouse.attribute_reads import (
     AttributeReadMetadata,
     AttributeReadSelector,
 )
-from tracer.services.clickhouse.list_cursor import (
-    ListCursorError,
-    cursor_scope_for_request,
-    encode_list_cursor,
+from tracer.services.trajectdb.errors import (
+    TrajectDbPermissionError,
+    is_read_unavailable_error,
 )
-from tracer.services.clickhouse.read_budget import (
-    ReadDeadline,
-    is_clickhouse_api_read_unavailable_error,
-)
-from tracer.services.clickhouse.v2.property_catalog.cursor import (
-    decode_native_list_cursor,
-)
-from tracer.services.exact_aggregation_cache import read_or_schedule_exact_snapshot
-from tracer.services.postgres_read_policy import application_postgres_reads
-from tracer.services.simulation_recordings import request_organization
 from tracer.utils.workspace_scope import project_queryset_for_request
 
 logger = structlog.get_logger(__name__)
@@ -76,13 +70,8 @@ ERROR_RESPONSES = {
 # spans contract accepts so pagination can reach every retained project row.
 # Per-request candidate/query ceilings in ``AttributeReadSelector`` keep each
 # continuation bounded; retention jobs decide which rows still exist.
-# The table is partitioned by ``toDate(start_time)``. Although DateTime64 can
-# represent pre-1970 instants, Date cannot; a 1900 predicate can be folded into
-# a wrapped partition bound and incorrectly prune current data. No telemetry
-# predates Unix time, so epoch is the earliest lossless retained-data bound.
+# No telemetry predates Unix time, so epoch is the earliest lossless bound.
 SPAN_ATTRIBUTE_RETAINED_DATA_START = datetime(1970, 1, 1, tzinfo=UTC)
-_CLICKHOUSE_ERROR_CODE_RE = re.compile(r"\bcode:\s*(\d+)\b", re.IGNORECASE)
-_ATTRIBUTE_READ_PERMISSION_ERROR_CODES = frozenset({497})
 
 
 def _project_is_in_request_scope(request, project_id: str) -> bool:
@@ -140,33 +129,17 @@ def _run_span_attribute_pg_read(deadline: ReadDeadline, read):
         return read()
 
 
-def _clickhouse_error_code(exc: Exception) -> int | None:
-    """Extract a typed ClickHouse error code without exposing its message."""
-
-    if isinstance(exc, ClickHouseError):
-        code = getattr(exc, "code", None)
-        return code if isinstance(code, int) else None
-    if isinstance(exc, ClickHouseConnectDatabaseError):
-        match = _CLICKHOUSE_ERROR_CODE_RE.search(str(exc))
-        return int(match.group(1)) if match else None
-    return None
-
-
 def is_attribute_api_read_unavailable_error(exc: Exception) -> bool:
     """Classify retryable attribute-read failures at the HTTP boundary.
 
-    Attribute discovery now reads retained-window metadata before its bounded
-    cursor walk.  A read-only ClickHouse user can lack access to that metadata
-    during a rolling credential/configuration change (code 497).  That is an
-    unavailable telemetry read, not proof that a tenant has no attributes and
-    not a programming defect.  Keep the shared timeout/resource/transport
-    classifier narrow and add only this attribute-specific permission case.
+    A credential can lack access to what discovery reads during a rolling
+    credential/configuration change.  That is an unavailable telemetry read, not
+    proof that a tenant has no attributes and not a programming defect.  Keep the
+    shared timeout/resource/transport classifier narrow and add only this
+    attribute-specific permission case.
     """
 
-    return (
-        is_clickhouse_api_read_unavailable_error(exc)
-        or _clickhouse_error_code(exc) in _ATTRIBUTE_READ_PERMISSION_ERROR_CODES
-    )
+    return is_read_unavailable_error(exc) or isinstance(exc, TrajectDbPermissionError)
 
 
 def _attribute_read_metadata_is_unavailable(metadata) -> bool:
@@ -185,7 +158,7 @@ def retained_attribute_window_start(
     ``AttributeReadSelector`` has a strict ``datetime | None`` contract.  Keep
     that invariant at the HTTP boundary instead of comparing arbitrary objects
     (including an accidentally unconfigured test double) with a timestamp.  A
-    genuine ``None`` means ClickHouse has no active part before ``window_end``;
+    genuine ``None`` means the projects have no span before ``window_end``;
     the one-microsecond empty interval lets the cursor terminate immediately.
     Any other type is a programming defect and must fail closed rather than
     masquerading as an empty tenant vocabulary.
@@ -427,13 +400,10 @@ class SpanAttributeKeysView(APIView):
                         if project_ids:
                             batch_end_project_id = project_ids[-1]
                     window_end = datetime.now(UTC)
-                    # The system.parts lower-bound read was only a pagination
-                    # accelerator, but it added a third ClickHouse round trip
-                    # to the latency-sensitive first property page. Epoch is
-                    # the selector's already-established conservative bound:
-                    # it cannot skip retained spans, and geometric empty-slice
-                    # growth still proves exhaustion in a bounded number of
-                    # reads. Existing signed cursors keep their frozen window.
+                    # Reading when the oldest span began would add a round trip
+                    # to the latency-sensitive first property page. Epoch cannot
+                    # skip retained spans. Existing signed cursors keep their
+                    # frozen window.
                     window_start = SPAN_ATTRIBUTE_RETAINED_DATA_START
                     segment_end = window_end
                     segment_start = None
@@ -619,11 +589,9 @@ class SpanAttributeKeysView(APIView):
                 return response
 
             # The retained-data cursor above is the exhaustive path. Keep this
-            # compatibility exact-q endpoint on its production-qualified
-            # adaptive windows: one unsegmented 1970-to-now Map probe scanned
-            # hundreds of millions of rows on the incident tenant and could
-            # recreate the original 503. UI consumers paginate the retained
-            # catalog and filter those verified typed names locally.
+            # compatibility exact-q endpoint on its bounded adaptive windows. UI
+            # consumers paginate the retained catalog and filter those verified
+            # typed names locally.
             selector = AttributeReadSelector(
                 typed_only=True,
                 json_attribute_mode=(
@@ -836,7 +804,7 @@ class SpanAttributeDetailView(APIView):
                 request.user, "workspace", None
             )
             # Exact workers must carry both tenant dimensions and re-authorize
-            # them before touching ClickHouse.  Missing middleware context is
+            # them before reading any span.  Missing middleware context is
             # therefore an authorization failure, never an organization-less
             # cache identity or a generic programming-error response.
             if organization is None or workspace is None:

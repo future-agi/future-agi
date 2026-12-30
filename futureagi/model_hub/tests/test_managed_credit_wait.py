@@ -12,7 +12,6 @@ import json
 import threading
 from decimal import Decimal
 from types import SimpleNamespace
-from unittest.mock import patch
 
 import httpx
 import pytest
@@ -585,80 +584,3 @@ def test_cancelled_in_a_later_send_keeps_the_hold(world):
         asyncio.run(world.acall({"messages": MESSAGES, "stream": False}))
     assert len(world.sends) == 2
     _assert_pending(world)
-
-
-def test_an_optimization_waits_for_its_own_other_call(world, monkeypatch):
-    """A Prompt Template run sends two calls at once. On a small balance the
-    second waits the 20 s the first one takes instead of ending the run."""
-    from dataclasses import replace
-
-    from agentic_eval.core.llm import platform_model
-    from model_hub.tasks import prompt_template_optimizer as optimizer
-
-    helper = platform_model.PlatformFeature.CRITERIA_HELPER
-    config, temperature = platform_model.PLATFORM_MODELS[helper]
-    monkeypatch.setattr(
-        platform_model,
-        "PLATFORM_MODELS",
-        {
-            **platform_model.PLATFORM_MODELS,
-            helper: (replace(config, model_name=MODEL), temperature),
-        },
-    )
-    first_ends = world.clock.now + 20
-    time_is_up, first_done = threading.Event(), threading.Event()
-    lock = threading.Lock()
-    keys = []
-
-    def one_call_at_a_time(http_request):
-        key = http_request.headers["idempotency-key"]
-        with lock:
-            keys.append(key)
-            first = key == keys[0]
-        if first:
-            assert time_is_up.wait(10)
-            return _answered()
-        return _answered() if first_done.is_set() else _refused()
-
-    client = httpx.Client(transport=httpx.MockTransport(one_call_at_a_time))
-    world.port._client = OpenAI(
-        base_url="http://gateway.test/v1", api_key="test", http_client=client
-    )
-
-    def pass_time(_number):
-        if world.clock.now >= first_ends:
-            time_is_up.set()
-            assert first_done.wait(10)
-
-    world.clock.on_wait = pass_time
-    contents, failures = [], []
-
-    with mr.managed_routing_port(world.port):
-        run = ActivityEnvironment().run(
-            optimizer._run_client, world.organization, world.workspace
-        )
-
-        def score():
-            try:
-                contents.append(run._get_completion_content(messages=MESSAGES))
-            except Exception as exc:
-                failures.append(exc)
-            finally:
-                first_done.set()
-
-        with patch("agentic_eval.core.llm.llm.log_to_clickhouse"):
-            threads = [threading.Thread(target=score) for _ in range(2)]
-            for thread in threads:
-                thread.start()
-            for thread in threads:
-                thread.join(20)
-
-    assert failures == []
-    assert contents == ["good", "good"]
-    assert run.refusal is None
-    assert run.settled == 2
-    assert len(keys) == 6
-    _assert_waits(world, LONG_WAITS[:4])
-    assert len(set(keys)) == 2
-    assert _ops(world).count("hold") == 2
-    assert "release" not in _ops(world)

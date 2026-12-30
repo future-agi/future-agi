@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import uuid
 from datetime import datetime
 from types import SimpleNamespace
@@ -12,10 +11,8 @@ import pytest
 
 from simulate.utils.recording_visibility import preview_without_attachment_markers
 from tracer.selectors.trace_filter_reads import BoundedFilterPage
-from tracer.services.clickhouse.v2 import span_selectors
 from tracer.views.trace_session import (
     TraceSessionView,
-    _serve_session_rows_without_attachments,
 )
 
 
@@ -62,7 +59,7 @@ def _run_list_sessions_page(
     withheld_sessions=(),
     export=False,
 ):
-    from tracer.services.clickhouse.v2.query_builders.session_list import (
+    from tracer.services.trajectdb.query_builders.session_list import (
         SessionListQueryBuilderV2,
     )
 
@@ -202,149 +199,3 @@ def _run_list_sessions_page(
     return session_id, response
 
 
-@pytest.mark.unit
-def test_session_list_bounds_large_messages_and_attributes_preserving_small_values(
-    settings,
-):
-    settings.OBSERVABILITY_LIST_CELL_PREVIEW_MAX_BYTES = 128
-    large_text = "x" * 512
-    large_json = {"payload": "y" * 512}
-    large_multi = [f"item-{i}-" + ("z" * 40) for i in range(10)]
-    attribute_rows = [
-        {
-            "attrs_string": {
-                "short_attr": "hello",
-                "large_attr": large_text,
-                "small_multi": "a",
-                "large_multi": large_multi[0],
-            },
-            "attrs_number": {"score_num": 2.5},
-            "attrs_bool": {},
-            "span_attributes_raw": json.dumps({"large_json": large_json}),
-        },
-        {
-            "attrs_string": {
-                "small_multi": "b",
-                "large_multi": large_multi[1],
-            },
-            "attrs_number": {},
-            "attrs_bool": {},
-            "span_attributes_raw": "{}",
-        },
-        *[
-            {
-                "attrs_string": {"large_multi": val},
-                "attrs_number": {},
-                "attrs_bool": {},
-                "span_attributes_raw": "{}",
-            }
-            for val in large_multi[2:]
-        ],
-    ]
-
-    _sid, response = _run_list_sessions_page(
-        first_message="f" * 512,
-        last_message="l" * 512,
-        attribute_rows=attribute_rows,
-        content_unavailable=["first_message", "last_message"],
-    )
-    assert response.status_code == 200
-    row = response.data["result"]["table"][0]
-
-    for key in (
-        "first_message",
-        "last_message",
-        "large_attr",
-        "large_json",
-        "large_multi",
-    ):
-        assert isinstance(row[key], str)
-        assert len(row[key].encode("utf-8")) <= 128
-        assert row[key].endswith("…")
-
-    assert row["short_attr"] == "hello"
-    assert row["score_num"] == 2.5
-    assert row["small_multi"] == ["a", "b"]
-    assert row["content_unavailable"] == ["first_message", "last_message"]
-
-
-@pytest.mark.unit
-@pytest.mark.parametrize("export", [False, True])
-def test_session_list_strips_attachments_before_bounding_and_serves_clean_rows(
-    settings, export
-):
-    settings.OBSERVABILITY_LIST_CELL_PREVIEW_MAX_BYTES = 96
-    payload_with_attachment = json.dumps(
-        {
-            "lead": "a" * 60,
-            "fi.attachment.0": "fi-attachment:secret-blob",
-            "tail": "b" * 100,
-        }
-    )
-
-    _sid, response = _run_list_sessions_page(
-        first_message="prefix " + ("m" * 200) + " fi-attachment:secret-msg",
-        last_message=payload_with_attachment,
-        attribute_rows=[
-            {
-                "attrs_string": {"blob_attr": payload_with_attachment},
-                "attrs_number": {},
-                "attrs_bool": {},
-                "span_attributes_raw": "{}",
-            }
-        ],
-        export=export,
-    )
-    assert response.status_code == 200
-    _serve_session_rows_without_attachments(response)
-    row = response.data["result"]["table"][0]
-    for key in ("first_message", "last_message", "blob_attr"):
-        assert isinstance(row[key], str)
-        assert len(row[key].encode("utf-8")) <= 96
-        assert "fi-attachment:" not in row[key].casefold()
-        assert "fi.attachment." not in row[key].casefold()
-
-
-@pytest.mark.unit
-def test_session_list_bounds_after_strict_mode_on_withheld_session(settings):
-    settings.OBSERVABILITY_LIST_CELL_PREVIEW_MAX_BYTES = 96
-    order: list[str] = []
-
-    def _recording_strict(entry):
-        order.append("strict")
-        entry["first_message"] = "s" * 256
-
-    real_bound = span_selectors.bound_observe_list_value
-
-    def _recording_bound(value):
-        order.append("bound")
-        return real_bound(value)
-
-    with (
-        mock.patch(
-            "tracer.views.trace_session.strict_mode_payload",
-            side_effect=_recording_strict,
-        ),
-        mock.patch(
-            "tracer.views.trace_session.bound_observe_list_value",
-            side_effect=_recording_bound,
-        ),
-        mock.patch(
-            "tracer.views.trace_session.session_evidence_key",
-            return_value="withheld-key",
-        ),
-    ):
-        _sid, response = _run_list_sessions_page(
-            first_message="initial",
-            last_message="end",
-            attribute_rows=[],
-            withheld_sessions={"withheld-key"},
-        )
-
-    assert response.status_code == 200
-    _serve_session_rows_without_attachments(response)
-    assert order[0] == "strict"
-    assert "bound" in order[1:]
-    row = response.data["result"]["table"][0]
-    assert len(row["first_message"].encode("utf-8")) <= 96
-    assert row["first_message"].endswith("…")

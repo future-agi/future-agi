@@ -75,7 +75,7 @@ test('Inspect the refund regression across the Topics, Ask and Insights tabs of 
   });
 
   if (process.env.E2E_INSIGHTS_TRACES === '1') {
-    await test.step('Ingest the matching sessions and verify every ID in ClickHouse', async () => {
+    await test.step('Ingest the matching sessions and verify every ID in TrajectDB', async () => {
       await seedSourceSessions(actor, probe, seed);
     });
   }

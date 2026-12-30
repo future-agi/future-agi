@@ -33,10 +33,10 @@ from tracer.serializers.topics_errors import (
     TopicErrorsQuerySerializer,
     TopicErrorsResponseSerializer,
 )
-from tracer.services.clickhouse.read_budget import ReadDeadline
-from tracer.services.clickhouse.v2 import get_reader
+from tracer.services.read_deadlines import ReadDeadline
 from tracer.services.topics import store
 from tracer.services.topics.gate import topics_gated
+from tracer.services.trajectdb.span_reader import get_reader
 from tracer.views._license import TopicsLicenseRequired
 from tracer.views.topics._common import ERROR_RESPONSES, scoped_project, topics_off
 
@@ -54,8 +54,8 @@ ERROR_FEED_PATH = "/dashboard/error-feed/"
 
 def _trace_ids(project, unit: str, unit_ids: list[str]) -> list[str] | None:
     """The traces of ``unit_ids``: the ids themselves for a traces project,
-    else the traces of those sessions read from ClickHouse under the
-    interactive read wall. None when that read fails."""
+    else the traces of those sessions, read under the interactive read wall.
+    None when that read fails."""
     if unit == "traces":
         return [str(unit_id) for unit_id in unit_ids]
     wall_ms = getattr(settings, "INTERACTIVE_READ_DEFAULT_WALL_MS", 30_000)

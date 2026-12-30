@@ -39,7 +39,7 @@ from tracer.models.observation_span import ObservationSpan
 from tracer.models.project import Project
 from tracer.models.span_notes import SpanNotes
 from tracer.models.trace import Trace
-from tracer.services.clickhouse.v2.span_reader import SpanScope
+from tracer.services.trajectdb.span_reader import SpanScope
 
 FOR_SOURCE_URL = "/model-hub/annotation-queues/for-source/"
 SCORES_FOR_SOURCE_URL = "/model-hub/scores/for-source/"
@@ -256,7 +256,7 @@ def scores_notes_by_org(
     own_project = _project(organization, workspace)
     other_project = _project(other.organization, other.workspace)
     copies = _SpanCopies(span_id, [own_project, other_project])
-    monkeypatch.setattr("tracer.services.clickhouse.v2.get_reader", lambda: copies)
+    monkeypatch.setattr("tracer.services.trajectdb.span_reader.get_reader", lambda: copies)
     other_client = WorkspaceAwareAPIClient()
     other_client.force_authenticate(user=other.owner)
     other_client.set_workspace(other.workspace)

@@ -18,7 +18,7 @@ from typing import Any
 from django.db.models import Q
 
 from model_hub.models.annotation_queues import AutomationRule
-from tracer.services.clickhouse.list_cursor import (
+from tracer.services.read_deadlines.list_cursor import (
     decode_list_cursor,
     encode_list_cursor,
 )

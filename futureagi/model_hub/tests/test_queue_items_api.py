@@ -117,7 +117,7 @@ class TestAddItems:
         from model_hub.models.ai_model import AIModel
         from tracer.models.project import Project
         from tracer.models.trace_session import TraceSession
-        from tracer.tests._ch_seed import seed_ch_trace_sessions
+        from tracer.tests._tdb_seed import seed_trace_sessions
 
         project = Project.objects.create(
             name=f"Session Add Project {uuid.uuid4().hex[:8]}",
@@ -131,7 +131,7 @@ class TestAddItems:
             name="queue-session-source",
         )
         # Tracer sources resolve CH-native — mirror the session into ClickHouse.
-        seed_ch_trace_sessions([session])
+        seed_trace_sessions([session])
 
         resp = auth_client.post(
             add_items_url(queue),

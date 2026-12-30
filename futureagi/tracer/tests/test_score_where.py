@@ -13,7 +13,7 @@ import pytest
 
 from model_hub.models.choices import AnnotationTypeChoices, ScoreSource
 from tracer.services import score_where
-from tracer.services.clickhouse.span_attribute_lookups import (
+from tracer.services.trajectdb.span_attribute_lookups import (
     TraceAttributesUnavailable,
     TraceProperty,
 )

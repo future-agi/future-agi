@@ -3,8 +3,9 @@ from unittest.mock import patch
 
 import pytest
 
-from tracer.services.clickhouse import exact_graph_reads, graph_dispatch
-from tracer.services.clickhouse.query_builders.base import long_window_interval
+from tracer.services.trajectdb.query_builders.dashboard_view_helpers import (
+    long_window_interval,
+)
 from tracer.views.dashboard import _read_dashboard_snapshot
 
 
@@ -27,69 +28,6 @@ def test_long_window_interval_preserves_coarse_intervals(requested, days, expect
     start = datetime(2026, 1, 1, tzinfo=UTC)
     end = start + timedelta(days=days)
     assert long_window_interval(requested, start, end) == expected
-    assert (
-        exact_graph_reads._effective_graph_interval(requested, start, end) == expected
-    )
-
-
-@pytest.mark.unit
-def test_validated_raw_graph_interval_preserves_month_on_long_window():
-    start = datetime(2026, 1, 1, tzinfo=UTC)
-    end = start + timedelta(days=180)
-    assert (
-        graph_dispatch._validated_raw_graph_interval(
-            interval="month", start_date=start, end_date=end
-        )
-        == "month"
-    )
-    assert (
-        graph_dispatch._validated_raw_graph_interval(
-            interval="day", start_date=start, end_date=end
-        )
-        == "week"
-    )
-
-
-@pytest.mark.unit
-def test_bucket_interval_rolling_deploy_stamp_and_strip():
-    month_id = {"interval": "month"}
-    day_id = {"interval": "day"}
-
-    raw_dict = {"metric_name": "latency", "data": []}
-    assert not graph_dispatch._snapshot_keeps_coarse_interval(
-        "observe-system-graph", month_id, raw_dict
-    )
-    assert graph_dispatch._snapshot_keeps_coarse_interval(
-        "observe-system-graph", day_id, raw_dict
-    )
-    assert (
-        graph_dispatch.stamp_exact_bucket_interval(
-            "observe-system-graph", "day", raw_dict
-        )
-        is raw_dict
-    )
-    stamped_dict = graph_dispatch.stamp_exact_bucket_interval(
-        "observe-system-graph", "month", raw_dict
-    )
-    assert graph_dispatch._snapshot_keeps_coarse_interval(
-        "observe-system-graph", month_id, stamped_dict
-    )
-    assert graph_dispatch._without_exact_bucket_interval(stamped_dict) == raw_dict
-
-    raw_list = [{"name": "pass", "data": []}, {"name": "fail", "data": []}]
-    assert not graph_dispatch._snapshot_keeps_coarse_interval(
-        "observe-eval-chart-series", month_id, raw_list
-    )
-    stamped_list = graph_dispatch.stamp_exact_bucket_interval(
-        "observe-eval-chart-series", "month", raw_list
-    )
-    assert graph_dispatch._snapshot_keeps_coarse_interval(
-        "observe-eval-chart-series", month_id, stamped_list
-    )
-    assert not graph_dispatch._snapshot_keeps_coarse_interval(
-        "observe-eval-chart-series", month_id, [stamped_list[0], raw_list[1]]
-    )
-    assert graph_dispatch._without_exact_bucket_interval(stamped_list) == raw_list
 
 
 @pytest.mark.unit

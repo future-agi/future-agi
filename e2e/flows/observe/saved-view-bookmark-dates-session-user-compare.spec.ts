@@ -25,7 +25,7 @@ for (const surface of [
       steps: ['send one trace now and one yesterday at noon so a project auto-creates',
               `for ${bookmarkedPresets(surface.spot)}, open a ${what} link carrying that option with a range from ~400 days ago`,
               'open a stale Today link from another page, then go Back'],
-      backendChecks: ['both traces have all their spans in ClickHouse spans (FINAL)',
+      backendChecks: ['both traces have all their spans in TrajectDB spans',
                       `each preset link sends every ${surface.noun}-list request with the preset window as of now, never the bookmarked one, from the first request of the page load, and the URL date param is rewritten to it`,
                       rowsClaim,
                       'a Custom link keeps its range in the URL and sends it verbatim',

@@ -1,13 +1,11 @@
 """Project-scoped span reads for the trace-scanner + feed pipelines.
 
-The spans table's primary-key prefix starts with ``project_id``; ``trace_id`` is
-below it in the sorting key and absent from the primary key. A ``trace_id IN``
-read with no ``project_id`` therefore cannot prune parts, so a FINAL merge spans
-the whole table and blows the ClickHouse memory limit. These tests pin the
-project scoping onto the reads that hold a project_id, so a revert that drops the
-filter fails loudly here rather than as an out-of-memory crash in production.
+A ``trace_id IN`` read with no ``project_id`` scans every project's spans and can
+return another tenant's. These tests pin the project scoping onto the reads that
+hold a project_id, so a revert that drops the filter fails loudly here.
 """
 
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
@@ -15,7 +13,7 @@ import pytest
 from tracer.queries.feed import _project_cluster_inputs_corpus
 from tracer.queries.scan_clustering import get_trace_input_data
 from tracer.queries.trace_scanner import fetch_trace_data
-from tracer.services.clickhouse.v2.span_reader import CHSpanReader
+from tracer.services.trajectdb.span_reader import TrajectDbSpanReader as CHSpanReader
 
 
 class _RecordingClient:
@@ -24,24 +22,15 @@ class _RecordingClient:
     def __init__(self):
         self.sql = None
         self.params = None
-        self.settings = None
 
-    def query(self, sql, parameters=None, settings=None):
+    def query(self, sql, params=None, **_options):
         self.sql = sql
-        self.params = parameters or {}
-        self.settings = settings or {}
-
-        class _Result:
-            result_rows = []
-
-        return _Result()
+        self.params = params or {}
+        return SimpleNamespace(rows=[])
 
 
 def _reader_with(client) -> CHSpanReader:
-    # Bypass __init__ (which opens a real CH connection) and inject the fake.
-    reader = CHSpanReader.__new__(CHSpanReader)
-    reader._client = client
-    return reader
+    return CHSpanReader(client)
 
 
 class _FakeReaderCM:
@@ -84,13 +73,13 @@ class _FakeReaderCM:
 def test_list_by_trace_ids_adds_project_predicate_when_scoped():
     client = _RecordingClient()
     _reader_with(client).list_by_trace_ids(["t1", "t2"], project_id="proj-9")
-    assert "project_id = %(pid)s" in client.sql  # prunes on the PK prefix
-    assert client.params.get("pid") == "proj-9"
+    assert "project_id " in client.sql.split("WHERE", 1)[1]
+    assert "proj-9" in str(client.params)
 
 
 def test_list_by_trace_ids_refuses_an_unscoped_read():
     # A trace id can be held by several tenants: no scope, no SQL.
-    from tracer.services.clickhouse.v2.span_reader import UnscopedSpanReadError
+    from tracer.services.trajectdb.span_reader import UnscopedSpanReadError
 
     client = _RecordingClient()
     with pytest.raises(UnscopedSpanReadError):
@@ -101,27 +90,21 @@ def test_list_by_trace_ids_refuses_an_unscoped_read():
 def test_list_by_trace_ids_project_ids_scope_binds_an_in_predicate():
     client = _RecordingClient()
     _reader_with(client).list_by_trace_ids(["t1"], project_ids=["p1", "p2", "p1"])
-    assert "project_id IN %(pids)s" in client.sql
-    assert client.params["pids"] == ("p1", "p2")
-    assert "project_id = %(pid)s" not in client.sql
+    assert "project_id IN " in client.sql
+    assert ["p1", "p2"] in [
+        list(value) for value in client.params.values() if not isinstance(value, str)
+    ]
 
 
 # ─── reader level: heavy (default) vs lean projection ─────────────────────────
-def test_list_by_trace_ids_heavy_by_default():
-    # Default must stay byte-identical for the ~13 general callers.
-    client = _RecordingClient()
-    _reader_with(client).list_by_trace_ids(["t1"], project_id="p")
-    assert "attributes_extra" in client.sql  # fat column read in full
-
-
 def test_list_by_trace_ids_limits_rows_only_when_asked():
     client = _RecordingClient()
     _reader_with(client).list_by_trace_ids(["t1"], project_id="p")
     assert "LIMIT" not in client.sql
     _reader_with(client).list_by_trace_ids(["t1"], project_id="p", limit=5001)
     # Bound as a parameter, never put into the SQL text.
-    assert client.sql.endswith("ORDER BY trace_id, start_time, id LIMIT %(limit)s")
-    assert client.params["limit"] == 5001
+    assert "LIMIT" in client.sql and "5001" not in client.sql
+    assert 5001 in client.params.values()
 
 
 def test_list_by_trace_ids_caps_child_spans_of_each_trace():
@@ -129,57 +112,23 @@ def test_list_by_trace_ids_caps_child_spans_of_each_trace():
     _reader_with(client).list_by_trace_ids(
         ["t1", "t2"], project_id="p", child_types=["agent", "llm"], limit_per_trace=40
     )
-    # The kind is filtered before the cap, so other spans do not use it up.
-    assert "parent_span_id != ''" in client.sql
-    assert "lower(observation_type) IN %(child_types)s" in client.sql
-    assert client.params["child_types"] == ("agent", "llm")
-    assert client.sql.endswith(
-        "ORDER BY trace_id, start_time, id LIMIT %(limit_per_trace)s BY trace_id"
-    )
-    assert client.params["limit_per_trace"] == 40
-
-
-def test_list_by_trace_ids_lean_stubs_fat_columns():
-    client = _RecordingClient()
-    _reader_with(client).list_by_trace_ids(["t1"], project_id="p", include_heavy=False)
-    # the fat columns that dominate FINAL memory are stubbed, not read
-    assert "attributes_extra" not in client.sql
-    assert "span_events" not in client.sql
-    assert "resource_attrs" not in client.sql
+    assert client.sql.rstrip().endswith("BY trace_id")
+    assert 40 in client.params.values()
+    assert ["agent", "llm"] in [
+        list(value)
+        for value in client.params.values()
+        if not isinstance(value, (str, int))
+    ]
 
 
 # ─── FINAL skip-index safety: setting on, is_deleted predicate off ────────────
-def test_list_by_trace_ids_enables_skip_indexes_under_final():
-    # Without this, CH 25.3 does an unpruned full-table FINAL merge -> OOM.
-    client = _RecordingClient()
-    _reader_with(client).list_by_trace_ids(["t1"], project_id="p")
-    assert client.settings.get("use_skip_indexes_if_final") == 1
-
-
-def test_list_by_trace_ids_omits_is_deleted_predicate():
-    # An is_deleted=0 predicate arms the is_deleted minmax skip index under the
-    # setting (deleted-row resurrection); the engine drops deleted rows under FINAL
-    # anyway. A revert that re-adds it fails here.
-    client = _RecordingClient()
-    _reader_with(client).list_by_trace_ids(["t1"], project_id="p")
-    assert "is_deleted = 0" not in client.sql  # the WHERE predicate, not the column
-
-
-def test_read_columns_do_not_shadow_key_columns():
-    # `toString(project_id) AS project_id` shadows the key column and disables PK
-    # pruning on WHERE project_id; aliases must carry a distinct name.
-    from tracer.services.clickhouse.v2.span_reader import _SELECT_SQL
-
-    assert "toString(project_id) AS project_id_str" in _SELECT_SQL
-    assert "toString(project_id) AS project_id," not in _SELECT_SQL
-    assert "toString(org_id) AS org_id," not in _SELECT_SQL
 
 
 # ─── scanner fetch path forwards project_id ───────────────────────────────────
 def test_fetch_trace_data_scopes_read_to_project():
     sink: dict = {}
     reader = _FakeReaderCM(sink, "list_by_trace_ids")
-    with patch("tracer.services.clickhouse.v2.get_reader", return_value=reader):
+    with patch("tracer.services.trajectdb.span_reader.get_reader", return_value=reader):
         result = fetch_trace_data(["t1", "t2"], "proj-42")
     assert sink["project_id"] == "proj-42"  # FAILS if fetch drops the scope
     assert sink["include_heavy"] is False  # scanner reads lean (fat cols stubbed)

@@ -18,15 +18,14 @@ from model_hub.services.skills_hub.runtime_files import (
 )
 from model_hub.services.skills_hub.runtime_usage import read_runtime_statement
 from tracer.models.project import Project
-from tracer.services.clickhouse.read_budget import ReadDeadline
-from tracer.services.clickhouse.v2.query_builders.skill_runtime import (
+from tracer.services.read_deadlines import ReadDeadline
+from tracer.services.trajectdb import TrajectDbQueryService
+from tracer.services.trajectdb.query_builders.skill_runtime import (
     RuntimeReadSession,
     SkillRuntimeQueryBuilder,
 )
-from tracer.services.clickhouse.v2.query_service import V2AnalyticsQueryService
 
 # Bound the parameterized identity catalogue as well as returned picker rows.
-# A thousand UUID/digest tuples fit below the normal CH query-size budget.
 CATALOG_LIMIT = 1000
 CURSOR_SALT = "skills-runtime-read-v1"
 MAX_CURSOR_LENGTH = 2048
@@ -184,7 +183,7 @@ def filter_values(*, principal, workspace, query):
         # Too many versions to bind as the fence: keep only those this project
         # loaded in the window. One deadline covers both reads.
         session = RuntimeReadSession(
-            V2AnalyticsQueryService(), deadline=ReadDeadline.start(3000)
+            TrajectDbQueryService(), deadline=ReadDeadline.start(3000)
         )
         loaded = read_runtime_statement(
             session,
@@ -260,7 +259,7 @@ def filter_values(*, principal, workspace, query):
         }
     if session is None:
         session = RuntimeReadSession(
-            V2AnalyticsQueryService(), deadline=ReadDeadline.start(3000)
+            TrajectDbQueryService(), deadline=ReadDeadline.start(3000)
         )
     rows = read_runtime_statement(
         session,
@@ -323,7 +322,7 @@ def _file_value_key(value, versions):
 def file_filter_values(*, project, resource, query, identity, after):
     """Published file names of one skill's versions loaded in one project.
 
-    ClickHouse returns observed version/ordinal pairs; names come from the
+    The spans give the observed version/ordinal pairs; names come from the
     stored versions. Each value is "<version id>:<ordinal>", never a path.
     """
     if (
@@ -343,7 +342,7 @@ def file_filter_values(*, project, resource, query, identity, after):
         project_ids=[project.pk], start=query["from"], end=query["to"]
     )
     session = RuntimeReadSession(
-        V2AnalyticsQueryService(), deadline=ReadDeadline.start(3000)
+        TrajectDbQueryService(), deadline=ReadDeadline.start(3000)
     )
     rows = read_runtime_statement(
         session,

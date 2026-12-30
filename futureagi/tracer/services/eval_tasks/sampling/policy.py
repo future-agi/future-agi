@@ -535,7 +535,7 @@ def policy_task_filters(filters: dict | None) -> dict:
     rather than intersected.
     """
 
-    from tracer.services.clickhouse.query_builders.base import BaseQueryBuilder
+    from tracer.services.trajectdb.query_builders.base import BaseQueryBuilder
 
     clean = deepcopy(filters or {})
     if not isinstance(clean, dict):
@@ -564,10 +564,6 @@ def require_policy_time_authority(filters: dict | None) -> None:
 def validate_live_filter_sources(policy: dict | None, filters: dict | None) -> None:
     if not policy or policy.get("mode", "closed") != "live":
         return
-    from tracer.services.clickhouse.query_builders.filters import (
-        ClickHouseFilterBuilder,
-    )
-
     for item in [
         *((filters or {}).get("filters") or []),
         *((filters or {}).get("span_attributes_filters") or []),
@@ -584,7 +580,10 @@ def validate_live_filter_sources(policy: dict | None, filters: dict | None) -> N
             "has_annotation",
             "my_annotations",
             "annotator",
-            *ClickHouseFilterBuilder._ENDUSER_STRING_COLUMNS,
+            "user",
+            "user_id",
+            "user_id_hash",
+            "user_id_type",
             "session",
         }:
             raise InvalidSamplingPolicy(

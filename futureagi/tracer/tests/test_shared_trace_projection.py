@@ -315,7 +315,9 @@ def test_signed_url_query_params_vs_s3_presigned(monkeypatch) -> None:
 def test_resolve_resource_trace_applies_projection_and_policy_failure_hides(
     monkeypatch,
 ) -> None:
-    from tracer.services.clickhouse.v2.span_reader import CHSpanReader
+    from tracer.services.trajectdb.span_reader import (
+        TrajectDbSpanReader as CHSpanReader,
+    )
 
     project_id = str(uuid.uuid4())
     trace_id = str(uuid.uuid4())
@@ -336,7 +338,7 @@ def test_resolve_resource_trace_applies_projection_and_policy_failure_hides(
         shared_link, "_get_shared_trace_project_id", lambda *_: project_id
     )
     monkeypatch.setattr(
-        "tracer.services.clickhouse.v2.get_reader", lambda: nullcontext(reader)
+        "tracer.services.trajectdb.span_reader.get_reader", lambda: nullcontext(reader)
     )
     monkeypatch.setattr(CHSpanReader, "to_django_dict", staticmethod(lambda s: dict(s)))
     monkeypatch.setattr(

@@ -6,7 +6,10 @@ from unittest.mock import Mock
 
 import pytest
 
-from model_hub.tests.test_eval_playground_call_recording_gate import _create_call
+from model_hub.tests.test_eval_playground_call_recording_gate import (
+    _create_call,
+    evidence_execute_for,
+)
 from model_hub.utils.eval_playground_span_context import trace_context_for_run
 from model_hub.views import separate_evals as playground
 from tracer.models.project import Project
@@ -17,62 +20,8 @@ RECORDING_URL = "https://recordings.example.test/call-123/combined.wav"
 STEREO_URL = "https://recordings.example.test/call-123/stereo.wav"
 
 
-def _evidence_execute_with_resource_probe(spans_by_trace, sent=None):
-    """Stand in for simulation_recordings.evidence_execute including resource mark probes."""
-    from tracer.services.simulation_recordings import (
-        _mark_and_runs,
-        recording_resource_marks,
-        span_call_links,
-    )
-
-    def element(attributes, metadata=None, resources=None):
-        links, provider = span_call_links(attributes, metadata=metadata)
-        marked, refs = _mark_and_runs(attributes, metadata, resources)
-        if not (links or provider or marked):
-            return None
-        return (
-            tuple(sorted(links)),
-            str(provider or ""),
-            int(marked),
-            tuple(sorted(refs)) if marked else (),
-            0,
-            (),
-            (),
-            (),
-            "",
-        )
-
-    def execute(sql, params, settings, timeout_ms):
-        if sent is not None:
-            sent.append((sql, params, settings, timeout_ms))
-        rows = []
-        for project_id, trace_id in params["ev_pairs"]:
-            spans = spans_by_trace.get(trace_id)
-            if not spans:
-                continue
-            key = {"ev_project_id": project_id, "ev_trace_id": trace_id}
-            if "AS ev_resource_mark" in sql:
-                marked = any(
-                    recording_resource_marks(span[2]) is not None
-                    for span in spans
-                    if len(span) > 2
-                )
-                rows.append({**key, "ev_resource_mark": int(marked)})
-                continue
-            if "AS ev_rows" in sql:
-                rows.append({**key, "ev_rows": len(spans)})
-                continue
-            found = [item for span in spans if (item := element(*span)) is not None]
-            rows.append(
-                {
-                    **key,
-                    "evidence_rows": len(found),
-                    "evidence": list(dict.fromkeys(found)),
-                }
-            )
-        return rows
-
-    return execute
+# The one stand-in for the evidence read answers the resource mark probe too.
+_evidence_execute_with_resource_probe = evidence_execute_for
 
 
 @pytest.fixture
@@ -284,7 +233,7 @@ def test_resource_only_mark_on_other_stored_row_withholds_without_org_calls(
 def test_trace_evidence_read_timeout_fails_closed(
     post_preview, project, sim_call, monkeypatch
 ):
-    from tracer.services.clickhouse.read_budget import ReadDeadlineExceeded
+    from tracer.services.read_deadlines import ReadDeadlineExceeded
 
     trace = _trace_row(project, RECORDING_URL)
     live_span = _unlinked_span(project, trace.id)

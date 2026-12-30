@@ -1,34 +1,36 @@
 #!/usr/bin/env bash
-# Offline parser and clickhouse-client command contract tests.
+# Offline parser and `trajectdb query` command contract tests.
 set -euo pipefail
 script=$(dirname "$0")/assert-oss-trials.sh
-row=$'my_db\tsimulate_test_execution\ttrials\tInt16'
+header=$'table\tname\ttype'
+row=$'pg_simulate_test_execution\ttrials\tNullable(Int64)'
 export response status
 status=0
 fake_client() {
-  [[ $# == 7 && $1 == compose && $2 == clickhouse-client && $3 == --host &&
-    $4 == 'host argument' && $5 == --param_db=my_db && $6 == --query &&
-    $7 == *'FROM system.columns'* && $7 == *'database = {db:String}'* &&
-    $7 == *"table = 'simulate_test_execution' AND name = 'trials'"* &&
-    $7 == *'FORMAT TabSeparated'* ]] || return 2
+  [[ $# == 8 && $1 == compose && $2 == trajectdb && $3 == query && $4 == --url &&
+    $5 == 'url argument' && $6 == --format && $7 == tsv &&
+    $8 == *'FROM system.columns'* &&
+    $8 == *"table = 'pg_simulate_test_execution' AND name = 'trials'"* ]] || return 2
   printf '%s' "$response"
   return "$status"
 }
 export -f fake_client
-run() { "$script" my_db fake_client compose clickhouse-client --host 'host argument'; }
+run() { "$script" fake_client compose trajectdb query --url 'url argument'; }
 
-response=$row$'\n'
+good=$header$'\n'$row$'\n'
+response=$good
 actual=$(run)
-[[ $actual == "$row" ]]
-for response in '' "$row"$'\n'"$row"$'\n' "$row"$'\n\n' \
-  "${row%Int16}Nullable(Int16)" "${row%Int16}UInt16" "${row/my_db/other}"; do
+[[ $actual == "$header"$'\n'"$row" ]]
+for response in '' "$header"$'\n' "$row"$'\n' "$good$row"$'\n' "$good"$'\n' \
+  "${good/Nullable(Int64)/Nullable(String)}" "${good/Nullable(Int64)/Int64}" \
+  "${good/pg_simulate/simulate}"; do
   if run >/dev/null 2>&1; then
     printf 'Unexpectedly accepted %q\n' "$response" >&2
     exit 1
   fi
 done
 # Even a valid row does not excuse a client/transport failure (pipefail).
-response=$row$'\n'
+response=$good
 status=42
 if run >/dev/null 2>&1; then
   printf 'Unexpectedly accepted failed client\n' >&2

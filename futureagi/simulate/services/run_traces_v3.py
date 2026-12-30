@@ -9,8 +9,11 @@ mark, scoped to that project and to the job's own time window.
 
 from __future__ import annotations
 
+import math
+import re
 import uuid
-from collections.abc import Iterable
+from collections import defaultdict
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -22,9 +25,9 @@ from django.utils import timezone
 from simulate.models import CallExecution, HostedHarnessJob, TestExecution
 from simulate.models.test_execution import CallExecutionSnapshot
 from simulate.services.agent_setup import AgentNotFound, launched_agent_summary
-from tracer.services.clickhouse.client import CHError, get_clickhouse_client
-from tracer.services.clickhouse.v2.query_builders import columns as cols
+from tracer.services.read_deadlines import ReadDeadline
 from tracer.services.simulation_project import agent_of_run, simulation_project_of
+from tracer.services.trajectdb import TrajectDbError, TrajectDbQueryService
 from tracer.utils.semantic_conventions import AttributeAliases
 
 logger = structlog.get_logger(__name__)
@@ -44,45 +47,37 @@ REPORTED_COST_KEYS = (
     "gen_ai.usage.input_cost",
     "gen_ai.usage.output_cost",
 )
-# How the collector priced a copy: "provider_reported", "estimated" or "unknown". It
+# How the collector priced a span: "provider_reported", "estimated" or "unknown". It
 # marks only a profiled producer's or a non-additive span (converter.go trackCost);
-# the other copies carry no marker, and their cost keys say whether a cost was reported.
+# the others carry no marker, and their cost keys say whether a cost was reported.
 COST_KIND_KEY = "fi.cost.kind"
-# Go's unicode.IsSpace characters trimmed by strings.TrimSpace (ASCII + Unicode
-# spaces U+0085, U+00A0, U+1680, U+2000-U+200A, U+2028-U+2029, U+202F, U+205F, U+3000).
-# Escaped with doubled backslashes for ClickHouse SQL string literals so RE2 receives
-# \x09, \x{00A0}, etc. rather than SQL-unescaped raw bytes.
-_COST_TEXT_SPACE_CLASS = (
-    r"[\\x09-\\x0D\\x20\\x{0085}\\x{00A0}\\x{1680}\\x{2000}-\\x{200A}"
-    r"\\x{2028}\\x{2029}\\x{202F}\\x{205F}\\x{3000}]"
+REQUEST_MODEL_KEY = "gen_ai.request.model"
+# What Go's strings.TrimSpace trims, and the text its strconv.ParseFloat takes, with
+# underscores between digits (fi-collector/pkg/adapter/adapter.go).
+_GO_SPACES = (
+    "\t\n\v\f\r \u0085\u00a0\u1680\u2028\u2029\u202f\u205f\u3000"
+    + "".join(map(chr, range(0x2000, 0x200B)))
 )
-_COST_TEXT_SPACE_REGEX = f"^{_COST_TEXT_SPACE_CLASS}+|{_COST_TEXT_SPACE_CLASS}+$"
-# Go strconv.ParseFloat grammar for finite decimal and hexadecimal float strings
-# with underscore digit separators (matching fi-collector/pkg/adapter/adapter.go).
-_GO_DECIMAL_FLOAT_SQL_REGEX = (
-    r"^[+-]?(?:[0-9](?:_?[0-9])*(?:\\.(?:[0-9](?:_?[0-9])*)?)?"
-    r"|\\.[0-9](?:_?[0-9])*)(?:[eE][+-]?[0-9](?:_?[0-9])*)?$"
+_GO_DECIMAL_FLOAT = re.compile(
+    r"[+-]?(?:[0-9](?:_?[0-9])*(?:\.(?:[0-9](?:_?[0-9])*)?)?|\.[0-9](?:_?[0-9])*)"
+    r"(?:[eE][+-]?[0-9](?:_?[0-9])*)?"
 )
-_GO_HEX_FLOAT_SQL_REGEX = (
-    r"^[+-]?0[xX](?:_?[0-9a-fA-F](?:_?[0-9a-fA-F])*(?:\\.(?:[0-9a-fA-F](?:_?[0-9a-fA-F])*)?)?"
-    r"|\\.[0-9a-fA-F](?:_?[0-9a-fA-F])*)[pP][+-]?[0-9](?:_?[0-9])*$"
+_GO_HEX_FLOAT = re.compile(
+    r"[+-]?0[xX](?:_?[0-9a-fA-F](?:_?[0-9a-fA-F])*(?:\.(?:[0-9a-fA-F](?:_?[0-9a-fA-F])*)?)?"
+    r"|\.[0-9a-fA-F](?:_?[0-9a-fA-F])*)[pP][+-]?[0-9](?:_?[0-9])*"
 )
-# Go strconv.ParseFloat also parses case-insensitive NaN and [+-]Inf(inity); preserving
-# those as Float64 NaN/Inf ensures _reported_cost_sql's arrayAll(isFinite(...)) still
-# flags non-finite text totals alongside valid numeric cost parts.
-_GO_SPECIAL_FLOAT_SQL_REGEX = r"^(?i)(?:nan|[+-]?inf(?:inity)?)$"
+_GO_SPECIAL_FLOAT = re.compile(r"nan|[+-]?inf(?:inity)?", re.IGNORECASE)
 READ_TIMEOUT_MS = 2000
 RUN_USAGE_MAX_TIMEOUT_MS = 15_000
 _RUN_USAGE_BASE_CALLS = 50
 _RUN_USAGE_MS_PER_EXTRA_CALL = 20
 MAX_TRACES = 200
-# Reset pairs per usage read; the size the span reader uses for ids in a query.
-_RESET_PAIRS_PER_READ = 2500
+# Trace ids of one IN list, and branches of one UNION ALL (the server takes 32).
+_IDS_PER_STATEMENT = 1_000
+_TRACES_PER_STATEMENT = 30
 TRACED_AGENT_KIND = "source"
 ROOT_LOOKUP_WINDOW_MARGIN = timedelta(hours=24)
 _UTC_EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
-# The lower bound of a call that was never reset: before any span.
-_NEVER_RESET = datetime.fromtimestamp(0, UTC)
 
 
 @dataclass(frozen=True)
@@ -209,14 +204,24 @@ def call_resets(
     return {str(row["call_execution_id"]): row["reset"] for row in rows}
 
 
+# -- the statements -----------------------------------------------------------------
+#
+# TrajectDB holds one state of a span: when an agent with two exporters sends one span
+# twice, the later copy is the span. It keeps a span's resource attributes in the same
+# map as its own, and answers a comparison with an attribute or its value from its
+# columns; any function of an attribute makes it decode whole spans, hundreds of times
+# slower. So the statements only select, and Python decides.
+
+_CALL_MARK = f"attributes['{CALL_MARK_KEY}']"
+
+
 def _job_scope_sql() -> str:
     """The job's spans in its agent's hidden project, within the job's own window."""
-    job_mark = cols.json_path(cols.RESOURCE_ATTRS, RUN_MARK_KEY, "String")
     return (
-        "WHERE project_id = %(project_id)s "
-        "AND start_time >= %(window_start)s "
-        "AND start_time <= %(window_end)s "
-        f"AND {job_mark} = %(job_id)s "
+        "project_id = %(project_id)s AND is_deleted = 0 "
+        "AND start_ns >= %(window_start_ns)s "
+        "AND start_ns <= %(window_end_ns)s "
+        f"AND attributes['{RUN_MARK_KEY}'] = %(job_id)s"
     )
 
 
@@ -225,316 +230,353 @@ def _job_scope_params(source: RunTracesSource) -> dict[str, Any]:
     return {
         "project_id": source.project_id,
         "job_id": str(job.id),
-        "window_start": job.created_at,
-        "window_end": job.terminal_at or timezone.now(),
-        "call_mark_key": CALL_MARK_KEY,
+        "window_start_ns": _epoch_ns(job.created_at),
+        "window_end_ns": _epoch_ns(job.terminal_at or timezone.now()),
     }
 
 
-_HAS_CALL_MARK = f"notEmpty({cols.ATTRS_STRING}[%(call_mark_key)s])"
-
-# A trace belongs to the call named on its earliest span that names a non-empty one.
-_CALL_OF_TRACE = (
-    f"argMinIf({cols.ATTRS_STRING}[%(call_mark_key)s], start_time, "
-    f"{_HAS_CALL_MARK}) AS call_execution_id"
-)
-
-
-def _span_call_columns() -> str:
-    """A span's call, over its copies: whether a copy names a non-empty one, the greater
-    id when two copies name two, and when its marked copies start. An unmarked copy or an
-    empty mark is not the mark's."""
+def call_trace_ids_sql() -> str:
+    """The traces with a span of the call's current attempt that names the call."""
     return (
-        f"max({_HAS_CALL_MARK}) AS names_call, "
-        f"max({cols.ATTRS_STRING}[%(call_mark_key)s]) AS span_call, "
-        f"minIf(start_time, {_HAS_CALL_MARK}) AS marked_start"
-    )
-
-
-def _trace_call_sql(start: str) -> str:
-    """A trace's call: the call of its earliest marked span, the lesser id on a tie."""
-    return f"argMinIf(span_call, ({start}, span_call), names_call)"
-
-
-def run_traces_sql() -> str:
-    is_root = "parent_span_id = ''"
-    call_trace_ids = (
         "SELECT DISTINCT trace_id FROM spans "
-        f"{_job_scope_sql()}"
-        f"AND {cols.ATTRS_STRING}[%(call_mark_key)s] = %(call_execution_id)s "
-        "AND start_time > %(attempt_since)s"
+        f"WHERE {_job_scope_sql()} "
+        f"AND {_CALL_MARK} = %(call_execution_id)s "
+        "AND start_ns > %(attempt_since_ns)s"
+    )
+
+
+def trace_calls_sql(*, of_traces: bool = False) -> str:
+    """The first start of each call mark in each trace; an unmarked span's is NULL."""
+    traces = " AND trace_id IN %(trace_ids)s" if of_traces else ""
+    return (
+        f"SELECT trace_id, {_CALL_MARK} AS call_mark, min(start_ns) AS first_start_ns "
+        f"FROM spans WHERE {_job_scope_sql()}{traces} "
+        "GROUP BY trace_id, call_mark"
+    )
+
+
+def billed_spans_sql() -> str:
+    """Every LLM and embedding span of the job, with what says its model and price."""
+    costs = ", ".join(
+        f"attributes['{key}'] AS reported_{index}"
+        for index, key in enumerate(REPORTED_COST_KEYS)
     )
     return (
-        "SELECT trace_id, "
-        f"countIf({is_root}) > 0 AS has_root, "
-        f"argMinIf(name, start_time, {is_root}) AS root_name, "
-        f"minIf(start_time, {is_root}) AS root_start_time, "
-        f"argMinIf(status, start_time, {is_root}) AS root_status, "
-        f"argMinIf(latency_ms, start_time, {is_root}) AS root_latency_ms, "
-        f"{_CALL_OF_TRACE} "
-        "FROM spans FINAL "
-        f"{_job_scope_sql()}"
-        f"AND trace_id IN ({call_trace_ids}) "
-        "GROUP BY trace_id "
-        "HAVING call_execution_id = %(call_execution_id)s "
-        # Only the traces begun after the call's last reset: an earlier attempt's spans
-        # carry the same marks.
-        "AND min(start_time) > %(attempt_since)s "
-        "ORDER BY has_root ASC, root_start_time DESC, trace_id "
-        "LIMIT %(limit)s"
+        f"SELECT trace_id, {_CALL_MARK} AS call_mark, kind, model, "
+        f"attributes['{REQUEST_MODEL_KEY}'] AS request_model, cost_usd, "
+        f"attributes['{COST_KIND_KEY}'] AS cost_kind, {costs} "
+        f"FROM spans WHERE {_job_scope_sql()} AND kind IN ('LLM', 'EMBEDDING')"
     )
 
 
-def run_traces_params(
-    source: RunTracesSource, call_execution_id: str, since: datetime | None = None
-) -> dict[str, Any]:
-    return {
-        **_job_scope_params(source),
-        "call_execution_id": call_execution_id,
-        "attempt_since": since or _NEVER_RESET,
-        "limit": MAX_TRACES,
-    }
-
-
-def run_trace_roots_sql() -> str:
-    """Resolve root spans for trace ids already proven owned by Pass 1.
-
-    Deliberately unscoped by ``fi.simulation.job_id`` so unmarked roots still
-    resolve, and bounded to the job's window plus ``ROOT_LOOKUP_WINDOW_MARGIN``
-    for partition pruning and reused-trace-id isolation. Collapses
-    ReplacingMergeTree versions by the table's exact ``ORDER BY`` key via
-    single-tuple ``argMax((start_time, name, status, latency_ms,
-    parent_span_id, is_deleted), _version)``, filters live roots
-    (``is_deleted = 0`` and ``parent_span_id = ''``), and picks the earliest
-    root deterministically by ``(start_time, id, observation_type,
-    service_name)``. ClickHouse failures are handled by ``read_run_traces``
-    degrading to Pass-1 rows.
-    """
+def unmeasured_spans_sql() -> str:
+    """The spans the sandbox stamped on a call it could not wholly measure."""
     return (
-        "SELECT trace_id, "
-        "root.1 AS root_name, "
-        "root.2 AS root_start_time, "
-        "root.3 AS root_status, "
-        "root.4 AS root_latency_ms "
-        "FROM ("
-        "SELECT trace_id, "
-        "argMin(tuple(latest.2, latest.1, latest.3, latest.4), "
-        "tuple(latest.1, id, observation_type, service_name)) AS root "
-        "FROM ("
-        "SELECT trace_id, id, observation_type, service_name, "
-        "argMax(tuple(start_time, name, status, latency_ms, parent_span_id, is_deleted), _version) AS latest "
-        "FROM spans "
-        "PREWHERE project_id = %(project_id)s "
-        "AND start_time >= %(root_window_start)s "
-        "AND start_time <= %(root_window_end)s "
-        "AND trace_id IN %(trace_ids)s "
-        "GROUP BY project_id, observation_type, service_name, toStartOfHour(start_time), trace_id, id"
-        ") "
-        "WHERE latest.6 = 0 AND latest.5 = '' "
-        "GROUP BY trace_id"
-        ")"
+        f"SELECT trace_id, {_CALL_MARK} AS call_mark "
+        f"FROM spans WHERE {_job_scope_sql()} "
+        f"AND attributes['{UNMEASURED_KEY}'] = 'partial'"
     )
 
 
-def run_trace_roots_params(
-    source: RunTracesSource, trace_ids: Iterable[str]
-) -> dict[str, Any]:
-    """Build Pass-2 parameters: deduplicated trace ids and padded job-window bounds.
+def trace_roots_sql(traces: int, *, in_job: bool = True) -> str:
+    """The root spans of single traces, one branch per trace: only ``trace_id = ...``
+    is served by an index.
 
-    Deliberately omits ``job_id`` and ``call_execution_id``; pads the job's
-    window by ``ROOT_LOOKUP_WINDOW_MARGIN`` on both sides. Raises
-    ``ValueError`` when ``trace_ids`` has no non-empty values.
-    """
-    unique_ids = tuple(dict.fromkeys(str(tid) for tid in trace_ids if tid))
-    if not unique_ids:
-        raise ValueError("trace_ids must be non-empty")
-    job = source.job
-    window_end = job.terminal_at or timezone.now()
-    return {
-        "project_id": source.project_id,
-        "root_window_start": job.created_at - ROOT_LOOKUP_WINDOW_MARGIN,
-        "root_window_end": window_end + ROOT_LOOKUP_WINDOW_MARGIN,
-        "trace_ids": unique_ids,
-    }
+    ``in_job`` keeps to the job's marked spans and window. Without it a root need not
+    carry the job's mark and may start ``ROOT_LOOKUP_WINDOW_MARGIN`` outside the
+    window, for traces already proven to be the call's."""
+    if not 0 < traces <= _TRACES_PER_STATEMENT:
+        raise ValueError("a root read takes 1 to 30 traces")
+    scope = _job_scope_sql() if in_job else (
+        "project_id = %(project_id)s AND is_deleted = 0 "
+        "AND start_ns >= %(root_window_start_ns)s "
+        "AND start_ns <= %(root_window_end_ns)s"
+    )
+    return " UNION ALL ".join(
+        "SELECT trace_id, span_id, name, start_ns, status, duration_ms FROM spans "
+        f"WHERE {scope} AND trace_id = %(trace_{index})s "
+        "AND ifNull(parent_span_id, '') = ''"
+        for index in range(traces)
+    )
 
 
-def _start_us(dt: datetime | None) -> int:
-    if dt is None:
-        return 0
-    value = dt.replace(tzinfo=UTC) if dt.tzinfo is None else dt.astimezone(UTC)
+# -- reading ------------------------------------------------------------------------
+
+
+def _epoch_ns(at: datetime) -> int:
+    value = at.replace(tzinfo=UTC) if at.tzinfo is None else at.astimezone(UTC)
     delta = value - _UTC_EPOCH
-    return delta.days * 86_400_000_000 + delta.seconds * 1_000_000 + delta.microseconds
+    return (
+        (delta.days * 86_400 + delta.seconds) * 1_000_000 + delta.microseconds
+    ) * 1_000
+
+
+def _moment(ns: int) -> datetime:
+    return _UTC_EPOCH + timedelta(microseconds=int(ns) // 1_000)
+
+
+def _rows(
+    sql: str, params: Mapping[str, Any], deadline: ReadDeadline
+) -> list[dict[str, Any]]:
+    return TrajectDbQueryService().execute(sql, params, deadline=deadline).as_dicts()
+
+
+@dataclass(frozen=True)
+class _TraceCall:
+    """When a trace began in the job, and the call it belongs to: the one named on its
+    earliest span that names a non-empty one, the lesser id on a tie."""
+
+    start_ns: int
+    call_id: str | None
+
+
+def _trace_calls(rows: Iterable[Mapping[str, Any]]) -> dict[str, _TraceCall]:
+    starts: dict[str, int] = {}
+    marks: dict[str, tuple[int, str]] = {}
+    for row in rows:
+        trace_id, start = str(row["trace_id"]), int(row["first_start_ns"])
+        starts[trace_id] = min(start, starts.get(trace_id, start))
+        if row["call_mark"]:
+            mark = (start, str(row["call_mark"]))
+            marks[trace_id] = min(mark, marks.get(trace_id, mark))
+    return {
+        trace_id: _TraceCall(start, marks[trace_id][1] if trace_id in marks else None)
+        for trace_id, start in starts.items()
+    }
+
+
+def _trace_roots(
+    trace_ids: Iterable[str],
+    params: Mapping[str, Any],
+    deadline: ReadDeadline,
+    *,
+    in_job: bool = True,
+) -> dict[str, dict[str, Any]]:
+    """The earliest root of each trace that has one, the lesser span id on a tie."""
+    ids = list(dict.fromkeys(trace_ids))
+    roots: dict[str, dict[str, Any]] = {}
+    for start in range(0, len(ids), _TRACES_PER_STATEMENT):
+        chunk = ids[start : start + _TRACES_PER_STATEMENT]
+        named = {f"trace_{index}": trace_id for index, trace_id in enumerate(chunk)}
+        sql = trace_roots_sql(len(chunk), in_job=in_job)
+        for row in _rows(sql, {**params, **named}, deadline):
+            trace_id = str(row["trace_id"])
+            held = roots.get(trace_id)
+            if held is None or (int(row["start_ns"]), str(row["span_id"])) < (
+                int(held["start_ns"]),
+                str(held["span_id"]),
+            ):
+                roots[trace_id] = row
+    return roots
+
+
+def _run_trace(
+    trace_id: str, root: Mapping[str, Any] | None, call_id: str
+) -> RunTrace:
+    if root is None:
+        return RunTrace(trace_id, None, None, None, None, call_id)
+    return RunTrace(
+        trace_id=trace_id,
+        name=root["name"] or "",
+        start_time=_moment(root["start_ns"]),
+        status=root["status"],
+        latency_ms=int(root["duration_ms"] or 0),
+        call_execution_id=call_id,
+    )
 
 
 def _trace_sort_key(trace: RunTrace) -> tuple[bool, int, str]:
-    """Order traces by ``(has_root, -start_us_utc, trace_id)`` to match Pass 1.
+    """Traces without a root first, then the newest root first, then by trace id."""
+    if trace.start_time is None:
+        return (False, 0, trace.trace_id)
+    return (True, -_epoch_ns(trace.start_time), trace.trace_id)
 
-    Rootless rows (``start_time is None``) sort first with ``0`` microseconds,
-    followed by rooted rows newest-first using exact integer UTC microseconds.
+
+def read_run_traces(
+    source: RunTracesSource,
+    *,
+    call_execution_id: str,
+    since: datetime | None = None,
+    resolve_missing_roots: bool = False,
+) -> list[RunTrace]:
+    """One call's traces, at most ``MAX_TRACES``.
+
+    A trace is the call's when the call is the one it belongs to (``_TraceCall``) and
+    all of it began after ``since``, the call's last reset: an earlier attempt's spans
+    carry the same marks. With ``resolve_missing_roots`` a listed trace with no root in
+    the job is looked up again without the job's mark; a failure there leaves the trace
+    without a root, with a warning, rather than failing the list.
     """
-    has_root = trace.start_time is not None
-    return (has_root, -_start_us(trace.start_time), trace.trace_id)
+    deadline = ReadDeadline.start(READ_TIMEOUT_MS)
+    since_ns = _epoch_ns(since) if since else 0
+    params = _job_scope_params(source)
+    found = _rows(
+        call_trace_ids_sql(),
+        {
+            **params,
+            "call_execution_id": call_execution_id,
+            "attempt_since_ns": since_ns,
+        },
+        deadline,
+    )
+    ids = [str(row["trace_id"]) for row in found]
+    owned: list[str] = []
+    for start in range(0, len(ids), _IDS_PER_STATEMENT):
+        chunk = tuple(ids[start : start + _IDS_PER_STATEMENT])
+        calls = _trace_calls(
+            _rows(
+                trace_calls_sql(of_traces=True),
+                {**params, "trace_ids": chunk},
+                deadline,
+            )
+        )
+        owned += [
+            trace_id
+            for trace_id, call in calls.items()
+            if call.call_id == call_execution_id and call.start_ns > since_ns
+        ]
+    roots = _trace_roots(owned, params, deadline)
+    traces = sorted(
+        (_run_trace(tid, roots.get(tid), call_execution_id) for tid in owned),
+        key=_trace_sort_key,
+    )[:MAX_TRACES]
+    missing = [trace.trace_id for trace in traces if trace.start_time is None]
+    if not (resolve_missing_roots and missing):
+        return traces
+    job = source.job
+    try:
+        recovered = _trace_roots(
+            missing,
+            {
+                "project_id": source.project_id,
+                "root_window_start_ns": _epoch_ns(
+                    job.created_at - ROOT_LOOKUP_WINDOW_MARGIN
+                ),
+                "root_window_end_ns": _epoch_ns(
+                    (job.terminal_at or timezone.now()) + ROOT_LOOKUP_WINDOW_MARGIN
+                ),
+            },
+            ReadDeadline.start(READ_TIMEOUT_MS),
+            in_job=False,
+        )
+    except (TrajectDbError, TimeoutError) as exc:
+        logger.warning(
+            "run_trace_roots_lookup_failed",
+            project_id=source.project_id,
+            job_id=str(job.id),
+            trace_count=len(missing),
+            error=type(exc).__name__,
+        )
+        return traces
+    return sorted(
+        (
+            _run_trace(trace.trace_id, recovered[trace.trace_id], call_execution_id)
+            if trace.trace_id in recovered
+            else trace
+            for trace in traces
+        ),
+        key=_trace_sort_key,
+    )
 
 
-def _price_sql(value: str) -> str:
+# -- what a span cost ---------------------------------------------------------------
+
+
+def _cost_number(value: Any) -> float | None:
+    """The number a cost attribute holds, as the collector reads it (adapter.go
+    firstNumber: a number, or text that Go's ``ParseFloat`` takes once trimmed)."""
+    if value is None or isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)):
+        return float(value)
+    text = str(value).strip(_GO_SPACES)
+    if _GO_DECIMAL_FLOAT.fullmatch(text) or _GO_SPECIAL_FLOAT.fullmatch(text):
+        return float(text.replace("_", ""))
+    if _GO_HEX_FLOAT.fullmatch(text):
+        try:
+            return float.fromhex(text.replace("_", ""))
+        except OverflowError:
+            return -math.inf if text.startswith("-") else math.inf
+    return None
+
+
+def _is_price(value: float | None) -> bool:
     """Whether a value is a price: a finite number, zero or more."""
-    return f"(isFinite({value}) AND {value} >= 0)"
+    return value is not None and math.isfinite(value) and value >= 0
 
 
-def _cost_kind_sql() -> str:
-    return f"{cols.ATTRS_STRING}['{COST_KIND_KEY}']"
+def _span_price(row: Mapping[str, Any]) -> float | None:
+    """What a span cost, or None when it had no price.
+
+    The cost column holds what the collector made of the sender's report (adapter.go
+    userCost: the total, else input plus output) or its own estimate, and it must be a
+    price. The collector's marker says which, when the span has one (converter.go
+    trackCost). A span without one was reported when a cost key holds a number and every
+    such key is a price: a negative side summed into a zero is none. A zero is a price
+    when it was reported or marked an estimate (a catalogued free model); an unmarked
+    default zero is none."""
+    cost = _cost_number(row["cost_usd"])
+    if cost is None or not _is_price(cost):
+        return None
+    kind = row["cost_kind"] or ""
+    if kind in ("provider_reported", "estimated"):
+        return cost
+    if kind == "unknown":
+        return None
+    reported = [
+        number
+        for index in range(len(REPORTED_COST_KEYS))
+        if (number := _cost_number(row[f"reported_{index}"])) is not None
+    ]
+    if reported:
+        return cost if all(map(_is_price, reported)) else None
+    return cost if cost > 0 else None
 
 
-def _cost_text_float_sql(expr: str) -> str:
-    """Parse a cost text value in ClickHouse SQL as Go's ``strconv.ParseFloat(strings.TrimSpace(s), 64)``."""
-    trimmed = f"replaceRegexpAll({expr}, '{_COST_TEXT_SPACE_REGEX}', '')"
-    # Strip valid Go underscore digit separators only after validating Go's decimal or
-    # hex-float grammar (ClickHouse toFloat64OrNull supports both decimal and 0x...p... hex
-    # floats once underscores are removed, and rejects non-matching strings as NULL).
-    valid_go_float = (
-        f"(match({trimmed}, '{_GO_DECIMAL_FLOAT_SQL_REGEX}') "
-        f"OR match({trimmed}, '{_GO_HEX_FLOAT_SQL_REGEX}') "
-        f"OR match({trimmed}, '{_GO_SPECIAL_FLOAT_SQL_REGEX}'))"
-    )
-    normalized = f"replaceAll({trimmed}, '_', '')"
-    return f"if({valid_go_float}, toFloat64OrNull({normalized}), CAST(NULL, 'Nullable(Float64)'))"
+@dataclass
+class _Usage:
+    models: set[str] = field(default_factory=set)
+    llm_spans: int = 0
+    costs: list[float] = field(default_factory=list)
+    unpriced: bool = False
+    unpriced_models: set[str] = field(default_factory=set)
+    partial: bool = False
 
+    def add(self, row: Mapping[str, Any]) -> None:
+        # The request model the span names, else its model column, for an instrumentor
+        # that names its model in another convention.
+        model = str(row["request_model"] or row["model"] or "")
+        if row["kind"] == "LLM":
+            self.llm_spans += 1
+            if model:
+                self.models.add(model)
+        price = _span_price(row)
+        if price is not None:
+            self.costs.append(price)
+            return
+        self.unpriced = True
+        if model:
+            self.unpriced_models.add(model)
 
-def _cost_values_sql() -> str:
-    """The numbers a span row's cost keys hold, as the collector reads them (adapter.go
-    firstNumber: a number, or text with Unicode whitespace trimmed and Go float syntax)."""
-    attrs, numbers = cols.ATTRS_STRING, cols.ATTRS_NUMBER
-    text = _cost_text_float_sql("value")
-    return (
-        f"arrayConcat(mapValues(mapFilter((key, value) -> has(%(reported_cost_keys)s, key), {numbers})), "
-        "arrayMap(value -> assumeNotNull(value), arrayFilter(value -> isNotNull(value), "
-        f"arrayMap(value -> {text}, mapValues(mapFilter((key, value) -> has(%(reported_cost_keys)s, key), "
-        f"{attrs}))))))"
-    )
-
-
-def _reported_cost_sql() -> str:
-    """Whether a span row's cost is a price its sender reported, a zero too. The cost
-    column holds what the collector made of the report (adapter.go userCost: the
-    total, else input plus output), and it must be a price.
-
-    The collector's marker decides when the copy has one (converter.go trackCost).
-    A copy without one was reported when a cost key holds a number, and every such
-    key is a price: a negative side summed into a zero is none."""
-    values = _cost_values_sql()
-    return (
-        f"({_price_sql('cost')} AND multiIf("
-        f"{_cost_kind_sql()} = 'provider_reported', true, "
-        f"{_cost_kind_sql()} IN ('estimated', 'unknown'), false, "
-        f"notEmpty({values}) AND arrayAll(value -> {_price_sql('value')}, {values})))"
-    )
-
-
-def run_usage_sql() -> str:
-    """Each call's model calls: the models its LLM spans named, how many there were,
-    what its LLM and embedding spans cost, and how many of those had no price. A span
-    counts for the call it names, else for the call of its trace's earliest marked
-    span. The list names a trace's call from its rows, not its spans, so the two can
-    differ when a span's copies disagree on the call or on when the mark started.
-
-    An agent with two exporters sends one span twice, and the table keeps the copies
-    apart, by service name or by kind. They are counted and priced as the one span they
-    are, each fact from whichever copy carries it, so no copy is chosen and none is
-    lost. The model names are each LLM copy's own, as when every copy was read
-    alone."""
-    attrs = cols.ATTRS_STRING
-    reported = _reported_cost_sql()
-    # The collector's own estimate: a price, on a copy it marked estimated, or on an
-    # unmarked copy whose cost keys hold no number. The collector prices from tokens
-    # only then, so a rejected report's sum is no estimate.
-    estimated = (
-        f"({_price_sql('cost')} AND multiIf("
-        f"{_cost_kind_sql()} = 'estimated', true, "
-        f"{_cost_kind_sql()} IN ('provider_reported', 'unknown'), false, "
-        f"empty({_cost_values_sql()})))"
-    )
-    # The request model a copy names, else the model column, for an instrumentor that
-    # names its model in another convention.
-    model = f"if({cols.LLM_REQUEST_MODEL} != '', {cols.LLM_REQUEST_MODEL}, model)"
-    spans = (
-        "SELECT trace_id, "
-        f"{_span_call_columns()}, "
-        "min(start_time) AS span_start, "
-        "max(observation_type = 'llm') AS is_llm, "
-        "max(observation_type IN ('llm', 'embedding')) AS is_billed, "
-        f"max({attrs}['{UNMEASURED_KEY}'] = 'partial') AS is_partial, "
-        f"groupUniqArrayIf({model}, observation_type = 'llm' AND {model} != '') "
-        "AS llm_models, "
-        f"groupUniqArrayIf({model}, observation_type IN ('llm', 'embedding') "
-        f"AND {model} != '') AS billed_models, "
-        # A price the sender reported, a zero too, before one the collector estimated.
-        f"max({reported}) AS span_reported, "
-        f"if(span_reported, maxIf(cost, {reported}), maxIf(cost, {estimated})) "
-        "AS span_cost, "
-        # A zero is a price when reported, or when the collector marked it its estimate
-        # (a catalogued free model); an unmarked default zero is none.
-        f"span_reported OR span_cost > 0 OR max({_cost_kind_sql()} = 'estimated' AND "
-        f"{_price_sql('cost')}) AS span_priced "
-        "FROM spans FINAL "
-        f"{_job_scope_sql()}"
-        "GROUP BY trace_id, id"
-    )
-    return (
-        "SELECT call_execution_id, groupUniqArrayArray(models), sum(llm_spans), "
-        "sum(billed_spans), sum(cost), sum(unpriced), "
-        "groupUniqArrayArray(unpriced_models), sum(partial) "
-        "FROM ("
-        "SELECT if(names_call, span_call, "
-        f"{_trace_call_sql('first_start')} "
-        "OVER (PARTITION BY trace_id)) AS call_execution_id, "
-        "min(any_start) OVER (PARTITION BY trace_id) AS trace_start, "
-        "models, llm_spans, billed_spans, cost, unpriced, unpriced_models, partial "
-        "FROM ("
-        # Summed by trace and named call first: finding a trace's call sorts its rows,
-        # and these are far fewer than its spans.
-        "SELECT trace_id, names_call, span_call, min(marked_start) AS first_start, "
-        "min(span_start) AS any_start, "
-        "groupUniqArrayArray(llm_models) AS models, "
-        "countIf(is_llm) AS llm_spans, "
-        "countIf(is_billed) AS billed_spans, "
-        "sumIf(span_cost, is_billed) AS cost, "
-        "countIf(is_billed AND NOT span_priced) AS unpriced, "
-        "groupUniqArrayArrayIf(billed_models, is_billed AND NOT span_priced) "
-        "AS unpriced_models, "
-        "countIf(is_partial) AS partial "
-        f"FROM ({spans}) "
-        "GROUP BY trace_id, names_call, span_call"
-        ")) "
-        "WHERE call_execution_id != '' "
-        # A re-run keeps the call's id, so a trace begun before the call's last reset
-        # belongs to an earlier attempt.
-        "AND toUnixTimestamp64Milli(toDateTime64(trace_start, 3, 'UTC')) > "
-        "transform(call_execution_id, %(reset_calls)s, %(reset_times)s, 0) "
-        "GROUP BY call_execution_id"
-    )
-
-
-def _reset_params(resets: dict[str, datetime]) -> dict[str, Any]:
-    """The resets as parallel arrays, in milliseconds. The first pair matches no call,
-    so the arrays are never empty."""
-    return {
-        "reset_calls": ["", *resets],
-        "reset_times": [0, *(int(_epoch_ms(at)) for at in resets.values())],
-    }
-
-
-def _epoch_ms(at: datetime) -> float:
-    return (at if at.tzinfo else at.replace(tzinfo=UTC)).timestamp() * 1000
+    def result(self) -> CallUsage:
+        unknown = self.unpriced or self.partial
+        return CallUsage(
+            models=sorted(self.models),
+            llm_spans=self.llm_spans,
+            cost_usd=None if unknown else math.fsum(self.costs),
+            unpriced_models=sorted(self.unpriced_models),
+            partial=self.partial,
+        )
 
 
 def _run_usage_timeout_ms(
     execution: TestExecution, *, call_count: int | None = None
 ) -> int:
-    """Scale the ClickHouse usage read budget with the run's call count.
+    """Scale the usage read budget with the run's call count.
 
     Small runs keep ``READ_TIMEOUT_MS``; larger runs scale linearly up to
     ``RUN_USAGE_MAX_TIMEOUT_MS`` so high-volume jobs do not fail with a 503
-    before ClickHouse finishes aggregating their spans.
+    before their spans are read.
     """
     if call_count is None:
         execution_id = getattr(execution, "id", None)
@@ -552,151 +594,43 @@ def _run_usage_timeout_ms(
 
 def run_usage(execution: TestExecution) -> dict[str, CallUsage] | None:
     """Each call's model calls in a run, by call id; a call that exported no LLM or
-    embedding span, and that the sandbox did not flag partial, is missing. None when the run's agent is not traced, so none of its
-    calls can be seen. A span with no price leaves its call's cost unknown: it may be an
-    unpriced model, and an unpriced model is not free. A cost its sender reported is a
-    price, a zero too, when it is a finite number and not negative. A call the sandbox could not wholly
-    measure (a span stamped partial) reads unknown too: some of its model calls sent no
-    span."""
+    embedding span, and that the sandbox did not flag partial, is missing. None when the
+    run's agent is not traced, so none of its calls can be seen.
+
+    A span counts for the call it names, else for the call of its trace. A trace that
+    began before its call's last reset belongs to an earlier attempt and is left out. A
+    span with no price leaves its call's cost unknown: it may be an unpriced model, and
+    an unpriced model is not free. A call the sandbox could not wholly measure (a span
+    stamped partial) reads unknown too: some of its model calls sent no span."""
     source = run_traces_source(execution)
     if source is None:
         return None
-    timeout_ms = _run_usage_timeout_ms(execution)
-    resets = call_resets(execution)
-    calls = list(resets)
-    rows: list[Any] = []
-    # The reset pairs go into the query text, so a long run's are sent in chunks to
-    # stay under the server's query size limit.
-    for start in range(0, max(len(calls), 1), _RESET_PAIRS_PER_READ):
-        chunk = {
-            call: resets[call] for call in calls[start : start + _RESET_PAIRS_PER_READ]
-        }
-        read, _columns, _elapsed_ms = get_clickhouse_client().execute_read(
-            run_usage_sql(),
-            {
-                **_job_scope_params(source),
-                **_reset_params(chunk),
-                "reported_cost_keys": list(REPORTED_COST_KEYS),
-            },
-            timeout_ms=timeout_ms,
-        )
-        # A reset call is bound only by the chunk that holds its reset; in another
-        # chunk it reads unbounded. A call never reset reads the same in every chunk.
-        rows.extend(
-            row for row in read if str(row[0]) in chunk or str(row[0]) not in resets
-        )
-    return {
-        str(call_id): CallUsage(
-            models=sorted(models),
-            llm_spans=int(llm_spans),
-            cost_usd=None if unpriced or partial else float(cost),
-            unpriced_models=sorted(unpriced_models),
-            partial=bool(partial),
-        )
-        for (
-            call_id,
-            models,
-            llm_spans,
-            billed_spans,
-            cost,
-            unpriced,
-            unpriced_models,
-            partial,
-        ) in rows
-        # A call the sandbox flagged partial is kept with no billed span: its model call
-        # went unmeasured, so it is not a call that exported nothing.
-        if billed_spans or partial
-    }
+    deadline = ReadDeadline.start(_run_usage_timeout_ms(execution))
+    resets = {call: _epoch_ns(at) for call, at in call_resets(execution).items()}
+    params = _job_scope_params(source)
+    # The spans first: a trace that begins between the reads is then known to the
+    # second one, never a span of a trace without a call or a start.
+    billed = _rows(billed_spans_sql(), params, deadline)
+    unmeasured = _rows(unmeasured_spans_sql(), params, deadline)
+    if not (billed or unmeasured):
+        return {}
+    traces = _trace_calls(_rows(trace_calls_sql(), params, deadline))
 
+    def call_of(row: Mapping[str, Any]) -> str | None:
+        trace = traces.get(str(row["trace_id"]))
+        if trace is None:
+            return None  # deleted between the reads
+        call_id = str(row["call_mark"] or trace.call_id or "")
+        return call_id if call_id and trace.start_ns > resets.get(call_id, 0) else None
 
-def read_run_traces(
-    source: RunTracesSource,
-    *,
-    call_execution_id: str,
-    since: datetime | None = None,
-    resolve_missing_roots: bool = False,
-) -> list[RunTrace]:
-    """Read one call's traces from Pass 1; optionally recover unmarked or out-of-window roots.
+    usage: dict[str, _Usage] = defaultdict(_Usage)
+    for row in billed:
+        if call_id := call_of(row):
+            usage[call_id].add(row)
+    for row in unmeasured:
+        # Kept with no billed span too: its model call went unmeasured, so it is not a
+        # call that exported nothing.
+        if call_id := call_of(row):
+            usage[call_id].partial = True
+    return {call_id: found.result() for call_id, found in usage.items()}
 
-    Pass 2 runs only when ``resolve_missing_roots=True`` and Pass 1 returns
-    rootless rows. A ClickHouse failure in Pass 2 degrades back to the Pass-1
-    rows with a warning log rather than failing the whole list.
-    """
-    client = get_clickhouse_client()
-    rows, _columns, _elapsed_ms = client.execute_read(
-        run_traces_sql(),
-        run_traces_params(source, call_execution_id, since),
-        timeout_ms=READ_TIMEOUT_MS,
-    )
-    missing_root_trace_ids = (
-        tuple(
-            dict.fromkeys(
-                str(trace_id)
-                for trace_id, has_root, *_ in rows
-                if not has_root and trace_id
-            )
-        )
-        if resolve_missing_roots
-        else ()
-    )
-    recovered: dict[str, tuple[str, datetime, str, int]] = {}
-    if missing_root_trace_ids:
-        try:
-            root_rows, _root_cols, _root_elapsed_ms = client.execute_read(
-                run_trace_roots_sql(),
-                run_trace_roots_params(source, missing_root_trace_ids),
-                timeout_ms=READ_TIMEOUT_MS,
-            )
-        except (CHError, TimeoutError) as exc:
-            logger.warning(
-                "run_trace_roots_lookup_failed",
-                project_id=source.project_id,
-                job_id=str(source.job.id),
-                trace_count=len(missing_root_trace_ids),
-                error=type(exc).__name__,
-            )
-            root_rows = []
-        recovered = {
-            str(tid): (name, start_time, status, latency_ms)
-            for tid, name, start_time, status, latency_ms in root_rows
-        }
-    traces: list[RunTrace] = []
-    for trace_id, has_root, name, start_time, status, latency_ms, call_id in rows:
-        tid = str(trace_id)
-        if has_root:
-            traces.append(
-                RunTrace(
-                    trace_id=tid,
-                    name=name,
-                    start_time=start_time,
-                    status=status,
-                    latency_ms=latency_ms,
-                    call_execution_id=call_id or None,
-                )
-            )
-        elif tid in recovered:
-            r_name, r_start_time, r_status, r_latency_ms = recovered[tid]
-            traces.append(
-                RunTrace(
-                    trace_id=tid,
-                    name=r_name,
-                    start_time=r_start_time,
-                    status=r_status,
-                    latency_ms=r_latency_ms,
-                    call_execution_id=call_id or None,
-                )
-            )
-        else:
-            traces.append(
-                RunTrace(
-                    trace_id=tid,
-                    name=None,
-                    start_time=None,
-                    status=None,
-                    latency_ms=None,
-                    call_execution_id=call_id or None,
-                )
-            )
-    if recovered:
-        traces.sort(key=_trace_sort_key)
-    return traces

@@ -11,7 +11,7 @@ import pytest
 
 from model_hub.services.skills_hub.errors import SkillsHubError
 from model_hub.services.skills_hub.runtime_usage import trace_load_projection
-from tracer.services.clickhouse.v2.query_builders.skill_runtime import (
+from tracer.services.trajectdb.query_builders.skill_runtime import (
     SkillRuntimeQueryBuilder,
 )
 
@@ -160,13 +160,3 @@ def test_query_hydration_cannot_cross_project_or_omit_trace_bound():
         multi.build_trace_loads(trace_ids=["trace"])
 
 
-def test_trace_hydration_applies_global_via_denial(settings):
-    settings.SKILLS_LOAD_VIA_DENYLIST = {"*": ["host.claude-code"]}
-    query = SkillRuntimeQueryBuilder(
-        project_ids=[str(uuid4())], start=START, end=START + timedelta(hours=1)
-    )
-    for failed in (False, True):
-        sql, _ = query.build_trace_loads(trace_ids=["trace"], failed=failed)
-        sql = " ".join(sql.split())
-        assert "load_via NOT IN ('host.claude-code')" in sql
-        assert "attrs_string['fi.skill.load.via'] NOT IN ('host.claude-code')" in sql

@@ -53,7 +53,7 @@ def _format_content(raw, max_len: int) -> str:
 
 
 def _json_text(value: object) -> str:
-    """JSON text as ClickHouse writes it: compact, non-ASCII kept."""
+    """JSON text as the span store writes it: compact, non-ASCII kept."""
     return json.dumps(value, separators=(",", ":"), ensure_ascii=False)
 
 
@@ -98,18 +98,11 @@ def _span_content_as_served(span, organization) -> dict:
         TRACE_SPAN_EVIDENCE_WALL_MS,
     )
     from tracer.services import simulation_recordings as recordings
-    from tracer.services.clickhouse.read_budget import ReadDeadline
-    from tracer.services.clickhouse.v2.span_reader import merge_span_attributes
+    from tracer.services.read_deadlines import ReadDeadline
+    from tracer.services.trajectdb.span_reader import span_attributes
 
     key = recordings.trace_evidence_key(span.project_id, span.trace_id)
-    attributes = merge_span_attributes(
-        span.attrs_string,
-        span.attrs_number,
-        span.attrs_bool,
-        span.attributes_extra,
-        span_input=span.input,
-        span_output=span.output,
-    )
+    attributes = span_attributes(span)
     metadata = _parsed_metadata(span.metadata)
     memo: dict = {}
     evidence: recordings.TraceEvidence | None = None
@@ -152,12 +145,12 @@ class ReadTraceSpanTool(BaseTool):
     def execute(self, params: ReadTraceSpanInput, context: ToolContext) -> ToolResult:
         from tracer.models.trace import Trace
         from tracer.services import simulation_recordings as recordings
-        from tracer.services.clickhouse.v2 import get_reader
+        from tracer.services.trajectdb.span_reader import get_reader
         from tracer.utils.skill_files_read import nonspan_attributes, stored_events
 
         # Verify trace access. Check PG Trace first for legacy traces; for
-        # collector traces (stored only in ClickHouse), resolve the authorized
-        # project from ClickHouse within the caller's project scope.
+        # collector traces (stored only in TrajectDB), resolve the authorized
+        # project from TrajectDB within the caller's project scope.
         try:
             trace = Trace.objects.get(project_scope_q(context), id=params.trace_id)
             project_id = trace.project_id
@@ -169,8 +162,7 @@ class ReadTraceSpanTool(BaseTool):
                 return ToolResult.not_found("Trace", str(params.trace_id))
             project_id = project.id
 
-        # Read all spans for the trace from CH 25.3 scoped to the verified
-        # project: the same trace id can exist in another project or org.
+        # Read all spans for the trace scoped to the verified project: the same trace id can exist in another project or org.
         with get_reader() as reader:
             ch_spans = reader.list_by_trace(
                 str(params.trace_id), project_id=str(project_id)
@@ -204,23 +196,6 @@ class ReadTraceSpanTool(BaseTool):
                 f"Span `{params.span_id}` not found in trace `{params.trace_id}`.\n\n"
                 f"Valid span IDs for this trace:\n" + "\n".join(hint_lines),
                 error_code="NOT_FOUND",
-            )
-
-        # The agent quotes this span as evidence: a side whose full content
-        # could not be read is refused, never handed over as the span's text.
-        from tracer.services.clickhouse.v2.trajectory_hydration import (
-            TrajectoryContentUnavailable,
-            require_full_content,
-        )
-
-        try:
-            require_full_content(span, consumer="falcon_read_trace_span")
-        except TrajectoryContentUnavailable:
-            return ToolResult.error(
-                f"The full content of span `{span.id}` is unavailable "
-                "(its stored trajectory content could not be read). Do not "
-                "quote or infer its input or output.",
-                error_code="CONTENT_UNAVAILABLE",
             )
 
         # The content is read out only after the recording gate of the span's

@@ -36,11 +36,11 @@ test('AUTH-E2E-005: Google sign-in accepts only verified identities including ro
   const suffix = `${testInfo.workerIndex}-${Date.now().toString(36)}`;
   const actor = await provisionActor(req, `google-${suffix}`);
   const provider = await googleFixture();
-  const probe = new StateProbe({ api: actor.api, chUrl: E2E.chUrl, chDatabase: E2E.chDatabase,
-    chPassword: E2E.chPassword, pgUrl: E2E.pgUrl });
+  const probe = new StateProbe({ api: actor.api, tdbUrl: E2E.tdbUrl, tdbDatabase: E2E.tdbDatabase,
+    tdbApiKey: E2E.tdbApiKey, pgUrl: E2E.pgUrl });
   await testInfo.attach('google-identity', { contentType: 'application/json',
     body: JSON.stringify({ email: actor.email, organizationId: actor.organizationId, workspaceId: actor.workspaceId }) });
-  // accounts/models/{auth_token,user}.py: synchronous callback writes, not CDC.
+  // accounts/models/{auth_token,user}.py: synchronous callback writes, read from Postgres.
   const tokens = () => probe.pg<{ id: string }>(
     `SELECT t.id FROM accounts_auth_token t JOIN accounts_user u ON u.id = t.user_id
      WHERE u.email = $1 AND t.is_active ORDER BY t.id`, [actor.email]);

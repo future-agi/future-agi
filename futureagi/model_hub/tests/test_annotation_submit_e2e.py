@@ -29,7 +29,6 @@ from model_hub.models.score import SCORE_SOURCE_FK_MAP, Score
 from tfc.constants.roles import OrganizationRoles
 from tracer.models.project import Project
 from tracer.models.trace import Trace
-from tracer.models.trace_annotation import TraceAnnotation
 
 QUEUE_URL = "/model-hub/annotation-queues/"
 SCORE_URL = "/model-hub/scores/"
@@ -77,7 +76,7 @@ def _create_trace_project(organization, workspace, name="Annotation E2E Project"
 
 def _create_trace(project, name="Annotation E2E Trace"):
     from tracer.models.observation_span import ObservationSpan
-    from tracer.tests._ch_seed import seed_ch_span
+    from tracer.tests._tdb_seed import seed_span
 
     trace = Trace.objects.create(
         project=project,
@@ -96,7 +95,7 @@ def _create_trace(project, name="Annotation E2E Trace"):
         end_time=timezone.now(),
         status="OK",
     )
-    seed_ch_span(root)  # CH only — NOT ObservationSpan.objects.create
+    seed_span(root)  # CH only — NOT ObservationSpan.objects.create
     return trace
 
 

@@ -43,7 +43,6 @@ from tfc.temporal.eval_tasks.types import (
     WorkflowLabelsInput,
     WorkflowLabelsOutput,
 )
-from tracer.services.eval_tasks.ch_guardrails import eval_ch_guardrails
 from tracer.services.eval_tasks.failure_alert import notify_eval_task_failed
 
 # One structured line per control step, so a task that stops draining is
@@ -129,18 +128,17 @@ def _reconcile_sync(task_id: str, *, require_running: bool = False) -> dict:
         )
 
         try:
-            with eval_ch_guardrails():
-                if require_running:
-                    with transaction.atomic():
-                        task = locked_running_task(task_id)
-                    _require_instant_eval_license(task)
-                    # The CH stream stays outside the lock. Each write rechecks
-                    # the primary row in its own bounded transaction.
-                    result = reconcile(task, require_running=True)
-                else:
-                    task = EvalTask.objects.get(id=task_id)
-                    _require_instant_eval_license(task)
-                    result = reconcile(task)
+            if require_running:
+                with transaction.atomic():
+                    task = locked_running_task(task_id)
+                _require_instant_eval_license(task)
+                # The span reads stay outside the lock. Each write rechecks
+                # the primary row in its own bounded transaction.
+                result = reconcile(task, require_running=True)
+            else:
+                task = EvalTask.objects.get(id=task_id)
+                _require_instant_eval_license(task)
+                result = reconcile(task)
         except InactiveTask as exc:
             return {
                 "task_id": task_id,
@@ -157,156 +155,6 @@ def _reconcile_sync(task_id: str, *, require_running: bool = False) -> dict:
         }
     finally:
         close_old_connections()
-
-
-# Row selection that cannot read span content for now (replica lag, the read
-# kill switch, a failed items query or schema probe) ends the reconcile with
-# this retryable error type. Both workflows wait and select again on it
-# (``workflows._SELECTION_DEFERRED_TYPE`` names the same type); neither fails
-# the task.
-SELECTION_DEFERRED_TYPE = "EvalTaskSelectionDeferred"
-_SELECTION_DEFERRED_MESSAGE = (
-    "Evaluation task row selection is waiting for span content to become "
-    "readable ({code}). It is retried automatically."
-)
-_SELECTION_PAUSED_MESSAGE = (
-    "Row selection paused: the task's filters or sampling settings need span "
-    "content that cannot be read exactly ({code}). Change the filters or the "
-    "sampling settings, then resume the task."
-)
-# The code recorded for content that is gone (a missing item, a checksum
-# mismatch), which carries no code of its own.
-_CONTENT_UNAVAILABLE_CODE = "content_unavailable"
-
-
-def _selection_refusal(exc: BaseException) -> Exception | None:
-    """The trajectory refusal that ended a row selection, or None.
-
-    The two typed trajectory errors are returned as they are. A ClickHouse
-    statement failed by a logical-content marker that reached here untyped is
-    typed here, with the code the marker names."""
-    from tracer.services.clickhouse.v2.trajectory_hydration import (
-        TrajectoryContentUnavailable,
-        TrajectoryHydrationUnavailable,
-    )
-    from tracer.services.clickhouse.v2.trajectory_sql import logical_content_error
-
-    if isinstance(exc, (TrajectoryHydrationUnavailable, TrajectoryContentUnavailable)):
-        return exc
-    return logical_content_error(exc)
-
-
-def _selection_refusal_retryable(refusal: Exception, read_state=None) -> bool:
-    """Whether selecting again later can succeed.
-
-    A ``TrajectoryHydrationUnavailable`` says so itself (``retryable``: lag,
-    the read kill switch, a failed items query or schema probe). Content
-    reported gone while the kill switch is on comes back when the switch is
-    lifted, so it is retryable then; otherwise it is not.
-
-    ``read_state`` is the state the refused selection read its content
-    under. It decides, so a switch lifted after the refusal still defers
-    (the next selection reads the content). Only a selection that read no
-    state (None) is decided by the state read now."""
-    from tracer.services.clickhouse.v2.trajectory_hydration import (
-        TrajectoryHydrationUnavailable,
-        TrajectoryReadState,
-        trajectory_read_state,
-    )
-
-    if isinstance(refusal, TrajectoryHydrationUnavailable):
-        return refusal.retryable
-    if read_state is not None:
-        return read_state is TrajectoryReadState.KILLED
-    try:
-        return trajectory_read_state() is TrajectoryReadState.KILLED
-    except TrajectoryHydrationUnavailable:
-        # The read state cannot be resolved right now: wait, never pause.
-        return True
-
-
-def _pause_unreadable_selection_sync(task_id: str, code: str) -> dict:
-    """Pause a task whose row selection cannot be answered exactly, and say why.
-
-    Called when selection refuses for good: the task's filters or sampling
-    settings need span content that cannot be read exactly (a deterministic
-    trajectory refusal, or content that is gone). Selecting again returns the
-    same refusal, so the task is paused rather than failed. The transition is
-    taken under the task's row lock and only from an active status: a task
-    that is already paused, removed, completed or failed keeps its status.
-    One task-level ``failed_spans`` entry names the reason, recorded once
-    however many times the selection is refused. Resume selects again.
-
-    Returns the reconcile activity's result with no work done and
-    ``inactive_status`` set to the task's status, so the workflow stops
-    without claiming anything.
-    """
-    close_old_connections()
-    try:
-        from tracer.models.eval_task import EvalTaskStatus
-        from tracer.services.eval_tasks.running_task import (
-            InactiveTask,
-            locked_running_task,
-        )
-
-        reason = {
-            "observation_span_id": None,
-            "custom_eval_config_id": None,
-            "error": _SELECTION_PAUSED_MESSAGE.format(code=code),
-        }
-        with transaction.atomic():
-            try:
-                task = locked_running_task(task_id)
-            except InactiveTask as exc:
-                status = exc.status
-            else:
-                failed = list(task.failed_spans or [])
-                if reason not in failed:
-                    failed.append(reason)
-                task.status = EvalTaskStatus.PAUSED
-                task.failed_spans = failed
-                task.save(update_fields=["status", "failed_spans", "updated_at"])
-                status = str(EvalTaskStatus.PAUSED)
-        logger.warning(
-            "eval_task_selection_paused",
-            task_id=str(task_id),
-            code=code,
-            status=status,
-        )
-        return {
-            "task_id": str(task_id),
-            "created": 0,
-            "requeued": 0,
-            "dropped": 0,
-            "inactive_status": status,
-        }
-    finally:
-        close_old_connections()
-
-
-def _unreadable_selection_sync(
-    task_id: str, refusal: Exception, read_state=None
-) -> dict:
-    """Answer a row selection that span content refused.
-
-    A refusal that can clear raises the retryable ``EvalTaskSelectionDeferred``
-    (the message names the refusal's code, never any content): the activity's
-    retry policy selects again with backoff, then the workflow waits and
-    selects again, and the task is never failed for it. A refusal that cannot
-    clear pauses the task with its reason (``_pause_unreadable_selection_sync``)
-    and returns that result. ``read_state`` is the trajectory read state the
-    refused selection used (None when it read none), see
-    ``_selection_refusal_retryable``.
-    """
-    code = str(getattr(refusal, "code", "") or _CONTENT_UNAVAILABLE_CODE)
-    if _selection_refusal_retryable(refusal, read_state):
-        logger.warning("eval_task_selection_deferred", task_id=str(task_id), code=code)
-        raise ApplicationError(
-            _SELECTION_DEFERRED_MESSAGE.format(code=code),
-            type=SELECTION_DEFERRED_TYPE,
-            non_retryable=False,
-        ) from None
-    return _pause_unreadable_selection_sync(task_id, code)
 
 
 def _claim_batch_sync(task_id: str, n: int) -> dict:
@@ -371,30 +219,29 @@ def _run_entry_sync(entry_id: str) -> dict:
         from tracer.models.observation_span import EvalEntryStatus, EvalLogger
         from tracer.services.eval_tasks.run_entry import run_entry
 
-        with eval_ch_guardrails():
-            # Primary: the workflow claimed this entry moments ago.
-            entry = EvalLogger.objects.using("default").filter(id=entry_id).first()
-            if entry is None:
-                return {"entry_id": str(entry_id), "task_id": "", "status": "deleted"}
-            if _task_paused(entry.eval_task_id):
-                # Paused after this entry was claimed: a retry (or a launch the
-                # workflow had already queued) gives the entry back instead of
-                # paying for an answer nobody asked to wait for.
-                EvalLogger.objects.filter(
-                    id=entry.id, status=EvalEntryStatus.RUNNING
-                ).update(status=EvalEntryStatus.PENDING)
-                return {
-                    "entry_id": str(entry_id),
-                    "task_id": str(entry.eval_task_id or ""),
-                    "status": "paused",
-                }
+        # Primary: the workflow claimed this entry moments ago.
+        entry = EvalLogger.objects.using("default").filter(id=entry_id).first()
+        if entry is None:
+            return {"entry_id": str(entry_id), "task_id": "", "status": "deleted"}
+        if _task_paused(entry.eval_task_id):
+            # Paused after this entry was claimed: a retry (or a launch the
+            # workflow had already queued) gives the entry back instead of
+            # paying for an answer nobody asked to wait for.
+            EvalLogger.objects.filter(
+                id=entry.id, status=EvalEntryStatus.RUNNING
+            ).update(status=EvalEntryStatus.PENDING)
             return {
                 "entry_id": str(entry_id),
-                # Carried so the activity wrapper can log which task this run
-                # belonged to without ever naming the entry.
                 "task_id": str(entry.eval_task_id or ""),
-                "status": str(run_entry(entry)),
+                "status": "paused",
             }
+        return {
+            "entry_id": str(entry_id),
+            # Carried so the activity wrapper can log which task this run
+            # belonged to without ever naming the entry.
+            "task_id": str(entry.eval_task_id or ""),
+            "status": str(run_entry(entry)),
+        }
     finally:
         close_old_connections()
 
@@ -885,17 +732,9 @@ async def reconcile_eval_task_activity(
         EvalTaskReadBudgetExceeded,
         EvalTaskSelectionRejected,
     )
-    from tracer.services.clickhouse.v2.trajectory_hydration import (
-        ReadStateSnapshot,
-        lazy_read_state_snapshot,
-    )
     from tracer.services.eval_tasks.sampling.errors import SamplingReconcileBusy
     from tracer.services.eval_tasks.sampling.service import reconcile_lease_duration
 
-    # The trajectory read state the last selection used: its first read is
-    # kept for the rest of that selection, so a refusal is classified by the
-    # state it was read under (``_unreadable_selection_sync``).
-    selection_read_state = ReadStateSnapshot()
     try:
         async with Heartbeater():
             # A reconcile that was killed or cancelled (deploy, pause + rerun)
@@ -915,12 +754,10 @@ async def reconcile_eval_task_activity(
                 else {}
             )
             while True:
-                selection_read_state = ReadStateSnapshot()
                 try:
-                    with lazy_read_state_snapshot(selection_read_state):
-                        result = await otel_sync_to_async(
-                            _reconcile_sync, thread_sensitive=False
-                        )(input.task_id, **guard)
+                    result = await otel_sync_to_async(
+                        _reconcile_sync, thread_sensitive=False
+                    )(input.task_id, **guard)
                     break
                 except SamplingReconcileBusy:
                     if _busy_clock() >= busy_deadline:
@@ -951,17 +788,6 @@ async def reconcile_eval_task_activity(
             type="EvalTaskReadBudgetExceeded",
             non_retryable=False,
         ) from None
-    except Exception as exc:  # noqa: BLE001 - only trajectory refusals are kept
-        # Span content that row selection could not read exactly: a temporary
-        # refusal is deferred, one that cannot clear pauses the task with its
-        # reason (``_unreadable_selection_sync``). Anything else is re-raised
-        # unchanged.
-        refusal = _selection_refusal(exc)
-        if refusal is None:
-            raise
-        result = await otel_sync_to_async(
-            _unreadable_selection_sync, thread_sensitive=False
-        )(input.task_id, refusal, selection_read_state.state)
     return ReconcileActivityOutput(
         task_id=result["task_id"],
         created=result["created"],

@@ -17,7 +17,7 @@ import {
 // Observe side of skill traces (SKILL-TRACES §6.3, §7.1, §7.2, lane ST9).
 //
 // The `SKILL` filter contract is the server's (lane ST6,
-// tracer/services/clickhouse/query_builders/filters.py SKILL_FILTER_COLUMNS
+// tracer/services/trajectdb/query_builders/trace_skills.py SKILL_FILTER_COLUMNS
 // and validate_skill_filter_groups). This module mirrors it so Observe never
 // sends a request the server rejects, and never rewrites a server-built link:
 // "landing equals the cell" (UX-02) holds only when the §6.3 items reach the
@@ -181,7 +181,7 @@ export const OBSERVE_SKILL_COPY = Object.freeze({
 
 // ---------------------------------------------------------------------------
 // The §6.3 column table, mirrored exactly from ST6's validator
-// (tracer/services/clickhouse/query_builders/filters.py SKILL_FILTER_COLUMNS,
+// (tracer/services/trajectdb/query_builders/trace_skills.py SKILL_FILTER_COLUMNS,
 // validate_skill_filter_item, validate_skill_filter_groups). A link is
 // refused here only when the server would refuse it too.
 

@@ -257,13 +257,16 @@ rule; in particular, near-boundary multistratum draws may now abstain. Report
 emissions, abstentions, conditional coverage and unconditional misses separately
 when recomputing these campaigns. Abstentions are never covered draws.
 
+All calibration figures in this section were measured while Metrics ran on
+ClickHouse 25.3. They have not been measured again on TrajectDB.
+
 Calibration is measured, not assumed. ``tracer/tests/test_derived_metric_uncertainty.py``
 draws 2,000 seeded replicates per design from known synthetic populations,
-computes each replicate with the production rollup SQL on ClickHouse, checks
+computes each replicate with the production rollup SQL, checks
 every replicate against an independent NumPy reference to 1e-9 relative, and
 requires empirical coverage within [92%, 98%], bias within 4 Monte Carlo standard
 errors and mean estimated variance within 15% of the empirical variance. With
-seed 20261023 and its four successive seeds on ClickHouse 25.3, measured coverage
+seed 20261023 and its four successive seeds, measured coverage
 was 93.15% (closed stratified predicate rate), 93.85% (live continuous ratio),
 94.70% (closed total), 93.90% (unweighted process mean) and 96.60% (near-boundary
 predicate rate), with the conservative non-certainty-stratum degrees of freedom.
@@ -285,9 +288,9 @@ certainty-zero units are appended, and withhold an interval when only one
 non-certainty observation supplies variance information.
 
 ``test_derived_metric_boundary.py`` exercises the production aggregation and
-persisted rollup SQL with synthetic unit-row fixtures on ClickHouse (not scalar
+persisted rollup SQL with synthetic unit-row fixtures (not scalar
 summary-moment SQL and not raw telemetry/sampler acceptance). A separate fixture
-starts with the full finite population on ClickHouse and applies a fixed seeded
+starts with the full finite population in the store and applies a fixed seeded
 without-replacement draw plus the census, rather than supplying group moments.
 It covers zero/one
 boundaries, unequal fractions with and without certainty, different stratum sizes,
@@ -354,19 +357,18 @@ Reproducibility and storage
 
 PostgreSQL stores tenant/project ownership, immutable definition versions, the
 recipe hash, request idempotency keys, execution leases and run manifests.
-ClickHouse stores immutable per-attempt unit-input snapshots, calculated rollups,
+TrajectDB stores immutable per-attempt unit-input snapshots, calculated rollups,
 and a committed-attempt pointer. No Python loop scans raw spans or eval results.
 All population reduction, weighting and rollup computation is database pushdown.
-ClickHouse inlines a ``WITH`` clause at every reference, and every read of one
-query shares that query's read, memory and time budget. The snapshot therefore
-reads the evaluation log once, through one keyed span/session target map, and
+Every read of one query shares that query's memory and time budget. The snapshot
+therefore reads the evaluation log once, through one keyed span/session target map, and
 bounds its evaluation prefilter with span-only keys rather than re-reading the
 remapped membership relation. A regression test pins these read counts.
 
 A first execution captures persisted source values under a server-owned capture
 watermark. ``as_of`` is the capture observation cutoff, NOT a claim of historical
-time travel. ReplacingMergeTree may have already discarded earlier versions of a
-mutable source row. Consequently historical replay only reads the run's frozen
+time travel. TrajectDB answers with the latest version of a mutable source row and
+does not keep the earlier ones for reading. Consequently historical replay only reads the run's frozen
 input snapshot. It reuses the exact definition/evaluator versions, unit population,
 input values, probabilities, filters and original window. New late arrivals require
 a new idempotency key/run and therefore a new snapshot. Window boundaries retain
@@ -382,9 +384,9 @@ manifest. Publication uses a durable per-run sequence, not wall-clock ordering.
 Rollups read frozen units in unit-ID order on one query thread. Schema/compiler
 versions and the captured definition hash must match before a replay can proceed.
 A failed or in-flight replay retains access to the previous committed result.
-The ``derived_metrics`` ClickHouse view joins the committed-attempt
+The ``derived_metrics`` TrajectDB view joins the committed-attempt
 table, hiding abandoned/partial attempt rows and older replay attempts. A
-PostgreSQL/ClickHouse process failure at the publication boundary remains an
+PostgreSQL/TrajectDB process failure at the publication boundary remains an
 operational reconciliation consideration: this is not a distributed transaction.
 Source expiry revokes access before physical cleanup. Cleanup continues for
 already-enrolled projects even when the Metrics rollout is disabled. Pending
@@ -445,24 +447,22 @@ only as a tie-break; ``before`` stays the id of the last row of the previous pag
 and is resolved inside the caller's scope, so pages neither skip nor repeat rows
 created while paging, and an unknown or out-of-scope cursor is rejected.
 
-The single-slot exact-aggregation worker executes each bounded plan with native
-ClickHouse abort budgets: 60 seconds/statement, 512 MiB query memory, 20 million
-source rows / 8 GiB read, one million groups and two threads. Abort modes are “throw”,
-never partial-success truncation. For a session or user metric with evaluation
-inputs, the evaluation-target map holds one group per span plus one per session,
-so the group budget covers both in the window. Uncertainty first aggregates by
-(rollup group, sampling stratum); that intermediate cardinality is subject to the
-same group budget and fails closed rather than dropping strata.
+The single-slot exact-aggregation worker gives each statement 60 seconds. TrajectDB
+takes no limits per query, so the client keeps this clock and cancels the statement on
+the server when it runs out; memory per query is the server's own limit
+(``--max-query-memory-mb``). A statement that hits either limit fails, never a
+partial-success truncation. For a session or user metric with evaluation
+inputs, the evaluation-target map holds one group per span plus one per session.
+Uncertainty first aggregates by (rollup group, sampling stratum).
 
 Interactive previews run synchronously on a web worker, so they are bounded more
-tightly: 15 seconds, 256 MiB memory, 5 million source rows / 2 GiB read, 250,000
-groups and 10 result rows (all “throw”), and they return only the overall row. A
+tightly, to 15 seconds, and they return only the overall row. A
 preview that exceeds its budget returns HTTP 400 on ``window`` with guidance to
 narrow the window or run and persist it; no partial value is returned. A
 cache-backed admission guard (Redis in deployed settings, so it holds across
 web processes; per-process with the local-memory cache) allows one concurrent
 preview per user and four per organization; a refused preview returns HTTP 429
-with ``Retry-After`` and never reaches ClickHouse. Leases expire 30 seconds
+with ``Retry-After`` and never reaches TrajectDB. Leases expire 30 seconds
 after acquisition, so a crashed worker cannot hold a slot indefinitely.
 Results are keyset-paginated, at most 100 rows. Opaque cursors bind the committed
 attempt and rollup, including empty cohort keys. Cohort keys above 2048 bytes
@@ -471,29 +471,25 @@ budget must use smaller closed windows. This is a correctness-preserving workloa
 limit, not a claim to have benchmarked a billion-span population.
 
 Deployment applies the PostgreSQL migration graph and, while ``METRICS_ENABLED``
-is on, these packaged ClickHouse schema files in this order with the existing
-schema runner (``tracer.services.clickhouse.v2.apply_schema``):
-``009_per_eval_rollup.sql``, ``011_eval_logger_v2.sql``, then
-``028_derived_metrics.sql`` through ``038_metric_snapshot_sketches.sql``. 028
-adds columns to ``tracer_eval_logger_v2``, which 011 provides, and 011's
-materialized view writes 009's rollup. The source ``spans`` table is unchanged;
-``tracer_eval_logger_v2`` gains the additive ``status`` and ``config_hash``
-columns. Schema 029 refreshes the committed-only SQL view, and 030 has a separate
-receipt to repair that projection where 029 was already recorded as applied.
-The configured ``ON CLUSTER`` runner handles ordinary view creation and
-replacement; supported multi-replica deployment still requires qualification.
+is on, these packaged TrajectDB schema files in this order with the existing
+schema runner (``tracer.services.trajectdb.apply_schema``):
+``001_builtin_extensions.sql`` (the span columns Metrics reads),
+``002_core_tables.sql`` (id remaps and deleted traces) and
+``004_derived_metrics.sql`` (the Metrics tables and the ``derived_metrics`` view),
+then the added columns of those tables, which use ``IF NOT EXISTS``.
+Multi-replica deployment still requires qualification.
 
 Every install path runs this step through
 ``python -m tracer.services.derived_metrics.schema_install --apply``, which
-targets the database the Metrics refresh uses (``CH25_*``, falling back to
-``CH_*``) and passes the password through the environment, never the command
+targets the TrajectDB of the application (``TRAJECTDB_URL``) and sends the key in a
+header, never on the command
 line. With ``METRICS_ENABLED`` off it does nothing. Each file has a receipt, so
 a rerun applies only what is missing. Install paths run it with ``--advisory``:
 a failure is logged and the rest of the product still starts, with only Metrics
 unavailable until the cause is fixed.
 
 * Standalone (``docker-compose.yml``) and the Helm chart: the bootstrap runs it
-  on every start, after the native ClickHouse schema. To turn Metrics on later,
+  on every start, after the rest of the TrajectDB schema. To turn Metrics on later,
   set ``METRICS_ENABLED=1`` in ``.env`` and run ``docker compose up -d``, which
   recreates ``app``; its bootstrap applies the files before the API starts. To
   apply them without a restart:
@@ -503,41 +499,27 @@ unavailable until the cause is fixed.
      docker compose exec app python -m tracer.services.derived_metrics.schema_install --apply
 
 * Distributed (``docker-compose.distributed.yml``): the
-  ``metrics-schema-bootstrap`` job runs it after ``clickhouse-cdc-bootstrap``,
+  ``metrics-schema-bootstrap`` job runs it after ``trajectdb-bootstrap``,
   and the backend and workers start after it finishes. ``docker compose up -d``
   after turning Metrics on runs it again. The production and dev overlays only
-  check (``--check``) and log what is missing; apply it as step 6 of
+  check (``--check``) and log what is missing; apply it as described in
   ``deploy/README.md``:
 
   .. code-block:: bash
 
      $COMPOSE run --rm metrics-schema-bootstrap --apply
 
-* A release without ``schema_install``: apply the same files, in this order, with
-  the runner's Django command:
-
-  .. code-block:: bash
-
-     docker compose exec -e NO_STARTUP_DB_MUTATIONS=false app \
-       python manage.py ch25_apply_schema --files \
-       009_per_eval_rollup.sql 011_eval_logger_v2.sql 028_derived_metrics.sql \
-       029_derived_metric_uncertainty.sql 030_derived_metric_view_refresh.sql \
-       031_metric_field_values.sql 032_metric_bucket_totals.sql \
-       033_metric_unit_state.sql 034_metric_source_dependencies.sql \
-       035_metric_bucket_retired_parts.sql 036_list_current_root_facts.sql \
-       037_list_current_user_activity.sql 038_metric_snapshot_sketches.sql
-
-  (``backend`` instead of ``app`` on a Distributed install.)
-
 If the runner reports drift (exit 2), a file changed after it was applied on
 this install. The step logs it and the install starts without Metrics; review
-the change with the ClickHouse owner.
+the change with the TrajectDB owner.
 
 While Metrics is on and the schema is missing, the Metrics API answers every
 request with HTTP 503 and code ``metric_schema_not_installed`` ("Metrics schema
 not installed"), the Metrics pages say so, and refreshes record that code
-instead of failing as ``metric_refresh_failed``. The check reads
-``system.columns`` once per process until the schema is found, then not again.
+instead of failing as ``metric_refresh_failed``. The check describes every Metrics
+table and compares its columns, because TrajectDB answers a SELECT of a missing
+column with NULL instead of an error. It runs at most every 30 seconds per process
+until the schema is found, then not again.
 
 PostgreSQL adds Metrics-owned tables and extends ``UserAlertMonitor`` with
 ``last_derived_run_id``, ``alert_when`` and the derived-metric type choice.
@@ -551,7 +533,7 @@ activate Metrics. Trace-level Metrics remain disabled. An application writer
 connection is required for snapshot persistence; readonly-only deployments fail
 explicitly. Apply the delivery ledger migration before enabling derived
 monitors; historical delivery identities are not fabricated from a last-run
-pointer. Application rollback leaves ClickHouse evidence intact; do not drop
+pointer. Application rollback leaves TrajectDB evidence intact; do not drop
 snapshot tables to roll back code.
 
 Missing data and delivery semantics
@@ -566,27 +548,26 @@ could only read unsampled rows.
 Verification
 ------------
 
-From ``futureagi/`` with an isolated test PostgreSQL database and the repository's
-guarded ClickHouse test sidecar::
+The engine against a real TrajectDB and a real PostgreSQL, both started and removed
+by the test. It needs a server binary (``futureagi/.ci/trajectdb-binary.sh`` takes one
+out of the pinned image) and ``initdb``/``pg_ctl``, and skips without them. From
+``futureagi/``::
 
-    DJANGO_SETTINGS_MODULE=tfc.settings.test pytest \
-      tracer/tests/test_derived_metric_formula.py \
-      tracer/tests/test_derived_metric_clickhouse.py \
-      tracer/tests/test_derived_metric_api.py \
-      tracer/tests/test_derived_metric_hardening.py \
-      tracer/tests/test_derived_metric_uncertainty.py \
-      tracer/tests/test_derived_metric_uncertainty_safety.py \
-      tracer/tests/test_derived_metric_contributors.py \
-      tracer/tests/test_derived_metric_comparison.py \
-      tracer/tests/test_derived_monitor_confidence.py
+    TRAJECTDB_TEST_BINARY=/path/to/trajectdb python -m pytest \
+      -c /dev/null --rootdir . --noconftest -p no:cacheprovider \
+      tracer/services/derived_metrics/tests/test_derived_metrics_trajectdb_live.py
+
+These tests in ``tracer/tests/`` were written for the ClickHouse engine. They import
+query helpers that no longer exist and fail to load until they are ported, so they are
+no evidence for this engine: ``test_derived_metric_formula.py``,
+``test_derived_metric_api.py``, ``test_derived_metric_hardening.py``,
+``test_derived_metric_uncertainty.py``, ``test_derived_metric_uncertainty_safety.py``,
+``test_derived_metric_contributors.py`` and ``test_derived_monitor_confidence.py``.
+
+The migration check, with the test services of ``docker-compose.test.yml``::
+
     NO_STARTUP_DB_MUTATIONS=false DJANGO_SETTINGS_MODULE=tfc.settings.test \
       python manage.py makemigrations --check --dry-run
-
-The executable SQL/API fixtures can also run with ``DERIVED_METRIC_TEST_CHDB=1``
-and an installed ``chdb`` package. This is an explicit local-only opt-in, not a
-mock SQL engine. The default path retains the conftest sidecar guard. Embedded
-fixtures use a minimal physical source schema with matching column types; they do
-not replace full production-topology and deployment-schema verification.
 
 From the repository root / frontend as appropriate::
 
@@ -613,15 +594,16 @@ Implemented:
 * Stored values in the existing dashboard renderer and existing alert transports.
 * Tenant/workspace/project and writer/requester authorization, including indirect
   monitor writes and reauthorization before job publication.
-* Official schema/client generation, executable SQL and API integration tests.
+* Official schema/client generation and a live engine test on TrajectDB. The API
+  integration tests are not ported yet (see Verification).
 
 Not claimed by this change:
 
-* Historical time travel over overwritten raw ClickHouse records.
+* Historical time travel over overwritten raw records.
 * Pooling independently sampled cohorts with unknown union probabilities.
 * Attribute/contact and trace sampling-unit adapters (mismatches fail closed).
 * Automatic rolling recomputation schedules or a new alert-delivery engine.
-* A distributed PostgreSQL/ClickHouse transaction or automatic orphan cleanup.
+* A distributed PostgreSQL/TrajectDB transaction or automatic orphan cleanup.
 * Billion-span performance, deployment-topology qualification, or exactly-once
   external notifications.
 

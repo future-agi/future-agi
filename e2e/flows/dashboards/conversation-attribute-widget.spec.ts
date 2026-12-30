@@ -4,7 +4,7 @@ import { request, type Request, type Response } from '@playwright/test';
 import { test, expect } from '../../lib/scope-actors';
 import { sendTrace } from '../../lib/otlp';
 import { E2E } from '../../lib/env';
-import { POLL } from '../../lib/state-probe';
+import { POLL, spanAttributes, type SpanAttributes } from '../../lib/state-probe';
 import { flowAnnotation } from '../../lib/flow-meta';
 import { readJsonWithin } from '../../lib/response-body';
 
@@ -46,7 +46,7 @@ type Project = { id: string; name: string; model_type: string; trace_type: strin
 type Span = { id: string; trace_id: string; project_id: string; org_id: string; parent_span_id: string; name: string;
   observation_type: string; service_name: string; start_us: string; end_us: string; latency_ms: number; status: string;
   cost: number; is_deleted: number; trace_session_id: null; end_user_id: null; version: string;
-  attrs_string: Record<string, string>; attrs_number: Record<string, number>; attrs_bool: Record<string, number>; extra: string; resource: string };
+  extra: string; resource: string } & SpanAttributes;
 type Trace = { id: string; project_id: string; name: string; created_at: string; updated_at: string; version: string; is_deleted: number };
 type Widget = { id: string; name: string; query_config: Config; chart_config: { chart_type: string; [key: string]: unknown } };
 const sorted = <T>(rows: T[]) => [...rows].sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)));
@@ -134,15 +134,18 @@ test('DASH-E2E-009: a saved conversation widget excludes child-model call-metric
     }
   } finally { await ingestion.dispose(); }
   const params = { primary: projectIds[0], sibling: projectIds[1], foreign: projectIds[2] };
-  // CH schema002 and converter.go; FINAL source rows, not observed-index physical counts.
-  const spanSql = `SELECT id,trace_id,project_id,org_id,parent_span_id,name,observation_type,service_name,
+  // converter.go: latest source rows, not observed-index physical counts.
+  const spanSql = `SELECT id,trace_id,project_id,org_id,ifNull(parent_span_id,'') AS parent_span_id,name,observation_type,service_name,
     toString(toUnixTimestamp64Micro(start_time)) AS start_us,toString(toUnixTimestamp64Micro(end_time)) AS end_us,
-    latency_ms,status,cost,is_deleted,trace_session_id,end_user_id,toString(_version) AS version,
-    attrs_string,attrs_number,attrs_bool,toString(attributes_extra) AS extra,toString(resource_attrs) AS resource
-    FROM spans FINAL WHERE project_id IN ({primary:UUID},{sibling:UUID},{foreign:UUID}) ORDER BY id SETTINGS readonly=1,max_threads=1`;
-  const traceSql = `SELECT id,project_id,name,toString(created_at) AS created_at,toString(updated_at) AS updated_at,
-    toString(_version) AS version,is_deleted FROM traces FINAL
-    WHERE project_id IN ({primary:UUID},{sibling:UUID},{foreign:UUID}) ORDER BY toString(id) SETTINGS readonly=1,max_threads=1`;
+    latency_ms,status,cost,is_deleted,nullIf(trace_session_id,'') AS trace_session_id,nullIf(end_user_id,'') AS end_user_id,
+    toString(_version) AS version,attributes,attributes_extra AS extra,resource_attrs AS resource
+    FROM spans FINAL WHERE project_id IN ({primary:UUID},{sibling:UUID},{foreign:UUID}) ORDER BY id`;
+  const readSpans = async (): Promise<Span[]> => (await probe.tdb<Omit<Span, keyof SpanAttributes>
+    & { attributes: Record<string, unknown> }>(spanSql, params))
+    .map(({ attributes, ...row }) => ({ ...row, ...spanAttributes(attributes) }));
+  const traceSql = `SELECT trace_id AS id,project_id,name,toString(created_at) AS created_at,toString(updated_at) AS updated_at,
+    toString(version) AS version,is_deleted FROM curated_traces FINAL
+    WHERE project_id IN ({primary:UUID},{sibling:UUID},{foreign:UUID}) ORDER BY trace_id`;
   const expectedSpans = sorted(seeds.flatMap(seed => seed.spanIds.map((id, child) => ({ id, trace_id: seed.traceId,
     project_id: projectIds[seed.project], org_id: actors[seed.project].organizationId, parent_span_id: child ? seed.spanIds[0] : '',
     name: `${prefix}-${seed.key}-${child ? 'child' : 'root'}`, observation_type: child ? 'llm' : seed.kind,
@@ -151,7 +154,7 @@ test('DASH-E2E-009: a saved conversation widget excludes child-model call-metric
   let initialSpans: Span[] = [], initialTraces: Trace[] = [];
   try {
     await expect.poll(async () => {
-      initialSpans = await probe.ch<Span>(spanSql, params);
+      initialSpans = await readSpans();
       return sorted(initialSpans.map(({ version, attrs_string, attrs_number, attrs_bool, extra, resource, ...row }) => row));
     }, POLL.SPAN_VISIBLE).toEqual(expectedSpans);
     for (const seed of seeds) for (const [child, id] of seed.spanIds.entries()) {
@@ -166,9 +169,10 @@ test('DASH-E2E-009: a saved conversation widget excludes child-model call-metric
         expect(Object.hasOwn(row.attrs_number, key)).toBe(false); expect(Object.hasOwn(row.attrs_bool, key)).toBe(false);
       }
       expect(JSON.parse(row.extra).metadata).toEqual({ call_execution_id: child ? seed.childCallId : seed.callId });
-      // Native resource_attrs JSON expands dotted resource paths; service_name is also checked above.
+      // resource_attrs is JSON text with the names as sent; service_name is also checked above.
       expect(JSON.parse(row.resource)).toMatchObject({ project_type: 'observe', project_name: projectNames[seed.project],
-        service: { name: projectNames[seed.project] }, fi: { org_id: actors[seed.project].organizationId, project_id: projectIds[seed.project] } });
+        'service.name': projectNames[seed.project], 'fi.org_id': actors[seed.project].organizationId,
+        'fi.project_id': projectIds[seed.project] });
       expect(Object.hasOwn(row.attrs_string, foreignKey)).toBe(seed.project === 2);
       if (seed.project === 2) expect(row.attrs_string[foreignKey]).toBe('foreign');
       expect(Object.hasOwn(row.attrs_number, foreignKey)).toBe(false); expect(Object.hasOwn(row.attrs_bool, foreignKey)).toBe(false);
@@ -178,7 +182,7 @@ test('DASH-E2E-009: a saved conversation widget excludes child-model call-metric
   const expectedTraces = sorted(seeds.map(seed => ({ id: seed.traceId, project_id: projectIds[seed.project], is_deleted: 0 })));
   try {
     await expect.poll(async () => {
-      initialTraces = await probe.ch<Trace>(traceSql, params);
+      initialTraces = await probe.tdb<Trace>(traceSql, params);
       return sorted(initialTraces.map(({ id, project_id, is_deleted }) => ({ id, project_id, is_deleted })));
     }, POLL.SPAN_VISIBLE).toEqual(expectedTraces);
     for (const row of initialTraces) expect(BigInt(row.version)).toBeGreaterThan(0n);
@@ -613,7 +617,7 @@ test('DASH-E2E-009: a saved conversation widget excludes child-model call-metric
         await popup.getByRole('button', { name: 'Add', exact: true }).click(); await uiExpect(popup).toHaveCount(0);
         await verifySaved();
         const [finalProjects, finalSpans, finalTraces] = await Promise.all([
-          probe.pg<Project>(projectSql, [projectNames, projectIds]), probe.ch<Span>(spanSql, params), probe.ch<Trace>(traceSql, params),
+          probe.pg<Project>(projectSql, [projectNames, projectIds]), readSpans(), probe.tdb<Trace>(traceSql, params),
         ]);
         await attach('unchanged-source-and-versions', { initialProjects, finalProjects, initialSpans, finalSpans, initialTraces, finalTraces });
         expect(finalProjects).toEqual(initialProjects); expect(finalSpans).toEqual(initialSpans); expect(finalTraces).toEqual(initialTraces);

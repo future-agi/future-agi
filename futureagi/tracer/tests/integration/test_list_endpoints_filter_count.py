@@ -248,9 +248,7 @@ def _rebind_case(case, corpus):
 
 
 @pytest.mark.parametrize("case", _ALL_CASES, ids=lambda c: c.case_id)
-def test_list_endpoint_total_rows(
-    case, auth_client, seeded_corpus, voice_corpus, ch_routes_on
-):
+def test_list_endpoint_total_rows(case, auth_client, seeded_corpus, voice_corpus):
     # voiceCalls → voice-only project; everything else → mixed corpus.
     corpus = voice_corpus if case.target_type == "voiceCalls" else seeded_corpus
     project = corpus.project

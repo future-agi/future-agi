@@ -89,7 +89,7 @@ class RetentionIntegrationTests(unittest.TestCase):
         self.assertTrue(all(c['State']['Running'] for c in self.daemon.containers.values()))
         self.assertEqual((op / 'candidate').stat().st_ino, (self.root / '.env').stat().st_ino)
         self.assertEqual((self.root / '.env').stat().st_nlink, 2)
-        self.assertEqual(sum(call[0] == 'run' for call in self.mutation_calls()), 3)
+        self.assertEqual(sum(call[0] == 'run' for call in self.mutation_calls()), len(backup.VOLUMES))
 
     def refuses(self):
         self.daemon.calls.clear()

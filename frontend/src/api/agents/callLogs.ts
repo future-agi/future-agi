@@ -148,7 +148,7 @@ export function useCallLogs({
     enabled: canReadCallLogs(request) && enabled,
     select: (response) => response?.data,
     // CallLogsGrid owns a concise retry/empty state. Never let a failed
-    // ClickHouse-backed list request reach the global raw-error snackbar.
+    // TrajectDB-backed list request reach the global raw-error snackbar.
     meta: { errorHandled: true },
     ...(isProject(request)
       ? {

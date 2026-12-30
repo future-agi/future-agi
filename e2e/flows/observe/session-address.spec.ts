@@ -69,11 +69,11 @@ test('OBS-E2E-080: a session has an address that opens it at one of its turns, f
     const [{ id: projectId }] = await probe.pg<{ id: string }>(
       'SELECT id FROM tracer_project WHERE name = $1 AND organization_id = $2 AND workspace_id = $3',
       [projectName, actor.organizationId, actor.workspaceId]);
-    await expect.poll(async () => Number((await probe.ch<{ n: string }>(
+    await expect.poll(async () => Number((await probe.tdb<{ n: string }>(
       'SELECT count() AS n FROM spans FINAL WHERE project_id = {p:UUID}', { p: projectId }))[0].n),
     POLL.SPAN_VISIBLE).toBe(2 * TRACE_COUNT);
-    const [{ sid }] = await probe.ch<{ sid: string }>(`SELECT toString(trace_session_id) AS sid
-      FROM trace_sessions FINAL WHERE project_id = {p:UUID} AND is_deleted = 0`, { p: projectId });
+    const [{ sid }] = await probe.tdb<{ sid: string }>(`SELECT trace_session_id AS sid
+      FROM curated_trace_sessions FINAL WHERE project_id = {p:UUID} AND is_deleted = 0`, { p: projectId });
     await testInfo.attach('seeded-session', { body: JSON.stringify({ projectId, sid, traceIds }), contentType: 'application/json' });
 
     const turnOf = (where: Page, n: number) =>

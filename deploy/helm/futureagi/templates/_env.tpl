@@ -109,6 +109,9 @@ from a variable defined earlier. A user's POD_IP keeps this place. */ -}}
 {{- if not (hasKey $overrides "TRAJECTDB_ADMIN_API_KEY") }}
 {{ include "futureagi.trajectdb.adminApiKeyEnv" (dict "root" $root "name" "TRAJECTDB_ADMIN_API_KEY") }}
 {{- end }}
+{{- if not (hasKey $overrides "TRAJECTDB_OIDC_HS256_SECRET") }}
+{{ include "futureagi.trajectdb.oidcSecretEnv" (dict "root" $root "name" "TRAJECTDB_OIDC_HS256_SECRET") }}
+{{- end }}
 {{- if hasKey $overrides "REDIS_PASSWORD" }}
 - name: REDIS_PASSWORD
   value: {{ get $overrides "REDIS_PASSWORD" | toString | quote }}

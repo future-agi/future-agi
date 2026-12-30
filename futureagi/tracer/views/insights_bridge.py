@@ -32,11 +32,12 @@ from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.insights import InsightRun, InsightUnit
 from tracer.services import instant_eval_rows as rows_service
 from tracer.services import instant_eval_users as users_service
-from tracer.services.clickhouse.query_builders.eval_metrics import (
+from tracer.services.topics_bridge.gate import topics_explore_gated
+from tracer.services.trajectdb.query_builders import run_session_evals
+from tracer.services.trajectdb.query_builders.eval_metrics import (
     normalize_eval_output_type,
 )
-from tracer.services.clickhouse.v2.query_builders import run_session_evals
-from tracer.services.topics_bridge.gate import topics_explore_gated
+from tracer.services.trajectdb.query_service import TrajectDbQueryService
 from tracer.services.user_filter_capabilities import (
     validate_users_filter_capabilities,
 )
@@ -47,7 +48,7 @@ from tracer.views._license import InsightsLicenseRequired
 
 logger = structlog.get_logger(__name__)
 
-# Filter edits narrowed per organization per hour: each reads ClickHouse.
+# Filter edits narrowed per organization per hour: each reads TrajectDB.
 SLICES_PER_HOUR = 600
 # How long one narrowing may read for, over all of its statements.
 SLICE_BUDGET_S = 30.0
@@ -55,8 +56,6 @@ SLICE_BUDGET_S = 30.0
 SLICE_STATEMENT_MS = 20_000
 # Less time left than this, and a statement isn't started at all.
 SLICE_STATEMENT_MIN_MS = 2_000
-# The most session ids one statement binds, whatever the builder recommends.
-MAX_BATCH = 200
 
 ONLY_SESSIONS = "Only a report on sessions can be narrowed by filters."
 NO_WINDOW = "This report has no date range, so filters can't narrow it."
@@ -64,7 +63,7 @@ TOO_SLOW = "These filters took too long to read. Narrow them and try again."
 
 # The most evals one read compares.
 MAX_EVALS = 5
-# Eval reads per organization per hour: each reads ClickHouse once per eval.
+# Eval reads per organization per hour: each reads TrajectDB once per eval.
 EVAL_READS_PER_HOUR = 300
 # How long one eval read may take, over all of its statements.
 EVALS_BUDGET_S = 30.0
@@ -159,7 +158,7 @@ def _first_error(detail) -> str:
 
 def _narrowing_filters(raw: list) -> list[dict]:
     """The request's filters without their own date range."""
-    from tracer.services.clickhouse.query_builders.base import BaseQueryBuilder
+    from tracer.services.trajectdb.query_builders.base import BaseQueryBuilder
 
     if any(
         not isinstance(item, dict)
@@ -190,39 +189,22 @@ def _session_key(value) -> str | None:
 
 
 def _read(sql: str, params: dict, *, cap_ms: int) -> list[dict]:
-    from tracer.services.clickhouse.v2.query_service import V2AnalyticsQueryService
-
-    result = V2AnalyticsQueryService().execute_ch_query(
-        sql, params, timeout_ms=None, settings={}, server_execution_cap_ms=cap_ms
-    )
-    return result.data or []
+    return TrajectDbQueryService().execute(sql, params, timeout_ms=cap_ms).as_dicts()
 
 
 def _matching_units(request, run, filters: list[dict], unit_ids: list[str]) -> set:
     """The run's units whose sessions match ``filters`` inside the window the
     filters already carry. Only those sessions are bound into each statement,
-    a batch at a time, so a read never walks the project's other sessions."""
+    a batch at a time, so a read never walks the project's other sessions.
+    Raises TimeoutError past SLICE_BUDGET_S."""
     from tracer.services.filter_principal_context import (
         bind_request_my_annotations_principal,
     )
 
     filters = bind_request_my_annotations_principal(request, filters)
     pinned, _, _ = rows_service._frozen_filters(filters, "sessions")
-    try:
-        builder, _ = rows_service._builder(str(run.project_id), "sessions", pinned)
-        bounded = builder.supports_bounded_filter_scan()
-        degraded = builder.bounded_filter_degraded_error_code()
-    except rows_service.PopulationUnavailable:
-        raise
-    except (TypeError, ValueError) as exc:
-        raise rows_service.PopulationUnavailable(
-            "These filters can't be read on the server."
-        ) from exc
-    if not bounded:
-        if degraded is not None:
-            raise rows_service.PopulationUnavailable(
-                "These filters can't narrow a report yet."
-            )
+    view = rows_service.view_rows(str(run.project_id), "sessions", pinned)
+    if view.filters_only_time:
         # Nothing is left to narrow by, such as a user filter that excludes
         # no one.
         return set(unit_ids)
@@ -233,55 +215,16 @@ def _matching_units(request, run, filters: list[dict], unit_ids: list[str]) -> s
         key = _session_key(unit_id)
         if key is not None:
             units_by_key.setdefault(key, []).append(unit_id)
-    candidates = list(units_by_key)
-    size = int(builder.recommended_filter_classify_batch_size())
-    size = max(1, min(MAX_BATCH, size))
-    deadline = time.monotonic() + SLICE_BUDGET_S
-    matched: set[str] = set()
-    for start in range(0, len(candidates), size):
-        left_ms = int((deadline - time.monotonic()) * 1000)
-        if left_ms < SLICE_STATEMENT_MIN_MS:
-            raise SliceTooSlow
-        chunk = candidates[start : start + size]
-        try:
-            sql, params = builder.build_filter_match_query(chunk)
-        except (TypeError, ValueError) as exc:
-            raise rows_service.PopulationUnavailable(
-                "These filters can't narrow a report yet."
-            ) from exc
-        if not sql:
-            continue
-        try:
-            rows = _read(sql, params, cap_ms=min(left_ms, SLICE_STATEMENT_MS))
-        except TimeoutError as exc:
-            # The server stopped the statement at its cap.
-            raise SliceTooSlow from exc
-        for row in rows:
-            key = _session_key(row.get("session_id"))
-            if key is not None:
-                matched.add(key)
-
-    found = {u for key in matched & units_by_key.keys() for u in units_by_key[key]}
-    strays = matched - units_by_key.keys()
-    if strays:
-        # A match is answered under the session's surviving id. A unit read
-        # under an id since merged into another is found through the merge.
-        unmatched = [
-            unit_id
-            for key, units in units_by_key.items()
-            if key not in matched
-            for unit_id in units
-        ]
-        if int((deadline - time.monotonic()) * 1000) < SLICE_STATEMENT_MIN_MS:
-            raise SliceTooSlow
-        try:
-            askers, _ = rows_service._resolve("sessions", unmatched)
-        except TimeoutError as exc:
-            raise SliceTooSlow from exc
-        for survivor, asked in askers.items():
-            if _session_key(survivor) in strays:
-                found.update(asked)
-    return found
+    deadline = rows_service.view_deadline(int(SLICE_BUDGET_S * 1000))
+    # A match is answered under the session's surviving id. A unit read under an
+    # id since merged into another is found through the merge.
+    askers, _ = rows_service._resolve("sessions", list(units_by_key))
+    return {
+        unit_id
+        for row in view.among(units_by_key, deadline=deadline)
+        for key in askers.get(row.id, ())
+        for unit_id in units_by_key[key]
+    }
 
 
 def _readable_run(request, run_id):
@@ -406,7 +349,9 @@ def _read_evals(run, configs, outputs, units_by_key, window) -> list[dict]:
             end,
         )
         try:
-            rows = _read(sql, params, cap_ms=min(left_ms, SLICE_STATEMENT_MS))
+            rows = run_session_evals.run_session_evals_rows(
+                _read(sql, params, cap_ms=min(left_ms, SLICE_STATEMENT_MS))
+            )
         except TimeoutError as exc:
             raise SliceTooSlow from exc
         results.append(

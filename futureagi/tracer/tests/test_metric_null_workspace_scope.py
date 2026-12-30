@@ -49,8 +49,6 @@ def test_a_legacy_project_without_an_active_default_fails_closed(
 def test_the_scheduled_pass_scopes_a_legacy_project_to_the_default_workspace(
     project, workspace, settings, monkeypatch
 ):
-    import clickhouse_driver
-
     from tracer.services.derived_metrics import publication
 
     settings.METRICS_ENABLED = 1
@@ -71,18 +69,17 @@ def test_the_scheduled_pass_scopes_a_legacy_project_to_the_default_workspace(
 
     def writer(lease, store, **kwargs):
         # The writer is built from the pass's scope: record it, then stop
-        # before any ClickHouse work (none is needed to prove the scope).
+        # before any store work (none is needed to prove the scope).
         seen.append((kwargs["org_id"], kwargs["workspace_id"]))
         raise Stop
 
-    client = SimpleNamespace(
-        execute=lambda *args, **kwargs: [], disconnect=lambda: None
-    )
-    monkeypatch.setattr(clickhouse_driver, "Client", lambda **kwargs: client)
-    monkeypatch.setattr(admission, "ensure_installed", lambda execute: None)
+    monkeypatch.setattr(admission, "ensure_installed", lambda client: None)
+    monkeypatch.setattr(admission, "adopt_store", lambda lease, store: False)
     monkeypatch.setattr(admission, "import_string", lambda path: lambda org: 0)
     monkeypatch.setattr(
-        publication, "ClickHousePublicationStore", lambda *args, **kwargs: object()
+        publication,
+        "MetricStore",
+        lambda *args, **kwargs: SimpleNamespace(client=None),
     )
     monkeypatch.setattr(admission, "_ScheduledRefreshWriter", writer)
     try:

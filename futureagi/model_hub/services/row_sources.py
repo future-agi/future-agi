@@ -3,14 +3,13 @@
 ``record_row_sources`` runs inside the Observe import worker's transaction,
 so a chunk's rows and their source records commit or roll back together.
 The import's kind (trace, span or session) comes from the source context the
-import request built; the ids come from the ClickHouse span rows the worker
-already read. Organization and workspace come from the dataset row.
+import request built; the ids come from the span rows the worker already
+read. Organization and workspace come from the dataset row.
 
 Before the worker reads anything for an import with a source context,
 ``provenance_span_fields`` checks that the read is filtered on the import's
 project and the dataset's organization, and that the project belongs to the
-dataset's organization and workspace. ClickHouse applies those filters before
-it aggregates a span's versions, so a row of another project or organization
+dataset's organization and workspace. A row of another project or organization
 that shares a span id never counts.
 
 ``attach_row_sources`` projects ``row_meta.source`` onto rows a dataset read
@@ -229,7 +228,7 @@ def _is_uuid(value):
 def _live_records(dataset, records):
     """Ids of the records whose source is still in this organization's Observe.
 
-    Returns ``None`` when ClickHouse cannot answer, so the caller leaves
+    Returns ``None`` when TrajectDB cannot answer, so the caller leaves
     ``expired`` unset instead of guessing either way.
     """
 
@@ -261,7 +260,7 @@ def _live_records(dataset, records):
     try:
         live_spans = set()  # type: ignore[var-annotated]
         if spans_by_project:
-            from tracer.services.clickhouse.v2 import get_reader
+            from tracer.services.trajectdb.span_reader import get_reader
 
             with get_reader() as reader:
                 for project, span_ids in spans_by_project.items():
@@ -274,7 +273,7 @@ def _live_records(dataset, records):
                     live_spans.update((project, str(span_id)) for span_id in found)
         live_sessions = set()
         if sessions:
-            from tracer.services.clickhouse.v2.trace_session_dict_reader import (
+            from tracer.services.trajectdb.trace_session_dict_reader import (
                 resolve_session_fields,
             )
 
@@ -303,7 +302,7 @@ def attach_row_sources(rows, *, dataset, live=False):
 
     Rows without a record are left exactly as they were. ``live`` adds
     ``expired`` from Observe: one Postgres query for the projects, then one
-    ClickHouse read per project of the page and one for its sessions. While
+    TrajectDB read per project of the page and one for its sessions. While
     the server switch is OFF the rows are returned untouched before any query,
     so get-row-data and get-dataset-table answer as they did before.
     """

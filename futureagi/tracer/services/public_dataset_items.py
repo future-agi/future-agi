@@ -91,7 +91,7 @@ def _column_mapping(dataset, mapping) -> list[dict]:
     blank, as in the Observe import. Without a mapping, a column named after a
     span field takes that field.
     """
-    from tracer.services.clickhouse.v2.span_reader import _EXPORT_FIELD_COLUMNS
+    from tracer.services.trajectdb.span_reader import EXPORT_FIELD_COLUMNS
 
     columns = {
         column.name: column
@@ -106,7 +106,7 @@ def _column_mapping(dataset, mapping) -> list[dict]:
             for item in mapping
         }
     else:
-        fields = {name: name for name in columns if name in _EXPORT_FIELD_COLUMNS}
+        fields = {name: name for name in columns if name in EXPORT_FIELD_COLUMNS}
         if not fields:
             raise ValueError(NO_MAPPED_COLUMN)
     return [
@@ -133,7 +133,7 @@ def _read_cap_ms() -> int:
 
 def _spans_by_requested_id(project, kind: str, requested: list[str]):
     """``{requested id: [span ids]}`` for the ids that are the project's."""
-    from tracer.services.clickhouse.v2 import reader_with_server_cap
+    from tracer.services.trajectdb.span_reader import reader_with_server_cap
 
     scope = {
         "project_id": str(project.id),
@@ -183,7 +183,7 @@ def _chunks(spans_by_id) -> list[list[str]]:
 
 
 def _present_spans(project, span_ids: list[str]) -> set[str]:
-    from tracer.services.clickhouse.v2 import reader_with_server_cap
+    from tracer.services.trajectdb.span_reader import reader_with_server_cap
 
     with reader_with_server_cap(_read_cap_ms()) as reader:
         spans = reader.list_by_ids(
@@ -260,13 +260,11 @@ def _expected(exc: Exception) -> bool:
 
 def _retryable(exc: Exception) -> bool:
     """A busy or briefly unreachable store: the caller may simply retry."""
-    from tracer.services.clickhouse.read_budget import (
-        is_clickhouse_api_read_unavailable_error,
-    )
+    from tracer.services.trajectdb.errors import is_read_unavailable_error
 
     return isinstance(
         exc, (OperationalError, SpansUnavailableForExport)
-    ) or is_clickhouse_api_read_unavailable_error(exc)
+    ) or is_read_unavailable_error(exc)
 
 
 def add_dataset_items(

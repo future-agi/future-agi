@@ -12,9 +12,9 @@ test('ANNOT-E2E-002: corrected trace annotations change exact filter matches', {
       'correct the same scores in the drawer and compare old/new matches',
       'soft-delete only the synthetic scores through the public endpoint and verify exclusion'],
     backendChecks: ['UI-submitted scores have exact label, trace, annotator, queue and tenant identities in Postgres',
-      'latest ClickHouse scores retain every typed value and exact Postgres identity',
+      'the scores mirrored in TrajectDB retain every typed value and exact Postgres identity',
       'configured catalog choices and real UI/list filters agree for every annotation type',
-      'UI corrections preserve score IDs and append the old typed value to latest PG/CH history',
+      'UI corrections preserve score IDs and append the old typed value to latest PG/TrajectDB history',
       'old and soft-deleted scores cannot match while current corrected scores match only the annotated trace'],
   }),
 }, ({ browser, page, request, actor, probe }, testInfo) =>

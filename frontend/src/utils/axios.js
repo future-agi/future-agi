@@ -2506,11 +2506,11 @@ export const endpoints = {
     generateReplayScenarios: (id) =>
       apiPath("/tracer/replay-session/{id}/generate-scenario/", { id: id }),
 
-    // Span Attribute Discovery (ClickHouse)
+    // Span Attribute Discovery (TrajectDB)
     spanAttributeKeys: () => apiPath("/api/traces/span-attribute-keys/"),
     spanAttributeValues: () => apiPath("/api/traces/span-attribute-values/"),
     spanAttributeDetail: () => apiPath("/api/traces/span-attribute-detail/"),
-    clickhouseHealth: apiPath("/api/health/clickhouse/"),
+    trajectdbHealth: apiPath("/api/health/trajectdb/"),
   },
   row: {
     addRowSdk: apiPath("/model-hub/develops/add_rows_sdk/"),

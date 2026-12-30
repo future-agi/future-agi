@@ -111,7 +111,7 @@ from simulate.temporal.client import (
     start_hosted_harness_gateway_workflow,
 )
 from simulate.utils.websocket_notifications import schedule_epoch_update
-from tracer.services.clickhouse.client import CHError
+from tracer.services.trajectdb import TrajectDbError
 
 logger = structlog.get_logger(__name__)
 
@@ -329,7 +329,7 @@ def _safe_read_usage(run: Any) -> tuple[dict[str, CallUsage], bool]:
         return {}, False
     try:
         return _read_usage(run), False
-    except (CHError, TimeoutError):
+    except (TrajectDbError, TimeoutError):
         logger.warning(
             "agent_fix_verify_span_read_failed", run=str(run.id), exc_info=True
         )

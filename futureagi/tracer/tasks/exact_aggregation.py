@@ -7,8 +7,6 @@ re-resolve tenant records and publish only a fully complete exact payload.
 
 from __future__ import annotations
 
-from collections.abc import Iterator
-from contextlib import contextmanager
 from inspect import unwrap
 from threading import Event, Thread
 from types import SimpleNamespace
@@ -50,7 +48,7 @@ DASHBOARD_QUERY_NAMESPACES = (
 
 
 def _reauthorize_exact_observe_project(identity: dict[str, Any]) -> None:
-    """Re-resolve the trusted tenant scope before any Observe ClickHouse read."""
+    """Re-resolve the trusted tenant scope before any Observe read."""
 
     from accounts.models import Organization, Workspace
     from tracer.utils.workspace_scope import project_queryset_for_stored_workspace
@@ -89,7 +87,7 @@ def _renew_exact_refresh_lease_until_stopped(
     """Keep ownership alive while a synchronous exact read is still executing.
 
     Temporal cancellation cannot interrupt the thread that executes a synchronous
-    ClickHouse client call.  Renewal therefore lives beside that sync call and
+    database call.  Renewal therefore lives beside that sync call and
     continues until the function actually returns, preventing a replacement
     claim from overlapping the still-running database work.  Every renewal is
     token-fenced; a stale activity can neither revive nor overwrite a newer
@@ -100,117 +98,93 @@ def _renew_exact_refresh_lease_until_stopped(
         activate_exact_refresh(namespace, identity, refresh_token)
 
 
-@contextmanager
-def _exact_observe_analytics() -> Iterator[Any]:
-    """Own one CH25 client with the reviewed exact-graph timeout ceiling.
-
-    Every statement a refresh sends through it asks ClickHouse to stop at what
-    is left of ``GRAPH_BACKGROUND_WALL_MS`` (``WallCappedAnalytics``). Without
-    that, a read past the wall ran to the end on the worker's one slot and its
-    result was then discarded by the reader's own deadline fence; now the
-    server stops it at the wall and the refresh takes the failed path.
-    """
-
+def _chart_payload(namespace: str, identity: dict[str, Any]) -> Any:
+    """The project charts, on this worker's own wall."""
     from django.conf import settings
 
-    from tracer.services.clickhouse.client import ClickHouseClient
-    from tracer.services.clickhouse.query_service import AnalyticsQueryService
-    from tracer.services.clickhouse.read_budget import (
-        ReadDeadline,
-        WallCappedAnalytics,
+    from tracer.models.custom_eval_config import CustomEvalConfig
+    from tracer.services.read_deadlines import ReadDeadline
+    from tracer.utils.graphs_optimized import (
+        read_eval_charts,
+        read_system_metric_charts,
     )
-    from tracer.services.clickhouse.v2 import get_v2_config
 
-    config = get_v2_config()
-    read_timeout_ceiling_ms = int(settings.GRAPH_BACKGROUND_WALL_MS)
-    client = ClickHouseClient(
-        host=config["host"],
-        port=config["tcp_port"],
-        user=config["user"],
-        password=config["password"],
-        database=config["database"],
-        server_enforced_readonly=config["server_enforced_readonly"],
-        read_timeout_ceiling_ms=read_timeout_ceiling_ms,
+    project_id = str(identity["project_id"])
+    common: dict[str, Any] = {
+        "project_id": project_id,
+        "filters": list(identity.get("filters") or []),
+        "interval": str(identity["interval"]),
+        "deadline": ReadDeadline.start(int(settings.GRAPH_BACKGROUND_WALL_MS)),
+    }
+    if namespace == "observe-all-system-graphs":
+        return read_system_metric_charts(**common)
+    config_id = (identity.get("req_data_config") or {}).get("id")
+    eval_config = CustomEvalConfig.objects.select_related("eval_template").get(
+        id=config_id, project_id=project_id, deleted=False
     )
-    try:
-        yield WallCappedAnalytics(
-            AnalyticsQueryService(
-                ch_client=client,
-                read_timeout_ceiling_ms=read_timeout_ceiling_ms,
-            ),
-            ReadDeadline.start(read_timeout_ceiling_ms),
-            floor_ms=int(settings.EXACT_GRAPH_MIN_REMAINING_MS),
-        )
-    finally:
-        client.close()
+    return read_eval_charts(**common, eval_config=eval_config)
 
 
 def _observe_payload(namespace: str, identity: dict[str, Any]) -> Any:
-    from tracer.services.clickhouse.exact_graph_reads import (
+    from django.conf import settings
+
+    from tracer.services.trajectdb.exact_graph_reads import (
         read_exact_agent_graph,
-        read_exact_all_system_metrics,
         read_exact_annotation_graph,
         read_exact_eval_graph,
         read_exact_session_system_graph,
+        read_exact_system_graph,
         read_exact_user_system_graph,
     )
-    from tracer.services.clickhouse.graph_dispatch import (
-        fetch_background_raw_system_metric_graph,
-    )
+    from tracer.services.trajectdb.query_service import TrajectDbQueryService
 
     _reauthorize_exact_observe_project(identity)
-    with _exact_observe_analytics() as analytics:
-        if namespace == "observe-agent-graph":
-            return read_exact_agent_graph(
-                analytics=analytics,
-                project_id=str(identity["project_id"]),
-                filters=list(identity.get("filters") or []),
-                observe_type=str(identity.get("observe_type") or "trace"),
-            )
-        common = {
-            "analytics": analytics,
-            "project_id": str(identity["project_id"]),
-            "filters": list(identity.get("filters") or []),
-            "interval": str(identity["interval"]),
-        }
-        if namespace == "observe-system-graph":
-            # Cost-gated against this worker's own wall. The raw filtered graph
-            # read is the one statement on this surface that can outlast any
-            # wall, and this is the only door it has left; entering it uncosted
-            # is the defect the interactive gate exists to remove.
-            return fetch_background_raw_system_metric_graph(
-                **common,
-                metric_id=str(identity.get("metric_id") or ""),
-                observe_type=str(identity.get("observe_type") or "trace"),
-            )
-        if namespace == "observe-all-system-graphs":
-            return read_exact_all_system_metrics(**common)
-        if namespace == "observe-user-system-graph":
-            return read_exact_user_system_graph(
-                **common,
-                metric_id=str(identity.get("metric_id") or "active_users"),
-            )
-        if namespace == "observe-session-system-graph":
-            return read_exact_session_system_graph(
-                **common,
-                metric_id=str(identity.get("metric_id") or "session_count"),
-            )
-        if namespace in {"observe-eval-graph", "observe-eval-chart-series"}:
-            return read_exact_eval_graph(
-                **common,
-                req_data_config=dict(identity.get("req_data_config") or {}),
-                observe_type=str(identity.get("observe_type") or "trace"),
-                all_series=namespace == "observe-eval-chart-series",
-                aggregation_context=str(identity.get("aggregation_context") or "trace"),
-            )
-        if namespace == "observe-annotation-graph":
-            return read_exact_annotation_graph(
-                **common,
-                req_data_config=dict(identity.get("req_data_config") or {}),
-                observe_type=str(identity.get("observe_type") or "trace"),
-                aggregation_context=str(identity.get("aggregation_context") or "trace"),
-            )
-        raise ValueError("unsupported exact Observe refresh namespace")
+    if namespace in {"observe-all-system-graphs", "observe-eval-chart-series"}:
+        return _chart_payload(namespace, identity)
+    scope: dict[str, Any] = {
+        "analytics": TrajectDbQueryService(),
+        "project_id": str(identity["project_id"]),
+        "filters": list(identity.get("filters") or []),
+        # A read that names no limit gets the interactive one, 5 seconds.
+        "timeout_ms": int(settings.GRAPH_BACKGROUND_WALL_MS),
+    }
+    if namespace == "observe-agent-graph":
+        return read_exact_agent_graph(
+            **scope,
+            observe_type=str(identity.get("observe_type") or "trace"),
+        )
+    common = {**scope, "interval": str(identity["interval"])}
+    if namespace == "observe-system-graph":
+        return read_exact_system_graph(
+            **common,
+            metric_id=str(identity.get("metric_id") or ""),
+            observe_type=str(identity.get("observe_type") or "trace"),
+        )
+    if namespace == "observe-user-system-graph":
+        return read_exact_user_system_graph(
+            **common,
+            metric_id=str(identity.get("metric_id") or "active_users"),
+        )
+    if namespace == "observe-session-system-graph":
+        return read_exact_session_system_graph(
+            **common,
+            metric_id=str(identity.get("metric_id") or "session_count"),
+        )
+    if namespace == "observe-eval-graph":
+        return read_exact_eval_graph(
+            **common,
+            req_data_config=dict(identity.get("req_data_config") or {}),
+            observe_type=str(identity.get("observe_type") or "trace"),
+            aggregation_context=str(identity.get("aggregation_context") or "trace"),
+        )
+    if namespace == "observe-annotation-graph":
+        return read_exact_annotation_graph(
+            **common,
+            req_data_config=dict(identity.get("req_data_config") or {}),
+            observe_type=str(identity.get("observe_type") or "trace"),
+            aggregation_context=str(identity.get("aggregation_context") or "trace"),
+        )
+    raise ValueError("unsupported exact Observe refresh namespace")
 
 
 def _dashboard_payload(identity: dict[str, Any]) -> Any:
@@ -296,7 +270,7 @@ def _attribute_detail_payload(identity: dict[str, Any]) -> Any:
     """Re-authorize then compute one exact span-attribute snapshot."""
 
     from accounts.models import Workspace
-    from tracer.services.clickhouse.exact_attribute_detail import (
+    from tracer.services.trajectdb.exact_attribute_detail import (
         read_exact_attribute_detail,
     )
     from tracer.utils.workspace_scope import project_queryset_for_stored_workspace
@@ -323,42 +297,15 @@ def _attribute_detail_payload(identity: dict[str, Any]) -> Any:
 
 def _load_exact_payload(namespace: str, identity: dict[str, Any]) -> Any:
     if namespace.startswith("observe-"):
-        from tracer.services.clickhouse.graph_dispatch import (
-            stamp_eval_choice_denominator,
-            stamp_exact_bucket_interval,
-            stamp_exact_window_bounds,
-            stamp_graph_observe_type,
-            stamp_graph_payload_version,
-        )
-        from tracer.services.clickhouse.graph_metric_statistic import (
+        from tracer.services.read_deadlines.graph_metric_statistic import (
             stamp_snapshot_statistic,
         )
 
-        # The statistic, window-bound precision, choice-denominator,
-        # bucket-interval, payload-version and graph-grain markers travel in
-        # the cached payload so snapshots written by an older worker during a
-        # rolling deploy are treated as misses.
-        return stamp_graph_observe_type(
+        # The payload names its statistic, so a reader can label the series.
+        return stamp_snapshot_statistic(
             namespace,
-            identity.get("observe_type"),
-            stamp_graph_payload_version(
-                namespace,
-                stamp_exact_bucket_interval(
-                    namespace,
-                    identity.get("interval"),
-                    stamp_eval_choice_denominator(
-                        namespace,
-                        stamp_exact_window_bounds(
-                            namespace,
-                            stamp_snapshot_statistic(
-                                namespace,
-                                identity.get("metric_id"),
-                                _observe_payload(namespace, identity),
-                            ),
-                        ),
-                    ),
-                ),
-            ),
+            identity.get("metric_id"),
+            _observe_payload(namespace, identity),
         )
     if namespace in DASHBOARD_QUERY_NAMESPACES:
         return _dashboard_payload(identity)
@@ -376,7 +323,7 @@ def _load_exact_payload(namespace: str, identity: dict[str, Any]) -> Any:
     schedule_to_start_timeout=EXACT_AGGREGATION_SCHEDULE_TO_START_TIMEOUT_SECONDS,
     workflow_run_timeout=EXACT_AGGREGATION_WORKFLOW_RUN_TIMEOUT_SECONDS,
     workflow_execution_timeout=EXACT_AGGREGATION_WORKFLOW_EXECUTION_TIMEOUT_SECONDS,
-    # Exact reads can be expensive. Do not multiply ClickHouse load after a
+    # Exact reads can be expensive. Do not multiply database load after a
     # timeout; the cache state exposes a sanitized failure and an explicit
     # user refresh creates a new, deduplicated workflow. The activity remains
     # idempotent under Temporal's at-least-once delivery semantics.
@@ -406,7 +353,7 @@ def refresh_exact_aggregation_snapshot(
     try:
         # A workflow accepted by an old/misconfigured worker can fail before
         # this function is called.  Claims therefore begin as dispatch
-        # leases and are promoted here, before ClickHouse is touched.  A late
+        # leases and are promoted here, before the database is touched.  A late
         # delivery after lease expiry is fenced out by a newer poll's token.
         outcome = start_exact_refresh(namespace, identity, refresh_token)
         deferred = outcome == "deferred"
@@ -461,7 +408,7 @@ def refresh_exact_aggregation_snapshot(
             namespace=namespace,
             error_type=type(exc).__name__,
         )
-        # Mark the Temporal workflow failed without copying ClickHouse/tenant
+        # Mark the Temporal workflow failed without copying database/tenant
         # diagnostics into the workflow error or activity wrapper logs.
         raise RuntimeError("exact aggregation refresh failed") from None
     finally:

@@ -15,33 +15,16 @@ Synthetic ids only. An autospec reader stands in for ClickHouse, and a
 recording loop stands in for the agent loop and the model.
 """
 
-from collections import Counter
 from types import SimpleNamespace
-from unittest.mock import MagicMock, create_autospec, patch
+from unittest.mock import MagicMock, patch
 
 import pytest
 
 import model_hub.tasks  # noqa: F401 -- break the existing eval/task import cycle
 from ee.evals.llm.agent_evaluator import evaluator as evaluator_module
 from ee.evals.llm.agent_evaluator.evaluator import AgentEvaluator
-from tracer.models.trace import Trace
-from tracer.services.clickhouse.v2.span_reader import CHSpanReader
 from tracer.tests.test_eval_task_context_digest import (
     ALL_FLAGS,
-    PROJECT,
-    SESSION,
-    START,
-    TRACES,
-    _eval_span,
-    _NoPgTraces,
-    _project,
-    _session_rows,
-    _template,
-)
-from tracer.utils.eval import (
-    session_eval_contexts,
-    span_eval_contexts,
-    trace_eval_contexts,
 )
 
 VALID = '{"result": "Fail", "explanation": "The tool output contradicts it."}'
@@ -239,27 +222,6 @@ def _system_prompt(scaffolding):
 
 
 @pytest.fixture
-def reader(monkeypatch):
-    rows = _session_rows()
-    reader = create_autospec(CHSpanReader, instance=True)
-    reader.__enter__.return_value = reader
-    reader.list_by_trace.side_effect = lambda trace_id, **_kw: [
-        r for r in rows if r.trace_id == trace_id
-    ]
-    reader.session_trace_ids.return_value = list(TRACES)
-    reader.list_by_session.return_value = rows
-    monkeypatch.setattr("tracer.services.clickhouse.v2.get_reader", lambda: reader)
-    monkeypatch.setattr(Trace.objects, "filter", lambda **_kwargs: _NoPgTraces())
-    resolve_calls = []
-    monkeypatch.setattr(
-        "tracer.services.clickhouse.v2.trace_session_dict_reader.resolve_session_fields",
-        lambda ids, **kwargs: resolve_calls.append((list(ids), kwargs)) or {},
-    )
-    reader.resolve_calls = resolve_calls
-    return reader
-
-
-@pytest.fixture
 def task_setting_off(settings):
     settings.AGENT_EVAL_CONTEXT_DIGEST_TASKS = False
 
@@ -341,118 +303,7 @@ def _run_task_eval(judge, contexts, *, rule=RULE):
     return result.eval_results[0], sent, eval_id
 
 
-def _reader_calls(reader):
-    """Reader method calls by name (not the context-manager entries)."""
-    names = [name for name, _args, _kwargs in reader.mock_calls]
-    return Counter(name for name in names if not name.startswith("__"))
-
-
-def _assert_no_new_reads(reader):
-    reader.list_by_session_bounded.assert_not_called()
-    reader.trace_session_ids_by_trace_ids.assert_not_called()
-    assert reader.resolve_calls == []
-
-
 # ── span, trace and session level ───────────────────────────────────────────
-
-
-def test_span_level_task_judge_input_is_unchanged(reader, task_setting_off, judge):
-    fk_session = SimpleNamespace(
-        id=SESSION,
-        project_id=PROJECT,
-        name="pg-session",
-        bookmarked=False,
-        created_at=START,
-    )
-    contexts = span_eval_contexts(
-        _eval_span(0, fk_session=fk_session), _template(), ALL_FLAGS
-    )
-
-    # The reads the span-level task made before: the session's trace ids and
-    # its spans, once each, in two reader scopes; nothing else.
-    assert _reader_calls(reader) == Counter(session_trace_ids=1, list_by_session=1)
-    assert reader.__enter__.call_count == 2
-    _assert_no_new_reads(reader)
-    # The values the scaffolding prints.
-    assert set(contexts) == {"span_context", "trace_context", "session_context"}
-    assert "span_count" not in contexts["trace_context"]
-    assert contexts["session_context"]["trace_count"] == 2
-    assert contexts["session_context"]["total_spans"] == 4
-
-    result, sent, eval_id = _run_task_eval(judge, contexts)
-
-    scaffolding = (
-        CONTEXT_REFERENCE
-        + SPAN_REF
-        + TRACE_REF
-        + SESSION_REF
-        + HOW_TO_USE
-        + SPAN_PATH
-        + TRACE_IDS_ONLY
-        + SESSION_PATH
-    )
-    expected = _system_prompt(scaffolding).replace(EVAL_ID, eval_id)
-    assert sent["system_prompt_override"] == expected
-    assert sent["user_message"] == USER_MESSAGE
-    assert result == EVAL_RESULT
-
-
-def test_trace_level_task_judge_input_is_unchanged(reader, task_setting_off, judge):
-    trace = SimpleNamespace(
-        id=TRACES[0],
-        project_id=PROJECT,
-        project=_project(),
-        name="t",
-        created_at=None,
-        session=None,
-    )
-    contexts = trace_eval_contexts(trace, _eval_span(0), _template(), ALL_FLAGS)
-
-    assert _reader_calls(reader) == Counter(list_by_trace=1)
-    assert reader.__enter__.call_count == 1
-    _assert_no_new_reads(reader)
-    assert set(contexts) == {"trace_context", "span_context"}
-    assert contexts["trace_context"]["span_count"] == 2
-    assert contexts["trace_context"]["error_count"] == 0
-
-    # The session flag is on but the trace has no session: skipped silently.
-    result, sent, eval_id = _run_task_eval(judge, contexts)
-
-    scaffolding = (
-        CONTEXT_REFERENCE + SPAN_REF + TRACE_REF + HOW_TO_USE + SPAN_PATH + TRACE_PATH
-    )
-    expected = _system_prompt(scaffolding).replace(EVAL_ID, eval_id)
-    assert sent["system_prompt_override"] == expected
-    assert sent["user_message"] == USER_MESSAGE
-    assert result == EVAL_RESULT
-
-
-def test_session_level_task_judge_input_is_unchanged(reader, task_setting_off, judge):
-    session = SimpleNamespace(
-        id=SESSION,
-        project_id=PROJECT,
-        project=_project(),
-        name="synthetic",
-        bookmarked=False,
-        created_at=START,
-    )
-    contexts = session_eval_contexts(session, _template(), ALL_FLAGS)
-
-    assert _reader_calls(reader) == Counter(session_trace_ids=1, list_by_session=1)
-    assert reader.__enter__.call_count == 2
-    _assert_no_new_reads(reader)
-    assert set(contexts) == {"session_context"}
-    assert contexts["session_context"]["trace_count"] == 2
-    assert contexts["session_context"]["total_spans"] == 4
-
-    # Span and trace flags are on but absent at session level: no note.
-    result, sent, eval_id = _run_task_eval(judge, contexts)
-
-    scaffolding = CONTEXT_REFERENCE + SESSION_REF + HOW_TO_USE + SESSION_PATH
-    expected = _system_prompt(scaffolding).replace(EVAL_ID, eval_id)
-    assert sent["system_prompt_override"] == expected
-    assert sent["user_message"] == USER_MESSAGE
-    assert result == EVAL_RESULT
 
 
 def test_prompt_referenced_span_gets_the_earlier_recipe(judge):

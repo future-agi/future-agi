@@ -38,7 +38,7 @@ test('SKILLS-E2E-130: install a reviewed bundle and observe a Deep Agents turn',
   browserChecks: ['Observe shows the filtered request, detail shows the loaded skill, and Runtime shows the release.'],
 }) }, async ({ actor, request, page, probe }, info) => {
   test.setTimeout(480_000);
-  for (const url of [E2E.appUrl, E2E.apiUrl, E2E.collectorUrl, E2E.chUrl])
+  for (const url of [E2E.appUrl, E2E.apiUrl, E2E.collectorUrl, E2E.tdbUrl])
     expect(['localhost', '127.0.0.1']).toContain(new URL(url).hostname);
   const base = '/model-hub/skills/';
   const call = async (method: string, path: string, data?: unknown) => {
@@ -111,8 +111,8 @@ test('SKILLS-E2E-130: install a reviewed bundle and observe a Deep Agents turn',
     expect(ledger.map(e => e.status)).toEqual([200, 200]);
     expect(ledger[0].messages?.some(m => m.role === "system" && JSON.stringify(m.content).includes(name))).toBe(true);
     expect(ledger[1].messages?.some(m => m.role === 'tool' && String(m.content).includes(marker))).toBe(true);
-    const sql = `SELECT project_id, name, attrs_string AS attrs FROM spans FINAL WHERE trace_id={t:String}`;
-    const rows = () => probe.ch<{ project_id: string; name: string; attrs: Record<string,string> }>(sql, { t: traceId });
+    const sql = `SELECT project_id, name, attributes AS attrs FROM spans FINAL WHERE trace_id={t:String}`;
+    const rows = () => probe.tdb<{ project_id: string; name: string; attrs: Record<string, unknown> }>(sql, { t: traceId });
     await expect.poll(async () => (await rows()).some(r => r.name === 'skill.load' && r.attrs['fi.skill.version_id'] === skill.version_id), { timeout: 60_000 }).toBe(true);
     const stored = await rows(), load = stored.find(r => r.name === 'skill.load')!;
     expect(load.attrs).toMatchObject({ 'fi.skill.id': leaf.skill.id, 'fi.skill.digest': skill.digest, 'fi.skill.load.evidence': 'agent_read' });

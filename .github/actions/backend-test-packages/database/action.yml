@@ -25,7 +25,7 @@ runs:
     - uses: ./.github/actions/backend-test-packages/environment
       with:
         profile: ${{ inputs.profile }}
-        services: test-db test-redis test-clickhouse
+        services: test-db test-redis test-trajectdb
         install-apt: "false"
     - id: key
       shell: bash

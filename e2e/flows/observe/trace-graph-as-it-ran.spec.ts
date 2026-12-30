@@ -13,7 +13,7 @@ const UI_READY = 60_000;
 
 // The trace drawer's detail request (TraceDetailDrawerV2 → GET /tracer/trace/<id>/),
 // pinned as OBS-E2E-057 pins it. Its observation_spans tree is what the Agent Graph
-// is built from (futureagi/tracer/services/clickhouse/v2/query_builders/trace_detail.py).
+// is built from (futureagi/tracer/services/trajectdb/query_builders/trace_detail.py).
 const detailPath = (traceId: string) => `/tracer/trace/${traceId}/`;
 
 // The topology node key for spans without graph.node.* attributes:
@@ -100,7 +100,7 @@ test(
       ],
       backendChecks: [
         'the trace detail API the drawer calls returns the four tool spans under the one agent parent, in start order, each ending at or before the next starts, and the overlapping pair overlapping',
-        'ClickHouse spans FINAL hold every seeded span with its seeded observation type, name, parent and microsecond start and end',
+        'TrajectDB spans hold every seeded span with its seeded observation type, name, parent and microsecond start and end',
       ],
     }),
   },
@@ -203,8 +203,8 @@ test(
 
       const projectId = await test.step('storage: spans FINAL hold the seeded types, names, parents and times', async () => {
         const read = () =>
-          probe.ch<StoredSpan>(
-            `SELECT id, parent_span_id, name, observation_type,
+          probe.tdb<StoredSpan>(
+            `SELECT id, ifNull(parent_span_id, '') AS parent_span_id, name, observation_type,
               toString(toUnixTimestamp64Micro(start_time)) AS start_us,
               toString(toUnixTimestamp64Micro(end_time)) AS end_us
              FROM spans FINAL WHERE trace_id = {t:String} ORDER BY id`,
@@ -241,11 +241,11 @@ test(
           .sort((a, b) => a.id.localeCompare(b.id));
         expect(stored).toEqual(expected);
 
-        // The curated `traces` row (keyed by `id`) is a separate best-effort insert after
+        // The `curated_traces` row (keyed by `trace_id`) is a separate best-effort insert after
         // the span batch (OBS-E2E-001); the traces grid lists from it, so wait for it too.
         await expect
           .poll(async () => {
-            const traces = await probe.ch<{ id: string }>('SELECT id FROM traces FINAL WHERE id = {t:UUID}', {
+            const traces = await probe.tdb<{ id: string }>('SELECT trace_id AS id FROM curated_traces FINAL WHERE trace_id = {t:UUID}', {
               t: seeded.traceId,
             });
             return traces.length;
@@ -420,7 +420,7 @@ test(
         'see the A to D and B to C edges each labelled ×2, where the two chips would overlap at their default spots, with the chips drawn apart once the nodes are measured',
       ],
       backendChecks: [
-        'ClickHouse spans FINAL hold every seeded span and the curated traces row exists before the grid is opened',
+        'TrajectDB spans hold every seeded span and the curated traces row exists before the grid is opened',
       ],
       browserChecks: [
         'A and B are drawn on one row and C and D on the row below, in the same left-to-right order, so the A to D and B to C edges cross',
@@ -573,7 +573,7 @@ test(
       const projectId = await test.step('storage: spans FINAL hold every seeded span and the trace row exists', async () => {
         await expect
           .poll(async () => {
-            const stored = await probe.ch<{ id: string }>(
+            const stored = await probe.tdb<{ id: string }>(
               'SELECT id FROM spans FINAL WHERE trace_id = {t:String} ORDER BY id',
               { t: seeded.traceId },
             );
@@ -582,7 +582,7 @@ test(
           .toEqual([...seeded.spanIds].sort());
         await expect
           .poll(async () => {
-            const traces = await probe.ch<{ id: string }>('SELECT id FROM traces FINAL WHERE id = {t:UUID}', {
+            const traces = await probe.tdb<{ id: string }>('SELECT trace_id AS id FROM curated_traces FINAL WHERE trace_id = {t:UUID}', {
               t: seeded.traceId,
             });
             return traces.length;

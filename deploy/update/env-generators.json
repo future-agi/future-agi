@@ -5,8 +5,7 @@
       "variables": [
         "SECRET_KEY",
         "PG_PASSWORD",
-        "MINIO_ROOT_PASSWORD",
-        "CH_PASSWORD"
+        "MINIO_ROOT_PASSWORD"
       ],
       "path": "bin/lib/secrets.sh",
       "language": "shell",
@@ -44,14 +43,16 @@
         "AGENTCC_WEBHOOK_SECRET",
         "REDIS_PASSWORD",
         "CODE_EXECUTOR_API_TOKEN",
-        "FI_COLLECTOR_ADMIN_TOKEN"
+        "FI_COLLECTOR_ADMIN_TOKEN",
+        "TRAJECTDB_API_KEY",
+        "TRAJECTDB_OIDC_HS256_SECRET"
       ],
       "path": "bin/lib/secrets.sh",
       "language": "shell",
       "symbol": "gen_secret",
       "entrypoint": "write_secrets",
       "availability": "every_install",
-      "reason": "The installer fills absent webhook, code-executor, collector-admin and Standalone Redis credentials; existing values are retained."
+      "reason": "The installer fills absent webhook, code-executor, collector-admin, TrajectDB and Standalone Redis credentials; existing values are retained. TrajectDB and its clients read the same value at every start and store neither."
     },
     {
       "variables": [

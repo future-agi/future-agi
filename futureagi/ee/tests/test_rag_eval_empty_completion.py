@@ -21,7 +21,6 @@ def test_empty_rag_judge_raises_instead_of_scoring_zero():
         patch.object(LLM, "_try_gateway_completion", return_value=upstream) as create,
         patch("agentic_eval.core.llm.llm.litellm.completion") as direct,
         patch("agentic_eval.core.llm.llm.RETRY_DELAY", 0),
-        patch("agentic_eval.core.llm.llm.log_to_clickhouse"),
     ):
         client = LLM()
         with pytest.raises(EmptyCompletionError):

@@ -237,8 +237,8 @@ test('empty, partial and prematurely terminated service traces are not published
     mkdirSync(path.join(dir,'bin')); mkdirSync(path.join(dir,'stack-profile'));
     writeFileSync(path.join(dir,'docker'), `#!/bin/bash
 if [[ $MODE != empty ]]; then
-  printf '1 %s start\\n2 postgres start\\n3 postgres health_status: healthy\\n4 clickhouse start\\n' "$APP"
-  if [[ $MODE != partial ]]; then echo '5 clickhouse health_status: healthy'; fi
+  printf '1 %s start\\n2 postgres start\\n3 postgres health_status: healthy\\n4 trajectdb start\\n' "$APP"
+  if [[ $MODE != partial ]]; then echo '5 trajectdb health_status: healthy'; fi
 fi
 touch "$RUNNER_TEMP/started"
 [[ $MODE != exited ]] || exit 1

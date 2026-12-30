@@ -13,7 +13,7 @@ from typing import Any
 
 from django.utils import timezone
 
-from tracer.services.clickhouse.v2.query_builders.run_summary import (
+from tracer.services.trajectdb.query_builders.run_summary import (
     RunSummaryQueryBuilderV2,
 )
 from tracer.services.public_query.service import _execute

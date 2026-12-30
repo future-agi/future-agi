@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from .base import BaseQueryBuilder, SPAN_TABLE
+from .base import BaseQueryBuilder, COST_SUM
 
 
 def _params(project_id: str, session_group_ids: list[str] | tuple[str, ...]) -> dict[str, Any]:
@@ -15,16 +15,15 @@ def _params(project_id: str, session_group_ids: list[str] | tuple[str, ...]) -> 
 
 def build_session_detail_aggregate_query(project_id: str, session_group_ids: list[str] | tuple[str, ...]) -> tuple[str, dict[str, Any]]:
     params = _params(project_id, session_group_ids)
-    sql = """SELECT min(start_ns) AS session_start, max(end_ns) AS session_end,
-        sumKahan(ifNull(cost_usd, 0)) AS total_cost,
-        sum(ifNull(input_tokens, 0) + ifNull(output_tokens, 0)) AS total_tokens,
+    sql = f"""SELECT min(start_ns) AS session_start, max(end_ns) AS session_end,
+        {COST_SUM} AS total_cost, sum(total_tokens) AS total_tokens,
         uniqExact(trace_id) AS total_traces, any(user_id) AS end_user_id,
         countIf(cost_unknown = 0) AS known_cost_count,
         countIf(cost_unknown != 0) AS unknown_cost_count
     FROM spans
-    WHERE project_id = {project_id:String}
-      AND session_id IN {session_group_ids:Array(String)}
-      AND ifNull(is_deleted, 0) = 0"""
+    WHERE project_id = {{project_id:String}}
+      AND session_id IN {{session_group_ids:Array(String)}}
+      AND is_deleted = 0"""
     return sql, params
 
 
@@ -32,17 +31,17 @@ def build_session_detail_traces_query(project_id: str, session_group_ids: list[s
     if type(limit) is not int or limit <= 0 or type(offset) is not int or offset < 0:
         raise ValueError("Session detail pagination must be positive limit/nonnegative offset")
     params = _params(project_id, session_group_ids); params.update({"limit": limit, "offset": offset})
-    sql = """SELECT trace_id, min(start_ns) AS trace_start, max(end_ns) AS trace_end,
+    sql = f"""SELECT trace_id, min(start_ns) AS trace_start, max(end_ns) AS trace_end,
         anyIf(input_text, input_text != '') AS input, anyIf(output_text, output_text != '') AS output,
-        sum(ifNull(input_tokens, 0) + ifNull(output_tokens, 0)) AS total_tokens,
-        sumKahan(ifNull(cost_usd, 0)) AS total_cost,
-        countIf(kind = 'tool') AS tool_count, countIf(kind = 'tool' AND status = 'ERROR') AS failed_tool_count
+        sum(total_tokens) AS total_tokens, {COST_SUM} AS total_cost,
+        countIf(kind = 'TOOL') AS tool_count,
+        countIf(kind = 'TOOL' AND status = 'ERROR') AS failed_tool_count
     FROM spans
-    WHERE project_id = {project_id:String}
-      AND session_id IN {session_group_ids:Array(String)}
-      AND ifNull(is_deleted, 0) = 0
+    WHERE project_id = {{project_id:String}}
+      AND session_id IN {{session_group_ids:Array(String)}}
+      AND is_deleted = 0
     GROUP BY trace_id ORDER BY trace_start, trace_id
-    LIMIT {limit:UInt64} OFFSET {offset:UInt64}"""
+    LIMIT {{limit:UInt64}} OFFSET {{offset:UInt64}}"""
     return sql, params
 
 

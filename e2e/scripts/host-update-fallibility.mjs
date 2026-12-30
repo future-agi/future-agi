@@ -13,7 +13,7 @@ export const TITLE = 'SET-E2E-002: admin reads fresh host update reports and mis
 // Moving the topology check to declaration time leaves all five checks and all six
 // mutation anchors unchanged. This pin permits proof execution, not a claim
 // that the managed browser flow or its assertion-fallibility proof has passed.
-export const ORIGINAL_SHA256 = 'd82a070f7450ed47cfccbd78ce12298946272186d5c4d177c4d5ebb6a711e5fd';
+export const ORIGINAL_SHA256 = '2ccdc40aebb5a1b8771738ea7c57a31382a7400cdf114a18cb5689d1dd436d5e';
 export const BUDGET = Object.freeze({ childMs: 360_000, overallMs: 1_200_000, termGraceMs: 5_000, killGraceMs: 2_000 });
 export const STEPS = [
   '1 API: fresh sanitized projection contains the first minted candidate',
@@ -189,7 +189,7 @@ function decodeSeed(attachments, result, statusDirectory) {
     /^v\d+\.\d+\.\d+(?:-(?:beta|rc)\.\d+)?$/.test(seed.installedVersion) &&
     /^[a-f0-9]{32}$/.test(seed.slotId) && /^[a-f0-9-]{36}$/.test(seed.organizationId) &&
     seed.statusDirectory === statusDirectory &&
-    seed.storageLane === 'Not applicable: host update reporting owns no Postgres or ClickHouse rows', 'Seed scope/metadata does not match this run');
+    seed.storageLane === 'Not applicable: host update reporting owns no Postgres or TrajectDB rows', 'Seed scope/metadata does not match this run');
   return { seed, bytes };
 }
 

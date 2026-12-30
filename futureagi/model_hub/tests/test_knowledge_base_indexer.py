@@ -551,35 +551,43 @@ class TestSearchAndDelete:
 
 
 def _soft_delete_manager(mocker, table_exists=True):
-    """A bare ``EmbeddingManager`` whose ClickHouse client is a mock."""
+    """A bare ``EmbeddingManager`` and its vector store, whose reads and writes
+    are mocks. Everything between is the adapter's own code."""
     manager = object.__new__(EmbeddingManager)
-    db = object.__new__(TrajectDBVectorDB)
-    db.client = mocker.MagicMock()
-    db.execute_read.side_effect = lambda sql, *a, **k: (
-        [(1 if table_exists else 0,)] if sql.startswith("EXISTS TABLE") else []
-    )
+    db = mocker.create_autospec(TrajectDBVectorDB, instance=True)
+    db.execute_read.return_value = [(1 if table_exists else 0,)]
     manager.db_client = db
-    return manager, db.client
+    return manager, db
+
+
+def _asked_for_the_table(db):
+    db.execute_read.assert_called_once_with(
+        "SELECT count() FROM system.tables WHERE name = {t:String}",
+        params={"t": KB_TABLE_NAME},
+    )
 
 
 class TestSoftDeleteFileChunks:
     """KB file removal tombstones rows; it must never issue a DELETE."""
 
-    def test_issues_scoped_alter_update_never_delete(self, mocker):
-        manager, client = _soft_delete_manager(mocker)
+    def test_marks_the_files_own_chunks_and_never_deletes(self, mocker):
+        manager, db = _soft_delete_manager(mocker)
 
         manager.soft_delete_file_chunks("file-1", "kb-1", KB_TABLE_NAME, "org-1")
 
-        db = manager.db_client
-        db.mark_file_chunks_deleted.assert_called_once_with(KB_TABLE_NAME, "kb-1", "file-1", "org-1")
+        _asked_for_the_table(db)
+        db.mark_file_chunks_deleted.assert_called_once_with(
+            KB_TABLE_NAME, "kb-1", "file-1", "org-1"
+        )
+        db.execute.assert_not_called()
 
     def test_missing_table_is_a_noop_success(self, mocker):
-        manager, client = _soft_delete_manager(mocker, table_exists=False)
+        manager, db = _soft_delete_manager(mocker, table_exists=False)
 
         manager.soft_delete_file_chunks("file-1", "kb-1", KB_TABLE_NAME, "org-1")
 
-        statements = [call.args[0] for call in client.execute_read.call_args_list]
-        assert statements == [f"EXISTS TABLE {KB_TABLE_NAME}"]
+        _asked_for_the_table(db)
+        db.mark_file_chunks_deleted.assert_not_called()
 
     def test_missing_table_does_not_fail_removal(self, mocker):
         manager, _ = _soft_delete_manager(mocker, table_exists=False)
@@ -590,16 +598,9 @@ class TestSoftDeleteFileChunks:
 
         assert result == {"file_id": "file-1", "kb_id": "kb-1"}
 
-    def test_clickhouse_error_yields_error_dict(self, mocker):
-        manager, client = _soft_delete_manager(mocker)
-        real_execute = client.execute.side_effect
-
-        def execute(sql, *args, **kwargs):
-            if sql.startswith("ALTER TABLE"):
-                raise RuntimeError("mutation failed")
-            return real_execute(sql, *args, **kwargs)
-
-        client.execute.side_effect = execute
+    def test_a_store_error_yields_an_error_dict(self, mocker):
+        manager, db = _soft_delete_manager(mocker)
+        db.mark_file_chunks_deleted.side_effect = RuntimeError("mutation failed")
         mocker.patch(f"{MODULE}.EmbeddingManager", return_value=manager)
         mocker.patch(f"{MODULE}.get_storage_client")
 
@@ -628,8 +629,8 @@ class TestRemoveDatasetChunks:
 
         indexer.remove_dataset_chunks_from_kb("ds-1", "kb-1", "org-1")
 
-        assert client.execute_read.call_args_list[0].args[0] == f"EXISTS TABLE {KB_TABLE_NAME}"
-        manager.db_client.mark_deleted_by_metadata.assert_called_once_with(
+        _asked_for_the_table(client)
+        client.mark_deleted_by_metadata.assert_called_once_with(
             KB_TABLE_NAME,
             {KB_SOURCE_DATASET_KEY: "ds-1", "organization_id": "org-1"},
             eval_id="kb-1",
@@ -640,8 +641,8 @@ class TestRemoveDatasetChunks:
 
         indexer.remove_dataset_chunks_from_kb("ds-1", "kb-1", "org-1")
 
-        statements = [call.args[0] for call in client.execute_read.call_args_list]
-        assert statements == [f"EXISTS TABLE {KB_TABLE_NAME}"]
+        _asked_for_the_table(client)
+        client.mark_deleted_by_metadata.assert_not_called()
 
     @pytest.mark.parametrize(
         "ids", [("", "kb-1", "org-1"), ("ds-1", "", "org-1"), ("ds-1", "kb-1", "")]

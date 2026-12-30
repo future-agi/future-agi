@@ -7,16 +7,16 @@ from uuid import UUID
 import structlog
 from django.db.models import Q
 
-from tracer.services.clickhouse.v2.query_service import V2AnalyticsQueryService
-from tracer.services.clickhouse.v2.trace_detail_reads import (
-    TraceDetailNotFound,
-    TraceDetailReadUnavailable,
-    read_trace_detail,
-)
 from tracer.services.trace_source_navigation import (
     SourceNavigation,
     classify_trace_source,
     is_span_id,
+)
+from tracer.services.trajectdb import TrajectDbQueryService
+from tracer.services.trajectdb.trace_detail_reads import (
+    TraceDetailNotFound,
+    TraceDetailReadUnavailable,
+    read_trace_detail,
 )
 from tracer.utils.request_authority import (
     project_queryset_for_request as current_project_queryset,
@@ -102,7 +102,7 @@ def _classify_reference(log_row, config) -> SourceNavigation | _Candidate:
     )
 
 
-# A Usage read binds at most this many projects in one ClickHouse statement.
+# A Usage read binds at most this many projects in one TrajectDB statement.
 MAX_SOURCE_PROJECTS = 4096
 
 
@@ -192,7 +192,7 @@ def resolve_eval_log_source_navigation(
                 result = scope
             else:
                 detail = (read_detail or read_trace_detail)(
-                    analytics=analytics or V2AnalyticsQueryService(),
+                    analytics=analytics or TrajectDbQueryService(),
                     project_ids=[scope],
                     trace_id=candidate.trace_id,
                     eval_config_ids_resolver=None,

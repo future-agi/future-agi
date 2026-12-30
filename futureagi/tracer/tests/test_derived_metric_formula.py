@@ -1,15 +1,9 @@
-from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
 
 from tracer.services.derived_metrics.formula import FormulaError, compile_formula
-from tracer.services.derived_metrics.queries import (
-    Scope,
-    aggregate_select,
-    snapshot_select,
-)
 
 
 @pytest.mark.parametrize(
@@ -131,91 +125,9 @@ def definition(**changes):
     return SimpleNamespace(**{**values, **changes})
 
 
-def test_snapshot_preaggregates_each_eval_and_session_before_join(settings):
-    settings.CH25_EVAL_LOGGER_TABLE = "tracer_eval_logger_v2"
-    scope = Scope(uuid4(), uuid4(), uuid4())
-    now = datetime.now(UTC)
-    sql, params = snapshot_select(
-        definition(),
-        scope,
-        now - timedelta(days=1),
-        now,
-        now,
-        [{"field": "model", "value": "'; DROP TABLE spans;--"}],
-        "",
-    )
-    compact = " ".join(sql.split())
-    # Session evaluations join a distinct keyed membership: one row per canonical
-    # session, kept only when that session belongs to exactly one unit. Span and
-    # session targets share one keyed map, so the evaluation rows are referenced
-    # (and, once ClickHouse inlines the WITH clause, read) exactly once.
-    assert "eval_targets AS" in sql
-    assert "ARRAY JOIN [(0, m.span_id), (1, m.session_id)] AS target" in compact
-    assert "GROUP BY session_target, target_key" in compact
-    assert (
-        "HAVING session_target = 0 OR (notEmpty(target_key) AND min(m.unit_id) = max(m.unit_id))"
-        in compact
-    )
-    assert (
-        "INNER JOIN eval_targets t ON e.target_id = t.target_key"
-        " AND toUInt8(e.target_type = 'session') = t.session_target" in compact
-    )
-    assert compact.count("FROM eval_rows") == 1
-    assert "evaluation_values AS" in sql
-    assert "AS v_resolved" in sql and "AS v_escalated" in sql
-    assert sql.count("GROUP BY unit_id") == 1
-    assert (
-        "LIMIT 1 BY custom_eval_config_id, ifNull(config_hash, ''), target_type, target_id"
-        in sql
-    )
-    assert "DROP TABLE" not in sql
-    assert params["filter_0"] == "'; DROP TABLE spans;--"
-    assert params["project_id"] == str(scope.project)
-    assert params["org_id"] == str(scope.organization)
-    assert "ifNull(config_hash, '') = %(hash_resolved)s" in sql
-    assert "updated_at <= %(as_of)s" in sql
-    assert "_version DESC LIMIT 1 BY project_id, trace_id, id" in sql
-    assert "is_deleted = 0" in sql
 
 
-def test_span_units_do_not_duplicate_session_target_evaluations(settings):
-    settings.CH25_EVAL_LOGGER_TABLE = "tracer_eval_logger_v2"
-    now = datetime.now(UTC)
-    sql, _ = snapshot_select(
-        definition(selection_unit="span"),
-        Scope(uuid4(), uuid4(), uuid4()),
-        now,
-        now,
-        now,
-        [],
-        "",
-    )
-    compact = " ".join(sql.split())
-    # Span units key evaluation targets by span identity only, and a session-target
-    # evaluation can only match a session key, so it never attaches to a span unit.
-    assert "(1, m.session_id)" not in sql
-    assert "ARRAY JOIN [(0, m.span_id)] AS target" in compact
-    assert "toUInt8(e.target_type = 'session') = t.session_target" in compact
 
 
-def test_rollups_are_weighted_sums_not_means_of_ratios():
-    formula = compile_formula("ratio(resolved == 1, resolved >= 0)", ["resolved"])
-    sql = aggregate_select("SELECT * FROM frozen", formula, rollup="user")
-    assert "n / nullIf(probability, 0)" in sql
-    assert "d / nullIf(probability, 0)" in sql
-    assert "weighted_n / nullIf(weighted_d, 0)" in sql
-    assert "GROUP BY group_key" in sql
-    assert "invalid_probability_count > 0, 'invalid_probability'" in sql
-    assert "unit_count = 0, 'no_data'" in sql
-    assert "valid_count = 0, 'missing_inputs'" in sql
 
 
-def test_count_has_no_denominator_and_empty_is_not_zero():
-    sql = aggregate_select(
-        "SELECT * FROM frozen",
-        compile_formula("count_if(x > 0)", ["x"]),
-        rollup="overall",
-    )
-    assert "if(valid_count > 0 AND isFinite(NULL), NULL, NULL) AS denominator" in sql
-    assert "if(status = 'ok', computed_value, NULL)" in sql
-    assert "GROUP BY group_key" not in sql

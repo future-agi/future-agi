@@ -109,8 +109,8 @@ test('Discover live topics from raw conversations and classify a later batch', a
       }
     } finally { await req.dispose(); }
     await expect.poll(async () => {
-      const [row]=await probe.ch<{n:string|number}>(
-        'SELECT count() AS n FROM trace_sessions FINAL WHERE project_id={pid:UUID} AND is_deleted=0',
+      const [row]=await probe.tdb<{n:string|number}>(
+        'SELECT count() AS n FROM curated_trace_sessions FINAL WHERE project_id={pid:UUID} AND is_deleted=0',
         {pid:project.id});
       return Number(row?.n);
     },POLL.SPAN_VISIBLE).toBe(first+count);
@@ -334,8 +334,8 @@ test('Discover live topics from raw conversations and classify a later batch', a
       WHERE a.project_id=$1 AND p.organization_id=$2 AND p.workspace_id=$3
         AND a.lens='want' AND NOT a.deleted AND a.topic_id IS NOT NULL AND a.started_at < now()-interval '2 hours'
       ORDER BY a.started_at ASC LIMIT 1`,[project.id,actor.organizationId,actor.workspaceId]);
-    const [catalog] = await probe.ch<{external_session_id:string}>(
-      'SELECT external_session_id FROM trace_sessions FINAL WHERE project_id={pid:UUID} AND trace_session_id={id:UUID} AND is_deleted=0',
+    const [catalog] = await probe.tdb<{external_session_id:string}>(
+      'SELECT external_session_id FROM curated_trace_sessions FINAL WHERE project_id={pid:UUID} AND trace_session_id={id:UUID} AND is_deleted=0',
       {pid:project.id,id:target.unit_id});
     expect(catalog.external_session_id).toBeTruthy();
     await button('Filter').click();

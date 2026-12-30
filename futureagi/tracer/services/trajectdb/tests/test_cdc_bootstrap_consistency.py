@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import signal
 import socket
@@ -491,35 +492,83 @@ def test_live_bootstrap_creates_every_table_and_the_006_objects(store):
     assert again.schema_status == "skipped"
 
 
-def test_live_objects_nobody_fills_are_reported(store):
-    """006 reads ``*_source`` tables, which no mirror writes to. This passes
-    until the file reads the mirrored tables; then the warning is gone."""
-    warnings = _bootstrap(store).warnings
-    unfed = cdc_bootstrap.unfed_readers(store.client)
-    if unfed:
-        assert "pg_dataset_dict" in unfed
-        assert all(name in warnings[0] for name in unfed)
-    else:
-        assert warnings == ()
+def test_every_target_and_every_dictionary_column_is_declared_in_006():
+    """A dictionary over a column its table lacks loads and answers nothing."""
+    statements = cdc_bootstrap.target_statements()
+    assert set(statements) == set(TARGETS)
+    for statement in statements.values():
+        assert "ReplacingMergeTree(_peerdb_version, _peerdb_is_deleted)" in statement
+        assert "allow_experimental_replacing_merge_with_cleanup = 1" in statement
+    text = (cdc_bootstrap.DEFAULT_SCHEMA_DIR / cdc_bootstrap.CDC_SCHEMA_FILE).read_text()
+    assert not re.search(r"\bpg_\w+_source\b", text)
+    dictionaries = re.findall(
+        r"CREATE DICTIONARY IF NOT EXISTS (\w+) \((.*?)\n\) .*?TABLE '(\w+)'", text, re.S
+    )
+    assert len(dictionaries) == 10
+    for name, columns, table in dictionaries:
+        for column in re.findall(r"(\w+) (?:String|Nullable)", columns):
+            assert re.search(rf"\b{column} ", statements[table]), (name, column)
 
 
-def test_live_views_of_an_earlier_006_run_make_way_for_tables(store):
-    SchemaApplier(store.schema).apply(selected=(cdc_bootstrap.CDC_SCHEMA_FILE,))
-    before = consistency.table_engines(store.client, TARGETS)
-    if "View" not in before.values():
-        pytest.skip("006 no longer creates views under the mirror's names")
+def test_live_nothing_in_006_reads_a_table_nobody_fills(store):
+    assert _bootstrap(store).warnings == ()
+    assert cdc_bootstrap.unfed_readers(store.client) == ()
+
+
+# What the first version of 006 declared, for the names used below.
+_EARLIER_006 = tuple(
+    statement
+    for view, source in (
+        ("pg_model_hub_dataset", "pg_model_hub_dataset_source"),
+        ("pg_model_hub_score", "pg_model_hub_score_source"),
+        ("pg_model_hub_row", "pg_model_hub_row_source"),
+        ("dataset_cells", "pg_model_hub_cell_source"),
+    )
+    for statement in (
+        f"CREATE TABLE {source} (id String, name String DEFAULT '', _version Int64 "
+        "DEFAULT 0) ENGINE = ReplacingMergeTree(_version) ORDER BY id",
+        f"CREATE VIEW {view} AS SELECT * FROM {source}",
+    )
+) + (
+    "CREATE DICTIONARY pg_dataset_dict (id String DEFAULT '', name String DEFAULT '') "
+    "PRIMARY KEY id SOURCE(CLICKHOUSE(TABLE 'pg_model_hub_dataset_source')) "
+    "LIFETIME(MIN 30 MAX 60) LAYOUT(COMPLEX_KEY_HASHED())",
+)
+
+
+def test_live_a_store_that_ran_the_earlier_006_is_repaired(store):
+    client = store.client
+    for statement in _EARLIER_006:
+        client.command(statement)
     # A view over rows somebody stored is not ours to drop.
-    store.client.command("INSERT INTO pg_model_hub_row_source (id) VALUES ('kept')")
+    client.command("INSERT INTO pg_model_hub_row_source (id) VALUES ('kept')")
+    # The file's old checksum is on record: applying it again would be refused.
+    applier = SchemaApplier(store.schema)
+    applier.apply(selected=("007_retention_and_roles.sql",))
+    client.insert_rows(
+        "fi_schema_migrations",
+        [{"filename": cdc_bootstrap.CDC_SCHEMA_FILE, "checksum": "earlier"}],
+    )
+    assert set(cdc_bootstrap.unfed_readers(client)) == {
+        "pg_dataset_dict",
+        "dataset_cells",
+    }
 
     result = _bootstrap(store)
 
-    assert "pg_model_hub_score" in result.replaced_views
+    assert set(result.replaced_views) == {"pg_model_hub_dataset", "pg_model_hub_score"}
+    assert result.warnings == ()
     assert result.state == "blocked"
     assert result.blocked == ("the mirror cannot write to pg_model_hub_row",)
-    after = consistency.table_engines(store.client, TARGETS)
+    after = consistency.table_engines(client, TARGETS)
     assert after.pop("pg_model_hub_row") == "View"
     assert set(after.values()) == {"ReplacingMergeTree"}
-    assert store.client.query("SELECT id FROM pg_model_hub_row").scalar() == "kept"
+    assert client.query("SELECT id FROM pg_model_hub_row").scalar() == "kept"
+
+    # The dictionary now reads the table the mirror fills.
+    client.insert_rows("pg_model_hub_dataset", [{"id": "d", "name": "now"}])
+    client.command("SYSTEM RELOAD DICTIONARIES")
+    assert client.query("SELECT dictGet('pg_dataset_dict', 'name', 'd')").scalar() == "now"
 
 
 # -- live PostgreSQL and mirror ----------------------------------------------
@@ -529,7 +578,7 @@ _SCORE_COLUMNS = (
     "updated_at timestamptz NOT NULL DEFAULT now()"
 )
 _EXTRA_COLUMNS = {
-    "model_hub_score": f"{_SCORE_COLUMNS}, tracer_project_id uuid, value int",
+    "model_hub_score": f"{_SCORE_COLUMNS}, tracer_project_id uuid, value jsonb",
     "tracer_eval_logger": f"{_SCORE_COLUMNS}, custom_eval_config_id uuid",
     "model_hub_dataset": "name text, column_order varchar[]",
 }
@@ -555,6 +604,114 @@ def _postgres(folder: Path) -> Iterator[str]:
     with _process(command, folder / "postgres.log"):
         _until(lambda: psycopg.connect(dsn).close() is None, "postgres")
         yield dsn
+
+
+@contextmanager
+def _mirror(
+    folder: Path, dsn: str, target_url: str, status: str
+) -> Iterator[subprocess.Popen]:
+    options = {
+        "pg-host": "127.0.0.1",
+        "pg-port": dsn.split("port=")[1].split()[0],
+        "pg-db": "postgres",
+        "pg-user": "mirror",
+        "pg-tls-mode": "disable",
+        "slot": "futureagi_pg_mirror",
+        "publication": "futureagi_publication",
+        "tables": ",".join(MIRRORED_TABLES),
+        "target-url": target_url,
+        "compat-columns": "peerdb",
+        "target-prefix": "pg_",
+        "checkpoint": str(folder / "mirror.pgcd"),
+        "metrics-bind": status,
+    }
+    command = [_binary(), "pg-mirror"]
+    for name, value in options.items():
+        command += [f"--{name}", value]
+    command += ["--allow-private-endpoints", "--auto-create-publication"]
+    client = PgMirrorHealthClient(f"http://{status}")
+    with _process(command, folder / "mirror.log") as process:
+        _until(lambda: client.check().status == "healthy", "the first copy")
+        yield process
+
+
+# dictionary -> (its PostgreSQL table, one of its attributes)
+_DICTIONARIES = {
+    "pg_dataset_dict": ("model_hub_dataset", "name"),
+    "pg_column_dict": ("model_hub_column", "data_type"),
+    "pg_prompt_version_dict": ("model_hub_promptversion", "template_version"),
+    "pg_prompt_template_dict": ("model_hub_prompttemplate", "name"),
+    "pg_prompt_label_dict": ("model_hub_promptlabel", "type"),
+    "pg_simulate_scenario_dict": ("simulate_scenarios", "scenario_type"),
+    "pg_simulate_agent_dict": ("simulate_agent_definition", "agent_name"),
+    "pg_simulate_version_dict": ("simulate_agent_version", "version_name"),
+    "pg_simulate_run_test_dict": ("simulate_run_test", "name"),
+    "pg_simulate_test_execution_dict": ("simulate_test_execution", "status"),
+}
+# view -> (its PostgreSQL table, one of its columns)
+_VIEWS = {
+    "dataset_cells": ("model_hub_cell", "value"),
+    "simulate_calls": ("simulate_call_execution", "status"),
+}
+
+
+def test_live_the_schema_files_alone_feed_every_dictionary_and_view():
+    """An install that only applies the schema files, then starts the mirror."""
+    psycopg = pytest.importorskip("psycopg")
+    with _folder() as folder, _postgres(folder) as dsn, _trajectdb(folder) as store:
+        SchemaApplier(store.schema).apply()
+        assert consistency.table_engines(store.client, TARGETS) == _all_tables()
+        columns = dict([*_DICTIONARIES.values(), *_VIEWS.values()])
+        ids = {table: str(uuid.uuid4()) for table in columns}
+        gone = str(uuid.uuid4())
+        with psycopg.connect(dsn, autocommit=True) as pg:
+            for table in MIRRORED_TABLES:
+                column = columns.get(table, "note")
+                pg.execute(
+                    f"CREATE TABLE {table} (id uuid PRIMARY KEY, {column} text, "
+                    "deleted boolean NOT NULL DEFAULT false, "
+                    "created_at timestamptz NOT NULL DEFAULT now())"
+                )
+            for table, column in columns.items():
+                pg.execute(
+                    f"INSERT INTO {table} (id, {column}) VALUES (%s, %s)",
+                    (ids[table], f"copied {table}"),
+                )
+            pg.execute(
+                "INSERT INTO model_hub_cell (id, value, deleted) VALUES (%s, 'x', true)",
+                (gone,),
+            )
+            with _mirror(folder, dsn, store.url, f"127.0.0.1:{_free_port()}"):
+
+                def read() -> dict[str, str]:
+                    store.client.command("SYSTEM RELOAD DICTIONARIES")
+                    return {
+                        name: store.client.query(
+                            f"SELECT dictGet('{name}', '{column}', {{id:String}})",
+                            {"id": ids[table]},
+                        ).scalar()
+                        for name, (table, column) in _DICTIONARIES.items()
+                    } | {
+                        name: store.client.query(f"SELECT id, {column} FROM {name}").rows
+                        for name, (table, column) in _VIEWS.items()
+                    }
+
+                def expected(prefix: str) -> dict[str, object]:
+                    return {
+                        name: f"{prefix} {table}"
+                        for name, (table, _) in _DICTIONARIES.items()
+                    } | {
+                        name: [(ids[table], f"{prefix} {table}")]
+                        for name, (table, _) in _VIEWS.items()
+                    }
+
+                assert read() == expected("copied")
+                for table, column in columns.items():
+                    pg.execute(
+                        f"UPDATE {table} SET {column} = %s WHERE id = %s",
+                        (f"changed {table}", ids[table]),
+                    )
+                _until(lambda: read() == expected("changed"), "the changes")
 
 
 @pytest.fixture(scope="module")
@@ -593,27 +750,7 @@ def mirrored() -> Iterator[SimpleNamespace]:
             mirror = PgMirrorHealthClient(f"http://{status}")
             before = _bootstrap(store, cursor=pg.cursor(), mirror=mirror)
 
-            options = {
-                "pg-host": "127.0.0.1",
-                "pg-port": dsn.split("port=")[1].split()[0],
-                "pg-db": "postgres",
-                "pg-user": "mirror",
-                "pg-tls-mode": "disable",
-                "slot": "futureagi_pg_mirror",
-                "publication": "futureagi_publication",
-                "tables": ",".join(MIRRORED_TABLES),
-                "target-url": store.url,
-                "compat-columns": "peerdb",
-                "target-prefix": "pg_",
-                "checkpoint": str(folder / "mirror.pgcd"),
-                "metrics-bind": status,
-            }
-            command = [_binary(), "pg-mirror"]
-            for name, value in options.items():
-                command += [f"--{name}", value]
-            command += ["--allow-private-endpoints", "--auto-create-publication"]
-            with _process(command, folder / "mirror.log") as process:
-                _until(lambda: mirror.check().status == "healthy", "the first copy")
+            with _mirror(folder, dsn, store.url, status) as process:
                 yield SimpleNamespace(
                     pg=pg,
                     client=store.client,
@@ -637,9 +774,10 @@ def _score(mirrored, trace: str) -> tuple | None:
 def _change(mirrored, trace: str, value: int) -> None:
     """Update a score as ``queryset.update()`` does: ``updated_at`` stays."""
     mirrored.pg.execute(
-        "UPDATE model_hub_score SET value = %s WHERE trace_id = %s", (value, trace)
+        "UPDATE model_hub_score SET value = to_jsonb(%s::int) WHERE trace_id = %s",
+        (value, trace),
     )
-    _until(lambda: _score(mirrored, trace)[2] == value, "the change")
+    _until(lambda: _score(mirrored, trace)[2] == str(value), "the change")
 
 
 def test_live_bootstrap_waits_for_the_mirror_and_then_is_ready(mirrored):

@@ -14,10 +14,7 @@ from rest_framework import serializers
 from tracer.models.eval_task import RowType
 from tracer.selectors.eval_tasks import row_resolver
 from tracer.serializers.filters import FILTER_LIST_MAX_VALUES, FilterItemField
-from tracer.services.clickhouse.query_builders.filters import ClickHouseFilterBuilder
-from tracer.services.clickhouse.query_builders.latest_filter_predicates import (
-    compile_trace_filter_plans,
-)
+from tracer.services.trajectdb.query_builders.filters import TrajectDbFilterCompiler
 
 pytestmark = pytest.mark.unit
 
@@ -43,15 +40,10 @@ def _leaf(value, *, op="not_in", types=None, column="whatfix.ent_id"):
 
 
 def _stored_task_values(item):
-    ui_filters = row_resolver._task_ui_filters(
+    [leaf] = row_resolver._task_ui_filters(
         {"filters": [item]}, row_type=RowType.TRACES
     )
-    plan = compile_trace_filter_plans(ui_filters)[0]
-    return [
-        value
-        for name, value in plan.params.items()
-        if name.startswith("latest_filter_param_")
-    ]
+    return leaf["filter_config"]["filter_value"]
 
 
 def _request_values(item):
@@ -60,7 +52,7 @@ def _request_values(item):
 
 @pytest.mark.parametrize("op", ["in", "not_in"])
 def test_stored_task_filter_binds_each_pasted_id(op):
-    assert _stored_task_values(_leaf([PASTED_IDS], op=op)) == [tuple(IDS)]
+    assert _stored_task_values(_leaf([PASTED_IDS], op=op)) == IDS
 
 
 @pytest.mark.parametrize("op", ["in", "not_in"])
@@ -70,12 +62,11 @@ def test_request_filter_validates_each_pasted_id(op):
 
 def test_list_and_task_bind_the_same_ids():
     """The Observe list (validated request) and the task agree on one shape."""
-    stored = _leaf([PASTED_IDS])
     request = FilterItemField().run_validation(_leaf([PASTED_IDS]))
-    _, list_params = ClickHouseFilterBuilder().translate([request])
+    _, list_params = TrajectDbFilterCompiler(project_id=IDS[0]).translate([request])
 
-    assert tuple(IDS) in list_params.values()
-    assert _stored_task_values(stored) == [tuple(IDS)]
+    assert any(list(value) == IDS for value in list_params.values() if value != IDS[0])
+    assert _stored_task_values(_leaf([PASTED_IDS])) == IDS
 
 
 def test_pasted_ids_keep_other_members_and_drop_empty_parts():
@@ -94,10 +85,9 @@ def test_pasted_ids_keep_other_members_and_drop_empty_parts():
 )
 def test_members_with_commas_otherwise_stay_one_exact_value(value, types):
     item = _leaf(value, types=types)
-    folded = tuple(member.lower() for member in value)
 
     assert _request_values(item) == value
-    assert _stored_task_values(item) == [folded]
+    assert _stored_task_values(item) == value
 
 
 def test_split_ids_keep_the_list_value_bound():

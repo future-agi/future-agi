@@ -17,14 +17,13 @@ const LISTS = { trace: '/tracer/trace/list_traces_of_session/',
 const METRICS = '/tracer/dashboard/metrics/';
 const VALUES = '/tracer/dashboard/filter_values/';
 const UI_READY = 60_000;
-// Same budget as POLL.CDC_VISIBLE, polled every 1-2s instead of 2-5s: the wait
-// ends within ~2s of the mirror catching up rather than up to 5s later.
-const CDC_POLL = { timeout: 180_000, intervals: [1000, 2000] };
+// Same budget as POLL.MIRROR_VISIBLE, polled every 1-2s.
+const MIRROR_POLL = { timeout: POLL.MIRROR_VISIBLE.timeout, intervals: [1000, 2000] };
 // Browser pages running the real filter UI at once. Keeping this at 2 stays
 // within the 4-browser single-Granian backend ceiling across 2 CI workers.
 const UI_PAGES = 2;
 // Bound read-only API sweeps at 4 and write/DELETE mutations at 2 so concurrent
-// Playwright workers never saturate ClickHouse's 10-slot semaphore or Granian.
+// Playwright workers never saturate the storage server's query slots or Granian.
 const READ_CONCURRENCY = 4;
 const WRITE_CONCURRENCY = 2;
 
@@ -101,7 +100,7 @@ export interface LifecycleDeps {
 
 export async function runCatalogScoreLifecycle(targetKind: TargetKind, deps: LifecycleDeps, testInfo: TestInfo) {
   const { browser, page, apiRequest, actor, probe } = deps;
-  // Approved ANNOT002 780s + a separate 180s CDC barrier for public soft deletion.
+  // Approved ANNOT002 780s + a separate 180s mirror barrier for public soft deletion.
   test.setTimeout(960_000);
   page.setDefaultTimeout(UI_READY);
   const prefix = `e2e-annot${targetKind === 'trace' ? 2 : 3}-${testInfo.workerIndex}-${Date.now().toString(36)}`;
@@ -119,7 +118,7 @@ export async function runCatalogScoreLifecycle(targetKind: TargetKind, deps: Lif
   const sourceId = isSpan ? target.spanIds[1] : target.traceId;
   const targetName = `${prefix}-annotated${isSpan ? '-child' : ''}`;
   await testInfo.attach('source-traces', { body: JSON.stringify(seeds), contentType: 'application/json' });
-  await expect.poll(() => probe.ch('SELECT id FROM traces FINAL WHERE id IN ({a:UUID}, {b:UUID}) ORDER BY toString(id)',
+  await expect.poll(() => probe.tdb('SELECT trace_id AS id FROM curated_traces FINAL WHERE trace_id IN ({a:UUID}, {b:UUID}) ORDER BY trace_id',
     { a: target.traceId, b: other.traceId }), POLL.SPAN_VISIBLE)
     .toEqual(seeds.map(s => ({ id: s.traceId })).sort((a, b) => a.id.localeCompare(b.id)));
   const projects = await probe.pg<{ id: string }>(
@@ -128,9 +127,9 @@ export async function runCatalogScoreLifecycle(targetKind: TargetKind, deps: Lif
   expect(projects).toHaveLength(1);
   const projectId = projects[0].id;
   const spanParams = { p: projectId, a: target.traceId, b: other.traceId };
-  await expect.poll(() => probe.ch('SELECT id FROM spans FINAL WHERE project_id = {p:UUID} AND trace_id IN ({a:String}, {b:String}) ORDER BY id',
+  await expect.poll(() => probe.tdb('SELECT id FROM spans FINAL WHERE project_id = {p:UUID} AND trace_id IN ({a:String}, {b:String}) ORDER BY id',
     spanParams), POLL.SPAN_VISIBLE).toEqual(seeds.flatMap(s => s.spanIds).sort().map(id => ({ id })));
-  const readSource = () => probe.ch('SELECT * FROM spans FINAL WHERE project_id = {p:UUID} AND trace_id IN ({a:String}, {b:String}) ORDER BY id', spanParams);
+  const readSource = () => probe.tdb('SELECT * FROM spans FINAL WHERE project_id = {p:UUID} AND trace_id IN ({a:String}, {b:String}) ORDER BY id', spanParams);
   const [sourceBefore, users] = await Promise.all([
     readSource(),
     probe.pg<{ id: string }>('SELECT id FROM accounts_user WHERE email = $1', [actor.email]),
@@ -202,13 +201,11 @@ export async function runCatalogScoreLifecycle(targetKind: TargetKind, deps: Lif
     organization_id, workspace_id, annotator_id, queue_item_id, score_source`;
   const readPG = () => probe.pg<Score>(`SELECT ${fields}, observation_span_id, value, value_history, deleted::integer AS deleted
     FROM model_hub_score WHERE label_id = ANY($1) ORDER BY label_id::text`, [labels.map(l => l.id)]);
-  const readCH = async () => (await probe.ch<Omit<Score, 'value' | 'value_history'> & { value: string; value_history: string }>(
-    // Existing PeerDB-created String mirrors encode absent span IDs as ''. The
-    // bootstrap Nullable(String) mirror uses NULL. Neither identifies a span.
-    `SELECT ${fields}, nullIf(observation_span_id, '') AS observation_span_id,
-       value, value_history, toUInt8(deleted) AS deleted FROM model_hub_score FINAL
-     WHERE label_id IN (${labels.map((_, i) => `{label${i}:UUID}`).join(', ')})
-       AND _peerdb_is_deleted = 0 ORDER BY toString(label_id)`,
+  const readMirror = async () => (await probe.tdb<Omit<Score, 'value' | 'value_history'> & { value: string; value_history: string }>(
+    `SELECT ${fields}, observation_span_id,
+       value, value_history, toUInt8(deleted) AS deleted FROM pg_model_hub_score FINAL
+     WHERE label_id IN (${labels.map((_, i) => `{label${i}:String}`).join(', ')})
+     ORDER BY label_id`,
     Object.fromEntries(labels.map((l, i) => [`label${i}`, l.id]))))
     .map(s => ({ ...s, value: JSON.parse(s.value), value_history: JSON.parse(s.value_history) }));
   expect(await readPG()).toEqual([]);
@@ -370,9 +367,9 @@ export async function runCatalogScoreLifecycle(targetKind: TargetKind, deps: Lif
       }
       if (!phase) initial = facts;
     });
-    await test.step(`backend check ${phase ? 4 : 2}: exact latest CDC score`, async () => {
-      await expect.poll(readCH, CDC_POLL).toEqual(facts);
-      await testInfo.attach(`score-storage-${phase}`, { body: JSON.stringify({ postgres: facts, clickhouse: await readCH() }), contentType: 'application/json' });
+    await test.step(`backend check ${phase ? 4 : 2}: exact latest mirrored score`, async () => {
+      await expect.poll(readMirror, MIRROR_POLL).toEqual(facts);
+      await testInfo.attach(`score-storage-${phase}`, { body: JSON.stringify({ postgres: facts, trajectdb: await readMirror() }), contentType: 'application/json' });
     });
 
     await test.step(`backend check ${phase ? 5 : 3}: current catalog and native filter parity`, async () => {
@@ -463,7 +460,7 @@ export async function runCatalogScoreLifecycle(targetKind: TargetKind, deps: Lif
     const deleted = await readPG();
     expect(deleted.map(s => ({ id: s.id, deleted: s.deleted })))
       .toEqual(initial.map(s => ({ id: s.id, deleted: 1 })));
-    await expect.poll(readCH, CDC_POLL).toEqual(deleted);
+    await expect.poll(readMirror, MIRROR_POLL).toEqual(deleted);
     await mapSlots(savedFilters, READ_CONCURRENCY, async ({ filter }) => {
       const result = await actor.api.post<ListPage>(listPath, { project_id: projectId, page_size: 25, cursor_mode: true,
         filters: JSON.stringify([filter]) });
@@ -473,7 +470,7 @@ export async function runCatalogScoreLifecycle(targetKind: TargetKind, deps: Lif
     // Annotation scores are derived data; source spans/traces must be untouched.
     const [sourceAfter, traceRows] = await Promise.all([
       readSource(),
-      probe.ch('SELECT id FROM traces FINAL WHERE id IN ({a:UUID}, {b:UUID}) ORDER BY toString(id)',
+      probe.tdb('SELECT trace_id AS id FROM curated_traces FINAL WHERE trace_id IN ({a:UUID}, {b:UUID}) ORDER BY trace_id',
         { a: target.traceId, b: other.traceId }),
     ]);
     expect(sourceAfter).toEqual(sourceBefore);

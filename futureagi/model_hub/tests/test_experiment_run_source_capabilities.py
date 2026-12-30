@@ -266,7 +266,7 @@ def test_serializer_choices_alone_do_not_enable_unbuilt_executors(scope, monkeyp
 
 
 def test_traces_are_unavailable_when_the_span_reader_is_missing(scope, monkeypatch):
-    from tracer.services.clickhouse.v2 import trace_run_reads
+    from tracer.services.trajectdb import trace_run_reads
 
     monkeypatch.delattr(trace_run_reads, "read_project_root_spans")
 

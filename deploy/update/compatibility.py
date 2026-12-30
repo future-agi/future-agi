@@ -243,7 +243,7 @@ def topology_profile(mode: str, profiles: Any, *, has_code_executor: bool = Fals
     """Checked-in compose layouts only; reject unknown/ambiguous profiles.
 
     Standalone redis explicitly has save/appendonly disabled (bin/start), while
-    distributed redis, Kafka, MinIO, PeerDB and shared volumes are persistent.
+    distributed redis, Kafka, MinIO, the pg-mirror checkpoint and shared volumes are persistent.
     Even nonpersistent Redis needs read/write protocol compatibility evidence.
     A different persistence configuration requires a future qualified mapping.
     """
@@ -258,20 +258,18 @@ def topology_profile(mode: str, profiles: Any, *, has_code_executor: bool = Fals
             products.append(("serving", "serving"))
         if has_code_executor or "sandbox" in selected:
             products.append(("code-executor", "code_executor"))
-        return TopologyProfile(tuple(sorted(products)), ("clickhouse", "postgres"), (
-            ("postgres_app", True), ("clickhouse", True), ("object_store", True),
+        return TopologyProfile(tuple(sorted(products)), ("postgres", "trajectdb", "trajectdb-pg-mirror"), (
+            ("postgres_app", True), ("trajectdb", True), ("pg_mirror", True), ("object_store", True),
             ("temporal", True), ("redis", False), ("shared_files", True)))
-    require(mode == "distributed" and selected <= {"workers", "observability", "peerdb", "all", "full"},
+    require(mode == "distributed" and selected <= {"workers", "observability", "all", "full"},
             ReasonCode.UNSUPPORTED_INSTALLATION)
     products = [("frontend", "frontend"), ("backend", "backend"), ("worker", "backend"),
                 ("worker-exact-aggregation", "backend"), ("worker-sql-workbench", "backend"),
                 ("agentcc-gateway", "agentcc_gateway"), ("serving", "serving"),
                 ("code-executor", "code_executor"), ("fi-collector", "fi_collector"),
                 ("fi-property-catalog-consumer", "fi_collector"),
-                ("postgres-schema-bootstrap", "backend"), ("clickhouse-native-bootstrap", "backend"),
-                ("clickhouse-cdc-bootstrap", "backend"), ("metrics-schema-bootstrap", "backend"),
-                ("peerdb-temporal-init", "backend"), ("peerdb-init", "backend"),
-                ("post-rollout-reconcile", "backend")]
+                ("postgres-schema-bootstrap", "backend"), ("trajectdb-bootstrap", "backend"),
+                ("metrics-schema-bootstrap", "backend"), ("post-rollout-reconcile", "backend")]
     if selected & {"workers", "all", "full"}:
         # Inherits queue-worker's profiles, unlike the always-on SQL and exact
         # aggregation workers, which explicitly clear profiles in Compose.
@@ -279,19 +277,14 @@ def topology_profile(mode: str, profiles: Any, *, has_code_executor: bool = Fals
         products.extend((service, "backend") for service in (
             "worker-default", "worker-tasks-s", "worker-tasks-l", "worker-tasks-xl",
             "worker-trace-ingestion", "worker-agent-compass"))
-    dependencies = ["postgres", "clickhouse", "property-catalog-clickhouse-bootstrap",
+    dependencies = ["postgres", "trajectdb", "trajectdb-pg-mirror",
                     "property-catalog-kafka-volume-init", "property-catalog-runtime-volume-init",
-                    "property-catalog-kafka", "property-catalog-topic-init", "redis", "minio", "temporal",
-                    "peerdb-catalog", "peerdb-temporal", "peerdb-minio", "peerdb-flow-api",
-                    "peerdb-flow-worker", "peerdb-flow-snapshot-worker", "peerdb-server"]
+                    "property-catalog-kafka", "property-catalog-topic-init", "redis", "minio", "temporal"]
     if selected & {"observability", "all", "full"}:
         dependencies.extend(("temporal-ui", "temporal-admin-tools"))
-    if selected & {"peerdb", "all", "full"}:
-        dependencies.append("peerdb-ui")
     return TopologyProfile(tuple(sorted(products)), tuple(sorted(dependencies)), tuple(
-        (domain, True) for domain in ("postgres_app", "clickhouse", "object_store", "temporal",
-                                    "peerdb_catalog", "peerdb_temporal", "peerdb_objects", "redis",
-                                    "kafka_catalog", "shared_files")))
+        (domain, True) for domain in ("postgres_app", "trajectdb", "pg_mirror", "object_store", "temporal",
+                                    "redis", "kafka_catalog", "shared_files")))
 
 
 def inputs_hash(manifest: Mapping[str, Any]) -> str:

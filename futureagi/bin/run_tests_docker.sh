@@ -397,7 +397,7 @@ run_all_tests() {
 
     # Wait for infrastructure services to be ready
     print_status "Starting infrastructure services..."
-    docker compose -f $COMPOSE_FILE -p $PROJECT_NAME up -d test-db test-clickhouse test-rabbitmq test-minio
+    docker compose -f $COMPOSE_FILE -p $PROJECT_NAME up -d test-db test-trajectdb test-rabbitmq test-minio
 
     # Wait for health checks with better monitoring
     print_status "Waiting for services to be healthy..."
@@ -415,15 +415,15 @@ run_all_tests() {
         sleep 2
     done
 
-    # Check ClickHouse health
-    print_status "Checking ClickHouse health..."
+    # Check TrajectDB health
+    print_status "Checking TrajectDB health..."
     for i in {1..15}; do
-        if docker compose -f $COMPOSE_FILE -p $PROJECT_NAME exec -T test-clickhouse wget --quiet --tries=1 --spider http://localhost:8123/ping >/dev/null 2>&1; then
-            print_success "ClickHouse is ready"
+        if docker compose -f $COMPOSE_FILE -p $PROJECT_NAME exec -T test-trajectdb trajectdb healthcheck --url http://127.0.0.1:4318/readyz >/dev/null 2>&1; then
+            print_success "TrajectDB is ready"
             break
         fi
         if [ $i -eq 15 ]; then
-            print_warning "ClickHouse health check timeout - continuing anyway"
+            print_warning "TrajectDB health check timeout - continuing anyway"
         fi
         sleep 2
     done
@@ -473,7 +473,7 @@ run_smoke_tests() {
     log_to_file "🔥 Running smoke tests..."
 
     # Start minimal infrastructure
-    docker compose -f $COMPOSE_FILE -p $PROJECT_NAME up -d test-db test-clickhouse
+    docker compose -f $COMPOSE_FILE -p $PROJECT_NAME up -d test-db test-trajectdb
     sleep 15
 
     # Run quick backend tests (parallel execution via pytest.ini configuration)
@@ -507,7 +507,7 @@ run_service_tests() {
         "backend"|"django")
             print_status "Running Django backend tests only..."
             log_to_file "Running Django backend tests only..."
-            docker compose -f $COMPOSE_FILE -p $PROJECT_NAME up -d test-db test-clickhouse test-rabbitmq test-minio
+            docker compose -f $COMPOSE_FILE -p $PROJECT_NAME up -d test-db test-trajectdb test-rabbitmq test-minio
             sleep 20
             run_test_suite "test-backend" "Django Backend Tests"
             ;;
@@ -519,14 +519,14 @@ run_service_tests() {
         "agentic"|"agentic-eval")
             print_status "Running agentic eval tests only..."
             log_to_file "Running agentic eval tests only..."
-            docker-compose -f $COMPOSE_FILE -p $PROJECT_NAME up -d test-clickhouse
+            docker-compose -f $COMPOSE_FILE -p $PROJECT_NAME up -d test-trajectdb
             sleep 15
             run_test_suite "test-agentic-eval" "Agentic Eval Tests"
             ;;
         "integration"|"e2e")
             print_status "Running integration tests only..."
             log_to_file "Running integration tests only..."
-            docker compose -f $COMPOSE_FILE -p $PROJECT_NAME up -d test-db test-clickhouse test-rabbitmq test-minio
+            docker compose -f $COMPOSE_FILE -p $PROJECT_NAME up -d test-db test-trajectdb test-rabbitmq test-minio
             sleep 30
             run_test_suite "test-e2e" "End-to-End Integration Tests"
             ;;

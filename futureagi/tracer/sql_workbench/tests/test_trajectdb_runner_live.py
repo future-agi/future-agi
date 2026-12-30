@@ -1,7 +1,7 @@
-"""Opt-in TrajectDB v1.14.2 wire-contract tests.
+"""TrajectDB v1.14.2 wire-contract tests.
 
-Set ``SQL_WORKBENCH_LIVE_URL`` to a disposable TrajectDB listener to run this
-module. The tests intentionally use the shared HTTP client, since that is the
+They start a throwaway server, or use the disposable listener named by
+``SQL_WORKBENCH_LIVE_URL``. The tests intentionally use the shared HTTP client, since that is the
 same JSONCompact and ``/api/v1/query`` contract used by the workbench runner.
 """
 
@@ -12,18 +12,24 @@ import os
 import pytest
 
 from tracer.services.trajectdb import TrajectDbClient, TrajectDbError
+from tracer.services.trajectdb.query_builders.tests.live_server import trajectdb
 
 
 LIVE_URL = os.environ.get("SQL_WORKBENCH_LIVE_URL")
-pytestmark = pytest.mark.skipif(
-    not LIVE_URL,
-    reason="set SQL_WORKBENCH_LIVE_URL to run against TrajectDB v1.14.2",
-)
+
+
+@pytest.fixture(scope="module")
+def url():
+    if LIVE_URL:
+        yield LIVE_URL
+        return
+    with trajectdb("sql-wire") as server:
+        yield server._base_url
 
 
 @pytest.fixture
-def client():
-    instance = TrajectDbClient(LIVE_URL, read_only=True, timeout_seconds=5)
+def client(url):
+    instance = TrajectDbClient(url, read_only=True, timeout_seconds=5)
     try:
         yield instance
     finally:

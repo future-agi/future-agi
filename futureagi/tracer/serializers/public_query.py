@@ -316,8 +316,7 @@ class _TagListField(serializers.Field):
 
 
 MAX_METRICS_ENVIRONMENTS = 20
-# An environment value is capped at this many characters at ingest
-# (tracer.services.clickhouse.v2.adapter.MAX_DIMENSION_LEN).
+# The longest environment name a request may ask for.
 MAX_ENVIRONMENT_CHARS = 256
 
 
@@ -1008,8 +1007,8 @@ class PublicTraceBulkDeleteResponseSerializer(serializers.Serializer):
         child=serializers.CharField(),
         required=False,
         help_text=(
-            "Only on a 207: ids whose ClickHouse tombstones could not be "
-            "written; retry with just these ids. Ids in `deleted` are done."
+            "Only on a 207: ids whose deletion could not be stored; "
+            "retry with just these ids. Ids in `deleted` are done."
         ),
     )
 
@@ -1081,7 +1080,7 @@ class PublicTraceTagsResponseSerializer(serializers.Serializer):
         child=serializers.CharField(),
         required=False,
         help_text=(
-            "Only on a 207: ids whose ClickHouse tag write could not be done; "
+            "Only on a 207: ids whose tags could not be stored; "
             "retry with just these ids."
         ),
     )
@@ -1191,7 +1190,7 @@ class PublicSessionDeleteResponseSerializer(serializers.Serializer):
     failed = serializers.ListField(
         child=serializers.CharField(),
         help_text=(
-            "Trace ids whose ClickHouse tombstones could not be written; "
+            "Trace ids whose deletion could not be stored; "
             "they are still live. Retry the call to delete them."
         ),
     )

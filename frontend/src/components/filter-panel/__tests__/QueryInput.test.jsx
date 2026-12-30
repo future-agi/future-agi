@@ -147,7 +147,7 @@ describe("QueryInput explicit values", () => {
     ]);
   });
 
-  it("preserves the selected ClickHouse storage family", async () => {
+  it("preserves the value type of the selected suggestion", async () => {
     const field = {
       value: "custom_value",
       label: "Custom value",

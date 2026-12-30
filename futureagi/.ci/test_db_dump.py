@@ -634,7 +634,7 @@ class SetupTest(Workspace):
 
     def test_named_services_alone_are_pulled_and_started(self):
         # The plan job's migrate: no prefetch, and no MinIO from GHCR.
-        named = "test-db test-redis test-clickhouse"
+        named = "test-db test-redis test-trajectdb"
         for services, tail in ((named, " " + named), ("", "")):
             with self.subTest(services=services):
                 self.run_setup("baseline", status=0)  # writes the fake tools
@@ -1408,10 +1408,9 @@ class BackendWorkflowTest(unittest.TestCase):
         for line in (
             "LITELLM_MODE: PRODUCTION",
             'LITELLM_LOCAL_MODEL_COST_MAP: "True"',
-            "CH25_DATABASE: test_tfc",
-            "CH_DATABASE: test_tfc",
+            "TRAJECTDB_URL: http://127.0.0.1:14318",
+            "TRAJECTDB_DATABASE: default",
             'PYTHONHASHSEED: "0"',
-            'FI_CH25_SCHEMA_APPLY_STRICT: "1"',
         ):
             self.assertIn(line, env)
         for job in (self.shard, control_job):

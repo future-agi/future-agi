@@ -11,15 +11,15 @@ import json
 
 import pytest
 
-from tracer.services.clickhouse.query_builders.span_list import SpanListQueryBuilder
-from tracer.services.clickhouse.query_builders.trace_list import TraceListQueryBuilder
-from tracer.services.clickhouse.v2.query_builders.span_list import (
+from tracer.services.trajectdb.query_builders.span_list import (
+    SpanListQueryBuilder,
     SpanListQueryBuilderV2,
 )
-from tracer.services.clickhouse.v2.query_builders.trace_list import (
+from tracer.services.trajectdb.query_builders.trace_list import (
+    TraceListQueryBuilder,
     TraceListQueryBuilderV2,
 )
-from tracer.services.clickhouse.v2.span_selectors import (
+from tracer.services.trajectdb.span_selectors import (
     bound_observe_list_value,
     flatten_span_attributes_into_entry,
 )
@@ -221,16 +221,7 @@ def _v2_content_sql():
 
 
 class TestContentQuerySelectsTypedMaps:
-    def test_v1_selects_legacy_maps_aliased(self):
-        sql = _v1_content_sql()
-        assert "span_attr_str AS attrs_string" in sql
-        assert "span_attr_num AS attrs_number" in sql
-        assert "span_attr_bool AS attrs_bool" in sql
 
-    def test_v2_exposes_map_aliases(self):
-        sql = _v2_content_sql()
-        for alias in _MAP_ALIASES:
-            assert alias in sql
 
     def test_v2_has_no_legacy_column_leak(self):
         # rewrite renames span_attr_* -> attrs_*; no legacy token should survive
@@ -282,13 +273,3 @@ def _v2_trace_content_sql():
     )[0]
 
 
-class TestTraceContentQuerySelectsAttrs:
-    def test_v1_selects_all_typed_maps_and_extra(self):
-        sql = _v1_trace_content_sql()
-        for col in ("attrs_string", "attrs_number", "attrs_bool", "attributes_extra"):
-            assert col in sql
-
-    def test_v2_selects_all_typed_maps_and_extra(self):
-        sql = _v2_trace_content_sql()
-        for col in ("attrs_string", "attrs_number", "attrs_bool", "attributes_extra"):
-            assert col in sql

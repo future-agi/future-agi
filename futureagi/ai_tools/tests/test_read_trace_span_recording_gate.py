@@ -50,7 +50,7 @@ def linked_span(tool_context, monkeypatch):
             def get(self, span_id, project_ids=None):
                 return span
 
-        monkeypatch.setattr("tracer.services.clickhouse.v2.get_reader", Reader)
+        monkeypatch.setattr("tracer.services.trajectdb.span_reader.get_reader", Reader)
         monkeypatch.setattr(
             simulation_recordings,
             "evidence_execute",

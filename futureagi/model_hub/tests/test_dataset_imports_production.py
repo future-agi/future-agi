@@ -225,7 +225,7 @@ def test_trace_rows_attaches_trace_id_and_session_id():
             "tracer.views.dataset._root_span_ids_for_trace_ids",
             return_value=["span-1"],
         ),
-        patch("tracer.services.clickhouse.v2.get_reader", return_value=ctx),
+        patch("tracer.services.trajectdb.span_reader.get_reader", return_value=ctx),
         patch(
             "tracer.utils.media_offload.resolve_media",
             side_effect=lambda span, _pk: span,

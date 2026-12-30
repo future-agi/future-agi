@@ -57,10 +57,10 @@ async function checkSource(probe: StateProbe, actor: TestActor, projectName: str
     [projectId]);
   expect(projects).toStrictEqual([{ id: projectId, name: projectName,
     organization_id: actor.organizationId, workspace_id: actor.workspaceId, source: 'simulator' }]);
-  await expect.poll(async () => probe.ch<{ id: string; project_id: string; org_id: string }>(
+  await expect.poll(async () => probe.tdb<{ id: string; project_id: string; org_id: string }>(
     `SELECT id,project_id,org_id FROM spans FINAL
      WHERE trace_id={t:String} AND observation_type='conversation'
-       AND parent_span_id='' AND is_deleted=0 ORDER BY id`,
+       AND ifNull(parent_span_id,'')='' AND is_deleted=0 ORDER BY id`,
     { t: seeded.traceId }), POLL.SPAN_VISIBLE).toStrictEqual([
       { id: seeded.spanIds[0], project_id: projectId, org_id: actor.organizationId },
     ]);
@@ -114,7 +114,7 @@ test('OBS-E2E-012: an unreachable recording shows an error, not an endless loade
       'open Voice Observe and the exact seeded call detail drawer',
       'see "Recording unavailable", with no loader, retry or exposed recording URL'],
     backendChecks: ['the project is source=simulator in the actor organization and workspace',
-      'the exact seeded conversation root is live in ClickHouse under that project and organization',
+      'the exact seeded conversation root is live in TrajectDB under that project and organization',
       'the browser voice list and detail select only the seeded call and retain its four recording URLs'],
   }),
 }, async ({ page, actor, probe }, testInfo) => {
@@ -167,7 +167,7 @@ test('OBS-E2E-013: a voice call with no recording says so', {
       'open the exact seeded call detail drawer',
       'see "No recording for this call" without a loader or recording error'],
     backendChecks: ['the project is source=simulator in the actor organization and workspace',
-      'the exact seeded conversation root is live in ClickHouse under that project and organization',
+      'the exact seeded conversation root is live in TrajectDB under that project and organization',
       'the browser voice list and detail select only the seeded call, with recording_available false and no recording URLs'],
   }),
 }, async ({ page, actor, probe }, testInfo) => {

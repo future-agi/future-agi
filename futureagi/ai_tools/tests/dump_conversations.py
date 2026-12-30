@@ -17,22 +17,25 @@ analyses = TraceErrorAnalysis.objects.filter(
     project_id=project_id, agent_version="falcon-skill-1.0"
 ).order_by("analysis_date")
 
-# Get CH logs using raw clickhouse-driver
+# Get the conversation logs from TrajectDB
 ch_logs = {}
 try:
-    from clickhouse_driver import Client as CHDriver
+    from tracer.services.trajectdb import TrajectDbQueryService
 
-    client = CHDriver(host="clickhouse", port=9000)
-    rows = client.execute(
-        "SELECT toString(trace_id), toString(conversation_id), model, "
-        "input_tokens, output_tokens, tool_calls, response, "
-        "errors_found, overall_score, recommended_priority "
-        "FROM falcon_analysis_log "
-        "WHERE toString(project_id) = %(pid)s "
-        "ORDER BY started_at",
-        {"pid": project_id},
+    rows = (
+        TrajectDbQueryService()
+        .execute(
+            "SELECT toString(trace_id), toString(conversation_id), model, "
+            "input_tokens, output_tokens, tool_calls, response, "
+            "errors_found, overall_score, recommended_priority "
+            "FROM falcon_analysis_log "
+            "WHERE toString(project_id) = %(pid)s "
+            "ORDER BY started_at",
+            {"pid": project_id},
+        )
+        .rows
     )
-    print(f"CH rows: {len(rows)}")
+    print(f"Log rows: {len(rows)}")
     for row in rows:
         tid = str(row[0]).strip()
         ch_logs[tid] = {
@@ -49,11 +52,11 @@ try:
 except Exception as e:
     import traceback
 
-    print(f"CH error: {e}")
+    print(f"TrajectDB error: {e}")
     traceback.print_exc()
 
 print(f"Total analyses: {analyses.count()}")
-print(f"CH logs matched: {len(ch_logs)}")
+print(f"Logs matched: {len(ch_logs)}")
 print()
 
 for i, a in enumerate(analyses, 1):

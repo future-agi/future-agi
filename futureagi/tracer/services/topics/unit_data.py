@@ -99,13 +99,13 @@ def _batches(ids):
 
 
 def _deadline():
-    from tracer.services.clickhouse.read_budget import ReadDeadline
+    from tracer.services.read_deadlines import ReadDeadline
 
     return ReadDeadline.start(DEADLINE_MS)
 
 
 def _expired(deadline) -> bool:
-    from tracer.services.clickhouse.read_budget import ReadDeadlineExceeded
+    from tracer.services.read_deadlines import ReadDeadlineExceeded
 
     try:
         deadline.remaining_ms()
@@ -121,7 +121,7 @@ def _canonical(value) -> str:
 
 
 def _as_utc(value: datetime) -> datetime:
-    """ClickHouse hands span times back naive (UTC); windows are aware."""
+    """A time without a zone is UTC; windows are aware."""
     return value.replace(tzinfo=UTC) if value.tzinfo is None else value
 
 
@@ -141,11 +141,11 @@ def _roots(
     project_id: str, unit: str, ids: list[str], window, lost: set[str] | None = None
 ) -> dict[str, list]:
     """{unit id: root spans, oldest first} for one batch of ids, without those
-    of a trace or session deleted in Postgres, which ClickHouse can hold for
+    of a trace or session deleted in Postgres, which TrajectDB can hold for
     a while longer; the units they were of are added to ``lost``. Raises
     ``AnalysisSourceExpired`` when it can't tell."""
     from tracer.services.analysis_retention import retained_spans
-    from tracer.services.clickhouse.v2 import get_reader
+    from tracer.services.trajectdb.span_reader import get_reader
 
     with get_reader() as reader:
         if unit == TRACES:
@@ -451,7 +451,7 @@ def capped(dims: dict, annotations: dict, attrs: dict) -> dict:
 
 def _version_attrs(project_id, roots, window, deadline):
     # Only follow trace ids returned by the scoped reader. Preserve the exact
-    # ClickHouse trace id spelling, including compact UUIDs.
+    # stored trace id spelling, including compact UUIDs.
     ids = {
         str(span.trace_id)
         for members in roots.values()
@@ -545,8 +545,7 @@ def attrs_for_units(
 
 
 def _iso(value: datetime | None) -> str | None:
-    """An ISO time with its zone: ClickHouse gives UTC times without one, and
-    the drain compares these with the clock."""
+    """An ISO time with its zone: the drain compares these with the clock."""
     if not isinstance(value, datetime):
         return None
     return (value if value.tzinfo else value.replace(tzinfo=UTC)).isoformat()
@@ -560,7 +559,7 @@ def usage_for_units(
     usage on its own span as often as on the root. ``since``: when the first of
     the units started, so that no older day is read. One statement a batch; a
     batch that can't be read leaves its units out, never at zero."""
-    from tracer.services.clickhouse.v2 import get_reader
+    from tracer.services.trajectdb.span_reader import get_reader
 
     deadline = deadline or _deadline()
     found: dict[str, Any] = {}
@@ -594,10 +593,10 @@ def _usage_by_trace(
     project_id: str, roots: dict[str, list], *, since=None, deadline=None
 ) -> dict[str, Any]:
     """{session id: ``SpanUsage``} added up over the traces of ``roots``: a
-    session that lost a trace is read by those it has left, for ClickHouse can
+    session that lost a trace is read by those it has left, for TrajectDB can
     still hold the lost one's spans. One with a trace that can't be read is
     left out."""
-    from tracer.services.clickhouse.v2.span_reader import SpanUsage
+    from tracer.services.trajectdb.span_reader import SpanUsage
 
     left = {
         unit_id: list(dict.fromkeys(_canonical(span.trace_id) for span in spans))
@@ -712,67 +711,46 @@ def _is_uuid(value) -> bool:
 def _eval_rows(
     trace_ids: list[str], config_ids: list[str], window, deadline
 ) -> list[dict]:
-    """The latest completed result per trace and eval config (columns as in
-    the eval logger table: trace_id, custom_eval_config_id, output_bool,
-    output_float, output_str, created_at).
+    """The latest completed result per trace and eval config: ``trace_id``,
+    ``config_id``, ``passed``, ``score`` and ``label``, each the newest that is
+    not null. A result scored again gives its new value, and a deleted one gives
+    none. Trace ids that are not UUIDs are left out: the table can't hold them."""
+    from tracer.services.trajectdb.query_builders.why_events import eval_rows_sql
+    from tracer.services.trajectdb.query_service import TrajectDbQueryService
+    from tracer.services.trajectdb.span_reader import to_ns
 
-    Each result is read by its newest stored version, without ``FINAL``: the
-    ids and the window prune first, then ``LIMIT 1 BY id``, and only that
-    version is asked whether it is live and completed. A result scored again
-    gives its new value, and a deleted one gives none. Trace ids that are not
-    UUIDs are left out: the table can't hold them."""
-    from tracer.services.clickhouse.eval_logger_table import (
-        eval_completed_predicate,
-        eval_logger_source,
-        eval_logger_version_column,
-    )
-    from tracer.services.clickhouse.query_builders.base import _unix_microseconds
-    from tracer.services.clickhouse.v2.query_service import V2AnalyticsQueryService
-
-    traces = tuple(trace_id for trace_id in trace_ids if _is_uuid(trace_id))
+    traces = [trace_id for trace_id in trace_ids if _is_uuid(trace_id)]
     if not traces:
         return []
-    table, live = eval_logger_source(include_cdc_tombstone_guard=True)
-    version = eval_logger_version_column(table)
-    params: dict = {"tu_ids": traces, "tu_configs": tuple(config_ids)}
-    # Compared as UUIDs, so the table's sort key finds the rows.
-    bounds = [
-        "trace_id IN %(tu_ids)s",
-        "custom_eval_config_id IN %(tu_configs)s",
-    ]
+    params: dict = {"trace_ids": traces, "config_ids": [str(i) for i in config_ids]}
+    made = ""
     if window:
-        # As instants: one eval table keeps this column in UTC, the other in
-        # the server's own zone.
-        params["tu_start_us"] = _unix_microseconds(window[0])
-        params["tu_end_us"] = _unix_microseconds(window[1])
-        bounds += [
-            "created_at >= fromUnixTimestamp64Micro(%(tu_start_us)s, 'UTC')",
-            "created_at < fromUnixTimestamp64Micro(%(tu_end_us)s, 'UTC')",
-        ]
-    where = " AND ".join(bounds)
-    sql = f"""
-        SELECT toString(trace_id) AS trace_id,
-            toString(custom_eval_config_id) AS config_id,
-            argMax(output_bool, created_at) AS passed,
-            argMax(output_float, created_at) AS score,
-            argMax(output_str, created_at) AS label
-        FROM (
-            SELECT id, trace_id, custom_eval_config_id, created_at,
-                output_bool, output_float, output_str, ({live}) AS row_live,
-                ({eval_completed_predicate(table)}) AS row_completed
-            FROM {table}
-            PREWHERE {where}
-            ORDER BY {version} DESC
-            LIMIT 1 BY id
-        )
-        WHERE row_live AND row_completed
-        GROUP BY trace_id, custom_eval_config_id
-    """  # noqa: S608 - fragments built in code; values are bound
-    result = V2AnalyticsQueryService().execute_ch_query(
-        sql, params, server_execution_cap_ms=deadline.remaining_ms(), settings={}
+        params["start_ns"], params["end_ns"] = map(to_ns, window)
+        made = "AND created_ns >= {start_ns:Int64} AND created_ns < {end_ns:Int64}"
+    results = eval_rows_sql(
+        "trace_id IN {trace_ids:Array(String)} "
+        "AND custom_eval_config_id IN {config_ids:Array(String)}"
     )
-    rows: Any = getattr(result, "data", result)
-    return list(rows or [])
+    rows = (
+        TrajectDbQueryService()
+        .execute(
+            "SELECT eval_trace, config_id, output_bool, output_float, output_str "  # noqa: S608
+            f"FROM {results} AS results WHERE row_completed {made} "
+            "ORDER BY created_ns, log_id",
+            params,
+            deadline=deadline,
+        )
+        .rows
+    )
+    latest: dict[tuple[str, str], dict] = {}
+    for trace_id, config_id, passed, score, label in rows:
+        kept = latest.setdefault(
+            (str(trace_id), str(config_id)),
+            {"trace_id": str(trace_id), "config_id": str(config_id)},
+        )
+        found = {"passed": passed, "score": score, "label": label}
+        kept.update({key: value for key, value in found.items() if value is not None})
+    return list(latest.values())
 
 
 def _eval_value(row: dict) -> dict:

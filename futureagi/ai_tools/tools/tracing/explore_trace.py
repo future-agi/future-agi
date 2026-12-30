@@ -38,17 +38,13 @@ class _SpanGateRow(NamedTuple):
 
 
 def _span_attributes(span: Any) -> dict[str, Any]:
-    from tracer.services.clickhouse.v2.span_reader import merge_span_attributes
+    from tracer.services.trajectdb.span_reader import merge_span_attributes
 
-    span_input = getattr(span, "input", None)
-    span_output = getattr(span, "output", None)
     attributes = merge_span_attributes(
         getattr(span, "attrs_string", None),
         getattr(span, "attrs_number", None),
         getattr(span, "attrs_bool", None),
         getattr(span, "attributes_extra", None),
-        span_input=span_input if isinstance(span_input, str) else None,
-        span_output=span_output if isinstance(span_output, str) else None,
     )
     if not attributes:
         fallback = getattr(span, "span_attributes", None)
@@ -66,7 +62,7 @@ def _spans_content_as_served(
         TRACE_SPAN_EVIDENCE_WALL_MS,
     )
     from tracer.services import simulation_recordings as recordings
-    from tracer.services.clickhouse.read_budget import ReadDeadline
+    from tracer.services.read_deadlines import ReadDeadline
 
     trace_key = recordings.trace_evidence_key(trace.project_id, trace.id)
     span_rows: list[_SpanGateRow] = []
@@ -149,11 +145,11 @@ class ExploreTraceTool(BaseTool):
     def execute(self, params: ExploreTraceInput, context: ToolContext) -> ToolResult:
         from tracer.models.trace import Trace
         from tracer.services import simulation_recordings as recordings
-        from tracer.services.clickhouse.v2 import get_reader
+        from tracer.services.trajectdb.span_reader import get_reader
 
         # Verify trace access. Check PG Trace first for legacy traces; for
-        # collector traces (stored only in ClickHouse), resolve the authorized
-        # project from ClickHouse within the caller's project scope.
+        # collector traces (stored only in TrajectDB), resolve the authorized
+        # project from TrajectDB within the caller's project scope.
         try:
             trace: Any = Trace.objects.select_related("project").get(
                 project_scope_q(context), id=params.trace_id
@@ -170,31 +166,11 @@ class ExploreTraceTool(BaseTool):
                 id=params.trace_id, project_id=project_id, metadata=None
             )
 
-        # Load all spans from CH 25.3 scoped to the verified project: the
-        # same trace id can exist in another project or organization.
+        # Load all spans scoped to the verified project: the same trace id can
+        # exist in another project or organization.
         with get_reader() as reader:
             spans = reader.list_by_trace(
                 str(params.trace_id), project_id=str(project_id)
-            )
-
-        # Every span's input and output goes to an LLM and back to the agent
-        # as the trace's content: a side whose full content could not be read
-        # (only its stored preview is there) refuses the whole tool call,
-        # never reaching the summary as if it were the span's text.
-        from tracer.services.clickhouse.v2.trajectory_hydration import (
-            TrajectoryContentUnavailable,
-            require_full_content,
-        )
-
-        try:
-            require_full_content(spans, consumer="falcon_explore_trace_legacy")
-        except TrajectoryContentUnavailable as exc:
-            return ToolResult.error(
-                f"The full content of {len(exc.span_ids)} span(s) in trace "
-                f"`{params.trace_id}` is unavailable (their stored trajectory "
-                "content could not be read). Do not quote or infer their input "
-                "or output.",
-                error_code="CONTENT_UNAVAILABLE",
             )
 
         if not spans:

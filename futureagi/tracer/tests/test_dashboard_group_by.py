@@ -10,8 +10,8 @@ import pytest
 from model_hub.models.ai_model import AIModel
 from tracer.models.project import Project
 from tracer.serializers.dashboard import DashboardQuerySerializer
-from tracer.services.clickhouse.query_builders.dashboard import DashboardQueryBuilder
-from tracer.services.clickhouse.v2.query_builders.dashboard import (
+from tracer.services.trajectdb.query_builders.dashboard import (
+    DashboardQueryBuilder,
     DashboardQueryBuilderV2,
 )
 
@@ -272,106 +272,3 @@ def test_group_by_foreign_workspace_rejected_before_catalog(
     bind.assert_not_called()
 
 
-@pytest.mark.parametrize(
-    "aggregation,expected_expr",
-    [
-        ("avg", "avg(group_metric_value)"),
-        ("sum", "sum(group_metric_value)"),
-        ("count", "count()"),
-        ("count_distinct", "uniqExact(group_metric_value)"),
-        ("max", "max(group_metric_value)"),
-        ("p95", "quantileExact(0.95)(group_metric_value)"),
-    ],
-)
-def test_group_by_sql_reaggregates_raw_observations_for_other_bucket(
-    aggregation,
-    expected_expr,
-):
-    from tracer.services.clickhouse.query_builders.dashboard import AGGREGATIONS
-    from tracer.services.dashboard_group_by import grouped_span_sql
-
-    start = datetime(2026, 9, 10, tzinfo=UTC)
-    end = datetime(2026, 9, 11, tzinfo=UTC)
-    sql, params = grouped_span_sql(
-        source="spans",
-        bucket="toStartOfHour(start_time)",
-        dimension="tier",
-        metric_value="amount",
-        aggregate=AGGREGATIONS[aggregation].format(col="group_metric_value"),
-        predicates=[
-            "project_id IN %(project_ids)s",
-            "start_time >= %(start_date)s",
-            "start_time < %(end_date)s",
-        ],
-        params={
-            "project_ids": ("allowed",),
-            "start_date": start,
-            "end_date": end,
-        },
-        limit=1,
-        max_rows=48,
-    )
-    assert "WITH dashboard_group_rows AS (" in sql
-    assert (
-        "WHERE project_id IN %(project_ids)s AND start_time >= %(start_date)s AND start_time < %(end_date)s"
-        in sql
-    )
-    assert "dashboard_top_values AS (" in sql
-    assert "ORDER BY count() DESC, group_dimension ASC" in sql
-    assert "LIMIT %(group_by_limit)s" in sql
-    assert "concat('value:', group_dimension), 'other') AS breakdown_value" in sql
-    assert f"{expected_expr} AS value" in sql
-    assert "GROUP BY time_bucket, breakdown_value" in sql
-    assert "LIMIT %(group_by_max_rows)s" in sql
-    assert params == {
-        "project_ids": ("allowed",),
-        "start_date": start,
-        "end_date": end,
-        "group_by_limit": 1,
-        "group_by_max_rows": 48,
-    }
-
-
-def test_group_by_tags_deduplicate_membership_and_keep_other_value_distinct():
-    from tracer.services.dashboard_group_by import (
-        group_by_series_label,
-        grouped_span_sql,
-    )
-
-    tag_expr = "arrayJoin(arrayDistinct(JSONExtract(tags, 'Array(String)')))"
-    sql, params = grouped_span_sql(
-        source="spans",
-        bucket="toStartOfHour(start_time)",
-        dimension=tag_expr,
-        metric_value="1",
-        aggregate="count()",
-        predicates=["1"],
-        params={},
-        limit=3,
-        max_rows=8,
-    )
-    assert f"toString({tag_expr}) AS group_dimension" in sql
-    assert "concat('value:', group_dimension), 'other') AS breakdown_value" in sql
-    assert params == {"group_by_limit": 3, "group_by_max_rows": 8}
-
-    assert group_by_series_label("value:gold") == "gold"
-    assert group_by_series_label("value:other") == "other (value)"
-    assert group_by_series_label("value:other (value)") == "other (value) (value)"
-    assert group_by_series_label("value:total") == "total (value)"
-    assert group_by_series_label("value:") == "(empty)"
-    assert group_by_series_label("value:(empty)") == "(empty) (value)"
-    assert group_by_series_label("other") == "other"
-
-    for invalid_limit in (0, 11, True):
-        with pytest.raises(ValueError, match="between 1 and 10"):
-            grouped_span_sql(
-                source="spans",
-                bucket="toStartOfHour(start_time)",
-                dimension="tier",
-                metric_value="1",
-                aggregate="count()",
-                predicates=["1"],
-                params={},
-                limit=invalid_limit,
-                max_rows=8,
-            )

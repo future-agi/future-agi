@@ -20,10 +20,10 @@ from tracer.models.observation_span import (
 from tracer.models.trace import Trace
 from tracer.models.trace_session import TraceSession
 from tracer.services.eval_tasks.run_entry import run_entry
-from tracer.tests._ch_seed import (
-    seed_ch_span,
-    seed_ch_trace,
-    seed_ch_trace_sessions,
+from tracer.tests._tdb_seed import (
+    seed_span,
+    seed_trace,
+    seed_trace_sessions,
 )
 
 
@@ -51,7 +51,7 @@ def _ch_only_span(project, trace, *, observation_type="llm", parent_span_id=""):
         output={"choices": [{"message": {"content": "yo"}}]},
         status="OK",
     )
-    seed_ch_span(span)  # CH only — NOT ObservationSpan.objects.create
+    seed_span(span)  # CH only — NOT ObservationSpan.objects.create
     return span
 
 
@@ -115,7 +115,7 @@ class TestRunEntryChInput:
             input={"q": "hello"},
             output={"a": "world"},
         )
-        seed_ch_trace(trace)
+        seed_trace(trace)
         root = _ch_only_span(project, trace, parent_span_id="")  # root span in CH
         entry = _make_entry(
             target_type=EvalTargetType.TRACE,
@@ -133,7 +133,7 @@ class TestRunEntryChInput:
         self, observe_project, eval_template, stub_run_eval, stub_cost_log
     ):
         session = TraceSession.objects.create(project=observe_project, name="sess")
-        seed_ch_trace_sessions([session])
+        seed_trace_sessions([session])
         # Session-valid mapping ("name" is a session field; "input" is not).
         config = CustomEvalConfig.objects.create(
             name="sess-eval",

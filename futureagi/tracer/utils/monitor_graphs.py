@@ -16,14 +16,10 @@ from tracer.models.monitor import (
     ThresholdCalculationMethodChoices,
     UserAlertMonitor,
 )
-from tracer.services.clickhouse.query_service import AnalyticsQueryService
-from tracer.services.clickhouse.read_budget import (
-    ReadDeadline,
-    ReadDeadlineExceeded,
-    is_read_budget_error,
-)
+from tracer.services.read_deadlines import ReadDeadline, ReadDeadlineExceeded
+from tracer.services.trajectdb.errors import is_read_budget_error
+from tracer.services.trajectdb.query_builders.dashboard_view_helpers import read_rows
 from tracer.utils.monitor import (
-    MONITOR_CH_SETTINGS,
     build_monitor_ch_builder,
     get_baseline_bucket_seconds,
     get_evaluation_window_seconds,
@@ -118,7 +114,7 @@ def _build_monitor_graph_ch_builder(monitor, deadline: ReadDeadline):
 
 
 def _format_ch_time_series(data: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Format ClickHouse time-series rows to the expected output format."""
+    """Format time-series rows to the expected output format."""
     result = []
     for row in data:
         ts = row.get("timestamp")
@@ -255,7 +251,7 @@ def _get_graph_bucket_seconds(
     end: dt_datetime,
     requested_bucket_seconds: int | None = None,
 ) -> int:
-    """Choose the ClickHouse query bucket size without altering the monitor's
+    """Choose the bucket size of the read without altering the monitor's
     evaluation frequency.
 
     Additive metrics (counts, token and cost sums) always query at the base
@@ -284,7 +280,7 @@ def get_graph_data(
     bucket_seconds: int | None = None,
     deadline: ReadDeadline | None = None,
 ) -> list[dict[str, Any]] | dict[str, Any]:
-    """Time-series graph data for a monitor, from ClickHouse."""
+    """Time-series graph data for a monitor."""
     deadline = deadline or start_monitor_graph_deadline()
     try:
         deadline.remaining_ms(floor_ms=1)
@@ -323,7 +319,7 @@ def get_static_metric_graph_data(
     bucket_seconds: int | None = None,
     deadline: ReadDeadline | None = None,
 ) -> list[dict[str, Any]]:
-    """Bucketed time-series for a static-threshold monitor. Raises on CH errors."""
+    """Bucketed time-series for a static-threshold monitor. Raises on read errors."""
     deadline = deadline or start_monitor_graph_deadline()
     effective_end = time_window_end or timezone.now()
     effective_start = time_window_start or (effective_end - timedelta(days=7))
@@ -341,7 +337,6 @@ def get_static_metric_graph_data(
         effective_end,
         requested_bucket_seconds=bucket_seconds,
     )
-    analytics = AnalyticsQueryService()
 
     try:
         builder = _build_monitor_graph_ch_builder(monitor, deadline)
@@ -351,20 +346,16 @@ def get_static_metric_graph_data(
             effective_end,
             frequency_seconds,
         )
-        result = analytics.execute_ch_query(
+        rows = read_rows(
             query,
             params,
             timeout_ms=deadline.remaining_ms(
                 MONITOR_GRAPH_CH_TIMEOUT_CAP_MS, floor_ms=1
             ),
-            # A result that arrives after the request wall is refused below, so
-            # the server stops reading there.
-            server_execution_cap_ms=deadline.remaining_ms(floor_ms=1),
-            settings=MONITOR_CH_SETTINGS,
         )
         if hasattr(builder, "validate_result"):
             builder.validate_result()
-        graph_data = _format_ch_time_series(result.data)
+        graph_data = _format_ch_time_series(rows)
         if display_seconds > frequency_seconds and graph_data:
             kept_indices = _peak_per_display_bucket(
                 graph_data, display_seconds, monitor.threshold_operator
@@ -385,7 +376,7 @@ def get_static_metric_graph_data(
     except Exception as exc:
         if is_read_budget_error(exc):
             raise MonitorGraphUnavailable(
-                "Monitor graph ClickHouse read exceeded its request budget"
+                "Monitor graph read exceeded its request budget"
             ) from exc
         try:
             deadline.remaining_ms(floor_ms=1)
@@ -508,7 +499,7 @@ def get_percentage_change_metric_graph_data(
     bucket_seconds: int | None = None,
     deadline: ReadDeadline | None = None,
 ) -> dict[str, Any]:
-    """Graph + alert-bar data for a percentage-change monitor. Raises on CH errors."""
+    """Graph + alert-bar data for a percentage-change monitor. Raises on read errors."""
     deadline = deadline or start_monitor_graph_deadline()
     auto_threshold_time_window = timedelta(minutes=monitor.auto_threshold_time_window)
 
@@ -528,7 +519,6 @@ def get_percentage_change_metric_graph_data(
         effective_end,
         requested_bucket_seconds=bucket_seconds,
     )
-    analytics = AnalyticsQueryService()
 
     extended_start = None
     if time_window_start:
@@ -543,19 +533,17 @@ def get_percentage_change_metric_graph_data(
             effective_end,
             frequency_seconds,
         )
-        result = analytics.execute_ch_query(
+        rows = read_rows(
             query,
             params,
             timeout_ms=deadline.remaining_ms(
                 MONITOR_GRAPH_CH_TIMEOUT_CAP_MS, floor_ms=1
             ),
-            server_execution_cap_ms=deadline.remaining_ms(floor_ms=1),
-            settings=MONITOR_CH_SETTINGS,
         )
         deadline.remaining_ms(floor_ms=1)
 
         all_buckets = []
-        for row in result.data:
+        for row in rows:
             ts = row.get("timestamp")
             if ts is not None:
                 if isinstance(ts, str):
@@ -577,7 +565,6 @@ def get_percentage_change_metric_graph_data(
         eval_band = _evaluator_percentage_band(
             monitor,
             builder,
-            analytics,
             hist_end=effective_end - frequency_delta,
             auto_threshold_time_window=auto_threshold_time_window,
             deadline=deadline,
@@ -630,7 +617,7 @@ def get_percentage_change_metric_graph_data(
     except Exception as exc:
         if is_read_budget_error(exc):
             raise MonitorGraphUnavailable(
-                "Monitor graph ClickHouse read exceeded its request budget"
+                "Monitor graph read exceeded its request budget"
             ) from exc
         try:
             deadline.remaining_ms(floor_ms=1)
@@ -644,7 +631,6 @@ def get_percentage_change_metric_graph_data(
 def _evaluator_percentage_band(
     monitor: UserAlertMonitor,
     builder: Any,
-    analytics: AnalyticsQueryService,
     hist_end: dt_datetime,
     auto_threshold_time_window: timedelta,
     deadline: ReadDeadline,
@@ -661,18 +647,16 @@ def _evaluator_percentage_band(
         interval_kind=get_interval_kind(monitor),
         bucket_seconds=get_baseline_bucket_seconds(monitor),
     )
-    result = analytics.execute_ch_query(
+    rows = read_rows(
         query,
         params,
         timeout_ms=deadline.remaining_ms(MONITOR_GRAPH_CH_TIMEOUT_CAP_MS, floor_ms=1),
-        server_execution_cap_ms=deadline.remaining_ms(floor_ms=1),
-        settings=MONITOR_CH_SETTINGS,
     )
     deadline.remaining_ms(floor_ms=1)
-    if not result.data:
+    if not rows:
         return None
-    mean = result.data[0].get("mean")
-    stddev = result.data[0].get("stddev")
+    mean = rows[0].get("mean")
+    stddev = rows[0].get("stddev")
     if (
         mean is None
         or stddev is None

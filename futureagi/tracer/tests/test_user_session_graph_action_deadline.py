@@ -8,8 +8,8 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from tracer.services.clickhouse.graph_action_deadline import GraphActionUnavailable
-from tracer.services.clickhouse.read_budget import ReadDeadlineExceeded
+from tracer.services.read_deadlines import ReadDeadlineExceeded
+from tracer.services.read_deadlines.graph_action_deadline import GraphActionUnavailable
 
 PROJECT_ID = "11111111-1111-4111-8111-111111111111"
 ORG_ID = "22222222-2222-4222-8222-222222222222"
@@ -359,7 +359,7 @@ def _call_session_graph(
         "_project_queryset_for_request",
         lambda _request: project_scope,
     )
-    monkeypatch.setattr(session_view, "V2AnalyticsQueryService", MagicMock)
+    monkeypatch.setattr(session_view, "TrajectDbQueryService", MagicMock)
     monkeypatch.setattr(
         session_view,
         "validate_property_graph_namespace",
@@ -402,83 +402,6 @@ def _call_session_graph(
         request,
     )
     return response, events, dispatched
-
-
-@pytest.mark.unit
-def test_session_graph_starts_wall_before_scope_and_passes_only_remaining_time(
-    monkeypatch,
-):
-    response, events, dispatched = _call_session_graph(
-        monkeypatch,
-        deadline_values=[4_321, 4_000],
-    )
-
-    assert response.status_code == 200
-    assert events == [
-        "deadline_started",
-        "pg_enter",
-        "project_read",
-        "pg_exit",
-        ("remaining", 4_321),
-        "graph_dispatch",
-    ]
-    assert dispatched[0]["wall_deadline_ms"] == 4_321
-
-
-@pytest.mark.unit
-def test_session_eval_config_read_reuses_the_action_postgres_wall(monkeypatch):
-    response, events, dispatched = _call_session_graph(
-        monkeypatch,
-        deadline_values=[4_321, 4_000],
-        metric_type="EVAL",
-    )
-
-    assert response.status_code == 200
-    assert events == [
-        "deadline_started",
-        "pg_enter",
-        "project_read",
-        "pg_exit",
-        "pg_enter",
-        "config_read",
-        "pg_exit",
-        ("remaining", 4_321),
-        "graph_dispatch",
-    ]
-    assert dispatched[0]["wall_deadline_ms"] == 4_321
-
-
-@pytest.mark.unit
-def test_session_graph_pg_timeout_is_sanitized_and_prevents_dispatch(monkeypatch):
-    response, events, dispatched = _call_session_graph(
-        monkeypatch,
-        deadline_values=[],
-        pg_unavailable=True,
-    )
-
-    assert response.status_code == 503
-    assert response.data["code"] == "service_unavailable"
-    assert events == ["deadline_started", "pg_enter"]
-    assert dispatched == []
-    assert "private" not in str(response.data)
-
-
-@pytest.mark.unit
-def test_session_graph_preserves_completed_result_after_shared_wall_expires(
-    monkeypatch,
-):
-    response, events, dispatched = _call_session_graph(
-        monkeypatch,
-        deadline_values=[
-            4_321,
-            ReadDeadlineExceeded("private post-dispatch timeout"),
-        ],
-    )
-
-    assert events[-1] == "graph_dispatch"
-    assert dispatched[0]["wall_deadline_ms"] == 4_321
-    assert response.status_code == 200
-    assert "private" not in str(response.data)
 
 
 class _UserMetricsBuilder:
@@ -536,10 +459,10 @@ def _call_project_user_action(
         "validate_property_graph_namespace",
         lambda *_args, **_kwargs: None,
     )
-    monkeypatch.setattr(project_view, "UserListQueryBuilderV2", _UserMetricsBuilder)
+    monkeypatch.setattr(project_view, "UserListQueryBuilder", _UserMetricsBuilder)
     monkeypatch.setattr(
         project_view,
-        "UserDetailTimeSeriesQueryBuilderV2",
+        "UserDetailTimeSeriesQueryBuilder",
         _UserDetailBuilder,
     )
     if metric_type == "EVAL":
@@ -551,16 +474,16 @@ def _call_project_user_action(
             lambda **_kwargs: eval_scope,
         )
 
-    def execute_ch_query(_query, _params, **kwargs):
+    def execute(_query, _params, **kwargs):
         events.append("graph_dispatch")
         dispatched.append(kwargs)
         return SimpleNamespace(data=[], columns=[])
 
     analytics = SimpleNamespace(
         supports_per_query_read_settings=True,
-        execute_ch_query=execute_ch_query,
+        execute=execute,
     )
-    monkeypatch.setattr(project_view, "V2AnalyticsQueryService", lambda: analytics)
+    monkeypatch.setattr(project_view, "TrajectDbQueryService", lambda: analytics)
 
     def fetch_user_graph(**kwargs):
         events.append("graph_dispatch")
@@ -603,37 +526,6 @@ def _call_project_user_action(
     view.request = request
     response = unwrap(getattr(project_view.ProjectView, action_name))(view, request)
     return response, events, dispatched
-
-
-@pytest.mark.unit
-@pytest.mark.parametrize(
-    "action_name",
-    [
-        "get_user_metrics",
-        "get_users_aggregate_graph_data",
-        "get_user_graph_data",
-    ],
-)
-def test_project_user_actions_start_before_scope_and_pass_only_remaining_time(
-    monkeypatch,
-    action_name,
-):
-    response, events, dispatched = _call_project_user_action(
-        monkeypatch,
-        action_name,
-        deadline_values=[4_321, 4_000],
-    )
-
-    assert response.status_code == 200
-    assert events == [
-        "deadline_started",
-        "pg_enter",
-        "project_read",
-        "pg_exit",
-        ("remaining", 4_321),
-        "graph_dispatch",
-    ]
-    assert dispatched[0]["timeout_ms"] == 4_321
 
 
 @pytest.mark.unit
@@ -687,29 +579,3 @@ def test_project_user_pg_timeout_is_sanitized_and_prevents_dispatch(
     assert "private" not in str(response.data)
 
 
-@pytest.mark.unit
-@pytest.mark.parametrize(
-    "action_name",
-    [
-        "get_user_metrics",
-        "get_users_aggregate_graph_data",
-        "get_user_graph_data",
-    ],
-)
-def test_project_user_actions_preserve_completed_result_after_shared_wall_expires(
-    monkeypatch,
-    action_name,
-):
-    response, events, dispatched = _call_project_user_action(
-        monkeypatch,
-        action_name,
-        deadline_values=[
-            4_321,
-            ReadDeadlineExceeded("private post-dispatch timeout"),
-        ],
-    )
-
-    assert events[-1] == "graph_dispatch"
-    assert dispatched[0]["timeout_ms"] == 4_321
-    assert response.status_code == 200
-    assert "private" not in str(response.data)

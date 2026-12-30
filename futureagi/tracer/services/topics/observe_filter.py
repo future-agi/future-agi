@@ -40,8 +40,8 @@ from django.db import OperationalError, connection, transaction
 from django.utils import timezone
 from django.utils.dateparse import parse_date, parse_datetime
 
-from tracer.services.clickhouse.query_builders.session_filters import TOPIC_FILTER_COL
 from tracer.services.postgres_read_policy import application_postgres_reads
+from tracer.services.trajectdb.query_builders.session_filters import TOPIC_FILTER_COL
 from tracer.utils.skill_files_read import reserved_value_key
 
 if TYPE_CHECKING:

@@ -19,7 +19,7 @@ from tracer.models.project import Project
 from tracer.models.trace import Trace
 from tracer.models.trace_session import TraceSession
 from tracer.services.eval_tasks.run_entry import run_entry
-from tracer.tests._ch_seed import seed_ch_span, seed_ch_trace, seed_ch_trace_sessions
+from tracer.tests._tdb_seed import seed_span, seed_trace, seed_trace_sessions
 
 
 @pytest.fixture
@@ -80,7 +80,7 @@ def _ch_only_span(project, trace):
         output={"choices": [{"message": {"content": "yo"}}]},
         status="OK",
     )
-    seed_ch_span(span)
+    seed_span(span)
     return span
 
 
@@ -126,7 +126,7 @@ class TestRunEntryCrossProjectScoping:
             input={"q": "hello"},
             output={"a": "world"},
         )
-        seed_ch_trace(trace)
+        seed_trace(trace)
         root = _ch_only_span(project, trace)
         entry = _make_entry(
             target_type=EvalTargetType.TRACE,
@@ -146,7 +146,7 @@ class TestRunEntryCrossProjectScoping:
         memory limit — the 2026-08-20 incident where 3/10 task evals died with
         "Observation span not found" was `_execute_evaluation`'s inner refetch
         omitting project_id (CH code 241 masked as a missing span)."""
-        from tracer.services.clickhouse.v2 import eval_loader
+        from tracer.services.trajectdb import eval_loader
 
         config = _borrowed_config(
             config_project, eval_template, {"input": "input", "output": "output"}
@@ -191,7 +191,7 @@ class TestRunEntryCrossProjectScoping:
         config = _borrowed_config(config_project, eval_template, {"input": "name"})
         task = _task_with(observe_project, config)
         session = TraceSession.objects.create(project=observe_project, name="sess")
-        seed_ch_trace_sessions([session])
+        seed_trace_sessions([session])
         entry = _make_entry(
             target_type=EvalTargetType.SESSION,
             trace_session=session,

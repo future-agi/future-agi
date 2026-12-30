@@ -58,7 +58,7 @@ class Daemon(ProcessSupervisor):
         self.image_defaults = {}
         self.model = {'name': self.project, 'services': {}, 'volumes': {}}
         self.images = {'app': 'sha256:' + 'a' * 64, 'postgres': 'sha256:' + 'b' * 64,
-                       'clickhouse': 'sha256:' + 'c' * 64}
+                       'trajectdb': 'sha256:' + 'c' * 64, 'trajectdb-pg-mirror': 'sha256:' + 'c' * 64}
         if 'ml' in profiles:
             self.images['serving'] = 'sha256:' + 'd' * 64
         if include_code_executor or 'sandbox' in profiles:
@@ -240,9 +240,9 @@ class BackupTests(unittest.TestCase):
         self.assertEqual({cid: c['Image'] for cid, c in self.daemon.containers.items()}, originals)
         self.assertTrue(all(c['State']['Running'] for c in self.daemon.containers.values()))
         operations = self.mutation_calls()
-        self.assertEqual([c[-1] for c in operations if c[0] == 'stop'], ['1' * 64, '2' * 64, '3' * 64])
-        self.assertEqual([c[-1] for c in operations if c[0] == 'start'], ['2' * 64, '3' * 64, '1' * 64])
-        self.assertEqual(sum(c[0] == 'run' for c in operations), 3)
+        self.assertEqual([c[-1] for c in operations if c[0] == 'stop'], [i * 64 for i in '1423'])  # app, mirror, postgres, trajectdb
+        self.assertEqual([c[-1] for c in operations if c[0] == 'start'], [i * 64 for i in '2341'])
+        self.assertEqual(sum(c[0] == 'run' for c in operations), len(backup.VOLUMES))
         self.assertEqual(self.ledger()['phase'], 'complete')
         self.assertNotIn('private', repr(proof))
         for path in directory.iterdir():
@@ -278,7 +278,7 @@ class BackupTests(unittest.TestCase):
         def check(_):
             ledger = self.ledger()
             self.assertEqual(ledger['pending']['kind'], 'stop')
-            self.assertEqual(set(ledger['containers']), {'app', 'postgres', 'clickhouse'})
+            self.assertEqual(set(ledger['containers']), {'app', 'postgres', 'trajectdb', 'trajectdb-pg-mirror'})
             self.assertEqual(ledger['expectation']['reserved_at'], NOW.isoformat())
             self.assertFalse((self.proof_dir / 'proof.json').exists())
         self.daemon.after_stop = check
@@ -389,8 +389,9 @@ class BackupTests(unittest.TestCase):
         self.adapter = self.make_adapter()
         self.run_backup()
         self.assertEqual([c[-1] for c in self.mutation_calls() if c[0] == 'stop'],
-                         ['1' * 64, '4' * 64, '5' * 64, '2' * 64, '3' * 64])
-        self.daemon.containers['4' * 64]['Mounts'].append({'Type': 'volume', 'Name': 'custom'})
+                         [self.daemon.find(name)['Id'] for name in
+                          ('app', 'serving', 'code-executor', 'trajectdb-pg-mirror', 'postgres', 'trajectdb')])
+        self.daemon.containers[self.daemon.find('serving')['Id']]['Mounts'].append({'Type': 'volume', 'Name': 'custom'})
         with self.assertRaises(backup.BackupError):
             self.capture(profiles=('ml', 'sandbox'))
 
@@ -550,26 +551,42 @@ class BackupTests(unittest.TestCase):
 
 
 class ArchiveTests(unittest.TestCase):
-    def verify(self, raw, volume_root=None):
+    def verify(self, raw, volume_root=None, volume=None):
         with tempfile.NamedTemporaryFile() as stream, tempfile.NamedTemporaryFile() as members:
             stream.write(raw)
             stream.flush()
             return backup.verify_archive(stream.fileno(), members.fileno(), backup.BackupPolicy(reserve_bytes=1),
-                                         deadline=time.monotonic() + 5, volume_root=volume_root)
+                                         deadline=time.monotonic() + 5, volume_root=volume_root, volume=volume)
 
-    def test_clickhouse_internal_links_are_preserved_but_external_stores_refuse(self):
-        for link in ('/var/lib/clickhouse/store/abc', '../../store/abc',
-                     '/external/store/abc', '../../../../escape', '/var/lib/clickhouse/../../escape'):
+    def test_absolute_links_follow_the_volume_not_its_mount_target(self):
+        # app-data and both TrajectDB volumes are mounted at /data. A TrajectDB data directory
+        # holds no links, so an absolute one there is damage and never an exemption.
+        def linked(link):
+            stream = io.BytesIO()
+            with tarfile.open(fileobj=stream, mode='w', format=tarfile.PAX_FORMAT) as archive:
+                member = tarfile.TarInfo('./segments/link')
+                member.type, member.linkname = tarfile.SYMTYPE, link
+                archive.addfile(member)
+            return stream.getvalue()
+        self.assertEqual(self.verify(linked('/data/a'), '/data', 'app-data')['members'], 1)
+        for volume in ('trajectdb-data', 'trajectdb-pg-mirror-data', None):
+            with self.subTest(volume=volume), self.assertRaises(backup.BackupError):
+                self.verify(linked('/data/a'), '/data', volume)
+
+    def test_internal_links_are_preserved_but_external_stores_refuse(self):
+        root = '/var/lib/postgresql/data'
+        for link in (root + '/store/abc', '../../store/abc',
+                     '/external/store/abc', '../../../../escape', root + '/../../../../escape'):
             stream = io.BytesIO()
             with tarfile.open(fileobj=stream, mode='w', format=tarfile.PAX_FORMAT) as archive:
                 member = tarfile.TarInfo('./data/default/table')
                 member.type, member.linkname = tarfile.SYMTYPE, link
                 archive.addfile(member)
-            if link in ('/var/lib/clickhouse/store/abc', '../../store/abc'):
-                self.assertEqual(self.verify(stream.getvalue(), '/var/lib/clickhouse')['members'], 1)
+            if link in (root + '/store/abc', '../../store/abc'):
+                self.assertEqual(self.verify(stream.getvalue(), root, 'postgres-data')['members'], 1)
             else:
                 with self.assertRaises(backup.BackupError):
-                    self.verify(stream.getvalue(), '/var/lib/clickhouse')
+                    self.verify(stream.getvalue(), root, 'postgres-data')
 
     def test_walks_every_payload_and_rejects_truncation_appended_data_and_escaping_names(self):
         raw = archive_bytes({'./blob': b'x' * 100000})

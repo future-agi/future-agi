@@ -1489,7 +1489,7 @@ class TestUnitTextForV2:
             def first_span_by_type(self, trace_id, observation_type, *, project_id):
                 return None  # No descendant conversation in this roots-only fixture.
 
-        monkeypatch.setattr("tracer.services.clickhouse.v2.get_reader", Reader)
+        monkeypatch.setattr("tracer.services.trajectdb.span_reader.get_reader", Reader)
         monkeypatch.setattr(units_module, "_user_labels", lambda ids: {})
 
         assert set(units_module.load_units("traces", PROJECT, ["T1", "T2"])) == {"T2"}

@@ -76,8 +76,8 @@ export async function seedSourceSessions(
     await req.dispose();
   }
   await expect.poll(async () => {
-    const stored = await probe.ch<{ id: string }>(
-      `SELECT toString(trace_session_id) AS id FROM trace_sessions FINAL
+    const stored = await probe.tdb<{ id: string }>(
+      `SELECT trace_session_id AS id FROM curated_trace_sessions FINAL
        WHERE project_id={project:UUID} AND is_deleted=0 ORDER BY id`,
       { project: seed.projectId },
     );

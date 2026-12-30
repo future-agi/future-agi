@@ -4,10 +4,9 @@ import { request } from '@playwright/test';
 import { test, expect, type ScopeActor } from '../../lib/scope-actors';
 import { sendTrace } from '../../lib/otlp';
 import { E2E } from '../../lib/env';
-import { POLL } from '../../lib/state-probe';
+import { POLL, spanAttributes, type SpanAttributes } from '../../lib/state-probe';
 import { flowAnnotation } from '../../lib/flow-meta';
 import { captureAnnotationHttp, type Receipt } from '../../lib/annotation-http';
-import { waitForScoreOutbox } from '../../lib/score-outbox-barrier';
 // AnnotationSidebarContent/scores.js, annotation_queues.py and WidgetEditorView.
 const LABELS = '/model-hub/annotations-labels/', QUEUES = '/model-hub/annotation-queues/';
 const BULK = '/model-hub/scores/bulk/', LIST = '/tracer/trace/list_traces_of_session/';
@@ -37,14 +36,14 @@ type Project = { id: string; name: string; model_type: string; trace_type: strin
 type Span = { id: string; trace_id: string; project_id: string; org_id: string; parent_span_id: string; name: string;
   observation_type: string; service_name: string; start_us: string; end_us: string; latency_ms: number; status: string;
   cost: number; is_deleted: number; trace_session_id: null; end_user_id: null; version: string;
-  attrs_string: Record<string, string>; attrs_number: Record<string, number>; attrs_bool: Wire; extra: string; resource: string };
+  extra: string; resource: string } & SpanAttributes;
 type Trace = { id: string; project_id: string; name: string; created_at: string; updated_at: string; version: string; is_deleted: number };
 type Score = { id: string; label_id: string; source_type: string; trace_id: string; tracer_project_id: string;
   organization_id: string; workspace_id: string; annotator_id: string; queue_item_id: string; score_source: string; notes: string;
   observation_span_id: string | null; trace_session_id: string | null; call_execution_id: string | null;
   prototype_run_id: string | null; dataset_row_id: string | null; project_id: string | null;
   value: { value: number }; value_history: unknown[]; deleted: number; deleted_us: string | null; created_us: string; updated_us: string };
-type CHScore = Omit<Score, 'value' | 'value_history'> & { value: string; value_history: string; version: string; peerdb_deleted: number };
+type MirrorScore = Omit<Score, 'value' | 'value_history'> & { value: string; value_history: string; version: string };
 type NativeScore = { id: string; source_type: string; source_id: string; label_id: string; label_name: string; label_type: string;
   label_settings: Wire; label_allow_notes: boolean; value: { value: number }; value_history: unknown[]; score_source: string;
   notes: string; annotator: string; queue_item: string; queue_id: string; created_at: string; updated_at: string };
@@ -87,7 +86,7 @@ test('DASH-E2E-010: a saved trace annotation widget retains numeric scores', {
     ],
   }),
 }, async ({ browser, scopeActors, scopeProbe: probe }, testInfo) => {
-  test.setTimeout(900_000); // A8: ASYNC60 + 2×SPAN15 + CDC180 + 10×UI60 (three seed submissions) + 30 headroom.
+  test.setTimeout(900_000); // A8: ASYNC60 + 2×SPAN15 + MIRROR120 + 10×UI60 (three seed submissions) + 90 headroom.
   const uiExpect = expect.configure({ timeout: UI_READY });
   const prefix = `e2e-dash10-${testInfo.workerIndex}-${Date.now().toString(36)}`;
   const actor = scopeActors.ownerA, foreignActor = scopeActors.ownerB;
@@ -170,16 +169,19 @@ test('DASH-E2E-010: a saved trace annotation widget retains numeric scores', {
     expect(await probe.pg(itemSql, [queues.map(row => row.id)])).toEqual([]);
   }, { timeout: POLL.ASYNC_JOB.timeout });
   await attach('post-ingestion-projects-labels-queues', { initialProjects, initialLabels, initialQueues, initialLinks, projectIds, labelIds });
-  // Source schema002, converter.go + adapter.Split: exact typed maps and native nested JSON.
+  // converter.go + adapter.Split: exact typed attributes and the resource as sent.
   const params = { primary: projectIds[0], sibling: projectIds[1], foreign: projectIds[2] };
-  const spanSql = `SELECT id,trace_id,project_id,org_id,parent_span_id,name,observation_type,service_name,
+  const spanSql = `SELECT id,trace_id,project_id,org_id,ifNull(parent_span_id,'') AS parent_span_id,name,observation_type,service_name,
     toString(toUnixTimestamp64Micro(start_time)) AS start_us,toString(toUnixTimestamp64Micro(end_time)) AS end_us,
-    latency_ms,status,cost,is_deleted,trace_session_id,end_user_id,toString(_version) AS version,
-    attrs_string,attrs_number,attrs_bool,toString(attributes_extra) AS extra,toString(resource_attrs) AS resource
-    FROM spans FINAL WHERE project_id IN ({primary:UUID},{sibling:UUID},{foreign:UUID}) ORDER BY id SETTINGS readonly=1,max_threads=1`;
-  const traceSql = `SELECT id,project_id,name,toString(created_at) AS created_at,toString(updated_at) AS updated_at,
-    toString(_version) AS version,is_deleted FROM traces FINAL
-    WHERE project_id IN ({primary:UUID},{sibling:UUID},{foreign:UUID}) ORDER BY toString(id) SETTINGS readonly=1,max_threads=1`;
+    latency_ms,status,cost,is_deleted,nullIf(trace_session_id,'') AS trace_session_id,nullIf(end_user_id,'') AS end_user_id,
+    toString(_version) AS version,attributes,attributes_extra AS extra,resource_attrs AS resource
+    FROM spans FINAL WHERE project_id IN ({primary:UUID},{sibling:UUID},{foreign:UUID}) ORDER BY id`;
+  const readSpans = async (): Promise<Span[]> => (await probe.tdb<Omit<Span, keyof SpanAttributes>
+    & { attributes: Record<string, unknown> }>(spanSql, params))
+    .map(({ attributes, ...row }) => ({ ...row, ...spanAttributes(attributes) }));
+  const traceSql = `SELECT trace_id AS id,project_id,name,toString(created_at) AS created_at,toString(updated_at) AS updated_at,
+    toString(version) AS version,is_deleted FROM curated_traces FINAL
+    WHERE project_id IN ({primary:UUID},{sibling:UUID},{foreign:UUID}) ORDER BY trace_id`;
   const expectedSpans = sorted(seeds.flatMap(seed => seed.spanIds.map((id, child) => ({ id, trace_id: seed.traceId,
     project_id: projectIds[seed.project], org_id: actors[seed.project].organizationId, parent_span_id: child ? seed.spanIds[0] : '',
     name: `${prefix}-${seed.key}-${child ? 'child' : 'root'}`, observation_type: child ? 'llm' : 'chain',
@@ -188,24 +190,26 @@ test('DASH-E2E-010: a saved trace annotation widget retains numeric scores', {
   let initialSpans: Span[] = [], initialTraces: Trace[] = [];
   try {
     await expect.poll(async () => {
-      initialSpans = await probe.ch<Span>(spanSql, params);
+      initialSpans = await readSpans();
       return sorted(initialSpans.map(({ version, attrs_string, attrs_number, attrs_bool, extra, resource, ...row }) => row));
     }, POLL.SPAN_VISIBLE).toEqual(expectedSpans);
     for (const seed of seeds) for (const [child, id] of seed.spanIds.entries()) {
       const row = initialSpans.find(span => span.id === id)!;
       expect(BigInt(row.version)).toBeGreaterThan(0n);
-      expect(row.attrs_string).toEqual({ 'fi.span.kind': child ? 'llm' : 'chain' });
+      const resource = { project_type: 'observe', project_name: projectNames[seed.project], 'service.name': projectNames[seed.project],
+        'fi.org_id': actors[seed.project].organizationId, 'fi.project_id': projectIds[seed.project] };
+      // TrajectDB copies the resource's own keys among the span's attributes.
+      expect(row.attrs_string).toEqual({ 'fi.span.kind': child ? 'llm' : 'chain', ...resource });
       expect(row.attrs_number).toEqual({ 'gen_ai.cost.total': 0 }); expect(row.attrs_bool).toEqual({}); expect(JSON.parse(row.extra)).toEqual({});
-      expect(JSON.parse(row.resource)).toEqual({ project_type: 'observe', project_name: projectNames[seed.project],
-        service: { name: projectNames[seed.project] }, fi: { org_id: actors[seed.project].organizationId, project_id: projectIds[seed.project] } });
+      expect(JSON.parse(row.resource)).toEqual(resource);
     }
     await expect.poll(async () => {
-      initialTraces = await probe.ch<Trace>(traceSql, params);
+      initialTraces = await probe.tdb<Trace>(traceSql, params);
       return sorted(initialTraces.map(({ id, project_id, is_deleted }) => ({ id, project_id, is_deleted })));
     }, POLL.SPAN_VISIBLE).toEqual(sorted(seeds.map(seed => ({ id: seed.traceId, project_id: projectIds[seed.project], is_deleted: 0 }))));
     for (const row of initialTraces) expect(BigInt(row.version)).toBeGreaterThan(0n);
   } finally { await attach('initial-source-facts', { expectedSpans, initialSpans, initialTraces }); }
-  // Score model/serializer + CH schema.py: timestamp text avoids pg Date microsecond loss.
+  // Score model/serializer + pg_model_hub_score: timestamp text avoids pg Date microsecond loss.
   const scoreFields = `id,label_id,source_type,trace_id,tracer_project_id,organization_id,workspace_id,annotator_id,queue_item_id,
     score_source,notes,observation_span_id,trace_session_id,call_execution_id,prototype_run_id,dataset_row_id,project_id`;
   const readPG = () => probe.pg<Score>(`SELECT ${scoreFields},value,value_history,deleted::integer AS deleted,
@@ -213,22 +217,17 @@ test('DASH-E2E-010: a saved trace annotation widget retains numeric scores', {
     (extract(epoch from created_at)*1000000)::bigint::text AS created_us,
     (extract(epoch from updated_at)*1000000)::bigint::text AS updated_us
     FROM model_hub_score WHERE label_id=ANY($1::uuid[]) ORDER BY id`, [labelIds]);
-  const readCH = () => probe.ch<CHScore>(`SELECT ${scoreFields},value,value_history,toUInt8(deleted) AS deleted,
-    toString(toUnixTimestamp64Micro(deleted_at)) AS deleted_us,toString(toUnixTimestamp64Micro(created_at)) AS created_us,
-    toString(toUnixTimestamp64Micro(updated_at)) AS updated_us,toString(_peerdb_version) AS version,_peerdb_is_deleted AS peerdb_deleted
-    FROM model_hub_score FINAL WHERE label_id IN ({own:UUID},{foreign:UUID}) ORDER BY toString(id) SETTINGS readonly=1,max_threads=1`,
+  const microseconds = (column: string) => `toString(toUnixTimestamp64Micro(parseDateTime64BestEffort(${column},6)))`;
+  const readMirror = () => probe.tdb<MirrorScore>(`SELECT ${scoreFields},value,value_history,toUInt8(deleted) AS deleted,
+    ${microseconds('deleted_at')} AS deleted_us,${microseconds('created_at')} AS created_us,
+    ${microseconds('updated_at')} AS updated_us,toString(_peerdb_version) AS version
+    FROM pg_model_hub_score FINAL WHERE label_id IN ({own:String},{foreign:String}) ORDER BY id`,
   { own: labelIds[0], foreign: labelIds[1] });
-  const semanticScore = ({ version, peerdb_deleted, value, value_history, ...row }: CHScore): Score => {
-    expect(peerdb_deleted).toBe(0);
-    const absent = (v: string | null) => v === null || v === '' || v === '00000000-0000-0000-0000-000000000000' ? null : v;
-    return { ...row, value: JSON.parse(value), value_history: JSON.parse(value_history),
-      observation_span_id: absent(row.observation_span_id), trace_session_id: absent(row.trace_session_id),
-      call_execution_id: absent(row.call_execution_id), prototype_run_id: absent(row.prototype_run_id),
-      dataset_row_id: absent(row.dataset_row_id), project_id: absent(row.project_id),
-      deleted_us: row.deleted_us !== null && BigInt(row.deleted_us) <= 0n ? null : row.deleted_us };
-  };
+  // An absent reference is NULL in both stores; JSON is text in the mirror.
+  const semanticScore = ({ version, value, value_history, ...row }: MirrorScore): Score =>
+    ({ ...row, value: JSON.parse(value), value_history: JSON.parse(value_history) });
   expect(await readPG()).toEqual([]);
-  let initialScores: Score[] = [], initialCHScores: CHScore[] = [], initialItems: Wire[] = [];
+  let initialScores: Score[] = [], initialMirrorScores: MirrorScore[] = [], initialItems: Wire[] = [];
   const submissions: { seed: typeof seeds[number]; receipt: Receipt<{ result: { scores: NativeScore[]; errors: unknown[] } }> }[] = [];
   const scopeReceipts: unknown[] = [];
   const context = await scopeActors.openContext(browser, actor), foreignContext = await scopeActors.openContext(browser, foreignActor);
@@ -433,7 +432,7 @@ test('DASH-E2E-010: a saved trace annotation widget retains numeric scores', {
     };
     const conserveSource = async (name: string) => {
       const [projects, spans, traces] = await Promise.all([probe.pg<Project>(projectSql, [projectNames, projectIds]),
-        probe.ch<Span>(spanSql, params), probe.ch<Trace>(traceSql, params)]);
+        readSpans(), probe.tdb<Trace>(traceSql, params)]);
       await attach(name, { initialProjects, projects, initialSpans, spans, initialTraces, traces });
       expect(projects).toEqual(initialProjects); expect(spans).toEqual(initialSpans); expect(traces).toEqual(initialTraces);
     };
@@ -555,7 +554,7 @@ test('DASH-E2E-010: a saved trace annotation widget retains numeric scores', {
         if (rejected) throw rejected.reason;
       });
 
-      await test.step('combined PG definitions and latest PG-to-CH Score barrier', async () => {
+      await test.step('combined PG definitions and latest PG-to-TrajectDB Score barrier', async () => {
         initialScores = await readPG(); expect(initialScores).toHaveLength(3);
         expect(new Set(initialScores.map(row => row.id)).size).toBe(3); expect(new Set(initialScores.map(row => row.queue_item_id)).size).toBe(3);
         for (const [index, submission] of submissions.entries()) {
@@ -576,17 +575,16 @@ test('DASH-E2E-010: a saved trace annotation widget retains numeric scores', {
           call_execution_id: null, prototype_run_id: null, dataset_row_id: null, organization_id: actors[seed.project].organizationId,
           workspace_id: actors[seed.project].workspaceId, deleted: false }))));
         try {
-          await waitForScoreOutbox(probe, submissions.map(({ receipt }) => receipt.body!.result.scores[0].id), attach);
           await expect.poll(async () => {
-            initialCHScores = await readCH();
-            return { scores: initialCHScores.map(semanticScore), labels: await probe.pg(labelSql, [labelName, labelIds]),
+            initialMirrorScores = await readMirror();
+            return { scores: initialMirrorScores.map(semanticScore), labels: await probe.pg(labelSql, [labelName, labelIds]),
               queues: await probe.pg(queueSql, [projectIds, queues.map(row => row.id)]), links: await probe.pg(linkSql, [queues.map(row => row.id)]) };
-          }, POLL.CDC_VISIBLE).toEqual({ scores: initialScores, labels: initialLabels, queues: initialQueues, links: initialLinks });
-          for (const row of initialCHScores) expect(BigInt(row.version)).toBeGreaterThan(0n);
+          }, POLL.MIRROR_VISIBLE).toEqual({ scores: initialScores, labels: initialLabels, queues: initialQueues, links: initialLinks });
+          for (const row of initialMirrorScores) expect(BigInt(row.version)).toBeGreaterThan(0n);
           expect(initialScores.find(row => row.trace_id === seeds[0].traceId)!.value.value).toBe(EXPECTED_PRIMARY_SCORE_VALUE);
           await conserveSource('post-annotation-source-conservation');
-        } finally { await attach('combined-label-score-barrier', { initialLabels, initialQueues, initialLinks, initialScores, initialCHScores, initialItems }); }
-      }, { timeout: POLL.CDC_VISIBLE.timeout });
+        } finally { await attach('combined-label-score-barrier', { initialLabels, initialQueues, initialLinks, initialScores, initialMirrorScores, initialItems }); }
+      }, { timeout: 2 * POLL.MIRROR_VISIBLE.timeout });
       const positive: Oracle = { value: 25, traces: 1, scoreDay: scoreDay(seeds[0].traceId), grouped: true };
 
       await test.step('2 create and name a Table widget with 7D and Day', async () => {
@@ -684,9 +682,9 @@ test('DASH-E2E-010: a saved trace annotation widget retains numeric scores', {
       await test.step('8 reopen exact controls and values and conserve all versions', async () => {
         await queryAfter('reopen', canonical, positive, () => page.locator(`[data-widget-id="${savedWidget!.id}"]`).getByText(widgetName, { exact: true }).click(), false, true);
         await assertControls(); await verifySaved(); await conserveSource('final-source-conservation');
-        const [finalScores, finalCHScores, finalLabels] = await Promise.all([
+        const [finalScores, finalMirrorScores, finalLabels] = await Promise.all([
           readPG(),
-          readCH(),
+          readMirror(),
           probe.pg(labelSql, [labelName, labelIds]),
         ]);
         const [finalQueues, finalLinks, finalItems] = await Promise.all([
@@ -694,9 +692,9 @@ test('DASH-E2E-010: a saved trace annotation widget retains numeric scores', {
           probe.pg(linkSql, [queues.map(row => row.id)]),
           probe.pg(itemSql, [queues.map(row => row.id)]),
         ]);
-        await attach('final-definition-score-version-conservation', { initialScores, finalScores, initialCHScores, finalCHScores,
+        await attach('final-definition-score-version-conservation', { initialScores, finalScores, initialMirrorScores, finalMirrorScores,
           initialLabels, finalLabels, initialQueues, finalQueues, initialLinks, finalLinks, initialItems, finalItems });
-        expect(finalScores).toEqual(initialScores); expect(finalCHScores).toEqual(initialCHScores); expect(finalCHScores.map(semanticScore)).toEqual(initialScores);
+        expect(finalScores).toEqual(initialScores); expect(finalMirrorScores).toEqual(initialMirrorScores); expect(finalMirrorScores.map(semanticScore)).toEqual(initialScores);
         expect(finalLabels).toEqual(initialLabels); expect(finalQueues).toEqual(initialQueues); expect(finalLinks).toEqual(initialLinks); expect(finalItems).toEqual(initialItems);
       }, { timeout: UI_READY });
     } finally {

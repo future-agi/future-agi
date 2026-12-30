@@ -22,7 +22,7 @@ from ee.agenthub.insights.stats import measure
 from tracer.models.insights import InsightConfig, InsightRun, InsightUnit
 from tracer.models.project import Project
 from tracer.models.why import ChangeMarker
-from tracer.services.clickhouse.v2.deterministic_id import deterministic_trace_session_id
+from tracer.services.trajectdb.deterministic_id import deterministic_trace_session_id
 
 TOPIC = "Reschedule an appointment"
 REPORT = "Were appointments successfully rescheduled?"

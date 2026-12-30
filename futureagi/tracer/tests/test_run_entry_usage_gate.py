@@ -21,7 +21,7 @@ from tracer.models.observation_span import (
 )
 from tracer.models.trace_session import TraceSession
 from tracer.services.eval_tasks.run_entry import run_entry
-from tracer.tests._ch_seed import seed_ch_span, seed_ch_trace_sessions
+from tracer.tests._tdb_seed import seed_span, seed_trace_sessions
 
 _CHECK_USAGE = "ee.usage.services.metering.check_usage"
 
@@ -99,7 +99,7 @@ def _trace_entry(task, project, trace, config):
         parent_span_id="",
         input={"prompt": "hi"},
     )
-    seed_ch_span(root)
+    seed_span(root)
     return EvalLogger.objects.create(
         target_type=EvalTargetType.TRACE,
         observation_span=root,
@@ -112,7 +112,7 @@ def _trace_entry(task, project, trace, config):
 
 def _session_entry(task, project, config):
     session = TraceSession.objects.create(project=project, name="sess")
-    seed_ch_trace_sessions([session])
+    seed_trace_sessions([session])
     return EvalLogger.objects.create(
         target_type=EvalTargetType.SESSION,
         trace_session=session,

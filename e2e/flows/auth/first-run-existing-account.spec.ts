@@ -42,8 +42,8 @@ base('AUTH-E2E-003: first-run setup sends an existing owner to sign in', {
   base.setTimeout(360_000);
   const req = await pwRequest.newContext({ baseURL: E2E.apiUrl });
   const owner = await provisionActor(req, 'first-run');
-  const probe = new StateProbe({ api: owner.api, chUrl: E2E.chUrl, chDatabase: E2E.chDatabase,
-    chPassword: E2E.chPassword, pgUrl: E2E.pgUrl });
+  const probe = new StateProbe({ api: owner.api, tdbUrl: E2E.tdbUrl, tdbDatabase: E2E.tdbDatabase,
+    tdbApiKey: E2E.tdbApiKey, pgUrl: E2E.pgUrl });
   try {
     await testInfo.attach('seeded-owner', { contentType: 'application/json', body: JSON.stringify({
       email: owner.email, organizationId: owner.organizationId, workspaceId: owner.workspaceId }) });

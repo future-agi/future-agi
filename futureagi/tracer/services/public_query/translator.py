@@ -152,8 +152,7 @@ def _translate_known(comparison: Comparison, spec: FilterField) -> dict[str, Any
         return _leaf(spec.column_id, "number", OPERATOR_MAP[comparison.op], value)
     if spec.kind == "datetime":
         dt_value = parse_datetime_value(comparison.value, field=comparison.field)
-        # start_time leaves are window bounds (parsed by parse_time_range);
-        # end_time is compared in ClickHouse, which binds the UTC literal.
+        # start_time leaves are the bounds of the window; end_time is a column.
         text = (
             _iso(dt_value)
             if spec.column_id == "start_time"

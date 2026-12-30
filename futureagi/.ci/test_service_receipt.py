@@ -19,13 +19,13 @@ SPEC = importlib.util.spec_from_file_location("service_receipt", SCRIPT)
 receipt_module = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(receipt_module)
 
-SERVICES = ("test-clickhouse", "test-db", "test-minio", "test-redis")
+SERVICES = ("test-db", "test-minio", "test-redis", "test-trajectdb")
 TAGS = {
-    "test-clickhouse": "clickhouse/clickhouse-server:25.3-alpine",
     "test-db": "postgres:16-alpine",
     "test-minio": "ghcr.io/coollabsio/minio:RELEASE.2025-10-15T17-29-55Z@sha256:"
     + "6" * 64,
     "test-redis": "redis:7-alpine",
+    "test-trajectdb": "ghcr.io/future-agi/trajectdb:v1.14.2",
 }
 IMAGES = {service: "sha256:" + f"{n}" * 64 for n, service in enumerate(SERVICES, 1)}
 REDIS_INFO = (
@@ -59,8 +59,8 @@ if argv[:5] == compose:
         print("" if rest[2] in plan.get("stopped", []) else "cid-" + rest[2])
     elif rest[:2] == ["exec", "-T"]:
         service = rest[2]
-        if service == "test-clickhouse":
-            print("25.3.6.56")
+        if service == "test-trajectdb":
+            print("trajectdb 1.14.2")
         elif service == "test-db":
             print("PostgreSQL 16.11 on x86_64-pc-linux-musl, compiled by gcc 14.2.0, 64-bit")
         elif service == "test-redis":
@@ -150,7 +150,7 @@ class ReceiptTest(unittest.TestCase):
         ]
         self.assertEqual(sorted(inspected), sorted(IMAGES.values()))
         servers = {name: entry["server"] for name, entry in receipt["services"].items()}
-        self.assertEqual(servers["test-clickhouse"], {"version": "25.3.6.56"})
+        self.assertEqual(servers["test-trajectdb"], {"version": "trajectdb 1.14.2"})
         self.assertTrue(servers["test-db"]["version"].startswith("PostgreSQL 16.11 "))
         self.assertIsNone(servers["test-minio"])
         self.assertEqual(
@@ -166,8 +166,8 @@ class ReceiptTest(unittest.TestCase):
         lines = fake.summary.read_text().splitlines()
         self.assertEqual(len(lines), 1 + len(SERVICES))
         self.assertIn(
-            f"- `test-clickhouse`: {TAGS['test-clickhouse']} ran {IMAGES['test-clickhouse']} "
-            "(linux/amd64); server 25.3.6.56",
+            f"- `test-trajectdb`: {TAGS['test-trajectdb']} ran {IMAGES['test-trajectdb']} "
+            "(linux/amd64); server trajectdb 1.14.2",
             lines,
         )
 
@@ -236,21 +236,21 @@ class ReceiptTest(unittest.TestCase):
                     self.assertNotIn(word, call)
 
     def test_a_failed_read_is_null_with_a_warning_and_exit_0(self):
-        fake = FakeDocker(self, fail=["clickhouse-client"], stopped=["test-db"])
+        fake = FakeDocker(self, fail=["trajectdb"], stopped=["test-db"])
         proc = fake.run()
         self.assertEqual(proc.returncode, 0, proc.stderr)
         receipt = fake.receipt()
-        self.assertIsNone(receipt["services"]["test-clickhouse"]["server"])
+        self.assertIsNone(receipt["services"]["test-trajectdb"]["server"])
         self.assertEqual(
-            receipt["services"]["test-clickhouse"]["container"]["image"],
-            IMAGES["test-clickhouse"],
+            receipt["services"]["test-trajectdb"]["container"]["image"],
+            IMAGES["test-trajectdb"],
         )
         self.assertEqual(
             receipt["services"]["test-db"],
             {"container": None, "image": None, "server": None},
         )
         self.assertIn(
-            "::warning title=Service receipt::test-clickhouse server version: exit 1 "
+            "::warning title=Service receipt::test-trajectdb server version: exit 1 "
             "Error response from daemon: boom\n",
             proc.stdout,
         )
@@ -296,7 +296,7 @@ class ReceiptTest(unittest.TestCase):
         out, elapsed = self.run_in_process(fake, 0.5, 30)
         self.assertLess(elapsed, 10)
         self.assertIn(
-            "::warning title=Service receipt::test-clickhouse server version: "
+            "::warning title=Service receipt::test-trajectdb server version: "
             "no answer within 0.5 s\n",
             out,
         )
@@ -324,16 +324,16 @@ class ReceiptTest(unittest.TestCase):
         self.assertLess(receipt_module.BUDGET_SECONDS + 30, 120)
 
     def test_services_env_limits_inspected_services_without_spurious_warnings(self):
-        # Metrics shards start test-db, test-redis, and test-clickhouse (no test-minio).
+        # Metrics shards start test-db, test-redis, and test-trajectdb (no test-minio).
         fake = FakeDocker(self, stopped=["test-minio"])
-        fake.env["SERVICES"] = "test-db test-redis test-clickhouse"
+        fake.env["SERVICES"] = "test-db test-redis test-trajectdb"
         proc = fake.run()
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertNotIn("::warning", proc.stdout)
         receipt = fake.receipt()
         self.assertEqual(
             set(receipt["services"]),
-            {"test-db", "test-redis", "test-clickhouse"},
+            {"test-db", "test-redis", "test-trajectdb"},
         )
         self.assertNotIn("test-minio", receipt["services"])
 

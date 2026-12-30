@@ -20,7 +20,7 @@ from ee.agenthub.topics import drain as reading
 from ee.agenthub.topics import summarise
 from tfc.temporal.topics import drain as live
 from tracer.models.topics import TopicConfig, TopicConfigStatus, TopicSessionFact
-from tracer.tests._ch_seed import seed_ch_spans
+from tracer.tests._tdb_seed import seed_spans
 
 pytestmark = [pytest.mark.integration, pytest.mark.django_db]
 
@@ -109,7 +109,7 @@ def test_a_live_batch_reads_a_session_that_ended_and_waits_for_one_that_has_not(
     first = world.now - timedelta(hours=2)
     last = world.now - timedelta(hours=1)
     long_answer = "It is on its way. " * 60 + "It arrives on Friday."
-    seed_ch_spans(
+    seed_spans(
         [
             _turn(world.project, ended, first, "Where is my parcel?", long_answer),
             _turn(world.project, ended, last, "Perfect, thank you!", "Any time."),
@@ -157,7 +157,7 @@ def test_a_live_batch_reads_a_session_that_ended_and_waits_for_one_that_has_not(
 
     # A turn after the reading: read once more, with it.
     later = world.now - timedelta(minutes=20)
-    seed_ch_spans(
+    seed_spans(
         [_turn(world.project, ended, later, "Can I change the address?", "Yes.")]
     )
     live.run_drain_batch(
@@ -174,7 +174,7 @@ def test_a_live_batch_reads_a_session_that_ended_and_waits_for_one_that_has_not(
 
 def test_the_sweep_hands_the_session_that_ended_to_the_drain(world):
     ended, going_on = str(uuid.uuid4()), str(uuid.uuid4())
-    seed_ch_spans(
+    seed_spans(
         [
             _turn(
                 world.project,

@@ -370,17 +370,17 @@ class Resources(unittest.TestCase):
             "fail",
         )
 
-    def test_clickhouse_memory_is_eighty_five_percent_of_its_limit(self):
+    def test_trajectdb_memory_is_eighty_five_percent_of_its_limit(self):
         limit = 3 * 1024**3
         at = int(limit * 0.85)
         self.assertEqual(
             status(
                 run(
                     fx.mutate(
-                        fx.bundle("j1"), "resources.clickhouse.memory_peak_bytes", at
+                        fx.bundle("j1"), "resources.trajectdb.memory_peak_bytes", at
                     )
                 ),
-                "resources.clickhouse_memory",
+                "resources.trajectdb_memory",
             ),
             "pass",
         )
@@ -389,24 +389,24 @@ class Resources(unittest.TestCase):
                 run(
                     fx.mutate(
                         fx.bundle("j1"),
-                        "resources.clickhouse.memory_peak_bytes",
+                        "resources.trajectdb.memory_peak_bytes",
                         at + 1,
                     )
                 ),
-                "resources.clickhouse_memory",
+                "resources.trajectdb_memory",
             ),
             "fail",
         )
 
-    def test_clickhouse_pool_wait_timeouts(self):
+    def test_trajectdb_pool_wait_timeouts(self):
         self.assertEqual(
             status(
                 run(
                     fx.mutate(
-                        fx.bundle("j1"), "resources.clickhouse.pool_wait_timeouts", 1
+                        fx.bundle("j1"), "resources.trajectdb.pool_wait_timeouts", 1
                     )
                 ),
-                "resources.clickhouse_pool_wait",
+                "resources.trajectdb_pool_wait",
             ),
             "fail",
         )
@@ -476,7 +476,7 @@ class Resources(unittest.TestCase):
         report = run(
             fx.mutate(fx.bundle("j1"), "resources.containers.1.restart_count", 2)
         )
-        self.assertIn("clickhouse", detail(report, "resources.restarts"))
+        self.assertIn("trajectdb", detail(report, "resources.restarts"))
 
 
 class Probes(unittest.TestCase):
@@ -800,19 +800,19 @@ class Edges(unittest.TestCase):
             "fail",
         )
 
-    def test_the_clickhouse_and_host_limits_hold_at_exact_round_numbers(self):
-        b = fx.mutate(fx.bundle("j1"), "resources.clickhouse.memory_limit_bytes", 2000)
+    def test_the_trajectdb_and_host_limits_hold_at_exact_round_numbers(self):
+        b = fx.mutate(fx.bundle("j1"), "resources.trajectdb.memory_limit_bytes", 2000)
         self.assertEqual(
             status(
-                run(fx.mutate(b, "resources.clickhouse.memory_peak_bytes", 1700)),
-                "resources.clickhouse_memory",
+                run(fx.mutate(b, "resources.trajectdb.memory_peak_bytes", 1700)),
+                "resources.trajectdb_memory",
             ),
             "pass",
         )
         self.assertEqual(
             status(
-                run(fx.mutate(b, "resources.clickhouse.memory_peak_bytes", 1701)),
-                "resources.clickhouse_memory",
+                run(fx.mutate(b, "resources.trajectdb.memory_peak_bytes", 1701)),
+                "resources.trajectdb_memory",
             ),
             "fail",
         )

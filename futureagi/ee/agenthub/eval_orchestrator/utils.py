@@ -73,12 +73,12 @@ def ch_source_exists(
     organization_id: str | None,
     workspace: Any = None,
 ) -> bool:
-    """Check whether a span, trace, or session exists in ClickHouse for the caller."""
+    """Check whether a span, trace, or session exists in TrajectDB for the caller."""
     project_ids = _caller_project_ids(organization_id, workspace)
     if not project_ids:
         return False
     try:
-        from tracer.services.clickhouse.v2 import get_reader
+        from tracer.services.trajectdb.span_reader import get_reader
 
         with get_reader() as reader:
             if scope == "span":
@@ -93,7 +93,7 @@ def ch_source_exists(
                 )
     except Exception as exc:
         logger.exception(
-            "clickhouse_source_exists_unavailable",
+            "trajectdb_source_exists_unavailable",
             scope=scope,
             source_id=str(source_id),
             error=str(exc),
@@ -111,13 +111,13 @@ def ch_fetch_span(
     if not project_ids:
         return None
     try:
-        from tracer.services.clickhouse.v2 import get_reader
+        from tracer.services.trajectdb.span_reader import get_reader
 
         with get_reader() as reader:
             return reader.get(str(span_id), project_ids=project_ids)
     except Exception as exc:
         logger.exception(
-            "clickhouse_fetch_span_unavailable",
+            "trajectdb_fetch_span_unavailable",
             span_id=str(span_id),
             error=str(exc),
         )
@@ -134,7 +134,7 @@ def ch_fetch_trace_and_spans(
     if not project_ids:
         return None, []
     try:
-        from tracer.services.clickhouse.v2 import get_reader
+        from tracer.services.trajectdb.span_reader import get_reader
 
         with get_reader() as reader:
             pid = reader.newest_trace_project(str(trace_id), project_ids)
@@ -167,7 +167,7 @@ def ch_fetch_trace_and_spans(
             return trace_obj, spans
     except Exception as exc:
         logger.exception(
-            "clickhouse_fetch_trace_unavailable",
+            "trajectdb_fetch_trace_unavailable",
             trace_id=str(trace_id),
             error=str(exc),
         )
@@ -184,7 +184,7 @@ def ch_fetch_session_traces(
     if not project_ids:
         return []
     try:
-        from tracer.services.clickhouse.v2 import get_reader
+        from tracer.services.trajectdb.span_reader import get_reader
 
         with get_reader() as reader:
             spans = list(
@@ -210,7 +210,7 @@ def ch_fetch_session_traces(
         return traces
     except Exception as exc:
         logger.exception(
-            "clickhouse_fetch_session_unavailable",
+            "trajectdb_fetch_session_unavailable",
             session_id=str(session_id),
             error=str(exc),
         )
@@ -728,7 +728,7 @@ def gather_available_resources(
                         organization_id=organization_id,
                         **scope,
                     )
-            resources["feedback_count"] = count or 0
+            resources["feedback_count"] = int(count or 0)
         except Exception as e:
             logger.debug("Could not fetch feedback count", error=str(e))
 

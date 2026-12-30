@@ -84,7 +84,7 @@ test('TASK-E2E-002: a variable mapping cleared in a task evaluation stays empty 
         childAttributes: attributes,
       });
       await expect.poll(async () => {
-        const rows = await probe.ch<{ n: string }>(
+        const rows = await probe.tdb<{ n: string }>(
           'SELECT count() AS n FROM spans FINAL WHERE trace_id = {t:String}',
           { t: trace.traceId },
         );

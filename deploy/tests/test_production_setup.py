@@ -30,9 +30,9 @@ HELPER_CHILD = (sys.executable, "-c", "import sys; sys.exit(7)")
 APPLICATION_SECRETS = (
     "SECRET_KEY", "FI_API_SECRET_PEPPER", "AGENTCC_INTERNAL_API_KEY", "AGENTCC_ADMIN_TOKEN",
     "AGENTCC_ADMIN_TOKEN_PREVIOUS", "AGENTCC_WEBHOOK_SECRET",
-    "PG_PASSWORD", "CH_PASSWORD", "REDIS_PASSWORD", "MINIO_ROOT_PASSWORD",
-    "PEERDB_CATALOG_PASSWORD", "PEERDB_MINIO_ROOT_PASSWORD", "PEERDB_SERVER_PASSWORD",
-    "PEERDB_UI_PASSWORD", "PEERDB_UI_NEXTAUTH_SECRET",
+    "PG_PASSWORD", "REDIS_PASSWORD", "MINIO_ROOT_PASSWORD",
+    "TRAJECTDB_API_KEY", "TRAJECTDB_OIDC_HS256_SECRET",
+    "TRAJECTDB_ADMIN_API_KEY", "TRAJECTDB_READER_API_KEY",
     "OPENAI_API_KEY", "ANTHROPIC_API_KEY",
     "GOOGLE_API_KEY", "INTEGRATION_ENCRYPTION_KEY", "GATEWAY_POOL_MASTER_KEY", "EE_LICENSE_KEY",
     "RECAPTCHA_SECRET_KEY", "MAILGUN_API_KEY", "AWS_ACCESS_KEY_ID",
@@ -42,8 +42,19 @@ APPLICATION_SECRETS = (
 
 
 RETAINED_PEPPER_LINE = f'FI_API_SECRET_PEPPER="{"p" * 64}"\n'.encode()
-# With the gateway's key, which setup fills in too when it is missing.
-RETAINED_EXECUTOR_TOKEN_LINE = f'CODE_EXECUTOR_API_TOKEN="{"t" * 64}"\nGATEWAY_POOL_MASTER_KEY="{"g" * 44}"\n'.encode()
+# What a file from before TrajectDB lacks.
+TRAJECTDB_KEYS = ("TRAJECTDB_API_KEY", "TRAJECTDB_OIDC_HS256_SECRET")
+RETAINED_TRAJECTDB_LINES = (
+    "".join(f'{key}="{"d" * 64}"\n' for key in TRAJECTDB_KEYS)
+    + 'TRAJECTDB_TLS_DIR="/retained/trajectdb-tls"\n'
+).encode()
+# With the gateway's key and TrajectDB's settings, which setup fills in too when
+# they are missing.
+RETAINED_EXECUTOR_TOKEN_LINE = (
+    f'CODE_EXECUTOR_API_TOKEN="{"t" * 64}"\nGATEWAY_POOL_MASTER_KEY="{"g" * 44}"\n'.encode()
+    + RETAINED_TRAJECTDB_LINES
+)
+TLS_FILES = ("ca.crt", "tls.crt", "tls.key")
 PUBLISHED_PEPPER = "local-dev-only-api-secret-pepper-replace-me"
 PLACEHOLDER_PEPPER = "CHANGEME-api-secret-pepper"
 OLDER_PEPPER = "an-older-operator-pepper-0123456789abcdef"
@@ -73,7 +84,12 @@ tool = Path(sys.argv[0]).name
 args = sys.argv[1:]
 with open(os.environ["SETUP_TEST_RECORD"], "a") as log:
     log.write(json.dumps([tool, *args]) + "\\n")
-if tool == "openssl":
+if tool == "openssl" and args[0] in ("req", "x509"):
+    if args[0] == os.environ.get("SETUP_TEST_OPENSSL_FAILS"):
+        sys.exit(1)
+    real = os.environ["SETUP_TEST_REAL_OPENSSL"]
+    os.execv(real, [real, *args])
+elif tool == "openssl":
     assert args[:2] == ["rand", "-hex"]
     # A distinct value per call (call number in hex, padded), so a secret
     # wired to the wrong variable is caught.
@@ -88,7 +104,8 @@ elif tool == "docker":
     assert "--env-file" in args
     assert (Path(os.environ["FI_ADMIN_ENV_DIR"]) / "backend.env").is_file()
     if os.environ.get("SETUP_TEST_FILE_CREDENTIALS_ONLY") and any(
-        name in os.environ for name in ("PROPERTY_CATALOG_API_PASSWORD", "PROPERTY_CATALOG_CONSUMER_PASSWORD")
+        name in os.environ
+        for name in ("TRAJECTDB_API_KEY", "TRAJECTDB_OIDC_HS256_SECRET", "TRAJECTDB_TLS_DIR")
     ):
         sys.exit(93)
     if any(name in os.environ for name in json.loads(os.environ.get("SETUP_TEST_ABSENT_ENV", "[]"))):
@@ -113,7 +130,14 @@ else:
             path = executables / name
             path.write_text(fake)
             path.chmod(0o700)
+        # A certificate of the operator's own, so only the tests about the
+        # generated one run the real openssl.
+        self.tls = self.root / "operator tls"
+        self.tls.mkdir()
+        for name in TLS_FILES:
+            (self.tls / name).write_text(f"operator {name}\n")
         self.env = {
+            "SETUP_TEST_REAL_OPENSSL": shutil.which("openssl"),
             "PATH": str(executables) + os.pathsep + os.defpath,
             "SETUP_TEST_RECORD": str(self.record),
             "FRONTEND_URL": "https://app.example.invalid",
@@ -126,8 +150,9 @@ else:
             "SERVING_VERSION": "test-serving-release",
             "CODE_EXECUTOR_VERSION": "test-executor-release",
             "SIMULATION_RUNNER_VERSION": "test-simulation-release",
-            "PROPERTY_CATALOG_API_PASSWORD": "private-reader-$literal # ' \\ ü",
-            "PROPERTY_CATALOG_CONSUMER_PASSWORD": "private-writer-$literal # ' \\ ø",
+            "TRAJECTDB_API_KEY": "private-key-$literal # ' \\ ü",
+            "TRAJECTDB_OIDC_HS256_SECRET": "private-signing-$literal # ' \\ ø",
+            "TRAJECTDB_TLS_DIR": str(self.tls),
         }
 
     def run_setup(self, *args, stdin="", **changes):
@@ -135,9 +160,9 @@ else:
         result = subprocess.run(
             ["/bin/bash", str(self.root / "deploy/setup.sh"), *args],
             cwd=self.root, env=env, input=stdin, text=True,
-            capture_output=True, timeout=5,
+            capture_output=True, timeout=30,
         )
-        for key in (*APPLICATION_SECRETS, "PROPERTY_CATALOG_API_PASSWORD", "PROPERTY_CATALOG_CONSUMER_PASSWORD"):
+        for key in APPLICATION_SECRETS:
             if env.get(key):
                 self.assertTrue(env[key] not in result.stdout + result.stderr)
         return result
@@ -168,14 +193,16 @@ else:
     def assert_no_lifecycle(self):
         self.assertFalse(any("pull" in call or "up" in call for call in self.calls()))
 
-    def test_fresh_configuration_requires_and_stores_catalog_credentials_and_image(self):
+    def test_fresh_configuration_stores_supplied_trajectdb_settings_and_image(self):
         result = self.run_setup("--non-interactive", "--skip-up")
         self.assertEqual(result.returncode, 0)
         content = self.config.read_text()
-        for key in ("PROPERTY_CATALOG_API_PASSWORD", "PROPERTY_CATALOG_CONSUMER_PASSWORD"):
-            self.assertTrue(any(line.startswith(key + "=") for line in content.splitlines()))
-        self.assert_compose_credentials({key: self.env[key] for key in (
-            "PROPERTY_CATALOG_API_PASSWORD", "PROPERTY_CATALOG_CONSUMER_PASSWORD")})
+        self.assert_compose_credentials(
+            {key: self.env[key] for key in (*TRAJECTDB_KEYS, "TRAJECTDB_TLS_DIR")}
+        )
+        # The operator's certificate is used as it is.
+        for name in TLS_FILES:
+            self.assertEqual((self.tls / name).read_text(), f"operator {name}\n")
         self.assertIn("BASE_URL=https://app.example.invalid/api\n", content)
         self.assertIn("FI_COLLECTOR_VERSION=test-release\n", content)
         self.assertIn("FUTURE_AGI_VERSION=test-backend-release\n", content)
@@ -186,8 +213,7 @@ else:
     def test_noninteractive_missing_required_inputs_fail_without_hanging(self):
         for key in ("FRONTEND_URL", "BASE_URL", "VITE_HOST_API", "FI_COLLECTOR_VERSION",
                     "FUTURE_AGI_VERSION", "FRONTEND_VERSION", "AGENTCC_GATEWAY_VERSION",
-                    "SERVING_VERSION", "CODE_EXECUTOR_VERSION", "SIMULATION_RUNNER_VERSION",
-                    "PROPERTY_CATALOG_API_PASSWORD", "PROPERTY_CATALOG_CONSUMER_PASSWORD"):
+                    "SERVING_VERSION", "CODE_EXECUTOR_VERSION", "SIMULATION_RUNNER_VERSION"):
             with self.subTest(key=key):
                 result = self.run_setup("--non-interactive", "--skip-up", **{key: ""})
                 self.assertNotEqual(result.returncode, 0)
@@ -195,12 +221,105 @@ else:
                 self.assertFalse(self.config.exists())
         self.assert_no_lifecycle()
 
-    def test_generated_credentials_roundtrip_through_compose_without_expansion(self):
+    def without_trajectdb(self):
+        for key in (*TRAJECTDB_KEYS, "TRAJECTDB_TLS_DIR"):
+            del self.env[key]
+
+    def assert_generated_certificate(self, directory):
+        """What the production overlay mounts, as TrajectDB and its clients read it."""
+        self.assertEqual(directory.stat().st_mode & 0o777, 0o700)
+        self.assertEqual(
+            {path.name for path in directory.iterdir()}, {*TLS_FILES, ".gitignore"}
+        )
+        self.assertEqual((directory / ".gitignore").read_text(), "*\n")
+        # Its directory keeps other users out; uid 10001 reads the mounted file.
+        self.assertEqual((directory / "tls.key").stat().st_mode & 0o777, 0o644)
+
+        def openssl(*args):
+            return subprocess.run(
+                [self.env["SETUP_TEST_REAL_OPENSSL"], *args],
+                capture_output=True, text=True, timeout=20, check=True,
+            ).stdout
+
+        ca, certificate = directory / "ca.crt", directory / "tls.crt"
+        self.assertIn(": OK", openssl("verify", "-CAfile", str(ca), str(certificate)))
+        text = openssl("x509", "-in", str(certificate), "-noout", "-text")
+        self.assertIn("DNS:trajectdb,", text)
+        # Python 3.13 refuses a certificate without the first of these.
+        for extension in (
+            "X509v3 Authority Key Identifier", "X509v3 Subject Key Identifier",
+            "CA:FALSE", "TLS Web Server Authentication",
+        ):
+            self.assertIn(extension, text)
+        self.assertEqual(
+            openssl("x509", "-in", str(certificate), "-noout", "-pubkey"),
+            openssl("pkey", "-in", str(directory / "tls.key"), "-pubout"),
+        )
+
+    def test_fresh_configuration_generates_trajectdb_keys_and_certificate(self):
+        self.without_trajectdb()
         result = self.run_setup("--non-interactive", "--skip-up")
-        self.assertEqual(result.returncode, 0)
-        self.assert_compose_credentials({key: self.env[key] for key in (
-            "PROPERTY_CATALOG_API_PASSWORD", "PROPERTY_CATALOG_CONSUMER_PASSWORD")})
-        self.assert_no_lifecycle()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        installed = read_env(self.config)
+        directory = self.root.resolve() / "deploy/trajectdb-tls"
+        self.assertEqual(Path(installed["TRAJECTDB_TLS_DIR"]).resolve(), directory)
+        self.assert_generated_certificate(directory)
+        keys = [installed[key] for key in TRAJECTDB_KEYS]
+        self.assertEqual(len(set(keys)), 2)
+        for key in keys:
+            self.assertRegex(key, r"^[0-9a-f]{64}$")
+            self.assertNotIn(key, result.stdout + result.stderr)
+        # One key by default: a separate one may not delete traces.
+        self.assertEqual(installed["TRAJECTDB_ADMIN_API_KEY"], "")
+        server = self.render_production_stack()["trajectdb"]
+        self.assertTrue(
+            server["environment"]["TRAJECTDB_API_KEYS"] == f"admin:{keys[0]}"
+        )
+        # Setup run again keeps the file and the certificate.
+        before = {path: path.read_bytes() for path in (self.config, *directory.iterdir())}
+        again = self.run_setup("--non-interactive", "--skip-up")
+        self.assertEqual(again.returncode, 0, again.stderr)
+        self.assertEqual({path: path.read_bytes() for path in before}, before)
+
+    def test_a_retained_file_gets_only_the_missing_trajectdb_settings(self):
+        self.without_trajectdb()
+        retained = RETAINED_EXECUTOR_TOKEN_LINE.removesuffix(RETAINED_TRAJECTDB_LINES)
+        original = self.write_config(b"# retained\n" + RETAINED_PEPPER_LINE + retained)
+        result = self.run_setup("--non-interactive", "--skip-up")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        after = self.config.read_bytes()
+        self.assertTrue(after.startswith(original))
+        added = after.removeprefix(original).decode().splitlines()
+        self.assertEqual(
+            [line.split("=", 1)[0] for line in added],
+            [*TRAJECTDB_KEYS, "TRAJECTDB_TLS_DIR"],
+        )
+        self.assert_generated_certificate(self.root / "deploy/trajectdb-tls")
+
+    def test_a_certificate_that_cannot_be_made_stops_setup(self):
+        self.without_trajectdb()
+        directory = self.root / "deploy/trajectdb-tls"
+        for command in ("req", "x509"):
+            with self.subTest(openssl=command):
+                result = self.run_setup(
+                    "--non-interactive", "--skip-up", SETUP_TEST_OPENSSL_FAILS=command
+                )
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("Could not make the TrajectDB certificate", result.stderr)
+                self.assertFalse(self.config.exists())
+                # No half-made set, and no private key, is left behind.
+                self.assertEqual([p.name for p in directory.iterdir()], [".gitignore"])
+        result = self.run_setup("--non-interactive", "--skip-up")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assert_generated_certificate(directory)
+
+    def test_a_partial_certificate_directory_is_refused_unchanged(self):
+        (self.tls / "tls.key").unlink()
+        result = self.run_setup("--non-interactive", "--skip-up")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("some but not all of ca.crt, tls.crt and tls.key", result.stderr)
+        self.assertEqual({p.name for p in self.tls.iterdir()}, {"ca.crt", "tls.crt"})
+        self.assertFalse(self.config.exists())
 
     def test_fresh_configuration_shares_one_generated_webhook_secret(self):
         result = self.run_setup("--non-interactive", "--skip-up")
@@ -598,8 +717,7 @@ else:
     def test_dotenv_backslash_boundaries_roundtrip(self):
         for index, value in enumerate(("trailing\\", "before\\'quote", "double\\\\", "double\\\\'quote")):
             with self.subTest(case=index):
-                expected = {key: value for key in (
-                    "PROPERTY_CATALOG_API_PASSWORD", "PROPERTY_CATALOG_CONSUMER_PASSWORD")}
+                expected = dict.fromkeys(TRAJECTDB_KEYS, value)
                 result = self.run_setup("--non-interactive", "--skip-up", **expected)
                 self.assertEqual(result.returncode, 0)
                 try:
@@ -609,6 +727,7 @@ else:
 
     def test_all_retained_secrets_are_file_authoritative(self):
         expected = {key: "retained-" + key for key in APPLICATION_SECRETS}
+        expected["TRAJECTDB_TLS_DIR"] = "/retained/trajectdb-tls"
         original = "".join(f"{key}={value}\n" for key, value in expected.items()).encode()
         self.config.write_bytes(original)
         self.config.chmod(0o600)
@@ -878,9 +997,9 @@ else:
         self.assertFalse(any(call[0] == "openssl" for call in self.calls()))
         self.assert_no_lifecycle()
 
-    def test_retained_catalog_credentials_cannot_be_overridden_by_ambient_environment(self):
+    def test_retained_trajectdb_settings_cannot_be_overridden_by_ambient_environment(self):
         original = self.write_config(
-            b"# installed catalog credentials must come from this file\n"
+            b"# installed TrajectDB settings must come from this file\n"
             + RETAINED_PEPPER_LINE
             + RETAINED_EXECUTOR_TOKEN_LINE
         )

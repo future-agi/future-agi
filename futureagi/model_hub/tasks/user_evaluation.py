@@ -1248,7 +1248,7 @@ def _resolve_span_localization_workspace(
 ) -> Workspace | None:
     """Return the workspace that owns this span's localization.
 
-    Uses the evaluator's project-scoped span, which may exist only in CH.
+    Uses the evaluator's project-scoped span, which may exist only in TrajectDB.
     Returns None after logging a WARNING when the span's context refuses
     localization. A repeat call reads only the owning task, and a fallback
     default workspace, again: the span's project, the config and their

@@ -57,11 +57,7 @@ from tracer.selectors.observe_evidence import (
     ToolCall,
     Turn,
 )
-from tracer.services.clickhouse.v2.trajectory_hydration import (
-    CONTENT_INLINE,
-    CONTENT_MISSING,
-    TrajectoryHydrationUnavailable,
-)
+from tracer.services.trajectdb.errors import TrajectDbUnavailableError
 
 from .test_hosted_harness_channels import _payload
 
@@ -762,14 +758,8 @@ class TestRefusals:
         assert response.status_code == status.HTTP_201_CREATED, response.data
 
 
-# What a compacted root span holds for a side whose full content could not be
-# read: only the stored preview.
-STORED_PREVIEW = "stored preview of the reply"
-
-
-def _root_span(output_unread=False):
-    """The session's root span as the span reader hands it back; with
-    ``output_unread`` its output is only the stored preview."""
+def _root_span():
+    """The session's root span as the span reader hands it back."""
     return SimpleNamespace(
         trace_id=str(uuid.uuid4()),
         trace_session_id=SESSION,
@@ -777,15 +767,11 @@ def _root_span(output_unread=False):
         start_time=T0,
         end_time=T0 + timedelta(seconds=3),
         input="Where is my refund?",
-        output=STORED_PREVIEW if output_unread else "Refund issued.",
+        output="Refund issued.",
         attrs_string={},
         attrs_number={},
         attrs_bool={},
         attributes_extra="",
-        content_state=(
-            CONTENT_INLINE,
-            CONTENT_MISSING if output_unread else CONTENT_INLINE,
-        ),
     )
 
 
@@ -801,28 +787,14 @@ def _read_by(roots=(), error=None):
         reader.roots_by_session_ids.return_value = list(roots)
     reader.activity_by_trace_ids.return_value = []
     reader.trace_ids_for_span_ids.return_value = {}
-    return patch("tracer.services.clickhouse.v2.get_reader", return_value=reader)
+    return patch("tracer.selectors.observe_evidence.get_reader", return_value=reader)
 
 
-class TestPreviewContent:
-    """No import is made from a stored preview: Observe is read for real here,
-    only the span reader under it is a stand-in."""
+class TestObserveRead:
+    """Observe is read for real here, only the span reader under it is a
+    stand-in."""
 
-    def test_a_root_read_only_as_its_preview_is_never_imported(
-        self, client, environment, project
-    ):
-        with _read_by([_root_span(output_unread=True)]):
-            response = _create(client, environment, project, ids=(SESSION,))
-
-        assert response.status_code == status.HTTP_201_CREATED, response.data
-        (case,) = response.json()["cases"]
-        assert case["transcript"]["status"] == "unreadable"
-        assert case["transcript"]["turns"] == []
-        assert STORED_PREVIEW not in json.dumps(response.json())
-        # Nobody can tell whether it changed: a preview is never fingerprinted.
-        assert EvidenceImportCase.objects.get(id=case["id"]).digest == ""
-
-    def test_the_same_root_read_in_full_is_imported(self, client, environment, project):
+    def test_a_root_read_in_full_is_imported(self, client, environment, project):
         with _read_by([_root_span()]):
             response = _create(client, environment, project, ids=(SESSION,))
 
@@ -834,10 +806,10 @@ class TestPreviewContent:
             "Refund issued.",
         ]
 
-    def test_items_not_readable_yet_refuse_the_import(
+    def test_a_store_that_cannot_answer_refuses_the_import(
         self, client, environment, project
     ):
-        error = TrajectoryHydrationUnavailable("items_not_yet_visible")
+        error = TrajectDbUnavailableError("busy")
         with _read_by(error=error):
             response = _create(client, environment, project, ids=(SESSION,))
 

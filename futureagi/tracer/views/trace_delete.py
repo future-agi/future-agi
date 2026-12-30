@@ -3,7 +3,7 @@ picked in the trace list.
 
 ``POST /tracer/project/<project_id>/traces/delete/`` runs the public API
 delete's core (``tracer.services.trace_delete``) for a signed-in person: the
-same soft delete and ClickHouse tombstones, the same span cap, the same audit
+same soft delete and erased spans, the same span cap, the same audit
 action with the person as actor. A project outside the caller's scope is not
 found before the role or the body is checked; a Viewer is refused; the body
 must confirm the number of distinct ids; more than 1,000 ids are refused
@@ -104,10 +104,11 @@ class ProjectTraceDeleteView(APIView):
         operation_id="tracer_project_traces_delete",
         operation_summary="Delete up to 1,000 traces of a project",
         operation_description=(
-            "Soft-deletes the project's traces, including traces that exist "
-            "only in ClickHouse. `confirm_count` must equal the number of "
-            "distinct ids. Ids that are not live traces of the project come "
-            "back in `not_found`; nothing outside the project is deleted."
+            "Deletes the project's traces and erases their spans, including "
+            "traces recorded only by the collector. `confirm_count` must equal "
+            "the number of distinct ids. Ids that are not live traces of the "
+            "project come back in `not_found`; nothing outside the project is "
+            "deleted."
         ),
     )
     def post(self, request, project_id):
@@ -151,8 +152,8 @@ class ProjectTraceDeleteView(APIView):
             "not_found": [raw for raw, v in canonical.items() if v not in done],
         }
         if failed:
-            # Some traces are gone and the rest could not be tombstoned in
-            # ClickHouse: say which, so a retry sends only the failed ids.
+            # Some traces are gone and the spans of the rest could not be erased
+            # from TrajectDB: say which, so a retry sends only the failed ids.
             body["failed"] = failed
             return Response(body, status=status.HTTP_207_MULTI_STATUS)
         return Response(body)

@@ -1,8 +1,6 @@
 import importlib
-import re
 from pathlib import Path
 
-import pytest
 from django.db import migrations
 
 from simulate.models.agent_setup import (
@@ -11,7 +9,7 @@ from simulate.models.agent_setup import (
     AgentTool,
     AgentVersionSetup,
 )
-from tracer.services.clickhouse.oss_cdc_bootstrap import LANDING, landing_tables
+from tracer.services.trajectdb.cdc_bootstrap import target_statements
 
 MIGRATION = importlib.import_module("simulate.migrations.0098_agent_version_setup")
 
@@ -36,21 +34,12 @@ def test_migration_only_creates_the_four_tables():
 SCRIPTS = Path(__file__).resolve().parents[2] / "scripts"
 
 
-@pytest.mark.parametrize(
-    "script", ["setup_pg_replication.sql", "setup_peerdb_mirrors.sql"]
-)
-def test_setup_tables_are_in_no_mirror_list(script):
+def test_setup_tables_are_in_no_mirror_list():
     tables = [
         model._meta.db_table
         for model in (AgentVersionSetup, AgentBehaviourUnit, AgentTool, AgentTelephony)
     ]
-    text = (SCRIPTS / script).read_text()
+    mirrored = target_statements()
 
-    assert [table for table in tables if re.search(rf"\b{table}\b", text)] == []
-    assert [table for table in tables if table in LANDING] == []
-    assert [
-        table for table in tables if table in landing_tables(include_usage_schema=True)
-    ] == []
-    assert [
-        table for table in tables if table in landing_tables(include_usage_schema=False)
-    ] == []
+    assert mirrored
+    assert [table for table in tables if table in mirrored] == []

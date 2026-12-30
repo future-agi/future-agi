@@ -107,7 +107,8 @@ from tracer.queries.grouping_redirect import (
     MAX_ISSUE_REDIRECT_EDGES,
     resolve_issue_redirect,
 )
-from tracer.services.clickhouse.v2.span_reader import TraceUnit
+from tracer.services.trajectdb import TrajectDbConnectionError, TrajectDbError
+from tracer.services.trajectdb.span_reader import TraceUnit
 from tracer.tests.test_observe_evidence import _root
 
 pytestmark = pytest.mark.django_db
@@ -192,8 +193,8 @@ def _said_by(trace):
 
 
 def _roots(by_trace, *, said=None):
-    """A stand-in ClickHouse reader whose roots are ``{trace: (type, session)}``: the
-    sample reads their units, and an import reads each one as a trace with an
+    """A stand-in span reader whose roots are ``{trace: (type, session)}``: the sample
+    reads their units, and an import reads each one as a trace with an
     exchange of its own, or the same ``said`` for every trace."""
     reader = MagicMock()
     reader.__enter__ = MagicMock(return_value=reader)
@@ -219,7 +220,9 @@ def _roots(by_trace, *, said=None):
     ]
     reader.activity_by_trace_ids.return_value = []
     reader.trace_ids_for_span_ids.return_value = {}
-    return patch("tracer.services.clickhouse.v2.get_reader", return_value=reader)
+    return patch(
+        "tracer.services.trajectdb.span_reader.get_reader", return_value=reader
+    )
 
 
 def _sdk(traces):
@@ -531,24 +534,20 @@ class TestSample:
         assert all(reviewed in sql and unrelated not in sql for sql in review_queries)
 
     @pytest.mark.parametrize(
-        "error_cls", ["clickhouse", "clickhouse_connect", "timeout"]
+        "error",
+        [
+            TrajectDbError("the read failed"),
+            TrajectDbConnectionError("http transport down"),
+            TimeoutError(),
+        ],
+        ids=["trajectdb", "connection", "timeout"],
     )
-    def test_member_units_raises_retryable_503_on_clickhouse_failure(
-        self, issue, environment, error_cls
+    def test_member_units_raises_retryable_503_on_trace_store_failure(
+        self, issue, environment, error
     ):
-        from clickhouse_connect.driver.exceptions import ClickHouseError
-
-        from tracer.services.clickhouse.client import CHError
-
         traces = _members(issue, 2)
-        if error_cls == "clickhouse":
-            exc: Exception = CHError("clickhouse down")
-        elif error_cls == "clickhouse_connect":
-            exc = ClickHouseError("http transport down")
-        else:
-            exc = TimeoutError()
         with _roots(_sdk(traces)) as reader:
-            reader.return_value.trace_units.side_effect = exc
+            reader.return_value.trace_units.side_effect = error
             with pytest.raises(HostedHarnessError) as refused:
                 reads.issue_sample(issue, environment)
 
@@ -558,15 +557,9 @@ class TestSample:
             refused.value.retryable,
         ) == ("fix_traces_unreadable", 503, True)
 
-    def test_member_units_does_not_mask_unrelated_errors_when_ch_driver_unavailable(
-        self, issue, environment
-    ):
+    def test_member_units_does_not_mask_unrelated_errors(self, issue, environment):
         traces = _members(issue, 2)
-        with (
-            patch("tracer.services.clickhouse.client.CLICKHOUSE_AVAILABLE", False),
-            patch("tracer.services.clickhouse.client.CHError", Exception),
-            _roots(_sdk(traces)) as reader,
-        ):
+        with _roots(_sdk(traces)) as reader:
             reader.return_value.trace_units.side_effect = RuntimeError("bug")
             with pytest.raises(RuntimeError, match="bug"):
                 reads.issue_sample(issue, environment)
@@ -3199,14 +3192,12 @@ class TestApi:
         }
         assert read.status_code == 404, read.content
 
-    def test_plan_returns_retryable_503_when_clickhouse_is_unavailable(
+    def test_plan_returns_retryable_503_when_the_trace_store_is_unavailable(
         self, auth_client, environment, issue
     ):
-        from tracer.services.clickhouse.client import CHError
-
         traces = _members(issue, 2)
         with _roots(_sdk(traces)) as reader:
-            reader.return_value.trace_units.side_effect = CHError("unavailable")
+            reader.return_value.trace_units.side_effect = TrajectDbError("unavailable")
             response = auth_client.get(
                 f"{ISSUES}/plan/",
                 {"cluster_id": issue.cluster_id, "project_id": str(issue.project_id)},

@@ -49,24 +49,27 @@ own URLs cannot be read (``linked_call_recording_urls`` answers
 ``EVERY_URL_KEYS`` for it). So is a span that names a call where the
 organization is unknown (``withholds_every_url``).
 
-A trace-wide surface decides each trace of its page by every physical row of
-the trace, superseded and deleted versions included, with one evidence read
-(``read_trace_evidence``): a size probe, then statements that return one row
-per trace, holding the number of its rows that name a link, a provider call
-id or a simulation mark, and the distinct per-span tuples of what they name.
-That output does not grow with the trace. The tuples are read by one
+A trace-wide surface decides each trace of its page by every live span of the
+trace, with one evidence read (``read_trace_evidence``): a size probe, then
+the session list's evidence statement (``session_trace_evidence``), which
+returns the fields of each distinct span that may name a link, a provider
+call id or a simulation mark. TrajectDB keeps one state of a span, so what an
+earlier state named is read from an append-only table written with the spans
+(``PROVENANCE_TABLE``) and joined to it. The names are read by one
 ``PageRecordingGate`` for the page, each as one span (``SpanEvidence``), so
 the gate's per-span rules apply unchanged (``TracePageRecordingGate``,
 ``withhold_trace_headers``). A trace over ``EVIDENCE_MAX_ROWS``, one the page
-budget (``EVIDENCE_PAGE_ROWS``) sets aside, one whose own read overruns a
-per-query cap, and one with more than ``EVIDENCE_CAP`` distinct tuples are
-withheld. Every withheld trace is served in strict mode: no URL at all
+budget (``EVIDENCE_PAGE_ROWS``) sets aside, one whose own read overruns, one
+with more than ``EVIDENCE_CAP`` distinct tuples and one whose recorded names
+cannot be read are withheld. Every withheld trace is served in strict mode: no
+URL at all
 (``strict_mode_payload``). The read runs only where the organization has any
 simulation call, or is unknown, or a row of the page names a call or a
 simulation mark (``spans_may_link_a_call``); elsewhere each row is gated by
 its own links. The trace row list, whose rows name nothing of their spans,
-also starts it where one bounded probe finds a span of its traces with a
-resource mark path (``read_resource_marked_traces``), and so do the span
+also starts it where one bounded probe finds a trace whose resource
+attributes, or recorded names, may hold a mark
+(``read_resource_marked_traces``), and so do the span
 detail by physical reference and the eval playground's span context, which
 serve one span of a trace. The AI trace explorer's span read and trace span
 list (``ai_tools.tools.web.trace_explorer``) run the read for every trace
@@ -76,32 +79,10 @@ probe that fails or runs out of time raises ``TraceEvidenceUnavailable``: no
 verdict is reached, and the read it serves is unavailable rather than served.
 
 The trace detail, the span detail by its bare id and the voice call detail
-read the evidence of their one trace only where the trace has a stored row
-they do not serve (``read_detail_trace_evidence``). Where neither the rows
-they serve nor the organization start the read (``spans_may_link_a_call``),
-one statement over every stored row, older and deleted versions included,
-asks first (``candidate_probe_statement``): the evidence read's own
-candidate test (``evidence_candidate_aliases``), the number of rows, and a
-read of every column the evidence statement reads (``EVIDENCE_COLUMNS``).
-It is sent as the detail's other statements are, under the per-query caps
-of that statement at half its memory cap
-(``capped_candidate_probe_statement``), except on a client that keeps its
-server's read-only mode, which sends it with none of them. It is meant to
-read at least the bytes the statement reads, so that under those caps it
-overruns the read cap wherever the statement would (see
-``read_detail_trace_evidence``). A trace it finds a candidate in, one with more
-rows than the read takes (which the read serves in strict mode), one whose
-probe overruns its caps, one whose probe ran under an overflow mode other
-than ``throw`` (so that one that may have stopped reading early is never
-taken for one that found nothing), and one whose probe ran with ``final`` on
-or with any table filter (``additional_table_filters``), either of which can
-hide a stored row from it, are read; the read is skipped for any other. The
-probe returns each of those settings as the server applies it. One that
-neither its clause nor the read policy sets (the leaf overflow modes,
-``final`` and the table filters) is the server profile's on any client, and
-on a client that sends no settings every one of them is. A probe that fails,
-runs out of time, finds no row of the trace or returns a row without one of
-those settings leaves the detail unavailable.
+gate the spans they serve themselves, and always look up what those named
+before they were replaced (``read_detail_trace_evidence``). They read the
+whole trace where they leave a live span of it out. A lookup or a read that
+fails, runs out of time or finds no span leaves the detail unavailable.
 
 Every Postgres lookup a gate asks runs in a transaction of its own, under its
 own ``SET LOCAL statement_timeout`` (``simulate.utils.recording_visibility``).
@@ -114,12 +95,10 @@ from __future__ import annotations
 
 import copy
 import json
-import re
 import uuid
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
-from dataclasses import dataclass, field
-from functools import lru_cache
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, Literal, Protocol, runtime_checkable
 
 import structlog
@@ -128,7 +107,7 @@ from django.db import DatabaseError
 from tracer.services.postgres_read_policy import ApplicationPostgresReadError
 
 if TYPE_CHECKING:
-    from tracer.services.clickhouse.read_budget import ReadDeadline
+    from tracer.services.read_deadlines import ReadDeadline
 
 logger = structlog.get_logger(__name__)
 
@@ -574,17 +553,14 @@ class SpanEvidence:
     ``links`` are its call ids as ``canonical_call_id`` reads them,
     ``provider_call_id`` its provider's call id, ``origin`` whether it carries
     the simulation origin mark, and ``run_references`` the runs it names
-    (``(field, value)``, kept only where ``origin``). ``from_text`` is set
-    where a value the store could not read as JSON was decided by the link
-    resolver here from its text. A ``PageRecordingGate`` reads each as one
-    span.
+    (``(field, value)``, kept only where ``origin``). A ``PageRecordingGate``
+    reads each as one span.
     """
 
     links: frozenset[str] = frozenset()
     provider_call_id: str | None = None
     origin: bool = False
     run_references: frozenset[tuple[str, str]] = frozenset()
-    from_text: bool = False
 
 
 class PageRecordingGate:
@@ -988,17 +964,8 @@ EVIDENCE_PAGE_ROWS: int = 100_100
 # The most rows one evidence statement takes; at least EVIDENCE_MAX_ROWS, so a
 # trace within the bound always fits one statement.
 EVIDENCE_BATCH_ROWS: int = 100_100
-# The session list's page probe read cap (``max_rows_to_read``).
-EVIDENCE_PROBE_READ_ROWS: int = 25_000_000
-# The per-query caps of every probe and evidence statement; a detail's
-# candidate probe is sent at half the memory cap
-# (``capped_candidate_probe_statement``).
-EVIDENCE_MAX_BYTES_TO_READ: int = 4 * 1024**3
-EVIDENCE_MAX_MEMORY_USAGE: int = 2 * 1024**3
+# The largest reply of one statement. The client refuses a longer one.
 EVIDENCE_MAX_RESULT_BYTES: int = 64 * 1024**2
-# The most bytes of one statement's text, its inlined keys included: well
-# below ClickHouse's max_query_size (256 KiB).
-EVIDENCE_STATEMENT_BYTES: int = 128 * 1024
 
 # Why a trace is served in strict mode without a gate verdict.
 STRICT_OVER_BOUND = "over_bound"
@@ -1006,15 +973,7 @@ STRICT_PAGE_BUDGET = "page_budget"
 STRICT_CAP_OVERRUN = "cap_overrun"
 STRICT_OVERFLOW = "overflow"
 STRICT_NO_ROWS = "no_rows"
-
-# How ClickHouse names a statement's own memory limit in a
-# MEMORY_LIMIT_EXCEEDED error: "Query memory limit exceeded" on the servers this
-# runs on (measured), "Memory limit (for query) exceeded" on older ones. The
-# server's total and a user's limit share the code but are named otherwise.
-_PER_QUERY_MEMORY_LIMITS = (
-    "Query memory limit exceeded",
-    "Memory limit (for query) exceeded",
-)
+STRICT_UNREADABLE = "unreadable"
 
 # A trace by its ``(project_id, trace_id)``, as ``trace_evidence_key`` reads it.
 TraceKey = tuple[str, str]
@@ -1034,13 +993,6 @@ class TraceEvidenceUnavailable(RuntimeError):
 
     The read it serves is unavailable: a caller answers it with its
     unavailable path, never with the rows as they would be without the gate.
-    """
-
-
-class TraceEvidenceLaneDeclined(TraceEvidenceUnavailable):
-    """No evidence read was sent: the client's server keeps its own read-only
-    mode, which drops the statement's caps. A standing lane setting, not a
-    transient failure, so a retry would be refused the same way.
     """
 
 
@@ -1084,9 +1036,11 @@ def _key_text(value) -> str:
 
 
 def trace_evidence_key(project_id: Any, trace_id: Any) -> TraceKey:
-    """A trace's key in ``TraceEvidence``: its project id in its canonical
-    UUID spelling, and its trace id as stored."""
-    return (_key_text(project_id), str(trace_id))
+    """A trace's key in ``TraceEvidence``: its project and trace ids, a UUID
+    in its one canonical spelling, as the writers store both
+    (``trajectdb.writers.adapter.trace_key``). TrajectDB compares ids as text,
+    so another spelling of an id would find no row."""
+    return (_key_text(project_id), _key_text(trace_id))
 
 
 def _normal_key(key: Any) -> TraceKey | None:
@@ -1096,1085 +1050,223 @@ def _normal_key(key: Any) -> TraceKey | None:
     return trace_evidence_key(project_id, trace_id)
 
 
-def is_cap_overrun(exc: BaseException) -> bool:
-    """Whether ``exc`` is a statement's own per-query cap overrun.
-
-    Only ``TOO_MANY_BYTES``, ``TOO_MANY_ROWS`` and ``TOO_MANY_ROWS_OR_BYTES``,
-    and ``MEMORY_LIMIT_EXCEEDED`` where its text names the per-query limit
-    (``Query memory limit exceeded``, or ``Memory limit (for query) exceeded``
-    on older servers). The server's total or a user's
-    memory limit, a deadline and every other error are not: they take the
-    surface's unavailable path.
-    """
-    from clickhouse_driver.errors import ErrorCodes
-
-    from tracer.services.clickhouse.read_budget import _clickhouse_error_code
-
-    if not isinstance(exc, Exception):
-        return False
-    code = _clickhouse_error_code(exc)
-    if code in (
-        int(ErrorCodes.TOO_MANY_BYTES),
-        int(ErrorCodes.TOO_MANY_ROWS),
-        int(ErrorCodes.TOO_MANY_ROWS_OR_BYTES),
-    ):
-        return True
-    if code != int(ErrorCodes.MEMORY_LIMIT_EXCEEDED):
-        return False
-    text = str(exc)
-    return any(wording in text for wording in _PER_QUERY_MEMORY_LIMITS)
-
-
-def evidence_statement_settings(result_rows: int) -> dict[str, Any]:
-    """The settings of one probe or evidence statement: its own, merged with
-    no setting of the caller. One thread, its own read, memory and result
-    caps, ``max_result_rows`` of ``result_rows`` (the keys it lists),
-    ``throw`` for the read, leaf-read, result and timeout overflow modes, and
-    ``final`` off so every stored version is read regardless of the server
-    profile."""
-    return {
-        "max_threads": 1,
-        "max_bytes_to_read": EVIDENCE_MAX_BYTES_TO_READ,
-        "max_memory_usage": EVIDENCE_MAX_MEMORY_USAGE,
-        "max_result_bytes": EVIDENCE_MAX_RESULT_BYTES,
-        "max_result_rows": max(1, int(result_rows)),
-        "read_overflow_mode": "throw",
-        "read_overflow_mode_leaf": "throw",
-        "result_overflow_mode": "throw",
-        "timeout_overflow_mode": "throw",
-        "timeout_overflow_mode_leaf": "throw",
-        "final": 0,
-        # One JSON parser for the validity check and every extraction.
-        "allow_simdjson": 1,
-        # A row that names nothing is not decoded.
-        "short_circuit_function_evaluation": "force_enable",
-    }
-
-
-def probe_statement_settings(
-    result_rows: int, *, max_rows_to_read: int | None = None
-) -> dict[str, Any]:
-    """``evidence_statement_settings`` of a probe, with its read cap where
-    it has one (the session list's page probe)."""
-    settings = evidence_statement_settings(result_rows)
-    if max_rows_to_read is not None:
-        settings["max_rows_to_read"] = int(max_rows_to_read)
-    return settings
-
-
-# Settings the read path keeps itself, which a statement's own clause never
-# carries: the read-only mode and the statement's time limit.
-_READ_PATH_SETTINGS = frozenset({"readonly", "max_execution_time"})
-
-
-def _setting_word(text: str) -> bool:
-    """Whether ``text`` is a setting name or a word value: lower-case ASCII
-    letters and underscores only."""
-    return (
-        bool(text)
-        and text.isascii()
-        and text == text.lower()
-        and text.replace("_", "").isalpha()
-    )
-
-
-def _settings_clause(settings: Mapping[str, Any]) -> str:
-    """``settings`` as a statement's own ``SETTINGS`` clause, each verbatim.
-
-    Only setting names and whole-number or word values are written, so the
-    clause holds nothing a caller typed; anything else, and the read path's
-    own read-only mode or time limit, raises."""
-    parts: list[str] = []
-    for name, raw in settings.items():
-        if not isinstance(name, str) or not _setting_word(name):
-            raise ValueError("unexpected evidence setting")
-        if name in _READ_PATH_SETTINGS:
-            raise ValueError("evidence setting kept by the read path")
-        value = int(raw) if isinstance(raw, bool) else raw
-        if isinstance(value, int):
-            parts.append(f"{name} = {value}")
-        elif isinstance(value, str) and _setting_word(value):
-            parts.append(f"{name} = '{value}'")
-        else:
-            raise ValueError("unexpected evidence setting value")
-    if not parts:
-        raise ValueError("evidence statement without settings")
-    return "SETTINGS " + ", ".join(parts)
-
-
-@lru_cache(maxsize=64)
-def _holds_settings_clause(sql: str) -> bool:
-    """Whether ``sql`` holds a top-level ``SETTINGS`` clause of its own.
-    Asked once per statement text: the statements are built from a few
-    templates, and the scan reads every character."""
-    from tracer.services.clickhouse.server_readonly import without_query_settings
-
-    return without_query_settings(sql) != sql
-
-
-def _require_own_settings_honoured(client: Any) -> None:
-    """Raise ``TraceEvidenceLaneDeclined`` (a ``TraceEvidenceUnavailable``)
-    where ``client`` keeps its server's read-only mode, which drops a
-    statement's own settings."""
-    if getattr(client, "server_enforced_readonly", False):
-        logger.warning("trace_evidence_read_lane_declined")
-        raise TraceEvidenceLaneDeclined("evidence caps need a client that sends them")
-
-
 def evidence_execute(
     sql: str, params: dict[str, Any], settings: dict[str, Any], timeout_ms: int
 ) -> list[dict[str, Any]]:
-    """Run one probe or evidence statement on the trace store.
+    """Run one evidence statement on TrajectDB (``EvidenceExecute``), stopped
+    at ``timeout_ms`` and refused past ``max_result_bytes`` of ``settings``."""
+    from tracer.services.trajectdb.query_builders import session_trace_evidence
 
-    Outside the application read policy, which drops a statement's own read
-    and result caps (``application_read_settings``), on the client's guarded
-    read: its admission and transport wall, ``readonly`` 2, and
-    ``timeout_ms`` as the statement's ``max_execution_time``, under the
-    client's ceiling. That read drops ``max_rows_to_read`` and holds every
-    other cap to the client's own ceiling, so ``settings`` also travel
-    verbatim in the statement's own ``SETTINGS`` clause
-    (``_settings_clause``), which the server applies over them. Keys stay
-    bound parameters. A statement that holds a clause of its own is
-    refused. Returns its rows as dicts.
-
-    A client whose server keeps the read-only mode itself drops a statement's
-    own settings, so the evidence caps would not apply: nothing is sent and
-    ``TraceEvidenceUnavailable`` is raised. The ClickHouse user running
-    evidence statements must not have any row policy attached to the spans
-    table, as row policies filter rows without appearing in query settings.
-    """
-    from tracer.services.clickhouse.application_read_policy import (
-        application_read_context,
-    )
-    from tracer.services.clickhouse.v2.query_service import get_v2_query_client
-
-    if _holds_settings_clause(sql):
-        raise ValueError("evidence statement holds its own settings")
-    statement = f"{sql}\n{_settings_clause(settings)}"
-    client = get_v2_query_client()
-    _require_own_settings_honoured(client)
-    with application_read_context(False):
-        rows, columns, _ = client.execute_read(
-            statement, params, timeout_ms=timeout_ms, settings=settings
-        )
-        names = [
-            column[0] if isinstance(column, tuple) else column for column in columns
-        ]
-        result = [dict(zip(names, row, strict=False)) for row in rows]
-        reports_settings = "ev_read_overflow" in sql
-        if not reports_settings:
-            return result
-        if result:
-            for row_dict in result:
-                _require_row_settings_safe(row_dict, require_present=True)
-            return result
-        check_sql = (
-            f"SELECT {_statement_setting_scalar_columns_sql()}\n"
-            f"{_settings_clause(settings)}"
-        )
-        check_rows, check_cols, _ = client.execute_read(
-            check_sql, {}, timeout_ms=timeout_ms, settings=settings
-        )
-    check_names = [
-        column[0] if isinstance(column, tuple) else column for column in check_cols
-    ]
-    if not check_rows:
-        raise TraceEvidenceUnavailable("trace evidence setting check returned no rows")
-    for check_row in check_rows:
-        _require_row_settings_safe(
-            dict(zip(check_names, check_row, strict=False)), require_present=True
-        )
-    return result
+    return session_trace_evidence.evidence_execute(sql, params, settings, timeout_ms)
 
 
-# --- Evidence SQL, generated from the link resolver's constants ------------------
+# --- What a trace's spans named before they were replaced ------------------------
 
-
-def _sql_text(value: str) -> str:
-    """``value`` as a ClickHouse string literal."""
-    escaped = value.replace("\\", "\\\\").replace("'", "\\'")
-    return f"'{escaped}'"
-
-
-def _sql_array(values: Iterable[str]) -> str:
-    return "[" + ", ".join(_sql_text(value) for value in values) + "]"
-
-
-def _json_raw(doc: str, path: Sequence[str]) -> str:
-    """The trimmed raw JSON token at ``path`` of ``doc``, ``''`` where absent."""
-    if not path:
-        return f"trimBoth(JSONExtractRaw({doc}))"
-    args = doc + ", " + ", ".join(_sql_text(part) for part in path)
-    return f"trimBoth(JSONExtractRaw({args}))"
-
-
-def _raw_to_text(raw: str) -> str:
-    """A trimmed raw JSON token as ``str(value)`` reads it, ``''`` for absent
-    or null."""
-    return (
-        f"multiIf({raw} IN ('', 'null'), '', "
-        f"{raw} = 'true', 'True', "
-        f"{raw} = 'false', 'False', "
-        f"startsWith({raw}, '\"'), JSONExtractString({raw}), "
-        f"{raw})"
-    )
-
-
-def _raw_truthy(raw: str) -> str:
-    """Whether a trimmed raw JSON token is truthy, as ``bool(value)`` reads it."""
-    return (
-        f"multiIf({raw} IN ('', 'null', 'false', '\"\"'), toUInt8(0), "
-        f"{raw} = 'true', toUInt8(1), "
-        f"startsWith({raw}, '\"'), toUInt8(1), "
-        f"startsWith({raw}, '[') OR startsWith({raw}, '{{'), "
-        f"toUInt8(JSONLength({raw}) > 0), "
-        f"toUInt8(toFloat64OrZero({raw}) != 0))"
-    )
-
-
-def _raw_truthy_text(raw: str) -> str:
-    """A trimmed raw JSON token as ``str(value)`` when truthy, else ``''``."""
-    return (
-        f"multiIf({raw} IN ('', 'null', 'false', '\"\"'), '', "
-        f"{raw} = 'true', 'True', "
-        f"startsWith({raw}, '\"'), JSONExtractString({raw}), "
-        f"startsWith({raw}, '[') OR startsWith({raw}, '{{'), "
-        f"if(JSONLength({raw}) > 0, {raw}, ''), "
-        f"if(toFloat64OrZero({raw}) != 0, {raw}, ''))"
-    )
-
-
-def _attr_map_text(key: str) -> str:
-    """The typed-map value of ``key`` as ``str(value)`` reads it:
-    ``attrs_bool`` over ``attrs_number`` over ``attrs_string``."""
-    k = _sql_text(key)
-    return (
-        f"multiIf(mapContains(attrs_bool, {k}), "
-        f"if(attrs_bool[{k}] != 0, 'True', 'False'), "
-        f"mapContains(attrs_number, {k}), toString(attrs_number[{k}]), "
-        f"attrs_string[{k}])"
-    )
-
-
-def _attr_map_truthy(key: str) -> str:
-    """Whether the typed-map value of ``key`` is truthy."""
-    k = _sql_text(key)
-    return (
-        f"multiIf(mapContains(attrs_bool, {k}), attrs_bool[{k}] != 0, "
-        f"mapContains(attrs_number, {k}), attrs_number[{k}] != 0, "
-        f"attrs_string[{k}] != '')"
-    )
-
-
-def _attr_map_truthy_text(key: str) -> str:
-    """The typed-map value of ``key`` as ``str(value)`` when truthy, else ``''``."""
-    k = _sql_text(key)
-    return (
-        f"multiIf(mapContains(attrs_bool, {k}), "
-        f"if(attrs_bool[{k}] != 0, 'True', ''), "
-        f"mapContains(attrs_number, {k}), "
-        f"if(attrs_number[{k}] != 0, toString(attrs_number[{k}]), ''), "
-        f"attrs_string[{k}])"
-    )
-
-
-def _container_pair_sql(xo_expr: str, key: str, flag: str) -> str:
-    """``(raw_from_extra, map_text)`` for one container attribute ``key``."""
-    k = _sql_text(key)
-    map_text = (
-        f"if(mapContains(attrs_bool, {k}) OR mapContains(attrs_number, {k}), "
-        f"'', if({flag}, attrs_string[{k}], ''))"
-    )
-    return f"tuple({_json_raw(xo_expr, (key,))}, {map_text})"
-
-
-def _named(name: str) -> str:
-    """Whether the key or JSON path ``name`` is a link spelling or a
-    ``fi.simulator.`` or ``fi.simulation.`` key."""
-    return (
-        f"(has({_sql_array(SIMULATOR_CALL_EXECUTION_KEYS)}, {name}) "
-        f"OR startsWith({name}, {_sql_text(_LINK_PREFIX)}) "
-        f"OR startsWith({name}, {_sql_text(_MARK_PREFIX)}))"
-    )
-
-
-def recording_resource_path_sql() -> str:
-    """Whether a resource path selects this span's resource attributes to read."""
-    return f"arrayExists(ev_path -> {_named('ev_path')}, JSONAllPaths(resource_attrs))"
-
-
-# Tokens that select a JSON text value to decode: each link spelling, bare,
-# and the nested ``"simulator"`` and ``"simulation"`` object keys.
-_TEXT_TOKENS = tuple(
-    dict.fromkeys(
-        (
-            *SIMULATOR_CALL_EXECUTION_KEYS,
-            *_NESTED_LINK_KEYS,
-            f'"{_NESTED_LINK_PARENT[-1]}"',
-            f'"{_MARK_PARENT[-1]}"',
-        )
-    )
+# Append-only: one row for each stored state of a span that named a call, a
+# provider's call or the origin mark. TrajectDB keeps one state of a span, so a
+# later write that drops the name would otherwise free the recording.
+PROVENANCE_TABLE = "simulation_recording_provenance"
+_PROVENANCE_COLUMNS = (
+    "call_links",
+    "provider_call_id",
+    "simulation_origin",
+    *(f"{run_field}s" for run_field in _RUN_REFERENCE_FIELDS),
 )
-# ``attributes_extra`` also holds the flat marks and the raw provider log.
-_EXTRA_TOKENS_WITHOUT_RAW_LOG = (*_TEXT_TOKENS, _MARK_PREFIX)
-_EXTRA_TOKENS = (*_EXTRA_TOKENS_WITHOUT_RAW_LOG, f'"{_RAW_LOG_KEY}"')
-# The top-level span attributes the resolver reads; a row decided from its
-# text hands these over with its ``attributes_extra``.
-_ATTRIBUTE_KEYS = tuple(
-    dict.fromkeys(
-        (
-            *SIMULATOR_CALL_EXECUTION_KEYS,
-            _EVAL_ATTRIBUTES_KEY,
-            _RAW_LOG_KEY,
-            _METADATA_KEY,
-            _MARK_PREFIX + _MARK_ORIGIN,
-            *(_MARK_PREFIX + run_field for run_field in _RUN_REFERENCE_FIELDS),
-        )
-    )
-)
-# Trajectory READY-mode surface contract: simulation_recordings SQL reads only
-# these non-content metadata/link keys from ``attributes_extra``, never the
-# promoted LLM input/output payload keys compacted into ``trajectory_items``.
-TRAJECTORY_ATTRIBUTES_EXTRA_KEYS: tuple[str, ...] = _ATTRIBUTE_KEYS
-
-
-def assert_recording_attributes_not_promoted(promoted_keys: Iterable[str]) -> None:
-    """Verify none of the ``attributes_extra`` keys read by recording SQL are
-    compacted by trajectory promotion; fail closed with a non-retryable
-    ``TrajectoryHydrationUnavailable`` if any key ever overlaps."""
-    overlap = set(TRAJECTORY_ATTRIBUTES_EXTRA_KEYS).intersection(promoted_keys)
-    if overlap:
-        from tracer.services.clickhouse.v2.trajectory_hydration import (
-            TrajectoryHydrationUnavailable,
-        )
-
-        raise TrajectoryHydrationUnavailable("logical_recording_attributes_unsupported")
-
-
-# The containers decoded, by the alias suffix of their columns.
-_CONTAINERS = (
-    ("eval", _EVAL_ATTRIBUTES_KEY, "ev_c_s_eval"),
-    ("raw", _RAW_LOG_KEY, "ev_c_s_raw"),
-    ("meta", _METADATA_KEY, "ev_c_s_meta"),
-)
-# One element of a trace's evidence: links, provider call id, origin, run
-# references, then, for a row decided from its text, a flag and its typed
-# attributes and ``attributes_extra`` text.
-_ELEMENT_TYPE = (
-    "Tuple(Array(String), String, UInt8, Array(Tuple(String, String)), UInt8, "
-    "Array(Tuple(String, String)), Array(Tuple(String, Float64)), "
-    "Array(Tuple(String, UInt8)), String)"
-)
-_ELEMENT_FIELDS = 9
-_REFERENCE_ARRAY = "Array(Tuple(String, String))"
-
-
-def _fallback_pairs(column: str, value_type: str) -> str:
-    """The entries of a typed map the link resolver reads, for a row decided
-    from its text (``ev_fb``); none for any other row."""
-    keys = _sql_array(_ATTRIBUTE_KEYS)
-    pairs = (
-        f"arrayFilter(ev_kv -> has({keys}, tupleElement(ev_kv, 1)), "
-        f"arrayZip(mapKeys({column}), mapValues({column})))"
-    )
-    array_type = f"Array(Tuple(String, {value_type}))"
-    return f"if(ev_fb, CAST({pairs}, '{array_type}'), CAST([], '{array_type}'))"
-
-
-def _trim_json_sql(expression: str) -> str:
-    """Remove the four JSON whitespace characters before testing a token prefix."""
-    return f"trim(BOTH ' \\t\\n\\r' FROM {expression})"
-
-
-def _ev_x_dec_sql() -> str:
-    """For ``ev_x``, ``(object, rejected)``: the JSON object it holds
-    (``'{}'`` for none) and whether invalid text holds a ``{``."""
-    return (
-        "multiIf("
-        "ev_x = '', tuple('{}', toUInt8(0)), "
-        "NOT isValidJSON(ev_x), tuple('{}', toUInt8(position(ev_x, '{') > 0)), "
-        "startsWith(ev_x, '{'), tuple(ev_x, toUInt8(0)), "
-        "tuple('{}', toUInt8(0)))"
-    )
-
-
-def _ev_dec1_sql(xo_expr: str) -> str:
-    """First-pass decode of the three container attributes into
-    ``Array(Tuple(object, inner_string, rejected))``."""
-    pairs = ", ".join(
-        _container_pair_sql(xo_expr, key, flag) for _, key, flag in _CONTAINERS
-    )
-    container = (
-        "multiIf(tupleElement(ev_p, 1) != '', "
-        "multiIf(startsWith(tupleElement(ev_p, 1), '{'), tupleElement(ev_p, 1), "
-        "startsWith(tupleElement(ev_p, 1), '\"') AND ev_c_x, "
-        "JSONExtractString(tupleElement(ev_p, 1)), ''), "
-        "tupleElement(ev_p, 2))"
-    )
-    raw_text = f"arrayMap(ev_p -> {_trim_json_sql(container)}, [{pairs}])"
-    inner = _trim_json_sql("JSONExtractString(ev_c)")
-    first_pass = (
-        "arrayMap(ev_c -> multiIf("
-        "ev_c = '', tuple('{}', '', toUInt8(0)), "
-        "NOT isValidJSON(ev_c), tuple('{}', '', toUInt8(position(ev_c, '{') > 0)), "
-        "startsWith(ev_c, '{'), tuple(ev_c, '', toUInt8(0)), "
-        "startsWith(ev_c, '\"'), "
-        f"tuple('{{}}', {inner}, toUInt8(0)), "
-        f"tuple('{{}}', '', toUInt8(0))), {raw_text})"
-    )
-    empty = ", ".join("tuple('{}', '', toUInt8(0))" for _ in _CONTAINERS)
-    return f"if(ev_a_cand, {first_pass}, [{empty}])"
-
-
-def _ev_dec2_sql() -> str:
-    """Second-pass decode of ``ev_dec1`` into ``Array(Tuple(object, rejected))``."""
-    second_pass = (
-        "arrayMap(ev_p -> multiIf("
-        "tupleElement(ev_p, 2) = '', "
-        "tuple(tupleElement(ev_p, 1), tupleElement(ev_p, 3)), "
-        "NOT isValidJSON(tupleElement(ev_p, 2)), "
-        "tuple('{}', toUInt8(position(tupleElement(ev_p, 2), '{') > 0)), "
-        "startsWith(tupleElement(ev_p, 2), '{'), "
-        "tuple(tupleElement(ev_p, 2), toUInt8(0)), "
-        "tuple('{}', toUInt8(0))), ev_dec1)"
-    )
-    empty = ", ".join("tuple('{}', toUInt8(0))" for _ in _CONTAINERS)
-    return f"if(ev_a_cand, {second_pass}, [{empty}])"
-
-
-def _ev_fb_sql() -> str:
-    rejected = " OR ".join(
-        f"tupleElement(arrayElement(ev_dec, {index}), 2)"
-        for index in range(1, len(_CONTAINERS) + 1)
-    )
-    return f"toUInt8(ev_a_cand AND (ev_xbad OR {rejected}))"
-
-
-def _ev_links_sql() -> str:
-    """Distinct sorted links from attributes, containers, and metadata."""
-    attr_flat = ", ".join(
-        f"tuple({_json_raw('ev_xo', (key,))}, {_attr_map_text(key)})"
-        for key in SIMULATOR_CALL_EXECUTION_KEYS
-    )
-    doc_flat_items = ", ".join(
-        f"tuple({_json_raw('ev_doc', (key,))}, '')"
-        for key in SIMULATOR_CALL_EXECUTION_KEYS
-    )
-    flat_pairs = (
-        f"arrayConcat(if(ev_fb, CAST([], '{_REFERENCE_ARRAY}'), [{attr_flat}]), "
-        f"arrayFlatten(arrayMap(ev_doc -> [{doc_flat_items}], "
-        "if(ev_fb, [ev_m], [ev_o_eval, ev_o_raw, ev_o_meta, ev_m]))))"
-    )
-    flat_links = (
-        "arrayMap(ev_p -> if(tupleElement(ev_p, 1) != '', "
-        f"{_raw_to_text('tupleElement(ev_p, 1)')}, tupleElement(ev_p, 2)), "
-        f"{flat_pairs})"
-    )
-    nested_items = ", ".join(
-        _json_raw("ev_doc", (*_NESTED_LINK_PARENT, key)) for key in _NESTED_LINK_KEYS
-    )
-    nested_links = (
-        f"arrayMap(ev_v -> {_raw_truthy_text('ev_v')}, "
-        f"arrayFlatten(arrayMap(ev_doc -> [{nested_items}], "
-        "if(ev_fb, [ev_m], [ev_xo, ev_o_eval, ev_o_raw, ev_o_meta, ev_m]))))"
-    )
-    links = (
-        "arraySort(arrayDistinct(arrayFilter(ev_link -> ev_link != '', "
-        f"arrayConcat({flat_links}, {nested_links}))))"
-    )
-    return f"if(ev_cand, {links}, emptyArrayString())"
-
-
-def _ev_provider_sql() -> str:
-    """First non-empty provider call id from ``ev_o_raw``, or ``''``."""
-    raw_items = ", ".join(
-        _json_raw("ev_o_raw", (key,)) for key in PROVIDER_CALL_ID_KEYS
-    )
-    provider = (
-        "arrayFirst(ev_id -> ev_id != '', "
-        f"arrayMap(ev_v -> {_raw_to_text('ev_v')}, [{raw_items}]))"
-    )
-    return f"if(ev_cand AND NOT ev_fb, {provider}, '')"
-
-
-def _ev_origin_sql() -> str:
-    """Whether attributes, metadata, or resource_attrs carry the origin mark."""
-    origin_key = _MARK_PREFIX + _MARK_ORIGIN
-    nested_origin = (*_MARK_PARENT, _MARK_ORIGIN)
-    map_origin = (
-        f"if({_json_raw('ev_xo', (origin_key,))} != '', toUInt8(0), "
-        f"{_attr_map_truthy(origin_key)})"
-    )
-    xo_origins = (
-        f"[{_json_raw('ev_xo', (origin_key,))}, {_json_raw('ev_xo', nested_origin)}]"
-    )
-    doc_origins = (
-        f"[{_json_raw('ev_doc', (origin_key,))}, {_json_raw('ev_doc', nested_origin)}]"
-    )
-    json_origin = (
-        f"arrayExists(ev_v -> {_raw_truthy('ev_v')}, "
-        f"arrayConcat(if(ev_fb, emptyArrayString(), {xo_origins}), "
-        f"arrayFlatten(arrayMap(ev_doc -> {doc_origins}, [ev_m, ev_r]))))"
-    )
-    return f"toUInt8(ev_cand AND ((NOT ev_fb AND {map_origin}) OR {json_origin}))"
-
-
-def _ev_refs_sql() -> str:
-    """Distinct sorted run references when ``ev_origin`` or ``ev_fb`` is set."""
-    attr_items = []
-    doc_items = []
-    for run_field in _RUN_REFERENCE_FIELDS:
-        field_lit = _sql_text(run_field)
-        flat = _MARK_PREFIX + run_field
-        nested = (*_MARK_PARENT, run_field)
-        attr_items.append(
-            f"tuple({field_lit}, {_json_raw('ev_xo', (flat,))}, "
-            f"{_attr_map_truthy_text(flat)})"
-        )
-        attr_items.append(f"tuple({field_lit}, {_json_raw('ev_xo', nested)}, '')")
-        doc_items.append(f"tuple({field_lit}, {_json_raw('ev_doc', (flat,))}, '')")
-        doc_items.append(f"tuple({field_lit}, {_json_raw('ev_doc', nested)}, '')")
-    triple_array = "Array(Tuple(String, String, String))"
-    all_items = (
-        f"arrayConcat(if(ev_fb, CAST([], '{triple_array}'), "
-        f"[{', '.join(attr_items)}]), "
-        f"arrayFlatten(arrayMap(ev_doc -> [{', '.join(doc_items)}], [ev_m, ev_r])))"
-    )
-    resolved = (
-        "arrayMap(ev_p -> tuple(tupleElement(ev_p, 1), "
-        "if(tupleElement(ev_p, 2) != '', "
-        f"{_raw_truthy_text('tupleElement(ev_p, 2)')}, tupleElement(ev_p, 3))), "
-        f"{all_items})"
-    )
-    empty_refs = f"CAST([], '{_REFERENCE_ARRAY}')"
-    return (
-        "if(ev_cand AND (ev_origin OR ev_fb), "
-        "arraySort(arrayDistinct(arrayFilter("
-        f"ev_ref -> tupleElement(ev_ref, 2) != '', {resolved}))), {empty_refs})"
-    )
-
-
-def _ev_e_sql() -> str:
-    return (
-        "toUInt8(ev_cand AND "
-        "(ev_fb OR notEmpty(ev_links) OR ev_provider != '' OR ev_origin))"
-    )
-
-
-def _ev_element_sql() -> str:
-    empty = f"CAST(tuple([], '', 0, [], 0, [], [], [], ''), '{_ELEMENT_TYPE}')"
-    element = (
-        "CAST(tuple(ev_links, ev_provider, ev_origin, "
-        f"{_ev_refs_sql()}, ev_fb, "
-        f"{_fallback_pairs('attrs_string', 'String')}, "
-        f"{_fallback_pairs('attrs_number', 'Float64')}, "
-        f"{_fallback_pairs('attrs_bool', 'UInt8')}, "
-        f"if(ev_fb, attributes_extra, '')), '{_ELEMENT_TYPE}')"
-    )
-    return f"if(ev_cand, {element}, {empty})"
-
-
-def _select_stage(columns: Sequence[str], source: str) -> str:
-    projected = ",\n    ".join(columns)
-    return "\n".join(("SELECT", f"    {projected}", source))
-
-
-def evidence_row_select_sql(source_sql: str) -> str:
-    """Staged ``SELECT`` projecting ``(project_id, trace_id, ev_e, ev_element)``
-    over ``source_sql``, computing each intermediate column once rather than
-    re-expanding ``WITH`` aliases across aggregates and lambdas."""
-    base_cols = (
-        "project_id",
-        "trace_id",
-        "attrs_string",
-        "attrs_number",
-        "attrs_bool",
-        "attributes_extra",
-    )
-    container_flags = ("ev_c_x", "ev_c_s_eval", "ev_c_s_meta", "ev_c_s_raw")
-    candidates = evidence_candidate_aliases()
-    candidate_map = dict(candidates)
-    leaf_candidates = [
-        (name, expr)
-        for name, expr in candidates
-        if name not in ("ev_a_cand", "ev_cand")
-    ]
-    cand_expr = candidate_map["ev_cand"]
-    a_cand_expr = candidate_map.get("ev_a_cand", cand_expr)
-    cand_carry = [
-        name
-        for name, _ in leaf_candidates
-        if name not in container_flags
-        and re.search(rf"\b{re.escape(name)}\b", cand_expr)
-    ]
-
-    stage = _select_stage(
-        [
-            *base_cols,
-            "metadata",
-            "resource_attrs",
-            *(f"{expr} AS {name}" for name, expr in leaf_candidates),
-        ],
-        source_sql,
-    )
-    stage = _select_stage(
-        [
-            *base_cols,
-            *container_flags,
-            *cand_carry,
-            f"toUInt8({a_cand_expr}) AS ev_a_cand",
-            f"if({a_cand_expr}, {_trim_json_sql('attributes_extra')}, '') AS ev_x",
-            "if(ev_c_m, toJSONString(metadata), '{}') AS ev_m",
-            "if(ev_c_r, toJSONString(resource_attrs), '{}') AS ev_r",
-        ],
-        f"FROM (\n{stage}\n)",
-    )
-    stage = _select_stage(
-        [
-            *base_cols,
-            *container_flags,
-            "ev_a_cand",
-            f"toUInt8({cand_expr}) AS ev_cand",
-            "ev_m",
-            "ev_r",
-            f"{_ev_x_dec_sql()} AS ev_x_dec",
-        ],
-        f"FROM (\n{stage}\n)",
-    )
-    stage = _select_stage(
-        [
-            *base_cols,
-            "ev_a_cand",
-            "ev_cand",
-            "ev_m",
-            "ev_r",
-            "tupleElement(ev_x_dec, 1) AS ev_xo",
-            "tupleElement(ev_x_dec, 2) AS ev_xbad",
-            f"{_ev_dec1_sql('tupleElement(ev_x_dec, 1)')} AS ev_dec1",
-        ],
-        f"FROM (\n{stage}\n)",
-    )
-    stage = _select_stage(
-        [
-            *base_cols,
-            "ev_a_cand",
-            "ev_cand",
-            "ev_m",
-            "ev_r",
-            "ev_xo",
-            "ev_xbad",
-            f"{_ev_dec2_sql()} AS ev_dec",
-        ],
-        f"FROM (\n{stage}\n)",
-    )
-    stage = _select_stage(
-        [
-            *base_cols,
-            "ev_cand",
-            "ev_m",
-            "ev_r",
-            "ev_xo",
-            *(
-                f"tupleElement(arrayElement(ev_dec, {index}), 1) AS ev_o_{suffix}"
-                for index, (suffix, _, _) in enumerate(_CONTAINERS, start=1)
-            ),
-            f"{_ev_fb_sql()} AS ev_fb",
-        ],
-        f"FROM (\n{stage}\n)",
-    )
-    stage = _select_stage(
-        [
-            *base_cols,
-            "ev_cand",
-            "ev_fb",
-            "ev_xo",
-            "ev_m",
-            "ev_r",
-            f"{_ev_links_sql()} AS ev_links",
-            f"{_ev_provider_sql()} AS ev_provider",
-            f"{_ev_origin_sql()} AS ev_origin",
-        ],
-        f"FROM (\n{stage}\n)",
-    )
-    return _select_stage(
-        [
-            "project_id",
-            "trace_id",
-            f"{_ev_e_sql()} AS ev_e",
-            f"{_ev_element_sql()} AS ev_element",
-        ],
-        f"FROM (\n{stage}\n)",
-    )
-
-
-def _let(names: Sequence[str], values: Sequence[str], body: str) -> str:
-    """``body`` with each of ``names`` bound to its value, computed once."""
-    head = names[0] if len(names) == 1 else "(" + ", ".join(names) + ")"
-    arrays = ", ".join(f"[{value}]" for value in values)
-    return f"arrayElement(arrayMap({head} -> {body}, {arrays}), 1)"
-
-
-def _alias_row_sql() -> str:
-    """Bounded single-SELECT row tuple ``(ev_e, ev_element)`` for callers of
-    ``evidence_aliases_sql`` (avoids recursive ``WITH`` alias expansion)."""
-    leaf = f"tuple({_ev_e_sql()}, {_ev_element_sql()})"
-    with_fields = _let(
-        ["ev_links", "ev_provider", "ev_origin"],
-        [_ev_links_sql(), _ev_provider_sql(), _ev_origin_sql()],
-        leaf,
-    )
-    with_unpacked = _let(
-        [*(f"ev_o_{suffix}" for suffix, _, _ in _CONTAINERS), "ev_fb"],
-        [
-            *(
-                f"tupleElement(arrayElement(ev_dec, {index}), 1)"
-                for index in range(1, len(_CONTAINERS) + 1)
-            ),
-            _ev_fb_sql(),
-        ],
-        with_fields,
-    )
-    with_dec2 = _let(["ev_dec"], [_ev_dec2_sql()], with_unpacked)
-    with_dec1 = _let(["ev_dec1"], [_ev_dec1_sql("ev_xo")], with_dec2)
-    with_xo = _let(
-        ["ev_xo", "ev_xbad"],
-        ["tupleElement(ev_x_dec, 1)", "tupleElement(ev_x_dec, 2)"],
-        with_dec1,
-    )
-    with_x_dec = _let(["ev_x_dec"], [_ev_x_dec_sql()], with_xo)
-    return _let(
-        ["ev_x", "ev_m", "ev_r"],
-        [
-            f"if(ev_a_cand, {_trim_json_sql('attributes_extra')}, '')",
-            "if(ev_c_m, toJSONString(metadata), '{}')",
-            "if(ev_c_r, toJSONString(resource_attrs), '{}')",
-        ],
-        with_x_dec,
-    )
-
-
-# Every column of ``spans`` the evidence statement reads (``evidence_statement``):
-# its keys, the typed attribute maps, ``attributes_extra``, ``metadata`` and
-# ``resource_attrs``. The detail's candidate probe reads each of them whole
-# (``candidate_probe_statement``), so it reads at least the bytes that
-# statement reads.
-EVIDENCE_COLUMNS: tuple[str, ...] = (
-    "project_id",
-    "trace_id",
-    "attrs_string",
-    "attrs_number",
-    "attrs_bool",
-    "attributes_extra",
-    "metadata",
-    "resource_attrs",
-)
-
-
-def evidence_candidate_aliases(
-    *, provider_ids: bool = True
-) -> tuple[tuple[str, str], ...]:
-    """The candidate test of the evidence read: ``WITH`` aliases as
-    ``(name, expression)`` pairs, in order, ending in ``ev_cand``, whether a
-    row is one the read decodes.
-
-    A row is a candidate where a typed map key is a link spelling or a
-    ``fi.simulator.``/``fi.simulation.`` key; a ``metadata`` or
-    ``resource_attrs`` path is one; ``attributes_extra``, or the
-    ``eval_attributes`` or ``metadata`` attribute text, holds a token; or,
-    when ``provider_ids`` is true, it has a ``raw_log`` attribute (when
-    ``provider_ids`` is false, ``raw_log`` selects a row only where its text
-    holds a direct link or simulation-mark token). The one source of the
-    test: the staged evidence statement (``evidence_row_select_sql``), the
-    alias form (``evidence_aliases_sql``), and the detail's candidate probe
-    (``candidate_probe_statement``) are all built from it.
-    """
-    key_test = _named("ev_key")
-    text_tokens = _sql_array(_TEXT_TOKENS)
-    extra_tokens = _EXTRA_TOKENS if provider_ids else _EXTRA_TOKENS_WITHOUT_RAW_LOG
-    raw_test = (
-        f"mapContains(attrs_string, {_sql_text(_RAW_LOG_KEY)})"
-        if provider_ids
-        else f"multiSearchAny(attrs_string[{_sql_text(_RAW_LOG_KEY)}], {text_tokens})"
-    )
-    path_test = _named("ev_path")
-    return (
-        (
-            "ev_c_keys",
-            " OR ".join(
-                f"arrayExists(ev_key -> {key_test}, mapKeys({column}))"
-                for column in ("attrs_string", "attrs_number", "attrs_bool")
-            ),
-        ),
-        ("ev_c_x", f"multiSearchAny(attributes_extra, {_sql_array(extra_tokens)})"),
-        (
-            "ev_c_s_eval",
-            f"multiSearchAny(attrs_string[{_sql_text(_EVAL_ATTRIBUTES_KEY)}], "
-            f"{text_tokens})",
-        ),
-        (
-            "ev_c_s_meta",
-            f"multiSearchAny(attrs_string[{_sql_text(_METADATA_KEY)}], {text_tokens})",
-        ),
-        ("ev_c_s_raw", raw_test),
-        ("ev_c_m", f"arrayExists(ev_path -> {path_test}, JSONAllPaths(metadata))"),
-        ("ev_c_r", recording_resource_path_sql()),
-        (
-            "ev_a_cand",
-            "ev_c_keys OR ev_c_x OR ev_c_s_eval OR ev_c_s_meta OR ev_c_s_raw",
-        ),
-        ("ev_cand", "ev_a_cand OR ev_c_m OR ev_c_r"),
-    )
-
-
-def _aliases_sql(aliases: Iterable[tuple[str, str]]) -> str:
-    """``aliases``, ``(name, expression)`` pairs, as the ``WITH`` list of a
-    statement, in order."""
-    return ",\n    ".join(f"{expression} AS {name}" for name, expression in aliases)
-
-
-@lru_cache(maxsize=1)
-def evidence_aliases_sql() -> str:
-    """Test-only ``WITH`` aliases for comparing the two evidence query forms.
-
-    Production trace and session reads use ``evidence_row_select_sql``.
-    The candidate test of the read (``evidence_candidate_aliases``), then
-    ``ev_e`` (whether the row names a link, a provider call id or the origin
-    mark, or holds a value the store cannot read as JSON) and ``ev_element``
-    (its tuple, ``_ELEMENT_TYPE``). A row is decoded only where the candidate
-    test selects it (``ev_cand``).
-    """
-    empty = f"CAST(tuple([], '', 0, [], 0, [], [], [], ''), '{_ELEMENT_TYPE}')"
-    # The texts of a row are read and decoded only where a candidate selects
-    # it; every value used more than once is bound once (``_let``).
-    aliases = (
-        *evidence_candidate_aliases(),
-        ("ev_out", f"if(ev_cand, {_alias_row_sql()}, tuple(toUInt8(0), {empty}))"),
-        ("ev_e", "tupleElement(ev_out, 1) = 1"),
-        ("ev_element", "tupleElement(ev_out, 2)"),
-    )
-    return _aliases_sql(aliases)
-
-
-def evidence_aggregates_sql(cap: int) -> str:
-    """The evidence columns of a statement grouped by trace, over ``ev_e`` and
-    ``ev_element``: ``evidence_rows`` (the rows that name anything) and
-    ``evidence`` (at most ``cap`` + 1 distinct tuples)."""
-    return (
-        "countIf(ev_e) AS evidence_rows, "
-        f"groupUniqArrayIf({int(cap) + 1})(ev_element, ev_e) AS evidence"
-    )
-
-
-# The keys a probe or evidence statement lists: the project and trace ids
-# for the bloom and primary indexes, then the exact pairs. A pair no trace
-# can have keeps the pair list a list of pairs whatever its length.
+# Longest name kept. No id is near it, and a longer text names no call whether
+# it is whole or cut.
+_PROVENANCE_NAME_CHARS = 512
 _KEY_FILTER = (
-    "FROM spans\n"
-    "PREWHERE project_id IN %(ev_projects)s AND trace_id IN %(ev_traces)s\n"
-    "WHERE (toString(project_id), trace_id) IN %(ev_pairs)s\n"
-    "GROUP BY project_id, trace_id"
+    "project_id IN {ev_key_projects:Array(String)} "
+    "AND trace_id IN {ev_key_traces:Array(String)}"
 )
-# Keep the grouped template as the registered reader. The staged scan must
-# stop exactly before its grouping clause.
-_KEY_SCAN, _KEY_GROUP, _KEY_TAIL = _KEY_FILTER.partition("\nGROUP BY ")
-if not _KEY_GROUP or _KEY_TAIL != "project_id, trace_id":
-    raise ValueError("unexpected trace evidence grouping clause")
-_KEY_COLUMNS = "toString(project_id) AS ev_project_id, trace_id AS ev_trace_id"
+_KEY_COLUMNS = "project_id AS ev_project_id, trace_id AS ev_trace_id"
 
 
-def _statement_setting_columns_sql() -> str:
-    """Effective overflow and row-visibility setting columns reported by every
-    grouped evidence statement (``PROBE_OVERFLOW_SETTINGS`` and
-    ``PROBE_ROW_SETTINGS``)."""
-    modes = (
-        f"any(getSetting({_sql_text(setting)})) AS {name}"
-        for name, setting in PROBE_OVERFLOW_SETTINGS
+def provenance_statement() -> str:
+    """The distinct names recorded for each listed trace, at most
+    ``EVIDENCE_CAP`` and one more."""
+    return (
+        f"SELECT DISTINCT {_KEY_COLUMNS}, {', '.join(_PROVENANCE_COLUMNS)} "  # noqa: S608
+        f"FROM {PROVENANCE_TABLE} WHERE {_KEY_FILTER} "
+        f"LIMIT {int(EVIDENCE_CAP) + 1} BY ev_project_id, ev_trace_id"
     )
-    row_settings = (
-        f"any({expression}) AS {name}" for name, expression in PROBE_ROW_SETTINGS
-    )
-    return ", ".join((*modes, *row_settings))
 
 
-def _statement_setting_scalar_columns_sql() -> str:
-    """Scalar form of ``_statement_setting_columns_sql`` for non-grouped
-    evidence statements and empty-result setting verification."""
-    modes = (
-        f"getSetting({_sql_text(setting)}) AS {name}"
-        for name, setting in PROBE_OVERFLOW_SETTINGS
+def provenance_row(
+    row: Mapping[str, Any], span: Mapping[str, Any]
+) -> dict[str, Any] | None:
+    """The ``PROVENANCE_TABLE`` row of one stored span state, ``None`` where it
+    names nothing.
+
+    ``span`` holds the fields a writer has (``writers.adapter.SPAN_FIELDS``) and
+    ``row`` the ``spans`` row made from them, whose ids are used as they are.
+    TrajectDB lists the top-level keys of the metadata and of the resource
+    attributes among a span's attributes, so a name is read from each of them
+    as from the attributes. Must match ``Provenance`` in
+    ``fi-collector/exporter/trajectdbexporter``.
+    """
+    attributes = _decoded_object(span.get("span_attributes"))
+    sources = (
+        attributes,
+        span_metadata_object(span.get("metadata")),
+        _decoded_object(attributes.get(_METADATA_KEY)),
+        _decoded_object(span.get("resource_attributes")),
+        {_EVAL_ATTRIBUTES_KEY: span.get("eval_attributes")},
     )
-    row_settings = (
-        f"{expression} AS {name}" for name, expression in PROBE_ROW_SETTINGS
+    links: set[str] = set()
+    provider = ""
+    for source in sources:
+        found, provider_call_id = span_call_links(source)
+        links |= found
+        provider = provider or _stripped(provider_call_id) or ""
+    origin, references = _mark_and_runs(*sources)
+    if not (links or provider or origin or references):
+        return None
+
+    def names(values: Iterable[str]) -> list[str]:
+        cut = (value.strip()[:_PROVENANCE_NAME_CHARS] for value in values)
+        return sorted({value for value in cut if value})
+
+    return {
+        **{key: row[key] for key in ("project_id", "trace_id", "span_id")},
+        "call_links": names(links),
+        "provider_call_id": provider[:_PROVENANCE_NAME_CHARS],
+        "simulation_origin": int(origin),
+        **{
+            f"{run_field}s": names(
+                value for name, value in references if name == run_field
+            )
+            for run_field in _RUN_REFERENCE_FIELDS
+        },
+    }
+
+
+def _provenance_element(row: Mapping[str, Any]) -> SpanEvidence | None:
+    """What one recorded state named, ``None`` where the row does not say.
+
+    TrajectDB answers a column its table lacks with NULL and no error, so a
+    NULL is a row this code cannot read, not one that names nothing."""
+    from simulate.utils.recording_visibility import canonical_call_id
+
+    if any(row[column] is None for column in _PROVENANCE_COLUMNS):
+        return None
+    origin = bool(row["simulation_origin"])
+    references = {
+        (run_field, text)
+        for run_field in _RUN_REFERENCE_FIELDS
+        for value in row[f"{run_field}s"]
+        if (text := _stripped(value)) is not None
+    }
+    return SpanEvidence(
+        links=frozenset(
+            call_id
+            for link in row["call_links"]
+            if (call_id := canonical_call_id(link)) is not None
+        ),
+        provider_call_id=_stripped(row["provider_call_id"]),
+        origin=origin,
+        run_references=frozenset(references) if origin else frozenset(),
     )
-    return ", ".join((*modes, *row_settings))
+
+
+def _with_provenance(
+    evidence: TraceEvidence,
+    keys: Iterable[TraceKey],
+    *,
+    execute: EvidenceExecute,
+    deadline: ReadDeadline,
+) -> TraceEvidence:
+    """``evidence`` joined to what earlier states of the spans of ``keys``
+    named. A trace whose rows cannot be read, or that names more than
+    ``EVIDENCE_CAP`` things in all, is served in strict mode."""
+    todo = [key for key in dict.fromkeys(keys) if key not in evidence.strict]
+    if not todo:
+        return evidence
+    rows, overrun = _run_batches(
+        _batches(todo, {}),
+        provenance_statement(),
+        execute=execute,
+        deadline=deadline,
+        kind="provenance",
+    )
+    strict = {**evidence.strict, **dict.fromkeys(overrun, STRICT_CAP_OVERRUN)}
+    named: dict[TraceKey, dict[SpanEvidence, None]] = {}
+    wanted = set(todo)
+    for row in rows:
+        # Trace ids repeat across projects; only the asked pairs are decided.
+        if (key := _row_key(row)) not in wanted:
+            continue
+        element = _provenance_element(row)
+        if element is None:
+            strict[key] = STRICT_UNREADABLE
+        elif element.links or element.provider_call_id or element.origin:
+            named.setdefault(key, {})[element] = None
+    elements = {key: found for key, found in evidence.elements.items()}
+    for key, found in named.items():
+        elements[key] = tuple(dict.fromkeys((*elements.get(key, ()), *found)))
+        if len(elements[key]) > EVIDENCE_CAP:
+            strict.setdefault(key, STRICT_OVERFLOW)
+    return replace(
+        evidence,
+        elements={key: found for key, found in elements.items() if key not in strict},
+        strict=strict,
+    )
+
+
+# --- Evidence statements ---------------------------------------------------------
 
 
 def probe_statement() -> str:
-    """The size probe: ``ev_rows``, the physical rows of each listed trace,
-    every version included, read from the key columns only, along with the
-    effective overflow and row-visibility settings."""
+    """The size probe: ``ev_rows``, the live spans of each listed trace."""
     return (
-        f"SELECT {_KEY_COLUMNS}, count() AS ev_rows, "
-        f"{_statement_setting_columns_sql()}\n{_KEY_FILTER}"
+        f"SELECT {_KEY_COLUMNS}, count() AS ev_rows "  # noqa: S608
+        f"FROM spans WHERE {_KEY_FILTER} AND is_deleted = 0 "
+        "GROUP BY project_id, trace_id"
     )
 
 
 def resource_mark_statement() -> str:
-    """The resource mark probe: ``ev_resource_mark``, whether any physical
-    row of each listed trace, every version included, has a resource path
-    that is a simulation mark or link key (``recording_resource_path_sql``),
-    read from the resource attribute column only, along with the effective
-    overflow and row-visibility settings."""
+    """The resource mark probe: ``ev_resource_mark``, whether the resource
+    attributes of a live span of each listed trace hold a word every
+    simulation link or mark has. It only starts the evidence read, so a word
+    found elsewhere in them costs a read and decides nothing."""
+    from tracer.services.trajectdb.query_builders import session_trace_evidence
+
+    words = ", ".join(f"'{word}'" for word in session_trace_evidence._WORDS)
+    found = f"multiSearchAny(ifNull(resource_attrs, ''), [{words}]) > 0"
     return (
-        f"SELECT {_KEY_COLUMNS}, "
-        f"max({recording_resource_path_sql()}) AS ev_resource_mark, "
-        f"{_statement_setting_columns_sql()}\n{_KEY_FILTER}"
-    )
-
-
-# The overflow modes the candidate probe returns, each as ``(column,
-# setting)``: those of the read limits, of the leaf read limits and of the
-# time limit it runs under. Under any mode but ``throw``, a statement that
-# reaches such a limit stops reading early and answers the rows it has read.
-PROBE_OVERFLOW_SETTINGS: tuple[tuple[str, str], ...] = (
-    ("ev_read_overflow", "read_overflow_mode"),
-    ("ev_leaf_overflow", "read_overflow_mode_leaf"),
-    ("ev_timeout_overflow", "timeout_overflow_mode"),
-    ("ev_timeout_leaf_overflow", "timeout_overflow_mode_leaf"),
-    ("ev_set_overflow", "set_overflow_mode"),
-    ("ev_group_by_overflow", "group_by_overflow_mode"),
-    ("ev_result_overflow", "result_overflow_mode"),
-    ("ev_distinct_overflow", "distinct_overflow_mode"),
-)
-
-
-# The settings the candidate probe returns that can hide a stored row from a
-# read, each as ``(column, expression)``: ``final``, under which a read sees
-# only the latest version of each row, and ``additional_table_filters``, as
-# text, under which it sees only the rows a filter keeps. Kept apart from the
-# overflow modes, which are compared to ``throw``: each of these is compared
-# to the value under which it hides no row (``_probe_rows_hidden``).
-PROBE_ROW_SETTINGS: tuple[tuple[str, str], ...] = (
-    ("ev_final", "getSetting('final')"),
-    ("ev_table_filters", "toString(getSetting('additional_table_filters'))"),
-    ("ev_limit", "getSetting('limit')"),
-    ("ev_offset", "getSetting('offset')"),
-    ("ev_result_filter", "toString(getSetting('additional_result_filter'))"),
-)
-
-
-@lru_cache(maxsize=2)
-def candidate_probe_statement(*, provider_ids: bool = True) -> str:
-    """The candidate probe of a detail: ``ev_candidate``, whether any
-    physical row of each listed trace, every version included, is a
-    candidate of the evidence read, by the read's own candidate test
-    (``evidence_candidate_aliases``); ``ev_rows``, its physical rows, as the
-    size probe counts them (``probe_statement``); ``ev_read``, a read of
-    every column the evidence statement reads, each whole
-    (``EVIDENCE_COLUMNS``), so the probe reads at least the bytes that
-    statement reads; the overflow modes the probe runs under, each as the
-    server applies it (``PROBE_OVERFLOW_SETTINGS``); and ``final`` and the
-    table filters it runs under, each as the server applies it
-    (``PROBE_ROW_SETTINGS``). One row per trace, every physical row of it
-    read, with no row limit, time window or version collapse; no row is
-    decoded."""
-    # ``ignore`` reads its arguments and answers 0: each column is read, and
-    # nothing of it is decoded or returned.
-    read = ", ".join(EVIDENCE_COLUMNS)
-    modes = ", ".join(
-        f"any(getSetting({_sql_text(setting)})) AS {name}"
-        for name, setting in PROBE_OVERFLOW_SETTINGS
-    )
-    row_settings = ", ".join(
-        f"any({expression}) AS {name}" for name, expression in PROBE_ROW_SETTINGS
-    )
-    aliases = (
-        evidence_candidate_aliases()
-        if provider_ids
-        else evidence_candidate_aliases(provider_ids=False)
-    )
-    return (
-        f"WITH\n    {_aliases_sql(aliases)}\n"
-        f"SELECT {_KEY_COLUMNS}, max(ev_cand) AS ev_candidate, "
-        f"count() AS ev_rows, max(ignore({read})) AS ev_read, {modes}, "
-        f"{row_settings}\n"
-        f"{_KEY_FILTER}"
-    )
-
-
-def capped_candidate_probe_statement(*, provider_ids: bool = True) -> str:
-    """``candidate_probe_statement`` as a detail sends it: under the settings
-    of the evidence statement of one trace (``evidence_statement_settings``),
-    its read and result caps included, at half its memory cap, written in
-    its own ``SETTINGS`` clause (``_settings_clause``). The probe reads every
-    column that statement reads, so it is meant to overrun the read cap
-    wherever the statement would (see ``read_detail_trace_evidence``). An
-    overrun of the probe's caps starts the read, so the
-    lower memory cap only sends more traces to the read. The application
-    read policy drops a statement's caps from the settings it is sent with
-    (``application_read_settings``), not from its text, so the server
-    applies the clause. A client that keeps its server's read-only mode
-    drops the clause (``without_query_settings``) and sends the probe
-    without it. Built at each call, so the caps are read as it is sent."""
-    settings = {
-        **evidence_statement_settings(1),
-        "max_memory_usage": EVIDENCE_MAX_MEMORY_USAGE // 2,
-    }
-    return (
-        f"{candidate_probe_statement(provider_ids=provider_ids)}\n"
-        f"{_settings_clause(settings)}"
-    )
-
-
-def evidence_statement(cap: int) -> str:
-    """The evidence statement over the listed traces: one row per trace,
-    every physical row of it read, with no row limit, time window or
-    version collapse, along with the effective overflow and row-visibility
-    settings."""
-    aggregates = evidence_aggregates_sql(cap)
-    rows = evidence_row_select_sql(_KEY_SCAN)
-    return "\n".join(
-        (
-            f"SELECT {_KEY_COLUMNS}, {aggregates}, {_statement_setting_columns_sql()}",
-            f"FROM (\n{rows}\n)",
-            "GROUP BY project_id, trace_id",
-        )
+        f"SELECT {_KEY_COLUMNS}, max(if({found}, 1, 0)) AS ev_resource_mark "  # noqa: S608
+        f"FROM spans WHERE {_KEY_FILTER} AND is_deleted = 0 "
+        "GROUP BY project_id, trace_id"
     )
 
 
 def _key_params(keys: Sequence[TraceKey]) -> dict[str, Any]:
     return {
-        "ev_projects": tuple(dict.fromkeys(project for project, _ in keys)),
-        "ev_traces": tuple(dict.fromkeys(trace for _, trace in keys)),
-        "ev_pairs": (*keys, ("", "")),
+        "ev_key_projects": list(dict.fromkeys(project for project, _ in keys)),
+        "ev_key_traces": list(dict.fromkeys(trace for _, trace in keys)),
     }
 
 
-def _key_bytes(key: TraceKey) -> int:
-    """At most the bytes ``key`` adds to a statement's text, inlined."""
-    project_id, trace_id = key
-    return 2 * (len(project_id.encode()) + len(trace_id.encode())) + 16
-
-
 def _batches(
-    keys: Sequence[TraceKey], counts: Mapping[TraceKey, int], statement: str
+    keys: Sequence[TraceKey], counts: Mapping[TraceKey, int]
 ) -> list[list[TraceKey]]:
     """``keys`` in statements of at most ``EVIDENCE_BATCH_ROWS`` counted rows
-    and ``EVIDENCE_STATEMENT_BYTES`` of text, in order."""
-    room = EVIDENCE_STATEMENT_BYTES - len(statement.encode())
+    and ``INDEXED_IDS`` traces, in order. A longer id list leaves the index."""
+    from tracer.services.trajectdb.query_builders.skill_runtime import INDEXED_IDS
+
     batches: list[list[TraceKey]] = []
     current: list[TraceKey] = []
-    rows = size = 0
+    rows = 0
     for key in keys:
-        key_rows, key_size = counts.get(key, 0), _key_bytes(key)
+        key_rows = counts.get(key, 0)
         if current and (
-            rows + key_rows > EVIDENCE_BATCH_ROWS or size + key_size > room
+            rows + key_rows > EVIDENCE_BATCH_ROWS or len(current) >= INDEXED_IDS
         ):
             batches.append(current)
-            current, rows, size = [], 0, 0
+            current, rows = [], 0
         current.append(key)
         rows += key_rows
-        size += key_size
     if current:
         batches.append(current)
     return batches
@@ -2183,22 +1275,26 @@ def _batches(
 def _statement_overran(
     statement: str,
     keys: Sequence[TraceKey],
-    settings: dict[str, Any],
     rows: list[dict[str, Any]],
     *,
     execute: EvidenceExecute,
     deadline: ReadDeadline,
     kind: str,
 ) -> bool:
-    """Run ``statement`` over ``keys`` into ``rows``; ``True`` where it
-    overran a per-query cap (``is_cap_overrun``). Any other failure is
-    raised."""
+    """Run ``statement`` over ``keys`` into ``rows``; ``True`` where it passed
+    the server's memory limit or the largest reply (``is_evidence_overrun``).
+    Any other failure is raised."""
+    from tracer.services.trajectdb.query_builders.session_trace_evidence import (
+        is_evidence_overrun,
+    )
+
+    settings = {"max_result_bytes": EVIDENCE_MAX_RESULT_BYTES}
     try:
         rows.extend(
             execute(statement, _key_params(keys), settings, deadline.remaining_ms())
         )
-    except Exception as exc:  # noqa: BLE001 - only a cap overrun is kept
-        if not is_cap_overrun(exc):
+    except Exception as exc:  # noqa: BLE001 - only an overrun is kept
+        if not is_evidence_overrun(exc):
             raise
         logger.info(
             "trace_evidence_cap_overrun",
@@ -2213,27 +1309,19 @@ def _statement_overran(
 def _run_batches(
     batches: Sequence[Sequence[TraceKey]],
     statement: str,
-    settings_of: Callable[[int], dict[str, Any]],
     *,
     execute: EvidenceExecute,
     deadline: ReadDeadline,
     kind: str,
 ) -> tuple[list[dict[str, Any]], set[TraceKey]]:
     """The rows of ``statement`` over each batch, and the keys whose own
-    one-trace statement overran a per-query cap. A batch of several keys
-    that overruns one is read again one trace at a time, under the same
-    deadline."""
+    one-trace statement overran. A batch of several keys that overruns is read
+    again one trace at a time, under the same deadline."""
     rows: list[dict[str, Any]] = []
     overrun: set[TraceKey] = set()
     for batch in batches:
         if not _statement_overran(
-            statement,
-            batch,
-            settings_of(len(batch)),
-            rows,
-            execute=execute,
-            deadline=deadline,
-            kind=kind,
+            statement, batch, rows, execute=execute, deadline=deadline, kind=kind
         ):
             continue
         if len(batch) == 1:
@@ -2241,13 +1329,7 @@ def _run_batches(
             continue
         for key in batch:
             if _statement_overran(
-                statement,
-                [key],
-                settings_of(1),
-                rows,
-                execute=execute,
-                deadline=deadline,
-                kind=kind,
+                statement, [key], rows, execute=execute, deadline=deadline, kind=kind
             ):
                 overrun.add(key)
     return rows, overrun
@@ -2255,72 +1337,6 @@ def _run_batches(
 
 def _row_key(row: Mapping[str, Any]) -> TraceKey:
     return trace_evidence_key(row["ev_project_id"], row["ev_trace_id"])
-
-
-def span_evidence_of(item: Any) -> SpanEvidence:
-    """One element of a trace's ``evidence`` (``_ELEMENT_TYPE``) as a span.
-
-    A row the store decoded hands over what it names. A row holding a value
-    the store cannot read as JSON is decided here, by the link resolver, from
-    its typed attributes and ``attributes_extra`` text, as
-    ``merged_row_span_attributes`` merges them, joined to what its metadata
-    and resource attributes name.
-    """
-    from simulate.utils.recording_visibility import canonical_call_id
-    from tracer.services.clickhouse.v2.span_reader import merge_span_attributes
-
-    values = list(item.values()) if isinstance(item, Mapping) else list(item)
-    if len(values) != _ELEMENT_FIELDS:
-        raise ValueError("unexpected evidence element")
-    (
-        links,
-        provider,
-        origin,
-        references,
-        from_text,
-        strings,
-        numbers,
-        flags,
-        extra,
-    ) = values
-    found = {
-        call_id
-        for link in links or ()
-        if (call_id := canonical_call_id(link)) is not None
-    }
-    provider_call_id = _stripped(provider)
-    marked = bool(origin)
-    refs = {(str(name), str(value)) for name, value in references or ()}
-    if from_text:
-        attributes = merge_span_attributes(
-            dict(strings or ()), dict(numbers or ()), dict(flags or ()), extra or ""
-        )
-        text_links, text_provider = span_call_links(attributes)
-        text_marked, text_refs = _mark_and_runs(attributes)
-        found.update(text_links)
-        provider_call_id = _stripped(text_provider)
-        marked = marked or text_marked
-        refs.update(text_refs)
-    return SpanEvidence(
-        links=frozenset(found),
-        provider_call_id=provider_call_id,
-        origin=marked,
-        run_references=frozenset(refs) if marked else frozenset(),
-        from_text=bool(from_text),
-    )
-
-
-def evidence_row_elements(row: Mapping[str, Any]) -> tuple[SpanEvidence, ...] | str:
-    """The evidence of one trace's row (``evidence_rows``, ``evidence``): its
-    span tuples, none where no row of it names anything, or
-    ``STRICT_OVERFLOW`` where it holds more than ``EVIDENCE_CAP``. A row
-    without either column raises: it decides nothing."""
-    rows, items = int(row["evidence_rows"]), list(row["evidence"])
-    if rows == 0 and not items:
-        return ()
-    if not items or len(items) > EVIDENCE_CAP:
-        return STRICT_OVERFLOW
-    return tuple(span_evidence_of(item) for item in items)
 
 
 def _sized(
@@ -2362,53 +1378,49 @@ def _with_missing(
     return TraceEvidence(elements=elements, strict=strict)
 
 
-def read_counted_trace_evidence(
+def _read_counted_evidence(
     counts: Mapping[TraceKey, int],
     *,
     execute: EvidenceExecute,
     deadline: ReadDeadline,
-    missing: Literal["unavailable", "strict"] = "unavailable",
-    page_budget: bool = True,
 ) -> TraceEvidence:
-    """The evidence of traces whose physical rows are already counted
-    (``counts``, by ``trace_evidence_key``), after the size rules (``_sized``;
-    the page budget only with ``page_budget``).
+    """The evidence of traces whose live spans are already counted
+    (``counts``, by ``trace_evidence_key``), after the size rules (``_sized``).
 
-    The keys are read in statements of at most ``EVIDENCE_BATCH_ROWS``
-    counted rows; a statement of several traces that overruns a per-query
-    cap is read again one trace at a time, and a trace whose own statement
-    overruns one is served in strict mode. A trace the statements return no
-    row of raises ``TraceEvidenceUnavailable``, or, with ``missing`` of
-    ``"strict"``, is served in strict mode.
+    The statement and its verdict are the session list's
+    (``session_trace_evidence``), so a trace is decided alike on every
+    surface. A statement of several traces that overruns is read again one
+    trace at a time, and a trace whose own statement overruns is served in
+    strict mode. A trace that does not come back counted raises
+    ``TraceEvidenceUnavailable``.
     """
-    keys, strict = _sized(counts, page_budget=page_budget)
+    from tracer.services.trajectdb.query_builders import session_trace_evidence
+
+    keys, strict = _sized(counts, page_budget=True)
     if strict:
         logger.info("trace_evidence_set_aside", keys=len(strict))
-    cap = EVIDENCE_CAP
-    statement = evidence_statement(cap)
+    # The text is one for any keys; ``_key_params`` binds them by its names.
+    statement, _ = session_trace_evidence.SessionTraceEvidenceQuery(
+        (), (), (0, 0)
+    ).evidence(())
     rows, overrun = _run_batches(
-        _batches(keys, counts, statement),
+        _batches(keys, counts),
         statement,
-        evidence_statement_settings,
         execute=execute,
         deadline=deadline,
         kind="evidence",
     )
     strict.update(dict.fromkeys(overrun, STRICT_CAP_OVERRUN))
     elements: dict[TraceKey, tuple[SpanEvidence, ...]] = {}
-    wanted = set(keys)
-    for row in rows:
-        _require_row_settings_safe(row)
-        key = _row_key(row)
-        if key not in wanted or key in strict:
-            continue
-        found = evidence_row_elements(row)
-        if isinstance(found, str):
-            strict[key] = found
-        else:
-            elements[key] = found
-    missing_keys = [key for key in keys if key not in elements and key not in strict]
-    return _with_missing(elements, strict, missing_keys, missing)
+    session_trace_evidence._decide(
+        rows, [key for key in keys if key not in overrun], elements, strict
+    )
+    return _with_provenance(
+        TraceEvidence(elements=elements, strict=strict),
+        list(elements),
+        execute=execute,
+        deadline=deadline,
+    )
 
 
 def _scope_keys(scope: Iterable[Any]) -> list[TraceKey]:
@@ -2436,30 +1448,22 @@ def _read_key_evidence(
         else:
             todo.append(key)
     if todo:
-        probe = probe_statement()
         rows, overrun = _run_batches(
-            _batches(todo, {}, probe),
-            probe,
-            probe_statement_settings,
+            _batches(todo, {}),
+            probe_statement(),
             execute=execute,
             deadline=deadline,
             kind="probe",
         )
         wanted = set(todo)
-        for row in rows:
-            _require_row_settings_safe(row)
         counts = {
             key: int(row["ev_rows"])
             for row in rows
             if (key := _row_key(row)) in wanted and key not in overrun
         }
-        read = read_counted_trace_evidence(
-            counts, execute=execute, deadline=deadline, missing="strict"
-        )
-        found_strict = {**dict.fromkeys(overrun, STRICT_CAP_OVERRUN), **read.strict}
-        for key, reason in found_strict.items():
-            if reason != STRICT_NO_ROWS:
-                strict[key] = reason
+        read = _read_counted_evidence(counts, execute=execute, deadline=deadline)
+        strict.update(dict.fromkeys(overrun, STRICT_CAP_OVERRUN))
+        strict.update(read.strict)
         elements.update(read.elements)
         if memo is not None:
             for key in todo:
@@ -2485,29 +1489,30 @@ def read_trace_evidence(
     surfaces and trace headers), or a session page scope
     (``SessionPageScope``), which reads itself with ``execute`` and
     ``deadline``. Every statement runs with ``execute``
-    (``EvidenceExecute``), under its own settings
-    (``evidence_statement_settings``), each sent with what is left of
-    ``deadline``.
+    (``EvidenceExecute``) and what is left of ``deadline``.
 
-    A size probe counts each trace's physical rows. A trace over
+    A size probe counts each trace's live spans. A trace over
     ``EVIDENCE_MAX_ROWS``, or set aside by ``EVIDENCE_PAGE_ROWS``, is served
-    in strict mode and not read; the rest are read whole, every version of
-    every row, and each trace returns the distinct tuples of what its rows
-    name (``SpanEvidence``), or none. A trace with more than ``EVIDENCE_CAP``
-    tuples, or whose own statement overruns a per-query cap
-    (``is_cap_overrun``), is served in strict mode too (``TraceEvidence``
-    ``strict``). A trace the probe or the statements return no row of raises
+    in strict mode and not read; the rest are read whole, and each trace
+    returns the distinct tuples of what its spans name (``SpanEvidence``), or
+    none, joined to what they named before they were replaced
+    (``_with_provenance``). A trace with more than ``EVIDENCE_CAP`` tuples, or
+    whose own statement overruns, is served in strict mode too
+    (``TraceEvidence`` ``strict``). A trace the probe returns no row of raises
     ``TraceEvidenceUnavailable``, or, with ``missing`` of ``"strict"`` (the
     trace headers), is served in strict mode. ``memo``, shared by the pages
     of one request, answers each trace already read.
 
-    A deadline, a server-wide limit, a ClickHouse error or any other
-    failure raises ``TraceEvidenceUnavailable``: no verdict is reached.
+    A deadline, a TrajectDB error or any other failure raises
+    ``TraceEvidenceUnavailable``: no verdict is reached.
     Asks no Postgres lookup, so it may run off the request thread.
     """
     try:
         if isinstance(scope, SessionPageScope):
-            return scope.read_evidence(execute=execute, deadline=deadline)
+            evidence = scope.read_evidence(execute=execute, deadline=deadline)
+            return _with_provenance(
+                evidence, list(evidence.elements), execute=execute, deadline=deadline
+            )
         return _read_key_evidence(
             scope, execute=execute, deadline=deadline, missing=missing, memo=memo
         )
@@ -2574,43 +1579,40 @@ def read_page_trace_evidence(
 def read_resource_marked_traces(
     keys: Iterable[Any], *, execute: EvidenceExecute, deadline: ReadDeadline
 ) -> frozenset[TraceKey]:
-    """The traces among ``keys`` that any physical row of which has a
-    resource path that is a simulation mark or link key.
+    """The traces among ``keys`` that may name a call in the resource
+    attributes of a span (``resource_mark_statement``), or did before a span
+    was replaced (``provenance_statement``).
 
-    One bounded statement per batch of keys (``resource_mark_statement``),
-    under the settings of a probe (``probe_statement_settings``) and what is
-    left of ``deadline``, as the size probe of the evidence read is sent. A
-    trace whose statement overruns a per-query cap is answered as marked: it
-    starts the evidence read, which sets it aside in strict mode. A deadline,
-    a ClickHouse error or any other failure raises
+    A trace whose statement overruns, or whose recorded names cannot be read,
+    is answered as marked: it starts the evidence read, which decides it. A
+    deadline, a TrajectDB error or any other failure raises
     ``TraceEvidenceUnavailable``: no answer is reached, and the page is never
     served as if no trace were marked. Asks no Postgres lookup.
     """
     todo = _scope_keys(keys)
     if not todo:
         return frozenset()
-    statement = resource_mark_statement()
     try:
         rows, overrun = _run_batches(
-            _batches(todo, {}, statement),
-            statement,
-            probe_statement_settings,
+            _batches(todo, {}),
+            resource_mark_statement(),
             execute=execute,
             deadline=deadline,
             kind="resource_mark",
         )
         wanted = set(todo)
-        for row in rows:
-            _require_row_settings_safe(row)
         marked = {
             key
             for row in rows
             if (key := _row_key(row)) in wanted and bool(row["ev_resource_mark"])
         }
+        before = _with_provenance(
+            TraceEvidence(), todo, execute=execute, deadline=deadline
+        )
     except Exception as exc:  # noqa: BLE001 - no answer: the read is unavailable
         logger.warning("resource_mark_unavailable", error_type=type(exc).__name__)
         raise TraceEvidenceUnavailable("trace resource marks unavailable") from exc
-    return frozenset(marked | overrun)
+    return frozenset(marked | overrun | set(before.elements) | set(before.strict))
 
 
 @dataclass(frozen=True)
@@ -2618,287 +1620,53 @@ class DetailTraceEvidence:
     """What the evidence read decided for the one trace of a detail
     (``read_detail_trace_evidence``).
 
-    ``elements`` are the distinct span tuples of every stored row of the trace
-    (``SpanEvidence``), none where the read did not run or no row names
-    anything; ``strict`` is set where the trace is served in strict mode
-    without a gate verdict (over the evidence bounds, a cap overrun, or more
-    tuples than the read keeps).
+    ``elements`` are the distinct span tuples (``SpanEvidence``) of what the
+    detail does not serve, none where that names nothing; ``strict`` is set
+    where the trace is served in strict mode without a gate verdict.
     """
 
     elements: tuple[SpanEvidence, ...] = ()
     strict: bool = False
 
 
-def _probe_may_stop_early(row: Mapping[str, Any]) -> bool:
-    """Whether the candidate probe's ``row`` says it ran under an overflow
-    mode other than ``throw`` (``PROBE_OVERFLOW_SETTINGS``), under which it
-    may have stopped reading before it read every row of the trace. Every
-    mode is read first, so a row without one of them raises ``KeyError``."""
-    modes = [str(row[name]) for name, _ in PROBE_OVERFLOW_SETTINGS]
-    return any(mode != "throw" for mode in modes)
-
-
-# The texts of no table filter: the empty map as ``toString`` writes it
-# (``{}``), and the empty text, the setting's default as it is declared.
-_NO_TABLE_FILTERS = ("{}", "")
-
-
-def _final_is_off(value: Any) -> bool:
-    """Whether ``value``, ``final`` as the probe returns it, is off: ``False``,
-    ``0``, ``"0"`` or ``"false"``, each of its own type, as the driver may
-    return the setting (a bool or an integer) or its text. No other value is,
-    so ``0.0``, ``None`` and ``"False"`` are not."""
-    if type(value) is bool:
-        return value is False
-    if type(value) is int:
-        return value == 0
-    return type(value) is str and value in ("0", "false")
-
-
-def _zero_setting(value: Any) -> bool:
-    """Whether ``value``, a numeric limit or offset setting as the probe
-    returns it, is zero: ``0`` or ``"0"``, each of its own type. No other
-    value is, so ``False``, ``0.0`` and ``None`` are not."""
-    if type(value) is int:
-        return value == 0
-    return type(value) is str and value == "0"
-
-
-def _probe_rows_hidden(row: Mapping[str, Any]) -> bool:
-    """Whether the candidate probe's ``row`` says it ran with a setting that
-    can hide a stored row of the trace from it (``PROBE_ROW_SETTINGS``):
-    ``final`` other than off (``_final_is_off``), any table filter other than
-    none (``_NO_TABLE_FILTERS``), a non-zero ``limit`` or ``offset``
-    (``_zero_setting``), or a non-empty ``additional_result_filter``. Every
-    setting is read first, so a row without one of them raises ``KeyError``."""
-    final, filters, limit, offset, result_filter = [
-        row[name] for name, _ in PROBE_ROW_SETTINGS
-    ]
-    no_filters = type(filters) is str and filters in _NO_TABLE_FILTERS
-    no_result_filter = type(result_filter) is str and result_filter == ""
-    return not (
-        _final_is_off(final)
-        and no_filters
-        and _zero_setting(limit)
-        and _zero_setting(offset)
-        and no_result_filter
-    )
-
-
-_EFFECTIVE_SETTING_COLUMNS: frozenset[str] = frozenset(
-    name for name, _ in (*PROBE_OVERFLOW_SETTINGS, *PROBE_ROW_SETTINGS)
-)
-
-
-def _require_row_settings_safe(
-    row: Mapping[str, Any], *, require_present: bool = False
-) -> None:
-    """Raise ``TraceEvidenceUnavailable`` when a statement row reports an
-    overflow mode other than ``throw`` or a row-hiding setting (``final``,
-    ``additional_table_filters``, ``limit``, ``offset``,
-    ``additional_result_filter``), or omits any of those columns."""
-    if not require_present and not any(
-        name in row for name in _EFFECTIVE_SETTING_COLUMNS
-    ):
-        return
-    try:
-        unsafe = _probe_may_stop_early(row) or _probe_rows_hidden(row)
-    except KeyError as exc:
-        logger.warning("trace_evidence_setting_column_missing", column=str(exc))
-        raise TraceEvidenceUnavailable("trace evidence setting column missing") from exc
-    if unsafe:
-        logger.warning("trace_evidence_unsafe_server_settings")
-        raise TraceEvidenceUnavailable(
-            "trace evidence ran under hiding or stopping settings"
-        )
-
-
-def _detail_trace_needs_read(
-    analytics: Any,
-    key: TraceKey,
-    deadline: ReadDeadline,
-    *,
-    provider_ids: bool = False,
-) -> bool:
-    """Whether the evidence read of the trace ``key`` runs, by one probe of
-    every stored row of it, older and deleted versions included
-    (``capped_candidate_probe_statement``): where a row is a candidate of the
-    read; where the trace has more rows than the read takes, by the read's
-    own size rules (``_sized``), so that the read serves it in strict mode
-    unread; where the probe ran under an overflow mode other than ``throw``
-    (``_probe_may_stop_early``), so that it may have stopped reading early;
-    where it ran with ``final`` on or with any table filter
-    (``_probe_rows_hidden``), so that a stored row may have been hidden from
-    it; or where the probe, which reads every column of the read's
-    statement (``EVIDENCE_COLUMNS``), overruns its own per-query caps, those
-    of that statement at half its memory cap (``is_cap_overrun``), so that
-    the read runs and serves it in strict mode where its own statement
-    overruns its caps too. Each of those settings is read as the server
-    applied it: one that neither the probe's clause nor the read policy sets
-    (the leaf overflow modes, ``final`` and the table filters) is the server
-    profile's on any client, and on a client that sends no settings every
-    one of them is.
-
-    Sent as a detail sends its other statements (``read_trace_detail``):
-    through ``analytics.execute_ch_query``, with the detail's read settings,
-    after the wall is checked, and with what is left of ``deadline`` as the
-    time the server is asked to stop it at (``server_execution_cap_ms``). A
-    client that keeps its server's read-only mode runs it too, without its
-    settings, its caps or that limit. A probe that fails, runs out of time,
-    hits any other budget, or returns no row of the trace (which has stored
-    rows) or a row without its count, one of its overflow modes, ``final``
-    or the table filters raises ``TraceDetailReadUnavailable``
-    (``recording_evidence_unavailable``): no answer is reached, and the read
-    is never skipped for it. Asks no Postgres lookup.
-    """
-    from tracer.services.clickhouse.v2.trace_detail_reads import (
-        _QUERY_TIMEOUT_MS,
-        _READ_SETTINGS,
-        TraceDetailReadUnavailable,
-    )
-
-    try:
-        remaining_ms = deadline.remaining_ms(_QUERY_TIMEOUT_MS)
-        result = analytics.execute_ch_query(
-            capped_candidate_probe_statement(provider_ids=provider_ids),
-            _key_params([key]),
-            timeout_ms=remaining_ms,
-            settings={**_READ_SETTINGS, "max_result_rows": 2},
-            server_execution_cap_ms=remaining_ms,
-        )
-        # Every value of a row is read, none skipped for another's answer, so
-        # a row without one of them never answers.
-        found = [
-            (
-                bool(row["ev_candidate"]),
-                int(row["ev_rows"]),
-                _probe_may_stop_early(row),
-                _probe_rows_hidden(row),
-            )
-            for row in result.data or []
-            if _row_key(row) == key
-        ]
-    except Exception as exc:  # noqa: BLE001 - only a cap overrun is an answer
-        if is_cap_overrun(exc):
-            # The read's own statement may overrun its own caps: it runs,
-            # and serves the trace in strict mode where it does.
-            logger.info(
-                "detail_candidate_probe_cap_overrun", error_type=type(exc).__name__
-            )
-            return True
-        logger.warning(
-            "detail_candidate_probe_unavailable", error_type=type(exc).__name__
-        )
-        raise TraceDetailReadUnavailable("recording_evidence_unavailable") from exc
-    if not found:
-        # The trace has stored rows: a probe that returns none of them
-        # reached no answer.
-        logger.warning("detail_candidate_probe_found_no_row")
-        raise TraceDetailReadUnavailable("recording_evidence_unavailable")
-    # A trace over the read's bounds is served in strict mode by the read.
-    counted = sum(rows for _, rows, _, _ in found)
-    _, set_aside = _sized({key: counted}, page_budget=True)
-    # A probe that may have stopped reading early, or from which a stored row
-    # may have been hidden, cannot tell that no row is a candidate: the read
-    # runs.
-    stopped = any(early for _, _, early, _ in found)
-    hidden = any(rows_hidden for _, _, _, rows_hidden in found)
-    candidate = any(is_candidate for is_candidate, _, _, _ in found)
-    return candidate or stopped or hidden or bool(set_aside)
-
-
 def read_detail_trace_evidence(
-    organization,
-    spans: Iterable[tuple[Any, ...]],
     project_id: Any,
     trace_id: Any,
     *,
     unserved_rows: bool,
     deadline: ReadDeadline | Callable[[], ReadDeadline],
-    analytics: Any,
-    memo: dict | None = None,
 ) -> DetailTraceEvidence:
-    """The evidence of every stored row of one trace, for a detail that serves
-    only the latest version of each span: the trace detail, the span detail by
-    its bare id and the voice call detail.
+    """What one trace names beyond the spans its detail serves: the trace
+    detail, the span detail by its bare id and the voice call detail.
 
-    The read runs only where the trace has a superseded or deleted stored row
-    (``unserved_rows``), and is skipped only where neither the rows served,
-    the organization nor a probe of every stored row starts it. ``spans`` are
-    the ``(attributes, metadata)`` pairs or ``(attributes, metadata,
-    resources)`` triples of the rows the detail serves, with the trace row's
-    metadata where it adds one. Where one of them names a call or a
-    simulation mark, or the organization has any simulation run or hosted
-    job, or is unknown (``spans_may_link_a_call``, as the trace lists gate
-    their read; its one query is kept in ``memo``), the read runs. Elsewhere
-    the served rows cannot tell: they are the latest versions only, and an
-    older or deleted row may still name a call or carry a mark, which the
-    read withholds. One probe of every stored row of the trace, sent through
-    ``analytics`` as the detail's other statements are, asks first
-    (``_detail_trace_needs_read``). The read runs where a stored row, older
-    and deleted versions included, is a candidate of it (its own candidate
-    test, ``evidence_candidate_aliases``), where the trace has more rows than
-    the read takes (``_sized``), where the probe overruns its own per-query
-    caps, those of the read's statement at half its memory cap, which it is
-    sent under except on a client that keeps its server's read-only mode,
-    which sends it with none of them, where the probe ran under an overflow
-    mode other than ``throw`` (which it returns, ``PROBE_OVERFLOW_SETTINGS``),
-    so that a probe that may have stopped reading early is never taken for
-    one that found nothing, and where it ran with ``final`` on or with any
-    table filter (which it returns too, ``PROBE_ROW_SETTINGS``), either of
-    which can hide a stored row from it; elsewhere it is skipped, nothing
-    returned. The probe returns each of those settings as the server applies
-    it: one that neither its clause nor the read policy sets (the leaf
-    overflow modes, ``final`` and the table filters) is the server profile's
-    on any client, and on a client that sends no settings every one of them
-    is. The probe's byte and memory use is meant to be at least the read's
-    (it reads every column the read's statement reads, ``EVIDENCE_COLUMNS``,
-    under the read's byte cap and half its memory cap), so a trace the read
-    would set aside for a cap is read; that this holds on every server is not
-    shown.
+    The gate reads the spans served itself. What they named before they were
+    replaced is always looked up (``_with_provenance``), since no span served
+    can tell. Where the detail leaves live spans out (``unserved_rows``), or
+    does not say, the whole trace is read (``read_trace_evidence``).
 
     ``deadline`` is what is left of the detail's wall, or a function that
-    starts it, called at most once and only where a statement (the probe or
-    the read) is sent; the probe and the read share it. The wall is checked
-    before the probe is sent, and the server is asked to stop the probe at
-    what is left of it. A probe that fails, runs out of time or returns no
-    row of the trace, and a read that fails, runs out of time or finds no
-    row of the trace, raise ``TraceDetailReadUnavailable``
-    (``recording_evidence_unavailable``). The read refuses a client that
-    keeps its server's read-only mode (``evidence_execute``), so on such a
-    store a trace the probe does not skip is unavailable too. A lookup of
-    the organization's runs that fails raises ``RecordingLookupUnavailable``:
-    the detail is unavailable either way, never served without the verdict.
+    starts it. A read that fails, runs out of time or finds no span of the
+    trace raises ``TraceDetailReadUnavailable``
+    (``recording_evidence_unavailable``): the detail is unavailable, never
+    served without the verdict.
     """
-    if not unserved_rows:
-        return DetailTraceEvidence()
-    from tracer.services.clickhouse.v2.trace_detail_reads import (
+    from tracer.services.trajectdb.trace_detail_reads import (
         TraceDetailReadUnavailable,
     )
 
     key = trace_evidence_key(project_id, trace_id)
-    started: list[ReadDeadline] = []
-
-    def wall() -> ReadDeadline:
-        # The detail's wall starts once, at the first statement sent.
-        if not started:
-            started.append(deadline() if callable(deadline) else deadline)
-        return started[0]
-
-    # The rows served are the latest versions only: where they and the
-    # organization start no read, one probe of every stored row checks first
-    # for a candidate row, the row count against the read's bounds, an
-    # overflow mode under which it may have stopped reading early, ``final``
-    # or a table filter that may have hidden a row from it, and an overrun of
-    # its own caps.
-    linked = spans_may_link_a_call(organization, list(spans), memo)
-    if not linked and not _detail_trace_needs_read(
-        analytics, key, wall(), provider_ids=False
-    ):
-        return DetailTraceEvidence()
+    wall = deadline() if callable(deadline) else deadline
     try:
-        evidence = read_trace_evidence([key], execute=evidence_execute, deadline=wall())
-    except TraceEvidenceUnavailable as exc:
+        if unserved_rows:
+            evidence = read_trace_evidence(
+                [key], execute=evidence_execute, deadline=wall
+            )
+        else:
+            evidence = _with_provenance(
+                TraceEvidence(), [key], execute=evidence_execute, deadline=wall
+            )
+    except Exception as exc:  # noqa: BLE001 - no verdict: the detail is unavailable
+        logger.warning("detail_evidence_unavailable", error_type=type(exc).__name__)
         raise TraceDetailReadUnavailable("recording_evidence_unavailable") from exc
     if key in evidence.strict:
         return DetailTraceEvidence(strict=True)

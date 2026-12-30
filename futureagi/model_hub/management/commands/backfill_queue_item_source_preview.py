@@ -1,13 +1,12 @@
 """
-Backfill ``QueueItem.source_preview`` for existing CH-backed queue items.
+Backfill ``QueueItem.source_preview`` for existing queue items of traced sources.
 
 New items capture the preview at add time from the source the add path already
-resolved. Historic rows are NULL, so every render of them still pays a
-``spans FINAL`` merge — ~1.5-2.3s per page on a large voice project (TH-7211).
-This stamps them so the grid stops reading ClickHouse to show a name and two
-200-char previews.
+resolved. Historic rows are NULL, so every render of them still reads whole
+spans (TH-7211). This stamps them so the grid stops reading TrajectDB to show a
+name and two 200-char previews.
 
-Only the three CH-backed source types are stamped (``trace`` /
+Only the three source types TrajectDB holds are stamped (``trace`` /
 ``observation_span`` / ``trace_session``). ``dataset_row`` / ``prototype_run`` /
 ``call_execution`` resolve from prefetched Postgres rows and were never the
 problem, so they are left NULL and keep using the live path.
@@ -20,17 +19,17 @@ and this command share one idempotent implementation — same split as
 Design — why this can't OOM, time out, or break a deploy:
 
 Work is grouped by ``(project_id, source_type)`` and processed in fixed-size
-chunks, so each ClickHouse read is PK-prefix pruned to one tenant and bounded by
-``chunk_size`` ids. :class:`CollectorSourceCache` already batches a chunk into
+chunks, so each TrajectDB read is of one tenant and bounded by ``chunk_size``
+ids. :class:`CollectorSourceCache` already batches a chunk into
 one read per kind. Python holds at most one chunk; PG takes one ``bulk_update``
 per chunk, and the migration runs ``atomic = False`` so it is never one giant
 transaction. Updates are guarded by ``source_preview__isnull=True``, so re-runs
 and partial-failure retries are no-ops.
 
-FAIL OPEN: a chunk whose CH read fails is logged and skipped, and the whole
+FAIL OPEN: a chunk whose TrajectDB read fails is logged and skipped, and the whole
 backfill swallows an unexpected error rather than raising. Those rows stay NULL
-and keep rendering via the live fallback — exactly as if this had never run. A
-ClickHouse outage must never fail a deploy for a pure cache warm-up.
+and keep rendering via the live read — exactly as if this had never run. A
+TrajectDB outage must never fail a deploy for a pure cache warm-up.
 
 Usage:
     python manage.py backfill_queue_item_source_preview
@@ -47,14 +46,14 @@ from django.core.management.base import BaseCommand
 
 logger = structlog.get_logger(__name__)
 
-# The source types whose render costs a ClickHouse read.
+# The source types whose render costs a TrajectDB read.
 CH_SOURCE_TYPES = ("trace", "observation_span", "trace_session")
 
 
 def backfill_queue_item_source_previews(
     *, chunk_size=200, sleep=0.0, queue_id=None, write=None
 ):
-    """Stamp ``source_preview`` on CH-backed items that lack one.
+    """Stamp ``source_preview`` on items of traced sources that lack one.
 
     Returns ``(stamped, skipped, failed)``. Never raises — see the module
     docstring on why a cache warm-up must not break a deploy.
@@ -65,10 +64,6 @@ def backfill_queue_item_source_previews(
     )
     from model_hub.utils.annotation_queue_helpers import (
         CollectorSourceCache,
-    )
-    from tracer.services.clickhouse.v2.trajectory_hydration import (
-        TrajectoryContentUnavailable,
-        TrajectoryHydrationUnavailable,
     )
 
     emit = write or (lambda _msg: None)
@@ -85,7 +80,7 @@ def backfill_queue_item_source_previews(
         if queue_id:
             base = base.filter(queue_id=queue_id)
 
-        # Group so each CH read is scoped to one tenant on the spans PK prefix.
+        # Group so each read of the spans is scoped to one tenant.
         # DISTINCT in the DB: without it this streams one row per matching item
         # into Python just to dedup them into a set.
         groups = sorted(
@@ -96,7 +91,7 @@ def backfill_queue_item_source_previews(
         for project_id, source_type in groups:
             if project_id is None:
                 # project_id is nullable (pre-denormalization rows). Reading this
-                # group means an unscoped, cross-tenant ``spans FINAL`` — the exact
+                # group means an unscoped, cross-tenant read of ``spans`` — the exact
                 # shape this whole change exists to avoid. Leave them NULL; they
                 # keep rendering via the live fallback.
                 n = group_count = base.filter(
@@ -120,7 +115,7 @@ def backfill_queue_item_source_previews(
                 if not chunk:
                     break
                 # One handler for the whole chunk: a PG failure on the write must
-                # skip this chunk exactly like a CH failure on the read, instead
+                # skip this chunk exactly like a failure of the span read, instead
                 # of escaping to the outer handler and killing every remaining
                 # group.
                 try:
@@ -133,13 +128,10 @@ def backfill_queue_item_source_previews(
                         # A source that no longer resolves comes back as the
                         # ``deleted`` sentinel. Don't freeze that into the cache —
                         # leave it NULL so the live path keeps telling the truth.
-                        # The same holds for a preview of content that could not
-                        # be read (``content_unavailable``).
                         if (
                             not payload
                             or payload.get("deleted")
                             or payload.get("error")
-                            or payload.get("content_unavailable")
                         ):
                             chunk_skipped += 1
                             continue
@@ -151,26 +143,6 @@ def backfill_queue_item_source_previews(
                             to_update, ["source_preview"], batch_size=chunk_size
                         )
                         stamped += len(to_update)
-                except (
-                    TrajectoryContentUnavailable,
-                    TrajectoryHydrationUnavailable,
-                ) as exc:
-                    # Content of this chunk is not readable yet (or is gone):
-                    # nothing of it was stamped, so its rows stay NULL and keep
-                    # the live read. Step past it; the group's next chunks
-                    # still run.
-                    failed += len(chunk)
-                    logger.warning(
-                        "queue_item_preview_backfill_chunk_content_unavailable",
-                        project_id=str(project_id),
-                        source_type=source_type,
-                        count=len(chunk),
-                        error_type=type(exc).__name__,
-                    )
-                    offset += len(chunk)
-                    if sleep:
-                        time.sleep(sleep)
-                    continue
                 except Exception as exc:
                     failed += len(chunk)
                     logger.warning(
@@ -199,7 +171,7 @@ def backfill_queue_item_source_previews(
 
 
 class Command(BaseCommand):
-    help = "Backfill QueueItem.source_preview for CH-backed items (TH-7211)."
+    help = "Backfill QueueItem.source_preview for traced sources (TH-7211)."
 
     def add_arguments(self, parser):
         parser.add_argument("--dry-run", action="store_true")
@@ -239,6 +211,6 @@ class Command(BaseCommand):
         self.stdout.write(
             self.style.SUCCESS(
                 f"done. stamped={stamped} skipped(unresolvable)={skipped} "
-                f"failed(ch error)={failed}"
+                f"failed(read error)={failed}"
             )
         )

@@ -18,7 +18,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0,str(ROOT))
 from deploy.tests.update_e2e.real_automatic import CONTEXT, home_path, native_ci
 
-VENDOR_IMAGES={'postgres':'postgres:16','clickhouse':'clickhouse/clickhouse-server:25.3-alpine',
+VENDOR_IMAGES={'postgres':'postgres:16','trajectdb':'ghcr.io/future-agi/trajectdb:v1.14.2',
                'app':'python:3.11-bookworm','busybox':'busybox:1.37'}
 
 

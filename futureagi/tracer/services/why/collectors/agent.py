@@ -14,11 +14,10 @@ from datetime import timedelta
 import structlog
 
 from tracer.models.why import KIND_NOTE, RELEASE, ROLLBACK, ChangeMarker
-from tracer.services.clickhouse.read_budget import (
-    is_clickhouse_api_read_unavailable_error,
-)
-from tracer.services.clickhouse.v2.query_builders.why_events import (
+from tracer.services.trajectdb.errors import is_read_unavailable_error
+from tracer.services.trajectdb.query_builders.why_events import (
     release_ramp_query,
+    release_ramp_rows,
 )
 from tracer.services.why import lanes
 
@@ -65,13 +64,15 @@ def _span_releases(project, start, end, run) -> tuple[bool, list[tuple]]:
     if run is None:
         return False, []
     try:
-        rows = run(*release_ramp_query(project.id, start - lanes.LOOKBACK, end))
+        rows = release_ramp_rows(
+            run(*release_ramp_query(project.id, start - lanes.LOOKBACK, end))
+        )
     except Exception as exc:
-        if not is_clickhouse_api_read_unavailable_error(exc):
+        if not is_read_unavailable_error(exc):
             raise
         logger.info("why_release_ramp_unavailable", project_id=str(project.id))
         return False, []
-    named = any(_release(row) for row in rows or [])
+    named = any(_release(row) for row in rows)
     if not named:
         return False, []
     return True, lanes.appeared(rows, _release, start)

@@ -24,7 +24,7 @@ class TestEvaluateObservationSpanErrorHandling:
         self, mocker, observation_span, custom_eval_config
     ):
         mocker.patch(
-            "tracer.services.clickhouse.v2.eval_loader.get_observation_span",
+            "tracer.services.trajectdb.eval_loader.get_observation_span",
             return_value=observation_span,
         )
         mocker.patch("tracer.utils.eval._process_mapping", return_value={})
@@ -50,7 +50,7 @@ class TestEvaluateObservationSpanErrorHandling:
         self, mocker, observation_span, custom_eval_config
     ):
         mocker.patch(
-            "tracer.services.clickhouse.v2.eval_loader.get_observation_span",
+            "tracer.services.trajectdb.eval_loader.get_observation_span",
             return_value=observation_span,
         )
         mocker.patch("tracer.utils.eval._process_mapping", return_value={})

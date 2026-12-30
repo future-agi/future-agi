@@ -28,7 +28,7 @@ DOTENV_VALUES = {
     "SECRET_KEY": "mk2-dotenv-signing-6e2a91d4",
     "PG_PASSWORD": "mk3-dotenv-postgres-91cf03b8",
     "MINIO_ROOT_PASSWORD": "mk4-dotenv-storage-4b7d55e0",
-    "CH_PASSWORD": "mk5-dotenv-columns-d085c7a2",
+    "TRAJECTDB_API_KEY": "mk5-dotenv-traces-d085c7a2",
     "AGENTCC_ADMIN_TOKEN": "mk6-dotenv-gateway-37ae19f6",
 }
 SHELL_VALUES = {
@@ -45,9 +45,10 @@ GENERATED_KEYS = (
     "CODE_EXECUTOR_API_TOKEN",
     "FI_COLLECTOR_ADMIN_TOKEN",
     "REDIS_PASSWORD",
+    "TRAJECTDB_OIDC_HS256_SECRET",
 )
-# Only bin/install generates these two.
-BASH_GENERATED_KEYS = ("AGENTCC_MCP_STATE_KEYS", "SQL_WORKBENCH_CH_PASSWORD")
+# Only bin/install generates this one.
+BASH_GENERATED_KEYS = ("AGENTCC_MCP_STATE_KEYS",)
 
 ENV_EXAMPLE = """BACKEND_PORT=8000
 FRONTEND_PORT=3000
@@ -99,7 +100,6 @@ case "$1 $2" in
       *" create_user "*) cat >"$STUB_STATE/create_user.stdin" ;;
       *" harness_versions_backfill "*)
         echo 'Harness versions backfill: state=complete processed=0' ;;
-      *" clickhouse-client "*) echo 1 ;;
     esac ;;
   "run "*)
     case "$*" in

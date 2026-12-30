@@ -7,10 +7,10 @@ The datastore steps themselves are bootstrap_install's (futureagi/tfc/
 management/commands/bootstrap_install.py) and are tested with it, in
 futureagi/tfc/tests/test_bootstrap_install.py; here they run from the backend
 source tree as the Standalone bootstrap calls them. Django, the rest of the
-backend, ClickHouse and Temporal are fakes in sys.modules that record what
+backend, TrajectDB and Temporal are fakes in sys.modules that record what
 the bootstrap does in one ordered log. Nothing here needs the backend's
-dependencies or a running stack; the observed-attribute index SQL and the
-operator command list are read from the backend source tree."""
+dependencies or a running stack; the operator command list is read from the
+backend source tree."""
 
 from __future__ import annotations
 
@@ -41,20 +41,20 @@ _spec = importlib.util.spec_from_file_location("standalone_bootstrap_proper", SC
 bootstrap = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(bootstrap)
 
-OUTBOX = "tracer.services.clickhouse.oss_outbox_cdc"
+TRAJECTDB = "tracer.services.trajectdb"
+# The mirror's schema file, which the CDC step applies.
+CDC_SCHEMA_FILE = "006_cdc_dicts_and_views.sql"
 # docker-compose's service endpoints, none of them the defaults. Django's
-# (PGBOUNCER_HOST, REDIS_URL) are FakeStack.settings.
+# (PGBOUNCER_HOST, REDIS_URL, TRAJECTDB_URL) are FakeStack.settings.
 SERVICES = {
     "PG_HOST": "pg.internal",
     "PG_PORT": "5433",
-    "CH_HOST": "ch.internal",
-    "CH_HTTP_PORT": "8124",
     "TEMPORAL_HOST": "temporal.internal:7234",
 }
 FIRST_BOOT = [
     "phase waiting",
     "tcp pg.internal:5433",
-    "tcp ch.internal:8124",
+    "tcp tdb.internal:4319",
     "tcp redis.internal:6380",
     "tcp temporal.internal:7234",
     "django.setup",
@@ -65,10 +65,8 @@ FIRST_BOOT = [
     "command seed_system_evals",
     "command seed_system_personas",
     "command seed_ready_environments",
-    "phase clickhouse",
-    "clickhouse native schema",
-    "metrics schema",
-    "property catalog",
+    "phase trajectdb",
+    "trajectdb schema",
     "phase schedules",
     "search attributes",
     "phase cdc",
@@ -92,23 +90,25 @@ def _operator_commands() -> frozenset[str]:
     raise AssertionError("OPERATOR_STARTUP_MUTATION_COMMANDS not found")
 
 
-def _split_statements():
-    """The backend's own splitter; it imports nothing but re."""
-    spec = importlib.util.spec_from_file_location(
-        "schema_rewriter",
-        BACKEND / "tracer/services/clickhouse/v2/apply_schema_rewriter.py",
-    )
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module.split_statements
-
-
-split_statements = _split_statements()
 OPERATOR_COMMANDS = _operator_commands()
 
 
-class OutboxCDCError(ValueError):
-    """The installer's own error type is a ValueError."""
+class TrajectDBError(RuntimeError):
+    """The schema applier's."""
+
+
+class TrajectDbError(RuntimeError):
+    """The client's."""
+
+
+class TrajectDbPermissionError(TrajectDbError):
+    """The client's, for a refused key."""
+
+
+def capture(*blocked: str) -> SimpleNamespace:
+    """What bootstrap_cdc returns: ready, or blocked by the named problems."""
+    state = {"state": "blocked" if blocked else "ready"}
+    return SimpleNamespace(blocked=blocked, as_dict=lambda: state)
 
 
 class CommandError(Exception):
@@ -124,7 +124,7 @@ class ImproperlyConfigured(Exception):
 
 
 class FakeStack:
-    """Postgres (through Django), ClickHouse and Temporal as the bootstrap
+    """Postgres (through Django), TrajectDB and Temporal as the bootstrap
     sees them. ``log`` is the ordered record of what the bootstrap did."""
 
     def __init__(self, tmp: Path):
@@ -133,9 +133,9 @@ class FakeStack:
         self.authorized_argv: list[list[str]] = []
         self.hooks: list[tuple] = []
         self.sql: list[tuple[str, object]] = []
-        self.clickhouse: list[tuple] = []
+        self.schema_files: list[tuple[str, ...]] = []
         self.search_attribute_calls: list[tuple] = []
-        self.cdc_calls: list[tuple] = []
+        self.cdc_calls: list[dict] = []
         self.setup_env: dict[str, str] = {}
         # Where Django connects: docker-compose.yml points PGBOUNCER_HOST at
         # PG_HOST.
@@ -143,9 +143,17 @@ class FakeStack:
             BASE_DIR=str(BACKEND / "tfc"),
             DATABASES={"default": {"HOST": "pg.internal", "PORT": "5433"}},
             REDIS_URL="redis://:secret@redis.internal:6380/0",
+            TRAJECTDB={
+                "TRAJECTDB_URL": "http://tdb.internal:4319",
+                "TRAJECTDB_API_KEY": "app-key",
+                "TRAJECTDB_API_KEY_FILE": "",
+                "TRAJECTDB_ADMIN_API_KEY": "",
+                "TRAJECTDB_ADMIN_API_KEY_FILE": "",
+                "TRAJECTDB_TIMEOUT_SECONDS": 30,
+            },
         )
         # Postgres
-        self.peerdb_slots = 0
+        self.legacy_slots = 0
         self.temporal_databases = 0
         self.server_version = 160004
         self.collation = ("2.36", "2.36")
@@ -155,11 +163,8 @@ class FakeStack:
         self.authorized = True
         self.command_errors: dict[str, BaseException] = {}
         self.setup_error: BaseException | None = None
-        self.native_exit: object = 0
-        self.metrics_exit: object = 0
-        self.metrics_argv: list[list[str]] = []
-        self.validation_rows = [(1,)]
-        self.cdc_outcomes: list = [{"mode": "outbox", "ready": True}]
+        self.schema_error: BaseException | None = None
+        self.cdc_outcomes: list = [capture()]
         self.model_hub_config = SimpleNamespace(label="model_hub")
         self.app_configs = []
         for label, names in (
@@ -197,7 +202,7 @@ class FakeStack:
             def execute(self, sql, params=None):
                 stack.sql.append((" ".join(sql.split()), params))
                 if "pg_replication_slots" in sql:
-                    self.row = (stack.peerdb_slots,)
+                    self.row = (stack.legacy_slots,)
                 elif "FROM pg_database WHERE datname IN" in sql:
                     self.row = (stack.temporal_databases,)
                 elif "server_version_num" in sql:
@@ -243,48 +248,30 @@ class FakeStack:
         if self.setup_error is not None:
             raise self.setup_error
 
-    # -- ClickHouse ---------------------------------------------------------
+    # -- TrajectDB ----------------------------------------------------------
 
-    def get_client(self, **kwargs):
+    def schema_applier(self, client):
         stack = self
-        database = kwargs.get("database")
-        if database is None:
-            self.log.append("property catalog")
-        self.clickhouse.append(("connect", kwargs))
 
-        class Client:
-            def command(self, sql, parameters=None):
-                stack.clickhouse.append(("command", database, sql, parameters))
+        class SchemaApplier:
+            def files(self):
+                return [
+                    SimpleNamespace(path=Path(name))
+                    for name in ("001_core.sql", CDC_SCHEMA_FILE, "007_roles.sql")
+                ]
 
-            def query(self, sql, parameters=None):
-                stack.clickhouse.append(("query", database, sql, parameters))
-                return SimpleNamespace(result_rows=stack.validation_rows)
+            def apply(self, *, selected):
+                stack.log.append("trajectdb schema")
+                stack.schema_files.append(tuple(selected))
+                if stack.schema_error is not None:
+                    raise stack.schema_error
+                return [{"file": name, "status": "applied"} for name in selected]
 
-            def close(self):
-                stack.clickhouse.append(("close", database))
+        return SchemaApplier()
 
-        return Client()
-
-    def native_main(self, argv):
-        if argv != ["--phase", "native", "--apply", "--timeout", "600"]:
-            raise AssertionError(f"unexpected native installer invocation: {argv}")
-        self.log.append("clickhouse native schema")
-        if isinstance(self.native_exit, BaseException):
-            raise self.native_exit
-        return self.native_exit
-
-    def metrics_main(self, argv):
-        self.log.append("metrics schema")
-        self.metrics_argv.append(list(argv))
-        return self.metrics_exit
-
-    def cdc_mode(self, env=None):
-        """oss_outbox_cdc.cdc_mode(): the backend's default is peerdb."""
-        return os.environ.get("FI_CDC_MODE", "peerdb").strip().lower()
-
-    def ensure_installed(self, *args, **kwargs):
+    def bootstrap_cdc(self, **kwargs):
         self.log.append("change data capture")
-        self.cdc_calls.append((args, kwargs))
+        self.cdc_calls.append(kwargs)
         outcome = (
             self.cdc_outcomes.pop(0)
             if len(self.cdc_outcomes) > 1
@@ -303,6 +290,9 @@ class FakeStack:
         self.log.append("search attributes")
         self.search_attribute_calls.append((client, namespace))
         return True
+
+    async def list_schedules(self, client):
+        return []
 
     # -- The modules ----------------------------------------------------------
 
@@ -332,24 +322,40 @@ class FakeStack:
             get_app_config=lambda label: self.model_hub_config,
             get_app_configs=lambda: list(self.app_configs),
         )
-        native = package(
-            "tracer.services.clickhouse.oss_cdc_install", main=self.native_main
-        )
-        metrics = package(
-            "tracer.services.derived_metrics.schema_install", main=self.metrics_main
-        )
-        outbox = package(
-            OUTBOX,
-            cdc_mode=self.cdc_mode,
-            ensure_installed=self.ensure_installed,
-            OutboxCDCError=OutboxCDCError,
-        )
+        trajectdb = {
+            "apply_schema": {
+                "SchemaApplier": self.schema_applier,
+                "TrajectDBError": TrajectDBError,
+                "TrajectDBHTTP": lambda url, **kwargs: (url, kwargs),
+            },
+            "cdc_bootstrap": {
+                "CDC_SCHEMA_FILE": CDC_SCHEMA_FILE,
+                "bootstrap_cdc": self.bootstrap_cdc,
+                "retire_outbox_capture": lambda cursor, atomic: [],
+            },
+            "client": {
+                "get_trajectdb_client": lambda role: SimpleNamespace(
+                    role=role, select_one=lambda: 1
+                )
+            },
+            "consistency": {
+                "configured_status_url": lambda: "http://mirror.internal:8082/status"
+            },
+            "errors": {
+                "TrajectDbError": TrajectDbError,
+                "TrajectDbPermissionError": TrajectDbPermissionError,
+            },
+            "health": {"PgMirrorHealthClient": lambda url: url},
+        }
         return {
             "django": package("django", setup=self.setup),
             "django.apps": package("django.apps", apps=apps),
             "django.conf": package("django.conf", settings=self.settings),
             "django.db": package(
-                "django.db", connection=connection, connections=connections
+                "django.db",
+                connection=connection,
+                connections=connections,
+                transaction=SimpleNamespace(atomic=contextlib.nullcontext),
             ),
             "django.db.models": package("django.db.models"),
             "django.db.models.signals": package(
@@ -377,25 +383,11 @@ class FakeStack:
             ),
             "tracer": package("tracer"),
             "tracer.services": package("tracer.services"),
-            "tracer.services.clickhouse": package(
-                "tracer.services.clickhouse",
-                oss_cdc_install=native,
-                oss_outbox_cdc=outbox,
-            ),
-            "tracer.services.clickhouse.oss_cdc_install": native,
-            OUTBOX: outbox,
-            "tracer.services.clickhouse.v2": package("tracer.services.clickhouse.v2"),
-            "tracer.services.derived_metrics": package(
-                "tracer.services.derived_metrics", schema_install=metrics
-            ),
-            "tracer.services.derived_metrics.schema_install": metrics,
-            "tracer.services.clickhouse.v2.apply_schema_rewriter": package(
-                "tracer.services.clickhouse.v2.apply_schema_rewriter",
-                split_statements=split_statements,
-            ),
-            "clickhouse_connect": package(
-                "clickhouse_connect", get_client=self.get_client
-            ),
+            TRAJECTDB: package(TRAJECTDB),
+            **{
+                f"{TRAJECTDB}.{name}": package(f"{TRAJECTDB}.{name}", **attrs)
+                for name, attrs in trajectdb.items()
+            },
             "structlog": fake_structlog(),
             # Its real subpackages, bootstrap_install among them, import
             # from the source tree; the ones listed here are fakes.
@@ -409,6 +401,17 @@ class FakeStack:
             "tfc.temporal.eval_tasks.registration": package(
                 "tfc.temporal.eval_tasks.registration",
                 register_search_attributes=self.register_search_attributes,
+            ),
+            "tfc.temporal.schedules": package("tfc.temporal.schedules"),
+            "tfc.temporal.schedules.manager": package(
+                "tfc.temporal.schedules.manager",
+                a_list_schedules=self.list_schedules,
+                a_delete_schedule=None,
+            ),
+            "tfc.utils": package("tfc.utils"),
+            "tfc.utils.trajectdb_auth": package(
+                "tfc.utils.trajectdb_auth",
+                credential_from=lambda key, file: (lambda: key) if key else None,
             ),
         }
 
@@ -566,7 +569,15 @@ class MainTest(StackTest):
                 "register_temporal_schedules",
             ],
         )
-        self.assertEqual(self.stack.cdc_calls, [((), {})])
+        # The mirror's file is the CDC step's: its tables come before its views.
+        self.assertEqual(self.stack.schema_files, [("001_core.sql", "007_roles.sql")])
+        [cdc] = self.stack.cdc_calls
+        self.assertEqual(cdc["client"].role, "admin")
+        self.assertEqual(cdc["mirror"], "http://mirror.internal:8082/status")
+        self.assertEqual(
+            cdc["schema"],
+            ("http://tdb.internal:4319", {"api_key": "app-key", "timeout": 30}),
+        )
         self.assertEqual(
             self.stack.search_attribute_calls, [("temporal-client", "fi-ns")]
         )
@@ -579,7 +590,7 @@ class MainTest(StackTest):
 
         bootstrap.main()
 
-        # ClickHouse, CDC and Temporal can be reset independently of
+        # TrajectDB, CDC and Temporal can be reset independently of
         # Postgres, so they are applied on every boot.
         expected = [
             step
@@ -629,31 +640,18 @@ class MainTest(StackTest):
         )
 
     def test_a_failed_step_leaves_the_boot_unready_and_the_fingerprint_unwritten(self):
-        self.stack.native_exit = 1
+        self.stack.schema_error = TrajectDBError("schema drift for 001_core.sql")
 
         with self.assertRaisesRegex(
-            CommandError, "ClickHouse native schema install failed"
+            CommandError, "TrajectDB schema install failed: schema drift"
         ):
             bootstrap.main()
 
-        self.assertEqual(self.stack.log[-1], "clickhouse native schema")
+        self.assertEqual(self.stack.log[-1], "trajectdb schema")
         self.assertFalse(bootstrap.READY.exists())
         # Without the fingerprint the next attempt migrates again.
         self.assertFalse(bootstrap.FINGERPRINT.exists())
         self.assertNotIn("placeholder shutdown", self.stack.log)
-
-    def test_the_metrics_schema_step_applies_and_a_failure_does_not_stop_the_boot(self):
-        bootstrap.main()
-        self.assertEqual(self.stack.metrics_argv, [["--apply", "--advisory"]])
-        bootstrap.READY.unlink()
-        self.stack.log.clear()
-        self.stack.metrics_exit = 2  # drift: the runner refuses a changed file
-
-        bootstrap.main()
-
-        self.assertIn("metrics schema", self.stack.log)
-        self.assertIn("property catalog", self.stack.log)
-        self.assertTrue(bootstrap.READY.exists())
 
     def test_createcachetable_failing_does_not_stop_the_boot(self):
         self.stack.command_errors["createcachetable"] = RuntimeError("exists")
@@ -782,38 +780,26 @@ class MainTest(StackTest):
             [
                 "tcp pooler.internal:6432",
                 "tcp pg.internal:5433",
-                "tcp ch.internal:8124",
+                "tcp tdb.internal:4319",
                 "tcp redis.internal:6380",
                 "tcp temporal.internal:7234",
             ],
         )
         self.assertTrue(bootstrap.READY.exists())
 
-    def test_logs_the_cdc_mode_the_installer_runs(self):
-        # Unset, the installer falls back to peerdb; the log must not claim
-        # a default of its own.
-        bootstrap.main()
-
-        self.assertIn(
-            "[bootstrap] change data capture (FI_CDC_MODE=peerdb) ...", self.lines()
-        )
-
-    def test_the_image_runs_the_outbox_cdc_mode(self):
-        dockerfile = (ROOT / "deploy" / "standalone" / "Dockerfile").read_text()
-        self.assertRegex(dockerfile, r"(?m)^ENV FI_CDC_MODE=outbox$")
-
     def test_adopting_a_distributed_database_is_recorded_once_the_boot_succeeds(
         self,
     ):
-        self.stack.peerdb_slots = 1
+        self.stack.legacy_slots = 1
         os.environ["FI_ADOPT_DISTRIBUTED_INSTALL_DATA"] = "true"
-        self.stack.cdc_outcomes = [OutboxCDCError("PeerDB is still running")]
+        self.stack.cdc_outcomes = [capture("wal_level is replica")]
 
-        with self.assertRaises(CommandError):
+        with self.assertRaisesRegex(CommandError, "wal_level is replica"):
             bootstrap.main()
         self.assertFalse(bootstrap.ADOPTED.exists())
+        self.assertFalse(bootstrap.READY.exists())
 
-        self.stack.cdc_outcomes = [{"peerdb_takeover": {"slots": ["peerflow_x"]}}]
+        self.stack.cdc_outcomes = [capture()]
         bootstrap.main()
 
         self.assertRegex(
@@ -846,9 +832,9 @@ class ForeignDatabaseTest(StackTest):
         self.assertEqual(self.stack.sql[0][1], ["peerflow%"])
         self.assertEqual(self.stack.sql[1][1], ["temporal", "temporal_visibility"])
 
-    def test_peerdb_slots_refuse_unless_adoption_is_asked_for(self):
-        self.stack.peerdb_slots = 2
-        self.assert_refused("it has PeerDB replication slots")
+    def test_legacy_slots_refuse_unless_adoption_is_asked_for(self):
+        self.stack.legacy_slots = 2
+        self.assert_refused("it has the replication slots of an earlier release")
 
         for value in ("true", "YES", "1"):
             with (
@@ -860,7 +846,7 @@ class ForeignDatabaseTest(StackTest):
                 self.assertTrue(bootstrap.refuse_foreign_database())
         self.assertIn(
             "[bootstrap] adopting a distributed install's database "
-            "(it has PeerDB replication slots)",
+            "(it has the replication slots of an earlier release)",
             self.lines(),
         )
         for env in (
@@ -869,7 +855,7 @@ class ForeignDatabaseTest(StackTest):
             {"FI_ADOPT_FULL_INSTALL_DATA": "true"},
         ):
             with self.subTest(env=env), mock.patch.dict(os.environ, env):
-                self.assert_refused("PeerDB replication slots")
+                self.assert_refused("the replication slots of an earlier release")
 
     def test_temporal_databases_refuse_until_an_adopted_boot_succeeded(self):
         self.stack.temporal_databases = 1
@@ -879,10 +865,13 @@ class ForeignDatabaseTest(StackTest):
         self.assertFalse(bootstrap.refuse_foreign_database())
         self.assertIn("DROP DATABASE temporal_visibility", self.out.getvalue())
 
-    def test_peerdb_slots_refuse_even_after_an_adopted_boot(self):
+    def test_legacy_slots_no_longer_count_after_an_adopted_boot(self):
+        # Nothing reads them any more, and the CDC step names them.
+        self.stack.legacy_slots = 1
+        self.assert_refused("the replication slots of an earlier release")
+
         bootstrap.ADOPTED.write_text("2026-01-01T00:00:00Z\n")
-        self.stack.peerdb_slots = 1
-        self.assert_refused("PeerDB replication slots")
+        self.assertFalse(bootstrap.refuse_foreign_database())
 
     def test_a_database_from_another_c_library_is_refused(self):
         self.stack.collation = ("2.36", None)
@@ -965,19 +954,19 @@ class ConfigureDjangoTest(StackTest):
         env = self.stack.setup_env
         self.assertEqual(env["NO_STARTUP_DB_MUTATIONS"], "false")
         self.assertEqual(env["SERVICE_TYPE"], "bootstrap")
-        self.assertEqual(env["FI_SKIP_CH25_MIGRATION"], "1")
+        self.assertEqual(env["FI_SKIP_TRAJECTDB_MIGRATION"], "1")
         self.assertEqual(env["DJANGO_SETTINGS_MODULE"], "tfc.settings.settings")
         self.assertEqual(sys.path[0], str(BACKEND))
         self.assertEqual(Path.cwd().resolve(), BACKEND.resolve())
 
     def test_explicit_settings_are_kept(self):
         os.environ.update(
-            FI_SKIP_CH25_MIGRATION="0", DJANGO_SETTINGS_MODULE="tfc.settings.test"
+            FI_SKIP_TRAJECTDB_MIGRATION="0", DJANGO_SETTINGS_MODULE="tfc.settings.test"
         )
 
         bootstrap.configure_django()
 
-        self.assertEqual(os.environ["FI_SKIP_CH25_MIGRATION"], "0")
+        self.assertEqual(os.environ["FI_SKIP_TRAJECTDB_MIGRATION"], "0")
         self.assertEqual(os.environ["DJANGO_SETTINGS_MODULE"], "tfc.settings.test")
 
 
@@ -1143,7 +1132,7 @@ class EntryPointTest(unittest.TestCase):
         self.assertRegex(lines[-1], r"Future AGI is ready in \d+s\. Open http://")
 
     def test_a_refused_boot_says_why_and_retries_after_the_back_off(self):
-        self.stack.peerdb_slots = 1
+        self.stack.legacy_slots = 1
 
         code, out, err = self.run_script()
 

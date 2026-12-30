@@ -1,22 +1,29 @@
 """TrajectDB-native Observe dashboard metrics.
 
-Each metric is a bounded read of ``spans`` or ``scores``.  Metric and breakdown
-names are allow-listed before entering SQL, while values use TrajectDB typed
-parameters.  Calendar bucketing is UTC and dashboard timezone conversion is
+Each metric is a bounded read of ``spans``, of the mirrored eval rows or of the
+mirrored annotations.  Metric and breakdown names are allow-listed before
+entering SQL, while values and attribute names use TrajectDB typed parameters.  Calendar bucketing is UTC and dashboard timezone conversion is
 performed by :mod:`dashboard_base` before the query is built.
 """
 from __future__ import annotations
 
-import math
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from .dashboard_base import DashboardQueryBuilderBase, bucket_sql, safe_identifier
-from .filters import TrajectDbFilterCompiler
+from .dashboard_base import DashboardQueryBuilderBase, bucket_sql
+from .eval_metrics import normalize_eval_output_type
+from .evals import ANNOTATION_TABLE, project_evals_sql
+from .expressions import annotation_numeric_value_expr
+from .filters import span_filters
+from .why_events import EVAL_COUNTED, EVAL_ROW_VALUES, _eval_time_sql, eval_rows_sql, eval_window_sql
 
 
 class InvalidMetricCombinationError(ValueError):
     pass
+
+
+def _first(metric: dict[str, Any], *names: str) -> str:
+    return str(next((metric[name] for name in names if metric.get(name)), ""))
 
 
 def eval_pass_expr(score_col: str = "q.pass", output_str_col: str = "q.value_cat") -> str:
@@ -57,117 +64,129 @@ def resolve_calendar_preset(preset: str, tz_name: str | None, now: datetime) -> 
 
 
 _SYSTEM_COLUMNS = {
-    "latency": "s.duration_ms", "latency_ms": "s.duration_ms", "duration": "s.duration_ms",
-    "duration_ms": "s.duration_ms", "cost": "s.cost_usd", "cost_usd": "s.cost_usd",
-    "total_cost": "s.cost_usd", "tokens": "s.total_tokens", "total_tokens": "s.total_tokens",
-    "input_tokens": "s.input_tokens", "prompt_tokens": "s.input_tokens",
-    "output_tokens": "s.output_tokens", "completion_tokens": "s.output_tokens",
-    "trace_count": "s.trace_id", "traces": "s.trace_id", "span_count": "s.span_id", "spans": "s.span_id",
-    "user_count": "s.user_id", "users": "s.user_id", "session_count": "s.session_id", "sessions": "s.session_id",
-    "error_rate": "s.status", "errors": "s.status", "count": "s.span_id", "throughput": "s.span_id",
+    "latency": "duration_ms", "latency_ms": "duration_ms", "duration": "duration_ms",
+    "duration_ms": "duration_ms", "cost": "cost_usd", "cost_usd": "cost_usd",
+    "total_cost": "cost_usd", "tokens": "total_tokens", "total_tokens": "total_tokens",
+    "input_tokens": "input_tokens", "prompt_tokens": "input_tokens",
+    "output_tokens": "output_tokens", "completion_tokens": "output_tokens",
+    "trace_count": "trace_id", "traces": "trace_id", "span_count": "span_id", "spans": "span_id",
+    "user_count": "user_id", "users": "user_id", "session_count": "session_id", "sessions": "session_id",
+    "error_rate": "status", "errors": "status", "count": "span_id", "throughput": "span_id",
 }
 _BREAKDOWN_COLUMNS = {
-    "project": "s.project_id", "project_id": "s.project_id", "environment": "s.environment", "release": "s.release",
-    "model": "s.model", "provider": "s.provider", "name": "s.name", "span_name": "s.name", "kind": "s.kind",
-    "observation_type": "ifNull(s.observation_type, s.kind)", "status": "s.status", "user": "s.user_id", "user_id": "s.user_id",
-    "session": "s.session_id", "session_id": "s.session_id", "trace": "s.trace_id", "trace_id": "s.trace_id",
+    "project": "project_id", "project_id": "project_id", "environment": "environment", "release": "release",
+    "model": "model", "provider": "provider", "name": "name", "span_name": "name", "kind": "kind",
+    "observation_type": "attributes['observation_type']", "status": "status", "user": "user_id", "user_id": "user_id",
+    "session": "session_id", "session_id": "session_id", "trace": "trace_id", "trace_id": "trace_id",
 }
+_ATTRIBUTE_BREAKDOWNS = frozenset({"attribute", "custom_attribute", "span_attribute"})
+_NOT_SET = "(not set)"
 
 
 def _metric_aggregate(metric_name: str, aggregation: str, expr: str) -> str:
+    """The aggregate of one metric. An absent value is NULL and left out."""
     name = metric_name.lower()
     agg = aggregation.lower()
     if name in {"trace_count", "traces", "user_count", "users", "session_count", "sessions", "span_count", "spans", "count", "throughput"}:
         distinct = name in {"trace_count", "traces", "user_count", "users", "session_count", "sessions"}
         return f"uniqExact({expr})" if distinct else "count()"
     if name in {"error_rate", "errors"}:
-        return "countIf(s.status = 'ERROR' OR s.status = 'error') * 100.0 / greatest(count(), 1)"
-    if agg in {"count", "count_distinct", "distinct"}:
-        return f"uniqExact({expr})" if agg != "count" else "count()"
+        return "countIf(status IN ('ERROR', 'error')) * 100.0 / greatest(count(), 1)"
+    if agg in {"count_distinct", "distinct"}:
+        return f"uniqExact({expr})"
+    if agg == "count":
+        return f"countIf({expr} IS NOT NULL)"
     if agg in {"sum", "total"}:
-        return f"sumKahan(ifNull({expr}, 0))"
-    if agg in {"p50", "median"}:
-        return f"quantileExact(0.50)(ifNull({expr}, 0))"
-    if agg in {"p95"}:
-        return f"quantileExact(0.95)(ifNull({expr}, 0))"
-    if agg in {"p99"}:
-        return f"quantileExact(0.99)(ifNull({expr}, 0))"
-    if agg in {"min", "max", "avg", "average"}:
-        return f"{agg if agg != 'average' else 'avg'}(ifNull({expr}, 0))"
-    return f"avg(ifNull({expr}, 0))"
+        return f"sum({expr})"
+    quantile = {"p50": "0.50", "median": "0.50", "p95": "0.95", "p99": "0.99"}.get(agg)
+    if quantile:
+        return f"quantileExact({quantile})({expr})"
+    return f"{agg if agg in {'min', 'max'} else 'avg'}({expr})"
 
 
 class DashboardQueryBuilder(DashboardQueryBuilderBase):
     """Build one parameterized SQL statement per dashboard metric."""
 
-    def _breakdown_expr(self, metric: dict[str, Any]) -> str:
+    def _breakdown_expr(self, metric: dict[str, Any], params: dict[str, Any]) -> str:
+        """The series a span belongs to. An unknown breakdown is refused: one
+        line called "total" would pass for its answer."""
         breakdowns = self.breakdowns or metric.get("breakdowns") or []
         if not breakdowns:
             return "'total'"
         item = breakdowns[0]
-        name = str(item.get("name") or item.get("id") or item.get("column_id") or item.get("columnId") or "total").lower()
-        if name in {"attribute", "custom_attribute", "span_attribute"}:
+        name = str(item.get("name") or item.get("id") or item.get("column_id") or item.get("columnId") or "").lower()
+        if name in _ATTRIBUTE_BREAKDOWNS:
             key = str(item.get("key") or item.get("attribute_key") or item.get("attributeKey") or "")
-            if not key or any(ch not in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-." for ch in key):
-                return "''"
-            return f"ifNull(s.attributes['{key.replace(chr(39), chr(39) * 2)}'], '')"
-        return _BREAKDOWN_COLUMNS.get(name, "'total'")
+            if not key:
+                raise ValueError("an attribute breakdown needs a key")
+            params["breakdown_key"] = key
+            return "attributes[{breakdown_key:String}]"
+        if name not in _BREAKDOWN_COLUMNS:
+            raise ValueError(f"unknown dashboard breakdown {name!r}")
+        return _BREAKDOWN_COLUMNS[name]
 
-    def _filter_fragment(self, filters: list[dict[str, Any]], params: dict[str, Any]) -> str:
-        compiler = TrajectDbFilterCompiler(alias="s")
-        fragment, bound = compiler.compile(filters)
-        params.update(bound)
-        return fragment
+    def _refuse_breakdown(self, metric: dict[str, Any], kind: str) -> None:
+        if self.breakdowns or metric.get("breakdowns"):
+            raise InvalidMetricCombinationError(f"{kind} metrics have no breakdown")
+
+    def _build_eval_query(self, metric: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+        """One eval config over the traces and sessions of the projects."""
+        self._refuse_breakdown(metric, "eval")
+        params = self.base_params()
+        params["config_id"] = _first(metric, "custom_eval_config_id", "eval_config_id", "config_id", "score_name", "eval_name", "id", "name")
+        output = normalize_eval_output_type(metric.get("output_type"))
+        if output not in EVAL_COUNTED:
+            raise InvalidMetricCombinationError("a choices eval has no single value")
+        window = eval_window_sql("window_start_ns", "window_end_ns")
+        rows = project_evals_sql(eval_rows_sql(window), self.project_predicate())
+        aggregate = _metric_aggregate("", str(metric.get("aggregation") or "avg"), "item")
+        return f"""SELECT {bucket_sql(self.granularity, "created_ns")} AS time_bucket, 'total' AS breakdown_value, {aggregate} AS value
+        FROM (SELECT created_ns, {EVAL_ROW_VALUES[output]} AS item FROM {rows} AS scored WHERE {EVAL_COUNTED[output]}) AS items
+        GROUP BY time_bucket, breakdown_value ORDER BY time_bucket""", params
+
+    def _build_annotation_query(self, metric: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+        self._refuse_breakdown(metric, "annotation")
+        params = self.base_params()
+        params["label_id"] = _first(metric, "label_id", "annotation_label_id", "score_name", "id", "name")
+        project = self.project_predicate().replace("project_id", "tracer_project_id", 1)
+        aggregate = _metric_aggregate("", str(metric.get("aggregation") or "avg"), "item")
+        return f"""SELECT {bucket_sql(self.granularity, "created_ns")} AS time_bucket, 'total' AS breakdown_value, {aggregate} AS value
+        FROM (
+            SELECT {_eval_time_sql("created_at")} AS created_ns, {annotation_numeric_value_expr(nullable=True)} AS item
+            FROM {ANNOTATION_TABLE} WHERE {project} AND NOT ifNull(deleted, false) AND label_id = {{label_id:String}}
+        ) AS items
+        WHERE created_ns >= {{window_start_ns:Int64}} AND created_ns < {{window_end_ns:Int64}}
+        GROUP BY time_bucket, breakdown_value ORDER BY time_bucket""", params
 
     def build_metric_query(self, metric: dict[str, Any]) -> tuple[str, dict[str, Any]]:
         metric_name = str(metric.get("id") or metric.get("name") or "span_count").lower()
         metric_type = str(metric.get("type") or "system_metric").lower()
-        aggregation = str(metric.get("aggregation") or "avg")
+        if metric_type in {"eval_metric", "score"}:
+            return self._build_eval_query(metric)
+        if metric_type == "annotation_metric":
+            return self._build_annotation_query(metric)
         params = self.base_params()
-        filters = self.global_filters + list(metric.get("filters") or ())
-        if metric_type in {"eval_metric", "annotation_metric", "score"}:
-            score_name = str(metric.get("score_name") or metric.get("eval_name") or metric.get("id") or metric.get("name") or "")
-            params["score_name"] = score_name
-            params["score_start_ns"] = params["window_start_ns"]
-            params["score_end_ns"] = params["window_end_ns"]
-            value_expr = "if(q.pass, 1.0, 0.0)" if str(metric.get("output_type") or "SCORE").upper() in {"PASS_FAIL", "PASSFAIL"} else "q.value_num"
-            aggregate = _metric_aggregate(metric_name, aggregation, value_expr)
-            sql = f"SELECT toStartOfDay(toDateTime(q.created_ns / 1000000000, 'UTC')) AS time_bucket, 'total' AS breakdown_value, {aggregate} AS value FROM scores AS q WHERE q.project_id {'=' if len(self.project_ids) == 1 else 'IN'} {{project_id:String}} AND q.name = {{score_name:String}} AND q.created_ns >= {{score_start_ns:Int64}} AND q.created_ns < {{score_end_ns:Int64}} GROUP BY time_bucket, breakdown_value ORDER BY time_bucket"
-            if len(self.project_ids) != 1:
-                sql = sql.replace("q.project_id IN {project_id:String}", "q.project_id IN {project_ids:Array(String)}")
-            return sql, params
         expr = _SYSTEM_COLUMNS.get(metric_name)
+        if metric_type == "custom_attribute":
+            params["metric_key"] = str(metric.get("key") or metric.get("attribute_key") or metric.get("id") or metric.get("name") or "")
+            metric_name, expr = "", "attributes[{metric_key:String}]"
         if expr is None:
-            if metric_type == "custom_attribute":
-                key = str(metric.get("key") or metric.get("attribute_key") or metric_name)
-                if any(ch not in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-." for ch in key):
-                    raise ValueError("invalid dashboard attribute key")
-                expr = f"ifNull(s.attributes['{key.replace(chr(39), chr(39) * 2)}'], '')"
-            else:
-                raise ValueError(f"unknown dashboard metric {metric_name!r}")
-        aggregate = _metric_aggregate(metric_name, aggregation, expr)
-        breakdown = self._breakdown_expr(metric)
-        where = self.time_scope("s", params)
-        extra = self._filter_fragment(filters, params)
-        if extra and extra != "1 = 1":
+            raise ValueError(f"unknown dashboard metric {metric_name!r}")
+        aggregate = _metric_aggregate(metric_name, str(metric.get("aggregation") or "avg"), expr)
+        breakdown = self._breakdown_expr(metric, params)
+        where = self.time_scope(params)
+        extra = span_filters([*self.global_filters, *(metric.get("filters") or ())], params)
+        if extra != "1 = 1":
             where += f" AND ({extra})"
-        bucket = bucket_sql(self.granularity, "s.start_ns")
-        sql = f"SELECT {bucket} AS time_bucket, {breakdown} AS breakdown_value, {aggregate} AS value FROM spans AS s WHERE {where} GROUP BY time_bucket, breakdown_value ORDER BY time_bucket, breakdown_value"
-        return sql, params
-
-    def build_all_queries(self) -> list[tuple[str, dict[str, Any], dict[str, Any]]]:
-        result = []
-        for metric in self.metrics:
-            sql, params = self.build_metric_query(metric)
-            result.append((sql, params, self.metric_info(metric)))
-        return result
+        return f"SELECT {bucket_sql(self.granularity)} AS time_bucket, {breakdown} AS breakdown_value, {aggregate} AS value FROM spans WHERE {where} GROUP BY time_bucket, breakdown_value ORDER BY time_bucket, breakdown_value", params
 
     def format_results(self, metric_results: list[tuple[dict[str, Any], list[dict[str, Any]]]], project_name_map: dict[str, str] | None = None, **_: Any) -> list[dict[str, Any]]:
         output = []
         for info, rows in metric_results:
             series: dict[str, list[dict[str, Any]]] = {}
             for row in rows:
-                key = str(row.get("breakdown_value") or "total")
+                value = row.get("breakdown_value")
+                key = _NOT_SET if value is None or value == "" else str(value)
                 if project_name_map and info.get("id") == "project":
                     key = project_name_map.get(key, key)
                 series.setdefault(key, []).append({"timestamp": row.get("time_bucket"), "value": row.get("value")})

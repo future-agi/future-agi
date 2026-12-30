@@ -366,7 +366,7 @@ def test_current_metrics_envelope_describes_the_index_page_only(
             return_value="",
         ),
         patch("tracer.views.dashboard.PropertyCatalogReader", return_value=reader),
-        patch("tracer.services.clickhouse.client.ClickHouseClient") as extra_client,
+        patch("tracer.services.trajectdb.client.TrajectDbClient") as extra_client,
     ):
         response = inspect.unwrap(DashboardViewSet.metrics)(
             DashboardViewSet(), _request(category=category, cursor=cursor)
@@ -747,7 +747,7 @@ def test_http_dashboard_query_serves_and_counts_only_dashboard_sources(
     catalog_actor, method, settings
 ):
     from tracer.serializers.dashboard import DASHBOARD_METRIC_SOURCES
-    from tracer.services.clickhouse.v2.property_catalog.reader import ObservedRead
+    from tracer.services.property_catalog.reader import ObservedRead
     from tracer.tests.test_property_catalog_metric_fields import create_metric
 
     _enable_catalog_reads(settings)
@@ -847,8 +847,8 @@ def test_live_catalog_schema_describes_request_and_metric_fields():
 
 @pytest.mark.parametrize("search", ["foo\tbar", "foo\x00bar", "foo\rbar", "foo\nbar"])
 def test_property_catalog_reader_rejects_control_character_search(search):
-    from tracer.services.clickhouse.v2.property_catalog.codec import CatalogCodecError
-    from tracer.services.clickhouse.v2.property_catalog.reader import (
+    from tracer.services.property_catalog.codec import CatalogCodecError
+    from tracer.services.property_catalog.reader import (
         PropertyCatalogReader,
     )
 
@@ -883,7 +883,7 @@ def test_property_catalog_reader_rejects_control_character_search(search):
 
 
 def test_property_catalog_reader_preserves_oversized_search_error():
-    from tracer.services.clickhouse.v2.property_catalog.reader import (
+    from tracer.services.property_catalog.reader import (
         PROPERTY_CATALOG_MAX_SEARCH_BYTES,
         PropertyCatalogReader,
     )
@@ -896,7 +896,7 @@ def test_property_catalog_reader_preserves_oversized_search_error():
 
 @pytest.mark.parametrize("search", ["foo\tbar", "foo\x00bar", "foo\rbar", "foo\nbar"])
 def test_current_metrics_returns_400_for_control_character_search(settings, search):
-    from tracer.services.clickhouse.v2.property_catalog.reader import (
+    from tracer.services.property_catalog.reader import (
         PropertyCatalogReader,
     )
 

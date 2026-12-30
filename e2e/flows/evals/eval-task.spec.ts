@@ -41,21 +41,21 @@ test('EVAL-E2E-001: eval task runs over ingested spans via the mock LLM', {
             'create an eval task on the project', 'wait for completion',
             'read the eval result on the span in Observe'],
     backendChecks: ['EvalTask status reaches completed (Temporal workflow ran)',
-                    'result rows land in CH tracer_eval_logger via the PeerDB CDC mirror (PG EvalLogger → CH)',
+                    'result rows land in TrajectDB pg_tracer_eval_logger via the Postgres mirror (PG EvalLogger → TrajectDB)',
                     'the stored explanation is exactly the verdict the judge prompt dictated, with the span\'s mapped attribute substituted in, and the result carries the mock LLM\'s token usage',
                     'the Pass verdict is parsed out of the model response into output_bool = true'],
   }),
 }, async ({ page, actor, probe }, testInfo) => {
-  // The Temporal drain (EVAL_RESULT, 90s) then the CDC mirror (CDC_VISIBLE,
-  // 180s) are a 270s floor on their own; the remaining 90s covers seeding, the
-  // creates and the UI waits. That headroom is the point: without it the outer
-  // timeout fires first and hides the CH poll's own "Expected: completed".
+  // The Temporal drain (EVAL_RESULT, 90s) then the Postgres mirror
+  // (MIRROR_VISIBLE, 60s) are a 150s floor on their own; the rest covers seeding,
+  // the creates and the UI waits. That headroom is the point: without it the outer
+  // timeout fires first and hides the storage poll's own "Expected: completed".
   test.setTimeout(360_000);
   const req = await request.newContext();
   const suffix = `${testInfo.workerIndex}-${Date.now().toString(36)}`;
   const projectName = `e2e-eval1-${suffix}`;
   const evalName = `e2e echo judge ${suffix}`;
-  // Travels judge prompt → gateway → mock → parsed verdict → PG → CDC → CH, and
+  // Travels judge prompt → gateway → mock → parsed verdict → PG → mirror → TrajectDB, and
   // exists nowhere else, so finding it on the result proves the whole hop.
   const verdict = `e2e-verdict-${suffix}`;
 
@@ -64,12 +64,12 @@ test('EVAL-E2E-001: eval task runs over ingested spans via the mock LLM', {
     secretKey: actor.secretKey, projectName,
   });
   await expect.poll(async () => {
-    const rows = await probe.ch<{ n: string }>(
+    const rows = await probe.tdb<{ n: string }>(
       'SELECT count() AS n FROM spans FINAL WHERE trace_id = {t:String}', { t: seeded.traceId });
     return Number(rows[0].n);
   }, POLL.SPAN_VISIBLE).toBe(seeded.spanIds.length);
 
-  const [{ project_id: projectId }] = await probe.ch<{ project_id: string }>(
+  const [{ project_id: projectId }] = await probe.tdb<{ project_id: string }>(
     'SELECT DISTINCT project_id FROM spans FINAL WHERE trace_id = {t:String}', { t: seeded.traceId });
 
   const evalConfigId = await test.step('configure an LLM judge that resolves to the mock', async () => {
@@ -135,12 +135,11 @@ test('EVAL-E2E-001: eval task runs over ingested spans via the mock LLM', {
     }, POLL.EVAL_RESULT).toBe('completed');
   });
 
-  await test.step('storage lane: the verdict reaches CH through the CDC mirror', async () => {
-    // Django writes EvalLogger to PG only; tracer_eval_logger is populated
-    // solely by the PeerDB fact mirror, so poll past its sync interval. FINAL
-    // because the entry's PG row is UPDATEd through pending → running →
-    // terminal: a sync boundary inside that lifecycle lands several versions of
-    // it in this ReplacingMergeTree, and an unmerged read returns the stale one.
+  await test.step('storage lane: the verdict reaches TrajectDB through the Postgres mirror', async () => {
+    // Django writes EvalLogger to PG only; pg_tracer_eval_logger is populated
+    // solely by trajectdb-pg-mirror, so poll past its delay. The entry's PG row
+    // is UPDATEd through pending → running → terminal, and each of those states
+    // is streamed; a read returns the latest one.
     // sendTrace seeds [root, llm-call]; only the llm child carries the mapped
     // attribute, so it is the one span the eval can run on.
     let row: EvalResultRow | undefined;
@@ -148,13 +147,13 @@ test('EVAL-E2E-001: eval task runs over ingested spans via the mock LLM', {
     // failed distinguishable from one the mirror hasn't delivered yet, and
     // keeping the polled row means the assertions below read that same version.
     await expect.poll(async () => {
-      const rows = await probe.ch<EvalResultRow>(
-        `SELECT status, output_bool, eval_explanation, output_metadata FROM tracer_eval_logger FINAL
+      const rows = await probe.tdb<EvalResultRow>(
+        `SELECT status, output_bool, eval_explanation, output_metadata FROM pg_tracer_eval_logger FINAL
          WHERE eval_task_id = {t:String} AND observation_span_id = {s:String}`,
         { t: taskId, s: seeded.spanIds[1] });
       row = rows[0];
       return row?.status;
-    }, POLL.CDC_VISIBLE).toBe('completed');
+    }, POLL.MIRROR_VISIBLE).toBe('completed');
 
     expect([true, 1]).toContain(row?.output_bool);
     expect(row?.eval_explanation).toBe(`${verdict} saw llm`);

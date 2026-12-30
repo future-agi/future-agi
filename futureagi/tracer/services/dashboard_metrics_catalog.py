@@ -13,6 +13,7 @@ from concurrent.futures import (
 )
 from concurrent.futures import TimeoutError as FutureTimeoutError
 from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
 import structlog
@@ -26,16 +27,22 @@ from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.project import Project, ProjectSourceChoices
 from tracer.models.why import RESCORE_CONFIG_KEY
 from tracer.services.annotation_label_source import AnnotationLabelScoresProjectPG
-from tracer.services.clickhouse.attribute_reads import ATTRIBUTE_READ_MAX_PROJECTS
-from tracer.services.clickhouse.read_budget import ReadDeadline, ReadDeadlineExceeded
-from tracer.services.clickhouse.v2.property_catalog.source_adapters import (
+from tracer.services.postgres_read_policy import application_postgres_reads
+from tracer.services.property_catalog.source_adapters import (
     eval_template_scope_q,
     scope_entity_id,
     simulation_agent_workspace_q,
     workspace_organization_id,
 )
-from tracer.services.clickhouse.v2.query_service import V2AnalyticsQueryService
-from tracer.services.postgres_read_policy import application_postgres_reads
+from tracer.services.read_deadlines import ReadDeadline, ReadDeadlineExceeded
+from tracer.services.trajectdb.attribute_reads import (
+    ATTRIBUTE_READ_MAX_PROJECTS,
+    AttributeReadSelector,
+)
+from tracer.services.trajectdb.query_builders.dashboard_view_helpers import (
+    read_rows,
+    used_eval_configs_query,
+)
 
 logger = structlog.get_logger(__name__)
 
@@ -533,7 +540,7 @@ def resolve_property_catalog_project_scope(
 ) -> list[str]:
     """Authorize a unified-catalog project scope without silent narrowing.
 
-    The ClickHouse definition reader owns no authorization logic. Every UUID
+    The catalog's definition reader owns no authorization logic. Every UUID
     carried into its visibility predicate must first be proven to belong to
     the already-authorized workspace. Unlike the legacy catalog builder,
     malformed and mixed valid/foreign scopes are rejected instead
@@ -580,7 +587,7 @@ def resolve_property_catalog_agent_scope(
     *,
     deadline: ReadDeadline,
 ) -> str:
-    """Authorize one simulation-agent visibility ID before ClickHouse use."""
+    """Authorize one simulation-agent visibility ID before a store read."""
 
     if not agent_definition_id:
         return ""
@@ -1055,21 +1062,16 @@ def build_metrics_catalog(
             )
 
     # Span attributes are independent of the definition families, so retain
-    # their concurrency while binding both the CH timeout and Future wait to
+    # their concurrency while binding both the read's timeout and Future wait to
     # this same request-owned wall.
     def _discover_span_attributes():
-        analytics = V2AnalyticsQueryService()
-        rows = analytics.get_span_attribute_keys_ch_for_projects(
-            project_ids,
-            recent_days=None,
-            timeout_ms=deadline.remaining_ms(METRICS_CATALOG_TIMEOUT_MS),
-            outer_limit=settings.DASHBOARD_METRICS_ATTRIBUTE_KEY_LIMIT,
+        read = AttributeReadSelector(
+            typed_only=True,
+            wall_timeout_ms=deadline.remaining_ms(METRICS_CATALOG_TIMEOUT_MS),
+        ).discover_keys(
+            project_ids, max_keys=settings.DASHBOARD_METRICS_ATTRIBUTE_KEY_LIMIT
         )
-        attrs = []
-        for row in rows:
-            key = row.get("key", "")
-            if key:
-                attrs.append({"key": key, "type": row.get("type", "string")})
+        attrs = [{"key": row.key, "type": row.type} for row in read.rows if row.key]
         deadline.remaining_ms(floor_ms=1)
         return sorted(attrs, key=lambda item: (item["key"], item["type"]))
 
@@ -1132,14 +1134,20 @@ def build_metrics_catalog(
                     )
                     if candidate_config_ids:
                         try:
-                            analytics = V2AnalyticsQueryService()
-                            used_template_ids = analytics.get_eval_config_ids_for_candidates_ch(
-                                [str(value) for value in candidate_config_ids],
-                                timeout_ms=deadline.remaining_ms(
-                                    METRICS_CATALOG_EVAL_USAGE_QUERY_TIMEOUT_MS
-                                ),
-                                window_days=METRICS_CATALOG_EVAL_USAGE_LOOKBACK_DAYS,
+                            since = datetime.now(UTC) - timedelta(
+                                days=METRICS_CATALOG_EVAL_USAGE_LOOKBACK_DAYS
                             )
+                            used_template_ids = [
+                                row["config_id"]
+                                for row in read_rows(
+                                    *used_eval_configs_query(
+                                        candidate_config_ids, since
+                                    ),
+                                    timeout_ms=deadline.remaining_ms(
+                                        METRICS_CATALOG_EVAL_USAGE_QUERY_TIMEOUT_MS
+                                    ),
+                                )
+                            ]
                             deadline.remaining_ms(floor_ms=1)
                         except Exception as exc:
                             logger.warning(
@@ -1944,7 +1952,7 @@ def build_metrics_catalog_page(
     when their globally ordered segment overlaps the requested page. Active
     first-party callers exclude custom attributes because those are served by
     the signed cursor inventory; the compatibility path for callers that still
-    request them retains the legacy bounded ClickHouse inventory.
+    request them reads the bounded attribute inventory.
     """
 
     from django.db.models import CharField, Exists, F, OuterRef, Q, Value
@@ -2007,7 +2015,7 @@ def build_metrics_catalog_page(
 
     # Category 0: bounded hard-coded system definitions. ``build_metrics_catalog``
     # is deliberately scoped to this category, so it cannot evaluate any
-    # definition queryset or ClickHouse attribute inventory.
+    # definition queryset or attribute inventory.
     if want_system:
         system_metrics = build_metrics_catalog(
             workspace,

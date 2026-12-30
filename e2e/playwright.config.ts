@@ -69,7 +69,7 @@ export default defineConfig({
   retries: process.env.CI && !process.env.E2E_LIVE_LLM ? 1 : 0,
   // Local runs 3 workers; CI scales via ciWorkers() (Standalone 3, Distributed 2, or E2E_PW_WORKERS).
   workers: process.env.CI ? ciWorkers() : 3,
-  // Covers ordinary flows; a flow waiting on a longer POLL budget (e.g. CDC_VISIBLE, 180s) raises its own limit via test.setTimeout.
+  // Covers ordinary flows; a flow waiting on a longer POLL budget (e.g. EVAL_RESULT, 90s, more than once) raises its own limit via test.setTimeout.
   timeout: 120_000,
   expect: { timeout: 10_000 },
   reporter: process.env.CI

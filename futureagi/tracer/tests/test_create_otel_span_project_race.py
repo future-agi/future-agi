@@ -17,9 +17,7 @@ from model_hub.models.ai_model import AIModel
 from tracer.models.observation_span import ObservationSpan
 from tracer.models.project import Project
 from tracer.models.trace import Trace
-from tracer.services.clickhouse.v2.deterministic_id import (
-    deterministic_trace_session_id,
-)
+from tracer.services.trajectdb.deterministic_id import deterministic_trace_session_id
 from tracer.utils import create_otel_span
 
 pytestmark = pytest.mark.django_db

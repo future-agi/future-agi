@@ -468,6 +468,12 @@ const NULLABLE_REFS = {
   ManagedSettingItem: ["last_plan"],
   // SDK URLs are null on Future AGI Cloud, where the SDK defaults apply.
   DeploymentInfoResult: ["sdk_urls"],
+  // A passed check has no error type, and an unread mirror has no lag or counts.
+  // No nested refs; listed so those fields' x-nullable keeps null.
+  PgMirrorHealth: [],
+  CdcHealth: [],
+  TrajectDbHealthResponse: [],
+  TrajectDbHealthErrorResponse: [],
   // A comparison with no day both groups ran has no grid or sides, and a grid
   // cell with too few traces is null.
   WhyCompareResult: ["interaction_grid", "sides"],

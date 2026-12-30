@@ -1,7 +1,9 @@
 # Test infrastructure services
 # Usage: docker compose -f docker-compose.test.yml -p futureagi-test up -d
 #
-# Test ports are in 15xxx-19xxx range to avoid collision with development ports
+# Test ports are in 15xxx-19xxx range to avoid collision with development ports.
+# TrajectDB is the exception: 14318 in both stacks. Run one at a time, or give
+# the tests their own ports (docker-compose.test.own-stack.yml).
 
 services:
   test-db:
@@ -16,6 +18,10 @@ services:
     # fsyncs each rebuilt index.
     command:
       - postgres
+      # As every bundled Postgres: the bootstrap refuses one that cannot feed
+      # trajectdb pg-mirror.
+      - -c
+      - wal_level=logical
       - -c
       - max_prepared_transactions=16
       - -c
@@ -58,54 +64,33 @@ services:
       timeout: 3s
       retries: 5
 
-  test-clickhouse:
-    # 25.3-alpine matches the production CH 25.3 path. Bumped 2026-05-27
-    # during CH25 migration close-out so tests exercise the typed-JSON
-    # schema (013): `metadata` / `resource_attrs` / `attributes_extra` as
-    # JSON columns + the `is_deleted` UInt8 column. Django migration
-    # 0078_ch25_apply_schema applies the schema on first boot.
-    # Pinned by digest (the same image fi-collector's CI compose files pin)
-    # via Google's Docker Hub mirror so tests that assert server behaviour run
-    # on a fixed build without Docker Hub rate limits. Bump tag and digest
-    # together.
-    image: mirror.gcr.io/clickhouse/clickhouse-server:25.3.14.14-alpine@sha256:a4e8cf46e526a06f4f52d22f7fa8d07472b55d3c896d7ca3f159e249be38ae62
+  test-trajectdb:
+    # The version deploy/images.toml pins, so tests that assert server
+    # behaviour run on the build that ships.
+    image: ghcr.io/future-agi/trajectdb:v1.14.2
+    # The image's entrypoint is the trajectdb binary. No API keys: tests reach
+    # it without credentials, as settings.TRAJECTDB defaults do.
+    command:
+      - serve
+      - --data
+      - /data
+      - --bind
+      - 0.0.0.0:4318
+      - --max-query-memory-mb
+      - "2048"
+      - --allow-insecure-bind
     environment:
-      # CH 25.3 entrypoint refuses to start the default user without a
-      # password unless this is set; tests use CH_PASSWORD="" so we mirror
-      # that here.
-      CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: "1"
-      CLICKHOUSE_SKIP_USER_SETUP: "1"
-      CLICKHOUSE_DB: "test_tfc"
-    volumes:
-      # Provides macros (shard=01, replica=test-01) and an embedded
-      # clickhouse-keeper so the legacy ReplicatedReplacingMergeTree tables
-      # (model_hub.apps._ensure_analytics_schema → tracer/services/clickhouse/schema.py)
-      # can register paths without an external ZK ensemble.
-      - ./.ci/clickhouse-test-config.xml:/etc/clickhouse-server/config.d/test-overrides.xml:ro
-      # The v2 spans table declares `SETTINGS storage_policy = 'tiered'`.
-      # Defines the 'tiered' policy with a local cold volume.
-      - ./.ci/clickhouse-storage-policy.xml:/etc/clickhouse-server/config.d/001_storage_policy.xml:ro
-      # access_control_improvements pinned to the 25.3 defaults, as the Helm
-      # chart and CI stacks pin it (tracer/sql_workbench/tests/test_clickhouse.py
-      # checks the principals).
-      - ../deploy/clickhouse/config.d/zz-access-control.xml:/etc/clickhouse-server/config.d/zz-access-control.xml:ro
+      # Without keys the server refuses any other Host header.
+      TRAJECTDB_ALLOWED_HOSTS: "test-trajectdb,localhost,127.0.0.1"
     ports:
-      - "18123:8123"
-      - "19000:9000"
+      # settings.TRAJECTDB's default URL, shared with the development stack.
+      # Loopback only: anyone who reaches a server without keys may change it.
+      - "127.0.0.1:14318:4318"
     healthcheck:
-      # 127.0.0.1, not localhost: busybox wget picks ::1, CH binds IPv4 only.
-      test:
-        [
-          "CMD",
-          "wget",
-          "--quiet",
-          "--tries=1",
-          "--spider",
-          "http://127.0.0.1:8123/ping",
-        ]
+      test: ["CMD", "trajectdb", "healthcheck", "--url", "http://127.0.0.1:4318/readyz"]
       interval: 5s
       timeout: 3s
-      retries: 5
+      retries: 10
 
   test-minio:
     # Frozen build of the last community MinIO release (upstream images are

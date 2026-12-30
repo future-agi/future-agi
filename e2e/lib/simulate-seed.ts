@@ -562,7 +562,6 @@ export interface ParticipantsSeed {
 }
 
 const PARTICIPANTS_SEED_SCRIPT = `
-import base64
 import json
 import os
 import urllib.parse
@@ -607,15 +606,13 @@ def send_span(project_id, trace_id, job_id, call_id):
         "start_time": timezone.now().strftime("%Y-%m-%d %H:%M:%S.%f"),
         "trace_id": trace_id, "id": uuid.uuid4().hex[:16], "parent_span_id": "", "name": "Returns coordinator",
         "latency_ms": 12, "status": "OK",
-        "attrs_string": {"fi.simulator.call_execution_id": str(call_id)},
+        "attributes": {"fi.simulator.call_execution_id": str(call_id)},
         "resource_attrs": {"fi.simulation.job_id": str(job_id)},
     }
-    url = f"http://{os.environ['CH_HOST']}:{os.environ.get('CH_HTTP_PORT', '8123')}/?" + urllib.parse.urlencode(
-        {"database": os.environ.get("CH_DATABASE", "default"), "query": "INSERT INTO spans FORMAT JSONEachRow"})
+    url = os.environ["TRAJECTDB_URL"].rstrip("/") + "/?" + urllib.parse.urlencode(
+        {"database": os.environ.get("TRAJECTDB_DATABASE", "default"), "query": "INSERT INTO spans FORMAT JSONEachRow"})
     request = urllib.request.Request(url, data=json.dumps(row).encode(), method="POST")
-    user = os.environ.get("CH_USER") or os.environ.get("CH_USERNAME") or "default"
-    token = base64.b64encode(f"{user}:{os.environ.get('CH_PASSWORD', '')}".encode()).decode()
-    request.add_header("Authorization", f"Basic {token}")
+    request.add_header("Authorization", f"Bearer {os.environ['TRAJECTDB_API_KEY']}")
     urllib.request.urlopen(request, timeout=30).read()
 
 

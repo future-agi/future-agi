@@ -62,7 +62,7 @@ test(
         'narrow the issue grid by trigger type and use the header button again',
       ],
       backendChecks: [
-        'both seeded spans present in CH `spans` (FINAL) under the auto-created project',
+        'both seeded spans present in TrajectDB `spans` under the auto-created project',
         'both planted fires stored in PG tracer_useralertmonitorlog with the exact windows sent',
         'the alert details endpoint reports window_start/window_end as the min/max across every fire',
         'the details window is unchanged when the issue list is narrowed by trigger type',
@@ -100,7 +100,7 @@ test(
     const projectId = await test.step('storage: seeded spans land under the new project', async () => {
       await expect
         .poll(async () => {
-          const rows = await probe.ch<{ n: string }>(
+          const rows = await probe.tdb<{ n: string }>(
             'SELECT count() AS n FROM spans FINAL WHERE trace_id = {t:String}',
             { t: seeded.traceId },
           );

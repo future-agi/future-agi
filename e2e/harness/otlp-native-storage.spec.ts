@@ -8,21 +8,21 @@ import { POLL } from '../lib/state-probe';
 // H-NATIVE-OTLP managed harness checks, NOT OBS flows or live vendor evidence.
 // Remote owned candidate stack only; source IDs are minted per test. No product
 // routes are enabled. Collector normalization/schema pins:
-// - fi-collector/exporter/clickhouse25exporter/converter.go:row, statusString, spanEventsJSON
+// - fi-collector/exporter/trajectdbexporter/converter.go:row, statusString, spanEvents
 // - fi-collector/pkg/normalization/{profiles_data,details}.go
-// - futureagi/tracer/services/clickhouse/v2/schema/002_spans_v2.sql
+// - futureagi/tracer/services/trajectdb/schema/001_builtin_extensions.sql
 const root = '0000000000000001';
 const profile = 'github-copilot-cli-1.0.98';
 interface Row {
   trace_id: string; id: string; parent_span_id: string; name: string;
   org_id: string; project_id: string; start_us: string; end_us: string;
-  status: string; status_message: string; span_events: string; extra: string;
-  profile: string; version: string;
+  status: string; status_message: string; extra: string; profile: string; version: string;
+  events: { name: string; timestamp_ns: number; attributes: Record<string, unknown> }[];
 }
-const columns = `trace_id, id, parent_span_id, name, org_id, project_id,
+const columns = `trace_id, id, ifNull(parent_span_id, '') AS parent_span_id, name, org_id, project_id,
   toUnixTimestamp64Micro(start_time) AS start_us, toUnixTimestamp64Micro(end_time) AS end_us,
-  status, status_message, span_events, toString(attributes_extra) AS extra,
-  attrs_string['fi.normalization.profile'] AS profile, toString(_version) AS version`;
+  status, status_message, events, attributes_extra AS extra,
+  ifNull(attrs_string['fi.normalization.profile'], '') AS profile, toString(_version) AS version`;
 
 test('H-NATIVE-OTLP storage: child-first split and replay retain source IDs, details and timestamps',
   async ({ request, actor, probe }, testInfo) => {
@@ -37,7 +37,7 @@ test('H-NATIVE-OTLP storage: child-first split and replay retain source IDs, det
     const parent = selectOtlpSpans(fixture, [{ traceId: members[0].traceId, spanId: root }]);
     const children = selectOtlpSpans(fixture, members.slice(1).map(s => ({ traceId: s.traceId, spanId: s.spanId })));
     const cfg = { collectorUrl: E2E.collectorUrl, apiKey: actor.apiKey, secretKey: actor.secretKey };
-    const read = () => probe.ch<Row>(`SELECT ${columns} FROM spans FINAL WHERE trace_id = {t:String} ORDER BY id`, { t: traceId });
+    const read = () => probe.tdb<Row>(`SELECT ${columns} FROM spans FINAL WHERE trace_id = {t:String} ORDER BY id`, { t: traceId });
     const childrenReceipt = await sendOtlpExport(request, cfg, children);
     await testInfo.attach('native-split-children', { body: JSON.stringify(childrenReceipt), contentType: 'application/json' });
     await expect.poll(async () => (await read()).map(s => [s.id, s.parent_span_id]), POLL.SPAN_VISIBLE)
@@ -56,13 +56,12 @@ test('H-NATIVE-OTLP storage: child-first split and replay retain source IDs, det
     expect(rows.map(s => [s.status, s.status_message])).toEqual([
       ['ERROR', 'synthetic timeout'], ['UNSET', ''], ['UNSET', ''], ['UNSET', ''], ['UNSET', ''],
     ]);
-    const iso = new Date(Number(start / 1_000_000n)).toISOString();
-    const eventTime = `${iso.slice(0, 10)} ${iso.slice(11, 23)}123`;
-    expect(JSON.parse(rows[0].span_events)).toEqual([{ name: 'exception', timestamp: eventTime,
-      attributes: { 'exception.type': 'Timeout' }, dropped_attributes_count: 0 }]);
+    // Nanoseconds as a JSON number: both sides round to the same double.
+    expect(rows[0].events).toEqual([{ name: 'exception', timestamp_ns: Number(start),
+      attributes: { 'exception.type': 'Timeout' } }]);
     expect(JSON.parse(rows[0].extra)['fi.otel.links']).toEqual([{ trace_id: members[0].traceId,
       span_id: members[1].spanId, attributes: { 'fi.agent.caused_by.work_id': 'synthetic-work' }, dropped_attributes_count: 0 }]);
-    expect(rows.slice(1).map(s => JSON.parse(s.span_events))).toEqual([[], [], [], []]);
+    expect(rows.slice(1).map(s => s.events)).toEqual([[], [], [], []]);
     // A newer physical version, not the previous successful write, must satisfy
     // replay. The whole source payload is unchanged across deliveries.
     await sendOtlpExport(request, cfg, fixture);
@@ -86,7 +85,7 @@ test('H-NATIVE-OTLP storage: mixed scope/resource groups keep all source pairs a
       collectorUrl: E2E.collectorUrl, apiKey: actor.apiKey, secretKey: actor.secretKey,
     }, fixture);
     await testInfo.attach('native-mixed-seeded', { body: JSON.stringify(receipt), contentType: 'application/json' });
-    const read = () => probe.ch<Row>(`SELECT ${columns} FROM spans FINAL
+    const read = () => probe.tdb<Row>(`SELECT ${columns} FROM spans FINAL
       WHERE trace_id IN ({a:String}, {b:String}, {c:String}) ORDER BY trace_id, id`,
     { a: traceIds[0], b: traceIds[1], c: traceIds[2] });
     await expect.poll(async () => (await read()).map(s => `${s.trace_id}:${s.id}`), POLL.SPAN_VISIBLE)

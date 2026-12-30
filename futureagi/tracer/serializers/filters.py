@@ -12,7 +12,7 @@ from tfc.utils.api_serializers import (
 )
 from tfc.utils.serializer_fields import JSON_VALUE_SCHEMA, JsonValueField  # noqa: F401
 from tracer.serializers.usage_coverage import CostCoverageSerializer
-from tracer.services.clickhouse.graph_metric_statistic import (
+from tracer.services.read_deadlines.graph_metric_statistic import (
     METRIC_STATISTIC_CHOICES as OBSERVE_GRAPH_METRIC_STATISTIC_CHOICES,
 )
 from tracer.utils.attribute_suggestion_contract import (
@@ -137,7 +137,7 @@ FILTER_LIST_QUERY_PARAM_SCHEMA = {
     "description": "JSON-encoded canonical filter list.",
 }
 
-# Public filter payloads are compiled into ClickHouse expressions and, for
+# Public filter payloads are compiled into query expressions and, for
 # exact aggregates, persisted in background-work identities.  Bound the shape
 # before either operation so one authenticated request cannot create an
 # unbounded AST, driver parameter set, or cache/work-queue cardinality.
@@ -172,10 +172,10 @@ BOUNDED_DATETIME_FILTER_DESCRIPTION = (
     "not_equals, not_between, is_null, and is_not_null. Missing bounds retain "
     "the finite default window: 30 days ago for the lower bound and request-time "
     "now for the upper bound. Between and not_between use half-open [start, end) "
-    "ranges; not_equals excludes one DateTime64(6) microsecond. Because the "
-    "physical created_at/start_time field is non-null, is_null returns an exact "
-    "empty result without a ClickHouse read and is_not_null preserves the base "
-    "window. Valid contradictions also return an exact empty result."
+    "ranges; not_equals excludes one microsecond. Because every span has a "
+    "created_at/start_time, is_null returns an exact empty result without "
+    "reading any data and is_not_null preserves the base window. Valid "
+    "contradictions also return an exact empty result."
 )
 BOUNDED_FILTER_LIST_SCHEMA = {
     **FILTER_LIST_SCHEMA,
@@ -698,7 +698,7 @@ class FilterItemField(serializers.JSONField):
                 raise serializers.ValidationError(str(exc)) from exc
 
         if self.supports_skill_groups and config.get("col_type") == "SKILL":
-            from tracer.services.clickhouse.query_builders.filters import (
+            from tracer.services.trajectdb.query_builders.trace_skills import (
                 validate_skill_filter_item,
             )
 
@@ -1029,7 +1029,7 @@ class SessionFilterItemField(FilterItemField):
 
     def to_internal_value(self, data):
         value = super().to_internal_value(data)
-        from tracer.services.clickhouse.query_builders.session_filters import (
+        from tracer.services.trajectdb.query_builders.trace_view_helpers import (
             is_native_session_id_filter,
             parse_session_id_uuid,
         )
@@ -1073,7 +1073,7 @@ class FilterListField(serializers.ListField):
         validate_filter_list_complexity(parsed)
         validated = super().to_internal_value(parsed)
         if self.child.supports_skill_groups:
-            from tracer.services.clickhouse.query_builders.filters import (
+            from tracer.services.trajectdb.query_builders.trace_skills import (
                 validate_skill_filter_groups,
             )
 
@@ -1102,9 +1102,9 @@ class BoundedFilterListField(FilterListField):
     def to_internal_value(self, data):
         value = super().to_internal_value(data)
         # Import lazily so serializer/OpenAPI module discovery does not need to
-        # initialize the ClickHouse service package. The builder remains the
-        # single source of truth for DateTime64(6) boundary normalization.
-        from tracer.services.clickhouse.query_builders.base import BaseQueryBuilder
+        # initialize the TrajectDB service package. The builder remains the
+        # single source of truth for the microsecond bounds of a window.
+        from tracer.services.trajectdb.query_builders.base import BaseQueryBuilder
 
         try:
             BaseQueryBuilder.parse_time_range(value, strict=True)
@@ -1548,7 +1548,7 @@ class EvalTaskFiltersField(serializers.JSONField):
             )
 
         if bounded_time_filters:
-            from tracer.services.clickhouse.query_builders.base import (
+            from tracer.services.trajectdb.query_builders.base import (
                 BaseQueryBuilder,
             )
 

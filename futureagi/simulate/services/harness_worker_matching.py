@@ -4,9 +4,12 @@ from __future__ import annotations
 
 from typing import Literal, TypedDict
 
-from simulate.services.harness_worker_text import digest, moment
+from simulate.services.harness_worker_text import (
+    CONTENT_UNAVAILABLE_TEXT,
+    digest,
+    moment,
+)
 from simulate.types import WorkerEvent, WorkerStatus
-from tracer.services.clickhouse.v2.trajectory_hydration import CONTENT_UNAVAILABLE_TEXT
 
 # Two records of one call can be stamped by different clocks; further apart than this, they are different calls.
 _SAME_CALL_SECONDS = 5.0

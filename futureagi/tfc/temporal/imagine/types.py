@@ -1,8 +1,8 @@
 from dataclasses import dataclass
 from typing import Optional
 
-# The ApplicationError type fetch_trace_data fails with when the trace root's
-# full content could not be read: not retried, recorded as a failed analysis.
+# The ApplicationError type fetch_trace_data failed with when the trace root's
+# full content could not be read. No longer raised; histories hold it.
 CONTENT_UNAVAILABLE_ERROR_TYPE = "TrajectoryContentUnavailable"
 
 

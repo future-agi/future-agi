@@ -88,7 +88,7 @@ test('skills walkthrough', async ({ browser, request }) => {
         'output.value': 'Done! I refunded $29 including shipping to your card.',
         'fi.context.id': ids.support, 'fi.context.version_id': v1.id, 'fi.context.digest': v1.digest } });
     await expect.poll(async () => {
-      const r = await fetch(`${E2E.chUrl}/?query=${encodeURIComponent(`SELECT count() FROM spans FINAL WHERE trace_id='${trace.traceId}' FORMAT TabSeparated`)}`, { headers: { 'X-ClickHouse-User': 'default', 'X-ClickHouse-Key': E2E.chPassword } });
+      const r = await fetch(`${E2E.tdbUrl}/?query=${encodeURIComponent(`SELECT count() FROM spans WHERE trace_id='${trace.traceId}' FORMAT TabSeparated`)}`, { headers: { Authorization: `Bearer ${E2E.tdbApiKey}` } });
       return (await r.text()).trim();
     }, { timeout: 180_000, intervals: [2000] }).toBe('2');
   }

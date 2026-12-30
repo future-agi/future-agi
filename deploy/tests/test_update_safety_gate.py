@@ -19,7 +19,7 @@ SPEC.loader.exec_module(gate)
 def registry():
     return {"schema_version": 1, "tables": [
         {"database": db, "table": table, "reason": "Traffic-proportional fact history", "source": "fixture"}
-        for db, table in (("postgres", "hot_events"), ("clickhouse", "spans"))]}
+        for db, table in (("postgres", "hot_events"), ("trajectdb", "spans"))]}
 
 
 def reviewed(risks):
@@ -221,6 +221,12 @@ class EnvironmentTests(unittest.TestCase):
             with self.subTest(default=default), self.assertRaises(gate.GateError):
                 gate.check_env("services: {}", self.reference(default=default), set())
 
+    def test_an_optional_addition_needs_a_default_somewhere_else(self):
+        gate.check_env("a: ${TOKEN:-}\nb: x${TOKEN:+,app:y}", self.reference(), set())
+        gate.check_env("b: x${TOKEN+,app:y}\na: ${TOKEN-}", self.reference(), set())
+        with self.assertRaisesRegex(gate.GateError, "TOKEN.*env-generators"):
+            gate.check_env("b: x${TOKEN:+,app:y}", self.reference(), set())
+
     def test_nested_default_checks_inner_variable(self):
         with self.assertRaisesRegex(gate.GateError, "UNKNOWN"):
             gate.check_env("value: ${TOKEN:-${UNKNOWN}}", self.reference(), set())
@@ -306,7 +312,7 @@ class GeneratorRegistryTests(unittest.TestCase):
             gate.check_generators(self.root, self.registry)
 
 
-class ClickHouseReviewChainTests(unittest.TestCase):
+class RawSqlReviewChainTests(unittest.TestCase):
     """A scheduled run compares two releases; a path may change several times between them.
 
     The registry keeps one row per path (the latest review), so A -> B -> C
@@ -315,7 +321,7 @@ class ClickHouseReviewChainTests(unittest.TestCase):
     """
 
     PATH = "product/schema.py"
-    REGISTER = "deploy/update/clickhouse-change-reviews.json"
+    REGISTER = "deploy/update/raw-sql-change-reviews.json"
 
     def setUp(self):
         directory = tempfile.TemporaryDirectory(prefix="schema-chain-fixture-")
@@ -347,11 +353,11 @@ class ClickHouseReviewChainTests(unittest.TestCase):
 
     def row(self, before, after):
         return {"path": self.PATH, "before_sha256": self.blobs.get(before, before), "after_sha256": self.blobs[after],
-                "declaration": reviewed([{"table": "clickhouse:spans", "risk_class": "clickhouse_change"}])}
+                "declaration": reviewed([{"table": "trajectdb:spans", "risk_class": "raw_sql_change"}])}
 
     def check(self, base, history=True):
         current = json.loads((self.root / self.REGISTER).read_text())
-        return gate.check_clickhouse_changes(
+        return gate.check_raw_sql_changes(
             self.root, [("M", self.PATH)], base, self.sources, current, registry(),
             history=(lambda: gate.review_history(self.root, base, registry())) if history else None)
 
@@ -392,17 +398,17 @@ class ClickHouseReviewChainTests(unittest.TestCase):
 
     def declared(self, before, after, table):
         return {**self.row(before, after),
-                "declaration": reviewed([{"table": table, "risk_class": "clickhouse_change"}])}
+                "declaration": reviewed([{"table": table, "risk_class": "raw_sql_change"}])}
 
     def test_every_reviewed_link_keeps_its_tables(self):
         # A -> B declares spans, B -> C declares events: the release keeps both.
         base = self.commit("A", self.sources_by_name["A"], [])
-        self.commit("B", self.sources_by_name["B"], [self.declared("A", "B", "clickhouse:spans")])
+        self.commit("B", self.sources_by_name["B"], [self.declared("A", "B", "trajectdb:spans")])
         events_c = "ALTER TABLE events ADD COLUMN c String\n"
         self.blobs["C_events"] = gate.content_sha(events_c.encode())
-        self.commit("C", events_c, [self.declared("B", "C_events", "clickhouse:events")])
+        self.commit("C", events_c, [self.declared("B", "C_events", "trajectdb:events")])
         [required] = self.check(base)
-        self.assertEqual(required["tables"], ["clickhouse:spans", "clickhouse:events"])
+        self.assertEqual(required["tables"], ["trajectdb:spans", "trajectdb:events"])
 
     def test_a_carried_forward_row_for_contents_the_file_never_had_links_nothing(self):
         # The file goes A -> C in this span. A registry-only commit carries an
@@ -416,6 +422,20 @@ class ClickHouseReviewChainTests(unittest.TestCase):
         self.commit("C", self.sources_by_name["C"], [self.row("B", "C")])
         with self.assertRaisesRegex(gate.GateError, "no chain of reviewed changes"):
             self.check(base)
+
+    def test_reviews_of_the_clickhouse_releases_still_link_a_release_span_across_the_crossing(self):
+        # A -> B was reviewed in the ClickHouse releases' register, which the crossing replaced; B -> C has its
+        # row in this one. The old row links the chain, and its tables, of a store that is gone, are not rehearsed.
+        base = self.commit("A", self.sources_by_name["A"], [])
+        legacy = self.root / gate.LEGACY_SQL_REVIEWS
+        old = self.row("A", "B")
+        old["declaration"] = {**old["declaration"], "tables": ["clickhouse:spans"], "risk_classes": ["clickhouse_change"]}
+        legacy.write_text(json.dumps({"schema_version": 1, "changes": [old]}))
+        self.commit("B", self.sources_by_name["B"], [])
+        legacy.unlink()
+        self.commit("C", self.sources_by_name["C"], [self.row("B", "C")])
+        [required] = self.check(base)
+        self.assertEqual(required["tables"], ["trajectdb:spans"])
 
     def test_an_exact_review_passes_without_reading_history(self):
         # A corrected draft left an invalid row in the history; the current row
@@ -438,7 +458,7 @@ class ClickHouseReviewChainTests(unittest.TestCase):
         self.blobs["B"] = gate.content_sha(self.sources_by_name["B"].encode())
         self.commit("C", self.sources_by_name["C"], [self.row("B", "C")])
         [required] = self.check(base)
-        self.assertEqual(required["tables"], ["clickhouse:spans"])
+        self.assertEqual(required["tables"], ["trajectdb:spans"])
         # Without the history (a pull request), the exact rule still applies.
         with self.assertRaisesRegex(gate.GateError, "exact base-to-head change"):
             self.check(base, history=False)
@@ -457,7 +477,7 @@ class ClickHouseReviewChainTests(unittest.TestCase):
             self.check(base)
 
 
-class ClickHouseRegistryTests(unittest.TestCase):
+class RawSqlRegistryTests(unittest.TestCase):
     def setUp(self):
         self.directory = tempfile.TemporaryDirectory(prefix='schema-review-fixture-')
         self.addCleanup(self.directory.cleanup)
@@ -477,20 +497,20 @@ class ClickHouseRegistryTests(unittest.TestCase):
     def check(self, status='M', old_sources=None):
         from unittest.mock import patch
         def blob(root, base, path):
-            if path == 'deploy/update/clickhouse-sources.json':
+            if path == 'deploy/update/raw-sql-sources.json':
                 return json.dumps(old_sources).encode() if old_sources else None
             return self.before
         with patch.object(gate, 'base_bytes', side_effect=blob):
-            return gate.check_clickhouse_changes(self.root, [(status, self.path)], 'fixture-base', self.sources, self.reviews, registry())
+            return gate.check_raw_sql_changes(self.root, [(status, self.path)], 'fixture-base', self.sources, self.reviews, registry())
 
     def review(self, risks=None):
         target = self.root / self.path
         blob = target.read_bytes() if target.exists() else None
         if risks is None:
-            derived = gate.clickhouse_statement_risks(blob, path=self.path) if gate.source_blob(self.path, blob) else []
-            risks = derived or [{'table': 'clickhouse:spans', 'risk_class': 'clickhouse_change'}]
+            derived = gate.raw_sql_statement_risks(blob, path=self.path) if gate.source_blob(self.path, blob) else []
+            risks = derived or [{'table': 'trajectdb:spans', 'risk_class': 'raw_sql_change'}]
             if not any('table' in r for r in risks):
-                risks = [{**r, 'table': 'clickhouse:spans'} for r in risks]
+                risks = [{**r, 'table': 'trajectdb:spans'} for r in risks]
         value = reviewed(risks)
         self.reviews['changes'] = [{'path': self.path, 'before_sha256': gate.content_sha(self.before),
             'after_sha256': gate.content_sha(blob), 'declaration': value}]
@@ -512,7 +532,7 @@ class ClickHouseRegistryTests(unittest.TestCase):
                 with self.subTest(path=self.path, statement=statement), self.assertRaisesRegex(gate.GateError, 'human-reviewed declarations'):
                     self.check()
                 self.review()
-                expected_table = 'clickhouse:v' if 'VIEW v ' in statement else 'clickhouse:spans'
+                expected_table = 'trajectdb:v' if 'VIEW v ' in statement else 'trajectdb:spans'
                 self.assertEqual(self.check()[0]['tables'], [expected_table])
 
     def test_truncate_without_table_with_modifiers_requires_review(self):
@@ -530,7 +550,7 @@ class ClickHouseRegistryTests(unittest.TestCase):
                     with self.assertRaisesRegex(gate.GateError, 'human-reviewed declarations'):
                         self.check()
                     self.review()
-                    self.assertEqual(self.check()[0]['tables'], ['clickhouse:spans'])
+                    self.assertEqual(self.check()[0]['tables'], ['trajectdb:spans'])
 
     def test_bash_suffix_and_shebang_sources_require_registration_and_review(self):
         variants = (('schema.sh', ''), ('schema.bash', ''), ('start', '#!/bin/bash\n'),
@@ -538,7 +558,7 @@ class ClickHouseRegistryTests(unittest.TestCase):
                     ('schema.run', '#!/usr/bin/env -S bash -eu\n'))
         for name, shebang in variants:
             self.path = 'product/' + name
-            self.write(shebang + 'clickhouse-client --query "DROP TABLE spans"\n')
+            self.write(shebang + 'trajectdb query "DROP TABLE spans"\n')
             self.reviews['changes'] = []
             with self.subTest(path=self.path):
                 self.assertEqual(gate.check_source_coverage(self.root, self.sources, [self.path]), [self.path])
@@ -552,7 +572,7 @@ class ClickHouseRegistryTests(unittest.TestCase):
 
     def test_removing_bash_shebang_or_file_still_reviews_the_old_statement(self):
         self.path = 'product/schema.command'
-        self.before = b'#!/usr/bin/env bash\nclickhouse-client --query "DROP TABLE spans"\n'
+        self.before = b'#!/usr/bin/env bash\ntrajectdb query "DROP TABLE spans"\n'
         target = self.write('Documentation only, no shell entrypoint now.\n')
         for status in ('M', 'D'):
             if status == 'D':
@@ -568,15 +588,15 @@ class ClickHouseRegistryTests(unittest.TestCase):
         for name, shebang in (('schema.bash', ''), ('start', '#!/bin/bash\n'),
                               ('schema.command', '#!/usr/bin/env bash\n')):
             self.path = 'product/' + name
-            self.write(shebang + 'clickhouse-client --query "SELECT count() FROM spans"\n')
+            self.write(shebang + 'trajectdb query "SELECT count() FROM spans"\n')
             with self.subTest(path=self.path):
                 self.assertEqual(gate.check_source_coverage(self.root, self.sources, [self.path]), [])
                 self.assertEqual(self.check(), [])
 
     def test_client_calls_readonly_builders_and_registration_alone_do_not_trigger_review(self):
         for text in ('# comment only\n', 'client.command(query)', 'conn.Exec(ctx, query)',
-                     'ClickHouseClientSingleton().client.execute("SELECT * FROM spans")',
-                     'import clickhouse_connect\nquery = "SELECT * FROM spans"', 'var q = "SELECT count() FROM spans"'):
+                     'get_trajectdb_client("reader").query("SELECT * FROM spans")',
+                     'import httpx\nquery = "SELECT * FROM spans"', 'var q = "SELECT count() FROM spans"'):
             self.write(text)
             self.assertEqual(gate.check_source_coverage(self.root, self.sources, [self.path]), [])
             self.assertEqual(self.check(), [])
@@ -629,7 +649,7 @@ class ClickHouseRegistryTests(unittest.TestCase):
         for path, source in (('new/schema.py', 'client.execute("DELETE FROM spans WHERE 1")'),
                              ('new/schema.go', 'conn.Exec(ctx, "OPTIMIZE TABLE spans FINAL")'),
                              ('new/schema.sql', 'CREATE MATERIALIZED VIEW v AS SELECT * FROM spans'),
-                             ('new/start', '#!/bin/sh\nclickhouse-client -q "DROP TABLE spans"'),
+                             ('new/start', '#!/bin/sh\ntrajectdb query "DROP TABLE spans"'),
                              ('new/schema.sh', 'ALTER TABLE spans ADD COLUMN x String')):
             self.write(source, path)
             with self.subTest(path=path), self.assertRaisesRegex(gate.GateError, 'unregistered schema/mutation'):
@@ -661,7 +681,7 @@ class ClickHouseRegistryTests(unittest.TestCase):
                  ('v1.54.0', 'product/schema.sql'): b'CREATE TABLE spans (x UInt64)',
                  ('v1.55.0', 'product/schema.sql'): b'ALTER TABLE spans ADD COLUMN x UInt64'}
         with patch.object(gate, 'base_bytes', side_effect=lambda root, tag, path: blobs[(tag, path)]):
-            candidates = gate.clickhouse_review_candidates(self.root,
+            candidates = gate.raw_sql_review_candidates(self.root,
                 [('M', 'product/client.py'), ('M', 'product/schema.sql')], 'v1.54.0', self.sources, head='v1.55.0')
         self.assertEqual([row['path'] for row in candidates], ['product/schema.sql'])
         self.assertEqual(candidates[0]['after_sha256'], gate.content_sha(blobs[('v1.55.0', 'product/schema.sql')]))
@@ -684,13 +704,13 @@ class ClickHouseRegistryTests(unittest.TestCase):
         self.write('client.execute("DELETE FROM spans WHERE 1")')
         with self.assertRaises(gate.GateError) as failure:
             self.check()
-        for field in ('before_sha256', 'after_sha256', 'mitigation', 'actual reviewer', 'PR discussion', 'clickhouse:'):
+        for field in ('before_sha256', 'after_sha256', 'mitigation', 'actual reviewer', 'PR discussion', 'trajectdb:'):
             self.assertIn(field, str(failure.exception))
 
     def test_exclusion_is_blob_pinned_and_does_not_exempt_changed_source(self):
         self.sources['sources'] = []
         target = self.write('docker.command("inspect")')
-        self.sources['exclusions'] = [{'pattern': self.path, 'reason': 'Docker-only commands are not ClickHouse schema operations.', 'sha256': gate.content_sha(target.read_bytes())}]
+        self.sources['exclusions'] = [{'pattern': self.path, 'reason': 'Docker-only commands are not database schema operations.', 'sha256': gate.content_sha(target.read_bytes())}]
         gate.check_source_coverage(self.root, self.sources, [self.path])
         target.write_text('client.command("ALTER TABLE spans MODIFY COLUMN x String")')
         with self.assertRaises(gate.GateError):
@@ -734,98 +754,130 @@ class ClickHouseRegistryTests(unittest.TestCase):
         with self.assertRaisesRegex(gate.GateError, 'placeholder'):
             gate.review_rows(self.reviews, registry(), 'reviews.json')
 
-    def test_clickhouse_review_row_under_declaring_tables_or_classes_fails(self):
+    def test_review_row_under_declaring_tables_or_classes_fails(self):
         self.path = 'product/retention.py'
         self.write(
             'def purge(store):\n'
             '    store.execute("ALTER TABLE metric_field_values DELETE WHERE 1 SETTINGS mutations_sync = 2")\n'
             '    store.execute("ALTER TABLE metric_bucket_totals DELETE WHERE 1 SETTINGS mutations_sync = 2")\n'
         )
-        # Under-declaring a risk class (missing clickhouse_mutation) fails.
+        # Under-declaring a risk class (missing raw_sql_mutation) fails.
         self.review([
-            {'table': 'clickhouse:metric_field_values', 'risk_class': 'clickhouse_change'},
-            {'table': 'clickhouse:metric_bucket_totals', 'risk_class': 'clickhouse_change'},
+            {'table': 'trajectdb:metric_field_values', 'risk_class': 'raw_sql_change'},
+            {'table': 'trajectdb:metric_bucket_totals', 'risk_class': 'raw_sql_change'},
         ])
         with self.assertRaisesRegex(gate.GateError, 'does not cover detected tables/classes'):
             self.check()
 
         # Under-declaring a target table fails.
         self.review([
-            {'table': 'clickhouse:metric_field_values', 'risk_class': 'clickhouse_change'},
-            {'table': 'clickhouse:metric_field_values', 'risk_class': 'clickhouse_mutation'},
+            {'table': 'trajectdb:metric_field_values', 'risk_class': 'raw_sql_change'},
+            {'table': 'trajectdb:metric_field_values', 'risk_class': 'raw_sql_mutation'},
         ])
         with self.assertRaisesRegex(gate.GateError, 'does not cover detected tables/classes'):
             self.check()
 
         # Exact roster passes.
         self.review([
-            {'table': 'clickhouse:metric_field_values', 'risk_class': 'clickhouse_change'},
-            {'table': 'clickhouse:metric_field_values', 'risk_class': 'clickhouse_mutation'},
-            {'table': 'clickhouse:metric_bucket_totals', 'risk_class': 'clickhouse_change'},
-            {'table': 'clickhouse:metric_bucket_totals', 'risk_class': 'clickhouse_mutation'},
+            {'table': 'trajectdb:metric_field_values', 'risk_class': 'raw_sql_change'},
+            {'table': 'trajectdb:metric_field_values', 'risk_class': 'raw_sql_mutation'},
+            {'table': 'trajectdb:metric_bucket_totals', 'risk_class': 'raw_sql_change'},
+            {'table': 'trajectdb:metric_bucket_totals', 'risk_class': 'raw_sql_mutation'},
         ])
         self.assertEqual(len(self.check()), 1)
 
         # Conservative over-declaration (extra class + extra table) passes.
         self.review([
-            {'table': 'clickhouse:metric_field_values', 'risk_class': 'clickhouse_change'},
-            {'table': 'clickhouse:metric_field_values', 'risk_class': 'clickhouse_mutation'},
-            {'table': 'clickhouse:metric_field_values', 'risk_class': 'clickhouse_rewrite'},
-            {'table': 'clickhouse:metric_bucket_totals', 'risk_class': 'clickhouse_change'},
-            {'table': 'clickhouse:derived_metrics', 'risk_class': 'clickhouse_change'},
+            {'table': 'trajectdb:metric_field_values', 'risk_class': 'raw_sql_change'},
+            {'table': 'trajectdb:metric_field_values', 'risk_class': 'raw_sql_mutation'},
+            {'table': 'trajectdb:metric_field_values', 'risk_class': 'raw_sql_rewrite'},
+            {'table': 'trajectdb:metric_bucket_totals', 'risk_class': 'raw_sql_change'},
+            {'table': 'trajectdb:derived_metrics', 'risk_class': 'raw_sql_change'},
         ])
         self.assertEqual(len(self.check()), 1)
 
-    def test_clickhouse_statement_risks_ignores_docstrings_postgres_and_non_literal_qualified_names(self):
+    def test_raw_sql_statement_risks_ignores_docstrings_and_non_literal_qualified_names(self):
         py_src = (
             '"""Module docstring mentioning CREATE TABLE in replicated mode and\n'
             'CREATE TABLE target and delete from\n'
             'organization_id in prose.\n'
             '"""\n'
             'PG_DDL = f"CREATE TABLE IF NOT EXISTS public.{OUTBOX} (seq bigserial PRIMARY KEY)"\n'
-            'def run(pg, ch, table):\n'
+            'def run(pg, tdb, table):\n'
             '    """Docstring: CREATE TABLE statement has an engine."""\n'
             '    pg.execute(f"DELETE FROM {OUTBOX} WHERE seq = ANY(%s)", (ids,))\n'
-            '    ch.execute(f"CREATE TABLE IF NOT EXISTS default.{table} (id UInt64) ENGINE = MergeTree")\n'
-            '    ch.execute(f"CREATE TABLE IF NOT EXISTS {db}.spans (id UInt64) ENGINE = MergeTree")\n'
-            '    ch.execute("CREATE MATERIALIZED VIEW IF NOT EXISTS default.`spans_mv` AS SELECT 1")\n'
+            '    tdb.execute(f"CREATE TABLE IF NOT EXISTS default.{table} (id UInt64) ENGINE = MergeTree")\n'
+            '    tdb.execute(f"CREATE TABLE IF NOT EXISTS {db}.spans (id UInt64) ENGINE = MergeTree")\n'
+            '    tdb.execute("CREATE MATERIALIZED VIEW IF NOT EXISTS default.`spans_mv` AS SELECT 1")\n'
         ).encode()
-        risks = gate.clickhouse_statement_risks(py_src, path="product/cdc.py")
+        risks = gate.raw_sql_statement_risks(py_src, path="product/cdc.py")
         tables = {r["table"] for r in risks if "table" in r}
         classes = {r["risk_class"] for r in risks}
-        self.assertEqual(tables, {"clickhouse:spans", "clickhouse:spans_mv"})
-        self.assertEqual(classes, {"clickhouse_change"})
+        self.assertEqual(tables, {"trajectdb:spans", "trajectdb:spans_mv"})
+        # The PostgreSQL DELETE names no literal table but still counts as a mutation.
+        self.assertEqual(classes, {"raw_sql_change", "raw_sql_mutation"})
 
-    def test_current_clickhouse_review_register_remains_valid(self):
+    def test_postgres_statements_outside_migrations_need_their_own_review(self):
+        # The guard the ClickHouse registry gave PostgreSQL by accident, now on purpose: PostgreSQL DDL that
+        # no Django migration carries is discovered, must be registered, and needs a review naming its tables.
+        self.path = 'product/capture.py'
+        statement = 'ALTER TABLE public.accounts_user ENABLE TRIGGER capture'
+        self.write('def install(cursor):\n    cursor.execute("' + statement + '")\n')
+        unregistered = {**self.sources, 'sources': []}
+        with self.assertRaisesRegex(gate.GateError, 'unregistered schema/mutation'):
+            gate.check_source_coverage(self.root, unregistered, [self.path])
+        with self.assertRaisesRegex(gate.GateError, 'human-reviewed declarations'):
+            self.check()
+        # Naming only a TrajectDB table does not cover it, and the PostgreSQL one alone is enough.
+        self.review([{'table': 'trajectdb:accounts_user', 'risk_class': 'raw_sql_change'}])
+        with self.assertRaisesRegex(gate.GateError, 'does not cover detected tables/classes.*postgres:accounts_user'):
+            self.check()
+        self.review([{'table': 'postgres:accounts_user', 'risk_class': 'raw_sql_change'}])
+        self.assertEqual(self.check()[0]['tables'], ['postgres:accounts_user'])
+
+    def test_a_statement_of_an_unproven_store_is_covered_by_the_store_the_review_names(self):
+        self.path = 'product/cleanup.py'
+        self.write('def run(cursor):\n    cursor.execute("DELETE FROM accounts_envelope_nonce WHERE 1")\n')
+        for store in ('postgres', 'trajectdb'):
+            self.review([{'table': store + ':accounts_envelope_nonce', 'risk_class': c} for c in ('raw_sql_change', 'raw_sql_mutation')])
+            self.assertEqual(self.check()[0]['tables'], [store + ':accounts_envelope_nonce'])
+        self.review([{'table': 'postgres:another_table', 'risk_class': c} for c in ('raw_sql_change', 'raw_sql_mutation')])
+        with self.assertRaisesRegex(gate.GateError, 'does not cover detected tables/classes'):
+            self.check()
+
+    def test_current_review_register_remains_valid(self):
         reg = registry()
-        reviews = gate.document(ROOT / 'deploy/update/clickhouse-change-reviews.json')
-        entries = gate.review_rows(reviews, reg, 'deploy/update/clickhouse-change-reviews.json')
-        self.assertGreater(len(entries), 0)
+        # Empty at the TrajectDB crossing: rows of the ClickHouse register name stores that are gone,
+        # and nobody but the reviewer may write one.
+        reviews = gate.document(ROOT / 'deploy/update/raw-sql-change-reviews.json')
+        entries = gate.review_rows(reviews, reg, 'deploy/update/raw-sql-change-reviews.json')
         for rel, row in entries.items():
             blob = (ROOT / rel).read_bytes() if (ROOT / rel).is_file() else None
             if gate.source_blob(rel, blob):
                 with self.subTest(path=rel):
                     gate.validate_declaration(
                         row['declaration'],
-                        gate.clickhouse_statement_risks(blob, path=rel),
+                        gate.raw_sql_statement_risks(blob, path=rel, declared=row['declaration']['tables']),
                         reg,
                         rel,
                     )
 
     def test_repository_inventory_covers_literal_statements_not_readonly_client_sources(self):
-        sources = gate.document(ROOT / 'deploy/update/clickhouse-sources.json')
+        sources = gate.document(ROOT / 'deploy/update/raw-sql-sources.json')
         covered = gate.check_source_coverage(ROOT, sources)
-        for path in ('futureagi/tracer/services/clickhouse/schema.py',
-                     'futureagi/tracer/services/clickhouse/v2/schema/002_spans_v2.sql',
-                     'futureagi/scripts/property_catalog_oss/bootstrap_clickhouse.sh', 'deploy/standalone/bin/bootstrap.py'):
+        # TrajectDB schema files, and PostgreSQL DDL that no Django migration carries.
+        for path in ('futureagi/tracer/services/trajectdb/schema/002_core_tables.sql',
+                     'futureagi/tracer/services/trajectdb/schema/006_cdc_dicts_and_views.sql',
+                     'futureagi/tracer/services/trajectdb/cdc_bootstrap.py',
+                     'futureagi/accounts/host_events/capture_sql.py', 'deploy/standalone/bin/bootstrap.py'):
             self.assertIn(path, covered)
         for path in ('futureagi/simulate/services/harness_versioning/assembly.py',
                      'futureagi/simulate/services/hosted_harness_gateway.py', 'deploy/update/probes/standalone.py',
-                     'fi-collector/pkg/chwriter/writer.go'):
+                     'fi-collector/pkg/tdbwriter/writer.go'):
             self.assertNotIn(path, covered)
 
     def test_production_harness_modules_are_classified_by_statements_not_path_exclusions(self):
-        sources = gate.document(ROOT / 'deploy/update/clickhouse-sources.json')
+        sources = gate.document(ROOT / 'deploy/update/raw-sql-sources.json')
         for path in ('futureagi/simulate/services/harness_versioning/assembly.py',
                      'futureagi/simulate/services/hosted_harness_gateway.py', 'futureagi/simulate/services/test_executor.py'):
             content = (ROOT / path).read_bytes()
@@ -833,7 +885,7 @@ class ClickHouseRegistryTests(unittest.TestCase):
             self.assertEqual(gate.schema_statements(content), [])
 
 
-class InspectedNonClickHousePinsTests(unittest.TestCase):
+class InspectedPinsTests(unittest.TestCase):
     """Exact inspected blobs, not filename or SQL-dialect exemptions.
 
     These pins cover the benchmark fixtures and the dev blobs in its CI merge.
@@ -846,9 +898,9 @@ class InspectedNonClickHousePinsTests(unittest.TestCase):
         'fi-collector/pkg/auth/billingmode_pg_test.go':
             ('9c2fbfde35ad9b35ff4db59c2cdd62e94726d2a1e6f8665e09dfe53c7eddfda1', 'CREATE VIEW', 14),
         'fi-collector/pkg/ingestbench/bench_test.go':
-            ('2863c35e9934d5fe3cf3f0403fff2fac077a821ca5f94ad40fc43cc63bb445b0', 'DROP TABLE', 51),
+            ('6a6c60124250fd5dfd8536617f18accfd02fdac6c93f1a88351f661cef1c1722', 'DROP TABLE', 51),
         'fi-collector/pkg/ingestbench/integration_test.go':
-            ('ebaaed359ec1b6cfddf6a95f8ae6d243c041549ae56bccfac11247e408d3b90d', 'CREATE TABLE', 159),
+            ('5c80872210f8113062cd6a34e1e7358d7e9d5b81fa9c8005be58e166e4b32f53', 'CREATE TABLE', 163),
         'futureagi/tfc/utils/error_codes.py':
             ('7e1efc817e93e1949ab26b76c8ac119c9f873b363a6b10f7895c15174437e38b', 'CREATE USER', 379),
         'futureagi/tracer/services/instant_eval_answers.py':
@@ -859,7 +911,7 @@ class InspectedNonClickHousePinsTests(unittest.TestCase):
         self.directory = tempfile.TemporaryDirectory(prefix='gate-inspected-pins-')
         self.addCleanup(self.directory.cleanup)
         self.root = Path(self.directory.name)
-        self.sources = gate.source_registry(gate.document(ROOT / 'deploy/update/clickhouse-sources.json'))
+        self.sources = gate.source_registry(gate.document(ROOT / 'deploy/update/raw-sql-sources.json'))
         self.reviews = {'schema_version': 1, 'changes': []}
 
     def check(self, path, before, after, sources=None):
@@ -872,7 +924,7 @@ class InspectedNonClickHousePinsTests(unittest.TestCase):
             target.write_bytes(after)
         status = 'D' if after is None else 'A' if before is None else 'M'
         with mock.patch.object(gate, 'base_bytes', return_value=before):
-            return gate.check_clickhouse_changes(
+            return gate.check_raw_sql_changes(
                 self.root, [(status, path)], 'inspected-base',
                 self.sources if sources is None else sources, self.reviews, registry())
 
@@ -933,8 +985,8 @@ class InspectedNonClickHousePinsTests(unittest.TestCase):
                     self.assertIn(gate.content_sha(before), str(failure.exception))
                     self.assertIn('before_statements', str(failure.exception))
 
-    def test_production_clickhouse_mutations_still_need_review(self):
-        path = 'futureagi/tracer/services/clickhouse/unreviewed.py'
+    def test_production_raw_sql_mutations_still_need_review(self):
+        path = 'futureagi/tracer/services/trajectdb/unreviewed.py'
         for statement in ('DROP TABLE spans', 'ALTER TABLE spans DELETE WHERE 1',
                           'DELETE FROM spans WHERE 1', 'TRUNCATE TABLE spans'):
             with self.subTest(statement=statement):
@@ -951,7 +1003,7 @@ class StaticEntryPointTests(unittest.TestCase):
         self.addCleanup(self.directory.cleanup)
         self.root = Path(self.directory.name).resolve()
         for relative in ('deploy/update/high-volume-tables.json', 'deploy/update/automatic-layout.json',
-                         'deploy/update/clickhouse-sources.json', 'deploy/update/clickhouse-change-reviews.json',
+                         'deploy/update/raw-sql-sources.json', 'deploy/update/raw-sql-change-reviews.json',
                          'deploy/update/env-generators.json', 'deploy/update/migration-apps.json',
                          'deploy/env-reference.toml', 'docker-compose.yml', 'bin/lib/secrets.sh'):
             target = self.root / relative
@@ -994,7 +1046,7 @@ class StaticEntryPointTests(unittest.TestCase):
         return code, out.getvalue(), err.getvalue()
 
     def test_only_a_release_tag_base_reads_the_review_chain(self):
-        # A pull request, push or merge group passes a commit: its ClickHouse
+        # A pull request, push or merge group passes a commit: its raw SQL
         # change must match one review row exactly. Only the release-span
         # comparison (an exact release tag) may use the reviewed chain.
         import contextlib
@@ -1009,7 +1061,7 @@ class StaticEntryPointTests(unittest.TestCase):
             with patch.object(gate, 'changed_paths', return_value=[]), \
                     patch.object(gate, 'base_commit', return_value='merge-base'), \
                     patch.object(gate, 'repository_paths', return_value=[]), \
-                    patch.object(gate, 'check_clickhouse_changes', side_effect=capture), \
+                    patch.object(gate, 'check_raw_sql_changes', side_effect=capture), \
                     patch.object(gate, 'review_history', return_value={}) as history, \
                     contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
                 code = gate.main(['--root', str(self.root), '--static', '--base', base,
@@ -1139,7 +1191,7 @@ class StaticEntryPointTests(unittest.TestCase):
     def test_unregistered_new_sql_shell_python_and_go_statement_sources_fail(self):
         for path, text in (('new/schema.py', 'client.execute("DELETE FROM spans WHERE 1")'),
                            ('new/schema.go', 'conn.Exec(ctx, "OPTIMIZE TABLE spans FINAL")'),
-                           ('new/start', '#!/bin/sh\nclickhouse-client -q "DROP TABLE spans"'),
+                           ('new/start', '#!/bin/sh\ntrajectdb query "DROP TABLE spans"'),
                            ('new/schema.sql', 'ALTER TABLE spans MODIFY COLUMN x String;')):
             with self.subTest(path=path):
                 code, _, err = self.run_changed_source(path, text, 'A')
@@ -1149,8 +1201,8 @@ class StaticEntryPointTests(unittest.TestCase):
     def test_truncate_modifiers_and_bash_sources_reach_static_review_gate(self):
         for path, text in (('scripts/schema.sql', 'TRUNCATE spans SYNC;'),
                            ('scripts/schema.py', 'query="TRUNCATE spans ON CLUSTER analytics"'),
-                           ('scripts/schema.bash', 'clickhouse-client --query "DROP TABLE spans"'),
-                           ('scripts/schema.command', '#!/usr/bin/env bash\nclickhouse-client --query "DROP TABLE spans"')):
+                           ('scripts/schema.bash', 'trajectdb query "DROP TABLE spans"'),
+                           ('scripts/schema.command', '#!/usr/bin/env bash\ntrajectdb query "DROP TABLE spans"')):
             with self.subTest(path=path):
                 code, _, err = self.run_changed_source(path, text, 'A')
                 self.assertEqual(code, 1, err)
@@ -1188,7 +1240,7 @@ class WorkflowWiringTests(unittest.TestCase):
         )
         # Shebang, not suffix, makes this a scanned input. The planner's complete
         # diff fixtures exercise this source outside the old backend roots.
-        content = b'#!/usr/bin/env bash\nclickhouse-client --query "DROP TABLE spans"\n'
+        content = b'#!/usr/bin/env bash\ntrajectdb query "DROP TABLE spans"\n'
         self.assertTrue(gate.source_blob("docs/rebuild-catalog", content))
         self.assertTrue(gate.schema_statements(content))
         self.assertIn("        update-safety,", text.split("  backend-tests:\n", 1)[1])
@@ -1545,7 +1597,7 @@ class LoaderChildTests(unittest.TestCase):
 
         clock = itertools.count(0, 100)  # each EE child "takes" 100 s
         with patch.object(gate, "changed_paths", return_value=[("A", self.PATH)]), \
-                patch.object(gate, "clickhouse_review_candidates", return_value=[]), \
+                patch.object(gate, "raw_sql_review_candidates", return_value=[]), \
                 patch.object(gate.subprocess, "run", side_effect=archive), \
                 patch.object(gate.time, "monotonic", side_effect=lambda: next(clock)), \
                 patch.object(gate, "loader_child", side_effect=child):
@@ -1576,7 +1628,7 @@ class LoaderChildTests(unittest.TestCase):
 
         ticks = iter([10.0, 11.25] * 16)
         with patch.object(gate, "changed_paths", return_value=[("A", self.PATH)]), \
-                patch.object(gate, "clickhouse_review_candidates", return_value=[]), \
+                patch.object(gate, "raw_sql_review_candidates", return_value=[]), \
                 patch.object(gate.subprocess, "run", side_effect=archive), \
                 patch.object(gate.time, "perf_counter", side_effect=lambda: next(ticks)), \
                 patch.object(gate, "loader_child", return_value={

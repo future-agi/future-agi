@@ -553,7 +553,7 @@ class UsageReferenceTests(unittest.TestCase):
             self.assertEqual(driver._diagnostic_data['last_reference'],dict(database='postgres',app_label='usage',model='APICallLog',table=TABLE,requested_rows=100000))
             self.assertNotIn('PRIVATE',json.dumps(driver._diagnostic_data)); self.assertNotIn('SECRET',json.dumps(driver._diagnostic_data))
             self.assertLess(len(json.dumps(driver._diagnostic_data)),512)
-            for key,value in [('database','clickhouse'),('app_label','other'),('model','Other'),('table','usage_api_call_log'),('table','public.'+TABLE),('table','SECRET\n'+'x'*10000)]:
+            for key,value in [('database','trajectdb'),('app_label','other'),('model','Other'),('table','usage_api_call_log'),('table','public.'+TABLE),('table','SECRET\n'+'x'*10000)]:
                 with self.assertRaises(p.ManualRelease): driver.seed_reference_table(dict(ENTRY,**{key:value}),100000)
                 self.assertIsNone(driver._diagnostic_data['last_reference'])
             with self.assertRaises(p.ManualRelease): driver.seed_reference_table(ENTRY,10**100)

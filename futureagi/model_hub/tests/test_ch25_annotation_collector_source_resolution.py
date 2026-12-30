@@ -63,11 +63,11 @@ from model_hub.utils import annotation_queue_helpers as helpers
 from tracer.models.observation_span import ObservationSpan
 from tracer.models.project import Project, ProjectSourceChoices
 from tracer.models.span_notes import SpanNotes
-from tracer.services.clickhouse.v2.span_reader import CHSpan
+from tracer.services.trajectdb.span_reader import TrajectDbSpan as CHSpan
 
-CH_READER_PATH = "tracer.services.clickhouse.v2.get_reader"
+CH_READER_PATH = "tracer.services.trajectdb.span_reader.get_reader"
 SESSION_FIELDS_PATH = (
-    "tracer.services.clickhouse.v2.trace_session_dict_reader.resolve_session_fields"
+    "tracer.services.trajectdb.trace_session_dict_reader.resolve_session_fields"
 )
 
 

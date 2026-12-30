@@ -22,12 +22,12 @@ func TestSentinelPollingRotatesAfterQueryErrors(t *testing.T) {
 	var fail atomic.Bool
 	fail.Store(true)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = io.Copy(io.Discard, r.Body)
+		body, _ := io.ReadAll(r.Body)
 		if fail.Load() {
 			http.Error(w, "query failed", http.StatusInternalServerError)
 			return
 		}
-		if strings.Contains(r.URL.Query().Get("param_ids"), "'"+spanID(maxPollIDsPerTick)+"'") {
+		if strings.Contains(string(body), "'"+spanID(maxPollIDsPerTick)+"'") {
 			fmt.Fprintf(w, "{\"id\":%q}\n", spanID(maxPollIDsPerTick))
 		}
 	}))
@@ -69,9 +69,9 @@ func TestSentinelPollingDoesNotStarveLaterIdentities(t *testing.T) {
 	}
 	var calls atomic.Int64
 	chServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = io.Copy(io.Discard, r.Body)
+		body, _ := io.ReadAll(r.Body)
 		calls.Add(1)
-		ids := r.URL.Query().Get("param_ids")
+		ids := string(body)
 		if strings.Contains(ids, "'"+spanID(total-1)+"'") {
 			fmt.Fprintf(w, "{\"id\":%q}\n", spanID(total-1))
 		}

@@ -1,18 +1,18 @@
 import { randomUUID } from 'node:crypto';
 import { test, expect } from '../lib/fixtures';
 import { sendTrace, type SeededTrace, type SendTraceConfig } from '../lib/otlp';
-import { POLL } from '../lib/state-probe';
+import { POLL, spanAttributes } from '../lib/state-probe';
 import { E2E } from '../lib/env';
 
-// Collector contract: exporter/clickhouse25exporter/converter.go resolves
+// Collector contract: exporter/trajectdbexporter/converter.go resolves
 // fi.span.kind, stores UUID trace IDs / hex span IDs, and derives per-span
 // user/session identities. Its user gate requires resource project_type=observe.
-// Storage: tracer/services/clickhouse/v2/schema/002_spans_v2.sql (microseconds).
+// Storage: TrajectDB's built-in spans (times in nanoseconds; the collector
+// sends microseconds) plus tracer/services/trajectdb/schema/001_builtin_extensions.sql.
 interface ShapeRow {
   id: string; parent_span_id: string; name: string; observation_type: string;
   org_id: string; project_id: string; start_us: string; end_us: string;
-  attrs_string: Record<string, string>; attrs_number: Record<string, number>;
-  attrs_bool: Record<string, number>; extra: string; version: string;
+  attributes: Record<string, unknown>; extra: string; version: string;
 }
 
 test('OTLP preserves typed root/child attributes, exact timestamps and stable replay IDs',
@@ -43,13 +43,14 @@ test('OTLP preserves typed root/child attributes, exact timestamps and stable re
     await testInfo.attach('seeded-trace', { contentType: 'application/json',
       body: JSON.stringify({ ...seeded, organizationId: actor.organizationId,
         startTimeUnixNano: String(start), endTimeUnixNano: cfg.endTimeUnixNano }) });
-    const read = () => probe.ch<ShapeRow>(`
-      SELECT id, parent_span_id, name, observation_type, org_id, project_id,
+    const read = async () => (await probe.tdb<ShapeRow>(`
+      SELECT id, ifNull(parent_span_id, '') AS parent_span_id, name, observation_type, org_id, project_id,
         toUnixTimestamp64Micro(start_time) AS start_us,
         toUnixTimestamp64Micro(end_time) AS end_us,
-        attrs_string, attrs_number, attrs_bool, toString(attributes_extra) AS extra,
+        attributes, attributes_extra AS extra,
         toString(_version) AS version
-      FROM spans FINAL WHERE trace_id = {t:String} ORDER BY id`, { t: seeded.traceId });
+      FROM spans FINAL WHERE trace_id = {t:String} ORDER BY id`, { t: seeded.traceId }))
+      .map(({ attributes, ...row }) => ({ ...row, ...spanAttributes(attributes) }));
     await expect.poll(async () => (await read()).map(row => row.id), POLL.SPAN_VISIBLE)
       .toEqual(['abcdef0000000001', 'abcdef0000000002']);
     const rows = await read();
@@ -65,7 +66,7 @@ test('OTLP preserves typed root/child attributes, exact timestamps and stable re
       [actor.organizationId, String(start / 1000n), String(start / 1000n + 75_000n)],
     ]);
     expect(rows.map(row => [row.attrs_string['fixture.string'], row.attrs_number['fixture.number'],
-      row.attrs_bool['fixture.bool']])).toEqual([['001', 0, 0], ['002', 2.5, 1]]);
+      row.attrs_bool['fixture.bool']])).toEqual([['001', 0, false], ['002', 2.5, true]]);
     expect(rows.map(row => JSON.parse(row.extra)['fixture.array'])).toEqual([
       ['001', 0, false, { nested: ['x', 1, true] }, [], {}], [true, 2, 'child'],
     ]);
@@ -114,8 +115,8 @@ test('OTLP groups two traces by session/user and keeps different sessions and pr
       project_id: string; org_id: string; trace_session_id: string | null; end_user_id: string | null;
       session: string; user: string; latency_ms: number;
     }
-    const read = () => probe.ch<GroupRow>(`
-      SELECT trace_id, id, name, parent_span_id, observation_type, project_id, org_id, latency_ms,
+    const read = () => probe.tdb<GroupRow>(`
+      SELECT trace_id, id, name, ifNull(parent_span_id, '') AS parent_span_id, observation_type, project_id, org_id, latency_ms,
         trace_session_id, end_user_id, attrs_string['session.id'] AS session, attrs_string['user.id'] AS user
       FROM spans FINAL WHERE trace_id IN ({a:String}, {b:String}, {c:String}, {d:String})`,
     { a: seeded[0].traceId, b: seeded[1].traceId, c: seeded[2].traceId, d: seeded[3].traceId });

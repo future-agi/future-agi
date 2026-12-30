@@ -355,6 +355,16 @@ describe("reading the answer", () => {
     ).toBe("The rows could not be saved. No rows were added.");
   });
 
+  it.each([
+    "TrajectDB refused the statement (status=400, code=62)",
+    "Code: 62. DB::Exception: syntax error near 'FROM'",
+    "ClickHouse connection failed",
+  ])("a refusal never shows the store's own error: %s", (detail) => {
+    expect(copyErrorOf(appError(400, { status: false, detail })).message).toBe(
+      "The rows could not be added. Check your choices and try again.",
+    );
+  });
+
   it("a 422 keeps every failed row, from either error shape", () => {
     for (const error of [
       appError(422, allFailed),

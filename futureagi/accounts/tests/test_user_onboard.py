@@ -115,11 +115,10 @@ class TestCreateDemoTracesAndSpans:
 
     @pytest.mark.django_db(transaction=True)
     def test_publication_retry_reuses_saved_data(
-        self, user_with_workspace, django_capture_on_commit_callbacks, monkeypatch
+        self, user_with_workspace, django_capture_on_commit_callbacks
     ):
         from tfc.temporal.background_tasks.activities import publish_demo_trace_activity
 
-        monkeypatch.setenv("CH25_TRACE_DUAL_WRITE", "true")
         with patch("tfc.temporal.drop_in.start_activity") as start:
             with django_capture_on_commit_callbacks(execute=True):
                 assert (
@@ -131,10 +130,10 @@ class TestCreateDemoTracesAndSpans:
         assert start.call_count == 2
         trace_ids = [call.kwargs["args"][0] for call in start.call_args_list]
         with patch(
-            "accounts.user_onboard._write_demo_trace_to_clickhouse",
-            side_effect=[RuntimeError("CH unavailable"), None, None],
+            "accounts.user_onboard._write_demo_trace",
+            side_effect=[RuntimeError("store unavailable"), None, None],
         ) as publish:
-            with pytest.raises(RuntimeError, match="CH unavailable"):
+            with pytest.raises(RuntimeError, match="store unavailable"):
                 publish_demo_trace_activity(trace_ids[0])
             publish_demo_trace_activity(trace_ids[0])
             publish_demo_trace_activity(trace_ids[1])
@@ -148,14 +147,10 @@ class TestCreateDemoTracesAndSpans:
         assert ObservationSpan.objects.filter(project__in=projects).count() == 70
 
     @pytest.mark.django_db(transaction=True)
-    def test_publication_with_missing_session_finishes_once(
-        self, user_with_workspace, monkeypatch
-    ):
+    def test_publication_with_missing_session_finishes_once(self, user_with_workspace):
         from accounts.models.demo_seed import DemoTracePublication
         from tfc.temporal.background_tasks.activities import publish_demo_trace_activity
-        from tracer.services.clickhouse.v2.adapter import CH_INSERT_COLUMNS
 
-        monkeypatch.setenv("CH25_TRACE_DUAL_WRITE", "true")
         with patch("tfc.temporal.drop_in.start_activity"):
             assert (
                 create_demo_traces_and_spans(
@@ -169,15 +164,17 @@ class TestCreateDemoTracesAndSpans:
         )
         missing_id = uuid.uuid4()
         Trace.objects.filter(pk=trace.pk).update(session_id=missing_id)
+        writes = []
         with (
-            patch("clickhouse_connect.get_client") as connect,
+            patch(
+                "tracer.services.trajectdb.client.TrajectDbClient.insert_rows",
+                lambda _client, table, rows, **_kwargs: writes.append(
+                    (table, list(rows))
+                )
+                or 0,
+            ),
             patch("accounts.user_onboard.logger") as log,
         ):
-            client = connect.return_value.__enter__.return_value
-            client.query.return_value.named_results.return_value = [
-                {"name": col, "type": "String"}
-                for col in [*CH_INSERT_COLUMNS, "trace_name"]
-            ]
             publish_demo_trace_activity(str(trace.pk))
             publish_demo_trace_activity(str(trace.pk))
 
@@ -187,14 +184,11 @@ class TestCreateDemoTracesAndSpans:
             session_id=str(missing_id),
         )
         assert DemoTracePublication.objects.get(trace=trace).completed_at is not None
-        writes = client.insert.call_args_list
-        assert [call.args[0] for call in writes] == ["traces", "spans"]
-        assert len(writes[1].args[1]) == 35
-        for call, column in zip(
-            writes, ("session_id", "trace_session_id"), strict=True
-        ):
-            index = call.kwargs["column_names"].index(column)
-            assert all(str(row[index]) == str(missing_id) for row in call.args[1])
+        # No session row is made up for the id the trace still names.
+        assert [table for table, _ in writes] == ["curated_traces", "spans"]
+        assert len(writes[1][1]) == 35
+        for _, rows in writes:
+            assert all(row["trace_session_id"] == str(missing_id) for row in rows)
 
     def test_creates_demo_projects_with_existing_workspace(self, user_with_workspace):
         """Demo projects are created with the existing default workspace."""

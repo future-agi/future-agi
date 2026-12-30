@@ -11,7 +11,7 @@ x-production-backend-env: &production-backend-env
   ENV_TYPE: production
   BASE_URL: &production-base-url "${BASE_URL:?set BASE_URL to the public HTTPS address of the API, e.g. https://api.example.com}"
   NO_STARTUP_DB_MUTATIONS: "true"
-  FI_SKIP_CH25_MIGRATION: "1"
+  FI_SKIP_TRAJECTDB_MIGRATION: "1"
   SECRET_KEY: ${SECRET_KEY:?must be set for production}
   ID_TOKEN_SECRET: ${ID_TOKEN_SECRET:-}
   FI_REQUIRE_ID_TOKEN_SECRET: ${FI_REQUIRE_ID_TOKEN_SECRET:-false}
@@ -20,11 +20,22 @@ x-production-backend-env: &production-backend-env
   AGENTCC_INTERNAL_API_KEY: ${AGENTCC_INTERNAL_API_KEY:?must be set for production}
   PG_PASSWORD: ${PG_PASSWORD:?must be set for production}
   MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?must be set for production}
-  PROPERTY_CATALOG_CH_PASSWORD: ${PROPERTY_CATALOG_API_PASSWORD:?must be set for production}
+  # TrajectDB serves TLS in production (the trajectdb service below).
+  TRAJECTDB_URL: https://trajectdb:4318
+  TRAJECTDB_CA_CERT: /run/trajectdb/ca.crt
+  TRAJECTDB_API_KEY: ${TRAJECTDB_API_KEY:?must be set for production}
+  TRAJECTDB_OIDC_HS256_SECRET: ${TRAJECTDB_OIDC_HS256_SECRET:?must be set for production}
   OSS_RETURN_PASSWORD_RESET_LINK: ${OSS_RETURN_PASSWORD_RESET_LINK:-false}
   # The gateway's Call log and its export. Empty keeps them on.
   AGENTCC_MCP_TOOL_CALL_EXPLORER_ENABLED: ${AGENTCC_MCP_TOOL_CALL_EXPLORER_ENABLED:-}
   AGENTCC_MCP_TOOL_CALL_DOWNLOAD_ENABLED: ${AGENTCC_MCP_TOOL_CALL_DOWNLOAD_ENABLED:-}
+
+# Every TrajectDB client checks the server's certificate against this CA.
+# TRAJECTDB_TLS_DIR holds ca.crt, tls.crt and tls.key; deploy/setup.sh makes
+# them for the name `trajectdb`. Files are mounted one by one: the directory
+# stays closed to other users of the host while each container can read its own.
+x-trajectdb-ca: &trajectdb-ca
+  - ${TRAJECTDB_TLS_DIR:?set to the absolute path of the directory with TrajectDB's ca.crt, tls.crt and tls.key}/ca.crt:/run/trajectdb/ca.crt:ro
 
 services:
   # Production uses the reviewed published image, never a source build or :local.
@@ -35,62 +46,107 @@ services:
       ID_TOKEN_SECRET: ${ID_TOKEN_SECRET:-}
       FI_API_SECRET_PEPPER: ${FI_API_SECRET_PEPPER:-}
       FI_API_SECRET_PEPPERS_RETIRED: ${FI_API_SECRET_PEPPERS_RETIRED:-}
-
-  # Hosted schema/mirror changes require an explicit, separately qualified
-  # deployment. Never inherit the local fresh-install --apply commands.
-  property-catalog-clickhouse-bootstrap:
-    command: ["--check"]
-    environment:
-      CLICKHOUSE_USER: observed_catalog_reader
-      CLICKHOUSE_PASSWORD: ${PROPERTY_CATALOG_API_PASSWORD:?must be set for production}
-      PROPERTY_CATALOG_API_PASSWORD: ${PROPERTY_CATALOG_API_PASSWORD:?must be set for production}
-      PROPERTY_CATALOG_CONSUMER_PASSWORD: ${PROPERTY_CATALOG_CONSUMER_PASSWORD:?must be set for production}
+      <<: &production-collector-trajectdb
+        FI_TRAJECTDB_URL: https://trajectdb:4318
+        FI_TRAJECTDB_CA_CERT_FILE: /run/trajectdb/ca.crt
+        FI_TRAJECTDB_API_KEY: ${TRAJECTDB_API_KEY:?must be set for production}
+        FI_TRAJECTDB_ALLOW_INSECURE_HTTP: "false"
+    volumes: *trajectdb-ca
 
   fi-property-catalog-consumer:
     image: futureagi/fi-collector:${FI_COLLECTOR_VERSION:?set the reviewed collector release for production}
     build: !reset null
     environment:
-      FI_OBSERVED_CATALOG_CH_PASSWORD: ${PROPERTY_CATALOG_CONSUMER_PASSWORD:?must be set for production}
+      <<: *production-collector-trajectdb
+    volumes: *trajectdb-ca
 
+  # TLS and keys instead of the base file's --allow-insecure-bind: without
+  # that flag the server starts only when it has both.
+  trajectdb:
+    command:
+      - serve
+      - --data
+      - /data
+      - --bind
+      - 0.0.0.0:4318
+      - --tls-cert
+      - /run/trajectdb/tls.crt
+      - --tls-key
+      - /run/trajectdb/tls.key
+      - --max-query-memory-mb
+      - "4096"
+    environment:
+      TRAJECTDB_API_KEYS: "admin:${TRAJECTDB_ADMIN_API_KEY:-${TRAJECTDB_API_KEY:?must be set for production}}${TRAJECTDB_ADMIN_API_KEY:+,app:${TRAJECTDB_API_KEY:-}}${TRAJECTDB_READER_API_KEY:+,reader:${TRAJECTDB_READER_API_KEY:-}}"
+      TRAJECTDB_OIDC_HS256_SECRET: ${TRAJECTDB_OIDC_HS256_SECRET:?must be set for production}
+    volumes:
+      - ${TRAJECTDB_TLS_DIR:?set to the absolute path of the directory with TrajectDB's ca.crt, tls.crt and tls.key}/tls.crt:/run/trajectdb/tls.crt:ro
+      - ${TRAJECTDB_TLS_DIR:?set to the absolute path of the directory with TrajectDB's ca.crt, tls.crt and tls.key}/tls.key:/run/trajectdb/tls.key:ro
+    healthcheck:
+      # The health listener inside the container speaks plain HTTP.
+      test: ["CMD", "trajectdb", "healthcheck", "--url", "http://127.0.0.1:8081/readyz"]
+    restart: always
+
+  trajectdb-pg-mirror:
+    environment:
+      TRAJECTDB_PG_PASSWORD: ${PG_PASSWORD:?must be set for production}
+      TRAJECTDB_PG_TARGET_URL: https://trajectdb:4318
+      TRAJECTDB_PG_TARGET_CA_CERT: /run/trajectdb/ca.crt
+      TRAJECTDB_API_KEY: ${TRAJECTDB_ADMIN_API_KEY:-${TRAJECTDB_API_KEY:?must be set for production}}
+    volumes: *trajectdb-ca
+    restart: always
+
+  # Hosted schema changes require an explicit, separately qualified
+  # deployment. Never inherit the local fresh-install commands: the jobs below
+  # only check.
   postgres-schema-bootstrap:
     image: futureagi/future-agi:${FUTURE_AGI_VERSION:?must be set for production}
     environment:
       <<: *production-backend-env
+    volumes: *trajectdb-ca
     entrypoint: ["python"]
     command: ["manage.py", "migrate", "--check", "--noinput"]
 
-  clickhouse-native-bootstrap:
+  # Read-only: compares this release's schema files with the receipts in
+  # TrajectDB, and fails naming the files that are missing or changed.
+  # deploy/README.md step 2 applies them.
+  trajectdb-bootstrap:
     image: futureagi/future-agi:${FUTURE_AGI_VERSION:?must be set for production}
     environment:
       <<: *production-backend-env
-    command: ["--phase", "native"]
+      # The schema applier reads the CA from here, next to the system's CAs.
+      SSL_CERT_FILE: /run/trajectdb/ca.crt
+    volumes: *trajectdb-ca
+    entrypoint: ["python", "-c"]
+    command:
+      - |
+        import os, sys
+        from tracer.services.trajectdb.apply_schema import (
+            SchemaApplier, TrajectDBError, TrajectDBHTTP, applied_files,
+        )
 
-  peerdb-init:
-    image: futureagi/future-agi:${FUTURE_AGI_VERSION:?must be set for production}
-    environment:
-      <<: *production-backend-env
-      SRC_PG_PASSWORD: ${PG_PASSWORD:?must be set for production}
-    command: ["--wait-for-mirrors", "--timeout", "900"]
-
-  peerdb-temporal-init:
-    image: futureagi/future-agi:${FUTURE_AGI_VERSION:?must be set for production}
-    environment:
-      <<: *production-backend-env
-    command: []
-
-  clickhouse-cdc-bootstrap:
-    image: futureagi/future-agi:${FUTURE_AGI_VERSION:?must be set for production}
-    environment:
-      <<: *production-backend-env
-    command: ["--phase", "cdc", "--wait-for-mirrors", "--timeout", "900"]
+        key = os.environ.get("TRAJECTDB_ADMIN_API_KEY") or os.environ["TRAJECTDB_API_KEY"]
+        client = TrajectDBHTTP(os.environ["TRAJECTDB_URL"], api_key=key, timeout=30)
+        try:
+            have = applied_files(client)
+        except TrajectDBError as exc:
+            sys.exit(f"TrajectDB schema check failed: {exc}")
+        stale = [
+            f.path.name for f in SchemaApplier(client).files()
+            if have.get(f.path.name) != (f.digest, f.algorithm)
+        ]
+        if stale:
+            sys.exit("TrajectDB schema is not at this release: " + ", ".join(stale))
+        print("TrajectDB schema is at this release")
 
   # Read-only: with METRICS_ENABLED on, logs what is missing until
-  # deploy/README.md step 6 ran. Advisory, so it never blocks the backend.
+  # deploy/README.md step 3 ran. Advisory, so it never blocks the backend.
   metrics-schema-bootstrap:
     image: futureagi/future-agi:${FUTURE_AGI_VERSION:?must be set for production}
     env_file: !reset []
     environment:
       <<: *production-backend-env
+      SSL_CERT_FILE: /run/trajectdb/ca.crt
+    volumes: *trajectdb-ca
     command: ["--check", "--advisory"]
 
   # Check-only, like the jobs above: reports OrgApiKey seal status. The
@@ -103,6 +159,7 @@ services:
     environment:
       <<: *production-backend-env
       STARTUP_DB_MUTATION_MODE: disabled
+    volumes: *trajectdb-ca
     entrypoint: ["python", "manage.py", "seal_org_api_keys"]
     command: ["--status"]
 
@@ -119,6 +176,7 @@ services:
       <<: *production-backend-env
       AGENTCC_ADMIN_TOKEN: !reset null
       FRONTEND_URL: ${FRONTEND_URL:?must be set for production}
+    volumes: *trajectdb-ca
     restart: always
 
   worker:
@@ -128,6 +186,7 @@ services:
       environment:
         <<: *production-backend-env
         AGENTCC_ADMIN_TOKEN: ${AGENTCC_ADMIN_TOKEN:?must be set for production}
+      volumes: *trajectdb-ca
       restart: always
 
   worker-default:

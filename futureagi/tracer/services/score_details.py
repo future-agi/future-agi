@@ -9,7 +9,7 @@ Reads for one request, whatever the volume: the rows of the window and of the
 period before (each at most ``SCORE_ANALYTICS_MAX_ROWS``), the scores of the
 same traces and spans under other names (none where the project has more than
 ``MAX_SCORES_TO_PAIR`` in the window), the names of the people, the latest
-comments and how many there are, and two bounded ClickHouse reads by id: the
+comments and how many there are, and two bounded TrajectDB reads by id: the
 titles of the traces that are listed, and when the first scored one began.
 """
 
@@ -39,7 +39,7 @@ from accounts.models.user import User
 from model_hub.models.choices import AnnotationTypeChoices, ScoreSource
 from model_hub.models.score import Score
 from tracer.services import score_analytics as base
-from tracer.services.clickhouse.read_budget import ReadDeadline
+from tracer.services.read_deadlines import ReadDeadline
 from tracer.services.postgres_read_policy import application_postgres_reads
 from tracer.services.score_stats import (
     is_ahead,
@@ -1170,7 +1170,7 @@ def add_titles(project: Any, refs: Sequence[dict[str, Any]]) -> None:
     )
     if not trace_ids and not session_ids:
         return
-    from tracer.services.clickhouse.v2 import get_reader
+    from tracer.services.trajectdb.span_reader import get_reader
 
     try:
         with get_reader() as reader:
@@ -1218,7 +1218,7 @@ def first_item_at(
             trace_ids.add(answer.trace_id)
     if not 0 < len(trace_ids) + len(session_ids) <= MAX_ITEMS_TO_DATE:
         return None
-    from tracer.services.clickhouse.v2 import get_reader
+    from tracer.services.trajectdb.span_reader import get_reader
 
     try:
         with get_reader() as reader:
@@ -1246,7 +1246,7 @@ def lists_begin_at(project: Any, answers: Sequence[Answer]) -> datetime | None:
     began = first_item_at(project, answers, ITEMS_FROM_WITHIN_MS)
     if began is not None:
         return began
-    from tracer.services.clickhouse.v2 import get_reader
+    from tracer.services.trajectdb.span_reader import get_reader
 
     try:
         with get_reader() as reader:

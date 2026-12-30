@@ -6,9 +6,9 @@ unshipped ``agentcc.services.settled_entries`` every 5 minutes). Optional
 modules are fine when the import is guarded by ``except ImportError`` and the
 activity skips; an unguarded import of a missing module is not.
 
-These tests walk every ``ScheduleConfig`` (including the env-gated outbox CDC
-schedules), resolve its activity in the decorator registry, and check that each
-unguarded import inside the activity body resolves in this build.
+These tests walk every ``ScheduleConfig``, resolve its activity in the decorator
+registry, and check that each unguarded import inside the activity body resolves
+in this build.
 """
 
 import ast
@@ -21,7 +21,6 @@ import pytest
 from tfc.temporal.common import registry
 from tfc.temporal.drop_in.decorator import _ACTIVITY_REGISTRY
 from tfc.temporal.schedules import ALL_SCHEDULES
-from tfc.temporal.schedules.outbox_cdc import outbox_cdc_schedules
 
 _IMPORT_ERROR_NAMES = {
     "ImportError",
@@ -97,8 +96,6 @@ def unresolvable_unguarded_imports(func) -> list[str]:
 
 def _every_schedule():
     by_id = {config.schedule_id: config for config in ALL_SCHEDULES}
-    for config in outbox_cdc_schedules():
-        by_id.setdefault(config.schedule_id, config)
     return list(by_id.values())
 
 

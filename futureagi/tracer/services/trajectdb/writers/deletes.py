@@ -12,6 +12,11 @@ another project stored under that id. Trace ids are chosen by the sender. It is
 used only for an id that no other project holds; a shared one is deleted with a
 statement that names the project. TrajectDB 1.14.2 cannot delete ``scores`` of
 one project only, so those of a shared id stay.
+
+What the spans of a trace named of a simulation call
+(``simulation_recording_provenance``) goes with the whole trace only
+(``delete_traces``). ``clear_traces`` and ``delete_spans`` keep it: the trace
+stays, or is written again, perhaps without the name.
 """
 
 from __future__ import annotations
@@ -416,6 +421,14 @@ def delete_traces(
         _delete_trace_spans(client, project, sorted(held & live))
         if live_span_counts(project, sorted(live), client=client):
             raise SpansStillLive("spans of deleted traces are still live")
+        # Last, so a recording is never served from a span still there. Every
+        # trace asked for, so a repeated call finishes this too.
+        client.command(
+            "DELETE FROM simulation_recording_provenance"
+            " WHERE project_id = {project_id:String}"
+            " AND trace_id IN {trace_ids:Array(String)}",
+            {"project_id": project, "trace_ids": list(chunk)},
+        )
     return removed
 
 

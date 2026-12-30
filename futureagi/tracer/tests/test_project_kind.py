@@ -67,7 +67,7 @@ def _no_clickhouse():
             side_effect=refused,
         ),
         patch(
-            "tracer.services.clickhouse.v2.query_service.V2AnalyticsQueryService",
+            "tracer.services.trajectdb.query_service.TrajectDbQueryService",
             side_effect=refused,
         ),
     )
@@ -169,8 +169,8 @@ def test_voice_projects_alone_need_no_query(organization, workspace):
     assert len(queries) == 0
 
 
-def test_never_counts_a_population_or_reads_clickhouse(organization, workspace):
-    project = _project(organization, workspace, "No ClickHouse")
+def test_never_counts_a_population_or_reads_the_trace_store(organization, workspace):
+    project = _project(organization, workspace, "No trace store")
     count_population, analytics = _no_clickhouse()
 
     with count_population as counted, analytics as opened:

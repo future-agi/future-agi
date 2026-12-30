@@ -73,7 +73,6 @@ log.addHandler(_ch)
 
 for _noisy in (
     "structlog",
-    "clickhouse_driver",
     "urllib3",
     "httpcore",
     "httpx",

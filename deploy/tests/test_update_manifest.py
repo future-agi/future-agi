@@ -446,7 +446,7 @@ class ValidManifestTests(ManifestCase):
 
     def test_nested_deployment_paths_are_accepted(self):
         def change(m):
-            m["deployment"]["files"] = {"deploy/clickhouse/users.d/zz-default-password.xml": "d" * 64,
+            m["deployment"]["files"] = {"deploy/seccomp/fa-code-executor.json": "d" * 64,
                                         ".env.example": "e" * 64}
         self.assertAccepted(self.mutated(change))
 
@@ -1729,7 +1729,7 @@ VALIDATOR_ACCEPTED_VARIANTS = (
     ("helm chart on a port", _set("helm", "chart", "oci://ghcr.io:443/charts/futureagi")),
     ("rollback unsupported", _set("migration", "rollback", "unsupported")),
     ("requires_bootstrap false", _set("migration", "requires_bootstrap", False)),
-    ("nested deployment path", _set("deployment", "files", {"deploy/clickhouse/users.d/x.xml": "d" * 64})),
+    ("nested deployment path", _set("deployment", "files", {"deploy/seccomp/x.json": "d" * 64})),
     ("longest bundle", _set("signature", "bundle", "a" * 201)),
     ("beta channel release", _retag("v1.53.0", "beta")),
     ("serving_gpu on a mirror", _set("components", "serving_gpu", "image",
@@ -1898,7 +1898,7 @@ class SchemaStructureTests(unittest.TestCase):
     def test_deployment_file_name_pattern_agrees_with_the_validator(self):
         files = self.schema["properties"]["deployment"]["properties"]["files"]
         candidates = UNNORMALIZED_PATHS + DOTTED_PATHS + (
-            "docker-compose.yml", "deploy/clickhouse/users.d/zz-default-password.xml", "a/ /b", "my file.yml",
+            "docker-compose.yml", "deploy/seccomp/fa-code-executor.json", "a/ /b", "my file.yml",
             "", " ", " a", "a ", "\ta", "a\t", "a/ ", ".", "..", "./a", "../a", "a/..", "a/../b", "/etc/passwd",
             "a\\b", "\\a", "deploy\\x.yml")
         self.assertPatternAgrees(files["propertyNames"]["pattern"], candidates,
@@ -2383,10 +2383,11 @@ class DirectoryHashSkipsEditorAndOsLitterTests(unittest.TestCase):
         self.assertEqual(hash_path(host.parent, "catalog"), expected.hexdigest())
 
     def test_this_repositorys_listed_directories_do_not_drift_over_litter(self):
-        # The report's repro: a copy of futureagi/scripts/property_catalog_oss with 'bootstrap_clickhouse.sh~'
-        # or Thumbs.db in it read as drift. Every directory the real deployment-file list names is checked.
+        # The report's repro: a copy of a listed directory with an editor's 'name~' or Thumbs.db in it read
+        # as drift. Every directory the real deployment-file list names is checked. The list names only files
+        # today, so one tracked directory of the kind it may name again stands in for them.
         directories = [entry for entry in read_deployment_file_list(ROOT) if (ROOT / entry).is_dir()]
-        self.assertIn("futureagi/scripts/property_catalog_oss", directories)
+        directories = directories or ["deploy/seccomp"]
         for entry in directories:
             with self.subTest(entry=entry):
                 copy_root = self.base / "repo-copy" / entry.replace("/", "_")
@@ -2713,7 +2714,10 @@ class GeneratorRefusesTrackedFilesItsDigestSkipsTests(unittest.TestCase):
             self.skipTest("not a git checkout")
         entries = read_deployment_file_list(ROOT)
         directories = [entry for entry in entries if (ROOT / entry).is_dir()]
-        self.assertIn("futureagi/scripts/property_catalog_oss", directories)
+        if not directories:
+            # Without one, `git ls-files` below would list the whole repository and prove nothing.
+            self.assertEqual(left_out_of_digests(ROOT, entries, list(entries)), [])
+            return
         listed = run_git(ROOT, "--literal-pathspecs", "ls-files", "-z", "--", *directories).stdout.split("\0")
         files = [path for path in listed if path]
         for directory in directories:

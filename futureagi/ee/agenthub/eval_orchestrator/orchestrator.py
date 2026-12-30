@@ -1098,7 +1098,7 @@ class EvalOrchestrator:
         """
         Resolve actual input values and column names for the current eval target,
         keyed by the eval template's required_keys so they match what is stored
-        in ClickHouse by data_formatter.
+        in TrajectDB by data_formatter.
 
         Returns (inputs, input_cols) suitable for EmbeddingManager.retrieve_avg_rag_based_examples().
         """

@@ -165,7 +165,7 @@ step 0 produced before you ask.
 
 - More than one user goal is plausible for the change.
 - The behaviour may not be reachable on the OSS image or this stack profile — EE-only, `serving`,
-  `code-executor`, the simulation runner, or a CDC table whose mirror is known-drifted.
+  `code-executor`, the simulation runner, or a Postgres table `trajectdb-pg-mirror` does not copy.
 - Which backend state proves the goal is not derivable from the design doc or the serializer.
 - A locator would need a **new** `data-testid` — that is, after grepping product code for the hooks
   that already exist (`grep -rn 'data-[a-z-]*=' frontend/src/sections frontend/src/components`;
@@ -226,7 +226,7 @@ A flow is done when the spec attaches its seeded ids with `testInfo.attach`, so 
 readable from the report alone, and all four of these have happened, in order.
 
 1. **Iterate in attach mode** against a stack you already have:
-   `E2E_APP_URL=… E2E_API_URL=… E2E_COLLECTOR_URL=… E2E_CH_URL=… E2E_PG_URL=… bin/e2e test
+   `E2E_APP_URL=… E2E_API_URL=… E2E_COLLECTOR_URL=… E2E_TRAJECTDB_URL=… E2E_TRAJECTDB_API_KEY=… E2E_PG_URL=… bin/e2e test
 flows/<area>/<name>.spec.ts`. Attach mode is for iteration, not for verdicts.
 
 2. **Managed run.** If this branch changes product code the flow depends on, build it into the
@@ -268,7 +268,7 @@ run or its fallibility proof is a draft; naming that is what stops a reviewer re
 ## Quick reference
 
 Signatures, the pinned app facts (endpoints, page sizes, wire bodies, grid and filter selectors, the
-in-container gateway address), the mock-LLM contract and the ClickHouse/Postgres binding traps are in
+in-container gateway address), the mock-LLM contract and the TrajectDB/Postgres traps are in
 [references/harness-cheatsheet.md](references/harness-cheatsheet.md) — read it while writing the
 spec.
 
@@ -278,7 +278,7 @@ spec.
 | `test`, `expect` | `../../lib/fixtures`     | browserless tests, and existing browser flows that start signed in and the change does not touch      |
 | `test as base`   | `@playwright/test`       | only a flow that drives login or signup itself                                                        |
 | `actor` fixture  | `../../lib/fixtures`     | worker-scoped org, keys, authed `ApiClient`                                                           |
-| `probe` fixture  | `../../lib/fixtures`     | `ch` / `pg` / `apiList` reads                                                                         |
+| `probe` fixture  | `../../lib/fixtures`     | `tdb` / `pg` / `apiList` reads                                                                        |
 | `sendTrace`      | `../../lib/otlp`         | seeding observe data through the collector                                                            |
 | `POLL`           | `../../lib/state-probe`  | the shared wait budgets below                                                                         |
 | `E2E`            | `../../lib/env`          | endpoints — never hardcode a port                                                                     |
@@ -290,7 +290,7 @@ Pick a budget by what you are waiting on, never by which flow you are writing:
 | ------------------------------------ | ---------------------------------------------------------------------------------------------- |
 | `POLL.SPAN_VISIBLE` (15 s)           | anything fi-collector writes — `spans`, curated `traces`                                       |
 | `POLL.EVAL_RESULT` (90 s)            | a Temporal eval task reaching a terminal status                                                |
-| `POLL.CDC_VISIBLE` (180 s)           | any CDC-fed table: `tracer_eval_logger`, `model_hub_score`, datasets, prompts, simulate, usage |
+| `POLL.MIRROR_VISIBLE` (60 s)         | any mirrored `pg_<table>`: eval results, scores, datasets, prompts, simulate, usage            |
 | `POLL.ASYNC_JOB` (60 s)              | other Temporal work                                                                            |
 | `UI_READY` (60 s, per-spec constant) | every browser `expect`, `toHaveURL`, `waitForResponse`                                         |
 
@@ -311,7 +311,7 @@ Pick a budget by what you are waiting on, never by which flow you are writing:
 | "I'll add the `data-testid` in this PR."                                                                               | Grep first — the hook you need usually exists. If it genuinely does not, the README still wants the attribute as its own small product PR, and your local managed run uses the released frontend until you `bin/e2e build frontend`. CI does build the frontend from source, so a same-PR attribute is exercised there. |
 | "There's no `aria-pressed`, so I'll assert the computed style — I check the unselected one too, so it can still fail." | That answers a different objection. A locator bound to a CSS value breaks on any restyle and cannot be verified without the stack. It is the `data-testid` case; treat it as one.                                                                                                                                       |
 | "One retry won't hurt."                                                                                                | `retries: 0` is deliberate. A flow that passes on attempt two is reporting a real product behaviour; a retry throws that signal away. Quarantine with owner, ticket and expiry instead.                                                                                                                                 |
-| "I'll read the spans table without `FINAL`."                                                                           | `spans`, `traces` and every CDC-fed table are ReplacingMergeTree. An unmerged read hands you the stale version of a row that moved through a lifecycle.                                                                                                                                                                 |
+| "The query runs, so the column names are right."                                                                       | TrajectDB answers an unknown column with NULL, not with an error. Check every name against `futureagi/tracer/services/trajectdb/schema`.                                                                                                                                                                                 |
 | "This wait is a UI refresh, not an eventually-consistent store, so the default budget is right."                       | The 10 s expect default is not a first-paint budget. A UI step that takes 10 s alone takes a minute beside other workers. Use the spec's `UI_READY`.                                                                                                                                                                    |
 | "I'll commit `FLOWS.md` so reviewers see the flow."                                                                    | It is gitignored and generated; CI renders it into the job summary. Commit the spec only.                                                                                                                                                                                                                               |
 | "`login.spec.ts` bypasses the fixtures, so I can assemble the actors I need by hand."                                  | That file is a documented single-actor exception because it drives the login UI. Multiple identities is a harness gap: propose the `lib/` extension, do not build it inside a flow.                                                                                                                                     |
@@ -329,9 +329,9 @@ predict — it is the full symptom → cause → fix list. The eight that bite f
 - `area` in the annotation does not equal the `flows/<area>/` directory — nothing validates it; it
   silently opens a new section in `FLOWS.md`.
 - Forgetting `yarn catalog` after touching a title, tag or annotation — CI fails before boot.
-- `spans.trace_id` bound as anything but `{t:String}`, or curated `traces` looked up by a
-  `trace_id` column that does not exist (it is keyed by `id`, bound `{t:UUID}`).
-- ClickHouse `count()` compared as a number — it comes back a string; wrap it in `Number(...)`.
+- `spans.trace_id` bound as anything but `{t:String}`, or a Postgres table read under its own name
+  instead of `pg_<table>`.
+- TrajectDB `count()` compared as a number — it comes back a string; wrap it in `Number(...)`.
 - `probe.apiList` used on an endpoint that does not return `{ result: { table } }` — it hard-codes
   that envelope.
 - In-container callers given a host URL — the eval judge runs in the worker container and must
@@ -345,6 +345,6 @@ predict — it is the full symptom → cause → fix list. The eight that bite f
 - Extending `e2e/lib/` from inside a spec. A new fixture, probe or seeder is its own piece of work,
   planned with the user.
 - Flows for services this stack profile does not start — `serving`, `code-executor`, the simulation
-  runner — or assertions on surfaces whose CDC mirror is known-drifted.
+  runner — or TrajectDB assertions on Postgres tables the mirror does not copy.
 - Committing. Prepare the spec and the evidence; the user decides when
   it lands.

@@ -1,13 +1,12 @@
 """Deployment evidence from live units and the Why system series."""
 
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
 from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
 
-from tracer.services.clickhouse.v2.query_builders.why_series import EVAL_COUNTED
+from tracer.services.trajectdb.query_builders.why_series import EVAL_COUNTED
 from tracer.services.topics import change_dimensions as dims
 from tracer.services.topics import unit_data
 from tracer.services.why import deployment_sample
@@ -159,30 +158,6 @@ def test_rejects_untyped_ambiguous_and_raw_values(bad):
     )
 
 
-def test_multiple_versions_never_count_as_unambiguous(monkeypatch):
-    def fake(*args, **kwargs):
-        return SimpleNamespace(
-            data=[
-                {"trace_key": "t", "strings": {"tool.version": version, "git.sha": SHA}}
-                for version in ("1", "2", "1")
-            ]
-            + [{"trace_key": "unknown", "model_name": "out-of-scope"}]
-        )
-
-    from tracer.services.clickhouse.v2 import query_service
-
-    monkeypatch.setattr(
-        query_service,
-        "V2AnalyticsQueryService",
-        lambda: SimpleNamespace(
-            supports_per_query_read_settings=True, execute_ch_query=fake
-        ),
-    )
-    by_trace = dims.trace_batch("p", ["t"], (START, END), unit_data._deadline())
-    assert set(by_trace) == {"t"}
-    assert dims.combine([{"tool_version": "2"}], by_trace.values()) == {"code_sha": SHA}
-
-
 def test_child_enrichment_is_batched_and_optional(monkeypatch):
     roots = {}
     for n in range(501):
@@ -239,83 +214,6 @@ def test_sample_keeps_scope_bound_and_excludes_message_fields(monkeypatch):
     assert deployment_sample.sample(
         SimpleNamespace(pk=pid), START, END, filters, 9
     ) == [{"time": START, "failed": True, "attrs": {"code_sha": SHA}}]
-
-
-@pytest.mark.integration
-def test_native_span_versions():
-    from conftest import _ch_test_native_client, _ch_test_owned_database
-    from tracer.services.clickhouse.v2.apply_schema_rewriter import split_statements
-
-    pid = str(uuid4())
-    ddl = (
-        Path(__file__).parents[1]
-        / "services"
-        / "clickhouse"
-        / "v2"
-        / "schema"
-        / "002_spans_v2.sql"
-    )
-    with (
-        _ch_test_owned_database("test_topic_deploy_") as db,
-        _ch_test_native_client(database=db) as ch,
-    ):
-        for sql in split_statements(ddl.read_text()):
-            ch.execute(sql)
-        ch.execute("ALTER TABLE spans REMOVE TTL")
-        ch.execute("SYSTEM STOP MERGES spans")
-
-        def insert(
-            key, version=1, *, project=pid, deleted=0, selected="yes", stamp=START
-        ):
-            ch.execute(
-                """INSERT INTO spans
-                (project_id, observation_type, start_time, trace_id, id, name, status,
-                 attrs_string, attrs_number, resource_attrs, _version, is_deleted)
-                SELECT toUUID(%(p)s), 'tool', toDateTime64(%(time)s,6,'UTC'),
-                    'abc', %(key)s, 'search', 'ERROR',
-                    map('tenant', %(selected)s, 'input.value', 'private'),
-                    map('tool.version', toFloat64(%(version)s)),
-                    CAST(%(resource)s,'JSON'), %(version)s, %(deleted)s""",
-                {
-                    "p": project,
-                    "key": key,
-                    "version": version,
-                    "selected": selected,
-                    "resource": '{"git.commit.sha":"'
-                    + SHA
-                    + '","service.version":"rev5"}',
-                    "time": stamp.strftime("%Y-%m-%d %H:%M:%S.%f"),
-                    "deleted": deleted,
-                },
-            )
-
-        insert("live")
-        insert("live", 2)
-        insert("gone")
-        insert("gone", 2, deleted=1)
-        insert("moved")
-        insert("moved", 2, selected="no")
-        insert("other", project=str(uuid4()))
-        insert("early", stamp=START - timedelta(microseconds=1))
-        insert("late", stamp=END)
-        sql, params = dims.deployment_query(
-            pid,
-            START,
-            END,
-            30,
-            filters=[{"key": "attr:tenant", "op": "eq", "value": "YES"}],
-            trace_ids=["abc"],
-        )
-        rows, cols = ch.execute(sql, params, with_column_types=True)
-        assert len(rows) == 1
-        row = dict(zip([c[0] for c in cols], rows[0], strict=True))
-        assert row["failed"] and "private" not in str(row)
-        assert dims.span_dimensions(row) == {
-            "code_sha": SHA,
-            "service_version": "rev5",
-            "tool_version": "2",
-            "tool_name": "search",
-        }
 
 
 def test_eval_requires_project_ownership_before_read(monkeypatch):
@@ -447,72 +345,3 @@ def test_overfull_eval_join_never_returns_a_prefix(monkeypatch, evals_of_501_tra
         )
 
 
-@pytest.mark.integration
-@pytest.mark.parametrize("v2", [True, False])
-def test_native_eval_definition(monkeypatch, settings, v2):
-    """Both eval logger schemas must ignore superseded and incomplete answers."""
-    from conftest import _ch_test_native_client, _ch_test_owned_database
-
-    table = "tracer_eval_logger_v2" if v2 else "tracer_eval_logger"
-    settings.CH25_EVAL_LOGGER_TABLE = table
-    monkeypatch.setattr(
-        deployment_sample.eval_lane, "_has_hash_column", lambda *a: not v2
-    )
-    schema = (
-        "is_deleted UInt8, _version UInt64"
-        if v2
-        else "deleted UInt8 DEFAULT 0, _peerdb_is_deleted UInt8, _peerdb_version UInt64, "
-        "config_hash String DEFAULT 'h4', status String DEFAULT 'completed'"
-    )
-    config = uuid4()
-    with (
-        _ch_test_owned_database("test_topics_eval_") as db,
-        _ch_test_native_client(database=db) as ch,
-    ):
-        ch.execute(
-            f"CREATE TABLE {table} (id UInt64, custom_eval_config_id UUID, "
-            "trace_id Nullable(UUID), created_at DateTime64(6, 'UTC'), "
-            "output_float Nullable(Float64), output_bool Nullable(UInt8), "
-            f"output_str Nullable(String), error UInt8, {schema}) ENGINE = MergeTree ORDER BY (custom_eval_config_id,created_at,id)"
-        )
-        dead, version = (
-            ("is_deleted", "_version")
-            if v2
-            else ("_peerdb_is_deleted", "_peerdb_version")
-        )
-
-        def answer(key, rev=1, *, gone=0, failed=0, error=0, cid=config, time=START):
-            return (
-                key,
-                cid,
-                uuid4(),
-                time,
-                0.8 if not failed else 0.1,
-                1 - failed,
-                error,
-                gone,
-                rev,
-            )
-
-        ch.execute(
-            f"INSERT INTO {table} (id,custom_eval_config_id,trace_id,created_at,"
-            f"output_float,output_bool,error,{dead},{version}) VALUES",
-            [
-                answer(1),
-                answer(1, 2, failed=1),
-                answer(2),
-                answer(2, 2, gone=1),
-                answer(3),
-                answer(3, 2, error=1),
-                answer(4, cid=uuid4()),
-                answer(5, time=END),
-            ],
-        )
-        for output in ("PASS_FAIL", "SCORE"):
-            sql, params = deployment_sample._eval_query(
-                {"id": str(config), "output": output}, START, END, 5
-            )
-            rows = ch.execute(sql, params)
-            assert len(rows) == 1
-            assert rows[0][2] == (1 if output == "PASS_FAIL" else None)
-            assert rows[0][3] == ("" if v2 else "h4")

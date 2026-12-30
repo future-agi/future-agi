@@ -309,7 +309,7 @@ class TraceReferenceTests(unittest.TestCase):
                 driver.seed_reference_table(entry,100000)
                 driver.seed_trace_reference_family.assert_called_once_with(100000)
                 driver.app_python.assert_not_called()
-                for key, value in [('database','clickhouse'),('database','sqlite'),('app_label','unknown'),
+                for key, value in [('database','trajectdb'),('database','sqlite'),('app_label','unknown'),
                         ('model','Unknown'),('table','public.'+entry['table']),('table','tracer_eval_logger')]:
                     with self.subTest(entry=entry,key=key), self.assertRaises(p.ManualRelease):
                         driver.seed_reference_table(dict(entry,**{key:value}),100000)

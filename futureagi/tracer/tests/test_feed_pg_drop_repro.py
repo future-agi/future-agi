@@ -37,7 +37,7 @@ from tracer.models.trace_error_analysis import (
     Priority,
     TraceErrorGroup,
 )
-from tracer.tests._ch_seed import seed_ch_span
+from tracer.tests._tdb_seed import seed_span
 from tracer.utils import feed as feed_service
 
 # The tracer-owned PG tables being dropped. Order/‑CASCADE handles any
@@ -63,7 +63,7 @@ def _seed_ch_root(
 ):
     """Seed ONE CH root span for ``trace_id`` (no PG Trace row).
 
-    The span carries an UNSAVED ``Trace`` so ``seed_ch_span`` reads its FK from
+    The span carries an UNSAVED ``Trace`` so ``seed_span`` reads its FK from
     the instance cache instead of hitting PG for a trace that lives only in CH.
     """
     span = ObservationSpan(
@@ -84,7 +84,7 @@ def _seed_ch_root(
         latency_ms=500,
         status=status,
     )
-    seed_ch_span(span)
+    seed_span(span)
     return span
 
 
@@ -280,7 +280,7 @@ def test_new_ch_reader_methods_smoke(project):
     """Direct smoke of the CH reader methods the feed CH-native swap added/changed
     — the SQL must compile and run against real ClickHouse (these paths aren't
     all hit by the feed-endpoint tests above)."""
-    from tracer.services.clickhouse.v2 import get_reader
+    from tracer.services.trajectdb.span_reader import get_reader
 
     tid = str(uuid.uuid4())
     _seed_ch_root(project, tid, input_={"prompt": "hi"})

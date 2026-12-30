@@ -13,10 +13,12 @@ Before you start:
 First prepare configuration without starting services. The script preserves an
 existing environment file byte-for-byte; it never regenerates its credentials.
 For a new file it preserves explicitly supplied application secrets, generating
-only missing ones. Catalog reader/writer passwords and all seven reviewed
+only missing ones, and makes TrajectDB's certificate. All seven reviewed
 application/collector/runner image versions must be supplied explicitly.
 For retained data with a missing environment file, restore the original configuration
-instead of generating new application or catalog credentials.
+instead of generating new application credentials.
+An existing file without the three TrajectDB settings (`TRAJECTDB_API_KEY`,
+`TRAJECTDB_OIDC_HS256_SECRET`, `TRAJECTDB_TLS_DIR`) gets them added.
 
 ```bash
 ./deploy/setup.sh --skip-up
@@ -29,15 +31,15 @@ After the initialization prerequisite below has been independently satisfied:
 ```
 
 `--confirm-initialized` is an operator acknowledgement, not proof of initialization.
-The existing check-only startup jobs still validate the actual schema/mirror state.
+The existing check-only startup jobs still validate the actual schema.
 `--non-interactive` preserves an existing file; for a new one it requires explicit
-`BASE_URL`, `FRONTEND_URL`, `VITE_HOST_API`, all image versions listed below and both catalog-password
-inputs. Missing required input or closed stdin fails instead of looping. Optional
+`BASE_URL`, `FRONTEND_URL`, `VITE_HOST_API` and all image versions listed below.
+Missing required input or closed stdin fails instead of looping. Optional
 provider-key prompts disable terminal echo; supplied provider keys are preserved. Supply
 secrets through a protected environment/file, not command-line arguments or logs.
 New prompted values are single-line; existing operator-managed dotenv files are
 validated by Compose without being shell-sourced or rewritten.
-Setup clears ambient application/catalog/provider secret and credential-path
+Setup clears ambient application/TrajectDB/provider secret and credential-path
 overrides before Compose reads the file, so an export cannot silently replace an
 installed credential. New supplied values are saved with Compose-safe quoting
 (including dollar signs, quotes and trailing backslashes). Update
@@ -82,21 +84,19 @@ Set `BASE_URL` to the API's public HTTPS address, for example `BASE_URL=https://
 - Docker Engine 24.0+ and Docker Compose v2.24+, except v2.24.1 (it rejects the
   production overlay) and, for `bin/update`, v2.25.0
 - A reverse proxy that terminates TLS in front of the frontend (Caddy / nginx / Traefik / ALB)
-- (Optional) Managed Postgres and S3-compatible object store if you don't want the bundled `postgres` / `minio` containers
-- 4+ vCPU and 12–16 GB RAM on the host (ClickHouse and the worker each hold ~1 GB); the stack boots in 6 GB, which is enough for a smoke test only
+- (Optional) Managed Postgres and S3-compatible object store if you don't want the bundled `postgres` / `minio` containers. A managed Postgres needs `wal_level=logical` and a user that may create replication slots and publications: `trajectdb-pg-mirror` reads its changes
+- 4+ vCPU and 16 GB RAM on the host: one TrajectDB query may use up to 4 GB
 
 ### Required initialization boundary
 
 Production is **check-only**, not a fresh-database installer. Before boot, a
 separately approved initialization/upgrade must have established current PostgreSQL
-migrations, native ClickHouse objects, the two isolated observed indexes and their
-reader/writer grants, and compatible PeerDB namespace/peers/mirrors. All source and
-native database routing must match. See [the native bootstrap contract](../fi-collector/PROPERTY_CATALOG_OSS.md).
+migrations and the current TrajectDB schema.
 
-The overlay runs `migrate --check --noinput`, observed-index `--check`, and native/
-CDC/PeerDB checks without `--apply`. Missing or incompatible state must block boot;
-a compatible in-progress snapshot has a bounded readiness wait. Neither setup nor
-this guide runs initialization, replaces mirrors, rewrites sources, or grants
+The overlay runs `migrate --check --noinput`, and its `trajectdb-bootstrap` job
+compares TrajectDB's record of applied schema files with this release's. Missing or
+incompatible state must block boot. Neither setup nor
+this guide runs initialization, rewrites sources, or grants
 migration authority. Do not remove these guards or run the mutating root-only
 Compose stack as a production workaround. Retain partial state after a failed check
 and review the exact failed job before explicitly resuming.
@@ -138,48 +138,30 @@ $COMPOSE run --rm \
   -e NO_STARTUP_DB_MUTATIONS=false \
   --entrypoint bash postgres-schema-bootstrap ./entrypoint.sh
 
-# 2. Native ClickHouse objects.
-$COMPOSE run --rm clickhouse-native-bootstrap --phase native --apply
-
-# 3. PeerDB Temporal namespace, then peers and mirrors.
-$COMPOSE run --rm peerdb-temporal-init --apply
-$COMPOSE run --rm peerdb-init --apply
-
-# 4. CDC-derived objects, once the mirrors above report ready.
-$COMPOSE run --rm clickhouse-cdc-bootstrap \
-  --phase cdc --apply --wait-for-mirrors --timeout 900
-
-# 5. The two observed indexes and their reader/writer grants.
-#    This job takes no --apply flag: the script provisions when given NO
-#    arguments and only validates when given --check, and the production
-#    overlay pins it to --check. Clearing the command is what makes it apply.
-#    It CREATEs a database, tables and two roles, so it needs an administrative
-#    ClickHouse login -- the overlay's own CLICKHOUSE_USER is the read-only
-#    observed_catalog_reader and cannot provision. Supply your admin credential:
+# 2. The TrajectDB schema: spans, scores, the observed-attribute indexes, and the
+#    tables the Postgres mirror fills. It repeats step 1's work, which changes
+#    nothing by then, and checks that Postgres can feed the mirror
+#    (wal_level=logical, a primary key on every mirrored table).
+#    The overlay's own command for this job only compares; the second line runs it.
 $COMPOSE run --rm \
-  -e CLICKHOUSE_USER=<clickhouse admin user> \
-  -e CLICKHOUSE_PASSWORD=<clickhouse admin password> \
-  --entrypoint /bin/sh property-catalog-clickhouse-bootstrap \
-  /bootstrap/bootstrap_clickhouse.sh
+  -e SERVICE_TYPE=bootstrap \
+  -e STARTUP_DB_MUTATION_MODE=operator \
+  -e NO_STARTUP_DB_MUTATIONS=false \
+  --entrypoint python trajectdb-bootstrap manage.py bootstrap_install
+$COMPOSE run --rm trajectdb-bootstrap   # expect "TrajectDB schema is at this release"
 
-# 6. The Metrics ClickHouse schema (packaged files 009, 011 and 028-038).
+# 3. The extra columns Metrics needs.
 #    Only while METRICS_ENABLED=1; with it off this exits without a change.
 #    Run it again whenever you turn Metrics on. The overlay's advisory --check
 #    only logs a missing schema: the product starts, and Metrics answers
-#    metric_schema_not_installed until this ran. Each file has a receipt, so a
-#    rerun applies only what is missing.
+#    metric_schema_not_installed until this ran. A rerun applies only what is
+#    missing.
 $COMPOSE run --rm metrics-schema-bootstrap --apply
 ```
 
-The writer and reader passwords this step installs come from
-`PROPERTY_CATALOG_CONSUMER_PASSWORD` and `PROPERTY_CATALOG_API_PASSWORD` in your
-env file. They are installed once and never rotated by setup, so for a retained
-installation reuse the exact values already in place rather than generating new
-ones.
-
-Order matters: PostgreSQL migrations, then native ClickHouse tables, then the
-PeerDB snapshot/CDC pair, then the observed indexes. Step 4 depends on step 3's
-mirrors existing, which is why it waits rather than assuming.
+Order matters: PostgreSQL migrations, then the TrajectDB schema, then Metrics.
+Step 2 logs the mirror as `pending`: `trajectdb-pg-mirror` starts with the stack,
+makes its own replication slot and publication, and copies the tables.
 
 Step 1 prints the commands it runs. It must reach `migrate`, `seed_system_evals`,
 `seed_system_personas` and `register_temporal_schedules` and exit 0 with "One-shot
@@ -208,82 +190,29 @@ Upgrades re-run the same jobs with the same commands. They are idempotent — ev
 one is a no-op against current state — so a stalled upgrade can be resumed from the
 job that failed rather than restarted from step 1.
 
-A retained legacy span mirror from an older `--distributed` install is inspected but
-left untouched. Its source/destination identity, mapping and health must still
-pass validation; upgrading does not require deleting that mirror or its data.
+### Upgrading an existing install: moving to TrajectDB
 
-### Upgrading an existing install: the trajectory store columns
+From this release TrajectDB is the only store of traces, spans, scores and
+metrics. The ClickHouse and PeerDB containers of earlier releases are gone, and
+nothing reads their volumes: **an upgraded install shows no traces from before
+the upgrade until you migrate them.** Relational data stays in Postgres and is
+copied by the mirror.
 
-This release adds the trajectory store schema to the native ClickHouse layout: a
-new, empty `trajectory_items` table and six pointer columns on `spans`. The store
-stays off: nothing writes to it, and readers stay off while
-`FI_TRAJECTORY_STORE_READ_ENABLED` is unset (leave it unset). A fresh install creates them in step
-2. A retained install gets them through one named upgrade,
-`native:040_trajectory_store`, which is the first native step that ALTERs an
-existing `spans` table.
+1. Keep the old ClickHouse volume and the old stack's backups until the migration
+   is done and checked. `up` neither removes nor changes them.
+2. Run `./deploy/setup.sh --skip-up` on the existing env file. It adds the three
+   missing TrajectDB settings and makes the certificate.
+3. Run the first-install steps above on the new images.
+4. Move the old traces with [the migration guide](../docs/MIGRATION_TRAJECTDB.md).
+5. Once PeerDB is stopped for good, drop the replication slots it left in
+   Postgres. A slot nobody reads keeps WAL on disk without limit:
 
-With an external ClickHouse, the user the job connects as needs the privileges
-listed under "Your own ClickHouse" in
-[Upgrading to this release](../INSTALLATION.md#upgrading-to-this-release).
-
-The production overlay runs the native job inspect-only, so after pulling this
-release that job reports `"ready": false` with
-`"pending_upgrades": ["native:040_trajectory_store"]` and exits 1. The overlay
-also runs `clickhouse-cdc-bootstrap` inspect-only, and this release adds two
-CDC upgrades, `cdc_006_datasets_experiments_v2_fields.sql` and
-`cdc_007_dataset_status_and_failure_reason.sql`, so that job reports
-`"ready": false` with `"derived_upgrade_required": true` and exits 1 until
-they are applied. Both jobs block boot (the backend and
-`metrics-schema-bootstrap` wait for them) until you apply each one once: the
-native job first, then the CDC job (step 4 of the first-install steps). With
-`./bin/update --production`, run them as the release's initialization jobs,
-after step 1, between `apply --stage` and `apply` (see
-[Upgrading a production install](#upgrading-a-production-install)); the final
-`apply` then restarts onto the release:
-
-```bash
-# Stop the span writers first (recommended): the collector and the services
-# that ingest traces. $COMPOSE is defined in the first-install steps above.
-$COMPOSE stop fi-collector backend worker worker-trace-ingestion
-$COMPOSE run --rm \
-  clickhouse-native-bootstrap --phase native --apply
-$COMPOSE run --rm \
-  clickhouse-native-bootstrap --phase native   # expect "ready": true
-# The CDC upgrades: waits for the PeerDB mirrors, then applies them.
-$COMPOSE run --rm \
-  clickhouse-cdc-bootstrap --phase cdc --apply --wait-for-mirrors --timeout 900
-$COMPOSE run --rm \
-  clickhouse-cdc-bootstrap --phase cdc --wait-for-mirrors --timeout 900
-# expect "ready": true from the last command
-# Then restart: ./bin/update --production apply, or, for a manual update
-# without bin/update, $COMPOSE up -d
-```
-
-The two CDC upgrades add `description`, `metadata`, `tags`, `folder_id`,
-`status` and `failure_reason` to the ClickHouse `model_hub_dataset` table and
-`value_updated_at` to `model_hub_score`, each with `ADD COLUMN IF NOT EXISTS`.
-That is a metadata change: no part is rewritten and no data is backfilled. Each
-is recorded once applied, so running the same command again changes nothing.
-
-The upgrade runs only the packaged `CREATE TABLE IF NOT EXISTS trajectory_items`
-and a six-column `ADD COLUMN IF NOT EXISTS` with constant defaults. That is a
-metadata change: existing parts are not rewritten and no mutation is queued, so
-it takes about a second at any table size. It has also been tested with a
-previous-release collector inserting throughout, so a writer you missed loses no
-data, but stopping writers keeps the window clean. If the job is interrupted,
-run the same `--apply` again until nothing is pending: it resumes from the
-columns already added. Do this before any downgrade, because the previous
-release refuses a partial set of the six columns.
-
-Downgrading to v1.60 or later stays supported after this upgrade: those
-releases accept `spans` with all six columns and ignore `trajectory_items`.
-Releases before v1.60 refuse the new columns, so going back to one of them needs
-the backup taken before this upgrade restored. Do not set
-`FI_TRAJECTORY_DEDUP_MODE`, `FI_TRAJECTORY_DEDUP_PROJECTS`, `FI_COMPACT_SPAN_ATTRS`
-or `FI_BILL_DEDUPED_BYTES`: in this release the collector refuses to start when
-the mode is anything other than `off`, when a project is listed, or when either
-of the last two is a true value, and that refusal is what keeps the downgrade
-safe.
+   ```sql
+   SELECT slot_name, active, pg_size_pretty(pg_wal_lsn_diff(pg_current_wal_lsn(), restart_lsn))
+   FROM pg_replication_slots WHERE slot_name LIKE 'peerflow%';
+   -- for each one that is not active:
+   SELECT pg_drop_replication_slot('<slot_name>');
+   ```
 
 ### Upgrading an existing install: backfill before you cut over
 
@@ -317,10 +246,9 @@ each time it is read, and is left out once the spans that hold it are deleted.
 Run the span backfill for each project over your retention window before you rely
 on the new pickers.
 
-The backfill binary does not reuse the collector's own ClickHouse or PostgreSQL
-settings. It reads its span source from `FI_OBSERVED_BACKFILL_CH_*` and verifies
-project ownership through `FI_PG_DSN`, and it refuses to start if either is
-missing. It also writes its resume checkpoint to a path you supply, and the
+The backfill binary reads spans with the collector's own TrajectDB settings. It
+verifies project ownership through `FI_PG_DSN`, and refuses to start without it.
+It also writes its resume checkpoint to a path you supply, and the
 collector image runs with a read-only root filesystem, so that path must be a
 writable mount that survives `--rm`.
 
@@ -333,13 +261,8 @@ python3 -I deploy/update/production_compose.py docker compose --env-file deploy/
   -f docker-compose.distributed.yml -f deploy/docker-compose.production.yml \
   run --rm \
   -v /var/lib/futureagi/backfill:/backfill \
-  -e FI_OBSERVED_BACKFILL_CH_URL=http://clickhouse:8123 \
-  -e FI_OBSERVED_BACKFILL_CH_DATABASE=<the native span database, e.g. $CH25_DATABASE> \
-  -e FI_OBSERVED_BACKFILL_CH_USERNAME=<a read-only ClickHouse user on that database> \
-  -e FI_OBSERVED_BACKFILL_CH_PASSWORD=<its password> \
   -e FI_PG_DSN="postgres://<pg user>:<pg password>@postgres:5432/<pg db>?sslmode=disable" \
   --entrypoint /usr/local/bin/fi-observed-catalog-backfill fi-collector \
-  --source spans \
   --project <project uuid> \
   --since  <RFC3339, e.g. the oldest span you intend to keep filterable> \
   --until  <RFC3339, now> \
@@ -347,8 +270,9 @@ python3 -I deploy/update/production_compose.py docker compose --env-file deploy/
   --apply
 ```
 
-The source credential only ever runs one bounded `SELECT` per page against the
-span table, so give it a read-only login rather than the writer. Kafka
+On TrajectDB it only ever runs one bounded `SELECT` per page. To read with a key
+that cannot write, set `TRAJECTDB_READER_API_KEY` in the env file and pass the same
+value as `-e FI_OBSERVED_BACKFILL_TRAJECTDB_API_KEY`. Kafka
 destination and per-span limits are inherited from the `fi-collector` service
 environment and need no override.
 
@@ -373,40 +297,6 @@ endpoint, do not pass through the collector, so the indexes never see them. They
 can be filtered as usual. To have their attributes suggested, run the same
 backfill for those projects, and run it again, with a new checkpoint file, for the
 time range of later spans.
-
-### Saved tags (041, off by default)
-
-Tag edits in Observe can be kept in their own ClickHouse table, `saved_tags`
-(`futureagi/tracer/services/clickhouse/v2/schema/041_saved_tags.sql`), so a span
-or trace that exists only in ClickHouse can be tagged too. The backend uses the
-table only while `FI_SAVED_TAGS_ENABLED=true` (set it on the backend and worker
-services alike). It is off by default, and while it
-is off no reader queries the table and both tag endpoints edit Postgres only, as
-in earlier releases.
-
-Create the table before you turn the flag on:
-
-- **Standalone and Helm (OSS bootstrap):** the native bootstrap creates the empty
-  `saved_tags` table, also on an install that already holds spans.
-- **Any other ClickHouse (hosted, or a cluster you manage):** no migration creates
-  it. Apply 041 alone, on every replica the backend reads:
-
-```bash
-# single node
-python manage.py ch25_apply_schema --files 041_saved_tags.sql
-# replicated cluster (ON CLUSTER)
-python manage.py ch25_apply_schema --files 041_saved_tags.sql \
-  --replicated --cluster <cluster> --zk-table-path-prefix <prefix>
-```
-
-Keep `--files`: a plain `ch25_apply_schema` also applies every other pending file,
-including 040's `ALTER TABLE spans` on a cluster that does not have it yet.
-
-With the flag on and the table missing, reads show the ingested tags (one
-warning is logged) and a tag edit is saved to Postgres, when the span or trace
-has a Postgres row, and then answers 500. Turning the flag off again hides the
-saved tags of spans and traces that exist only in ClickHouse; nothing is
-deleted.
 
 ## Claude Agent SDK authoring through hosted AgentCC
 
@@ -533,27 +423,31 @@ command again so `backend` and `agentcc-gateway` are recreated with it. Only tho
 two containers read `AGENTCC_WEBHOOK_SECRET`. A retained file without
 `GATEWAY_POOL_MASTER_KEY` gets one from `deploy/setup.sh` or `./bin/update apply`;
 accounts connected in the LLM gateway before that may have to be connected again. Setup clears ambient secret variables,
-so a value exported in the shell is not used: put it in the env file. Also supply
-`PROPERTY_CATALOG_API_PASSWORD` and `PROPERTY_CATALOG_CONSUMER_PASSWORD` matching
-the separately provisioned `observed_catalog_reader`/`observed_catalog_writer`.
-Setup never generates or rotates catalog passwords; changing an env value does not
-change an installed ClickHouse user's password.
+so a value exported in the shell is not used: put it in the env file.
 
-The catalog consumer detects table topology automatically; no quorum env setting
-is needed. Plain `AggregatingMergeTree` tables need only their existing table
-grants. For `ReplicatedAggregatingMergeTree`, also grant the writer these metadata
-columns (use your actual writer name):
+### TrajectDB keys and certificate
 
-```sql
-GRANT SELECT(database, table, total_replicas) ON system.replicas TO observed_catalog_writer;
-```
+- `TRAJECTDB_API_KEY` (`openssl rand -hex 32`): the key of the backend, the
+  collector and the mirror. To change it, edit the env file and run the
+  production `up -d` command: it recreates the server and its clients. Nothing
+  stored depends on the value.
+- `TRAJECTDB_ADMIN_API_KEY` (optional): splits schema changes and the mirror from
+  the application key. Leave it unset unless you accept that deleting a trace in
+  the app then fails, because only an admin key may delete.
+- `TRAJECTDB_READER_API_KEY` (optional): a key that can only read, for your own tools.
+- `TRAJECTDB_OIDC_HS256_SECRET` (`openssl rand -hex 32`): signs the short-lived
+  tokens SQL Workbench reads with, each limited to one project.
+- `TRAJECTDB_TLS_DIR`: absolute path of a directory with `ca.crt`, `tls.crt` and
+  `tls.key`. TrajectDB serves only TLS 1.3 here. `deploy/setup.sh` makes the
+  directory (`deploy/trajectdb-tls`, valid for ten years) and throws the CA's key
+  away.
 
-Apply that grant on each replica when users are managed locally. It grants no
-access to source spans. The ClickHouse endpoint must route to the same replication
-group, with consistent catalog engines on every endpoint. Pause catalog writes
-while changing that topology. Single replicas use synchronous local inserts;
-multiple replicas retain automatic majority quorum. An unreadable or unsupported
-topology stops the consumer without committing the Kafka record.
+For a certificate of your own, `tls.crt` must name `trajectdb`, carry an authority
+key identifier (current Python refuses one without), and chain to `ca.crt`; uid
+`10001` must be able to read `tls.key`. To renew the generated one, move the
+directory away, run `./deploy/setup.sh --skip-up` with `TRAJECTDB_TLS_DIR` removed
+from the env file, then `up -d --force-recreate`: every client reads the CA when it
+starts.
 
 ## 2. Pin a release
 
@@ -868,19 +762,36 @@ gunzip < /backups/pg-2026-05-07.sql.gz | \
   exec -T postgres psql -U futureagi futureagi
 ```
 
-### ClickHouse
+### TrajectDB
 
-Holds traces, evals, analytics — also irreplaceable. Use `clickhouse-backup` (recommended) or a per-table dump:
+Holds traces, evals, analytics — also irreplaceable. The snapshot is taken while
+the server runs. The mirror's container has the command, the key and the CA:
 
 ```bash
-# Per-table dump (simple, blocks reads briefly)
-python3 -I deploy/update/production_compose.py docker compose --env-file deploy/.env.production \
-  -f docker-compose.distributed.yml -f deploy/docker-compose.production.yml \
-  exec -T clickhouse clickhouse-client \
-  --query "BACKUP DATABASE default TO File('/var/lib/clickhouse/backups/$(date +%F)')"
+COMPOSE="python3 -I deploy/update/production_compose.py docker compose --env-file deploy/.env.production \
+  -f docker-compose.distributed.yml -f deploy/docker-compose.production.yml"
+name=tdb-$(date +%F)
+$COMPOSE exec -T trajectdb-pg-mirror trajectdb backup \
+  --url https://trajectdb:4318 --ca-cert /run/trajectdb/ca.crt --out "$name"
+$COMPOSE exec -T trajectdb trajectdb verify-backup --backup "/data/backups/$name"
+# It is on the server's own volume until you copy it off the host:
+$COMPOSE cp "trajectdb:/data/backups/$name" /backups/
 ```
 
-For incremental backups to S3, see [`clickhouse-backup`](https://github.com/Altinity/clickhouse-backup).
+`trajectdb restore --backup <snapshot> --data-dir <empty directory>` turns a snapshot
+back into a data directory. Three things to know before you need it:
+
+- **Restore the mirror's position with it.** The position is in the
+  `trajectdb-pg-mirror-data` volume. With an older data directory and a newer
+  position, `/readyz` says ready and the rows in between are never copied. After
+  restoring TrajectDB alone, stop `trajectdb-pg-mirror`, remove the files in that
+  volume, and start it with `--allow-rebootstrap-on-missing-checkpoint` added to
+  its command in an override file: it copies the tables again. Take the flag out
+  afterwards.
+- **Deleted traces come back.** A trace deleted after the snapshot is in the
+  restored data; delete it again.
+- Take the Postgres dump and the snapshot close together. Traces refer to projects
+  and organizations that are only in Postgres.
 
 ### MinIO
 
@@ -888,6 +799,9 @@ For internal MinIO, configure `mc mirror` to an off-host bucket, or replace the 
 
 ## Upgrades
 
+> Upgrading from a release that stored traces in ClickHouse: read
+> [Moving to TrajectDB](#upgrading-an-existing-install-moving-to-trajectdb) first.
+>
 > Upgrading onto this release from one without the observed catalog is not just an
 > image bump: read [Upgrading an existing install: backfill before you cut over](#upgrading-an-existing-install-backfill-before-you-cut-over)
 > first, or every custom-attribute picker is empty for all history until you backfill.
@@ -962,7 +876,7 @@ git fetch --tags && git checkout vX.Y.Z
 $COMPOSE pull
 # run the release's initialization jobs: the commands of "Performing that
 # initialization" above that its release notes call for (every release with
-# database migrations needs step 1, and step 6 is a no-op unless
+# database migrations needs steps 1 and 2, and step 3 is a no-op unless
 # METRICS_ENABLED=1); `run --rm` starts nothing else
 $COMPOSE up -d --no-build --wait --wait-timeout 1200
 # once every backend, worker and fi-collector (including any outside this
@@ -1014,7 +928,7 @@ job stops it.
 
 Only use a separately rehearsed, compatible predecessor for rollback; restore its
 exact image/configuration receipt after approval. Changing tags alone does not
-undo schema/mirror changes or establish a healthy recovery. Preserve old data,
+undo schema changes or establish a healthy recovery. Preserve old data,
 topics, volumes and obsolete workloads until their explicit retirement is approved.
 
 ### Signed updates with bin/update
@@ -1406,26 +1320,31 @@ Self-hosted installs that customize per-organization Omega product admission (`c
 | serving         | 512 MB     | 0.5 core      |
 | code-executor   | 1 GB (cap) | 2 cores (cap) |
 | postgres        | 1–2 GB     | 1 core        |
-| clickhouse      | 2–4 GB     | 2 cores       |
+| trajectdb       | 4–6 GB     | 2 cores       |
+| trajectdb-pg-mirror | up to 1 GB | 0.5 core  |
 | redis           | 256 MB     | 0.5 core      |
 | minio           | 512 MB     | 0.5 core      |
 | temporal        | 512 MB     | 0.5 core      |
-| **total**       | **~10 GB** | **~10 cores** |
+| **total**       | **~13 GB** | **~10 cores** |
+
+The TrajectDB rows are estimates: one query may use up to 4 GB
+(`--max-query-memory-mb 4096` in the overlay), and no production load has been
+measured yet.
 
 ## Pre-flight checklist
 
 - [ ] `SECRET_KEY`, `AGENTCC_INTERNAL_API_KEY`, `AGENTCC_ADMIN_TOKEN`, `AGENTCC_WEBHOOK_SECRET` are 32+ random bytes
-- [ ] `PG_PASSWORD`, `CH_PASSWORD`, `REDIS_PASSWORD`, `MINIO_ROOT_PASSWORD`, and the five `PEERDB_*` secrets (`PEERDB_CATALOG_PASSWORD`, `PEERDB_MINIO_ROOT_PASSWORD`, `PEERDB_SERVER_PASSWORD`, `PEERDB_UI_PASSWORD`, `PEERDB_UI_NEXTAUTH_SECRET`) are set to non-default values (generated by `deploy/setup.sh`; keep `CH_PASSWORD` consistent across ClickHouse and PeerDB; avoid appending duplicate values when exported in the shell); `INTEGRATION_ENCRYPTION_KEY` set before connecting integrations
-- [ ] Both catalog passwords match the provisioned identities; retained credentials were not rotated
-- [ ] Check-only initialization prerequisite independently verified; no implicit production migrations or mirror repair
+- [ ] `PG_PASSWORD`, `REDIS_PASSWORD`, `MINIO_ROOT_PASSWORD`, `TRAJECTDB_API_KEY` and `TRAJECTDB_OIDC_HS256_SECRET` are set to non-default values (generated by `deploy/setup.sh`; avoid appending duplicate values when exported in the shell); `INTEGRATION_ENCRYPTION_KEY` set before connecting integrations
+- [ ] `TRAJECTDB_TLS_DIR` holds `ca.crt`, `tls.crt` and `tls.key`, and other users of the host cannot open the directory
+- [ ] Check-only initialization prerequisite independently verified; no implicit production migrations
 - [ ] Backend/workers/frontend and collector/consumer/backfill have matching source, registry digest and architecture receipts; `FI_COLLECTOR_VERSION` is explicit (not `local`/`latest`); remaining image versions are pinned
 - [ ] `FRONTEND_URL` matches the public URL behind your reverse proxy, and `APP_URL` is the same URL (invite, password-reset, and default WebAuthn/passkey origin; set `WEBAUTHN_ALLOWED_ORIGINS` if passkeys are used through an additional proxy origin)
 - [ ] `BASE_URL` is the full public HTTPS address of the API; `VITE_HOST_API` matches it or uses `/api` if the proxy routes by path
 - [ ] Backend CORS allows the frontend origin (split-domain only)
 - [ ] Reverse proxy terminates TLS; frontend container is not exposed publicly on port 3000
 - [ ] `code-executor` is running and reachable from the backend and workers; `CODE_EXECUTOR_LOCAL_FALLBACK` is unset or `false`; it is on the `executor` network only, and any service your overrides add that calls it lists `networks: [default, executor]`
-- [ ] Postgres, ClickHouse, MinIO data volumes are on persistent storage
-- [ ] Backup crons (Postgres + ClickHouse) scheduled and tested with restore dry-run
+- [ ] Postgres, TrajectDB (with its mirror's position) and MinIO data volumes are on persistent storage
+- [ ] Backup crons (Postgres + TrajectDB) scheduled and tested with restore dry-run
 - [ ] Docker daemon and host OS get security patches on a known cadence
 - [ ] The rest of the [production checklist](https://docs.futureagi.com/docs/self-hosting/production/checklist) holds: `ENV_TYPE=production`, public URLs, locked-down origins, email or share-by-link invites
 - [ ] `OSS_RETURN_PASSWORD_RESET_LINK` is unset or `false`

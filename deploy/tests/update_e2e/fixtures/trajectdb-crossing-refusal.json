@@ -1,0 +1,8 @@
+{
+ "automatic_case_ran": false,
+ "guide": "docs/MIGRATION_TRAJECTDB.md",
+ "qualification_evidence": false,
+ "reason": "trajectdb_crossing",
+ "source_version": "v1.68.0",
+ "status": "manual_by_design"
+}

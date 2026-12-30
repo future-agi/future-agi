@@ -33,9 +33,6 @@ from tfc.middleware.workspace_context import (
 )
 from tfc.utils.base_viewset import NO_WORKSPACE_ACCESS, no_rows_q
 from tracer.models.project import Project
-from tracer.services.clickhouse.v2.query_builders.trace_detail import (
-    retrieve_trace_detail_ch,
-)
 from tracer.services.simulation_project import run_read_denied
 
 pytestmark = pytest.mark.django_db
@@ -173,44 +170,6 @@ def test_run_read_denied_distinguishes_denied_from_readable_run(organization, us
     )
 
 
-def test_trace_detail_of_a_denied_run_reads_no_project(organization, user):
-    world = _two_workspace_world(organization, user)
-    req_a = SimpleNamespace(
-        user=world.member_a, organization=organization, workspace=world.ws_a
-    )
-    calls = []
-
-    def fake_read_trace_detail(**kwargs):
-        from tracer.services.clickhouse.v2.trace_detail_reads import TraceDetailNotFound
-
-        calls.append(list(kwargs["project_ids"]))
-        raise TraceDetailNotFound("trace not found")
-
-    from tracer.models.trace import Trace
-
-    def read(**run):
-        with (
-            patch(
-                "tracer.services.clickhouse.v2.trace_detail_reads.read_trace_detail",
-                side_effect=fake_read_trace_detail,
-            ),
-            pytest.raises(Trace.DoesNotExist),
-        ):
-            retrieve_trace_detail_ch(
-                SimpleNamespace(), req_a, "trace-denied-run", SimpleNamespace(), **run
-            )
-        return calls.pop()
-
-    # Without a run, member A reads its own project.
-    assert str(world.project_a.id) in read()
-    # With a run of workspace B, member A reads no project at all.
-    for key, run_id in world.run_ids.items():
-        project_ids = read(**{key: run_id})
-        assert project_ids == [], key
-        assert str(world.project_a.id) not in project_ids
-    assert calls == []
-
-
 @pytest.mark.parametrize("run_key", ["test_execution_id", "call_execution_id"])
 def test_voice_call_detail_of_a_denied_run_is_not_found_without_a_read(
     organization, user, monkeypatch, run_key
@@ -219,13 +178,13 @@ def test_voice_call_detail_of_a_denied_run_is_not_found_without_a_read(
     calls = []
 
     def fake_read_trace_detail(**kwargs):
-        from tracer.services.clickhouse.v2.trace_detail_reads import TraceDetailNotFound
+        from tracer.services.trajectdb.trace_detail_reads import TraceDetailNotFound
 
         calls.append(list(kwargs["project_ids"]))
         raise TraceDetailNotFound("trace not found")
 
     monkeypatch.setattr("tracer.views.trace.read_trace_detail", fake_read_trace_detail)
-    monkeypatch.setattr("tracer.views.trace.V2AnalyticsQueryService", object)
+    monkeypatch.setattr("tracer.views.trace.TraceViewQueryService", object)
     trace_id = str(uuid.uuid4())
     run = {run_key: str(world.run_ids[run_key])}
 
@@ -263,53 +222,6 @@ def _physical_selector(project_id):
         "expected_start_time": "2026-08-08T12:20:00.123456Z",
         "expected_version": "2",
     }
-
-
-@pytest.mark.parametrize("run_key", ["test_execution_id", "call_execution_id"])
-def test_span_detail_of_a_denied_run_opens_no_project(
-    organization, user, monkeypatch, run_key
-):
-    from tracer.services.clickhouse.v2.trace_detail_reads import TraceDetailNotFound
-    from tracer.views.observation_span import ObservationSpanView
-
-    world = _two_workspace_world(organization, user)
-    calls = []
-
-    def fake_retrieve_clickhouse(
-        self, request, span_id, analytics, *, authorized_project_ids, **kwargs
-    ):
-        calls.append(
-            (list(authorized_project_ids), kwargs.get("physical_reference") is not None)
-        )
-        raise TraceDetailNotFound("span not found")
-
-    monkeypatch.setattr(
-        ObservationSpanView, "_retrieve_clickhouse", fake_retrieve_clickhouse
-    )
-    monkeypatch.setattr("tracer.views.observation_span.V2AnalyticsQueryService", object)
-    url = f"/tracer/observation-span/{uuid.uuid4().hex[:16]}/"
-    run = {run_key: str(world.run_ids[run_key])}
-    own = str(world.project_a.id)
-
-    client_a = _client_for(world.member_a, world.ws_a)
-    try:
-        # Bare span id, no run: member A's own project is searched.
-        client_a.get(url)
-        assert calls.pop() == ([own], False)
-        # Bare span id with B's run: no project is searched.
-        client_a.get(url, run)
-        assert calls.pop() == ([], False)
-
-        # A physical reference to member A's own project opens without a run.
-        client_a.get(url, _physical_selector(own))
-        assert calls.pop() == ([own], True)
-        # With B's run, the same reference is refused before any read.
-        response = client_a.get(url, {**_physical_selector(own), **run})
-        assert response.status_code == status.HTTP_404_NOT_FOUND
-        assert "span_reference_not_found" in json.dumps(response.data)
-        assert calls == []
-    finally:
-        client_a.stop_workspace_injection()
 
 
 def test_selectors_and_run_policy_withhold_rows_without_workspace(

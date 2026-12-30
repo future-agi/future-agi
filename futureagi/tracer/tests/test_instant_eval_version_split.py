@@ -39,6 +39,8 @@ from tracer.services import instant_eval_rows as rows_service
 from tracer.services import instant_eval_summary as summary_service
 from tracer.services import instant_eval_version_split as version_split
 from tracer.services.instant_eval_answers import forget_answers, record_answer
+from tracer.services.trajectdb.writers.deletes import delete_spans as erase_spans
+from tracer.tests._tdb_seed import seed_spans
 from tracer.tests.test_instant_eval_scale import SUMMARY, _control, _start, _summary
 from tracer.tests.test_instant_eval_scale import answered_run as answered_run
 from tracer.tests.test_instant_eval_scale import billed as billed
@@ -57,7 +59,6 @@ from tracer.tests.test_instant_eval_users_rollup import (
 from tracer.tests.test_instant_eval_users_rollup import category_q as category_q
 from tracer.tests.test_instant_eval_users_rollup import users_run as users_run
 from tracer.tests.test_instant_eval_users_rollup import yes_no_q as yes_no_q
-from tracer.tests.test_session_trace_ids_prefilter import _client
 from tracer.views import instant_eval_scale
 
 NEW = str(uuid.UUID(int=7001))
@@ -448,16 +449,13 @@ def test_a_session_read_under_two_ids_takes_its_earliest_versioned_span(monkeypa
 
 @pytest.mark.integration
 @pytest.mark.django_db
-def test_clickhouse_gives_each_row_the_version_of_its_first_versioned_llm_span():
-    """Against the configured ClickHouse (``CH25_*``). A trace's version is
-    its earliest LLM span's that links one: not the smallest span id's or the
-    smallest version, not a span deleted since (its tombstone is a newer
-    revision, written separately), not a span at the start it was first sent
-    with (a newer revision moves it later in the same hour), and the same
-    with 40 more versions after it. A second project's spans under the same
-    ids never count. Data lives under fresh project ids and is deleted
-    afterwards."""
-    client = _client()
+def test_each_row_has_the_version_of_its_first_versioned_llm_span():
+    """Against a real TrajectDB. A trace's version is its earliest LLM span's
+    that links one: not the smallest span id's or the smallest version, not a
+    span deleted since, not a span at the start it was first sent with (a newer
+    revision moves it later in the same hour), and the same with 40 more
+    versions after it. A second project's spans under the same ids never
+    count. Data lives under fresh project ids."""
     project, other_project, session = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
     both, plain = str(uuid.uuid4()), str(uuid.uuid4())
     root, root2 = str(uuid.uuid4()), str(uuid.uuid4())
@@ -486,61 +484,44 @@ def test_clickhouse_gives_each_row_the_version_of_its_first_versioned_llm_span()
         # Another project's span under the same ids, earlier than them all.
         (other_project, both, early, root, "llm", W, uuid.UUID(elsewhere), 0, 1),
     ]
-    columns = [
-        "project_id",
-        "observation_type",
-        "start_time",
-        "end_time",
-        "trace_id",
-        "id",
-        "parent_span_id",
-        "name",
-        "trace_session_id",
-        "model",
-        "status",
-        "prompt_version_id",
-        "is_deleted",
-        "_version",
-    ]
 
-    def values(span):
-        pid, trace, sid, parent, kind, start, version, gone, revision = span
-        return [
-            *(pid, kind, start, start + ms, trace, sid, parent, "call", session),
-            *("gpt-4.1", "OK", version, gone, revision),
-        ]
+    def fields(span):
+        pid, trace, sid, parent, kind, start, version, _gone, revision = span
+        return {
+            "project_id": str(pid),
+            "trace_id": trace,
+            "id": sid,
+            "parent_span_id": parent,
+            "observation_type": kind,
+            "name": "call",
+            "trace_session_id": str(session),
+            "model": "gpt-4.1",
+            "status": "OK",
+            "prompt_version_id": version and str(version),
+            "start_time": start,
+            "end_time": start + ms,
+            "updated_at": W + timedelta(seconds=revision),
+        }
 
-    client.insert("spans", [values(span) for span in spans], column_names=columns)
-    # Deleted since: a newer revision of an early versioned LLM span, as its
-    # own insert (its own part).
-    tombstone = (project, both, deleted, root, "llm", W + ms, uuid.UUID(int=7005))
-    client.insert("spans", [values((*tombstone, 1, 2))], column_names=columns)
+    seed_spans([fields(span) for span in spans])
+    erase_spans([(str(project), both, deleted)])
     # The first versioned LLM span's start corrected since: a newer revision,
-    # after the others but in the same hour, as its own insert.
+    # after the others but in the same hour.
     later = (project, both, moved, root, "llm", W + 60 * ms, uuid.UUID(int=7006))
-    client.insert("spans", [values((*later, 0, 2))], column_names=columns)
-    try:
-        pid = str(project)
-        traces = rows_service.read_facets(pid, "traces", [both, plain], versions=True)
-        assert traces[both]["prompt_version"] == OLD
-        assert traces[plain]["prompt_version"] == ""
-        sessions = rows_service.read_facets(
-            pid, "sessions", [str(session)], versions=True
-        )
-        assert sessions[str(session)]["prompt_version"] == OLD
-        calls = rows_service.read_facets(pid, "spans", [late, early], versions=True)
-        assert calls[late]["prompt_version"] == NEW
-        assert calls[early]["prompt_version"] == OLD
-        # Off, the same read gives what it always did.
-        off = rows_service.read_facets(pid, "traces", [both])
-        assert "prompt_version" not in off[both]
-    finally:
-        for gone in (project, other_project):
-            client.command(
-                "ALTER TABLE spans DELETE WHERE project_id = %(p)s "
-                "SETTINGS mutations_sync=2",
-                parameters={"p": str(gone)},
-            )
+    seed_spans([fields((*later, 0, 2))])
+
+    pid = str(project)
+    traces = rows_service.read_facets(pid, "traces", [both, plain], versions=True)
+    assert traces[both]["prompt_version"] == OLD
+    assert traces[plain]["prompt_version"] == ""
+    sessions = rows_service.read_facets(pid, "sessions", [str(session)], versions=True)
+    assert sessions[str(session)]["prompt_version"] == OLD
+    calls = rows_service.read_facets(pid, "spans", [late, early], versions=True)
+    assert calls[late]["prompt_version"] == NEW
+    assert calls[early]["prompt_version"] == OLD
+    # Off, the same read gives what it always did.
+    off = rows_service.read_facets(pid, "traces", [both])
+    assert "prompt_version" not in off[both]
 
 
 # ─── The rows a run stores ───────────────────────────────────────────────────

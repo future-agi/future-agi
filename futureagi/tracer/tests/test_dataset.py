@@ -5,7 +5,6 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
-from clickhouse_connect.driver.exceptions import DatabaseError
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
@@ -41,10 +40,6 @@ from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.observation_span import EvalLogger, ObservationSpan
 from tracer.models.project import Project
 from tracer.models.trace import Trace
-from tracer.services.clickhouse.v2.trajectory_hydration import (
-    TrajectoryContentUnavailable,
-    TrajectoryHydrationUnavailable,
-)
 
 DATASET_LIMIT_ALLOWED = DatasetLimitCheck(DatasetLimitOutcome.ALLOWED)
 
@@ -73,13 +68,6 @@ def get_result_rows(response):
     if isinstance(result, dict) and "results" in result:
         return result["results"]
     return result
-
-
-def trajectory_refusal(code):
-    """The trajectory read error for ``code``; None is content that is gone."""
-    if code is None:
-        return TrajectoryContentUnavailable(surface="dataset")
-    return TrajectoryHydrationUnavailable(code)
 
 
 def assert_typed_trajectory_503(response, retry_after):
@@ -557,12 +545,12 @@ class TestAddToNewDatasetAPI:
     @patch("tracer.views.dataset.process_spans_chunk_task")
     @patch("tracer.views.dataset.check_if_dataset_creation_is_allowed")
     def test_missing_project_derives_from_spans(
-        self, mock_check_allowed, mock_task, auth_client, observe_spans, ch_seed
+        self, mock_check_allowed, mock_task, auth_client, observe_spans, store_spans
     ):
         """Request without project derives it from selected spans."""
         mock_check_allowed.return_value = DATASET_LIMIT_ALLOWED
         mock_task.delay.return_value = None
-        ch_seed(observe_spans)
+        store_spans(observe_spans)
 
         response = auth_client.post(
             "/tracer/dataset/add_to_new_dataset/",
@@ -588,38 +576,6 @@ class TestAddToNewDatasetAPI:
         )
         assert response.status_code == status.HTTP_400_BAD_REQUEST
 
-    @TRAJECTORY_REFUSALS
-    @patch("tracer.views.dataset.process_spans_chunk_task")
-    def test_trajectory_refusal_answers_typed_503_and_writes_nothing(
-        self,
-        mock_task,
-        auth_client,
-        organization,
-        observe_project,
-        code,
-        retry_after,
-    ):
-        """Selected spans whose content cannot be read exactly reach the
-        global handler, not a 500 carrying the raw error code. The selection
-        is read before the dataset is stored, so no dataset is left behind."""
-        error = trajectory_refusal(code)
-        with patch("tracer.views.dataset._span_ids_for_span_ids", side_effect=error):
-            response = auth_client.post(
-                "/tracer/dataset/add_to_new_dataset/",
-                {
-                    "new_dataset_name": "Refused Dataset",
-                    "project": str(observe_project.id),
-                    "span_ids": ["span-1"],
-                    "mapping_config": [{"col_name": "input", "data_type": "text"}],
-                },
-                format="json",
-            )
-
-        assert_typed_trajectory_503(response, retry_after)
-        assert not Dataset.no_workspace_objects.filter(
-            name="Refused Dataset", organization=organization
-        ).exists()
-        mock_task.delay.assert_not_called()
 
     @patch("tracer.views.dataset.process_spans_chunk_task")
     @patch("tracer.views.dataset.check_if_dataset_creation_is_allowed")
@@ -631,12 +587,12 @@ class TestAddToNewDatasetAPI:
         workspace,
         observe_project,
         observe_spans,
-        ch_seed,
+        store_spans,
     ):
         """Successfully create dataset with spanIds."""
         mock_check_allowed.return_value = DATASET_LIMIT_ALLOWED
         mock_task.delay.return_value = None
-        ch_seed(observe_spans)
+        store_spans(observe_spans)
 
         response = auth_client.post(
             "/tracer/dataset/add_to_new_dataset/",
@@ -672,14 +628,14 @@ class TestAddToNewDatasetAPI:
         mock_task,
         auth_client,
         observe_project,
-        ch_seed,
+        store_spans,
     ):
         """Span ids derive their project from ClickHouse, not PG spans."""
         mock_check_allowed.return_value = DATASET_LIMIT_ALLOWED
         mock_task.delay.return_value = None
         trace_id = uuid.uuid4()
         span_id = f"ch_span_{uuid.uuid4().hex[:16]}"
-        ch_seed([ch_only_span_row(observe_project, trace_id, span_id)])
+        store_spans([ch_only_span_row(observe_project, trace_id, span_id)])
         assert not ObservationSpan.no_workspace_objects.filter(id=span_id).exists()
 
         response = auth_client.post(
@@ -707,7 +663,7 @@ class TestAddToNewDatasetAPI:
         auth_client,
         observe_project,
         sibling_project,
-        ch_seed,
+        store_spans,
     ):
         """Mixed-project trace selections without project fail with 400."""
         mock_check_allowed.return_value = DATASET_LIMIT_ALLOWED
@@ -715,7 +671,7 @@ class TestAddToNewDatasetAPI:
         trace_b = uuid.uuid4()
         span_a = f"root_a_{uuid.uuid4().hex[:8]}"
         span_b = f"root_b_{uuid.uuid4().hex[:8]}"
-        ch_seed(
+        store_spans(
             [
                 ch_only_span_row(observe_project, trace_a, span_a),
                 ch_only_span_row(sibling_project, trace_b, span_b),
@@ -751,12 +707,12 @@ class TestAddToNewDatasetAPI:
         observe_project,
         session_trace,
         observe_spans,
-        ch_seed,
+        store_spans,
     ):
         """Successfully create dataset with traceIds."""
         mock_check_allowed.return_value = DATASET_LIMIT_ALLOWED
         mock_task.delay.return_value = None
-        ch_seed(observe_spans)
+        store_spans(observe_spans)
 
         response = auth_client.post(
             "/tracer/dataset/add_to_new_dataset/",
@@ -784,14 +740,14 @@ class TestAddToNewDatasetAPI:
         mock_task,
         auth_client,
         observe_project,
-        ch_seed,
+        store_spans,
     ):
         """Trace ids no longer need PG Trace/ObservationSpan rows to export."""
         mock_check_allowed.return_value = DATASET_LIMIT_ALLOWED
         mock_task.delay.return_value = None
         trace_id = uuid.uuid4()
         span_id = f"ch_root_{uuid.uuid4().hex[:16]}"
-        ch_seed([ch_only_span_row(observe_project, trace_id, span_id)])
+        store_spans([ch_only_span_row(observe_project, trace_id, span_id)])
         assert not Trace.no_workspace_objects.filter(id=trace_id).exists()
 
         response = auth_client.post(
@@ -820,12 +776,12 @@ class TestAddToNewDatasetAPI:
         auth_client,
         observe_project,
         observe_spans,
-        ch_seed,
+        store_spans,
     ):
         """Successfully create dataset with selectAll=True."""
         mock_check_allowed.return_value = DATASET_LIMIT_ALLOWED
         mock_task.delay.return_value = None
-        ch_seed(observe_spans)
+        store_spans(observe_spans)
 
         response = auth_client.post(
             "/tracer/dataset/add_to_new_dataset/",
@@ -880,12 +836,12 @@ class TestAddToNewDatasetAPI:
         other_workspace,
         observe_project,
         observe_spans,
-        ch_seed,
+        store_spans,
     ):
         """Same-org duplicate names outside the active workspace do not block create."""
         mock_check_allowed.return_value = DATASET_LIMIT_ALLOWED
         mock_task.delay.return_value = None
-        ch_seed(observe_spans)
+        store_spans(observe_spans)
         dataset_name = f"Cross Workspace Name {uuid.uuid4().hex[:8]}"
         Dataset.no_workspace_objects.create(
             id=uuid.uuid4(),
@@ -924,7 +880,7 @@ class TestAddToNewDatasetAPI:
         auth_client,
         organization,
         other_workspace,
-        ch_seed,
+        store_spans,
     ):
         """Selected spans from another workspace are hidden before dataset creation."""
         mock_check_allowed.return_value = DATASET_LIMIT_ALLOWED
@@ -932,7 +888,7 @@ class TestAddToNewDatasetAPI:
         _, _, other_span = create_observe_span_for_workspace(
             organization, other_workspace, suffix="new_dataset_guard"
         )
-        ch_seed(other_span)
+        store_spans(other_span)
         dataset_name = f"Hidden Span Dataset {uuid.uuid4().hex[:8]}"
 
         response = auth_client.post(
@@ -1102,13 +1058,13 @@ class TestAddToNewDatasetAPI:
         organization,
         observe_project,
         observe_spans,
-        ch_seed,
+        store_spans,
         is_cloud,
         expected_status,
     ):
         """An erroring dataset entitlement check refuses on cloud with a retry."""
         mock_task.delay.return_value = None
-        ch_seed(observe_spans)
+        store_spans(observe_spans)
 
         with (
             patch("ee.usage.deployment.DeploymentMode.is_cloud", return_value=is_cloud),
@@ -1380,38 +1336,6 @@ class TestAddToExistingDatasetAPI:
         )
         assert response.status_code == status.HTTP_400_BAD_REQUEST
 
-    @TRAJECTORY_REFUSALS
-    @patch("tracer.views.dataset.process_spans_chunk_task")
-    def test_trajectory_refusal_answers_typed_503_and_writes_nothing(
-        self,
-        mock_task,
-        auth_client,
-        dataset,
-        dataset_columns,
-        observe_project,
-        code,
-        retry_after,
-    ):
-        """Selected spans whose content cannot be read exactly reach the
-        global handler, not a 500 carrying the raw error code. The selection
-        is read before any column is added, so the dataset is unchanged."""
-        error = trajectory_refusal(code)
-        with patch("tracer.views.dataset._span_ids_for_span_ids", side_effect=error):
-            response = auth_client.post(
-                "/tracer/dataset/add_to_existing_dataset/",
-                {
-                    "dataset_id": str(dataset.id),
-                    "project": str(observe_project.id),
-                    "span_ids": ["span-1"],
-                    "mapping_config": [{"col_name": "input", "span_field": "input"}],
-                    "new_mapping_config": [{"col_name": "model", "data_type": "text"}],
-                },
-                format="json",
-            )
-
-        assert_typed_trajectory_503(response, retry_after)
-        assert not Column.objects.filter(dataset=dataset, name="model").exists()
-        mock_task.delay.assert_not_called()
 
     @patch("tracer.views.dataset.process_spans_chunk_task")
     def test_success_with_spanIds(
@@ -1422,11 +1346,11 @@ class TestAddToExistingDatasetAPI:
         dataset_columns,
         observe_project,
         observe_spans,
-        ch_seed,
+        store_spans,
     ):
         """Successfully add to existing dataset with spanIds."""
         mock_task.delay.return_value = None
-        ch_seed(observe_spans)
+        store_spans(observe_spans)
 
         response = auth_client.post(
             "/tracer/dataset/add_to_existing_dataset/",
@@ -1455,13 +1379,13 @@ class TestAddToExistingDatasetAPI:
         dataset,
         dataset_columns,
         observe_project,
-        ch_seed,
+        store_spans,
     ):
         """Existing dataset import resolves selected span ids from ClickHouse."""
         mock_task.delay.return_value = None
         trace_id = uuid.uuid4()
         span_id = f"ch_existing_span_{uuid.uuid4().hex[:16]}"
-        ch_seed([ch_only_span_row(observe_project, trace_id, span_id)])
+        store_spans([ch_only_span_row(observe_project, trace_id, span_id)])
         assert not ObservationSpan.no_workspace_objects.filter(id=span_id).exists()
 
         response = auth_client.post(
@@ -1491,14 +1415,14 @@ class TestAddToExistingDatasetAPI:
         dataset_columns,
         observe_project,
         sibling_project,
-        ch_seed,
+        store_spans,
     ):
         """Mixed-project trace selections without project fail in either order."""
         trace_a = uuid.uuid4()
         trace_b = uuid.uuid4()
         span_a = f"root_a_{uuid.uuid4().hex[:8]}"
         span_b = f"root_b_{uuid.uuid4().hex[:8]}"
-        ch_seed(
+        store_spans(
             [
                 ch_only_span_row(observe_project, trace_a, span_a),
                 ch_only_span_row(sibling_project, trace_b, span_b),
@@ -1538,12 +1462,12 @@ class TestAddToExistingDatasetAPI:
         dataset_columns,
         observe_project,
         sibling_project,
-        ch_seed,
+        store_spans,
     ):
         """Mixed-project span_ids selections without project fail with 400."""
         span_a = f"span_a_{uuid.uuid4().hex[:8]}"
         span_b = f"span_b_{uuid.uuid4().hex[:8]}"
-        ch_seed(
+        store_spans(
             [
                 ch_only_span_row(observe_project, uuid.uuid4(), span_a),
                 ch_only_span_row(sibling_project, uuid.uuid4(), span_b),
@@ -1578,11 +1502,11 @@ class TestAddToExistingDatasetAPI:
         observe_project,
         session_trace,
         observe_spans,
-        ch_seed,
+        store_spans,
     ):
         """Successfully add to existing dataset with traceIds."""
         mock_task.delay.return_value = None
-        ch_seed(observe_spans)
+        store_spans(observe_spans)
 
         response = auth_client.post(
             "/tracer/dataset/add_to_existing_dataset/",
@@ -1609,13 +1533,13 @@ class TestAddToExistingDatasetAPI:
         dataset,
         dataset_columns,
         observe_project,
-        ch_seed,
+        store_spans,
     ):
         """Existing dataset import resolves selected trace roots from ClickHouse."""
         mock_task.delay.return_value = None
         trace_id = uuid.uuid4()
         span_id = f"ch_existing_root_{uuid.uuid4().hex[:16]}"
-        ch_seed([ch_only_span_row(observe_project, trace_id, span_id)])
+        store_spans([ch_only_span_row(observe_project, trace_id, span_id)])
         assert not Trace.no_workspace_objects.filter(id=trace_id).exists()
 
         response = auth_client.post(
@@ -1644,11 +1568,11 @@ class TestAddToExistingDatasetAPI:
         dataset_columns,
         observe_project,
         observe_spans,
-        ch_seed,
+        store_spans,
     ):
         """Successfully add to existing dataset with selectAll=True."""
         mock_task.delay.return_value = None
-        ch_seed(observe_spans)
+        store_spans(observe_spans)
 
         response = auth_client.post(
             "/tracer/dataset/add_to_existing_dataset/",
@@ -1677,11 +1601,11 @@ class TestAddToExistingDatasetAPI:
         dataset_columns,
         observe_project,
         observe_spans,
-        ch_seed,
+        store_spans,
     ):
         """Successfully add to existing dataset with new columns."""
         mock_task.delay.return_value = None
-        ch_seed(observe_spans)
+        store_spans(observe_spans)
 
         response = auth_client.post(
             "/tracer/dataset/add_to_existing_dataset/",
@@ -1799,14 +1723,14 @@ class TestAddToExistingDatasetAPI:
         other_workspace,
         dataset,
         dataset_columns,
-        ch_seed,
+        store_spans,
     ):
         """Existing-dataset add ignores same-org span ids outside active workspace."""
         mock_task.delay.return_value = None
         _, _, other_span = create_observe_span_for_workspace(
             organization, other_workspace, suffix="existing_dataset_guard"
         )
-        ch_seed(other_span)
+        store_spans(other_span)
 
         response = auth_client.post(
             "/tracer/dataset/add_to_existing_dataset/",
@@ -1832,14 +1756,14 @@ class TestProcessSpansChunkTask:
         dataset,
         dataset_columns,
         observe_spans,
-        ch_seed,
+        store_spans,
     ):
         from model_hub.models.develop_dataset import Cell, Row
         from tracer.services.dataset_export_scope import export_scope
         from tracer.tasks.dataset import process_spans_chunk_task
 
         span = observe_spans[0]
-        ch_seed([span])
+        store_spans([span])
         column_span_mapping_data = [
             {
                 "column_id": str(dataset_columns[0].id),
@@ -1879,14 +1803,14 @@ class TestProcessSpansChunkTask:
         dataset,
         dataset_columns,
         observe_spans,
-        ch_seed,
+        store_spans,
     ):
         from model_hub.models.develop_dataset import Cell, Row
         from tracer.services.dataset_export_scope import export_scope
         from tracer.tasks.dataset import process_spans_chunk_task
 
         span = observe_spans[0]
-        ch_seed([span])
+        store_spans([span])
         column_span_mapping_data = [
             {
                 "column_id": str(dataset_columns[0].id),
@@ -1931,13 +1855,13 @@ class TestProcessSpansChunkTask:
         dataset,
         dataset_columns,
         observe_spans,
-        ch_seed,
+        store_spans,
     ):
         from tracer.services.dataset_export_scope import export_scope
         from tracer.tasks.dataset import process_spans_chunk_task
 
         span = observe_spans[0]
-        ch_seed([span])
+        store_spans([span])
         column_span_mapping_data = [
             {
                 "column_id": str(dataset_columns[0].id),
@@ -1981,7 +1905,7 @@ def _filter(column_id, filter_type, filter_op, filter_value):
     }
 
 
-def _seed_ch_traces(ch_seed, project, count, *, child_on_first=False, age=None):
+def _seed_ch_traces(store_spans, project, count, *, child_on_first=False, age=None):
     """Seed ``count`` CH-only traces with one root span each.
 
     Returns ``[(trace_id, root_span_id), ...]``. ``child_on_first`` adds a
@@ -2009,7 +1933,7 @@ def _seed_ch_traces(ch_seed, project, count, *, child_on_first=False, age=None):
         for row in rows:
             for key in ("start_time", "end_time", "created_at", "updated_at"):
                 row[key] = row[key] - age
-    ch_seed(rows)
+    store_spans(rows)
     return traces
 
 
@@ -2060,12 +1984,12 @@ class TestFilteredSelectAllAddsExactSelection:
     @patch("tracer.views.dataset.process_spans_chunk_task")
     @patch("tracer.views.dataset.check_if_dataset_creation_is_allowed")
     def test_filter_narrows_select_all_to_matching_trace(
-        self, mock_check_allowed, mock_task, auth_client, observe_project, ch_seed
+        self, mock_check_allowed, mock_task, auth_client, observe_project, store_spans
     ):
         """Reproduction: the project holds 3 traces, the filter matches 1."""
         mock_check_allowed.return_value = DATASET_LIMIT_ALLOWED
         mock_task.delay.return_value = None
-        traces = _seed_ch_traces(ch_seed, observe_project, 3)
+        traces = _seed_ch_traces(store_spans, observe_project, 3)
         target_trace_id, target_root_id = traces[1]
 
         response = auth_client.post(
@@ -2090,13 +2014,13 @@ class TestFilteredSelectAllAddsExactSelection:
     @patch("tracer.views.dataset.process_spans_chunk_task")
     @patch("tracer.views.dataset.check_if_dataset_creation_is_allowed")
     def test_time_window_excludes_rows_outside_it(
-        self, mock_check_allowed, mock_task, auth_client, observe_project, ch_seed
+        self, mock_check_allowed, mock_task, auth_client, observe_project, store_spans
     ):
         """The grid's time window bounds select-all; older traces stay out."""
         mock_check_allowed.return_value = DATASET_LIMIT_ALLOWED
         mock_task.delay.return_value = None
-        recent = _seed_ch_traces(ch_seed, observe_project, 2)
-        _seed_ch_traces(ch_seed, observe_project, 3, age=timedelta(days=40))
+        recent = _seed_ch_traces(store_spans, observe_project, 2)
+        _seed_ch_traces(store_spans, observe_project, 3, age=timedelta(days=40))
 
         response = auth_client.post(
             self.NEW_URL,
@@ -2119,11 +2043,11 @@ class TestFilteredSelectAllAddsExactSelection:
     @patch("tracer.views.dataset.process_spans_chunk_task")
     @patch("tracer.views.dataset.check_if_dataset_creation_is_allowed")
     def test_deselected_traces_are_subtracted_and_one_row_per_trace(
-        self, mock_check_allowed, mock_task, auth_client, observe_project, ch_seed
+        self, mock_check_allowed, mock_task, auth_client, observe_project, store_spans
     ):
         mock_check_allowed.return_value = DATASET_LIMIT_ALLOWED
         mock_task.delay.return_value = None
-        traces = _seed_ch_traces(ch_seed, observe_project, 4, child_on_first=True)
+        traces = _seed_ch_traces(store_spans, observe_project, 4, child_on_first=True)
         deselected_trace_id, _deselected_root = traces[3]
 
         response = auth_client.post(
@@ -2157,7 +2081,7 @@ class TestFilteredSelectAllAddsExactSelection:
         mock_task,
         auth_client,
         observe_project,
-        ch_seed,
+        store_spans,
         monkeypatch,
         with_window,
     ):
@@ -2171,9 +2095,9 @@ class TestFilteredSelectAllAddsExactSelection:
         monkeypatch.setattr(dataset_views, "_FILTERED_SELECT_ALL_PAGE_SIZE", 2)
         mock_check_allowed.return_value = DATASET_LIMIT_ALLOWED
         mock_task.delay.return_value = None
-        traces = _seed_ch_traces(ch_seed, observe_project, 5)
+        traces = _seed_ch_traces(store_spans, observe_project, 5)
         if with_window:
-            _seed_ch_traces(ch_seed, observe_project, 3, age=timedelta(days=40))
+            _seed_ch_traces(store_spans, observe_project, 3, age=timedelta(days=40))
 
         response = auth_client.post(
             self.NEW_URL,
@@ -2201,7 +2125,7 @@ class TestFilteredSelectAllAddsExactSelection:
         mock_task,
         auth_client,
         observe_project,
-        ch_seed,
+        store_spans,
         monkeypatch,
     ):
         import tracer.views.dataset as dataset_views
@@ -2209,7 +2133,7 @@ class TestFilteredSelectAllAddsExactSelection:
         monkeypatch.setattr(dataset_views, "_FILTERED_SELECT_ALL_PAGE_SIZE", 1)
         monkeypatch.setattr(dataset_views, "_FILTERED_SELECT_ALL_MAX_PAGES", 2)
         mock_check_allowed.return_value = DATASET_LIMIT_ALLOWED
-        _seed_ch_traces(ch_seed, observe_project, 3)
+        _seed_ch_traces(store_spans, observe_project, 3)
 
         response = auth_client.post(
             self.NEW_URL,
@@ -2280,14 +2204,14 @@ class TestFilteredSelectAllAddsExactSelection:
     @patch("tracer.views.dataset.process_spans_chunk_task")
     @patch("tracer.views.dataset.check_if_dataset_creation_is_allowed")
     def test_every_resolver_page_shares_one_request_deadline(
-        self, mock_check_allowed, mock_task, auth_client, observe_project, ch_seed
+        self, mock_check_allowed, mock_task, auth_client, observe_project, store_spans
     ):
         from model_hub.services.bulk_selection import ResolveResult
-        from tracer.services.clickhouse.read_budget import ReadDeadline
+        from tracer.services.read_deadlines import ReadDeadline
 
         mock_check_allowed.return_value = DATASET_LIMIT_ALLOWED
         mock_task.delay.return_value = None
-        traces = _seed_ch_traces(ch_seed, observe_project, 2)
+        traces = _seed_ch_traces(store_spans, observe_project, 2)
         deadlines = []
         next_page = object()
 
@@ -2332,7 +2256,7 @@ class TestFilteredSelectAllAddsExactSelection:
     def test_request_deadline_exceeded_fails_closed_without_creating_dataset(
         self, mock_check_allowed, mock_task, auth_client, observe_project
     ):
-        from tracer.services.clickhouse.read_budget import ReadDeadlineExceeded
+        from tracer.services.read_deadlines import ReadDeadlineExceeded
 
         mock_check_allowed.return_value = DATASET_LIMIT_ALLOWED
         with patch(
@@ -2359,11 +2283,11 @@ class TestFilteredSelectAllAddsExactSelection:
     @patch("tracer.views.dataset.process_spans_chunk_task")
     @patch("tracer.views.dataset.check_if_dataset_creation_is_allowed")
     def test_select_all_matching_nothing_creates_no_dataset(
-        self, mock_check_allowed, mock_task, auth_client, observe_project, ch_seed
+        self, mock_check_allowed, mock_task, auth_client, observe_project, store_spans
     ):
         """A filtered select-all that resolves to 0 rows leaves no empty dataset."""
         mock_check_allowed.return_value = DATASET_LIMIT_ALLOWED
-        _seed_ch_traces(ch_seed, observe_project, 2)
+        _seed_ch_traces(store_spans, observe_project, 2)
 
         response = auth_client.post(
             self.NEW_URL,
@@ -2420,14 +2344,14 @@ class TestFilteredSelectAllAddsExactSelection:
     @patch("tracer.views.dataset.process_spans_chunk_task")
     @patch("tracer.views.dataset.check_if_dataset_creation_is_allowed")
     def test_spans_tab_select_all_adds_exact_span_set(
-        self, mock_check_allowed, mock_task, auth_client, observe_project, ch_seed
+        self, mock_check_allowed, mock_task, auth_client, observe_project, store_spans
     ):
         mock_check_allowed.return_value = DATASET_LIMIT_ALLOWED
         mock_task.delay.return_value = None
         trace_id = str(uuid.uuid4())
         root_id = f"ch_root_{uuid.uuid4().hex[:12]}"
         child_ids = [f"ch_child_{i}_{uuid.uuid4().hex[:12]}" for i in range(3)]
-        ch_seed(
+        store_spans(
             [ch_only_span_row(observe_project, trace_id, root_id)]
             + [
                 ch_only_span_row(
@@ -2458,7 +2382,7 @@ class TestFilteredSelectAllAddsExactSelection:
     @patch("tracer.views.dataset.process_spans_chunk_task")
     @patch("tracer.views.dataset.check_if_dataset_creation_is_allowed")
     def test_spans_tab_select_all_honours_time_window(
-        self, mock_check_allowed, mock_task, auth_client, observe_project, ch_seed
+        self, mock_check_allowed, mock_task, auth_client, observe_project, store_spans
     ):
         """The span resolver applies the grid's window: old spans stay out."""
         mock_check_allowed.return_value = DATASET_LIMIT_ALLOWED
@@ -2466,7 +2390,7 @@ class TestFilteredSelectAllAddsExactSelection:
         trace_id = str(uuid.uuid4())
         root_id = f"ch_root_{uuid.uuid4().hex[:12]}"
         child_ids = [f"ch_child_{i}_{uuid.uuid4().hex[:12]}" for i in range(2)]
-        ch_seed(
+        store_spans(
             [ch_only_span_row(observe_project, trace_id, root_id)]
             + [
                 ch_only_span_row(
@@ -2489,7 +2413,7 @@ class TestFilteredSelectAllAddsExactSelection:
         for row in old_rows:
             for key in ("start_time", "end_time", "created_at", "updated_at"):
                 row[key] = row[key] - timedelta(days=40)
-        ch_seed(old_rows)
+        store_spans(old_rows)
 
         response = auth_client.post(
             self.NEW_URL,
@@ -2517,10 +2441,10 @@ class TestFilteredSelectAllAddsExactSelection:
         dataset,
         dataset_columns,
         observe_project,
-        ch_seed,
+        store_spans,
     ):
         mock_task.delay.return_value = None
-        traces = _seed_ch_traces(ch_seed, observe_project, 3)
+        traces = _seed_ch_traces(store_spans, observe_project, 3)
         target_trace_id, target_root_id = traces[0]
 
         response = auth_client.post(
@@ -2545,12 +2469,12 @@ class TestFilteredSelectAllAddsExactSelection:
     @patch("tracer.views.dataset.process_spans_chunk_task")
     @patch("tracer.views.dataset.check_if_dataset_creation_is_allowed")
     def test_select_all_without_filters_keeps_legacy_project_scope(
-        self, mock_check_allowed, mock_task, auth_client, observe_project, ch_seed
+        self, mock_check_allowed, mock_task, auth_client, observe_project, store_spans
     ):
         """Old clients that send no ``filters`` keep the whole-project path."""
         mock_check_allowed.return_value = DATASET_LIMIT_ALLOWED
         mock_task.delay.return_value = None
-        traces = _seed_ch_traces(ch_seed, observe_project, 3)
+        traces = _seed_ch_traces(store_spans, observe_project, 3)
 
         response = auth_client.post(
             self.NEW_URL,
@@ -2578,7 +2502,7 @@ class TestFilteredSelectAllAddsExactSelection:
         mock_task,
         auth_client,
         observe_project,
-        ch_seed,
+        store_spans,
         monkeypatch,
         selection,
     ):
@@ -2587,7 +2511,7 @@ class TestFilteredSelectAllAddsExactSelection:
         monkeypatch.setattr(dataset_views, "_FILTERED_SELECT_ALL_PAGE_SIZE", 2)
         monkeypatch.setattr(dataset_views, "_FILTERED_SELECT_ALL_MAX_PAGES", 1)
         mock_check_allowed.return_value = DATASET_LIMIT_ALLOWED
-        _seed_ch_traces(ch_seed, observe_project, 3)
+        _seed_ch_traces(store_spans, observe_project, 3)
 
         response = auth_client.post(
             self.NEW_URL,
@@ -2608,63 +2532,6 @@ class TestFilteredSelectAllAddsExactSelection:
             name="Too Large Legacy Select All"
         ).exists()
 
-    @pytest.mark.parametrize(
-        ("refusal", "message"),
-        [
-            ("code: 159, server response: private", "took too long to read"),
-            (
-                "code: 62, server response: private Max query size exceeded",
-                "Too many rows are excluded",
-            ),
-        ],
-        ids=["time-limit", "statement-size"],
-    )
-    @patch("tracer.views.dataset.process_spans_chunk_task")
-    @patch("tracer.views.dataset.check_if_dataset_creation_is_allowed")
-    def test_select_all_without_filters_that_cannot_be_read_is_refused(
-        self,
-        mock_check_allowed,
-        mock_task,
-        auth_client,
-        observe_project,
-        refusal,
-        message,
-    ):
-        """The read runs under the request wall, which the server enforces."""
-        import tracer.views.dataset as dataset_views
-        from tracer.services.clickhouse.application_read_policy import (
-            _application_read_execution_cap_ms,
-        )
-        from tracer.services.clickhouse.v2.span_reader import CHSpanReader
-
-        mock_check_allowed.return_value = DATASET_LIMIT_ALLOWED
-        caps = []
-
-        def refuse(*_args, **_kwargs):
-            caps.append(_application_read_execution_cap_ms.get())
-            raise DatabaseError(f"Received ClickHouse exception, {refusal}")
-
-        with patch.object(CHSpanReader, "root_ids_by_project", side_effect=refuse):
-            response = auth_client.post(
-                self.NEW_URL,
-                {
-                    "new_dataset_name": "Unreadable Select All",
-                    "project": str(observe_project.id),
-                    "select_all": True,
-                    "trace_ids": [],
-                    "mapping_config": self.MAPPING,
-                },
-                format="json",
-            )
-
-        assert response.status_code == status.HTTP_400_BAD_REQUEST
-        assert message in str(response.json())
-        assert "private" not in str(response.json())
-        assert caps == [dataset_views._FILTERED_SELECT_ALL_WALL_MS]
-        mock_task.delay.assert_not_called()
-        assert not Dataset.no_workspace_objects.filter(
-            name="Unreadable Select All"
-        ).exists()
 
     @pytest.mark.parametrize("selection", ["trace_ids", "span_ids"])
     @patch("tracer.views.dataset.get_reader")
@@ -2704,7 +2571,7 @@ class TestFilteredSelectAllAddsExactSelection:
 class TestFilteredSelectAllInsertedRows:
     @patch("tracer.views.dataset.check_if_dataset_creation_is_allowed")
     def test_new_dataset_gets_exactly_the_selected_row_count(
-        self, mock_check_allowed, auth_client, observe_project, ch_seed
+        self, mock_check_allowed, auth_client, observe_project, store_spans
     ):
         """Seed 6 recent traces and 3 older ones, select all minus 2 under the
         grid's 7-day window: exactly 4 Rows land (the whole-project path
@@ -2712,8 +2579,8 @@ class TestFilteredSelectAllInsertedRows:
         from model_hub.models.develop_dataset import Row
 
         mock_check_allowed.return_value = DATASET_LIMIT_ALLOWED
-        traces = _seed_ch_traces(ch_seed, observe_project, 6, child_on_first=True)
-        _seed_ch_traces(ch_seed, observe_project, 3, age=timedelta(days=40))
+        traces = _seed_ch_traces(store_spans, observe_project, 6, child_on_first=True)
+        _seed_ch_traces(store_spans, observe_project, 3, age=timedelta(days=40))
         deselected = [traces[4][0], traces[5][0]]
 
         with patch("tracer.views.dataset.process_spans_chunk_task") as mock_task:
@@ -2803,7 +2670,7 @@ class TestAddToNewDatasetBySessionAPI:
         auth_client,
         observe_project,
         sibling_project,
-        ch_seed,
+        store_spans,
     ):
         mock_check_allowed.return_value = DATASET_LIMIT_ALLOWED
         mock_task.delay.return_value = None
@@ -2816,7 +2683,7 @@ class TestAddToNewDatasetBySessionAPI:
         root_a2 = f"ch_sess_a2_{uuid.uuid4().hex[:12]}"
         root_b = f"ch_sess_b_{uuid.uuid4().hex[:12]}"
         sibling_root = f"ch_sess_sib_{uuid.uuid4().hex[:12]}"
-        ch_seed(
+        store_spans(
             [
                 ch_session_span_row(
                     observe_project, session_a, trace_a1, root_a1, seconds_ago=90
@@ -2886,11 +2753,11 @@ class TestAddToNewDatasetBySessionAPI:
         organization,
         observe_project,
         sibling_project,
-        ch_seed,
+        store_spans,
     ):
         mock_check_allowed.return_value = DATASET_LIMIT_ALLOWED
         own_session, sibling_session = (str(uuid.uuid4()) for _ in range(2))
-        ch_seed(
+        store_spans(
             [
                 ch_session_span_row(
                     observe_project,
@@ -2931,7 +2798,7 @@ class TestAddToNewDatasetBySessionAPI:
         auth_client,
         organization,
         observe_project,
-        ch_seed,
+        store_spans,
         monkeypatch,
         by_alias,
     ):
@@ -2952,7 +2819,7 @@ class TestAddToNewDatasetBySessionAPI:
             project_id=observe_project.id, trace_session_id=deleted, deleted=True
         )
         # Its root spans are still in ClickHouse.
-        ch_seed(
+        store_spans(
             [
                 ch_session_span_row(
                     observe_project,
@@ -2989,13 +2856,13 @@ class TestAddToNewDatasetBySessionAPI:
         auth_client,
         organization,
         observe_project,
-        ch_seed,
+        store_spans,
         other_in_selection,
     ):
         mock_check_allowed.return_value = DATASET_LIMIT_ALLOWED
         session_a, session_b = (str(uuid.uuid4()) for _ in range(2))
         shared_root = f"ch_sess_shared_{uuid.uuid4().hex[:12]}"
-        ch_seed(
+        store_spans(
             [
                 ch_session_span_row(
                     observe_project, session_a, str(uuid.uuid4()), shared_root
@@ -3031,11 +2898,11 @@ class TestAddToNewDatasetBySessionAPI:
         organization,
         observe_project,
         sibling_project,
-        ch_seed,
+        store_spans,
     ):
         mock_check_allowed.return_value = DATASET_LIMIT_ALLOWED
         sibling_session = str(uuid.uuid4())
-        ch_seed(
+        store_spans(
             [
                 ch_session_span_row(
                     sibling_project,
@@ -3069,14 +2936,14 @@ class TestAddToNewDatasetBySessionAPI:
         auth_client,
         organization,
         other_workspace,
-        ch_seed,
+        store_spans,
     ):
         mock_check_allowed.return_value = DATASET_LIMIT_ALLOWED
         other_project, _, _ = create_observe_span_for_workspace(
             organization, other_workspace, suffix="session_guard"
         )
         other_session = str(uuid.uuid4())
-        ch_seed(
+        store_spans(
             [
                 ch_session_span_row(
                     other_project,
@@ -3143,16 +3010,18 @@ class TestAddToNewDatasetBySessionAPI:
         auth_client,
         organization,
         observe_project,
-        ch_seed,
+        store_spans,
     ):
         """A row ceiling of 2: two traces are added, three are refused, and the
         read asks ClickHouse for at most three trace ids, never span content."""
-        from tracer.services.clickhouse.v2.span_reader import CHSpanReader
+        from tracer.services.trajectdb.span_reader import (
+            TrajectDbSpanReader as CHSpanReader,
+        )
 
         mock_check_allowed.return_value = DATASET_LIMIT_ALLOWED
         mock_task.delay.return_value = None
         at_limit, over_limit = (str(uuid.uuid4()) for _ in range(2))
-        ch_seed(
+        store_spans(
             [
                 ch_session_span_row(
                     observe_project,
@@ -3212,11 +3081,11 @@ class TestAddToNewDatasetBySessionAPI:
         auth_client,
         organization,
         observe_project,
-        ch_seed,
+        store_spans,
     ):
         mock_check_allowed.return_value = DATASET_LIMIT_ALLOWED
         session_id = str(uuid.uuid4())
-        ch_seed(
+        store_spans(
             [
                 ch_session_span_row(
                     observe_project,
@@ -3302,14 +3171,14 @@ class TestAddToNewDatasetBySessionAPI:
         mock_task,
         auth_client,
         observe_project,
-        ch_seed,
+        store_spans,
     ):
         mock_check_allowed.return_value = DATASET_LIMIT_ALLOWED
         mock_task.delay.return_value = None
         trace_id = str(uuid.uuid4())
         root_id = f"ch_root_{uuid.uuid4().hex[:12]}"
         child_id = f"ch_child_{uuid.uuid4().hex[:12]}"
-        ch_seed(
+        store_spans(
             [
                 ch_only_span_row(observe_project, trace_id, root_id),
                 ch_only_span_row(
@@ -3351,13 +3220,13 @@ class TestAddToNewDatasetBySessionAPI:
         auth_client,
         organization,
         observe_project,
-        ch_seed,
+        store_spans,
     ):
         mock_check_allowed.return_value = DatasetLimitCheck(
             DatasetLimitOutcome.LIMIT_REACHED, limit=3
         )
         session_id = str(uuid.uuid4())
-        ch_seed(
+        store_spans(
             [
                 ch_session_span_row(
                     observe_project,
@@ -3631,7 +3500,7 @@ def _span_score(
     )
 
 
-def _seed_trace_with_children(ch_seed, project, child_org_ids):
+def _seed_trace_with_children(store_spans, project, child_org_ids):
     """Seed one root and one child per organization tag in ``child_org_ids``
     (None seeds a child with no tag). Returns the trace id and child ids."""
     trace_id = str(uuid.uuid4())
@@ -3644,7 +3513,7 @@ def _seed_trace_with_children(ch_seed, project, child_org_ids):
         child["org_id"] = org_id
         rows.append(child)
         child_ids.append(child_id)
-    ch_seed(rows)
+    store_spans(rows)
     return trace_id, child_ids
 
 
@@ -3743,14 +3612,14 @@ class TestExportCopiesOnlyTheRowsOwnMetrics:
         eval_template,
         other_organization,
         other_user,
-        ch_seed,
+        store_spans,
     ):
         """Another organization records an eval result and a score on the same
         trace and span ids, after the source's own. Only the source's own
         records are copied into the row's cells."""
         trace_id = str(uuid.uuid4())
         span_id = f"ch_root_{uuid.uuid4().hex[:12]}"
-        ch_seed([ch_only_span_row(observe_project, trace_id, span_id)])
+        store_spans([ch_only_span_row(observe_project, trace_id, span_id)])
         own_config = _eval_config(observe_project, eval_template)
         _eval_result(own_config, trace_id, span_id, 1.0)
         _span_score(
@@ -3796,7 +3665,7 @@ class TestExportCopiesOnlyTheRowsOwnMetrics:
         workspace,
         observe_project,
         eval_template,
-        ch_seed,
+        store_spans,
     ):
         """A time-filtered select-all exports a root span whose id another trace
         of the project and a sibling project also hold. Their later records, a
@@ -3807,7 +3676,7 @@ class TestExportCopiesOnlyTheRowsOwnMetrics:
         trace_id = str(uuid.uuid4())
         span_id = f"ch_root_{uuid.uuid4().hex[:12]}"
         child_id = f"ch_child_{uuid.uuid4().hex[:12]}"
-        ch_seed(
+        store_spans(
             [
                 ch_only_span_row(observe_project, trace_id, span_id),
                 ch_only_span_row(
@@ -3882,7 +3751,7 @@ class TestExportCopiesOnlyTheRowsOwnMetrics:
         workspace,
         observe_project,
         other_organization,
-        ch_seed,
+        store_spans,
     ):
         """A score that records no trace is copied to the row whose span id one
         live trace of the project holds. Later ones recorded under another
@@ -3890,7 +3759,7 @@ class TestExportCopiesOnlyTheRowsOwnMetrics:
         are left out."""
         trace_id = str(uuid.uuid4())
         span_id = f"ch_root_{uuid.uuid4().hex[:12]}"
-        ch_seed([ch_only_span_row(observe_project, trace_id, span_id)])
+        store_spans([ch_only_span_row(observe_project, trace_id, span_id)])
         label = _star_label(observe_project)
         _span_score(
             label,
@@ -3930,7 +3799,7 @@ class TestExportCopiesOnlyTheRowsOwnMetrics:
         assert json.loads(cells["labels"]) == {"quality": {"rating": 4}}
 
     def test_a_traceless_score_is_left_out_once_two_traces_hold_its_span(
-        self, auth_client, user, observe_project, ch_seed
+        self, auth_client, user, observe_project, store_spans
     ):
         """A score that records no trace is copied while one live trace of the
         project holds its span id. Once a second trace of the project holds
@@ -3938,7 +3807,7 @@ class TestExportCopiesOnlyTheRowsOwnMetrics:
         leaves the score out."""
         trace_id = str(uuid.uuid4())
         span_id = f"ch_root_{uuid.uuid4().hex[:12]}"
-        ch_seed([ch_only_span_row(observe_project, trace_id, span_id)])
+        store_spans([ch_only_span_row(observe_project, trace_id, span_id)])
         _span_score(
             _star_label(observe_project),
             None,
@@ -3953,7 +3822,7 @@ class TestExportCopiesOnlyTheRowsOwnMetrics:
         dataset_id = get_result(response)["dataset_id"]
         _run_dispatched(dispatched)
 
-        ch_seed([ch_only_span_row(observe_project, str(uuid.uuid4()), span_id)])
+        store_spans([ch_only_span_row(observe_project, str(uuid.uuid4()), span_id)])
         _run_dispatched(dispatched)
 
         assert _label_cells_by_row(dataset_id) == [{"quality": {"rating": 4}}, {}]
@@ -3971,7 +3840,7 @@ class TestExportCopiesOnlyTheRowsOwnMetrics:
         eval_template,
         other_organization,
         other_user,
-        ch_seed,
+        store_spans,
         linked_trace_in,
     ):
         """A result with no eval config, on the row's trace and span ids, is
@@ -3980,7 +3849,7 @@ class TestExportCopiesOnlyTheRowsOwnMetrics:
         or organization, or when its trace id has no Trace row."""
         trace_id = str(uuid.uuid4())
         span_id = f"ch_root_{uuid.uuid4().hex[:12]}"
-        ch_seed([ch_only_span_row(observe_project, trace_id, span_id)])
+        store_spans([ch_only_span_row(observe_project, trace_id, span_id)])
         owner = None
         if linked_trace_in == "the_project":
             owner = observe_project
@@ -4017,19 +3886,19 @@ class TestExportCopiesOnlyTheRowsOwnMetrics:
 @pytest.mark.django_db(transaction=True)
 class TestExportChildSpansBelongToTheSourceOrganization:
     def test_a_child_tagged_with_another_organization_fails_the_chunk(
-        self, auth_client, observe_project, other_organization, ch_seed
+        self, auth_client, observe_project, other_organization, store_spans
     ):
         """Children with no organization tag or the source's own are copied. A
         child tagged with another organization fails the chunk: no row is
         written for it."""
-        from tracer.services.clickhouse.v2.span_reader import ConflictingSpanOwnerError
+        from tracer.services.trajectdb.span_reader import ConflictingSpanOwnerError
 
         own_org_id = str(observe_project.organization_id)
         kept_trace, kept_children = _seed_trace_with_children(
-            ch_seed, observe_project, [None, own_org_id]
+            store_spans, observe_project, [None, own_org_id]
         )
         bad_trace, _ = _seed_trace_with_children(
-            ch_seed, observe_project, [str(other_organization.id)]
+            store_spans, observe_project, [str(other_organization.id)]
         )
 
         payload = _export_body(observe_project, CHILD_COLUMN, trace_ids=[kept_trace])
@@ -4061,12 +3930,12 @@ class TestExportChildSpansBelongToTheSourceOrganization:
 class TestExportRechecksItsScopeWhenTheWorkerRuns:
     @pytest.mark.parametrize("moved", ["project", "dataset"])
     def test_rows_stop_once_the_source_or_target_leaves_the_workspace(
-        self, auth_client, observe_project, other_workspace, ch_seed, moved
+        self, auth_client, observe_project, other_workspace, store_spans, moved
     ):
         """The same queued chunk writes while its project and dataset are in the
         request's workspace (a row with no workspace counts, by the default
         workspace's rule) and writes nothing once either has moved out."""
-        trace_id, _root_id = _seed_ch_traces(ch_seed, observe_project, 1)[0]
+        trace_id, _root_id = _seed_ch_traces(store_spans, observe_project, 1)[0]
         payload = _export_body(observe_project, INPUT_COLUMN, trace_ids=[trace_id])
         response, dispatched = _dispatch_export(auth_client, payload)
         assert response.status_code == status.HTTP_200_OK, response.json()
@@ -4087,11 +3956,11 @@ class TestExportRechecksItsScopeWhenTheWorkerRuns:
         assert _row_count(dataset_id) == 1
 
     def test_rows_stop_once_the_actor_leaves_the_organization(
-        self, auth_client, user, observe_project, ch_seed
+        self, auth_client, user, observe_project, store_spans
     ):
         """The same queued chunk writes while its actor is an active member and
         writes nothing once the actor's membership is removed."""
-        trace_id, _root_id = _seed_ch_traces(ch_seed, observe_project, 1)[0]
+        trace_id, _root_id = _seed_ch_traces(store_spans, observe_project, 1)[0]
         payload = _export_body(observe_project, INPUT_COLUMN, trace_ids=[trace_id])
         response, dispatched = _dispatch_export(auth_client, payload)
         assert response.status_code == status.HTTP_200_OK, response.json()
@@ -4107,7 +3976,7 @@ class TestExportRechecksItsScopeWhenTheWorkerRuns:
         assert _row_count(dataset_id) == 1
 
     def test_a_members_rows_stop_once_the_workspace_membership_ends(
-        self, organization, workspace, observe_project, ch_seed
+        self, organization, workspace, observe_project, store_spans
     ):
         """A Member writes through their membership of the workspace. Once that
         membership ends, the same queued chunk writes nothing."""
@@ -4122,7 +3991,7 @@ class TestExportRechecksItsScopeWhenTheWorkerRuns:
         member_client = WorkspaceAwareAPIClient()
         member_client.force_authenticate(user=member)
         member_client.set_workspace(workspace)
-        trace_id, _root_id = _seed_ch_traces(ch_seed, observe_project, 1)[0]
+        trace_id, _root_id = _seed_ch_traces(store_spans, observe_project, 1)[0]
         payload = _export_body(observe_project, INPUT_COLUMN, trace_ids=[trace_id])
         response, dispatched = _dispatch_export(member_client, payload)
         assert response.status_code == status.HTTP_200_OK, response.json()
@@ -4138,13 +4007,13 @@ class TestExportRechecksItsScopeWhenTheWorkerRuns:
         assert _row_count(dataset_id) == 1
 
     def test_a_move_during_the_span_read_is_refused_under_the_write_lock(
-        self, auth_client, observe_project, other_workspace, ch_seed, monkeypatch
+        self, auth_client, observe_project, other_workspace, store_spans, monkeypatch
     ):
         """The project leaves the workspace while the worker reads its spans.
         The check made with the dataset and project rows locked refuses."""
         import tracer.tasks.dataset as dataset_tasks
 
-        trace_id, _root_id = _seed_ch_traces(ch_seed, observe_project, 1)[0]
+        trace_id, _root_id = _seed_ch_traces(store_spans, observe_project, 1)[0]
         payload = _export_body(observe_project, INPUT_COLUMN, trace_ids=[trace_id])
         response, dispatched = _dispatch_export(auth_client, payload)
         assert response.status_code == status.HTTP_200_OK, response.json()
@@ -4163,7 +4032,7 @@ class TestExportRechecksItsScopeWhenTheWorkerRuns:
         assert _row_count(get_result(response)["dataset_id"]) == 0
 
     def test_the_write_locks_the_dataset_then_the_project_before_its_check(
-        self, auth_client, observe_project, ch_seed
+        self, auth_client, observe_project, store_spans
     ):
         """Before a chunk writes, it takes FOR NO KEY UPDATE on the dataset row
         and then on the project row. The scope check that guards the write reads
@@ -4171,7 +4040,7 @@ class TestExportRechecksItsScopeWhenTheWorkerRuns:
         rows and cells are inserted after that check."""
         from model_hub.models.develop_dataset import Cell, Row
 
-        trace_id, _root_id = _seed_ch_traces(ch_seed, observe_project, 1)[0]
+        trace_id, _root_id = _seed_ch_traces(store_spans, observe_project, 1)[0]
         payload = _export_body(observe_project, INPUT_COLUMN, trace_ids=[trace_id])
         response, dispatched = _dispatch_export(auth_client, payload)
         assert response.status_code == status.HTTP_200_OK, response.json()
@@ -4209,7 +4078,7 @@ class TestExportRechecksItsScopeWhenTheWorkerRuns:
         auth_client,
         observe_project,
         other_workspace,
-        ch_seed,
+        store_spans,
         monkeypatch,
         refused_at,
     ):
@@ -4218,7 +4087,7 @@ class TestExportRechecksItsScopeWhenTheWorkerRuns:
         refusal with the dataset and the columns marked. That holds for a
         refusal before the span read and for one under the write lock, whose
         transaction rolls back."""
-        trace_id, _root_id = _seed_ch_traces(ch_seed, observe_project, 1)[0]
+        trace_id, _root_id = _seed_ch_traces(store_spans, observe_project, 1)[0]
         columns = INPUT_COLUMN + METRIC_COLUMNS
         payload = _export_body(observe_project, columns, trace_ids=[trace_id])
         response, dispatched = _dispatch_export(auth_client, payload)
@@ -4252,7 +4121,7 @@ class TestExportRechecksItsScopeWhenTheWorkerRuns:
         auth_client,
         observe_project,
         other_workspace,
-        ch_seed,
+        store_spans,
         monkeypatch,
         refused_at,
         creates_a_column,
@@ -4262,7 +4131,7 @@ class TestExportRechecksItsScopeWhenTheWorkerRuns:
         column keeps its Completed status, and the job's failure records the
         refusal, the dataset and how many columns were marked. A column the
         refused export created holds no rows, so it alone shows Failed."""
-        earlier, later = _seed_ch_traces(ch_seed, observe_project, 2)
+        earlier, later = _seed_ch_traces(store_spans, observe_project, 2)
         payload = _export_body(observe_project, INPUT_COLUMN, trace_ids=[earlier[0]])
         response, dispatched = _dispatch_export(auth_client, payload)
         assert response.status_code == status.HTTP_200_OK, response.json()
@@ -4315,7 +4184,7 @@ class TestExportRechecksItsScopeWhenTheWorkerRuns:
         dataset,
         dataset_columns,
         observe_project,
-        ch_seed,
+        store_spans,
         route,
     ):
         """Both export routes dispatch the request's scope with every chunk, as
@@ -4323,7 +4192,7 @@ class TestExportRechecksItsScopeWhenTheWorkerRuns:
         dispatched before the scope existed, is refused: it writes nothing, no
         scope is derived from the dataset, and the column it maps shows Failed.
         The same chunk with its scope writes."""
-        trace_id, _root_id = _seed_ch_traces(ch_seed, observe_project, 1)[0]
+        trace_id, _root_id = _seed_ch_traces(store_spans, observe_project, 1)[0]
         if route == "new":
             url = NEW_DATASET_URL
             payload = _export_body(observe_project, INPUT_COLUMN, trace_ids=[trace_id])
@@ -4372,7 +4241,7 @@ class TestExportRechecksItsScopeWhenTheWorkerRuns:
         dataset_columns,
         observe_project,
         other_workspace,
-        ch_seed,
+        store_spans,
         monkeypatch,
         route,
     ):
@@ -4390,7 +4259,7 @@ class TestExportRechecksItsScopeWhenTheWorkerRuns:
         monkeypatch.setattr(APIView, "initial", initial_without_workspace)
         project_rows = Project.no_workspace_objects.filter(pk=observe_project.pk)
         project_rows.update(workspace=other_workspace)
-        trace_id, _root_id = _seed_ch_traces(ch_seed, observe_project, 1)[0]
+        trace_id, _root_id = _seed_ch_traces(store_spans, observe_project, 1)[0]
 
         def export_payload():
             if route == "new":
@@ -4490,7 +4359,7 @@ class TestSessionDatasetCells:
         observe_project,
         sibling_project,
         eval_template,
-        ch_seed,
+        store_spans,
     ):
         """The sibling project holds a span with the same id, and its eval
         result and scores under the same names are newer: the copy keeps the
@@ -4501,7 +4370,7 @@ class TestSessionDatasetCells:
         session_id = str(uuid.uuid4())
         trace_id = str(uuid.uuid4())
         shared_span = f"ch_sess_metric_{uuid.uuid4().hex[:12]}"
-        ch_seed(
+        store_spans(
             [
                 ch_session_span_row(observe_project, session_id, trace_id, shared_span),
                 ch_session_span_row(
@@ -4630,7 +4499,7 @@ class TestSessionDatasetCells:
 
     @patch("tracer.views.dataset.check_if_dataset_creation_is_allowed")
     def test_a_collector_root_with_no_org_id_is_copied(
-        self, mock_check_allowed, auth_client, observe_project, ch_seed
+        self, mock_check_allowed, auth_client, observe_project, store_spans
     ):
         mock_check_allowed.return_value = DATASET_LIMIT_ALLOWED
         session_id = str(uuid.uuid4())
@@ -4641,7 +4510,7 @@ class TestSessionDatasetCells:
             f"ch_sess_noorg_{uuid.uuid4().hex[:12]}",
         )
         row["org_id"] = None
-        ch_seed([row])
+        store_spans([row])
 
         cells = self._copy(
             auth_client,

@@ -19068,41 +19068,60 @@ export const ApiDeploymentInfoListResponse = zod.object({
 });
 
 /**
- * Returns JSON with:
-- status: healthy | degraded | unhealthy | disabled
-- clickhouse_connected: bool
-- cdc_lag: per-table replication lag in seconds; -1 means unverified
-- cdc_lag_verified: optional per-table boolean. In outbox mode with an empty
-  outbox, every ready mirror reports lag 0 and verified true, even if the
-  mirror is empty. No ClickHouse sample is taken or metadata coverage evaluated.
-  In PeerDB mode or with a non-empty outbox, verification requires complete
-  coverage and an observed sync timestamp on every relevant destination.
-  Incomplete coverage alone does not degrade health; metadata denial during
-  sampling does.
-- routing: per-query-type routing configuration
-
-Unauthenticated readiness checks receive only the readiness status.
-Internal monitoring callers authenticated with ``INTERNAL_API_SECRET``
-receive the full replication and routing diagnostics.
- * @summary Health check endpoint for the ClickHouse analytics backend.
+ * 200 when it is healthy or degraded, 503 when queries do not run. A caller
+authenticated with ``INTERNAL_API_SECRET`` also gets the single checks, the
+mirror's lag and the state of its tables; anyone else gets the status only.
+ * @summary Readiness of the trace store.
  */
 
-export const ApiHealthClickhouseListResponse = zod.object({
-  status: zod.enum(["healthy", "degraded", "unhealthy", "disabled"]),
-  clickhouse_connected: zod.boolean(),
-  cdc_lag: zod
-    .record(zod.string(), zod.number())
+export const ApiHealthTrajectdbListResponse = zod.object({
+  status: zod
+    .enum(["healthy", "degraded", "unhealthy"])
     .describe(
-      "Per-table lag in seconds. In outbox mode with an empty outbox, every ready mirror reports 0 without a ClickHouse sample, even if the mirror is empty. Otherwise -1 means unverified, including empty mirrors.",
+      "The worse of TrajectDB and its PostgreSQL mirror; a problem with the mirror or its tables alone is degraded. Only this field is returned without the internal monitoring credential.",
     ),
-  cdc_lag_verified: zod
-    .record(zod.string(), zod.boolean())
+  alive: zod.boolean().optional(),
+  ready: zod.boolean().optional(),
+  query_ok: zod
+    .boolean()
     .optional()
-    .describe(
-      "In outbox mode with an empty outbox, true for every ready mirror, including empty mirrors; metadata coverage is not evaluated. Otherwise true only for complete relevant coverage on every destination with an observed sync timestamp. Incomplete coverage alone does not degrade health.",
-    ),
-  routing: zod.record(zod.string(), zod.looseObject({})),
-  error: zod.string().min(1).optional(),
+    .describe("A query ran with the application's credential."),
+  latency_ms: zod.union([zod.number(), zod.null()]).optional(),
+  error_type: zod.union([zod.string().min(1), zod.null()]).optional(),
+  pg_mirror: zod
+    .object({
+      status: zod
+        .enum(["healthy", "degraded", "unhealthy", "disabled"])
+        .describe(
+          "degraded: the mirror answers but is still copying or lags. disabled: no mirror is configured.",
+        ),
+      ready: zod.boolean(),
+      snapshot_complete: zod.boolean(),
+      lag_alert_active: zod.boolean(),
+      wal_lag_bytes: zod.union([zod.number(), zod.null()]),
+      replication_lag_ms: zod.union([zod.number(), zod.null()]),
+      error_type: zod.union([zod.string().min(1), zod.null()]),
+    })
+    .optional(),
+  cdc: zod
+    .object({
+      status: zod
+        .enum(["healthy", "degraded", "unhealthy", "disabled"])
+        .describe(
+          "unhealthy: PostgreSQL changes do not arrive. degraded: they arrive late, or some are missing. disabled: no mirror is configured.",
+        ),
+      problems: zod
+        .array(zod.string().min(1))
+        .describe("Fixed codes for what is wrong; empty when healthy."),
+      missing_tables: zod.array(zod.string().min(1)),
+      blocked_tables: zod
+        .array(zod.string().min(1))
+        .describe(
+          "Tables whose name is taken by something the mirror cannot write to.",
+        ),
+      dead_lettered_rows: zod.union([zod.number(), zod.null()]),
+    })
+    .optional(),
 });
 
 export const apiHostUpdateStatusListResponseResultAgeSecondsOneMin = 0;
@@ -31978,6 +31997,7 @@ export const DatasetImportsCreateBody = zod.object({
           .optional(),
       })
       .optional(),
+    window: zod.enum(["24h", "7d", "14d", "30d"]).optional(),
   }),
   target: zod.object({
     dataset_id: zod.guid().optional(),
@@ -32109,6 +32129,8 @@ export const DatasetImportsCreateResponse = zod.object({
               .optional(),
             session_id: zod.string().min(1).optional(),
             trace_id: zod.string().min(1).optional(),
+            source_session_ids: zod.array(zod.string().min(1)).optional(),
+            source_trace_ids: zod.array(zod.string().min(1)).optional(),
           }),
         )
         .optional(),
@@ -36696,6 +36718,7 @@ export const DatasetImportSourcesListResponse = zod.object({
                   .optional(),
               })
               .optional(),
+            window: zod.enum(["24h", "7d", "14d", "30d"]).optional(),
           }),
           target: zod.object({
             dataset_id: zod.guid().optional(),
@@ -36957,6 +36980,7 @@ export const DatasetImportSourcesCreateBody = zod.object({
             .optional(),
         })
         .optional(),
+      window: zod.enum(["24h", "7d", "14d", "30d"]).optional(),
     }),
     target: zod.object({
       dataset_id: zod.guid().optional(),
@@ -37209,6 +37233,7 @@ export const DatasetImportSourceUpdateResponse = zod.object({
               .optional(),
           })
           .optional(),
+        window: zod.enum(["24h", "7d", "14d", "30d"]).optional(),
       }),
       target: zod.object({
         dataset_id: zod.guid().optional(),
@@ -42509,8 +42534,8 @@ export const ModelHubEvalTemplatesImportCreateResponse = zod.object({
 
 /**
  * Returns 30-day chart data (run counts + error rates) for a list of template IDs.
-Uses ClickHouse for fast analytics. Called separately from the list API so the
-table renders instantly while charts load async.
+Called separately from the list API so the table renders instantly while charts
+load async.
  * @summary POST /model-hub/eval-templates/list-charts/
  */
 export const ModelHubEvalTemplatesListChartsCreateBody = zod.object({
@@ -48380,7 +48405,7 @@ export const ModelHubExperimentsV2ReadResponse = zod.object({
       )
       .optional()
       .describe(
-        "An experiment from before snapshots keeps its prompts only inline:\n        one entry per prompt and model, for a copy to run them. Empty for any\n        other experiment. Reading creates nothing.",
+        "An experiment from before snapshots keeps its prompts only inline:\none entry per prompt and model, for a copy to run them. Empty for any\nother experiment. Reading creates nothing.",
       ),
     agent_configs: zod.string().optional(),
     http_configs: zod
@@ -49473,7 +49498,7 @@ export const ModelHubExperimentsV2UpdateResponse = zod.object({
         )
         .optional()
         .describe(
-          "An experiment from before snapshots keeps its prompts only inline:\n        one entry per prompt and model, for a copy to run them. Empty for any\n        other experiment. Reading creates nothing.",
+          "An experiment from before snapshots keeps its prompts only inline:\none entry per prompt and model, for a copy to run them. Empty for any\nother experiment. Reading creates nothing.",
         ),
       agent_configs: zod.string().optional(),
       http_configs: zod
@@ -54756,18 +54781,14 @@ export const ModelHubPerformanceTagDistributionCreateResponse = zod.object({
         .array(
           zod
             .array(zod.string())
-            .describe(
-              "Chart row returned by ClickHouse, for example [timestamp, value].",
-            ),
+            .describe("Chart row, for example [timestamp, value]."),
         )
         .optional(),
       bad: zod
         .array(
           zod
             .array(zod.string())
-            .describe(
-              "Chart row returned by ClickHouse, for example [timestamp, value].",
-            ),
+            .describe("Chart row, for example [timestamp, value]."),
         )
         .optional(),
     })
@@ -54859,9 +54880,7 @@ export const ModelHubPerformanceCreateResponse = zod
     zod.array(
       zod
         .array(zod.string())
-        .describe(
-          "Chart row returned by ClickHouse, for example [timestamp, value].",
-        ),
+        .describe("Chart row, for example [timestamp, value]."),
     ),
   )
   .describe("Map of dataset or breakdown label to chart rows.");
@@ -160823,6 +160842,39 @@ export const TracerBulkExportsListQueryParams = zod.object({
   filters: zod.string().default(tracerBulkExportsListQueryFiltersDefault),
 });
 
+export const TracerBulkExportsListResponse = zod.object({
+  jobs: zod
+    .array(
+      zod.object({
+        id: zod.guid().optional(),
+        project_id: zod.string().optional(),
+        row_type: zod.enum(["traces", "spans", "sessions"]).optional(),
+        format: zod.enum(["csv", "parquet"]).optional(),
+        fields: zod.looseObject({}).optional(),
+        compression: zod.enum(["none", "gzip"]).optional(),
+        status: zod
+          .enum(["queued", "running", "completed", "failed"])
+          .optional(),
+        row_count: zod.number().optional(),
+        error: zod.string().min(1).optional(),
+        created_at: zod.iso.datetime({ offset: true }).optional(),
+        updated_at: zod.iso.datetime({ offset: true }).optional(),
+        started_at: zod.iso.datetime({ offset: true }).optional(),
+        finished_at: zod.iso.datetime({ offset: true }).optional(),
+        download_url: zod.string().min(1).optional(),
+      }),
+    )
+    .optional(),
+  fields: zod
+    .array(
+      zod.object({
+        id: zod.string().min(1),
+        name: zod.string().min(1),
+      }),
+    )
+    .optional(),
+});
+
 export const tracerBulkExportsCreateBodyFieldsItemMax = 512;
 
 export const tracerBulkExportsCreateBodyFieldsDefault = [];
@@ -164224,7 +164276,7 @@ export const TracerDashboardWidgetsDuplicateWidgetBody = zod.object({
 });
 
 /**
- * Execute the widget's query_config against ClickHouse and return results.
+ * Execute the widget's query_config and return its chart data.
  */
 export const TracerDashboardWidgetsExecuteQueryParams = zod.object({
   dashboard_pk: zod.string(),
@@ -165077,7 +165129,7 @@ export const TracerDatasetPreviewSourcesBody = zod.object({
     )
     .optional()
     .describe(
-      "On trace, span, session, graph, and eval-task bounded reads, created_at/start_time datetime filters support equals, greater_than, greater_than_or_equal, less_than, less_than_or_equal, between, not_equals, not_between, is_null, and is_not_null. Missing bounds retain the finite default window: 30 days ago for the lower bound and request-time now for the upper bound. Between and not_between use half-open [start, end) ranges; not_equals excludes one DateTime64(6) microsecond. Because the physical created_at/start_time field is non-null, is_null returns an exact empty result without a ClickHouse read and is_not_null preserves the base window. Valid contradictions also return an exact empty result.",
+      "On trace, span, session, graph, and eval-task bounded reads, created_at/start_time datetime filters support equals, greater_than, greater_than_or_equal, less_than, less_than_or_equal, between, not_equals, not_between, is_null, and is_not_null. Missing bounds retain the finite default window: 30 days ago for the lower bound and request-time now for the upper bound. Between and not_between use half-open [start, end) ranges; not_equals excludes one microsecond. Because every span has a created_at/start_time, is_null returns an exact empty result without reading any data and is_not_null preserves the base window. Valid contradictions also return an exact empty result.",
     ),
   exclude_ids: zod
     .array(
@@ -165101,6 +165153,7 @@ export const TracerDatasetPreviewSourcesBody = zod.object({
     )
     .max(tracerDatasetPreviewSourcesBodySessionIdsMax)
     .optional(),
+  window: zod.enum(["24h", "7d", "14d", "30d"]).optional(),
 });
 
 export const tracerDatasetPreviewSourcesResponseResultMatchingMin = 0;
@@ -188583,7 +188636,7 @@ export const TracerObservationSpanGetGraphMethodsBody = zod.object({
     )
     .default(tracerObservationSpanGetGraphMethodsBodyFiltersDefault)
     .describe(
-      "On trace, span, session, graph, and eval-task bounded reads, created_at/start_time datetime filters support equals, greater_than, greater_than_or_equal, less_than, less_than_or_equal, between, not_equals, not_between, is_null, and is_not_null. Missing bounds retain the finite default window: 30 days ago for the lower bound and request-time now for the upper bound. Between and not_between use half-open [start, end) ranges; not_equals excludes one DateTime64(6) microsecond. Because the physical created_at/start_time field is non-null, is_null returns an exact empty result without a ClickHouse read and is_not_null preserves the base window. Valid contradictions also return an exact empty result.",
+      "On trace, span, session, graph, and eval-task bounded reads, created_at/start_time datetime filters support equals, greater_than, greater_than_or_equal, less_than, less_than_or_equal, between, not_equals, not_between, is_null, and is_not_null. Missing bounds retain the finite default window: 30 days ago for the lower bound and request-time now for the upper bound. Between and not_between use half-open [start, end) ranges; not_equals excludes one microsecond. Because every span has a created_at/start_time, is_null returns an exact empty result without reading any data and is_not_null preserves the base window. Valid contradictions also return an exact empty result.",
     ),
   interval: zod
     .enum(["hour", "day", "week", "month"])
@@ -189374,7 +189427,7 @@ export const TracerObservationSpanListSpansCreateBody = zod.object({
     .min(1)
     .default(tracerObservationSpanListSpansCreateBodyFiltersDefault)
     .describe(
-      "JSON-encoded canonical filter list. On trace, span, session, graph, and eval-task bounded reads, created_at/start_time datetime filters support equals, greater_than, greater_than_or_equal, less_than, less_than_or_equal, between, not_equals, not_between, is_null, and is_not_null. Missing bounds retain the finite default window: 30 days ago for the lower bound and request-time now for the upper bound. Between and not_between use half-open [start, end) ranges; not_equals excludes one DateTime64(6) microsecond. Because the physical created_at/start_time field is non-null, is_null returns an exact empty result without a ClickHouse read and is_not_null preserves the base window. Valid contradictions also return an exact empty result.",
+      "JSON-encoded canonical filter list. On trace, span, session, graph, and eval-task bounded reads, created_at/start_time datetime filters support equals, greater_than, greater_than_or_equal, less_than, less_than_or_equal, between, not_equals, not_between, is_null, and is_not_null. Missing bounds retain the finite default window: 30 days ago for the lower bound and request-time now for the upper bound. Between and not_between use half-open [start, end) ranges; not_equals excludes one microsecond. Because every span has a created_at/start_time, is_null returns an exact empty result without reading any data and is_not_null preserves the base window. Valid contradictions also return an exact empty result.",
     ),
   page_number: zod
     .number()
@@ -189621,7 +189674,7 @@ export const TracerObservationSpanListSpansObserveCreateBody = zod.object({
     .min(1)
     .default(tracerObservationSpanListSpansObserveCreateBodyFiltersDefault)
     .describe(
-      "JSON-encoded canonical filter list. On trace, span, session, graph, and eval-task bounded reads, created_at/start_time datetime filters support equals, greater_than, greater_than_or_equal, less_than, less_than_or_equal, between, not_equals, not_between, is_null, and is_not_null. Missing bounds retain the finite default window: 30 days ago for the lower bound and request-time now for the upper bound. Between and not_between use half-open [start, end) ranges; not_equals excludes one DateTime64(6) microsecond. Because the physical created_at/start_time field is non-null, is_null returns an exact empty result without a ClickHouse read and is_not_null preserves the base window. Valid contradictions also return an exact empty result.",
+      "JSON-encoded canonical filter list. On trace, span, session, graph, and eval-task bounded reads, created_at/start_time datetime filters support equals, greater_than, greater_than_or_equal, less_than, less_than_or_equal, between, not_equals, not_between, is_null, and is_not_null. Missing bounds retain the finite default window: 30 days ago for the lower bound and request-time now for the upper bound. Between and not_between use half-open [start, end) ranges; not_equals excludes one microsecond. Because every span has a created_at/start_time, is_null returns an exact empty result without reading any data and is_not_null preserves the base window. Valid contradictions also return an exact empty result.",
     ),
   page_number: zod
     .number()
@@ -189849,8 +189902,8 @@ export const TracerObservationSpanRetrieveLoadingResponse = zod.object({
 Root span = the span where parent_span_id IS NULL for that trace.
 
 Query params (repeated): trace_ids (required,
-?trace_ids=<id>&trace_ids=<id>) + optional project_ids (prunes the CH
-scan). Response: { "result": { "<trace_id>": "<span_id>", ... } }
+?trace_ids=<id>&trace_ids=<id>) + optional project_ids (narrows the
+read). Response: { "result": { "<trace_id>": "<span_id>", ... } }
  */
 
 export const TracerObservationSpanRootSpansQueryParams = zod.object({
@@ -193153,8 +193206,8 @@ export const TracerProjectListProjectIdsResponse = zod.object({
 });
 
 /**
- * Volume counts come from ClickHouse (fast) instead of a PG
-JOIN on observation_spans (was 12+ seconds).
+ * Volume counts come from TrajectDB, not from a PG JOIN on
+observation_spans (was 12+ seconds).
  * @summary List projects filtered by organization ID.
  */
 export const tracerProjectListProjectsQueryFiltersDefault = `[]`;
@@ -193851,7 +193904,7 @@ export const TracerProjectRunSummaryReadResponse = zod.object({
 });
 
 /**
- * Soft-deletes the project's traces, including traces that exist only in ClickHouse. `confirm_count` must equal the number of distinct ids. Ids that are not live traces of the project come back in `not_found`; nothing outside the project is deleted.
+ * Deletes the project's traces and erases their spans, including traces recorded only by the collector. `confirm_count` must equal the number of distinct ids. Ids that are not live traces of the project come back in `not_found`; nothing outside the project is deleted.
  * @summary Delete up to 1,000 traces of a project
  */
 export const TracerProjectTracesDeleteParams = zod.object({
@@ -193891,7 +193944,7 @@ export const TracerProjectTracesDeleteResponse = zod.object({
     .array(zod.string().min(1))
     .optional()
     .describe(
-      "Only on a 207: ids whose ClickHouse tombstones could not be written; retry with just these ids. Ids in `deleted` are done.",
+      "Only on a 207: ids whose spans could not be erased; retry with just these ids. Ids in `deleted` are done.",
     ),
 });
 
@@ -196249,7 +196302,7 @@ export const TracerPublicSessionDeleteResponse = zod.object({
   failed: zod
     .array(zod.string().min(1))
     .describe(
-      "Trace ids whose ClickHouse tombstones could not be written; they are still live. Retry the call to delete them.",
+      "Trace ids whose deletion could not be stored; they are still live. Retry the call to delete them.",
     ),
 });
 
@@ -196413,7 +196466,7 @@ export const TracerPublicTracesBulkDeleteResponse = zod.object({
     .array(zod.string().min(1))
     .optional()
     .describe(
-      "Only on a 207: ids whose ClickHouse tombstones could not be written; retry with just these ids. Ids in `deleted` are done.",
+      "Only on a 207: ids whose deletion could not be stored; retry with just these ids. Ids in `deleted` are done.",
     ),
 });
 
@@ -196430,7 +196483,7 @@ shares the trace delete routes' budget (``PublicTraceDeleteThrottle``,
 ``TRACER_PUBLIC_TRACE_DELETE_*_THROTTLE_RATE``): tags and deletes of one
 organization or key count against the same windows.
 
-Ids without a Postgres row cost at most three ClickHouse calls per request:
+Ids without a Postgres row cost at most three TrajectDB calls per request:
 the live span count the trace delete uses, one read of the ``traces`` rows
 (aborted by the server after 5 s) and one insert; see
 ``tracer.services.trace_tags.tag_traces``. A deleted trace (a deleted
@@ -196482,7 +196535,7 @@ export const TracerPublicV1TracesTagsResponse = zod.object({
     .array(zod.string().min(1))
     .optional()
     .describe(
-      "Only on a 207: ids whose ClickHouse tag write could not be done; retry with just these ids.",
+      "Only on a 207: ids whose tags could not be stored; retry with just these ids.",
     ),
 });
 
@@ -196917,7 +196970,7 @@ export const TracerReplaySessionCreateBody = zod.object({
     )
     .optional()
     .describe(
-      "On trace, span, session, graph, and eval-task bounded reads, created_at/start_time datetime filters support equals, greater_than, greater_than_or_equal, less_than, less_than_or_equal, between, not_equals, not_between, is_null, and is_not_null. Missing bounds retain the finite default window: 30 days ago for the lower bound and request-time now for the upper bound. Between and not_between use half-open [start, end) ranges; not_equals excludes one DateTime64(6) microsecond. Because the physical created_at/start_time field is non-null, is_null returns an exact empty result without a ClickHouse read and is_not_null preserves the base window. Valid contradictions also return an exact empty result.",
+      "On trace, span, session, graph, and eval-task bounded reads, created_at/start_time datetime filters support equals, greater_than, greater_than_or_equal, less_than, less_than_or_equal, between, not_equals, not_between, is_null, and is_not_null. Missing bounds retain the finite default window: 30 days ago for the lower bound and request-time now for the upper bound. Between and not_between use half-open [start, end) ranges; not_equals excludes one microsecond. Because every span has a created_at/start_time, is_null returns an exact empty result without reading any data and is_not_null preserves the base window. Valid contradictions also return an exact empty result.",
     ),
 });
 
@@ -197206,6 +197259,7 @@ export const TracerSavedSqlQueryListResponse = zod.object({
       project_id: zod.string().optional(),
       name: zod.string().min(1).optional(),
       sql: zod.string().min(1).optional(),
+      dialect: zod.enum(["sql", "atql"]).optional(),
       visibility: zod.enum(["private", "project"]).optional(),
       chart: zod.looseObject({}).optional(),
       window_hours: zod.number().optional(),
@@ -197222,6 +197276,7 @@ export const tracerSavedSqlQueryCreateBodyNameMax = 160;
 
 export const tracerSavedSqlQueryCreateBodySqlMax = 32768;
 
+export const tracerSavedSqlQueryCreateBodyDialectDefault = `sql`;
 export const tracerSavedSqlQueryCreateBodyVisibilityDefault = `private`;
 export const tracerSavedSqlQueryCreateBodyChartTypeDefault = `table`;
 export const tracerSavedSqlQueryCreateBodyChartXMax = 128;
@@ -197238,6 +197293,9 @@ export const TracerSavedSqlQueryCreateBody = zod.object({
   project_id: zod.guid(),
   name: zod.string().min(1).max(tracerSavedSqlQueryCreateBodyNameMax),
   sql: zod.string().min(1).max(tracerSavedSqlQueryCreateBodySqlMax),
+  dialect: zod
+    .enum(["sql", "atql"])
+    .default(tracerSavedSqlQueryCreateBodyDialectDefault),
   visibility: zod
     .enum(["private", "project"])
     .default(tracerSavedSqlQueryCreateBodyVisibilityDefault),
@@ -197278,6 +197336,7 @@ export const TracerSavedSqlQueryReadResponse = zod.object({
   project_id: zod.string().optional(),
   name: zod.string().min(1).optional(),
   sql: zod.string().min(1).optional(),
+  dialect: zod.enum(["sql", "atql"]).optional(),
   visibility: zod.enum(["private", "project"]).optional(),
   chart: zod.looseObject({}).optional(),
   window_hours: zod.number().optional(),
@@ -197295,6 +197354,7 @@ export const tracerSavedSqlQueryPartialUpdateBodyNameMax = 160;
 
 export const tracerSavedSqlQueryPartialUpdateBodySqlMax = 32768;
 
+export const tracerSavedSqlQueryPartialUpdateBodyDialectDefault = `sql`;
 export const tracerSavedSqlQueryPartialUpdateBodyVisibilityDefault = `private`;
 export const tracerSavedSqlQueryPartialUpdateBodyChartTypeDefault = `table`;
 export const tracerSavedSqlQueryPartialUpdateBodyChartXMax = 128;
@@ -197311,6 +197371,9 @@ export const TracerSavedSqlQueryPartialUpdateBody = zod.object({
   project_id: zod.guid(),
   name: zod.string().min(1).max(tracerSavedSqlQueryPartialUpdateBodyNameMax),
   sql: zod.string().min(1).max(tracerSavedSqlQueryPartialUpdateBodySqlMax),
+  dialect: zod
+    .enum(["sql", "atql"])
+    .default(tracerSavedSqlQueryPartialUpdateBodyDialectDefault),
   visibility: zod
     .enum(["private", "project"])
     .default(tracerSavedSqlQueryPartialUpdateBodyVisibilityDefault),
@@ -197343,6 +197406,7 @@ export const TracerSavedSqlQueryPartialUpdateResponse = zod.object({
   project_id: zod.string().optional(),
   name: zod.string().min(1).optional(),
   sql: zod.string().min(1).optional(),
+  dialect: zod.enum(["sql", "atql"]).optional(),
   visibility: zod.enum(["private", "project"]).optional(),
   chart: zod.looseObject({}).optional(),
   window_hours: zod.number().optional(),
@@ -199556,6 +199620,7 @@ export const TracerSqlQueryListResponse = zod.object({
       id: zod.guid(),
       project_id: zod.guid(),
       sql: zod.string().min(1),
+      dialect: zod.enum(["sql", "atql"]),
       state: zod.enum([
         "queued",
         "running",
@@ -199588,6 +199653,9 @@ export const TracerSqlQueryListResponse = zod.object({
         page_row_count: zod.number().optional(),
         previewed: zod.boolean().optional(),
         retrieval_note: zod.string().optional(),
+        text: zod.string().optional(),
+        detail: zod.looseObject({}).optional(),
+        dialect: zod.enum(["sql", "atql"]).optional(),
       }),
       expired: zod.boolean(),
     }),
@@ -199598,10 +199666,16 @@ export const TracerSqlQueryListResponse = zod.object({
 /**
  * Read-only scans; creating a personal execution record grants no write access.
  */
+export const tracerSqlQueryCatalogQueryDialectDefault = `sql`;
+
 export const TracerSqlQueryCatalogQueryParams = zod.object({
   project_id: zod.guid(),
+  dialect: zod
+    .enum(["sql", "atql"])
+    .default(tracerSqlQueryCatalogQueryDialectDefault),
 });
 
+export const tracerSqlQueryCatalogResponseExamplesItemDialectDefault = `sql`;
 export const tracerSqlQueryCatalogResponseQueryExecutionAvailableDefault = true;
 
 export const TracerSqlQueryCatalogResponse = zod.object({
@@ -199621,6 +199695,8 @@ export const TracerSqlQueryCatalogResponse = zod.object({
       ),
     }),
   ),
+  dialects: zod.array(zod.enum(["sql", "atql"])),
+  atql: zod.looseObject({}),
   examples: zod.array(
     zod.object({
       id: zod.string().min(1),
@@ -199628,6 +199704,9 @@ export const TracerSqlQueryCatalogResponse = zod.object({
       description: zod.string().min(1),
       sql: zod.string().min(1),
       datasets: zod.array(zod.string().min(1)),
+      dialect: zod
+        .enum(["sql", "atql"])
+        .default(tracerSqlQueryCatalogResponseExamplesItemDialectDefault),
     }),
   ),
   max_rows: zod.number(),
@@ -199644,11 +199723,16 @@ export const TracerSqlQueryCatalogResponse = zod.object({
  */
 export const tracerSqlQueryEstimateBodySqlMax = 32768;
 
+export const tracerSqlQueryEstimateBodyDialectDefault = `sql`;
+
 export const TracerSqlQueryEstimateBody = zod.object({
   project_id: zod.guid(),
   sql: zod.string().min(1).max(tracerSqlQueryEstimateBodySqlMax),
   start: zod.iso.datetime({ offset: true }),
   end: zod.iso.datetime({ offset: true }),
+  dialect: zod
+    .enum(["sql", "atql"])
+    .default(tracerSqlQueryEstimateBodyDialectDefault),
 });
 
 export const TracerSqlQueryEstimateResponse = zod.object({
@@ -199684,6 +199768,7 @@ export const TracerSqlQueryRunSavedBody = zod.object({
  */
 export const tracerSqlQueryRunBodySqlMax = 32768;
 
+export const tracerSqlQueryRunBodyDialectDefault = `sql`;
 export const tracerSqlQueryRunBodyReuseDefault = true;
 
 export const TracerSqlQueryRunBody = zod.object({
@@ -199691,6 +199776,9 @@ export const TracerSqlQueryRunBody = zod.object({
   sql: zod.string().min(1).max(tracerSqlQueryRunBodySqlMax),
   start: zod.iso.datetime({ offset: true }),
   end: zod.iso.datetime({ offset: true }),
+  dialect: zod
+    .enum(["sql", "atql"])
+    .default(tracerSqlQueryRunBodyDialectDefault),
   reuse: zod.boolean().default(tracerSqlQueryRunBodyReuseDefault),
 });
 
@@ -199728,6 +199816,7 @@ export const TracerSqlQueryReadResponse = zod.object({
   id: zod.guid(),
   project_id: zod.guid(),
   sql: zod.string().min(1),
+  dialect: zod.enum(["sql", "atql"]),
   state: zod.enum(["queued", "running", "succeeded", "failed", "cancelled"]),
   created_at: zod.iso.datetime({ offset: true }),
   expires_at: zod.iso.datetime({ offset: true }),
@@ -199754,6 +199843,9 @@ export const TracerSqlQueryReadResponse = zod.object({
     page_row_count: zod.number().optional(),
     previewed: zod.boolean().optional(),
     retrieval_note: zod.string().optional(),
+    text: zod.string().optional(),
+    detail: zod.looseObject({}).optional(),
+    dialect: zod.enum(["sql", "atql"]).optional(),
   }),
   expired: zod.boolean(),
 });
@@ -199773,6 +199865,7 @@ export const TracerSqlQueryCancelResponse = zod.object({
   id: zod.guid(),
   project_id: zod.guid(),
   sql: zod.string().min(1),
+  dialect: zod.enum(["sql", "atql"]),
   state: zod.enum(["queued", "running", "succeeded", "failed", "cancelled"]),
   created_at: zod.iso.datetime({ offset: true }),
   expires_at: zod.iso.datetime({ offset: true }),
@@ -199799,6 +199892,9 @@ export const TracerSqlQueryCancelResponse = zod.object({
     page_row_count: zod.number().optional(),
     previewed: zod.boolean().optional(),
     retrieval_note: zod.string().optional(),
+    text: zod.string().optional(),
+    detail: zod.looseObject({}).optional(),
+    dialect: zod.enum(["sql", "atql"]).optional(),
   }),
   expired: zod.boolean(),
 });
@@ -205136,7 +205232,7 @@ export const TracerTraceSessionGetSessionGraphDataBody = zod.object({
     )
     .default(tracerTraceSessionGetSessionGraphDataBodyFiltersDefault)
     .describe(
-      "On trace, span, session, graph, and eval-task bounded reads, created_at/start_time datetime filters support equals, greater_than, greater_than_or_equal, less_than, less_than_or_equal, between, not_equals, not_between, is_null, and is_not_null. Missing bounds retain the finite default window: 30 days ago for the lower bound and request-time now for the upper bound. Between and not_between use half-open [start, end) ranges; not_equals excludes one DateTime64(6) microsecond. Because the physical created_at/start_time field is non-null, is_null returns an exact empty result without a ClickHouse read and is_not_null preserves the base window. Valid contradictions also return an exact empty result.",
+      "On trace, span, session, graph, and eval-task bounded reads, created_at/start_time datetime filters support equals, greater_than, greater_than_or_equal, less_than, less_than_or_equal, between, not_equals, not_between, is_null, and is_not_null. Missing bounds retain the finite default window: 30 days ago for the lower bound and request-time now for the upper bound. Between and not_between use half-open [start, end) ranges; not_equals excludes one microsecond. Because every span has a created_at/start_time, is_null returns an exact empty result without reading any data and is_not_null preserves the base window. Valid contradictions also return an exact empty result.",
     ),
   interval: zod
     .enum(["hour", "day", "week", "month"])
@@ -205806,7 +205902,7 @@ export const TracerTraceSessionListSessionsCreateBody = zod.object({
     .min(1)
     .default(tracerTraceSessionListSessionsCreateBodyFiltersDefault)
     .describe(
-      "JSON-encoded canonical filter list. On trace, span, session, graph, and eval-task bounded reads, created_at/start_time datetime filters support equals, greater_than, greater_than_or_equal, less_than, less_than_or_equal, between, not_equals, not_between, is_null, and is_not_null. Missing bounds retain the finite default window: 30 days ago for the lower bound and request-time now for the upper bound. Between and not_between use half-open [start, end) ranges; not_equals excludes one DateTime64(6) microsecond. Because the physical created_at/start_time field is non-null, is_null returns an exact empty result without a ClickHouse read and is_not_null preserves the base window. Valid contradictions also return an exact empty result.",
+      "JSON-encoded canonical filter list. On trace, span, session, graph, and eval-task bounded reads, created_at/start_time datetime filters support equals, greater_than, greater_than_or_equal, less_than, less_than_or_equal, between, not_equals, not_between, is_null, and is_not_null. Missing bounds retain the finite default window: 30 days ago for the lower bound and request-time now for the upper bound. Between and not_between use half-open [start, end) ranges; not_equals excludes one microsecond. Because every span has a created_at/start_time, is_null returns an exact empty result without reading any data and is_not_null preserves the base window. Valid contradictions also return an exact empty result.",
     ),
   sort_params: zod
     .string()
@@ -206745,7 +206841,7 @@ export const TracerTraceGetGraphMethodsBody = zod.object({
     )
     .default(tracerTraceGetGraphMethodsBodyFiltersDefault)
     .describe(
-      "On trace, span, session, graph, and eval-task bounded reads, created_at/start_time datetime filters support equals, greater_than, greater_than_or_equal, less_than, less_than_or_equal, between, not_equals, not_between, is_null, and is_not_null. Missing bounds retain the finite default window: 30 days ago for the lower bound and request-time now for the upper bound. Between and not_between use half-open [start, end) ranges; not_equals excludes one DateTime64(6) microsecond. Because the physical created_at/start_time field is non-null, is_null returns an exact empty result without a ClickHouse read and is_not_null preserves the base window. Valid contradictions also return an exact empty result.",
+      "On trace, span, session, graph, and eval-task bounded reads, created_at/start_time datetime filters support equals, greater_than, greater_than_or_equal, less_than, less_than_or_equal, between, not_equals, not_between, is_null, and is_not_null. Missing bounds retain the finite default window: 30 days ago for the lower bound and request-time now for the upper bound. Between and not_between use half-open [start, end) ranges; not_equals excludes one microsecond. Because every span has a created_at/start_time, is_null returns an exact empty result without reading any data and is_not_null preserves the base window. Valid contradictions also return an exact empty result.",
     ),
   interval: zod
     .enum(["hour", "day", "week", "month"])
@@ -207360,7 +207456,7 @@ export const TracerTraceListTracesCreateBody = zod.object({
     .min(1)
     .default(tracerTraceListTracesCreateBodyFiltersDefault)
     .describe(
-      "JSON-encoded canonical filter list. On trace, span, session, graph, and eval-task bounded reads, created_at/start_time datetime filters support equals, greater_than, greater_than_or_equal, less_than, less_than_or_equal, between, not_equals, not_between, is_null, and is_not_null. Missing bounds retain the finite default window: 30 days ago for the lower bound and request-time now for the upper bound. Between and not_between use half-open [start, end) ranges; not_equals excludes one DateTime64(6) microsecond. Because the physical created_at/start_time field is non-null, is_null returns an exact empty result without a ClickHouse read and is_not_null preserves the base window. Valid contradictions also return an exact empty result.",
+      "JSON-encoded canonical filter list. On trace, span, session, graph, and eval-task bounded reads, created_at/start_time datetime filters support equals, greater_than, greater_than_or_equal, less_than, less_than_or_equal, between, not_equals, not_between, is_null, and is_not_null. Missing bounds retain the finite default window: 30 days ago for the lower bound and request-time now for the upper bound. Between and not_between use half-open [start, end) ranges; not_equals excludes one microsecond. Because every span has a created_at/start_time, is_null returns an exact empty result without reading any data and is_not_null preserves the base window. Valid contradictions also return an exact empty result.",
     ),
   sort_params: zod
     .string()
@@ -207698,7 +207794,7 @@ export const TracerTraceListTracesOfSessionCreateBody = zod.object({
     .min(1)
     .default(tracerTraceListTracesOfSessionCreateBodyFiltersDefault)
     .describe(
-      "JSON-encoded canonical filter list. On trace, span, session, graph, and eval-task bounded reads, created_at/start_time datetime filters support equals, greater_than, greater_than_or_equal, less_than, less_than_or_equal, between, not_equals, not_between, is_null, and is_not_null. Missing bounds retain the finite default window: 30 days ago for the lower bound and request-time now for the upper bound. Between and not_between use half-open [start, end) ranges; not_equals excludes one DateTime64(6) microsecond. Because the physical created_at/start_time field is non-null, is_null returns an exact empty result without a ClickHouse read and is_not_null preserves the base window. Valid contradictions also return an exact empty result.",
+      "JSON-encoded canonical filter list. On trace, span, session, graph, and eval-task bounded reads, created_at/start_time datetime filters support equals, greater_than, greater_than_or_equal, less_than, less_than_or_equal, between, not_equals, not_between, is_null, and is_not_null. Missing bounds retain the finite default window: 30 days ago for the lower bound and request-time now for the upper bound. Between and not_between use half-open [start, end) ranges; not_equals excludes one microsecond. Because every span has a created_at/start_time, is_null returns an exact empty result without reading any data and is_not_null preserves the base window. Valid contradictions also return an exact empty result.",
     ),
   page_number: zod
     .number()
@@ -208141,7 +208237,7 @@ export const TracerTraceSkillProjectionCreateBody = zod.object({
     )
     .default(tracerTraceSkillProjectionCreateBodyFiltersDefault)
     .describe(
-      "On trace, span, session, graph, and eval-task bounded reads, created_at/start_time datetime filters support equals, greater_than, greater_than_or_equal, less_than, less_than_or_equal, between, not_equals, not_between, is_null, and is_not_null. Missing bounds retain the finite default window: 30 days ago for the lower bound and request-time now for the upper bound. Between and not_between use half-open [start, end) ranges; not_equals excludes one DateTime64(6) microsecond. Because the physical created_at/start_time field is non-null, is_null returns an exact empty result without a ClickHouse read and is_not_null preserves the base window. Valid contradictions also return an exact empty result.",
+      "On trace, span, session, graph, and eval-task bounded reads, created_at/start_time datetime filters support equals, greater_than, greater_than_or_equal, less_than, less_than_or_equal, between, not_equals, not_between, is_null, and is_not_null. Missing bounds retain the finite default window: 30 days ago for the lower bound and request-time now for the upper bound. Between and not_between use half-open [start, end) ranges; not_equals excludes one microsecond. Because every span has a created_at/start_time, is_null returns an exact empty result without reading any data and is_not_null preserves the base window. Valid contradictions also return an exact empty result.",
     ),
   to: zod.iso.datetime({ offset: true }).optional(),
   cursor: zod

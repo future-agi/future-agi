@@ -28,8 +28,8 @@ from model_hub.tests.skills_hub.r3_l02.test_intake import (
 )
 from model_hub.tests.skills_hub.r3_l02.test_upload_plans import downgrade
 from model_hub.tests.skills_hub.r3_l05.test_release_requests import text_run
+from model_hub.tests.skills_hub.r3_l06 import capture_support as capture_tests
 from model_hub.tests.skills_hub.r3_l06 import conftest as capture_fixtures
-from model_hub.tests.skills_hub.r3_l06 import test_capture as capture_tests
 from model_hub.tests.skills_hub.r3_l07 import test_http_contract as http_fixtures
 
 pytestmark = pytest.mark.django_db

@@ -5,7 +5,7 @@ import { flowAnnotation } from '../../lib/flow-meta';
 import {
   sendOtlpExport, type OtlpEvent, type OtlpExport, type OtlpJsonValue, type OtlpKeyValue, type OtlpSpan,
 } from '../../lib/otlp';
-import { POLL } from '../../lib/state-probe';
+import { POLL, spanAttributes } from '../../lib/state-probe';
 
 // Skill file-read evidence may leave its namespace only as bounded ordinals and
 // counts. The collector holds it to that wherever it is nested in an attribute
@@ -14,7 +14,7 @@ import { POLL } from '../../lib/state-probe';
 // attributes. The span's own keys are held by adapter.go validFileReadValue. The
 // Observe reads take the namespace out again on read
 // (futureagi/tracer/utils/skill_files_read.py stored_file_attributes), so the
-// ClickHouse rows are what show the collector's work. On unqualified spans, a
+// TrajectDB rows are what show the collector's work. On unqualified spans, a
 // span event keeps its non-evidence attributes and cleaned fi / fi.skill
 // containers while dropping fi.skill.files_read evidence.
 const ORDINAL = 'fi.skill.files_read.ordinal';
@@ -35,8 +35,8 @@ const LONG_TEXT = 4096;
 const TRACE_DETAIL = (id: string) => `/tracer/trace/${id}/`;
 const SPAN_DETAIL = (id: string) => `/tracer/observation-span/${id}/`;
 // Raw rows: attributes_extra is a String column, so it holds the collector's JSON as written.
-const SPANS = `SELECT id, attrs_string, attrs_number, toString(attributes_extra) AS extra, span_events,
-  toString(resource_attrs) AS resource FROM spans FINAL WHERE trace_id IN ({a:String}, {b:String}) ORDER BY id`;
+const SPANS = `SELECT id, attributes, attributes_extra AS extra, toString(events) AS span_events,
+  resource_attrs AS resource FROM spans FINAL WHERE trace_id IN ({a:String}, {b:String}) ORDER BY id`;
 
 type Values = Record<string, OtlpJsonValue>;
 type Attributes = Record<string, unknown>;
@@ -44,7 +44,7 @@ interface Case {
   name: string;
   attributes: Values;
   events?: OtlpEvent[];
-  /** Holder and file-read keys of attrs_string, attrs_number and attributes_extra, and event attributes, in CH. */
+  /** Holder and file-read keys of the string and number attributes and attributes_extra, and event attributes, as stored. */
   stored: { string: Attributes; number: Attributes; extra: Attributes; events: Attributes[] };
   /** Holder and file-read keys of span_attributes, and event attributes, in both detail responses. */
   read: { attributes: Attributes; events: Attributes[] };
@@ -52,8 +52,7 @@ interface Case {
 interface SeedTrace { resource: Values; members: Case[] }
 interface StoredRow {
   id: string;
-  attrs_string: Record<string, string>;
-  attrs_number: Record<string, number>;
+  attributes: Attributes;
   extra: string;
   span_events: string;
   resource: string;
@@ -90,17 +89,24 @@ const goJson = (value: unknown) => JSON.stringify(value, (_key, item: unknown) =
 const shown = (value: unknown) => (typeof value === 'string' && value.length > LONG_TEXT
   ? { length: value.length, sha256: createHash('sha256').update(value).digest('hex') } : value);
 const isEvidenceKey = (key: string) => key === 'fi.skill.files_read' || key.startsWith('fi.skill.files_read.');
-/** The holder and file-read keys of an attribute map: every key this flow sends. */
-const holders = (attributes: Attributes): Attributes => Object.fromEntries(Object.entries(attributes)
-  .filter(([key]) => HOLDERS.includes(key) || isEvidenceKey(key)).map(([key, value]) => [key, shown(value)]));
-const storedHolders = (row: StoredRow) => ({
-  string: holders(row.attrs_string),
-  number: holders(row.attrs_number),
-  extra: holders(JSON.parse(row.extra) as Attributes),
-  events: (JSON.parse(row.span_events) as { attributes: Attributes }[]).map(event => event.attributes),
-});
-const readHolders = (span: DetailSpan) => ({
-  attributes: holders(span.span_attributes),
+/** The holder and file-read keys of an attribute map: every key this flow sends on the span.
+ *  TrajectDB copies the resource's own keys among the span's attributes, where the span's own
+ *  value wins; a copy, which equals the resource's value, is not the span's and is left out. */
+const holders = (attributes: Attributes, resource: Attributes): Attributes => Object.fromEntries(
+  Object.entries(attributes).filter(([key, value]) => (HOLDERS.includes(key) || isEvidenceKey(key))
+    && !(Object.hasOwn(resource, key) && resource[key] === value)).map(([key, value]) => [key, shown(value)]));
+const storedHolders = (row: StoredRow) => {
+  const { attrs_string, attrs_number } = spanAttributes(row.attributes);
+  const resource = JSON.parse(row.resource) as Attributes;
+  return {
+    string: holders(attrs_string, resource),
+    number: holders(attrs_number, resource),
+    extra: holders(JSON.parse(row.extra) as Attributes, {}),
+    events: (JSON.parse(row.span_events) as { attributes: Attributes }[]).map(event => event.attributes),
+  };
+};
+const readHolders = (span: DetailSpan, resource: Attributes) => ({
+  attributes: holders(span.span_attributes, resource),
   events: span.span_events.map(event => event.attributes),
 });
 const walk = (entries: DetailEntry[]): DetailSpan[] =>
@@ -291,10 +297,10 @@ test('SKILLS-E2E-157: nested skill file-read evidence keeps only bounded ordinal
       'read every span, with its eval attributes, from the span detail the drawer opens',
     ],
     backendChecks: [
-      'CH spans (FINAL): fi, fi.skill and eval_attributes (and eval_attributes inside it, three deep) keep every other value and lose each nested file-read entry, in maps and in JSON text read through two layers; resource fi.skill is stored without the nested file-read entry; a span event keeps its non-evidence attributes and cleaned fi / fi.skill containers without file-read entries',
-      'CH spans: an eval_attributes root keeps 32 ordinals up to 999999 and counts up to 2147483647; 33 ordinals, ordinal 1000000, counts 2147483648 and -1, holder text three JSON layers deep and holder lists naming the namespace are dropped',
-      'CH spans: holder text whose escapes resolve within 16 layers, or that is 1 MiB long, is stored as sent; 17 layers, or 1 MiB plus one character, is dropped',
-      'the reported-text marker is in no CH spans row and no detail response, while the kept text beside it is in both',
+      'stored spans: fi, fi.skill and eval_attributes (and eval_attributes inside it, three deep) keep every other value and lose each nested file-read entry, in maps and in JSON text read through two layers; resource fi.skill is stored without the nested file-read entry; a span event keeps its non-evidence attributes and cleaned fi / fi.skill containers without file-read entries',
+      'stored spans:an eval_attributes root keeps 32 ordinals up to 999999 and counts up to 2147483647; 33 ordinals, ordinal 1000000, counts 2147483648 and -1, holder text three JSON layers deep and holder lists naming the namespace are dropped',
+      'stored spans:holder text whose escapes resolve within 16 layers, or that is 1 MiB long, is stored as sent; 17 layers, or 1 MiB plus one character, is dropped',
+      'the reported-text marker is in no stored spans row and no detail response, while the kept text beside it is in both',
       'the trace detail and the span detail return the same bounded attributes and events for each of the nine spans',
     ],
   }),
@@ -302,12 +308,13 @@ test('SKILLS-E2E-157: nested skill file-read evidence keeps only bounded ordinal
   // Worst case: two concurrent deliveries (30 s budget each) 30 s + two SPAN_VISIBLE polls 2 x 15 s
   // + the two trace details at once 9.5 s + nine span details one at a time 9 x 9.5 s = 155 s, each
   // read at its full read deadline (TRACE_DETAIL_DEADLINE_MS, trace_detail_reads.py); 240 s leaves
-  // 85 s for the CH and PG probe reads and margin.
+  // 85 s for the TrajectDB and PG probe reads and margin.
   test.setTimeout(240_000);
   const suffix = `${testInfo.workerIndex}-${Date.now().toString(36)}`;
   // Minted from [a-z0-9-], so a substring search finds them through every JSON encoding.
   const marker = `e2e-reported-text-${suffix}`; // stands for text a skill file read reported
   const kept = `e2e-kept-text-${suffix}`; // ordinary text beside it, which every read keeps
+  const resourceSkill = { 'fi.skill': goJson({ resource: kept }) }; // both resources' fi.skill, as stored
   // The actor is worker-scoped (lib/fixtures.ts), so its organization is shared with the other flows
   // on this worker: this unique project name, with the random trace ids, is what isolates the flow.
   const projectName = `e2e-skills157-${suffix}`;
@@ -337,23 +344,22 @@ test('SKILLS-E2E-157: nested skill file-read evidence keeps only bounded ordinal
   await test.step('storage: each span row holds only bounded file-read evidence', async () => {
     let rows: StoredRow[] = [];
     await expect.poll(async () => {
-      rows = await probe.ch<StoredRow>(SPANS, params);
+      rows = await probe.tdb<StoredRow>(SPANS, params);
       return rows.map(row => row.id).sort();
     }, POLL.SPAN_VISIBLE).toEqual(spanIds);
     const byId = new Map(rows.map(row => [row.id, row]));
     for (const member of all) expect(storedHolders(byId.get(member.spanId)!), member.name).toEqual(member.stored);
-    // Dotted resource keys are paths of the resource_attrs JSON column (beside the stamped fi.org_id).
-    const resource = goJson({ resource: kept });
-    expect(rows.map(row => [row.id, (JSON.parse(row.resource) as { fi?: { skill?: unknown } }).fi?.skill]))
-      .toEqual(rows.map(row => [row.id, resource]));
-    const raw = JSON.stringify(await probe.ch('SELECT * FROM spans FINAL WHERE trace_id IN ({a:String}, {b:String})', params));
+    // resource_attrs keeps each name as sent (beside the stamped fi.org_id).
+    expect(rows.map(row => [row.id, (JSON.parse(row.resource) as Attributes)['fi.skill']]))
+      .toEqual(rows.map(row => [row.id, resourceSkill['fi.skill']]));
+    const raw = JSON.stringify(await probe.tdb('SELECT * FROM spans FINAL WHERE trace_id IN ({a:String}, {b:String})', params));
     expect({ kept: raw.includes(kept), reported: raw.includes(marker) }).toEqual({ kept: true, reported: false });
   });
 
   await test.step('API: the trace and span details return the same bounded evidence', async () => {
     // The detail reads find the trace through its curated row, a separate best-effort insert.
-    await expect.poll(async () => (await probe.ch<{ id: string }>(
-      'SELECT id FROM traces FINAL WHERE id IN ({a:UUID}, {b:UUID})', params)).length, POLL.SPAN_VISIBLE).toBe(2);
+    await expect.poll(async () => (await probe.tdb<{ id: string }>(
+      'SELECT trace_id AS id FROM curated_traces FINAL WHERE trace_id IN ({a:String}, {b:String})', params)).length, POLL.SPAN_VISIBLE).toBe(2);
     const projects = await probe.pg<{ id: string }>(
       'SELECT id FROM tracer_project WHERE name = $1 AND organization_id = $2', [projectName, actor.organizationId]);
     expect(projects).toHaveLength(1);
@@ -363,7 +369,7 @@ test('SKILLS-E2E-157: nested skill file-read evidence keeps only bounded ordinal
     const traced = new Map(traces.flatMap(trace => walk(trace.result.observation_spans)).map(span => [span.id, span]));
     expect([...traced.keys()].sort()).toEqual(spanIds);
     for (const member of all) {
-      expect(readHolders(traced.get(member.spanId)!), `${member.name} in the trace detail`).toEqual(member.read);
+      expect(readHolders(traced.get(member.spanId)!, resourceSkill), `${member.name} in the trace detail`).toEqual(member.read);
     }
     // One span detail at a time: each re-reads its whole trace (the limit trace holds a 1 MiB row)
     // under the 9.5 s trace-detail read deadline, and the client does not retry a 503.
@@ -371,7 +377,7 @@ test('SKILLS-E2E-157: nested skill file-read evidence keeps only bounded ordinal
     const spans: SpanDetail[] = [];
     for (const member of all) spans.push(await actor.api.get<SpanDetail>(SPAN_DETAIL(member.spanId), query));
     for (const [index, member] of all.entries()) {
-      expect(readHolders(spans[index].result.observation_span), `${member.name} in the span detail`).toEqual(member.read);
+      expect(readHolders(spans[index].result.observation_span, resourceSkill), `${member.name} in the span detail`).toEqual(member.read);
     }
     const text = JSON.stringify([traces, spans]);
     expect({ kept: text.includes(kept), reported: text.includes(marker) }).toEqual({ kept: true, reported: false });

@@ -295,7 +295,7 @@ Llama a cualquier modelo a través de un único endpoint y comprueba cada solici
   <img alt="Integraciones: frameworks de agentes (LangChain, LangGraph, LlamaIndex, CrewAI, OpenAI Agents SDK, Claude Agent SDK, Google ADK, PydanticAI, DSPy, Haystack, Mastra, Vercel AI SDK, smolagents, AutoGen, Instructor, LiteLLM), proveedores de modelos (OpenAI, Anthropic, Gemini, Bedrock, Azure OpenAI, Mistral, Groq, OpenRouter, Ollama, vLLM, Hugging Face, xAI, DeepSeek, Together, Fireworks, Cohere), voz y recuperación de información (LiveKit, Pipecat, ElevenLabs, Qdrant, Milvus, MongoDB, Redis, pgvector), y estándares y herramientas (OpenTelemetry, MCP, Agent2Agent, n8n, Guardrails AI, Elasticsearch, watsonx)." src="../../.github/assets/readme/integrations-light.png" width="100%">
 </picture>
 
-Future AGI usa interfaces abiertas, así que puedes conservar el framework y los modelos que ya usas: OpenTelemetry para las trazas, una API compatible con OpenAI para la pasarela y SQL en Postgres y ClickHouse para el almacenamiento.
+Future AGI usa interfaces abiertas, así que puedes conservar el framework y los modelos que ya usas: OpenTelemetry para las trazas, una API compatible con OpenAI para la pasarela y SQL en Postgres y TrajectDB para el almacenamiento.
 
 | Integración | Lenguajes | Cómo se conecta |
 |---|---|---|
@@ -334,7 +334,7 @@ También se admiten Pinecone, Weaviate, Chroma, LanceDB, Agno, Strands, Semantic
 | | **Standalone** (predeterminado) | **Distributed** | **Kubernetes** |
 |---|---|---|---|
 | Instalación | `./bin/install` | `./bin/install --distributed` | [Chart de Helm](../../deploy/helm/futureagi) |
-| Componentes | un contenedor de aplicación, Postgres y ClickHouse | un contenedor por servicio, PeerDB y Kafka | la configuración Distributed en Kubernetes 1.27 o posterior |
+| Componentes | un contenedor de aplicación, Postgres y TrajectDB | un contenedor por servicio y Kafka | la configuración Distributed en Kubernetes 1.27 o posterior |
 | Recursos | 2 vCPU, 4 GB | 4 vCPU o más, 12–16 GB | unas 4 CPU y 8 GiB para probarlo |
 
 **Elige el modo de instalación antes de añadir datos:** no existe un procedimiento admitido para migrar después los datos de una instalación Standalone a Distributed o Helm ([Cambio de modo de instalación](../../INSTALLATION.md#switching-between-standalone-and-distributed)). Si una instalación tiene activadas las actualizaciones automáticas, completa la [transición segura a la gestión manual](../../deploy/update/README.md#safe-handoff-to-manual-operations) antes de detenerla o desinstalarla.

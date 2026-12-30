@@ -23,7 +23,7 @@ from ee.agenthub.insights.stats import compare_runs, measure
 from tracer.models.insights import InsightConfig, InsightRun, InsightUnit
 from tracer.models.project import Project
 from tracer.models.why import ChangeMarker, WhyExplanation
-from tracer.services.clickhouse.v2.deterministic_id import deterministic_trace_session_id
+from tracer.services.trajectdb.deterministic_id import deterministic_trace_session_id
 from tracer.services.why import change_points, compare, decompose, explain, explanations, lanes
 from tracer.services.why.collectors import agent
 

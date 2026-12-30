@@ -62,7 +62,7 @@ export const SETUP_META = {
   [SETUP.STANDALONE]: {
     title: "Standalone setup",
     description:
-      "Everything runs in one app container, next to Postgres and ClickHouse.",
+      "Everything runs in one app container, next to Postgres and TrajectDB.",
     icon: "solar:server-square-linear",
   },
   [SETUP.DISTRIBUTED]: {

@@ -27,7 +27,7 @@ from model_hub.models.develop_dataset import Cell, Column, Dataset
 from tfc.routers import force_primary
 from tfc.utils.base_viewset import no_rows_q, withholds_workspace_rows
 from tracer.models.project import Project
-from tracer.services.clickhouse.v2.span_reader import ConflictingSpanOwnerError
+from tracer.services.trajectdb.span_reader import ConflictingSpanOwnerError
 
 SCOPE_VERSION = 1
 DENIED_ERROR_TYPE = "DatasetExportDenied"

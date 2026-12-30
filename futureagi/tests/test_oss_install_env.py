@@ -384,8 +384,7 @@ def test_power_shell_set_env_path_private_uses_as_type_and_strict_mode(tmp_path)
     assert stat.S_IMODE(probe.stat().st_mode) == 0o600
 
 
-def test_power_shell_clickhouse_password_reader_uses_restricted_template():
-    secrets_ps1 = INSTALL.parent / "lib" / "secrets.ps1"
-    text = secrets_ps1.read_text()
-    assert "{{json .Config.Env}}" not in text
-    assert 'eq (slice . 0 20) "CLICKHOUSE_PASSWORD="' in text
+def test_power_shell_installer_never_reads_a_containers_whole_environment():
+    """``docker inspect`` of it prints every secret of the container."""
+    for script in (INSTALL.parent / "install.ps1", *INSTALL.parent.glob("lib/*.ps1")):
+        assert "{{json .Config.Env}}" not in script.read_text(), script.name

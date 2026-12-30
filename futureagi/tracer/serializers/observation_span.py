@@ -35,7 +35,6 @@ from tracer.serializers.trace import (
     RunScopeQueryMixin,
     validate_attribute_keys,
 )
-from tracer.services.clickhouse.v2.saved_tags_flag import saved_tags_enabled
 from tracer.utils.skill_files_read import (
     events_as_sent,
     stored_events,
@@ -304,10 +303,9 @@ class ObservationSpanSerializer(serializers.ModelSerializer):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        # With FI_SAVED_TAGS_ENABLED on, tags change only through the tags
-        # endpoint, which writes the saved tags. Creation still takes them as
-        # source data.
-        if self.instance is not None and saved_tags_enabled():
+        # Tags change only through the tags endpoint, which writes the saved
+        # tags. Creation still takes them as source data.
+        if self.instance is not None:
             self.fields["tags"].read_only = True
         request = self.context.get("request")
         if not request:
@@ -617,7 +615,7 @@ class SpanListMetadataSerializer(serializers.Serializer):
     )
     query_applied_filter_count = serializers.IntegerField(required=False, min_value=0)
     # Exactness is published on every successful list page, next to the
-    # completeness it qualifies; see tracer.services.clickhouse.
+    # completeness it qualifies; see tracer.services.read_deadlines.
     # list_page_contract.
     query_exact = serializers.BooleanField(required=False)
     ordering_exact = serializers.BooleanField(required=False)

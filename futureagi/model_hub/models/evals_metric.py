@@ -507,8 +507,8 @@ class Feedback(ModelBaseModel):
 def tombstone_feedback_vectors(feedback_id):
     """Revoke few-shot retrieval eligibility for a Feedback record's vectors.
 
-    Tombstones ClickHouse ``feedbacks`` rows carrying this record's identity.
-    Best-effort — a CH outage must not block the Postgres delete.
+    Tombstones the ``feedbacks`` vectors carrying this record's identity.
+    Best-effort — a TrajectDB outage must not block the Postgres delete.
     """
     try:
         revoke_feedback_vectors([feedback_id])

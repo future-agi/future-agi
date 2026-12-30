@@ -1,5 +1,5 @@
 from collections.abc import Iterable, Mapping
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from functools import wraps
 
 import structlog
@@ -78,14 +78,23 @@ from tracer.serializers.project import (
     ProjectViewSetListQuerySerializer,
 )
 from tracer.services import project_deletion
-from tracer.services.clickhouse.graph_action_deadline import (
+from tracer.services.read_deadlines.graph_action_deadline import (
     GraphActionUnavailable,
     finish_graph_action_response,
     graph_action_postgres_budget,
     graph_action_remaining_ms,
     start_graph_action_deadline,
 )
-from tracer.services.clickhouse.graph_dispatch import (
+from tracer.services.filter_principal_context import (
+    FilterPrincipalContextError,
+    bind_request_my_annotations_principal,
+)
+from tracer.services.read_deadlines import ReadDeadline
+from tracer.services.read_deadlines.graph_metric_statistic import (
+    chart_bundle_statistics,
+)
+from tracer.services.trajectdb.errors import is_read_unavailable_error
+from tracer.services.trajectdb.graph_dispatch import (
     AnnotationLabelNotAvailableError,
     enforce_exact_graph_data_contract,
     fetch_annotation_graph_ch,
@@ -93,31 +102,19 @@ from tracer.services.clickhouse.graph_dispatch import (
     fetch_user_system_metric_graph_ch,
     graph_payload_is_publishable,
 )
-from tracer.services.clickhouse.graph_metric_statistic import (
-    chart_bundle_statistics,
-)
-from tracer.services.clickhouse.query_builders.latest_filter_predicates import (
-    UnsupportedFilterShapeError,
-)
-from tracer.services.clickhouse.query_builders.time_series import (
+from tracer.services.trajectdb.project_live_spans import project_has_live_span
+from tracer.services.trajectdb.query_builders.time_series import (
     graph_cost_coverage_series,
 )
-from tracer.services.clickhouse.read_budget import (
-    ReadDeadline,
-    is_clickhouse_api_read_unavailable_error,
+from tracer.services.trajectdb.query_builders.trace_skills import (
+    UnsupportedFilterShapeError,
 )
-from tracer.services.clickhouse.v2.project_live_spans import project_has_live_span
-from tracer.services.clickhouse.v2.query_builders.user_list import (
-    UserListQueryBuilderV2,
+from tracer.services.trajectdb.query_builders.user_list import UserListQueryBuilder
+from tracer.services.trajectdb.query_builders.user_time_series import (
+    UserDetailTimeSeriesQueryBuilder,
 )
-from tracer.services.clickhouse.v2.query_builders.user_time_series import (
-    UserDetailTimeSeriesQueryBuilderV2,
-)
-from tracer.services.clickhouse.v2.query_service import V2AnalyticsQueryService
-from tracer.services.filter_principal_context import (
-    FilterPrincipalContextError,
-    bind_request_my_annotations_principal,
-)
+from tracer.services.trajectdb.query_service import TrajectDbQueryService
+from tracer.services.trajectdb.span_reader import from_ns, to_ns
 from tracer.services.project_deletion import (
     ProjectManagedByEnvironmentError,
     soft_delete_projects,
@@ -177,106 +174,31 @@ def sdk_key_snippets():
     return snippets
 
 
-# The Observe landing page is a latency-critical navigation path. Never replay
-# raw span versions here: the dedicated rollup has one aggregate state per
-# project/hour, so its cost is bounded by the requested time window rather than
-# tenant span volume. The rollup is an insert-time materialization and therefore
-# deliberately advertised as non-exact (a later tombstone cannot retract an
-# earlier state). Exact correction belongs in a background snapshot, not in the
-# interactive project list.
+# The Observe landing page is a latency-critical navigation path. Its volumes are
+# counted from the live spans, so a deleted trace leaves them at once.
 _PROJECT_ACTIVITY_TIMEOUT_MS = 9_500
-_PROJECT_ACTIVITY_PROVENANCE = "trace_count_rollup"
-_PROJECT_ACTIVITY_READ_SETTINGS = {
-    "max_threads": 4,
-    "max_block_size": 8_192,
-    "read_overflow_mode": "throw",
-    "max_bytes_to_read": 36 * 1024 * 1024 * 1024,
-    "max_memory_usage": 36 * 1024 * 1024 * 1024,
-    "max_bytes_before_external_group_by": 64 * 1024 * 1024,
-    "optimize_aggregation_in_order": 1,
-    "max_result_rows": 1_000,
-    "max_result_bytes": 16 * 1024 * 1024,
-    "result_overflow_mode": "throw",
-    "timeout_overflow_mode": "throw",
-}
+_PROJECT_ACTIVITY_PROVENANCE = "spans"
+_PROJECT_VOLUME_DAYS = 30
+_PROJECT_LAST_ACTIVE_DAYS = 90
 
-# The legacy per-user metrics panel is still a production Observe read even
-# though the project-level user graph has moved to exact snapshots. Keep this
-# one statement under the shared graph-action wall: source-row volume is not an
-# error condition, while bytes, memory, result size, threads, and wall time are
-# finite and fail closed.
-_PROJECT_USER_GRAPH_READ_SETTINGS = {
-    "max_threads": 1,
-    "max_block_size": 8_192,
-    "max_bytes_to_read": 36 * 1024 * 1024 * 1024,
-    "max_memory_usage": 36 * 1024 * 1024 * 1024,
-    "max_bytes_before_external_group_by": 64 * 1024 * 1024,
-    "max_result_rows": 10_000,
-    "max_result_bytes": 32 * 1024 * 1024,
-    "read_overflow_mode": "throw",
-    "result_overflow_mode": "throw",
-    "timeout_overflow_mode": "throw",
-}
-
-
-# ProjectView.list's trace_count uses the same rollup and default window as the
-# Observe trace list's count (TraceListQueryBuilderV2.build_count_query): distinct
-# traces in the last 30 days. Traces ingested through the collector live only in
-# ClickHouse, so a PostgreSQL count misses them; that count is kept only as a
-# fallback when the rollup cannot be read.
+# ProjectView.list's trace_count uses the default window of the Observe trace
+# list's count: distinct traces in the last 30 days.
 _PROJECT_TRACE_COUNT_WINDOW_DAYS = 30
 
 _PROJECT_HAS_TRACES_TIMEOUT_MS = 2_000
-_PROJECT_HAS_TRACES_READ_SETTINGS = {
-    "max_threads": 1,
-    "max_memory_usage": 256 * 1024 * 1024,
-    "max_bytes_to_read": 256 * 1024 * 1024,
-    "max_result_rows": 1,
-    "read_overflow_mode": "throw",
-    "result_overflow_mode": "throw",
-    "timeout_overflow_mode": "throw",
-}
 
 
 def _project_has_traces(project_id: str) -> bool | None:
-    """Bounded ClickHouse presence check for a single Observe project's traces.
-
-    The lightweight ``trace_count_rollup`` says whether the project ever had a
-    trace, but never takes a deleted one back, so ``project_has_live_span``
-    decides. When that read fails or cannot tell, a project that had traces is
-    reported as having them. Fails open to ``None`` on ClickHouse errors or
-    budget exhaustion so callers render a neutral state.
-    """
+    """Whether the project has a live span. Fails open to ``None`` when the read
+    fails or runs out of time, so callers render a neutral state."""
     try:
-        service = V2AnalyticsQueryService()
-        if not service.supports_per_query_read_settings:
-            raise RuntimeError("has_traces check requires enforced per-query limits")
         deadline = ReadDeadline.start(_PROJECT_HAS_TRACES_TIMEOUT_MS)
-
-        def read(sql, params):
-            remaining = deadline.remaining_ms()
-            return service.execute_ch_query(
-                sql,
-                params,
-                timeout_ms=remaining,
-                server_execution_cap_ms=remaining,
-                settings=_PROJECT_HAS_TRACES_READ_SETTINGS,
-            ).data
-
-        had_traces = bool(
-            read(
-                "SELECT 1 AS present FROM trace_count_rollup "
-                "PREWHERE project_id = %(pid)s LIMIT 1",
-                {"pid": project_id},
-            )
+        return project_has_live_span(
+            lambda sql, params: (
+                TrajectDbQueryService().execute(sql, params, deadline=deadline).rows
+            ),
+            project_id,
         )
-        live: bool | None = None
-        try:
-            live = project_has_live_span(read, project_id)
-        except Exception:  # noqa: BLE001 - the rollup answers when this read can't
-            if not had_traces:
-                raise
-        return True if live is None else live
     except Exception:
         logger.warning(
             "project_has_traces_unavailable",
@@ -291,13 +213,13 @@ def _project_has_voice_calls(
 ) -> bool:
     """Detect whether an Observe project should open in the voice call grid.
 
-    Simulator projects always use the voice call grid without touching ClickHouse.
+    Simulator projects always use the voice call grid without touching TrajectDB.
     Empty or probe-unavailable projects (``has_traces is not True``) short-circuit
-    to ``False`` without an extra ClickHouse read. Observe projects with private
+    to ``False`` without an extra TrajectDB read. Observe projects with private
     trace media attachments enabled (``AttachmentScope.enabled=True``) stay in
     standard Trace/Span mode so ``TraceDetailDrawerV2`` and its attachment-backed
     Conversation + span inspection panels remain reachable. Other SDK-instrumented
-    voice projects probe ClickHouse via the bounded 30-day
+    voice projects probe TrajectDB via the bounded 30-day
     ``_has_recent_voice_only_roots`` helper (requiring recent conversation roots
     and no recent non-conversation roots so mixed text+voice projects keep
     standard Trace/Span mode) and fail open to ``False`` on errors.
@@ -328,47 +250,85 @@ def _project_has_voice_calls(
         return False
 
 
+def _span_activity(
+    project_ids: list[str], start: datetime, end: datetime, deadline: ReadDeadline
+) -> dict[str, tuple[int, datetime | None]]:
+    """``{project_id: (distinct traces, newest span start)}`` of the live spans
+    that began in [start, end). A project without one is absent."""
+    result = TrajectDbQueryService().execute(
+        "SELECT project_id, uniqExact(trace_id) AS traces, max(start_ns) AS newest "
+        "FROM spans WHERE project_id IN {project_ids:Array(String)} "
+        "AND start_ns >= {start_ns:Int64} AND start_ns < {end_ns:Int64} "
+        "AND is_deleted = 0 GROUP BY project_id",
+        {
+            "project_ids": project_ids,
+            "start_ns": to_ns(start),
+            "end_ns": to_ns(end),
+        },
+        deadline=deadline,
+    )
+    return {
+        project_id: (int(traces), from_ns(newest))
+        for project_id, traces, newest in result.rows
+    }
+
+
 def _project_trace_counts(project_ids):
-    """Return {project_id: distinct traces in the last 30 days}, or None."""
+    """Return {project_id: distinct traces in the last 30 days}, or None when
+    they cannot be read."""
     if not project_ids:
         return {}
     try:
-        service = V2AnalyticsQueryService()
-        if not service.supports_per_query_read_settings:
-            raise RuntimeError("trace counts require enforced per-query limits")
         now = timezone.now()
-        result = service.execute_ch_query(
-            """
-            SELECT
-                toString(project_id) AS project_id_text,
-                uniqExactMerge(uniq_traces_state) AS trace_count
-            FROM trace_count_rollup
-            PREWHERE project_id IN %(pids)s
-              AND hour >= toStartOfHour(toDateTime(%(start)s, 'UTC'))
-              AND hour < toStartOfHour(toDateTime(%(end)s, 'UTC')) + INTERVAL 1 HOUR
-            GROUP BY project_id
-            """,
-            {
-                "pids": list(project_ids),
-                "start": (
-                    now - timedelta(days=_PROJECT_TRACE_COUNT_WINDOW_DAYS)
-                ).strftime("%Y-%m-%d %H:%M:%S"),
-                "end": now.strftime("%Y-%m-%d %H:%M:%S"),
-            },
-            timeout_ms=ReadDeadline.start(_PROJECT_ACTIVITY_TIMEOUT_MS).remaining_ms(),
-            settings=_PROJECT_ACTIVITY_READ_SETTINGS,
+        found = _span_activity(
+            list(project_ids),
+            now - timedelta(days=_PROJECT_TRACE_COUNT_WINDOW_DAYS),
+            now,
+            ReadDeadline.start(_PROJECT_ACTIVITY_TIMEOUT_MS),
         )
-        counts = dict.fromkeys(project_ids, 0)
-        for row in result.data:
-            pid = row["project_id_text"]
-            if pid in counts:
-                counts[pid] = int(row["trace_count"])
-        return counts
+        return {pid: found.get(pid, (0, None))[0] for pid in project_ids}
     except Exception:
-        # Best effort at the ClickHouse boundary: the caller keeps the
-        # PostgreSQL count when the rollup cannot be read.
         logger.warning("project_trace_counts_unavailable", exc_info=True)
         return None
+
+
+def _project_activity(
+    project_ids: list[str],
+) -> tuple[dict[str, list[int]], dict[str, str | None]]:
+    """Each project's distinct traces per UTC day over the last 30 days, oldest
+    first, and when its newest span of the last 90 days began.
+
+    One read per day: grouping by project alone is far cheaper than grouping by
+    project and day. Raises when any of the reads fails.
+    """
+    deadline = ReadDeadline.start(_PROJECT_ACTIVITY_TIMEOUT_MS)
+    midnight = timezone.now().astimezone(UTC).replace(
+        hour=0, minute=0, second=0, microsecond=0
+    )
+    tomorrow = midnight + timedelta(days=1)
+    newest = _span_activity(
+        project_ids,
+        tomorrow - timedelta(days=_PROJECT_LAST_ACTIVE_DAYS),
+        tomorrow,
+        deadline,
+    )
+    # A project without a span in the 90 days has none in the 30 either.
+    active = list(newest)
+    daily: dict[str, list[int]] = {pid: [] for pid in project_ids}
+    for age in range(_PROJECT_VOLUME_DAYS, 0, -1):
+        day = tomorrow - timedelta(days=age)
+        found = (
+            _span_activity(active, day, day + timedelta(days=1), deadline)
+            if active
+            else {}
+        )
+        for pid, volumes in daily.items():
+            volumes.append(found.get(pid, (0, None))[0])
+    last_active = {
+        pid: at.isoformat() if (at := newest.get(pid, (0, None))[1]) else None
+        for pid in project_ids
+    }
+    return daily, last_active
 
 
 def _bounded_project_user_action(*, log_event: str, unavailable_message: str):
@@ -611,14 +571,9 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             start = page_number * page_size
             end = start + page_size
 
-            # Get paginated queryset with trace counts and run counts
-            # Use distinct=True to avoid cartesian join between traces and versions
             from tracer.models.project_version import ProjectVersion
 
             paginated_queryset = queryset[start:end].annotate(
-                trace_count=Count(
-                    "traces", filter=models.Q(traces__deleted=False), distinct=True
-                ),
                 run_count=models.Subquery(
                     ProjectVersion.objects.filter(
                         project_id=models.OuterRef("id"), deleted=False
@@ -634,16 +589,13 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             serializer = self.get_serializer(paginated_queryset, many=True)
 
             # trace_count: distinct traces in the last 30 days, as the Observe
-            # trace list counts them; the PostgreSQL count only if ClickHouse
-            # cannot be read.
-            ch_counts = _project_trace_counts(
+            # trace list counts them.
+            trace_counts = _project_trace_counts(
                 [str(project.id) for project in paginated_queryset]
             )
             for data, project in zip(serializer.data, paginated_queryset, strict=False):
                 data["trace_count"] = (
-                    ch_counts[str(project.id)]
-                    if ch_counts is not None
-                    else project.trace_count
+                    trace_counts[str(project.id)] if trace_counts is not None else None
                 )
                 data["run_count"] = project.run_count or 0
 
@@ -988,8 +940,8 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
         """
         List projects filtered by organization ID.
 
-        Volume counts come from ClickHouse (fast) instead of a PG
-        JOIN on observation_spans (was 12+ seconds).
+        Volume counts come from TrajectDB, not from a PG JOIN on
+        observation_spans (was 12+ seconds).
 
         Routing: this is the single highest-impact PG list endpoint by
         weekly time (see Sentry data, ~4,032s/wk PG time, p95 ~1s, 28k
@@ -1065,174 +1017,28 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
 
             # Each project's kind (chat, agent or voice) for the Insights hub:
             # one batched Topics settings read and the cached default units, no
-            # ClickHouse. A failed read leaves every kind empty, as run_count does.
+            # TrajectDB. A failed read leaves every kind empty, as run_count does.
             kind_map: dict[str, ProjectKind | None] = {}
             try:
                 kind_map = project_kinds(projects_data, using=DATABASE_FOR_PROJECT_LIST)
             except Exception:  # noqa: BLE001 - the list stands without kinds
                 logger.warning("project_kind_read_failed", exc_info=True)
 
-            # Get 30-day volume from ClickHouse for just this page of projects
-            volume_map = {}
-            daily_volume_map = {}
-            last_active_map = {}
+            # The volumes of just this page of projects: all of them or none.
+            daily_volume_map: dict[str, list[int]] = {}
+            last_active_map: dict[str, str | None] = {}
             project_ids = [str(p["id"]) for p in projects_data]
             activity_query_complete = not project_ids
             activity_error_code = None
             if project_ids:
                 try:
-                    service = V2AnalyticsQueryService()
+                    daily_volume_map, last_active_map = _project_activity(project_ids)
+                    activity_query_complete = True
                 except Exception as e:
                     activity_error_code = "project_activity_unavailable"
-                    logger.warning(f"CH project activity client unavailable: {e}")
-                else:
-                    try:
-                        # A readonly=1 / locked ClickHouse profile strips every
-                        # query-local row, byte, memory, and execution-time cap.
-                        # This high-volume optional read is safe only when the
-                        # server accepts the finite settings below; otherwise
-                        # fail closed without issuing it.
-                        if not service.supports_per_query_read_settings:
-                            raise RuntimeError(
-                                "exact project activity read requires enforced "
-                                "per-query limits"
-                            )
-                        activity_today = timezone.now().date()
-                        volume_window_start = activity_today - timedelta(days=29)
-                        activity_window_start = activity_today - timedelta(days=89)
-                        activity_window_end = activity_today + timedelta(days=1)
-                        activity_deadline = ReadDeadline.start(
-                            _PROJECT_ACTIVITY_TIMEOUT_MS
-                        )
-                        activity_query = """
-                                WITH daily AS (
-                                    SELECT
-                                        project_id,
-                                        toDate(hour) AS day,
-                                        uniqExactMerge(uniq_traces_state)
-                                            AS day_volume,
-                                        max(hour) AS day_last_active
-                                    FROM trace_count_rollup
-                                    PREWHERE project_id IN %(pids)s
-                                      AND hour >= toDateTime(%(volume_start)s, 'UTC')
-                                      AND hour < toDateTime(%(activity_end)s, 'UTC')
-                                    GROUP BY project_id, day
-
-                                    UNION ALL
-
-                                    -- Older hours contribute only to last_active.
-                                    SELECT
-                                        project_id,
-                                        toDate(max(hour)) AS day,
-                                        toUInt64(0) AS day_volume,
-                                        max(hour) AS day_last_active
-                                    FROM trace_count_rollup
-                                    PREWHERE project_id IN %(pids)s
-                                      AND hour >= toDateTime(%(activity_start)s, 'UTC')
-                                      AND hour < toDateTime(%(volume_start)s, 'UTC')
-                                    GROUP BY project_id
-                                )
-                                SELECT
-                                    toString(project_id) AS project_id_text,
-                                    sum(day_volume) AS volume,
-                                    max(day_last_active) AS last_active,
-                                    arraySort(
-                                        item -> item.1,
-                                        groupArrayIf(
-                                            tuple(toString(day), day_volume),
-                                            day >= toDate(%(volume_start)s)
-                                        )
-                                    ) AS daily_volume
-                                FROM daily
-                                GROUP BY project_id
-                            """
-
-                        # Publish all three activity fields atomically only
-                        # after the single bounded rollup read parses cleanly.
-                        pending_volume_map = dict.fromkeys(project_ids, 0)
-                        pending_daily_map_raw: dict[str, dict[str, int]] = {
-                            pid: {} for pid in project_ids
-                        }
-                        pending_last_active_values = dict.fromkeys(project_ids)
-                        activity_result = service.execute_ch_query(
-                            activity_query,
-                            {
-                                "pids": project_ids,
-                                "activity_start": activity_window_start.strftime(
-                                    "%Y-%m-%d"
-                                ),
-                                "activity_end": activity_window_end.strftime(
-                                    "%Y-%m-%d"
-                                ),
-                                "volume_start": volume_window_start.strftime(
-                                    "%Y-%m-%d"
-                                ),
-                            },
-                            timeout_ms=activity_deadline.remaining_ms(),
-                            # Reuse the small result for this page and UTC date
-                            # window instead of re-merging its hourly trace sets.
-                            settings={
-                                **_PROJECT_ACTIVITY_READ_SETTINGS,
-                                "use_query_cache": 1,
-                                "query_cache_ttl": 30,
-                                # CH25 rejects cached reads if any overflow mode
-                                # allows partial results, including profile defaults.
-                                "read_overflow_mode_leaf": "throw",
-                                "group_by_overflow_mode": "throw",
-                                "sort_overflow_mode": "throw",
-                                "set_overflow_mode": "throw",
-                                "join_overflow_mode": "throw",
-                                "transfer_overflow_mode": "throw",
-                                "distinct_overflow_mode": "throw",
-                            },
-                        )
-                        for row in activity_result.data:
-                            required_columns = {
-                                "project_id_text",
-                                "volume",
-                                "last_active",
-                                "daily_volume",
-                            }
-                            if not isinstance(
-                                row, dict
-                            ) or not required_columns.issubset(row):
-                                raise ValueError(
-                                    "project activity rollup returned an invalid schema"
-                                )
-                            pid = str(row["project_id_text"])
-                            if pid not in pending_volume_map:
-                                continue
-                            pending_volume_map[pid] = int(row.get("volume") or 0)
-                            for day, day_volume in row.get("daily_volume") or []:
-                                pending_daily_map_raw[pid][str(day)] = int(day_volume)
-                            pending_last_active_values[pid] = row.get("last_active")
-
-                        pending_daily_volume_map = {
-                            pid: [
-                                pending_daily_map_raw[pid].get(
-                                    (
-                                        volume_window_start + timedelta(days=offset)
-                                    ).strftime("%Y-%m-%d"),
-                                    0,
-                                )
-                                for offset in range(30)
-                            ]
-                            for pid in project_ids
-                        }
-                        pending_last_active_map = {
-                            pid: (last_active.isoformat() if last_active else None)
-                            for pid, last_active in pending_last_active_values.items()
-                        }
-                        volume_map = pending_volume_map
-                        daily_volume_map = pending_daily_volume_map
-                        last_active_map = pending_last_active_map
-                        activity_query_complete = True
-                    except Exception as e:
-                        volume_map = {}
-                        daily_volume_map = {}
-                        last_active_map = {}
-                        activity_error_code = "project_activity_unavailable"
-                        logger.warning(f"CH exact project activity query failed: {e}")
+                    logger.warning(
+                        "project_activity_unavailable", error_type=type(e).__name__
+                    )
 
             # Run counts — count ProjectVersions per project
             run_count_map = {}
@@ -1273,7 +1079,7 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                 {
                     "name": project["name"],
                     "last_30_days_vol": (
-                        volume_map.get(str(project["id"]), 0)
+                        sum(daily_volume_map.get(str(project["id"]), []))
                         if activity_query_complete
                         else None
                     ),
@@ -1291,7 +1097,7 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                     ),
                     "activity_query_complete": activity_query_complete,
                     "activity_error_code": activity_error_code,
-                    "activity_query_exact": False,
+                    "activity_query_exact": True,
                     "activity_query_provenance": _PROJECT_ACTIVITY_PROVENANCE,
                     "run_count": run_count_map.get(str(project["id"]), 0),
                     "issues": alert_count_map.get(str(project["id"]), 0),
@@ -1489,7 +1295,7 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
         except Exception as exc:
             if isinstance(
                 exc, SystemMetricGraphReadError
-            ) or is_clickhouse_api_read_unavailable_error(exc):
+            ) or is_read_unavailable_error(exc):
                 logger.warning(
                     "project_graph_data_unavailable",
                     project_id=project_id,
@@ -1548,35 +1354,18 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                     self._gm.forbidden_response("Organization context is required.")
                 )
             _org_id = str(_org.id)
-            analytics = V2AnalyticsQueryService()
-            if not analytics.supports_per_query_read_settings:
-                logger.warning("project_user_metrics_requires_enforced_read_limits")
-                return finish(
-                    self._gm.custom_error_response(
-                        status.HTTP_503_SERVICE_UNAVAILABLE,
-                        "User metrics are temporarily unavailable. Please retry.",
-                        code="service_unavailable",
-                    )
-                )
-            builder = UserListQueryBuilderV2(
+            builder = UserListQueryBuilder(
+                project_id,
                 organization_id=_org_id,
-                workspace_id=str(request.workspace.id),
-                project_id=project_id,
                 filters=filters,
                 end_user_id=end_user_id,
-                include_null_workspace=bool(
-                    getattr(request.workspace, "is_default", False)
-                ),
             )
             query, params = builder.build()
-            result = analytics.execute_ch_query(
-                query,
-                params,
-                timeout_ms=graph_action_remaining_ms(deadline),
-                settings=_PROJECT_USER_GRAPH_READ_SETTINGS,
+            result = TrajectDbQueryService().execute(
+                query, params, timeout_ms=graph_action_remaining_ms(deadline)
             )
             output = []
-            for row in builder.format_rows(result.data)["table"]:
+            for row in builder.format_rows(result.as_dicts())["table"]:
                 output.append(
                     {
                         "user_id": row.get("user_id"),
@@ -1608,7 +1397,7 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                 code="service_unavailable",
             )
         except Exception as exc:
-            if is_clickhouse_api_read_unavailable_error(exc):
+            if is_read_unavailable_error(exc):
                 logger.warning(
                     "project_user_metrics_unavailable",
                     error_type=type(exc).__name__,
@@ -1687,10 +1476,7 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             if not project:
                 return finish(self._gm.bad_request("Project not found."))
             workspace_id = getattr(getattr(request, "workspace", None), "id", None)
-            # A request that resolved no workspace queues no graph refresh.
-            graph_organization_id: str | None = (
-                str(project.organization_id) if workspace_id else None
-            )
+            organization_id = str(project.organization_id)
 
             if metric_type == "EVAL":
                 with graph_action_postgres_budget(deadline):
@@ -1706,7 +1492,7 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                         )
                     )
 
-            analytics = V2AnalyticsQueryService()
+            analytics = TrajectDbQueryService()
 
             if metric_type == "SYSTEM_METRIC":
                 try:
@@ -1718,7 +1504,7 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                         metric_id=metric_id,
                         timeout_ms=graph_action_remaining_ms(deadline),
                         refresh=refresh,
-                        organization_id=graph_organization_id,
+                        organization_id=organization_id,
                         workspace_id=str(workspace_id) if workspace_id else None,
                     )
                     graph_data = enforce_exact_graph_data_contract(graph_data)
@@ -1735,7 +1521,7 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                         )
                     return finish(self._gm.success_response(graph_data))
                 except Exception as e:
-                    logger.warning("CH user time-series failed", error=str(e))
+                    logger.warning("user time-series failed", error=str(e))
                     raise
 
             elif metric_type in ("EVAL", "ANNOTATION"):
@@ -1762,12 +1548,12 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                             timeout_ms=graph_action_remaining_ms(deadline),
                             refresh=refresh,
                             aggregation_context="user",
-                            organization_id=graph_organization_id,
+                            organization_id=organization_id,
                             workspace_id=str(workspace_id) if workspace_id else None,
                         )
                     except Exception as e:
                         logger.exception(
-                            "ClickHouse user eval graph failed",
+                            "user eval graph failed",
                             error=str(e),
                         )
                         raise
@@ -1784,14 +1570,14 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                             timeout_ms=graph_action_remaining_ms(deadline),
                             refresh=refresh,
                             aggregation_context="user",
-                            organization_id=graph_organization_id,
+                            organization_id=organization_id,
                             workspace_id=str(workspace_id) if workspace_id else None,
                         )
                     except AnnotationLabelNotAvailableError:
                         raise
                     except Exception as e:
                         logger.exception(
-                            "ClickHouse user annotation graph failed",
+                            "user annotation graph failed",
                             error=str(e),
                         )
                         raise
@@ -1828,7 +1614,7 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                 code="service_unavailable",
             )
         except Exception as exc:
-            if is_clickhouse_api_read_unavailable_error(exc):
+            if is_read_unavailable_error(exc):
                 logger.warning(
                     "project_users_graph_unavailable",
                     error_type=type(exc).__name__,
@@ -1888,22 +1674,12 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                     request,
                     body["filters"],
                 )
-                analytics = V2AnalyticsQueryService()
-                if not analytics.supports_per_query_read_settings:
-                    logger.warning("project_user_graph_requires_enforced_read_limits")
-                    return finish(
-                        self._gm.custom_error_response(
-                            status.HTTP_503_SERVICE_UNAVAILABLE,
-                            "User graph data is temporarily unavailable. Please retry.",
-                            code="service_unavailable",
-                        )
-                    )
                 _org = get_request_organization(request)
                 if _org is None:
                     return finish(
                         self._gm.forbidden_response("Organization context is required.")
                     )
-                builder = UserDetailTimeSeriesQueryBuilderV2(
+                builder = UserDetailTimeSeriesQueryBuilder(
                     project_id=project_id,
                     organization_id=str(_org.id),
                     end_user_id=end_user_id,
@@ -1914,13 +1690,10 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                 start_date = builder.start_date
                 end_date = builder.end_date
                 assert start_date is not None and end_date is not None
-                result = analytics.execute_ch_query(
-                    query,
-                    params,
-                    timeout_ms=graph_action_remaining_ms(deadline),
-                    settings=_PROJECT_USER_GRAPH_READ_SETTINGS,
+                result = TrajectDbQueryService().execute(
+                    query, params, timeout_ms=graph_action_remaining_ms(deadline)
                 )
-                rows = result.data or []
+                rows = result.as_dicts()
 
                 def _series(source_key, output_key):
                     series_rows = [
@@ -1942,7 +1715,7 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                 cost_coverage = graph_cost_coverage_series(
                     builder=builder,
                     rows=rows,
-                    columns=list(result.columns or []),
+                    columns=list(result.columns),
                     interval=interval,
                     start_date=start_date,
                     end_date=end_date,
@@ -1968,7 +1741,7 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             except GraphActionUnavailable:
                 raise
             except Exception as exc:
-                if is_clickhouse_api_read_unavailable_error(exc):
+                if is_read_unavailable_error(exc):
                     logger.warning(
                         "project_user_graph_unavailable",
                         error_type=type(exc).__name__,
@@ -2015,7 +1788,7 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
         """
         try:
             # When tags_only=true, return distinct project tags across the
-            # scoped queryset in one lightweight read without ClickHouse stats.
+            # scoped queryset in one lightweight read without TrajectDB stats.
             if request.query_params.get("tags_only") == "true":
                 seen: set = set()
                 tags: list = []

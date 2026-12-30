@@ -35,9 +35,9 @@ from tracer.serializers.custom_eval_config import (
     GetCustomEvalTemplateSerializer,
     RunEvaluationSerializer,
 )
-from tracer.services.clickhouse.read_budget import (
-    is_clickhouse_query_error,
+from tracer.services.trajectdb.errors import (
     is_read_budget_error,
+    is_read_unavailable_error,
 )
 from tracer.services.eval_tasks.dataset_source import (
     SOURCE_TYPE_DATASET,
@@ -574,13 +574,9 @@ class CustomEvalConfigView(BaseModelViewSetMixin, ModelViewSet):
                     f"Custom eval config with id {custom_eval_config.id} not found in the project version"
                 )
 
-            # Fetch spans from CH 25.3 — was ObservationSpan.objects.filter(
-            # project_version_id=, observation_type=, project__organization=).
-            # Org-tenant scope is already guaranteed: ``project_version`` was
-            # fetched above within the request's organization and workspace,
-            # so its ``project_id`` is in the caller's org. CHSpanReader's
-            # ``list_by_project`` ANDs ``is_deleted=0`` already.
-            from tracer.services.clickhouse.v2 import (
+            # ``project_version`` was fetched above within the request's
+            # organization and workspace, so its ``project_id`` is the caller's.
+            from tracer.services.trajectdb.span_reader import (
                 get_reader,
                 reader_with_server_cap,
             )
@@ -606,9 +602,9 @@ class CustomEvalConfigView(BaseModelViewSetMixin, ModelViewSet):
                     )
             except Exception as exc:
                 timed_out = is_read_budget_error(exc)
-                if not (timed_out or is_clickhouse_query_error(exc)):
+                if not (timed_out or is_read_unavailable_error(exc)):
                     raise
-                # The type only: a ClickHouse message can carry the SQL.
+                # The type only: a server message can carry the SQL.
                 logger.warning(
                     "run_evaluation_span_read_unavailable",
                     project_version_id=str(project_version.id),

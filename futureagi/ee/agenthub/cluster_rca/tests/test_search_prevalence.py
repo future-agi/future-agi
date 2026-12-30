@@ -12,16 +12,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from ee.agenthub.cluster_rca.agent import ClusterAnalysisAgent
-from ee.agenthub.cluster_rca.tools import ERROR_CODE_UNAVAILABLE
-from tracer.services.clickhouse.cluster_rca_spans import (
-    _AGENT_SPAN_KEYS,
-    _SEARCH_COUNT_EXECUTION_CAP_MS,
-    ClusterReadUnavailable,
-)
-from tracer.services.clickhouse.v2.trajectory_hydration import (
-    TrajectoryReadState,
-    pinned_read_state,
-)
+from tracer.services.trajectdb.cluster_rca_spans import ClusterReadUnavailable
 
 
 def _bare_agent() -> ClusterAnalysisAgent:
@@ -196,76 +187,6 @@ class TestSearchTracesPrevalence:
             "has_more": False,
         }
 
-    def test_count_read_failure_keeps_page_with_null_counts(self):
-        agent = _bare_agent()
-        agent._resolve_scoped_trace_uuids = lambda _f: (_trace_uuids(10), None)
-        calls: list[dict] = []
-
-        def _fake_read(sql: str, params: dict, **kwargs) -> list:
-            calls.append({"sql": sql, "kwargs": dict(kwargs)})
-            if "uniqExact(" in sql:
-                return []
-            return [("trace-000",)]
-
-        with (
-            patch(
-                "tracer.services.clickhouse.cluster_rca_spans._execute_read",
-                side_effect=_fake_read,
-            ),
-            patch(
-                "ee.agenthub.cluster_rca.agent.trace_roots",
-                return_value={"trace-000": {"input": "req 429", "output": ""}},
-            ),
-        ):
-            res = agent._search_traces("429", {"cluster_id": "S-CLUSTER1"}, limit=20)
-
-        assert "is_error" not in res
-        assert len(res["items"]) == 1
-        assert res["items"][0]["trace_id"] == "T01"
-        assert res["total_count"] is None
-        assert res["matched_traces"] is None
-        assert res["has_more"] is None
-        assert res["searched_traces"] == 10
-        cap = calls[1]["kwargs"].get("server_execution_cap_ms")
-        assert cap == _SEARCH_COUNT_EXECUTION_CAP_MS
-
-    def test_failed_page_read_with_successful_count_returns_unavailable(self):
-        agent = _bare_agent()
-        agent._resolve_scoped_trace_uuids = lambda _f: (_trace_uuids(10), None)
-
-        with patch(
-            "tracer.services.clickhouse.cluster_rca_spans._analytics.execute_ch_query",
-            side_effect=[
-                RuntimeError("page read failed"),
-                _ch_result(["t"], [{"t": 5}]),
-            ],
-        ):
-            res = agent._search_traces("429", {"cluster_id": "S-CLUSTER1"}, limit=20)
-
-        assert res["is_error"] is True
-        assert res["code"] == ERROR_CODE_UNAVAILABLE
-
-    def test_legitimate_zero_match_returns_zero_counts_not_error(self):
-        agent = _bare_agent()
-        agent._resolve_scoped_trace_uuids = lambda _f: (_trace_uuids(10), None)
-
-        with patch(
-            "tracer.services.clickhouse.cluster_rca_spans._analytics.execute_ch_query",
-            side_effect=[
-                _ch_result(["trace_id"], []),
-                _ch_result(["t"], [{"t": 0}]),
-            ],
-        ):
-            res = agent._search_traces("absent", {"cluster_id": "S-CLUSTER1"}, limit=20)
-
-        assert res == {
-            "items": [],
-            "total_count": 0,
-            "matched_traces": 0,
-            "searched_traces": 10,
-            "has_more": False,
-        }
-
 
 class TestSearchSpansPrevalence:
     def test_reports_total_spans_and_distinct_matched_traces(self):
@@ -324,86 +245,6 @@ class TestSearchSpansPrevalence:
             "has_more": False,
         }
 
-    def test_unpatched_query_layer_keeps_page_with_null_counts_on_count_failure(self):
-        """Patches only _execute_read so count failure keeps page + null counts."""
-        agent = _bare_agent()
-        agent._resolve_scoped_trace_uuids = lambda _f: (_trace_uuids(135), None)
-        calls: list[dict] = []
-
-        def _fake_read(sql: str, params: dict, **kwargs) -> list:
-            calls.append({"sql": sql, "kwargs": dict(kwargs)})
-            if "uniqExact(" in sql:
-                return []
-            return [_raw_span_row("sp-1", "trace-000")]
-
-        with (
-            patch(
-                "tracer.services.clickhouse.cluster_rca_spans._execute_read",
-                side_effect=_fake_read,
-            ),
-            pinned_read_state(TrajectoryReadState.NOT_READY),
-        ):
-            res = agent._search_spans(
-                "RateLimitReached", {"cluster_id": "S-CLUSTER1"}, limit=20
-            )
-
-        assert "is_error" not in res
-        assert len(res["items"]) == 1
-        assert res["items"][0]["span"] == "Sp01"
-        assert res["total_count"] is None
-        assert res["matched_traces"] is None
-        assert res["has_more"] is None
-        assert res["searched_traces"] == 135
-        cap = calls[1]["kwargs"].get("server_execution_cap_ms")
-        assert cap == _SEARCH_COUNT_EXECUTION_CAP_MS
-
-    def test_failed_page_read_with_successful_count_returns_unavailable(self):
-        agent = _bare_agent()
-        agent._resolve_scoped_trace_uuids = lambda _f: (_trace_uuids(135), None)
-
-        with (
-            patch(
-                "tracer.services.clickhouse.cluster_rca_spans._analytics."
-                "execute_ch_query",
-                side_effect=[
-                    RuntimeError("page read failed"),
-                    _ch_result(["s", "t"], [{"s": 47, "t": 20}]),
-                ],
-            ),
-            pinned_read_state(TrajectoryReadState.NOT_READY),
-        ):
-            res = agent._search_spans(
-                "RateLimitReached", {"cluster_id": "S-CLUSTER1"}, limit=20
-            )
-
-        assert res["is_error"] is True
-        assert res["code"] == ERROR_CODE_UNAVAILABLE
-
-    def test_legitimate_zero_match_returns_zero_counts_not_error(self):
-        agent = _bare_agent()
-        agent._resolve_scoped_trace_uuids = lambda _f: (_trace_uuids(135), None)
-
-        with (
-            patch(
-                "tracer.services.clickhouse.cluster_rca_spans._analytics."
-                "execute_ch_query",
-                side_effect=[
-                    _ch_result(list(_AGENT_SPAN_KEYS), []),
-                    _ch_result(["s", "t"], [{"s": 0, "t": 0}]),
-                ],
-            ),
-            pinned_read_state(TrajectoryReadState.NOT_READY),
-        ):
-            res = agent._search_spans("absent", {"cluster_id": "S-CLUSTER1"}, limit=20)
-
-        assert res == {
-            "items": [],
-            "total_count": 0,
-            "matched_traces": 0,
-            "searched_traces": 135,
-            "has_more": False,
-        }
-
 
 class TestSearchSessionsPrevalence:
     def test_reports_total_sessions_and_matched_traces(self):
@@ -437,49 +278,6 @@ class TestSearchSessionsPrevalence:
             "searched_traces": 0,
             "has_more": False,
         }
-
-    def test_count_read_failure_keeps_page_with_null_counts(self):
-        agent = _bare_agent()
-        agent._resolve_scoped_trace_uuids = lambda _f: (_trace_uuids(10), None)
-        calls: list[dict] = []
-
-        def _fake_read(sql: str, params: dict, **kwargs) -> list:
-            calls.append({"sql": sql, "kwargs": dict(kwargs)})
-            if "uniqExact(" in sql:
-                return []
-            return [("sess-1",)]
-
-        with patch(
-            "tracer.services.clickhouse.cluster_rca_spans._execute_read",
-            side_effect=_fake_read,
-        ):
-            res = agent._search_sessions("429", {"cluster_id": "S-CLUSTER1"}, limit=20)
-
-        assert "is_error" not in res
-        assert len(res["items"]) == 1
-        assert res["items"][0]["session_id"] == "Sess01"
-        assert res["total_count"] is None
-        assert res["matched_traces"] is None
-        assert res["has_more"] is None
-        assert res["searched_traces"] == 10
-        cap = calls[1]["kwargs"].get("server_execution_cap_ms")
-        assert cap == _SEARCH_COUNT_EXECUTION_CAP_MS
-
-    def test_failed_page_read_with_successful_count_returns_unavailable(self):
-        agent = _bare_agent()
-        agent._resolve_scoped_trace_uuids = lambda _f: (_trace_uuids(10), None)
-
-        with patch(
-            "tracer.services.clickhouse.cluster_rca_spans._analytics.execute_ch_query",
-            side_effect=[
-                RuntimeError("page read failed"),
-                _ch_result(["s", "t"], [{"s": 3, "t": 5}]),
-            ],
-        ):
-            res = agent._search_sessions("429", {"cluster_id": "S-CLUSTER1"}, limit=20)
-
-        assert res["is_error"] is True
-        assert res["code"] == ERROR_CODE_UNAVAILABLE
 
 
 class TestSearchScanIssuesPrevalence:
@@ -545,51 +343,3 @@ class TestSearchScanIssuesPrevalence:
         }
 
 
-class TestSearchPredicateConsistency:
-    def test_status_message_only_match_agrees_between_spans_and_traces(self):
-        agent = _bare_agent()
-        scoped = _trace_uuids(5)
-        agent._resolve_scoped_trace_uuids = lambda _f: (scoped, None)
-        span = {
-            "input": "ok",
-            "output": "ok",
-            "name": "tool",
-            "status_message": "UpstreamQuotaExhausted",
-        }
-
-        def _eval_sql(sql: str, params: dict, **kwargs) -> list:
-            q = params["q"].lower()
-            # The predicate, not the projection (the span page names the column).
-            checks_status = "positionCaseInsensitive(status_message" in sql
-            matched = (
-                q in span["input"].lower()
-                or q in span["output"].lower()
-                or q in span["name"].lower()
-                or (checks_status and q in span["status_message"].lower())
-            )
-            if "uniqExact(id), uniqExact(trace_id)" in sql:
-                return [(1, 1)] if matched else [(0, 0)]
-            if "uniqExact(trace_id)" in sql:
-                return [(1,)] if matched else [(0,)]
-            if "SELECT DISTINCT toString(trace_id)" in sql:
-                return [("trace-000",)] if matched else []
-            return [_raw_span_row("sp-1", "trace-000")] if matched else []
-
-        with (
-            patch(
-                "tracer.services.clickhouse.cluster_rca_spans._execute_read",
-                side_effect=_eval_sql,
-            ),
-            patch("ee.agenthub.cluster_rca.agent.trace_roots", return_value={}),
-            pinned_read_state(TrajectoryReadState.NOT_READY),
-        ):
-            spans_res = agent._search_spans(
-                "UpstreamQuotaExhausted", {"cluster_id": "S-CLUSTER1"}, limit=20
-            )
-            traces_res = agent._search_traces(
-                "UpstreamQuotaExhausted", {"cluster_id": "S-CLUSTER1"}, limit=20
-            )
-
-        assert spans_res["matched_traces"] == 1
-        assert traces_res["matched_traces"] == 1
-        assert spans_res["matched_traces"] == traces_res["matched_traces"]

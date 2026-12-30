@@ -3,9 +3,8 @@ name: Collector and compose CI
 on:
   pull_request:
     # The default activity types plus ready_for_review: a draft's runs skip
-    # the collector, integration, benchmark and replicated tests (compose
-    # still runs), and marking it ready starts the full run. Merge-group runs
-    # are unchanged.
+    # the collector, integration and benchmark tests (compose still runs), and
+    # marking it ready starts the full run. Merge-group runs are unchanged.
     types: [opened, synchronize, reopened, ready_for_review]
     # Every base branch, so stacked PRs into feature branches get CI too.
     paths:
@@ -22,16 +21,16 @@ on:
       - "bin/e2e"
       - "deploy/**"
       - "e2e/stack/**"
-      - "futureagi/scripts/property_catalog_oss/**"
-      - "futureagi/tracer/services/clickhouse/oss_*.py"
-      - "futureagi/tracer/services/clickhouse/tests/test_oss_*.py"
-      - "futureagi/tracer/services/clickhouse/v2/observed_catalog/**"
-      - "futureagi/tracer/services/clickhouse/v2/schema/**"
-      - "futureagi/tracer/services/clickhouse/v2/apply_schema_rewriter.py"
-      - "futureagi/tracer/tests/fixtures/trajectory_contract/**"
+      # The server and the schema pack the live tests run against.
+      - "futureagi/docker-compose.test.yml"
+      - "futureagi/.ci/trajectdb-binary.sh"
+      - "futureagi/tracer/services/trajectdb/schema/**"
+      - "futureagi/tracer/services/trajectdb/apply_schema.py"
+      # Read by go test (pkg/detid): the ids it must reproduce.
+      - "futureagi/tracer/services/trajectdb/deterministic_id.py"
       - "futureagi/ee/usage/tests/fixtures/collector_observe_add.json"
       - "futureagi/tracer/tests/fixtures/custom_pattern_cases.json"
-      # Read by go test (pkg/auth) and mounted by benchmark/ci-compose.yml.
+      # Read by go test (pkg/auth).
       - "futureagi/tracer/utils/helper.py"
       # Read by go test (pkg/auth): the workspace write rule it copies.
       - "futureagi/tfc/constants/levels.py"
@@ -39,7 +38,6 @@ on:
       - "futureagi/accounts/models/organization_membership.py"
       - "futureagi/accounts/models/workspace.py"
       - "futureagi/accounts/authentication.py"
-      - "futureagi/.ci/clickhouse-storage-policy.xml"
       # The collector's pricing schedule is a copy of this file; go test checks it.
       - "agentcc-gateway/internal/modeldb/price_schedule.json"
       - ".github/workflows/fi-collector-ci.yml"
@@ -59,13 +57,11 @@ on:
       - "bin/e2e"
       - "deploy/**"
       - "e2e/stack/**"
-      - "futureagi/scripts/property_catalog_oss/**"
-      - "futureagi/tracer/services/clickhouse/oss_*.py"
-      - "futureagi/tracer/services/clickhouse/tests/test_oss_*.py"
-      - "futureagi/tracer/services/clickhouse/v2/observed_catalog/**"
-      - "futureagi/tracer/services/clickhouse/v2/schema/**"
-      - "futureagi/tracer/services/clickhouse/v2/apply_schema_rewriter.py"
-      - "futureagi/tracer/tests/fixtures/trajectory_contract/**"
+      - "futureagi/docker-compose.test.yml"
+      - "futureagi/.ci/trajectdb-binary.sh"
+      - "futureagi/tracer/services/trajectdb/schema/**"
+      - "futureagi/tracer/services/trajectdb/apply_schema.py"
+      - "futureagi/tracer/services/trajectdb/deterministic_id.py"
       - "futureagi/ee/usage/tests/fixtures/collector_observe_add.json"
       - "futureagi/tracer/tests/fixtures/custom_pattern_cases.json"
       - "futureagi/tracer/utils/helper.py"
@@ -74,7 +70,6 @@ on:
       - "futureagi/accounts/models/organization_membership.py"
       - "futureagi/accounts/models/workspace.py"
       - "futureagi/accounts/authentication.py"
-      - "futureagi/.ci/clickhouse-storage-policy.xml"
       # The collector's pricing schedule is a copy of this file; go test checks it.
       - "agentcc-gateway/internal/modeldb/price_schedule.json"
       - ".github/workflows/fi-collector-ci.yml"
@@ -176,13 +171,11 @@ jobs:
             'bin/e2e'
             'deploy/**'
             'e2e/stack/**'
-            'futureagi/scripts/property_catalog_oss/**'
-            'futureagi/tracer/services/clickhouse/oss_*.py'
-            'futureagi/tracer/services/clickhouse/tests/test_oss_*.py'
-            'futureagi/tracer/services/clickhouse/v2/observed_catalog/**'
-            'futureagi/tracer/services/clickhouse/v2/schema/**'
-            'futureagi/tracer/services/clickhouse/v2/apply_schema_rewriter.py'
-            'futureagi/tracer/tests/fixtures/trajectory_contract/**'
+            'futureagi/docker-compose.test.yml'
+            'futureagi/.ci/trajectdb-binary.sh'
+            'futureagi/tracer/services/trajectdb/schema/**'
+            'futureagi/tracer/services/trajectdb/apply_schema.py'
+            'futureagi/tracer/services/trajectdb/deterministic_id.py'
             'futureagi/ee/usage/tests/fixtures/collector_observe_add.json'
             'futureagi/tracer/tests/fixtures/custom_pattern_cases.json'
             'futureagi/tracer/utils/helper.py'
@@ -191,7 +184,6 @@ jobs:
             'futureagi/accounts/models/organization_membership.py'
             'futureagi/accounts/models/workspace.py'
             'futureagi/accounts/authentication.py'
-            'futureagi/.ci/clickhouse-storage-policy.xml'
             'agentcc-gateway/internal/modeldb/price_schedule.json'
             '.github/workflows/fi-collector-ci.yml'
             '.github/**'
@@ -225,29 +217,13 @@ jobs:
         run: |
           go install golang.org/x/vuln/cmd/govulncheck@v1.11.0
           "$(go env GOPATH)/bin/govulncheck" ./...
+      - name: Take the TrajectDB binary out of the pinned image
+        # internal/tdbtest starts a real server for a test when it has one.
+        timeout-minutes: 5
+        run: bash futureagi/.ci/trajectdb-binary.sh "$RUNNER_TEMP/trajectdb"
       - name: Collector unit and race tests
         working-directory: fi-collector
-        run: go test -race ./...
-      - name: Regenerate the trajectory contract fixtures after a failure
-        # A drifted fixture fails TestTrajectoryContractFixturesUpToDate above.
-        # Rewrite the files from the converter so the artifact below holds the
-        # exact bytes to commit (also run as a no-op after unrelated failures).
-        if: failure()
-        working-directory: fi-collector
-        run: go test -count=1 -run '^TestTrajectoryContractFixturesUpToDate$' ./pkg/trajectory -update
-      - name: Upload the regenerated trajectory contract fixtures
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: trajectory-contract-fixtures
-          path: futureagi/tracer/tests/fixtures/trajectory_contract
-          if-no-files-found: ignore
-          retention-days: 7
-      - name: Trajectory extraction benchmark (logged, not gated)
-        # Records ns/op and allocations for the 50-turn extraction so the cost
-        # of the byte-exact envelope is visible on every collector change.
-        working-directory: fi-collector
-        run: go test -count=3 -run '^$' -bench '^BenchmarkExtractSpan50Turn$' -benchmem ./pkg/trajectory
+        run: TRAJECTDB_TEST_BINARY="$RUNNER_TEMP/trajectdb" go test -race ./...
       - name: Non-race pricing, latency, waits and authenticated regressions
         working-directory: fi-collector
         env:
@@ -264,19 +240,8 @@ jobs:
     timeout-minutes: 20
     env:
       OBS_TEST_PROJECT: observed-catalog-ci-${{ github.run_id }}-${{ github.run_attempt }}
-      OBS_TEST_CH_PORT: "18143"
-      OBS_TEST_KAFKA_PORT: "19094"
       OBS_TEST_PG_PORT: "15543"
-      OBS_TEST_CH_URL: http://127.0.0.1:18143
-      OBS_TEST_KAFKA_BROKER: 127.0.0.1:19094
       OBS_TEST_PG_DSN: postgres://test:test@127.0.0.1:15543/observed_catalog_test
-      OBS_TEST_REPLICA_URLS: ""
-      OBS_TEST_REDIS_PORT: "16379"
-      # Real ClickHouse + Redis trajectory tests (pkg/server). With
-      # FI_LIVE_STAGE set they fail, never skip, when a prerequisite is missing.
-      FI_LIVE_CH_URL: http://127.0.0.1:18143
-      FI_LIVE_REDIS_ADDR: 127.0.0.1:16379
-      FI_LIVE_STAGE: ci
       GOMAXPROCS: "2"
     steps:
       - uses: actions/checkout@v4
@@ -284,63 +249,37 @@ jobs:
         with:
           go-version-file: fi-collector/go.mod
           cache-dependency-path: fi-collector/go.sum
-      - name: Start only the isolated integration dependencies
+      - name: Start only the isolated PostgreSQL
+        # The one service these tests use. TrajectDB is tested against the
+        # pinned release in the collector and otlp-benchmark-smoke jobs.
         timeout-minutes: 5
         run: |
           docker compose --env-file /dev/null \
             -f fi-collector/test/observed-catalog/compose.yml \
-            -p "$OBS_TEST_PROJECT" up -d --wait --wait-timeout 180
-      - name: Repeat the actual local OSS bootstrap
-        timeout-minutes: 2
-        run: |
-          for attempt in 1 2; do
-            docker compose --env-file /dev/null \
-              -f fi-collector/test/observed-catalog/compose.yml \
-              -p "$OBS_TEST_PROJECT" run --rm --no-deps \
-              --entrypoint /bin/sh -e CLICKHOUSE_HOST=clickhouse \
-              -v "$PWD/futureagi/scripts/property_catalog_oss:/bootstrap:ro" \
-              -v "$PWD/futureagi/tracer/services/clickhouse/v2/observed_catalog:/observed-catalog:ro" \
-              clickhouse /bootstrap/bootstrap_clickhouse.sh
-          done
-      - name: Render the v2 ClickHouse schema for the trajectory tests
-        run: python3 fi-collector/test/observed-catalog/render_v2_schema.py "$RUNNER_TEMP/v2-schema.json"
-      - name: Real ClickHouse, Kafka, PostgreSQL, Redis and OTLP HTTP tests
+            -p "$OBS_TEST_PROJECT" up -d --wait --wait-timeout 180 postgres
+      - name: Real PostgreSQL tests
         working-directory: fi-collector
         timeout-minutes: 10
-        env:
-          FI_LIVE_V2_SCHEMA: ${{ runner.temp }}/v2-schema.json
         run: |
           set -o pipefail
           go test -race -count=1 -p 1 -timeout 8m -json \
-            -run '^(TestClickHouse|TestLiveTrajectory|TestKafka|TestPostgres|TestBackfillCLIThroughKafkaWithResume|TestObservedCatalogHTTPToLocalStack|TestValidateKey|TestRoutingColumnCheckSeesBothColumns|TestRoutingColumnStateIsSharedThroughNew|TestEnsureSimulationProject)' \
-            ./cmd/fi-observed-catalog-backfill ./pkg/server ./pkg/auth ./pkg/pricing \
+            -run '^(TestPostgres|TestValidateKey|TestRoutingColumnCheckSeesBothColumns|TestRoutingColumnStateIsSharedThroughNew|TestEnsureSimulationProject)' \
+            ./pkg/auth ./pkg/pricing \
             | tee "$RUNNER_TEMP/observed-integration.jsonl"
       - name: The proof check fails on a skipped required test
         run: |
-          printf '%s\n' '{"Action":"skip","Test":"TestClickHouseTrajectoryHalfApplied040StaysInline"}' > "$RUNNER_TEMP/proof-selfcheck.jsonl"
+          printf '%s\n' '{"Action":"skip","Test":"TestPostgresCustomPricingPatternCases"}' > "$RUNNER_TEMP/proof-selfcheck.jsonl"
           if python3 fi-collector/test/observed-catalog/check_integration_proofs.py "$RUNNER_TEMP/proof-selfcheck.jsonl" \
-              --packages fi-collector/pkg/server; then
-            echo "check_integration_proofs.py accepted a skipped trajectory test" >&2
+              --require TestPostgresCustomPricingPatternCases; then
+            echo "check_integration_proofs.py accepted a skipped required test" >&2
             exit 1
           fi
       - name: Require executed integration proofs, not skipped tests
         run: |
           python3 fi-collector/test/observed-catalog/check_integration_proofs.py "$RUNNER_TEMP/observed-integration.jsonl" \
-            --packages fi-collector/cmd/fi-observed-catalog-backfill fi-collector/pkg/server fi-collector/pkg/auth fi-collector/pkg/pricing \
+            --packages fi-collector/pkg/auth fi-collector/pkg/pricing \
             --require \
               TestPostgresCustomPricingPatternCases \
-              TestClickHouseStringParametersRoundTrip \
-              TestClickHouseMigratedStringOverflowBackfill \
-              TestClickHouseSourceKeysetAndPhysicalVersions \
-              TestClickHouseObservedIndexReplayBeforeMerges \
-              TestClickHouseObservedSinkPlainWithRestrictedWriter \
-              TestKafkaMultipleConsumersAndWorkspaceScale \
-              TestKafkaSpoolRestartAndPartialConsumerWrite \
-              TestKafkaRejectsLegacyWireWithoutCommittingPastIt \
-              TestPostgresOwnershipIsCurrentAndReadOnly \
-              TestBackfillCLIThroughKafkaWithResume \
-              TestObservedCatalogHTTPToLocalStack \
-              TestClickHouseDirectObservedCatalogFromOTLPHTTP \
               TestValidateKeyReadsTheAgentOfAnIngestKey \
               TestValidateKeyFallsBackWhenTheColumnDisappears \
               TestValidateKeyWorkspaceGrantOfBoundPersonalKey \
@@ -359,12 +298,7 @@ jobs:
               TestPostgresPIIFallsBackWithoutLinkColumns \
               TestPostgresPIIRefreshNeverWaitsForTheWritePool \
               TestPostgresPIIRefreshOpensAConnectionOnAnEmptyPool \
-              TestPostgresPIIBoundAcrossCommit \
-              TestClickHouseTrajectoryByteExactRoundTrip \
-              TestClickHouseTrajectoryRefreshWritesFreshCopy \
-              TestClickHouseTrajectoryAttrsMatchDedupOff \
-              TestClickHouseDeadLetterReplayNeedsNoItems \
-              TestClickHouseTrajectoryBackfillCatalogEqualsDedupOffTwin
+              TestPostgresPIIBoundAcrossCommit
       - name: Collect isolated fixture logs
         if: always()
         timeout-minutes: 1
@@ -398,11 +332,9 @@ jobs:
     timeout-minutes: 16
     env:
       OTLPBENCH_CI_PROJECT: otlpbench-ci-${{ github.run_id }}-${{ github.run_attempt }}
-      OTLPBENCH_CI_CH_PORT: "18147"
-      OTLPBENCH_LIVE_CH_URL: http://127.0.0.1:18147
-      OTLPBENCH_LIVE_CH_DATABASE: otlpbench_ci
-      OTLPBENCH_LIVE_CH_USER: test
-      OTLPBENCH_LIVE_CH_PASSWORD: test
+      # test-trajectdb of futureagi/docker-compose.test.yml, without API keys.
+      # The tests read this name (pkg/ingestbench/live_test.go).
+      OTLPBENCH_LIVE_CH_URL: http://127.0.0.1:14318
       OTLPBENCH_LIVE_CONFIRM: isolated-test-stack
       GOMAXPROCS: "2"
     steps:
@@ -411,35 +343,17 @@ jobs:
         with:
           go-version-file: fi-collector/go.mod
           cache-dependency-path: fi-collector/go.sum
-      - name: Start isolated pinned ClickHouse for the benchmark smoke
-        timeout-minutes: 3
+      - name: Start isolated pinned TrajectDB for the benchmark smoke
+        timeout-minutes: 5
         run: |
-          docker compose --env-file /dev/null -f fi-collector/benchmark/ci-compose.yml \
-            -p "$OTLPBENCH_CI_PROJECT" up -d --wait --wait-timeout 120
-      - name: Apply actual canonical schema and curated table DDL
+          compose=(docker compose --env-file /dev/null -f futureagi/docker-compose.test.yml -p "$OTLPBENCH_CI_PROJECT")
+          bash .github/scripts/registry-retry.sh "TrajectDB image pull" "${compose[@]}" pull --quiet test-trajectdb
+          "${compose[@]}" up -d --pull never --wait --wait-timeout 120 test-trajectdb
+      - name: Apply the application's TrajectDB schema pack
+        # The shipped files, never a mock span schema. Standard library only.
         timeout-minutes: 2
-        run: |
-          compose=(docker compose --env-file /dev/null -f fi-collector/benchmark/ci-compose.yml -p "$OTLPBENCH_CI_PROJECT")
-          "${compose[@]}" exec -T clickhouse clickhouse-client --user test --password test \
-            --query 'CREATE DATABASE otlpbench_ci'
-          "${compose[@]}" exec -T clickhouse clickhouse-client --user test --password test \
-            --database otlpbench_ci --allow_experimental_json_type 1 --multiquery \
-            < futureagi/tracer/services/clickhouse/v2/schema/002_spans_v2.sql
-          # The smoke uses canonical spans plus curated writes, not app dictionaries.
-          # Extract existing table DDL; never replace it with a mock span schema.
-          python3 - <<'PY' > "$RUNNER_TEMP/otlpbench-curated.sql"
-          import re
-          from pathlib import Path
-          schema = Path('futureagi/tracer/services/clickhouse/v2/schema')
-          for name in ('015_traces_and_trace_dict.sql', '017_end_users.sql', '018_trace_sessions.sql'):
-              match = re.search(r'^CREATE TABLE IF NOT EXISTS [\s\S]*?;\s*$', (schema / name).read_text(), re.MULTILINE)
-              if not match:
-                  raise SystemExit(f'Missing curated CREATE TABLE in {name}')
-              print(match.group(0))
-          PY
-          "${compose[@]}" exec -T clickhouse clickhouse-client --user test --password test \
-            --database otlpbench_ci --multiquery < "$RUNNER_TEMP/otlpbench-curated.sql"
-      - name: Require actual collector to ClickHouse ID verification, backpressure accounting and recovery
+        run: python3 -I futureagi/tracer/services/trajectdb/apply_schema.py --url "$OTLPBENCH_LIVE_CH_URL"
+      - name: Require actual collector to TrajectDB ID verification, backpressure accounting and recovery
         timeout-minutes: 8
         working-directory: fi-collector
         run: |
@@ -456,14 +370,14 @@ jobs:
           # namespace reuse refusal, exact cross-window fault loss, and a visible
           # sentinel beyond 4,096 permanently missing earlier identities.
           # The recovery case restarts the real collector mid-run and, separately,
-          # holds every writer request to ClickHouse for 1.5 s; no acknowledged
+          # holds every writer request to TrajectDB for 1.5 s; no acknowledged
           # span may be missing and each fault must recover within the run.
           OTLPBENCH_LIVE_RESULT="$RUNNER_TEMP/otlpbench-real-smoke.json" \
           OTLPBENCH_LIVE_BACKPRESSURE_RESULT="$RUNNER_TEMP/otlpbench-real-backpressure.json" \
           OTLPBENCH_LIVE_RECOVERY_RESULT="$RUNNER_TEMP/otlpbench-real-recovery.json" \
           OTLPBENCH_LIVE_TAMPER_RESULT="$RUNNER_TEMP/otlpbench-real-tamper.json" \
             go test -race -count=1 -p 1 -timeout 360s -json \
-            -run '^(TestLiveClickHouseCollectorPipeline|TestLiveClickHouseBackpressureAccounting|TestLiveClickHouseRecovery|TestLiveClickHouseVerifierCountsDroppedAndDuplicatedSpans|TestLiveClickHouseLatencyBucketsMatchGo|TestLiveClickHouseReusePreflightChecksLaterTraces|TestLiveClickHouseFaultLossAttribution|TestLiveClickHouseSentinelPollingFairness)$' ./pkg/ingestbench \
+            -run '^(TestLiveTrajectDBCollectorPipeline|TestLiveTrajectDBBackpressureAccounting|TestLiveTrajectDBRecovery|TestLiveTrajectDBVerifierCountsDroppedAndDuplicatedSpans|TestLiveTrajectDBLatencyBucketsMatchGo|TestLiveTrajectDBReusePreflightChecksLaterTraces|TestLiveTrajectDBFaultLossAttribution|TestLiveTrajectDBSentinelPollingFairness)$' ./pkg/ingestbench \
             | tee "$RUNNER_TEMP/otlpbench-smoke-tests.jsonl"
           python3 - <<'PY'
           import json
@@ -472,24 +386,24 @@ jobs:
           events = [json.loads(line) for line in (Path(os.environ['RUNNER_TEMP']) / 'otlpbench-smoke-tests.jsonl').read_text().splitlines()]
           passed = {e.get('Test') for e in events if e['Action'] == 'pass'}
           required = {
-              'TestLiveClickHouseCollectorPipeline',
-              'TestLiveClickHouseBackpressureAccounting',
-              'TestLiveClickHouseBackpressureAccounting/protobuf-gzip-false',
-              'TestLiveClickHouseBackpressureAccounting/json-gzip-true',
-              'TestLiveClickHouseBackpressureAccounting/grpc-gzip-false',
-              'TestLiveClickHouseRecovery',
-              'TestLiveClickHouseRecovery/collector-restart',
-              'TestLiveClickHouseRecovery/clickhouse-pause',
-              'TestLiveClickHouseVerifierCountsDroppedAndDuplicatedSpans',
-              'TestLiveClickHouseLatencyBucketsMatchGo',
-              'TestLiveClickHouseReusePreflightChecksLaterTraces',
-              'TestLiveClickHouseFaultLossAttribution',
-              'TestLiveClickHouseSentinelPollingFairness',
+              'TestLiveTrajectDBCollectorPipeline',
+              'TestLiveTrajectDBBackpressureAccounting',
+              'TestLiveTrajectDBBackpressureAccounting/protobuf-gzip-false',
+              'TestLiveTrajectDBBackpressureAccounting/json-gzip-true',
+              'TestLiveTrajectDBBackpressureAccounting/grpc-gzip-false',
+              'TestLiveTrajectDBRecovery',
+              'TestLiveTrajectDBRecovery/collector-restart',
+              'TestLiveTrajectDBRecovery/trajectdb-pause',
+              'TestLiveTrajectDBVerifierCountsDroppedAndDuplicatedSpans',
+              'TestLiveTrajectDBLatencyBucketsMatchGo',
+              'TestLiveTrajectDBReusePreflightChecksLaterTraces',
+              'TestLiveTrajectDBFaultLossAttribution',
+              'TestLiveTrajectDBSentinelPollingFairness',
           }
           missing = required - passed
           if missing:
-              raise SystemExit(f'Real ClickHouse benchmark proofs missing or skipped: {sorted(missing)}')
-          print(f'Confirmed {len(required)} real ClickHouse benchmark proofs')
+              raise SystemExit(f'Real TrajectDB benchmark proofs missing or skipped: {sorted(missing)}')
+          print(f'Confirmed {len(required)} real TrajectDB benchmark proofs')
           PY
       - name: Publish the real smoke result (headline must be withheld for a 1 s run)
         timeout-minutes: 2
@@ -505,7 +419,7 @@ jobs:
       - name: Collect only this smoke project's logs
         if: always()
         run: |
-          docker compose --env-file /dev/null -f fi-collector/benchmark/ci-compose.yml \
+          docker compose --env-file /dev/null -f futureagi/docker-compose.test.yml \
             -p "$OTLPBENCH_CI_PROJECT" logs --no-color --tail 100 \
             > "$RUNNER_TEMP/otlpbench-services.log" 2>&1 || true
       - name: Remove only this isolated CI project
@@ -513,7 +427,7 @@ jobs:
         timeout-minutes: 2
         run: |
           : "${OTLPBENCH_CI_PROJECT:?exact test project is required}"
-          docker compose --env-file /dev/null -f fi-collector/benchmark/ci-compose.yml \
+          docker compose --env-file /dev/null -f futureagi/docker-compose.test.yml \
             -p "$OTLPBENCH_CI_PROJECT" down --volumes --remove-orphans --timeout 10
       - uses: actions/upload-artifact@v4
         if: always()
@@ -530,37 +444,6 @@ jobs:
             ${{ runner.temp }}/otlpbench-services.log
           if-no-files-found: warn
           retention-days: 7
-
-  replicated:
-    needs: changes
-    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.collector != 'false') && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    env:
-      OBS_TEST_PROJECT: observed-replicated-ci-${{ github.run_id }}-${{ github.run_attempt }}
-      OBS_TEST_REPLICA_URLS: http://127.0.0.1:18144,http://127.0.0.1:18145,http://127.0.0.1:18146
-      GOMAXPROCS: "2"
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: fi-collector/go.mod
-          cache-dependency-path: fi-collector/go.sum
-      - name: Start isolated exact-version replicated ClickHouse
-        run: |
-          docker compose --env-file /dev/null \
-            -f fi-collector/test/observed-catalog/replicated.yml \
-            -p "$OBS_TEST_PROJECT" up -d --wait --wait-timeout 180
-      - name: Single-replica and majority-quorum regression tests
-        working-directory: fi-collector
-        run: go test -race -count=1 -timeout 3m -v -run '^TestReplicatedObservedSink' ./cmd/fi-observed-catalog-backfill
-      - name: Remove only this job's isolated replica fixtures
-        if: always()
-        run: |
-          : "${OBS_TEST_PROJECT:?exact test project is required}"
-          docker compose --env-file /dev/null \
-            -f fi-collector/test/observed-catalog/replicated.yml \
-            -p "$OBS_TEST_PROJECT" down --volumes --remove-orphans --timeout 10
 
   compose:
     needs: changes
@@ -581,7 +464,6 @@ jobs:
           for script in bin/install bin/uninstall bin/dev bin/e2e bin/lib/*.sh deploy/standalone/bin/start deploy/standalone/bin/after-bootstrap; do
             bash -n "$script"
           done
-          sh -n futureagi/scripts/property_catalog_oss/bootstrap_clickhouse.sh
       - name: PowerShell installer syntax
         shell: pwsh
         run: |

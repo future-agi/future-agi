@@ -53,7 +53,7 @@ from tracer.models.trace_investigation import (
     TraceInvestigationReport,
 )
 from tracer.models.trace_session import TraceSession
-from tracer.services.clickhouse.span_attribute_lookups import TraceAttribute
+from tracer.services.trajectdb.span_attribute_lookups import TraceAttribute
 
 
 @pytest.fixture

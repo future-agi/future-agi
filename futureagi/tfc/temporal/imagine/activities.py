@@ -11,7 +11,6 @@ import structlog
 from temporalio import activity
 
 from tfc.temporal.imagine.types import (
-    CONTENT_UNAVAILABLE_ERROR_TYPE,
     FetchTraceInput,
     RunAnalysisInput,
     SaveResultInput,
@@ -21,27 +20,6 @@ logger = structlog.get_logger(__name__)
 
 # The spans of a trace the prompt lists, earliest first.
 MAX_LISTED_SPANS = 20
-
-
-def _require_full_root(root) -> None:
-    """The root's input and output go into the LLM prompt: a side whose full
-    content could not be read fails the analysis (never retried: the content
-    is gone) instead of handing the model a preview as the trace's content."""
-    from temporalio.exceptions import ApplicationError
-
-    from tracer.services.clickhouse.v2.trajectory_hydration import (
-        TrajectoryContentUnavailable,
-        require_full_content,
-    )
-
-    try:
-        require_full_content(root, consumer="imagine_analysis")
-    except TrajectoryContentUnavailable as exc:
-        raise ApplicationError(
-            "Full trace content is unavailable.",
-            type=CONTENT_UNAVAILABLE_ERROR_TYPE,
-            non_retryable=True,
-        ) from exc
 
 
 @activity.defn
@@ -57,10 +35,8 @@ async def fetch_trace_data(input: FetchTraceInput) -> str:
 
     from tracer.models.project import Project
     from tracer.models.trace import Trace
-    from tracer.services.clickhouse.v2 import collector_tombstones, get_reader
-    from tracer.services.clickhouse.v2.query_builders.trace_detail import (
-        trace_summary_from_spans,
-    )
+    from tracer.services.trajectdb.span_reader import get_reader
+    from tracer.services.trajectdb.trace_detail_reads import trace_summary_from_spans
 
     def _load_project_and_trace() -> tuple[Project | None, str | None, bool]:
         if not input.project_id:
@@ -80,34 +56,10 @@ async def fetch_trace_data(input: FetchTraceInput) -> str:
         ).exists()
         return project, str(trace_uuid), has_pg_trace
 
-    def _collector_trace_exists(project_id: str, trace_id: str) -> bool:
-        if not collector_tombstones.clickhouse_reads_enabled():
-            return False
-        try:
-            live = collector_tombstones.live_span_counts(
-                project_id,
-                [trace_id],
-                server_execution_cap_ms=collector_tombstones._READ_TIMEOUT_MS,
-            )
-        except Exception as exc:  # noqa: BLE001 - fail closed on ClickHouse read
-            logger.warning(
-                "imagine_collector_trace_lookup_failed",
-                trace_id=trace_id,
-                project_id=project_id,
-                error=str(exc),
-            )
-            return False
-        return bool(live.get(trace_id))
-
     project, canonical_trace_id, has_pg_trace = await database_sync_to_async(
         _load_project_and_trace
     )()
-    trace_exists = has_pg_trace
-    if project is not None and canonical_trace_id is not None and not trace_exists:
-        trace_exists = await database_sync_to_async(_collector_trace_exists)(
-            str(project.id), canonical_trace_id
-        )
-    if project is None or canonical_trace_id is None or not trace_exists:
+    if project is None or canonical_trace_id is None:
         logger.warning(
             "imagine_trace_not_in_project",
             trace_id=input.trace_id,
@@ -119,19 +71,12 @@ async def fetch_trace_data(input: FetchTraceInput) -> str:
             non_retryable=True,
         )
 
-    # Spans now come from ClickHouse via CHSpanReader. The legacy ORM
-    # call returned `.values("id", "name", ..., "input", "output", ...)`
-    # in start_time order; CHSpan exposes these as dataclass fields and
-    # list_by_trace_ids orders one trace's spans by start_time. input/output
-    # are JSON-string columns on CH — keep them as strings for the truncated
-    # display string below (matches the prior `str(...)[:300]`).
-    reader = await database_sync_to_async(get_reader)()
     trace_project_id = str(project.id)
 
     def _fetch_spans():
-        try:
-            # Scoped to the verified trace's project: the same trace id can
-            # exist in another project or organization.
+        with get_reader() as reader:
+            # Scoped to the saved view's project: the same trace id can exist
+            # in another project or organization.
             listed = reader.list_by_trace_ids(
                 [canonical_trace_id],
                 project_id=trace_project_id,
@@ -145,8 +90,6 @@ async def fetch_trace_data(input: FetchTraceInput) -> str:
             return listed, reader.scalar_metrics_by_trace_ids(
                 [canonical_trace_id], project_id=trace_project_id
             )
-        finally:
-            reader.close()
 
     chspans, every_span = await database_sync_to_async(_fetch_spans)()
     if not has_pg_trace and not chspans:
@@ -200,7 +143,6 @@ async def fetch_trace_data(input: FetchTraceInput) -> str:
     # Root span input/output
     if chspans:
         root = chspans[0]
-        _require_full_root(root)
         inp = str(root.input or "")[:300]
         out = str(root.output or "")[:300]
         if inp:

@@ -10,8 +10,8 @@ from unittest import mock
 import pytest
 from django.conf import settings
 
-from tracer.services.clickhouse import dashboard_action_deadline as action_deadline
-from tracer.services.clickhouse.read_budget import ReadDeadlineExceeded
+from tracer.services.read_deadlines import ReadDeadlineExceeded
+from tracer.services.read_deadlines import dashboard_action_deadline as action_deadline
 
 
 class _SequencedDeadline:
@@ -292,7 +292,6 @@ def test_dashboard_preview_passes_outer_deadline_to_shared_executor(monkeypatch)
         api_contracts, "_validate_serializer", _accept_dashboard_contract
     )
     monkeypatch.setattr(api_contracts, "_validate_response", lambda *_args: None)
-    monkeypatch.setattr(dashboard_view, "is_clickhouse_enabled", lambda: True)
     view = dashboard_view.DashboardWidgetViewSet.__new__(
         dashboard_view.DashboardWidgetViewSet
     )

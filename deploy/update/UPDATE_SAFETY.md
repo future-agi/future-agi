@@ -10,6 +10,11 @@ proof that arbitrary Python, Go, shell or SQL is safe. Deliberate obfuscation,
 split/concatenated SQL literals, aliases, `getattr`, and computed SQL are outside
 the keyword scan's threat model. A reviewer still checks actual behavior.
 
+The gate does not judge the move from ClickHouse to TrajectDB. That crossing is
+manual by design (`trajectdb_crossing`, `deploy/update/crossing.py`): `bin/update`,
+automatic setup and the rehearsal harness all refuse an install whose data is
+still in ClickHouse and name [the guide](../../docs/MIGRATION_TRAJECTDB.md).
+
 A passing PR or a declaration does not enable an update. The safety net is the
 real-data upgrade/restore rehearsal, signed exact-transition evidence, host
 capacity/time admission, runtime deadline/stall/disk guards and a sealed cold
@@ -28,9 +33,9 @@ notify-only. Legacy/manual CLI behavior is unchanged.
 | Existing migration edited/deleted                                                                   | Deployed histories are immutable; add a new migration. The sole exemption is a modified (`M`) path whose merge-base version has no module-level `UPDATE_SAFETY` assignment and whose working-tree version adds exactly one: removing that statement must leave an identical `ast.dump()` of the module, without line/column attributes (comments/formatting are not compared). The declaration still receives the same static metadata and Django operation/table-risk validation as a new migration. Deletions, renames, changes/removals of an existing declaration, and any other AST edit remain forbidden. |
 | New non-noop `RunPython` or `RunSQL`                                                                | Add a reviewed module-level `UPDATE_SAFETY` declaration, including small tables, read-only payloads and imported helpers. Only exact Django forward/reverse noop pairs are exempt.                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | Risky schema operation on a registered existing high-volume table                                   | Declare its resolved physical tables and risks. Real Django loader/model state and backend field parameters resolve these, not filename or class-name guesses.                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
-| New migration whose A9 scope reaches a registered high-volume table, for example through a relation | `deploy/tests/test_update_usage_pending_scope.py` fails. List those tables, as `<database>:<table>`, in the migration's `UPDATE_SAFETY` `tables`, or in a module-level `UPDATE_SCOPE = ("postgres:<table>",)`. The database must match: `clickhouse:<table>` does not declare a Postgres table. A migration that reaches no high-volume table needs no declaration.                                                                                                                                                                                                                                             |
-| Changed production source containing a schema/mutation statement in either blob                     | Add an exact before/after hash-bound human review to `clickhouse-change-reviews.json`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
-| New statement source outside the scan roots                                                         | Register its path/root in `clickhouse-sources.json`, then add its review.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| New migration whose A9 scope reaches a registered high-volume table, for example through a relation | `deploy/tests/test_update_usage_pending_scope.py` fails. List those tables, as `<database>:<table>`, in the migration's `UPDATE_SAFETY` `tables`, or in a module-level `UPDATE_SCOPE = ("postgres:<table>",)`. The database must match: `trajectdb:<table>` does not declare a Postgres table. A migration that reaches no high-volume table needs no declaration.                                                                                                                                                                                                                                              |
+| Changed production source containing a schema/mutation statement in either blob                     | Add an exact before/after hash-bound human review to `raw-sql-change-reviews.json`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| New statement source outside the scan roots                                                         | Register its path/root in `raw-sql-sources.json`, then add its review.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | Required env variable with no unattended value                                                      | Supply a Compose default or a real generator/entrypoint in `env-generators.json`, and document it in `env-reference.toml`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | Unsupported Compose service, mount, named volume, profile or restart policy                         | Update `automatic-layout.json`, runtime support and backup/restore coverage together. Only `unless-stopped` and string `"no"` restart policies are supported.                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | Unknown active app, squash/replacement, custom `MIGRATION_MODULES`, or unclassified operation       | Update the fixed mapping/classifier and its tests, or keep that layout unsupported.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
@@ -51,7 +56,7 @@ python3 -I scripts/check_update_safety.py --static --base origin/dev --json
 
 # From futureagi/, in the frozen real backend environment.
 export DJANGO_SETTINGS_MODULE=tfc.settings.settings EE_LICENSE_KEY= ENV_TYPE=local
-export NO_STARTUP_DB_MUTATIONS=true FI_SKIP_CH25_MIGRATION=1 LITELLM_MODE=PRODUCTION
+export NO_STARTUP_DB_MUTATIONS=true FI_SKIP_TRAJECTDB_MIGRATION=1 LITELLM_MODE=PRODUCTION
 uv run --no-sync python -m unittest discover -s tests -p test_update_safety_gate_django.py -v
 uv run --no-sync python manage.py makemigrations --check --dry-run
 uv run --no-sync python -I ../scripts/check_update_safety.py \
@@ -125,12 +130,12 @@ characters. `reviewer` is an actual GitHub login and `review` is an actual PR
 review-comment URL. These references are auditable, not machine proof of human
 approval. Required code review verifies the mitigation and complete table roster.
 
-Tables use `postgres:table_name` or `clickhouse:table_name`. Declare every actual
+Tables use `postgres:table_name` or `trajectdb:table_name`. Declare every actual
 affected table, including unregistered small/non-model tables. No wildcard or
 sentinel identities are accepted. The gate does not infer arbitrary code's table
 roster. Risk classes are `type_change`, `not_null`, `volatile_default`, `index`,
-`constraint`, `data_migration`, `table_rewrite`, `clickhouse_rewrite`,
-`clickhouse_mutation`, `clickhouse_change`.
+`constraint`, `data_migration`, `table_rewrite`, `raw_sql_rewrite`,
+`raw_sql_mutation`, `raw_sql_change`.
 
 Every non-noop `RunPython`/`RunSQL` needs `data_migration`, regardless of payload
 spelling. Only exact Django pairs are exempt:
@@ -188,10 +193,12 @@ An `AlterField` that re-adds an FK, retargets it to another model or turns
 `db_constraint` on, and dropping an FK through `RemoveField` or `DeleteModel`,
 also lock the parent but are not yet reported here; review those by hand.
 
-## ClickHouse statement review, not client/path review
+## Raw SQL statement review, not client/path review
 
-`clickhouse-sources.json` defines production scan roots, not blanket review
-requirements. A keyword scan of Python, Go, SQL, shell and extensionless
+Every schema or mutation statement outside a Django migration is reviewed,
+whichever database runs it: TrajectDB's schema files and writers, and raw
+PostgreSQL DDL. `raw-sql-sources.json` defines production scan roots, not blanket
+review requirements. A keyword scan of Python, Go, SQL, shell and extensionless
 entrypoints finds ALTER, CREATE, DROP, RENAME, TRUNCATE, OPTIMIZE, ATTACH/DETACH,
 ALTER TABLE UPDATE/DELETE mutations and lightweight DELETE FROM. TRUNCATE also
 matches without the optional TABLE keyword, including `SYNC` and `ON CLUSTER`.
@@ -216,23 +223,23 @@ There is **no test-filename exemption**: production
 `simulate/services/test_executor.py` and management commands with `_test` names
 are scanned. Unpinned exclusions must name a concrete, verified test directory,
 not `**/test_*.py`, `**/*_test.go` or wildcard test directories. Colocated test
-files and genuinely non-ClickHouse false positives need an inspected exact blob
+files and genuine false positives need an inspected exact blob
 SHA-256 and rationale; an edit invalidates that pin. Django migration files route
 to the immutable-history/real-loader declaration checks instead of requiring a
-duplicate ClickHouse review. SQL helpers outside migration packages are scanned.
+duplicate raw SQL review. SQL helpers outside migration packages are scanned.
 
 For each changed statement-bearing production file add this shape to
-`deploy/update/clickhouse-change-reviews.json`:
+`deploy/update/raw-sql-change-reviews.json`:
 
 ```json
 {
-  "path": "futureagi/tracer/services/clickhouse/v2/schema/example.sql",
+  "path": "futureagi/tracer/services/trajectdb/schema/example.sql",
   "before_sha256": "<exact base blob SHA-256, or null for an addition>",
   "after_sha256": "<exact candidate blob SHA-256, or null for a deletion>",
   "declaration": {
     "schema_version": 1,
-    "risk_classes": ["clickhouse_change", "clickhouse_mutation"],
-    "tables": ["clickhouse:spans"],
+    "risk_classes": ["raw_sql_change", "raw_sql_mutation"],
+    "tables": ["trajectdb:spans"],
     "mitigation": "Describe bounded mutation, lock and disk behavior and the actual upgrade/restore rehearsal for this change.",
     "reviewer": "reviewer-login",
     "review": "https://github.com/future-agi/future-agi/pull/123#discussion_r456",
@@ -249,6 +256,11 @@ message lists **every missing path, exact hashes and detected statement lines**,
 and tells the human which declaration fields to add. No automatic reviewer
 identity, approval URL or mitigation is generated.
 
+Up to the last ClickHouse release the review register was
+`clickhouse-change-reviews.json`. The gate still reads that name from Git
+history, so a pull request that crosses the rename keeps its old rows; the file
+itself is gone and a new row goes into `raw-sql-change-reviews.json`.
+
 ## Env and shared contracts
 
 Every required Standalone env row and Compose interpolation needs an explicit
@@ -263,9 +275,9 @@ secret generation must never rotate retained installation credentials.
 
 `migration-apps.json` pins AppConfig labels/modules/image-relative roots and OSS
 conditionals. Update the fixed host observer with it. `high-volume-tables.json`
-pins growth-prone PostgreSQL/ClickHouse tables and source rationales; do not
+pins growth-prone PostgreSQL/TrajectDB tables and source rationales; do not
 remove tables to silence a risk. `automatic-layout.json` pins services, mounts,
-profiles, named volumes and complete physical/logical backup coverage; changing
+profiles, the four named volumes and complete physical/logical backup coverage; changing
 expected JSON alone does not implement runtime/restore support.
 
 ## A9 measurement scope and developer cost
@@ -284,7 +296,7 @@ and source hashes are never measurements or product qualification.
 
 `--calibrate` audits v1.48.0 through v1.55.0, starting at v1.47.1, using read-only
 Git history and fresh isolated real historical Django-loader processes. It reports
-per release added migrations, declaration files and ClickHouse statement-review
+per release added migrations, declaration files and raw SQL statement-review
 files/counts. The review cost uses the same keyword classifier, not every edit to
 a client wrapper. A separate source inventory is explicitly not loader evidence.
 If the locked dependencies/settings cannot initialize a historical loader, the
@@ -293,7 +305,7 @@ migration declaration cost, not an invented zero. A loader child that runs past
 its timeout reports `status: timeout` instead (still exit 1). Each release records
 `calibration_seconds`, `calibration_timeout_seconds` and
 `calibration_margin_seconds` for its OSS loader child. Current exact-blob exclusions
-may need fresh test/non-ClickHouse inspection for historical versions; those
+may need fresh inspection for historical versions; those
 conservative candidates remain visible. This is developer-cost visibility, never
 real large-volume qualification or a claim that Phase 1 is complete. EE-only
 migrations are recorded with status `deferred_ee`, never `passed`. Their EE-loader

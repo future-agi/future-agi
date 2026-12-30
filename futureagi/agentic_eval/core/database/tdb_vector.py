@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import ssl
 import threading
 import time
 import uuid
@@ -35,11 +36,19 @@ except ImportError:  # pragma: no cover - tiny stdlib fallback for smoke tooling
             return json.loads(self.text)
 
     class _Session:
+        def __init__(self):
+            self.verify: bool | str = True
+
         def post(self, url, *, params=None, data=None, headers=None, timeout=None):
             encoded = urllib.parse.urlencode(params or {})
             request = urllib.request.Request(url + ("?" + encoded if encoded else ""), data=data if isinstance(data, bytes) else str(data).encode(), headers=headers or {}, method="POST")
+            context = None
+            if isinstance(self.verify, str) and self.verify:
+                context = ssl.create_default_context(cafile=self.verify)
+            elif self.verify is False:
+                context = ssl._create_unverified_context()
             try:
-                return _Response(urllib.request.urlopen(request, timeout=timeout))
+                return _Response(urllib.request.urlopen(request, timeout=timeout, context=context))
             except urllib.error.HTTPError as exc:
                 return _Response(exc)
         def close(self):
@@ -54,11 +63,6 @@ try:
     from django.conf import settings
 except Exception:  # pragma: no cover - importable in worker/unit contexts
     settings = None
-
-try:
-    from tracer.services.clickhouse.server_readonly import ensure_read_statement
-except Exception:  # pragma: no cover - keep this adapter usable standalone
-    ensure_read_statement = None
 
 try:
     import structlog
@@ -168,6 +172,7 @@ def get_trajectdb_config() -> dict[str, Any]:
         "url": url or "http://trajectdb:4318",
         "api_key": str(_setting("api_key", "") or ""),
         "database": str(_setting("database", "default") or "default"),
+        "ca_cert": str(_setting("ca_cert", "") or ""),
     }
 
 
@@ -225,6 +230,36 @@ def _normalize_sql(query: str, params: Mapping[str, Any] | None) -> tuple[str, d
     return query, params
 
 
+# What the server unescapes in the text of a scalar ``param_<name>``.
+_PARAM_ESCAPES = str.maketrans(
+    {
+        "\\": "\\\\", "'": "\\'", "\n": "\\n", "\t": "\\t",
+        "\r": "\\r", "\0": "\\0", "\b": "\\b", "\f": "\\f",
+    }
+)
+
+
+def _param_text(value: Any) -> str:
+    """``value`` as a ``param_<name>`` that the server reads back unchanged.
+
+    A list is an array literal, whose JSON escapes the server reads. The text of
+    a scalar has no quotes around it but is unescaped all the same: sent as it
+    is, the id ``a\\b`` arrives as ``a`` and a backspace, and finds no row.
+    """
+    if isinstance(value, (list, tuple, dict)):
+        return json.dumps(value, default=_json_default)
+    return str(value).translate(_PARAM_ESCAPES)
+
+
+# The whole request line, encoded, has to fit in 8 KiB; a longer one is HTTP 414.
+_MAX_URL_LIST_CHARS = 2_000
+
+
+def _text_array_literal(values: Iterable[Any]) -> str:
+    """The values as an ``Array(String)`` literal, for the statement's body."""
+    return "[" + ",".join(f"'{_param_text(str(value))}'" for value in values) + "]"
+
+
 def _float_array_literal(values: Iterable[Any]) -> str:
     """Return a validated ClickHouse array literal for a vector query.
 
@@ -271,7 +306,10 @@ class TrajectDBVectorDB:
         self.base_url = str(cfg["url"]).rstrip("/")
         self.api_key = str(cfg.get("api_key") or "")
         self.database = str(cfg.get("database") or "default")
+        self.ca_cert = str(cfg.get("ca_cert") or "")
         self.session = session or requests.Session()
+        if self.ca_cert and hasattr(self.session, "verify"):
+            self.session.verify = self.ca_cert
         self._owns_session = session is None
         self._created_tables: set[str] = set()
 
@@ -290,7 +328,11 @@ class TrajectDBVectorDB:
         query, params = _normalize_sql(query, params)
         url_params: dict[str, Any] = {"readonly": 2} if read else {}
         for key, value in params.items():
-            url_params[f"param_{key}"] = json.dumps(value, default=_json_default) if isinstance(value, (list, tuple, dict)) else str(value)
+            text = _param_text(value)
+            if isinstance(value, (list, tuple, set)) and len(text) > _MAX_URL_LIST_CHARS:
+                query = query.replace(f"{{{key}:Array(String)}}", _text_array_literal(value))
+            else:
+                url_params[f"param_{key}"] = text
         headers = self._headers()
         if body is None:
             headers["Content-Type"] = "text/plain; charset=utf-8"
@@ -342,14 +384,41 @@ class TrajectDBVectorDB:
 
     @classmethod
     def _ensure_read_statement(cls, query: str) -> None:
-        if ensure_read_statement is not None:
-            try:
-                ensure_read_statement(query)
-                return
-            except Exception as exc:
-                raise RuntimeError("Only read statements are allowed for TrajectDB vector reads") from exc
-        if not re.match(r"^\s*(SELECT|WITH|EXISTS|SHOW|DESCRIBE|EXPLAIN)\b", query, re.I):
+        stripped = query.strip()
+        while stripped:
+            if stripped.startswith("--"):
+                nl = stripped.find("\n")
+                stripped = "" if nl < 0 else stripped[nl + 1 :].lstrip()
+            elif stripped.startswith("/*"):
+                end = stripped.find("*/")
+                if end < 0:
+                    raise RuntimeError("Unterminated comment in TrajectDB vector read")
+                stripped = stripped[end + 2 :].lstrip()
+            else:
+                break
+        if not re.match(r"^(SELECT|WITH|EXISTS|SHOW|DESCRIBE|EXPLAIN)\b", stripped, re.I):
             raise RuntimeError("Only read statements are allowed for TrajectDB vector reads")
+        # Reject multi-statement queries outside string literals (allow a single trailing ';').
+        in_quote: str | None = None
+        i = 0
+        length = len(stripped)
+        while i < length:
+            ch = stripped[i]
+            if in_quote:
+                if ch == "\\":
+                    i += 2
+                    continue
+                if ch == in_quote:
+                    if i + 1 < length and stripped[i + 1] == in_quote:
+                        i += 2
+                        continue
+                    in_quote = None
+            else:
+                if ch in ("'", '"', "`"):
+                    in_quote = ch
+                elif ch == ";" and stripped[i + 1 :].strip():
+                    raise RuntimeError("Multi-statement queries are not allowed for TrajectDB vector reads")
+            i += 1
 
     def execute_read(self, query: str, params: Mapping[str, Any] | None = None, *, settings: Mapping[str, Any] | None = None, max_result_rows: int | None = None) -> list[tuple[Any, ...]]:
         self._ensure_read_statement(query)
@@ -418,7 +487,11 @@ class TrajectDBVectorDB:
         values["vector_dim"] = len(values["vector"] or [])
         if table_name == "feedbacks":
             values.update({"organization_id": str(metadata.get("organization_id", "")), "eval_id": str(eval_id), "workspace_id": str(metadata.get("workspace_id", "")), "feedback_id": str(metadata.get("feedback_id", "")), "feedback_revision": str(metadata.get("feedback_revision", "")), "feedback_input": str(metadata.get("feedback_input", metadata.get("input_column", ""))), "item_id": str(metadata.get("item_id", "")), "input_type": str(metadata.get("input_type", "text"))})
-            values["item_key"] = f"{values['feedback_id']}:{values['feedback_input']}" if values["feedback_id"] else values["item_id"]
+            # With the revision, a new embedding is a row of its own beside the
+            # previous one. Under one key it would replace it at once, and a
+            # retune that fails half way would have nothing to fall back to.
+            parts = (values["feedback_id"], values["feedback_input"], values["feedback_revision"])
+            values["item_key"] = ":".join(part for part in parts if part) if values["feedback_id"] else values["item_id"]
         elif table_name == "ground_truths":
             values.update({"organization_id": str(metadata.get("organization_id", "")), "workspace_id": str(metadata.get("workspace_id", "")), "eval_id": str(eval_id), "column_name": str(metadata.get("column_name", "")), "item_id": str(metadata.get("item_id", "")), "input_type": str(metadata.get("input_type", "text"))})
         elif table_name == "syn":
@@ -507,12 +580,18 @@ class TrajectDBVectorDB:
     def mark_deleted_by_metadata(self, table_name: str, filters: Mapping[str, Any], eval_id: str | None = None, exclude_filters: Mapping[str, Any] | None = None) -> None:
         if not filters:
             raise ValueError("At least one metadata filter is required")
+        # ``_matching_rows`` skips a filter that is no column. A search then finds
+        # too much; a delete would take vectors nobody named.
+        if unknown := set(filters) - set(_schema_columns(table_name)):
+            raise ValueError(f"not a {table_name} column: {sorted(unknown)}")
         rows = self._matching_rows(table_name, filters, eval_id=eval_id)
         for key, value in (exclude_filters or {}).items():
             rows = [r for r in rows if str(r.get(key, "")) != str(value)]
         self._tombstones(table_name, rows)
 
     def mark_file_chunks_deleted(self, table_name: str, kb_id: str, file_id: str, organization_id: str) -> None:
+        if not kb_id or not file_id or not organization_id:
+            raise ValueError("kb_id, file_id and organization_id are required")
         self.mark_deleted_by_metadata(table_name, {"file_id": str(file_id), "organization_id": str(organization_id)}, eval_id=str(kb_id))
 
     def fetch_vector_by_id(self, table_name: str, id: str) -> dict[str, Any] | None:
@@ -627,13 +706,9 @@ class TrajectDBVectorDB:
         self._request(f"OPTIMIZE TABLE {_safe_identifier(table_name)} FINAL CLEANUP")
 
     def close(self) -> None:
-        if self._owns_session:
+        if self._owns_session and self.session is not None:
             self.session.close()
         self.session = None  # type: ignore[assignment]
 
 
-# The old symbol is retained here for callers that imported the adapter during
-# the migration window.  ch_vector.py is only a deprecation shim.
-ClickHouseVectorDB = TrajectDBVectorDB
-
-__all__ = ["TrajectDBVectorDB", "ClickHouseVectorDB", "get_trajectdb_config"]
+__all__ = ["TrajectDBVectorDB", "get_trajectdb_config"]

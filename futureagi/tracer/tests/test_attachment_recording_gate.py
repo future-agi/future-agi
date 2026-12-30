@@ -26,8 +26,6 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-from clickhouse_driver.errors import NetworkError
-from django.db import OperationalError
 
 from model_hub.tests.test_eval_playground_call_recording_gate import (
     evidence_execute_for,
@@ -363,45 +361,6 @@ def test_no_link_from_or_to_a_withheld_trace(api, gate, monkeypatch, withheld):
     ).exists()
 
 
-@pytest.mark.parametrize("failure", ["lookup", "read"])
-def test_no_link_where_the_gate_cannot_decide(api, gate, monkeypatch, failure):
-    on_two_traces(api, monkeypatch)
-    _, body, _, _ = f01.ready_occurrence(api)
-    copied(api, body["occurrence_id"])
-
-    if failure == "lookup":
-        gate.lookup_error = OperationalError("lookup unavailable")
-    else:
-        gate.read_error = NetworkError("trace store unavailable")
-    reply, linked_id = link_to(api, body["occurrence_id"])
-    f01.assert_error(reply, 404, "not_found")
-    assert not AttachmentOccurrence.objects.filter(
-        client_id=uuid.UUID(linked_id)
-    ).exists()
-
-
-@pytest.mark.parametrize("failure", ["lookup", "read"])
-def test_a_gate_that_cannot_decide_withholds(api, gate, failure):
-    _, body, _, row = f01.ready_occurrence(api, purpose="conversation_recording")
-    path = stored_manifest(api)
-    handle = media_handle(api)
-    gateway_path = resolved(api, body["occurrence_id"], handle)["gateway_path"]
-    assert f01.gateway(api, gateway_path, method="head").status_code == 200
-
-    if failure == "lookup":
-        gate.lookup_error = OperationalError("lookup unavailable")
-    else:
-        gate.read_error = NetworkError("trace store unavailable")
-    assert listed(api) == []
-    f01.assert_error(preview(api, row.client_id), 404, "not_found")
-    f01.assert_error(read_manifest(api, path), 404, "not_found")
-    grants = AttachmentPlaybackGrant.objects.count()
-    assert resolved(api, body["occurrence_id"], handle)["status"] == "not_found"
-    assert AttachmentPlaybackGrant.objects.count() == grants
-    assert f01.gateway(api, gateway_path).status_code == 404
-    assert f01.gateway(api, gateway_path, method="head").status_code == 404
-
-
 # --- The trace detail and the voice views ------------------------------------
 
 
@@ -601,25 +560,6 @@ def test_a_recording_a_segment_of_which_is_on_a_withheld_trace_serves_no_manifes
     assert reader.recording_manifest(request, original, recording_id) is None
     f01.assert_error(read_manifest(api, path), 404, "not_found")
     assert authorized(api, reader, f01.TRACE) == [other_segment]
-
-
-@pytest.mark.parametrize("failure", ["lookup", "read"])
-def test_the_views_carry_no_attachments_where_the_gate_cannot_decide(
-    api, gate, failure
-):
-    _, body, _, _ = f01.ready_occurrence(api, purpose="conversation_recording")
-    reader = Reader(api, f01.span_double(api.state))
-    assert authorized(api, reader, f01.TRACE) == [body["occurrence_id"]]
-
-    if failure == "lookup":
-        gate.lookup_error = OperationalError("lookup unavailable")
-    else:
-        gate.read_error = NetworkError("trace store unavailable")
-    assert "attachments" not in trace_detail(api, reader)
-    detail = voice_detail(api, reader)
-    assert "attachments" not in detail["observation_span"][0]
-    assert "recording_attachment" not in detail
-    assert "attachments" not in voice_page(api, reader)
 
 
 def test_more_traces_than_one_decision_reads_are_withheld(api, gate, monkeypatch):

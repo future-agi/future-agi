@@ -47,5 +47,33 @@
     "tracer/tests/test_users_text_candidate_witness.py",
     "tracer/tests/test_users_unseeded_hour_replay.py",
     "tracer/tests/test_voice_physical_replay.py"
+  ],
+  "clickhouse_source": "The files whose measured skips named ClickHouse, retired when TrajectDB replaced it: CI runs no ClickHouse, so none of these skips may be allowed again",
+  "clickhouse_files": [
+    "model_hub/tests/test_ch25_annotation_queue_session_validation_sliceE.py",
+    "tracer/tests/test_ch25_session_bulkselect_and_scorecol_sliceF.py",
+    "tracer/tests/test_ch25_session_eval_candidate_and_target_sliceC.py",
+    "tracer/tests/test_ch25_session_trace_ids_sliceD.py",
+    "tracer/tests/test_ch25_trace_session_fields_reader.py",
+    "tracer/tests/test_clickhouse_integration.py",
+    "tracer/tests/test_dashboard_narrow_replay_ch25.py",
+    "tracer/tests/test_dashboard_replay_read_settings_ch25.py",
+    "tracer/tests/test_derived_metric_changes_clickhouse.py",
+    "tracer/tests/test_derived_metric_forward_history_clickhouse.py",
+    "tracer/tests/test_derived_metric_user_rules_clickhouse.py",
+    "tracer/tests/test_end_user_uuid_equality_ch25.py",
+    "tracer/tests/test_exact_attribute_detail.py",
+    "tracer/tests/test_hourly_aggregate_state_route_live_ch.py",
+    "tracer/tests/test_long_text_anchor_equality_ch25.py",
+    "tracer/tests/test_metric_burst_owner_repair_clickhouse.py",
+    "tracer/tests/test_metric_filter_family.py",
+    "tracer/tests/test_metric_progress_closeout_clickhouse.py",
+    "tracer/tests/test_metric_schema_contract.py",
+    "tracer/tests/test_observe_io_content_filter_ch25.py",
+    "tracer/tests/test_session_annotation_graph_ch25.py",
+    "tracer/tests/test_session_annotation_membership_ch25.py",
+    "tracer/tests/test_session_rollup_projection_ch25.py",
+    "tracer/tests/test_span_attribute_null_target_grain.py",
+    "tracer/tests/test_span_long_text_population_equality_ch25.py"
   ]
 }

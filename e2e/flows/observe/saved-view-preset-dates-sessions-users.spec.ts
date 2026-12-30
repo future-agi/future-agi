@@ -24,7 +24,7 @@ for (const surface of [
               `save one ${surface.noun} view per preset and one Custom view, all storing a range from ~400 days ago`,
               `open the project ${surface.noun} list`,
               'click each saved view tab in turn'],
-      backendChecks: ['both traces have all their spans in ClickHouse spans (FINAL)',
+      backendChecks: ['both traces have all their spans in TrajectDB spans',
                       `each preset view sends every ${surface.noun}-list request with the preset window as of now, never the stored one, and the URL date param is rewritten to it`,
                       `Today lists only the today ${surface.noun}, Yesterday only the yesterday ${surface.noun}, and 7D–12M exactly both`,
                       `the Custom view sends and keeps its stored range verbatim and lists neither ${surface.noun}`,

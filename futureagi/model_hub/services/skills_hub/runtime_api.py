@@ -1,6 +1,6 @@
 """Shared usage/comparison projections over bounded, authoritative runtime facts.
 
-A request owns one CH deadline. The fact sentinel fails closed rather than
+A request owns one read deadline. The fact sentinel fails closed rather than
 publishing sampled counts. Cohorts are sets of (project, trace), never sums of
 version/agent aggregates. Postgres supplies every navigable catalogue identity.
 """
@@ -62,21 +62,25 @@ from model_hub.services.skills_hub.runtime_usage import (
 from model_hub.services.skills_hub.usage import can_record
 from model_hub.services.skills_hub.v11.principals import require_scope_access
 from tracer.models.custom_eval_config import CustomEvalConfig
-from tracer.services.clickhouse import runtime_cohorts
-from tracer.services.clickhouse.query_builders.base import _unix_microseconds
-from tracer.services.clickhouse.read_budget import ReadDeadline
-from tracer.services.clickhouse.v2.query_builders.skill_runtime import (
+from tracer.services.read_deadlines import ReadDeadline, runtime_cohorts
+from tracer.services.trajectdb import TrajectDbQueryService
+from tracer.services.trajectdb.eval_expressions import EVAL_TRUTHY_OUTPUTS
+from tracer.services.trajectdb.query_builders.skill_runtime import (
     MEMBER_LOAD_LIMIT,
     MEMBER_TRACE_ID_MAX_LENGTH,
     RuntimeReadSession,
     SkillRuntimeQueryBuilder,
 )
-from tracer.services.clickhouse.v2.query_service import V2AnalyticsQueryService
+from tracer.services.trajectdb.span_reader import to_ns
 from tracer.utils.skill_files_read import valid_ordinals
 
 FACT_LIMIT = 20000
 # Per-file read entries one group_by=file read may map (loads x entries).
 FILE_ENTRY_LIMIT = 131_072
+
+
+def _epoch_us(value):
+    return to_ns(value) // 1000
 
 
 def cohort_filter(project_id, trace_ids, *, latency_window=None):
@@ -100,15 +104,6 @@ def uuid_values(values):
         except (ValueError, TypeError):
             continue
     return result
-
-
-def utc_row(row):
-    # Both supported CH clients may return naive values for a UTC DateTime64.
-    # Make that storage timezone explicit before comparing to HTTP windows.
-    value = row.get("start_time")
-    if value is not None and timezone.is_naive(value):
-        return {**row, "start_time": value.replace(tzinfo=UTC)}
-    return row
 
 
 def trace_key(row):
@@ -289,7 +284,7 @@ class RuntimeFacts:
                 "runtime_read_too_large", "Too many contexts for this read.", status=503
             )
         self.session = session or RuntimeReadSession(
-            V2AnalyticsQueryService(), deadline=ReadDeadline.start(3000)
+            TrajectDbQueryService(), deadline=ReadDeadline.start(3000)
         )
         self.loads, self.failed, self.spans, self.evals, self.mismatches = (
             [],
@@ -412,23 +407,17 @@ class RuntimeFacts:
                     )
                 else:
                     self.loads.append(row)
-        self.loads = [utc_row(row) for row in self.loads]
-        self.failed = [utc_row(row) for row in self.failed]
-        self.mismatches = [utc_row(row) for row in self.mismatches]
         self.read_member_metrics(builder)
         return self
 
     def read_member_metrics(self, builder):
         members = sorted({trace_key(row) for row in self.loads})
         if members:
-            self.spans = [
-                utc_row(row)
-                for row in read_runtime_statement(
-                    self.session,
-                    builder.build_usage_spans(members=members),
-                    max_rows=FACT_LIMIT,
-                )
-            ]
+            self.spans = read_runtime_statement(
+                self.session,
+                builder.build_usage_spans(members=members),
+                max_rows=FACT_LIMIT,
+            )
             for row in self.spans:
                 self.spans_by_trace[trace_key(row)].append(row)
             configs = CustomEvalConfig.objects.filter(
@@ -580,8 +569,6 @@ class RuntimeFacts:
         evaluated: defaultdict[
             str, defaultdict[tuple[str, str], list[tuple[float, bool]]]
         ] = defaultdict(lambda: defaultdict(list))
-        from tracer.services.clickhouse.eval_expressions import EVAL_TRUTHY_OUTPUTS
-
         for member, row in (
             (trace_member, eval_row)
             for trace_member in members
@@ -773,7 +760,7 @@ class RuntimeFacts:
             # replace them below. A raw fi.context.id filter is not judged by
             # the B7 denylist, so it would match traces whose only stamped
             # span is a denied skill.load. An empty cohort matches nothing.
-            latency = (_unix_microseconds(self.start), _unix_microseconds(self.end))
+            latency = (_epoch_us(self.start), _epoch_us(self.end))
             filters = [cohort_filter(project, ())]
             slowest_filters = [cohort_filter(project, (), latency_window=latency)]
         base = {
@@ -794,8 +781,6 @@ class RuntimeFacts:
         }
         all_link = {**base, "filters": filters}
         eval_links = {}
-        from tracer.services.clickhouse.eval_expressions import EVAL_TRUTHY_OUTPUTS
-
         members = {trace_key(row) for row in loads}
         for config_id, config in self.configs.items():
             failed_ids = set()
@@ -858,7 +843,7 @@ class RuntimeFacts:
                         if self.root_failed(project_id, trace_id)
                     }
                 window = (
-                    (_unix_microseconds(self.start), _unix_microseconds(self.end))
+                    (_epoch_us(self.start), _epoch_us(self.end))
                     if kind == "slowest"
                     else None
                 )
@@ -1127,7 +1112,7 @@ def library_evidence_ids(
         workspace=workspace,
         query={"skill_ids": ids, "_library_evidence": True},
         session=RuntimeReadSession(
-            V2AnalyticsQueryService(), deadline=ReadDeadline.start(3000)
+            TrajectDbQueryService(), deadline=ReadDeadline.start(3000)
         ),
     )
     if facts.truncated:
@@ -1238,14 +1223,13 @@ def _regressed_skills(facts, candidates, as_of, label):
         identities=[b[0] for b in bounds],
         skill_names=[],
         identity_windows=[
-            (identity, _unix_microseconds(start), _unix_microseconds(end))
+            (identity, _epoch_us(start), _epoch_us(end))
             for identity, start, end in bounds
         ],
     )
-    facts.loads = [
-        utc_row(row)
-        for row in read_runtime_statement(facts.session, statement, max_rows=FACT_LIMIT)
-    ]
+    facts.loads = read_runtime_statement(
+        facts.session, statement, max_rows=FACT_LIMIT
+    )
     facts.read_member_metrics(builder)
     by_skill = defaultdict(list)
     for row in facts.loads:
@@ -1270,7 +1254,7 @@ def _regressed_skills(facts, candidates, as_of, label):
 
 
 def usage(*, principal, workspace, query):
-    # Validate the cursor before any CH work.
+    # Validate the cursor before any read.
     cursor_after(
         query=query,
         identity=query_identity(principal=principal, query=query, projection="usage"),
@@ -2081,7 +2065,7 @@ def move_consequence_verdict(
             "project_ids": batch,
         }
         session = RuntimeReadSession(
-            V2AnalyticsQueryService(), deadline=ReadDeadline.start(3000)
+            TrajectDbQueryService(), deadline=ReadDeadline.start(3000)
         )
         before = RuntimeFacts(
             scope=scope,
@@ -2231,7 +2215,7 @@ def _multi_skill_attribution(
     for identities in by_trace.values():
         others |= identities - own
     # Names come only from live skills in the request's own workspace scope,
-    # looked up for these version ids. Nothing read from ClickHouse is echoed.
+    # looked up for these version ids. Nothing read from TrajectDB is echoed.
     catalogue = (
         {
             str(version.pk): version
@@ -2401,7 +2385,7 @@ def comparison(*, principal, workspace, query):
     if resource.kind == "agent_context":
         base["_context_comparison"] = True
     session = RuntimeReadSession(
-        V2AnalyticsQueryService(), deadline=ReadDeadline.start(3000)
+        TrajectDbQueryService(), deadline=ReadDeadline.start(3000)
     )
     before = RuntimeFacts(
         principal=principal, workspace=workspace, query=base, session=session

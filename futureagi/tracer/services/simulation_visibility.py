@@ -14,13 +14,12 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping
 from typing import Any, Literal
 
-from tracer.services.clickhouse.v2.query_builders import columns as cols
 from tracer.services.simulator_phones import (
     all_simulator_phone_numbers,
     normalize_phone_number,
 )
 
-# Both keys are matched case-sensitively, as ClickHouse map keys and JSON paths are.
+# Both keys are matched case-sensitively, as TrajectDB's map keys are.
 SIMULATION_MARK_KEY = "fi.simulator.call_execution_id"
 RESOURCE_MARK_KEY = "fi.simulation.origin"
 SIMULATION_ORIGIN_VALUE = "simulation"
@@ -44,11 +43,6 @@ SIMULATION_FILTER_CHOICES: tuple[SimulationFilterMode, ...] = (
 # ALK's Vapi originator stamps calls with "alk-" + uuid4().hex (36 chars total).
 _ALK_VAPI_CALL_NAME_PREFIX = "alk-"
 _ALK_VAPI_CALL_NAME_LEN = 36
-
-_SCHEMA_OF_MAP_COLUMN: dict[str, Literal["v1", "v2"]] = {
-    cols.ATTRS_STRING: "v2",
-    "span_attr_str": "v1",
-}
 
 
 def resolve_simulation_filter(
@@ -83,57 +77,29 @@ def resolve_simulation_filter(
     return default
 
 
-def resource_mark_sql(*, schema: Literal["v1", "v2"]) -> str:
-    """SQL predicate true when a span carries the resource-level simulation mark."""
-    if schema == "v1":
-        return f"JSONHas(resource_attributes_raw, '{RESOURCE_MARK_KEY}')"
-    if schema == "v2":
-        path = cols.json_path(cols.RESOURCE_ATTRS, RESOURCE_MARK_KEY, "String")
-        return f"{path} IS NOT NULL"
-    raise ValueError("schema must be v1 or v2")
+def marked_row_sql(alias: str = "") -> str:
+    """SQL predicate true when a span carries any canonical simulation mark.
 
-
-def marked_row_sql(
-    *,
-    map_column: str,
-    resource_marked: str | None = None,
-) -> str:
-    """SQL predicate true when a span row carries any canonical simulation mark.
-
-    Matches span-level ``fi.simulator.call_execution_id`` and
+    Matches the span attributes ``fi.simulator.call_execution_id`` and
     ``fi.simulation.origin`` (promoted from forwarded HTTP headers or stamped on
-    pulled simulated voice calls), plus the resource-level ``fi.simulation.origin``
-    mark. When ``resource_marked`` is omitted, ``map_column`` determines the schema
-    (``attrs_string`` -> v2, ``span_attr_str`` -> v1).
+    pulled simulated voice calls), and the resource attribute
+    ``fi.simulation.origin``: TrajectDB lists a span's resource attributes among
+    its ``attributes`` too. ``alias`` names the span table in a join.
     """
-    if resource_marked is None:
-        schema = _SCHEMA_OF_MAP_COLUMN.get(map_column)
-        if schema is None:
-            raise ValueError(
-                "map_column must be attrs_string or span_attr_str when resource_marked is omitted"
-            )
-        resource_expr = resource_mark_sql(schema=schema)
-    else:
-        resource_expr = resource_marked
-
-    parts = [
-        f"mapContains({map_column}, '{SIMULATION_MARK_KEY}')",
-        f"mapContains({map_column}, '{RESOURCE_MARK_KEY}')",
-    ]
-    if resource_expr:
-        parts.append(f"({resource_expr})")
-    return "(" + " OR ".join(parts) + ")"
-
-
-def unmarked_row_sql(
-    *,
-    map_column: str,
-    resource_marked: str | None = None,
-) -> str:
-    """SQL predicate true when a span row carries no canonical simulation mark."""
+    column = f"{alias}.attributes" if alias else "attributes"
     return (
-        f"NOT {marked_row_sql(map_column=map_column, resource_marked=resource_marked)}"
+        "("
+        + " OR ".join(
+            f"{column}['{key}'] IS NOT NULL"
+            for key in (SIMULATION_MARK_KEY, RESOURCE_MARK_KEY)
+        )
+        + ")"
     )
+
+
+def unmarked_row_sql(alias: str = "") -> str:
+    """SQL predicate true when a span carries no canonical simulation mark."""
+    return f"NOT {marked_row_sql(alias)}"
 
 
 def is_marked_span_attributes(

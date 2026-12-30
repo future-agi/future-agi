@@ -36,12 +36,12 @@ test('DASH-E2E-001: an imported numeric dataset column works in a saved widget',
       'verify the preview, save the widget and reopen it'],
     backendChecks: [
       'the metric catalog identifies the imported numeric column under the actor dataset and workspace',
-      'exact imported PG and CH cell identities produce the independently calculated sum in the real preview API and UI',
+      'exact imported PG and TrajectDB cell identities produce the independently calculated sum in the real preview API and UI',
       'the saved widget retains its exact column and dataset scope in PG, API and reopened UI with the same aggregate',
     ],
   }),
 }, async ({ page, actor, probe }, testInfo) => {
-  test.setTimeout(660_000); // ASYNC_JOB 60 + CDC_VISIBLE 180 + 6 UI_READY 360 + 60 headroom.
+  test.setTimeout(660_000); // ASYNC_JOB 60 + MIRROR_VISIBLE 60 + 6 UI_READY 360 + 180 headroom.
   page.setDefaultTimeout(UI_READY);
   const suffix = `${testInfo.workerIndex}-${Date.now().toString(36)}`;
   const datasetName = `e2e-dash1-data-${suffix}`;
@@ -112,11 +112,11 @@ test('DASH-E2E-001: an imported numeric dataset column works in a saved widget',
     [datasetId, columnId]);
   expect(cells.map(c => c.value).sort()).toEqual(['2', '3', '7']);
   await testInfo.attach('imported-cell-ids', { body: JSON.stringify(cells), contentType: 'application/json' });
-  await expect.poll(() => probe.ch<Cell>(
-    // CH UUID sort differs from PG: use lexical UUID order in both stores.
-    `SELECT id, row_id, value FROM model_hub_cell FINAL
-     WHERE dataset_id = {d:UUID} AND column_id = {c:UUID} AND NOT deleted AND _peerdb_is_deleted = 0
-     ORDER BY toString(row_id)`, { d: datasetId, c: columnId }), POLL.CDC_VISIBLE).toEqual(cells);
+  await expect.poll(() => probe.tdb<Cell>(
+    // IDs are text here and uuid in PG: use lexical order in both stores.
+    `SELECT id, row_id, value FROM pg_model_hub_cell FINAL
+     WHERE dataset_id = {d:String} AND column_id = {c:String} AND NOT deleted
+     ORDER BY row_id`, { d: datasetId, c: columnId }), POLL.MIRROR_VISIBLE).toEqual(cells);
 
   await page.goto('/dashboard/dashboards', { waitUntil: 'domcontentloaded' });
   // DashboardsListView creates Untitled immediately; DashboardDetailView InlineEdit
@@ -170,9 +170,9 @@ test('DASH-E2E-001: an imported numeric dataset column works in a saved widget',
     body: JSON.stringify({ request: previewConfig, response: previewBody }) });
 
   await test.step('backend check 2: imported facts produce the independent sum', async () => {
-    const aggregate = await probe.ch<{ total: number }>(
-      `SELECT sum(toFloat64(value)) AS total FROM model_hub_cell FINAL
-       WHERE dataset_id = {d:UUID} AND column_id = {c:UUID} AND NOT deleted AND _peerdb_is_deleted = 0`,
+    const aggregate = await probe.tdb<{ total: number }>(
+      `SELECT sum(toFloat64(value)) AS total FROM pg_model_hub_cell FINAL
+       WHERE dataset_id = {d:String} AND column_id = {c:String} AND NOT deleted`,
       { d: datasetId, c: columnId });
     expect(aggregate).toEqual([{ total: EXPECTED_SUM }]);
     expect(previewConfig.metrics).toHaveLength(1);

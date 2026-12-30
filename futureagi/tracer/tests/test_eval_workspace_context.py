@@ -232,8 +232,8 @@ def test_inline_recalculation_restores_caller_context(
         EvalTargetType,
         ObservationSpan,
     )
-    from tracer.services.clickhouse.v2 import eval_loader
     from tracer.services.eval_tasks.recalculate import begin_recalculation
+    from tracer.tests._tdb_seed import seed_span, seed_trace
     from tracer.utils import eval as eval_utils
     from tracer.views.observation_span import (
         _RecalculateLeftNoResult,
@@ -245,8 +245,8 @@ def test_inline_recalculation_restores_caller_context(
     anchor = ObservationSpan.objects.create(
         id="root", project=project, trace=trace, name="root", observation_type="llm"
     )
-    # Resolve the trace and its anchor from the local test rows.
-    monkeypatch.setattr(eval_loader, "_read_source", lambda: "postgres")
+    seed_trace(trace)
+    seed_span(anchor)
     previous = EvalLogger.objects.create(
         target_type=EvalTargetType.TRACE,
         trace=trace,

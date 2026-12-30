@@ -61,7 +61,7 @@ test(
         "as a viewer of A's workspace, import into A's environment and draft A's import",
       ],
       backendChecks: [
-        'both seeded sessions are stored for their own project in ClickHouse trace_sessions (FINAL)',
+        'both seeded sessions are stored for their own project in TrajectDB curated_trace_sessions',
         "A's organisation is environment-only, and the hand-off goes straight to A's environment with no environment Menu: the sibling workspace's environment, linked to the same project, is not offered",
         "the import answers 201 and its drafting shows in the drawer; simulate_evidence_import has one row for A's organisation, A's environment and A's project, with one pending case for the seeded session",
         "the import route answers 404 with its reason, and makes no simulate_evidence_import row, for A naming B's environment, A naming B's project, A in the sibling workspace naming A's environment, and A in the sibling workspace naming the sibling's environment with A's project",
@@ -127,8 +127,8 @@ test(
     await expect.poll(async () => {
       const found: string[][] = [];
       for (const side of ['a', 'b'] as const) {
-        const rows = await scopeProbe.ch<{ trace_session_id: string; external_session_id: string }>(
-          'SELECT toString(trace_session_id) AS trace_session_id, external_session_id FROM trace_sessions FINAL WHERE project_id={p:UUID} AND is_deleted=0',
+        const rows = await scopeProbe.tdb<{ trace_session_id: string; external_session_id: string }>(
+          'SELECT trace_session_id, external_session_id FROM curated_trace_sessions FINAL WHERE project_id={p:UUID} AND is_deleted=0',
           { p: projects[side] });
         if (rows.length === 1) sessions[side] = rows[0].trace_session_id;
         found.push(rows.map((row) => row.external_session_id));

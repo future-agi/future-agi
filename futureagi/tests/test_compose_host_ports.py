@@ -16,7 +16,6 @@ BEYOND_LOOPBACK = {
         ("backend", "${BACKEND_PORT:-8000}:80"),
         ("agentcc-gateway", "${AGENTCC_GATEWAY_PORT:-8090}:8080"),
     },
-    "futureagi/docker-compose.peerdb.yml": set(),
     "futureagi/docker-compose.observability.yml": set(),
     "futureagi/docker-compose.observability.dev.yml": set(),
     "futureagi/agentic_eval/docker-compose.yml": set(),

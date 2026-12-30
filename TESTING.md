@@ -52,7 +52,7 @@ make test-watch          # Watch mode
 make test-shell          # Interactive test shell
 ```
 
-Under the hood, `make test` delegates to `bin/test`, which runs pytest with the local Python environment and starts dependencies in `docker-compose.test.yml` (Postgres, Redis, ClickHouse, and MinIO). See `bin/test --help` for lower-level options. The project name is fixed to `futureagi-test`; coordinate ownership before using it alongside another checkout.
+Under the hood, `make test` delegates to `bin/test`, which runs pytest with the local Python environment and starts dependencies in `docker-compose.test.yml` (Postgres, Redis, TrajectDB, and MinIO). See `bin/test --help` for lower-level options. The project name is fixed to `futureagi-test`; coordinate ownership before using it alongside another checkout.
 
 ### Evaluator library (standalone pytest root)
 
@@ -105,9 +105,12 @@ Do **not** run the full collector suite on a shared host: it includes fixed-port
 listeners and environment-gated integration writers. Run the Go test command
 below only in a fresh, disposable **network-none network namespace** with its
 own loopback, no host networking or published ports, and an explicit environment
-allowlist excluding ambient `OBS_TEST_*` and `CH_TEST_*` variables. Do not enable
+allowlist excluding ambient `OBS_TEST_*` and `FI_LIVE_*` variables. Do not enable
 the `integration` build tag in this unit lane. Prepare dependencies separately;
-do not give test execution external network access.
+do not give test execution external network access. Tests that need a real
+TrajectDB start one of their own on loopback when `TRAJECTDB_TEST_BINARY` names the
+server binary, and skip without it; `futureagi/.ci/trajectdb-binary.sh <path>` takes
+that binary out of the pinned image, as CI does.
 
 ```bash
 # Full suite: inside the isolated namespace described above, never on the host.
@@ -118,12 +121,12 @@ python3 -m unittest discover -s deploy/tests -p 'test_image_size_budget.py' -v
 ```
 
 Report environment-gated integration skips separately from executed unit tests;
-they do not qualify real ClickHouse/Kafka/PostgreSQL behavior. A non-race binary
+they do not qualify real TrajectDB/Kafka/PostgreSQL behavior. A non-race binary
 run is not race qualification. Targeted in-memory/transport-only tests may run
 directly under deny-all networking. Tests using `miniredis` or `httptest` need
 only their own loopback listeners, never borrowed host services.
 
-The deployment suite renders the Standalone, Distributed, development, E2E and production Compose files, checks the startup dependency graph and mutation guards, and exercises index bootstrap with a fake ClickHouse client. It does not start containers or create databases. Passing configuration tests is not a fresh/retained startup proof. Runtime observation validation uses the existing E2E harness; see [`fi-collector/PROPERTY_CATALOG_OSS.md`](fi-collector/PROPERTY_CATALOG_OSS.md) for source-built images and the bounded backfill command.
+The deployment suite renders the Standalone, Distributed, development, E2E and production Compose files, and checks the startup dependency graph and mutation guards. It does not start containers or create databases. Passing configuration tests is not a fresh/retained startup proof. Runtime observation validation uses the existing E2E harness; see [`fi-collector/PROPERTY_CATALOG_OSS.md`](fi-collector/PROPERTY_CATALOG_OSS.md) for source-built images and the bounded backfill command.
 
 The installer suite, `futureagi/tests/test_oss_install_hardening.py` and `futureagi/tests/test_oss_install_env.py`, runs `bin/install` and `bin/uninstall` against stub `docker`, `curl` and `date` commands, so it needs no Docker daemon. It covers setup selection (Standalone, Distributed, an older Distributed install), the refusals that keep an install on its setup, fresh-install secrets, the preflight checks, the readiness loop and `--purge` scoping. It does not prove that either setup boots; `./bin/install --from-source` on a branch does.
 
@@ -131,7 +134,7 @@ The installers' bring-up block is also executed on its own, against a Compose do
 
 ### Image sizes
 
-Every image has a compressed-size budget in [`scripts/image_size_budget.json`](scripts/image_size_budget.json), per architecture, and so does what a fresh Standalone install downloads (the app image plus Postgres and ClickHouse, each layer counted once). Per-image budgets and measured sizes are rendered, from this file and [`deploy/images.toml`](deploy/images.toml), in [Images at a glance](https://docs.futureagi.com/docs/self-hosting/images#images-at-a-glance) (`python3 scripts/docs_site.py render images-at-a-glance`). `scripts/image_size_budget.py` reads the sizes from registry manifests, so it needs no Docker daemon:
+Every image has a compressed-size budget in [`scripts/image_size_budget.json`](scripts/image_size_budget.json), per architecture, and so does what a fresh Standalone install downloads (the app image plus the images it runs next to, each layer counted once). Per-image budgets and measured sizes are rendered, from this file and [`deploy/images.toml`](deploy/images.toml), in [Images at a glance](https://docs.futureagi.com/docs/self-hosting/images#images-at-a-glance) (`python3 scripts/docs_site.py render images-at-a-glance`). `scripts/image_size_budget.py` reads the sizes from registry manifests, so it needs no Docker daemon:
 
 ```bash
 # Every image of a release, both architectures:
@@ -432,7 +435,7 @@ is checked for denied cluster/RBAC and cross-namespace Secret access.
 Cases include immutable digest selection after a tag moves, a missing artifact,
 wrong-key refusal (external cosign for Argo; Flux's actual source verifier), a real
 bootstrap followed by an injected failure, explicit pause/repair/resume, and a
-reviewed return to the earlier chart. Native PostgreSQL, ClickHouse and S3 witnesses,
+reviewed return to the earlier chart. Native PostgreSQL, TrajectDB and S3 witnesses,
 migration inventory, Secret hashes and PVC UIDs must remain unchanged. Chromium
 signs in through the real login form, completes first-login onboarding through the
 UI only on initial install, and renders the seeded profile after install, forward
@@ -449,34 +452,23 @@ this fixture. It does not replace the `e2e/` product-flow suite. The independent
 refusals; real publisher verification is a separate read-only check described in
 [the Kubernetes upgrade runbook](deploy/helm/futureagi/UPGRADING.md).
 
-### Observed catalog integration (isolated dependencies)
+### Collector integration (isolated PostgreSQL and TrajectDB)
 
-After confirming ports 18143, 19094, 15543 and 16379 are free and choosing a
-unique project name, start the ClickHouse, Kafka, PostgreSQL and Redis fixture
-from the repository root. Render the v2 schema so the live trajectory proofs
-exercise the readiness gate rather than skipping:
+After confirming port 15543 is free and choosing a unique project name, start the
+PostgreSQL fixture from the repository root and run the tests that need a real one:
 
 ```bash
 OBS_TEST_PROJECT="observed-catalog-local-$$"
 docker compose --env-file /dev/null \
   -f fi-collector/test/observed-catalog/compose.yml \
-  -p "$OBS_TEST_PROJECT" up -d --wait --wait-timeout 180
+  -p "$OBS_TEST_PROJECT" up -d --wait --wait-timeout 180 postgres
 
 (
-  set -e
-  schema=$(mktemp)
-  trap 'rm -f -- "$schema"' EXIT
-  python3 fi-collector/test/observed-catalog/render_v2_schema.py "$schema"
   cd fi-collector
-  OBS_TEST_CH_URL=http://127.0.0.1:18143 \
-  OBS_TEST_KAFKA_BROKER=127.0.0.1:19094 \
-  OBS_TEST_PG_DSN=postgres://test:test@127.0.0.1:15543/observed_catalog_test \
-  OBS_TEST_REPLICA_URLS='' GOMAXPROCS=2 \
-  FI_LIVE_STAGE=ci FI_LIVE_V2_SCHEMA="$schema" \
-  FI_LIVE_CH_URL=http://127.0.0.1:18143 FI_LIVE_REDIS_ADDR=127.0.0.1:16379 \
+  OBS_TEST_PG_DSN=postgres://test:test@127.0.0.1:15543/observed_catalog_test GOMAXPROCS=2 \
   go test -race -count=1 -p 1 -timeout 8m -v \
-    -run '^(TestClickHouse|TestLiveTrajectory|TestKafka|TestPostgres|TestBackfillCLIThroughKafkaWithResume|TestObservedCatalogHTTPToLocalStack)' \
-    ./cmd/fi-observed-catalog-backfill ./pkg/server
+    -run '^(TestPostgres|TestValidateKey|TestRoutingColumnCheckSeesBothColumns|TestRoutingColumnStateIsSharedThroughNew|TestEnsureSimulationProject)' \
+    ./pkg/auth ./pkg/pricing
 )
 
 # Only when finished with this disposable project you created:
@@ -486,22 +478,31 @@ docker compose --env-file /dev/null \
 ```
 
 For an already-running fixture owned by another task, run only the test subshell
-with its confirmed ports; do not start or tear down that project. Override
-`OBS_TEST_CH_PORT`, `OBS_TEST_KAFKA_PORT`, `OBS_TEST_PG_PORT`, `OBS_TEST_REDIS_PORT`
-and the matching Go endpoints together if the defaults are occupied.
+with its confirmed port; do not start or tear down that project. Override
+`OBS_TEST_PG_PORT` and the DSN together if the default is occupied.
 
-CI uses the same fixture, repeats OSS bootstrap, requires every listed
+CI (`fi-collector-ci.yml`) uses the same fixture, requires every listed
 integration proof to pass (missing/skipped tests fail), captures logs, and always cleans up
-its unique run/attempt project. The HTTP test covers parsing, trusted scope,
-async source write, spool restart, Kafka and index consumption; its direct-mode
-twin (`TestClickHouseDirectObservedCatalogFromOTLPHTTP`, Standalone and Helm)
-replays the spool into the index as a restricted writer and compares the rows
-with the consumer's. Authentication is a synthetic trusted result, not live
-PostgreSQL API-key authentication. The direct-mode test also runs against a
-ClickHouse whose administrator is not `test`/`test`: set `OBS_TEST_CH_USERNAME`
-and `OBS_TEST_CH_PASSWORD`.
-Three-replica qualification remains optional via `replicated.yml` and
-`OBS_TEST_REPLICA_URLS`, outside the default CI job.
+its unique run/attempt project. TrajectDB is tested in two other jobs, against the
+pinned release: `collector` starts servers from the image's own binary
+(`TRAJECTDB_TEST_BINARY`), and `otlp-benchmark-smoke` runs the benchmark's
+verification, backpressure and recovery proofs against the `test-trajectdb` service
+of `futureagi/docker-compose.test.yml`.
+
+### TrajectDB scale suites
+
+Load, vector search, tenant isolation, erasure and crash suites against a real
+server, without Django:
+
+```bash
+bash futureagi/.ci/trajectdb-binary.sh /tmp/trajectdb
+TRAJECTDB_SCALE_PROFILE=ci TRAJECTDB_BIN=/tmp/trajectdb python -m pytest tests/trajectdb_scale
+```
+
+Each suite starts its own server on `127.0.0.1:14430`–`14435` and removes it. The
+sizes and the larger profiles are in
+[`tests/trajectdb_scale/README.md`](tests/trajectdb_scale/README.md); the `ci`
+profile runs as the `TrajectDB scale suites` job of `backend-ci.yml`.
 
 ### End-to-end (browser + Distributed setup, Playwright)
 
@@ -512,7 +513,7 @@ bin/e2e ui      # Playwright UI mode
 bin/e2e down    # stop it (add -v to wipe volumes)
 ```
 
-End-to-end flows that drive a real browser against the production frontend image and assert both what the user sees **and** the backend state behind it (Postgres, ClickHouse, the CDC mirrors). The stack is the Distributed setup, `docker-compose.distributed.yml`, trimmed and moved onto its own ports (app 3100, API 8100, everything else 2xxxx), with separate default ports from dev and `futureagi-test`. The project name is fixed to `futureagi-e2e`; check ownership and ports before startup. The only mocked component is the LLM provider, behind the real gateway.
+End-to-end flows that drive a real browser against the production frontend image and assert both what the user sees **and** the backend state behind it (Postgres, TrajectDB, the mirror between them). The stack is the Distributed setup, `docker-compose.distributed.yml`, trimmed and moved onto its own ports (app 3100, API 8100, everything else 2xxxx), with separate default ports from dev and `futureagi-test`. The project name is fixed to `futureagi-e2e`; check ownership and ports before startup. The only mocked component is the LLM provider, behind the real gateway.
 
 A cold first boot takes about 8–9 minutes — most of it the backend's first-run migrations — and warm boots are far quicker. Covered flows are cataloged in `e2e/FLOWS.md`, which `cd e2e && yarn catalog` generates from the specs; it is not committed, and CI renders it into the job summary. The authoring guide, the attach and local-code workflows, and the quarantine rules are in [`e2e/README.md`](e2e/README.md). Two agent skills ship with the repo: `writing-e2e-flows` authors a flow from the feature's ticket and design doc, and `reviewing-prs` reviews a PR against the coding standards with an E2E-coverage gate (`cd e2e && yarn coverage`).
 

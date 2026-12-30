@@ -2393,8 +2393,8 @@ def talks(db):
     ]
     for row in rows:
         if row["trace_id"] == uid("metadata attribute"):
-            # As the collector writes it, which sends no ``metadata`` column.
-            del row["metadata"]
+            # As the collector writes it: the attribute, and no metadata column.
+            row["attrs_string"]["metadata"] = row.pop("metadata")
     link = {"span_attributes": {"call_execution_id": CALL}}
     by_backend = {
         "span_attributes": {"metadata": json.dumps({"call_execution_id": CALL})}
@@ -2483,11 +2483,6 @@ def test_the_gate_reads_a_name_wherever_a_span_holds_it(gate, talks):
     assert decided["empty call log"] == decided["only talks of it"] == ()
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="writers.adapter.span_row sends a metadata column, and the server puts it "
-    "in place of the sender's metadata attribute: the link is never stored",
-)
 def test_the_gate_reads_a_metadata_attribute_the_backend_wrote(gate, talks):
     found = gate(session_page(uid("by backend")))
     [one] = found.elements[uid("talks"), uid("by backend")]
@@ -2553,7 +2548,8 @@ def test_no_verdict_is_never_read_as_nothing_named(gate, db, talks, monkeypatch)
 
     def overrun(sql, params, settings, timeout_ms):
         traces = params.get("ev_key_traces")
-        asked.append(traces)
+        if "FROM spans" in sql:  # not the read of what replaced spans had named
+            asked.append(traces)
         if traces and uid("late") in traces:
             raise TrajectDbRateLimitError("memory", code=241)
         return run_live(sql, params)

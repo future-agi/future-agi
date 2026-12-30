@@ -1808,7 +1808,7 @@ class AncestorTest(unittest.TestCase):
         )
         self.assertNotIn(settings.ALL, imports.values())
         # What test.py only reads from the settings: its bindings count.
-        self.assertLessEqual({"CLICKHOUSE", "os"}, reads["settings"])
+        self.assertIn("os", reads["settings"])
         source = (package / "settings.py").read_bytes()
         part, imports, _reads = settings.settings_slice(
             source, frozenset(imports["settings"]), read=frozenset(reads["settings"])

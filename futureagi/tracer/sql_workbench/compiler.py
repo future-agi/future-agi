@@ -53,6 +53,12 @@ TOO_LARGE = (
     "The scoped query is too large to run; reference fewer datasets in one query."
 )
 SCOPED_SOURCE_PLACEHOLDER = "(SELECT 1 AS __sql_scoped_source)"
+# The column a project token's row filter reads, on every relation.
+PROJECT_COLUMN = "project_id"
+PROJECT_COLUMN_MESSAGE = (
+    "project_id is a reserved name inside a subquery, a CTE or a UNION. Leave it "
+    "out there, or give the column another name."
+)
 # Statement/query modifiers rejected on every node type (not only Select), so
 # TrajectDB SETTINGS/FORMAT/SAMPLE cannot ride on set operations or subqueries.
 FORBIDDEN_MODIFIER_ARGS = (
@@ -136,6 +142,16 @@ rownumber rank denserank lag lead firstvalue lastvalue
 any_attr_contains search_text bm25_score cosine_distance l2_distance dot_product rrf
 pass_at_k pass_pow_k merkle_lca merkle_prefix_share
 __tdb_atql_trajectory __tdb_atql_matches __tdb_atql_similar_to
+""".split()
+)
+# The aggregates of FUNCTIONS. SQLGlot knows one as such only in its own spelling:
+# ``sumif(x, y)`` and TrajectDB's own are plain functions to it.
+AGGREGATE_NAMES = frozenset(
+    """
+count countif sum sumif avg avgif min minif max maxif any anylast argmin argmax
+uniq uniqif uniqexact uniqexactif uniqcombined median quantile quantiles
+quantileexact quantiletdigest stddevpop stddevsamp varpop varsamp corr
+avgweighted grouparray groupuniqarray topk pass_at_k pass_pow_k
 """.split()
 )
 # SQLGlot parses several TrajectDB functions into typed nodes and reports
@@ -708,10 +724,42 @@ def _rewrite_windows(tree):
             window.replace(exp.Paren(this=exp.Div(this=peers, expression=total)))
 
 
+START_OF_UNITS = {
+    unit: f"toStartOf{unit.title()}"
+    for unit in ("SECOND", "MINUTE", "HOUR", "DAY", "WEEK", "MONTH", "QUARTER", "YEAR")
+}
+
+
+def _native_date_function(node):
+    """``dateDiff`` and ``toStartOf...`` as TrajectDB reads them.
+
+    SQLGlot writes ``DATE_DIFF(HOUR, a, b)``, which is NULL in TrajectDB 1.14.2,
+    and ``dateTrunc('HOUR', a)``, which it refuses.
+    """
+    unit = node.args.get("unit")
+    unit = unit.name.upper() if unit is not None else ""
+    if node.args.get("zone"):
+        raise UnsafeQuery("Date functions take no time zone here; times are in UTC.")
+    if isinstance(node, exp.DateDiff):
+        if unit not in DATE_UNITS:
+            raise UnsafeQuery("dateDiff takes a unit, a start and an end.")
+        # SQLGlot holds the end as ``this`` and the start as ``expression``.
+        arguments = [exp.Literal.string(unit.lower()), node.expression, node.this]
+        name = "dateDiff"
+    else:
+        if unit not in START_OF_UNITS:
+            raise UnsafeQuery("Only toStartOfSecond to toStartOfYear are supported.")
+        arguments, name = [node.this], START_OF_UNITS[unit]
+    return exp.Anonymous(this=name, expressions=[value.copy() for value in arguments])
+
+
 def _rewrite_functions(tree):
     """Rewrite functions absent from TrajectDB while retaining SQL semantics."""
-    for node in list(tree.walk()):
-        if isinstance(node, exp.Trim):
+    # The innermost first: a replacement copies what the node holds by then.
+    for node in reversed(list(tree.walk())):
+        if isinstance(node, exp.DateDiff | exp.TimestampTrunc | exp.DateTrunc):
+            node.replace(_native_date_function(node))
+        elif isinstance(node, exp.Trim):
             position = str(node.args.get("position") or "BOTH").upper()
             if position in {"LEADING", "TRAILING"}:
                 node.replace(
@@ -725,7 +773,13 @@ def _rewrite_functions(tree):
             if len(values) != 2:
                 raise UnsafeQuery("avgWeighted takes a value and a weight.")
             value, weight = values
-            weighted = exp.Sum(this=exp.Mul(this=value.copy(), expression=weight.copy()))
+            # ``x * w + 1`` is not ``x * (w + 1)``.
+            weighted = exp.Sum(
+                this=exp.Mul(
+                    this=exp.paren(value) if isinstance(value, exp.Binary) else value.copy(),
+                    expression=exp.paren(weight) if isinstance(weight, exp.Binary) else weight.copy(),
+                )
+            )
             total = exp.Sum(this=weight.copy())
             node.replace(
                 exp.Div(this=weighted, expression=exp.Nullif(this=total, expression=exp.Literal.number("0")))
@@ -745,6 +799,242 @@ def _rewrite_functions(tree):
                     )
                 )
             )
+
+
+def _branches(query):
+    """The SELECTs that make up a query: itself, or each side of its UNIONs."""
+    if isinstance(query, exp.SetOperation):
+        return _branches(query.this) + _branches(query.expression)
+    return _branches(query.this) if isinstance(query, exp.Subquery) else [query]
+
+
+def _lift_set_modifiers(tree):
+    """``(...) UNION ALL (...) LIMIT n`` as a SELECT over the set operation.
+
+    SQLGlot would write that relation while rendering, where nothing can give it
+    a ``project_id`` any more.
+    """
+    for node in list(tree.find_all(exp.SetOperation)):
+        moved = {
+            key: node.args[key]
+            for key in ("order", "limit", "offset")
+            if node.args.get(key)
+        }
+        if not moved:
+            continue
+        moved["with_"] = node.args.get("with_")
+        for key in moved:
+            node.set(key, None)
+        outer = exp.select("*")
+        if node is tree:
+            tree = outer
+        else:
+            node.replace(outer)
+        outer.from_(node.subquery("set_result", copy=False), copy=False)
+        for key, value in moved.items():
+            outer.set(key, value)
+    return tree
+
+
+class _ProjectColumn:
+    """Gives every derived relation of a query the tenant's ``project_id``.
+
+    TrajectDB 1.14.2 applies a project token's row filter to each relation in
+    FROM and JOIN, not only to stored tables. One without a ``project_id`` column
+    loses all its rows and reports no error: ``count()`` over it is 0. So every
+    subquery, CTE and set-operation branch gets the column, and ``*`` leaves it
+    out again. It is only what makes the rows visible. Which rows there are is
+    still decided by the scoped sources and by the server's filter on the tables.
+    """
+
+    def __init__(self, tree, project_id):
+        self.project_id = project_id
+        self.ctes = {cte.alias: cte.this for cte in tree.find_all(exp.CTE)}
+        self.known = {}
+
+    def named(self, select):
+        """The ``(position, projection)`` pairs through which a SELECT already
+        gives a ``project_id`` that its author can see."""
+        if id(select) not in self.known:
+            self.known[id(select)] = [
+                (index, item)
+                for index, item in enumerate(select.expressions)
+                if (
+                    self._star_shows(select, item)
+                    if _star(item) is not None
+                    else item.output_name.lower() == PROJECT_COLUMN
+                )
+            ]
+        return self.known[id(select)]
+
+    def _star_shows(self, select, item):
+        star = _star(item)
+        if any(
+            column.name.lower() == PROJECT_COLUMN
+            for column in star.args.get("except_") or ()
+        ):
+            return False
+        relations = [
+            part.this
+            for part in (select.args.get("from_"), *(select.args.get("joins") or ()))
+            if part is not None
+        ]
+        if star is not item:
+            relations = [r for r in relations if r.alias_or_name == item.table]
+        return any(self._relation_shows(relation) for relation in relations)
+
+    def _relation_shows(self, relation):
+        if isinstance(relation, exp.Table):
+            if relation.name not in self.ctes:
+                return PROJECT_COLUMN in COLUMNS.get(relation.name, ())
+            relation = self.ctes[relation.name]
+        return any(self.named(select) for select in _branches(relation))
+
+    def carry(self, query):
+        """Add the column to a relation. True if its author does not see it."""
+        selects = _branches(query)
+        named = [self.named(select) for select in selects]
+        if any(named):
+            # The author's own column has to do, so it must be the real one, in
+            # one place, and never NULL for a row that an outer join adds.
+            if any(
+                len(items) != 1
+                or items[0][0] != named[0][0][0]
+                or (
+                    _star(items[0][1]) is None
+                    and not (
+                        isinstance(items[0][1], exp.Column)
+                        and items[0][1].name == PROJECT_COLUMN
+                    )
+                )
+                or any(join.side for join in select.args.get("joins") or ())
+                for select, items in zip(selects, named, strict=True)
+            ):
+                raise UnsafeQuery(PROJECT_COLUMN_MESSAGE)
+            return False
+        for select in selects:
+            if _passes_its_project_on(select):
+                # A constant makes TrajectDB read every column of the source (20
+                # ms becomes 900 for 20,000 spans). All rows here are of one
+                # project, so the key splits no group.
+                select.append("expressions", exp.column(PROJECT_COLUMN))
+                if group := select.args.get("group"):
+                    group.append("expressions", exp.column(PROJECT_COLUMN))
+                continue
+            select.append(
+                "expressions",
+                exp.alias_(exp.Literal.string(self.project_id), PROJECT_COLUMN),
+            )
+        holder = query.parent
+        alias = holder.args.get("alias") if holder is not None else None
+        if isinstance(alias, exp.TableAlias) and alias.args.get("columns"):
+            alias.append("columns", exp.to_identifier(PROJECT_COLUMN))
+        return True
+
+
+def _passes_its_project_on(select):
+    """Whether a SELECT can give the ``project_id`` of its one relation: it has
+    no aggregate, or a plain GROUP BY. An aggregate without one has a row also
+    for no input, which a key would take away; ROLLUP and the like would make
+    further rows of the key."""
+    if select.args.get("from_") is None or select.args.get("joins"):
+        return False
+    group = select.args.get("group")
+    if group is not None:
+        return bool(group.expressions) and not any(
+            value for key, value in group.args.items() if key != "expressions"
+        )
+    # The one aggregate that makes no group is a window's own function.
+    return not any(
+        (
+            isinstance(node, exp.AggFunc)
+            or _function_name(node).lower() in AGGREGATE_NAMES
+        )
+        and not (isinstance(node.parent, exp.Window) and node.arg_key == "this")
+        for node in select.find_all(exp.Func)
+    )
+
+
+def _star(projection):
+    """The star of ``*`` or ``x.*``."""
+    if isinstance(projection, exp.Column):
+        projection = projection.this
+    return projection if isinstance(projection, exp.Star) else None
+
+
+def _row_limit(select):
+    """A SELECT's LIMIT as a number, None without one, and -1 for a form that a
+    row cap cannot take the place of (``LIMIT n BY x``, an expression)."""
+    limit = select.args.get("limit")
+    if limit is None:
+        return None
+    value = limit.args.get("expression")
+    if (
+        not isinstance(limit, exp.Limit)
+        or limit.args.get("expressions")
+        or limit.args.get("limit_options")
+        or not isinstance(value, exp.Literal)
+        or value.is_string
+        or not value.this.isdigit()
+    ):
+        return -1
+    return int(value.this)
+
+
+def _bound_and_carry_project(tree, project_id):
+    """The query with its row cap, readable under a project token.
+
+    The cap goes on the query itself. A wrapper around it would be one more
+    relation, and merges output columns of the same name (``a.name, b.name``).
+    TrajectDB reads a LIMIT behind the last SELECT of a UNION as the limit of the
+    whole UNION. It gives a leading WITH to the first SELECT of a UNION only,
+    unless the UNION is a relation, so that one keeps the wrapper.
+    """
+    tree = _lift_set_modifiers(tree)
+    cap = MAX_RESULT_ROWS + 1
+    last = tree
+    while isinstance(last, exp.SetOperation):
+        last = last.expression
+    limit = _row_limit(last) if isinstance(last, exp.Select) else -1
+    wrap = limit == -1 or (last is not tree and bool(tree.args.get("with_")))
+    project = _ProjectColumn(tree, project_id)
+    relations = [cte.this for cte in tree.find_all(exp.CTE)] + [
+        part.this.this
+        for part in tree.find_all(exp.From, exp.Join)
+        if isinstance(part.this, exp.Subquery)
+    ]
+    if wrap:
+        relations.append(tree)  # last: the loop below ends with its answer
+    # Read from the query as it was written, before any column is added.
+    hidden = [
+        star
+        for select in tree.find_all(exp.Select)
+        for item in select.expressions
+        if (star := _star(item)) is not None
+        and not project._star_shows(select, item)
+    ]
+    for query in relations:
+        for select in _branches(query):
+            project.named(select)
+    added = False
+    for query in relations:
+        added = project.carry(query)
+    for star in hidden:
+        if not any(
+            column.name.lower() == PROJECT_COLUMN
+            for column in star.args.get("except_") or ()
+        ):
+            star.append("except_", exp.column(PROJECT_COLUMN))
+    if wrap:
+        star = exp.Star(except_=[exp.column(PROJECT_COLUMN)] if added else None)
+        return (
+            exp.select(star)
+            .from_(tree.subquery("query_result", copy=False), copy=False)
+            .limit(cap, copy=False)
+        )
+    if limit is None or limit > cap:
+        last.limit(cap, copy=False)
+    return tree
 
 
 NAME_NODES = (
@@ -878,6 +1168,7 @@ def compile_query(sql: str, scope: Scope) -> str:
     _rename_ctes(tree, cte_links)
     _rewrite_windows(tree)
     _rewrite_functions(tree)
+    bounded = _bound_and_carry_project(tree, str(scope.project_id))
     parsed, canonical = {}, Counter()
     for table in references:
         alias = table.args.get("alias")
@@ -888,6 +1179,7 @@ def compile_query(sql: str, scope: Scope) -> str:
         )
         if table.name not in parsed:
             source = sqlglot.parse_one(scoped_sources[table.name], read=SQLGLOT_DIALECT)
+            _rewrite_functions(source)
             # Qualification prevents user CTE names from shadowing physical sources.
             for physical in source.find_all(exp.Table):
                 if physical.name not in SOURCE_CTES:
@@ -896,10 +1188,6 @@ def compile_query(sql: str, scope: Scope) -> str:
         source, text = parsed[table.name]
         canonical[text] += 1
         table.replace(exp.Subquery(this=source.copy(), alias=alias))
-    # The outer bound also covers UNION, user LIMIT/OFFSET, and aggregation.
-    bounded = (
-        exp.select("*").from_(tree.subquery("query_result")).limit(MAX_RESULT_ROWS + 1)
-    )
     try:
         compiled = bounded.sql(
             dialect=SQLGLOT_DIALECT, unsupported_level=ErrorLevel.RAISE, comments=False

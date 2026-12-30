@@ -192,7 +192,8 @@ BASE = """# Keep this comment and unrelated settings.
 SECRET_KEY=synthetic-login-secret
 PG_PASSWORD=synthetic-postgres-password
 MINIO_ROOT_PASSWORD=synthetic-minio-password
-CH_PASSWORD=synthetic-clickhouse-password
+TRAJECTDB_API_KEY=synthetic-trajectdb-key
+TRAJECTDB_OIDC_HS256_SECRET=synthetic-trajectdb-oidc-secret
 FI_API_SECRET_PEPPER=synthetic-operator-pepper-0123456789abcdef
 INTEGRATION_ENCRYPTION_KEY=synthetic-existing-encryption-key
 GATEWAY_POOL_MASTER_KEY=synthetic-existing-gateway-pool-key
@@ -201,8 +202,6 @@ CODE_EXECUTOR_API_TOKEN=synthetic-executor-token
 AGENTCC_MCP_STATE_KEYS=synthetic-configured-mcp-state-key
 FI_COLLECTOR_ADMIN_TOKEN=synthetic-collector-token
 REDIS_PASSWORD=synthetic-redis-password
-SQL_WORKBENCH_CH_USER=futureagi_sql_service
-SQL_WORKBENCH_CH_PASSWORD=synthetic-workbench-password
 """
 
 
@@ -238,8 +237,7 @@ ok() {{ printf '%s\\n' "$*"; }}
 warn() {{ printf '%s\\n' "$*" >&2; }}
 preflight_fail() {{ exit 90; }}
 docker() {{ exit 91; }}
-clickhouse_running_password() {{ return 1; }}
-write_secrets {int(fresh)} {int(distributed)} futureagi
+write_secrets {int(fresh)} {int(distributed)}
 """
         command = ["bash", "-c", script]
     else:
@@ -252,8 +250,7 @@ function Ok {{ param($m) Write-Output $m }}
 function Warn {{ param($m) Write-Output $m }}
 function Fail-Preflight {{ throw 'Unexpected preflight' }}
 function docker {{ throw 'Docker must not run' }}
-function Get-ClickHouseRunningPassword {{ return $null }}
-Write-Secrets ${str(fresh).lower()} ${str(distributed).lower()} futureagi
+Write-Secrets ${str(fresh).lower()} ${str(distributed).lower()}
 """
         command = ["pwsh", "-NoProfile", "-NonInteractive", "-Command", script]
     return subprocess.run(

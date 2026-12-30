@@ -5,6 +5,11 @@ FAGI_UPDATE_BACKUP_EVIDENCE directory. Only colima-fagi-update; no pulls/builds.
 One real database at a time. Source/target observation envelope has synthetic
 release hashes; record queries, cold backup, in-place restore and tree checks
 are real. Synthetic blob files do not qualify collector/Temporal/MinIO domains.
+
+The sealed TrajectDB archive also passes TrajectDB's own tools (native_check):
+`backup`, `verify-backup` and `restore` on a disposable copy, never on the
+archive or on an enrolled volume. NativeColdCopyTests runs the same check
+without Docker when FAGI_TRAJECTDB_BINARY names a trajectdb v1.14 binary.
 """
 from __future__ import annotations
 
@@ -16,7 +21,10 @@ from pathlib import Path
 import shutil
 import signal
 import subprocess
+import socket
 import sys
+import tarfile
+import tempfile
 import time
 import unittest
 import uuid
@@ -29,7 +37,7 @@ if str(ROOT) not in sys.path:
 
 from deploy.update import standalone_backup as backup
 from deploy.update.backup_proof import BackupExpectation
-from deploy.update.contracts import AutomationPolicy, RuntimeImage, RuntimeObservationV2
+from deploy.update.contracts import AutomationPolicy, RuntimeImage, RuntimeObservationV2, STANDALONE_STOP_ORDER
 from deploy.update.install import Installation
 from deploy.update.processes import ProcessSupervisor
 from deploy.update.recovery import RecoveryLedger, RecoveryError
@@ -37,10 +45,39 @@ from deploy.update.standalone_restore import StandaloneRestore, RestoreError
 
 CONTEXT = 'colima-fagi-update'
 IMAGES = {'postgres': 'sha256:9e2cf6287f25c3151f4c9421ccce2b17f3e60061c111a29165e0d2cdd9ff0a97',
-          'clickhouse': 'sha256:a4e8cf46e526a06f4f52d22f7fa8d07472b55d3c896d7ca3f159e249be38ae62',
+          # ghcr.io/future-agi/trajectdb:v1.14.2
+          'trajectdb': 'sha256:032cf087045e767a6350c0a94786a57aa7f63e1c84d6c71618e406620406e64b',
           'app': 'sha256:593bd06efe90efa80dc4eee3948be7c0fde4134606dd40d8dd8dbcade98e669c'}
 BUSYBOX = 'sha256:bdf57e528e45e4433820e045b29b4597825a1c9e38353532d90a01445013f82e'
 SECRET = 'small-restore-fixture-not-customer-data'
+TRAJECTDB_URL = 'http://127.0.0.1:4318'
+
+
+def service_images():
+    """The mirror runs the server's image. Read at call time: native_backup.py replaces IMAGES."""
+    return {**IMAGES, 'trajectdb-pg-mirror': IMAGES['trajectdb']}
+
+
+def native_check(case, trajectdb, copy, work, damage):
+    """TrajectDB's own opinion of one cold copy; returns the directory it restored.
+
+    `trajectdb(*args)` runs the release's binary and returns its exit code. `copy` is disposable: the
+    backup opens it for writing. `damage(path)` changes one stored byte of a second native backup.
+    """
+    case.assertEqual(trajectdb('backup', '--data-dir', copy, '--out', work + '/native'), 0)
+    case.assertEqual(trajectdb('verify-backup', '--backup', work + '/native'), 0)
+    # A check that never says no proves nothing about the copy above.
+    case.assertEqual(trajectdb('backup', '--data-dir', copy, '--out', work + '/damaged'), 0)
+    damage(work + '/damaged')
+    case.assertNotEqual(trajectdb('verify-backup', '--backup', work + '/damaged'), 0)
+    case.assertEqual(trajectdb('restore', '--backup', work + '/native', '--data-dir', work + '/restored'), 0)
+    return work + '/restored'
+
+
+# Flips the last byte of the largest file below argv[1]: a data segment, not a small JSON file.
+DAMAGE = ("import os,sys; from pathlib import Path; "
+          "f=max((p for p in Path(sys.argv[1]).rglob('*') if p.is_file()),key=lambda p:p.stat().st_size); "
+          "raw=bytearray(f.read_bytes()); raw[-1]^=1; f.write_bytes(raw)")
 
 
 def observation(binding, containers, now):
@@ -58,7 +95,7 @@ def observation(binding, containers, now):
 
 
 def prepare_fixture_configuration(root):
-    """Nonsecret shipped binds must be readable by native container uid 101.
+    """Nonsecret shipped binds must be readable by the container's own user.
 
     The enclosing HOME fixture and evidence stay 0700. Docker bind-mounts the
     exact files, not the private parent tree. Keep .env private and do not make
@@ -179,7 +216,7 @@ class DedicatedBackupRestoreTests(unittest.TestCase):
     def service(self, root, project, service, config, volumes, *, target=False, home_binds_only=False):
         args = ['create', '--name', project + ('-target-' if target else '-') + service,
             '--pull', 'never', '--network', 'none', '--restart', 'unless-stopped', '--pids-limit', '256',
-            '--memory', '512m' if service == 'clickhouse' else '256m' if service == 'postgres' else '64m', '--cpus', '1',
+            '--memory', '512m' if service == 'trajectdb' else '256m' if service == 'postgres' else '64m', '--cpus', '1',
             '--label', 'com.docker.compose.project=' + project, '--label', 'com.docker.compose.service=' + service,
             '--label', 'com.docker.compose.oneoff=False', '--label', 'com.docker.compose.project.working_dir=' + str(root),
             '--label', 'com.docker.compose.project.config_files=' + str(root / 'docker-compose.yml'),
@@ -188,7 +225,10 @@ class DedicatedBackupRestoreTests(unittest.TestCase):
             args.extend(['--env', key + '=' + value])
         for key, (owner, path) in backup.VOLUMES.items():
             if owner == service:
-                args.extend(['--mount', 'type=volume,source=' + volumes[key] + ',target=' + path + ',volume-nocopy'])
+                # TrajectDB never runs as root: as under Compose, its new empty volume takes over the
+                # ownership of the image's /data.
+                nocopy = '' if service.startswith('trajectdb') else ',volume-nocopy'
+                args.extend(['--mount', 'type=volume,source=' + volumes[key] + ',target=' + path + nocopy])
         for path, source in backup.BINDS.get(service, {}).items():
             if home_binds_only and source == '/dev/null':
                 continue  # this storage-only fixture does not qualify the product bind topology
@@ -198,7 +238,7 @@ class DedicatedBackupRestoreTests(unittest.TestCase):
             args.extend(['--mount', 'type=bind,source=' + source + ',target=' + path + ',readonly'])
         if config.get('entrypoint'):
             args.extend(['--entrypoint', config['entrypoint']])
-        args.extend([IMAGES[service], *config.get('command', [])])
+        args.extend([service_images()[service], *config.get('command', [])])
         cid = self.cmd(*args).strip()
         self.cmd('start', cid)
         self.wait_ready(cid)
@@ -224,7 +264,41 @@ class DedicatedBackupRestoreTests(unittest.TestCase):
 
     def query(self, db, cid, sql):
         return self.cmd('exec', cid, *(['psql', '-U', 'futureagi', '-d', 'futureagi', '-At', '--command=' + sql]
-            if db == 'postgres' else ['clickhouse-client', '--query', sql])).strip()
+            if db == 'postgres' else ['trajectdb', 'query', '--url', TRAJECTDB_URL, '--format', 'tsv', sql])).strip()
+
+    def native_check_of_the_sealed_copy(self, project, archive, query, before):
+        """TrajectDB's tools on a copy of the sealed archive, in a volume of its own."""
+        volume, sealed = project + '_native-check', hashlib.sha256(archive.read_bytes()).hexdigest()
+        self.cmd('volume', 'create', volume)
+        self.owned_volumes.append(volume)
+
+        def run(image, entrypoint, *args, stdin=None, user='10001:10001'):
+            return self.runner([self.docker, '--context', CONTEXT, 'run', '--rm', *(['-i'] if stdin else []),
+                '--name', project + '-native-check', '--pull', 'never', '--network', 'none', '--memory', '512m',
+                '--pids-limit', '256', '--user', user, '--mount', 'type=volume,source=' + volume + ',target=/check,volume-nocopy',
+                '--entrypoint', entrypoint, image, *args], input=stdin, capture_output=True, timeout=300)
+
+        def need(result):
+            self.assertEqual(result.returncode, 0, result.stderr.decode('utf-8', 'replace')[-2000:])
+
+        need(run(IMAGES['postgres'], '/bin/sh', '-ec', 'mkdir /check/copy /check/work && chown 10001:10001 /check/work', user='0:0'))
+        need(run(IMAGES['postgres'], '/bin/tar', '--extract', '--numeric-owner', '--directory=/check/copy',
+                 stdin=archive.read_bytes(), user='0:0'))
+        restored = native_check(self, lambda *args: run(IMAGES['trajectdb'], 'trajectdb', *args).returncode,
+            '/check/copy', '/check/work', lambda path: need(run(IMAGES['app'], 'python', '-Ic', DAMAGE, path)))
+        cid = self.cmd('create', '--name', project + '-native-serve', '--pull', 'never', '--network', 'none',
+            '--memory', '512m', '--pids-limit', '256', '--env', 'TRAJECTDB_API_KEYS=admin:' + SECRET,
+            '--env', 'TRAJECTDB_API_KEY=' + SECRET, '--health-interval', '1s', '--health-retries', '60',
+            '--health-cmd', 'trajectdb healthcheck --url ' + TRAJECTDB_URL + '/readyz',
+            '--mount', 'type=volume,source=' + volume + ',target=/check,volume-nocopy', IMAGES['trajectdb'],
+            'serve', '--data', restored, '--bind', '127.0.0.1:4318', '--max-query-memory-mb', '128').strip()
+        self.cmd('start', cid)
+        self.wait_ready(cid)
+        self.assertEqual(self.query('trajectdb', cid, query), before)
+        self.cmd('rm', '-f', cid)
+        self.assertEqual(hashlib.sha256(archive.read_bytes()).hexdigest(), sealed, 'the check changed the sealed archive')
+        self.report['native_check'] = dict(archive_sha256=sealed, backup=True, verify_backup=True,
+                                           damaged_backup_refused=True, restored_rows_equal=True)
 
     def kill_recovery(self, root, destination, attempt, cut):
         code = ('import sys; sys.path.insert(0,sys.argv[1]); '
@@ -252,7 +326,7 @@ class DedicatedBackupRestoreTests(unittest.TestCase):
         files = backup._files(installation.root)
         doc = dict(schema_version=1, installation_fingerprint='2' * 64,
             root=str(installation.root), context=CONTEXT, daemon=self.daemon, project=project,
-            profiles=[], images=IMAGES,
+            profiles=[], images=service_images(),
             volumes={key: backup._volume(json.loads(self.cmd('volume', 'inspect', project + '_' + key))[0])
                      for key in backup.VOLUMES},
             volume_root_ids={key: self.cmd('exec', source[owner], '/bin/stat', '-c%d:%i', '--', path).strip()
@@ -284,7 +358,7 @@ class DedicatedBackupRestoreTests(unittest.TestCase):
                 records.append(dict(name=name, file='config-' + str(index), sha256=backup._hash(raw), size=len(raw),
                     metadata=dict(uid=info.st_uid, gid=info.st_gid, mode=info.st_mode & 0o7777,
                                   identity=[info.st_dev, info.st_ino, info.st_mtime_ns])))
-            for service in ('app', 'postgres', 'clickhouse'):
+            for service in (name for name in STANDALONE_STOP_ORDER if name in containers):
                 identity = backup._identity(containers[service])
                 operation = ledger.begin('stop', identity=identity)
                 self.cmd('stop', '--time', '60', identity['Id'])
@@ -349,30 +423,33 @@ class DedicatedBackupRestoreTests(unittest.TestCase):
             return SimpleNamespace(proof=proof, seal=seal)
 
     def test_home_bound_storage_helpers_and_crash_matrices(self):
-        self.test_small_postgres_and_clickhouse_same_volume_round_trip(storage_fixture=True)
+        self.test_small_postgres_and_trajectdb_same_volume_round_trip(storage_fixture=True)
 
-    def test_small_postgres_and_clickhouse_same_volume_round_trip(self, *, storage_fixture=False):
+    def test_small_postgres_and_trajectdb_same_volume_round_trip(self, *, storage_fixture=False):
         self.report['snapshot_path'] = ('shipping-storage-helpers-with-measured-fixture-binding' if storage_fixture
                                         else 'shipping-run-quiesced-with-product-topology')
-        for db in ('postgres', 'clickhouse'):
+        for db in ('postgres', 'trajectdb'):
             with self.subTest(database=db):
                 project = self.prefix + '-' + db[:2]
                 root = self.evidence / project
                 root.mkdir(mode=0o700)
                 prepare_fixture_configuration(root)
                 services = {}
-                for service in IMAGES:
+                for service, image in service_images().items():
                     env = dict(backup.LOCAL_ENV) if service == 'app' else {}
                     if service == 'postgres':
                         env.update(PGDATA='/var/lib/postgresql/data', POSTGRES_USER='futureagi', POSTGRES_DB='futureagi', POSTGRES_PASSWORD=SECRET)
-                    if service == 'clickhouse':
-                        env.update(CLICKHOUSE_SKIP_USER_SETUP='1', CLICKHOUSE_PASSWORD='')
-                    cfg = dict(image=IMAGES[service], restart='unless-stopped', environment=env, entrypoint='/bin/sh',
+                    if service == 'trajectdb':
+                        # The query client in the same container reads its key from here.
+                        env.update(TRAJECTDB_API_KEYS='admin:' + SECRET, TRAJECTDB_API_KEY=SECRET)
+                    cfg = dict(image=image, restart='unless-stopped', environment=env, entrypoint='/bin/sh',
                         command=['-ec', "trap 'exit 0' TERM INT; sleep 86400 & wait"], healthcheck={'test': ['CMD-SHELL', 'true']})
                     if service == db:
                         cfg.pop('entrypoint')
-                        cfg['command'] = ['postgres', '--max_connections=20', '--shared_buffers=16MB'] if db == 'postgres' else []
-                        cfg['healthcheck']['test'][1] = 'pg_isready -U futureagi -d futureagi' if db == 'postgres' else 'wget --spider -q http://127.0.0.1:8123/ping'
+                        cfg['command'] = (['postgres', '--max_connections=20', '--shared_buffers=16MB'] if db == 'postgres' else
+                                          ['serve', '--data', '/data', '--bind', '127.0.0.1:4318', '--max-query-memory-mb', '128'])
+                        cfg['healthcheck']['test'][1] = ('pg_isready -U futureagi -d futureagi' if db == 'postgres' else
+                                                            'trajectdb healthcheck --url ' + TRAJECTDB_URL + '/readyz')
                     cfg['volumes'] = [key + ':' + path for key, (owner, path) in backup.VOLUMES.items() if owner == service]
                     cfg['volumes'] += [(source if source == '/dev/null' else './' + source) + ':' + path + ':ro'
                                        for path, source in backup.BINDS.get(service, {}).items()
@@ -413,7 +490,7 @@ class DedicatedBackupRestoreTests(unittest.TestCase):
                     binding = self.home_bound_fixture_binding(installation, project, source)
                 else:
                     binding = backup.capture_binding(installation, installation_fingerprint='2' * 64,
-                        docker_context=CONTEXT, daemon_id=self.daemon, project=project, profiles=(), verified_images=IMAGES,
+                        docker_context=CONTEXT, daemon_id=self.daemon, project=project, profiles=(), verified_images=service_images(),
                         deployment_hashes={k: backup._hash((root / k).read_bytes()) for k in backup.CONFIG_FILES[1:]})
                 (root / 'fixture-binding.json').write_bytes(binding.raw)
                 (root / 'fixture-binding.json').chmod(0o600)
@@ -443,6 +520,8 @@ class DedicatedBackupRestoreTests(unittest.TestCase):
                 inventory = json.loads((ledger.directory / 'inventory.json').read_bytes())
                 self.assertNotIn('proof_sha256', inventory)
                 self.assertEqual(artifact.proof.inventory_sha256, backup._hash((ledger.directory / 'inventory.json').read_bytes()))
+                if db == 'trajectdb':
+                    self.native_check_of_the_sealed_copy(project, ledger.directory / 'trajectdb-data.tar', query, before)
                 target = self.service(root, project, db, services[db], volumes, target=True, home_binds_only=storage_fixture)
                 self.query(db, target, "INSERT INTO restore_fixture VALUES(99,'candidate-only')")
                 failed_writer = self.cmd('create', '--name', project + '-target-files', '--pull', 'never',
@@ -530,6 +609,87 @@ class DedicatedBackupRestoreTests(unittest.TestCase):
                     row = json.loads(self.cmd('inspect', cid))[0]
                     if row['Name'].startswith('/' + project + '-'):
                         self.cmd('rm', '-f', cid)
+
+
+@unittest.skipUnless(os.environ.get('FAGI_TRAJECTDB_BINARY'), 'FAGI_TRAJECTDB_BINARY names no trajectdb binary')
+class NativeColdCopyTests(unittest.TestCase):
+    """The cold procedure around the real binary: SIGTERM, sealed tar, native check. No Docker, no volume."""
+
+    def setUp(self):
+        self.binary = os.environ['FAGI_TRAJECTDB_BINARY']
+        temporary = tempfile.TemporaryDirectory(dir=Path.home())
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.env = {'PATH': os.environ['PATH'], 'HOME': str(self.root), 'TRAJECTDB_API_KEYS': 'admin:' + SECRET,
+                    'TRAJECTDB_API_KEY': SECRET}
+
+    def trajectdb(self, *args):
+        return subprocess.run([self.binary, *args], env=self.env, capture_output=True, text=True, timeout=60)
+
+    def serving(self, data, *statements):
+        """Start the server on `data`, run the statements, stop it as `docker stop` does; their outputs."""
+        ports = []
+        for _ in range(2):
+            with socket.socket() as probe:
+                probe.bind(('127.0.0.1', 0))
+                ports.append(probe.getsockname()[1])
+        url = 'http://127.0.0.1:%d' % ports[0]
+        server = subprocess.Popen([self.binary, 'serve', '--data', str(data), '--bind', '127.0.0.1:%d' % ports[0],
+            '--health-bind', '127.0.0.1:%d' % ports[1], '--max-query-memory-mb', '128'], env=self.env,
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        try:
+            deadline = time.monotonic() + 30
+            while self.trajectdb('healthcheck', '--url', url + '/readyz').returncode:
+                self.assertIsNone(server.poll(), 'trajectdb stopped while starting')
+                self.assertLess(time.monotonic(), deadline, 'trajectdb did not become ready')
+                time.sleep(.1)
+            results = [self.trajectdb('query', '--url', url, '--format', 'tsv', sql) for sql in statements]
+            self.assertEqual([r.returncode for r in results], [0] * len(results), [r.stderr for r in results])
+            server.terminate()
+            self.assertEqual(server.wait(timeout=60), 0, 'a clean stop is what makes the cold tree complete')
+        finally:
+            if server.poll() is None:
+                server.kill()
+                server.wait()
+        return [r.stdout for r in results]
+
+    def test_the_cold_tree_of_a_stopped_server_passes_trajectdbs_own_backup_and_restore(self):
+        data = self.root / 'data'
+        rows = 'SELECT id,payload FROM restore_fixture ORDER BY id'
+        spans = "SELECT trace_id,span_id,name FROM spans WHERE trace_id = 'cold'"
+        *_, table, stored = self.serving(data,
+            'CREATE TABLE restore_fixture(id UInt32,payload String) ENGINE=MergeTree ORDER BY id',
+            "INSERT INTO restore_fixture VALUES(41,'persisted'),(42,'second')",
+            "INSERT INTO spans (trace_id,span_id,name) VALUES ('cold','one','stored')", rows, spans)
+        self.assertIn('persisted', table)
+        self.assertIn('stored', stored)
+
+        # The archive the updater seals, checked by its own verifier: a plain tree without links.
+        archive = self.root / 'trajectdb-data.tar'
+        with tarfile.open(archive, 'w', format=tarfile.PAX_FORMAT) as tar:
+            tar.add(data, arcname='.')
+        members_path = self.root / 'members.jsonl'
+        members_path.touch()
+        for path in (archive, members_path):
+            path.chmod(0o600)  # as the updater creates them
+        with archive.open('rb') as source, members_path.open('r+b') as members:
+            entry = backup.verify_archive(source.fileno(), members.fileno(), backup.BackupPolicy(reserve_bytes=1),
+                deadline=time.monotonic() + 60, volume_root='/data', complete_tree=True, volume='trajectdb-data')
+        self.assertGreater(entry['members'], 10)
+        sealed = hashlib.sha256(archive.read_bytes()).hexdigest()
+
+        copy, work = self.root / 'copy', self.root / 'work'
+        work.mkdir()
+        with tarfile.open(archive) as tar:
+            tar.extractall(copy, filter='tar')
+        restored = native_check(self, lambda *args: self.trajectdb(*args).returncode, str(copy), str(work),
+            lambda path: subprocess.run([sys.executable, '-Ic', DAMAGE, path], check=True, timeout=30))
+        self.assertEqual(self.serving(restored, rows, spans), [table, stored])
+        # What the updater restores is the tree itself, and it serves the same rows as well.
+        with tarfile.open(archive) as tar:
+            tar.extractall(self.root / 'cold', filter='tar')
+        self.assertEqual(self.serving(self.root / 'cold', rows, spans), [table, stored])
+        self.assertEqual(hashlib.sha256(archive.read_bytes()).hexdigest(), sealed)
 
 
 if __name__ == '__main__':

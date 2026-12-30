@@ -1,18 +1,16 @@
 import { useCallback, useEffect, useRef } from "react";
 
-// A saved score reaches the list API through CDC into ClickHouse, which can
-// lag the write by up to ~8 s. The refresh fired straight after a save often
-// reads the row before the score lands, and grid auto-refresh is off by
-// default, so the label cell kept showing "-" until a page reload. Re-read a
-// few times over ~10 s (the last read after the CDC bound), then stop.
-export const ANNOTATION_FOLLOW_UP_REFRESH_DELAYS_MS = Object.freeze([
-  2000, 5000, 9000,
-]);
+// A saved score is written to Postgres, and `trajectdb pg-mirror` copies it to
+// TrajectDB. The mirror sends batches (every 250 ms by default), so a refresh
+// fired straight after a save can still read the row without its score, and
+// grid auto-refresh is off by default. One more read after this delay shows it;
+// nothing polls.
+export const ANNOTATION_FOLLOW_UP_REFRESH_DELAY_MS = 2000;
 
 /**
  * Returns a stable callback for "scores were saved": it runs `refresh` now and
- * `refreshFollowUp` (defaults to `refresh`) after each follow-up delay. A new
- * save restarts the schedule; unmounting cancels it.
+ * `refreshFollowUp` (defaults to `refresh`) once after the follow-up delay. A
+ * new save restarts the delay; unmounting cancels it.
  *
  * @param {Function} refresh
  * @param {Function} [refreshFollowUp]
@@ -21,27 +19,20 @@ export const ANNOTATION_FOLLOW_UP_REFRESH_DELAYS_MS = Object.freeze([
 export function useAnnotationGridRefresh(refresh, refreshFollowUp) {
   const refreshRef = useRef(refresh);
   const refreshFollowUpRef = useRef(refreshFollowUp);
-  const timersRef = useRef([]);
+  const timerRef = useRef(null);
 
   useEffect(() => {
     refreshRef.current = refresh;
     refreshFollowUpRef.current = refreshFollowUp;
   }, [refresh, refreshFollowUp]);
 
-  const clearFollowUps = useCallback(() => {
-    timersRef.current.forEach((timer) => clearTimeout(timer));
-    timersRef.current = [];
-  }, []);
-
-  useEffect(() => clearFollowUps, [clearFollowUps]);
+  useEffect(() => () => clearTimeout(timerRef.current), []);
 
   return useCallback(() => {
-    clearFollowUps();
+    clearTimeout(timerRef.current);
     refreshRef.current?.();
-    timersRef.current = ANNOTATION_FOLLOW_UP_REFRESH_DELAYS_MS.map((delay) =>
-      setTimeout(() => {
-        (refreshFollowUpRef.current || refreshRef.current)?.();
-      }, delay),
-    );
-  }, [clearFollowUps]);
+    timerRef.current = setTimeout(() => {
+      (refreshFollowUpRef.current || refreshRef.current)?.();
+    }, ANNOTATION_FOLLOW_UP_REFRESH_DELAY_MS);
+  }, []);
 }

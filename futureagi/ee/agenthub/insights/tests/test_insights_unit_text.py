@@ -25,7 +25,7 @@ def load(monkeypatch):
 
     def load(sessions, unit="sessions", ids=None, read_steps=True, **reader_options):
         reader = seed.FakeReader(sessions, **reader_options)
-        monkeypatch.setattr("tracer.services.clickhouse.v2.get_reader", lambda: reader)
+        monkeypatch.setattr("tracer.services.trajectdb.span_reader.get_reader", lambda: reader)
         monkeypatch.setattr(units, "_user_labels", lambda ids: {})
         loaded = units.load_units(
             unit, "project", ids or list(sessions), read_steps=read_steps
@@ -1270,7 +1270,7 @@ class TestQuotes:
         message = 'HTTPError: 402 {"error": "card_declined"}'
         refund = next(s for s in reader.steps if s["name"] == "issue_refund")
         refund.update(status_message=message, output="", output_chars=0)
-        monkeypatch.setattr("tracer.services.clickhouse.v2.get_reader", lambda: reader)
+        monkeypatch.setattr("tracer.services.trajectdb.span_reader.get_reader", lambda: reader)
         monkeypatch.setattr(units, "_user_labels", lambda ids: {})
         loaded = units.load_units("sessions", "project", ["sess_refund_failed"])
         content = loaded["sess_refund_failed"].content

@@ -998,19 +998,18 @@ def test_imagine_analysis_allows_collector_ingested_trace_in_authorized_project(
     workflow_calls,
     monkeypatch,
 ):
-    from tracer.services.clickhouse.v2 import collector_tombstones
+    from tracer.services.trajectdb.writers import deletes
 
     saved_view = create_imagine_saved_view(observe_project, workspace, user)
     collector_trace_id = str(uuid.uuid4())
     lookup_calls = []
 
-    monkeypatch.setattr(collector_tombstones, "clickhouse_reads_enabled", lambda: True)
 
     def fake_live_span_counts(project_id, trace_ids, **_kwargs):
         lookup_calls.append((str(project_id), list(trace_ids)))
         return {collector_trace_id: 2}
 
-    monkeypatch.setattr(collector_tombstones, "live_span_counts", fake_live_span_counts)
+    monkeypatch.setattr(deletes, "live_span_counts", fake_live_span_counts)
 
     trigger_response = post_trigger(auth_client, saved_view, collector_trace_id)
     assert trigger_response.status_code == status.HTTP_200_OK
@@ -1041,19 +1040,18 @@ def test_imagine_analysis_refuses_tombstoned_and_cross_workspace_collector_trace
     workflow_calls,
     monkeypatch,
 ):
-    from tracer.services.clickhouse.v2 import collector_tombstones
+    from tracer.services.trajectdb.writers import deletes
 
     saved_view = create_imagine_saved_view(observe_project, workspace, user)
     tombstoned_trace_id = str(uuid.uuid4())
     lookup_calls = []
 
-    monkeypatch.setattr(collector_tombstones, "clickhouse_reads_enabled", lambda: True)
 
     def fake_live_span_counts(project_id, trace_ids, **_kwargs):
         lookup_calls.append((str(project_id), list(trace_ids)))
         return {}
 
-    monkeypatch.setattr(collector_tombstones, "live_span_counts", fake_live_span_counts)
+    monkeypatch.setattr(deletes, "live_span_counts", fake_live_span_counts)
 
     response = post_trigger(auth_client, saved_view, tombstoned_trace_id)
     assert_refused(response, saved_view, workflow_calls)

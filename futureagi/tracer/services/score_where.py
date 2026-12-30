@@ -6,8 +6,8 @@ model, a customer plan) against the rest of the answers, now and in the period
 before, and names what chance does not explain, however many values were tried.
 
 Reads for one request: the score's rows of the range and of the period before
-(each at most ``SCORE_ANALYTICS_MAX_ROWS``), and two bounded ClickHouse reads by
-trace id for at most ``MAX_TRACES`` traces: when the first one began, and their
+(each at most ``SCORE_ANALYTICS_MAX_ROWS``), and bounded TrajectDB reads by trace
+id for at most ``MAX_TRACES`` traces: when the first one began, and their
 attributes. It is a request of its own, so the page does not wait for it.
 """
 
@@ -22,16 +22,16 @@ from typing import Any
 from model_hub.models.choices import AnnotationTypeChoices
 from tracer.services import score_analytics as base
 from tracer.services import score_details as details
-from tracer.services.clickhouse.span_attribute_lookups import (
-    TraceAttributesUnavailable,
-    TraceProperty,
-    properties_of_traces,
-)
 from tracer.services.score_stats import (
     MIN_ANSWERS_TO_COMPARE,
     chance_of_gap,
     chance_of_shift,
     is_unlikely,
+)
+from tracer.services.trace_properties import (
+    TraceAttributesUnavailable,
+    TraceProperty,
+    properties_of_traces,
 )
 
 # The attributes of at most so many scored traces are read. Where both periods

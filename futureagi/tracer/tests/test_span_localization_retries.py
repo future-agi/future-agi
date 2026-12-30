@@ -37,7 +37,7 @@ from tracer.models.project import Project
 from tracer.models.trace import Trace
 from tracer.services.eval_tasks.run_entry import run_entry
 from tracer.services.project_deletion import soft_delete_projects
-from tracer.tests._ch_seed import seed_ch_trace
+from tracer.tests._tdb_seed import seed_trace
 
 pytestmark = [pytest.mark.integration, pytest.mark.django_db]
 
@@ -70,7 +70,7 @@ def _assert_no_trigger_errors(records):
 
 
 @pytest.fixture
-def scenario_factory(observe_project, eval_template, workspace, ch_seed, monkeypatch):
+def scenario_factory(observe_project, eval_template, workspace, store_spans, monkeypatch):
     monkeypatch.setattr(
         "tracer.tasks.eval_clustering.cluster_eval_results_task.apply_async",
         lambda *args, **kwargs: None,
@@ -140,8 +140,8 @@ def scenario_factory(observe_project, eval_template, workspace, ch_seed, monkeyp
         if pg_span:
             trace.save()
             span.save()
-        seed_ch_trace(trace)
-        ch_seed(span)
+        seed_trace(trace)
+        store_spans(span)
         entry = EvalLogger(
             trace_id=trace.id,
             observation_span_id=span.id,

@@ -169,7 +169,7 @@ class ProbeTests(unittest.TestCase):
         db = DB()
         namespace['postgres_connection'] = lambda: db
         namespace['fixed_environment'] = lambda: None
-        raw = json.dumps(dict(postgres=['public.synthetic_table'], clickhouse=[])).encode()
+        raw = json.dumps(dict(postgres=['public.synthetic_table'], trajectdb=[])).encode()
         output = io.StringIO()
         with patch.object(namespace['signal'], 'alarm') as alarm, patch.dict(os.environ, {'PG_DB': 'private-db'}), \
              patch.object(sys, 'stdin', SimpleNamespace(buffer=io.BytesIO(raw))), contextlib.redirect_stdout(output):
@@ -313,7 +313,7 @@ class ProbeTests(unittest.TestCase):
         bounded = Mock(return_value=SimpleNamespace(stdout=b'{"catalog":[],"shipping_tables":[]}', returncode=0))
         runtime = (None, {'app': {'id': 'app-id'}}, None)
         selected = dict(tables=[dict(engine='postgres', table='qualified_schema.exact_table'),
-                                dict(engine='clickhouse', table='qualified_db.other_table')])
+                                dict(engine='trajectdb', table='qualified_db.other_table')])
         with patch.object(diag, 'idle_read_locks', return_value=contextlib.nullcontext()), \
              patch.object(diag, 'ReadOnlyRunner', return_value=bounded) as make, \
              patch.object(diag, 'registered_installation', return_value=inst), \
@@ -326,7 +326,7 @@ class ProbeTests(unittest.TestCase):
         self.assertEqual(args[7:10], ['-I', '-B', '-S'])
         self.assertEqual(bounded.call_count, 1)
         self.assertEqual(json.loads(bounded.call_args.kwargs['input']), {
-            'postgres': ['qualified_schema.exact_table'], 'clickhouse': ['qualified_db.other_table']})
+            'postgres': ['qualified_schema.exact_table'], 'trajectdb': ['qualified_db.other_table']})
         self.assertTrue(result['runtime_unchanged'])
         source = Path(diag.__file__).read_text()
         tree = ast.parse(source)

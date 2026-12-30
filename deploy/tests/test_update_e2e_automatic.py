@@ -28,7 +28,7 @@ from deploy.tests.update_e2e.real_automatic import (
 from deploy.tests.update_e2e.admission_diagnostics import (
     collect_admission_diagnostics, completed_admission_block, finish_acceptance)
 from deploy.update.baseline import BaselineStore
-from deploy.update.contracts import ReasonCode
+from deploy.update.contracts import ReasonCode, STANDALONE_SERVICES
 from deploy.update.enrollment import AUTOMATIC_UPDATE_DISCLOSURE
 from deploy.update.host_facts import selected_store
 from deploy.update.scheduler_install import inspect_activation
@@ -271,7 +271,7 @@ class AutomaticLifecycleE2E(unittest.TestCase):
                     self.assertEqual(receipts[0]['from_version'], versions[0])
                     self.assertEqual(receipts[0]['target_image_ids'], {'app': source_images['app']})
                     rows = checkout.containers()
-                    self.assertEqual(len(rows), 3)
+                    self.assertEqual(len(rows), len(STANDALONE_SERVICES))
                     self.assertTrue(all(c['State']['Running'] and c['State'].get('Health',{}).get('Status') == 'healthy'
                                         for c in rows), 'restored source must independently be healthy')
                 self.assertIsNotNone(completed[0].backup_proof_identity)

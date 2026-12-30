@@ -159,7 +159,7 @@ if (( WIPE_DATA == 1 )); then
     say "  Will remove ${#PROJECT_VOLS[@]} volume(s):"
     for v in "${PROJECT_VOLS[@]}"; do say "    • $v"; done
     say ""
-    say "  ${RED}${BOLD}This permanently deletes the Postgres and ClickHouse data and every stored file.${RESET}"
+    say "  ${RED}${BOLD}This permanently deletes the Postgres and TrajectDB data and every stored file, and the traces of releases before TrajectDB if their volume is listed above.${RESET}"
     if confirm "Type-confirm by answering yes" ""; then
       docker volume rm "${PROJECT_VOLS[@]}" 2>&1 | sed 's|^|  |' || true
       ok "Volumes removed"

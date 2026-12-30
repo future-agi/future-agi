@@ -1,0 +1,144 @@
+"""A small ClickHouse HTTP server for the migration tests.
+
+It runs the statements it gets on SQLite, after a few textual changes, and
+answers 400 to everything SQLite does not understand. So a statement cannot
+pass because a test expected it, but a statement ClickHouse alone would refuse
+can: this shows that rows arrive, not that every ClickHouse accepts the SQL.
+"""
+
+from __future__ import annotations
+
+import base64
+import json
+import re
+import sqlite3
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, urlsplit
+
+STRUCTURED = ("Map(", "Array(", "JSON")
+
+
+class _Uniq:
+    def __init__(self):
+        self.seen = set()
+
+    def step(self, value):
+        self.seen.add(value)
+
+    def finalize(self):
+        return len(self.seen)
+
+
+class MockClickHouse:
+    def __init__(self, *, password="", database="default"):
+        self.password, self.database = password, database
+        self.db = sqlite3.connect(":memory:", check_same_thread=False)
+        self.db.row_factory = sqlite3.Row
+        self.db.create_function("toString", 1, lambda v: "" if v is None else str(v))
+        self.db.create_function("toDate", 1, lambda v: v[:10])
+        self.db.create_function("version", 0, lambda: "24.8.4.13")
+        self.db.create_aggregate("uniqExact", 1, _Uniq)
+        self.db.executescript("""
+            CREATE TABLE system_tables(database, name, engine, sorting_key, total_rows, total_bytes);
+            CREATE TABLE system_columns(database, "table", name, type, default_kind, position);
+            CREATE TABLE system_mutations(is_done); CREATE TABLE system_asynchronous_inserts(x); CREATE TABLE system_processes(query_kind);
+        """)
+        self.lock, self.types, self.queries, self.refused = threading.Lock(), {}, [], []
+        self.fail_next, self.break_next = 0, ""
+        mock = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_POST(self):
+                mock._answer(self)
+
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.url = f"http://127.0.0.1:{self.server.server_port}"
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def close(self):
+        self.server.shutdown()
+        self.server.server_close()
+
+    def create(self, name, columns, *, engine, key, version="", sign="", unique=None, derived=()):
+        """``version`` and ``sign`` are the arguments of a ReplacingMergeTree,
+        ``unique`` the sorting key as SQLite takes it."""
+        with self.lock:
+            quoted = ", ".join(f'"{c}"' for c in columns)
+            self.db.execute(f'CREATE TABLE "{name}" ({quoted})')
+            by = unique or key
+            if any(kind in engine for kind in ("Replacing", "Aggregating")):
+                newest = f"{version} DESC, rowid DESC" if version else "rowid DESC"
+                hide = f"AND {sign} = 0" if sign else ""
+                self.db.execute(
+                    f'CREATE VIEW "{name}__final" AS SELECT {quoted} FROM (SELECT *, row_number() OVER (PARTITION BY {by} ORDER BY {newest}) AS rn_ FROM "{name}") WHERE rn_ = 1 {hide}'
+                )
+            for position, (column, kind) in enumerate({**columns, **dict.fromkeys(derived, "String")}.items()):
+                self.db.execute("INSERT INTO system_columns VALUES (?,?,?,?,?,?)", (self.database, name, column, kind, "MATERIALIZED" if column in derived else "", position))
+            self.db.execute("INSERT INTO system_tables VALUES (?,?,?,?,0,0)", (self.database, name, engine, key))
+            self.types[name] = columns
+
+    def insert(self, name, *rows):
+        columns = self.types[name]
+        with self.lock:
+            for row in rows:
+                assert set(row) <= set(columns), set(row) - set(columns)
+                values = [json.dumps(row.get(c)) if columns[c].startswith(STRUCTURED) else row.get(c) for c in columns]
+                self.db.execute(f'INSERT INTO "{name}" VALUES ({", ".join("?" * len(columns))})', values)
+            self.db.execute("UPDATE system_tables SET total_rows = total_rows + ?, total_bytes = total_bytes + ? WHERE name = ?", (len(rows), 100 * len(rows), name))
+
+    def change(self, sql, *values):
+        with self.lock:
+            self.db.execute(sql, values)
+
+    def _translate(self, sql):
+        found = re.fullmatch(r"(?s)(SELECT .*) FORMAT JSONEachRow", sql)
+        if not found:
+            raise ValueError("only SELECT ... FORMAT JSONEachRow")
+        parts = re.split(r"('(?:[^'\\]|\\.)*')", found[1])
+        for i, part in enumerate(parts):
+            if i % 2:
+                text = re.sub(r"\\(.)", lambda m: {"n": "\n", "t": "\t", "0": "\0"}.get(m[1], m[1]), part[1:-1], flags=re.S)
+                parts[i] = "'" + text.replace("'", "''") + "'"
+            else:
+                part = re.sub(r"\bsystem\.(\w+)", r"system_\1", part)
+                part = re.sub(r"`?(\w+)`? FINAL\b", r"`\1__final`", part)
+                parts[i] = part.replace("count()", "count(*)").replace("if(", "iif(")
+        return "".join(parts)
+
+    def _answer(self, http):
+        query, sql = parse_qs(urlsplit(http.path).query), http.rfile.read(int(http.headers["Content-Length"])).decode()
+        self.queries.append(sql)
+
+        def send(code, body):
+            http.send_response(code)
+            http.send_header("Content-Length", str(len(body)))
+            http.end_headers()
+            http.wfile.write(body)
+
+        if self.fail_next:
+            self.fail_next -= 1
+            return send(503, b"busy")
+        if self.password and http.headers.get("Authorization") != "Basic " + base64.b64encode(f"default:{self.password}".encode()).decode():
+            return send(403, b"Code: 516. DB::Exception: Authentication failed")
+        if query.get("readonly") != ["2"] or query.get("database") != [self.database]:
+            return send(400, b"the migration must read with readonly=2 from its database")
+        try:
+            with self.lock:
+                rows = self.db.execute(self._translate(sql)).fetchall()
+        except (sqlite3.Error, ValueError) as exc:
+            self.refused.append((sql, str(exc)))
+            return send(400, f"Code: 62. DB::Exception: {exc}".encode())
+        source = re.search(r"FROM `?(\w+)`?", sql)
+        types = self.types.get(source[1], {}) if source else {}
+        lines = [
+            json.dumps({k: json.loads(row[k]) if types.get(k, "").startswith(STRUCTURED) else row[k] for k in row.keys()}) for row in rows
+        ]
+        if self.break_next and self.break_next in sql:
+            self.break_next = ""
+            lines = lines[: len(lines) // 2] + ["Code: 241. DB::Exception: Memory limit exceeded"]
+        send(200, "".join(line + "\n" for line in lines).encode())
+        return None

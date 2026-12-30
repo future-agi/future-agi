@@ -16,9 +16,7 @@ import pytest
 import structlog.testing
 
 from tracer.models.trace import Trace
-from tracer.services.clickhouse.v2.deterministic_id import (
-    deterministic_trace_session_id,
-)
+from tracer.services.trajectdb.deterministic_id import deterministic_trace_session_id
 from tracer.utils.otel import (
     _convert_single_span,
     is_no_session,
@@ -311,27 +309,18 @@ def test_parse_keeps_int_zero_as_int_for_session_id_only():
 
 
 # ── single-span writer (create_otel_span) ───────────────────────────────────
-class _FakeCHClient:
-    def __init__(self):
-        self.inserts: list[tuple] = []
-
-    def insert(self, table, rows, column_names=None):
-        self.inserts.append((table, rows, column_names))
-
-    def close(self):
-        pass
-
-
 @pytest.fixture
-def fake_ch(monkeypatch):
-    monkeypatch.setenv("CH25_TRACE_DUAL_WRITE", "true")
-    fake = _FakeCHClient()
-    import tracer.services.clickhouse.v2.curated_writer as cw
-    import tracer.services.clickhouse.v2.trace_writer as tw
+def stored_sessions(monkeypatch):
+    """The session rows the writer hands to TrajectDB, by session id."""
+    stored: list[str] = []
 
-    monkeypatch.setattr(cw, "_get_client", lambda: fake)
-    monkeypatch.setattr(tw, "_get_client", lambda: fake)
-    return fake
+    def store(_end_users=None, sessions=None):
+        stored.extend(str(s.trace_session_id) for s in sessions or () if s)
+
+    monkeypatch.setattr(
+        "tracer.utils.create_otel_span.store_dimensions_on_commit", store
+    )
+    return stored
 
 
 def _ingest_single(project, org_id, workspace_id, capture, session_value):
@@ -374,7 +363,7 @@ def test_single_span_no_session(
     observe_project,
     organization,
     workspace,
-    fake_ch,
+    stored_sessions,
     django_capture_on_commit_callbacks,
 ):
     span = _ingest_single(
@@ -386,8 +375,7 @@ def test_single_span_no_session(
     )
     trace = Trace.objects.get(id=span.trace_id)
     assert trace.session_id is None
-    tables = {t for (t, _r, _c) in fake_ch.inserts}
-    assert "trace_sessions" not in tables, tables
+    assert stored_sessions == []
 
 
 @pytest.mark.django_db
@@ -404,7 +392,7 @@ def test_single_span_real_session_unchanged(
     observe_project,
     organization,
     workspace,
-    fake_ch,
+    stored_sessions,
     django_capture_on_commit_callbacks,
 ):
     span = _ingest_single(
@@ -417,5 +405,4 @@ def test_single_span_real_session_unchanged(
     trace = Trace.objects.get(id=span.trace_id)
     ts_id = deterministic_trace_session_id(observe_project.id, session_value)
     assert str(trace.session_id) == str(ts_id), (trace.session_id, ts_id)
-    tables = {t for (t, _r, _c) in fake_ch.inserts}
-    assert "trace_sessions" in tables, tables
+    assert stored_sessions == [str(ts_id)]

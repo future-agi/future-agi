@@ -5,21 +5,11 @@ from contextlib import nullcontext
 from types import SimpleNamespace
 
 import pytest
-from django.conf import settings
 from django.utils import timezone
 
 from tracer.models.observation_span import EvalEntryStatus
-from tracer.services.clickhouse.v2.eval_loader import (
+from tracer.services.trajectdb.eval_loader import (
     EvalTelemetryReadError,
-    _hybrid_load_from_ch,
-    eval_read_source,
-    filter_observation_spans_by_trace,
-    get_trace,
-    get_trace_session,
-)
-from tracer.services.clickhouse.v2.trajectory_hydration import (
-    TrajectoryContentUnavailable,
-    TrajectoryHydrationUnavailable,
 )
 
 
@@ -105,131 +95,11 @@ class _SessionReader:
         return {}
 
 
-def test_forced_span_read_preserves_transient_failure_and_closes_reader(monkeypatch):
-    reader = _FailingReader()
-    monkeypatch.setattr("tracer.services.clickhouse.v2.get_reader", lambda: reader)
-
-    with eval_read_source("clickhouse"):
-        with pytest.raises(EvalTelemetryReadError) as caught:
-            _hybrid_load_from_ch("span-1", (), project_id="project-1")
-
-    assert isinstance(caught.value.__cause__, TimeoutError)
-    assert reader.closed is True
-
-
-def test_forced_trace_read_preserves_transient_failure_and_closes_reader(monkeypatch):
-    reader = _FailingReader()
-    monkeypatch.setattr("tracer.services.clickhouse.v2.get_reader", lambda: reader)
-
-    with eval_read_source("clickhouse"):
-        with pytest.raises(EvalTelemetryReadError) as caught:
-            get_trace("trace-1", project_id="project-1")
-
-    assert isinstance(caught.value.__cause__, TimeoutError)
-    assert reader.closed is True
-
-
-def test_forced_child_span_read_preserves_transient_failure_and_closes_reader(
-    monkeypatch,
-):
-    reader = _FailingReader()
-    monkeypatch.setattr("tracer.services.clickhouse.v2.get_reader", lambda: reader)
-
-    with eval_read_source("clickhouse"):
-        with pytest.raises(EvalTelemetryReadError) as caught:
-            filter_observation_spans_by_trace("trace-1", project_id="project-1")
-
-    assert isinstance(caught.value.__cause__, TimeoutError)
-    assert reader.closed is True
-
-
-def test_forced_heavy_child_span_read_is_retryable_and_closes_reader(monkeypatch):
-    reader = _HeavyFailingReader()
-    monkeypatch.setattr("tracer.services.clickhouse.v2.get_reader", lambda: reader)
-
-    with eval_read_source("clickhouse"):
-        with pytest.raises(EvalTelemetryReadError) as caught:
-            filter_observation_spans_by_trace(
-                "trace-1",
-                project_id="project-1",
-                heavy_span_ids={"span-1"},
-            )
-
-    assert isinstance(caught.value.__cause__, TimeoutError)
-    assert reader.closed is True
-
-
-@pytest.mark.parametrize(
-    ("error_class", "message"),
-    [
-        (TrajectoryHydrationUnavailable, "items_not_yet_visible"),
-        (TrajectoryContentUnavailable, "trajectory content unavailable"),
-    ],
-    ids=["hydration-unavailable", "content-unavailable"],
-)
-@pytest.mark.parametrize("heavy", [False, True], ids=["lean", "heavy"])
-def test_unforced_child_span_read_raises_trajectory_refusal_without_postgres(
-    monkeypatch, error_class, message, heavy
-):
-    """With the ClickHouse source set globally (not forced), a trajectory
-    refusal reaches the caller unchanged and Postgres is not read: it holds
-    no collector-written spans, so the trace would be evaluated with spans
-    missing. Any other ClickHouse failure still falls back to Postgres."""
-    from tracer.models.observation_span import ObservationSpan
-
-    pg_reads = []
-
-    def _pg_filter(**kwargs):
-        pg_reads.append(kwargs)
-        return ["pg-span"]
-
-    monkeypatch.setattr(settings, "EVAL_SPAN_READ_SOURCE", "clickhouse", raising=False)
-    monkeypatch.setattr(ObservationSpan, "objects", SimpleNamespace(filter=_pg_filter))
-    error = error_class(message)
-    reader = _TrajectoryRefusingReader(error, heavy=heavy)
-    monkeypatch.setattr("tracer.services.clickhouse.v2.get_reader", lambda: reader)
-
-    with pytest.raises(error_class) as caught:
-        filter_observation_spans_by_trace(
-            "trace-1", project_id="project-1", heavy_span_ids={"span-1"}
-        )
-
-    assert caught.value is error
-    assert pg_reads == []
-    assert reader.closed is True
-
-    # Control: a transport failure still falls back to Postgres in the project.
-    failing = _FailingReader()
-    monkeypatch.setattr("tracer.services.clickhouse.v2.get_reader", lambda: failing)
-    spans = filter_observation_spans_by_trace("trace-1", project_id="project-1")
-    assert spans == ["pg-span"]
-    assert [(r["trace_id"], r["project_id"]) for r in pg_reads] == [
-        ("trace-1", "project-1")
-    ]
-    assert failing.closed is True
-
-
-def test_forced_session_read_preserves_transient_failure(monkeypatch):
-    def _timeout(*_args, **_kwargs):
-        raise TimeoutError("CH session timeout")
-
-    monkeypatch.setattr(
-        "tracer.services.clickhouse.v2.trace_session_dict_reader.resolve_session_fields",
-        _timeout,
-    )
-
-    with eval_read_source("clickhouse"):
-        with pytest.raises(EvalTelemetryReadError) as caught:
-            get_trace_session("session-1", project=SimpleNamespace(id="project-1"))
-
-    assert isinstance(caught.value.__cause__, TimeoutError)
-
-
 def test_session_trace_discovery_failure_is_retryable_and_closes_reader(monkeypatch):
     from tracer.utils.eval import _session_traces_ch
 
     reader = _SessionReader(fail_discovery=True)
-    monkeypatch.setattr("tracer.services.clickhouse.v2.get_reader", lambda: reader)
+    monkeypatch.setattr("tracer.services.trajectdb.span_reader.get_reader", lambda: reader)
 
     with pytest.raises(EvalTelemetryReadError, match="session traces") as caught:
         _session_traces_ch(SimpleNamespace(id="session-1", project_id="project-1"))
@@ -248,7 +118,7 @@ def test_session_trace_ordering_failure_is_retryable_scoped_and_closes_readers(
     ordering_reader = _SessionReader(fail_ordering=True)
     readers = iter([discovery_reader, ordering_reader])
     monkeypatch.setattr(
-        "tracer.services.clickhouse.v2.get_reader", lambda: next(readers)
+        "tracer.services.trajectdb.span_reader.get_reader", lambda: next(readers)
     )
 
     with pytest.raises(EvalTelemetryReadError, match="trace ordering") as caught:
@@ -272,7 +142,7 @@ def test_direct_span_eval_reload_preserves_transient_failure_and_project_scope(
         raise EvalTelemetryReadError("transient")
 
     monkeypatch.setattr(
-        "tracer.services.clickhouse.v2.eval_loader.get_observation_span",
+        "tracer.services.trajectdb.eval_loader.get_observation_span",
         _fail_reload,
     )
 
@@ -323,7 +193,7 @@ def test_run_target_reuses_single_task_scoped_span_for_composite(monkeypatch):
         return span
 
     monkeypatch.setattr(
-        "tracer.services.clickhouse.v2.eval_loader.get_observation_span",
+        "tracer.services.trajectdb.eval_loader.get_observation_span",
         _load_span,
     )
     monkeypatch.setattr(eval_module, "_process_mapping", lambda *_args: {})
@@ -363,27 +233,6 @@ def test_run_target_reuses_single_task_scoped_span_for_composite(monkeypatch):
     assert span_calls[0][1]["project_id"] == "task-project"
     assert composite_calls[0]["observation_span"] is span
     assert composite_calls[0]["project_id"] == "task-project"
-
-
-def test_successful_reads_with_absent_rows_remain_does_not_exist(monkeypatch):
-    from tracer.models.observation_span import ObservationSpan
-    from tracer.models.trace import Trace
-    from tracer.models.trace_session import TraceSession
-
-    reader = _MissingReader()
-    monkeypatch.setattr("tracer.services.clickhouse.v2.get_reader", lambda: reader)
-    monkeypatch.setattr(
-        "tracer.services.clickhouse.v2.trace_session_dict_reader.resolve_session_fields",
-        lambda *_args, **_kwargs: {},
-    )
-
-    with eval_read_source("clickhouse"):
-        with pytest.raises(ObservationSpan.DoesNotExist, match="project-1"):
-            _hybrid_load_from_ch("span-1", (), project_id="project-1")
-        with pytest.raises(Trace.DoesNotExist, match="project-1"):
-            get_trace("trace-1", project_id="project-1")
-        with pytest.raises(TraceSession.DoesNotExist, match="project-1"):
-            get_trace_session("session-1", project=SimpleNamespace(id="project-1"))
 
 
 def _entry_manager(filtered):

@@ -177,7 +177,7 @@ def _vectors(
 
 def _is_date_item(item: dict) -> bool:
     """Whether ``item`` bounds the dates, read as the list queries read it."""
-    from tracer.services.clickhouse.query_builders.base import BaseQueryBuilder
+    from tracer.services.trajectdb.query_builders.base import BaseQueryBuilder
 
     if not BaseQueryBuilder.is_datetime_filter(item):
         return False

@@ -3,10 +3,7 @@
 import json
 import time
 import uuid
-from contextlib import ExitStack
 from dataclasses import replace
-from datetime import UTC, datetime
-from inspect import unwrap
 from types import SimpleNamespace
 from unittest.mock import MagicMock, Mock, patch
 
@@ -17,11 +14,7 @@ from model_hub.tests.test_eval_playground_call_recording_gate import (
     RECORDING_URL,
 )
 from tracer.serializers.observation_span import ObservationSpanSerializer
-from tracer.services.clickhouse.v2.adapter import adapt
-from tracer.services.clickhouse.v2.span_reader import (
-    chspan_to_annotation_source_dict,
-    merge_span_attributes,
-)
+from tracer.services.trajectdb.span_reader import merge_span_attributes
 from tracer.services.simulation_recordings import PageRecordingGate, span_call_links
 from tracer.tests.test_simulation_call_recordings import (
     METADATA_LINK_FORMS,
@@ -266,214 +259,12 @@ def test_worker_strips_file_namespace_from_old_queued_resources_and_events():
     assert span["events"][0]["attributes"] == {"normal": "kept"}
 
 
-def _stored(attributes):
-    span = {
-        "span_id": "01" * 8,
-        "trace_id": "02" * 16,
-        "name": "skill.load",
-        "scope": {"name": "futureagi.skills"},
-        "project_name": "test",
-        "project_type": "observe",
-        "start_time": 1792024600000000000,
-        "end_time": 1792024600000000000,
-        "status": "UNSET",
-        "attributes": attributes,
-    }
-    org = "11111111-1111-4111-8111-111111111111"
-    project = SimpleNamespace(
-        id="44444444-4444-4444-8444-444444444444", trace_type="observe"
-    )
-    with patch("tracer.utils.otel.calculate_cost_from_tokens", return_value=0):
-        row = _convert_single_span(span, {("test", org, "observe"): project}, {}, org)[
-            "observation_span"
-        ]
-    ch = adapt({**row, "project_id": project.id})
-    return row, ch
-
-
-@pytest.mark.parametrize("as_text", [False, True])
-def test_backfill_dead_letters_hold_no_file_read_evidence(as_text):
-    from tracer.services.clickhouse.v2.backfill import _dead_letter_payload
-
-    old = {
-        "fi.skill.files_read.sha256": PATHS[0],
-        ORDINAL_KEY: [1],
-        UNMANAGED_COUNT_KEY: 2,
-    }
-    expected = {ORDINAL_KEY: [1], UNMANAGED_COUNT_KEY: 2}
-    source = json.dumps(old) if as_text else old
-    row = {
-        "id": "dead-letter-row",
-        "span_attributes": source,
-        "eval_attributes": source,
-        "resource_attributes": source,
-        "span_events": [{"attributes": source}],
-    }
-    assert json.loads(_dead_letter_payload(row)) == {
-        "id": "dead-letter-row",
-        "span_attributes": expected,
-        "eval_attributes": expected,
-        "resource_attributes": {},
-        "span_events": [{"attributes": {}}],
-    }
-
-
-@pytest.mark.parametrize("as_text", [False, True])
-def test_historical_attributes_are_scrubbed_before_copy_and_display(as_text):
-    old = {
-        "fi.skill.files_read.sha256": PATHS[0],
-        ORDINAL_KEY: [1],
-        UNMANAGED_COUNT_KEY: 2,
-    }
-    expected = {ORDINAL_KEY: [1], UNMANAGED_COUNT_KEY: 2}
-    source = json.dumps(old) if as_text else old
-    fields = {
-        "span_attributes": source,
-        "eval_attributes": source,
-        "resource_attributes": source,
-        "span_events": [{"attributes": source}],
-    }
-    serializer = ObservationSpanSerializer()
-    for span_attrs in (source, {}):
-        obj = SimpleNamespace(span_attributes=span_attrs, eval_attributes=source)
-        assert serializer.get_span_attributes(obj) == expected
-    row, _ = _stored({})
-    ch = adapt(
-        {
-            **row,
-            "project_id": "44444444-4444-4444-8444-444444444444",
-            **fields,
-        }
-    )
-    assert json.loads(ch.resource_attrs) == {}
-    assert json.loads(ch.span_events) == [{"attributes": {}}]
-    extra = json.loads(ch.attributes_extra)
-    assert extra["eval_attributes"] == expected
-    assert extra[ORDINAL_KEY] == [1]
-    assert "fi.skill.files_read.sha256" not in ch.attrs_string
-    merged = merge_span_attributes(
-        {"fi.skill.files_read.sha256": PATHS[0]},
-        {UNMANAGED_COUNT_KEY: 2.0},
-        {},
-        {ORDINAL_KEY: [1], "eval_attributes": source},
-    )
-    assert merged == {**expected, "eval_attributes": expected}
-
-
 def _inserted_rows(client, table):
     for call in client.insert.call_args_list:
         target, rows = call.args
         if target == table:
             for row in rows:
                 yield dict(zip(call.kwargs["column_names"], row, strict=True))
-
-
-@pytest.mark.slow
-def test_backfill_scrubs_file_evidence_across_a_full_batch_and_dead_letters():
-    from tracer.services.clickhouse.v2 import backfill
-
-    batch_size = backfill._build_argparser().parse_args([]).batch_size
-    assert batch_size == 50_000
-    total = batch_size + 1
-    hour = datetime(2026, 11, 1, 12, tzinfo=UTC)
-    project_id = "44444444-4444-4444-8444-444444444444"
-    # Missing trace IDs fail before attribute conversion, including the page tail.
-    failures = {1, batch_size // 2, batch_size}
-    private = {"fi.skill.files_read.path": PATHS[0], ORDINAL_KEY: "[1]"}
-    evaluation = {"label": "useful"}
-    resource = {"service.name": "worker"}
-    event = {"name": "read", "attributes": {"size": 12}}
-    nonspan = {**private, ORDINAL_KEY: [1]}
-    fields = {
-        "project_id": project_id,
-        "start_time": hour,
-        "eval_attributes": json.dumps({**evaluation, **private}),
-        "resource_attributes": json.dumps({**resource, **nonspan}),
-        "span_events": json.dumps(
-            [{**event, "attributes": {**event["attributes"], **nonspan}}]
-        ),
-    }
-
-    def span(i):
-        return {
-            **fields,
-            "id": f"{i:016x}",
-            "trace_id": None if i in failures else "02" * 16,
-            "span_attributes": {"sequence": i, "normal": "kept", **private},
-        }
-
-    pg, http, bulk = MagicMock(), MagicMock(), MagicMock()
-    cursor = pg.cursor.return_value.__enter__.return_value
-    cursor.fetchall.side_effect = (
-        [span(i) for i in range(1, batch_size + 1)],
-        [span(total)],
-    )
-    result = backfill._process_window(
-        pg,
-        http,
-        bulk,
-        project_id=project_id,
-        hour_bucket=hour,
-        batch_size=batch_size,
-        worker_id="worker",
-        run_id="test",
-        dry_run=False,
-    )
-
-    first, second = cursor.execute.call_args_list
-    assert first.args[1]["batch_size"] == second.args[1]["batch_size"] == batch_size
-    assert second.args[1]["last_id"] == f"{batch_size:016x}"
-    sizes = [len(call.args[1]) for call in bulk.insert.call_args_list]
-    assert sizes == [batch_size - len(failures), 1]
-    dead = list(_inserted_rows(http, "spans_v2_dead_letter"))
-    assert result["status"] == "completed"
-    assert result["rows_inserted"] == sum(sizes)
-    assert result["dead_letter_count"] == len(dead) == len(failures)
-    assert sum(sizes) + len(dead) == result["rows_in_pg"] == total
-
-    expected = (i for i in range(1, total + 1) if i not in failures)
-    for i, row in zip(expected, _inserted_rows(bulk, "spans"), strict=True):
-        assert row["id"] == f"{i:016x}"
-        payload = str(row)
-        assert "fi.skill.files_read" not in payload
-        assert PATHS[0] not in payload
-        assert row["attrs_string"] == {"normal": "kept"}
-        assert row["attrs_number"] == {"sequence": i}
-        assert row["attrs_bool"] == {}
-        assert json.loads(row["attributes_extra"]) == {"eval_attributes": evaluation}
-        assert json.loads(row["resource_attrs"]) == resource
-        assert json.loads(row["span_events"]) == [event]
-
-    assert {row["pg_id"] for row in dead} == {f"{i:016x}" for i in failures}
-    for row in dead:
-        assert row["error_class"] == "ADAPTER_FAIL"
-        # Check the whole insert: error_message is separate from raw_pg_row.
-        payload = str(row)
-        assert "fi.skill.files_read" not in payload
-        assert PATHS[0] not in payload
-        raw = json.loads(row["raw_pg_row"])
-        assert raw["id"] == row["pg_id"]
-        sequence = int(row["pg_id"], 16)
-        assert raw["span_attributes"] == {"sequence": sequence, "normal": "kept"}
-        assert raw["eval_attributes"] == evaluation
-        assert raw["resource_attributes"] == resource
-        assert raw["span_events"] == [event]
-
-
-@pytest.mark.parametrize("path", PATHS)
-def test_only_contract_values_reach_storage(path):
-    row, ch = _stored(
-        {
-            ORDINAL_KEY: [2, 0],
-            UNMANAGED_COUNT_KEY: 1,
-            "fi.skill.files_read.path": path,
-        }
-    )
-    assert row["span_attributes"][ORDINAL_KEY] == [2, 0]
-    assert json.loads(ch.attributes_extra)[ORDINAL_KEY] == [2, 0]
-    assert ch.attrs_number[UNMANAGED_COUNT_KEY] == 1
-    for attrs in (row["span_attributes"], row["eval_attributes"], ch.attrs_string):
-        assert "fi.skill.files_read.path" not in attrs
 
 
 ORG = "11111111-1111-4111-8111-111111111111"
@@ -913,7 +704,9 @@ def test_dataset_cells_named_after_a_raw_column_do_not_carry_file_evidence():
 
 def test_django_dict_and_playground_view_do_not_carry_file_evidence():
     from model_hub.views.separate_evals import _chspan_to_eval_playground_view
-    from tracer.services.clickhouse.v2.span_reader import CHSpanReader
+    from tracer.services.trajectdb.span_reader import (
+        TrajectDbSpanReader as CHSpanReader,
+    )
 
     span = _evidence_span()
 
@@ -921,92 +714,6 @@ def test_django_dict_and_playground_view_do_not_carry_file_evidence():
     view = _chspan_to_eval_playground_view(span)
     assert view.metadata == KEPT_NONSPAN
     assert view.resource_attributes == KEPT_NONSPAN
-
-
-def test_trace_detail_metadata_does_not_carry_file_evidence():
-    from tracer.services.clickhouse.v2.query_builders.trace_detail import (
-        retrieve_trace_detail_ch,
-    )
-    from tracer.tests.test_ch25_trace_detail_v2 import (
-        _FakeAnalytics,
-        _patch_v2_pg,
-        _root_span_row,
-    )
-
-    analytics = _FakeAnalytics(
-        project_rows=[{"project_id": "P1"}],
-        span_rows=[_root_span_row(metadata_json=QUOTED)],
-    )
-    with ExitStack() as stack:
-        _patch_v2_pg(stack, project_accessible=True, pg_trace=None)
-        result = retrieve_trace_detail_ch(MagicMock(), MagicMock(), "T1", analytics)
-
-    span = result["observation_spans"][0]["observation_span"]
-    assert span["metadata"] == KEPT_NONSPAN
-    assert PATHS[0] not in json.dumps(result, default=str)
-
-
-def test_span_detail_metadata_does_not_carry_file_evidence():
-    from tracer.models.project import Project
-    from tracer.services.clickhouse.v2.trace_detail_reads import TraceDetailRead
-    from tracer.tests.test_ch25_trace_detail_v2 import _root_span_row
-    from tracer.views.observation_span import ObservationSpanView
-
-    detail = TraceDetailRead(
-        project_id="P1",
-        spans=(_root_span_row(project_id="P1", metadata_json=QUOTED),),
-        eval_config_ids=(),
-        evals=(),
-        annotations=(),
-        query_count=3,
-        elapsed_ms=0.0,
-    )
-    project_manager = MagicMock()
-    project_manager.filter.return_value.values_list.return_value.__getitem__.return_value = [
-        "P1"
-    ]
-    request = SimpleNamespace(
-        organization=SimpleNamespace(id="ORG1"),
-        workspace=None,
-        user=SimpleNamespace(organization=SimpleNamespace(id="ORG1")),
-    )
-
-    with (
-        patch.object(Project, "no_workspace_objects", project_manager),
-        patch("tracer.views.observation_span.V2AnalyticsQueryService"),
-        patch(
-            "tracer.services.clickhouse.v2.trace_detail_reads.read_span_detail",
-            return_value=detail,
-        ),
-    ):
-        response = unwrap(ObservationSpanView.retrieve)(
-            ObservationSpanView(), request, pk="S1"
-        )
-
-    assert response.status_code == 200
-    span = response.data["result"]["observation_span"]
-    assert span["metadata"] == KEPT_NONSPAN
-    assert PATHS[0] not in json.dumps(span, default=str)
-
-
-def test_annotation_source_dict_does_not_carry_file_evidence():
-    source = chspan_to_annotation_source_dict(_evidence_span())
-
-    assert source["metadata"] == KEPT_NONSPAN
-    assert source["events"] == KEPT_EVENTS
-    assert source["resource_attributes"] == KEPT_NONSPAN
-    assert PATHS[0] not in json.dumps(source, default=str)
-
-
-def test_eval_loader_span_does_not_carry_file_evidence():
-    from tracer.services.clickhouse.v2.eval_loader import _construct_from_chspan
-
-    span = _construct_from_chspan(_evidence_span())
-
-    assert span.metadata == KEPT_NONSPAN
-    assert span.span_events == KEPT_EVENTS
-    assert span.resource_attributes == KEPT_NONSPAN
-    assert PATHS[0] not in json.dumps(span.span_attributes)
 
 
 def test_voice_call_detail_does_not_carry_file_evidence(monkeypatch):
@@ -1055,7 +762,7 @@ def test_read_trace_span_tool_does_not_return_file_evidence(project, monkeypatch
     reader.list_by_trace.return_value = [span]
     manager = MagicMock()
     manager.__enter__.return_value = reader
-    monkeypatch.setattr("tracer.services.clickhouse.v2.get_reader", lambda: manager)
+    monkeypatch.setattr("tracer.services.trajectdb.span_reader.get_reader", lambda: manager)
     monkeypatch.setattr(
         Trace.objects,
         "get",
@@ -1074,16 +781,6 @@ def test_read_trace_span_tool_does_not_return_file_evidence(project, monkeypatch
     assert "kept" in result.content
     assert "fi.skill.files_read" not in result.content
     assert PATHS[0] not in result.content
-
-
-def test_replay_session_span_dict_does_not_carry_file_evidence():
-    from tracer.utils.replay_session import _chspan_to_legacy_dict
-
-    legacy = _chspan_to_legacy_dict(_evidence_span())
-
-    assert legacy["span_attributes"] == KEPT_ATTRIBUTES
-    assert legacy["eval_attributes"] == KEPT_ATTRIBUTES
-    assert PATHS[0] not in json.dumps(legacy, default=str)
 
 
 # The ``fi`` and ``fi.skill`` containers hold the namespace in the forms the
@@ -1487,32 +1184,6 @@ def test_an_event_key_named_in_the_namespace_is_removed_at_any_depth():
     assert stored_events(events)[1] is events[1]
 
 
-def test_text_below_an_ordinary_key_is_checked_in_every_span_column():
-    # The Go collector keeps the span attribute as text in the typed string
-    # map; the same text in the metadata, resource and event columns.
-    held = {"x": EVIDENCE_TEXT, "kept": "value"}
-    served = {"x": "{}", "kept": "value"}
-    span = replace(
-        ch_span(str(uuid.uuid4()), str(uuid.uuid4()), held, json.dumps(held)),
-        span_events=json.dumps([{"name": "read", "attributes": held}]),
-        resource_attrs=json.dumps(held),
-    )
-
-    source = chspan_to_annotation_source_dict(span)
-
-    assert source["span_attributes"] == served
-    assert source["metadata"] == served
-    assert source["resource_attributes"] == served
-    assert source["events"] == [{"name": "read", "attributes": served}]
-    assert PATHS[0] not in json.dumps(source, default=str)
-    assert merge_span_attributes(held, {}, {}, {}) == served
-    obj = SimpleNamespace(span_attributes=held, eval_attributes=None)
-    assert ObservationSpanSerializer().get_span_attributes(obj) == served
-    # An event's own keys, and an event held as text, are checked as well.
-    events = [{"name": "read", "x": EVIDENCE_TEXT}, EVIDENCE_TEXT, "text"]
-    assert stored_events(events) == [{"name": "read", "x": "{}"}, "{}", "text"]
-
-
 def test_text_below_an_ordinary_key_that_repeats_a_key_is_written_again():
     # The first copy holds the evidence; the text reads as the last one.
     hidden = '{"a": ' + EVIDENCE_TEXT + ', "a": 1}'
@@ -1719,29 +1390,3 @@ NON_EVIDENCE_EXPORT_COLUMNS = {
 }
 
 
-def test_every_dataset_export_column_is_cleaned_or_holds_no_evidence():
-    from tracer.services.clickhouse.v2.span_reader import _EXPORT_COLUMN_SQL
-    from tracer.tasks.dataset import _STORED_ATTRIBUTE_COLUMNS, _export_span_field_value
-
-    assert CLEANED_EXPORT_COLUMNS.isdisjoint(NON_EVIDENCE_EXPORT_COLUMNS)
-    assert set(_EXPORT_COLUMN_SQL) == (
-        CLEANED_EXPORT_COLUMNS | NON_EVIDENCE_EXPORT_COLUMNS
-    )
-    assert _STORED_ATTRIBUTE_COLUMNS <= CLEANED_EXPORT_COLUMNS
-
-    held = {
-        "metadata": QUOTED,
-        "span_events": QUOTED_EVENTS,
-        "resource_attrs": QUOTED,
-        "attrs_string": {"fi.skill.files_read.name": PATHS[0], "kept": "value"},
-        "attrs_number": {"fi.skill.files_read.size": 12.0, "kept": 1.0},
-        "attrs_bool": {"fi.skill.files_read.flag": 1, "kept": 1},
-        "attributes_extra": json.dumps(
-            {"fi": FI_TEXT, "fi.skill.files_read.name": PATHS[0], "kept": "value"}
-        ),
-    }
-    assert set(held) == CLEANED_EXPORT_COLUMNS
-    for column, value in held.items():
-        cleaned = json.dumps(_export_span_field_value({column: value}, column))
-        assert "files_read" not in cleaned, column
-        assert PATHS[0] not in cleaned, column

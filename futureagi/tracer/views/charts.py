@@ -17,21 +17,21 @@ from tracer.serializers.monitor import (
     FetchGraphResponseSerializer,
     FetchGraphSerializer,
 )
-from tracer.services.clickhouse.graph_action_deadline import (
+from tracer.services.filter_principal_context import (
+    FilterPrincipalContextError,
+    bind_request_my_annotations_principal,
+)
+from tracer.services.read_deadlines.graph_action_deadline import (
     GraphActionUnavailable,
     bounded_graph_action_request,
     finish_graph_action_response,
     graph_action_postgres_budget,
     start_graph_action_deadline,
 )
-from tracer.services.clickhouse.graph_dispatch import graph_payload_is_publishable
-from tracer.services.clickhouse.graph_metric_statistic import (
+from tracer.services.read_deadlines.graph_metric_statistic import (
     chart_bundle_statistics,
 )
-from tracer.services.filter_principal_context import (
-    FilterPrincipalContextError,
-    bind_request_my_annotations_principal,
-)
+from tracer.services.trajectdb.graph_dispatch import graph_payload_is_publishable
 from tracer.utils.graphs_optimized import (
     EvalGraphConfigurationError,
     EvalGraphReadError,
@@ -262,7 +262,7 @@ class ChartsView(GenericViewSet):
         except (EvalGraphReadError, SystemMetricGraphReadError):
             elapsed_time = time.time() - start_time
             logger.exception(
-                "fetch_graph_clickhouse_read_failed",
+                "fetch_graph_read_failed",
                 elapsed_seconds=round(elapsed_time, 3),
             )
             return self._gm.custom_error_response(

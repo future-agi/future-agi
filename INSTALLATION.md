@@ -68,8 +68,9 @@ cd future-agi
 .\bin\install.ps1
 ```
 
-This installs the **Standalone** setup: three containers (the app, Postgres
-and ClickHouse) from images published on Docker Hub, about 800 MB to download.
+This installs the **Standalone** setup: five containers (the app, the code
+sandbox, Postgres, TrajectDB and the mirror that keeps them in step) from
+published images.
 Give Docker 2 CPUs and 4 GB of memory (3 GB is the minimum). For one container
 per service, run `./bin/install --distributed` instead; see
 [Deployment modes](#deployment-modes). Choose before you add data: there is
@@ -330,8 +331,8 @@ how to check a release are in [Container images](https://docs.futureagi.com/docs
 
 |                 | Standalone                                                                                                                               | Distributed                                                                                                                                                                                          |
 | --------------- | ---------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Containers      | 4 (+1 with the optional `ml` profile)                                                                                                    | 31: 22 long-running services and 9 one-shot setup jobs (`COMPOSE_PROFILES=all` adds 10)                                                                                                              |
-| First download  | about 1 GB: `futureagi/standalone` + `futureagi/code-executor` + `postgres:16` + `clickhouse-server:25.3-alpine`. `ml` adds about 450 MB | the Future AGI images, with the [default backend variant](https://docs.futureagi.com/docs/self-hosting/images#backend-variants), plus Postgres, ClickHouse, Redis, MinIO, Temporal, Kafka and PeerDB |
+| Containers      | 5 (+1 with the optional `ml` profile)                                                                                                    | 24: 17 long-running services and 7 one-shot setup jobs (`COMPOSE_PROFILES=all` adds 9)                                                                                                               |
+| First download  | `futureagi/standalone` + `futureagi/code-executor` + `postgres:16` + `ghcr.io/future-agi/trajectdb`. `ml` adds about 450 MB              | the Future AGI images, with the [default backend variant](https://docs.futureagi.com/docs/self-hosting/images#backend-variants), plus Postgres, TrajectDB, Redis, MinIO, Temporal and Kafka          |
 | Disk for images | about 2.5–3 GB unpacked                                                                                                                  | several GB more; keep 20 GB free                                                                                                                                                                     |
 
 Standalone's `futureagi/standalone` is built on the slim backend image
@@ -354,10 +355,10 @@ application code.
 | Runs on                                                      | One Docker host                                                                                                                                                      | One Docker host                                                                             | A Kubernetes cluster                                                                                                                   |
 | Install                                                      | `./bin/install`                                                                                                                                                      | `./bin/install --distributed`                                                               | `helm install futureagi oci://ghcr.io/future-agi/charts/futureagi --version X.Y.Z ...`                                                 |
 | Files                                                        | `docker-compose.yml`                                                                                                                                                 | `docker-compose.distributed.yml`                                                            | [`deploy/helm/futureagi`](deploy/helm/futureagi/README.md), published signed to GHCR with every release                                |
-| Containers                                                   | 3: `app`, `postgres`, `clickhouse` (+1 per optional profile)                                                                                                         | 31: 22 services and 9 one-shot jobs (`all` profile: +10)                                    | One Deployment per service and a bootstrap Job; datastores external (default) or bundled                                               |
+| Containers                                                   | 5: `app`, `code-executor`, `postgres`, `trajectdb`, `trajectdb-pg-mirror` (+1 with the `ml` profile)                                                                 | 24: 17 services and 7 one-shot jobs (`all` profile: +9)                                     | One Deployment per service and a bootstrap Job; datastores external (default) or bundled                                               |
 | Hardware                                                     | 2 vCPU, 4 GB (3 GB minimum); idles at about 1 GB                                                                                                                     | 4+ vCPU, 12–16 GB (6 GB minimum)                                                            | Evaluation: about 4 CPUs and 8 GiB free. Production: per service, see [Sizing presets](deploy/helm/futureagi/README.md#sizing-presets) |
 | Workflow engine                                              | Temporal dev server (SQLite) inside `app`; the worker runs in the API process                                                                                        | Temporal server on Postgres; one all-queue worker, per-queue workers with the `all` profile | Your Temporal (or a bundled dev server); all-queue worker plus optional per-queue Deployments                                          |
-| Postgres → ClickHouse sync                                   | In-process outbox                                                                                                                                                    | PeerDB                                                                                      | In-process outbox                                                                                                                      |
+| Postgres → TrajectDB sync                                    | `trajectdb-pg-mirror`                                                                                                                                                | `trajectdb-pg-mirror`                                                                       | One mirror Deployment (`trajectdb pg-mirror`)                                                                                          |
 | Observed-attribute suggestions in filters, widgets and tasks | On: the collector writes them directly                                                                                                                               | On: through Kafka                                                                           | On: the collector writes them directly                                                                                                 |
 | Model serving                                                | Optional (`ml` profile)                                                                                                                                              | Always on                                                                                   | Optional (`serving.enabled`)                                                                                                           |
 | Code-eval sandbox                                            | In-app, unprivileged, Python only; nsjail, Python and JavaScript, with the optional `sandbox` profile. See [Code evals and the sandbox](#code-evals-and-the-sandbox) | nsjail `code-executor` (privileged)                                                         | Off by default: custom code evals are refused until you enable the privileged sandbox                                                  |
@@ -366,12 +367,14 @@ application code.
 
 ### Standalone (default)
 
-`docker-compose.yml` runs four containers: the `app` bundle (`futureagi/standalone`,
+`docker-compose.yml` runs five containers: the `app` bundle (`futureagi/standalone`,
 carrying the Django API with its Temporal worker, Temporal dev server, Redis,
 object storage, trace collector, LLM gateway and nginx UI), the non-privileged
-`code-executor` (`futureagi/code-executor`), `postgres` and `clickhouse`. Each
+`code-executor` (`futureagi/code-executor`), `postgres`, `trajectdb` (the store of
+traces, spans, scores and metrics) and `trajectdb-pg-mirror`, which copies the
+relational tables that analytics read from Postgres into TrajectDB. Each
 start of `app` runs one bootstrap step (migrations when needed, system evals,
-the ClickHouse schema, Temporal schedules) before the API opens.
+the TrajectDB schema, Temporal schedules) before the API opens.
 
 ```bash
 ./bin/install                                    # or: docker compose up -d
@@ -379,8 +382,9 @@ docker compose ps
 docker compose logs -f app
 ```
 
-Postgres and ClickHouse publish no host ports. The optional `ml` profile adds
-`serving`; set it in `.env` and run `./bin/install` (or `docker compose up -d`)
+Postgres publishes no host port. TrajectDB publishes `14318` on this machine only
+(`TRAJECTDB_PORT`; `4318` is the collector's) and asks every caller for a key. The
+optional `ml` profile adds `serving`; set it in `.env` and run `./bin/install` (or `docker compose up -d`)
 again:
 
 ```bash
@@ -409,16 +413,16 @@ docker compose --profile ml rm -sf serving              # after turning ml off
 
 By default the Standalone containers have no memory limit, so on a small host
 one busy container can take memory the others need. To give each its own
-limit on an 8 GB host, use the tested example
+limit on an 8 GB host, use the example
 `deploy/docker-compose.memory-limits.standalone.yml` (app 2.5 GB, Postgres
-1 GB, ClickHouse 4 GB):
+1 GB, TrajectDB 4 GB, its mirror 1 GB):
 
 ```bash
 cp deploy/docker-compose.memory-limits.standalone.yml docker-compose.override.yml
 ./bin/install                                    # or: docker compose up -d
 ```
 
-If you already have a `docker-compose.override.yml`, merge the file's three
+If you already have a `docker-compose.override.yml`, merge the file's four
 `mem_limit` lines into it instead. If your `.env` sets `COMPOSE_FILE` (the
 installer then reports "Mode: Standalone, with COMPOSE_FILE=..."), Compose does
 not load `docker-compose.override.yml`; add the file to that list instead, keeping
@@ -430,17 +434,19 @@ COMPOSE_FILE=docker-compose.yml:deploy/docker-compose.memory-limits.standalone.y
 
 On native Windows, Compose separates the files with `;` instead of `:`.
 
-ClickHouse sizes its own memory budget to three quarters of its limit. The
-values were tested with a fresh install and steady trace ingestion, not with
-heavy query loads or large data volumes. If a process is killed for memory,
+One TrajectDB query may use up to 2 GB (`--max-query-memory-mb` in
+`docker-compose.yml`), so its limit is twice that. The app and Postgres values were
+tested with a fresh install and steady trace ingestion on an earlier release; the
+TrajectDB values are estimates. If a process is killed for memory,
 raise that container's limit. The `app` container restarts a killed process
-inside it, so `docker compose ps` alone can miss it; check each container's
+inside it, so `docker compose ps` alone can miss it; check the container's
 memory events instead (cgroup v2, the default on current Docker hosts; on an
 older Linux host, `sudo dmesg | grep -i oom`), where an `oom_kill` count above 0
-means something was killed:
+means something was killed. The TrajectDB image has no shell tools, so ask Docker:
 
 ```bash
-docker compose exec app cat /sys/fs/cgroup/memory.events   # also postgres, clickhouse
+docker compose exec app cat /sys/fs/cgroup/memory.events   # also postgres
+docker inspect --format '{{.State.OOMKilled}} {{.RestartCount}}' "$(docker compose ps -q trajectdb)"
 ```
 
 Thanks to @ShauryaaSharma, who proposed per-service limits in #2616.
@@ -501,7 +507,7 @@ a host that restricts user namespaces, such as Ubuntu 23.10 and later.
 
 Distributed (`docker-compose.distributed.yml`) places `code-executor` on the
 dedicated `executor` network alongside only the backend and worker services
-that invoke it, keeping Postgres, ClickHouse, Redis, MinIO and Temporal on
+that invoke it, keeping Postgres, TrajectDB, Redis, MinIO and Temporal on
 `default`; Standalone (`docker-compose.yml`) runs `code-executor` alongside the
 stack while every evaluation run executes inside its own isolated namespace and
 network policy. Both setups require `CODE_EXECUTOR_API_TOKEN` bearer
@@ -516,11 +522,11 @@ AppArmor `unconfined` and seccomp `Unconfined` while staying non-privileged).
 In Standalone mode, `fi-collector` runs with conservative defaults sized for a single shared container:
 
 - `FI_COLLECTOR_GOMEMLIMIT=512MiB` (derives a ~216 MiB ingest byte budget: ~72 MiB wire pool, ~144 MiB work pool)
-- `FI_INSERT_CONCURRENCY=3` concurrent ClickHouse inserts
+- `FI_INSERT_CONCURRENCY=3` concurrent TrajectDB inserts
 - `FI_INGEST_BATCH_SIZE=5000` max rows per insert batch
 - `FI_INGEST_MAX_WAIT=2s` max wait for ingest budget before returning HTTP `503` (`"server busy"`) with `Retry-After: 1`
 
-On an `n2d-standard-32` Standalone host over HTTP/JSON, the default settings sustain roughly **3,200–4,100 spans/s** before shedding bursts with `503 server busy`. Tuned throughput above the default ceiling is unmeasured and depends on host CPU/RAM and ClickHouse write capacity.
+On an `n2d-standard-32` Standalone host over HTTP/JSON, these settings sustained roughly **3,200–4,100 spans/s** before shedding bursts with `503 server busy`. That was measured on an earlier release, which stored spans in ClickHouse, and has not been measured again on TrajectDB. Throughput above the default ceiling is unmeasured and depends on host CPU/RAM and TrajectDB write capacity.
 
 To raise the ceiling on larger Standalone hosts, set the following overrides in `.env` and apply them with `docker compose up -d` (note: `docker compose restart` does not reload changed `.env` values):
 
@@ -542,10 +548,10 @@ docker compose exec app python -c "import os, urllib.request as u; o = u.build_o
 ### Distributed (at scale)
 
 `docker-compose.distributed.yml` runs every service in its own container:
-frontend, backend, an all-queue Temporal worker and the exact-aggregation
-worker, agentcc-gateway, serving, code-executor, fi-collector and the
-observed-attribute catalog (Kafka and its consumer), Postgres, ClickHouse,
-Redis, MinIO, Temporal and PeerDB, plus their one-shot setup jobs.
+frontend, backend, an all-queue Temporal worker, the exact-aggregation and
+SQL Workbench workers, agentcc-gateway, serving, code-executor, fi-collector and the
+observed-attribute catalog (Kafka and its consumer), Postgres, TrajectDB and
+its Postgres mirror, Redis, MinIO and Temporal, plus their one-shot setup jobs.
 
 ```bash
 ./bin/install --distributed
@@ -556,8 +562,8 @@ docker compose logs -f backend
 `./bin/install --distributed` writes `COMPOSE_FILE=docker-compose.distributed.yml`
 to `.env` (plus `docker-compose.override.yml` when you have one), so later runs
 of the installer and plain `docker compose` commands stay on Distributed.
-`COMPOSE_PROFILES=all` in `.env` adds the per-queue workers, the Temporal UI
-and the PeerDB UI; `workers`, `observability` and `peerdb` add one group each.
+`COMPOSE_PROFILES=all` in `.env` adds the per-queue workers and the Temporal UI;
+`workers` and `observability` add one group each.
 
 The API port listens on all interfaces; the UI (`FI_UI_BIND`) and LLM gateway
 (`FI_GATEWAY_BIND`) default to `127.0.0.1` (set either to `0.0.0.0` in `.env`
@@ -599,8 +605,8 @@ Redis, RabbitMQ, PeerDB, Kafka, collector) or its containers (`backend`,
 The chart in [`deploy/helm/futureagi`](deploy/helm/futureagi/README.md) runs
 the Distributed setup on Kubernetes: one Deployment per service, with the
 same images, and a bootstrap Job that migrates and seeds on every install and
-upgrade. Postgres changes reach ClickHouse through the outbox, as in
-Standalone, so there is no PeerDB. The same chart installs the open-source
+upgrade. Postgres changes reach TrajectDB through a single mirror, as in the
+Compose setups. The same chart installs the open-source
 and the Enterprise edition.
 
 Every release publishes the chart to GitHub Container Registry as
@@ -651,7 +657,7 @@ No image published before this chart contains its bootstrap command, so
 with those the bootstrap job fails with `Unknown command: 'bootstrap_install'`.
 
 For production, start from `examples/external.yaml` (your own Postgres,
-ClickHouse, Redis, Temporal and S3-compatible storage) or a cloud example
+TrajectDB, Redis, Temporal and S3-compatible storage) or a cloud example
 (`examples/cloud/`), add a size (`examples/sizes/`) and a way in
 (`examples/gateway-api.yaml`, or an Ingress example); bundled datastores are
 for evaluation only (one replica, no backups). The examples ship inside the
@@ -732,8 +738,8 @@ Moving an existing install from one setup to another, data included, is not
 supported. That includes growing a Standalone install into Distributed or
 Helm: the only way from Standalone to either is a fresh install, so if you
 expect to outgrow one host, start on Distributed or Helm. Standalone keeps its
-workflows and stored files in its `app-data` volume, and Distributed syncs
-Postgres to ClickHouse through PeerDB instead of the outbox, so the data would
+workflows and stored files in its `app-data` volume, where Distributed's Temporal
+and MinIO do not look, so the data would
 not carry over. `bin/install` therefore never switches an install that
 has data:
 
@@ -1051,8 +1057,7 @@ sent. See [Telemetry and outbound connections](#telemetry-and-outbound-connectio
 
 On a fresh install `./bin/install` generates the secrets and writes them to
 `.env`. Without it, the compose files fall back to defaults that are published
-in this repository, and so are the same on every install (for `CH_PASSWORD`,
-no password at all), while the API (port 8000) listens on all interfaces (and the UI on `3000` and
+in this repository, and so are the same on every install, while the API (port 8000) listens on all interfaces (and the UI on `3000` and
 gateway on `8090` do too when `FI_UI_BIND=0.0.0.0` / `FI_GATEWAY_BIND=0.0.0.0`):
 set your own before anyone else can reach the
 deployment. Which keys these are, their defaults, how to generate one, what
@@ -1070,26 +1075,15 @@ on the published gateway port, set `AGENTCC_ADMIN_LISTEN_ADDR=` (empty) and
 `AGENTCC_ADMIN_URL=http://agentcc-gateway:8080` (Distributed) in `.env`, then
 run `docker compose up -d`.
 
-`CH_PASSWORD` is the password of ClickHouse's `default` user. ClickHouse
-reads it at every start, as do the app, the collector and the bootstrap
-jobs, so a new value would take effect at once, except where it was
-stored: the dictionaries ClickHouse reads spans through, and on
-Distributed the `ch_dest` peer, which PeerDB's init job creates with it
-once. The installer therefore generates it on a fresh install only. On an
-existing install it stops whenever `CH_PASSWORD` (in `.env`, or exported
-in the shell) differs from the password ClickHouse runs with, which
-`docker compose exec clickhouse printenv CLICKHOUSE_PASSWORD` prints: set
-it back, or re-run with `--force` once you mean it. An install created
-before the installer generated one keeps running without a password: the
-installer leaves it empty and warns. To give such an install a password,
-set `CH_PASSWORD` and run `docker compose up -d`: the bootstrap then
-re-creates the dictionaries with it. On Distributed the Postgres →
-ClickHouse sync stops until the `ch_dest` peer in PeerDB carries the new
-password too, so leave it empty there unless you update that peer. A
-password that is already set changes the same way, with the same caveat on
-Distributed, but removing one is not supported: the bootstrap re-creates the
-dictionaries only with a password, so they would keep the old one. No `<`,
-`>` or `&` in it: ClickHouse reads it into its XML configuration.
+TrajectDB has two secrets. `TRAJECTDB_API_KEY` is the key the app, the
+collector and the Postgres mirror send with every request, and
+`TRAJECTDB_OIDC_HS256_SECRET` signs the short-lived tokens SQL Workbench reads
+with, each limited to one project. The server and its clients read both at every
+start and nothing stored depends on them, so the installer also generates them
+on an existing install that has none. To change one, edit `.env` and run
+`docker compose up -d`, which recreates the server and its clients together.
+No comma or colon in the key: the server reads a list of `role:key` pairs.
+For your own tools, set `TRAJECTDB_READER_API_KEY`, a second key that can only read.
 
 #### Rotating the gateway admin token
 
@@ -1326,7 +1320,8 @@ Image by image (ports, users, health checks, sizes): [Container images](https://
 | `app`           | Everything except code execution and the databases, under one process supervisor: the Django API with its Temporal worker, the Temporal dev server (SQLite in the `app-data` volume), Redis (in memory), object storage (in `app-data`), the fi-collector trace collector, the agentcc-gateway LLM proxy, and nginx serving the UI. |
 | `code-executor` | Non-privileged nsjail sandbox for Python and JavaScript code evals (`privileged: false`, `NET_ADMIN` init, seccomp + AppArmor confinement, isolated on the `executor` network).                                                                                                                                                     |
 | `postgres`      | Primary transactional store (users, traces, datasets, evals, prompts, annotations).                                                                                                                                                                                                                                                 |
-| `clickhouse`    | Analytics store for traces, spans, dashboards and evaluation queries. Fed from Postgres by an in-process outbox.                                                                                                                                                                                                                    |
+| `trajectdb`     | Store of traces, spans, scores, metrics and vectors, and of the relational tables the analytics read.                                                                                                                                                                                                                               |
+| `trajectdb-pg-mirror` | Copies those tables (datasets, evals, scores, simulations, prompts) from Postgres into TrajectDB and keeps them current, through one Postgres replication slot.                                                                                                                                                                |
 | `serving`       | `ml` profile only. Embeddings and small-model inference.                                                                                                                                                                                                                                                                            |
 
 ### Distributed
@@ -1334,25 +1329,24 @@ Image by image (ports, users, health checks, sizes): [Container images](https://
 | Service                                                  | Purpose                                                                                                                                                                                                                                                                                                                                                                                    |
 | -------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `frontend`                                               | The React app served by nginx.                                                                                                                                                                                                                                                                                                                                                             |
-| `backend`                                                | Django API: REST, gRPC and WebSockets. Reads and writes Postgres, ClickHouse, Redis and MinIO.                                                                                                                                                                                                                                                                                             |
+| `backend`                                                | Django API: REST, gRPC and WebSockets. Reads and writes Postgres, TrajectDB, Redis and MinIO.                                                                                                                                                                                                                                                                                              |
 | `worker`                                                 | Temporal worker polling every queue except the exact-aggregation queue and those in `TEMPORAL_EXCLUDED_QUEUES` (default: the simulation runner's). With the `all` or `workers` profile, per-queue workers (`worker-default`, `worker-tasks-s`, `-l`, `-xl`, `worker-trace-ingestion`, `worker-agent-compass`, `worker-simulation-runner`) join it.                                         |
 | `worker-exact-aggregation`                               | Single-slot worker for exact analytics, the admission boundary for expensive queries.                                                                                                                                                                                                                                                                                                      |
 | `agentcc-gateway`                                        | Go LLM proxy. Routes calls to OpenAI, Anthropic, Gemini, Bedrock, Vertex and others; retries, rate limits, logging.                                                                                                                                                                                                                                                                        |
 | `serving`                                                | Embeddings and small-model inference.                                                                                                                                                                                                                                                                                                                                                      |
 | `code-executor`                                          | Non-privileged nsjail sandbox for Python and JavaScript code evals (seccomp + AppArmor + `NET_ADMIN` init).                                                                                                                                                                                                                                                                                |
-| `fi-collector`                                           | OTLP receiver: writes spans to ClickHouse.                                                                                                                                                                                                                                                                                                                                                 |
+| `fi-collector`                                           | OTLP receiver: writes spans to TrajectDB.                                                                                                                                                                                                                                                                                                                                                  |
 | `property-catalog-kafka`, `fi-property-catalog-consumer` | The observed-attribute catalog: the collector publishes span attributes to Kafka, the consumer indexes them for filter suggestions.                                                                                                                                                                                                                                                        |
 | `postgres`                                               | Primary transactional store.                                                                                                                                                                                                                                                                                                                                                               |
-| `clickhouse`                                             | Analytics store for traces, spans, dashboards and evaluation queries.                                                                                                                                                                                                                                                                                                                      |
+| `trajectdb`                                              | Store of traces, spans, scores, metrics and vectors.                                                                                                                                                                                                                                                                                                                                       |
 | `redis`                                                  | Cache, rate limits, locks and live updates (the channel layer). Also the invalidation bus between the backend and fi-collector: the backend (`REDIS_URL`) and fi-collector (`FI_AUTH_REDIS_ADDR`) must point at the **same** Redis. A mismatch is a silent failure: key revocation and project-delete cache invalidation stop working, and the collector's auth cache only expires by TTL. **Required for gateway budgets and admission caps:** without Redis (or while Redis is unreachable), gateway blocking budgets and run budgets fail closed with HTTP `503` (`budget_state_unavailable`), daily admission cap activation is refused with HTTP `409` (`admission_cap_ledger_unavailable`, reporting `admission_cap_ledger: "absent"` or `"unavailable"` on `/readyz`), and starting the gateway with `redis.require_durable: true` / `--require-durable-state-store` refuses boot if Redis is missing or lacks `maxmemory-policy noeviction` and AOF persistence. |
 | `minio`                                                  | S3-compatible object storage (uploaded files, eval artifacts). The backend reaches it at `S3_ENDPOINT_URL` (a Docker host name); links returned to the browser use `MINIO_URL` (default `http://localhost:9005`). See [Opening the UI from another machine](#opening-the-ui-from-another-machine).                                                                                         |
 | `temporal`                                               | Durable workflow server. Shares the main Postgres.                                                                                                                                                                                                                                                                                                                                         |
-| `peerdb-*` (7 containers)                                | Postgres → ClickHouse change data capture.                                                                                                                                                                                                                                                                                                                                                 |
+| `trajectdb-pg-mirror`                                    | Postgres → TrajectDB change data capture.                                                                                                                                                                                                                                                                                                                                                  |
 
-The one-shot jobs (`postgres-schema-bootstrap`, `clickhouse-native-bootstrap`,
-`clickhouse-cdc-bootstrap`, `metrics-schema-bootstrap`, `peerdb-temporal-init`,
-`peerdb-init`, `post-rollout-reconcile` and four for the catalog) set up the
-schema, the mirrors and the catalog, then exit. `metrics-schema-bootstrap`
+The one-shot jobs (`postgres-schema-bootstrap`, `trajectdb-bootstrap`,
+`metrics-schema-bootstrap`, `post-rollout-reconcile` and three for the catalog)
+set up the schema and the catalog, then exit. `metrics-schema-bootstrap`
 changes nothing unless `METRICS_ENABLED=1` is set in `.env`.
 
 `post-rollout-reconcile` runs after the backend, the workers and fi-collector
@@ -1668,9 +1662,8 @@ docker compose up -d
 ```
 
 Anyone who can add a provider can then point the gateway and the API at any
-address on those networks, the databases included (ClickHouse's `default` user
-has no password while `CH_PASSWORD` is empty, as on installs made before the
-installer generated one), so allow it only where all of them are trusted.
+address on those networks, the databases included, so allow it only where all of
+them are trusted.
 Loopback, link-local and cloud metadata addresses stay refused. A gateway or
 API from before this setting ignores it and refuses every private URL. On
 Helm, set `agentccGateway.allowPrivateProviderURLs=true`.
@@ -1924,8 +1917,8 @@ keep upgrading it with `./bin/update`. See
 [`deploy/update/README.md`](deploy/update/README.md) for the backup hook,
 production installs (a two-step update around the release's initialization
 jobs), rollback and exit codes. A rollback puts back the previous versions,
-not the previous data: to go back to a release before v1.60, see
-[Upgrading to this release](#upgrading-to-this-release).
+not the previous data: to go back to a release that stored traces in ClickHouse,
+see [Upgrading to this release](#upgrading-to-this-release).
 
 **Standalone: moving uploads to the new object store (upgrading from a release
 that bundled MinIO).** Standalone keeps uploaded files in VersityGW, under
@@ -1978,8 +1971,8 @@ deploy/standalone/migrate-object-store --to-image futureagi/standalone:vX.Y.Z
 ```
 
 The script stops the `app` container. After the migration the app stays stopped
-until you start the new release with the last command above; Postgres and
-ClickHouse keep running. It runs the MinIO that wrote your files with the keys it was created
+until you start the new release with the last command above; the databases
+keep running. It runs the MinIO that wrote your files with the keys it was created
 with, and lists every object, then runs this release's VersityGW next to it,
 copies every object with its content type and metadata, reads each copy back
 to check its size and sha256, lists the old store again to check that nothing
@@ -2088,9 +2081,9 @@ deploy/standalone/migrate-object-store --remove-legacy
 > `docker-compose.yml`, the installer stops and says how to fix it. If you upgrade
 > with plain `docker compose` instead, add that line to `.env` **before** running
 > `docker compose up -d`. Without it Compose reads the new default file under
-> the same project name: it recreates your `postgres` and `clickhouse`
+> the same project name: it recreates your `postgres` and `trajectdb`
 > containers with Standalone's small-host settings (fewer Postgres
-> connections, smaller ClickHouse pools) while the old backend and workers
+> connections, for one) while the old backend and workers
 > keep running against them, and adds an `app` container that fails on the
 > ports they hold. Your data stays in its volumes. To recover, add the line,
 > remove the stray container with `docker compose -f docker-compose.yml rm -sf app`,
@@ -2289,8 +2282,8 @@ gateway starts; after that, while the API is still not up, such a key gets
 `401` instead. Clients that retry on `503` ride out a
 restart; only while the container itself is stopped do connections fail. To
 roll back, set the bumped variable(s) to the previous tag and re-run the same
-two commands (once this release has run, a tag before v1.60 also needs a
-restore from backup: see [Upgrading to this release](#upgrading-to-this-release)).
+two commands (a release that stored traces in ClickHouse needs its own compose
+files too: see [Upgrading to this release](#upgrading-to-this-release)).
 To pin an exact image digest, use a `docker-compose.override.yml`,
 never `FUTURE_AGI_VERSION`; see [Verifying an image](https://docs.futureagi.com/docs/self-hosting/images#verifying-an-image).
 
@@ -2342,92 +2335,35 @@ absent so Python code evaluations fail. Check out this release's compose files
 and update manually (`git pull && ./bin/install`, or `git checkout vX.Y.Z`
 before `./bin/update`).
 
-This release adds the trajectory item store to the ClickHouse schema and keeps
-it off. If you change no setting, the upgrade does the following:
+From this release, traces, spans, scores and metrics are stored in TrajectDB
+instead of ClickHouse, in every setup. For an install that already holds traces:
 
-- **Schema.** The native ClickHouse bootstrap adds an empty `trajectory_items`
-  table and six columns to `spans` (`input_item_hashes`, `output_item_hashes`,
-  `tool_def_hashes`, `item_scope_id`, `payload_encoding`, `payload_envelope`).
-  Every column has a constant default, so this changes metadata only: no part
-  of `spans` is rewritten, no mutation is queued, and it takes about a second
-  at any table size. Existing spans read as before.
-- **Who applies it.** Standalone, Distributed (Compose) and Helm (in the
-  pre-upgrade bootstrap Job) apply it automatically when this release starts.
-  The production Compose overlay only inspects: its
-  `clickhouse-native-bootstrap` job reports `native:040_trajectory_store` as
-  pending and boot waits until you apply it once by hand with
-  `--phase native --apply`. Its `clickhouse-cdc-bootstrap` job also only
-  inspects, and this release adds two CDC upgrades (new `model_hub_dataset`
-  and `model_hub_score` columns, `cdc_006` and `cdc_007`), so after the native
-  apply also run `clickhouse-cdc-bootstrap --phase cdc --apply
---wait-for-mirrors --timeout 900` once; until then that job reports
-  `"derived_upgrade_required": true` and boot waits. See "Upgrading an
-  existing install: the trajectory store columns" in
-  [`deploy/README.md`](deploy/README.md#upgrading-an-existing-install-the-trajectory-store-columns).
-- **Your own ClickHouse.** With an external ClickHouse, the bootstrap
-  connects as the application's ClickHouse user (`CH_USERNAME`). That user
-  keeps the read and write access it already has on the database: the
-  application uses it, and the bootstrap's other steps, such as change data
-  capture, create, read and write their own tables with it. The native
-  schema step also needs the privileges below. It reads the storage policy,
-  the database's table and column metadata and `spans`, then creates the new
-  tables and adds the six columns to `spans`.
-
-  ```sql
-  GRANT SELECT ON system.storage_policies TO <user>;
-  GRANT SHOW COLUMNS ON <database>.* TO <user>;
-  GRANT SELECT ON <database>.spans TO <user>;
-  GRANT CREATE TABLE ON <database>.* TO <user>;
-  GRANT ALTER ADD COLUMN ON <database>.spans TO <user>;
-  -- With CH_PASSWORD set, the trace, end-user and session dictionaries
-  -- read their source tables as this user:
-  GRANT SELECT ON <database>.traces TO <user>;
-  GRANT SELECT ON <database>.end_users TO <user>;
-  GRANT SELECT ON <database>.trace_sessions TO <user>;
-  ```
-
-  `system.tables`, `system.columns` and `system.settings` need no grant:
-  every ClickHouse user can read them, and `SHOW COLUMNS` (which includes
-  `SHOW TABLES`) decides which of this database's tables and columns they
-  list.
-
-  With `CH_PASSWORD` set, each dictionary keeps the user and password it was
-  created with. When `CH_USERNAME` or `CH_PASSWORD` differs from those (a
-  new user, a changed password, or a password set for the first time), the
-  bootstrap re-creates the dictionaries with `CREATE OR REPLACE DICTIONARY`.
-  ClickHouse builds each one under a temporary name, swaps it in and drops
-  the old one, so for that run the user also needs:
-
-  ```sql
-  GRANT CREATE DICTIONARY, DROP DICTIONARY, DROP TABLE, SELECT, INSERT ON <database>.* TO <user>;
-  ```
-
-  Keeping the same user and password through the upgrade avoids this. When
-  the native schema step cannot read or change what it needs, the bootstrap
-  stops with an error and the new release does not start.
-
-- **Nothing uses the store.** Readers stay off while
-  `FI_TRAJECTORY_STORE_READ_ENABLED` is unset; leave it unset (on Helm, leave
-  `backend.trajectoryStore.readMode` empty, its default; remove a
-  `readMode: auto` your values file copied from an earlier chart). No span
-  points into
-  `trajectory_items`, and nothing reads or writes its rows.
-- **Deduplication cannot be turned on.** The collector refuses to start when
-  `FI_TRAJECTORY_DEDUP_MODE` is anything other than `off`, when
-  `FI_TRAJECTORY_DEDUP_PROJECTS` (or the collector config's canary project
-  list) names a project, or when `FI_COMPACT_SPAN_ATTRS` or
-  `FI_BILL_DEDUPED_BYTES` is set to a true value (`true`, `1`, `yes` or
-  `on`); a false value is accepted for both. Leave them unset.
-- **Rolling back.** v1.60 and later releases accept `spans` with all six
-  columns and ignore `trajectory_items`, so you can roll back to them as
-  usual. Releases before v1.60 do not support the new columns (their schema
-  check refuses them): going back to one of them needs the backup taken
-  before the upgrade restored (see [Backups](#backups)); changing the version
-  keys, `./bin/update rollback` or `helm rollback` alone is not enough. Every
-  earlier release refuses
-  a partial set of the six columns, so if the upgrade was interrupted, let
-  this release's bootstrap finish (on the production overlay, run the same
-  `--apply` again until nothing is pending) before you roll back.
+- **Old traces do not show until you move them.** The upgrade starts with an
+  empty TrajectDB and copies nothing out of ClickHouse. Relational data
+  (datasets, evals, prompts, annotations, simulations) stays in Postgres and
+  reaches TrajectDB by itself. Move the old traces with the
+  [migration guide](docs/MIGRATION_TRAJECTDB.md).
+- **The old data stays where it is.** The ClickHouse volume
+  (`<project>_clickhouse-data`) is neither read nor deleted, and
+  `./bin/install` says so. Keep it until the migration is done and checked.
+- **It is not an automatic update.** `./bin/update` and automatic updates refuse
+  this step for an install that keeps its traces in ClickHouse
+  (`trajectdb_crossing`). Upgrade by hand (`git pull && ./bin/install`).
+- **PeerDB is gone (Distributed).** `trajectdb-pg-mirror` replaces it. It needs
+  Postgres with `wal_level=logical`, which the bundled Postgres sets, and a user
+  that may create replication slots and publications. Once PeerDB is stopped for
+  good, drop the replication slots it left in Postgres: a slot nobody reads keeps
+  WAL on disk without limit. The statements are in
+  [deploy/README.md](deploy/README.md#upgrading-an-existing-install-moving-to-trajectdb).
+- **Settings.** `CH_*`, `PEERDB_*` and `SQL_WORKBENCH_CH_*` in `.env` do nothing
+  any more. The collector refuses to start while `FI_TRAJECTORY_DEDUP_MODE`,
+  `FI_TRAJECTORY_DEDUP_PROJECTS`, `FI_COMPACT_SPAN_ATTRS` or
+  `FI_BILL_DEDUPED_BYTES` turns on the item store of earlier releases: unset them.
+- **Rolling back.** An earlier release needs its own compose files (`git checkout
+  vX.Y.Z`), because this release's no longer start ClickHouse, and the ClickHouse
+  volume you kept. It shows the traces from before the upgrade only: those sent
+  since are in TrajectDB. The migration guide can copy them back
+  ([Rollback](docs/MIGRATION_TRAJECTDB.md#rollback)).
 
 ### Automatic updates (opt-in)
 
@@ -2473,7 +2409,7 @@ After you opt in, an owned cron entry or systemd timer runs
 a newer signed release using the stable channel and minor-jump limit by default;
 `bin/update setup` can choose a different channel or version policy. When a
 release qualifies, during the configured maintenance window (02:00-06:00 UTC by
-default) it stops Future AGI, takes a cold backup of the Postgres, ClickHouse and
+default) it stops Future AGI, takes a cold backup of the Postgres, TrajectDB, mirror and
 app data volumes into a private directory, and starts the new version, which runs
 its own migrations. It keeps the new version only if its health checks pass and
 it stays stable. The app answers with 503 while B boots, but may serve during the
@@ -2553,9 +2489,10 @@ Named Docker volumes hold all state. The prefix is the Compose project name
 ```bash
 docker volume ls | grep futureagi
 # futureagi_postgres-data
-# futureagi_clickhouse-data
+# futureagi_trajectdb-data
+# futureagi_trajectdb-pg-mirror-data   (how far the mirror has read Postgres)
 # futureagi_app-data        (Standalone: object storage, Temporal, collector spool)
-# futureagi_minio-data      (Distributed; also redis-data, peerdb-*, property-catalog-kafka-data, ...)
+# futureagi_minio-data      (Distributed; also redis-data, property-catalog-kafka-data, ...)
 ```
 
 To back up Postgres:
@@ -2574,136 +2511,26 @@ docker compose exec -T postgres \
   < backup-2026-04-22.dump
 ```
 
-For ClickHouse, prefer `BACKUP TABLE ... TO S3(...)` rather than file-level
-copies. See ClickHouse's
-[Backup and Restore docs](https://clickhouse.com/docs/en/operations/backup).
+To back up TrajectDB while it runs, take a snapshot, check it and copy it off its
+volume. The mirror's container has the command and the key:
+
+```bash
+name=tdb-$(date +%F)
+docker compose exec -T trajectdb-pg-mirror trajectdb backup --url http://trajectdb:4318 --out "$name"
+docker compose exec -T trajectdb trajectdb verify-backup --backup "/data/backups/$name"
+docker compose cp "trajectdb:/data/backups/$name" ./
+```
+
+`trajectdb restore --backup <snapshot> --data-dir <empty directory>` turns a
+snapshot back into a data directory. Restore the `trajectdb-pg-mirror-data` volume
+of the same moment with it, and expect traces deleted after the snapshot to be
+back: [deploy/README.md](deploy/README.md#trajectdb) says why, and what to do
+without that volume. Take the Postgres dump and the snapshot close together:
+traces refer to projects and organizations that are only in Postgres.
 
 Distributed's MinIO can be mirrored to any S3 endpoint with `mc mirror`. In
 Standalone the stored files live in the `app-data` volume; back that volume up
 alongside Postgres.
-
-### Trajectory item store: backup, restore and retention
-
-In this release the store is never in use: the `trajectory_items` table is
-empty, no span points into it, and the collector refuses to start with
-`FI_TRAJECTORY_DEDUP_MODE` other than `off` (see
-[Upgrading to this release](#upgrading-to-this-release)). Back the table up
-with the rest of ClickHouse as usual. The procedure below applies from the
-release that lets you turn deduplication on.
-
-When the trajectory item store is in use (ClickHouse schema `040` applied and
-the collector's `FI_TRAJECTORY_DEDUP_MODE` not `off`), a span may hold
-pointers into the `trajectory_items` table instead of its full input and
-output. The two tables must be backed up and restored together, and the
-seen store's Redis "seen" sets must be cleared after a restore.
-
-Back up and restore:
-
-1. Stop the collectors.
-2. Back up `spans` first, then `trajectory_items`
-   (`BACKUP TABLE spans ...`, then `BACKUP TABLE trajectory_items ...`), so
-   the items backup holds everything the spans backup points at.
-3. Restore both tables.
-4. Run `trajectory_seen_reset` as a one-off operator process, like the
-   harness backfill above:
-   `docker compose exec -e SERVICE_TYPE=bootstrap -e STARTUP_DB_MUTATION_MODE=operator -e NO_STARTUP_DB_MUTATIONS=false backend python manage.py trajectory_seen_reset`
-   (on Helm: `kubectl -n futureagi exec deploy/futureagi-backend -c backend -- env SERVICE_TYPE=bootstrap STARTUP_DB_MUTATION_MODE=operator NO_STARTUP_DB_MUTATIONS=false python manage.py trajectory_seen_reset`).
-   It sets a new `traj:epoch` and removes every `traj:seen:*` key, so no
-   collector reuses an item the restore removed. It acts on the seen store's
-   own Redis when `FI_TRAJECTORY_SEEN_REDIS_URL` names one, else on the
-   collectors' Redis, and prints that Redis (host, port and database, never a
-   password), whether it was verified as the collectors' seen store, and how
-   many seen-set keys it removed. With the collectors stopped it compares
-   with the last store they named. It changes nothing, exits non-zero and
-   says what to check when `FI_TRAJECTORY_SEEN_REDIS_URL` is not a usable
-   URL, or when the check answers no: a Redis cannot be read, a running
-   collector could not read its own store id, running collectors name
-   different stores, the Redis holds no store id although a collector has
-   named one, the collectors named another Redis, or a separate store
-   (`FI_TRAJECTORY_SEEN_REDIS_URL` set) was never named by any collector. The
-   [CH25 migration guide](futureagi/docs/CH25_MIGRATION.md) lists these with
-   their codes. Seen sets are a cache: the reset removes no stored item, and
-   collectors write each active item once more.
-5. Start the collectors.
-6. Run `python manage.py trajectory_audit --since <backup time>` and expect
-   `"violations": 0`.
-7. Re-apply span soft deletes made after the backup time.
-
-Standalone needs no step 4 on its own: its Redis keeps nothing on disk and the
-updater restores only with the app container stopped, so the collector starts
-with an empty seen store. Distributed runs Redis with `appendonly yes` and
-needs the reset.
-
-Retention. Trajectory items are never deleted. Deleting a trace, session or
-project soft-deletes its spans: the rows stay in `spans` with
-`is_deleted = 1` and can be restored, so the items they point at stay in
-`trajectory_items` too. Readers reach items only through spans that are not
-deleted. No scheduled job or management command removes or rewrites rows of
-`trajectory_items`, so its storage grows with the content collectors store.
-
-Reference audit. `python manage.py trajectory_audit [--since <ISO time>]` is
-report-only: it sends SELECT statements only, opens no Redis connection and
-changes no data. It samples recent spans that use item pointers (the last two
-days by default) and prints counts of referenced items that are missing
-(dangling pointers) or whose newest copy is older than the collector's
-72-hour reuse bound allows. It exits non-zero when it finds either. On
-replicated ClickHouse it reads every replica, through `FI_TRAJECTORY_CH_CLUSTER`
-or the one single-shard cluster whose hosts match the replicas, and it refuses
-on a topology it cannot read that way.
-
-Project audit. `python manage.py trajectory_audit --project <project uuid>
-[--max-spans N]` audits the full history of one project instead of a sample.
-It reads every day of `start_time` that holds a span of the project, newest
-first, with the same missing and over-age checks, and counts the project's
-span, item and trace rows on every replica (every stored row version counts).
-Every statement is a SELECT that filters on the project and runs with
-`readonly = 2` and `log_queries = 0` under statement time, memory and read
-limits, and the whole run stops after one hour. It never reads Postgres, so it
-also works for a project whose Postgres row is gone; it opens no Redis
-connection and writes no file. `--max-spans N` (default 20,000,000) is the
-number of span rows it reads before it stops as `partial`. `--since` cannot be
-combined with `--project`. The audit only reads: there is no deletion mode, no
-`--execute` option, and nothing in the command removes, rewrites or masks a
-row. A production run reads one customer's project, so treat it as a gated
-read: get the approval your process requires for reading customer data before
-you start it.
-
-It prints one JSON line of counts. The project id, scope ids, item hashes and
-ClickHouse error text never appear in the output, and the ClickHouse driver's
-loggers stay at WARNING while it runs. The keys:
-
-- `mode` (`project`), `status`, `complete` (`true` when every day was read)
-  and `elapsed_s`, plus `reason` when the status is `refused` or `error`.
-- `replicas`, `windows_total` and `windows_read` (days of `start_time`).
-- `span_rows_max_replica`, `span_rows_min_replica`,
-  `items_v1_rows_max_replica` and `deleted_rows_max_replica`: the project's
-  span rows per replica.
-- `reference_keys`, `missing`, `stale` and `violations` (`missing` plus
-  `stale`).
-- `missing_unsettled`: referenced items not found whose every reference that
-  day comes from a span created less than 15 minutes before the run started.
-  Their items may still be replicating, as readers also assume, so they are
-  not violations. Run the audit again later to check them.
-- `item_rows_max_replica`, `item_keys` and `trace_rows_max_replica` (`null`
-  when there is no `traces` table).
-
-An `absent` result prints only `mode` and `status`, and a `refused` result
-adds `reason`.
-
-Exit codes: 0 for `ok` (every day read and no violation, whatever
-`missing_unsettled` is) or `absent` (the item store is not installed); 1 for
-`violations` (also when the run stopped early: see `complete`); 2 for
-`refused` (a topology it cannot read, or invalid arguments such as a value
-that is not a UUID); 3 for `partial` (`--max-spans`, the per-day key limit or
-the one-hour budget was reached first, with no violation found); 4 for `error`
-(a ClickHouse error or limit, given only as a reason code).
-
-Replaying collector dead-letter spans. If the collector could not insert a
-span batch it writes it to its dead-letter file; the items those spans point
-at were stored already and are never deleted, so the file can be replayed
-into `spans` at any time. After the replay, run
-`python manage.py trajectory_audit --since <failure time>` and expect
-`"violations": 0`.
 
 ---
 
@@ -2726,7 +2553,7 @@ Distributed install at any size, it only warns.
 
 ### The UI shows "Future AGI is starting" for a long time
 
-Standalone's first boot sets up Postgres, ClickHouse and Temporal, which takes
+Standalone's first boot sets up Postgres, TrajectDB and Temporal, which takes
 a few minutes; the page shows the current phase and switches to the app by
 itself. If it stays on one phase, or the phase keeps starting over,
 `docker compose logs -f app` says why: a failed bootstrap step prints its
@@ -2743,9 +2570,8 @@ raise that value in `.env` and run `./bin/install` again, or follow
 `docker compose logs -f app`.
 
 After it is up, Standalone keeps its Temporal server (SQLite, inside `app`)
-busy with 32 schedules. Six of them fire every 10 seconds: dataset and
-experiment evals, optimization runs, inline and span evals, and the Postgres
-to ClickHouse sync. A host short of CPU makes those pickups, and the UI, slow;
+busy with some 30 schedules. Five of them fire every 10 seconds: dataset and
+experiment evals, optimization runs, and inline and span evals. A host short of CPU makes those pickups, and the UI, slow;
 give Docker at least the 2 CPUs the [prerequisites](#prerequisites) ask for.
 The API and the Temporal worker also share one process. On 6 CPUs, three
 people clicking through heavy views at once (the e2e suite with three
@@ -2944,15 +2770,17 @@ If it starts and the backend still cannot reach it, check `PG_PASSWORD` in
 
 ### Pre-flight says **Tracing data warehouse** failed
 
-ClickHouse is not answering, so traces, spans and dashboards will not load.
+TrajectDB is not answering, so traces, spans and dashboards will not load.
 The rest of the app keeps working.
 
 ```bash
-docker compose up -d clickhouse
+docker compose up -d trajectdb
+docker compose logs trajectdb
 ```
 
-First boot applies the schema and can take a minute; `docker compose logs
-clickhouse` shows it.
+If it runs, check `TRAJECTDB_URL` and `TRAJECTDB_API_KEY` in `.env`: the app and
+the server must hold the same key. For your own monitoring,
+`GET /api/health/trajectdb/` on the API answers 503 while queries do not run.
 
 ### Pre-flight says **Cache and session store** failed
 
@@ -3010,7 +2838,7 @@ If it starts and then restarts in a loop, that is usually Postgres. See
 ### Pre-flight says **Trace ingestion** failed
 
 The trace collector is not answering, so spans sent by the SDK will not
-arrive. Traces already in ClickHouse still show. In Standalone it runs inside
+arrive. Traces already in TrajectDB still show. In Standalone it runs inside
 the `app` container (`docker compose restart app`). In Distributed:
 
 ```bash
@@ -3152,10 +2980,7 @@ the `app` container (Standalone). Without `--apply` it only previews, writing
 nothing. Preview one day first:
 
 ```bash
-docker compose exec app sh -c 'FI_PG_DSN="$FI_PG_READ" \
-  FI_OBSERVED_BACKFILL_CH_URL="$FI_CH_URL" FI_OBSERVED_BACKFILL_CH_DATABASE="$FI_CH_DATABASE" \
-  FI_OBSERVED_BACKFILL_CH_USERNAME="$CH_USERNAME" FI_OBSERVED_BACKFILL_CH_PASSWORD="$CH_PASSWORD" \
-  exec fi-observed-catalog-backfill "$@"' backfill \
+docker compose exec app sh -c 'FI_PG_DSN="$FI_PG_READ" exec fi-observed-catalog-backfill "$@"' backfill \
   --project <project UUID> --since 2026-09-01T00:00:00Z --until 2026-09-02T00:00:00Z
 ```
 
@@ -3169,10 +2994,7 @@ checkpoint, which records its progress. This range has 6552 hours, so
 `--max-pages 7000` leaves 448 pages for busy hours:
 
 ```bash
-docker compose exec app sh -c 'FI_PG_DSN="$FI_PG_READ" \
-  FI_OBSERVED_BACKFILL_CH_URL="$FI_CH_URL" FI_OBSERVED_BACKFILL_CH_DATABASE="$FI_CH_DATABASE" \
-  FI_OBSERVED_BACKFILL_CH_USERNAME="$CH_USERNAME" FI_OBSERVED_BACKFILL_CH_PASSWORD="$CH_PASSWORD" \
-  exec fi-observed-catalog-backfill "$@"' backfill \
+docker compose exec app sh -c 'FI_PG_DSN="$FI_PG_READ" exec fi-observed-catalog-backfill "$@"' backfill \
   --project <project UUID> --since 2026-01-01T00:00:00Z --until 2026-10-01T00:00:00Z \
   --apply --checkpoint /data/collector/backfill-<project UUID>.json --max-pages 7000
 ```

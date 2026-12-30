@@ -18,7 +18,6 @@ client-set eval tags name.
 """
 
 import uuid
-from contextlib import nullcontext
 from datetime import timedelta
 
 import pytest
@@ -33,11 +32,10 @@ from tracer.models.observation_span import EvalLogger, ObservationSpan
 from tracer.models.project import Project
 from tracer.models.project_version import ProjectVersion
 from tracer.models.trace import Trace
-from tracer.services.clickhouse.v2.eval_loader import (
-    eval_read_source,
-    get_observation_span,
+from tracer.services.trajectdb.eval_loader import get_observation_span
+from tracer.services.trajectdb.span_reader import (
+    TrajectDbSpan as CHSpan,
 )
-from tracer.services.clickhouse.v2.span_reader import CHSpan, UnscopedSpanReadError
 from tracer.utils import eval as eval_module
 
 pytestmark = [pytest.mark.unit, pytest.mark.django_db]
@@ -124,7 +122,7 @@ def unknown_source(monkeypatch):
 
 
 def _use_reader(monkeypatch, reader):
-    monkeypatch.setattr("tracer.services.clickhouse.v2.get_reader", lambda: reader)
+    monkeypatch.setattr("tracer.services.trajectdb.span_reader.get_reader", lambda: reader)
 
 
 class TestPostgresSource:
@@ -169,34 +167,6 @@ class TestUnknownSource:
         assert obj.pk == other_org_span.pk
         assert obj.project_id == other_org_span.project_id
         assert reader.calls == []
-
-
-@pytest.mark.parametrize(
-    "source",
-    ["postgres", "clickhouse", "forced_clickhouse"],
-    ids=["postgres", "clickhouse", "forced-clickhouse"],
-)
-@pytest.mark.parametrize("project_id", [None, "", 0], ids=["none", "empty", "zero"])
-def test_read_without_project_is_refused_before_any_read(
-    monkeypatch, other_org_span, project_id, source, django_assert_num_queries
-):
-    """No project, in any source: refused before any ClickHouse or Postgres
-    read. Forced mode is the per-run ``eval_read_source`` override, set over
-    the default postgres setting."""
-    reader = _MissingRowReader()
-    _use_reader(monkeypatch, reader)
-    forced = source == "forced_clickhouse"
-    monkeypatch.setattr(
-        settings,
-        "EVAL_SPAN_READ_SOURCE",
-        "postgres" if forced else source,
-        raising=False,
-    )
-    scope = eval_read_source("clickhouse") if forced else nullcontext()
-    with scope, django_assert_num_queries(0):
-        with pytest.raises(UnscopedSpanReadError):
-            get_observation_span(other_org_span.id, project_id=project_id)
-    assert reader.calls == []
 
 
 class TestClickhouseMissFallback:

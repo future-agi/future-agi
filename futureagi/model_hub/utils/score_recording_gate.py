@@ -2,10 +2,10 @@
 
 Applies the same recording visibility rules as ``SourceRecordingGate`` to
 score values, score notes, score value history, and span notes without reading
-full span rows from ClickHouse:
+full span rows:
 
 - ``observation_span`` and ``trace`` targets resolve their ``(project_id,
-  trace_id)`` via denormalized score/queue-item columns and lean ClickHouse
+  trace_id)`` via denormalized score/queue-item columns and lean TrajectDB
   scope projections (``scope_by_ids`` / ``root_ids_by_trace_ids``), then decide
   visibility in batch via ``read_trace_evidence(..., missing="strict")``,
   Postgres trace-row metadata, and ``TracePageRecordingGate``.
@@ -15,7 +15,7 @@ full span rows from ClickHouse:
   ``trace_session``) pass through unchanged.
 
 Every unresolved source, aged-out/missing trace, missing/cross-org call, or
-unavailable ClickHouse/Postgres lookup fails closed (omits URLs and quoted
+unavailable TrajectDB/Postgres lookup fails closed (omits URLs and quoted
 recordings) without breaking the analytics or score read response.
 """
 
@@ -36,16 +36,14 @@ from simulate.utils import recording_visibility
 from tracer.models.project import Project
 from tracer.models.trace import Trace
 from tracer.services import simulation_recordings
-from tracer.services.clickhouse import v2 as ch_v2
-from tracer.services.clickhouse.read_budget import ReadDeadline, ReadDeadlineExceeded
-from tracer.services.clickhouse.v2.query_builders.trace_detail import (
-    _without_quoted_recordings,
-)
+from tracer.services.read_deadlines import ReadDeadline, ReadDeadlineExceeded
 from tracer.services.simulation_recordings import (
     RecordingLookupUnavailable,
     TraceEvidenceUnavailable,
     TraceKey,
 )
+from tracer.services.trajectdb import span_reader
+from tracer.services.trajectdb.trace_detail_reads import without_quoted_recordings
 
 logger = structlog.get_logger(__name__)
 
@@ -93,7 +91,7 @@ def _scrub_value(value: Any, extra_urls: frozenset[str]) -> Any:
         return value
     urls = frozenset(extra_urls | recording_visibility.recording_urls_in(value))
     cleaned = recording_visibility.without_urls(value)
-    return _without_quoted_recordings(cleaned, urls)
+    return without_quoted_recordings(cleaned, urls)
 
 
 class ScoreRecordingGate:
@@ -292,11 +290,11 @@ class ScoreRecordingGate:
             found: dict[str, Any] = {}
             if scope_pids:
                 try:
-                    with ch_v2.get_reader() as reader:
+                    with span_reader.get_reader() as reader:
                         found = dict(
                             reader.scope_by_ids(unique_unscoped, project_ids=scope_pids)
                         )
-                except Exception as exc:  # noqa: BLE001 - fail closed on ClickHouse errors
+                except Exception as exc:  # noqa: BLE001 - fail closed on read errors
                     logger.warning(
                         "score_recording_span_scope_unavailable",
                         error_type=type(exc).__name__,
@@ -314,11 +312,11 @@ class ScoreRecordingGate:
             unique_ids = list(dict.fromkeys(span_ids))
             found_scoped: dict[str, Any] = {}
             try:
-                with ch_v2.get_reader() as reader:
+                with span_reader.get_reader() as reader:
                     found_scoped = dict(
                         reader.scope_by_ids(unique_ids, project_ids=[project_id])
                     )
-            except Exception as exc:  # noqa: BLE001 - fail closed on ClickHouse errors
+            except Exception as exc:  # noqa: BLE001 - fail closed on read errors
                 logger.warning(
                     "score_recording_span_scope_unavailable",
                     error_type=type(exc).__name__,
@@ -346,11 +344,11 @@ class ScoreRecordingGate:
         # Never pass an empty list to root_ids_by_trace_ids (empty skips scoping).
         if scope_pids:
             try:
-                with ch_v2.get_reader() as reader:
+                with span_reader.get_reader() as reader:
                     found = dict(
                         reader.root_ids_by_trace_ids(missing, project_ids=scope_pids)
                     )
-            except Exception as exc:  # noqa: BLE001 - fail closed on ClickHouse errors
+            except Exception as exc:  # noqa: BLE001 - fail closed on read errors
                 logger.warning(
                     "score_recording_trace_scope_unavailable",
                     error_type=type(exc).__name__,

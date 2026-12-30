@@ -10,6 +10,12 @@ class RowSource(Protocol):
 class Loader(Protocol):
     def load_json_each_row(self, table: str, payload: bytes) -> Any: ...
 
+# A key of the old Nested metadata became a column of its own: the tenant of a
+# vector (organization_id) was only kept there. These never do: they decide whose
+# row it is and whether it counts, and stay in metadata_json.
+_OWN_COLUMNS = frozenset({"project_id", "org_id", "ingested_at_ns", "is_deleted", "_version", "_peerdb_version", "_peerdb_is_deleted"})
+def _set_column(row: dict[str, Any], key: Any, value: Any) -> None:
+    if key is not None and str(key).lower() not in _OWN_COLUMNS: row.setdefault(str(key), value)
 def _nested_to_metadata(row: dict[str, Any]) -> dict[str, Any]:
     """Flatten CH Nested(key,value) while retaining a lossless JSON metadata copy."""
     for key in ("metadata", "attributes", "metadata_nested"):
@@ -17,13 +23,13 @@ def _nested_to_metadata(row: dict[str, Any]) -> dict[str, Any]:
         if isinstance(value, dict) and {"key", "value"} <= set(value):
             keys, values = value["key"], value["value"]
             for k, v in zip(keys if isinstance(keys, list) else [keys], values if isinstance(values, list) else [values]):
-                if k is not None: row.setdefault(str(k), v)
+                _set_column(row, k, v)
             row["metadata_json"] = json.dumps({str(k): v for k, v in zip(keys, values)}, sort_keys=True, separators=(",", ":"))
             row.pop(key, None)
             return row
         if isinstance(value, list) and value and all(isinstance(x, dict) for x in value):
             metadata = {str(x.get("key")): x.get("value") for x in value if x.get("key") is not None}
-            for k, v in metadata.items(): row.setdefault(k, v)
+            for k, v in metadata.items(): _set_column(row, k, v)
             row["metadata_json"] = json.dumps(metadata, sort_keys=True, separators=(",", ":"))
             row.pop(key, None)
             return row

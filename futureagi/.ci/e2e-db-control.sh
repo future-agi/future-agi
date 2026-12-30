@@ -72,7 +72,7 @@ report() {
   done
   echo "--- compose ps"
   timeout 30 bin/e2e compose ps -a 2>&1 | redact
-  for s in $(timeout 30 bin/e2e compose ps -a --services 2>/dev/null | grep -E '^(postgres|clickhouse|backend|app)$'); do
+  for s in $(timeout 30 bin/e2e compose ps -a --services 2>/dev/null | grep -E '^(postgres|trajectdb|backend|app)$'); do
     echo "--- compose logs $s (last 100 lines)"
     timeout 30 bin/e2e compose logs --no-color --tail 100 "$s" 2>&1 | redact
   done
@@ -208,10 +208,10 @@ if [[ $FOUND == true ]]; then
 fi
 
 # quiesce_stack: stop services the scratch migrate never touches (API, workers,
-# PeerDB CDC, Kafka, mocks, gateway, UI) after the test suite ends so Postgres
-# and Django get full runner CPU/memory during the fresh migrate. Containers
-# stay stopped (never removed), so post-step log capture still works. Only the
-# four infra services migrations can reach (postgres, redis, clickhouse,
+# trajectdb-pg-mirror, Kafka, mocks, gateway, UI) after the test suite ends so
+# Postgres and Django get full runner CPU/memory during the fresh migrate.
+# Containers stay stopped (never removed), so post-step log capture still works.
+# Only the four infra services migrations can reach (postgres, redis, trajectdb,
 # temporal) — or app's supervisord + redis + temporal on standalone — remain up.
 quiesce_stack() {
   [[ ${QUIESCE_STACK:-true} == true ]] || return 0
@@ -222,7 +222,7 @@ quiesce_stack() {
     distributed | error-feed)
       while IFS= read -r svc; do
         case "$svc" in
-          "" | postgres | redis | clickhouse | temporal) ;;
+          "" | postgres | redis | trajectdb | temporal) ;;
           *) stop+=("$svc") ;;
         esac
       done <<< "$running"
@@ -232,7 +232,7 @@ quiesce_stack() {
         case "$svc" in
           "") ;;
           app) app_running=true ;;
-          postgres | clickhouse) ;;
+          postgres | trajectdb) ;;
           *) stop+=("$svc") ;;
         esac
       done <<< "$running"

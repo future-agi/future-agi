@@ -15,7 +15,7 @@ test('OBS-E2E-047: a bookmarked compare date link loads its preset date fresh, a
     steps: ['send one trace now and one yesterday at noon so a project auto-creates',
             `for ${bookmarkedPresets(spot)}, open a compare date link carrying that option with a range from ~400 days ago`,
             'open a stale Today link from another page, then go Back'],
-    backendChecks: ['both traces have all their spans in ClickHouse spans (FINAL)',
+    backendChecks: ['both traces have all their spans in TrajectDB spans',
                     'each preset link sends the compare graph request with the preset window as of now, never the bookmarked one, from the first request of the page load, and the URL compare date param is rewritten to it',
                     'a Custom link keeps its range in the URL and sends it verbatim',
                     'the rewrite replaces the history entry: Back from the rewritten link returns to the previous page, not to the bookmarked dates'],

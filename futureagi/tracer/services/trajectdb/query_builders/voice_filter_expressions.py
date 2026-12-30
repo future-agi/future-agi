@@ -2,24 +2,25 @@
 
 from __future__ import annotations
 
+from tracer.services.trajectdb.params import text_literal
+
 
 def voice_conversation_root_expression(expression: str) -> str:
     return f"({expression} = 'conversation' OR lower({expression}) = 'voice')"
 
 
 def _raw_log_string(path: tuple[str, ...]) -> str:
-    key = ".".join(path).replace("'", "''")
-    return f"ifNull(JSONExtractString(s.attributes_extra, '{key}'), ifNull(s.attributes['{key}'], ''))"
+    key = text_literal(".".join(path))
+    return f"ifNull(JSONExtractString(s.attributes_extra, {key}), ifNull(s.attributes[{key}], ''))"
 
 
 def _raw_log_number(path: tuple[str, ...]) -> str:
-    key = ".".join(path).replace("'", "''")
-    return f"ifNull(JSONExtractFloat(s.attributes_extra, '{key}'), toFloat64OrNull(s.attributes['{key}']))"
+    key = text_literal(".".join(path))
+    return f"ifNull(JSONExtractFloat(s.attributes_extra, {key}), toFloat64OrNull(toString(s.attributes[{key}])))"
 
 
 def voice_provider_expression(provider: str, span_attr_str: str = "s.attributes") -> str:
-    key = provider.replace("'", "''")
-    return f"ifNull({span_attr_str}['voice.provider'], ifNull({span_attr_str}['provider'], '')) = '{key}'"
+    return f"ifNull({span_attr_str}['voice.provider'], ifNull({span_attr_str}['provider'], '')) = {text_literal(provider)}"
 
 
 def _canonical_voice_status(expression: str) -> str:

@@ -644,6 +644,8 @@ func spanToRow(
 		versionNanos = uint64(arrived.UnixNano())
 	}
 	environment, release := EnvironmentAndRelease(attrsStr, resourceAttrs)
+	// After the header promotion above, whose mark the row holds too.
+	identity.provenance = Provenance(attrsStr, attrsNum, attrsBool, overflow, resourceAttrs)
 	// Last, so that everything above reads the names as sent.
 	RenameReserved(attrsStr)
 	RenameReserved(attrsNum)
@@ -699,6 +701,11 @@ func spanToRow(
 	versionID, _ := resourceAttrs["fi.project_version_id"].(string)
 	versionID, _ = canonicalUUID(versionID)
 	row["project_version_id"] = nullableUUID(versionID)
+	if p := identity.provenance; p != nil {
+		// The row's own ids: a span without a project got a random one.
+		p.ProjectID, _ = row["project_id"].(string)
+		p.TraceID, p.SpanID = traceID, spanID
+	}
 	return row, identity, nil
 }
 
@@ -730,6 +737,9 @@ type spanIdentity struct {
 	sessionID         string // deterministic trace_session_id (canonical UUID string)
 	externalSessionID string // session.id value the id was computed from
 	sessionProjectID  string // canonical project of the session id
+
+	// What the span names of a simulation call, nil for nothing (provenance.go).
+	provenance *curatedwriter.Provenance
 }
 
 // newSpanIdentity computes a span's CURATED identity: the deterministic ids +
@@ -863,6 +873,9 @@ func (id spanIdentity) addTo(b *curatedwriter.Batch) {
 			TraceSessionID:    id.sessionID,
 			ExternalSessionID: id.externalSessionID,
 		})
+	}
+	if id.provenance != nil {
+		b.AddProvenance(*id.provenance)
 	}
 }
 

@@ -30,7 +30,7 @@ from tracer.models.topics import (
     TopicStatus,
 )
 from tracer.models.trace_error_analysis import ErrorClusterTraces, TraceErrorGroup
-from tracer.services.clickhouse.read_budget import ReadDeadlineExceeded
+from tracer.services.read_deadlines import ReadDeadlineExceeded
 from tracer.tests._topics import elsewhere, live, switch_on, topic, viewer
 from tracer.tests.test_instant_eval_insights_licensing import (
     _keep_service_state as _keep_service_state,

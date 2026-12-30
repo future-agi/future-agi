@@ -72,8 +72,7 @@ class TestLLMGatewayFirstRouting:
         mock_gateway.chat.completions.create.return_value = mock_response
         return mock_gateway
 
-    @patch("agentic_eval.core.llm.llm.log_to_clickhouse")
-    def test_gateway_success_skips_litellm(self, mock_ch):
+    def test_gateway_success_skips_litellm(self):
         mock_gateway = self._mock_gateway_response("gateway response")
         llm = self._make_llm(org_id="org-123", gateway_client=mock_gateway)
 
@@ -84,8 +83,7 @@ class TestLLMGatewayFirstRouting:
             assert result == "gateway response"
             mock_litellm.completion.assert_not_called()
 
-    @patch("agentic_eval.core.llm.llm.log_to_clickhouse")
-    def test_gateway_failure_falls_back_to_litellm(self, mock_ch):
+    def test_gateway_failure_falls_back_to_litellm(self):
         mock_gateway = MagicMock()
         mock_gateway.chat.completions.create.side_effect = Exception("gateway down")
 
@@ -105,8 +103,7 @@ class TestLLMGatewayFirstRouting:
             )
             assert result == "litellm response"
 
-    @patch("agentic_eval.core.llm.llm.log_to_clickhouse")
-    def test_gateway_sends_org_id_header(self, mock_ch):
+    def test_gateway_sends_org_id_header(self):
         mock_gateway = self._mock_gateway_response("ok")
         llm = self._make_llm(org_id="org-456", gateway_client=mock_gateway)
 
@@ -115,8 +112,7 @@ class TestLLMGatewayFirstRouting:
         call_kwargs = mock_gateway.chat.completions.create.call_args
         assert call_kwargs.kwargs.get("extra_headers", {}).get("X-Org-Id") == "org-456"
 
-    @patch("agentic_eval.core.llm.llm.log_to_clickhouse")
-    def test_gateway_forwards_response_format(self, mock_ch):
+    def test_gateway_forwards_response_format(self):
         mock_gateway = self._mock_gateway_response("ok")
         llm = self._make_llm(org_id=None, gateway_client=mock_gateway)
 
@@ -128,8 +124,7 @@ class TestLLMGatewayFirstRouting:
         call_kwargs = mock_gateway.chat.completions.create.call_args
         assert call_kwargs.kwargs.get("response_format") == {"type": "json_object"}
 
-    @patch("agentic_eval.core.llm.llm.log_to_clickhouse")
-    def test_gateway_forwards_safe_openai_metadata(self, mock_ch):
+    def test_gateway_forwards_safe_openai_metadata(self):
         mock_gateway = self._mock_gateway_response("ok")
         llm = self._make_llm(org_id="org-789", gateway_client=mock_gateway)
 
@@ -152,8 +147,7 @@ class TestLLMGatewayFirstRouting:
         assert call_kwargs.kwargs.get("stream_options") == {"include_usage": True}
         assert "unknown_internal_field" not in call_kwargs.kwargs
 
-    @patch("agentic_eval.core.llm.llm.log_to_clickhouse")
-    def test_no_gateway_when_client_is_none(self, mock_ch):
+    def test_no_gateway_when_client_is_none(self):
         mock_litellm_response = MagicMock()
         mock_litellm_response.choices = [MagicMock()]
         mock_litellm_response.choices[0].message.content = "litellm only"
@@ -170,10 +164,7 @@ class TestLLMGatewayFirstRouting:
             )
             assert result == "litellm only"
 
-    @patch("agentic_eval.core.llm.llm.log_to_clickhouse")
-    def test_futureagi_managed_model_uses_managed_ai_service(
-        self, mock_ch, monkeypatch
-    ):
+    def test_futureagi_managed_model_uses_managed_ai_service(self, monkeypatch):
         managed = types.ModuleType("ee.licensing.managed_ai")
 
         def is_managed_model(model):

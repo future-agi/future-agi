@@ -15,7 +15,7 @@
 #
 # Size budget: every image must fit its budget in
 # scripts/image_size_budget.json, and so must what a fresh standalone install
-# downloads (standalone + postgres + clickhouse, distinct layers); a PR that
+# downloads (standalone + postgres + trajectdb, distinct layers); a PR that
 # needs more changes that file, where review sees it. On top of that,
 # futureagi/standalone may grow at most STANDALONE_SIZE_BUDGET_PERCENT
 # (repository variable, default 10; 0 turns it off) over :latest; a PR that
@@ -175,10 +175,10 @@ jobs:
               - 'bin/install'
               - 'bin/lib/**'
               - '.env.example'
-              - 'futureagi/config/peerdb/**'
-              - 'futureagi/tracer/services/clickhouse/oss_cdc*.py'
-              - 'futureagi/tracer/services/clickhouse/oss_cdc_migrations/**'
-              - 'futureagi/tracer/services/clickhouse/schema.py'
+              - 'futureagi/tracer/services/trajectdb/cdc_bootstrap.py'
+              - 'futureagi/tracer/services/trajectdb/apply_schema.py'
+              - 'futureagi/tracer/services/trajectdb/schema/**'
+              - 'futureagi/tfc/management/commands/bootstrap_install.py'
               - 'futureagi/simulate/migrations/**'
               - 'futureagi/tfc/temporal/eval_tasks/registration.py'
               - 'futureagi/tfc/temporal/eval_tasks/search_attributes.py'
@@ -689,7 +689,7 @@ jobs:
           docker compose ps -a > "$out/ps.txt" 2>&1 || true
           docker compose exec -T app supervisorctl -c /etc/futureagi/supervisord.conf status \
             > "$out/supervisorctl.txt" 2>&1 || true
-          docker compose logs --no-color --tail 3000 app postgres clickhouse > "$out/compose.log" 2>&1 || true
+          docker compose logs --no-color --tail 3000 app postgres trajectdb trajectdb-pg-mirror > "$out/compose.log" 2>&1 || true
           tail -n 150 "$out/compose.log"
 
       - uses: actions/upload-artifact@v4
@@ -701,7 +701,7 @@ jobs:
           retention-days: 7
 
   distributed-install:
-    name: fresh Distributed install (PeerDB CDC)
+    name: fresh Distributed install (TrajectDB and its Postgres mirror)
     needs: changes
     if: needs.changes.outputs.distributed_cdc == 'true' && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
     runs-on: ubuntu-24.04
@@ -739,13 +739,20 @@ jobs:
             echo 'Unable to confirm all four Keyword attributes in application Temporal' >&2
             exit 1
           }
-      # The installer waits for the backend, which depends on the completed
-      # PeerDB CDC bootstrap. Standalone's outbox would test a different path.
-      - name: Check the trials column in the installed ClickHouse database
+      # Nothing the installer waits for depends on the mirror, so wait here: it
+      # is healthy once the first copy is done and changes stream.
+      - name: Wait for the Postgres mirror
         run: |
-          db=$(docker compose exec -T clickhouse printenv CLICKHOUSE_DB)
-          password=$(docker compose exec -T clickhouse printenv CLICKHOUSE_PASSWORD)
-          scripts/assert-oss-trials.sh "$db" docker compose exec -T clickhouse clickhouse-client --password "$password"
+          if ! timeout 300 bash -c 'until docker compose exec -T trajectdb-pg-mirror trajectdb healthcheck --url http://127.0.0.1:8082/readyz; do sleep 5; done'; then
+            docker compose logs --no-color --tail 100 trajectdb-pg-mirror
+            echo "::error::trajectdb-pg-mirror did not become ready"
+            exit 1
+          fi
+      - name: Check the trials column in the installed TrajectDB
+        # The key stays in the container's environment, out of this log.
+        run: >
+          scripts/assert-oss-trials.sh docker compose exec -T trajectdb-pg-mirror
+          sh -c 'exec trajectdb query --url "$TRAJECTDB_PG_TARGET_URL" --api-key "$TRAJECTDB_API_KEY" "$@"' trials
 
   upgrade:
     name: upgrade from v1.41.1 (Distributed)

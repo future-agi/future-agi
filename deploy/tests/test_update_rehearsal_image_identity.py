@@ -17,6 +17,8 @@ from scripts import update_rehearsal_resources as resources
 
 
 DIGEST = 'sha256:'+'a'*64
+TRAJECTDB_IMAGE = 'ghcr.io/future-agi/trajectdb:v1.14.2'
+STORES = ('trajectdb', 'trajectdb-pg-mirror')  # one image, two services
 IMAGE = 'docker.io/futureagi/standalone:v1.54.0@'+DIGEST
 ALIASES = ('futureagi/standalone', 'docker.io/futureagi/standalone',
            'index.docker.io/futureagi/standalone', 'registry-1.docker.io/futureagi/standalone')
@@ -31,7 +33,7 @@ class ImageIdentityTests(unittest.TestCase):
             driver.source_version, driver.source_digest, driver.source_image = 'v1.54.0', DIGEST, IMAGE
             driver._secret_values, driver.policy, driver.deadline = set(), object(), 100
             model = dict(services={name: dict(image=reference if name=='app' else name+':unit')
-                                  for name in ('app', 'postgres', 'clickhouse')},
+                                  for name in resources.SERVICES},
                          volumes={role:{} for role in p.VOLUME_ROLES})
             model['services']['app']['environment'] = dict(milestones.REHEARSAL_TELEMETRY, **milestones.REHEARSAL_SIGNUP)
             installation = mock.Mock()
@@ -67,47 +69,49 @@ class ImageIdentityTests(unittest.TestCase):
 
     def dependency_driver(self, retained=None):
         driver = object.__new__(q.QualificationRehearsal)
-        # Exact short references from the retained v1.53.0..v1.56.1 docker-compose.yml.
-        model = dict(services=dict(postgres=dict(image='postgres:16'),
-                                   clickhouse=dict(image='clickhouse/clickhouse-server:25.3-alpine')))
+        # Exact references from docker-compose.yml: PostgreSQL's is a short Hub name.
+        model = dict(services=dict({name: dict(image=TRAJECTDB_IMAGE) for name in STORES},
+                                   postgres=dict(image='postgres:16')))
         driver.installation = SimpleNamespace(config=lambda refresh=False: model)
-        driver.image_inspections = dict(
-            postgres=dict(RepoDigests=['postgres@sha256:'+'1'*64]),
-            clickhouse=dict(RepoDigests=['clickhouse/clickhouse-server@sha256:'+'2'*64,
-                                        'example.com/clickhouse/clickhouse-server@sha256:'+'3'*64]))
+        store = dict(RepoDigests=['ghcr.io/future-agi/trajectdb@sha256:'+'2'*64,
+                                  'docker.io/future-agi/trajectdb@sha256:'+'3'*64])
+        driver.image_inspections = dict({name: copy.deepcopy(store) for name in STORES},
+                                        postgres=dict(RepoDigests=['postgres@sha256:'+'1'*64]))
         driver.dependencies = retained
         return driver
 
     def test_retained_short_compose_dependency_refs_become_canonical_proof_refs(self):
         driver = self.dependency_driver()
         with mock.patch.object(q.QualificationRehearsal.__mro__[1], 'install_and_boot'), \
-                 mock.patch('scripts.update_rehearsal_spool.ObservedSpoolWitness'):
+                 mock.patch('scripts.update_rehearsal_spool.DeadLetterWitness'):
             driver.install_and_boot()
         self.assertEqual(driver.dependencies, (
-            dict(service='clickhouse', image='docker.io/clickhouse/clickhouse-server:25.3-alpine',
-                 digest='sha256:'+'2'*64),
-            dict(service='postgres', image='docker.io/library/postgres:16', digest='sha256:'+'1'*64)))
+            dict(service='postgres', image='docker.io/library/postgres:16', digest='sha256:'+'1'*64),
+            *(dict(service=name, image=TRAJECTDB_IMAGE, digest='sha256:'+'2'*64) for name in STORES)))
         for item in driver.dependencies:
             # The exact predicate validate_release_proof applies to every signed row.
             ref = parse_image_ref(item['image'])
             self.assertTrue(str(ref) == item['image'] and ref.tag is not None and ref.digest is None)
 
     def test_retained_dependency_lock_matches_canonically_but_not_across_tags_or_digests(self):
-        canonical = (dict(service='clickhouse', image='docker.io/clickhouse/clickhouse-server:25.3-alpine',
-                          digest='sha256:'+'2'*64),
-                     dict(service='postgres', image='docker.io/library/postgres:16', digest='sha256:'+'1'*64))
-        for retained in (canonical, tuple(dict(row, image=short) for row, short in
-                         zip(canonical, ('clickhouse/clickhouse-server:25.3-alpine', 'postgres:16')))):
+        postgres = dict(service='postgres', image='docker.io/library/postgres:16', digest='sha256:'+'1'*64)
+        stores = tuple(dict(service=name, image=TRAJECTDB_IMAGE, digest='sha256:'+'2'*64) for name in STORES)
+        canonical = (postgres, *stores)
+        for retained in (canonical, (dict(postgres, image='postgres:16'), *stores)):
             driver = self.dependency_driver(retained)
             with mock.patch.object(q.QualificationRehearsal.__mro__[1], 'install_and_boot'), \
-                 mock.patch('scripts.update_rehearsal_spool.ObservedSpoolWitness'):
+                 mock.patch('scripts.update_rehearsal_spool.DeadLetterWitness'):
                 driver.install_and_boot()
             self.assertEqual(driver.dependencies, canonical)
-        for change in (dict(image='docker.io/library/postgres:17'), dict(digest='sha256:'+'f'*64)):
-            driver = self.dependency_driver((canonical[0], dict(canonical[1], **change)))
-            with self.subTest(change=change), \
+        changed = [(dict(postgres, **change), *stores) for change in
+                   (dict(image='docker.io/library/postgres:17'), dict(digest='sha256:'+'f'*64))]
+        # The mirror is locked on its own: it could be started from another image than the server.
+        changed += [(postgres, stores[0], dict(stores[1], digest='sha256:'+'f'*64)), canonical[:2]]
+        for retained in changed:
+            driver = self.dependency_driver(retained)
+            with self.subTest(retained=retained), \
                  mock.patch.object(q.QualificationRehearsal.__mro__[1], 'install_and_boot'), \
-                 mock.patch('scripts.update_rehearsal_spool.ObservedSpoolWitness'), \
+                 mock.patch('scripts.update_rehearsal_spool.DeadLetterWitness'), \
                  self.assertRaisesRegex(p.RehearsalError, 'retained dependency lock differs'):
                 driver.install_and_boot()
 
@@ -124,7 +128,7 @@ class ImageIdentityTests(unittest.TestCase):
                                              predecessor_raw=fixture.row.release.raw_manifest)
 
     def test_snapshot_repo_digest_must_match_registry_repository_and_digest(self):
-        for service in ('app', 'postgres', 'clickhouse'):
+        for service in resources.SERVICES:
             for change in ('registry', 'repository', 'digest'):
                 fixture = SyntheticExecutor()
                 fields = dict(fixture.row.binding(), **fixture.fields)
@@ -163,10 +167,11 @@ class ImageIdentityTests(unittest.TestCase):
             row['HostConfig']['RestartPolicy'] = {'Name':'unless-stopped'}
             row['State'] = dict(Status='created', Pid=0)
             row['LogPath'] = ''  # Docker initializes json-file logging on first start.
-            role = {'app':'app-data', 'postgres':'postgres-data', 'clickhouse':'clickhouse-data'}[service]
+            role = {'app':'app-data', 'postgres':'postgres-data', 'trajectdb':'trajectdb-data',
+                    'trajectdb-pg-mirror':'trajectdb-pg-mirror-data'}[service]
             volume = binding['volumes'][role]
             row['Mounts'] = [dict(Type='volume', Name=volume['Name'], Source=volume['Mountpoint'], RW=True,
-                Destination={'app':'/data', 'postgres':'/var/lib/postgresql/data', 'clickhouse':'/var/lib/clickhouse'}[service])]
+                Destination='/var/lib/postgresql/data' if service=='postgres' else '/data')]
         def docker_json(*args):
             if args[0]=='inspect': return list(rows.values())
             if args[0]=='volume': return list(binding['volumes'].values())
@@ -322,9 +327,9 @@ class SourceIdentityRefusalSiteTests(unittest.TestCase):
 
 
 OLD, NEW = 'sha256:'+'4'*64, 'sha256:'+'5'*64
-CLICKHOUSE = 'sha256:'+'6'*64
-LOCK = (dict(service='clickhouse', image='docker.io/clickhouse/clickhouse-server:25.3-alpine', digest=CLICKHOUSE),
-        dict(service='postgres', image='docker.io/library/postgres:16', digest=OLD))
+TRAJECTDB = 'sha256:'+'6'*64
+LOCK = (dict(service='postgres', image='docker.io/library/postgres:16', digest=OLD),
+        *(dict(service=name, image=TRAJECTDB_IMAGE, digest=TRAJECTDB) for name in STORES))
 
 
 class FakeDaemon:
@@ -367,13 +372,12 @@ class FakeDaemon:
 class LockedDependencyBootTests(unittest.TestCase):
     """The retained lock decides what boots; the lock check still refuses drift."""
     MODEL = dict(services=dict(app=dict(image=IMAGE, environment=dict(milestones.REHEARSAL_TELEMETRY, **milestones.REHEARSAL_SIGNUP)), postgres=dict(image='postgres:16'),
-                               clickhouse=dict(image='clickhouse/clickhouse-server:25.3-alpine')),
+                               **{name: dict(image=TRAJECTDB_IMAGE) for name in STORES}),
                  volumes={role: {} for role in p.VOLUME_ROLES})
 
     def daemon(self):
         # postgres:16 was pushed again after the lock: the tag now names NEW.
-        return FakeDaemon({'docker.io/library/postgres:16': NEW,
-                           'docker.io/clickhouse/clickhouse-server:25.3-alpine': CLICKHOUSE})
+        return FakeDaemon({'docker.io/library/postgres:16': NEW, TRAJECTDB_IMAGE: TRAJECTDB})
 
     def qualification_boot(self, lock, daemon, compose_run):
         """Run the real milestone pull/inspect and the real qualification lock check."""
@@ -410,7 +414,7 @@ class LockedDependencyBootTests(unittest.TestCase):
                  mock.patch('deploy.update.processes.ProcessSupervisor'), \
                  mock.patch.object(milestones.socket, 'socket') as socket, \
                  mock.patch.object(q.QualificationRehearsal.__mro__[1], 'install_and_boot', milestone_boot), \
-                 mock.patch('scripts.update_rehearsal_spool.ObservedSpoolWitness'):
+                 mock.patch('scripts.update_rehearsal_spool.DeadLetterWitness'):
                 socket.return_value.getsockname.return_value = ('127.0.0.1', 12345)
                 driver.install_and_boot()
         return driver
@@ -443,11 +447,12 @@ class LockedDependencyBootTests(unittest.TestCase):
         cases = (
             # The lock names another tag or repository: nothing is pinned, the
             # Compose tag is pulled, and the comparison refuses.
-            (LOCK[0], dict(LOCK[1], image='docker.io/library/postgres:17')),
-            (LOCK[0], dict(LOCK[1], image='docker.io/example/postgres:16')),
-            (LOCK[0], dict(LOCK[1], service='other')),
-            (LOCK[0],),
-            (*LOCK, LOCK[1]),
+            (dict(LOCK[0], image='docker.io/library/postgres:17'), *LOCK[1:]),
+            (dict(LOCK[0], image='docker.io/example/postgres:16'), *LOCK[1:]),
+            (dict(LOCK[0], service='other'), *LOCK[1:]),
+            LOCK[1:],
+            LOCK[:2],
+            (*LOCK, LOCK[0]),
         )
         for lock in cases:
             with self.subTest(lock=lock):
@@ -475,17 +480,18 @@ class LockedDependencyBootTests(unittest.TestCase):
         self.assertEqual(locked_dependency_ref('postgres', 'postgres:16', LOCK), 'docker.io/library/postgres@'+OLD)
         self.assertEqual(locked_dependency_ref('postgres', 'docker.io/library/postgres:16', LOCK),
                          'docker.io/library/postgres@'+OLD)
-        self.assertEqual(locked_dependency_ref('clickhouse', 'clickhouse/clickhouse-server:25.3-alpine', LOCK),
-                         'docker.io/clickhouse/clickhouse-server@'+CLICKHOUSE)
+        for name in STORES:
+            self.assertEqual(locked_dependency_ref(name, TRAJECTDB_IMAGE, LOCK),
+                             'ghcr.io/future-agi/trajectdb@'+TRAJECTDB)
         for service, reference, lock in (
                 ('postgres', 'postgres:17', LOCK), ('postgres', 'example.com/library/postgres:16', LOCK),
-                ('clickhouse', 'postgres:16', LOCK), ('postgres', 'postgres:16@'+NEW, LOCK),
+                ('trajectdb', 'postgres:16', LOCK), ('postgres', 'postgres:16@'+NEW, LOCK),
                 ('postgres', 'postgres', LOCK), ('postgres', 'postgres:16', ()), ('postgres', 'postgres:16', None),
-                ('postgres', 'postgres:16', (LOCK[1], dict(LOCK[1], digest=NEW)))):
+                ('postgres', 'postgres:16', (LOCK[0], dict(LOCK[0], digest=NEW)))):
             with self.subTest(service=service, reference=reference):
                 self.assertIsNone(locked_dependency_ref(service, reference, lock))
         with self.assertRaises(Exception):
-            locked_dependency_ref('postgres', 'postgres:16', (dict(LOCK[1], digest='sha256:short'),))
+            locked_dependency_ref('postgres', 'postgres:16', (dict(LOCK[0], digest='sha256:short'),))
 
 
 class ShippingLockedDependencyBootTests(unittest.TestCase):
@@ -500,7 +506,7 @@ class ShippingLockedDependencyBootTests(unittest.TestCase):
         manifest = dict(version='v1.54.0', components=dict(standalone=dict(image=IMAGE.split('@')[0], digest=DIGEST)))
         driver.row = SimpleNamespace(platform='linux/amd64', release=SimpleNamespace(manifest=manifest))
         driver.dependencies = lock
-        # The next stage looks up the target component after verifying both dependencies.
+        # The next stage looks up the target component after verifying every dependency.
         driver.target = mock.MagicMock(spec=dict)
         driver.target.__getitem__.side_effect = StopIteration('dependency check finished')
         installation = mock.Mock()
@@ -526,7 +532,7 @@ class ShippingLockedDependencyBootTests(unittest.TestCase):
         self.assertEqual(driver.dependencies, LOCK)
         self.assertEqual(daemon.local['postgres:16'], OLD)
         self.assertFalse([c for c in daemon.calls if c[0] == 'pull' and '@' not in c[-1]])
-        for row in (dict(LOCK[1], image='docker.io/library/postgres:17'), dict(LOCK[1], image='docker.io/example/postgres:16')):
+        for row in (dict(LOCK[0], image='docker.io/library/postgres:17'), dict(LOCK[0], image='docker.io/example/postgres:16')):
             daemon = LockedDependencyBootTests.daemon(None)
             with self.subTest(row=row), self.assertRaisesRegex(p.RehearsalError, 'retained dependency lock differs'):
-                self.shipping_boot((LOCK[0], row), daemon)
+                self.shipping_boot((row, *LOCK[1:]), daemon)

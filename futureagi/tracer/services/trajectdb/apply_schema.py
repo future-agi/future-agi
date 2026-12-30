@@ -12,6 +12,7 @@ import argparse
 import hashlib
 import os
 import re
+import ssl
 import sys
 import time
 import urllib.error
@@ -101,6 +102,16 @@ def split_statements(sql: str) -> list[str]:
     return out
 
 
+def sql_literal(value: str) -> str:
+    """``value`` as a quoted literal for ``POST /``.
+
+    That route reads backslash escapes whatever the dialect header says, so a
+    text with a backslash before a quote would run past the closing quote.
+    Backslashes go first, or the ones added here would be escaped too.
+    """
+    return "'" + str(value).replace("\\", "\\\\").replace("'", "''") + "'"
+
+
 def _comment_only(statement: str) -> bool:
     return not re.sub(r"(?s)(?:--[^\n]*|/\*.*?\*/|\s)+", "", statement)
 
@@ -124,7 +135,12 @@ class TrajectDBError(RuntimeError):
 
 
 class TrajectDBHTTP:
-    def __init__(self, url: str, *, api_key: str = "", timeout: float = 120.0):
+    def __init__(self, url: str, *, api_key: str = "", timeout: float = 120.0, ca_cert: str | None = None):
+        """``ca_cert`` is the PEM file that signed the server's certificate,
+        ``TRAJECTDB_CA_CERT`` unless given. As in ``TrajectDbClient``, only that
+        CA is trusted then."""
+        ca_cert = os.environ.get("TRAJECTDB_CA_CERT", "") if ca_cert is None else ca_cert
+        self._tls = ssl.create_default_context(cafile=ca_cert) if ca_cert else None
         self.url = url.rstrip("/") + "/"
         self.api_key = api_key
         self.timeout = timeout
@@ -136,7 +152,7 @@ class TrajectDBHTTP:
             headers["X-API-Key"] = self.api_key
         request = urllib.request.Request(self.url, data=sql.encode("utf-8"), headers=headers, method="POST")
         try:
-            with urllib.request.urlopen(request, timeout=self.timeout) as response:  # noqa: S310
+            with urllib.request.urlopen(request, timeout=self.timeout, context=self._tls) as response:  # noqa: S310
                 body = response.read().decode("utf-8", "replace")
                 if response.status != 200:
                     raise TrajectDBError(f"HTTP {response.status}: {body[:1000]}")
@@ -150,7 +166,7 @@ class TrajectDBHTTP:
                 for delay in (0.05, 0.1, 0.2, 0.4, 0.8, 1.6, 2.5):
                     time.sleep(delay)
                     try:
-                        with urllib.request.urlopen(request, timeout=self.timeout) as response:  # noqa: S310
+                        with urllib.request.urlopen(request, timeout=self.timeout, context=self._tls) as response:  # noqa: S310
                             payload = response.read().decode("utf-8", "replace")
                             if response.status == 200:
                                 return payload
@@ -234,10 +250,10 @@ class SchemaApplier:
                     self.client.execute(statement)
                 except Exception as exc:
                     raise TrajectDBError(f"{sf.path.name} statement {number}/{len(sf.statements)} failed: {exc}") from exc
-            escaped = sf.path.name.replace("'", "''")
+            texts = (sf.path.name, sf.digest, sf.algorithm, actor)
             self.client.execute(
                 "INSERT INTO fi_schema_migrations (filename, checksum, checksum_algorithm, applied_by, statement_count, mode) "
-                f"VALUES ('{escaped}', '{sf.digest}', '{sf.algorithm}', '{actor.replace(chr(39), chr(39)+chr(39))}', {len(sf.statements)}, 'apply')"
+                f"VALUES ({', '.join(map(sql_literal, texts))}, {len(sf.statements)}, 'apply')"
             )
             applied.append({"file": sf.path.name, "status": "applied", "statements": len(sf.statements), "checksum": sf.digest})
         return applied
@@ -248,6 +264,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--url", default=os.environ.get("TRAJECTDB_URL", "http://127.0.0.1:4318"))
     parser.add_argument("--schema-dir", type=Path, default=DEFAULT_SCHEMA_DIR)
     parser.add_argument("--api-key", default=os.environ.get("TRAJECTDB_API_KEY", ""))
+    parser.add_argument("--ca-cert", default=os.environ.get("TRAJECTDB_CA_CERT", ""), help="PEM file of the CA that signed the server's certificate")
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--validate", action="store_true")
     parser.add_argument("--force", action="store_true")
@@ -258,7 +275,7 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     try:
-        result = SchemaApplier(TrajectDBHTTP(args.url, api_key=args.api_key), args.schema_dir).apply(
+        result = SchemaApplier(TrajectDBHTTP(args.url, api_key=args.api_key, ca_cert=args.ca_cert), args.schema_dir).apply(
             dry_run=args.dry_run, validate=args.validate, selected=args.files or None, force=args.force
         )
     except Exception as exc:

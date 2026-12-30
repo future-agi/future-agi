@@ -106,7 +106,7 @@ test('OBS-E2E-059: Copilot agent traces show request usage and optional timing d
   const timingNames = nativeSpans.filter(s => s.name.startsWith('session.timing.')).map(s => s.name).sort();
   expect(timingIds).toHaveLength(72);
   await expect.poll(async () => {
-    const rows = await probe.ch<{ id: string; observation_type: string }>(
+    const rows = await probe.tdb<{ id: string; observation_type: string }>(
       'SELECT id, observation_type FROM spans FINAL WHERE trace_id={t:String} ORDER BY id', { t: traceId });
     return {
       ids: rows.map(r => r.id),

@@ -42,7 +42,7 @@ from simulate.utils.agent_optimiser import (
     get_latest_optimiser_result,
 )
 from simulate.views import run_results_v3
-from tracer.services.clickhouse.v2.span_reader import CHSpanReader
+from tracer.services.trajectdb.span_reader import TrajectDbSpanReader as CHSpanReader
 from tracer.views import shared_link
 
 pytestmark = pytest.mark.django_db
@@ -314,7 +314,7 @@ def test_a_shared_trace_whose_link_organization_is_unknown_serves_no_url(
         shared_link, "_get_shared_trace_project_id", lambda *_: str(uuid.uuid4())
     )
     monkeypatch.setattr(
-        "tracer.services.clickhouse.v2.get_reader", lambda: nullcontext(reader)
+        "tracer.services.trajectdb.span_reader.get_reader", lambda: nullcontext(reader)
     )
     monkeypatch.setattr(CHSpanReader, "to_django_dict", staticmethod(lambda s: s))
     monkeypatch.setattr(
@@ -365,13 +365,9 @@ def test_a_shared_issue_trace_whose_link_organization_is_unknown_serves_no_url(
         ),
     )
     monkeypatch.setattr(
-        "tracer.services.clickhouse.v2.query_builders.trace_detail."
-        "retrieve_trace_detail_ch",
+        "tracer.services.trajectdb.query_builders.trace_view_helpers."
+        "retrieve_trace_detail",
         lambda *args, **kwargs: detail,
-    )
-    monkeypatch.setattr(
-        "tracer.services.clickhouse.v2.query_service.V2AnalyticsQueryService",
-        lambda: None,
     )
     monkeypatch.setattr(
         "tracer.utils.shared_trace_projection._policy_mode", lambda _pid: None

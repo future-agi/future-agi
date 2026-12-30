@@ -113,8 +113,9 @@ def test_compose_builds_the_shared_collector_image_with_bounded_resources() -> N
         "futureagi.observed-attributes.consumer.v1"
     )
     assert (
-        consumer_env["FI_OBSERVED_CATALOG_CH_DATABASE"]
-        == (services["backend"]["environment"]["PROPERTY_CATALOG_DATABASE"])
+        consumer_env["FI_TRAJECTDB_DATABASE"]
+        == collector_env["FI_TRAJECTDB_DATABASE"]
+        == services["backend"]["environment"]["TRAJECTDB_DATABASE"]
     )
     collector_volumes = {
         (volume["source"], volume["target"], volume.get("read_only", False))
@@ -178,7 +179,7 @@ def test_installers_gate_success_on_the_full_catalog_path() -> None:
         "property-catalog-kafka-volume-init",
         "property-catalog-runtime-volume-init",
         "property-catalog-topic-init",
-        "property-catalog-clickhouse-bootstrap",
+        "trajectdb-bootstrap",
         "fi-collector",
         "fi-property-catalog-consumer",
         "backend",
@@ -473,7 +474,7 @@ stack_services() {
       "postgres postgres:16"
   else
     printf '%s\n' "app futureagi/standalone:${version:-v1.66.0}" \
-      "clickhouse clickhouse/clickhouse-server:25.3-alpine" \
+      "trajectdb ghcr.io/future-agi/trajectdb:v1.14.2" \
       "postgres postgres:16"
   fi
 }
@@ -673,7 +674,7 @@ if [ "$1" = "compose" ]; then
           "postgres postgres:16"
       else
         set -- "app futureagi/standalone:${version:-v1.66.0}" \
-          "clickhouse clickhouse/clickhouse-server:25.3-alpine" \
+          "trajectdb ghcr.io/future-agi/trajectdb:v1.14.2" \
           "postgres postgres:16"
       fi
       for pair in "$@"; do
@@ -810,15 +811,6 @@ case "$1" in
         file=$(inventory_file)
         if [ -n "$file" ]; then cat "$file"; fi
         exit 0 ;;
-      '{{range .Config.Env}}{{printf "%s\x00" .}}{{end}}{{printf "\x00"}}')
-        IFS=' '; set -f
-        for entry in $FAGI_STUB_CLICKHOUSE_ENV; do printf '%s\0' "$entry"; done
-        printf '\0\n'
-        exit 0 ;;
-      '{{range .Config.Env}}{{println .}}{{end}}')
-        IFS=' '; set -f
-        for entry in $FAGI_STUB_CLICKHOUSE_ENV; do printf '%s\n' "$entry"; done
-        exit 0 ;;
     esac
     case "${last_arg#cid-}" in
       property-catalog-kafka)
@@ -862,8 +854,6 @@ case "$1" in
       *'.Label "com.docker.compose.service"'*)
         for service in $FAGI_STUB_SERVICES; do printf '%s\n' "$service"; done
         [ -n "$FAGI_STUB_APP_CONTAINER" ] && printf 'app\n' ;;
-      *"service=clickhouse"*)
-        [ -n "$FAGI_STUB_CLICKHOUSE_ENV" ] && printf 'cid-clickhouse\n' ;;
       *" -aq --filter label=com.docker.compose.project="*)
         # The ids in $state/inventory.ids when a test wrote it, so the ids
         # and the inspected lines can differ in number; else one id per line
@@ -1148,9 +1138,6 @@ def _installer_sandbox(
         "FAGI_STUB_PULL": "ok",
         "FAGI_STUB_MANIFEST": "found",
         "FAGI_STUB_BUSY_PORTS": "",
-        # Its clickhouse container's environment, space-separated. Empty: this
-        # project has no clickhouse container.
-        "FAGI_STUB_CLICKHOUSE_ENV": "",
         # Compose: the plugin (missing: only a standalone docker-compose), its
         # version, whether `config --format json` fails, service:KEY=value
         # entries a docker-compose.override.yml in COMPOSE_FILE adds, and
@@ -1895,7 +1882,7 @@ def test_a_standalone_install_runs_the_single_app_stack_without_recording_a_mode
     # Unset COMPOSE_FILE keeps docker-compose.override.yml auto-loading.
     assert "COMPOSE_FILE" not in _env_values(script.parents[1])
     # Every published image is pulled, so a failed pull never becomes a build.
-    assert _lines(state / "pull.argv") == ["pull", "app", "clickhouse", "postgres"]
+    assert _lines(state / "pull.argv") == ["pull", "app", "trajectdb", "postgres"]
     assert not (state / "build.log").exists()
     # A short telemetry timeout: create_user waits for the registration.
     assert _lines(state / "create_user.argv")[:5] == [
@@ -1952,7 +1939,6 @@ def test_an_existing_distributed_install_is_never_moved_to_standalone_silently(
     code, stdout, stderr = _run_installer(script, environment, "--no-up")
 
     assert code == 0, stderr
-    # No ClickHouse container runs here: that is not a failure.
     assert "install failed" not in stdout + stderr
     assert "staying on the distributed stack" in stderr
     assert "Recorded COMPOSE_FILE=docker-compose.distributed.yml in .env" in stderr
@@ -2481,7 +2467,8 @@ SECRET_KEYS = (
     "MINIO_ROOT_PASSWORD",
     "AGENTCC_INTERNAL_API_KEY",
     "AGENTCC_ADMIN_TOKEN",
-    "CH_PASSWORD",
+    "TRAJECTDB_API_KEY",
+    "TRAJECTDB_OIDC_HS256_SECRET",
     "REDIS_PASSWORD",
 )
 
@@ -2539,236 +2526,26 @@ def test_an_existing_install_keeps_its_secrets_and_fills_only_stateless_keys(
     assert code == 0, stderr
     values = _env_values(repo)
     assert values["SECRET_KEY"] == "kept-secret"
-    # Postgres keeps its first password in the volume, and the ClickHouse
-    # this install runs has none: never generated here.
-    for key in (
-        "PG_PASSWORD",
-        "MINIO_ROOT_PASSWORD",
-        "AGENTCC_INTERNAL_API_KEY",
-        "CH_PASSWORD",
-    ):
+    # Postgres keeps its first password in the volume: never generated here.
+    for key in ("PG_PASSWORD", "MINIO_ROOT_PASSWORD", "AGENTCC_INTERNAL_API_KEY"):
         assert key not in values
     assert values["AGENTCC_ADMIN_TOKEN"] == ""
     assert (
         "PG_PASSWORD MINIO_ROOT_PASSWORD AGENTCC_INTERNAL_API_KEY AGENTCC_ADMIN_TOKEN "
-        "CH_PASSWORD still use the defaults published in this repository"
+        "still use the defaults published in this repository"
     ) in stderr
-    # No state depends on these three, so an existing install gets them too.
-    assert re.fullmatch(r"[0-9a-f]{64}", values["REDIS_PASSWORD"])
+    # No state depends on these, so an existing install gets them too. TrajectDB
+    # reads its keys afresh on every start, together with its clients.
+    for key in ("REDIS_PASSWORD", "TRAJECTDB_API_KEY", "TRAJECTDB_OIDC_HS256_SECRET"):
+        assert re.fullmatch(r"[0-9a-f]{64}", values[key]), key
     assert len(base64.urlsafe_b64decode(values["INTEGRATION_ENCRYPTION_KEY"])) == 32
     # Without it the app refuses the gateway's request logs.
     assert re.fullmatch(r"[0-9a-f]{64}", values["AGENTCC_WEBHOOK_SECRET"])
     assert re.fullmatch(r"[0-9a-f]{64}", values["FI_COLLECTOR_ADMIN_TOKEN"])
 
 
-CLICKHOUSE_BEFORE_CH_PASSWORD = (
-    "PATH=/usr/bin CLICKHOUSE_SKIP_USER_SETUP=1 CLICKHOUSE_DB=default"
-)
-RUNNING_PASSWORD = "ch-running-4f2a"
-DOT_ENV_PASSWORD = "ch-dot-env-9b1c"
-SHELL_PASSWORD = "ch-shell-7d3e"
-# Compose reads `$$`, and \$ in double quotes, as `$` in .env.
-DOLLAR_PASSWORD = "ch-dollar$5e8a"
-TWO_DOLLAR_PASSWORD = "ch-dollar$$5e8a"
-# Compose reads "ch-octal-\0101-2e7c" in .env as this: \0101 is A.
-OCTAL_PASSWORD = "ch-octal-A-2e7c"
-# Names a variable: the installers do not resolve it, so they do not compare.
-UNRESOLVED_CH_PASSWORD = "ch-${HOME}-0c4d"
-
-
-def _clickhouse_running(password: str) -> str:
-    return f"{CLICKHOUSE_BEFORE_CH_PASSWORD} CLICKHOUSE_PASSWORD={password}"
-
-
-# The clickhouse container's environment ("": no container), CH_PASSWORD in
-# .env, the one exported in the shell, and whether the installer refuses.
-CLICKHOUSE_PASSWORD_CASES = [
-    pytest.param(
-        CLICKHOUSE_BEFORE_CH_PASSWORD,
-        DOT_ENV_PASSWORD,
-        None,
-        True,
-        id="release-ignored-it",
-    ),
-    pytest.param(
-        _clickhouse_running(""), DOT_ENV_PASSWORD, None, True, id="recreated-empty"
-    ),
-    pytest.param(
-        _clickhouse_running(RUNNING_PASSWORD),
-        DOT_ENV_PASSWORD,
-        None,
-        True,
-        id="rotated",
-    ),
-    pytest.param(_clickhouse_running(RUNNING_PASSWORD), "", None, True, id="lost"),
-    pytest.param(
-        _clickhouse_running(RUNNING_PASSWORD),
-        RUNNING_PASSWORD.upper(),
-        None,
-        True,
-        id="differs-in-case",
-    ),
-    pytest.param(
-        _clickhouse_running(DOT_ENV_PASSWORD), DOT_ENV_PASSWORD, None, False, id="same"
-    ),
-    pytest.param(CLICKHOUSE_BEFORE_CH_PASSWORD, "", None, False, id="both-empty"),
-    # Compose takes the exported one over .env's.
-    pytest.param(
-        _clickhouse_running(SHELL_PASSWORD),
-        DOT_ENV_PASSWORD,
-        SHELL_PASSWORD,
-        False,
-        id="shell-same",
-    ),
-    pytest.param(
-        _clickhouse_running(DOT_ENV_PASSWORD),
-        DOT_ENV_PASSWORD,
-        SHELL_PASSWORD,
-        True,
-        id="shell-differs",
-    ),
-    # Exported but empty, it still wins over .env.
-    pytest.param(
-        _clickhouse_running(DOT_ENV_PASSWORD),
-        DOT_ENV_PASSWORD,
-        "",
-        True,
-        id="shell-empty",
-    ),
-    # No container to tell by (after `docker compose down`).
-    pytest.param("", DOT_ENV_PASSWORD, None, False, id="no-container"),
-    # Compared as Compose hands it to the container.
-    pytest.param(
-        _clickhouse_running(DOLLAR_PASSWORD),
-        TWO_DOLLAR_PASSWORD,
-        None,
-        False,
-        id="dollar-pair",
-    ),
-    pytest.param(
-        _clickhouse_running(TWO_DOLLAR_PASSWORD),
-        TWO_DOLLAR_PASSWORD,
-        None,
-        True,
-        id="dollar-pair-read-as-one",
-    ),
-    pytest.param(
-        _clickhouse_running(DOLLAR_PASSWORD),
-        '"ch-dollar\\$5e8a"',
-        None,
-        False,
-        id="escaped-dollar-in-double-quotes",
-    ),
-    pytest.param(
-        _clickhouse_running(TWO_DOLLAR_PASSWORD),
-        '"ch-dollar\\$\\$5e8a"',
-        None,
-        False,
-        id="escaped-dollars-in-double-quotes",
-    ),
-    pytest.param(
-        _clickhouse_running(DOLLAR_PASSWORD),
-        f"'{TWO_DOLLAR_PASSWORD}'",
-        None,
-        True,
-        id="dollar-pair-in-single-quotes",
-    ),
-    pytest.param(
-        _clickhouse_running(OCTAL_PASSWORD),
-        '"ch-octal-\\0101-2e7c"',
-        None,
-        False,
-        id="octal-escape-in-double-quotes",
-    ),
-    pytest.param(
-        _clickhouse_running(DOT_ENV_PASSWORD),
-        UNRESOLVED_CH_PASSWORD,
-        None,
-        False,
-        id="names-a-variable",
-    ),
-]
-CLICKHOUSE_PASSWORD_REFUSAL = (
-    "Set CH_PASSWORD back to the password ClickHouse runs with"
-)
-CLICKHOUSE_PASSWORD_UNCHECKED = (
-    "so it was not checked against the password this install's ClickHouse"
-)
-
-
-def _no_password_in(output: str, *also: str) -> None:
-    for password in (
-        RUNNING_PASSWORD,
-        DOT_ENV_PASSWORD,
-        SHELL_PASSWORD,
-        DOLLAR_PASSWORD,
-        TWO_DOLLAR_PASSWORD,
-        OCTAL_PASSWORD,
-        UNRESOLVED_CH_PASSWORD,
-        *also,
-    ):
-        # An empty one cannot be looked for.
-        if password:
-            assert password not in output
-            assert password.upper() not in output
-
-
-@pytest.mark.parametrize(
-    ("container_env", "dot_env_password", "shell_password", "refused"),
-    [
-        *CLICKHOUSE_PASSWORD_CASES,
-        pytest.param(
-            _clickhouse_running(RUNNING_PASSWORD),
-            f'"{RUNNING_PASSWORD}\\0012"',
-            None,
-            True,
-            id="configured-adds-octal-lf",
-        ),
-        pytest.param(
-            _clickhouse_running(RUNNING_PASSWORD + "\n"),
-            RUNNING_PASSWORD,
-            None,
-            True,
-            id="configured-drops-running-lf",
-        ),
-    ],
-)
-def test_a_clickhouse_password_never_changes_an_existing_install_silently(
-    tmp_path: Path,
-    container_env: str,
-    dot_env_password: str,
-    shell_password: str | None,
-    refused: bool,
-) -> None:
-    script, environment, _ = _installer_sandbox(
-        tmp_path,
-        CI="1",
-        FAGI_STUB_VOLUMES="futureagi_app-data futureagi_postgres-data",
-        FAGI_STUB_CLICKHOUSE_ENV=container_env,
-    )
-    if shell_password is not None:
-        environment["CH_PASSWORD"] = shell_password
-    repo = script.parents[1]
-    (repo / ".env").write_text(
-        SANDBOX_ENV_EXAMPLE + f"CH_PASSWORD={dot_env_password}\n", encoding="utf-8"
-    )
-
-    code, stdout, stderr = _run_installer(script, environment, "--no-up")
-
-    assert code == (1 if refused else 0), stderr
-    assert (CLICKHOUSE_PASSWORD_REFUSAL in stderr) == refused
-    unchecked = dot_env_password == UNRESOLVED_CH_PASSWORD
-    assert (CLICKHOUSE_PASSWORD_UNCHECKED in stderr) == unchecked
-    _no_password_in(stdout + stderr, dot_env_password)
-    assert _env_values(repo)["CH_PASSWORD"] == dot_env_password
-    if refused:
-        code, _, stderr = _run_installer(script, environment, "--force", "--no-up")
-        assert code == 0, stderr
-        assert "(continuing: --force)" in stderr
-
-
 def _power_shell_write_secrets(
-    directory: Path, fresh: bool, container_env: str, shell_password: str | None = None
+    directory: Path, fresh: bool
 ) -> subprocess.CompletedProcess[str]:
     script = "\n".join(
         [
@@ -2777,23 +2554,12 @@ def _power_shell_write_secrets(
             "function Warn { param($m) Write-Output $m }",
             'function Fail-Preflight { param($m) Write-Output "PREFLIGHT $m" }',
             "function Invoke-Probe { param($Command) & $Command }",
-            f"$containerEnv = '{container_env}'",
-            "function docker {",
-            "  if ($args[0] -eq 'ps' -and $containerEnv) { 'cid-clickhouse' }",
-            "  elseif ($args[0] -eq 'inspect' -and $args[2] -like '*CLICKHOUSE_PASSWORD=*') {",
-            "    @($containerEnv -split ' ' | Where-Object { $_.StartsWith('CLICKHOUSE_PASSWORD=', [StringComparison]::Ordinal) } | ForEach-Object { ConvertTo-Json -InputObject $_ -Compress }) + @('END')",
-            "  } elseif ($args[0] -eq 'inspect') { $containerEnv -split '[ \\n]' }",
-            "}",
             f"Write-Secrets ${str(fresh).lower()} $false 'futureagi'",
         ]
     )
-    environment = {k: v for k, v in os.environ.items() if k != "CH_PASSWORD"}
-    if shell_password is not None:
-        environment["CH_PASSWORD"] = shell_password
     return subprocess.run(
         ["pwsh", "-NoProfile", "-Command", script],
         cwd=directory,
-        env=environment,
         check=False,
         capture_output=True,
         text=True,
@@ -2801,75 +2567,26 @@ def _power_shell_write_secrets(
     )
 
 
-@pytest.mark.parametrize(
-    ("fresh", "dot_env", "expected"),
-    [
-        (True, "", "Generated CH_PASSWORD"),
-        (False, "", "CH_PASSWORD still use the defaults published"),
-    ],
-)
+@pytest.mark.parametrize("fresh", [True, False])
 def test_power_shell_installer_writes_the_same_secrets(
-    tmp_path: Path, fresh: bool, dot_env: str, expected: str
+    tmp_path: Path, fresh: bool
 ) -> None:
     if shutil.which("pwsh") is None:
         pytest.skip("pwsh is unavailable")
-    (tmp_path / ".env").write_text(dot_env, encoding="utf-8")
+    (tmp_path / ".env").write_text("", encoding="utf-8")
 
-    result = _power_shell_write_secrets(tmp_path, fresh, "")
+    result = _power_shell_write_secrets(tmp_path, fresh)
 
     assert result.returncode == 0, result.stderr
-    assert expected in result.stdout
     values = _env_values(tmp_path)
-    if fresh:
-        # The keys bin/lib/secrets.sh generates, in the same format.
-        for key in SECRET_KEYS:
-            assert re.fullmatch(r"[0-9a-f]{64}", values[key]), key
-    else:
-        assert values.get("CH_PASSWORD", "") == ""
-
-
-@pytest.mark.parametrize(
-    ("container_env", "dot_env_password", "shell_password", "refused"),
-    [
-        *CLICKHOUSE_PASSWORD_CASES,
-        pytest.param(
-            _clickhouse_running(RUNNING_PASSWORD + "é"),
-            f'"{RUNNING_PASSWORD}\\0351"',
-            None,
-            True,
-            id="octal-accent-differs-from-decomposed",
-        ),
-        pytest.param(
-            _clickhouse_running(RUNNING_PASSWORD + "\n"),
-            f'"{RUNNING_PASSWORD}\\0012"',
-            None,
-            False,
-            id="running-lf-matches-octal-lf",
-        ),
-    ],
-)
-def test_power_shell_installer_compares_the_clickhouse_password_the_same_way(
-    tmp_path: Path,
-    container_env: str,
-    dot_env_password: str,
-    shell_password: str | None,
-    refused: bool,
-) -> None:
-    if shutil.which("pwsh") is None:
-        pytest.skip("pwsh is unavailable")
-    (tmp_path / ".env").write_text(
-        f"CH_PASSWORD={dot_env_password}\n", encoding="utf-8"
-    )
-
-    result = _power_shell_write_secrets(tmp_path, False, container_env, shell_password)
-
-    assert result.returncode == 0, result.stderr
-    assert ("PREFLIGHT CH_PASSWORD differs" in result.stdout) == refused
-    assert (CLICKHOUSE_PASSWORD_REFUSAL in result.stdout) == refused
-    unchecked = dot_env_password == UNRESOLVED_CH_PASSWORD
-    assert (CLICKHOUSE_PASSWORD_UNCHECKED in result.stdout) == unchecked
-    _no_password_in(result.stdout + result.stderr, dot_env_password)
-    assert _env_values(tmp_path)["CH_PASSWORD"] == dot_env_password
+    # The keys bin/lib/secrets.sh generates, in the same format.
+    any_install = {"REDIS_PASSWORD", "TRAJECTDB_API_KEY", "TRAJECTDB_OIDC_HS256_SECRET"}
+    for key in SECRET_KEYS if fresh else any_install:
+        assert re.fullmatch(r"[0-9a-f]{64}", values[key]), key
+        assert f"Generated {key}" in result.stdout
+    if not fresh:
+        assert "still use the defaults published" in result.stdout
+        assert values.get("PG_PASSWORD", "") == ""
 
 
 @pytest.mark.parametrize(
@@ -2884,6 +2601,7 @@ def test_power_shell_installer_compares_the_clickhouse_password_the_same_way(
                 "FI_COLLECTOR_OTLP_HTTP_PORT",
                 "AGENTCC_GATEWAY_PORT",
                 "MINIO_API_PORT",
+                "TRAJECTDB_PORT",
             },
             {"PG_PORT", "REDIS_PORT", "TEMPORAL_PORT", "FI_COLLECTOR_ADMIN_PORT"},
         ),
@@ -2895,9 +2613,9 @@ def test_power_shell_installer_compares_the_clickhouse_password_the_same_way(
                 "FI_COLLECTOR_OTLP_PORT",
                 "FI_COLLECTOR_OTLP_HTTP_PORT",
                 "FI_COLLECTOR_ADMIN_PORT",
-                "PEERDB_PORT",
+                "TRAJECTDB_PORT",
             },
-            {"PEERDB_UI_PORT", "TEMPORAL_PORT"},
+            {"TEMPORAL_UI_PORT", "TEMPORAL_PORT"},
         ),
     ],
 )
@@ -3104,7 +2822,7 @@ def test_from_source_builds_every_image_in_order_and_never_pulls_them(
     values = _env_values(script.parents[1])
     assert values["FUTURE_AGI_VERSION"] == "local"
     assert values["CODE_EXECUTOR_VERSION"] == "local"
-    assert _lines(state / "pull.argv") == ["pull", "clickhouse", "postgres"]
+    assert _lines(state / "pull.argv") == ["pull", "trajectdb", "postgres"]
 
 
 def test_from_source_builds_an_unpublished_executor_base_first(tmp_path: Path) -> None:
@@ -5074,7 +4792,7 @@ printf '%s\n' "$*" >> "$FAGI_STUB_STATE/calls"
 case " $* " in
   *" config --images "*)
     # This project's resolved stack; builds from source carry the local tag.
-    printf 'futureagi/standalone:%s\npostgres:16\nclickhouse/clickhouse-server:25.3-alpine\n' \
+    printf 'futureagi/standalone:%s\npostgres:16\nghcr.io/future-agi/trajectdb:v1.14.2\n' \
       "$FAGI_STUB_TAG"
     exit 0 ;;
 esac
@@ -5391,7 +5109,7 @@ class TestInstallersKeepAPinnedCollector:
         code, _, stderr = _run_installer(script, environment, "--skip-user-creation")
 
         assert code == 0, stderr
-        assert _lines(state / "pull.argv") == ["pull", "app", "clickhouse", "postgres"]
+        assert _lines(state / "pull.argv") == ["pull", "app", "trajectdb", "postgres"]
         assert _lines(state / "up.argv") == ["up", "-d"]
 
     def test_both_installers_start_a_pinned_collector_without_building(self) -> None:
@@ -6340,7 +6058,7 @@ def test_the_example_merge_never_adds_a_key_dotenv_sets_another_way(
     ]
     assert (
         "Existing install: MINIO_ROOT_PASSWORD AGENTCC_INTERNAL_API_KEY "
-        "AGENTCC_ADMIN_TOKEN CH_PASSWORD still use the defaults"
+        "AGENTCC_ADMIN_TOKEN still use the defaults"
     ) in stderr
 
 
@@ -7784,9 +7502,15 @@ def test_every_shipped_service_is_a_sender_or_a_non_sender_in_both_installers(
     """Each shipped service is on exactly one list, by its exact name."""
     _require_shell(shell)
     services = _shipped_compose_services()
-    assert {"app", "backend", "worker", "serving", "peerdb-init", "frontend"} <= set(
-        services
-    )
+    assert {
+        "app",
+        "backend",
+        "worker",
+        "serving",
+        "trajectdb",
+        "trajectdb-bootstrap",
+        "frontend",
+    } <= set(services)
     names = [*services, *LOOKALIKE_SERVICES]
 
     lists = _service_lists(shell, names)
@@ -7802,8 +7526,7 @@ def test_every_shipped_service_is_a_sender_or_a_non_sender_in_both_installers(
         "app",
         "backend",
         "worker-tasks-s",
-        "peerdb-init",
-        "peerdb-temporal-init",
+        "trajectdb-bootstrap",
         "postgres-schema-bootstrap",
     ):
         assert lists_by_service[sender] == f"{sender} 1 0"
@@ -7811,7 +7534,8 @@ def test_every_shipped_service_is_a_sender_or_a_non_sender_in_both_installers(
         "serving",
         "frontend",
         "fi-collector",
-        "peerdb-server",
+        "trajectdb",
+        "trajectdb-pg-mirror",
         "temporal",
         "temporal-ui",
         "property-catalog-kafka",
@@ -8843,7 +8567,7 @@ for dir in "$@"; do
   cd "$dir"
   env_value SITE_LABEL
   printf '\0'
-  env_value CH_PASSWORD
+  env_value SITE_NOTES
   printf '\0'
 done
 """
@@ -8856,7 +8580,7 @@ READ_SAME_LINE_POWER_SHELL = "\n".join(
         '$values = @(foreach ($dir in ($env:FAGI_DIRS -split "`n")) {',
         "  Set-Location -LiteralPath $dir",
         "  [string](Get-EnvValue 'SITE_LABEL')",
-        "  [string](Get-EnvValue 'CH_PASSWORD')",
+        "  [string](Get-EnvValue 'SITE_NOTES')",
         "})",
         "ConvertTo-Json -InputObject $values -Compress -EscapeHandling EscapeNonAscii",
     ]
@@ -8872,10 +8596,10 @@ def test_the_readers_see_a_setting_after_a_closing_quote_and_a_whole_multiline_v
     cases = [
         (b'A="x" SITE_LABEL=west\n', "west", ""),
         (b"A='x' B=\"y\" SITE_LABEL='west'\n", "west", ""),
-        (b'CH_PASSWORD="one\ntwo" SITE_LABEL=west\n', "west", "one\ntwo"),
-        (b"CH_PASSWORD='first\nsecond\nthird'\n", "", "first\nsecond\nthird"),
+        (b'SITE_NOTES="one\ntwo" SITE_LABEL=west\n', "west", "one\ntwo"),
+        (b"SITE_NOTES='first\nsecond\nthird'\n", "", "first\nsecond\nthird"),
         # The value is never closed: its first line, as before.
-        (b'CH_PASSWORD="first\nsecond\n', "", '"first'),
+        (b'SITE_NOTES="first\nsecond\n', "", '"first'),
     ]
     directories = []
     for index, (before, _, _) in enumerate(cases):
@@ -8889,28 +8613,6 @@ def test_the_readers_see_a_setting_after_a_closing_quote_and_a_whole_multiline_v
 
     for index, (before, label, password) in enumerate(cases):
         assert values[2 * index : 2 * index + 2] == [label, password], before
-
-
-def test_a_multiline_clickhouse_password_is_compared_whole(tmp_path: Path) -> None:
-    """A quoted CH_PASSWORD that spans lines is the password ClickHouse runs
-    with when the container holds the same lines."""
-    password = "ch-multi-8c1d\nsecond-line-5e"
-    script, environment, _ = _installer_sandbox(
-        tmp_path,
-        CI="1",
-        FAGI_STUB_VOLUMES="futureagi_app-data futureagi_postgres-data",
-        FAGI_STUB_CLICKHOUSE_ENV=_clickhouse_running(password),
-    )
-    repo = script.parents[1]
-    (repo / ".env").write_text(
-        SANDBOX_ENV_EXAMPLE + f'CH_PASSWORD="{password}"\n', encoding="utf-8"
-    )
-
-    code, stdout, stderr = _run_installer(script, environment, "--no-up")
-
-    assert code == 0, stderr
-    assert CLICKHOUSE_PASSWORD_REFUSAL not in stderr
-    assert "ch-multi-8c1d" not in stdout + stderr
 
 
 # ---- the PowerShell installer's sections against the stub docker ----
@@ -9343,7 +9045,7 @@ def test_power_shell_installer_names_containers_left_on_after_up(
         [
             _power_shell_section(installer, POWER_SHELL_TELEMETRY),
             "$TelemetryRenderState = 'off'",
-            "$TelemetryRenderServices = @('app', 'clickhouse', 'postgres')",
+            "$TelemetryRenderServices = @('app', 'trajectdb', 'postgres')",
             f"[System.IO.File]::WriteAllText('{state / 'inventory'}', $env:FAGI_INVENTORY)",
             _power_shell_section(installer, "telemetry in this project's containers"),
         ],

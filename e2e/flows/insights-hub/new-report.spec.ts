@@ -101,7 +101,7 @@ test('INSIGHTSHUB-E2E-020: a new report from the Insights hub is counted at the 
       'read the footer: Run report is off, with the license reason',
     ],
     backendChecks: [
-      'ClickHouse spans FINAL holds every seeded span under one project',
+      'TrajectDB spans holds every seeded span under one project',
       'POST /tracer/insights/estimate/ is re-sent for traces with sample_size 50 after the pick, counts the two seeded traces and carries setup_problem {code license, message the license refusal}',
       'POST /tracer/insights/runs/ with the body the form would send answers 503 with code license and the same message, and the page itself sends none',
       'PG holds no insights config and no run for the project under the actor org',
@@ -142,7 +142,7 @@ test('INSIGHTSHUB-E2E-020: a new report from the Insights hub is counted at the 
     const idsLiteral = spanIds.map(id => `'${id}'`).join(','); // harness-generated 16-hex ids, not request input
     let facts: SpanProject[] = [];
     await expect.poll(async () => {
-      facts = await probe.ch<SpanProject>(
+      facts = await probe.tdb<SpanProject>(
         `SELECT id, toString(project_id) AS project_id FROM spans FINAL WHERE id IN (${idsLiteral})`);
       return facts.map(row => row.id).sort();
     }, POLL.SPAN_VISIBLE).toEqual([...spanIds].sort());

@@ -363,12 +363,10 @@
                 "type": "string",
                 "enum": [
                   "postgres_app",
-                  "clickhouse",
+                  "trajectdb",
                   "object_store",
                   "temporal",
-                  "peerdb_catalog",
-                  "peerdb_temporal",
-                  "peerdb_objects",
+                  "pg_mirror",
                   "redis",
                   "kafka_catalog",
                   "shared_files",
@@ -394,7 +392,7 @@
             }
           },
           "minItems": 0,
-          "maxItems": 11
+          "maxItems": 9
         },
         "predecessors": {
           "type": "array",
@@ -803,16 +801,14 @@
               "persistence": {
                 "type": "object",
                 "minProperties": 1,
-                "maxProperties": 10,
+                "maxProperties": 8,
                 "propertyNames": {
                   "enum": [
                     "postgres_app",
-                    "clickhouse",
+                    "trajectdb",
                     "object_store",
                     "temporal",
-                    "peerdb_catalog",
-                    "peerdb_temporal",
-                    "peerdb_objects",
+                    "pg_mirror",
                     "redis",
                     "kafka_catalog",
                     "shared_files"
@@ -1708,16 +1704,14 @@
               "persistence": {
                 "type": "object",
                 "minProperties": 1,
-                "maxProperties": 10,
+                "maxProperties": 8,
                 "propertyNames": {
                   "enum": [
                     "postgres_app",
-                    "clickhouse",
+                    "trajectdb",
                     "object_store",
                     "temporal",
-                    "peerdb_catalog",
-                    "peerdb_temporal",
-                    "peerdb_objects",
+                    "pg_mirror",
                     "redis",
                     "kafka_catalog",
                     "shared_files"
@@ -1904,14 +1898,15 @@
                 "items": {
                   "enum": [
                     "postgres_app",
-                    "clickhouse",
+                    "trajectdb",
+                    "pg_mirror",
                     "object_store",
                     "temporal",
                     "shared_files"
                   ]
                 },
-                "minItems": 5,
-                "maxItems": 5,
+                "minItems": 6,
+                "maxItems": 6,
                 "uniqueItems": true
               },
               "executor_sha256": {
@@ -1958,7 +1953,7 @@
                         "engine": {
                           "enum": [
                             "postgres",
-                            "clickhouse"
+                            "trajectdb"
                           ]
                         },
                         "tables": {
@@ -2116,7 +2111,7 @@
                                 "additionalProperties": false,
                                 "required": ["engine", "table"],
                                 "properties": {
-                                  "engine": {"enum": ["postgres", "clickhouse"]},
+                                  "engine": {"enum": ["postgres", "trajectdb"]},
                                   "table": {
                                     "type": "string",
                                     "maxLength": 129,
@@ -2170,7 +2165,7 @@
                             "engine": {
                               "enum": [
                                 "postgres",
-                                "clickhouse"
+                                "trajectdb"
                               ]
                             },
                             "table": {
@@ -2234,7 +2229,8 @@
                     "required": [
                       "app-data",
                       "postgres-data",
-                      "clickhouse-data"
+                      "trajectdb-data",
+                      "trajectdb-pg-mirror-data"
                     ],
                     "properties": {
                       "app-data": {
@@ -2247,7 +2243,12 @@
                         "minimum": 0,
                         "maximum": 9007199254740991
                       },
-                      "clickhouse-data": {
+                      "trajectdb-data": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 9007199254740991
+                      },
+                      "trajectdb-pg-mirror-data": {
                         "type": "integer",
                         "minimum": 0,
                         "maximum": 9007199254740991
@@ -2270,7 +2271,14 @@
                       },
                       {
                         "properties": {
-                          "clickhouse-data": {
+                          "trajectdb-data": {
+                            "minimum": 1
+                          }
+                        }
+                      },
+                      {
+                        "properties": {
+                          "trajectdb-pg-mirror-data": {
                             "minimum": 1
                           }
                         }
@@ -2288,7 +2296,8 @@
                     "required": [
                       "app-data",
                       "postgres-data",
-                      "clickhouse-data"
+                      "trajectdb-data",
+                      "trajectdb-pg-mirror-data"
                     ],
                     "properties": {
                       "app-data": {
@@ -2301,7 +2310,12 @@
                         "minimum": 1,
                         "maximum": 9007199254740991
                       },
-                      "clickhouse-data": {
+                      "trajectdb-data": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 9007199254740991
+                      },
+                      "trajectdb-pg-mirror-data": {
                         "type": "integer",
                         "minimum": 1,
                         "maximum": 9007199254740991
@@ -2324,7 +2338,8 @@
                     "required": [
                       "app-data",
                       "postgres-data",
-                      "clickhouse-data"
+                      "trajectdb-data",
+                      "trajectdb-pg-mirror-data"
                     ],
                     "properties": {
                       "app-data": {
@@ -2337,7 +2352,12 @@
                         "minimum": 0,
                         "maximum": 9007199254740991
                       },
-                      "clickhouse-data": {
+                      "trajectdb-data": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 9007199254740991
+                      },
+                      "trajectdb-pg-mirror-data": {
                         "type": "integer",
                         "minimum": 0,
                         "maximum": 9007199254740991
@@ -2360,7 +2380,14 @@
                       },
                       {
                         "properties": {
-                          "clickhouse-data": {
+                          "trajectdb-data": {
+                            "minimum": 1
+                          }
+                        }
+                      },
+                      {
+                        "properties": {
+                          "trajectdb-pg-mirror-data": {
                             "minimum": 1
                           }
                         }
@@ -2378,7 +2405,8 @@
                     "required": [
                       "app-data",
                       "postgres-data",
-                      "clickhouse-data"
+                      "trajectdb-data",
+                      "trajectdb-pg-mirror-data"
                     ],
                     "properties": {
                       "app-data": {
@@ -2391,7 +2419,12 @@
                         "minimum": 1,
                         "maximum": 9007199254740991
                       },
-                      "clickhouse-data": {
+                      "trajectdb-data": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 9007199254740991
+                      },
+                      "trajectdb-pg-mirror-data": {
                         "type": "integer",
                         "minimum": 1,
                         "maximum": 9007199254740991

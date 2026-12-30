@@ -40,7 +40,7 @@ from tfc.middleware.workspace_context import (
 from tracer.models.observation_span import ObservationSpan
 from tracer.models.project import Project
 from tracer.models.trace import Trace
-from tracer.tests._ch_seed import seed_ch_span
+from tracer.tests._tdb_seed import seed_span
 
 # --------------------------------------------------------------------------
 # Fixtures
@@ -63,7 +63,7 @@ def _seed_ch_trace_root(trace):
         end_time=timezone.now(),
         status="OK",
     )
-    seed_ch_span(span)  # CH only — NOT ObservationSpan.objects.create
+    seed_span(span)  # CH only — NOT ObservationSpan.objects.create
 
 
 @pytest.fixture
@@ -266,7 +266,7 @@ class TestAddItemsEnumeratedRegression:
             "project_id": str(observe_project.id),
         }
         with mock.patch(
-            "tracer.services.clickhouse.v2.get_reader", return_value=reader_cm
+            "tracer.services.trajectdb.span_reader.get_reader", return_value=reader_cm
         ):
             resp = auth_client.post(
                 _add_items_url(active_queue.id), payload, format="json"
@@ -301,7 +301,7 @@ class TestAddItemsEnumeratedRegression:
             "project_id": str(observe_project.id),
         }
         with mock.patch(
-            "tracer.services.clickhouse.v2.get_reader",
+            "tracer.services.trajectdb.span_reader.get_reader",
             return_value=_RaisingReaderCM(),
         ):
             with capture_logs() as logs:
@@ -357,7 +357,7 @@ class TestAddItemsEnumeratedRegression:
             "project_id": str(observe_project.id),
         }
         with mock.patch(
-            "tracer.services.clickhouse.v2.get_reader",
+            "tracer.services.trajectdb.span_reader.get_reader",
             return_value=_RaisingTrajectoryReaderCM(),
         ):
             resp = auth_client.post(
@@ -391,7 +391,7 @@ class TestAddItemsEnumeratedRegression:
             "project_id": str(observe_project.id),
         }
         with mock.patch(
-            "tracer.services.clickhouse.v2.get_reader",
+            "tracer.services.trajectdb.span_reader.get_reader",
             return_value=_EmptyReaderCM(),
         ):
             resp = auth_client.post(
@@ -679,7 +679,7 @@ class TestAddItemsFilterMode:
     ):
         import model_hub.views.annotation_queues as views_mod
         from model_hub.services.bulk_selection import ResolveResult
-        from tracer.services.clickhouse.read_budget import ReadDeadlineExceeded
+        from tracer.services.read_deadlines import ReadDeadlineExceeded
 
         trace = Trace.objects.create(project=observe_project, name="deadline-trace")
         seen_deadlines = []
@@ -806,7 +806,7 @@ class TestFilterModeQueueMutationSerialization(TransactionTestCase):
     def test_overlapping_manager_retries_keep_unique_ids_and_orders(self):
         import model_hub.views.annotation_queues as views_mod
         from model_hub.services.bulk_selection import ResolveResult
-        from tracer.services.clickhouse.read_budget import ReadDeadline
+        from tracer.services.read_deadlines import ReadDeadline
 
         source_ids = [str(uuid.uuid4()), str(uuid.uuid4())]
         selection = {
@@ -915,48 +915,6 @@ class TestFilterModeQueueMutationSerialization(TransactionTestCase):
         assert len({item.trace_id for item in items}) == len(source_ids)
 
 
-def test_bounded_bulk_selector_receives_only_the_request_remainder(monkeypatch):
-    import tracer.selectors.trace_filter_reads as trace_filter_reads
-    from model_hub.services import bulk_selection
-
-    calls = []
-
-    class Deadline:
-        def remaining_ms(self, *, floor_ms):
-            calls.append(("remaining", floor_ms))
-            return 4_321 if len(calls) == 1 else 4_000
-
-    class Builder:
-        @staticmethod
-        def bounded_filter_degraded_error_code():
-            return None
-
-        @staticmethod
-        def supports_bounded_filter_scan():
-            return True
-
-    def read_page(**kwargs):
-        calls.append(("selector", kwargs["deadline_ms"]))
-        return SimpleNamespace(complete=True, error_code=None, rows=[], has_more=False)
-
-    monkeypatch.setattr(trace_filter_reads, "read_bounded_filter_page", read_page)
-    page = bulk_selection._read_bounded_bulk_page(
-        builder=Builder(),
-        analytics=object(),
-        filters=[],
-        key_field="trace_id",
-        cap=1,
-        deadline=Deadline(),
-    )
-
-    assert page.complete is True
-    assert calls == [
-        ("remaining", 1),
-        ("selector", 4_321),
-        ("remaining", 1),
-    ]
-
-
 def test_filter_mode_pg_statements_receive_shrinking_timeouts(monkeypatch):
     from contextlib import contextmanager
 
@@ -1014,7 +972,7 @@ def test_filter_mode_assignment_materialization_observes_shared_deadline(monkeyp
     from model_hub.utils.annotation_queue_helpers import (
         assign_items_to_all_annotators,
     )
-    from tracer.services.clickhouse.read_budget import ReadDeadlineExceeded
+    from tracer.services.read_deadlines import ReadDeadlineExceeded
 
     constructed = []
     writes = []

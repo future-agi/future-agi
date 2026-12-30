@@ -193,7 +193,7 @@ def validate_mapping(dataset, mapping):
 def sample_rule_ids(rule, ids):
     """Use exactly the eval selector's cityHash64(rule ID, public item ID) policy."""
     from tracer.selectors.eval_tasks.continuous_candidates import sample_public_ids
-    from tracer.services.clickhouse.v2.query_service import V2AnalyticsQueryService
+    from tracer.services.trajectdb import TrajectDbQueryService
 
     ids = list(dict.fromkeys(str(value) for value in ids))
     if rule.sampling_rate >= 100:
@@ -202,7 +202,7 @@ def sample_rule_ids(rule, ids):
         return []
     return list(
         sample_public_ids(
-            V2AnalyticsQueryService(),
+            TrajectDbQueryService(),
             ids,
             salt=str(rule.pk),
             sampling_rate=rule.sampling_rate,
@@ -227,7 +227,7 @@ def resolve_unreceipted_ids(rule, source_scope, resolver, *, cap, **kwargs):
         BulkSelectionReadIncomplete,
         ResolveResult,
     )
-    from tracer.services.clickhouse.read_budget import ReadDeadline
+    from tracer.services.read_deadlines import ReadDeadline
 
     deadline = ReadDeadline.start(
         getattr(settings, "BULK_SELECTION_DEADLINE_MS", 30_000)
@@ -302,7 +302,7 @@ def write_dataset_spans(span_ids, dataset, mapping, project):
     cell-value mapper here, without copying its task/connection management. This
     is independently runnable; it does not depend on another branch's helper.
     """
-    from tracer.services.clickhouse.v2 import get_reader
+    from tracer.services.trajectdb.span_reader import get_reader
     from tracer.tasks import dataset as mapper
 
     validate_mapping(dataset, mapping)
@@ -460,7 +460,7 @@ def evaluate_dataset_rule(rule, user, *, dry_run=False, cap=10000):
                 )
                 span_ids = selected
                 if rule.source_type == "trace":
-                    from tracer.services.clickhouse.v2 import get_reader
+                    from tracer.services.trajectdb.span_reader import get_reader
 
                     with get_reader() as reader:
                         roots = reader.roots_by_trace_ids(

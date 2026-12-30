@@ -248,7 +248,7 @@ def ensure_project_session_property_identities(config: list[dict]) -> list[dict]
     identities were added. Preserve any explicit non-system identity and stamp
     only legacy entries that do not have one.
     """
-    from tracer.services.clickhouse.query_builders.session_list import (
+    from tracer.services.trajectdb.query_builders.session_list import (
         SessionListQueryBuilder,
     )
 

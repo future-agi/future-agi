@@ -61,14 +61,6 @@ STARTUP_SAFE_MANAGEMENT_COMMANDS = frozenset(
         # Dedicated single-slot worker for the opt-in Vapi recording backfill
         # queue; like start_temporal_worker it only polls Temporal.
         "start_vapi_backfill_worker",
-        # Trajectory store checks (tracer/management/commands). Neither writes
-        # Postgres, ClickHouse or Redis.
-        # SELECT-only, readonly=2 (trajectory_preflight.open_readonly_executor);
-        # writes only the --snapshot file the operator names.
-        "trajectory_store_preflight",
-        # SELECT-only (trajectory_lifecycle); opens no Redis connection and
-        # writes no file.
-        "trajectory_audit",
     }
 )
 
@@ -81,12 +73,10 @@ OPERATOR_STARTUP_MUTATION_COMMANDS = frozenset(
     {
         "migrate_simulate_credit_caps",
         "sync_billing_config",
-        "ch25_apply_schema",
-        "ch25_remove_pg",
         "backfill_harness_agent_prompts",
         "backfill_legacy_scans",
         "backfill_score_tracer_project",
-        # --apply drops or deletes ClickHouse trace partitions; the plan form
+        # --apply deletes the trace data that is past retention; the plan form
         # (bare or --check) is admitted by _ch_trace_retention_read_only.
         "ch_trace_retention",
         # Starts/steers the resumable Vapi recording backfill workflow.
@@ -95,10 +85,10 @@ OPERATOR_STARTUP_MUTATION_COMMANDS = frozenset(
         # those who made no request before an upgrade; only counts without --apply.
         "backfill_default_workspace_access",
         # Re-stamps the project of trace_session queue items left NULL when
-        # ClickHouse was unreachable during 0117; safe to re-run.
+        # the trace store was unreachable during 0117; safe to re-run.
         "rebackfill_queueitem_session_project",
         "ingest_alk_local_run",
-        # Helm bootstrap Job: migrate, seeds, ClickHouse schema, CDC, schedules.
+        # Helm bootstrap Job: migrate, seeds, TrajectDB schema, CDC, schedules.
         "bootstrap_install",
         # Distributed SERVICE_TYPE=bootstrap: single-process Postgres bootstrap.
         "bootstrap_postgres",
@@ -205,16 +195,6 @@ OPERATOR_STARTUP_MUTATION_COMMANDS = frozenset(
         "backfill_topic_hour_counts",
         # Cloud receiver only: records one telemetry activation step.
         "telemetry_record_act_step",
-        # Trajectory store operations on the collectors' Redis: the gate sets or
-        # deletes fi:trajectory:dedup_allowed (--status reads it); the seen
-        # reset sets traj:epoch and unlinks every traj:seen:* key, on the seen
-        # store's own Redis when FI_TRAJECTORY_SEEN_REDIS_URL names one.
-        "trajectory_store_gate",
-        "trajectory_seen_reset",
-        # Reads ClickHouse with readonly=2, but unless --no-state it keeps the
-        # collector scrape in Redis (SET traj:canary:collectors with a TTL),
-        # and it posts alerts to Slack.
-        "trajectory_canary_report",
         # Launch waitlist: deploy reconcile after migrate, and the operator switch.
         "waitlist",
         "waitlist_reconcile",
@@ -523,8 +503,8 @@ def _ledger_legacy_backfill_repair_read_only(options: list[str]) -> bool:
 def _ch_trace_retention_read_only(options: list[str]) -> bool:
     """Permit the ``ch_trace_retention`` plan (bare or ``--check``), never ``--apply``.
 
-    The plan only reads ClickHouse ``system.parts`` and the trace tables (plus
-    Postgres in policy mode). Only exact tokens pass, so argparse abbreviations
+    The plan only reads the spans in TrajectDB (plus Postgres in policy
+    mode). Only exact tokens pass, so argparse abbreviations
     (such as ``--ap`` for ``--apply``), ``=`` forms and unknown flags stay
     blocked unless authorized as an operator mutation.
     """
@@ -532,17 +512,11 @@ def _ch_trace_retention_read_only(options: list[str]) -> bool:
     while index < len(options):
         token = options[index]
         following = options[index + 1] if index + 1 < len(options) else ""
-        if token in {"-h", "--help", "--check", "--oldest-first"}:
+        if token in {"-h", "--help", "--check"}:
             index += 1
         elif token == "--org" and _is_uuid(following):
             index += 2
-        elif token in {"--partition", "--max-gb"} and following.isdigit():
-            index += 2
-        elif (
-            token in {"--table", "--cluster"}
-            and following
-            and not following.startswith("-")
-        ):
+        elif token == "--max-spans" and following.isdigit():
             index += 2
         else:
             return False

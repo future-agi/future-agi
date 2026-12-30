@@ -18,8 +18,9 @@ export const H5_PIN = {
   broker: 'property-catalog-kafka:9092',
   topic: 'futureagi.observed-attributes.v1',
   group: 'futureagi.observed-attributes.consumer.v1',
-  sourceDb: 'default',
-  catalogDb: 'property_catalog',
+  // Spans and the observed-attribute index are in one TrajectDB database.
+  storeUrl: 'http://trajectdb:4318',
+  storeDb: 'default',
 } as const;
 export interface RuntimePins {
   socket: string; networkId: string; image: string; auditImage: string;
@@ -28,7 +29,7 @@ export interface RuntimePins {
   containers: Record<string, { id: string; image: string }>;
 }
 
-const SERVICES = ['fi-collector', 'fi-property-catalog-consumer', 'clickhouse',
+const SERVICES = ['fi-collector', 'fi-property-catalog-consumer', 'trajectdb',
   'property-catalog-kafka', 'postgres', 'redis', 'backend', 'frontend'] as const;
 const LABEL = 'com.futureagi.e2e.h5';
 const BOUNDED_STOP = 'observed catalog backfill: page budget reached; scan incomplete, resume the same checkpoint';
@@ -41,13 +42,11 @@ export interface Container {
     Ports: Record<string, { HostIp: string; HostPort: string }[] | null> };
   Mounts: { Type: string; Name?: string; Source: string; Destination: string; RW: boolean }[];
 }
-type Grant = { access_type: string; database: string | null; table: string | null;
-  is_partial_revoke: number; grant_option: number };
 export interface Selection {
   organization: string; workspace: string; project: string; since: string; until: string;
 }
 export interface Progress {
-  binding: string; hour: string; after: { Observation: string; Service: string; Trace: string; Span: string };
+  binding: string; hour: string; after: { Trace: string; Span: string };
   published_pages: number; source_rows: number; scan_complete: boolean;
 }
 interface CommandResult { code: number; stdout: string; stderr: string; uncertain: boolean }
@@ -104,25 +103,30 @@ export function validateH5Environment(env: NodeJS.ProcessEnv, endpoints = E2E) {
   invariant(env.DOCKER_CONTEXT === h5DockerContext(env) && !env.DOCKER_HOST && !env.DOCKER_TLS_VERIFY,
     'Docker context/host is not the approved local runtime');
   const urls = { appUrl: 'http://localhost:3100', apiUrl: 'http://localhost:8100',
-    collectorUrl: 'http://localhost:24318', chUrl: 'http://localhost:28123' };
+    collectorUrl: 'http://localhost:24328', tdbUrl: 'http://localhost:24318' };
   for (const [key, value] of Object.entries(urls))
     invariant(endpoints[key as keyof typeof urls] === value, 'nonlocal or unknown ' + key);
   const pg = new URL(endpoints.pgUrl);
   invariant(pg.protocol === 'postgresql:' && pg.hostname === 'localhost' && pg.port === '25432'
     && pg.pathname === '/futureagi' && !pg.search && !pg.hash, 'unknown PostgreSQL attach target');
-  invariant(endpoints.chDatabase === H5_PIN.sourceDb, 'source database changed');
-  invariant(/^[a-z][a-z0-9_]{2,62}$/.test(env.E2E_H5_CH_USER ?? '')
-    && !['default', 'admin', 'observed_catalog_writer'].includes(env.E2E_H5_CH_USER!),
-  'explicit SELECT-only source username required; no default/admin fallback');
-  invariant(Boolean(env.E2E_H5_CH_PASSWORD), 'explicit source credential required');
+  invariant(endpoints.tdbDatabase === H5_PIN.storeDb, 'source database changed');
+  // A comma or colon would end the entry in the server's role:key list.
+  invariant(/^[^\s,:]{16,512}$/.test(env.E2E_H5_TRAJECTDB_API_KEY ?? ''),
+    'explicit reader key required for the source');
+  invariant(env.E2E_H5_TRAJECTDB_API_KEY !== endpoints.tdbApiKey,
+    'the source key is the stack\'s own, which can write; no fallback to it');
 }
 
-export function validateSourceGrants(grants: Grant[], roleCount: number) {
-  invariant(roleCount === 0, 'source identity has roles; effective privileges require separate review');
-  invariant(grants.length > 0 && grants.every(g => g.access_type === 'SELECT'
-    && g.is_partial_revoke === 0 && g.grant_option === 0), 'source identity is not SELECT-only');
-  invariant(grants.some(g => g.database === H5_PIN.sourceDb && g.table === 'spans'),
-    'missing SELECT ON default.spans for a SELECT-only source identity');
+/** The source key must be a `reader` key and nothing else: `keys` is the running server's
+ * TRAJECTDB_API_KEYS (role:key pairs), `role` the role that server names for the key. TrajectDB
+ * refuses every write of a reader. No message repeats a key. */
+export function validateSourceKey(keys: string, key: string, role: string) {
+  const roles = keys.split(',').map(entry => entry.trim()).filter(Boolean)
+    .map(entry => [entry.slice(0, entry.indexOf(':')), entry.slice(entry.indexOf(':') + 1)])
+    .filter(([, value]) => value === key).map(([name]) => name);
+  invariant(roles.length > 0, 'source key is not one of the running TrajectDB\'s keys');
+  invariant(roles.length === 1 && roles[0] === 'reader', 'source key is not reader-only');
+  invariant(role === 'reader', 'TrajectDB does not treat the source key as a reader');
 }
 
 export function validateSelection(s: Selection) {
@@ -137,13 +141,13 @@ export function validateSelection(s: Selection) {
     'historical window is outside the bounded two-day fixture');
 }
 
-// main.go scanBinding: v2 identifies newest-hour-first progress. Never accept
-// v1 checkpoints, whose hour represented an ascending scan.
+// main.go scanBinding: v3 reads TrajectDB, newest hour first. Never accept v1 or
+// v2 checkpoints, whose progress was over another source.
 export function selectionBinding(s: Selection) {
   const goTime = (t: string) => new Date(t).toISOString().replace('.000Z', 'Z');
-  return createHash('sha256').update(JSON.stringify([2, 'spans', 'http://clickhouse:8123',
-    H5_PIN.sourceDb, { organization_id: s.organization, workspace_id: s.workspace, project_id: s.project },
-    goTime(s.since), goTime(s.until), [H5_PIN.broker], H5_PIN.topic, 0, 0, '',
+  return createHash('sha256').update(JSON.stringify([3, H5_PIN.storeUrl, H5_PIN.storeDb,
+    { organization_id: s.organization, workspace_id: s.workspace, project_id: s.project },
+    goTime(s.since), goTime(s.until), [H5_PIN.broker], H5_PIN.topic,
     { MaxKeysPerSpan: 128, MaxArrayMembersPerSpan: 256 }])).digest('hex');
 }
 
@@ -156,7 +160,7 @@ export function validateProgress(p: Progress, s: Selection, previous?: Progress)
   'checkpoint exceeds H5 row/page ceiling');
   invariant(typeof p.scan_complete === 'boolean'
     && p.scan_complete === (Date.parse(p.hour) === hour - 3_600_000), 'invalid completion checkpoint');
-  invariant(p.after && ['Observation', 'Service', 'Trace', 'Span'].every(k =>
+  invariant(p.after && ['Trace', 'Span'].every(k =>
     typeof p.after[k as keyof Progress['after']] === 'string'), 'invalid physical cursor');
   invariant(!p.scan_complete || Object.values(p.after).every(value => value === ''),
     'completed checkpoint retains a physical cursor');
@@ -210,22 +214,21 @@ export function validateRuntime(containers: Container[], socket: string, pins: R
   const consumer = containers.find(c => c.Name.endsWith('-fi-property-catalog-consumer-1'))!;
   invariant(main.Image === pins.image && consumer.Image === pins.image, 'collector image ID drift');
   const m = envOf(main), c = envOf(consumer);
-  invariant(m.FI_OBSERVED_CATALOG_MODE === 'kafka' && m.FI_CH_URL === 'http://clickhouse:8123'
-    && m.FI_CH_DATABASE === H5_PIN.sourceDb && m.FI_AUTH_REDIS_ADDR === 'redis:6379',
+  invariant(m.FI_OBSERVED_CATALOG_MODE === 'kafka' && m.FI_TRAJECTDB_URL === H5_PIN.storeUrl
+    && m.FI_TRAJECTDB_DATABASE === H5_PIN.storeDb && m.FI_AUTH_REDIS_ADDR === 'redis:6379',
   'source/live collector routing drift');
   for (const e of [m, c]) invariant(e.FI_OBSERVED_CATALOG_KAFKA_BROKERS === H5_PIN.broker
     && e.FI_OBSERVED_CATALOG_KAFKA_TOPIC === H5_PIN.topic, 'Kafka routing drift');
-  invariant(c.FI_OBSERVED_CATALOG_CH_DATABASE === H5_PIN.catalogDb
-    && c.FI_OBSERVED_CATALOG_CH_URL === 'http://clickhouse:8123'
+  // FI_OBSERVED_CATALOG_TRAJECTDB_* would send the index to a server of its own.
+  invariant(c.FI_TRAJECTDB_URL === H5_PIN.storeUrl && c.FI_TRAJECTDB_DATABASE === H5_PIN.storeDb
+    && !Object.keys(c).some(key => key.startsWith('FI_OBSERVED_CATALOG_TRAJECTDB_') && c[key])
     && c.FI_OBSERVED_CATALOG_KAFKA_GROUP === H5_PIN.group, 'consumer destination drift');
   invariant((m.FI_OBSERVED_CATALOG_MAX_KEYS_PER_SPAN ?? '128') === '128'
     && (m.FI_OBSERVED_CATALOG_MAX_ARRAY_MEMBERS_PER_SPAN ?? '256') === '256', 'extractor limits changed');
-  for (const key of ['FI_PG_WRITE', 'FI_PG_READ']) {
-    const u = new URL(m[key]);
-    invariant(u.protocol === 'postgres:' && u.hostname === 'postgres' && u.port === '5432'
-      && u.pathname === '/futureagi' && u.search === '?sslmode=disable', 'collector PG auth/default drift');
-  }
-  for (const [service, port, host] of [['fi-collector', '4318/tcp', '24318'], ['clickhouse', '8123/tcp', '28123'],
+  for (const key of ['FI_PG_WRITE', 'FI_PG_READ']) invariant(!m[key] && m[key + '_HOST'] === 'postgres'
+    && m[key + '_PORT'] === '5432' && m[key + '_DATABASE'] === 'futureagi' && m[key + '_USER']
+    && m[key + '_PASSWORD'], 'collector PG auth/default drift');
+  for (const [service, port, host] of [['fi-collector', '4318/tcp', '24328'], ['trajectdb', '4318/tcp', '24318'],
     ['postgres', '5432/tcp', '25432'], ['backend', '80/tcp', '8100'], ['frontend', '80/tcp', '3100']]) {
     const target = containers.find(c => c.Name === '/futureagi-e2e-' + service + '-1')!;
     invariant(target.NetworkSettings.Ports[port]?.some(p => p.HostPort === host
@@ -295,8 +298,7 @@ export class CatalogLifecycle {
   private selection?: Selection;
   private audit = '';
   private volumes = new Set<string>();
-  private sourceUser = process.env.E2E_H5_CH_USER!;
-  private sourcePassword = process.env.E2E_H5_CH_PASSWORD!;
+  private sourceKey = process.env.E2E_H5_TRAJECTDB_API_KEY!;
   private constructor(private containers: Container[], readonly runId: string, private pins: RuntimePins) {}
 
   static async inspect(runId: string) {
@@ -308,11 +310,8 @@ export class CatalogLifecycle {
       ...SERVICES.map(s => 'futureagi-e2e-' + s + '-1')]));
     validateRuntime(containers, socket, pins);
     const h5 = new CatalogLifecycle(containers, runId, pins);
-    const user = h5.sourceUser;
-    const grants = await h5.adminSelect<Grant>('SELECT access_type, database, table, is_partial_revoke, grant_option'
-      + ' FROM system.grants WHERE user_name={u:String}', { u: user });
-    const roles = await h5.adminSelect<{ n: string }>('SELECT count() AS n FROM system.role_grants WHERE user_name={u:String}', { u: user });
-    validateSourceGrants(grants, Number(roles[0].n));
+    const [{ role }] = await h5.sourceSelect<{ role: string }>('SELECT currentUser() AS role');
+    validateSourceKey(envOf(h5.service('trajectdb')).TRAJECTDB_API_KEYS ?? '', h5.sourceKey, role);
     await h5.sourceSelect('SELECT id FROM spans LIMIT 0');
     const kafka = h5.service('property-catalog-kafka');
     const cli = await execProbe('Check Kafka tools', kafka.Id, ['/bin/sh', '-c',
@@ -325,7 +324,7 @@ export class CatalogLifecycle {
       invariant(image.Id === pins.auditImage, 'local audit image missing');
     }
     h5.receipts.push({ phase: 'preflight', at: new Date().toISOString(), context: h5DockerContext(),
-      imageId: pins.image, sourceUser: user, grants, containers: containers.map(c =>
+      imageId: pins.image, sourceRole: role, containers: containers.map(c =>
         ({ id: c.Id, name: c.Name, image: c.Image })), audit: h5.audit ? 'existing' : 'task-owned-required' });
     return h5;
   }
@@ -339,24 +338,17 @@ export class CatalogLifecycle {
       && JSON.stringify(c.Config.Env) === JSON.stringify(this.containers[i].Config.Env)),
     'runtime changed since preflight; coordinate a fresh run');
   }
-  private async adminSelect<T>(sql: string, params: Record<string, string> = {}): Promise<T[]> {
-    invariant(sql.startsWith('SELECT ') && !sql.includes(';'), 'one metadata SELECT only');
-    const { stdout } = await execProbe('Read catalog metadata', this.service('clickhouse').Id, ['clickhouse-client',
-      '--readonly', '1', ...Object.entries(params).flatMap(([k, v]) => ['--param_' + k, v]),
-      '--query', sql + ' FORMAT JSONEachRow']);
-    return JSON.parse('[' + stdout.trim().split('\n').filter(Boolean).join(',') + ']');
-  }
   async sourceSelect<T>(sql: string, params: Record<string, string> = {}): Promise<T[]> {
     invariant(sql.startsWith('SELECT ') && !sql.includes(';'), 'one source SELECT only');
-    const u = new URL(E2E.chUrl);
-    for (const [k, v] of Object.entries({ database: H5_PIN.sourceDb, readonly: '1',
+    const u = new URL(E2E.tdbUrl);
+    for (const [k, v] of Object.entries({ database: H5_PIN.storeDb, readonly: '1',
       max_execution_time: '10', max_threads: '1', max_result_rows: '1000', max_result_bytes: '1048576',
       result_overflow_mode: 'throw', ...Object.fromEntries(Object.entries(params).map(([k, v]) => ['param_' + k, v])) }))
       u.searchParams.set(k, v);
     const r = await fetch(u, { method: 'POST', body: sql + ' FORMAT JSONEachRow', redirect: 'error',
       signal: AbortSignal.timeout(15_000),
-      headers: { Authorization: 'Basic ' + Buffer.from(this.sourceUser + ':' + this.sourcePassword).toString('base64') } });
-    invariant(r.ok && !r.headers.has('X-ClickHouse-Exception-Code'), 'source SELECT failed; no credential fallback');
+      headers: { Authorization: 'Bearer ' + this.sourceKey } });
+    invariant(r.ok, 'source SELECT failed; no credential fallback');
     const body = await r.text();
     invariant(body.length <= 1_048_576, 'source response exceeds receipt bound');
     return body.trim() ? body.trim().split('\n').map(line => JSON.parse(line)) : [];
@@ -415,9 +407,8 @@ export class CatalogLifecycle {
     if (!this.owned.has('source')) {
       const e = envOf(this.service('fi-collector'));
       await this.create('source', '/usr/local/bin/fi-collector', ['-config', '/etc/fi-collector/config.yaml'], {
-        FI_OBSERVED_CATALOG_MODE: 'disabled', FI_CH_URL: e.FI_CH_URL, FI_CH_DATABASE: e.FI_CH_DATABASE,
-        FI_PG_WRITE: e.FI_PG_WRITE, FI_PG_READ: e.FI_PG_READ, FI_AUTH_REDIS_ADDR: e.FI_AUTH_REDIS_ADDR,
-        ...(e.FI_CH_USERNAME ? { FI_CH_USERNAME: e.FI_CH_USERNAME, FI_CH_PASSWORD: e.FI_CH_PASSWORD ?? '' } : {}),
+        FI_OBSERVED_CATALOG_MODE: 'disabled', FI_AUTH_REDIS_ADDR: e.FI_AUTH_REDIS_ADDR,
+        ...Object.fromEntries(Object.entries(e).filter(([key]) => /^(FI_TRAJECTDB_|FI_PG_|PGSSL)/.test(key))),
         FI_HTTP_ADDR: ':4318', FI_ADMIN_ADDR: ':9464',
       }, true);
     }
@@ -478,14 +469,19 @@ export class CatalogLifecycle {
     invariant(count <= (preview ? 1 : 5), 'bounded invocation ceiling reached');
     this.counts.set(role, count);
     if (!this.owned.has(role)) {
-      const env: NodeJS.ProcessEnv = { FI_PG_DSN: envOf(this.service('fi-collector')).FI_PG_READ,
-        FI_OBSERVED_BACKFILL_CH_URL: 'http://clickhouse:8123',
-        FI_OBSERVED_BACKFILL_CH_DATABASE: H5_PIN.sourceDb,
-        FI_OBSERVED_BACKFILL_CH_USERNAME: this.sourceUser, FI_OBSERVED_BACKFILL_CH_PASSWORD: this.sourcePassword };
+      const e = envOf(this.service('fi-collector')), dsn = new URL('postgres://postgres:5432/futureagi');
+      dsn.username = encodeURIComponent(e.FI_PG_READ_USER);
+      dsn.password = encodeURIComponent(e.FI_PG_READ_PASSWORD);
+      if (e.PGSSLMODE) dsn.searchParams.set('sslmode', e.PGSSLMODE);
+      const env: NodeJS.ProcessEnv = { FI_PG_DSN: dsn.href,
+        FI_OBSERVED_BACKFILL_TRAJECTDB_URL: H5_PIN.storeUrl,
+        FI_OBSERVED_BACKFILL_TRAJECTDB_DATABASE: H5_PIN.storeDb,
+        FI_OBSERVED_BACKFILL_TRAJECTDB_API_KEY: this.sourceKey,
+        FI_OBSERVED_BACKFILL_TRAJECTDB_ALLOW_INSECURE_HTTP: 'true' };
       if (!preview) Object.assign(env, { FI_OBSERVED_CATALOG_KAFKA_BROKERS: H5_PIN.broker,
         FI_OBSERVED_CATALOG_KAFKA_TOPIC: H5_PIN.topic, FI_OBSERVED_CATALOG_KAFKA_TIMEOUT: '10s' });
       await this.create(role, '/usr/local/bin/fi-observed-catalog-backfill', [
-        '--source', 'spans', '--project', s.project, '--since', s.since, '--until', s.until,
+        '--project', s.project, '--since', s.since, '--until', s.until,
         '--page-size', '2', '--max-pages', preview ? '8' : '2', '--page-delay', '100ms',
         ...(!preview ? ['--apply', '--checkpoint', '/var/lib/fi-collector/' + role + '.json'] : []),
       ], env);

@@ -45,7 +45,6 @@ from tfc.views.host_update_status import HostUpdateStatusView
 from tfc.views.metrics import backend_metrics
 from tfc.views.setup_checks import SetupChecksView
 from tfc.views.socket import CallWebsocketView
-from tracer.views.clickhouse_health import ClickHouseHealthView
 from tracer.views.langfuse_ingestion import LangfuseIngestionView
 from tracer.views.otlp import OTLPHealthView
 from tracer.views.span_attributes import (
@@ -180,11 +179,6 @@ urlpatterns = [
     # Prometheus scrapes /metrics with no trailing slash. Closed unless
     # METRICS_AUTH_TOKEN is set; a plain view, so it is not in the API schema.
     re_path(r"^metrics/?$", backend_metrics, name="backend-metrics"),
-    path(
-        "api/health/clickhouse/",
-        ClickHouseHealthView.as_view(),
-        name="health-clickhouse",
-    ),
     path(
         "api/health/trajectdb/",
         TrajectDbHealthView.as_view(),

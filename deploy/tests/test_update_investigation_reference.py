@@ -268,7 +268,7 @@ class InvestigationReferenceTests(unittest.TestCase):
                 driver.app_python = mock.Mock()
                 driver.seed_reference_table(entry, 100000)
                 driver.seed_investigation_reference_family.assert_called_once_with(100000)
-                mutations = [('database','clickhouse'),('database','sqlite'),('app_label','unknown'),
+                mutations = [('database','trajectdb'),('database','sqlite'),('app_label','unknown'),
                     ('model','Unknown'),('table','public.'+entry['table']),('table','tracer_trace_investigation_attempt'),
                     ('table','tracer_error_cluster_traces')]
                 mutations += [('table',other['table']) for other in ENTRIES if other != entry]

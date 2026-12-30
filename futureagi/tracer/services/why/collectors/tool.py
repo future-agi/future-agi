@@ -12,7 +12,7 @@ from datetime import timedelta
 from itertools import pairwise
 from statistics import median
 
-from tracer.services.clickhouse.v2.query_builders.why_events import tool_shift_query
+from tracer.services.trajectdb.query_builders.why_events import timed_rows, tool_shift_query
 from tracer.services.why import change_points, gate, lanes
 
 FROM_SPANS = "from tool spans"
@@ -202,7 +202,7 @@ def collect(project, start, end, run) -> tuple[str, list[dict]]:
     organization = project.organization if project.organization_id else None
     if not gate.enabled_for(organization):
         raise lanes.SwitchedOff
-    rows = run(*tool_shift_query(project.id, start - lanes.LOOKBACK, end))
+    rows = timed_rows(run(*tool_shift_query(project.id, start - lanes.LOOKBACK, end)))
     by_tool: dict[str, list] = {}
     for row in rows:
         if row["tool"]:

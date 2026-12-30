@@ -22,17 +22,7 @@ from tracer.serializers.filters import (
     skill_filter_list_field,
 )
 from tracer.serializers.saved_view import SavedViewCreatorSerializer
-from tracer.services.clickhouse.query_builders.dashboard import CALENDAR_PRESETS
-from tracer.services.clickhouse.query_builders.dataset_dashboard import (
-    DATASET_BREAKDOWN_COLUMNS,
-    DATASET_DIMENSION_SOURCES,
-    DATASET_FILTER_COLUMNS,
-)
-from tracer.services.clickhouse.query_builders.simulation_dashboard import (
-    SIMULATION_BREAKDOWN_COLUMNS,
-    SIMULATION_FILTER_COLUMNS,
-)
-from tracer.services.clickhouse.v2.property_catalog.codec import (
+from tracer.services.property_catalog.codec import (
     CUSTOM_ATTRIBUTE_PREFIX,
     MAX_CUSTOM_PROPERTY_ID_BYTES,
     MAX_IDENTITY_COMPONENT_BYTES,
@@ -40,6 +30,15 @@ from tracer.services.clickhouse.v2.property_catalog.codec import (
 )
 from tracer.services.topics.dashboard_widget import CHART_TYPE as TOPICS_CHART_TYPE
 from tracer.services.topics.dashboard_widget import SOURCE as TOPICS_SOURCE
+from tracer.services.trajectdb.query_builders.dashboard_view_helpers import (
+    CALENDAR_PRESETS,
+    DATASET_BREAKDOWN_COLUMNS,
+    DATASET_DIMENSION_SOURCES,
+    DATASET_FILTER_COLUMNS,
+    SIMULATION_BREAKDOWN_COLUMNS,
+    SIMULATION_FILTER_COLUMNS,
+    DashboardQueryBuilder,
+)
 from tracer.utils.property_registry import (
     normalize_custom_attribute_source,
     parse_property_registry_id,
@@ -323,7 +322,7 @@ class DashboardMetricSerializer(StrictInputSerializer):
 
         The dashboard metric picker historically omitted ``attribute_type``.
         Defaulting that omission to ``string`` makes every numeric aggregation
-        (avg, percentile, sum, and so on) fail before ClickHouse is queried.
+        (avg, percentile, sum, and so on) fail before anything is queried.
         Dashboard Y-axis aggregations are numeric unless the caller explicitly
         requests a text-safe count operation; explicit types always win.
         """
@@ -746,14 +745,10 @@ class DashboardQuerySerializer(StrictInputSerializer):
         metrics = attrs.get("metrics") or []
         group = attrs.get("group_by")
         if group:
-            from tracer.services.clickhouse.query_builders.dashboard import (
-                DashboardQueryBuilder,
-            )
-
             # Reject oversized windows before catalog/cache work or bucket
             # materialization, including a saved widget replayed by a worker.
             try:
-                DashboardQueryBuilder(attrs)._group_by_row_bound()
+                DashboardQueryBuilder(attrs).group_by_row_bound()
             except ValueError as exc:
                 raise serializers.ValidationError({"group_by": str(exc)}) from exc
             if (
@@ -1567,11 +1562,9 @@ class DashboardFilterValuesQuerySerializer(serializers.Serializer):
         return attrs
 
     def validate_search(self, value):
-        # Import lazily so serializer/OpenAPI discovery does not initialize the
-        # ClickHouse client package.  The shared validator also catches a
-        # 512-character non-ASCII value whose UTF-8 representation exceeds the
-        # actual 512-byte query contract.
-        from tracer.services.clickhouse.attribute_reads import (
+        # The shared validator also catches a 512-character non-ASCII value whose
+        # UTF-8 representation exceeds the actual 512-byte query contract.
+        from tracer.services.trajectdb.attribute_reads import (
             InvalidAttributeSearch,
             validate_attribute_search,
         )

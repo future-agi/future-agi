@@ -150,7 +150,7 @@ from simulate.utils.test_execution_utils import (
 from tfc.constants.api_calls import FIX_CHECK_RUN_EVAL_SOURCE
 from tfc.settings import settings as default_settings
 from tfc.utils.private_storage import remove_private_object
-from tracer.services.clickhouse.client import CHError
+from tracer.services.trajectdb.errors import TrajectDbError
 from tracer.services.simulation_project import agent_of_run, ensure_simulation_project
 
 pytestmark = pytest.mark.django_db
@@ -4711,7 +4711,7 @@ class TestMeasuredConversations:
     ):
         run, [call] = _finished_trials(source_run, traced=True)
 
-        with patch(TRACED, side_effect=CHError("down")):
+        with patch(TRACED, side_effect=TrajectDbError("down")):
             status = check_run_status(run)
 
         assert status.usage_unreadable is True
@@ -4924,7 +4924,7 @@ class TestLaunchConstraints:
     def test_a_form_whose_run_s_traces_cannot_be_read_says_so_instead_of_untraced(
         self, source_run
     ):
-        with patch(TRACED, side_effect=CHError("down")):
+        with patch(TRACED, side_effect=TrajectDbError("down")):
             options = launch_options(source_run)
 
         assert (options.blocked.code, options.blocked.message) == (
@@ -4936,7 +4936,7 @@ class TestLaunchConstraints:
     def test_a_launch_whose_traces_cannot_be_read_is_refused_to_be_tried_again(
         self, source_run, user
     ):
-        with patch(TRACED, side_effect=CHError("down")):
+        with patch(TRACED, side_effect=TrajectDbError("down")):
             with pytest.raises(HostedHarnessError) as refused:
                 _launch(source_run, user)
 

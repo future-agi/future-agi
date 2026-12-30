@@ -44,7 +44,6 @@
   "test_update_milestone_attempts": 0.2,
   "test_update_milestone_interruption": 3.7,
   "test_update_model_hub_cell_reference": 0.5,
-  "test_update_peerdb_image_pins": 0.0,
   "test_update_pepper_step": 1.1,
   "test_update_plan": 5.3,
   "test_update_postgres_native": 0.0,

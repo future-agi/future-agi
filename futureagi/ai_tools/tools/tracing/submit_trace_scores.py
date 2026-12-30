@@ -86,7 +86,7 @@ class SubmitTraceScoresTool(BaseTool):
         from tracer.models.project import Project
         from tracer.models.trace_error_analysis import TraceErrorAnalysis
         from tracer.queries import deep_analysis_state
-        from tracer.services.clickhouse.v2 import get_reader
+        from tracer.services.trajectdb.span_reader import get_reader
 
         # Validate priority
         priority = params.recommended_priority.upper()
@@ -96,8 +96,8 @@ class SubmitTraceScoresTool(BaseTool):
                 "Must be HIGH, MEDIUM, or LOW."
             )
 
-        # Verify trace access. The trace lives only in CH post-cutover; resolve
-        # its project from the CH root span and check organization and
+        # Verify trace access. The trace may live only in TrajectDB; resolve
+        # its project from its root span there and check organization and
         # workspace access via the PG Project (kept). A project outside them
         # answers like an unknown trace id. Trace ids are client-set, so the
         # root is read only from the caller's in-scope projects.

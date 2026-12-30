@@ -598,7 +598,7 @@ def _auto_create_queue_items_for_default_queues(
     # Build scope filters for default queues this source belongs to
     scope_q = Q()
 
-    # Project-scoped: trace, observation_span, trace_session. Their CH duck-typed
+    # Project-scoped: trace, observation_span, trace_session. Their TrajectDB duck-typed
     # sources carry only ``project_id`` (no ``.project`` relation), so resolve the
     # Project row org-scoped rather than reading a relation that's always None.
     project = source_project(source_obj, source_org)
@@ -1007,7 +1007,7 @@ class ScoreViewSet(viewsets.ModelViewSet):
             return self._gm.bad_request(f"Invalid source_type: {source_type}")
 
         # Tracer sources (trace / observation_span / trace_session) resolve
-        # CH-native via the single boundary — the PG tracer tables are dropped.
+        # TrajectDB-native via the single boundary — the PG tracer tables are dropped.
         # project_id pins the trace / span to the project it was opened from.
         source_obj = resolve_source_object(
             source_type,
@@ -1113,7 +1113,7 @@ class ScoreViewSet(viewsets.ModelViewSet):
                     "organization": request.organization,
                     "workspace": getattr(request, "workspace", None)
                     or getattr(queue_item, "workspace", None),
-                    # Denormalized trace locator so a span Score (incl. CH-only spans
+                    # Denormalized trace locator so a span Score (incl. TrajectDB-only spans
                     # with no PG row to join) rolls up to its trace in the trace-detail map.
                     **({"trace_id": source_trace_id} if source_trace_id else {}),
                     # Denormalized tracer project id for cheap label discovery.
@@ -1174,7 +1174,7 @@ class ScoreViewSet(viewsets.ModelViewSet):
         if not fk_field:
             return self._gm.bad_request(f"Invalid source_type: {source_type}")
 
-        # Tracer sources resolve CH-native via the single boundary (see create()).
+        # Tracer sources resolve TrajectDB-native via the single boundary (see create()).
         # project_id pins the trace / span to the project it was opened from.
         source_obj = resolve_source_object(
             source_type,
@@ -1642,7 +1642,7 @@ class ScoreViewSet(viewsets.ModelViewSet):
             # purposes of the trace-detail panel.
             from model_hub.models.annotation_queues import QueueItemNote
             from tracer.models.project import Project
-            from tracer.services.clickhouse.v2 import get_reader
+            from tracer.services.trajectdb.span_reader import get_reader
 
             # Resolve the parent trace, scoped to the requester's organization
             # so a direct call with another org's span id can't surface this
@@ -1650,14 +1650,9 @@ class ScoreViewSet(viewsets.ModelViewSet):
             # span doesn't belong to this org, ``span_belongs_to_org`` stays
             # False and we skip note enrichment entirely.
             #
-            # CH read replaces the PG path
-            #   ObservationSpan.objects.filter(id=, project__organization=)
-            #     .values_list("trace_id", flat=True).first()
             # Org-tenant scope is verified by checking the span's project_id
-            # against the requesting org via Project (the only side of the
-            # FK that's still in PG). Read the lean ``scope_by_ids`` projection
-            # (project_id + trace_id only): pulling the full span row here blows
-            # the shared ClickHouse memory limit (code 241) on fat voice spans.
+            # against the requesting org via Project. ``scope_by_ids`` reads the
+            # project and the trace only, never a voice span's content.
             with get_reader() as reader:
                 span_scope = reader.scope_by_ids(
                     [str(source_id)], project_ids=pinned_project_ids

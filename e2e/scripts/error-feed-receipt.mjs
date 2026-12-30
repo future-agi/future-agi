@@ -136,7 +136,8 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   };
   const receipt = { sha, tree: execFileSync('git', ['rev-parse', 'HEAD^{tree}'], { encoding: 'utf8' }).trim(),
     run_id, run_attempt, leg, specs, images: lines('images', /^futureagi\/[a-z-]+:[0-9a-f]{40} sha256:[0-9a-f]{64} linux\/amd64$/),
-    bootstrap: lines('bootstrap', /^[a-z-]+: exited 0$/), ...proof };
+    // The jobs that ran, and the Postgres mirror that keeps running (e2e-ci.yml).
+    bootstrap: lines('bootstrap', /^(?:[a-z-]+: exited 0|trajectdb-pg-mirror: healthy)$/), ...proof };
   writeFileSync(join(RUNNER_TEMP, 'error-feed-receipt.json'), JSON.stringify(receipt, null, 2) + '\n');
   console.log(`Error Feed leg ${leg}: ${proof.cases.filter(row => row.status === 'passed').length}/${proof.cases.length} manifest cases passed.`);
   if (!proof.parity) { console.error('Error Feed case parity failed; see the case receipt.'); process.exitCode = 1; }

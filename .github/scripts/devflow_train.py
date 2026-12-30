@@ -235,7 +235,7 @@ CULPRIT_MARKER = re.compile(
 TRAIN_BATCHABLE_FLOOR_FILES = frozenset(
     {
         "e2e/scripts/fixtures/backend-request-sites.tsv",
-        "deploy/update/clickhouse-sources.json",
+        "deploy/update/raw-sql-sources.json",
     }
 )
 

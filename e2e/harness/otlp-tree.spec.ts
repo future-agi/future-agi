@@ -81,8 +81,10 @@ test('OTLP nested generation and sibling calls retain hierarchy and independent 
       ],
     });
     await testInfo.attach('seeded-tree', { body: JSON.stringify(seeded), contentType: 'application/json' });
-    const read = () => probe.ch<{ id: string; parent_span_id: string; observation_type: string; total_tokens: number }>(
-      'SELECT id, parent_span_id, observation_type, total_tokens FROM spans FINAL WHERE trace_id = {t:String} ORDER BY id',
+    const read = () => probe.tdb<{ id: string; parent_span_id: string; observation_type: string; total_tokens: number }>(
+      `SELECT id, ifNull(parent_span_id, '') AS parent_span_id, observation_type,
+         toUInt32(total_tokens) AS total_tokens
+       FROM spans FINAL WHERE trace_id = {t:String} ORDER BY id`,
       { t: seeded.traceId });
     await expect.poll(read, POLL.SPAN_VISIBLE).toEqual([
       { id: root, parent_span_id: '', observation_type: 'chain', total_tokens: 0 },

@@ -348,19 +348,16 @@ def _store_errors() -> tuple[type[Exception], ...]:
     from urllib3.exceptions import HTTPError
 
     from simulate.services.hosted_harness import HostedHarnessError
+    from tracer.services.trajectdb import TrajectDbError
 
-    errors: tuple[type[Exception], ...] = (
+    return (
         MinioException,
         HTTPError,
         HostedHarnessError,
+        TrajectDbError,
         OSError,
         EOFError,
     )
-    try:
-        from clickhouse_driver.errors import Error as ClickHouseError
-    except ImportError:  # the trace store's client is optional (tracer/.../client.py)
-        return errors
-    return (*errors, ClickHouseError)
 
 
 def in_workspace(run_test: Any, organization_id: Any, workspace_id: Any) -> bool:

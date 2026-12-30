@@ -4,26 +4,25 @@ import hashlib
 import json
 from collections import defaultdict
 from collections.abc import Iterable
-from datetime import UTC, date, datetime, timedelta
-from typing import TYPE_CHECKING, Any, Literal, NotRequired, Protocol, TypedDict, cast
+from datetime import UTC, date, datetime, time, timedelta
+from typing import TYPE_CHECKING, Literal, NotRequired, Protocol, TypedDict, cast
 from uuid import UUID
 
 import structlog
-from django.conf import settings
 from django.core.cache import cache
 from django.utils import timezone
 
+from model_hub.selectors.usage_ledger import (
+    CONFIG_JSON,
+    CREATED_NS,
+    USAGE_TABLE,
+    is_ledger_budget_error,
+    ledger_scope,
+)
 from tfc.constants.api_calls import APICallStatusChoices
 from tfc.utils.base_viewset import withholds_workspace_rows
-from tracer.services.clickhouse.application_read_policy import (
-    application_read_context,
-    application_read_settings,
-)
-from tracer.services.clickhouse.client import get_clickhouse_client
-from tracer.services.clickhouse.read_budget import (
-    is_clickhouse_query_error,
-    is_read_budget_error,
-)
+from tracer.services.trajectdb import TrajectDbQueryService, is_read_unavailable_error
+from tracer.services.trajectdb.query_builders.base import datetime_to_ns
 
 if TYPE_CHECKING:
     from accounts.models.organization import Organization
@@ -35,6 +34,7 @@ MAX_TEMPLATE_IDS = 100
 READ_TIMEOUT_MS = 20_000
 FRESH_CACHE_SECONDS = 30
 STALE_CACHE_SECONDS = 6 * 60 * 60
+_NS_PER_DAY = 24 * 60 * 60 * 10**9
 
 QueryStatus = Literal["complete", "stale", "degraded"]
 QueryErrorCode = Literal[
@@ -183,104 +183,59 @@ def read_eval_list_charts(
     if cached is not None:
         return _result(cached, query_complete=True, query_status="complete")
 
-    clickhouse_settings = getattr(settings, "CLICKHOUSE", {})
-    if not (
-        clickhouse_settings.get("CH_ENABLED", False)
-        and clickhouse_settings.get("CH_HOST")
-    ):
-        logger.warning(
-            "eval_list_chart_clickhouse_unavailable",
-            organization_id=str(organization.id),
-            template_count=len(normalized_ids),
-        )
-        stale = _cache_get(cache, stale_key)
-        if stale is not None:
-            return _result(
-                stale,
-                query_complete=False,
-                query_status="stale",
-                data_stale=True,
-                query_error_code="query_failed",
-            )
-        return _result(
-            empty,
-            query_complete=False,
-            query_status="degraded",
-            query_error_code="query_failed",
-        )
-
-    params: dict[str, Any] = {
-        "organization_id": str(organization.id),
-        "template_ids": tuple(normalized_ids),
-        "start_date": datetime.combine(start_day, datetime.min.time(), tzinfo=UTC),
-        "end_date": datetime.combine(end_day, datetime.min.time(), tzinfo=UTC),
+    predicates, params = ledger_scope(
+        organization_id=str(organization.id),
+        workspace_id=workspace_id,
+        include_unassigned=bool(getattr(workspace, "is_default", False)),
+    )
+    params |= {
+        "template_ids": normalized_ids,
+        "start_ns": datetime_to_ns(datetime.combine(start_day, time.min, tzinfo=UTC)),
+        "end_ns": datetime_to_ns(datetime.combine(end_day, time.min, tzinfo=UTC)),
+        "day_ns": _NS_PER_DAY,
         "error_status": APICallStatusChoices.ERROR.value,
     }
-    scope = [
-        "organization_id = toUUID(%(organization_id)s)",
-        "source_id IN %(template_ids)s",
-        "created_at >= %(start_date)s",
-        "created_at < %(end_date)s",
-    ]
-    if workspace is not None:
-        params["workspace_id"] = workspace_id
-        if getattr(workspace, "is_default", False):
-            scope.append(
-                "(workspace_id = toUUID(%(workspace_id)s) OR workspace_id IS NULL)"
-            )
-        else:
-            scope.append("workspace_id = toUUID(%(workspace_id)s)")
-
-    failure = (
-        "status = %(error_status)s "
-        "OR lowerUTF8(eval_output_str) IN ('failed', 'fail') "
-        "OR eval_score = 0"
-    )
+    # A run failed when it errored, when it answered "Failed", or when it scored 0. An
+    # answer that is neither a number nor has a score of its own has no score.
     query = f"""
-        SELECT
-            source_id,
-            toStartOfDay(created_at, 'UTC') AS bucket,
+        SELECT source_id, intDiv(created_ns, {{day_ns:Int64}}) AS day,
             count() AS total,
-            countIf({failure}) AS failures
+            countIf(status = {{error_status:String}}
+                OR answer IN ('failed', 'fail')
+                OR ifNull(score, 1) = 0) AS failures
         FROM (
-            SELECT
-                source_id,
-                created_at,
-                status,
-                eval_score,
-                eval_output_str,
-                deleted,
-                _peerdb_is_deleted
-            FROM usage_apicalllog
-            PREWHERE {" AND ".join(scope)}
-            ORDER BY _peerdb_version DESC
-            LIMIT 1 BY id
-        )
-        WHERE deleted = 0
-          AND _peerdb_is_deleted = 0
-        GROUP BY source_id, bucket
-        ORDER BY source_id, bucket
-    """
+            SELECT source_id, created_ns, status,
+                lowerUTF8(ifNull(
+                    JSONExtractString(run_config, 'output', 'output'), '')) AS answer,
+                if(JSONHas(run_config, 'output', 'output', 'score'),
+                    JSONExtractFloat(run_config, 'output', 'output', 'score'),
+                    toFloat64OrNull(JSONExtractRaw(run_config, 'output', 'output'))
+                ) AS score
+            FROM (
+                SELECT source_id, ifNull(status, '') AS status,
+                    {CREATED_NS} AS created_ns, {CONFIG_JSON} AS run_config
+                FROM {USAGE_TABLE}
+                WHERE {" AND ".join(predicates)}
+                  AND source_id IN {{template_ids:Array(String)}}
+            ) AS template_runs
+            WHERE created_ns >= {{start_ns:Int64}} AND created_ns < {{end_ns:Int64}}
+        ) AS scored_runs
+        GROUP BY source_id, day
+        ORDER BY source_id, day
+    """  # noqa: S608 - fragments built in code; values are bound
 
     try:
-        with application_read_context(execution_cap_ms=READ_TIMEOUT_MS):
-            rows, _column_types, _query_time_ms = get_clickhouse_client().execute_read(
-                query,
-                params,
-                timeout_ms=None,
-                settings=application_read_settings(
-                    {
-                        "max_threads": 2,
-                        "max_memory_usage": 36 * 1024 * 1024 * 1024,
-                    }
-                ),
-            )
+        rows = (
+            TrajectDbQueryService()
+            .execute(query, params, timeout_ms=READ_TIMEOUT_MS)
+            .rows
+        )
     except Exception as exc:
-        budget_error = is_read_budget_error(exc)
-        if not budget_error and not is_clickhouse_query_error(exc):
+        budget_error = is_ledger_budget_error(exc)
+        if not budget_error and not is_read_unavailable_error(exc):
             raise
         logger.warning(
-            "eval_list_chart_clickhouse_read_degraded",
+            "eval_list_chart_read_degraded",
             organization_id=str(organization.id),
             template_count=len(normalized_ids),
             error_type=type(exc).__name__,
@@ -307,11 +262,10 @@ def read_eval_list_charts(
         )
 
     by_template: defaultdict[str, dict[date, tuple[int, int]]] = defaultdict(dict)
-    for source_id, bucket, total, failures in rows:
-        bucket_day = bucket.date() if hasattr(bucket, "date") else bucket
-        by_template[str(source_id)][bucket_day] = (
-            int(total or 0),
-            int(failures or 0),
+    for source_id, day, total, failures in rows:
+        by_template[source_id][date(1970, 1, 1) + timedelta(days=int(day))] = (
+            int(total),
+            int(failures),
         )
 
     result = _empty_charts(normalized_ids, start_day=start_day)

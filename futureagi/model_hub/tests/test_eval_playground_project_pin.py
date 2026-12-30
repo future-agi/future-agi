@@ -118,7 +118,7 @@ def test_playground_trace_resolution_uses_pinned_project_over_newest_other_proje
             return_value=_FakeProjectQS([project_a, project_b]),
         ),
         patch("tracer.models.trace.Trace.objects.filter", return_value=empty_trace_qs),
-        patch("tracer.services.clickhouse.v2.get_reader", return_value=reader),
+        patch("tracer.services.trajectdb.span_reader.get_reader", return_value=reader),
     ):
         trace, _spans, _note = playground._playground_trace_and_spans_bounded(
             trace_id, org, project_id=project_a, bounded=False
@@ -151,7 +151,7 @@ def test_playground_row_trace_and_session_pins_project_and_rejects_cross_org():
             "tracer.models.project.Project.objects.filter",
             return_value=_FakeProjectQS([project_a, project_b]),
         ),
-        patch("tracer.services.clickhouse.v2.get_reader", return_value=reader),
+        patch("tracer.services.trajectdb.span_reader.get_reader", return_value=reader),
     ):
         got_trace, got_session, got_project = (
             playground._playground_row_trace_and_session(

@@ -16,9 +16,7 @@ from tracer.models.trace_session import TraceSession, TraceSessionOverlay
 from tracer.services.postgres_read_policy import application_postgres_reads
 
 BATCH = 100
-# Deleted-session ids one read may exclude. The driver inlines a bound list
-# into the statement, and ClickHouse parses at most max_query_size (256 KiB)
-# of one; span_reader binds 2,500 ids at a time for the same reason.
+# Deleted-session ids one read may exclude, so its bound list stays small.
 EXCLUDED_SESSIONS_LIMIT = 2500
 
 
@@ -125,7 +123,7 @@ def session_deleted(project_id, session_id):
     overlays, sessions = deleted_sessions(project_id)
     if not overlays.exists() and not sessions.exists():
         return False
-    from tracer.services.clickhouse.v2 import get_reader
+    from tracer.services.trajectdb.span_reader import get_reader
 
     # A marker may use a pre-cutover/survivor id while the span holds a new id.
     # A remap read failure propagates to LiveAuthority's fail-closed boundary.
@@ -141,7 +139,7 @@ def sweep_deleted_sessions(*, project_id, occurrence_ids=None):
     the batch unmodified for the next scheduled sweep.
     """
     from tracer.services.attachments.retention import _tombstone_rows
-    from tracer.services.clickhouse.v2 import get_reader
+    from tracer.services.trajectdb.span_reader import get_reader
 
     overlays, sessions = deleted_sessions(project_id)
     if not overlays.exists() and not sessions.exists():

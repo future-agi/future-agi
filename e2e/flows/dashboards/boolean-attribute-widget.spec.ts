@@ -4,7 +4,7 @@ import { request, type Response } from '@playwright/test';
 import { test, expect } from '../../lib/scope-actors';
 import { sendTrace, type OtlpAttributes } from '../../lib/otlp';
 import { E2E } from '../../lib/env';
-import { POLL } from '../../lib/state-probe';
+import { POLL, typedAttribute } from '../../lib/state-probe';
 import { flowAnnotation } from '../../lib/flow-meta';
 import { readJsonWithin } from '../../lib/response-body';
 
@@ -132,18 +132,20 @@ test('DASH-E2E-005: a saved widget keeps boolean scope distinct from same-spelle
     workspace_id: index === 2 ? scopeActors.ownerB.workspaceId : actor.workspaceId })).sort((a, b) => a.name.localeCompare(b.name)));
   const projectIds = projectNames.map(name => projects.find(p => p.name === name)!.id);
   const projectParams = { primary: projectIds[0], sibling: projectIds[1], foreign: projectIds[2] };
-  // adapter.go / 002_spans_v2.sql: bool Map is UInt8; presence distinguishes false from missing.
-  const sourceSql = `SELECT id, trace_id, project_id, org_id, parent_span_id, observation_type, name, model, status, cost,
-    attrs_bool[{booleanKey:String}] AS bool_value, mapContains(attrs_bool, {booleanKey:String}) AS has_bool,
-    attrs_string[{booleanKey:String}] AS string_value, mapContains(attrs_string, {booleanKey:String}) AS has_string,
-    attrs_number[{booleanKey:String}] AS number_value, mapContains(attrs_number, {booleanKey:String}) AS has_number,
-    attrs_number[{amountKey:String}] AS amount_value, mapContains(attrs_number, {amountKey:String}) AS has_amount,
-    mapContains(attrs_bool, {amountKey:String}) AS amount_has_bool, mapContains(attrs_string, {amountKey:String}) AS amount_has_string,
-    attrs_string[{foreignKey:String}] AS foreign_value, mapContains(attrs_string, {foreignKey:String}) AS has_foreign,
-    toUnixTimestamp64Micro(start_time) AS start_us, toUnixTimestamp64Micro(end_time) AS end_us,
+  // adapter.go: typed attributes; presence distinguishes false from missing.
+  const sourceSql = `SELECT id, trace_id, project_id, org_id, ifNull(parent_span_id, '') AS parent_span_id, observation_type, name, model, status, cost,
+    attributes, toUnixTimestamp64Micro(start_time) AS start_us, toUnixTimestamp64Micro(end_time) AS end_us,
     toString(_version) AS version, is_deleted FROM spans FINAL
     WHERE project_id IN ({primary:UUID}, {sibling:UUID}, {foreign:UUID}) ORDER BY id`;
-  const sourceParams = { ...projectParams, booleanKey, amountKey, foreignKey };
+  const readSources = async (): Promise<Span[]> => (await probe.tdb<Span & { attributes: Record<string, unknown> }>(
+    sourceSql, projectParams)).map(({ attributes, ...row }) => {
+    const flag = typedAttribute(attributes, booleanKey), amount = typedAttribute(attributes, amountKey);
+    const foreign = typedAttribute(attributes, foreignKey);
+    return { ...row, bool_value: flag.bool, has_bool: flag.has_bool, string_value: flag.string, has_string: flag.has_string,
+      number_value: flag.number, has_number: flag.has_number, amount_value: amount.number, has_amount: amount.has_number,
+      amount_has_bool: amount.has_bool, amount_has_string: amount.has_string,
+      foreign_value: foreign.string, has_foreign: foreign.has_string };
+  });
   const expectedSources = seeds.flatMap(seed => seed.spanIds.map((id, index) => ({ id, trace_id: seed.traceId,
     project_id: projectIds[seed.project], org_id: seed.project === 2 ? scopeActors.ownerB.organizationId : actor.organizationId,
     parent_span_id: index ? seed.spanIds[0] : '', observation_type: index ? 'llm' : 'chain',
@@ -159,15 +161,15 @@ test('DASH-E2E-005: a saved widget keeps boolean scope distinct from same-spelle
   let initialSources: Span[] = [];
   try {
     await expect.poll(async () => {
-      initialSources = await probe.ch<Span>(sourceSql, sourceParams);
+      initialSources = await readSources();
       return initialSources.map(({ version, ...row }) => row);
     }, POLL.SPAN_VISIBLE).toEqual(expectedSources); // Retain this validated read INCLUDING versions.
   } finally {
     await testInfo.attach('source-identities', { contentType: 'application/json', body: JSON.stringify({ projects, expectedSources, initialSources }) });
   }
-  const traceSql = 'SELECT id, project_id FROM traces FINAL WHERE project_id IN ({primary:UUID}, {sibling:UUID}, {foreign:UUID}) ORDER BY toString(id)';
+  const traceSql = 'SELECT trace_id AS id, project_id FROM curated_traces FINAL WHERE project_id IN ({primary:UUID}, {sibling:UUID}, {foreign:UUID}) ORDER BY trace_id';
   const expectedTraces = seeds.map(seed => ({ id: seed.traceId, project_id: projectIds[seed.project] })).sort((a, b) => a.id.localeCompare(b.id));
-  await expect.poll(() => probe.ch(traceSql, projectParams), POLL.SPAN_VISIBLE).toEqual(expectedTraces);
+  await expect.poll(() => probe.tdb(traceSql, projectParams), POLL.SPAN_VISIBLE).toEqual(expectedTraces);
   await testInfo.attach('trace-identities', { contentType: 'application/json', body: JSON.stringify(expectedTraces) });
 
   const booleanProperty = { property_id: propertyId, property_kind: 'custom_attribute', category: 'custom_attribute',
@@ -481,7 +483,7 @@ test('DASH-E2E-005: a saved widget keeps boolean scope distinct from same-spelle
             for (let day = Math.floor(from / DAY) * DAY; day <= to; day += DAY) buckets.push(day);
             expect(result.metrics.map(m => ({ id: m.id, name: m.name, unit: m.unit, aggregation: m.aggregation })))
               .toEqual(choices.map(({ id, name, aggregation }) => ({ id, name, unit: '', aggregation })));
-            // attrs_bool is UInt8: exact names "1"/"0", not true/false or numeric Float64 strings.
+            // Boolean groups are named "1"/"0", not true/false or numeric Float64 strings.
             // Literal group vectors are independent of source reads and per-metric ranking.
             const vectors: Record<string, number[]> = action === 'project' ? { total: [6, 77] } :
               action === 'group' ? { '1': [4, 33], '0': [2, 44] } :
@@ -561,8 +563,8 @@ test('DASH-E2E-005: a saved widget keeps boolean scope distinct from same-spelle
             await testInfo.attach(`${stage}-${action}-table`, { contentType: 'image/png', body: await page.screenshot() });
           }
           if (stage === 'toggle') {
-            const finalSources = await probe.ch<Span>(sourceSql, sourceParams);
-            const finalTraces = await probe.ch(traceSql, projectParams);
+            const finalSources = await readSources();
+            const finalTraces = await probe.tdb(traceSql, projectParams);
             const persisted = await probe.pg('SELECT id, name, dashboard_id, query_config, chart_config FROM tracer_dashboardwidget WHERE dashboard_id = $1 AND NOT deleted', [dashboardId]);
             await testInfo.attach('unchanged-source-and-saved-facts', { contentType: 'application/json', body: JSON.stringify({ initialSources, finalSources, finalTraces, persisted }) });
             expect(finalSources).toEqual(initialSources);

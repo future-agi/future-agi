@@ -1,25 +1,23 @@
 """Bounded latest live system spans and completed evals for deployment comparisons."""
 
-from tracer.services.clickhouse.eval_logger_table import (
-    eval_completed_predicate,
-    eval_logger_source,
-    eval_logger_version_column,
-)
-from tracer.services.clickhouse.query_builders.base import _unix_microseconds
-from tracer.services.clickhouse.query_builders.eval_metrics import PASS_FAIL
-from tracer.services.clickhouse.read_budget import ReadDeadline
-from tracer.services.clickhouse.v2.query_builders.why_compare import TRACE_LOOKBACK
-from tracer.services.clickhouse.v2.query_builders.why_events import (
-    MAX_RESULT_ROWS,
-    STATEMENT_BOUNDS,
-    bounded_params,
-)
-from tracer.services.clickhouse.v2.query_builders.why_series import EVAL_COUNTED
+from tracer.services.read_deadlines import ReadDeadline
 from tracer.services.topics.change_dimensions import (
     canonical_dimensions,
     deployment_query,
+    deployment_rows,
     span_dimensions,
     trace_batch,
+)
+from tracer.services.trajectdb.query_builders.why_compare import TRACE_LOOKBACK
+from tracer.services.trajectdb.query_builders.why_events import (
+    EVAL_COUNTED,
+    EVAL_TABLE,
+    MAX_RESULT_ROWS,
+    PASS_FAIL,
+    bounded_params,
+    eval_rows_sql,
+    eval_window_sql,
+    timed_rows,
 )
 from tracer.services.why import events, lanes
 from tracer.services.why.collectors import eval as eval_lane
@@ -35,59 +33,36 @@ def sample(project, start, end, filters, limit):
         {
             "time": lanes.utc(row["observed_at"]),
             "attrs": {k: v for k, v in span_dimensions(row).items() if v is not None},
-            "failed": bool(row["failed"]),
+            "failed": row["failed"],
         }
-        for row in events.connected_rows(sql, params)
+        for row in deployment_rows(events.connected_rows(sql, params))
     ]
 
 
 def _eval_query(metric, start, end, limit):
-    """Apply the validity tests after version collapse, as in the eval series."""
+    """The newest eval rows the eval series counts, with the verdict of a
+    pass/fail eval and the definition that scored each one."""
     if not 1 <= limit <= MAX_RESULT_ROWS:
         raise ValueError("Invalid deployment sample size")
-    table, live = eval_logger_source(include_cdc_tombstone_guard=True)
-    version = eval_logger_version_column(table)
     if metric["output"] not in EVAL_COUNTED:
         raise ValueError("Unsupported eval output")
-    failed = (
-        "output_bool = 0"
-        if metric["output"] == PASS_FAIL
-        else "CAST(NULL, 'Nullable(UInt8)')"
-    )
-    # Newer installations record the definition that actually scored the
-    # row. Never fill historical rows from today's template version.
+    # Never fill a row that recorded no definition from today's template version.
     definition = (
-        "ifNull(config_hash, '')"
-        if eval_lane._has_hash_column(table, events.connected_rows)
+        "definition_hash"
+        if eval_lane._has_hash_column(EVAL_TABLE, events.connected_rows)
         else "''"
     )
     sql = f"""
-        SELECT created_at AS observed_at, toString(trace_id) AS trace_key,
-            failed, definition_hash
-        FROM (
-            SELECT id, trace_id, created_at, ({failed}) AS failed,
-                output_bool, output_float, ({live}) AS row_live,
-                ({eval_completed_predicate(table)}) AS row_completed,
-                {definition} AS definition_hash
-            FROM {table}
-            PREWHERE custom_eval_config_id = toUUID(%(config_id)s)
-              AND created_at >= fromUnixTimestamp64Micro(%(start_us)s, 'UTC')
-              AND created_at < fromUnixTimestamp64Micro(%(end_us)s, 'UTC')
-            ORDER BY {version} DESC
-            LIMIT 1 BY id
-        )
-        WHERE row_live AND {EVAL_COUNTED[metric["output"]]}
-        ORDER BY created_at DESC, id
-        LIMIT %(cap)s
-        {STATEMENT_BOUNDS}, max_result_bytes = 16777216
+        SELECT created_ns AS observed_at, eval_trace AS trace_key, output_bool,
+            {definition} AS definition_hash
+        FROM {eval_rows_sql(eval_window_sql())} AS scored
+        WHERE {EVAL_COUNTED[metric["output"]]}
+        ORDER BY created_ns DESC, log_id
+        LIMIT {{cap:UInt64}}
     """  # noqa: S608 - trusted schema constants and bound values
     params = bounded_params(metric["id"], start, end)
     params["config_id"] = params.pop("project_id")
-    params.update(
-        start_us=_unix_microseconds(start),
-        end_us=_unix_microseconds(end),
-        cap=int(limit),
-    )
+    params["cap"] = int(limit)
     return sql, params
 
 
@@ -104,7 +79,10 @@ def sample_eval(project, metric, start, end, limit):
     ):
         raise ValueError("Eval is unavailable for this project")
     deadline = ReadDeadline.start(events.READ_CAP_MS)
-    rows = events.connected_rows(*_eval_query(metric, start, end, limit))
+    rows = timed_rows(
+        events.connected_rows(*_eval_query(metric, start, end, limit)),
+        ("observed_at",),
+    )
     ids = sorted({str(r["trace_key"]) for r in rows if r.get("trace_key")})
     linked: dict = {}
     window = (start - TRACE_LOOKBACK, end)
@@ -128,7 +106,7 @@ def sample_eval(project, metric, start, end, limit):
             {
                 "time": lanes.utc(row["observed_at"]),
                 "attrs": attrs,
-                "failed": bool(row["failed"])
+                "failed": not row["output_bool"]
                 if metric["output"] == PASS_FAIL
                 else None,
             }

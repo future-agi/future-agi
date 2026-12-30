@@ -117,7 +117,7 @@ class ArmZeroTest(unittest.TestCase):
                 check=True,
             )
 
-    def test_global_inputs_migrations_and_the_clickhouse_schema_run_everything(self):
+    def test_global_inputs_migrations_and_the_trajectdb_schema_run_everything(self):
         for path, reason in (
             ("futureagi/tfc/settings/base.py", "global input"),
             ("futureagi/uv.lock", "global input"),
@@ -126,8 +126,8 @@ class ArmZeroTest(unittest.TestCase):
             (".github/scripts/ci_impact.py", "global input"),
             ("futureagi/conftest.py", "global input"),
             ("futureagi/app/migrations/0002_x.py", "migration"),
-            ("futureagi/tracer/services/clickhouse/v2/schema/t.sql", "ClickHouse schema"),
-            ("deploy/clickhouse/init.sql", "global input"),
+            ("futureagi/tracer/services/trajectdb/schema/t.sql", "TrajectDB schema"),
+            ("futureagi/docker-compose.test.yml", "global input"),
         ):
             with self.subTest(path):
                 result = arm(0, [LOGIC, path])

@@ -31,10 +31,11 @@ TOOLS = (
 # Keys write_secrets fills on a fresh Standalone install.
 GENERATED = (
     "SECRET_KEY", "PG_PASSWORD", "MINIO_ROOT_PASSWORD", "AGENTCC_INTERNAL_API_KEY",
-    "AGENTCC_ADMIN_TOKEN", "CH_PASSWORD", "INTEGRATION_ENCRYPTION_KEY",
+    "AGENTCC_ADMIN_TOKEN", "INTEGRATION_ENCRYPTION_KEY",
     "AGENTCC_WEBHOOK_SECRET", "CODE_EXECUTOR_API_TOKEN", "FI_COLLECTOR_ADMIN_TOKEN",
     "REDIS_PASSWORD",
-    "SQL_WORKBENCH_CH_PASSWORD",
+    "TRAJECTDB_API_KEY",
+    "TRAJECTDB_OIDC_HS256_SECRET",
     "FI_API_SECRET_PEPPER",
     "AGENTCC_MCP_STATE_KEYS",
     "GATEWAY_POOL_MASTER_KEY",
@@ -49,15 +50,14 @@ FRESH_ENV = (
     "S3_SECRET_KEY=CHANGEME-minio-password\n"
     "AGENTCC_INTERNAL_API_KEY=CHANGEME-internal-key\n"
     "AGENTCC_ADMIN_TOKEN=CHANGEME-admin-token\n"
-    "CH_PASSWORD=\n"
+    "TRAJECTDB_API_KEY=\n"
+    "TRAJECTDB_OIDC_HS256_SECRET=\n"
     "INTEGRATION_ENCRYPTION_KEY=\n"
     "GATEWAY_POOL_MASTER_KEY=\n"
     "AGENTCC_WEBHOOK_SECRET=\n"
     "CODE_EXECUTOR_API_TOKEN=\n"
     "FI_COLLECTOR_ADMIN_TOKEN=\n"
     "REDIS_PASSWORD=\n"
-    "SQL_WORKBENCH_CH_USER=\n"
-    "SQL_WORKBENCH_CH_PASSWORD=\n"
     "FI_API_SECRET_PEPPER=\n"
     "FI_API_SECRET_PEPPERS_RETIRED=\n"
     "AGENTCC_MCP_STATE_KEYS=\n"
@@ -160,7 +160,7 @@ class InstallEnvWriterTests(unittest.TestCase):
             'source "$2/bin/lib/secrets.sh"\n'
             "ok() { :; }\nwarn() { :; }\n"
             "preflight_fail() { printf 'unexpected preflight_fail\\n' >&2; exit 1; }\n"
-            "write_secrets 1 0 env-test\n"
+            "write_secrets 1 0\n"
         )
         self.assertEqual(result.returncode, 0, result.stderr.decode(errors="replace"))
         # The shims were used: set_env_var's mktemp calls are on record.

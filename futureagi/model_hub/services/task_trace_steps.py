@@ -11,9 +11,8 @@ from model_hub.services.experiment_run_traces import (
     _attributes,
 )
 from model_hub.services.results_catalog import ResultsReadError
-from tracer.services.clickhouse.read_budget import ReadDeadline, ReadDeadlineExceeded
-from tracer.services.clickhouse.v2.query_service import V2AnalyticsQueryService
-from tracer.services.clickhouse.v2.trace_detail_reads import (
+from tracer.services.read_deadlines import ReadDeadline, ReadDeadlineExceeded
+from tracer.services.trajectdb.trace_detail_reads import (
     TraceDetailNotFound,
     TraceDetailReadUnavailable,
     read_trace_detail,
@@ -139,7 +138,6 @@ class TaskTraces:
         self.reads += 1
         try:
             detail = read_trace_detail(
-                analytics=V2AnalyticsQueryService(),
                 project_ids=projects,
                 trace_id=trace_id,
                 include_annotations=False,

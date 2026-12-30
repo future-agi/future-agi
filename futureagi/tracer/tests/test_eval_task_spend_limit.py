@@ -37,7 +37,7 @@ from tracer.services.eval_tasks.entries import (
 )
 from tracer.services.eval_tasks.gates import SPEND_REASON, spend_gate, week_start
 from tracer.services.eval_tasks.run_entry import run_entry
-from tracer.tests._ch_seed import seed_ch_span, seed_ch_trace, seed_ch_trace_sessions
+from tracer.tests._tdb_seed import seed_span, seed_trace, seed_trace_sessions
 from tracer.utils.eval import _run_eval_with_task_cost
 
 _BILLING_CONFIG = "ee.usage.services.config.BillingConfig"
@@ -155,7 +155,7 @@ def _span(project, trace):
         model="gpt-4",
         status="OK",
     )
-    seed_ch_span(span)
+    seed_span(span)
     return span
 
 
@@ -472,8 +472,8 @@ class TestRunEntrySpendLimit:
             parent_span_id="",
             input={"prompt": "hi"},
         )
-        seed_ch_span(root)
-        seed_ch_trace(trace)
+        seed_span(root)
+        seed_trace(trace)
         # The mapping is not under test: only that the trace evaluator call
         # records its cost.
         monkeypatch.setattr(
@@ -505,7 +505,7 @@ class TestRunEntrySpendLimit:
         cost_log,
     ):
         session = TraceSession.objects.create(project=project, name="sess")
-        seed_ch_trace_sessions([session])
+        seed_trace_sessions([session])
         monkeypatch.setattr(
             "tracer.utils.eval.resolve_session_mapping_lean_first",
             lambda *a, **k: {"input": "hi", "output": "there"},

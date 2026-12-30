@@ -14,11 +14,7 @@ from django.db import transaction
 from tracer.models.eval_sampling import EvalSamplingMember
 from tracer.models.observation_span import EvalEntryStatus, EvalLogger
 from tracer.services.eval_tasks.recalculate import drop_pending_entries
-from tracer.services.eval_tasks.sampling.query import (
-    BATCH_SIZE,
-    SamplingQuery,
-    stream_query,
-)
+from tracer.services.eval_tasks.sampling.query import BATCH_SIZE, SamplingQuery
 
 if TYPE_CHECKING:
     from tracer.models.eval_sampling import EvalSamplingCohort
@@ -48,18 +44,14 @@ IDENTITY_FIELDS = {
 def read_current_rows(
     task: EvalTask, policy: dict, version: str, ids: list[str], now: datetime
 ) -> dict[str, str]:
-    current = {}
+    current: dict[str, str] = {}
     requested = set(ids)
-    for block in stream_query(
-        *SamplingQuery(task, policy, version, now).current_rows(ids)
-    ):
-        for identity, unit in block:
-            identity = str(identity)
-            if identity not in requested or identity in current:
-                raise ValueError(
-                    "Pending sampling proof escaped or duplicated its candidate scope."
-                )
-            current[identity] = str(unit)
+    for identity, unit in SamplingQuery(task, policy, version, now).current_rows(ids):
+        if identity not in requested or identity in current:
+            raise ValueError(
+                "Pending sampling proof escaped or duplicated its candidate scope."
+            )
+        current[identity] = unit
     return current
 
 

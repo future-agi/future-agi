@@ -45,7 +45,7 @@ test('OBS-E2E-062: Users setup preserves project names as Python string literals
           body: JSON.stringify(seeded), contentType: 'application/json',
         });
         await expect.poll(async () => {
-          const rows = await probe.ch<{ n: string }>(
+          const rows = await probe.tdb<{ n: string }>(
             'SELECT count() AS n FROM spans FINAL WHERE trace_id = {t:String}', { t: seeded.traceId });
           return Number(rows[0].n);
         }, POLL.SPAN_VISIBLE).toBe(seeded.spanIds.length);

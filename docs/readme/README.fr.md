@@ -295,7 +295,7 @@ Appelez n’importe quel modèle via un point de terminaison unique et vérifiez
   <img alt="Intégrations : frameworks pour agents (LangChain, LangGraph, LlamaIndex, CrewAI, OpenAI Agents SDK, Claude Agent SDK, Google ADK, PydanticAI, DSPy, Haystack, Mastra, Vercel AI SDK, smolagents, AutoGen, Instructor, LiteLLM), fournisseurs de modèles (OpenAI, Anthropic, Gemini, Bedrock, Azure OpenAI, Mistral, Groq, OpenRouter, Ollama, vLLM, Hugging Face, xAI, DeepSeek, Together, Fireworks, Cohere), voix et recherche de données (LiveKit, Pipecat, ElevenLabs, Qdrant, Milvus, MongoDB, Redis, pgvector), standards et outils (OpenTelemetry, MCP, Agent2Agent, n8n, Guardrails AI, Elasticsearch, watsonx)." src="../../.github/assets/readme/integrations-light.png" width="100%">
 </picture>
 
-Future AGI utilise des interfaces ouvertes pour que vous puissiez garder votre framework et vos modèles : OpenTelemetry pour les traces, une API compatible OpenAI pour la passerelle et SQL sur Postgres et ClickHouse pour le stockage.
+Future AGI utilise des interfaces ouvertes pour que vous puissiez garder votre framework et vos modèles : OpenTelemetry pour les traces, une API compatible OpenAI pour la passerelle et SQL sur Postgres et TrajectDB pour le stockage.
 
 | Intégration | Langages | Mode de connexion |
 |---|---|---|
@@ -334,7 +334,7 @@ Future AGI utilise des interfaces ouvertes pour que vous puissiez garder votre f
 | | **Standalone** (par défaut) | **Distributed** | **Kubernetes** |
 |---|---|---|---|
 | Installation | `./bin/install` | `./bin/install --distributed` | [Chart Helm](../../deploy/helm/futureagi) |
-| Composants déployés | un conteneur applicatif, Postgres, ClickHouse | un conteneur par service, PeerDB, Kafka | la configuration Distributed sur Kubernetes 1.27 ou ultérieur |
+| Composants déployés | un conteneur applicatif, Postgres, TrajectDB | un conteneur par service, Kafka | la configuration Distributed sur Kubernetes 1.27 ou ultérieur |
 | Ressources | 2 vCPU, 4 Go | 4 vCPU ou plus, 12 à 16 Go | environ 4 CPU et 8 Gio pour un essai |
 
 **Choisissez avant d’ajouter des données :** aucune procédure prise en charge ne permet de migrer ensuite les données d’une installation Standalone vers Distributed ou Helm ([Changement de mode](../../INSTALLATION.md#switching-between-standalone-and-distributed)). Si les mises à jour automatiques sont activées, suivez la [procédure de retour à la gestion manuelle](../../deploy/update/README.md#safe-handoff-to-manual-operations) avant d’arrêter ou de désinstaller l’instance.

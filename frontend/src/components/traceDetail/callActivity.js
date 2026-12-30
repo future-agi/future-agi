@@ -12,7 +12,7 @@ const HAS_ZONE = /(Z|[+-]\d{2}(:?\d{2})?)$/i;
 
 /**
  * Milliseconds since the epoch for an ISO time string, or null. Times from
- * ClickHouse are UTC and the API can drop the zone, so a zone-less time is
+ * TrajectDB are UTC and the API can drop the zone, so a zone-less time is
  * read as UTC.
  */
 export function utcMs(value) {

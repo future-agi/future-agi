@@ -39,17 +39,18 @@ PRODUCTION_ENV = {
     "AGENTCC_ADMIN_TOKEN": "startup-contract-admin-token",
     "PG_PASSWORD": "startup-contract-pg-password",
     "MINIO_ROOT_PASSWORD": "startup-contract-minio-password",
-    "PROPERTY_CATALOG_API_PASSWORD": "startup-contract-catalog-reader",
-    "PROPERTY_CATALOG_CONSUMER_PASSWORD": "startup-contract-catalog-writer",
+    "TRAJECTDB_API_KEY": "startup-contract-trajectdb-key",
+    "TRAJECTDB_OIDC_HS256_SECRET": "startup-contract-oidc-secret",
+    "TRAJECTDB_TLS_DIR": "/startup-contract/trajectdb-tls",
     "BASE_URL": "https://api.example.com",
     "FRONTEND_URL": "https://app.example.com",
     "VITE_HOST_API": "https://api.example.com",
 }
 PG_BOOTSTRAP = "postgres-schema-bootstrap"
-INDEX_BOOTSTRAP = "property-catalog-clickhouse-bootstrap"
-INSTALLER = "tracer.services.clickhouse.oss_cdc_install"
-PEERDB_SETUP = "tracer.services.clickhouse.oss_cdc_setup"
-TEMPORAL_SETUP = "tracer.services.clickhouse.oss_peerdb_temporal"
+STORE = "trajectdb"
+STORE_BOOTSTRAP = "trajectdb-bootstrap"
+MIRROR = "trajectdb-pg-mirror"
+SUCCESS = "service_completed_successfully"
 METRICS_BOOTSTRAP = "metrics-schema-bootstrap"
 METRICS_SCHEMA = "tracer.services.derived_metrics.schema_install"
 POST_ROLLOUT = "post-rollout-reconcile"
@@ -83,27 +84,13 @@ RUNTIMES = (
     "worker-agent-compass",
     "worker-simulation-runner",
 )
-PEERDB_CORE = (
-    "peerdb-catalog",
-    "peerdb-temporal",
-    "peerdb-minio",
-    "peerdb-flow-api",
-    "peerdb-flow-worker",
-    "peerdb-flow-snapshot-worker",
-    "peerdb-server",
-    "peerdb-temporal-init",
-    "peerdb-init",
-)
 OPERATOR_OVERRIDES = {
     "FAST_STARTUP": "true",
     "NO_STARTUP_DB_MUTATIONS": "false",
-    "FI_SKIP_CH25_MIGRATION": "0",
+    "FI_SKIP_TRAJECTDB_MIGRATION": "0",
     "SERVICE_TYPE": "backend",
     "REGISTER_TEMPORAL_SCHEDULES": "false",
-    "CH_DATABASE": "analytics_custom",
-    "CH25_DATABASE": "separate_native_spans",
-    "FI_CH_DATABASE": "separate_collector_spans",
-    "CH25_DROP_LEGACY_CDC_CHAIN": "false",
+    "TRAJECTDB_DATABASE": "analytics_custom",
     "ENV_TYPE": "local",
 }
 
@@ -137,19 +124,6 @@ def argv(service):
 
 
 class StartupComposeContractTests(unittest.TestCase):
-    def phase_job(self, services, phase):
-        # Select by the promised CLI contract, without imposing new job names.
-        matches = []
-        for name, service in services.items():
-            command = argv(service)
-            if INSTALLER in command and any(
-                command[index : index + 2] == ["--phase", phase]
-                for index in range(len(command))
-            ):
-                matches.append(name)
-        self.assertEqual(len(matches), 1, f"expected one {phase} installer: {matches}")
-        return matches[0]
-
     def assert_gate(self, services, service, dependency, condition):
         self.assertIn(service, services.keys())
         self.assertIn(dependency, services.keys())
@@ -166,15 +140,13 @@ class StartupComposeContractTests(unittest.TestCase):
         self.assertIsNotNone(service["entrypoint"])
         self.assertEqual(argv(service)[: len(prefix)], prefix)
 
-    def test_default_peerdb_graph_is_complete_and_all_profiles_are_acyclic(self):
+    def test_default_graph_is_complete_and_all_profiles_are_acyclic(self):
         for variant in OVERLAYS:
             for full in (False, True):
                 with self.subTest(variant=variant, full=full):
                     services = render(variant, full=full)
-                    self.assertTrue(
-                        set(PEERDB_CORE) <= services.keys(), "core PeerDB missing"
-                    )
-                    for name in PEERDB_CORE:
+                    for name in (STORE, STORE_BOOTSTRAP, MIRROR):
+                        self.assertIn(name, services.keys())
                         self.assertFalse(services[name].get("profiles"), name)
                     graph = {}
                     for name, service in services.items():
@@ -192,31 +164,110 @@ class StartupComposeContractTests(unittest.TestCase):
                         tuple(TopologicalSorter(graph).static_order())
                     except CycleError as error:
                         self.fail(f"startup dependency cycle: {error}")
-                    if variant == "dev":
-                        self.assertIn("peerdb-ui", services.keys())
-                    elif full:
-                        self.assertTrue(services["peerdb-ui"].get("profiles"))
-                    else:
-                        self.assertNotIn("peerdb-ui", services.keys())
 
-    def test_backend_target_requires_migrated_peerdb_catalog(self):
+    def test_the_schema_job_applies_only_in_root_and_e2e(self):
+        for variant in OVERLAYS:
+            for overrides in ({}, OPERATOR_OVERRIDES):
+                with self.subTest(variant=variant, overrides=bool(overrides)):
+                    services = render(variant, overrides=overrides)
+                    job = services[STORE_BOOTSTRAP]
+                    self.assertEqual(job["image"], services["backend"]["image"])
+                    self.assertEqual(job.get("restart"), "no")
+                    applies = variant in ("root", "e2e")
+                    if applies:
+                        self.assertEqual(
+                            argv(job), ["python", "manage.py", "bootstrap_install"]
+                        )
+                    else:
+                        self.assert_python_job(job, ["python", "-c"])
+                        self.assertNotIn("bootstrap_install", " ".join(argv(job)))
+                    self.assertEqual(
+                        job["environment"].get("NO_STARTUP_DB_MUTATIONS"),
+                        "false" if applies else "true",
+                    )
+                    self.assertEqual(
+                        job["environment"].get("FI_SKIP_TRAJECTDB_MIGRATION"), "1"
+                    )
+
+    def test_store_schema_and_mirror_start_in_order(self):
         for variant in OVERLAYS:
             with self.subTest(variant=variant):
                 services = render(variant)
-                cdc = self.phase_job(services, "cdc")
-                success = "service_completed_successfully"
-                self.assert_gate(services, "backend", cdc, success)
-                self.assert_gate(services, cdc, "peerdb-init", success)
-                self.assert_gate(
-                    services, "peerdb-init", "peerdb-server", "service_started"
+                for service, dependency, condition in (
+                    (STORE_BOOTSTRAP, PG_BOOTSTRAP, SUCCESS),
+                    (STORE_BOOTSTRAP, STORE, "service_healthy"),
+                    # Its tables exist, and belong to the bootstrap's key, before
+                    # the mirror writes to them.
+                    (MIRROR, STORE_BOOTSTRAP, SUCCESS),
+                    (MIRROR, STORE, "service_healthy"),
+                    (MIRROR, "postgres", "service_healthy"),
+                    (METRICS_BOOTSTRAP, STORE_BOOTSTRAP, SUCCESS),
+                ):
+                    self.assert_gate(services, service, dependency, condition)
+
+    def test_nothing_waits_for_the_mirror(self):
+        # Its first copy takes as long as the tables are large.
+        for variant in OVERLAYS:
+            with self.subTest(variant=variant):
+                for name, service in render(variant, full=True).items():
+                    self.assertNotIn(MIRROR, service.get("depends_on", {}), name)
+
+    def test_metrics_schema_job_applies_only_in_root_and_e2e(self):
+        for variant in OVERLAYS:
+            with self.subTest(variant=variant):
+                services = render(variant)
+                job = services[METRICS_BOOTSTRAP]
+                self.assert_python_job(job, ["python", "-m", METRICS_SCHEMA])
+                self.assertEqual(job["image"], services["backend"]["image"])
+                self.assertEqual(
+                    argv(job)[3:],
+                    ["--apply" if variant in ("root", "e2e") else "--check", "--advisory"],
                 )
-                self.assert_gate(
-                    services, "peerdb-init", "peerdb-flow-api", "service_healthy"
+                # METRICS_ENABLED reaches it from .env like the backend; the E2E
+                # stack sets it on the job instead.
+                if variant == "e2e":
+                    self.assertEqual(job["environment"].get("METRICS_ENABLED"), "1")
+                self.assertEqual(job.get("restart"), "no")
+
+    def test_every_store_client_uses_the_same_server_and_database(self):
+        for variant in OVERLAYS:
+            for overrides, database in (
+                ({}, "default"),
+                ({"TRAJECTDB_DATABASE": "analytics_custom"}, "analytics_custom"),
+            ):
+                with self.subTest(variant=variant, database=database):
+                    services = render(variant, full=True, overrides=overrides)
+                    for name in (*RUNTIMES, STORE_BOOTSTRAP, METRICS_BOOTSTRAP):
+                        env = services[name]["environment"]
+                        self.assertEqual(env["TRAJECTDB_DATABASE"], database, name)
+                    for name in ("fi-collector", "fi-property-catalog-consumer"):
+                        env = services[name]["environment"]
+                        self.assertEqual(env["FI_TRAJECTDB_DATABASE"], database, name)
+                    mirror = services[MIRROR]["environment"]
+                    self.assertEqual(mirror["TRAJECTDB_PG_TARGET_DB"], database)
+                    urls = {
+                        value
+                        for service in services.values()
+                        for key, value in (service.get("environment") or {}).items()
+                        if key
+                        in ("TRAJECTDB_URL", "FI_TRAJECTDB_URL", "TRAJECTDB_PG_TARGET_URL")
+                    }
+                    self.assertEqual(len(urls), 1, urls)
+
+    def test_the_mirror_reads_the_database_the_backend_writes(self):
+        for variant in OVERLAYS:
+            with self.subTest(variant=variant):
+                services = render(
+                    variant,
+                    overrides={"PG_USER": "custom_user", "PG_PASSWORD": "custom-password"},
                 )
-                self.assertIn(
-                    "http://127.0.0.1:8113/v1/peers/list",
-                    services["peerdb-flow-api"]["healthcheck"]["test"],
-                )
+                backend = services["backend"]["environment"]
+                mirror = services[MIRROR]["environment"]
+                self.assertEqual(mirror["TRAJECTDB_PG_USER"], "custom_user")
+                for key in ("USER", "PASSWORD", "DB"):
+                    self.assertTrue(
+                        mirror[f"TRAJECTDB_PG_{key}"] == backend[f"PG_{key}"], key
+                    )
 
     def test_root_and_e2e_postgres_job_owns_startup_mutations(self):
         for variant in ("root", "e2e"):
@@ -233,7 +284,7 @@ class StartupComposeContractTests(unittest.TestCase):
                         "SERVICE_TYPE": "bootstrap",
                         "FAST_STARTUP": "false",
                         "NO_STARTUP_DB_MUTATIONS": "false",
-                        "FI_SKIP_CH25_MIGRATION": "1",
+                        "FI_SKIP_TRAJECTDB_MIGRATION": "1",
                         "REGISTER_TEMPORAL_SCHEDULES": "true",
                         # Credential encryption waits for post-rollout-reconcile.
                         "FI_UPGRADE_RECONCILE_PHASE": "expand",
@@ -307,212 +358,12 @@ class StartupComposeContractTests(unittest.TestCase):
                             services, "frontend", "backend", "service_started"
                         )
 
-    def test_cli_jobs_bypass_django_and_apply_only_in_root_and_e2e(self):
-        for variant in OVERLAYS:
-            with self.subTest(variant=variant):
-                services = render(variant)
-                jobs = [
-                    ("peerdb-init", PEERDB_SETUP),
-                    ("peerdb-temporal-init", TEMPORAL_SETUP),
-                ]
-                jobs.extend(
-                    (self.phase_job(services, phase), INSTALLER)
-                    for phase in ("native", "cdc")
-                )
-                for name, module in jobs:
-                    job = services[name]
-                    self.assert_python_job(job, ["python", "-m", module])
-                    self.assertEqual(job["image"], services["backend"]["image"])
-                    self.assertEqual("--apply" in argv(job), variant in ("root", "e2e"))
-                native_args = ["--phase", "native"]
-                if variant in ("root", "e2e"):
-                    native_args.append("--apply")
-                native_job = services[self.phase_job(services, "native")]
-                self.assertEqual(argv(native_job)[3:], native_args)
-                cdc_command = argv(services[self.phase_job(services, "cdc")])
-                self.assertIn("--wait-for-mirrors", cdc_command)
-                self.assertIn("--timeout", cdc_command)
-                timeout_index = cdc_command.index("--timeout") + 1
-                self.assertLess(timeout_index, len(cdc_command))
-                self.assertGreater(int(cdc_command[timeout_index]), 0)
-
-    def test_metrics_schema_job_applies_after_cdc_only_in_root_and_e2e(self):
-        for variant in OVERLAYS:
-            with self.subTest(variant=variant):
-                services = render(variant)
-                job = services[METRICS_BOOTSTRAP]
-                self.assert_python_job(job, ["python", "-m", METRICS_SCHEMA])
-                self.assertEqual(job["image"], services["backend"]["image"])
-                self.assertEqual(
-                    argv(job)[3:],
-                    ["--apply" if variant in ("root", "e2e") else "--check", "--advisory"],
-                )
-                self.assert_gate(
-                    services,
-                    METRICS_BOOTSTRAP,
-                    self.phase_job(services, "cdc"),
-                    "service_completed_successfully",
-                )
-                # METRICS_ENABLED reaches it from .env like the backend; the E2E
-                # stack sets it on the job instead.
-                if variant == "e2e":
-                    self.assertEqual(job["environment"].get("METRICS_ENABLED"), "1")
-                self.assertEqual(job.get("restart"), "no")
-
-    def test_native_peerdb_and_cdc_dependency_conditions(self):
-        for variant in OVERLAYS:
-            with self.subTest(variant=variant):
-                services = render(variant)
-                native = self.phase_job(services, "native")
-                cdc = self.phase_job(services, "cdc")
-                success = "service_completed_successfully"
-                edges = [
-                    (native, PG_BOOTSTRAP, success),
-                    (native, "clickhouse", "service_healthy"),
-                    ("peerdb-init", PG_BOOTSTRAP, success),
-                    ("peerdb-init", native, success),
-                    (cdc, "peerdb-init", success),
-                    (cdc, native, success),
-                    ("peerdb-init", "peerdb-temporal-init", success),
-                    ("peerdb-temporal-init", "peerdb-temporal", "service_healthy"),
-                ]
-                for worker in ("peerdb-flow-worker", "peerdb-flow-snapshot-worker"):
-                    edges.extend(
-                        (job, worker, "service_started") for job in ("peerdb-init", cdc)
-                    )
-                edges.extend(
-                    (flow, "peerdb-minio", "service_healthy")
-                    for flow in (
-                        "peerdb-flow-api",
-                        "peerdb-flow-worker",
-                        "peerdb-flow-snapshot-worker",
-                    )
-                )
-                for service, dependency, condition in edges:
-                    self.assert_gate(services, service, dependency, condition)
-
-    def test_schema_and_mirror_jobs_receive_the_actual_collector_target(self):
-        cases = (
-            ({}, "default"),
-            ({"CH_DATABASE": "analytics_custom"}, "analytics_custom"),
-            (
-                {"CH_DATABASE": "analytics_custom", "CH25_DATABASE": "native_custom"},
-                "native_custom",
-            ),
-            (
-                {
-                    "CH_DATABASE": "analytics_custom",
-                    "FI_CH_DATABASE": "separate_collector_spans",
-                    "FI_CH_URL": "http://ignored-operator-target:8123",
-                },
-                "separate_collector_spans",
-            ),
-        )
-        for variant in OVERLAYS:
-            for overrides, database in cases:
-                with self.subTest(variant=variant, overrides=overrides):
-                    services = render(variant, overrides=overrides)
-                    collector = services["fi-collector"]["environment"]
-                    self.assertEqual(collector["FI_CH_DATABASE"], database)
-                    jobs = ["peerdb-init"]
-                    jobs.extend(
-                        self.phase_job(services, phase) for phase in ("native", "cdc")
-                    )
-                    # Forward the rendered writer target even when it is split;
-                    # the shared CLI validator owns rejecting it before writes.
-                    for job in jobs:
-                        for key in ("FI_CH_DATABASE", "FI_CH_URL"):
-                            self.assertEqual(
-                                services[job]["environment"].get(key),
-                                collector[key],
-                                f"{job}: {key}",
-                            )
-
-    def test_peerdb_initializer_requires_server_without_sql_endpoint(self):
-        for variant in OVERLAYS:
-            with self.subTest(variant=variant):
-                services = render(
-                    variant,
-                    overrides={"PEERDB_HOST": "unused-sql-host", "PEERDB_PORT": "9999"},
-                )
-                job = services["peerdb-init"]
-                for key in ("PEERDB_HOST", "PEERDB_PORT"):
-                    self.assertTrue(key not in job["environment"], f"obsolete {key}")
-                self.assert_gate(
-                    services, "peerdb-init", "peerdb-server", "service_started"
-                )
-                self.assert_gate(
-                    services, "peerdb-init", "peerdb-flow-api", "service_healthy"
-                )
-                for worker in ("peerdb-flow-worker", "peerdb-flow-snapshot-worker"):
-                    self.assert_gate(services, "peerdb-init", worker, "service_started")
-
-    def test_flow_api_health_uses_bounded_existing_image_http_probe(self):
-        for variant in OVERLAYS:
-            with self.subTest(variant=variant):
-                health = render(variant)["peerdb-flow-api"].get("healthcheck", {})
-                self.assertEqual(
-                    health.get("test"),
-                    [
-                        "CMD",
-                        "wget",
-                        "-q",
-                        "-T",
-                        "3",
-                        "-Y",
-                        "off",
-                        "-O",
-                        "/dev/null",
-                        "http://127.0.0.1:8113/v1/peers/list",
-                    ],
-                )
-                self.assertFalse(health.get("disable", False))
-                self.assertEqual(health.get("interval"), "5s")
-                self.assertEqual(health.get("timeout"), "5s")
-                self.assertEqual(health.get("retries"), 30)
-                self.assertEqual(health.get("start_period"), "10s")
-
-    def test_bootstrap_credentials_follow_nondefault_application_users(self):
-        for variant in OVERLAYS:
-            with self.subTest(variant=variant):
-                services = render(
-                    variant,
-                    overrides={
-                        "PG_USER": "custom_source_user",
-                        "CH_USERNAME": "custom_ch_user",
-                        "CH_PASSWORD": "custom-ch-password",
-                    },
-                )
-                backend = services["backend"]["environment"]
-                jobs = [
-                    PG_BOOTSTRAP,
-                    "peerdb-init",
-                    "peerdb-temporal-init",
-                    METRICS_BOOTSTRAP,
-                ]
-                jobs.extend(
-                    self.phase_job(services, phase) for phase in ("native", "cdc")
-                )
-                for job in jobs:
-                    env = services[job]["environment"]
-                    for primary, fallback in (
-                        ("SRC_PG_USER", "PG_USER"),
-                        ("SRC_PG_PASSWORD", "PG_PASSWORD"),
-                        ("DST_CH_USER", "CH_USERNAME"),
-                        ("DST_CH_PASSWORD", "CH_PASSWORD"),
-                    ):
-                        self.assertTrue(
-                            env.get(primary, env.get(fallback)) == backend[fallback],
-                            f"{job}: {primary}/{fallback} credential mismatch",
-                        )
-
-    def test_every_runtime_gates_cdc_and_index_bootstrap(self):
+    def test_every_runtime_waits_for_the_schema_jobs(self):
         for variant in OVERLAYS:
             with self.subTest(variant=variant):
                 services = render(variant, full=True)
-                cdc = self.phase_job(services, "cdc")
                 for runtime in RUNTIMES:
-                    for dependency in (cdc, INDEX_BOOTSTRAP, METRICS_BOOTSTRAP):
+                    for dependency in (STORE_BOOTSTRAP, METRICS_BOOTSTRAP):
                         self.assert_gate(
                             services,
                             runtime,
@@ -520,42 +371,34 @@ class StartupComposeContractTests(unittest.TestCase):
                             "service_completed_successfully",
                         )
 
-    def test_collector_gates_native_and_postgres_but_consumer_only_index_and_kafka(
-        self,
-    ):
+    def test_collector_and_consumer_wait_for_the_schema_and_the_topics(self):
         for variant in OVERLAYS:
             with self.subTest(variant=variant):
                 services = render(variant)
-                native = self.phase_job(services, "native")
-                for dependency in (native, PG_BOOTSTRAP):
-                    self.assert_gate(
-                        services,
-                        "fi-collector",
-                        dependency,
-                        "service_completed_successfully",
-                    )
+                # The schema job itself waits for the Postgres one.
+                self.assert_gate(services, "fi-collector", STORE_BOOTSTRAP, SUCCESS)
                 consumer = "fi-property-catalog-consumer"
                 self.assertEqual(
                     set(services[consumer]["depends_on"]),
-                    {INDEX_BOOTSTRAP, "property-catalog-topic-init"},
+                    {STORE_BOOTSTRAP, "property-catalog-topic-init"},
                 )
                 for dependency in services[consumer]["depends_on"]:
                     self.assert_gate(
                         services, consumer, dependency, "service_completed_successfully"
                     )
 
-    def test_runtime_literal_guards_survive_operator_and_split_database_overrides(self):
+    def test_runtime_literal_guards_survive_operator_overrides(self):
         for variant in OVERLAYS:
             for overrides in ({}, OPERATOR_OVERRIDES):
                 with self.subTest(variant=variant, overrides=bool(overrides)):
                     services = render(variant, full=True, overrides=overrides)
-                    for runtime in (*RUNTIMES, "peerdb-temporal-init"):
+                    for runtime in RUNTIMES:
                         env = services[runtime]["environment"]
                         self.assertEqual(
                             env.get("NO_STARTUP_DB_MUTATIONS"), "true", runtime
                         )
                         self.assertEqual(
-                            env.get("FI_SKIP_CH25_MIGRATION"), "1", runtime
+                            env.get("FI_SKIP_TRAJECTDB_MIGRATION"), "1", runtime
                         )
 
     def test_dev_and_production_new_jobs_are_check_only(self):
@@ -569,16 +412,7 @@ class StartupComposeContractTests(unittest.TestCase):
                     argv(postgres),
                     ["python", "manage.py", "migrate", "--check", "--noinput"],
                 )
-                jobs = [
-                    PG_BOOTSTRAP,
-                    "peerdb-init",
-                    "peerdb-temporal-init",
-                    METRICS_BOOTSTRAP,
-                    POST_ROLLOUT,
-                ]
-                jobs.extend(
-                    self.phase_job(services, phase) for phase in ("native", "cdc")
-                )
+                jobs = [PG_BOOTSTRAP, STORE_BOOTSTRAP, METRICS_BOOTSTRAP, POST_ROLLOUT]
                 # Production overlay keeps OrgApiKey seal status report-only;
                 # sealing runs in the operator post-rollout step (deploy/README.md).
                 # Dev distributed overlay fails closed with --status --check.
@@ -602,20 +436,6 @@ class StartupComposeContractTests(unittest.TestCase):
                     post_rollout["environment"].get("STARTUP_DB_MUTATION_MODE"),
                     "disabled",
                 )
-                peerdb = services["peerdb-init"]
-                self.assert_python_job(peerdb, ["python", "-m", PEERDB_SETUP])
-                self.assertEqual(
-                    argv(peerdb),
-                    [
-                        "python",
-                        "-m",
-                        PEERDB_SETUP,
-                        "--wait-for-mirrors",
-                        "--timeout",
-                        "900",
-                    ],
-                    "retained snapshots must be allowed to finish without CREATE",
-                )
                 for name in jobs:
                     job = services[name]
                     self.assertNotIn("--apply", argv(job), name)
@@ -633,43 +453,47 @@ class StartupComposeContractTests(unittest.TestCase):
                             name,
                         )
 
-    def test_production_upgrade_steps_apply_both_check_only_schema_jobs(self):
-        # The overlay only inspects the native and CDC jobs, and this release
-        # brings upgrades for both, so the documented upgrade must apply each
-        # once (native first) and then re-run the overlay's own check.
+    def test_production_first_install_applies_each_check_only_job(self):
+        # The overlay only compares, so the documented first install must run
+        # every schema job once with the operator's authorization, in order, and
+        # then the overlay's own check of the store.
         services = render("production", overrides=OPERATOR_OVERRIDES)
         readme = (ROOT / "deploy" / "README.md").read_text(encoding="utf-8")
-        heading = "### Upgrading an existing install: the trajectory store columns\n"
-        section = readme.split(heading, 1)[1].split("\n### ", 1)[0]
+        section = readme.split(
+            "### Performing that initialization (first install)\n", 1
+        )[1].split("\n### ", 1)[0]
         block = section.split("```bash\n", 1)[1].split("```", 1)[0]
-        commands = [
-            shlex.split(line, comments=True)
-            for line in block.replace("\\\n", " ").splitlines()
-        ]
         runs = [
             command[3:]
-            for command in commands
-            if command[:3] == ["$COMPOSE", "run", "--rm"]
+            for line in block.replace("\\\n", " ").splitlines()
+            if (command := shlex.split(line, comments=True))[:3]
+            == ["$COMPOSE", "run", "--rm"]
         ]
-        applied = []
-        for phase in ("native", "cdc"):
-            with self.subTest(phase=phase):
-                name = self.phase_job(services, phase)
-                check = argv({"command": services[name]["command"]})
-                self.assertNotIn("--apply", check)
-                applies = [
-                    index
-                    for index, (service, *args) in enumerate(runs)
-                    if service == name and "--apply" in args
-                ]
-                self.assertEqual(len(applies), 1, f"{name} apply step: {runs}")
-                (apply,) = applies
-                self.assertEqual(
-                    [arg for arg in runs[apply][1:] if arg != "--apply"], check
-                )
-                self.assertIn([name, *check], runs[apply + 1 :], name)
-                applied.append(apply)
-        self.assertEqual(applied, sorted(applied), "native must apply before CDC")
+        operator = [
+            "-e", "SERVICE_TYPE=bootstrap",
+            "-e", "STARTUP_DB_MUTATION_MODE=operator",
+            "-e", "NO_STARTUP_DB_MUTATIONS=false",
+        ]
+        self.assertEqual(
+            runs,
+            [
+                [*operator, "--entrypoint", "bash", PG_BOOTSTRAP, "./entrypoint.sh"],
+                [
+                    *operator,
+                    "--entrypoint", "python", STORE_BOOTSTRAP,
+                    "manage.py", "bootstrap_install",
+                ],
+                [STORE_BOOTSTRAP],
+                [METRICS_BOOTSTRAP, "--apply"],
+            ],
+        )
+        for name in (PG_BOOTSTRAP, STORE_BOOTSTRAP, METRICS_BOOTSTRAP):
+            self.assertIn(name, services)
+        # What that second command runs is the root stack's job.
+        self.assertEqual(
+            argv(render("root")[STORE_BOOTSTRAP]),
+            ["python", "manage.py", "bootstrap_install"],
+        )
 
     def test_production_jobs_and_all_workers_inherit_required_auth_values(self):
         required = (
@@ -678,16 +502,11 @@ class StartupComposeContractTests(unittest.TestCase):
             "AGENTCC_ADMIN_TOKEN",
             "PG_PASSWORD",
             "MINIO_ROOT_PASSWORD",
+            "TRAJECTDB_API_KEY",
+            "TRAJECTDB_OIDC_HS256_SECRET",
         )
         services = render("production", full=True, overrides=OPERATOR_OVERRIDES)
-        jobs = [
-            PG_BOOTSTRAP,
-            "peerdb-init",
-            "peerdb-temporal-init",
-            METRICS_BOOTSTRAP,
-            POST_ROLLOUT,
-        ]
-        jobs.extend(self.phase_job(services, phase) for phase in ("native", "cdc"))
+        jobs = [PG_BOOTSTRAP, STORE_BOOTSTRAP, METRICS_BOOTSTRAP, POST_ROLLOUT]
         for name in (*RUNTIMES, *jobs):
             with self.subTest(service=name):
                 env = services[name]["environment"]
@@ -821,8 +640,31 @@ class InstallerStartupContractTests(unittest.TestCase):
         else:
             self.assertEqual(notice, [], result.stdout)
 
-    def run_shell(self, mode, status, services="", pinned=False, build=()):
-        preamble = """
+    def assert_old_store_notice(self, result, containers):
+        # An upgrade from a release before TrajectDB names the volume with the
+        # old traces and the guide that moves them, and removes neither.
+        notice = "\n".join(
+            line for line in result.stdout.splitlines() if line.startswith("WARN:")
+        )
+        self.assertIn("startup-test_clickhouse-data", notice)
+        self.assertIn("docs/MIGRATION_TRAJECTDB.md", notice)
+        self.assertTrue((ROOT / "docs/MIGRATION_TRAJECTDB.md").is_file())
+        self.assertEqual("--remove-orphans" in notice, containers, notice)
+
+    def run_shell(
+        self, mode, status, services="", pinned=False, build=(), old_store=False, wipe=False
+    ):
+        preamble = f"""
+OLD_STORE={int(old_store)}
+WIPE_VOLS={int(wipe)}
+"""
+        preamble += """
+docker() {
+  if [[ "$*" != "volume inspect startup-test_clickhouse-data" ]]; then
+    printf 'DOCKER:%s\\n' "$*"
+  fi
+  [[ "$OLD_STORE" == 1 ]]
+}
 set -euo pipefail
 compose_status=$1
 DISTRIBUTED=$2
@@ -884,7 +726,22 @@ start_distributed_stack() {
                 self.assert_attempt(result, 0, mode)
                 self.assert_rabbitmq_notice(result, mode)
 
-    def run_powershell(self, mode, status, services=(), pinned=False, build=()):
+    def test_shell_names_the_old_store_and_leaves_it(self):
+        for mode in INSTALL_MODES:
+            for services in ("", "clickhouse peerdb-server"):
+                with self.subTest(mode=mode, services=services):
+                    result = self.run_shell(mode, 0, services=services, old_store=True)
+                    self.assert_attempt(result, 0, mode)
+                    self.assert_old_store_notice(result, containers=bool(services))
+                    self.assertNotIn("DOCKER:", result.stdout)
+            with self.subTest(mode=mode, volume="wiped"):
+                result = self.run_shell(mode, 0, old_store=True, wipe=True)
+                self.assert_attempt(result, 0, mode)
+                self.assertNotIn("WARN:", result.stdout)
+
+    def run_powershell(
+        self, mode, status, services=(), pinned=False, build=(), old_store=False, wipe=False
+    ):
         is_full = "$true" if mode == "full" else "$false"
         service_list = ", ".join(f"'{name}'" for name in services)
         build_list = ", ".join(f"'{name}'" for name in build)
@@ -898,8 +755,18 @@ $collectorPinned = {"$true" if pinned else "$false"}
 $buildServices = @({build_list})
 $projectName = 'startup-test'
 $DcText = 'docker compose'
+$wipe = {"$true" if wipe else "$false"}
+$script:OldStoreStatus = {0 if old_store else 1}
 """
         preamble += """
+# Only `docker volume inspect` of the old store's volume may be probed here.
+function Invoke-Probe {
+  param([scriptblock]$Command)
+  if ("$Command" -notlike '*docker volume inspect*_clickhouse-data*') {
+    Write-Output "DOCKER:$Command"
+  }
+  $global:LASTEXITCODE = $script:OldStoreStatus
+}
 function Invoke-Compose {
   Write-Output ('COMPOSE:' + ($args -join ' '))
   $global:LASTEXITCODE = $script:ComposeStatus
@@ -957,6 +824,19 @@ function Start-DistributedStack {
                 result = self.run_powershell(mode, 0, services=("app", "rabbitmq"))
                 self.assert_attempt(result, 0, mode)
                 self.assert_rabbitmq_notice(result, mode)
+
+    @unittest.skipUnless(
+        shutil.which("pwsh"), "pwsh unavailable; static contract still runs"
+    )
+    def test_powershell_names_the_old_store_and_leaves_it(self):
+        for mode in INSTALL_MODES:
+            for services in ((), ("clickhouse", "peerdb-server")):
+                with self.subTest(mode=mode, services=services):
+                    result = self.run_powershell(
+                        mode, 0, services=services, old_store=True
+                    )
+                    self.assert_attempt(result, 0, mode)
+                    self.assert_old_store_notice(result, containers=bool(services))
 
     def assert_pinned_attempts(self, run):
         # A pinned fi-collector: the distributed stack starts once with

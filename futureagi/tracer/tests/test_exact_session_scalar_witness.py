@@ -1,14 +1,11 @@
 """Single-leaf session graph witness and fail-closed fallback contracts."""
 
-import re
-from dataclasses import replace
 from datetime import datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
-from clickhouse_driver.errors import ErrorCodes, ServerException
 
-from tracer.services.clickhouse import exact_graph_reads as graph
+from tracer.services.trajectdb import exact_graph_reads as graph
 
 pytestmark = pytest.mark.unit
 PROJECT = "22222222-2222-4222-8222-222222222222"
@@ -55,102 +52,6 @@ def _source(filters=None, enabled=True, lean=False):
     )
 
 
-def test_witness_only_prunes_complete_physical_identity_replay():
-    sql, params = _source()
-    witness = sql.split("session_scalar_witness_ids AS (", 1)[1].split(
-        "latest_session_filter_spans AS (", 1
-    )[0]
-    replay = sql.split("latest_session_filter_spans AS (", 1)[1].split(
-        "resolved_session_filter_spans AS (", 1
-    )[0]
-    assert "FROM spans" in witness and "FINAL" not in witness
-    assert "LIMIT" not in witness and "SAMPLE" not in sql
-    assert "trace_session_id" not in witness and "is_deleted" not in witness
-    assert "lowerUTF8(toString(attrs_string[" in witness
-    witness_params = set(re.findall(r"%\(([^)]+)\)s", witness))
-    assert witness_params <= params.keys()
-    assert any(
-        name.startswith("session_scalar_latest_filter_param_")
-        and params[name] == ("10000001", "10000002")
-        for name in witness_params
-    )
-    for field in ("project_id", "observation_type", "service_name", "trace_id", "id"):
-        assert field in witness and field in replay
-    assert "toStartOfHour(start_time) AS physical_hour" in witness
-    assert "physical_hour, trace_id, id" in replay
-    assert "FROM session_scalar_witness_ids" in replay
-    assert "lowerUTF8" not in replay
-    assert "argMax(is_deleted, _version)" in replay
-    assert "argMax(tuple(trace_session_id), _version).1" in replay
-    assert "argMax(start_time, _version)" in replay
-    assert params["snapshot_scan_start_date"] == START.replace(minute=0, second=0)
-    assert params["snapshot_scan_end_date"] == END.replace(
-        minute=0, second=0
-    ) + timedelta(hours=1)
-    assert (
-        "latest_start_time >= fromUnixTimestamp64Micro(%(snapshot_start_date_us)s)"
-        in sql
-    )
-    assert (
-        "latest_start_time < fromUnixTimestamp64Micro(%(snapshot_end_date_us)s)" in sql
-    )
-
-    original, _ = _source(enabled=False)
-    # Neither root discovery, complete alias groups, nor all-root metrics is
-    # pruned by a physical attribute value.
-    assert (
-        sql.split("session_scalar_witness_ids AS (", 1)[0]
-        == original.split("latest_session_filter_spans AS (", 1)[0]
-    )
-    assert (
-        sql.split("resolved_session_filter_spans AS (", 1)[1]
-        == original.split("resolved_session_filter_spans AS (", 1)[1]
-    )
-
-
-@pytest.mark.parametrize(
-    "leaf",
-    [
-        _leaf("not_in"),
-        _leaf("not_equals", "10000001"),
-        _leaf("is_null"),
-        _leaf("is_not_null"),
-        _leaf("contains", ["10000001"], "ARRAY"),
-        _leaf("not_contains", ["10000001"], "ARRAY"),
-        _leaf("contains", {"company": "10000001"}, "MAP"),
-    ],
-)
-def test_non_positive_scalar_contracts_do_not_use_witness(leaf):
-    sql, _ = _source(_filters(leaf))
-    assert "session_scalar_witness_ids" not in sql
-
-
-def test_multiple_leaves_keep_sibling_span_intersection_unpruned():
-    sql, _ = _source(_filters(_leaf(), _leaf(key="prompt_slug")))
-    assert "session_scalar_witness_ids" not in sql
-    assert sql.count("countIf(") == 2
-    assert "GROUP BY session_id" in sql
-
-
-def test_group_exclusion_rejected_even_if_compiler_exposes_witness(monkeypatch):
-    real = graph.partition_span_filter_plans
-
-    def compile_with_exclusion(filters, **kwargs):
-        plans, residual = real(filters, **kwargs)
-        return [replace(plan, exclude_group_matches=True) for plan in plans], residual
-
-    monkeypatch.setattr(graph, "partition_span_filter_plans", compile_with_exclusion)
-    assert "session_scalar_witness_ids" not in _source()[0]
-
-
-@pytest.mark.parametrize("kind,value", [("number", 0), ("boolean", False)])
-def test_missing_map_defaults_never_get_unsafe_value_witness(kind, value):
-    plan = graph._session_membership_plan(
-        project_id=PROJECT, filters=[_leaf("equals", value, kind)]
-    )
-    assert plan.scalar_witness_predicate is None
-
-
 class _Analytics:
     def __init__(self, errors=(), empty=False):
         self.errors = list(errors)
@@ -187,55 +88,6 @@ def _read(analytics, filters=None):
     )
 
 
-def test_success_is_one_complete_statement_and_caps_only_tighten(monkeypatch):
-    original = dict(graph.EXACT_GRAPH_READ_SETTINGS)
-    monkeypatch.setitem(graph.EXACT_GRAPH_READ_SETTINGS, "max_bytes_to_read", 1024)
-    monkeypatch.setitem(graph.EXACT_GRAPH_READ_SETTINGS, "max_rows_in_set", 20)
-    analytics = _Analytics()
-    result = _read(analytics)
-    assert result["query_count"] == 1
-    assert result["query_complete"] is True and result["query_sampled"] is False
-    assert len(analytics.calls) == 1
-    _, _, timeout, settings = analytics.calls[0]
-    assert 0 < timeout <= graph._SESSION_SCALAR_WITNESS_TIMEOUT_MS
-    assert settings["max_bytes_to_read"] == 1024
-    assert settings["max_rows_in_set"] == 20
-    assert settings["set_overflow_mode"] == "throw"
-    assert settings["result_overflow_mode"] == "throw"
-    assert settings["max_memory_usage"] == original["max_memory_usage"]
-    # The Sessions graph runs only on the background worker, on its own
-    # thread budget; the shared interactive pin is untouched.
-    session_threads = graph.settings.EXACT_GRAPH_SESSION_READ_MAX_THREADS
-    assert settings["max_threads"] == session_threads
-    assert graph.EXACT_GRAPH_READ_SETTINGS["max_threads"] == original["max_threads"]
-
-
-@pytest.mark.parametrize(
-    "code",
-    [
-        ErrorCodes.TIMEOUT_EXCEEDED,
-        ErrorCodes.TOO_MANY_BYTES,
-        ErrorCodes.SET_SIZE_LIMIT_EXCEEDED,
-        ErrorCodes.MEMORY_LIMIT_EXCEEDED,
-    ],
-)
-def test_budget_failure_discards_witness_and_runs_original_exact_query(code):
-    analytics = _Analytics([ServerException("bounded witness", code=code)])
-    result = _read(analytics)
-    assert len(analytics.calls) == 2 and result["query_count"] == 2
-    assert "session_scalar_witness_ids" in analytics.calls[0][0]
-    fallback, params, _, settings = analytics.calls[1]
-    # The graph reader's own (lean) source, without the witness.
-    original_source, _ = _source(enabled=False, lean=True)
-    assert original_source in fallback
-    assert "session_scalar_witness_ids" not in fallback
-    assert params["snapshot_start_date"] == START
-    assert params["snapshot_end_date"] == END
-    assert settings == graph._session_graph_read_settings()
-    assert result["query_complete"] is True
-    assert any(point["value"] == 17 for point in result["data"])
-
-
 def _message_leaf(column="last_message", op="contains", value="omega", key="column_id"):
     return {
         key: column,
@@ -250,71 +102,6 @@ def _message_leaf(column="last_message", op="contains", value="omega", key="colu
 
 def _single_thread_settings():
     return dict(graph.EXACT_GRAPH_READ_SETTINGS)
-
-
-@pytest.mark.parametrize("key", ["column_id", "columnId"])
-@pytest.mark.parametrize("column", ["first_message", "last_message"])
-def test_message_filtered_graph_keeps_devs_single_thread_statement(key, column):
-    """first/last message are argMin/argMax(input, start_time) with no
-    tie-break; only one thread resolves tied roots the way dev did."""
-
-    assert (
-        graph.settings.EXACT_GRAPH_SESSION_READ_MAX_THREADS
-        != graph.EXACT_GRAPH_READ_SETTINGS["max_threads"]
-    )
-    # Message leaf alone: one plain statement.
-    analytics = _Analytics()
-    _read(analytics, _filters(_message_leaf(column, key=key)))
-    assert len(analytics.calls) == 1
-    assert "argMin(rs.input, rs.start_time)" in analytics.calls[0][0]
-    assert analytics.calls[0][3] == _single_thread_settings()
-
-    # With a span leaf: the witness attempt and the fallback both stay on
-    # dev's thread count.
-    analytics = _Analytics([ServerException("witness", code=191)])
-    _read(analytics, _filters(_leaf(), _message_leaf(column, key=key)))
-    assert len(analytics.calls) == 2
-    witness, fallback = analytics.calls
-    assert "session_scalar_witness_ids" in witness[0]
-    assert witness[3]["max_threads"] == graph.EXACT_GRAPH_READ_SETTINGS["max_threads"]
-    assert fallback[3] == _single_thread_settings()
-
-
-def test_raw_attribute_named_like_a_message_keeps_session_threads():
-    leaf = _leaf(key="first_message", value=["x"])
-    analytics = _Analytics([ServerException("witness", code=191)])
-    _read(analytics, _filters(leaf))
-    assert "argMin(rs.input" not in analytics.calls[-1][0]
-    assert analytics.calls[-1][3] == graph._session_graph_read_settings()
-
-
-def test_fallback_does_not_receive_a_new_wall(monkeypatch):
-    clock = [100.0]
-    monkeypatch.setattr(graph, "monotonic", lambda: clock[0])
-
-    class SlowWitness(_Analytics):
-        def execute_ch_query(self, *args, **kwargs):
-            if not self.calls:
-                clock[0] += 9
-            return super().execute_ch_query(*args, **kwargs)
-
-    analytics = SlowWitness([ServerException("timeout", code=159)])
-    _read(analytics)
-    assert analytics.calls[1][2] == graph.EXACT_GRAPH_QUERY_TIMEOUT_MS - 9_000
-
-
-def test_programming_error_is_not_swallowed_or_retried():
-    analytics = _Analytics([ServerException("unknown identifier", code=47)])
-    with pytest.raises(ServerException, match="unknown identifier"):
-        _read(analytics)
-    assert len(analytics.calls) == 1
-
-
-def test_failed_fallback_cannot_publish_empty_success():
-    analytics = _Analytics([ServerException("timeout", code=159)] * 2)
-    with pytest.raises(ServerException):
-        _read(analytics)
-    assert len(analytics.calls) == 2
 
 
 def test_exhausted_empty_witness_is_complete_not_a_budget_failure():

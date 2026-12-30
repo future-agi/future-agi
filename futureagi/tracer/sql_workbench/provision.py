@@ -19,6 +19,15 @@ TABLES = (
 )
 
 
+def _literal(value):
+    """A quoted text for an operator's statement. The routes of TrajectDB read a
+    backslash in a literal differently, so a text with one is refused."""
+    text = str(value)
+    if "\\" in text:
+        raise ValueError("A backslash is not allowed here.")
+    return "'" + text.replace("\\", "\\\\").replace("'", "''") + "'"
+
+
 def name(value):
     if not isinstance(value, str) or not SAFE_NAME.fullmatch(value):
         raise ValueError("Use lowercase SQL names (letters, digits, underscore; at most 48 characters).")
@@ -53,16 +62,15 @@ def direct_access_ddl(scope: Scope, *, database="default", principal="bi_reader"
         or not password.isprintable()
     ):
         raise ValueError("Supply a printable BI API key of at least 24 characters.")
-    project = str(scope.project_id).replace("'", "''")
-    org = str(scope.organization_id).replace("'", "''")
-    credential = password.replace("'", "''")
-    statements = [f"CREATE ROLE {principal} API_KEY '{credential}'"]
+    project = _literal(scope.project_id)
+    org = _literal(scope.organization_id)
+    statements = [f"CREATE ROLE {principal} API_KEY {_literal(password)}"]
     for table in TABLES:
         statements.append(f"GRANT SELECT ON {name(database)}.{table} TO {principal}")
     statements.extend(
         [
-            f"CREATE POLICY pol_org_{principal} ON '*' FOR {principal} USING org_id = '{org}'",
-            f"CREATE POLICY pol_proj_{principal} ON '*' FOR {principal} USING project_id = '{project}'",
+            f"CREATE POLICY pol_org_{principal} ON '*' FOR {principal} USING org_id = {org}",
+            f"CREATE POLICY pol_proj_{principal} ON '*' FOR {principal} USING project_id = {project}",
         ]
     )
     return statements

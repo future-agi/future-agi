@@ -85,7 +85,7 @@ def filter_already_scanned(trace_ids: list[str]) -> list[str]:
     ``no_workspace_objects`` so the anti-join is correct in the worker (no
     ambient workspace) and can't be silently scoped to a leaked one. Both sides
     are normalised to ``str``: the column is a UUID, so ``values_list`` yields
-    ``uuid.UUID`` while callers pass CH/ingest string ids — comparing the two
+    ``uuid.UUID`` while callers pass ingest string ids — comparing the two
     raw never matches, so the anti-join would silently keep everything.
     """
     already_scanned = {
@@ -104,49 +104,20 @@ SWEEP_ABANDON_REASON = "scan-sweep: abandoned (exceeded max lag)"
 
 
 def content_refusal_is_terminal() -> bool:
-    """Whether a trace left unscanned for unreadable content may get a terminal row.
-
-    Not while the trajectory store is KILLED (the refusal lasts only as long
-    as the switch), nor when the read state cannot be resolved. The switch is
-    a process setting, so the state read here is the one the fetch ran under.
-    """
-    from tracer.services.clickhouse.v2.trajectory_hydration import (
-        TrajectoryHydrationUnavailable,
-        TrajectoryReadState,
-        trajectory_read_state,
-    )
-
-    try:
-        return trajectory_read_state() is not TrajectoryReadState.KILLED
-    except TrajectoryHydrationUnavailable:
-        return False
+    """Kept for ``utils.trace_scanner``: no trace is refused for its content any
+    more (``fetch_trace_data`` raises when the spans cannot be read)."""
+    return True
 
 
 def mark_traces_failed(trace_ids: list[str], project_id: str, reason: str) -> int:
     """Write a FAILED marker per trace so the anti-join treats it as terminal.
 
     The sweep abandons a sampled-in trace here when it stays unscanned past the
-    watermark lag bound (stuck scanner/CH, or a candidate root that resolves no
+    watermark lag bound (stuck scanner, or a candidate root that resolves no
     span data) — giving it a durable record instead of silently losing it or
     letting it pin the cursor. Idempotent: skips ids that already have a result.
-
-    A sweep abandon (``SWEEP_ABANDON_REASON``) writes nothing while
-    ``content_refusal_is_terminal()`` is False. Under the kill switch, or when
-    the read state is unknown, the scan refuses every trace with a compacted
-    side and leaves it unscanned, so it ages past the lag bound. A FAILED row
-    written then would retire it for good once the switch is released. The
-    trace keeps no row and the sweep's watermark still moves to its lag floor.
-    Every other reason is written as before.
     """
     from tracer.models.trace_scan import TraceScanStatus
-
-    if reason == SWEEP_ABANDON_REASON and not content_refusal_is_terminal():
-        logger.warning(
-            "scan_sweep_abandon_deferred_content_unreadable",
-            project_id=project_id,
-            trace_count=len(trace_ids),
-        )
-        return 0
 
     fresh = filter_already_scanned([str(t) for t in trace_ids])
     if not fresh:
@@ -201,28 +172,17 @@ def fetch_trace_data(
     ``project_id`` scopes the read to its (single-project) batch — bounds it and
     stops a cross-project trace_id collision merging a foreign project's spans into
     the tree. ``include_heavy=False`` stubs the fat columns the scanner never reads
-    (``_ch_span_to_span`` takes tool defs from ``attrs_string``).
+    (``_stored_span_data`` takes tool defs from ``attrs_string``).
 
-    A trace with a span whose full content could not be read is left out (a
-    preview is not the span's content). When ``refused`` is given, those trace
-    ids are appended to it, so a caller can tell them from traces that resolved
-    no spans at all.
+    A failed read raises, so a caller can tell it from a trace that has no spans.
+    ``refused`` stays empty: ``utils.trace_scanner`` still passes it.
     """
-    # Was: ObservationSpan.objects.filter(trace_id=).order_by("start_time")
-    #      .values("id", "name", "parent_span_id", "start_time", "end_time",
-    #              "input", "output", "metadata", "model", "observation_type",
-    #              "status_message") — one PG query per trace_id.
-    # Now: a single CH `list_by_trace_ids` covers every trace in the batch
-    # and returns spans in (trace_id, start_time, id) order, which matches
-    # the per-trace .order_by("start_time") contract the scanner relies on
-    # (children come after parents within the same trace, and span_map is
-    # populated before linking — order across parents/children doesn't
-    # change the resulting tree).
-    from tracer.services.clickhouse.v2 import get_reader
-    from tracer.services.clickhouse.v2.trajectory_hydration import (
-        content_unavailable_sides,
-    )
+    # One read covers every trace of the batch and returns the spans in
+    # (trace_id, start_time, id) order. The scanner needs them in start order
+    # within a trace; span_map is filled before parents are linked, so the order
+    # of parents and children does not matter.
     from tracer.services.simulation_visibility import is_marked_span_attributes
+    from tracer.services.trajectdb.span_reader import get_reader
 
     if not trace_ids:
         return []
@@ -235,7 +195,7 @@ def fetch_trace_data(
             include_simulation_mark=True,
         )
 
-    # Group CH spans by trace_id while preserving CH's start_time order.
+    # Group the spans by trace_id, keeping their start_time order.
     by_trace: dict[str, list] = {}
     for span in all_spans:
         by_trace.setdefault(str(span.trace_id), []).append(span)
@@ -245,8 +205,8 @@ def fetch_trace_data(
     # same order as the legacy per-trace loop (the previous code processed
     # each trace_id in input order).
     for trace_id in trace_ids:
-        ch_spans = by_trace.get(str(trace_id))
-        if not ch_spans:
+        stored = by_trace.get(str(trace_id))
+        if not stored:
             continue
 
         # Defense in depth: never feed marked simulated traces into Error Feed
@@ -256,31 +216,18 @@ def fetch_trace_data(
                 getattr(span, "attrs_string", None),
                 _parse_resource_attrs(getattr(span, "resource_attrs", None)),
             )
-            for span in ch_spans
+            for span in stored
         ):
-            continue
-
-        unavailable = [s.id for s in ch_spans if content_unavailable_sides(s)]
-        if unavailable:
-            # A preview is not the span's content: the trace is not scanned.
-            logger.warning(
-                "trace_scanner_trace_content_unavailable",
-                trace_id=str(trace_id),
-                project_id=str(project_id),
-                span_count=len(unavailable),
-            )
-            if refused is not None:
-                refused.append(str(trace_id))
             continue
 
         # Build flat map
         span_map: dict[str, SpanData] = {}
-        for span in ch_spans:
-            span_map[span.id] = _ch_span_to_span(span)
+        for span in stored:
+            span_map[span.id] = _stored_span_data(span)
 
         # Link children → parents (root = no parent or parent not in map)
         root_spans = []
-        for span in ch_spans:
+        for span in stored:
             sd = span_map[span.id]
             parent_id = span.parent_span_id
             if parent_id and parent_id in span_map:
@@ -305,11 +252,10 @@ def _parse_resource_attrs(raw: object) -> dict | None:
     return None
 
 
-def _ch_span_to_span(span) -> SpanData:
-    """Convert a CHSpan dataclass to SpanData.
+def _stored_span_data(span) -> SpanData:
+    """Convert a TrajectDbSpan to SpanData.
 
-    CHSpan stores input / output / metadata as JSON strings (vs the legacy
-    PG ObservationSpan.JSONField which returned dicts). The scanner's
+    It holds input / output / metadata as JSON strings. The scanner's
     span_attributes contract is string-valued, so we json.loads metadata
     for the token-key lookup but treat input/output as opaque strings
     (the legacy `str(inp)`/`json.dumps(inp)` branch produced the same shape

@@ -1,5 +1,5 @@
-# Hot-reload development on the Distributed topology (PeerDB CDC, per-queue
-# workers, Kafka catalog). Use it only when a change needs that topology; the
+# Hot-reload development on the Distributed topology (per-queue workers,
+# Kafka catalog). Use it only when a change needs that topology; the
 # everyday loop is docker-compose.dev.yml on the Standalone stack.
 #   ./bin/dev --distributed
 #   docker compose -f docker-compose.distributed.yml -f docker-compose.distributed.dev.yml up
@@ -15,9 +15,6 @@ x-dev-worker: &dev-worker
     # Host edits reach the container through the bind mount without inotify
     # events (Docker Desktop, Colima), so the reloaders must poll.
     WATCHFILES_FORCE_POLLING: "true"
-    CH25_DROP_LEGACY_CDC_CHAIN: "false"
-    CH25_TRACE_DUAL_WRITE: "false"
-    CH_DUAL_WRITE: "false"
 
 services:
   # Developer restarts must not run migrations or modify retained mirrors.
@@ -27,24 +24,31 @@ services:
     entrypoint: ["python"]
     command: ["manage.py", "migrate", "--check", "--noinput"]
 
-  clickhouse-native-bootstrap:
+  # Read-only: compares the schema files of this checkout with the receipts in
+  # TrajectDB, and fails naming the files that are missing or changed.
+  trajectdb-bootstrap:
     <<: *dev-worker
-    command: ["--phase", "native"]
+    entrypoint: ["python", "-c"]
+    command:
+      - |
+        import os, sys
+        from tracer.services.trajectdb.apply_schema import (
+            SchemaApplier, TrajectDBError, TrajectDBHTTP, applied_files,
+        )
 
-  peerdb-init:
-    <<: *dev-worker
-    command: ["--wait-for-mirrors", "--timeout", "900"]
-    environment:
-      FAST_STARTUP: "true"
-      NO_STARTUP_DB_MUTATIONS: "true"
-
-  peerdb-temporal-init:
-    <<: *dev-worker
-    command: []
-
-  clickhouse-cdc-bootstrap:
-    <<: *dev-worker
-    command: ["--phase", "cdc", "--wait-for-mirrors", "--timeout", "900"]
+        key = os.environ.get("TRAJECTDB_ADMIN_API_KEY") or os.environ["TRAJECTDB_API_KEY"]
+        client = TrajectDBHTTP(os.environ["TRAJECTDB_URL"], api_key=key, timeout=30)
+        try:
+            have = applied_files(client)
+        except TrajectDBError as exc:
+            sys.exit(f"TrajectDB schema check failed: {exc}")
+        stale = [
+            f.path.name for f in SchemaApplier(client).files()
+            if have.get(f.path.name) != (f.digest, f.algorithm)
+        ]
+        if stale:
+            sys.exit("TrajectDB schema is not at this checkout: " + ", ".join(stale))
+        print("TrajectDB schema is at this checkout")
 
   metrics-schema-bootstrap:
     <<: *dev-worker
@@ -92,9 +96,6 @@ services:
       FAST_STARTUP: "true"
       NO_STARTUP_DB_MUTATIONS: "true"
       WATCHFILES_FORCE_POLLING: "true"
-      CH25_DROP_LEGACY_CDC_CHAIN: "false"
-      CH25_TRACE_DUAL_WRITE: "false"
-      CH_DUAL_WRITE: "false"
       # A custom list replaces the default; include this proxy's /32 in it.
       AUTH_TRUSTED_PROXY_CIDRS: ${AUTH_TRUSTED_PROXY_CIDRS:-${DEV_API_PROXY_IP_ADDRESS:-10.238.0.10}/32}
     networks:
@@ -303,10 +304,9 @@ services:
     ports: !override
       - "127.0.0.1:${PG_PORT:-5432}:5432"
 
-  clickhouse:
+  trajectdb:
     ports: !override
-      - "127.0.0.1:${CH_HTTP_PORT:-8123}:8123"
-      - "127.0.0.1:${CH_PORT:-9000}:9000"
+      - "127.0.0.1:${TRAJECTDB_PORT:-14318}:4318"
 
   redis:
     ports: !override
@@ -327,22 +327,6 @@ services:
   temporal-admin-tools:
     profiles: !reset []
 
-  peerdb-catalog:
-    profiles: !reset []
-  peerdb-temporal:
-    profiles: !reset []
-  peerdb-minio:
-    profiles: !reset []
-  peerdb-flow-api:
-    profiles: !reset []
-  peerdb-flow-worker:
-    profiles: !reset []
-  peerdb-flow-snapshot-worker:
-    profiles: !reset []
-  peerdb-server:
-    profiles: !reset []
-  peerdb-ui:
-    profiles: !reset []
   pgbouncer:
     image: edoburu/pgbouncer:1.18.0
     ports:

@@ -20,25 +20,11 @@ from simulate.selectors.call_transcripts import with_speakers
 from simulate.serializers import CallTranscriptSerializer
 from simulate.services.call_provider import public_provider_call_data
 from simulate.utils.stored_transcript_roles import get_displayable_transcript_roles
-from tracer.services.clickhouse.v2.trajectory_hydration import (
-    TrajectoryContentUnavailable,
-    TrajectoryHydrationUnavailable,
-)
 
 if TYPE_CHECKING:
     from model_hub.models.annotation_queues import AutomationRule
 
 logger = structlog.get_logger(__name__)
-
-# A source whose trajectory content cannot be read right now (items not yet
-# visible, an items query failure, content gone) is not a missing source: it
-# is raised (503 on a request path), never turned into the ``deleted``
-# sentinel or an empty cache entry.
-_TRAJECTORY_READ_ERRORS = (TrajectoryHydrationUnavailable, TrajectoryContentUnavailable)
-# Callers that use a source only for its identity and status, never its content
-# (the add path's batch reads, the score locators' span lookup): a trajectory
-# read error there keeps the fail-open.
-_IDENTITY_ONLY_CALLERS = frozenset({"add_items", "span_locators"})
 
 # The whole metadata of a default queue's item that nobody added: an answer in
 # the trace or session screen made it. Without an answer it is no work to do.
@@ -66,9 +52,9 @@ SOURCE_MODEL_MAP = {
     ),
 }
 
-# Tracer-owned sources live only in ClickHouse (the tracer app is CH-native; the
-# legacy PG tables are gone). Annotation reads of these resolve/render/filter from
-# CH, never PG. The remaining source types stay PG-backed.
+# Tracer-owned sources live only in TrajectDB. Annotation reads of these
+# resolve/render/filter from it, never from PG. The remaining source types stay
+# PG-backed. ``ch`` in the names below is the trace store.
 _CH_NATIVE_SOURCE_TYPES = frozenset(
     {
         QueueItemSourceType.TRACE.value,
@@ -120,7 +106,7 @@ def _is_terminal_span_status(status):
 
 def _automation_rule_filter_error_message(exc):
     """Return a short public error while full exception details stay in logs."""
-    from tracer.services.clickhouse.query_builders.filters import (
+    from tracer.services.trajectdb.query_builders.filters import (
         FilterTranslationError,
     )
 
@@ -193,10 +179,10 @@ def _trace_project_workspace_filter(workspace):
 def is_source_available_for_annotation(source_type, source_obj):
     """Return ``(is_available, reason)`` for a single queue add-item.
 
-    CH-native: a trace is in progress while its CH root span has not reached a
+    TrajectDB-native: a trace is in progress while its TrajectDB root span has not reached a
     terminal status (OK / ERROR); otherwise it's addable. ``source_obj`` is the
     duck-typed :class:`_CHTraceSource` the resolver already built, so its
-    ``root_span`` is in hand — no extra CH read. A source with no resolvable root
+    ``root_span`` is in hand — no extra TrajectDB read. A source with no resolvable root
     never reaches here (the resolver returns ``None`` first); defensively, a
     missing root reads as available. Never query PG.
     """
@@ -211,23 +197,29 @@ def is_source_available_for_annotation(source_type, source_obj):
 
 
 def filter_available_source_ids_for_annotation(
-    source_type, source_ids, *, organization=None, workspace=None, project_id=None
+    source_type,
+    source_ids,
+    *,
+    organization=None,
+    workspace=None,
+    project_id=None,
+    deadline=None,
 ):
     """Split resolved filter-mode trace IDs into available / unavailable.
 
-    CH-native mirror of :func:`is_source_available_for_annotation` for the bulk
-    filter path: a trace is in progress while its CH root span is not terminal.
+    TrajectDB-native mirror of :func:`is_source_available_for_annotation` for the bulk
+    filter path: a trace is in progress while its TrajectDB root span is not terminal.
     Reads the roots LEAN in one batched call (OOM-safe) via
     :func:`_batch_ch_trace_roots`, scoped by ``project_id`` (the filter selection is
-    per-project). A trace with no CH root reads as available (it was never resolvable
-    as in-progress). FAIL OPEN on a CH error — a transient read must not silently
+    per-project). A trace with no TrajectDB root reads as available (it was never resolvable
+    as in-progress). FAIL OPEN on a TrajectDB error — a transient read must not silently
     drop every add. ``organization`` / ``workspace`` are already applied upstream by
     ``resolve_filtered_trace_ids``. Returns ``(available_ids, unavailable_count,
     unavailable_message, previews_by_id)`` preserving input order. Never query PG.
 
     ``previews_by_id`` ({trace_id: payload}) hands the caller the grid preview built
     from the roots this function already read, so the add path can persist
-    ``QueueItem.source_preview`` without a second CH read (TH-7211). Empty for
+    ``QueueItem.source_preview`` without a second TrajectDB read (TH-7211). Empty for
     non-trace types and whenever the roots could not be read.
     """
     ordered_ids = [str(source_id) for source_id in source_ids]
@@ -238,24 +230,20 @@ def filter_available_source_ids_for_annotation(
         ordered_ids,
         project_id=str(project_id) if project_id else None,
         caller="add_items",
+        deadline=deadline,
     )
 
     def _available(trace_id):
         root = roots_by_trace.get(trace_id)
-        # No CH root → available (matches the single-add no-root branch); else
+        # No TrajectDB root → available (matches the single-add no-root branch); else
         # addable only once the root span reaches a terminal status.
         return root is None or _is_terminal_span_status(getattr(root, "status", None))
 
     available_ids = [sid for sid in ordered_ids if _available(sid)]
     previews_by_id = {}
     for trace_id, root in roots_by_trace.items():
-        if root is None:
-            continue
-        payload = _trace_preview_payload(root)
-        # A root whose content could not be read is not persisted: the item
-        # keeps a NULL preview and the live read marks it.
-        if not _is_content_unavailable_payload(payload):
-            previews_by_id[trace_id] = payload
+        if root is not None:
+            previews_by_id[trace_id] = _trace_preview_payload(root)
     unavailable_count = len(ordered_ids) - len(available_ids)
     if unavailable_count <= 0:
         return available_ids, 0, None, previews_by_id
@@ -298,7 +286,7 @@ def _matches_organization(actual_org, expected_org) -> bool:
 def source_project(source_obj, organization=None):
     """Return the PG ``Project`` for *source_obj*, or ``None``.
 
-    A tracer source resolves CH-native and duck-types (``_CHTraceSource`` /
+    A tracer source resolves TrajectDB-native and duck-types (``_CHTraceSource`` /
     :class:`CHSpan` / ``_CHTraceSessionSource``) — it carries only ``project_id``,
     not a ``.project`` relation. Resolve the Project row directly (org-scoped when
     given, fail-closed): the default-queue scope row lives in PG, which is not a
@@ -332,7 +320,7 @@ _TRACER_SOURCE_TYPES = frozenset(
 def resolve_source_organization_and_workspace(
     source_type, source_obj, organization=None
 ):
-    """Return ``(organization, workspace)`` for a PG or CH source object."""
+    """Return ``(organization, workspace)`` for a PG or TrajectDB source object."""
     source_org = _get_source_organization(source_obj)
     source_workspace = _get_source_workspace(source_obj)
     if source_org is None and source_type in _TRACER_SOURCE_TYPES:
@@ -406,7 +394,7 @@ def span_source_trace_id(source_type, source_obj) -> str | None:
     """Valid-UUID ``trace_id`` of an ``observation_span`` source, else ``None``.
 
     Stamped as a denormalized locator on span ``Score`` rows so span scores
-    roll up to their trace in reads (including CH-only spans with no PG row)."""
+    roll up to their trace in reads (including TrajectDB-only spans with no PG row)."""
     if source_type != QueueItemSourceType.OBSERVATION_SPAN.value or source_obj is None:
         return None
     return _valid_uuid_str(getattr(source_obj, "trace_id", None))
@@ -422,12 +410,8 @@ def span_locators_for_queue_item(
     falling back to source resolution and a tenant-scoped Postgres lookup for
     legacy items.
 
-    Only the span's identity is needed here, so the source resolution is an
-    identity-only read: a span whose trajectory content cannot be read is
-    still located from its project and trace ids, and a failed read falls back
-    as a ClickHouse error does. This lookup never fails the score write; a
-    caller that reads the span's content first (submit's SpanNotes target)
-    stays strict."""
+    This lookup never fails the score write: a failed source read falls back as
+    a missing source does."""
     if item is None:
         return None, None
     tracer_project_id = getattr(
@@ -461,7 +445,6 @@ def span_locators_for_queue_item(
         organization=org,
         workspace=ws,
         project_id=tracer_project_id,
-        caller="span_locators",
     )
     if resolved is not None:
         trace_id = trace_id or span_source_trace_id(item.source_type, resolved)
@@ -895,7 +878,7 @@ def resolve_default_queue_item_for_source(source_type, source_obj, organization,
     Returns ``None`` when the source has no resolvable default-queue scope.
 
     *source_obj* may be either a Django model instance (uses ``.pk``) or
-    a CH-loaded dataclass like :class:`CHSpan` (uses ``.id``); the FK
+    a TrajectDB-loaded dataclass like :class:`CHSpan` (uses ``.id``); the FK
     column on ``QueueItem`` is a ``CharField``-like that accepts the str
     UUID identically either way.
     """
@@ -1097,18 +1080,14 @@ def resolve_source_object(
     organization=None,
     workspace=None,
     project_id=None,
-    *,
-    caller=None,
 ):
     """Look up a source object by type and ID.
 
     Tracer sources (trace / observation_span / trace_session) live only in
-    ClickHouse — the tracer app is CH-native — so they resolve straight from CH and
-    come back duck-typed (``.id`` / ``.project_id``); the CH resolver tenant-scopes
-    them against the PG ``Project`` (which is not a tracer table), fail-closed.
+    TrajectDB, so they resolve straight from it and come back duck-typed
+    (``.id`` / ``.project_id``); the resolver tenant-scopes them against the PG
+    ``Project`` (which is not a tracer table), fail-closed.
     ``project_id`` pins a trace / span id to the project it was opened from.
-    ``caller`` names an identity-only caller (see :func:`_resolve_ch_source_object`);
-    every other caller reads the source's content strictly.
 
     Non-tracer source types (dataset_row / call_execution / prototype_run) are
     PG-backed models, verified to belong to *organization* / *workspace* (directly or
@@ -1121,7 +1100,6 @@ def resolve_source_object(
             organization=organization,
             workspace=workspace,
             project_id=project_id,
-            caller=caller,
         )
 
     model = get_source_model(source_type)
@@ -1188,7 +1166,7 @@ _MAX_SOURCE_SCOPE_PROJECTS = 4096
 
 
 class SourceProjectScopeTooLarge(RuntimeError):
-    """Raised on strict CH source resolution when a tenant exceeds the project cap."""
+    """Raised on strict TrajectDB source resolution when a tenant exceeds the project cap."""
 
 
 class QueueExportSourceUnavailable(RuntimeError):
@@ -1308,7 +1286,7 @@ def _tenant_scoped_project_ids(
     project_id=None,
     raise_on_too_large=False,
 ):
-    """Projects a CH trace / span id may resolve in, under the same gate as
+    """Projects a TrajectDB trace / span id may resolve in, under the same gate as
     :func:`_tenant_scoped_project`: ``[project_id]`` when it passes that gate,
     otherwise every accessible project. FAIL CLOSED: an empty list denies; when
     ``raise_on_too_large`` is set, exceeding the cap raises
@@ -1332,7 +1310,7 @@ def _tenant_scoped_project_ids(
 
 def _org_workspace_project_scope(*, organization=None, workspace=None):
     """``(project_ids, over_cap)``: every project of *organization* (narrowed to
-    *workspace*) a CH trace / span id may resolve in. More than
+    *workspace*) a TrajectDB trace / span id may resolve in. More than
     ``_MAX_SOURCE_SCOPE_PROJECTS`` of them gives ``([], True)``, so a caller can
     tell that case from an org or workspace with no projects. FAIL CLOSED: an
     empty list denies.
@@ -1441,9 +1419,9 @@ def pinned_source_project_ids(
 
 
 def _tenant_scoped_project(project_id, *, organization=None, workspace=None):
-    """Tenant gate for CH-resolved collector sources: return the PG ``Project`` for
+    """Tenant gate for TrajectDB-resolved collector sources: return the PG ``Project`` for
     *project_id* iff accessible to the org/workspace, else ``None``. ``organization``
-    is required (a CH source has no tenant of its own — the org distinguishes a
+    is required (a TrajectDB source has no tenant of its own — the org distinguishes a
     same-org null-workspace project from a foreign one). FAIL CLOSED: missing
     project_id / missing organization / org or workspace mismatch all deny.
     """
@@ -1475,7 +1453,7 @@ class _CHTraceSource:
     ``.project_id``, and the resolved ``.root_span`` (:class:`CHSpan`). Mirrors how a
     collector observation_span is duck-typed as a bare CHSpan. The in-progress guard
     reads ``.root_span.status`` (terminal = addable) — the trace already resolved
-    from its CH root, so no extra read is needed.
+    from its TrajectDB root, so no extra read is needed.
     """
 
     def __init__(self, trace_id, root_span):
@@ -1485,54 +1463,6 @@ class _CHTraceSource:
         self.project_id = str(getattr(root_span, "project_id", "") or "") or None
 
 
-class _CHSpanIdentity:
-    """Duck-typed collector span carrying only its identity (``.id`` / ``.pk`` /
-    ``.trace_id`` / ``.project_id``), for an identity-only caller whose full
-    span read failed on its trajectory content (see :func:`_ch_span_identity`)."""
-
-    def __init__(self, span_id, *, trace_id, project_id):
-        self.id = str(span_id)
-        self.pk = str(span_id)
-        self.trace_id = trace_id
-        self.project_id = project_id
-
-
-def _ch_span_identity(span_id, *, project_ids):
-    """A CH span's identity, read with no content or trajectory pointer column,
-    so neither the trajectory read state nor the span's stored content can fail
-    it. The project is the one whose copy ``CHSpanReader.get`` returns across
-    *project_ids* (``newest_span_projects``: newest live version wins, same tie
-    break); the trace id is read in that project (a span id reused in two traces
-    of one project keeps one of them, not necessarily ``get``'s). Returns a
-    :class:`_CHSpanIdentity`, or ``None`` when no copy is live in scope or the
-    read fails (logged, as a failed :func:`_resolve_ch_source_object` read)."""
-    from clickhouse_connect.driver.exceptions import ClickHouseError
-    from clickhouse_driver.errors import Error as ClickHouseDriverError
-
-    from tracer.services.clickhouse.v2 import get_reader
-
-    sid = str(span_id)
-    try:
-        with get_reader() as reader:
-            pid = reader.newest_span_projects([sid], project_ids).get(sid)
-            if pid is None:
-                return None
-            scope = reader.scope_by_ids([sid], project_ids=[pid]).get(sid)
-    # Any ClickHouse answer from either driver, or a transport or deadline
-    # failure (TimeoutError is an OSError; a connection closed mid-response is
-    # a bare EOFError): no identity, the same fallback as a failed source read.
-    except (ClickHouseError, ClickHouseDriverError, OSError, EOFError) as exc:
-        logger.warning("ch_source_identity_error", source_id=sid, error=str(exc))
-        return None
-    if scope is None:
-        return None
-    return _CHSpanIdentity(
-        sid,
-        trace_id=getattr(scope, "trace_id", None),
-        project_id=getattr(scope, "project_id", None) or pid,
-    )
-
-
 def _resolve_ch_source_object(
     source_type,
     source_id,
@@ -1540,26 +1470,15 @@ def _resolve_ch_source_object(
     organization=None,
     workspace=None,
     project_id=None,
-    caller=None,
 ):
-    """CH fallback for :func:`resolve_source_object` (collector data, no PG row).
-    Returns a duck-typed CH object (``.id`` / ``.project_id``) or ``None``, tenant-
-    verified against the PG ``Project`` (a source outside the caller's scope is
-    ``None``).
+    """A tracer source for :func:`resolve_source_object`: a duck-typed object
+    (``.id`` / ``.project_id``) or ``None``, tenant-verified against the PG
+    ``Project`` (a source outside the caller's scope is ``None``).
 
-    A ClickHouse read error is logged and resolves to ``None``, the answer for a
-    missing source: the caller falls back (the score locators read Postgres) or
-    reports the source as not found. Two errors are raised instead: a read with
-    no tenant scope (``UnscopedSpanReadError``, a bug) and a trajectory read
-    error (``TrajectoryHydrationUnavailable`` / ``TrajectoryContentUnavailable``:
-    the content cannot be read, which is not a missing source; a view answers
-    503). The one exception is a span read for a *caller* in
-    ``_IDENTITY_ONLY_CALLERS``: it needs no content, so on a trajectory read
-    error the span is read again for its identity alone
-    (:func:`_ch_span_identity`, a :class:`_CHSpanIdentity`, through the same
-    tenant gate) and, when that fails too, resolves to ``None`` like any other
-    CH error. Every other caller gets the hydrated span, or the trajectory read
-    error.
+    A read error is logged and resolves to ``None``, the answer for a missing
+    source: the caller falls back (the score locators read Postgres) or reports
+    the source as not found. Only a read with no tenant scope is raised
+    (``UnscopedSpanReadError``, a bug).
 
     A trace / span id can exist in several projects (replays, re-imports, a shared
     provider account). The read is restricted to the caller's projects — or to
@@ -1578,27 +1497,17 @@ def _resolve_ch_source_object(
             return None
 
     if source_type == QueueItemSourceType.OBSERVATION_SPAN.value:
-        from tracer.services.clickhouse.v2 import get_reader
-        from tracer.services.clickhouse.v2.span_reader import UnscopedSpanReadError
+        from tracer.services.trajectdb.span_reader import (
+            UnscopedSpanReadError,
+            get_reader,
+        )
 
         try:
             with get_reader() as reader:
                 span = reader.get(str(source_id), project_ids=project_ids)
         except UnscopedSpanReadError:
             raise  # a missing tenant scope is a bug, never a missing span
-        except _TRAJECTORY_READ_ERRORS as exc:
-            if caller not in _IDENTITY_ONLY_CALLERS:
-                raise  # content not readable yet is a 503, never a missing span
-            # Only the span's identity is needed: its content cannot fail it.
-            logger.warning(
-                "ch_source_identity_content_unavailable",
-                source_type=source_type,
-                source_id=str(source_id),
-                caller=caller,
-                error_type=type(exc).__name__,
-            )
-            span = _ch_span_identity(source_id, project_ids=project_ids)
-        except Exception as exc:  # narrow: any CH read failure → deny
+        except Exception as exc:  # narrow: any read failure → deny
             logger.warning(
                 "ch_source_resolve_error",
                 source_type=source_type,
@@ -1630,7 +1539,7 @@ def _resolve_ch_source_object(
         )
 
     if source_type == QueueItemSourceType.TRACE.value:
-        # Collector trace (no PG row): resolve its root span from CH for the
+        # Collector trace (no PG row): resolve its root span from TrajectDB for the
         # project_id, tenant-gate, and duck-type the trace so the add path
         # stores the soft trace_id. The item is annotated at this root span.
         root_span = _ch_root_span_for_trace(source_id, project_ids=project_ids)
@@ -1652,13 +1561,13 @@ def _resolve_ch_source_object(
             return None
         return _CHTraceSource(source_id, root_span)
 
-    # other source types are not CH-resolvable in this wave.
+    # other source types are not TrajectDB-resolvable in this wave.
     return None
 
 
 def _resolve_ch_trace_session(source_id, *, organization=None, workspace=None):
-    """CH fallback for a collector ``trace_session`` (no PG row): existence +
-    project_id from the CH reader, tenant-verified against PG. Returns a duck-typed
+    """TrajectDB fallback for a collector ``trace_session`` (no PG row): existence +
+    project_id from the TrajectDB reader, tenant-verified against PG. Returns a duck-typed
     object (``.id`` / ``.project_id`` / ``.name``) or ``None`` (fail closed).
 
     The read is scoped to the organization's live projects, a superset of what
@@ -1668,7 +1577,7 @@ def _resolve_ch_trace_session(source_id, *, organization=None, workspace=None):
     Without an organization, or with no live project in it, the gate admits
     nothing; an empty scope would instead mean an unscoped read."""
     from tracer.models.project import Project
-    from tracer.services.clickhouse.v2.trace_session_dict_reader import (
+    from tracer.services.trajectdb.trace_session_dict_reader import (
         resolve_session_fields,
     )
 
@@ -1686,7 +1595,7 @@ def _resolve_ch_trace_session(source_id, *, organization=None, workspace=None):
         fields = resolve_session_fields(
             [str(source_id)], project_ids=org_project_ids
         ).get(str(source_id))
-    except Exception as exc:  # narrow: CH read failure → deny
+    except Exception as exc:  # narrow: TrajectDB read failure → deny
         logger.warning(
             "ch_session_resolve_error",
             source_id=str(source_id),
@@ -1715,7 +1624,7 @@ def _resolve_ch_trace_session(source_id, *, organization=None, workspace=None):
 def _queue_item_source_project_ids(
     item, *, organization=None, workspace=None, raise_on_too_large=False
 ):
-    """Projects a queue item's CH trace / span may render from: the item's own
+    """Projects a queue item's TrajectDB trace / span may render from: the item's own
     project when it was recorded at add time and is still accessible in scope,
     else every project of the item's org / workspace (the add path's scope),
     where the newest copy wins. A trace / span id can exist in several projects
@@ -1791,24 +1700,20 @@ def _queue_item_source_project_ids(
 
 
 def _ch_span_for_item(span_id, *, project_ids=None):
-    """Best-effort CH point-read for a render path (preview/content). Returns the
-    :class:`CHSpan` or ``None`` (genuinely-gone span OR CH error). FAIL OPEN on the
-    render (None → ``deleted`` sentinel) but logs. A trajectory read error is
-    raised, never read as a gone span.
+    """Best-effort TrajectDB point-read for a render path (preview/content). Returns the
+    span or ``None`` (genuinely-gone span OR read error). FAIL OPEN on the
+    render (None → ``deleted`` sentinel) but logs.
 
     ``project_ids`` restricts the read to those projects; the newest copy wins."""
     if not span_id:
         return None
-    from tracer.services.clickhouse.v2 import get_reader
-    from tracer.services.clickhouse.v2.span_reader import UnscopedSpanReadError
+    from tracer.services.trajectdb.span_reader import UnscopedSpanReadError, get_reader
 
     try:
         with get_reader() as reader:
             return reader.get(str(span_id), project_ids=project_ids)
     except UnscopedSpanReadError:
         raise  # a missing tenant scope is a bug, never a missing span
-    except _TRAJECTORY_READ_ERRORS:
-        raise  # content not readable yet is a 503, never a missing span
     except Exception as exc:
         logger.warning("ch_span_render_error", span_id=str(span_id), error=str(exc))
         return None
@@ -1817,7 +1722,7 @@ def _ch_span_for_item(span_id, *, project_ids=None):
 def _pick_conversation_root(root_spans):
     """From a trace's parentless (root) spans, prefer the conversation root, else
     the first. Shared by the per-item (:func:`_ch_root_span_for_trace`) and batched
-    (:func:`_batch_ch_trace_roots`) CH trace reads so both pick identically."""
+    (:func:`_batch_ch_trace_roots`) TrajectDB trace reads so both pick identically."""
     if not root_spans:
         return None
     for span in root_spans:
@@ -1827,22 +1732,20 @@ def _pick_conversation_root(root_spans):
 
 
 def _ch_root_span_for_trace(trace_id, *, project_ids=None):
-    """Best-effort CH read of a trace's root span (resolve/render path).
+    """Best-effort TrajectDB read of a trace's root span (resolve/render path).
 
     Reads ONLY the parentless (root) spans, LEAN, via ``roots_by_trace_ids``: a
-    voice conversation root carries its whole raw log in the heavy columns, and a
-    full ``list_by_trace`` here is the exact TH-6442 code-241 OOM shape on the
-    shared cluster — this runs on every trace resolution. Prefers the conversation
-    root, else the first parentless span; a trace with no parentless span in CH
+    voice conversation root carries its whole raw log in the heavy columns, and
+    this runs on every trace resolution (TH-6442). Prefers the conversation
+    root, else the first parentless span; a trace with no parentless span
     resolves to ``None`` (fail closed — never a full scan to find one root). FAIL
-    OPEN on CH error — logs, never raises into the page.
+    OPEN on a read error — logs, never raises into the page.
 
     ``project_ids`` restricts the read to those projects and takes the roots of
     the one holding the newest copy of the trace (see ``newest_trace_project``)."""
     if not trace_id:
         return None
-    from tracer.services.clickhouse.v2 import get_reader
-    from tracer.services.clickhouse.v2.span_reader import UnscopedSpanReadError
+    from tracer.services.trajectdb.span_reader import UnscopedSpanReadError, get_reader
 
     try:
         with get_reader() as reader:
@@ -1858,13 +1761,10 @@ def _ch_root_span_for_trace(trace_id, *, project_ids=None):
             roots = reader.roots_by_trace_ids(
                 [str(trace_id)],
                 include_heavy=False,
-                dedup_via_limit_by=True,  # see _batch_ch_trace_roots (TH-7226)
                 project_id=project_id,
             )
     except UnscopedSpanReadError:
         raise  # a missing tenant scope is a bug, never a missing span
-    except _TRAJECTORY_READ_ERRORS:
-        raise  # content not readable yet is a 503, never a missing trace
     except Exception as exc:
         logger.warning("ch_trace_render_error", trace_id=str(trace_id), error=str(exc))
         return None
@@ -1872,12 +1772,12 @@ def _ch_root_span_for_trace(trace_id, *, project_ids=None):
 
 
 def _ch_session_fields_for_item(session_id):
-    """Best-effort CH read of a session's identity fields for a render path.
-    Returns the fields dict or ``None`` (missing session OR CH error). FAIL OPEN on
+    """Best-effort TrajectDB read of a session's identity fields for a render path.
+    Returns the fields dict or ``None`` (missing session OR TrajectDB error). FAIL OPEN on
     the render but logs."""
     if not session_id:
         return None
-    from tracer.services.clickhouse.v2.trace_session_dict_reader import (
+    from tracer.services.trajectdb.trace_session_dict_reader import (
         resolve_session_fields,
     )
 
@@ -1896,14 +1796,8 @@ def _ch_batch_read_failed(
     """Handle a failed :class:`CollectorSourceCache` batch read from inside its
     ``except`` block: re-raise it on a write path (``raise_on_error``), else log
     ``ch_bulk_resolve_failed`` with the traceback so the caller can FAIL OPEN.
-    A trajectory read error is re-raised as itself for every caller that
-    renders or exports the sources (an empty batch would show each of them as
-    ``deleted``; the API answers it 503); only the add path, which reads them
-    for identity and status alone, keeps the fail-open. Any other failed read
-    on the strict export path raises ``QueueExportSourceUnavailable``."""
-    identity_only = caller in _IDENTITY_ONLY_CALLERS
-    if isinstance(exc, _TRAJECTORY_READ_ERRORS) and not identity_only:
-        raise exc
+    A failed read on the strict export path raises
+    ``QueueExportSourceUnavailable``."""
     if raise_on_error:
         if caller == "export":
             raise QueueExportSourceUnavailable(source_type) from exc
@@ -1927,11 +1821,11 @@ def _batch_ch_spans(
     reject_ambiguous_ids=False,
     raise_on_error=False,
 ):
-    """Batch CH point-read for a render path: ``{str(id): CHSpan}`` over *span_ids*
-    in one query. CH error → ``{}`` (FAIL OPEN — the per-item collector branch then
+    """Batch TrajectDB point-read for a render path: ``{str(id): CHSpan}`` over *span_ids*
+    in one query. TrajectDB error → ``{}`` (FAIL OPEN — the per-item collector branch then
     renders the ``deleted`` sentinel, same as a single-read miss), or re-raised with
     ``raise_on_error`` (a write path, where a miss would drop data). Backs
-    :class:`CollectorSourceCache` so list/export pages do one CH read, not one per item.
+    :class:`CollectorSourceCache` so list/export pages do one TrajectDB read, not one per item.
     ``project_id`` (optional) scopes the read to one tenant on the ``spans`` PK prefix;
     omit for prior behavior — see :func:`_batch_ch_trace_roots` on why not ``org_id``.
     ``include_heavy`` defaults True (the render path needs the preview/content columns);
@@ -1942,8 +1836,7 @@ def _batch_ch_spans(
     physical identity tuple."""
     if not span_ids:
         return {}
-    from tracer.services.clickhouse.v2 import get_reader
-    from tracer.services.clickhouse.v2.span_reader import UnscopedSpanReadError
+    from tracer.services.trajectdb.span_reader import UnscopedSpanReadError, get_reader
 
     try:
         with get_reader() as reader:
@@ -1951,7 +1844,6 @@ def _batch_ch_spans(
                 [str(s) for s in span_ids],
                 project_id=project_id,
                 include_heavy=include_heavy,
-                dedup_via_limit_by=True,  # see _batch_ch_trace_roots (TH-7226)
             )
     except UnscopedSpanReadError:
         raise  # a missing tenant scope is a bug, never a missing span
@@ -1968,7 +1860,7 @@ def _batch_ch_spans(
         return {str(span.id): span for span in spans}
 
     # QueueItem's existing API/storage contract accepts only a bare span id,
-    # while ClickHouse's physical span identity is (trace_id, id, start_time).
+    # while a stored span's identity is (project_id, trace_id, id).
     # Never let a dict overwrite silently choose one physical row when the OTel
     # span id was reused in another trace. Omitting the ambiguous id makes the
     # add-items response report it as unresolved instead of adding the wrong row.
@@ -2000,44 +1892,40 @@ _CH_TRACE_ID_BATCH = 500
 
 
 def _batch_ch_trace_roots(
-    trace_ids, *, project_id=None, caller="render", raise_on_error=False
+    trace_ids,
+    *,
+    project_id=None,
+    caller="render",
+    raise_on_error=False,
+    deadline=None,
 ):
-    """Batch CH read of each trace's root span for a render/availability path:
+    """Batch TrajectDB read of each trace's root span for a render/availability path:
     ``{str(trace_id): CHSpan}`` over *trace_ids* (chunked, LEAN).
 
     Reads the parentless (root) spans LEAN — input / output / metadata /
     span_attributes stay real; the heavy ``resource_attributes`` and ``events`` come
-    back empty. That is a deliberate trade against ClickHouse OOM: those columns
-    carry the voice raw_log on the CONVERSATION ROOT, and a batched heavy read of
-    many roots is exactly the code-241 shape on the shared cluster. ``project_id``
-    (optional) scopes the read to one tenant on the non-null PK-prefix column — do
-    NOT scope by ``org_id`` here: a collector span row may carry a NULL ``org_id``
-    (``ObservationSpan.org_id`` is nullable and copied verbatim in the backfill), so
-    an org filter would silently drop those roots and read them as "no root". When
-    *project_id* is omitted the ``trace_ids`` are already tenant-scoped by the caller.
-    CH error → ``{}`` (FAIL OPEN — the per-item branch then does its own point-read
+    back empty. That bounds the memory of the read: those columns carry the voice
+    raw_log on the CONVERSATION ROOT. ``project_id`` scopes the read to one tenant
+    — do NOT scope by ``org_id`` here: a collector span may carry no ``org_id``, so
+    an org filter would silently drop those roots and read them as "no root".
+    A read error → ``{}`` (FAIL OPEN — the per-item branch then does its own point-read
     or renders the ``deleted`` sentinel), or re-raised with ``raise_on_error``.
-    Backs :class:`CollectorSourceCache` so a list page over CH traces does one read
+    Backs :class:`CollectorSourceCache` so a list page over TrajectDB traces does one read
     per chunk, not one per item."""
     if not trace_ids:
         return {}
-    from tracer.services.clickhouse.v2 import get_reader
-    from tracer.services.clickhouse.v2.span_reader import UnscopedSpanReadError
+    from tracer.services.trajectdb.span_reader import UnscopedSpanReadError, get_reader
 
     ids = [str(t) for t in trace_ids]
     roots_by_trace: dict[str, list] = {}
     try:
-        with get_reader() as reader:
+        with get_reader(deadline) as reader:
             for start in range(0, len(ids), _CH_TRACE_ID_BATCH):
                 chunk = ids[start : start + _CH_TRACE_ID_BATCH]
                 for span in reader.roots_by_trace_ids(
                     chunk,
                     include_heavy=False,
                     project_id=project_id,
-                    # Dedup without FINAL: 25-id page 179ms/221MiB -> 50ms/40MiB
-                    # on dev, 500-id export chunk 2,358ms/3.4GiB -> 123ms/67MiB,
-                    # same rows. The memory is what 504s an export (TH-7226).
-                    dedup_via_limit_by=True,
                 ):
                     roots_by_trace.setdefault(str(span.trace_id), []).append(span)
     except UnscopedSpanReadError:
@@ -2060,13 +1948,13 @@ def _batch_ch_trace_roots(
 def _batch_ch_session_fields(
     session_ids, *, project_id=None, caller="render", raise_on_error=False
 ):
-    """Batch CH read of session identity fields: ``{str(id): fields}`` in one query.
-    CH error → ``{}`` (FAIL OPEN), or re-raised with ``raise_on_error``. Companion
+    """Batch TrajectDB read of session identity fields: ``{str(id): fields}`` in one query.
+    TrajectDB error → ``{}`` (FAIL OPEN), or re-raised with ``raise_on_error``. Companion
     to :func:`_batch_ch_spans`. ``project_id`` (optional) scopes the read to one
     tenant on the ``trace_sessions`` PK prefix."""
     if not session_ids:
         return {}
-    from tracer.services.clickhouse.v2.trace_session_dict_reader import (
+    from tracer.services.trajectdb.trace_session_dict_reader import (
         resolve_session_fields,
     )
 
@@ -2101,7 +1989,7 @@ def _newest_ch_source_projects(
     before their project was recorded: the project holding each id's newest copy
     among *item*'s tenant projects (:func:`_queue_item_source_project_ids`), read
     LEAN and chunked like :func:`_batch_ch_trace_roots`. An id with no copy in
-    scope is absent. CH error → ``({}, {})`` (FAIL OPEN on the render: the items
+    scope is absent. TrajectDB error → ``({}, {})`` (FAIL OPEN on the render: the items
     show the ``deleted`` sentinel, never another tenant's copy), or re-raised with
     ``raise_on_error``."""
     if not span_ids and not trace_ids:
@@ -2120,7 +2008,7 @@ def _newest_ch_source_projects(
         )
     if not project_ids:
         return {}, {}
-    from tracer.services.clickhouse.v2 import get_reader
+    from tracer.services.trajectdb.span_reader import get_reader
 
     span_projects, trace_projects = {}, {}
     span_ids, trace_ids = list(span_ids), list(trace_ids)
@@ -2151,16 +2039,16 @@ def _newest_ch_source_projects(
 
 
 class CollectorSourceCache:
-    """Page-scoped batch cache of CH-resolved sources (trace / span / session).
+    """Page-scoped batch cache of TrajectDB-resolved sources (trace / span / session).
 
     ``resolve_source_preview`` / ``resolve_source_content`` run once per item; tracer
-    sources (trace / observation_span / trace_session) are read CH-only, so each call
-    would otherwise do its own CH point-read — an N+1 against ClickHouse on every
-    list/export page (CH has no ORM prefetch). Build one cache per page with
-    :meth:`for_items` and pass it as ``ch_cache=`` so the page does a single CH read
+    sources (trace / observation_span / trace_session) are read TrajectDB-only, so each call
+    would otherwise do its own point-read — an N+1 against TrajectDB on every
+    list/export page (TrajectDB has no ORM prefetch). Build one cache per page with
+    :meth:`for_items` and pass it as ``ch_cache=`` so the page does a single TrajectDB read
     per kind. A cache miss returns ``None`` → ``deleted`` sentinel, matching the
     single-read fail-open. A write path builds it with ``raise_on_error=True`` so a
-    CH error raises instead of reading as a miss.
+    TrajectDB error raises instead of reading as a miss.
     """
 
     __slots__ = ("_spans", "_sessions", "_trace_roots")
@@ -2182,7 +2070,7 @@ class CollectorSourceCache:
         raise_on_scope_too_large=None,
     ):
         """Collect the tracer source ids across *items* and batch-resolve each kind
-        from CH. Traces resolve to their root span (LEAN), spans and sessions by soft id.
+        from TrajectDB. Traces resolve to their root span (LEAN), spans and sessions by soft id.
 
         Reads are grouped by the item's denormalized ``project_id`` (rechecked against
         live project access) and scoped to it, so each read prunes the ``spans`` PK
@@ -2197,7 +2085,7 @@ class CollectorSourceCache:
         (a session id is derived from its project) and verify the resolved session's
         project against live tenant scope. Empty id-sets short-circuit.
 
-        ``raise_on_error`` re-raises a CH error from any of these reads (a write
+        ``raise_on_error`` re-raises a TrajectDB error from any of these reads (a write
         path); by default the failed kind resolves empty (FAIL OPEN)."""
         item_list = list(items or [])
         if not item_list:
@@ -2373,65 +2261,6 @@ class CollectorSourceCache:
         return self._sessions.get(str(session_id)) if session_id else None
 
 
-def render_source_cache(items):
-    """``(cache, unreadable)`` for a list page: a :class:`CollectorSourceCache`
-    over *items*, and ``{str(item.pk): error}`` for the items whose source
-    content cannot be read right now.
-
-    One batch read serves the page. A trajectory read error (an items_v1
-    span whose items are not visible yet, content that is gone) fails that
-    whole batch, so only then is each item read on its own: an item that
-    still fails is returned with its error and renders as unavailable (see
-    :func:`source_preview_unavailable`), and the rest of the page renders as
-    usual. One such item never fails the whole list."""
-    try:
-        return CollectorSourceCache.for_items(items), {}
-    except _TRAJECTORY_READ_ERRORS:
-        pass
-    spans, sessions, trace_roots = {}, {}, {}
-    unreadable = {}
-    for item in items or []:
-        try:
-            cache = CollectorSourceCache.for_items([item])
-        except _TRAJECTORY_READ_ERRORS as exc:
-            unreadable[str(item.pk)] = exc
-            continue
-        spans.update(cache._spans)
-        sessions.update(cache._sessions)
-        trace_roots.update(cache._trace_roots)
-    logger.warning(
-        "annotation_queue_source_content_unavailable",
-        count=len(unreadable),
-        item_ids=sorted(unreadable),
-    )
-    cache = CollectorSourceCache(
-        spans=spans, sessions=sessions, trace_roots=trace_roots
-    )
-    return cache, unreadable
-
-
-def source_preview_unavailable(item, error):
-    """Grid payload for an item whose source content cannot be read right now
-    (:func:`render_source_cache`): never the ``deleted`` sentinel and never a
-    preview of the content. ``content_pending`` is True when a retry can
-    help (items not visible yet), False when the content is gone."""
-    from tracer.services.clickhouse.v2.trajectory_hydration import (
-        CONTENT_UNAVAILABLE_KEY,
-    )
-
-    pending = bool(getattr(error, "retryable", False))
-    return {
-        "type": item.source_type,
-        "error": (
-            "Content is not available yet. Refresh in a moment."
-            if pending
-            else "Full content unavailable."
-        ),
-        "content_pending": pending,
-        CONTENT_UNAVAILABLE_KEY: ["input", "output"],
-    }
-
-
 def dataset_row_matches_item_scope(item, row) -> bool:
     """Whether *row*'s dataset belongs to *item*'s organization and workspace."""
     try:
@@ -2504,7 +2333,7 @@ def dataset_cells_by_row(items):
 
 
 class _CHTraceSessionSource:
-    """Duck-typed stand-in for a PG ``TraceSession`` resolved from CH. Carries only
+    """Duck-typed stand-in for a PG ``TraceSession`` resolved from TrajectDB. Carries only
     the attributes the annotation scope/store/render path reads off a session
     (``id`` / ``pk`` / ``project_id`` / ``name`` / ``first_seen``); it is NOT a Django
     model and must never be assigned to a relation (the store path uses the soft id).
@@ -2522,8 +2351,8 @@ class _CHTraceSessionSource:
         self.first_seen = first_seen
 
 
-# Above this many CH-native ids resolved without a project to scope by, the add path
-# takes the per-item CH fallback (bounded, but slow enough to be worth a log line).
+# Above this many TrajectDB-native ids resolved without a project to scope by, the add path
+# takes the per-item TrajectDB fallback (bounded, but slow enough to be worth a log line).
 # 25 keeps that fallback's sequential point-reads well under the gateway timeout while
 # still flagging an unusually large no-project add: a project-scoped UI add takes the
 # batched path and never reaches here, so crossing this is an SDK/API caller.
@@ -2550,16 +2379,16 @@ def resolve_source_objects_bulk(
 
     Returns ``{(source_type, str(source_id)): source_obj}`` for every resolved,
     tenant-verified source in *items_data* (a missing or cross-tenant id is simply
-    absent — the caller reports it). One scoped CH read per tracer kind + one ``pk__in``
-    fetch per PG kind, replacing the former per-item N+1 (a fresh CH client + point read
+    absent — the caller reports it). One scoped TrajectDB read per tracer kind + one ``pk__in``
+    fetch per PG kind, replacing the former per-item N+1 (a fresh TrajectDB client + point read
     + ``.exists()`` per item, which blew the 30s gateway on large adds).
 
-    The CH-native kinds need *project_id* (the payload's project) to scope the read to
+    The TrajectDB-native kinds need *project_id* (the payload's project) to scope the read to
     the ``spans`` PK prefix — an unscoped batch of a few hundred ids scans the whole
     multi-tenant table and times out, so batching without scoping is strictly worse than
     the N+1. The tenant is gated against that project **once** here (fail closed); a
     scoped read then only returns that project's rows, so no per-row project check is
-    needed. When *project_id* is absent (or not the caller's), the CH kinds fall back to
+    needed. When *project_id* is absent (or not the caller's), the TrajectDB kinds fall back to
     the per-item resolver (bounded — a point read per id). PG kinds resolve regardless.
 
     When *failed_types* is supplied (and *raise_on_error* is False), a store read
@@ -2621,7 +2450,7 @@ def _resolve_ch_sources_bulk(
     raise_on_error: bool = False,
     failed_types: set[str] | None = None,
 ):
-    """Resolve CH-native sources (trace / observation_span / trace_session) for the add
+    """Resolve TrajectDB-native sources (trace / observation_span / trace_session) for the add
     path → ``{(source_type, str(id)): source_obj}``. With *project_id* (already tenant-
     gated by the caller): one scoped, LEAN batch read — the only shape that stays under
     the gateway timeout at scale. Without it: per-item fallback via
@@ -2632,7 +2461,7 @@ def _resolve_ch_sources_bulk(
     if not ids:
         return {}
 
-    from tracer.services.clickhouse.v2.span_reader import UnscopedSpanReadError
+    from tracer.services.trajectdb.span_reader import UnscopedSpanReadError
 
     log_source_type = {
         QueueItemSourceType.TRACE.value: "trace",
@@ -2936,28 +2765,6 @@ def _get_source_workspace(obj):
     return None
 
 
-def _content_unavailable_marker(ch_span):
-    """``{"content_unavailable": [...]}`` when a side of the hydrated CH span is
-    only its stored preview, else ``{}`` (inline spans are unchanged)."""
-    from tracer.services.clickhouse.v2.trajectory_hydration import (
-        CONTENT_UNAVAILABLE_KEY,
-        content_unavailable_sides,
-    )
-
-    sides = content_unavailable_sides(ch_span)
-    return {CONTENT_UNAVAILABLE_KEY: sides} if sides else {}
-
-
-def _is_content_unavailable_payload(payload):
-    """A preview built from a side that is only the stored preview: never
-    persisted as ``QueueItem.source_preview`` (the live read re-checks it)."""
-    from tracer.services.clickhouse.v2.trajectory_hydration import (
-        CONTENT_UNAVAILABLE_KEY,
-    )
-
-    return bool(isinstance(payload, dict) and payload.get(CONTENT_UNAVAILABLE_KEY))
-
-
 def source_belongs_to_item_organization(item, source):
     """Whether *source* is owned by the queue item's organization."""
     source_org = _get_source_organization(source)
@@ -2965,17 +2772,16 @@ def source_belongs_to_item_organization(item, source):
 
 
 def _trace_preview_payload(root_span):
-    """Grid payload for a trace, from its CH root span."""
+    """Grid payload for a trace, from its TrajectDB root span."""
     return {
         "type": "trace",
         "name": root_span.name or "",
         "project_id": str(root_span.project_id) if root_span.project_id else None,
         "input_preview": _truncate(str(root_span.input or ""), 200),
         "output_preview": _truncate(str(root_span.output or ""), 200),
-        # CH has no response_time column; latency is the only signal.
+        # TrajectDB has no response_time column; latency is the only signal.
         "latency_ms": root_span.latency_ms,
         "response_time_ms": root_span.latency_ms,
-        **_content_unavailable_marker(root_span),
     }
 
 
@@ -2989,15 +2795,14 @@ def _span_preview_payload(ch_span):
         **({"trace_id": trace_id} if trace_id else {}),
         "input_preview": _truncate(str(ch_span.input or ""), 200),
         "output_preview": _truncate(str(ch_span.output or ""), 200),
-        # CH has no response_time column; latency is the only signal.
+        # TrajectDB has no response_time column; latency is the only signal.
         "latency_ms": ch_span.latency_ms,
         "response_time_ms": ch_span.latency_ms,
-        **_content_unavailable_marker(ch_span),
     }
 
 
 def _session_preview_payload(session_id, fields):
-    """Grid payload for a trace session, from its CH identity fields."""
+    """Grid payload for a trace session, from its TrajectDB identity fields."""
     return {
         "type": "trace_session",
         "session_id": str(session_id),
@@ -3010,12 +2815,12 @@ def preview_payload_for_source(source_type, source_obj):
     """Grid payload for an ALREADY-RESOLVED source object, or ``None``.
 
     Lets the add path persist ``QueueItem.source_preview`` from the object it has
-    just resolved, so rendering a page never re-reads ClickHouse (TH-7211). Shares
+    just resolved, so rendering a page never re-reads TrajectDB (TH-7211). Shares
     the payload builders with :func:`resolve_source_preview`, so the cached dict and
     the live one cannot drift.
 
-    Only the three CH-backed source types are captured — they are the ones whose
-    render costs a ``spans FINAL`` merge. ``dataset_row`` / ``prototype_run`` /
+    Only the three traced source types are captured — they are the ones whose
+    render costs a read of whole spans. ``dataset_row`` / ``prototype_run`` /
     ``call_execution`` resolve from prefetched Postgres rows and are already cheap,
     so they return ``None`` and keep using the live path. ``None`` is also the
     answer when the source did not resolve; the serializer then falls back.
@@ -3025,14 +2830,9 @@ def preview_payload_for_source(source_type, source_obj):
     try:
         if source_type == QueueItemSourceType.TRACE.value:
             root_span = getattr(source_obj, "root_span", None)
-            payload = (
-                _trace_preview_payload(root_span) if root_span is not None else None
-            )
-            # A preview of content that could not be read is not persisted.
-            return None if _is_content_unavailable_payload(payload) else payload
+            return _trace_preview_payload(root_span) if root_span is not None else None
         if source_type == QueueItemSourceType.OBSERVATION_SPAN.value:
-            payload = _span_preview_payload(source_obj)
-            return None if _is_content_unavailable_payload(payload) else payload
+            return _span_preview_payload(source_obj)
         if source_type == QueueItemSourceType.TRACE_SESSION.value:
             return _session_preview_payload(
                 getattr(source_obj, "id", ""),
@@ -3072,9 +2872,9 @@ def _resolve_pairwise_sources(item, resolver):
 def resolve_source_preview(item, *, ch_cache=None):
     """Return a standardized preview dict for a QueueItem's source.
 
-    Tracer sources (trace / observation_span / trace_session) are read CH-only.
+    Tracer sources (trace / observation_span / trace_session) are read TrajectDB-only.
     ``ch_cache`` (opt-in :class:`CollectorSourceCache`): when supplied, they read
-    from the page-batched map instead of a per-item CH point-read. Single-item
+    from the page-batched map instead of a per-item TrajectDB point-read. Single-item
     callers pass ``None`` and keep the per-item read."""
     if item.source_type == "pairwise":
         return _resolve_pairwise_sources(item, resolve_source_preview)
@@ -3091,7 +2891,7 @@ def resolve_source_preview(item, *, ch_cache=None):
             }
 
         elif item.source_type == QueueItemSourceType.TRACE.value:
-            # CH-only: a trace previews from its CH root span (conversation root
+            # TrajectDB-only: a trace previews from its TrajectDB root span (conversation root
             # preferred). The PG tracer tables are dropped — never read them.
             root_span = (
                 ch_cache.trace_root(item.trace_id)
@@ -3105,7 +2905,7 @@ def resolve_source_preview(item, *, ch_cache=None):
             return _trace_preview_payload(root_span)
 
         elif item.source_type == QueueItemSourceType.OBSERVATION_SPAN.value:
-            # CH-only: resolve the span from CH by its soft id.
+            # TrajectDB-only: resolve the span from TrajectDB by its soft id.
             ch_span = (
                 ch_cache.span(item.observation_span_id)
                 if ch_cache is not None
@@ -3142,7 +2942,7 @@ def resolve_source_preview(item, *, ch_cache=None):
             }
 
         elif item.source_type == QueueItemSourceType.TRACE_SESSION.value:
-            # CH-only: resolve the session identity fields from CH.
+            # TrajectDB-only: resolve the session identity fields from TrajectDB.
             fields = (
                 ch_cache.session_fields(item.trace_session_id)
                 if ch_cache is not None
@@ -3302,14 +3102,14 @@ class SourceRecordingGate:
         metrics of a withheld span. Any other source type is served as it
         is."""
         from simulate.utils.recording_visibility import recording_urls_in, without_urls
-        from tracer.services.clickhouse.v2.query_builders.trace_detail import (
-            _without_quoted_recordings,
+        from tracer.services.trajectdb.trace_detail_reads import (
+            without_quoted_recordings,
         )
 
         if self._served_as_it_is(item):
             return values
         urls = self._content_urls.get(item.id, frozenset()) | recording_urls_in(values)
-        return _without_quoted_recordings(without_urls(values), frozenset(urls))
+        return without_quoted_recordings(without_urls(values), frozenset(urls))
 
     def evals(self, item, values):
         """``values``, the eval results an export serves beside ``item``'s
@@ -3353,8 +3153,8 @@ class SourceRecordingGate:
         returned as it is.
         """
         from simulate.utils.recording_visibility import without_urls
-        from tracer.services.clickhouse.v2.span_reader import (
-            chspan_to_annotation_source_dict,
+        from tracer.services.trajectdb.span_reader import (
+            span_to_annotation_source_dict,
         )
 
         if item.source_type == QueueItemSourceType.CALL_EXECUTION.value:
@@ -3386,7 +3186,7 @@ class SourceRecordingGate:
             self._withheld_items.add(item.id)
         else:
             try:
-                self.serve(item, chspan_to_annotation_source_dict(source))
+                self.serve(item, span_to_annotation_source_dict(source))
             except SourceRecordingsUnavailable:
                 self._withheld_items.add(item.id)
         if item.id not in self._withheld_items:
@@ -3427,7 +3227,7 @@ class SourceRecordingGate:
         return self._organizations[key]
 
     def _read_deadline(self):
-        from tracer.services.clickhouse.read_budget import ReadDeadline
+        from tracer.services.read_deadlines import ReadDeadline
 
         if self._deadline is None:
             self._deadline = ReadDeadline.start(self._wall_ms)
@@ -3446,8 +3246,8 @@ class SourceRecordingGate:
         (:meth:`_prime_calls`).
         """
         from model_hub.utils.eval_playground_span_context import TraceSpanEvidence
-        from tracer.services.clickhouse.v2.span_reader import (
-            chspan_to_annotation_source_dict,
+        from tracer.services.trajectdb.span_reader import (
+            span_to_annotation_source_dict,
         )
         from tracer.services.simulation_recordings import (
             STRICT_PAGE_BUDGET,
@@ -3474,7 +3274,7 @@ class SourceRecordingGate:
                     continue
                 if source is None:
                     continue
-                content = chspan_to_annotation_source_dict(source)
+                content = span_to_annotation_source_dict(source)
                 gated = self._with_resource_marks(content)[0]
                 page.append((item, gated))
                 trace_id, project_id = gated.get("trace_id"), gated.get("project_id")
@@ -3905,9 +3705,9 @@ def resolve_source_content(
 ):
     """Return full renderable content for a QueueItem's source (used in annotation view).
 
-    Tracer sources (trace / observation_span / trace_session) are read CH-only.
+    Tracer sources (trace / observation_span / trace_session) are read TrajectDB-only.
     ``ch_cache`` (opt-in :class:`CollectorSourceCache`): when supplied, they read
-    from the page-batched map instead of a per-item CH point-read. ``cell_cache``
+    from the page-batched map instead of a per-item TrajectDB point-read. ``cell_cache``
     (opt-in, from :func:`dataset_cells_by_row`): when supplied, a dataset row's cells
     read from the page-batched map instead of a per-item ``Cell`` query. Single-item
     callers pass ``None`` for both and keep the per-item reads.
@@ -3972,7 +3772,7 @@ def resolve_source_content(
             return data
 
         elif item.source_type == QueueItemSourceType.TRACE.value:
-            # CH-only: render a trace from its CH root span (conversation root
+            # TrajectDB-only: render a trace from its TrajectDB root span (conversation root
             # preferred). The PG tracer tables are dropped — never read them. The
             # non-voice UI focuses the root via ``root_span_id`` (a render choice —
             # the stored item stays a trace).
@@ -3985,8 +3785,8 @@ def resolve_source_content(
             )
             if root_span is None:
                 return {"type": "trace", "deleted": True}
-            from tracer.services.clickhouse.v2.span_reader import (
-                chspan_to_annotation_source_dict,
+            from tracer.services.trajectdb.span_reader import (
+                span_to_annotation_source_dict,
             )
 
             # Headline content of the trace = its root span, reshaped to the trace
@@ -3996,7 +3796,7 @@ def resolve_source_content(
             # Served as the trace detail serves the trace: without its recordings
             # where its run keeps none (every span of the trace is decided).
             gate = recording_gate or SourceRecordingGate()
-            data = gate.serve(item, chspan_to_annotation_source_dict(root_span))
+            data = gate.serve(item, span_to_annotation_source_dict(root_span))
             data["type"] = "trace"
             data["trace_id"] = str(item.trace_id)
             data.pop("span_id", None)
@@ -4006,7 +3806,7 @@ def resolve_source_content(
             return data
 
         elif item.source_type == QueueItemSourceType.OBSERVATION_SPAN.value:
-            # CH-only: rebuild content from CH via the canonical mapper.
+            # TrajectDB-only: rebuild content from TrajectDB via the canonical mapper.
             ch_span = (
                 ch_cache.span(item.observation_span_id)
                 if ch_cache is not None
@@ -4017,13 +3817,13 @@ def resolve_source_content(
             )
             if ch_span is None:
                 return {"type": "observation_span", "deleted": True}
-            from tracer.services.clickhouse.v2.span_reader import (
-                chspan_to_annotation_source_dict,
+            from tracer.services.trajectdb.span_reader import (
+                span_to_annotation_source_dict,
             )
 
             # Served as the span detail serves the span.
             gate = recording_gate or SourceRecordingGate()
-            return gate.serve(item, chspan_to_annotation_source_dict(ch_span))
+            return gate.serve(item, span_to_annotation_source_dict(ch_span))
 
         elif item.source_type == QueueItemSourceType.PROTOTYPE_RUN.value:
             run = item.prototype_run
@@ -4111,8 +3911,8 @@ def resolve_source_content(
             return gate.serve_call(item, call, data)
 
         elif item.source_type == QueueItemSourceType.TRACE_SESSION.value:
-            # CH-only: resolve the session from CH (first_seen is the
-            # created_at/updated_at proxy — CH has no audit columns).
+            # TrajectDB-only: resolve the session from TrajectDB (first_seen is the
+            # created_at/updated_at proxy — TrajectDB has no audit columns).
             fields = (
                 ch_cache.session_fields(item.trace_session_id)
                 if ch_cache is not None
@@ -4492,10 +4292,10 @@ FIELD_MAPPING = {
         "trace_id": "trace_id",
         "trace_name": "trace__name",  # trace's name via FK
         "node_type": "observation_type",
-        # CH-derived-dimensions cutover (DESIGN §4.3): EndUser moved to CH, so
+        # TrajectDB-derived-dimensions cutover (DESIGN §4.3): EndUser moved to TrajectDB, so
         # the old ``end_user__user_id`` FK join into ``tracer_enduser`` is gone.
         # ``user_id`` is now an annotation (see ``_annotate_span_for_rules``) that
-        # resolves the span's OWN ``end_user_id`` soft-id through the CH dict.
+        # resolves the span's OWN ``end_user_id`` soft-id through the TrajectDB dict.
         "user_id": "user_id",  # annotated from the span's own end_user_id
         "project_name": "project__name",
         "name": "name",
@@ -4549,9 +4349,9 @@ FIELD_MAPPING = {
 # ORM field names that require queryset annotation (not stored on model).
 _NEEDS_ANNOTATION = {
     QueueItemSourceType.TRACE.value: {"node_type", "status", "user_id"},
-    # ``user_id`` is annotated post EndUser→CH cutover (DESIGN §4.3): it used to
+    # ``user_id`` is annotated post EndUser→TrajectDB cutover (DESIGN §4.3): it used to
     # be a direct ``end_user__user_id`` FK-join filter, now it is resolved from
-    # the span's own ``end_user_id`` via the CH dict.
+    # the span's own ``end_user_id`` via the TrajectDB dict.
     QueueItemSourceType.OBSERVATION_SPAN.value: {"user_id"},
     QueueItemSourceType.TRACE_SESSION.value: {
         "duration_seconds",
@@ -4582,15 +4382,15 @@ def _annotate_for_rules(qs, source_type, needed_orm_fields):
 def _annotate_trace_for_rules(qs, fields):
     """Annotate Trace queryset with computed fields derived from root spans.
 
-    ``user_id`` is the CH-derived-dimensions cutover (DESIGN §4.3). The old
+    ``user_id`` is the TrajectDB-derived-dimensions cutover (DESIGN §4.3). The old
     annotation traversed the PG ``end_user`` FK
     (``Subquery(root_span_qs.values("end_user__user_id"))``); EndUser now lives
-    in CH, so the FK target ``tracer_enduser`` is gone. We keep the EXACT same
+    in TrajectDB, so the FK target ``tracer_enduser`` is gone. We keep the EXACT same
     correlated ``Subquery(root_span_qs...)`` shape — so the annotation stays lazy
     and the downstream ``qs.filter(user_id__…)`` / ``exclude`` rule loop, the
     ``qs[:cap+1]`` capped scan, and ``rules_applied`` accounting are untouched —
     but swap the FK column for the span's OWN ``end_user_id`` soft-id mapped
-    through a CASE that carries the CH ``end_users_dict`` label (built once,
+    through a CASE that carries the TrajectDB ``end_users_dict`` label (built once,
     bounded by enduser count, NOT by trace count). See ``_user_id_label_case``.
     """
     from django.db.models import (
@@ -4663,13 +4463,13 @@ def _annotate_trace_for_rules(qs, fields):
 
 
 def _annotate_span_for_rules(qs, fields):
-    """Annotate an ObservationSpan queryset with ``user_id`` (CH cutover).
+    """Annotate an ObservationSpan queryset with ``user_id`` (TrajectDB cutover).
 
     OLD: the span rule used ``user_id`` as a DIRECT FK-join filter
-    (``end_user__user_id`` → ``tracer_enduser.user_id``). After EndUser→CH that
+    (``end_user__user_id`` → ``tracer_enduser.user_id``). After EndUser→TrajectDB that
     table is gone (DESIGN §4.3). The entity here IS the span, so unlike the
     trace/session paths there is no correlation: we annotate ``user_id`` directly
-    from the span's OWN ``end_user_id`` column via a CASE that carries the CH
+    from the span's OWN ``end_user_id`` column via a CASE that carries the TrajectDB
     ``end_users_dict`` label (bounded by enduser count). The annotated
     ``user_id`` is a normal CharField, so the downstream filter loop, cap scan,
     and accounting are unchanged.
@@ -4747,14 +4547,14 @@ def _annotate_session_for_rules(qs, fields):
         )
 
     if "user_id" in fields:
-        # CH-derived-dimensions cutover (DESIGN §4.3). OLD:
+        # TrajectDB-derived-dimensions cutover (DESIGN §4.3). OLD:
         # ``spans_qs.exclude(end_user__isnull=True).order_by("start_time")
         #   .values("end_user__user_id")[:1]`` — first non-null-enduser span by
         # start_time, then the FK label. We keep that EXACT correlated shape
         # (exclude + order_by + ``[:1]``) so the picked span is identical, and
         # the annotation stays a lazy Subquery (cap/accounting untouched); only
         # the FK-label column is swapped for the span's OWN ``end_user_id`` mapped
-        # through a CASE carrying the CH ``end_users_dict`` label (bounded by
+        # through a CASE carrying the TrajectDB ``end_users_dict`` label (bounded by
         # enduser count). ``end_user__isnull`` → ``end_user_id__isnull`` is a
         # column NULL check, NOT an FK join.
         end_user_ids = (
@@ -4777,13 +4577,13 @@ def _annotate_session_for_rules(qs, fields):
 
 
 def _user_id_label_case(end_user_ids):
-    """Build a Django ``Case`` mapping a span's ``end_user_id`` → its CH
+    """Build a Django ``Case`` mapping a span's ``end_user_id`` → its TrajectDB
     ``user_id`` label, for the EndUser reads cutover (DESIGN §4.3).
 
     ``end_user_ids`` is an iterable (typically a lazy ``ValuesList`` queryset) of
     the DISTINCT non-null ``end_user_id``s reachable from the queryset's spans —
     bounded by enduser count, NOT by trace/session count, so the resulting CASE
-    stays small even on a million-row span scan. The labels are fetched from CH
+    stays small even on a million-row span scan. The labels are fetched from TrajectDB
     ``end_users`` in ONE batched lookup and folded into
     ``When(end_user_id=eu, then=Value(label))`` arms.
 
@@ -4801,7 +4601,7 @@ def _user_id_label_case(end_user_ids):
     """
     from django.db.models import Case, CharField, Value, When
 
-    from tracer.services.clickhouse.v2.end_user_dict_reader import resolve_user_ids
+    from tracer.services.trajectdb.end_user_dict_reader import resolve_user_ids
 
     ids = list(end_user_ids)
     label_by_end_user = resolve_user_ids(ids)
@@ -4839,7 +4639,7 @@ RULE_TRIGGER_INTERVALS = {
 # auto-assign + finalize work bounded enough to fit inside an HTTP timeout.
 RULE_RUN_SYNC_THRESHOLD = 500
 
-# Automation writes are intentionally bounded.  The ClickHouse bulk selector
+# Automation writes are intentionally bounded.  The bulk selector
 # can prove an exact prefix plus one sentinel up to this size; if the sentinel
 # exists we fail before creating any QueueItem so a run is never a silent
 # partial selection.
@@ -5860,12 +5660,6 @@ def _evaluate_filter_mode_rule(
         "cap": cap,
         "user": user,
     }
-    if source_type in (
-        QueueItemSourceType.TRACE.value,
-        QueueItemSourceType.OBSERVATION_SPAN.value,
-        QueueItemSourceType.TRACE_SESSION.value,
-    ):
-        resolver_kwargs["strict_filters"] = True
     if source_type == QueueItemSourceType.TRACE.value:
         resolver_kwargs["is_voice_call"] = bool(scope.get("is_voice_call", False))
         resolver_kwargs["remove_simulation_calls"] = bool(

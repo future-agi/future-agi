@@ -159,11 +159,11 @@ def test_monitor_bulk_mute_unmute_and_select_all_exclude_delete(
     assert beta.deleted is False
 
 
-def test_daily_cost_monitor_builds_clickhouse_cost_queries_and_daily_window():
+def test_daily_cost_monitor_builds_cost_queries_and_daily_window():
     from datetime import UTC, datetime
     from types import SimpleNamespace
 
-    from tracer.services.clickhouse.query_builders.monitor_metrics import (
+    from tracer.services.trajectdb.query_builders.monitor_metrics import (
         MonitorMetricsQueryBuilder,
     )
     from tracer.utils.monitor import get_interval_kind
@@ -176,20 +176,19 @@ def test_daily_cost_monitor_builds_clickhouse_cost_queries_and_daily_window():
         MonitorMetricTypeChoices.DAILY_COST, start, now
     )
     assert "SELECT NULL AS value" not in val_sql
-    assert "sum(toFloat64(cost))" in val_sql
-    assert "countIf(cost != 0)" in val_sql
+    assert "sum(cost_usd)" in val_sql
 
     stats_sql, _ = builder.build_historical_stats_query(
         MonitorMetricTypeChoices.DAILY_COST, start, now, interval_kind="day"
     )
     assert "SELECT NULL AS mean" not in stats_sql
-    assert "sum(toFloat64(cost))" in stats_sql
+    assert "sum(cost_usd)" in stats_sql
 
     ts_sql, _ = builder.build_time_series_query(
         MonitorMetricTypeChoices.DAILY_COST, start, now, 3600
     )
     assert "WHERE 1 = 0" not in ts_sql
-    assert "sum(toFloat64(cost))" in ts_sql
+    assert "sum(cost_usd)" in ts_sql
 
     fake_monitor = SimpleNamespace(
         metric_type=MonitorMetricTypeChoices.DAILY_COST,

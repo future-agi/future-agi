@@ -164,7 +164,7 @@ const BE_FILE_AREA = [
   [/^tracer\/utils\/monitor/, "alerts"],
   [/^tracer\/views\/(dashboard|charts)\.py$/, "dashboards"],
   [
-    /^tracer\/services\/clickhouse\/query_builders\/dashboard\.py$/,
+    /^tracer\/services\/trajectdb\/query_builders\/dashboard(?:_base|_view_helpers)?\.py$/,
     "dashboards",
   ],
   [/^tracer\/views\/dataset\.py$/, "datasets"],
@@ -285,7 +285,7 @@ const RULES = [
   ["B2", "frontend/src/**"],
   [
     "B4",
-    "{futureagi/*/migrations/*.py,futureagi/ee/*/migrations/*.py,futureagi/tracer/services/clickhouse/v2/schema/**}",
+    "{futureagi/*/migrations/*.py,futureagi/ee/*/migrations/*.py,futureagi/tracer/services/trajectdb/schema/**}",
   ],
   [
     "B3",
@@ -343,7 +343,11 @@ export function buildPinnedIndex(specs) {
           push(seg, flow, "segment");
       }
     }
-    for (const m of text.matchAll(SQL_TABLE_RE)) push(m[1], flow, "table");
+    for (const m of text.matchAll(SQL_TABLE_RE)) {
+      push(m[1], flow, "table");
+      // trajectdb-pg-mirror's copy: product code names the Postgres table.
+      if (m[1].startsWith("pg_")) push(m[1].slice(3), flow, "table");
+    }
     for (const m of text.matchAll(SELECTOR_RE)) push(m[1], flow, "selector");
   }
   return out;

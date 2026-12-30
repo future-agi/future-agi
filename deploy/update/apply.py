@@ -826,7 +826,7 @@ class Updater:
             if not allow_no_backup:
                 raise Blocked(
                     "no backup is configured. Set FUTURE_AGI_UPDATE_BACKUP_COMMAND in update.conf (a command that "
-                    "backs up Postgres, ClickHouse and object storage; INSTALLATION.md › Backups), pass "
+                    "backs up Postgres, TrajectDB and object storage; INSTALLATION.md › Backups), pass "
                     "--backup-command, or pass --allow-no-backup to update without one")
             return None
         try:
@@ -973,7 +973,7 @@ class Updater:
             "shell or the env file to update anyway")
 
     def _pull_missing(self, config: Mapping[str, Any], services: List[Dict[str, Any]]) -> None:
-        """Pull the other services' images (postgres, clickhouse, ...) that are not on this host yet.
+        """Pull the other services' images (postgres, trajectdb, ...) that are not on this host yet.
 
         A release can move a third-party image. Pulled here, a failure (a
         registry rate limit, a full disk) stops the run before anything

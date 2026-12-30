@@ -1,4 +1,4 @@
-"""Provider icons for spans read from ClickHouse, served by this install's UI.
+"""Provider icons for spans read from TrajectDB, served by this install's UI.
 
 Each value is a root-relative path. The browser resolves it against the page
 that renders it, which is the frontend: its image (nginx) and the Vite dev
@@ -25,7 +25,7 @@ a year, and these names carry no content hash: a changed icon gets a new file
 name and a new entry here, never an edit in place
 (tracer/tests/test_provider_icons_same_origin.py pins the two SVGs).
 
-Before this module the ClickHouse reader returned absolute icon URLs on the
+Before this module the span reader returned absolute icon URLs on the
 production UI host (its /static/providers/<name>.svg), so every stack's
 browser requested production.
 """

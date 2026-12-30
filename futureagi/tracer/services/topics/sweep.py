@@ -70,7 +70,7 @@ def read_scope(config, scope: list | None = None) -> list[dict]:
 
 def _is_date_item(item) -> bool:
     """Whether a filter bounds the dates, read as the list queries read it."""
-    from tracer.services.clickhouse.query_builders.base import BaseQueryBuilder
+    from tracer.services.trajectdb.query_builders.base import BaseQueryBuilder
 
     if not isinstance(item, dict) or not BaseQueryBuilder.is_datetime_filter(item):
         return False

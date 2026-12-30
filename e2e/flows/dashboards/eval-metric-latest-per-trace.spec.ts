@@ -28,7 +28,7 @@ import { flowAnnotation } from '../../lib/flow-meta';
 //     receives 0 in task 2's minute where it expects 0.5.
 //  4. Assertion-only EXPECTED_TILE_CELLS.second '0.50' -> '0.75'. Check 4's toHaveText receives the
 //     real tile cell, 0.50.
-//  5. Code under test: the eval query in tracer/services/clickhouse/query_builders/dashboard.py
+//  5. Code under test: the eval query in tracer/services/trajectdb/query_builders/dashboard_view_helpers.py
 //     elects with LIMIT 1 BY trace alone, without the bucket term. Task 1's minute reads null where
 //     check 3 expects 1.
 
@@ -93,7 +93,7 @@ type Created = { result: { id: string } };
 type LoggerRow = { observation_span_id: string; status: string; eval_explanation: string | null };
 type LedgerPgRow = { log_id: string; config: string; created_us: string };
 type Ledger = { log_id: string; trace_id: string; span_id: string; config_id: string; created_us: string };
-type LedgerChRow = { log_id: string; eval_trace_id: string; created_us: string; eval_score: number | string; eval_output_str: string };
+type MirroredLedger = { log_id: string; trace_id: string; created_us: string; output: unknown };
 type Series = { name: string; data: { timestamp: string; value: number | null }[] };
 type Metric = { id: string; name: string; unit: string; aggregation: string; query_complete: boolean; query_exact: boolean; series: Series[] };
 type QueryResult = { query_complete: boolean; query_exact: boolean; query_refreshing?: boolean; granularity: string;
@@ -139,7 +139,7 @@ test('DASH-E2E-019: an eval pass-rate widget counts each trace once per minute, 
     ],
     backendChecks: [
       'each eval task completes; per task, Postgres tracer_eval_logger holds one live completed entry for each trace\'s child span, its explanation naming that task\'s input, and an errored entry for each unmapped root',
-      'Postgres usage_apicalllog holds exactly two successful rows per trace for the template, the first config\'s before the second\'s; each task\'s rows share one UTC minute and task 2\'s minute is later; ClickHouse usage_apicalllog FINAL mirrors the same log ids, created_at and eval_trace_id, each row passing or failing as its input says',
+      'Postgres usage_apicalllog holds exactly two successful rows per trace for the template, the first config\'s before the second\'s; each task\'s rows share one UTC minute and task 2\'s minute is later; TrajectDB pg_usage_apicalllog mirrors the same log ids, created_at and trace, each row passing or failing as its input says',
       'the saved tracer_dashboardwidget row binds exactly one eval_metric (the template id, source all, pass_rate, PASS_FAIL) at 30m and minute; POST /tracer/dashboard/query/ completes exactly for the preview, the saved tile, the reload and an API re-read, each window holding all four rows, with pass rate 1 in task 1\'s minute, 0.5 in task 2\'s minute and null in every other minute',
       'the preview table and the saved tile, before and after reload, show exactly those values in those minutes and - in every other row, under the column "<template> (pass_rate)"',
     ],
@@ -148,7 +148,7 @@ test('DASH-E2E-019: an eval pass-rate widget counts each trace once per minute, 
   // Worst-case budgets, in sequence:
   //   2 attempts x (2 x SPAN_VISIBLE 15 + fresh-minute wait 60 + 2 x (EVAL_RESULT 90 + ASYNC_JOB 60)
   //     + wait past task 1's minute 60) = 900
-  //   CDC_VISIBLE 180 (the ledger mirror)
+  //   MIRROR_VISIBLE 60 (the ledger mirror)
   //   4 x ASYNC_JOB 60 (preview, tile, reload and API query reads) = 240
   //   8 x UI_READY 60 (sign-in, sidebar, dashboard, widget setup, metric pick, preview table, save + tile,
   //     reload table) = 480
@@ -192,20 +192,18 @@ test('DASH-E2E-019: an eval pass-rate widget counts each trace once per minute, 
     const bySpanId = byKey<{ id: string }>(row => row.id);
     const expectedSpans = TRACE_KEYS.flatMap(key => [{ id: traces[key].spanIds[0], first: '', second: '' },
       { id: traces[key].spanIds[1], first: FIRST[key], second: SECOND[key] }]).sort(bySpanId);
-    await expect.poll(async () => (await probe.ch<{ id: string; first: string; second: string }>(
-      `SELECT id, attrs_string[{a:String}] AS first, attrs_string[{b:String}] AS second
+    await expect.poll(async () => (await probe.tdb<{ id: string; first: string; second: string }>(
+      `SELECT id, ifNull(attrs_string[{a:String}], '') AS first, ifNull(attrs_string[{b:String}], '') AS second
          FROM spans FINAL WHERE trace_id IN ({t1:String},{t2:String})`, { ...traceParams, a: MAPPED[0], b: MAPPED[1] }))
       .sort(bySpanId), POLL.SPAN_VISIBLE).toEqual(expectedSpans);
-    const projects = await probe.ch<{ project_id: string }>(
+    const projects = await probe.tdb<{ project_id: string }>(
       'SELECT DISTINCT toString(project_id) AS project_id FROM spans FINAL WHERE trace_id IN ({t1:String},{t2:String})', traceParams);
     expect(projects).toHaveLength(1);
     const projectId = projects[0].project_id;
     // The widget counts a result only for a live curated trace (query_builders/dashboard.py
-    // _visible_trace_keys); the collector writes that row after the spans. The UUID column is
-    // selected as is: under the server's prefer_column_name_to_alias=0 an alias named `id` would
-    // stand for `id` in WHERE too, turning the UUID match into a String one.
-    await expect.poll(async () => (await probe.ch<{ id: string }>(
-      'SELECT id FROM traces FINAL WHERE id IN ({t1:UUID},{t2:UUID}) AND project_id = {p:UUID} AND is_deleted = 0',
+    // _visible_trace_keys); the collector writes that row after the spans.
+    await expect.poll(async () => (await probe.tdb<{ id: string }>(
+      'SELECT trace_id AS id FROM curated_traces FINAL WHERE trace_id IN ({t1:UUID},{t2:UUID}) AND project_id = {p:UUID} AND is_deleted = 0',
       { ...traceParams, p: projectId })).map(row => row.id).sort(), POLL.SPAN_VISIBLE)
       .toEqual([traces.T1.traceId, traces.T2.traceId].sort());
     const templateId = (await actor.api.post<Created>(TEMPLATES_CREATE, {
@@ -302,8 +300,8 @@ test('DASH-E2E-019: an eval pass-rate widget counts each trace once per minute, 
   const minutes = { first: first.minutes[0], second: second.minutes[0] };
   await attach('minute-buckets', { first: iso(minutes.first), second: iso(minutes.second) });
 
-  let chRows: LedgerChRow[] = [];
-  await test.step('storage lane: two results per trace, one minute per task, mirrored to ClickHouse', async () => {
+  let mirrored: MirroredLedger[] = [];
+  await test.step('storage lane: two results per trace, one minute per task, mirrored to TrajectDB', async () => {
     const ledger = await readLedger(s);
     await attach('ledger-postgres', ledger);
     const traceIds = TRACE_KEYS.map(key => s.traces[key].traceId);
@@ -314,25 +312,29 @@ test('DASH-E2E-019: an eval pass-rate widget counts each trace once per minute, 
     for (const key of TRACE_KEYS) {
       expect(ledger.filter(row => row.trace_id === s.traces[key].traceId).map(row => row.config_id)).toEqual(s.configIds);
     }
-    // The widget reads this ClickHouse mirror and buckets its created_at; FINAL folds the
+    // The widget reads this mirror and buckets its created_at; a read returns the latest of the
     // processing -> success versions (as in EVAL-E2E-014). Every browser read starts after this.
     const byLogId = byKey<{ log_id: string }>(row => row.log_id);
     try {
       await expect.poll(async () => {
-        chRows = await probe.ch<LedgerChRow>(
-          `SELECT toString(log_id) AS log_id, eval_trace_id, toString(toUnixTimestamp64Micro(created_at)) AS created_us,
-                  eval_score, eval_output_str
-             FROM usage_apicalllog FINAL
-            WHERE source_id = {t:String} AND status = 'success' AND deleted = 0 AND _peerdb_is_deleted = 0`,
-          { t: s.templateId });
-        return chRows.map(({ log_id, eval_trace_id, created_us }) => ({ log_id, eval_trace_id, created_us })).sort(byLogId);
-      }, { ...POLL.CDC_VISIBLE, message: 'ClickHouse mirrors the four ledger rows' })
-        .toEqual(ledger.map(row => ({ log_id: row.log_id, eval_trace_id: row.trace_id, created_us: row.created_us })).sort(byLogId));
-    } finally { await attach('ledger-clickhouse', chRows); }
+        mirrored = (await probe.tdb<LedgerPgRow>(
+          `SELECT log_id, config,
+                  toString(toUnixTimestamp64Micro(parseDateTime64BestEffort(created_at, 6))) AS created_us
+             FROM pg_usage_apicalllog FINAL
+            WHERE source_id = {t:String} AND status = 'success' AND NOT deleted`,
+          { t: s.templateId })).map(row => {
+          const config = parseConfig(row.config);
+          return { log_id: row.log_id, trace_id: String(config.trace_id), created_us: row.created_us,
+            output: (config.output as { output?: unknown } | undefined)?.output };
+        });
+        return mirrored.map(({ log_id, trace_id, created_us }) => ({ log_id, trace_id, created_us })).sort(byLogId);
+      }, { ...POLL.MIRROR_VISIBLE, message: 'TrajectDB mirrors the four ledger rows' })
+        .toEqual(ledger.map(({ log_id, trace_id, created_us }) => ({ log_id, trace_id, created_us })).sort(byLogId));
+    } finally { await attach('ledger-mirror', mirrored); }
     const label = (row: Ledger) => ({ trace: TRACE_KEYS.find(key => s.traces[key].traceId === row.trace_id)!,
       task: s.configIds.indexOf(row.config_id) + 1 });
-    const passed = (row: LedgerChRow) => Number(row.eval_score) >= 1 || TRUTHY_OUTPUTS.includes(row.eval_output_str.toLowerCase());
-    expect(ledger.map(row => ({ ...label(row), verdict: passed(chRows.find(ch => ch.log_id === row.log_id)!) ? 'Pass' : 'Fail' })))
+    const passed = (row: MirroredLedger) => Number(row.output) >= 1 || TRUTHY_OUTPUTS.includes(String(row.output).toLowerCase());
+    expect(ledger.map(row => ({ ...label(row), verdict: passed(mirrored.find(copy => copy.log_id === row.log_id)!) ? 'Pass' : 'Fail' })))
       .toEqual(ledger.map(row => ({ ...label(row), verdict: INPUTS[label(row).task - 1][label(row).trace] })));
   });
 
@@ -341,7 +343,7 @@ test('DASH-E2E-019: an eval pass-rate widget counts each trace once per minute, 
     expect(result).toMatchObject({ query_complete: true, query_exact: true, granularity: GRANULARITY });
     const from = Date.parse(result.time_range.start), to = Date.parse(result.time_range.end);
     expect(to - from).toBe(WINDOW_MS);
-    for (const row of chRows) {
+    for (const row of mirrored) {
       const at = Number(BigInt(row.created_us) / 1000n);
       expect(at >= from && at < to, `ledger row at ${iso(at)} inside [${result.time_range.start}, ${result.time_range.end})`).toBe(true);
     }

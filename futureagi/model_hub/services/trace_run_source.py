@@ -87,14 +87,12 @@ def _default_read_spans(
     filters: Sequence[SpanFilter],
     limit: int,
 ) -> list[dict[str, Any]]:
-    from tracer.services.clickhouse.v2.query_service import V2AnalyticsQueryService
-    from tracer.services.clickhouse.v2.trace_run_reads import (
+    from tracer.services.trajectdb.trace_run_reads import (
         AttributeEquals,
         read_project_root_spans,
     )
 
     return read_project_root_spans(
-        analytics=V2AnalyticsQueryService(),
         project_id=project_id,
         start=start,
         end=end,
@@ -104,7 +102,7 @@ def _default_read_spans(
 
 
 def _attributes(row: dict[str, Any]) -> dict[str, Any]:
-    from tracer.services.clickhouse.v2.span_reader import merge_span_attributes
+    from tracer.services.trajectdb.span_reader import merge_span_attributes
 
     return merge_span_attributes(
         row.get("attrs_string"),

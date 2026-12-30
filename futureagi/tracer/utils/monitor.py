@@ -6,12 +6,8 @@ if TYPE_CHECKING:
     from uuid import UUID
 
     from accounts.models.organization import Organization
-    from tracer.services.clickhouse.query_builders.monitor_metrics import (
-        MonitorMetricsQueryBuilder,
-    )
 
 import structlog
-from clickhouse_driver.errors import ErrorCodes
 from django.conf import settings
 from django.core.cache import cache
 from django.core.exceptions import ValidationError as DjangoValidationError
@@ -42,14 +38,13 @@ from tracer.models.monitor import (
     UserAlertMonitor,
     UserAlertMonitorLog,
 )
-from tracer.services.clickhouse.query_service import AnalyticsQueryService
-from tracer.services.clickhouse.read_budget import (
-    clickhouse_error_code,
-    clickhouse_read_error_cause,
-    is_read_budget_error,
-)
-from tracer.services.clickhouse.v2.trajectory_hydration import (
-    TrajectoryHydrationUnavailable,
+from tracer.services.read_deadlines import ReadDeadlineExceeded
+from tracer.services.trajectdb.errors import is_read_budget_error
+from tracer.services.trajectdb.query_builders.dashboard_view_helpers import (
+    NULL_ON_NO_SPEND_METRICS,
+    ZERO_ON_EMPTY_VALUE_METRICS,
+    MonitorMetricsQueryBuilder,
+    read_rows,
 )
 from tracer.utils.monitor_anomaly import (
     ANOMALY,
@@ -67,34 +62,20 @@ from tracer.validators import validate_slack_webhook_url
 
 logger = structlog.get_logger(__name__)
 
-# How long ClickHouse may spend on one statement of a check: the statement's
-# ``max_execution_time``, sent as ``server_execution_cap_ms`` because application
-# reads carry no other server deadline. It is shorter than the 60 s between two
-# ``check_alerts`` runs.
+# How long one statement of a check may take. It is shorter than the 60 s between
+# two ``check_alerts`` runs.
 MONITOR_QUERY_TIMEOUT_MS = 50_000
-# Memory for one monitor statement. The application read policy lowers it to its
-# own ceiling when that is smaller, and turns the other per-statement caps off.
-MONITOR_CH_SETTINGS = {"max_threads": 4, "max_memory_usage": 8 * 1024**3}
-
 # A check stopped at its time limit waits for the monitor's next check when that
 # is at most this far away, and is retried within the task otherwise.
 _NEXT_CHECK_SOON_MINUTES = 60
 
 # The eval template stores the EvalOutputType value ("score"/"Pass/Fail"/
-# "choices"); the CH builder branches on these normalized keys.
+# "choices"); the query builder branches on these normalized keys.
 _EVAL_OUTPUT_TYPE_MAP = {
     EvalOutputType.SCORE.value: "SCORE",
     EvalOutputType.PASS_FAIL.value: "PASS_FAIL",
     EvalOutputType.CHOICES.value: "CHOICES",
 }
-
-# The refusal raised while the read kill switch pauses reads of stored span
-# content. It is temporary and says nothing about the monitor's own filters.
-_CONTENT_READS_PAUSED_CODE = "kill_switch"
-
-# Start of the alert-log message that records a check skipped because a
-# filter could not be evaluated exactly.
-_SKIPPED_CHECK_MESSAGE_PREFIX = "Monitor check skipped"
 
 
 def monitor_eval_output(eval_template) -> str | None:
@@ -157,12 +138,12 @@ def counts_error_free_providers(monitor: UserAlertMonitor) -> bool:
 TOPIC_METRIC_TYPES = ("topic_measure", "topic_volume", "topic_new")
 
 
-def build_monitor_ch_builder(monitor: UserAlertMonitor) -> "MonitorMetricsQueryBuilder":
-    """Construct the routed MONITOR_METRICS builder from a monitor instance."""
+def build_monitor_ch_builder(monitor: UserAlertMonitor) -> MonitorMetricsQueryBuilder:
+    """Construct the query builder of a monitor instance."""
     # Monitors are project-scoped (the REST serializer and UI require one); a
-    # NULL project would otherwise bind as ``project_id = 'None'`` and fail in
-    # ClickHouse (Code 376) on every run. Checked first so a project-less eval
-    # monitor reports this cause, not a missing eval config.
+    # NULL project would otherwise bind as ``project_id = 'None'`` and match
+    # nothing on every run. Checked first so a project-less eval monitor
+    # reports this cause, not a missing eval config.
     if monitor.project_id is None:
         raise MonitorConfigError(get_error_message("MONITOR_PROJECT_REQUIRED"))
     if monitor.metric_type in TOPIC_METRIC_TYPES:
@@ -196,12 +177,8 @@ def build_monitor_ch_builder(monitor: UserAlertMonitor) -> "MonitorMetricsQueryB
             raise MonitorConfigError(f"Eval config {monitor.metric} has no output type")
         eval_config_id = str(monitor.metric)
 
-    # v1↔v2 dispatch — flips with CH25_QUERY_TYPES_V2_PRIMARY=MONITOR_METRICS
-    from tracer.services.clickhouse.v2.dispatch import get_query_builder_class
-
-    BuilderCls = get_query_builder_class("MONITOR_METRICS")
     try:
-        return BuilderCls(
+        return MonitorMetricsQueryBuilder(
             project_id=str(monitor.project_id),
             filters=monitor.filters,
             eval_config_id=eval_config_id,
@@ -654,43 +631,6 @@ def _handle_alert_trigger(
     )
 
 
-def _skipped_check_message(code: str) -> str:
-    """The alert-log message for a check skipped by an unanswerable filter."""
-    return (
-        f"{_SKIPPED_CHECK_MESSAGE_PREFIX}: a filter on span input, output, "
-        "their lengths or raw attributes could not be evaluated exactly "
-        f"(reason: {code}), so the metric was not computed. The next scheduled "
-        "check tries again; if this repeats, change or remove that filter."
-    )
-
-
-def _record_skipped_check(monitor: UserAlertMonitor, code: str) -> None:
-    """Record on the monitor that a check was skipped by its filters.
-
-    The record is a warning entry in the monitor's alert log, the list the
-    user reads the monitor's alerts from; no notification is sent and no time
-    window is set. While an unresolved entry with the same message exists no
-    new one is added, so a filter that keeps failing leaves one entry until
-    the user resolves it.
-    """
-    message = _skipped_check_message(code)
-    with force_primary():
-        if UserAlertMonitorLog.objects.filter(
-            alert=monitor, resolved=False, message=message
-        ).exists():
-            return
-        UserAlertMonitorLog.objects.create(
-            alert=monitor,
-            type=AlertTypeChoices.WARNING,
-            message=message,
-        )
-    logger.info(
-        "monitor_check_skip_recorded",
-        monitor_id=str(monitor.id),
-        error_code=code,
-    )
-
-
 @temporal_activity(
     max_retries=0,
     time_limit=3600,
@@ -779,41 +719,15 @@ def process_monitor_task(monitor_id: str, now_iso: str) -> None:
             "monitor_misconfigured", monitor_id=str(monitor.id), error=str(e)
         )
         return
-    except TrajectoryHydrationUnavailable as e:
-        if e.code == _CONTENT_READS_PAUSED_CODE:
-            # Reads of stored span content are paused. Retrying within this
-            # task cannot outlast the pause, and the monitor itself is not at
-            # fault: this check is skipped without failing the task and
-            # without a record on the monitor, and the next scheduled check
-            # runs it again.
-            logger.warning(
-                "monitor_content_reads_paused",
-                monitor_id=str(monitor.id),
-                metric_type=monitor.metric_type,
-            )
-            return
-        if e.retryable:
-            raise
-        # A filter on content that cannot be evaluated exactly: retrying
-        # cannot help, so the skipped check is recorded on the monitor.
-        logger.warning(
-            "monitor_content_filter_unavailable",
-            monitor_id=str(monitor.id),
-            metric_type=monitor.metric_type,
-            error_code=e.code,
-        )
-        _record_skipped_check(monitor, e.code)
-        return
     except Exception as e:
         if is_read_budget_error(e):
-            # ClickHouse gave no value, so nothing is compared: no alert fires
+            # The read gave no value, so nothing is compared: no alert fires
             # and the alert log stays as it is (an open entry would show the
             # monitor as triggered). A statement stopped at its time limit is
-            # likely to need as long again; other refusals, such as memory
-            # pressure, can pass within the task's retries.
-            error_code = clickhouse_error_code(clickhouse_read_error_cause(e))
+            # likely to need as long again, and one with too many rows will
+            # have them again; a busy server can pass within the task's retries.
             retry = (
-                error_code != ErrorCodes.TIMEOUT_EXCEEDED
+                not isinstance(e, ReadDeadlineExceeded)
                 or monitor.alert_frequency > _NEXT_CHECK_SOON_MINUTES
             )
             logger.warning(
@@ -821,7 +735,7 @@ def process_monitor_task(monitor_id: str, now_iso: str) -> None:
                 monitor_id=str(monitor.id),
                 metric_type=monitor.metric_type,
                 error_type=type(e).__name__,
-                error_code=error_code,
+                error_code=getattr(e, "code", None),
                 retry=retry,
             )
             if retry:
@@ -839,7 +753,7 @@ def process_monitor_task(monitor_id: str, now_iso: str) -> None:
 def _process_monitor(monitor: UserAlertMonitor, now: datetime) -> None:
     """Processes a single monitor."""
     if monitor.metric_type in TOPIC_METRIC_TYPES:
-        # Topic alerts read the Topics store, never a ClickHouse builder.
+        # Topic alerts read the Topics store, never a monitor builder.
         process_topic_monitor: Callable[[UserAlertMonitor, datetime], None] | None
         try:
             from tracer.services.topics.alerts import process_topic_monitor
@@ -878,10 +792,6 @@ def _process_monitor(monitor: UserAlertMonitor, now: datetime) -> None:
             monitor.threshold_type
             == ThresholdCalculationMethodChoices.ANOMALY_DETECTION
         ):
-            from tracer.services.clickhouse.query_builders.monitor_metrics import (
-                NULL_ON_NO_SPEND_METRICS,
-            )
-
             if (
                 monitor.metric_type in NULL_ON_NO_SPEND_METRICS
                 and monitor.threshold_operator == ComparisonOperatorChoices.LESS_THAN
@@ -934,34 +844,27 @@ def _get_metric_value(
     end_time: datetime,
     builder: Optional["MonitorMetricsQueryBuilder"] = None,
 ) -> float | None:
-    """Metric value for the time window, from ClickHouse. Raises on CH errors."""
-    analytics = AnalyticsQueryService()
+    """Metric value for the time window. Raises when it cannot be read."""
     builder = builder or build_monitor_ch_builder(monitor)
     metric_type = monitor.metric_type
 
     # DAILY/MONTHLY are trailing windows regardless of alert_frequency.
-    ch_start = start_time
+    window_start = start_time
     if metric_type in (
         MonitorMetricTypeChoices.DAILY_TOKENS_SPENT,
         MonitorMetricTypeChoices.DAILY_COST,
     ):
-        ch_start = end_time - timedelta(days=1)
+        window_start = end_time - timedelta(days=1)
     elif metric_type == MonitorMetricTypeChoices.MONTHLY_TOKENS_SPENT:
-        ch_start = end_time - timedelta(days=30)
+        window_start = end_time - timedelta(days=30)
 
-    query, params = builder.build_metric_value_query(metric_type, ch_start, end_time)
-    result = analytics.execute_ch_query(
-        query,
-        params,
-        timeout_ms=MONITOR_QUERY_TIMEOUT_MS,
-        server_execution_cap_ms=MONITOR_QUERY_TIMEOUT_MS,
-        settings=MONITOR_CH_SETTINGS,
+    query, params = builder.build_metric_value_query(
+        metric_type, window_start, end_time
     )
+    rows = read_rows(query, params, timeout_ms=MONITOR_QUERY_TIMEOUT_MS)
     if hasattr(builder, "validate_result"):
         builder.validate_result()
-    if result.data:
-        return result.data[0].get("value")
-    return None
+    return rows[0].get("value") if rows else None
 
 
 def _get_historical_stats(
@@ -970,8 +873,7 @@ def _get_historical_stats(
     end_time: datetime,
     builder: Optional["MonitorMetricsQueryBuilder"] = None,
 ) -> tuple[float | None, float | None]:
-    """Historical (mean, stddev) for the window, from ClickHouse. Raises on CH errors."""
-    analytics = AnalyticsQueryService()
+    """Historical (mean, stddev) for the window. Raises when it cannot be read."""
     builder = builder or build_monitor_ch_builder(monitor)
 
     query, params = builder.build_historical_stats_query(
@@ -981,16 +883,9 @@ def _get_historical_stats(
         interval_kind=get_interval_kind(monitor),
         bucket_seconds=get_baseline_bucket_seconds(monitor),
     )
-    result = analytics.execute_ch_query(
-        query,
-        params,
-        timeout_ms=MONITOR_QUERY_TIMEOUT_MS,
-        server_execution_cap_ms=MONITOR_QUERY_TIMEOUT_MS,
-        settings=MONITOR_CH_SETTINGS,
-    )
-    if result.data:
-        row = result.data[0]
-        return row.get("mean"), row.get("stddev")
+    rows = read_rows(query, params, timeout_ms=MONITOR_QUERY_TIMEOUT_MS)
+    if rows:
+        return rows[0].get("mean"), rows[0].get("stddev")
     return None, None
 
 
@@ -1170,11 +1065,6 @@ def _check_anomaly(
 
     ``no_data``: the window had no value and ``current_value`` stands in for
     it; without a baseline the state stays ``""`` (no data)."""
-    from tracer.services.clickhouse.query_builders.monitor_metrics import (
-        NULL_ON_NO_SPEND_METRICS,
-        ZERO_ON_EMPTY_VALUE_METRICS,
-    )
-
     metric_type = monitor.metric_type
     # A drop below a spend baseline counts its periods without spend as 0,
     # whatever the current value: a full stop and a near stop are judged
@@ -1267,7 +1157,7 @@ def _anomaly_history(
     *,
     zero_fill: bool,
 ) -> list[float | None]:
-    """One value per whole bucket in ``[start, end]``, from ClickHouse.
+    """One value per whole bucket in ``[start, end]``.
 
     The buckets are closed, so checks until ``end`` moves reuse them: cached
     per monitor edit and window for at most one bucket and one day."""
@@ -1289,18 +1179,10 @@ def _anomaly_history(
     query, params = builder.build_time_series_query(
         monitor.metric_type, start, end, bucket_seconds, null_on_no_spend=True
     )
-    result = AnalyticsQueryService().execute_ch_query(
-        query,
-        params,
-        timeout_ms=MONITOR_QUERY_TIMEOUT_MS,
-        server_execution_cap_ms=MONITOR_QUERY_TIMEOUT_MS,
-        settings=MONITOR_CH_SETTINGS,
-    )
+    rows = read_rows(query, params, timeout_ms=MONITOR_QUERY_TIMEOUT_MS)
     if hasattr(builder, "validate_result"):
         builder.validate_result()
-    history = full_period_values(
-        result.data, start, end, bucket_seconds, zero_fill=zero_fill
-    )
+    history = full_period_values(rows, start, end, bucket_seconds, zero_fill=zero_fill)
     try:
         cache.set(key, history, min(bucket_seconds, 24 * 60 * 60))
     except Exception:  # noqa: BLE001 - a cache outage only costs a read
@@ -1312,7 +1194,7 @@ def _anomaly_history(
 
 def _record_anomaly_state(monitor: UserAlertMonitor, state: str, now: datetime) -> None:
     """Store what the check found; ``""`` also means the last check had no data."""
-    # A queryset update: the instance was read before the ClickHouse statements,
+    # A queryset update: the instance was read before the check's statements,
     # and saving it would overwrite edits made since.
     UserAlertMonitor.objects.filter(pk=monitor.pk).update(
         last_evaluation_state=state, last_evaluation_at=now

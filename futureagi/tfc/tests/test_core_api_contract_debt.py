@@ -100,8 +100,12 @@ def test_small_core_api_endpoints_have_contracts():
         == "ApiTextErrorResponse"
     )
     assert (
-        _response_ref(_operation("/api/health/clickhouse/", "GET"))
-        == "ClickHouseHealthResponse"
+        _response_ref(_operation("/api/health/trajectdb/", "GET"))
+        == "TrajectDbHealthResponse"
+    )
+    assert (
+        _response_ref(_operation("/api/health/trajectdb/", "GET"), "503")
+        == "TrajectDbHealthErrorResponse"
     )
     assert _response_ref(_operation("/health/", "GET"), "500") == "ApiTextErrorResponse"
     assert (

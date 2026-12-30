@@ -58,13 +58,6 @@ from tracer.models.trace_investigation import (
     TraceInvestigationTool,
 )
 from tracer.queries import deep_analysis_state
-from tracer.services.clickhouse.v2 import get_reader
-from tracer.services.clickhouse.v2.span_reader import CHSpan, merge_span_attributes
-from tracer.services.clickhouse.v2.trajectory_hydration import (
-    CONTENT_UNAVAILABLE_KEY,
-    CSV_UNAVAILABLE_PREFIX,
-    unavailable_sides,
-)
 from tracer.services.feed_recording_gate import (
     TraceEvidenceUnavailable,
     strict_text,
@@ -75,6 +68,11 @@ from tracer.services.grouping.human_edits import (
     GroupingHumanEditUnavailable,
     edit_grouping_issue,
     is_grouping_issue,
+)
+from tracer.services.trajectdb.span_reader import (
+    TrajectDbSpan,
+    get_reader,
+    merge_span_attributes,
 )
 from tracer.services.simulation_recordings import trace_evidence_key
 from tracer.types.feed_types import (
@@ -250,7 +248,7 @@ def _base_qs(project_ids: list[str]) -> QuerySet:
         .exclude(issue_state__dirty=True)
         .exclude(issue_state__retired=True)
         # ``success_trace`` (FK → dropped ``tracer_trace``) is only dereferenced
-        # in the detail path, which resolves it from CH; list/stats never read it.
+        # in the detail path, which resolves it from TrajectDB; list/stats never read it.
         .select_related("project", "assignee")
     )
 
@@ -544,7 +542,7 @@ def _fetch_users_affected_batch(
     if not trace_to_clusters:
         return {}
 
-    # DISTINCT pushed into CH — only user-ids come back, never span payloads.
+    # DISTINCT pushed into TrajectDB — only user-ids come back, never span payloads.
     with get_reader() as reader:
         users_by_trace = reader.distinct_end_users_by_trace_ids(
             list(trace_to_clusters.keys()), list(project_ids) or None
@@ -564,13 +562,12 @@ def _fetch_sessions_batch(members: Collection[_MemberKey]) -> dict:
     """Return {cluster_pk: distinct_session_count}.
 
     Session members carry their session on the junction row; trace members
-    resolve theirs from the CH root span's ``trace_session_id`` (the PG
+    resolve theirs from the root span's ``trace_session_id`` (the PG
     ``Trace.session`` FK is gone post-cutover). Distinct session ids are counted
     per cluster in Python — mirrors the old cross-store SQL COUNT(DISTINCT).
     """
-    # Trace members (no junction session) get their session from CH; batch once,
-    # scoped to the members' tenants so the FINAL read prunes by PK prefix
-    # (trace_id is below project_id in the primary key).
+    # Trace members (no junction session) get their session from TrajectDB in one batch,
+    # scoped to the members' tenants.
     trace_ids = {str(tid) for tid, sid, _cid, _pid in members if tid and not sid}
     project_ids = {str(pid) for _tid, _sid, _cid, pid in members if pid}
     ch_sessions: dict[str, str | None] = {}
@@ -1047,7 +1044,7 @@ def get_cluster_detail(
     representative_trace: TracePreview | None = None
     if row.trace_id:
         # Session clusters' latest_trace_id is an effective trace (the session's
-        # rep) with no junction row — hydrate it from the CH root span.
+        # rep) with no junction row — hydrate it from the root span.
         representative_trace = _ch_trace_preview(
             str(row.trace_id), str(cluster.project_id)
         )
@@ -1430,7 +1427,7 @@ class _FeedRecordingGate:
 
 
 def _span_field(span: Any, name: str) -> Any:
-    """A field of a span (``CHSpan``) or of a span row read by column."""
+    """A field of a span (``TrajectDbSpan``) or of a span row read by column."""
     if isinstance(span, Mapping):
         return span.get(name)
     return getattr(span, name, None)
@@ -1495,7 +1492,7 @@ def _feed_recording_gate(
     # The evidence executor is looked up on the module, so a stand-in for it
     # is seen here.
     from tracer.services import simulation_recordings as recordings
-    from tracer.services.clickhouse.read_budget import ReadDeadline
+    from tracer.services.read_deadlines.read_deadline import ReadDeadline
 
     project_id = str(project_id)
     keys = list(dict.fromkeys(str(trace_id) for trace_id in trace_ids if trace_id))
@@ -1601,43 +1598,19 @@ def _trace_output_str(trace) -> str | None:
     return _safe_str(trace.output)
 
 
-def _root_unavailable_sides(root) -> list[str]:
-    """The sides of a hydrated CH root span whose full content could not be
-    read (its column then holds only the stored preview). Anything that is
-    not a hydrated span (no root, a stand-in without ``content_state``) has
-    none."""
-    if root is None or not isinstance(getattr(root, "content_state", None), tuple):
-        return []
-    return unavailable_sides(root)
-
-
-def _root_column_display(root, side: str):
-    """A root span's ``input`` / ``output`` column for display. A side whose
-    full content could not be read is shown behind the fixed marker, never
-    as if the preview were the content."""
-    value = getattr(root, side, None)
-    if value is None or side not in _root_unavailable_sides(root):
-        return value
-    return CSV_UNAVAILABLE_PREFIX + (_safe_str(value) or "")
-
-
 def _root_side_text(root, side: str) -> str | None:
     """A root span's display text for ``side``: the typed ``<side>.value``
-    attribute when present, else the column (marked when only a preview)."""
+    attribute when present, else the column."""
     text = (root.attrs_string or {}).get(f"{side}.value")
-    if text is None and getattr(root, side, None) is not None:
-        text = _safe_str(_root_column_display(root, side))
-    return text
+    return _safe_str(getattr(root, side, None)) if text is None else text
 
 
 def _ch_trace_preview(trace_id: str, project_id: str) -> TracePreview | None:
-    """``TracePreview`` for a trace hydrated from its CH root span — the sole
+    """``TracePreview`` for a trace hydrated from its root span — the sole
     source post-cutover (no PG ``Trace`` row). Input/output prefer the typed
     ``input.value``/``output.value`` attrs, falling back to the span's raw
     input/output payload, matching the pass-reel precedence so the same trace
-    renders identically across surfaces. ``None`` if the trace has no CH root.
-    A column side whose full content could not be read is shown behind the
-    fixed marker (``CSV_UNAVAILABLE_PREFIX``).
+    renders identically across surfaces. ``None`` if the trace has no root.
 
     ``project_id`` is the cluster's project: a trace id can exist in several
     projects and organizations, and the preview must show this project's copy.
@@ -1655,19 +1628,17 @@ def _ch_trace_preview(trace_id: str, project_id: str) -> TracePreview | None:
 
 
 class _CHTraceShim:
-    """Trace-like view backed by the CH root span, for post-cutover traces
+    """Trace-like view backed by the root span, for post-cutover traces
     that have no PG ``Trace`` row. Exposes the attributes the row / rep
-    builders read (``id``, ``created_at``, ``input``, ``output``). They only
-    display ``input`` / ``output``: a side whose full content could not be
-    read carries the fixed marker."""
+    builders read (``id``, ``created_at``, ``input``, ``output``)."""
 
     __slots__ = ("id", "created_at", "input", "output")
 
     def __init__(self, trace_id: str, root):
         self.id = trace_id
         self.created_at = getattr(root, "start_time", None)
-        self.input = _root_column_display(root, "input")
-        self.output = _root_column_display(root, "output")
+        self.input = getattr(root, "input", None)
+        self.output = getattr(root, "output", None)
 
 
 def _resolve_member_traces(
@@ -1677,15 +1648,15 @@ def _resolve_member_traces(
     include_unavailable: bool = False,
     ids_only: bool = False,
 ) -> dict:
-    """``{trace_id: trace-like}`` for cluster members, hydrated from the CH
-    root span. Post-cutover traces are CH-only (no PG ``Trace`` row), so the
+    """``{trace_id: trace-like}`` for cluster members, hydrated from the TrajectDB
+    root span. Post-cutover traces are TrajectDB-only (no PG ``Trace`` row), so the
     root span is the sole source for the attrs the row/rep builders read
     (``id``, ``created_at``, ``input``, ``output``). Members with no root span
-    in CH are omitted for legacy callers. Omega can keep an unavailable row
+    in TrajectDB are omitted for legacy callers. Omega can keep an unavailable row
     with null content, so a valid finding is not silently erased from a page.
 
-    ``project_id`` (optional) is forwarded so the underlying root read prunes
-    by primary-key prefix — see ``_get_root_spans_batch``.
+    ``project_id`` (optional) scopes the root read — see
+    ``_get_root_spans_batch``.
 
     With ``ids_only`` (``project_id`` required) only the keys hold and every
     value is ``None``: the read takes root ids, not root content
@@ -1710,7 +1681,7 @@ def _member_traces_and_roots(
     include_unavailable: bool = False,
 ) -> tuple[dict, dict]:
     """``(traces, roots)``: ``_resolve_member_traces``'s trace-likes and the
-    CH root spans, by trace id, they were built from."""
+    TrajectDB root spans, by trace id, they were built from."""
     ids = [str(t) for t in trace_ids if t]
     if not ids:
         return {}, {}
@@ -1748,7 +1719,7 @@ def _session_traces_map(
 ) -> dict[str, list[str]]:
     """{session_id: [trace_ids, newest first]} for sessions in one project.
 
-    Membership and root start times both come from ClickHouse, scoped to
+    Membership and root start times both come from TrajectDB, scoped to
     the issue's project. A trace may belong to more than one session.
     """
     if not session_ids:
@@ -1764,10 +1735,10 @@ def _session_traces_map(
         all_trace_ids = {tid for tids in sid_to_trace_ids.values() for tid in tids}
         if not all_trace_ids:
             return {}
-        # Order newest-first by the CH root-span start_time (session_trace_ids
+        # Order newest-first by the root-span start_time (session_trace_ids
         # returns an unordered DISTINCT set; callers require the latest turn
         # first). Cross-store PG ``Trace.created_at`` is gone post-cutover.
-        # Single-project (see docstring) — pin the tenant so FINAL prunes by PK.
+        # Single-project (see docstring) — pin the tenant.
         start_times: dict[str, datetime | None] = (
             reader.per_trace_root_span_start_times(list(all_trace_ids), [project_id])
         )
@@ -1775,7 +1746,7 @@ def _session_traces_map(
     def _rank(tid: str) -> datetime:
         st = start_times.get(tid)
         if st is None:
-            return datetime.min.replace(tzinfo=UTC)  # no CH root → sort last
+            return datetime.min.replace(tzinfo=UTC)  # no root → sort last
         return st if st.tzinfo else st.replace(tzinfo=UTC)
 
     out: dict[str, list[str]] = {}
@@ -2042,7 +2013,7 @@ def _project_cluster_inputs_corpus(
         )
     trace_input: dict[str, str] = {}
     for span in all_spans:
-        if span.parent_span_id:  # root = parent_span_id is "" (CHSpan default)
+        if span.parent_span_id:  # root = parent_span_id is "" (TrajectDbSpan default)
             continue
         tid_str = str(span.trace_id)
         if tid_str in trace_input:
@@ -2182,30 +2153,12 @@ def _root_input_texts(trace_ids: list[str], project_id: str) -> dict[str, str]:
     failing-vs-passing input corpora for the distinctive-topic builder.
 
     ``project_id`` (single tenant — both corpora belong to the cluster's
-    project) pins the root read so its FINAL scan prunes by primary-key prefix.
-
-    A root whose input column is only the stored preview (its full content
-    could not be read) and that has no ``input.value`` attribute is left out
-    of the corpora and logged: a preview is never grouped as the input."""
-    roots = _get_root_spans_batch(trace_ids, project_id)
+    project) scopes the root read."""
     out: dict[str, str] = {}
-    skipped_unavailable: list[str] = []
-    for tid, root in roots.items():
-        attr_text = (root.attrs_string or {}).get("input.value")
-        if not attr_text and "input" in _root_unavailable_sides(root):
-            skipped_unavailable.append(str(tid))
-            continue
-        text = attr_text or root.input or ""
+    for tid, root in _get_root_spans_batch(trace_ids, project_id).items():
+        text = (root.attrs_string or {}).get("input.value") or root.input or ""
         if text:
             out[str(tid)] = str(text)
-    if skipped_unavailable:
-        logger.warning(
-            "feed_topic_input_skipped_content_unavailable",
-            project_id=str(project_id),
-            trace_ids=skipped_unavailable[:20],
-            trace_count=len(skipped_unavailable),
-            reason="root input full content unavailable",
-        )
     return out
 
 
@@ -2239,7 +2192,7 @@ def _passing_baseline_trace_ids(
     if cached is not None:
         return cached
 
-    # Lazy import: scan_clustering pulls the ClickHouse vector client,
+    # Lazy import: scan_clustering pulls the vector client,
     # which shouldn't load on every feed-query import; fail open on overview reads
     # if optional vector dependencies are unavailable.
     try:
@@ -2659,12 +2612,13 @@ def _fetch_pattern_summary(
     return PatternSummary(insights=insights, key_moments=key_moments)
 
 
-def _get_root_span(trace_id: str, project_id: str | None = None) -> CHSpan | None:
+def _get_root_span(
+    trace_id: str, project_id: str | None = None
+) -> TrajectDbSpan | None:
     """Root span = no parent (NULL or empty string).
 
-    Single-trace convenience — delegates to roots_by_trace_ids which
-    queries only root spans (parent_span_id = '') instead of listing
-    every span. Returns the latest root per the batch helper's ordering.
+    Single-trace convenience — delegates to roots_by_trace_ids, which reads
+    only root spans. Returns the latest root per the batch helper's ordering.
     ``project_id`` pins the read to one project's copy of the trace.
     """
     roots = _get_root_spans_batch([str(trace_id)], project_id)
@@ -2674,12 +2628,10 @@ def _get_root_span(trace_id: str, project_id: str | None = None) -> CHSpan | Non
 def _get_root_spans_batch(
     trace_ids: list[str], project_id: str | None = None, *, include_heavy: bool = False
 ) -> dict:
-    """Return {trace_id_str: CHSpan} -- latest root span per trace.
+    """Return {trace_id_str: TrajectDbSpan} -- latest root span per trace.
 
-    ``project_id`` (optional, single tenant) pins the CH read so the root-span
-    FINAL scan prunes by primary-key prefix instead of relying on the trace_id
-    bloom alone — on a large tenant an unscoped batch reads hundreds of granules
-    across every part. Pass it wherever the caller knows the traces' project.
+    ``project_id`` (optional, single tenant) scopes the read: the same trace id
+    can exist in another project. Pass it wherever the caller knows the project.
 
     The read is lean unless ``include_heavy``: ``attributes_extra`` and
     ``resource_attrs`` come back as '' (``roots_by_trace_ids``). The recording
@@ -2694,7 +2646,7 @@ def _get_root_spans_batch(
             include_heavy=include_heavy,
         )
     out: dict = {}
-    # CH orders by (trace_id, start_time, id) ASC; we want the latest root
+    # Ordered by (trace_id, start_time, id) ASC; we want the latest root
     # per trace_id, so a pass that always overwrites keeps the newest.
     for span in spans:
         out[str(span.trace_id)] = span
@@ -2721,7 +2673,7 @@ def _get_trace_totals(
 
     Latency is the root span's latency and tokens are summed across spans.
     Single-trace convenience -- uses _get_trace_totals_batch under the
-    hood so the CH query shape is identical.
+    hood so the query shape is identical.
     """
     totals = _get_trace_totals_batch([str(trace_id)], project_id)
     return totals.get(str(trace_id), (None, None, None))
@@ -2732,9 +2684,8 @@ def _get_trace_totals_batch(
 ) -> dict:
     """Return {trace_id_str: (latency, prompt, completion)} aggregated from spans.
 
-    Root-span latency and summed tokens, computed CH-side — three ints per
-    trace come back, not the span payloads.
-    ``project_id`` (optional) prunes the scan by primary-key prefix.
+    Root-span latency and summed tokens, computed by the server — three ints per
+    trace come back, not the span payloads. ``project_id`` (optional) scopes it.
     """
     if not trace_ids:
         return {}
@@ -3101,24 +3052,10 @@ def _omega_findings_to_reel(
             attrs = context.get("attrs_string") or {}
             input_value = attrs.get("input.value")
             output_value = attrs.get("output.value")
-            # A side whose full content could not be read holds only its
-            # stored preview: it is never shown as the recorded value. The
-            # typed attribute still is; without one the side is marked.
-            flagged = unavailable_sides(context)
-            unavailable: list[str] = []
-            if input_value is None:
-                if "input" in flagged:
-                    unavailable.append("input")
-                elif context.get("input") not in (None, "", "null"):
-                    input_value = context["input"]
-            if output_value is None:
-                if "output" in flagged:
-                    unavailable.append("output")
-                elif context.get("output") not in (None, "", "null"):
-                    output_value = context["output"]
-            step_unavailable = (
-                {CONTENT_UNAVAILABLE_KEY: unavailable} if unavailable else {}
-            )
+            if input_value is None and context.get("input") not in (None, "", "null"):
+                input_value = context["input"]
+            if output_value is None and context.get("output") not in (None, "", "null"):
+                output_value = context["output"]
             steps.append(
                 {
                     "label": role.upper(),
@@ -3140,7 +3077,6 @@ def _omega_findings_to_reel(
                     else None,
                     "io_source": "recorded_span" if context else None,
                     "meta": None,
-                    **step_unavailable,
                 }
             )
     return steps[:8]
@@ -3188,8 +3124,7 @@ def _attribute_old_key_moments(
     trace's live spans. Hybrid fast-path — new scans already carry ``role`` and
     never reach here. Returns the moments unchanged if EE/spans are unavailable.
 
-    ``project_id`` scopes the span read to the trace's tenant so the ClickHouse
-    primary-key prefix prunes the scan.
+    ``project_id`` scopes the span read to the trace's tenant.
     """
     from tracer.ee_boundary import attribute_key_moments
 
@@ -3401,7 +3336,7 @@ def _build_representative_trace(
     pass_reel: list[dict] | None = None,
     highlight_terms: list[str] | None = None,
     *,
-    root: CHSpan | None = None,
+    root: TrajectDbSpan | None = None,
     totals: tuple[int | None, int | None, int | None] | None = None,
     score: float | None = None,
     investigation_report: TraceInvestigationReport | None = None,
@@ -3442,7 +3377,7 @@ def _build_representative_trace(
     input_text = None
     output_text = None
     if root:
-        # CHSpan stores typed-string attrs in attrs_string; input.value
+        # TrajectDbSpan stores typed-string attrs in attrs_string; input.value
         # and output.value are string-valued so they live there. Voice
         # conversation roots have neither — use the transcript instead.
         attrs = root.attrs_string or {}
@@ -3516,7 +3451,7 @@ def _fetch_success_trace_pass_reel(
     """
     Build the "Working Trace" reel from the cluster's success trace.
 
-    Success traces are matched via KNN on ClickHouse root-input embeddings —
+    Success traces are matched via KNN on root-input embeddings —
     they are clean traces with similar inputs that may never have an investigation,
     so key moments are usually empty. Fall back to the trace's
     own root input + output (+ key_moments if they exist) so the reel always
@@ -3532,14 +3467,13 @@ def _fetch_success_trace_pass_reel(
     success_id = str(cluster.success_trace_id)
     steps: list[dict] = []
 
-    # 1. User input/output from the CH root span — the sole source post-cutover.
+    # 1. User input/output from the root span — the sole source post-cutover.
     root = _get_root_span(success_id, str(cluster.project_id))
     input_text = None
     output_text = None
     if root:
-        # CHSpan typed-Map string-valued attrs live in attrs_string; fall back
-        # to the raw span payload when the typed attr is absent (marked when
-        # its full content could not be read).
+        # TrajectDbSpan typed-Map string-valued attrs live in attrs_string; fall back
+        # to the raw span payload when the typed attr is absent.
         input_text = _root_side_text(root, "input")
         output_text = _root_side_text(root, "output")
 
@@ -3602,7 +3536,7 @@ def _fetch_representative_traces(
         _members_with_occurrence_time()
         .filter(cluster__cluster_id=cluster_id, cluster__project_id=project_id)
         # Only raw ``trace_id``/``trace_session_id`` are read below; member
-        # traces hydrate from CH via ``_resolve_member_traces``.
+        # traces hydrate from TrajectDB via ``_resolve_member_traces``.
         .order_by("-occurrence_at")
     )
     session_by_trace: dict[str, str] = {}
@@ -3648,7 +3582,7 @@ def _fetch_representative_traces(
             seen_ids.add(tid)
             ordered_ids.append(tid)
 
-    # PG Trace where it exists, else CH-backed shim (post-cutover CH-only traces).
+    # PG Trace where it exists, else a stand-in built from its root span.
     traces_by_id = _resolve_member_traces(
         ordered_ids, project_id, include_unavailable=is_omega
     )
@@ -3750,7 +3684,7 @@ def get_overview(
 
     ``rep_limit`` caps the representative-trace cards — full membership
     lives in the Traces tab, which paginates properly. Building a card is
-    the expensive part (CH root span + totals + judges per trace), so
+    the expensive part (TrajectDB root span + totals + judges per trace), so
     shipping all members made big clusters crawl.
 
     What the tab serves of a trace is served under the recording gate of
@@ -3884,7 +3818,7 @@ def _fetch_traces_aggregates(
     failing = sum(1 for v in has_issues_map.values() if v is True)
     passing = sum(1 for v in has_issues_map.values() if v is False)
 
-    # Latency percentiles: root-span latency per trace via CH batch helper.
+    # Latency percentiles: root-span latency per trace via TrajectDB batch helper.
     totals_by_trace = _get_trace_totals_batch(trace_ids, project_id)
     per_trace_latency: list[int] = [
         t[0] for t in totals_by_trace.values() if t[0] is not None
@@ -3915,7 +3849,7 @@ def _fetch_traces_aggregates(
     )
 
 
-# Traces tab: ids per ClickHouse prefilter or root-id statement (about 40 KB),
+# Traces tab: ids per TrajectDB prefilter or root-id statement (about 40 KB),
 # and candidate roots per confirmation read (the size of a page read).
 _TRACE_SEARCH_PREFILTER_CHUNK = 1000
 _TRACE_SEARCH_CONFIRM_BATCH = 200
@@ -3925,7 +3859,7 @@ def _row_input_text(root: Any, trace: Any) -> str | None:
     """The input text a Traces tab row shows, before its recording gate."""
     input_text = None
     if root:
-        # CHSpan typed-Map string attrs live in attrs_string. Voice
+        # TrajectDbSpan typed-Map string attrs live in attrs_string. Voice
         # conversation roots: fall back to the first caller utterance.
         attrs = root.attrs_string or {}
         input_text = attrs.get("input.value") or _conversation_utterance(attrs)
@@ -3992,7 +3926,7 @@ def _search_member_traces(
     A match is a case-insensitive substring of the trace id, or of the
     strict-mode text (``strict_mode_value``) of the row's input
     (``_row_input_text``), so text a withheld row leaves out never matches.
-    ClickHouse narrows the candidates (``root_trace_ids_matching``, a
+    TrajectDB narrows the candidates (``root_trace_ids_matching``, a
     superset); each text candidate's root is read here to confirm it.
     Members are walked in order and the walk stops once ``need`` matches are
     found (``exact`` is then ``False``), so the search reads the content of
@@ -4063,7 +3997,7 @@ def _issue_members(cluster_id: str, project_id: str) -> QuerySet:
     return (
         _members_with_occurrence_time()
         .filter(cluster__cluster_id=cluster_id, cluster__project_id=project_id)
-        # Raw ``trace_id``/``trace_session_id`` only; traces hydrate from CH.
+        # Raw ``trace_id``/``trace_session_id`` only; traces hydrate from TrajectDB.
         .order_by("-occurrence_at")
     )
 
@@ -4163,7 +4097,7 @@ def _build_trace_rows(
 ) -> list[TracesListRow]:
     """The Traces tab rows of ``page_trace_ids``, in order, each input gated
     by the page's recording gate (``_feed_recording_gate``)."""
-    # PG Trace where it exists, else CH-backed shim (post-cutover CH-only traces).
+    # PG Trace where it exists, else a stand-in built from its root span.
     traces_by_id = _resolve_member_traces(
         page_trace_ids, project_id, include_unavailable=omega
     )
@@ -4176,7 +4110,7 @@ def _build_trace_rows(
         list(session_by_trace.values()), project_id=project_id, rows_q=judge_q
     )
 
-    # Pre-batch CH/PG lookups: one round-trip each.
+    # Pre-batch TrajectDB/PG lookups: one round-trip each.
     totals_by_trace = _get_trace_totals_batch(page_trace_ids, project_id)
     costs_by_trace = _get_trace_costs_batch(page_trace_ids, project_id)
     scores_by_trace = _get_trace_scores_batch(
@@ -4302,7 +4236,7 @@ def _users_affected_in_window(
     trace_ids: list[str], project_id: str | None = None
 ) -> int:
     """Distinct end_user_id across the given traces. ``project_id`` (single
-    tenant) pins the CH read so its FINAL scan prunes by primary-key prefix."""
+    tenant) scopes the read."""
     if not trace_ids:
         return 0
     with get_reader() as reader:
@@ -4319,7 +4253,7 @@ def _users_by_day(cluster_id: str, project_id: str, since: datetime) -> dict:
     """Distinct end users per local day in the window.
 
     Cross-store: member rows (PG) give the (trace, day) pairs in the window,
-    CH gives each trace's end users. A trace can have several current
+    TrajectDB gives each trace's end users. A trace can have several current
     findings; each occurrence uses its source-aware timestamp. Session
     members resolve to their session's rep trace first.
     """
@@ -4410,7 +4344,7 @@ def _issue_avg_eval_score(
 
 # How long after it starts a trace may still arrive and count as arriving in the
 # trends window: the lag the scan sweep allows
-# (CHSpanReader._CANDIDATE_START_FLOOR).
+# (span_reader._CANDIDATE_START_FLOOR).
 _TRENDS_ARRIVAL_LAG = timedelta(days=7)
 
 
@@ -4430,15 +4364,15 @@ def _project_scope_total(
     """
     if source == ClusterSource.EVAL:
         # Denominator = distinct traces in the window. The PG ``Trace`` table is
-        # gone, so count distinct CH root traces over the same arrival-time window.
+        # gone, so count distinct root traces over the same arrival-time window.
         # This is an intentional ``created_at`` exception: the numerator is
         # ErrorClusterTraces.created_at (when membership joined the cluster), so
         # switching only this denominator to event time makes late/backfilled
         # traces produce an invalid rate. Normal trace/list/graph product windows
         # use indexed ``start_time`` instead.
         #
-        # Arrival time prunes nothing: spans is partitioned and sorted by start
-        # time. The start-time floor keeps the read to the window's partitions;
+        # Arrival time prunes nothing: spans are kept by start time. The
+        # start-time floor keeps the read to the window;
         # it leaves out only traces that arrived more than the lag after they
         # started. No upper bound: a producer's clock may run ahead.
         start_floor = start - _TRENDS_ARRIVAL_LAG
@@ -4793,7 +4727,7 @@ def _fetch_sidebar_ai_metadata(
             )
         if llm_span:
             model = llm_span.model or None
-            # CHSpan typed-Map string attrs live in attrs_string.
+            # TrajectDbSpan typed-Map string attrs live in attrs_string.
             attrs = llm_span.attrs_string or {}
             model_version = (
                 attrs.get("gen_ai.request.model_version")
@@ -4928,7 +4862,7 @@ def _fetch_sidebar_evaluations(
         if needed_sessions:
             try:
                 session_traces = _session_traces_map(needed_sessions, project_id)
-            except Exception as exc:  # noqa: BLE001 - fail closed on CH outage
+            except Exception as exc:  # noqa: BLE001 - fail closed on TrajectDB outage
                 raise TraceEvidenceUnavailable(
                     "session trace lookup unavailable"
                 ) from exc
@@ -5442,7 +5376,7 @@ def dispatch_deep_analysis(
     """
     # Import here to avoid pulling the Temporal runtime into module-load
     # time for everything that imports `feed.py`. Task modules can have
-    # slow transitive imports (agentic_eval, CH vector clients, etc).
+    # slow transitive imports (agentic_eval, vector clients, etc).
     from tracer.tasks import run_deep_analysis_on_demand
 
     project_id = _cluster_trace_project_id(cluster_id, trace_id, project_ids)

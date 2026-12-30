@@ -208,7 +208,7 @@ def count_occurrences(
                 .distinct()
             )
             if session_ids:
-                from tracer.services.clickhouse.v2 import get_reader
+                from tracer.services.trajectdb.span_reader import get_reader
 
                 try:
                     breadth = get_reader().aggregate_by_session_ids(
@@ -276,7 +276,7 @@ def completion_time_utc(value):
 
 def source_occurrence_time(*, project_id, trace_id=None, span_id=None, session_id=None):
     """Capture authoritative completion time at publication; never processing time."""
-    from tracer.services.clickhouse.v2 import get_reader
+    from tracer.services.trajectdb.span_reader import get_reader
 
     reader = get_reader()
     if span_id:
@@ -298,8 +298,8 @@ def source_occurrence_time(*, project_id, trace_id=None, span_id=None, session_i
 
 
 def trace_end_times(project_id, trace_ids) -> dict[str, datetime]:
-    """Root-span completion time per trace, in one ClickHouse read."""
-    from tracer.services.clickhouse.v2 import get_reader
+    """Root-span completion time per trace, in one read."""
+    from tracer.services.trajectdb.span_reader import get_reader
 
     roots = get_reader().list_root_spans_by_trace_ids(
         [str(t) for t in trace_ids],

@@ -29,7 +29,7 @@ test('OBS-E2E-001: SDK trace appears in Observe with coherent backend state', {
     steps: ['send an OTLP trace with the org API key', 'open Observe project list',
             'open the auto-created project', 'see the root span in the table', 'open the trace detail'],
     backendChecks: ['project row auto-created in PG tracer_project, scoped to the actor org',
-                    'both spans present in CH `spans` (FINAL) under that project_id',
+                    'both spans present in TrajectDB `spans` under that project_id',
                     'curated `traces` row exists for the trace (keyed by `traces.id`)',
                     'the Observe span-list endpoint returns exactly the two seeded spans'],
   }),
@@ -48,18 +48,18 @@ test('OBS-E2E-001: SDK trace appears in Observe with coherent backend state', {
 
   const projectId = await test.step('storage: spans, curated trace, org-scoped project', async () => {
     await expect.poll(async () => {
-      const rows = await probe.ch<{ n: string }>(
+      const rows = await probe.tdb<{ n: string }>(
         'SELECT count() AS n FROM spans FINAL WHERE trace_id = {t:String}', { t: seeded.traceId });
       return Number(rows[0].n);
     }, POLL.SPAN_VISIBLE).toBe(seeded.spanIds.length);
 
-    // `traces` keys the curated row by `id` — there is no trace_id column. The
-    // collector writes it as a separate best-effort insert after the span batch
+    // `curated_traces` holds the trace's own fields; TrajectDB's built-in `traces`
+    // is a rollup of spans. The collector writes the curated row as a separate best-effort insert after the span batch
     // (server.go `_ = s.curated.Write(...)` over InsertBestEffort: one POST, no
     // retry), so it can still be in flight once the spans are queryable.
     await expect.poll(async () => {
-      const traces = await probe.ch<{ id: string }>(
-        'SELECT id FROM traces FINAL WHERE id = {t:UUID}', { t: seeded.traceId });
+      const traces = await probe.tdb<{ id: string }>(
+        'SELECT trace_id AS id FROM curated_traces FINAL WHERE trace_id = {t:UUID}', { t: seeded.traceId });
       return traces.length;
     }, POLL.SPAN_VISIBLE).toBe(1);
 
@@ -68,7 +68,7 @@ test('OBS-E2E-001: SDK trace appears in Observe with coherent backend state', {
       [projectName, actor.organizationId]);
     expect(projects).toHaveLength(1);
 
-    const spanProjects = await probe.ch<{ project_id: string }>(
+    const spanProjects = await probe.tdb<{ project_id: string }>(
       'SELECT DISTINCT project_id FROM spans FINAL WHERE trace_id = {t:String}', { t: seeded.traceId });
     expect(spanProjects.map((r) => r.project_id)).toEqual([projects[0].id]);
     return projects[0].id;

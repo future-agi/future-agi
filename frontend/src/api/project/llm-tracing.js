@@ -7,7 +7,7 @@ import { tracerObservationSpanRootSpans } from "src/generated/api-contracts/api"
  * parent_span_id is NULL. Sent as repeated ?trace_ids= query params.
  *
  * @param {string[]} traceIds
- * @param {string[]} [projectIds] optional — prunes the ClickHouse scan
+ * @param {string[]} [projectIds] optional — prunes the TrajectDB scan
  * @returns {Promise<Record<string, string>>} map of trace_id → root span_id
  */
 export async function fetchRootSpans(traceIds, projectIds = []) {

@@ -992,7 +992,7 @@ const TaskLivePreview = forwardRef(function TaskLivePreview(
         ? (previousData) => previousData
         : undefined,
     // Live Preview renders its own generic failure state; suppress backend
-    // query text (including ClickHouse exception details) globally.
+    // query text (including TrajectDB exception details) globally.
     meta: { errorHandled: true },
   });
 

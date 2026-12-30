@@ -69,7 +69,7 @@ def _install_trace_stubs(monkeypatch, trace, rows, evidence_rows):
         )
         return SimpleNamespace(choices=[SimpleNamespace(message=message)])
 
-    monkeypatch.setattr("tracer.services.clickhouse.v2.get_reader", Reader)
+    monkeypatch.setattr("tracer.services.trajectdb.span_reader.get_reader", Reader)
     monkeypatch.setattr(
         simulation_recordings,
         "evidence_execute",

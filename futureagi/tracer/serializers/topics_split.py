@@ -5,7 +5,7 @@ from rest_framework import serializers
 
 from tfc.utils.api_serializers import StrictInputSerializer
 from tracer.serializers.filters import SessionFilterListField
-from tracer.services.clickhouse.attribute_reads import validate_attribute_key
+from tracer.services.trajectdb.attribute_reads import validate_attribute_key
 from tracer.utils.skill_files_read import RESERVED_KEY_MESSAGE, reserved_value_key
 
 SOURCES = ("live", "insights_report")

@@ -5,8 +5,8 @@
 #
 #   ./bin/dev                   Standalone stack + Vite. Backend code reloads
 #                               on save, the UI hot-reloads on :3000.
-#   ./bin/dev --distributed     the Distributed topology instead (PeerDB,
-#                               per-queue workers, Kafka catalog)
+#   ./bin/dev --distributed     the Distributed topology instead (per-queue
+#                               workers, Kafka catalog)
 #   ./bin/dev logs [service]    follow logs (default: app, or backend)
 #   ./bin/dev shell             bash in the backend container
 #   ./bin/dev manage <args>     python manage.py <args>, allowed to change the

@@ -56,7 +56,7 @@ test(
         'see drafting finish and open the review',
       ],
       backendChecks: [
-        'all three seeded sessions are stored for the minted project in ClickHouse trace_sessions (FINAL)',
+        'all three seeded sessions are stored for the minted project in TrajectDB curated_trace_sessions',
         'the search reaches the session list as a first_message contains filter beside the date window, and the panel then lists exactly the two refund sessions',
         'the peek route answers redacted turns: the refund ask is there and the minted email is not, and its Open in Observe link opens a new tab',
         'simulate_evidence_import has one row for the seeded environment and the minted project whose cases are exactly the two refund sessions',
@@ -111,8 +111,8 @@ test(
     // Check 1.
     let stored: { trace_session_id: string; external_session_id: string }[] = [];
     await expect.poll(async () => {
-      stored = await probe.ch<{ trace_session_id: string; external_session_id: string }>(
-        'SELECT toString(trace_session_id) AS trace_session_id, external_session_id FROM trace_sessions FINAL WHERE project_id={p:UUID} AND is_deleted=0',
+      stored = await probe.tdb<{ trace_session_id: string; external_session_id: string }>(
+        'SELECT trace_session_id, external_session_id FROM curated_trace_sessions FINAL WHERE project_id={p:UUID} AND is_deleted=0',
         { p: projectId });
       return stored.map((s) => s.external_session_id).sort();
     }, POLL.SPAN_VISIBLE).toEqual(seeds.map((s) => s.session).sort());

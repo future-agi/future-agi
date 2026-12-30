@@ -16,7 +16,7 @@ from model_hub.views.annotation_queues import (
     _bounded_automation_rule_read,
     _execute_automation_rule_query_with_deadline,
 )
-from tracer.services.clickhouse.read_budget import ReadDeadlineExceeded
+from tracer.services.read_deadlines import ReadDeadlineExceeded
 
 
 class _BoundedRows:

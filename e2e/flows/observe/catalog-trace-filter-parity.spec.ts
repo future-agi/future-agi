@@ -47,8 +47,8 @@ test('OBS-E2E-005: discovered attributes filter traces and graph traffic consist
     await testInfo.attach('seeded-traces', { body: JSON.stringify({ stringTrace, numberTrace }),
       contentType: 'application/json' });
 
-    await expect.poll(() => probe.ch<{ id: string }>(
-      'SELECT id FROM traces FINAL WHERE id IN ({a:UUID}, {b:UUID}) ORDER BY toString(id)',
+    await expect.poll(() => probe.tdb<{ id: string }>(
+      'SELECT trace_id AS id FROM curated_traces FINAL WHERE trace_id IN ({a:UUID}, {b:UUID}) ORDER BY trace_id',
       { a: stringTrace.traceId, b: numberTrace.traceId }), POLL.SPAN_VISIBLE)
       .toEqual([stringTrace.traceId, numberTrace.traceId].sort().map(id => ({ id })));
     const projects = await probe.pg<{ id: string }>(
@@ -56,8 +56,8 @@ test('OBS-E2E-005: discovered attributes filter traces and graph traffic consist
       [projectName, actor.organizationId, actor.workspaceId]);
     expect(projects).toHaveLength(1);
     const projectId = projects[0].id;
-    expect(await probe.ch<{ project_id: string }>(
-      'SELECT DISTINCT project_id FROM traces FINAL WHERE id IN ({a:UUID}, {b:UUID})',
+    expect(await probe.tdb<{ project_id: string }>(
+      'SELECT DISTINCT project_id FROM curated_traces FINAL WHERE trace_id IN ({a:UUID}, {b:UUID})',
       { a: stringTrace.traceId, b: numberTrace.traceId })).toEqual([{ project_id: projectId }]);
     await expect.poll(async () => {
       const body = await actor.api.post<{ result: { values: { value: unknown; type: string }[] } }>(

@@ -198,7 +198,7 @@ describe("AttributesView errors", () => {
           next_cursor: null,
         },
       })
-      .mockRejectedValueOnce(new Error("private clickhouse stack trace"));
+      .mockRejectedValueOnce(new Error("private trajectdb stack trace"));
 
     const client = renderView();
     expect(await screen.findByTestId("attribute-keys")).toHaveTextContent(
@@ -221,7 +221,7 @@ describe("AttributesView errors", () => {
     );
     expect(screen.getByRole("button", { name: "Retry" })).toBeVisible();
     expect(
-      screen.queryByText(/private|clickhouse|stack trace/i),
+      screen.queryByText(/private|trajectdb|stack trace/i),
     ).not.toBeInTheDocument();
   });
 
@@ -626,7 +626,7 @@ describe("AttributesView errors", () => {
       screen.queryByRole("button", { name: "Load more attributes" }),
     ).not.toBeInTheDocument();
     expect(
-      screen.queryByText(/private|clickhouse|stack trace|Code 159/i),
+      screen.queryByText(/private|trajectdb|stack trace|Code 159/i),
     ).not.toBeInTheDocument();
   });
 

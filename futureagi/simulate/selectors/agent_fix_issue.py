@@ -265,21 +265,6 @@ def _pool(issue: TraceErrorGroup) -> list[tuple[str, PickReason]]:
     return list(pool.items())
 
 
-def _clickhouse_read_errors() -> tuple[type[Exception], ...]:
-    errors: list[type[Exception]] = [TimeoutError]
-    from tracer.services.clickhouse.client import CLICKHOUSE_AVAILABLE, CHError
-
-    if CLICKHOUSE_AVAILABLE:
-        errors.append(CHError)
-    try:
-        from clickhouse_connect.driver.exceptions import ClickHouseError
-    except ImportError:
-        pass
-    else:
-        errors.append(ClickHouseError)
-    return tuple(errors)
-
-
 def member_units(
     issue: TraceErrorGroup, member_ids: list[str]
 ) -> dict[str, tuple[SampleUnit, str, str | None]]:
@@ -290,12 +275,13 @@ def member_units(
     left is left out."""
     if _groups_sessions(issue):
         return {member: ("session", member, None) for member in member_ids}
-    from tracer.services.clickhouse.v2 import get_reader
+    from tracer.services.trajectdb import TrajectDbError
+    from tracer.services.trajectdb.span_reader import get_reader
 
     try:
         with get_reader() as reader:
             roots = reader.trace_units(member_ids, project_id=str(issue.project_id))
-    except _clickhouse_read_errors() as exc:
+    except (TrajectDbError, TimeoutError) as exc:
         logger.warning(
             "agent_fix_issue_member_units_read_failed",
             issue=str(issue.id),

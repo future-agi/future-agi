@@ -25,7 +25,7 @@ test('OBS-E2E-020: duplicate saved-view names are rejected', {
                     'renaming another view onto the taken name returns 400'],
   }),
 }, async ({ page, actor, probe }, testInfo) => {
-  // Chains sendTrace + CH poll + PG lookup + navigation + UI waits, past the
+  // Chains sendTrace + storage poll + PG lookup + navigation + UI waits, past the
   // 120s config default; a bare timeout otherwise hides the real assertion.
   test.setTimeout(240_000);
   const req = await request.newContext();
@@ -40,7 +40,7 @@ test('OBS-E2E-020: duplicate saved-view names are rejected', {
   });
 
   await expect.poll(async () => {
-    const rows = await probe.ch<{ n: string }>(
+    const rows = await probe.tdb<{ n: string }>(
       'SELECT count() AS n FROM spans FINAL WHERE trace_id = {t:String}',
       { t: seeded.traceId });
     return Number(rows[0].n);

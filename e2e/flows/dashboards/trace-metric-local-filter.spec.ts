@@ -4,7 +4,7 @@ import { request, type Response } from '@playwright/test';
 import { test, expect } from '../../lib/scope-actors';
 import { sendTrace, type OtlpAttributes } from '../../lib/otlp';
 import { E2E } from '../../lib/env';
-import { POLL } from '../../lib/state-probe';
+import { POLL, typedAttribute } from '../../lib/state-probe';
 import { flowAnnotation } from '../../lib/flow-meta';
 import { readJsonWithin } from '../../lib/response-body';
 
@@ -125,15 +125,18 @@ test('DASH-E2E-003: a metric-specific Model filter changes only that metric afte
     workspace_id: index === 2 ? scopeActors.ownerB.workspaceId : actor.workspaceId })).sort((a, b) => a.name.localeCompare(b.name)));
   const projectIds = projectNames.map(name => projects.find(p => p.name === name)!.id);
   const projectParams = { primary: projectIds[0], sibling: projectIds[1], foreign: projectIds[2] };
-  // converter.go:368–405 / v2 columns.py: numeric Maps, physical cost and exact source IDs.
-  const sourceSql = `SELECT id, trace_id, project_id, org_id, parent_span_id, observation_type, name, model, status, cost,
-    attrs_number[{ttftKey:String}] AS ttft, attrs_number[{amountKey:String}] AS amount,
-    attrs_string[{cohortKey:String}] AS cohort, mapContains(attrs_number, {ttftKey:String}) AS has_ttft,
-    mapContains(attrs_number, {amountKey:String}) AS has_amount, mapContains(attrs_string, {cohortKey:String}) AS has_cohort,
-    toUnixTimestamp64Micro(start_time) AS start_us, toUnixTimestamp64Micro(end_time) AS end_us,
+  // converter.go: typed attributes, stored cost and exact source IDs.
+  const sourceSql = `SELECT id, trace_id, project_id, org_id, ifNull(parent_span_id, '') AS parent_span_id, observation_type, name, model, status, cost,
+    attributes, toUnixTimestamp64Micro(start_time) AS start_us, toUnixTimestamp64Micro(end_time) AS end_us,
     toString(_version) AS version, is_deleted FROM spans FINAL
     WHERE project_id IN ({primary:UUID}, {sibling:UUID}, {foreign:UUID}) ORDER BY id`;
-  const sourceParams = { ...projectParams, ttftKey: TTFT_KEY, amountKey, cohortKey };
+  const readSources = async (): Promise<Span[]> => (await probe.tdb<Span & { attributes: Record<string, unknown> }>(
+    sourceSql, projectParams)).map(({ attributes, ...row }) => {
+    const ttft = typedAttribute(attributes, TTFT_KEY), amount = typedAttribute(attributes, amountKey);
+    const cohort = typedAttribute(attributes, cohortKey);
+    return { ...row, ttft: ttft.number, has_ttft: ttft.has_number, amount: amount.number, has_amount: amount.has_number,
+      cohort: cohort.string, has_cohort: cohort.has_string };
+  });
   const expectedSources = seeds.flatMap(seed => seed.spanIds.map((id, index) => ({ id, trace_id: seed.traceId,
     project_id: projectIds[seed.project], org_id: seed.project === 2 ? scopeActors.ownerB.organizationId : actor.organizationId,
     parent_span_id: index ? seed.spanIds[0] : '', observation_type: index ? 'llm' : 'chain',
@@ -142,13 +145,13 @@ test('DASH-E2E-003: a metric-specific Model filter changes only that metric afte
     cohort: seed.cohort, has_ttft: 1, has_amount: 1, has_cohort: 1,
     start_us: String(start / 1000n), end_us: String(start / 1000n + BigInt(seed.ms) * 1000n), is_deleted: 0,
   }))).sort((a, b) => a.id.localeCompare(b.id));
-  await expect.poll(async () => (await probe.ch<Span>(sourceSql, sourceParams)).map(({ version, ...row }) => row),
+  await expect.poll(async () => (await readSources()).map(({ version, ...row }) => row),
     POLL.SPAN_VISIBLE).toEqual(expectedSources);
-  const initialSources = await probe.ch<Span>(sourceSql, sourceParams);
-  const traceSql = 'SELECT id, project_id FROM traces FINAL WHERE project_id IN ({primary:UUID}, {sibling:UUID}, {foreign:UUID}) ORDER BY toString(id)';
+  const initialSources = await readSources();
+  const traceSql = 'SELECT trace_id AS id, project_id FROM curated_traces FINAL WHERE project_id IN ({primary:UUID}, {sibling:UUID}, {foreign:UUID}) ORDER BY trace_id';
   const expectedTraces = seeds.map(seed => ({ id: seed.traceId, project_id: projectIds[seed.project] }))
     .sort((a, b) => a.id.localeCompare(b.id));
-  await expect.poll(() => probe.ch(traceSql, projectParams), POLL.SPAN_VISIBLE).toEqual(expectedTraces);
+  await expect.poll(() => probe.tdb(traceSql, projectParams), POLL.SPAN_VISIBLE).toEqual(expectedTraces);
   await testInfo.attach('source-identities', { contentType: 'application/json', body: JSON.stringify({ projects, expectedSources, initialSources, expectedTraces }) });
 
   // source_adapters.py: system labels; dashboard.py:195–200 units and distinct identity metrics.
@@ -433,8 +436,8 @@ test('DASH-E2E-003: a metric-specific Model filter changes only that metric afte
           await expect(page.getByRole('combobox').filter({ hasText: 'Day' })).toBeVisible({ timeout: UI_READY });
           // The preset chips have no semantic selected state; exact native query above proves 7D.
           await expect(page.getByText('7D', { exact: true })).toBeVisible({ timeout: UI_READY });
-          const finalSources = await probe.ch<Span>(sourceSql, sourceParams);
-          const finalTraces = await probe.ch(traceSql, projectParams);
+          const finalSources = await readSources();
+          const finalTraces = await probe.tdb(traceSql, projectParams);
           expect(finalSources).toEqual(initialSources);
           expect(finalTraces).toEqual(expectedTraces);
           await testInfo.attach('unchanged-sources', { contentType: 'application/json', body: JSON.stringify({ initialSources, finalSources, finalTraces }) });

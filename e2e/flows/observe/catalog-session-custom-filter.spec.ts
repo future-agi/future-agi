@@ -11,7 +11,7 @@ type Session = { project_id: string; trace_session_id: string; external_session_
 
 test.beforeAll(() => {
   // Check before the test's actor fixture can provision any identity.
-  for (const endpoint of [E2E.appUrl, E2E.apiUrl, E2E.collectorUrl, E2E.pgUrl, E2E.chUrl]) {
+  for (const endpoint of [E2E.appUrl, E2E.apiUrl, E2E.collectorUrl, E2E.pgUrl, E2E.tdbUrl]) {
     expect(new URL(endpoint).hostname, 'synthetic local lane only').toBe('localhost');
   }
 });
@@ -59,8 +59,8 @@ test('OBS-E2E-011: Sessions custom property/value selection preserves project an
   const siblingId = projects.find(p => p.name === siblingName)!.id;
   let sessions: Session[] = [];
   await expect.poll(async () => {
-    sessions = await probe.ch<Session>(`SELECT project_id, trace_session_id, external_session_id
-      FROM trace_sessions FINAL WHERE project_id IN ({a:UUID}, {b:UUID}) AND is_deleted = 0`,
+    sessions = await probe.tdb<Session>(`SELECT project_id, trace_session_id, external_session_id
+      FROM curated_trace_sessions FINAL WHERE project_id IN ({a:UUID}, {b:UUID}) AND is_deleted = 0`,
     { a: projectId, b: siblingId });
     return sessions.map(s => `${s.project_id}:${s.external_session_id}`).sort();
   }, POLL.SPAN_VISIBLE).toEqual([

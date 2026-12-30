@@ -1,23 +1,21 @@
 """Backfill and audit ``Score.tracer_project_id`` for trace/span scores.
 
 ``Score.project_id`` belongs to the model-hub project namespace.  The tracer
-project therefore has to be recovered from the authoritative ClickHouse
-``spans`` table.  Readers intentionally use only the denormalized
-``tracer_project_id``; silently skipping a failed ClickHouse read would make
-valid annotation data disappear.
+project therefore has to be recovered from the spans in TrajectDB.  Readers
+intentionally use only the denormalized ``tracer_project_id``; silently
+skipping a failed read would make valid annotation data disappear.
 
 Safety contract
 ---------------
 
 * Pending PostgreSQL rows are processed in finite, keyset-ordered batches.
-* Every ClickHouse call is a finite point lookup through the managed native
-  read API and has a hard 9.5 second wall (transport, admission and server
-  cancellation), never the process-wide socket timeout.
+* Every TrajectDB call is a finite lookup of the batch's ids in one project
+  and has a hard 9.5 second wall, never the client's own timeout.
 * Matching is limited to tracer projects in the score's organization and,
   when present, workspace.  No value is written when an identity is ambiguous.
 * Writes retain the ``tracer_project_id IS NULL`` guard, so interrupted runs
   and concurrent retries are idempotent.
-* Strict mode is the default and raises on the first ClickHouse project-read
+* Strict mode is the default and raises on the first TrajectDB project-read
   failure.  ``--allow-partial`` is an explicit operational escape hatch; a
   failed candidate project makes affected scores unreadable for that run and
   they are never stamped from another candidate.
@@ -55,7 +53,7 @@ from django.utils import timezone
 
 logger = structlog.get_logger(__name__)
 
-CLICKHOUSE_READ_TIMEOUT_MS = 9_500
+SPAN_READ_TIMEOUT_MS = 9_500
 DEFAULT_CHUNK_SIZE = 250
 MAX_CHUNK_SIZE = 2_000
 DEFAULT_ORPHAN_GRACE_HOURS = 24.0
@@ -67,12 +65,8 @@ class ScoreTracerProjectReadError(RuntimeError):
     def __init__(self, project_id: str):
         self.project_id = str(project_id)
         super().__init__(
-            f"ClickHouse span lookup failed for tracer project {self.project_id}"
+            f"TrajectDB span lookup failed for tracer project {self.project_id}"
         )
-
-
-class ScoreTracerProjectInvariantError(RuntimeError):
-    """A bounded lookup returned data outside its requested identity set."""
 
 
 class ScoreTracerProjectReadinessError(RuntimeError):
@@ -176,105 +170,23 @@ def _tag_score_ids(project_id: str, score_ids: Iterable[str]) -> int:
     ).update(tracer_project_id=project_id)
 
 
-def _project_match_query(
-    *, trace_ids: tuple[str, ...], span_ids: tuple[str, ...]
-) -> tuple[str, dict]:
-    """Build one finite latest-state lookup for a single tracer project.
-
-    ``FINAL`` can force a large merge and needs query settings that are not
-    accepted by every server-enforced read-only profile.  Candidate-filtered
-    ``argMax`` resolves the ReplacingMergeTree state without that hazard.  The
-    outer groups cap the result cardinality at the finite input identity set.
-    """
-
-    parts: list[str] = []
-    params: dict = {}
-    if trace_ids:
-        params["score_trace_ids"] = trace_ids
-        parts.append(
-            """
-            SELECT 'trace' AS source_kind, toString(trace_id) AS source_id
-            FROM (
-                SELECT
-                    trace_id,
-                    id,
-                    start_time,
-                    argMax(is_deleted, _version) AS latest_is_deleted
-                FROM spans
-                PREWHERE project_id = toUUID(%(score_project_id)s)
-                WHERE trace_id IN %(score_trace_ids)s
-                GROUP BY trace_id, id, start_time
-            ) AS latest_trace_spans
-            WHERE latest_is_deleted = 0
-            GROUP BY trace_id
-            """
-        )
-    if span_ids:
-        params["score_span_ids"] = span_ids
-        parts.append(
-            """
-            SELECT 'span' AS source_kind, toString(id) AS source_id
-            FROM (
-                SELECT
-                    id,
-                    trace_id,
-                    start_time,
-                    argMax(is_deleted, _version) AS latest_is_deleted
-                FROM spans
-                PREWHERE project_id = toUUID(%(score_project_id)s)
-                WHERE id IN %(score_span_ids)s
-                GROUP BY id, trace_id, start_time
-            ) AS latest_score_spans
-            WHERE latest_is_deleted = 0
-            GROUP BY id
-            """
-        )
-    if not parts:
-        return "", {}
-    params["score_project_id"] = ""  # Filled by the per-project reader.
-    return "\nUNION ALL\n".join(parts), params
-
-
 def _read_project_matches(
     project_id: str,
     *,
     trace_ids: Iterable[str],
     span_ids: Iterable[str],
-    client=None,
 ) -> set[tuple[str, str]]:
-    """Return finite ``(kind, id)`` matches for one project within 9.5s."""
-    from tracer.services.clickhouse.client import get_clickhouse_client
+    """The ``(kind, id)`` pairs of the batch that the project holds live."""
+    from tracer.services.read_deadlines import ReadDeadline
+    from tracer.services.trajectdb.span_reader import get_reader
 
-    normalized_traces = tuple(dict.fromkeys(str(value) for value in trace_ids if value))
-    normalized_spans = tuple(dict.fromkeys(str(value) for value in span_ids if value))
-    query, params = _project_match_query(
-        trace_ids=normalized_traces,
-        span_ids=normalized_spans,
-    )
-    if not query:
-        return set()
-    params["score_project_id"] = str(project_id)
-    expected = {
-        *(("trace", value) for value in normalized_traces),
-        *(("span", value) for value in normalized_spans),
+    with get_reader(ReadDeadline.start(SPAN_READ_TIMEOUT_MS)) as reader:
+        traces = reader.newest_trace_projects(trace_ids, [project_id])
+        spans = reader.newest_span_projects(span_ids, [project_id])
+    return {
+        *(("trace", trace_id) for trace_id in traces),
+        *(("span", span_id) for span_id in spans),
     }
-    ch = client or get_clickhouse_client()
-    found: set[tuple[str, str]] = set()
-    with ch.execute_read_block_stream(
-        query,
-        params,
-        timeout_ms=CLICKHOUSE_READ_TIMEOUT_MS,
-        block_size=min(max(len(expected), 1), DEFAULT_CHUNK_SIZE),
-    ) as blocks:
-        for block in blocks:
-            for raw_kind, raw_source_id in block:
-                identity = (str(raw_kind), str(raw_source_id))
-                if identity not in expected:
-                    raise ScoreTracerProjectInvariantError(
-                        "ClickHouse returned an identity outside the requested batch"
-                    )
-                found.add(identity)
-    return found
 
 
 def _projects_for_pending_scores(
@@ -538,7 +450,7 @@ def backfill_tracer_project_ids(
                 unscoped_misses += 1
 
         # All candidate-project reads and ambiguity checks complete before the
-        # first PG write in a page.  A partial CH result can never be stamped.
+        # first PG write in a page.  A partial read can never be stamped.
         if not audit_only:
             for project_id, score_ids in resolved_by_project.items():
                 updated += _tag_score_ids(project_id, score_ids)
@@ -599,7 +511,7 @@ def backfill_tracer_project_ids(
 class Command(BaseCommand):
     help = (
         "Backfill or audit Score.tracer_project_id with bounded strict "
-        "ClickHouse reads."
+        "TrajectDB reads."
     )
 
     def add_arguments(self, parser):
@@ -634,7 +546,7 @@ class Command(BaseCommand):
         if opts["dry_run"]:
             total = _pending_scores().count()
             self.stdout.write(f"Scores missing tracer_project_id: {total}")
-            self.stdout.write("No ClickHouse audit performed; use --audit-only.")
+            self.stdout.write("No span audit performed; use --audit-only.")
             return
 
         try:

@@ -549,8 +549,28 @@ for (const evalBackground of [false, true]) {
   });
 }
 
+for (const service of ['backend', 'worker']) {
+  test(`managed mock accepts ${service} keys to the stack's own TrajectDB only`, () => {
+    const keys = { TRAJECTDB_API_KEY: 'stack-made-key', TRAJECTDB_ADMIN_API_KEY: 'stack-made-admin-key',
+      TRAJECTDB_READER_API_KEY: 'stack-made-reader-key' };
+    const validate = (extra: Record<string, string>) =>
+      validateMockEnvironment(service, { ...backgroundEnvironment, ...extra }, true);
+    validate({ ...keys, TRAJECTDB_URL: 'http://trajectdb:4318' });
+    for (const url of ['https://trajectdb.invalid', 'http://trajectdb:4318.invalid', '']) {
+      expect(() => validate({ ...keys, TRAJECTDB_URL: url })).toThrow('TrajectDB key for another server');
+    }
+    // The collector's key goes to FI_TRAJECTDB_URL, whatever the app's own URL is.
+    expect(() => validate({ TRAJECTDB_URL: 'http://trajectdb:4318', FI_TRAJECTDB_API_KEY: 'stack-made-key',
+      FI_TRAJECTDB_URL: 'https://trajectdb.invalid' })).toThrow('(FI_TRAJECTDB_API_KEY)');
+    expect(() => validate({ TRAJECTDB_URL: 'http://trajectdb:4318', OTHER_TRAJECTDB_API_KEY: 'private-key' }))
+      .toThrow('non-mock provider key');
+  });
+}
+
 for (const [name, override, reason] of [
   ['real provider key', { OPENAI_API_KEY: 'private-provider-key' }, 'non-mock provider key'],
+  ['remote TrajectDB', { TRAJECTDB_URL: 'https://trajectdb.invalid' }, 'TrajectDB key for another server'],
+  ['remote collector TrajectDB', { FI_TRAJECTDB_URL: 'https://trajectdb.invalid' }, 'TrajectDB key for another server'],
   ['Sentry DSN', { SENTRY_DSN: 'https://sentry.invalid/1' }, 'credential override'],
   ['proxy', { HTTPS_PROXY: 'http://proxy.invalid' }, 'proxy/preload override'],
   ['mail sender domain', { MAILGUN_SENDER_DOMAIN: 'mail.invalid' }, 'credential override'],
@@ -618,7 +638,7 @@ function fakeStack(stack: 'standalone' | 'distributed') {
     mounts: [[repoFile('stack/mock-google/server.py'), '/srv/server.py']],
     volumes: [['/owned/google-tls', '/tls', true]] };
   const stores: FakeContainer[] = [{ service: 'postgres', ports: { '5432/tcp': port(E2E.pgUrl) } },
-    { service: 'clickhouse', ports: { '8123/tcp': port(E2E.chUrl) } }];
+    { service: 'trajectdb', ports: { '4318/tcp': port(E2E.tdbUrl) } }];
   const services: FakeContainer[] = stack === 'standalone' ? [{ service: 'app', env: composedStandaloneEnvironment(),
     ports: { '3000/tcp': port(E2E.appUrl), '8000/tcp': port(E2E.apiUrl), '8080/tcp': port(E2E.gatewayUrl) },
     extraHosts: [],
@@ -690,7 +710,7 @@ function withFakeDocker<T>(dir: string, stack: 'standalone' | 'distributed', fil
   }
 }
 
-const offlineEndpoints = () => [E2E.appUrl, E2E.apiUrl, E2E.gatewayUrl, E2E.pgUrl, E2E.chUrl, E2E.slackMockUrl]
+const offlineEndpoints = () => [E2E.appUrl, E2E.apiUrl, E2E.gatewayUrl, E2E.pgUrl, E2E.tdbUrl, E2E.slackMockUrl]
   .every(url => new URL(url).hostname === 'localhost');
 
 for (const variant of ['valid', 'writable', 'wrong-source', 'wrong-destination', 'non-bind', 'extra', 'worker'] as const) {
@@ -718,8 +738,8 @@ for (const stack of ['standalone', 'distributed'] as const) {
     test.skip(!offlineEndpoints(), 'attach mode points the harness at another host');
     const receipt = withFakeDocker(testInfo.outputPath('docker'), stack, fakeStack(stack), () => inspectManagedMock());
     expect(receipt.services.map(s => s.service)).toEqual(stack === 'standalone'
-      ? ['app', 'mock-llm', 'mock-google', 'postgres', 'clickhouse']
-      : ['agentcc-gateway', 'mock-llm', 'mock-slack', 'mock-google', 'backend', 'worker', 'frontend', 'postgres', 'clickhouse']);
+      ? ['app', 'mock-llm', 'mock-google', 'postgres', 'trajectdb']
+      : ['agentcc-gateway', 'mock-llm', 'mock-slack', 'mock-google', 'backend', 'worker', 'frontend', 'postgres', 'trajectdb']);
   });
 
   test(`managed mock refuses a ${stack} network the project does not own`, ({}, testInfo) => {
@@ -765,8 +785,8 @@ test('managed stack routing has runtime labels, network and read-only source pro
   // Standalone runs the gateway, backend, worker and UI in one `app` container
   // (lib/managed-mock-standalone.ts).
   expect(receipt.services.map(s => s.service)).toEqual(process.env.E2E_STACK === 'standalone'
-    ? ['app', 'mock-llm', 'mock-google', 'postgres', 'clickhouse']
-    : ['agentcc-gateway', 'mock-llm', 'mock-slack', 'mock-google', 'backend', 'worker', 'frontend', 'postgres', 'clickhouse']);
+    ? ['app', 'mock-llm', 'mock-google', 'postgres', 'trajectdb']
+    : ['agentcc-gateway', 'mock-llm', 'mock-slack', 'mock-google', 'backend', 'worker', 'frontend', 'postgres', 'trajectdb']);
   expect(receipt.gatewaySha).toMatch(/^[a-f0-9]{64}$/);
   expect(receipt.mockSha).toMatch(/^[a-f0-9]{64}$/);
   await testInfo.attach('verified-managed-mock', { contentType: 'application/json', body: JSON.stringify(receipt) });

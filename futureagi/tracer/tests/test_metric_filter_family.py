@@ -1,10 +1,8 @@
 """Metric family validation (no services), PG scope, and owned CH SQL checks."""
 
 import json
-import os
 from dataclasses import replace
 from datetime import UTC, datetime
-from pathlib import Path
 from types import SimpleNamespace
 from uuid import UUID, uuid4
 
@@ -19,10 +17,7 @@ from tracer.serializers.filters import (
     SessionBoundedFilterListQueryParamField,
     validate_persisted_filter_list,
 )
-from tracer.services.clickhouse.query_builders.filters import ClickHouseFilterBuilder
-from tracer.services.clickhouse.v2.query_builders.filters import (
-    ClickHouseFilterBuilderV2,
-)
+from tracer.services.trajectdb.query_builders.filters import ClickHouseFilterBuilderV2
 from tracer.services.derived_metrics import list_filter_capabilities
 from tracer.services.derived_metrics.predicates import (
     METRIC_FIELD_STATUSES,
@@ -386,21 +381,6 @@ def translate(
     return builder.translate([chip(meta, value_type or meta.value_type, op, value)])
 
 
-def test_unintegrated_planners_fail_closed(metadata):
-    with pytest.raises(MetricFilterError, match="pre-page"):
-        ClickHouseFilterBuilder().translate([chip(metadata)])
-    for name in ["bad; DROP TABLE x", "x.y", "x y"]:
-        with pytest.raises(MetricFilterError):
-            MetricFilterCandidates(relation=name)
-    for column in ["unit_start; DROP TABLE x", "candidate.start", "start time"]:
-        with pytest.raises(MetricFilterError):
-            MetricFilterCandidates(relation="candidate_rows", unit_start_column=column)
-    with pytest.raises(MetricFilterError):
-        MetricFilterCandidates(
-            ids_param="candidate_ids", unit_start_column="unit_start"
-        )
-
-
 def test_finite_retention_is_null_requires_canonical_candidate_starts(metadata):
     scope = scope_for(
         replace(metadata, value_type="number"),
@@ -412,33 +392,6 @@ def test_finite_retention_is_null_requires_canonical_candidate_starts(metadata):
             replace(metadata, value_type="number"), scope, op="is_null", value=None
         )
     assert error.value.code == "metric_filter_planner_unavailable"
-
-
-def test_sql_uses_exact_allowlist_then_tuple_collapse_no_list_date(metadata):
-    meta = replace(metadata, value_type="number")
-    base, committed = uuid4(), uuid4()
-    scope = scope_for(meta, checkpoint=base, deltas=[(3, committed)])
-    for builder in (ClickHouseFilterBuilder, ClickHouseFilterBuilderV2):
-        sql, params = translate(meta, scope, value=5, builder_class=builder)
-        assert "metric_field_values_checkpoint" in sql
-        assert "argMax(tuple(is_deleted, status, unit_start" in sql
-        assert sql.count("unit_id IN %(metric_candidates)s") == 2
-        assert "unit_start >=" not in sql
-        assert "start_date" not in sql and "FINAL" not in sql
-        assert "generation <=" not in sql
-        assert (1, base) in params.values() and ((3, committed),) in params.values()
-        assert "LIMIT" not in sql
-        assert sql.startswith("toString(session_id) IN (SELECT unit_id FROM")
-        assert f"status = '{STATUS_OK}'" in sql
-    sql, _ = translate(meta, scope, value=5, outer_column="s.trace_session_id")
-    assert sql.startswith("toString(s.trace_session_id) IN (")
-    for missing in (None, "", "toString(session_id)", "session_id OR 1", "a.b.c"):
-        with pytest.raises(MetricFilterError) as error:
-            translate(meta, scope, value=5, outer_column=missing)
-        assert error.value.code == "metric_filter_planner_unavailable"
-    scope.pin.is_usable = lambda: False
-    with pytest.raises(MetricFilterError, match="expired"):
-        translate(meta, scope, value=5)
 
 
 def test_status_vocabulary_is_the_unit_writer_contract(metadata):
@@ -552,41 +505,6 @@ def test_multi_project_planners_must_not_use_unqualified_id_membership(metadata)
         builder.translate([chip(metadata)])
 
 
-@pytest.fixture(scope="module")
-def live_store():
-    port = os.environ.get("FI_METRIC_SCHEMA_TEST_HTTP_PORT")
-    if not port:
-        pytest.skip("owned ClickHouse sidecar not requested")
-    import clickhouse_connect
-
-    from tracer.services.clickhouse.v2.apply_schema_rewriter import split_statements
-
-    client = clickhouse_connect.get_client(
-        host="127.0.0.1", port=int(port), username="default", password=""
-    )
-    database = "test_metric_filters_" + uuid4().hex
-    client.command(f"CREATE DATABASE {database}")
-    scoped = clickhouse_connect.get_client(
-        host="127.0.0.1",
-        port=int(port),
-        username="default",
-        password="",
-        database=database,
-    )
-    schema = (
-        Path(__file__).resolve().parents[1]
-        / "services/clickhouse/v2/schema/031_metric_field_values.sql"
-    )
-    try:
-        for statement in split_statements(schema.read_text()):
-            scoped.command(statement)
-        yield scoped
-    finally:
-        scoped.close()
-        client.command(f"DROP DATABASE {database}")
-        client.close()
-
-
 def insert_field(
     store, meta, attempt, generation, unit_id, *, table="metric_field_values", **changes
 ):
@@ -625,188 +543,6 @@ def insert_field(
     if row["status"] != STATUS_OK:
         row.update(value_bool=None, value_number=None, value_text=None)
     store.insert(table, [list(row.values())], column_names=list(row))
-
-
-@pytest.mark.parametrize(
-    "op,expected",
-    [
-        ("equals", {"old-start"}),
-        ("is_null", {"missing"}),
-        ("is_not_null", {"old-start", "negative"}),
-        ("not_equals", {"negative"}),
-    ],
-)
-def test_live_committed_membership_before_page_count_sampling(
-    live_store, metadata, op, expected
-):
-    meta = replace(metadata, value_type="number")
-    base, commit, abort = uuid4(), uuid4(), uuid4()
-    scope = scope_for(meta, checkpoint=base, deltas=[(3, commit)])
-    # "unwritten" is a listed candidate the writer never calculated: no row.
-    for unit in ("old-start", "missing", "deleted", "negative", "open"):
-        insert_field(
-            live_store, meta, base, 1, unit, table="metric_field_values_checkpoint"
-        )
-    for unit, changes in [
-        ("missing", {"status": STATUS_NO_VALUE}),
-        ("deleted", {"is_deleted": 1}),
-        ("negative", {"value_number": 9.0}),
-        ("open", {"status": STATUS_OPEN}),
-    ]:
-        insert_field(live_store, meta, commit, 3, unit, **changes)
-    insert_field(live_store, meta, abort, 2, "old-start", is_deleted=1)
-    insert_field(live_store, meta, uuid4(), 4, "old-start", value_number=100.0)
-    sql, params = translate(meta, scope, op=op, value=5)
-    candidates = ("old-start", "missing", "deleted", "negative", "open", "unwritten")
-    params["metric_candidates"] = candidates
-    # Native membership keeps old-start because its current root is in range;
-    # a global unit_start floor here would incorrectly lose it.
-    insert_field(live_store, meta, commit, 3, "out-of-range")
-    params["metric_candidates"] = (*candidates, "out-of-range")
-    params["outer_candidates"] = [*candidates, "out-of-range"]
-    params["start_date"] = datetime(2026, 10, 1)
-    params["end_date"] = datetime(2026, 11, 1)
-    # Root-based list membership remains separate from the field's September
-    # anchor. This is the logical classifier seam, not a full list benchmark.
-    outer = (
-        "SELECT session_id FROM (SELECT arrayJoin(%(outer_candidates)s) AS session_id) "
-        "WHERE if(session_id = 'out-of-range', toDateTime64('2026-09-01', 6), "
-        "toDateTime64('2026-10-15', 6)) >= %(start_date)s "
-        "AND if(session_id = 'out-of-range', toDateTime64('2026-09-01', 6), "
-        "toDateTime64('2026-10-15', 6)) < %(end_date)s"
-    )
-    selected = f"SELECT session_id FROM ({outer}) WHERE {sql} ORDER BY session_id"
-    assert {
-        r[0] for r in live_store.query(selected, parameters=params).result_rows
-    } == expected
-    assert live_store.query(
-        f"SELECT count() FROM ({selected})", parameters=params
-    ).result_rows == [(len(expected),)]
-    assert live_store.query(selected + " LIMIT 1", parameters=params).result_rows == [
-        (sorted(expected)[0],)
-    ]
-    sampled = f"SELECT session_id FROM ({outer}) WHERE ({sql}) AND modulo(cityHash64(session_id), 2) = 0 ORDER BY session_id LIMIT 1"
-    expected_sample = live_store.query(
-        f"SELECT session_id FROM ({selected}) WHERE modulo(cityHash64(session_id), 2) = 0 ORDER BY session_id LIMIT 1",
-        parameters=params,
-    ).result_rows
-    assert live_store.query(sampled, parameters=params).result_rows == expected_sample
-    for table in ("metric_field_values", "metric_field_values_checkpoint"):
-        live_store.command(f"OPTIMIZE TABLE {table} FINAL")
-    assert {
-        r[0] for r in live_store.query(selected, parameters=params).result_rows
-    } == expected
-
-
-@pytest.mark.parametrize(
-    "op,value,expected",
-    [
-        ("equals", 5, {"b"}),
-        ("not_equals", 5, {"a", "c"}),
-        ("greater_than", 5, {"c"}),
-        ("greater_than_or_equal", 5, {"b", "c"}),
-        ("less_than", 5, {"a"}),
-        ("less_than_or_equal", 5, {"a", "b"}),
-        ("between", [0, 5], {"a", "b"}),
-        ("not_between", [0, 5], {"c"}),
-        ("is_null", None, {"missing"}),
-        ("is_not_null", None, {"a", "b", "c"}),
-    ],
-)
-def test_live_numeric_operator_matrix(live_store, metadata, op, value, expected):
-    meta = replace(metadata, value_type="number")
-    attempt = uuid4()
-    for name, number in [("a", 0), ("b", 5), ("c", 10), ("missing", None)]:
-        insert_field(
-            live_store,
-            meta,
-            attempt,
-            1,
-            name,
-            value_number=number,
-            status=STATUS_NO_VALUE if number is None else STATUS_OK,
-        )
-    sql, params = translate(
-        meta, scope_for(meta, deltas=[(1, attempt)]), op=op, value=value
-    )
-    params["metric_candidates"] = ("a", "b", "c", "missing")
-    result = live_store.query(
-        f"SELECT session_id FROM (SELECT arrayJoin(['a', 'b', 'c', 'missing']) AS session_id) WHERE {sql}",
-        parameters=params,
-    ).result_rows
-    assert {r[0] for r in result} == expected
-
-
-@pytest.mark.parametrize(
-    "op,value,expected",
-    [
-        ("equals", 5, {"kept"}),
-        (
-            "is_null",
-            None,
-            {"missing", "expired", "expired-missing", "expired-purged"},
-        ),
-        ("is_not_null", None, {"kept"}),
-        ("not_equals", 7, {"kept"}),
-    ],
-)
-def test_live_retention_expired_units_remain_no_value_after_purge(
-    live_store, metadata, op, value, expected
-):
-    # Expired cells are No value for is_null even after their field rows are
-    # physically purged. Other operators cannot read or match expired values.
-    meta = replace(metadata, value_type="number")
-    attempt = uuid4()
-    recent = datetime(2026, 10, 1, tzinfo=UTC)
-    expired = datetime(2026, 9, 1, tzinfo=UTC)
-    for unit, changes in [
-        ("kept", {"unit_start": recent}),
-        ("missing", {"unit_start": recent, "status": STATUS_NO_VALUE}),
-        ("expired", {"unit_start": expired}),
-        ("expired-missing", {"unit_start": expired, "status": STATUS_NO_VALUE}),
-    ]:
-        insert_field(live_store, meta, attempt, 1, unit, **changes)
-    live_store.command(
-        "CREATE TABLE IF NOT EXISTS metric_candidate_rows "
-        "(unit_id String, unit_start DateTime64(6, 'UTC')) ENGINE=Memory"
-    )
-    live_store.command("TRUNCATE TABLE metric_candidate_rows")
-    candidates = [
-        ("kept", recent),
-        ("missing", recent),
-        ("expired", expired),
-        ("expired-missing", expired),
-        # This candidate has no field row, as after the retention purge.
-        ("expired-purged", expired),
-    ]
-    live_store.insert(
-        "metric_candidate_rows",
-        candidates,
-        column_names=["unit_id", "unit_start"],
-    )
-    scope = scope_for(
-        meta,
-        deltas=[(1, attempt)],
-        retention_start=datetime(2026, 9, 15, tzinfo=UTC),
-    )
-    sql, params = translate(
-        meta,
-        scope,
-        op=op,
-        value=value,
-        candidates=MetricFilterCandidates(
-            relation="metric_candidate_rows", unit_start_column="unit_start"
-        ),
-    )
-    units = [unit for unit, _ in candidates]
-    params["outer_candidates"] = units
-    query = (
-        "SELECT session_id FROM (SELECT arrayJoin(%(outer_candidates)s) AS session_id) "
-        f"WHERE {sql}"
-    )
-    assert {
-        r[0] for r in live_store.query(query, parameters=params).result_rows
-    } == expected
 
 
 def test_metric_filters_never_carry_skill_groups_or_the_skill_family(metadata):

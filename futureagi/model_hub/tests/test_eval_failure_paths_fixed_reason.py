@@ -125,7 +125,7 @@ RUNNER_TAGS = [
 
 def _tag_runner_span(monkeypatch, save):
     """A span the tag-triggered runner loads, with its reads and writes faked."""
-    from tracer.services.clickhouse.v2 import eval_loader
+    from tracer.services.trajectdb import eval_loader
     from tracer.utils import eval as eval_module
 
     span = SimpleNamespace(

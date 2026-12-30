@@ -6,9 +6,9 @@ Status: integration in progress; the full ingest-to-Feed path is not yet verifie
 
 ## Target flow
 
-1. A selected project's OTLP trace finishes ingestion. ClickHouse holds the spans; a completed-trace notification identifies the project and trace. The notification is a trigger, not the trace payload.
+1. A selected project's OTLP trace finishes ingestion. TrajectDB holds the spans; a completed-trace notification identifies the project and trace. The notification is a trigger, not the trace payload.
 2. Django records the notification, applies project configuration/admission, and creates or updates one `TraceInvestigationJob` for that trace. Retries must not produce duplicate current reports.
-3. The Node worker claims a due job through Django's internal API, reads bounded project-scoped evidence from ClickHouse, and runs Omega. The worker returns an investigation result to Django; it does not write Feed tables directly.
+3. The Node worker claims a due job through Django's internal API, reads bounded project-scoped evidence from TrajectDB, and runs Omega. The worker returns an investigation result to Django; it does not write Feed tables directly.
 4. Django validates the result and stores one `TraceInvestigationReport` plus normalized findings, requirement checks, evidence receipts, and accounting rows. Only the active report for a trace is projected into the Feed.
 5. Grouping attaches each actionable `TraceInvestigationFinding` to a `TraceErrorGroup` and records membership. This is Atharva's integration point. A saved report with `grouping_status=pending` is **not** yet a visible Feed issue.
 6. The existing `/tracer/feed/issues/*` read APIs serve the group, counts, trace list, and investigation evidence. The current UI flow remains Feed list → issue detail → traces/evidence → action. RCA must read the same current findings.

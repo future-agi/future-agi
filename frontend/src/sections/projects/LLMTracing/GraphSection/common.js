@@ -65,7 +65,7 @@ export const isIncompleteCost = (coverage) =>
   Boolean(coverage && coverage.status !== "complete");
 
 /**
- * `known_subtotal` arrives as a JSON float (a ClickHouse Float64 sum) or as a
+ * `known_subtotal` arrives as a JSON float (a TrajectDB Float64 sum) or as a
  * client-side reduce over such floats, so it carries no authoritative decimal
  * digits: 0.0005734000000000001 is binary noise. Twelve significant digits
  * drop that noise and keep every cent and sub-cent a price can produce; the

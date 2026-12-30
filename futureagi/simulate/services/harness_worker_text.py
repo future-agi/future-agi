@@ -13,6 +13,8 @@ from simulate.types import SealedToolCall
 SUMMARY_CHARS = 500
 # A hand-off's task and its worker's answer are kept whole up to this length.
 HAND_OFF_CHARS = 2000
+# What records kept before spans were stored whole hold in place of content that could not be read.
+CONTENT_UNAVAILABLE_TEXT = "[full content unavailable]"
 # The fields a framework puts a task's or an answer's own text in, when it hands one over as a JSON object.
 _TEXT_KEYS = (
     "description",

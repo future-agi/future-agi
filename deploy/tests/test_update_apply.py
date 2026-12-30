@@ -183,6 +183,9 @@ class FakeInstallation(Installation):
     def docker_run(self, *args, check=True):
         # `docker tag <image id> <reference>` (a rollback adopting the image that ran under another tag) is the
         # only docker command the updater runs itself; any other still fails the test through run().
+        if args[:3] == ("volume", "ls", "-q"):
+            # The crossing check of an install without a store container: this one never had ClickHouse.
+            return CommandResult(["docker", *args], 0, "", "")
         self.log.append(("docker", tuple(args)))
         failure = self.failures.get(f"docker {args[0]}")
         if failure is not None:
@@ -4808,7 +4811,7 @@ class UpPullNeverTests(UpdaterCase):
 class ThirdPartyImageTests(UpdaterCase):
     """Images of the other services that are missing are pulled before anything restarts."""
 
-    def missing(self, service="clickhouse", image="clickhouse/clickhouse-server:25.3"):
+    def missing(self, service="trajectdb", image="ghcr.io/future-agi/trajectdb:v1.14.2"):
         self.inst.third_party[service] = image
         self.inst.registry[image] = "sha256:" + "3" * 64
         self.inst.metadata["sha256:" + "3" * 64] = {"repo_digests": [], "version": ""}
@@ -4817,17 +4820,17 @@ class ThirdPartyImageTests(UpdaterCase):
         self.missing()
         self.apply()
         calls = self.compose_calls()
-        self.assertIn(("pull", "clickhouse"), calls)
+        self.assertIn(("pull", "trajectdb"), calls)
         self.assertNotIn(("pull", "postgres"), calls)
         events = self.events()
-        self.assertLess(events.index(("compose", ("pull", "clickhouse"), True)), events.index(("journal", "pulled")))
-        self.assertIn("Pulling clickhouse/clickhouse-server:25.3 (not on this host yet)", self.out.getvalue())
+        self.assertLess(events.index(("compose", ("pull", "trajectdb"), True)), events.index(("journal", "pulled")))
+        self.assertIn("Pulling ghcr.io/future-agi/trajectdb:v1.14.2 (not on this host yet)", self.out.getvalue())
 
     def test_a_failed_pull_of_it_restarts_nothing_and_restores_the_env_file(self):
         self.missing()
-        del self.inst.registry["clickhouse/clickhouse-server:25.3"]  # rate limited, say
+        del self.inst.registry["ghcr.io/future-agi/trajectdb:v1.14.2"]  # rate limited, say
         exc = self.assertRaisesExactly(FailedBeforeRollout, self.apply)
-        self.assertIn("clickhouse", str(exc))
+        self.assertIn("trajectdb", str(exc))
         self.assertEqual(self.env_bytes(), self.original)
         self.assertNotIn("up", [c[0] for c in self.compose_calls()])
 
@@ -4835,7 +4838,7 @@ class ThirdPartyImageTests(UpdaterCase):
         self.missing()
         self.inst.third_party["sandbox"] = {"image": "fagi-sandbox:dev", "build": {"context": "."}}
         self.apply()
-        self.assertEqual([c for c in self.compose_calls() if c[0] == "pull"], [("pull", "app"), ("pull", "clickhouse")])
+        self.assertEqual([c for c in self.compose_calls() if c[0] == "pull"], [("pull", "app"), ("pull", "trajectdb")])
 
     def test_rollback_pulls_a_missing_one_too(self):
         self.applied()
@@ -7164,13 +7167,13 @@ def decision_line(text):
 class GitCheckoutCase(UpdaterCase):
     """A checkout that is a git work tree with release tags: v1.0.0, then v1.1.0 changing deployment files."""
 
-    LISTED = ["docker-compose.yml", "docker-compose.distributed.yml", "deploy/clickhouse"]
+    LISTED = ["docker-compose.yml", "docker-compose.distributed.yml", "deploy/config"]
     V1_0 = {"docker-compose.yml": "services:\n  app:\n    image: futureagi/standalone:${FUTURE_AGI_VERSION:-latest}\n",
             "docker-compose.distributed.yml": "services:\n  backend:\n    image: futureagi/future-agi\n",
-            "deploy/clickhouse/users.d/default.xml": "<clickhouse><users/></clickhouse>\n"}
+            "deploy/config/users.d/default.xml": "<config><users/></config>\n"}
     V1_1 = {"docker-compose.yml": ("services:\n  app:\n    image: futureagi/standalone:${FUTURE_AGI_VERSION:-latest}\n"
                                    "    volumes:\n      - telemetry-data:/data\n"),
-            "deploy/clickhouse/users.d/default.xml": "<clickhouse><users><default/></users></clickhouse>\n"}
+            "deploy/config/users.d/default.xml": "<config><users><default/></users></config>\n"}
 
     def write(self, files):
         for name, text in files.items():
@@ -7205,10 +7208,10 @@ class Round5RollbackDeploymentFilesTests(GitCheckoutCase):
     """G2 (T50, T61): a rollback restarts the previous images only with the previous release's deployment files."""
 
     REFUSAL = ("The rollback starts v1.0.0's images, which need v1.0.0's deployment files; these differ in this "
-               "checkout: docker-compose.yml, deploy/clickhouse. Restore v1.0.0's versions with `git checkout v1.0.0 "
-               "-- docker-compose.yml deploy/clickhouse` (bin/update and your env file stay as they are), then run "
+               "checkout: docker-compose.yml, deploy/config. Restore v1.0.0's versions with `git checkout v1.0.0 "
+               "-- docker-compose.yml deploy/config` (bin/update and your env file stay as they are), then run "
                "`{again}` again. Before updating again, run `git checkout v1.1.0 -- docker-compose.yml "
-               "deploy/clickhouse`.")
+               "deploy/config`.")
 
     def test_differing_files_block_before_anything_changes_and_the_printed_commands_work(self):
         self.release_repo()
@@ -7245,7 +7248,7 @@ class Round5RollbackDeploymentFilesTests(GitCheckoutCase):
     def test_matching_files_say_nothing_and_roll_back(self):
         self.release_repo()
         self.applied()
-        git(self.root, "checkout", "-q", "v1.0.0", "--", "docker-compose.yml", "deploy/clickhouse")
+        git(self.root, "checkout", "-q", "v1.0.0", "--", "docker-compose.yml", "deploy/config")
         self.rollback()
         self.assertEqual(self.last_receipt()["status"], "rolled_back")
         self.assertNotIn("deployment files", self.out.getvalue())
@@ -7272,11 +7275,11 @@ class Round5RollbackDeploymentFilesTests(GitCheckoutCase):
         exc = self.assertRaisesExactly(Blocked, self.rollback)
         self.assertEqual(str(exc), (
             "The rollback starts v1.0.0's images, which need v1.0.0's deployment files; these differ in this "
-            "checkout: docker-compose.yml, deploy/clickhouse, deploy/telemetry.xml (not in v1.0.0). Restore v1.0.0's "
-            "versions with `git checkout v1.0.0 -- docker-compose.yml deploy/clickhouse` and move "
+            "checkout: docker-compose.yml, deploy/config, deploy/telemetry.xml (not in v1.0.0). Restore v1.0.0's "
+            "versions with `git checkout v1.0.0 -- docker-compose.yml deploy/config` and move "
             "deploy/telemetry.xml out of the checkout (bin/update and your env file stay as they are), then run "
             "`./bin/update rollback --yes` again. Before updating again, run `git checkout v1.1.0 -- "
-            "docker-compose.yml deploy/clickhouse deploy/telemetry.xml`."))
+            "docker-compose.yml deploy/config deploy/telemetry.xml`."))
         # The git command works pasted; once v1.0.0's compose file is back, nothing uses the new file any more.
         run_pasted(backticked(str(exc), "git checkout v1.0.0"), self.root)
         self.rollback()
@@ -7285,11 +7288,11 @@ class Round5RollbackDeploymentFilesTests(GitCheckoutCase):
     def test_an_untracked_file_in_a_directory_entry_is_named(self):
         self.release_repo()
         self.applied()
-        git(self.root, "checkout", "-q", "v1.0.0", "--", "docker-compose.yml", "deploy/clickhouse")
-        self.write({"deploy/clickhouse/users.d/zz-mine.xml": "<mine/>\n"})
+        git(self.root, "checkout", "-q", "v1.0.0", "--", "docker-compose.yml", "deploy/config")
+        self.write({"deploy/config/users.d/zz-mine.xml": "<mine/>\n"})
         exc = self.assertRaisesExactly(Blocked, self.rollback)
-        self.assertIn("these differ in this checkout: deploy/clickhouse. Restore", str(exc))
-        self.assertIn(" deploy/clickhouse/users.d/zz-mine.xml is not tracked by git, so `git checkout` leaves it in "
+        self.assertIn("these differ in this checkout: deploy/config. Restore", str(exc))
+        self.assertIn(" deploy/config/users.d/zz-mine.xml is not tracked by git, so `git checkout` leaves it in "
                       "place: move it out of the checkout as well.", str(exc))
 
     def test_a_checkout_that_is_not_a_git_work_tree_is_noted_and_rolled_back(self):
@@ -7321,7 +7324,7 @@ class Round5RollbackDeploymentFilesTests(GitCheckoutCase):
         self.release_repo(tags=("v1.0.0",))
         self.applied()
         exc = self.assertRaisesExactly(Blocked, self.rollback)
-        self.assertIn("Before updating again, run `git checkout HEAD -- docker-compose.yml deploy/clickhouse`.",
+        self.assertIn("Before updating again, run `git checkout HEAD -- docker-compose.yml deploy/config`.",
                       str(exc))
 
     def test_a_staged_update_restarted_by_hand_is_checked_too(self):
@@ -7385,10 +7388,10 @@ class Round5StagedRollbackRestartsNothingTests(GitCheckoutCase):
         self.assertEqual(self.last_receipt()["status"], "rolled_back")
         self.assertNotIn("up", [call[0] for call in self.compose_calls()])
         self.assertIn(
-            "This checkout's deployment files differ from v1.0.0's: docker-compose.yml, deploy/clickhouse. Before you "
+            "This checkout's deployment files differ from v1.0.0's: docker-compose.yml, deploy/config. Before you "
             "restart the stack (`docker compose up -d`) or run `./bin/install`, restore v1.0.0's versions with `git "
-            "checkout v1.0.0 -- docker-compose.yml deploy/clickhouse`; before updating again, run `git checkout "
-            f"v1.1.0 -- docker-compose.yml deploy/clickhouse`. Receipt: {path}", self.out.getvalue())
+            "checkout v1.0.0 -- docker-compose.yml deploy/config`; before updating again, run `git checkout "
+            f"v1.1.0 -- docker-compose.yml deploy/config`. Receipt: {path}", self.out.getvalue())
 
     def test_production_names_its_compose_command_and_no_install(self):
         self.build("production")
@@ -7399,10 +7402,10 @@ class Round5StagedRollbackRestartsNothingTests(GitCheckoutCase):
         text = self.out.getvalue()
         # Round 6 (U10): the README's restart command, followed by the shell rule.
         self.assertIn("Before you restart the stack, restore v1.0.0's versions with `git checkout v1.0.0 -- "
-                      f"docker-compose.yml deploy/clickhouse`, then restart it with `{PRODUCTION_COMPOSE} up -d "
+                      f"docker-compose.yml deploy/config`, then restart it with `{PRODUCTION_COMPOSE} up -d "
                       "--no-build --wait`. Run it from a shell that does not export any key of deploy/.env.production "
                       "(Compose prefers your shell over the env file). Before updating again, run `git checkout v1.1.0 "
-                      "-- docker-compose.yml deploy/clickhouse`.", text)
+                      "-- docker-compose.yml deploy/config`.", text)
         self.assertNotIn("bin/install", text)
 
     def test_a_stage_that_fails_before_finishing_names_the_pending_update(self):
@@ -8075,10 +8078,10 @@ class IntegratorRound5DeploymentCheckEdgeTests(GitCheckoutCase):
         self.V1_0 = dict(self.V1_0, **{"deploy/nginx/site.conf": "server {}\n"})
         self.V1_1 = dict(self.V1_1, **{"deploy/nginx/site.conf": "server { listen 80; }\n"})
         self.release_repo()
-        self.write({"deploy/nginx/extra.conf": "# mine\n", "deploy/clickhouse/.DS_Store": "litter\n",
+        self.write({"deploy/nginx/extra.conf": "# mine\n", "deploy/config/.DS_Store": "litter\n",
                     "deploy/nginx/.DS_Store": "litter\n"})
         found = self.differences()
-        self.assertEqual(found["differ"], ["docker-compose.yml", "deploy/clickhouse", "deploy/nginx"])
+        self.assertEqual(found["differ"], ["docker-compose.yml", "deploy/config", "deploy/nginx"])
         # Litter the digest skips is never named; a file in the second directory is.
         self.assertEqual(found["untracked"], ["deploy/nginx/extra.conf"])
         with mock.patch.object(Updater, "_git", failing_git(Updater._git, "ls-files")):
@@ -8096,10 +8099,10 @@ class IntegratorRound5DeploymentCheckEdgeTests(GitCheckoutCase):
         text = self.out.getvalue()
         self.assertIn("Recovered an interrupted apply to v1.2.0", text)
         self.assertIn("Nothing else was changed. The rollback starts v1.0.0's images, which need v1.0.0's deployment "
-                      "files; these differ in this checkout: docker-compose.yml, deploy/clickhouse. Restore v1.0.0's "
-                      "versions with `git checkout v1.0.0 -- docker-compose.yml deploy/clickhouse` (bin/update and "
+                      "files; these differ in this checkout: docker-compose.yml, deploy/config. Restore v1.0.0's "
+                      "versions with `git checkout v1.0.0 -- docker-compose.yml deploy/config` (bin/update and "
                       f"your env file stay as they are), then run `./bin/update rollback --receipt {applied} --yes`. "
-                      "Before updating again, run `git checkout v1.1.0 -- docker-compose.yml deploy/clickhouse`.", text)
+                      "Before updating again, run `git checkout v1.1.0 -- docker-compose.yml deploy/config`.", text)
         self.assertNotIn("as well", text)
         self.assertEqual(self.env_value("FUTURE_AGI_VERSION"), TARGET)
 
@@ -8225,8 +8228,7 @@ class Round6ComposePathsTests(unittest.TestCase):
     def test_this_checkouts_compose_files(self):
         found = apply_module.compose_paths((ROOT / "docker-compose.distributed.yml").read_text(encoding="utf-8"))
         # A source with a ${VAR:-default} resolves to its default, as Compose reads it with the variable unset.
-        for path in ("agentcc-gateway/config.example.yaml", "deploy/clickhouse/users.d/zz-default-password.xml",
-                     "futureagi/scripts/property_catalog_oss", ".env"):
+        for path in ("agentcc-gateway/config.example.yaml", ".env"):
             self.assertIn(path, found)
         self.assertFalse([path for path in found if path.startswith(("/", "..")) or "$" in path], found)
 
@@ -8406,7 +8408,7 @@ class Round6StagedRollbackNoteTests(GitCheckoutCase):
         self.assertEqual(hint, f"cd {self.root} && {PRODUCTION_COMPOSE}")
         self.assertIn(f"then restart it with `{hint} up -d --no-build --wait`. "
                       f"{SHELL_RULE.format(env='deploy/.env.production')} Before updating again, run `cd {self.root} "
-                      "&& git checkout v1.1.0 -- docker-compose.yml deploy/clickhouse`.", text)
+                      "&& git checkout v1.1.0 -- docker-compose.yml deploy/config`.", text)
         # Every git command starts in the checkout and works pasted where bin/update was run.
         commands = [argv for argv in every_backticked(text) if "git" in argv]
         self.assertEqual([argv[:4] for argv in commands], [["cd", str(self.root), "&&", "git"]] * 2)
@@ -8436,7 +8438,7 @@ class Round6RollbackAfterTheRestoreTests(GitCheckoutCase):
         text = self.failing_rollback()
         self.assertIn(
             "To finish it, bring back v1.1.0's deployment files with `git checkout v1.1.0 -- docker-compose.yml "
-            "deploy/clickhouse`, then run `./bin/update apply --manifest /srv/manifest.json`; to go back, run "
+            "deploy/config`, then run `./bin/update apply --manifest /srv/manifest.json`; to go back, run "
             f"`./bin/update rollback --receipt {stopped} --yes`.", text)
         run_pasted(backticked(text, "git checkout v1.1.0"), self.root)
         self.assertEqual(git(self.root, "status", "--porcelain"), "")
@@ -8454,7 +8456,7 @@ class Round6RollbackAfterTheRestoreTests(GitCheckoutCase):
         text = self.failing_rollback()
         self.assertIn(
             "To finish it, bring back v1.1.0's deployment files with `git checkout v1.1.0 -- docker-compose.yml "
-            "deploy/clickhouse`, then run the release's initialization jobs if they have not run yet, with "
+            "deploy/config`, then run the release's initialization jobs if they have not run yet, with "
             f"{jobs_text(self.inst)}, then run `./bin/update --production apply --manifest /srv/manifest.json`; to "
             f"drop it, run `./bin/update --production rollback --receipt {staged} --yes`.", text)
         self.assertLess(text.index("git checkout v1.1.0"), text.index("initialization jobs"))
@@ -8735,7 +8737,7 @@ class IntegratorRound6RestoreRemovesWhatThePreviousReleaseLacksTests(GitCheckout
     and every retry was refused with the same command. The restore now also removes it (`git rm`), and the undone
     release's checkout brings it back before the next update."""
 
-    ADDED = {"deploy/clickhouse/users.d/added.xml": "<clickhouse><profiles/></clickhouse>\n"}
+    ADDED = {"deploy/config/users.d/added.xml": "<config><profiles/></config>\n"}
 
     def test_the_printed_restore_lets_the_rollback_run_and_the_undo_leaves_a_clean_checkout(self):
         self.release_repo(target_files=self.ADDED)
@@ -8743,21 +8745,21 @@ class IntegratorRound6RestoreRemovesWhatThePreviousReleaseLacksTests(GitCheckout
         exc = self.assertRaisesExactly(Blocked, self.rollback)
         self.assertEqual(str(exc), (
             "The rollback starts v1.0.0's images, which need v1.0.0's deployment files; these differ in this "
-            "checkout: docker-compose.yml, deploy/clickhouse. Restore v1.0.0's versions with `git checkout v1.0.0 -- "
-            "docker-compose.yml deploy/clickhouse` and remove what v1.0.0 does not have with `git rm -q -f -- "
-            "deploy/clickhouse/users.d/added.xml` (bin/update and your env file stay as they are), then run "
+            "checkout: docker-compose.yml, deploy/config. Restore v1.0.0's versions with `git checkout v1.0.0 -- "
+            "docker-compose.yml deploy/config` and remove what v1.0.0 does not have with `git rm -q -f -- "
+            "deploy/config/users.d/added.xml` (bin/update and your env file stay as they are), then run "
             "`./bin/update rollback --yes` again. Before updating again, run `git checkout v1.1.0 -- "
-            "docker-compose.yml deploy/clickhouse`."))
+            "docker-compose.yml deploy/config`."))
         run_pasted(backticked(str(exc), "git checkout v1.0.0"), self.root)
         run_pasted(backticked(str(exc), "git rm"), self.root)
-        self.assertFalse((self.root / "deploy/clickhouse/users.d/added.xml").exists())
+        self.assertFalse((self.root / "deploy/config/users.d/added.xml").exists())
         self.rollback()
         self.assertEqual((self.last_receipt()["status"], self.last_receipt()["rolls_back"]),
                          ("rolled_back", str(Path(applied).resolve())))
         run_pasted(backticked(str(exc), "git checkout v1.1.0"), self.root)
         self.assertEqual(git(self.root, "status", "--porcelain"), "")
-        self.assertEqual(self.text_of("deploy/clickhouse/users.d/added.xml"), self.ADDED[
-            "deploy/clickhouse/users.d/added.xml"])
+        self.assertEqual(self.text_of("deploy/config/users.d/added.xml"), self.ADDED[
+            "deploy/config/users.d/added.xml"])
 
     def test_a_staged_rollback_notes_the_same_restore(self):
         self.release_repo(target_files=self.ADDED)
@@ -8765,28 +8767,28 @@ class IntegratorRound6RestoreRemovesWhatThePreviousReleaseLacksTests(GitCheckout
         self.out = io.StringIO()
         self.rollback()
         text = self.out.getvalue()
-        self.assertIn("This checkout's deployment files differ from v1.0.0's: docker-compose.yml, deploy/clickhouse. "
+        self.assertIn("This checkout's deployment files differ from v1.0.0's: docker-compose.yml, deploy/config. "
                       "Before you restart the stack (`docker compose up -d`) or run `./bin/install`, restore v1.0.0's "
-                      "versions with `git checkout v1.0.0 -- docker-compose.yml deploy/clickhouse` and remove what "
-                      "v1.0.0 does not have with `git rm -q -f -- deploy/clickhouse/users.d/added.xml`", text)
+                      "versions with `git checkout v1.0.0 -- docker-compose.yml deploy/config` and remove what "
+                      "v1.0.0 does not have with `git rm -q -f -- deploy/config/users.d/added.xml`", text)
 
     def test_a_file_git_no_longer_tracks_is_only_named_as_untracked(self):
         self.release_repo(target_files=self.ADDED)
         self.applied()
-        git(self.root, "rm", "-q", "--cached", "--", "deploy/clickhouse/users.d/added.xml")
+        git(self.root, "rm", "-q", "--cached", "--", "deploy/config/users.d/added.xml")
         exc = self.assertRaisesExactly(Blocked, self.rollback)
         self.assertNotIn("git rm", str(exc))
-        self.assertIn("deploy/clickhouse/users.d/added.xml is not tracked by git, so `git checkout` leaves it in "
+        self.assertIn("deploy/config/users.d/added.xml is not tracked by git, so `git checkout` leaves it in "
                       "place: move it out of the checkout as well.", str(exc))
 
     def test_a_file_the_directory_hash_skips_or_one_already_gone_is_not_named(self):
-        self.release_repo(target_files=dict(self.ADDED, **{"deploy/clickhouse/users.d/.notes.swp": "x\n",
-                                                          "deploy/clickhouse/users.d/gone.xml": "<g/>\n"}))
-        self.assertIn("deploy/clickhouse/users.d/.notes.swp", git(self.root, "ls-files"))
-        (self.root / "deploy/clickhouse/users.d/gone.xml").unlink()
+        self.release_repo(target_files=dict(self.ADDED, **{"deploy/config/users.d/.notes.swp": "x\n",
+                                                          "deploy/config/users.d/gone.xml": "<g/>\n"}))
+        self.assertIn("deploy/config/users.d/.notes.swp", git(self.root, "ls-files"))
+        (self.root / "deploy/config/users.d/gone.xml").unlink()
         self.applied()
         exc = self.assertRaisesExactly(Blocked, self.rollback)
-        self.assertIn("with `git rm -q -f -- deploy/clickhouse/users.d/added.xml` (", str(exc))
+        self.assertIn("with `git rm -q -f -- deploy/config/users.d/added.xml` (", str(exc))
 
 
 
@@ -8798,7 +8800,7 @@ class IntegratorRound6DeploymentComparisonEdgeTests(GitCheckoutCase):
     def test_nothing_extra_is_named_when_git_cannot_list_the_release(self):
         self.release_repo(target_files=GitCheckoutCase.V1_1)
         updater = self.updater()
-        self.assertEqual(updater._extra_tracked("refs/tags/v9.9.9", ["deploy/clickhouse"]), [])
+        self.assertEqual(updater._extra_tracked("refs/tags/v9.9.9", ["deploy/config"]), [])
         self.assertEqual(updater._extra_tracked("refs/tags/v1.0.0", []), [])
 
     def test_an_unreadable_list_at_the_previous_release_still_compares_its_compose_files(self):
@@ -9759,7 +9761,7 @@ class DeploymentComparisonMutationTests(GitCheckoutCase):
         updater = self.updater()
         self.assertEqual(updater._files_back_step("v1.1.0"), "")  # the checkout is at v1.1.0
         self.assertEqual(updater._files_back_step("v1.0.0"), "bring back v1.0.0's deployment files with `git checkout "
-                                                             "v1.0.0 -- docker-compose.yml deploy/clickhouse`")
+                                                             "v1.0.0 -- docker-compose.yml deploy/config`")
 
     def test_no_directories_have_no_untracked_or_extra_files_and_ask_git_nothing(self):
         updater = self.updater()
@@ -9781,12 +9783,12 @@ class DeploymentComparisonMutationTests(GitCheckoutCase):
 
     def test_a_release_path_inside_a_listed_directory_is_compared_with_that_directory(self):
         compose = ("services:\n  app:\n    image: futureagi/standalone:${FUTURE_AGI_VERSION:-latest}\n    volumes:\n"
-                   "      - ./deploy/clickhouse/users.d/default.xml:/etc/clickhouse-server/users.d/default.xml:ro\n")
+                   "      - ./deploy/config/users.d/default.xml:/etc/config/users.d/default.xml:ro\n")
         self.commit({".gitignore": self.IGNORE, "docker-compose.yml": compose,
-                     "deploy/update/deployment-files.txt": "docker-compose.yml\ndeploy/clickhouse\n",
-                     "deploy/clickhouse/users.d/default.xml": "<clickhouse/>\n"}, "v1.0.0")
-        self.commit({"deploy/clickhouse/users.d/default.xml": "<clickhouse><users/></clickhouse>\n"})
-        self.assertEqual(self.differences()["differ"], ["deploy/clickhouse"])
+                     "deploy/update/deployment-files.txt": "docker-compose.yml\ndeploy/config\n",
+                     "deploy/config/users.d/default.xml": "<config/>\n"}, "v1.0.0")
+        self.commit({"deploy/config/users.d/default.xml": "<config><users/></config>\n"})
+        self.assertEqual(self.differences()["differ"], ["deploy/config"])
 
     def test_a_new_listed_file_named_only_outside_the_compose_files_is_not_absent(self):
         self.commit({".gitignore": self.IGNORE, "deploy/update/deployment-files.txt": "docker-compose.yml\n",

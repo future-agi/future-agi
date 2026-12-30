@@ -422,9 +422,15 @@ class BudgetFileTests(unittest.TestCase):
             for image in self.images()["image"]
         ]
         self.assertEqual(len(described), len(set(described)), described)
-        # The one image without a budget of its own states its size in words.
+        # Images without a budget of their own state their size in words: a base
+        # image, and TrajectDB, which its own repository publishes.
         self.assertEqual(
-            set(described), self.entries() | {("futureagi/code-executor-base", "")}
+            set(described),
+            self.entries()
+            | {
+                ("futureagi/code-executor-base", ""),
+                ("ghcr.io/future-agi/trajectdb", ""),
+            },
         )
         for image in self.images()["image"]:
             key = (image["name"], image.get("tag_suffix", ""))

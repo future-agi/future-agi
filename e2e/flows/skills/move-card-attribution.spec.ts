@@ -60,13 +60,12 @@ const RUNTIME_TAB = "Runtime";
 // (e2e/README.md: UI_READY).
 const UI_READY = 60_000;
 
-// Collapse span revisions first, as skill-traces.spec.ts does, so a deleted or
-// re-versioned load is never counted.
+// As in skill-traces.spec.ts: a read returns each span's latest version, so a
+// deleted or re-versioned load is never counted.
 const liveLoads = `(SELECT project_id, trace_id,
-    argMax(attrs_string['fi.skill.version_id'], _version) AS skill_version_id,
-    argMax(attrs_string['fi.skill.id'], _version) AS skill_id
-  FROM spans GROUP BY project_id, trace_id, id
-  HAVING argMax(is_deleted, _version) = 0 AND argMax(name, _version) = 'skill.load')`;
+    ifNull(attrs_string['fi.skill.version_id'], '') AS skill_version_id,
+    ifNull(attrs_string['fi.skill.id'], '') AS skill_id
+  FROM spans FINAL WHERE is_deleted = 0 AND name = 'skill.load')`;
 const verifiedLoads = `(SELECT * FROM ${liveLoads} WHERE skill_version_id != '')`;
 
 type LabelRow = { name: string; version: number };
@@ -117,7 +116,7 @@ test(
       backendChecks: [
         "the comparison's attribution counts each side's traces and the ones that also loaded another skill",
         "tone is the only co-loaded skill, named from the workspace catalogue, with v1 before and v2 after and marked changed",
-        "the Only this skill trace counts equal a ClickHouse count of refund traces with no other verified skill.load",
+        "the Only this skill trace counts equal a TrajectDB count of refund traces with no other verified skill.load",
       ],
     }),
   },
@@ -255,7 +254,7 @@ test(
         ]);
         // Independently: refund traces with no other verified skill.load, by
         // the refund version they loaded.
-        const single = await probe.ch<{
+        const single = await probe.tdb<{
           skill_version_id: string;
           traces: string;
         }>(

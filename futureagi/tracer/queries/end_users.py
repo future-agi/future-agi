@@ -1,7 +1,15 @@
+"""The Observe Users table from Postgres.
+
+Nothing in the application calls this any more: the table and its charts are read
+from TrajectDB (``services.trajectdb.query_builders.user_list``). Only a test of
+the upgrade path uses it, on rows that are still in Postgres there.
+"""
+
 from __future__ import annotations
 
 from collections import defaultdict
-from datetime import UTC, datetime
+from collections.abc import Iterator
+from datetime import UTC, datetime, timedelta
 from statistics import mean
 from typing import Any
 
@@ -11,8 +19,90 @@ from django.utils import timezone
 from tfc.utils.base_viewset import withholds_workspace_rows
 from tracer.models.observation_span import EndUser, ObservationSpan
 from tracer.models.project import Project
-from tracer.services.clickhouse.query_builders.base import BaseQueryBuilder
-from tracer.services.clickhouse.query_builders.user_list import UserListQueryBuilder
+from tracer.services.trajectdb.query_builders.base import BaseQueryBuilder
+
+# Filter and sort column -> the field of a row.
+OUTPUT_FILTER_MAP: dict[str, str] = {
+    "user_id": "user_id",
+    "user_id_type": "user_id_type",
+    "user_id_hash": "user_id_hash",
+    "activated_at": "activated_at",
+    "created_at": "activated_at",
+    "last_active": "last_active",
+    "num_active_days": "num_active_days",
+    "active_days": "num_active_days",
+    "total_cost": "total_cost",
+    "cost": "total_cost",
+    "avg_cost": "total_cost",
+    "total_tokens": "total_tokens",
+    "tokens": "total_tokens",
+    "input_tokens": "input_tokens",
+    "prompt_tokens": "input_tokens",
+    "output_tokens": "output_tokens",
+    "completion_tokens": "output_tokens",
+    "num_traces": "num_traces",
+    "traffic": "num_traces",
+    "num_sessions": "num_sessions",
+    "avg_session_duration": "avg_session_duration",
+    "avg_trace_latency": "avg_trace_latency",
+    "avg_latency": "avg_trace_latency",
+    "latency": "avg_trace_latency",
+    "latency_ms": "avg_trace_latency",
+    "num_llm_calls": "num_llm_calls",
+    "num_guardrails_triggered": "num_guardrails_triggered",
+    "num_traces_with_errors": "num_traces_with_errors",
+    "bool_eval_pass_rate": "bool_eval_pass_rate",
+    "avg_output_float": "avg_output_float",
+    "project_id": "project_id",
+    "end_user_id": "end_user_id",
+}
+_COUNTS = (
+    "total_tokens",
+    "input_tokens",
+    "output_tokens",
+    "num_traces",
+    "num_sessions",
+    "avg_session_duration",
+    "avg_trace_latency",
+    "num_llm_calls",
+    "num_guardrails_triggered",
+    "num_active_days",
+    "num_traces_with_errors",
+    "bool_eval_pass_rate",
+    "avg_output_float",
+)
+
+
+def _json_value(value: Any) -> Any:
+    if value is None:
+        return None
+    return value.isoformat() if hasattr(value, "isoformat") else str(value)
+
+
+def _format_rows(rows: list[dict[str, Any]]) -> dict[str, Any]:
+    return {
+        "table": [
+            {
+                "user_id": row.get("user_id"),
+                "user_id_type": row.get("user_id_type"),
+                # No hash is stored as '' or NULL.
+                "user_id_hash": row.get("user_id_hash") or None,
+                "total_cost": round(row.get("total_cost") or 0, 6),
+                **{name: row.get(name) or 0 for name in _COUNTS},
+                **{
+                    name: _json_value(row.get(name))
+                    for name in (
+                        "activated_at",
+                        "last_active",
+                        "project_id",
+                        "end_user_id",
+                    )
+                },
+            }
+            for row in rows
+        ],
+        "total_count": int(rows[-1].get("total_count") or 0) if rows else 0,
+    }
 
 
 def build_user_list_pg(
@@ -57,7 +147,7 @@ def build_user_list_pg(
         rows = rows[int(offset) : int(offset) + int(limit)]
     for row in rows:
         row["total_count"] = total_count
-    return UserListQueryBuilder.format_rows(rows)
+    return _format_rows(rows)
 
 
 def build_user_metrics_pg(
@@ -539,11 +629,11 @@ def _apply_output_filters(
     output_rows = rows
     for item in filters:
         column_id = item.get("column_id")
-        if column_id not in UserListQueryBuilder.OUTPUT_FILTER_MAP:
+        if column_id not in OUTPUT_FILTER_MAP:
             continue
         if column_id in {"user_id", "end_user_id", "user_id_type", "user_id_hash"}:
             continue
-        key = UserListQueryBuilder.OUTPUT_FILTER_MAP[column_id]
+        key = OUTPUT_FILTER_MAP[column_id]
         config = item.get("filter_config") or {}
         op = config.get("filter_op")
         value = config.get("filter_value")
@@ -594,7 +684,7 @@ def _sort_rows(
         return sorted(non_null, key=lambda row: row["last_active"], reverse=True) + null
     sorted_rows = rows
     for sort in reversed(sort_params):
-        key = UserListQueryBuilder.OUTPUT_FILTER_MAP.get(sort.get("column_id"))
+        key = OUTPUT_FILTER_MAP.get(sort.get("column_id"))
         if not key:
             continue
         reverse = str(sort.get("direction") or "desc").lower() != "asc"
@@ -614,12 +704,40 @@ def _sortable(value: Any) -> Any:
 
 
 def _bucket(value: datetime, interval: str) -> datetime:
-    if timezone.is_aware(value):
-        value = value.astimezone(UTC).replace(tzinfo=None)
-    return BaseQueryBuilder._normalize_timestamp(value, interval)
+    """The start of the UTC minute, hour, day, week, month or year of ``value``,
+    without a time zone. Any other interval is a day."""
+    at = _aware(value).astimezone(UTC).replace(tzinfo=None, microsecond=0, second=0)
+    if interval == "minute":
+        return at
+    at = at.replace(minute=0)
+    if interval == "hour":
+        return at
+    at = at.replace(hour=0)
+    if interval == "week":
+        return at - timedelta(days=at.weekday())
+    if interval == "month":
+        return at.replace(day=1)
+    if interval == "year":
+        return at.replace(month=1, day=1)
+    return at
+
+
+def _buckets(start: datetime, end: datetime, interval: str) -> Iterator[datetime]:
+    """Every bucket of ``[start, end)``; one where both are the same instant."""
+    last = _aware(end).astimezone(UTC).replace(tzinfo=None)
+    current = first = _bucket(start, interval)
+    # Longer than the interval, so that ``_bucket`` lands in the next one.
+    step = {
+        "minute": timedelta(minutes=1),
+        "hour": timedelta(hours=1),
+        "week": timedelta(weeks=1),
+        "month": timedelta(days=32),
+        "year": timedelta(days=367),
+    }.get(interval, timedelta(days=1))
+    while current < last or current == first == last:
+        yield current
+        current = _bucket(current + step, interval)
 
 
 def _timestamp_range(start_date: datetime, end_date: datetime, interval: str):
-    start = start_date.astimezone(UTC).replace(tzinfo=None)
-    end = end_date.astimezone(UTC).replace(tzinfo=None)
-    return list(BaseQueryBuilder._generate_timestamp_range(start, end, interval))
+    return list(_buckets(start_date, end_date, interval))

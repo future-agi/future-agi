@@ -882,7 +882,7 @@ export default function AddItemsDialog({ open, onClose, queueId, queue }) {
 
       // The project these items belong to — the dialog is project-scoped, so the
       // server can scope its source-resolution reads to one tenant (fast) instead of
-      // scanning the whole ClickHouse table. Mirrors the filter-mode payload.
+      // scanning the whole TrajectDB table. Mirrors the filter-mode payload.
       const enumeratedProjectId =
         selectionMode === "selectAll" && selectAllInfo
           ? selectAllInfo.projectId

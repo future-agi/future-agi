@@ -29,12 +29,14 @@
 
 # Services whose image runs the app, and with it the telemetry sender:
 # Standalone's app, the distributed stack's backend and workers, and the jobs
-# on the backend image.
+# on the backend image. The clickhouse and peerdb names, here and below, are of
+# releases before TrajectDB: an upgrade can still find their containers.
 compose_service_is_sender() { # SERVICE
   case "$1" in
     app | backend | worker | worker-*) return 0 ;;
-    postgres-schema-bootstrap | clickhouse-native-bootstrap | clickhouse-cdc-bootstrap) return 0 ;;
-    metrics-schema-bootstrap | peerdb-temporal-init | peerdb-init | post-rollout-reconcile) return 0 ;;
+    postgres-schema-bootstrap | trajectdb-bootstrap) return 0 ;;
+    metrics-schema-bootstrap | post-rollout-reconcile) return 0 ;;
+    clickhouse-native-bootstrap | clickhouse-cdc-bootstrap | peerdb-temporal-init | peerdb-init) return 0 ;;
   esac
   return 1
 }
@@ -45,7 +47,7 @@ compose_service_is_sender() { # SERVICE
 compose_service_is_non_sender() { # SERVICE
   case "$1" in
     frontend | agentcc-gateway | code-executor | serving | rabbitmq) return 0 ;;
-    postgres | clickhouse | redis | minio) return 0 ;;
+    postgres | trajectdb | trajectdb-pg-mirror | clickhouse | redis | minio) return 0 ;;
     temporal | temporal-ui | temporal-admin-tools) return 0 ;;
     peerdb-catalog | peerdb-temporal | peerdb-minio | peerdb-server | peerdb-ui) return 0 ;;
     peerdb-flow-api | peerdb-flow-worker | peerdb-flow-snapshot-worker) return 0 ;;

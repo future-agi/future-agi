@@ -75,10 +75,6 @@ from tracer.serializers.monitor import (
     UserAlertMonitorSerializer,
     UserAlertMonitorThresholdPreviewResponseSerializer,
 )
-from tracer.services.clickhouse.v2.trajectory_hydration import (
-    TrajectoryContentUnavailable,
-    TrajectoryHydrationUnavailable,
-)
 from tracer.utils.helper import get_sort_query
 from tracer.utils.monitor import (
     MonitorConfigError,
@@ -1092,8 +1088,6 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                 "Monitor preview is temporarily unavailable. Please retry.",
                 code="monitor_preview_unavailable",
             )
-        except (TrajectoryContentUnavailable, TrajectoryHydrationUnavailable):
-            raise
         except Exception:  # noqa: BLE001 - request boundary; return sanitized 500
             logger.exception("monitor_threshold_preview_failed")
             return self._gm.internal_server_error_response("Failed to preview monitor")
@@ -1213,16 +1207,11 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                 "Monitor graph data is temporarily unavailable. Please retry.",
                 code="monitor_graph_unavailable",
             )
-        except (TrajectoryContentUnavailable, TrajectoryHydrationUnavailable):
-            # A monitor filter over trace content that cannot be answered
-            # exactly: the global handler answers the typed 503 (with
-            # Retry-After only when retrying can help), never a 500.
-            raise
         except Exception as e:
             logger.error(
                 f"Failed to get monitor preview graph data: {e}", exc_info=True
             )
-            # Generic body: raw CH errors can leak hosts/SQL to the client.
+            # Generic body: a raw error can leak hosts or SQL to the client.
             return self._gm.internal_server_error_response(
                 "Failed to get monitor preview"
             )
@@ -1303,11 +1292,8 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                 "Monitor graph data is temporarily unavailable. Please retry.",
                 code="monitor_graph_unavailable",
             )
-        except (TrajectoryContentUnavailable, TrajectoryHydrationUnavailable):
-            # The same typed 503 as the preview graph.
-            raise
         except Exception as e:
-            # CH/query failures are server-side; 400 would mask them as client bugs.
+            # Query failures are server-side; 400 would mask them as client bugs.
             logger.error(f"Failed to get monitor graph data: {e}", exc_info=True)
             return self._gm.internal_server_error_response(
                 get_error_message("FAILED_TO_GET_MONITOR")

@@ -68,8 +68,8 @@ test('AUTH-E2E-023: an SOS link from the admin signs its operator in as the cust
   const customer = await provisionActor(req, `sos-cust-${testInfo.workerIndex}`);
   const orgName = `e2e-sos-org-${suffix}`;
   await customer.api.post(ORG_SETUP, { org_name: orgName });
-  const probe = new StateProbe({ api: customer.api, chUrl: E2E.chUrl, chDatabase: E2E.chDatabase,
-    chPassword: E2E.chPassword, pgUrl: E2E.pgUrl });
+  const probe = new StateProbe({ api: customer.api, tdbUrl: E2E.tdbUrl, tdbDatabase: E2E.tdbDatabase,
+    tdbApiKey: E2E.tdbApiKey, pgUrl: E2E.pgUrl });
   const [ws] = await probe.pg<{ label: string }>(`SELECT coalesce(nullif(display_name, ''), name) AS label
     FROM accounts_workspace WHERE id = $1 AND organization_id = $2`, [customer.workspaceId, customer.organizationId]);
   const [{ id: customerId }] = await probe.pg<{ id: string }>(

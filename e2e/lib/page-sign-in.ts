@@ -31,9 +31,8 @@ export const test = base.extend<TestFixtures, WorkerFixtures>({
   }, { scope: 'worker' }],
 
   probe: async ({ actor }, use) => {
-    const probe = new StateProbe({ api: actor.api, chUrl: E2E.chUrl,
-      chDatabase: E2E.chDatabase, chPassword: E2E.chPassword, pgUrl: E2E.pgUrl,
-      catalogChUrl: E2E.catalogChUrl, catalogChDatabase: E2E.catalogChDatabase });
+    const probe = new StateProbe({ api: actor.api, tdbUrl: E2E.tdbUrl,
+      tdbDatabase: E2E.tdbDatabase, tdbApiKey: E2E.tdbApiKey, pgUrl: E2E.pgUrl });
     try { await use(probe); } finally { await probe.dispose(); }
   },
 });

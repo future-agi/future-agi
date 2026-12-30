@@ -248,7 +248,7 @@ class EvalTaskReferenceTests(unittest.TestCase):
             driver.app_python=mock.Mock()
             driver.seed_reference_table(ENTRY,100000)
             driver.seed_eval_task_reference.assert_called_once_with(100000)
-            for key,value in [('database','clickhouse'),('database','sqlite'),('app_label','other'),
+            for key,value in [('database','trajectdb'),('database','sqlite'),('app_label','other'),
                     ('model','Other'),('table','public.'+TABLE),('table','tracer_eval_logger'),('table','usage_api_call_log')]:
                 with self.subTest(key=key,value=value),self.assertRaises(p.ManualRelease):
                     driver.seed_reference_table(dict(ENTRY,**{key:value}),100000)

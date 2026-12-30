@@ -1,7 +1,7 @@
 """Dataset filter values read from PostgreSQL.
 
 PostgreSQL holds the dataset and answers one column from its index; the
-ClickHouse mirror is ordered by cell id and trails every write by a CDC batch.
+analytics mirror of the cells trails every write.
 Evaluation choice cells are decoded by ``dataset_choice_values``.
 """
 
@@ -12,7 +12,6 @@ from typing import TYPE_CHECKING
 
 from django.db import InterfaceError, OperationalError, connection, transaction
 
-from tracer.services.clickhouse.read_budget import ReadDeadline, ReadDeadlineExceeded
 from tracer.services.dataset_choice_values import (
     CHOICE_DOCUMENT_SQL,
     LITERAL_CANDIDATE_SQL,
@@ -22,6 +21,7 @@ from tracer.services.postgres_read_policy import (
     ApplicationPostgresReadError,
     application_postgres_reads,
 )
+from tracer.services.read_deadlines import ReadDeadline, ReadDeadlineExceeded
 
 if TYPE_CHECKING:
     from accounts.models.workspace import Workspace
@@ -112,9 +112,8 @@ def _distinct_values(fetch, select, params, *, max_values, max_bytes):
 
 
 # Dataset widget dimensions whose vocabulary PostgreSQL answers from the
-# dataset and column tables. The ClickHouse mirror is ordered by cell id, so a
-# workspace's column names read the whole cell table, and it trails every
-# write (on dev it also misses whole columns and datasets).
+# dataset and column tables. In the analytics mirror a workspace's column names
+# would read the whole cell table, and the mirror trails every write.
 _DATASET_WORKSPACE_ROWS = (
     "FROM model_hub_dataset AS d "
     "WHERE d.workspace_id = %(workspace_id)s "

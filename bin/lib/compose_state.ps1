@@ -521,12 +521,15 @@ function Get-ComposeStateHelper {
 }
 
 # Services whose image runs the app, and with it the telemetry sender. Names
-# compare ordinally, as in bin/lib/compose_state.sh.
+# compare ordinally, as in bin/lib/compose_state.sh. The clickhouse and peerdb
+# names, here and below, are of releases before TrajectDB: an upgrade can still
+# find their containers.
 function Test-ComposeServiceSender {
   param([string]$Service)
   $names = [string[]]@('app', 'backend', 'worker',
-    'postgres-schema-bootstrap', 'clickhouse-native-bootstrap', 'clickhouse-cdc-bootstrap',
-    'metrics-schema-bootstrap', 'peerdb-temporal-init', 'peerdb-init', 'post-rollout-reconcile')
+    'postgres-schema-bootstrap', 'trajectdb-bootstrap',
+    'metrics-schema-bootstrap', 'post-rollout-reconcile',
+    'clickhouse-native-bootstrap', 'clickhouse-cdc-bootstrap', 'peerdb-temporal-init', 'peerdb-init')
   if ([Array]::IndexOf($names, $Service) -ge 0) { return $true }
   return $Service.StartsWith('worker-', [StringComparison]::Ordinal)
 }
@@ -537,7 +540,7 @@ function Test-ComposeServiceSender {
 function Test-ComposeServiceNonSender {
   param([string]$Service)
   $names = [string[]]@('frontend', 'agentcc-gateway', 'code-executor', 'serving', 'rabbitmq',
-    'postgres', 'clickhouse', 'redis', 'minio',
+    'postgres', 'trajectdb', 'trajectdb-pg-mirror', 'clickhouse', 'redis', 'minio',
     'temporal', 'temporal-ui', 'temporal-admin-tools',
     'peerdb-catalog', 'peerdb-temporal', 'peerdb-minio', 'peerdb-server', 'peerdb-ui',
     'peerdb-flow-api', 'peerdb-flow-worker', 'peerdb-flow-snapshot-worker',

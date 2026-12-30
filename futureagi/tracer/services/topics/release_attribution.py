@@ -55,10 +55,8 @@ from django.db.models import Count, Q
 
 from tracer.models.topics import TopicConfig
 from tracer.models.why import MARKER_NAME_MAX, RELEASE, ChangeMarker
-from tracer.services.clickhouse.read_budget import (
-    ReadDeadlineExceeded,
-    is_clickhouse_api_read_unavailable_error,
-)
+from tracer.services.read_deadlines import ReadDeadlineExceeded
+from tracer.services.trajectdb.errors import is_read_unavailable_error
 from tracer.services.topics import freshness, growth, measures, night, store
 from tracer.services.why import events as why_events
 
@@ -213,7 +211,7 @@ def _version_events(
     except ReadDeadlineExceeded:
         return []
     except Exception as exc:  # noqa: BLE001 -- a version read must never break a Topics chart
-        if not is_clickhouse_api_read_unavailable_error(exc):
+        if not is_read_unavailable_error(exc):
             logger.warning(
                 "topics_release_events_failed",
                 project_id=str(project.pk),

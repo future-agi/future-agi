@@ -16,7 +16,7 @@ test("OBS-E2E-049: a user's session tab opens a preset date fresh from a bookmar
             `for ${bookmarkedPresets(spot)}, open that user's session tab by a link carrying that option with a range from ~400 days ago`,
             'save one user-detail session view per preset and Custom, all storing that range',
             "open the user's session tab and click each saved view tab in turn"],
-    backendChecks: ['both traces have all their spans in ClickHouse spans (FINAL)',
+    backendChecks: ['both traces have all their spans in TrajectDB spans',
                     'each preset link and view sends every session-list request with the preset window as of now, never the stored one, and the URL date param is rewritten to it',
                     'Today lists only the today sessions, Yesterday only the yesterday sessions, and 7D–12M exactly both days',
                     'Custom links and views send and keep their stored range verbatim and list no session',

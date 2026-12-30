@@ -30,7 +30,7 @@ from model_hub.services.prompt_metrics import (
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.base_viewset import workspace_read_allowed
 from tfc.utils.general_methods import GeneralMethods
-from tracer.services.clickhouse.read_budget import ReadDeadline, ReadDeadlineExceeded
+from tracer.services.read_deadlines import ReadDeadline, ReadDeadlineExceeded
 from tracer.utils.sdk_urls import sdk_url_lines
 
 logger = structlog.get_logger(__name__)

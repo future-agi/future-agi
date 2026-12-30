@@ -20,7 +20,8 @@ os.environ.setdefault("LITELLM_LOCAL_MODEL_COST_MAP", "True")
 BASE_REDIS_DBS = 16
 _WORKER_REDIS_DBS = (1, *range(3, BASE_REDIS_DBS))
 MAX_XDIST_WORKERS = 32
-BASE_CH_DATABASE_VARIABLE = "FI_XDIST_BASE_CH_DATABASE"
+# Holds the worker's id once its environment is set, for its child processes.
+ISOLATED_WORKER_VARIABLE = "FI_XDIST_ISOLATED_WORKER"
 # One TrajectDB server per worker, for example "http://localhost:144{index:02}".
 TRAJECTDB_URL_TEMPLATE_VARIABLE = "FI_XDIST_TRAJECTDB_URL_TEMPLATE"
 _WORKER_ID = re.compile(r"^gw(\d+)$")
@@ -45,40 +46,20 @@ def worker_scoped_name(name: str, environ: Mapping[str, str] = os.environ) -> st
     return f"{name}_{worker}" if worker else name
 
 
-def worker_neutral_param_id(value: object) -> str | None:
-    """Parametrize ``ids`` hook for values that embed the worker's database name.
-
-    xdist needs identical node ids on every worker; serially (no base recorded)
-    it returns None, so pytest's default id is used unchanged.
-    """
-
-    base = os.environ.get(BASE_CH_DATABASE_VARIABLE)
-    database = os.environ.get("CH_DATABASE")
-    if base and database and isinstance(value, str):
-        return value.replace(database, base)
-    return None
-
-
 def _with_redis_db(url: str, db: int) -> str:
     return urlunsplit(urlsplit(url)._replace(path=f"/{db}"))
 
 
 def isolate_xdist_worker(environ: MutableMapping[str, str] = os.environ) -> str | None:
-    """Point this xdist worker at its own ClickHouse database, Redis db and,
-    when the run provides one per worker, TrajectDB server."""
+    """Point this xdist worker at its own Redis db and, when the run provides one
+    per worker, TrajectDB server."""
 
     index = xdist_worker_index(environ)
     if index is None:
         return None
     worker = environ["PYTEST_XDIST_WORKER"]
-    # Also marks the environment as done, so a child process does not suffix twice.
-    if BASE_CH_DATABASE_VARIABLE in environ:
+    if environ.get(ISOLATED_WORKER_VARIABLE) == worker:
         return worker
-
-    base = environ.get("CH25_DATABASE") or environ.get("CH_DATABASE") or "test_tfc"
-    environ[BASE_CH_DATABASE_VARIABLE] = base
-    for variable in ("CH_DATABASE", "CH25_DATABASE"):
-        environ[variable] = worker_scoped_name(environ.get(variable) or base, environ)
     if index >= MAX_XDIST_WORKERS:
         # A replacement for a crashed worker gets a fresh id; it would share a
         # live worker's Redis db, so refuse instead.
@@ -97,13 +78,11 @@ def isolate_xdist_worker(environ: MutableMapping[str, str] = os.environ) -> str 
     ):
         if environ.get(variable):
             environ[variable] = _with_redis_db(environ[variable], redis_db)
-    # Legacy Replicated tables use Keeper paths without the database name, so
-    # two worker databases would claim the same replica path.
-    environ["CH_USE_REPLICATED_ENGINES"] = "false"
     # A TrajectDB database per worker would not isolate anything: spans, traces
     # and scores exist only in "default", and custom table names are unique
     # across databases. Without a template the workers share TRAJECTDB_URL, so
     # tests must keep to their own project ids and table names.
     if template := environ.get(TRAJECTDB_URL_TEMPLATE_VARIABLE):
         environ["TRAJECTDB_URL"] = template.format(index=index)
+    environ[ISOLATED_WORKER_VARIABLE] = worker
     return worker

@@ -10,7 +10,7 @@ from model_hub.models.skills_hub_v11 import HubSkillTestSuite
 from model_hub.models.skills_hub_v12 import HubSkillContextCapture
 from model_hub.services.skills_hub.errors import SkillsHubError
 from model_hub.services.skills_hub.v12.trace_source import read_trace_source
-from model_hub.tests.skills_hub.r3_l06 import test_capture as capture_tests
+from model_hub.tests.skills_hub.r3_l06 import capture_support as capture_tests
 from model_hub.tests.skills_hub.r3_l07 import test_workflow_http as fixtures
 
 pytestmark = pytest.mark.django_db
@@ -162,20 +162,19 @@ def test_capture_selection_keeps_source_order(admin, context, trace, selection):
 
 
 def test_capture_reads_real_collector_scalar_identity(principal, context, trace):
-    ref, row, _, calls, _ = trace
+    ref, row = trace
     expected = {
         "id": str(context.pk),
         "version_id": str(uuid4()),
         "digest": "sha256:" + "a" * 64,
     }
-    row["scalar_attributes"] = {
+    row["attrs_string"] = {
         f"fi.context.{key}": value for key, value in expected.items()
     }
     result = read_trace_source(principal=principal, trace_ref=ref)
     assert result["recorded_context"] == expected
-    assert "attrs_string" in calls[0][0]
     # A changed identity must change the independently bound source fingerprint.
-    row["scalar_attributes"]["fi.context.version_id"] = str(uuid4())
+    row["attrs_string"]["fi.context.version_id"] = str(uuid4())
     assert (
         read_trace_source(principal=principal, trace_ref=ref)["source_fingerprint"]
         != result["source_fingerprint"]
@@ -187,8 +186,8 @@ def test_capture_does_not_resolve_conflicting_identity_by_precedence(
     principal, trace, conflict
 ):
     ref, row, *_ = trace
-    row["scalar_attributes"] = {"fi.context.id": "recorded"}
-    row["span_attributes"] = {"fi.context.id": conflict}
+    row["attrs_string"] = {"fi.context.id": "recorded"}
+    row["attributes_extra"] = json.dumps({"fi.context.id": conflict})
     with pytest.raises(SkillsHubError) as error:
         read_trace_source(principal=principal, trace_ref=ref)
     assert error.value.code == "capture_unsafe"
@@ -196,7 +195,7 @@ def test_capture_does_not_resolve_conflicting_identity_by_precedence(
 
 def test_typed_source_marker_preserves_langsmith_capture_exclusion(principal, trace):
     ref, row, *_ = trace
-    row["scalar_attributes"] = {"gen_ai.trace.source": "langsmith"}
+    row["attrs_string"] = {"gen_ai.trace.source": "langsmith"}
     with pytest.raises(SkillsHubError) as error:
         read_trace_source(principal=principal, trace_ref=ref)
     assert error.value.code == "capture_unsafe"

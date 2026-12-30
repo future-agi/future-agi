@@ -1,10 +1,9 @@
 """The eval playground's session mapping decides each trace's recordings by
 every stored row of it, as the trace id path decides its trace context.
 
-A superseded or deleted row of a trace that is not served (its spans are read
-``FINAL``) and holds a link, a mark or a call id naming no call withholds the
-recordings of the spans served from that trace; a failed evidence read hands
-nothing over.
+A row of a trace that is not served and holds a link, a mark or a call id
+naming no call withholds the recordings of the spans served from that trace; a
+failed evidence read hands nothing over.
 """
 
 from __future__ import annotations
@@ -68,10 +67,8 @@ def _served(
     stored_rows: list[tuple],
     sent: list | None = None,
 ) -> str:
-    """The served span of ``trace`` (one unlinked ClickHouse row, read
-    ``FINAL``) as the session mapping resolves it, where every stored row of
-    the trace is ``stored_rows``."""
-    from tracer.services.clickhouse.v2.eval_loader import eval_read_source
+    """The served span of ``trace`` (one unlinked span) as the session mapping
+    resolves it, where every stored row of the trace is ``stored_rows``."""
     from tracer.utils import eval as eval_utils
 
     row = ch_span(trace.id, trace.project_id, CHILD_ATTRIBUTES, "{}")
@@ -87,12 +84,12 @@ def _served(
             assert (trace_id, project_id) == (trace.id, trace.project_id)
             return [row]
 
-    monkeypatch.setattr("tracer.services.clickhouse.v2.get_reader", Reader)
+    monkeypatch.setattr("tracer.services.trajectdb.eval_loader.get_reader", Reader)
     monkeypatch.setattr(
         "tracer.services.simulation_recordings.evidence_execute",
         _evidence_execute_with_resource_probe({trace.id: stored_rows}, sent=sent),
     )
-    with eval_read_source("clickhouse"), span_recordings_withheld(organization):
+    with span_recordings_withheld(organization):
         (span,) = eval_utils._ordered_trace_spans(trace)
         return json.dumps(eval_utils._gated_span_attributes(span))
 
@@ -208,8 +205,7 @@ def test_a_trace_over_the_evidence_bound_is_served_strict(
 
 
 def test_a_failed_evidence_read_hands_nothing_over(monkeypatch, organization, sim_call):
-    from tracer.services.clickhouse.read_budget import ReadDeadlineExceeded
-    from tracer.services.clickhouse.v2.eval_loader import eval_read_source
+    from tracer.services.read_deadlines import ReadDeadlineExceeded
     from tracer.utils import eval as eval_utils
 
     trace = _trace()
@@ -228,11 +224,11 @@ def test_a_failed_evidence_read_hands_nothing_over(monkeypatch, organization, si
     def unavailable(sql, params, settings, timeout_ms):
         raise ReadDeadlineExceeded("read deadline exceeded")
 
-    monkeypatch.setattr("tracer.services.clickhouse.v2.get_reader", Reader)
+    monkeypatch.setattr("tracer.services.trajectdb.eval_loader.get_reader", Reader)
     monkeypatch.setattr(
         "tracer.services.simulation_recordings.evidence_execute", unavailable
     )
-    with eval_read_source("clickhouse"), span_recordings_withheld(organization):
+    with span_recordings_withheld(organization):
         with pytest.raises(TraceSpansUnavailable):
             eval_utils._ordered_trace_spans(trace)
 

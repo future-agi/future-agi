@@ -39,7 +39,8 @@ __all__ = [
     "MigrationEngine", "MigrationRiskClass", "MigrationTableMeasurement", "MigrationThroughput", "MigrationMeasurement",
     "BootstrapEnvelopeTableMeasurement", "BootstrapEnvelopeMeasurement",
     "VolumeTransferMeasurement", "TransitionMeasurements", "HostTableSize", "HostSizeObservation",
-    "AutomaticUpdateEstimate", "AutomaticUpdateDecision", "AUTOMATIC_VOLUMES", "pending_migration_plan_hash",
+    "AutomaticUpdateEstimate", "AutomaticUpdateDecision", "AUTOMATIC_VOLUMES", "STANDALONE_STORES", "STANDALONE_SERVICES",
+    "STANDALONE_STOP_ORDER", "STANDALONE_START_ORDER", "pending_migration_plan_hash",
 ]
 
 AutomationMode = Literal["manual", "notify", "download", "apply"]
@@ -418,7 +419,7 @@ RESTORE_PROCEDURE_ID = "standalone-inplace-cold-restore-v1"
 BACKUP_INVENTORY_VERSION = 2
 HOST_OBSERVATION_CONTRACT = "standalone-runtime-v2"
 RUNTIME_ACTIVATION_CONTRACT = "standalone-compose-direct-v1"
-PERSISTENT_DOMAINS = ("clickhouse", "object_store", "postgres_app", "shared_files", "temporal")
+PERSISTENT_DOMAINS = ("object_store", "pg_mirror", "postgres_app", "shared_files", "temporal", "trajectdb")
 RecoveryDirection = Literal["forward_pending", "restore_decided", "success_decided"]
 RestoreState = Literal["not_needed", "running", "verified", "failed", "recovery_required"]
 ForwardResult = Literal["not_started", "running", "succeeded", "failed", "interrupted"]
@@ -466,9 +467,24 @@ class MigrationEvidence:
 
 
 # A6 uses logical volume roles, never downloaded Docker names or SQL identifiers.
-AUTOMATIC_VOLUMES = ("app-data", "postgres-data", "clickhouse-data")
+# Every durable Standalone store: volume role -> (the one service that writes it, its mount target).
+# A cold snapshot covers all of them or none. PostgreSQL holds the pg-mirror's replication slot, the
+# mirror's volume its checkpoint and TrajectDB the mirrored rows: restoring one of the three without
+# the others leaves a mirror that refuses to start, or rows that no longer match PostgreSQL.
+STANDALONE_STORES = {
+    "app-data": ("app", "/data"),
+    "postgres-data": ("postgres", "/var/lib/postgresql/data"),
+    "trajectdb-data": ("trajectdb", "/data"),
+    "trajectdb-pg-mirror-data": ("trajectdb-pg-mirror", "/data"),
+}
+AUTOMATIC_VOLUMES = tuple(STANDALONE_STORES)
+STANDALONE_SERVICES = tuple(service for service, _ in STANDALONE_STORES.values())
+# Writers stop before what they write to. The mirror goes before PostgreSQL: a fast shutdown waits
+# for a connected replication client to confirm the last WAL. Starting is the other way round.
+STANDALONE_STOP_ORDER = ("app", "serving", "code-executor", "trajectdb-pg-mirror", "postgres", "trajectdb")
+STANDALONE_START_ORDER = ("postgres", "trajectdb", "trajectdb-pg-mirror", "app", "serving", "code-executor")
 MAX_MEASUREMENT_INTEGER = 9007199254740991
-MigrationEngine = Literal["postgres", "clickhouse"]
+MigrationEngine = Literal["postgres", "trajectdb"]
 MigrationRiskClass = Literal["metadata_only", "scan", "rewrite", "index_build", "data_backfill", "other"]
 
 

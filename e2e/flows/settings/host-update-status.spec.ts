@@ -151,7 +151,7 @@ test('SET-E2E-002: admin reads fresh host update reports and missing reporting s
   await testInfo.attach('host-update-seed', { contentType: 'application/json', body: JSON.stringify({
     suffix, versionA, versionB, installedVersion,
     slotId: snapshot.installation.slot_id, organizationId: actor.organizationId, statusDirectory: directory,
-    storageLane: 'Not applicable: host update reporting owns no Postgres or ClickHouse rows',
+    storageLane: 'Not applicable: host update reporting owns no Postgres or TrajectDB rows',
   }) });
 
   // Serialize only this file-owning flow; never overwrite a report from another run.

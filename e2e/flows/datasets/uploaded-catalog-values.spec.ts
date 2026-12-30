@@ -18,12 +18,12 @@ test('DATA-E2E-001: uploaded dataset values can be discovered and filtered', {
       'resize the imported rows', 'open the region value picker', 'select a region and verify its rows',
       'refresh, reselect the region and verify the same filtered result'],
     backendChecks: ['uploaded dataset, columns and cells belong to the actor scope',
-      'imported region cells reach ClickHouse with their exact dataset, column and row IDs',
+      'imported region cells reach TrajectDB with their exact dataset, column and row IDs',
       'the dataset value endpoint returns exactly the two imported region choices',
       'selecting a region yields exactly the corresponding UI and API rows'],
   }),
 }, async ({ page, actor, probe }, testInfo) => {
-  // ASYNC_JOB 60 + CDC_VISIBLE 180 + 4 × UI_READY 240 + upload/navigation 120.
+  // ASYNC_JOB 60 + MIRROR_VISIBLE 60 + 4 × UI_READY 240 + upload/navigation 120.
   test.setTimeout(600_000);
   page.setDefaultTimeout(UI_READY);
   const name = `e2e-data1-${testInfo.workerIndex}-${Date.now().toString(36)}`;
@@ -68,10 +68,10 @@ test('DATA-E2E-001: uploaded dataset values can be discovered and filtered', {
   await testInfo.attach('imported-columns-and-cells', {
     body: JSON.stringify({ columns, cells }), contentType: 'application/json',
   });
-  await expect.poll(() => probe.ch<{ row_id: string; value: string }>(
-    // ClickHouse UUID ordering differs from PostgreSQL; compare the same lexical ID order.
-    'SELECT row_id, value FROM model_hub_cell FINAL WHERE dataset_id = {d:UUID} AND column_id = {c:UUID} AND NOT deleted AND _peerdb_is_deleted = 0 ORDER BY toString(row_id)',
-    { d: datasetId, c: columnId }), POLL.CDC_VISIBLE).toEqual(cells);
+  await expect.poll(() => probe.tdb<{ row_id: string; value: string }>(
+    // IDs are text here and uuid in PostgreSQL; compare the same lexical ID order.
+    'SELECT row_id, value FROM pg_model_hub_cell FINAL WHERE dataset_id = {d:String} AND column_id = {c:String} AND NOT deleted ORDER BY row_id',
+    { d: datasetId, c: columnId }), POLL.MIRROR_VISIBLE).toEqual(cells);
 
   const valueParams = { property_id: `dataset_column:${columnId}`, metric_name: columnId,
     metric_type: 'custom_column', dataset_id: datasetId, source: 'dataset_column', page_size: 50 };

@@ -8,7 +8,7 @@ from types import SimpleNamespace
 import pytest
 from rest_framework.test import APIRequestFactory, force_authenticate
 
-from tracer.services.clickhouse.attribute_reads import (
+from tracer.services.trajectdb.attribute_reads import (
     AttributeKeyRead,
     AttributeKeyRow,
     AttributeReadMetadata,

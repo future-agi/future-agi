@@ -13,6 +13,7 @@ from rest_framework import status
 
 from accounts.models import Organization, User
 from accounts.models.workspace import Workspace
+from agentic_eval.core.database.tdb_vector import TrajectDBVectorDB
 from agentic_eval.core.embeddings.embedding_manager import EmbeddingManager
 from model_hub.models.choices import (
     CellStatus,
@@ -1607,7 +1608,7 @@ class TestFeedbackVectorLifecycle:
         metadatas = mock_embed.parallel_process_metadata.call_args.kwargs["metadatas"]
         assert metadatas["feedback_id"] == str(feedback_per_edt.id)
 
-    @patch("agentic_eval.core.database.ch_vector.ClickHouseVectorDB")
+    @patch("agentic_eval.core.database.tdb_vector.TrajectDBVectorDB")
     def test_delete_tombstones_feedback_vectors(
         self,
         mock_db_cls,
@@ -1634,7 +1635,7 @@ class TestFeedbackVectorLifecycle:
         feedback_per_edt.refresh_from_db()
         assert feedback_per_edt.deleted is True
 
-    @patch("agentic_eval.core.database.ch_vector.ClickHouseVectorDB")
+    @patch("agentic_eval.core.database.tdb_vector.TrajectDBVectorDB")
     def test_delete_without_eval_template_tombstones_unscoped(
         self, mock_db_cls, db, feedback_per_edt, django_capture_on_commit_callbacks
     ):
@@ -1649,8 +1650,8 @@ class TestFeedbackVectorLifecycle:
             {"feedback_id": str(feedback_per_edt.id)},
         )
 
-    @patch("agentic_eval.core.database.ch_vector.ClickHouseVectorDB")
-    def test_delete_swallows_clickhouse_failure(
+    @patch("agentic_eval.core.database.tdb_vector.TrajectDBVectorDB")
+    def test_delete_swallows_a_vector_store_failure(
         self, mock_db_cls, db, feedback_per_edt, django_capture_on_commit_callbacks
     ):
         mock_client = MagicMock()
@@ -1663,7 +1664,7 @@ class TestFeedbackVectorLifecycle:
         feedback_per_edt.refresh_from_db()
         assert feedback_per_edt.deleted is True
 
-    @patch("agentic_eval.core.database.ch_vector.ClickHouseVectorDB")
+    @patch("agentic_eval.core.database.tdb_vector.TrajectDBVectorDB")
     def test_queryset_delete_tombstones_via_post_delete(
         self,
         mock_db_cls,
@@ -1694,7 +1695,7 @@ class TestFeedbackUniqueKeySelection:
 
     def _manager(self):
         with patch(
-            "agentic_eval.core.database.ch_vector.ClickHouseVectorDB.__init__",
+            "agentic_eval.core.database.tdb_vector.TrajectDBVectorDB.__init__",
             lambda self, *a, **k: None,
         ):
             mgr = EmbeddingManager()
@@ -1749,10 +1750,8 @@ class TestFeedbackUniqueKeySelection:
         upserts under (feedback_id, feedback_input), so a later input only
         supersedes its own field's prior vector.
         """
-        from agentic_eval.core.database.ch_vector import ClickHouseVectorDB
-
-        with patch.object(ClickHouseVectorDB, "__init__", return_value=None):
-            mgr = EmbeddingManager()
+        mgr = self._manager()
+        del mgr.insert_embedding
         mgr.db_client = MagicMock()
 
         with patch(
@@ -1790,66 +1789,12 @@ class TestFeedbackUniqueKeySelection:
 
 
 class TestMarkDeletedByMetadata:
-    """ch_vector tombstone helper emits a scoped ALTER … UPDATE deleted = 1."""
-
-    def test_scoped_tombstone_sql(self):
-        from agentic_eval.core.database.ch_vector import ClickHouseVectorDB
-
-        with patch.object(ClickHouseVectorDB, "__init__", return_value=None):
-            db = ClickHouseVectorDB()
-        db.client = MagicMock()
-
-        db.mark_deleted_by_metadata(
-            "feedbacks", {"feedback_id": "fb-9"}, eval_id="eval-7"
-        )
-
-        sql = db.client.execute.call_args.args[0]
-        assert sql.startswith("ALTER TABLE feedbacks UPDATE deleted = 1")
-        assert "deleted = 0" in sql
-        assert "eval_id = 'eval-7'" in sql
-        assert "has(metadata.key, 'feedback_id')" in sql
-        assert "'fb-9'" in sql
-        assert db.client.execute.call_args.kwargs["settings"] == {"mutations_sync": 2}
-
-    def test_unscoped_tombstone_sql(self):
-        from agentic_eval.core.database.ch_vector import ClickHouseVectorDB
-
-        with patch.object(ClickHouseVectorDB, "__init__", return_value=None):
-            db = ClickHouseVectorDB()
-        db.client = MagicMock()
-
-        db.mark_deleted_by_metadata("feedbacks", {"feedback_id": "fb-9"})
-
-        sql = db.client.execute.call_args.args[0]
-        assert "eval_id" not in sql
-        assert "has(metadata.key, 'feedback_id')" in sql
-
-    def test_tombstone_sql_can_exclude_replacement_revision(self):
-        from agentic_eval.core.database.ch_vector import ClickHouseVectorDB
-
-        with patch.object(ClickHouseVectorDB, "__init__", return_value=None):
-            db = ClickHouseVectorDB()
-        db.client = MagicMock()
-
-        db.mark_deleted_by_metadata(
-            "feedbacks",
-            {"feedback_id": "fb-9"},
-            exclude_filters={"feedback_revision": "revision-1"},
-        )
-
-        sql = db.client.execute.call_args.args[0]
-        assert "feedback_id" in sql
-        assert "NOT (has(metadata.key, 'feedback_revision')" in sql
-        assert "'revision-1'" in sql
+    """What it deletes is tested on a server (test_feedback_vector_lifecycle)."""
 
     def test_empty_filters_cannot_tombstone_the_entire_table(self):
-        from agentic_eval.core.database.ch_vector import ClickHouseVectorDB
-
-        with patch.object(ClickHouseVectorDB, "__init__", return_value=None):
-            client = ClickHouseVectorDB()
-        client.client = MagicMock()
+        store = TrajectDBVectorDB(session=MagicMock(), config={"url": "http://x"})
 
         with pytest.raises(ValueError, match="metadata filter"):
-            client.mark_deleted_by_metadata("feedbacks", {})
+            store.mark_deleted_by_metadata("feedbacks", {})
 
-        client.client.execute.assert_not_called()
+        store.session.post.assert_not_called()

@@ -22,16 +22,17 @@ Counter contract (all byte counters are bytes):
   once. Unrelated filesystem activity cannot offset owned growth. Symlinks,
   special files, filesystem-device crossings, omitted roots, or unreadable roots refuse.
 * Live stores remove entries while a sample walks them (Postgres spill files,
-  recycled WAL segments, ClickHouse temporary parts, rotated logs). An entry that
+  recycled WAL segments, merged TrajectDB parts, rotated logs). An entry that
   vanishes before it is observed contributes nothing to that sample; one that
   vanishes after it was observed keeps its observed allocation. A renamed entry
   can therefore be missed, or seen under both names, in one sample. Every entry
   that is observed still passes the device, symlink, type and identity checks.
 * wal_bytes: allocated st_blocks * 512 for regular files directly in the exact
   Postgres volume's pg_wal directory; no WAL contents are read.
-* temp_bytes: allocated st_blocks * 512 for Postgres base/<db>/pgsql_tmp and
-  ClickHouse volume tmp files; no file contents are read.
-* memory_bytes: sum of current memory usage for the three exact target container
+* temp_bytes: allocated st_blocks * 512 for Postgres base/<db>/pgsql_tmp; no file
+  contents are read. TrajectDB spills to /tmp in its own container layer, which
+  disk_bytes already counts, so its volume has no temporary directory to add.
+* memory_bytes: sum of current memory usage for the four exact target container
   cgroups (memory.current on cgroup v2 or memory.usage_in_bytes on v1). This is
   cgroup-charged memory, not RSS. A container confirmed by Docker as `created`
   with PID 0 contributes zero because it has no task; missing cgroup reads for a
@@ -74,14 +75,16 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from deploy.update.contracts import pending_migration_plan_hash
+from deploy.update.contracts import STANDALONE_STORES, pending_migration_plan_hash
 from deploy.update.docker_host import bounded_installation
 from deploy.update.manifest import canonical_json, parse_image_ref
 
 MEASUREMENT_BASIS = "normal-bootstrap-envelope-v1"
-SERVICES = ("app", "postgres", "clickhouse")
-VOLUME_ROLES = ("app-data", "postgres-data", "clickhouse-data")
-ROLE_SERVICE = {"app-data": "app", "postgres-data": "postgres", "clickhouse-data": "clickhouse"}
+VOLUME_ROLES = tuple(STANDALONE_STORES)
+ROLE_SERVICE = {role: service for role, (service, _) in STANDALONE_STORES.items()}
+SERVICE_STORE = {service: (role, mount) for role, (service, mount) in STANDALONE_STORES.items()}
+SERVICES = tuple(SERVICE_STORE)
+ENGINES = ("postgres", "trajectdb")
 MAX_SAMPLE_GAP_SECONDS = 2.0
 DEFAULT_SAMPLE_INTERVAL_SECONDS = 0.5
 MAX_ENVELOPE_SECONDS = 7200.0
@@ -237,7 +240,7 @@ def validate_plan_and_tables(pending_plan: Any, tables: Any, migration_tables: A
     seen_tables: set[tuple[str, str]] = set()
     for item in tables:
         _need(type(item) is dict and set(item) == {"engine", "table", "reference_rows", "reference_bytes"}
-              and item["engine"] in ("postgres", "clickhouse") and type(item["table"]) is str
+              and item["engine"] in ENGINES and type(item["table"]) is str
               and TABLE_NAME.fullmatch(item["table"]) is not None
               and _is_int(item["reference_rows"]) and item["reference_rows"] >= 100000
               and _is_int(item["reference_bytes"]) and item["reference_bytes"] > 0,
@@ -261,7 +264,7 @@ def validate_plan_and_tables(pending_plan: Any, tables: Any, migration_tables: A
         scoped_seen: set[tuple[str, str]] = set()
         for table in scope["tables"]:
             _need(type(table) is dict and set(table) == {"engine", "table"}
-                  and table["engine"] in ("postgres", "clickhouse")
+                  and table["engine"] in ENGINES
                   and type(table["table"]) is str and TABLE_NAME.fullmatch(table["table"]) is not None,
                   "resource_input_invalid")
             key = (table["engine"], table["table"])
@@ -344,9 +347,9 @@ def counter_sources() -> dict:
     """Stable, non-sensitive provenance labels retained with private raw samples."""
     return {
         "monotonic": {"unit": "seconds", "source": "time.monotonic at the end of each synchronous read"},
-        "disk_bytes": {"unit": "bytes", "source": "sum of allocated st_blocks times 512 under the three exact enrolled volume roots, the exact overlay2 upper directories for the three target containers, and their exact local log files including numeric rotations; hardlinks are counted once; link and special-file inodes are counted without opening or following them; unrelated filesystem activity is excluded; filesystem-device crossings and unreadable roots refuse"},
+        "disk_bytes": {"unit": "bytes", "source": "sum of allocated st_blocks times 512 under the four exact enrolled volume roots, the exact overlay2 upper directories for the four target containers, and their exact local log files including numeric rotations; hardlinks are counted once; link and special-file inodes are counted without opening or following them; unrelated filesystem activity is excluded; filesystem-device crossings and unreadable roots refuse"},
         "wal_bytes": {"unit": "bytes", "source": "sum of st_blocks times 512 for regular files directly in the exact Postgres volume pg_wal directory; file contents are never read"},
-        "temp_bytes": {"unit": "bytes", "source": "sum of st_blocks times 512 for Postgres base/pgsql_tmp spill files and shared file sets, base/<database-oid>/pgsql_tmp files, and ClickHouse volume tmp files; file contents are never read"},
+        "temp_bytes": {"unit": "bytes", "source": "sum of st_blocks times 512 for Postgres base/pgsql_tmp spill files and shared file sets, and base/<database-oid>/pgsql_tmp files; file contents are never read"},
         "memory_bytes": {"unit": "bytes", "source": "sum of exact target-container cgroup memory.current (v2) or memory.usage_in_bytes (v1), not RSS; Docker-confirmed created containers with PID 0 have no task and contribute zero; failed reads for running containers refuse"},
         "sampling": {"maximum_gap_seconds": MAX_SAMPLE_GAP_SECONDS,
                      "spikes_between_samples_measured": False},
@@ -469,8 +472,8 @@ class NormalBootstrapEnvelopeSampler:
                 self.expected_created[service] = identity["Created"]
             self.app_image_id = self.expected_image_ids["app"]
             _need(type(binding.get("images")) is dict
-                  and self.expected_image_ids["postgres"] == binding["images"].get("postgres")
-                  and self.expected_image_ids["clickhouse"] == binding["images"].get("clickhouse"),
+                  and all(self.expected_image_ids[service] == binding["images"].get(service)
+                          for service in SERVICES if service != "app"),
                   "resource_identity_ambiguous")
             self._check_binding_volumes()
             self._initial_identity = self._verify_identity(check_ready=False, check_daemon=True, require_created=True)
@@ -629,16 +632,14 @@ class NormalBootstrapEnvelopeSampler:
                 # Remote/journald drivers may buffer on an unobserved host
                 # filesystem. Only explicitly disabled logging has a known zero.
                 _need(log_driver == 'none' and not log_path, "resource_identity_ambiguous")
-            expected_role = {"app": "app-data", "postgres": "postgres-data", "clickhouse": "clickhouse-data"}[service]
+            expected_role, expected_mount = SERVICE_STORE[service]
             expected_volume = resolved_volumes[expected_role]
             mounts = row.get("Mounts")
             _need(type(mounts) is list, "resource_identity_ambiguous")
             named = [mount for mount in mounts if mount.get("Type") == "volume"]
             _need(len(named) == 1 and named[0].get("Name") == expected_volume["Name"]
                   and named[0].get("Source") == expected_volume["Mountpoint"]
-                  and named[0].get("Destination") == {
-                      "app": "/data", "postgres": "/var/lib/postgresql/data",
-                      "clickhouse": "/var/lib/clickhouse"}[service]
+                  and named[0].get("Destination") == expected_mount
                   and named[0].get("RW") is True,
                   "resource_identity_ambiguous")
             status, pid = state.get("Status"), state.get("Pid")
@@ -1093,8 +1094,8 @@ def _owned_allocated_tree(directory_fd: int, counter: list[int],
                 finally:
                     os.close(child)
             else:
-                # ClickHouse creates in-volume symlinks, and live container
-                # upper layers contain Unix sockets/FIFOs. Count their allocated
+                # The app volume can hold links, and live container upper
+                # layers contain Unix sockets/FIFOs. Count their allocated
                 # inodes without opening them or following any link target.
                 total += _allocated_inode(before, seen)
             _observed_entry_unchanged(directory_fd, entry.name, before)
@@ -1200,14 +1201,6 @@ def _postgres_resource_bytes(root_fd: int, counter: list[int]) -> tuple[int, int
     finally:
         os.close(wal_fd)
         os.close(base_fd)
-
-
-def _open_optional_dir(parent_fd: int, name: str) -> Optional[int]:
-    try:
-        return os.open(name, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
-                       | getattr(os, "O_NOFOLLOW", 0), dir_fd=parent_fd)
-    except FileNotFoundError:
-        return None
 
 
 def _memory_for_container(row: Mapping[str, Any]) -> int:
@@ -1349,21 +1342,12 @@ def _native_reader(request: Any) -> dict:
             if container["log_path"]:
                 disk += _owned_log_bytes(container["log_path"], counter=counter, seen=seen_inodes)
         _need(0 <= disk <= MAX_COUNTER, "resource_reader_failed")
-        postgres_fd = volume_fds["postgres-data"]
-        clickhouse_fd = volume_fds["clickhouse-data"]
-        wal_bytes, postgres_temp = _postgres_resource_bytes(postgres_fd, counter)
-        clickhouse_tmp_fd = _open_optional_dir(clickhouse_fd, "tmp")
-        try:
-            clickhouse_temp = (0 if clickhouse_tmp_fd is None else
-                               _allocated_files(clickhouse_tmp_fd, recurse=True, counter=counter))
-        finally:
-            if clickhouse_tmp_fd is not None:
-                os.close(clickhouse_tmp_fd)
+        wal_bytes, temp_bytes = _postgres_resource_bytes(volume_fds["postgres-data"], counter)
         memory = sum(_memory_for_container(container_map[service]) for service in SERVICES)
-        _need(0 <= wal_bytes <= MAX_COUNTER and 0 <= postgres_temp + clickhouse_temp <= MAX_COUNTER
+        _need(0 <= wal_bytes <= MAX_COUNTER and 0 <= temp_bytes <= MAX_COUNTER
               and 0 <= memory <= MAX_COUNTER, "resource_reader_failed")
         return {"disk_bytes": disk, "wal_bytes": wal_bytes,
-                "temp_bytes": postgres_temp + clickhouse_temp, "memory_bytes": memory}
+                "temp_bytes": temp_bytes, "memory_bytes": memory}
     finally:
         for fd in upper_fds.values():
             os.close(fd)

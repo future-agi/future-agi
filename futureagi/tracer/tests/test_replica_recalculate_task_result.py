@@ -263,7 +263,7 @@ def test_recompute_that_raises_keeps_the_task_result(
 ):
     """An infrastructure error from the run (it propagates out of run_entry)
     puts the previous result back too."""
-    from tracer.services.clickhouse.v2.eval_loader import EvalTelemetryReadError
+    from tracer.services.trajectdb.eval_loader import EvalTelemetryReadError
 
     def _ch_down(*_args, **_kwargs):
         raise EvalTelemetryReadError("clickhouse unavailable")

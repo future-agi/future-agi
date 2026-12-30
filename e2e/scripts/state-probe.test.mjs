@@ -25,72 +25,65 @@ registerHooks({
     };
   },
 });
-const { StateProbe } = await import("../lib/state-probe.ts");
+const { StateProbe, spanAttributes, typedAttribute, mirroredTime } =
+  await import("../lib/state-probe.ts");
 
-const source = "http://localhost:28125";
-const catalog = "http://localhost:28123";
-const database = "attached_catalog";
-for (const [name, options, expectedHost, expectedDatabase] of [
-  [
-    "defaults to source host and property_catalog",
-    {},
-    source,
-    "property_catalog",
-  ],
-  [
-    "routes catalog separately without changing source",
-    { catalogChUrl: catalog, catalogChDatabase: database },
-    catalog,
-    database,
-  ],
-]) {
-  test(`probe ${name}`, async (t) => {
-    // Pool connects lazily; this test never opens a database connection.
-    const probe = new StateProbe({
-      api: {},
-      chUrl: source,
-      chDatabase: "source_db",
-      chPassword: "attached-password",
-      pgUrl: "postgresql://unused:unused@localhost:1/unused",
-      ...options,
-    });
-    t.after(() => probe.dispose());
-    const calls = [];
-    t.mock.method(globalThis, "fetch", async (url, init) => {
-      calls.push({ url: new URL(url), init });
-      return new Response('{"value_json":"7"}\n');
-    });
-    const sql =
-      "SELECT value_json FROM observed_attribute_values WHERE project_id={p:String}";
-    assert.deepEqual(
-      await probe.catalogCh(sql, { p: "project & unicode 日本" }),
-      [{ value_json: "7" }],
-    );
-    await probe.ch("SELECT id FROM spans");
-    assert.equal(calls[0].url.origin, expectedHost);
-    assert.equal(calls[0].url.searchParams.get("database"), expectedDatabase);
-    assert.equal(
-      calls[0].url.searchParams.get("default_format"),
-      "JSONEachRow",
-    );
-    assert.equal(
-      calls[0].url.searchParams.get("param_p"),
-      "project & unicode 日本",
-    );
-    assert.deepEqual(calls[0].init, {
-      method: "POST",
-      body: sql,
-      headers: {
-        "X-ClickHouse-User": "default",
-        "X-ClickHouse-Key": "attached-password",
-        connection: "close",
-      },
-    });
-    assert.deepEqual(calls[1].init.headers, calls[0].init.headers);
-    assert.equal(calls[1].url.origin, source);
-    assert.equal(calls[1].url.searchParams.get("database"), "source_db");
+const source = "http://localhost:24320";
+// Pool connects lazily; these tests never open a database connection.
+const newProbe = (t) => {
+  const probe = new StateProbe({
+    api: {},
+    tdbUrl: source,
+    tdbDatabase: "source_db",
+    tdbApiKey: "attached-key",
+    pgUrl: "postgresql://unused:unused@localhost:1/unused",
   });
-}
+  t.after(() => probe.dispose());
+  return probe;
+};
+
+test("probe binds parameters and sends the key as a bearer token", async (t) => {
+  const probe = newProbe(t);
+  const calls = [];
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    calls.push({ url: new URL(url), init });
+    return new Response('{"value_json":"7"}\n{"value_json":"8"}\n');
+  });
+  const sql =
+    "SELECT value_json FROM fi_observed_attribute_values WHERE project_id={p:String} LIMIT {n:UInt8}";
+  assert.deepEqual(await probe.tdb(sql, { p: "project & unicode 日本", n: 2 }), [
+    { value_json: "7" },
+    { value_json: "8" },
+  ]);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].url.origin, source);
+  assert.deepEqual(Object.fromEntries(calls[0].url.searchParams), {
+    database: "source_db",
+    default_format: "JSONEachRow",
+    param_p: "project & unicode 日本",
+    param_n: "2",
+  });
+  assert.deepEqual(calls[0].init, {
+    method: "POST",
+    body: sql,
+    headers: { Authorization: "Bearer attached-key", connection: "close" },
+  });
+});
+
+test("probe reads an empty answer as no rows and reports a refusal", async (t) => {
+  const probe = newProbe(t);
+  t.mock.method(globalThis, "fetch", async () => new Response("\n"));
+  assert.deepEqual(await probe.tdb("SELECT id FROM spans"), []);
+  t.mock.method(
+    globalThis,
+    "fetch",
+    async () => new Response("Code: 60. DB::Exception: Not found", { status: 404 }),
+  );
+  await assert.rejects(
+    probe.tdb("SELECT id FROM nosuch"),
+    /^Error: TrajectDB 404: Code: 60\. DB::Exception: Not found$/,
+  );
+});
 
 // fetch's own shape for a failed request: TypeError("fetch failed", { cause }).
 const fetchFailed = (code) =>
@@ -109,14 +102,7 @@ for (const [name, failures, outcome] of [
   ["does not retry a refused connection", ["ECONNREFUSED"], "ECONNREFUSED"],
 ]) {
   test(`probe ${name}`, async (t) => {
-    const probe = new StateProbe({
-      api: {},
-      chUrl: source,
-      chDatabase: "source_db",
-      chPassword: "attached-password",
-      pgUrl: "postgresql://unused:unused@localhost:1/unused",
-    });
-    t.after(() => probe.dispose());
+    const probe = newProbe(t);
     const queued = [...failures];
     const calls = [];
     t.mock.method(globalThis, "fetch", async (url, init) => {
@@ -125,7 +111,7 @@ for (const [name, failures, outcome] of [
       if (code) throw fetchFailed(code);
       return new Response('{"id":"1"}\n');
     });
-    const read = probe.ch("SELECT id FROM spans");
+    const read = probe.tdb("SELECT id FROM spans");
     if (typeof outcome === "number") {
       assert.deepEqual(await read, [{ id: "1" }]);
       assert.equal(calls.length, outcome);
@@ -137,73 +123,107 @@ for (const [name, failures, outcome] of [
   });
 }
 
+test("span attributes are split by type, without the span's own columns", () => {
+  const attributes = {
+    city: "Pune",
+    n: 7,
+    score: 4.5,
+    paid: false,
+    empty: "",
+    missing: null,
+    // TrajectDB repeats these stored columns among the attributes.
+    project_id: "p",
+    observation_type: "llm",
+    _version: 5,
+    is_deleted: false,
+    attributes_extra: "{}",
+  };
+  assert.deepEqual(spanAttributes(attributes), {
+    attrs_string: { city: "Pune", empty: "" },
+    attrs_number: { n: 7, score: 4.5 },
+    attrs_bool: { paid: false },
+  });
+  assert.deepEqual(spanAttributes(null), {
+    attrs_string: {},
+    attrs_number: {},
+    attrs_bool: {},
+  });
+  const none = { string: "", has_string: 0, number: 0, has_number: 0, bool: 0, has_bool: 0 };
+  assert.deepEqual(typedAttribute(attributes, "n"), { ...none, number: 7, has_number: 1 });
+  assert.deepEqual(typedAttribute(attributes, "paid"), { ...none, has_bool: 1 });
+  assert.deepEqual(typedAttribute(attributes, "empty"), { ...none, has_string: 1 });
+  assert.deepEqual(typedAttribute(attributes, "nosuch"), none);
+});
+
+test("a mirrored Postgres time is read with microseconds, in UTC only", () => {
+  for (const [text, iso] of [
+    ["2026-12-30 05:52:00.66+00", "2026-12-30T05:52:00.660000Z"],
+    ["2026-12-30 05:52:00.123456+00", "2026-12-30T05:52:00.123456Z"],
+    ["2026-12-30 05:52:00+00:00", "2026-12-30T05:52:00.000000Z"],
+    [null, null],
+  ])
+    assert.equal(mirroredTime(text), iso);
+  for (const text of ["2026-12-30 05:52:00+05:30", "2026-12-30 05:52:00", ""])
+    assert.throws(() => mirroredTime(text), /Not a mirrored UTC timestamp/);
+});
+
 const keys = [
-  "E2E_CH_URL",
-  "E2E_CH_DB",
-  "E2E_CATALOG_CH_URL",
-  "E2E_CATALOG_CH_DB",
-  "E2E_CH_PASSWORD",
+  "E2E_TRAJECTDB_URL",
+  "E2E_TRAJECTDB_DB",
+  "E2E_TRAJECTDB_API_KEY",
+  "TRAJECTDB_API_KEY",
 ];
-for (const [index, [name, overrides, host, db]] of [
-  ["managed defaults", {}, "http://localhost:28123", "property_catalog"],
+for (const [index, [name, overrides, url, db, key]] of [
+  ["managed defaults", {}, "http://localhost:24318", "default", ""],
   [
-    "inherits only the source host",
-    { E2E_CH_URL: source, E2E_CH_DB: "source_db" },
-    source,
-    "property_catalog",
+    "takes the key bin/e2e exports for the stack",
+    { TRAJECTDB_API_KEY: "stack-key" },
+    "http://localhost:24318",
+    "default",
+    "stack-key",
   ],
   [
-    "explicit catalog overrides",
+    "takes an attached TrajectDB and its key",
     {
-      E2E_CH_URL: source,
-      E2E_CH_DB: "source_db",
-      E2E_CATALOG_CH_URL: catalog,
-      E2E_CATALOG_CH_DB: database,
+      E2E_TRAJECTDB_URL: source,
+      E2E_TRAJECTDB_DB: "source_db",
+      E2E_TRAJECTDB_API_KEY: "attached-key",
+      TRAJECTDB_API_KEY: "stack-key",
     },
-    catalog,
-    database,
+    source,
+    "source_db",
+    "attached-key",
   ],
 ].entries()) {
   test(`env ${name}`, async (t) => {
     const before = Object.fromEntries(
-      keys.map((key) => [key, process.env[key]]),
+      keys.map((name) => [name, process.env[name]]),
     );
     t.after(() => {
-      for (const key of keys) {
-        if (before[key] === undefined) delete process.env[key];
-        else process.env[key] = before[key];
+      for (const name of keys) {
+        if (before[name] === undefined) delete process.env[name];
+        else process.env[name] = before[name];
       }
     });
-    for (const key of keys) delete process.env[key];
+    for (const name of keys) delete process.env[name];
     Object.assign(process.env, overrides);
     const { E2E } = await import(`../lib/env.ts?case=${index}`);
-    assert.equal(E2E.catalogChUrl, host);
-    assert.equal(E2E.catalogChDatabase, db);
-    assert.equal(E2E.chUrl, overrides.E2E_CH_URL ?? "http://localhost:28123");
-    assert.equal(E2E.chDatabase, overrides.E2E_CH_DB ?? "default");
-    assert.equal(E2E.chPassword, "e2e-clickhouse-password");
+    assert.equal(E2E.tdbUrl, url);
+    assert.equal(E2E.tdbDatabase, db);
+    assert.equal(E2E.tdbApiKey, key);
+    // The collector's OTLP/HTTP port, beside TrajectDB's on the host.
+    assert.equal(E2E.collectorUrl, process.env.E2E_COLLECTOR_URL ?? "http://localhost:24328");
   });
 }
 
-test("env takes the ClickHouse password of an attached stack", async (t) => {
-  const before = process.env.E2E_CH_PASSWORD;
-  t.after(() => {
-    if (before === undefined) delete process.env.E2E_CH_PASSWORD;
-    else process.env.E2E_CH_PASSWORD = before;
-  });
-  process.env.E2E_CH_PASSWORD = "";
-  const { E2E } = await import("../lib/env.ts?case=password");
-  assert.equal(E2E.chPassword, "");
-});
-
-// Both managed stacks run ClickHouse with the password the probe sends.
-for (const file of ["e2e.env", "standalone-e2e.env"]) {
-  test(`${file} gives ClickHouse the probe's password`, () => {
+// bin/e2e makes a key per stack. A key written here would be a published one.
+for (const file of ["e2e.env", "standalone-e2e.env", "error-feed-e2e.env"]) {
+  test(`${file} holds no TrajectDB key`, () => {
     const lines = readFileSync(new URL(`../stack/${file}`, import.meta.url), "utf8")
       .split("\n");
     assert.deepEqual(
-      lines.filter((line) => line.startsWith("CH_PASSWORD=")),
-      ["CH_PASSWORD=e2e-clickhouse-password"],
+      lines.filter((line) => /^[A-Z_]*TRAJECTDB_(?:[A-Z]+_)?(?:API_KEY|SECRET)=./.test(line)),
+      [],
     );
   });
 }

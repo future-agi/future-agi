@@ -99,7 +99,7 @@ DISCOVER_RETRY = RetryPolicy(
     backoff_coefficient=2.0,
 )
 # One page of unit ids counts the scope in its window and reads up to
-# PAGE_LIMIT ids from ClickHouse. On a big project, or a busy one, that takes
+# PAGE_LIMIT ids from TrajectDB. On a big project, or a busy one, that takes
 # minutes: a five-minute bound cancelled every attempt and the start failed.
 # The bound is sized for the biggest project instead, and the heartbeat (the
 # activity beats while it reads) notices a lost worker within two minutes.

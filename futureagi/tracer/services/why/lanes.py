@@ -11,7 +11,7 @@ from bisect import bisect_left, bisect_right
 from datetime import UTC, timedelta
 from itertools import accumulate, pairwise
 
-from tracer.services.clickhouse.read_budget import ReadDeadlineExceeded
+from tracer.services.read_deadlines import ReadDeadlineExceeded
 
 LANES = ("prompt", "model", "agent", "tool", "kb", "gateway", "eval", "traffic")
 CONNECTED = "connected"

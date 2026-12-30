@@ -8,7 +8,6 @@ from simulate.services.harness_worker_steps import served_record
 from simulate.tests.test_harness_versioning_backfill import (  # noqa: F401 - fixture
     storage as storage,
 )
-from tracer.services.clickhouse.v2.trajectory_hydration import CONTENT_UNAVAILABLE_TEXT
 
 NOW = datetime(2026, 11, 1, 11, tzinfo=UTC)
 WORKERS = {
@@ -777,24 +776,6 @@ def test_two_trials_go_the_same_way_at_a_tool_only_with_the_same_input_and_end(
 
 
 # A call whose span input only its stored preview could be read of: the record keeps a fixed marker in its place.
-UNREAD = {"input": CONTENT_UNAVAILABLE_TEXT, "content_unavailable": ["input"]}
-
-
-@pytest.mark.parametrize(
-    "other",
-    [UNREAD, {"input": {"amount": 50}}, {"input": CONTENT_UNAVAILABLE_TEXT}],
-    ids=["both_unread", "one_unread", "unread_against_the_marker_text"],
-)
-def test_a_tool_input_that_could_not_be_read_is_never_compared(other):
-    trials = [_trial(1, _refund(**UNREAD)), _trial(2, _refund(**other))]
-
-    routes = trial_routes("s", trials, tool_calls=True, compare=(1, 2))
-
-    # Neither the same input nor a different one: the row can't be told, and the marker is never digested.
-    rows = routes["comparison"]["rows"]
-    assert rows[1] == {"column": 1, "same": None, "differs": None}
-    assert routes["trials"][0]["cells"][1]["inputs"] == [None]
-    assert routes["same_route"] is True
 
 
 def test_an_input_read_in_full_is_compared_when_only_the_output_could_not_be_read():

@@ -1,96 +1,92 @@
-"""Execute provider-normalized voice expressions against real ClickHouse JSON.
+"""The voice list's filter values, read from stored call spans.
 
-The unit tests assert query structure. These cases cover ClickHouse's runtime
-typing behavior, especially provider prices serialized as JSON strings.
+The list shows a call's status, type and cost as Python derives them from the
+provider's log; its filters derive them in SQL. These cases store a call and
+check that TrajectDB answers what the list shows, especially for provider prices
+sent as JSON strings.
 """
 
 import json
+import uuid
+from datetime import UTC, datetime
 
 import pytest
 
-from tracer.services.clickhouse.query_builders.voice_filter_expressions import (
-    VOICE_CALL_STATUS_FILTER_EXPRESSION,
-    VOICE_CALL_TYPE_FILTER_EXPRESSION,
-    VOICE_COST_CENTS_FILTER_EXPRESSION,
-    voice_provider_expression,
-)
 from tracer.services.observability_providers import ObservabilityService
+from tracer.services.trajectdb.client import get_trajectdb_client
+from tracer.services.trajectdb.query_builders.trace_view_helpers import (
+    VOICE_NUMBER_METRICS,
+    VOICE_TEXT_METRICS,
+)
+from tracer.tests._tdb_seed import seed_span
 
 pytestmark = [pytest.mark.integration, pytest.mark.slow]
 
+START = datetime(2026, 6, 1, 12, 0, tzinfo=UTC)
+ENCODINGS = ("object", "encoded")
 
-def _sql_string(value: str) -> str:
-    return "'" + value.replace("\\", "\\\\").replace("'", "\\'") + "'"
 
-
-def _evaluate_expression(
-    ch_client,
-    expression: str,
+def _stored_value(
+    metric: str,
     *,
     raw_log: dict,
     provider: str,
     gen_ai_system: str = "",
     encoding: str = "object",
 ):
-    encoded_log = json.dumps(raw_log, separators=(",", ":"))
-    if encoding == "object":
-        attributes_raw = json.dumps({"raw_log": raw_log}, separators=(",", ":"))
-        map_raw_log = ""
-    elif encoding == "encoded":
-        attributes_raw = json.dumps({"raw_log": encoded_log}, separators=(",", ":"))
-        map_raw_log = ""
-    elif encoding == "map":
-        attributes_raw = "{}"
-        map_raw_log = encoded_log
-    else:  # pragma: no cover - test helper contract
-        raise AssertionError(f"unsupported encoding: {encoding}")
-
-    query = f"""
-        SELECT {expression}
-        FROM
-        (
-            SELECT
-                {_sql_string(attributes_raw)} AS span_attributes_raw,
-                map(
-                    'raw_log', {_sql_string(map_raw_log)},
-                    'gen_ai.system', {_sql_string(gen_ai_system)}
-                ) AS span_attr_str,
-                CAST(map(), 'Map(String, Float64)') AS span_attr_num,
-                {_sql_string(provider)} AS provider
+    """What ``metric`` reads as on a stored call with this provider log."""
+    project_id, span_id = str(uuid.uuid4()), uuid.uuid4().hex[:16]
+    attributes = {"raw_log": raw_log if encoding == "object" else json.dumps(raw_log)}
+    if gen_ai_system:
+        attributes["gen_ai.system"] = gen_ai_system
+    seed_span(
+        {
+            "id": span_id,
+            "trace_id": str(uuid.uuid4()),
+            "project_id": project_id,
+            "name": "call",
+            "observation_type": "conversation",
+            "provider": provider,
+            "start_time": START,
+            "end_time": START,
+            "span_attributes": attributes,
+        }
+    )
+    expression = VOICE_TEXT_METRICS.get(metric) or VOICE_NUMBER_METRICS[metric]
+    ((value,),) = (
+        get_trajectdb_client()
+        .query(
+            f"SELECT {expression} FROM spans "  # noqa: S608 - the product's own SQL
+            "WHERE project_id = {project_id:String} AND span_id = {span_id:String}",
+            {"project_id": project_id, "span_id": span_id},
         )
-    """
-    return ch_client.command(query)
+        .rows
+    )
+    return value
 
 
-@pytest.mark.parametrize("encoding", ["object", "encoded", "map"])
-def test_twilio_string_price_is_parsed_in_every_raw_log_encoding(ch_client, encoding):
-    result = _evaluate_expression(
-        ch_client,
-        VOICE_COST_CENTS_FILTER_EXPRESSION,
+@pytest.mark.parametrize("encoding", ENCODINGS)
+def test_twilio_string_price_is_parsed_in_every_raw_log_encoding(encoding):
+    cost = _stored_value(
+        "cost_cents",
         raw_log={"sid": "CA0123", "price": "-0.0085"},
         provider="twilio",
         encoding=encoding,
     )
 
-    assert result == pytest.approx(0.85)
+    assert cost == pytest.approx(0.85)
 
 
-def test_cost_distinguishes_explicit_zero_from_missing(ch_client):
-    explicit_zero = _evaluate_expression(
-        ch_client,
-        VOICE_COST_CENTS_FILTER_EXPRESSION,
-        raw_log={"id": "call-1", "cost": 0},
-        provider="vapi",
+def test_cost_distinguishes_explicit_zero_from_missing():
+    assert (
+        _stored_value(
+            "cost_cents", raw_log={"id": "call-1", "cost": 0}, provider="vapi"
+        )
+        == 0
     )
-    missing = _evaluate_expression(
-        ch_client,
-        VOICE_COST_CENTS_FILTER_EXPRESSION,
-        raw_log={"id": "call-1"},
-        provider="vapi",
+    assert (
+        _stored_value("cost_cents", raw_log={"id": "call-1"}, provider="vapi") is None
     )
-
-    assert explicit_zero == 0
-    assert missing is None
 
 
 @pytest.mark.parametrize(
@@ -107,17 +103,8 @@ def test_cost_distinguishes_explicit_zero_from_missing(ch_client):
         ("twilio", {"sid": "t-1", "price": {"wrong": "type"}}),
     ],
 )
-def test_null_or_wrong_typed_provider_cost_does_not_become_zero(
-    ch_client, provider, raw_log
-):
-    result = _evaluate_expression(
-        ch_client,
-        VOICE_COST_CENTS_FILTER_EXPRESSION,
-        raw_log=raw_log,
-        provider=provider,
-    )
-
-    assert result is None
+def test_null_or_wrong_typed_provider_cost_does_not_become_zero(provider, raw_log):
+    assert _stored_value("cost_cents", raw_log=raw_log, provider=provider) is None
 
 
 @pytest.mark.parametrize(
@@ -129,20 +116,15 @@ def test_null_or_wrong_typed_provider_cost_does_not_become_zero(
         (None, None),
     ],
 )
-def test_status_expression_never_escapes_closed_vocabulary(
-    ch_client, raw_status, expected
-):
+def test_status_never_escapes_the_closed_vocabulary(raw_status, expected):
     raw_log = {"conversation_id": "el-1"}
     if raw_status is not None:
         raw_log["status"] = raw_status
-    result = _evaluate_expression(
-        ch_client,
-        VOICE_CALL_STATUS_FILTER_EXPRESSION,
-        raw_log=raw_log,
-        provider="eleven_labs",
-    )
 
-    assert result == expected
+    assert (
+        _stored_value("call_status", raw_log=raw_log, provider="eleven_labs")
+        == expected
+    )
 
 
 @pytest.mark.parametrize(
@@ -183,76 +165,35 @@ def test_status_expression_never_escapes_closed_vocabulary(
     ],
 )
 def test_status_and_call_type_use_consumer_provider_precedence(
-    ch_client,
     provider,
     gen_ai_system,
     raw_log,
     expected_status,
     expected_call_type,
 ):
-    status = _evaluate_expression(
-        ch_client,
-        VOICE_CALL_STATUS_FILTER_EXPRESSION,
-        raw_log=raw_log,
-        provider=provider,
-        gen_ai_system=gen_ai_system,
-    )
-    call_type = _evaluate_expression(
-        ch_client,
-        VOICE_CALL_TYPE_FILTER_EXPRESSION,
-        raw_log=raw_log,
-        provider=provider,
-        gen_ai_system=gen_ai_system,
-    )
+    call = {
+        "raw_log": raw_log,
+        "provider": provider,
+        "gen_ai_system": gen_ai_system,
+    }
 
-    assert status == expected_status
-    assert call_type == expected_call_type
+    assert _stored_value("call_status", **call) == expected_status
+    assert _stored_value("call_type", **call) == expected_call_type
 
 
-@pytest.mark.parametrize(
-    ("provider", "gen_ai_system"),
-    [
-        ("openai", "vapi"),
-        ("vapi", "vapi"),
-        ("Retell", ""),
-        ("", "retell"),
-        ("openai", ""),
-        ("bland", "vapi"),
-    ],
-)
-def test_sql_and_python_resolve_the_same_voice_provider(
-    ch_client, provider, gen_ai_system
-):
-    # The Voice list's ClickHouse predicate and its Python check must agree on
-    # which provider's simulator number a call root carries.
-    sql = _evaluate_expression(
-        ch_client,
-        voice_provider_expression("provider", "span_attr_str"),
-        raw_log={},
-        provider=provider,
-        gen_ai_system=gen_ai_system,
-    )
-
-    assert sql == ObservabilityService.resolve_voice_provider(
-        provider, {"gen_ai.system": gen_ai_system}
-    )
-
-
-@pytest.mark.parametrize("encoding", ["object", "encoded", "map"])
+@pytest.mark.parametrize("encoding", ENCODINGS)
 @pytest.mark.parametrize(
     "call_status",
     ["ended", "error", "not_connected", "ongoing", "registered", None],
 )
-def test_retell_status_filter_matches_list_status(ch_client, encoding, call_status):
+def test_retell_status_filter_matches_list_status(encoding, call_status):
     raw_log = {"call_id": "retell-1"}
     if call_status is not None:
         raw_log["call_status"] = call_status
-    sql = _evaluate_expression(
-        ch_client,
-        VOICE_CALL_STATUS_FILTER_EXPRESSION,
-        raw_log=raw_log,
-        provider="retell",
-        encoding=encoding,
-    )
 
-    assert sql == ObservabilityService.process_raw_logs(raw_log, "retell")["status"]
+    assert (
+        _stored_value(
+            "call_status", raw_log=raw_log, provider="retell", encoding=encoding
+        )
+        == ObservabilityService.process_raw_logs(raw_log, "retell")["status"]
+    )

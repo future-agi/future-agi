@@ -36,7 +36,7 @@ test('ESC-E2E-005: Share workspace settings across projects and enforce scope pe
         apiKey: owner.apiKey, secretKey: owner.secretKey, projectName });
       await testInfo.attach(`seed-${suffix}`, { contentType: 'application/json', body: JSON.stringify(seed) });
       await expect.poll(async () => {
-        const rows = await scopeProbe.ch<{ n: string }>(
+        const rows = await scopeProbe.tdb<{ n: string }>(
           'SELECT count() AS n FROM spans FINAL WHERE trace_id = {trace:String}', { trace: seed.traceId });
         return Number(rows[0].n);
       }, POLL.SPAN_VISIBLE).toBe(seed.spanIds.length);

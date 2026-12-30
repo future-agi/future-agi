@@ -62,7 +62,7 @@ export function metricTrendPoints(results) {
   }));
 }
 
-/** Metrics are on but their ClickHouse schema is not installed yet. */
+/** Metrics are on but their TrajectDB tables are not installed yet. */
 export const METRIC_SCHEMA_NOT_INSTALLED =
   "Metrics schema not installed. An administrator needs to install it before metrics can be calculated or read.";
 

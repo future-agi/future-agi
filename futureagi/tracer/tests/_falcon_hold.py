@@ -92,11 +92,11 @@ def no_background_work(*trace_ids, stream=None, summary=None):
         "litellm.completion": summary,
     }
     for path in (
-        "tracer.services.clickhouse.v2.get_reader",
+        "tracer.services.trajectdb.span_reader.get_reader",
         "tracer.queries.error_analysis.get_reader",
         "tracer.queries.feed.get_reader",
-        "tracer.services.clickhouse.client.ClickHouseClient.__init__",
-        "tracer.services.clickhouse.client.ClickHouseClient.insert",
+        "tracer.services.trajectdb.client.TrajectDbClient.__init__",
+        "tracer.services.trajectdb.client.TrajectDbClient.insert_rows",
         "tracer.queries.deep_analysis_state.set_running",
         "tracer.queries.deep_analysis_state.set_failed",
         "tracer.queries.deep_analysis_state.clear",
@@ -111,7 +111,7 @@ def no_background_work(*trace_ids, stream=None, summary=None):
         "ee.usage.services.emitter.emit",
         "ee.usage.utils.usage_entries.log_and_deduct_cost_for_api_request",
         "tracer.queries.error_analysis.TraceErrorAnalysisDB.ingest_trace_error_embeddings",
-        "agentic_eval.core.database.ch_vector.ClickHouseVectorDB.bulk_upsert_vectors",
+        "agentic_eval.core.database.tdb_vector.TrajectDBVectorDB.bulk_upsert_vectors",
         "agentic_eval.core.embeddings.embedding_manager.EmbeddingManager.bulk_insert_vectors",
         "tracer.queries.error_analysis.write_error_embeddings",
         "tracer.tasks.error_analysis.cluster_project_errors.delay",

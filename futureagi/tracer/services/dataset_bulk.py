@@ -8,8 +8,8 @@ from django.db import transaction
 from model_hub.models.develop_dataset import Column, Dataset
 from tracer.models.dataset_import import DatasetImportReceipt
 from tracer.models.project import Project
-from tracer.services.clickhouse.v2 import get_reader, reader_with_server_cap
 from tracer.services.dataset_export_scope import workspace_scope_q as _workspace_scope_q
+from tracer.services.trajectdb.span_reader import get_reader, reader_with_server_cap
 from tracer.tasks import dataset as _dataset_tasks
 
 BULK_IMPORT_MAX_ITEMS = 200
@@ -108,10 +108,11 @@ def import_spans_bulk_added_ids(
     """``import_spans_bulk``, returning the span ids this call added.
 
     The others already had a receipt for this dataset and project, read under
-    the dataset lock, so they were left as they were. When ``rejected`` is
-    given, spans whose content cannot be read are added to ``rejected``
-    without receipts while the remaining spans are written.
+    the dataset lock, so they were left as they were. ``rejected`` is accepted
+    for its callers and nothing is added to it: a stored span always holds its
+    whole content.
     """
+    del rejected
     ids = [str(value) for value in span_ids]
     if not ids or len(ids) > BULK_IMPORT_MAX_ITEMS:
         raise ValueError("Select between 1 and 200 spans for a bulk import")
@@ -185,28 +186,21 @@ def import_spans_bulk_added_ids(
             "org_id": str(organization.id),
             "source_context": source_context,
         }
-        chunk_rejected: set[str] = set()
-        if rejected is not None:
-            write_kwargs["rejected"] = chunk_rejected
         result = write_fn(
             pending,
             str(dataset.id),
             column_span_mapping,
             **write_kwargs,
         )
-        if rejected is not None:
-            rejected.update(chunk_rejected)
-        written = [sid for sid in pending if sid not in chunk_rejected]
-        if written:
-            DatasetImportReceipt.objects.bulk_create(
-                [
-                    DatasetImportReceipt(
-                        dataset=dataset,
-                        project_id=project_id,
-                        span_id=sid,
-                        row_id=row_id,
-                    )
-                    for sid, row_id in zip(written, result["row_ids"], strict=True)
-                ]
-            )
-        return written
+        DatasetImportReceipt.objects.bulk_create(
+            [
+                DatasetImportReceipt(
+                    dataset=dataset,
+                    project_id=project_id,
+                    span_id=sid,
+                    row_id=row_id,
+                )
+                for sid, row_id in zip(pending, result["row_ids"], strict=True)
+            ]
+        )
+        return pending

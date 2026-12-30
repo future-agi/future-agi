@@ -35,12 +35,11 @@ Document: ``{"manifest": {...}, "fields": {span alias: {field: text}}}``.
   ECMAScript number formatting. Integers past 2**53 are refused, so ids such
   as ``_version`` are written as strings.
 
-ClickHouse access follows ``trace_detail_reads``: the run's project only,
-latest versions by ``argMax(..., _version)`` with tombstones dropped, and
-light identity reads before batched content reads of exact physical spans.
-The identity read measures every column a content read returns, so the unit's
-read budget charges all of it. Each statement asks the server to stop within
-the unit's deadline, and work between reads is held to the same deadline.
+The statements are in ``evidence_reads``: the run's project only, a light read
+of every span's identity, then the sizes and the content of the selected spans
+in batches. The size read measures every column a content read returns, so the
+unit's read budget charges all of it. Each statement ends within the unit's
+deadline, and work between reads is held to the same deadline.
 """
 
 from __future__ import annotations
@@ -62,28 +61,21 @@ from time import monotonic
 from typing import Any, Protocol
 from urllib.parse import urlparse
 
+from ee.agenthub.insights.evidence_reads import (
+    MAX_CONTENT_SPANS,
+    MAX_SIZE_SPANS,
+    MAX_STATEMENT_TRACES,
+    EvidenceQueryBuilder,
+    content_row,
+    epoch_ns,
+    moment,
+)
 from tracer.services import simulation_recordings as recordings
-from tracer.services.clickhouse.read_budget import (
-    ReadDeadline,
-    ReadDeadlineExceeded,
-    is_clickhouse_query_error,
+from tracer.services.read_deadlines import ReadDeadline, ReadDeadlineExceeded
+from tracer.services.trajectdb.errors import (
+    TrajectDbError,
     is_read_budget_error,
-)
-from tracer.services.clickhouse.v2.trace_detail_reads import PhysicalSpanIdentity
-from tracer.services.clickhouse.v2.trajectory_hydration import (
-    ENCODING_ITEMS_V1,
-    TrajectoryHydrationUnavailable,
-    TrajectoryReadState,
-    content_unavailable_sides,
-    hydrate_span_dicts,
-    pinned_read_state,
-    trajectory_read_state,
-)
-from tracer.services.clickhouse.v2.trajectory_sql import (
-    INPUT_SIDE,
-    OUTPUT_SIDE,
-    SENTINEL_KEYS,
-    logical_length_sql,
+    is_read_unavailable_error,
 )
 
 SCHEMA = "insights-evidence/v1"
@@ -98,21 +90,12 @@ _ROW_READ_CHARS = 4_096  # a span's scalar columns, charged with its content
 _STATUS_READ_CHARS = 512  # the same for a span read for its status only
 _MIN_PARTIAL_CHARS = 1_024  # the least per column a part read of a span keeps
 _DEADLINE_FLOOR_MS = 25
-_ID_BATCH = 1_000  # ids per statement; ClickHouse parses at most 256 KiB
+_ID_BATCH = 1_000  # ids per statement
 _MAX_KEY_CHARS = 256
 _MIN_KEPT_BYTES = 2_048
 _TRUNCATION_RECORD_BYTES = 192
 _MAX_SAFE_INTEGER = 2**53 - 1
-# The same per-statement budget as trace-detail reads.
-_READ_SETTINGS = {
-    "max_threads": 1,
-    "max_block_size": 8192,
-    "max_memory_usage": 36 * 1024 * 1024 * 1024,
-    "max_bytes_to_read": 36 * 1024 * 1024 * 1024,
-    "read_overflow_mode": "throw",
-    "result_overflow_mode": "throw",
-    "optimize_functions_to_subcolumns": 1,
-}
+_MEMORY_LIMIT_CODE = 241  # the server's per-query memory limit
 
 
 class EvidenceUnavailable(RuntimeError):
@@ -128,18 +111,19 @@ class EvidenceNotFound(LookupError):
 
 
 class _Result(Protocol):
-    data: list[dict[str, Any]]
+    def as_dicts(self) -> list[dict[str, Any]]: ...
 
 
 class _Analytics(Protocol):
-    def execute_ch_query(
+    """``TrajectDbQueryService``, as far as a snapshot needs it."""
+
+    def execute(
         self,
-        query: str,
-        params: dict[str, Any],
+        sql: str,
+        params: Mapping[str, Any] | None = None,
         *,
-        timeout_ms: int,
-        settings: dict[str, Any],
-        server_execution_cap_ms: int | None = None,
+        timeout_ms: int | None = None,
+        max_response_bytes: int | None = None,
     ) -> _Result: ...
 
 
@@ -168,7 +152,7 @@ class EvidenceLimits:
                 raise ValueError(f"{item.name} must be a positive integer")
         if self.max_traces < 2:
             raise ValueError("max_traces must keep at least the first and last trace")
-        if self.content_batch_spans > 200:
+        if self.content_batch_spans > MAX_CONTENT_SPANS:
             raise ValueError("content_batch_spans exceeds the bounded batch size")
 
     def manifest(self) -> dict[str, int]:
@@ -920,6 +904,9 @@ class _FieldRenderer:
         for index, event in enumerate(parsed):
             loc = _Loc((str(index),))
             stamp = event.get("timestamp", event.get("time"))
+            if stamp is None and type(event.get("timestamp_ns")) is int:
+                # The store's own form; 0 is an event sent without a time.
+                stamp = event["timestamp_ns"] and _iso(moment(event["timestamp_ns"]))
             header = f"[event {event.get('name') or 'event'}"
             header += f" {_scalar(stamp)}]" if _has_content(stamp) else "]"
             lines = [header]
@@ -930,7 +917,13 @@ class _FieldRenderer:
                     for key in sorted(attributes)
                 ]
             for key in sorted(event):
-                if key not in ("name", "timestamp", "time", "attributes"):
+                if key not in (
+                    "name",
+                    "timestamp",
+                    "timestamp_ns",
+                    "time",
+                    "attributes",
+                ):
                     lines.append(self._attribute(key, event[key], loc))
             blocks.append("\n".join(lines))
         return "\n\n".join(blocks)
@@ -1725,7 +1718,8 @@ class _Node:
     kind: str
     status: str
     version: int
-    raw_chars: int  # what reading every field costs (``_read_costs``)
+    # Set for the selected spans only (``_read_sizes``).
+    raw_chars: int = 0  # what reading every field costs
     status_chars: int = 0  # what reading only the status message costs
     sizes: dict[str, int] = field(default_factory=dict)  # source sizes
     # The parts of ``raw_chars``: what any read of the span costs, and each
@@ -1874,544 +1868,14 @@ def _select_spans(
 
 
 # --------------------------------------------------------------------------- #
-# ClickHouse reads
+# TrajectDB reads
 # --------------------------------------------------------------------------- #
-class EvidenceQueryBuilder:
-    """Statements for one unit, all pinned to the run's project.
-
-    With a ``version_cutoff`` (a ``_version``: ingest time in ns) every
-    statement reads the unit as it stood then: each span's latest version
-    written by the cutoff, unless a later tombstone deleted it since. Spans
-    written after it are not there, so every later read of the unit (another
-    pod, a rebuild) agrees with the first."""
-
-    TABLE = "spans"
-    UNIT_COLUMNS = {"session": "trace_session_id", "user": "end_user_id"}
-
-    def __init__(self, *, project_id: str, version_cutoff: int | None = None):
-        self.project_id = project_id
-        self.version_cutoff = version_cutoff
-
-    def _as_of(self, params: dict[str, Any], keyword: str = "WHERE") -> str:
-        if self.version_cutoff is None:
-            return ""
-        params["evidence_version_cutoff"] = int(self.version_cutoff)
-        return (
-            f"\n                {keyword} (_version <= %(evidence_version_cutoff)s"
-            " OR is_deleted = 1)"
-        )
-
-    def roster_query(
-        self,
-        *,
-        kind: str,
-        lookup_ids: Sequence[str],
-        since: datetime | None,
-        until: datetime | None,
-        limit: int,
-    ) -> tuple[str, dict[str, Any]]:
-        """Root spans of the traces whose latest root names one of the ids.
-
-        A predicate on the raw id before versions merge could keep a stale
-        version, so candidates are found among all versions and membership is
-        decided by each root's latest id (as ``span_reader`` does)."""
-        column = self.UNIT_COLUMNS[kind]
-        params: dict[str, Any] = {
-            "evidence_project_id": self.project_id,
-            "evidence_lookup_ids": tuple(lookup_ids),
-        }
-        bounds = ""
-        for name, op, value in (("since", ">=", since), ("until", "<=", until)):
-            if value is not None:
-                params[f"evidence_{name}"] = _naive_utc(value)
-                bounds += f"\n              AND start_time {op} %(evidence_{name})s"
-        bounds += self._as_of(params)
-        return (
-            f"""
-            /* insights_evidence:roster */
-            SELECT
-                trace_id,
-                start_time,
-                toString(latest_trace_session_id) AS trace_session_id,
-                toString(latest_end_user_id) AS end_user_id,
-                toString(latest_org_id) AS org_id
-            FROM (
-                SELECT
-                    trace_id,
-                    id,
-                    start_time,
-                    argMax(tuple(trace_session_id), _version).1
-                        AS latest_trace_session_id,
-                    argMax(tuple(end_user_id), _version).1 AS latest_end_user_id,
-                    argMax(tuple(org_id), _version).1 AS latest_org_id,
-                    argMax(is_deleted, _version) AS latest_is_deleted
-                FROM {self.TABLE}
-                PREWHERE project_id = %(evidence_project_id)s
-                  AND (parent_span_id IS NULL OR parent_span_id = '')
-                  AND trace_id IN (
-                      SELECT trace_id
-                      FROM {self.TABLE}
-                      PREWHERE project_id = %(evidence_project_id)s
-                        AND {column} IN %(evidence_lookup_ids)s
-                  ){bounds}
-                GROUP BY project_id, trace_id, id, start_time
-            ) AS latest_roots
-            WHERE latest_is_deleted = 0
-              AND toString(latest_{column}) IN %(evidence_lookup_ids)s
-            ORDER BY start_time DESC, trace_id DESC
-            LIMIT {int(limit)}
-            """,
-            params,
-        )
-
-    def trace_stats_query(self, trace_ids: Sequence[str]) -> tuple[str, dict[str, Any]]:
-        params = {
-            "evidence_project_id": self.project_id,
-            "evidence_trace_ids": tuple(trace_ids),
-        }
-        as_of = self._as_of(params)
-        return (
-            f"""
-            /* insights_evidence:trace_stats */
-            SELECT
-                trace_id,
-                count() AS span_count,
-                countIf(upper(latest_status) = 'ERROR') AS error_count,
-                min(start_time) AS trace_start,
-                max(ifNull(latest_end_time, start_time)) AS trace_end
-            FROM (
-                SELECT
-                    trace_id,
-                    id,
-                    start_time,
-                    argMax(status, _version) AS latest_status,
-                    argMax(tuple(end_time), _version).1 AS latest_end_time,
-                    argMax(is_deleted, _version) AS latest_is_deleted
-                FROM {self.TABLE}
-                PREWHERE project_id = %(evidence_project_id)s
-                  AND trace_id IN %(evidence_trace_ids)s{as_of}
-                GROUP BY project_id, trace_id, id, start_time
-            ) AS latest_trace_spans
-            WHERE latest_is_deleted = 0
-            GROUP BY trace_id
-            ORDER BY trace_id ASC
-            LIMIT {len(trace_ids) + 1}
-            """,
-            params,
-        )
-
-    def identity_query(
-        self, trace_ids: Sequence[str], *, limit: int
-    ) -> tuple[str, dict[str, Any]]:
-        """Light physical identities of live spans plus what ordering,
-        selection and read planning need: the size of every column a content
-        read returns, so the read budget charges all of it. Live spans only,
-        so the limit counts what the trace stats counted; the caller re-checks
-        the flag."""
-        input_value, output_value = (
-            f"lengthUTF8(multiIf(position(attributes_extra, '\"{key}\"') = 0, '', "
-            f"{_extra_value_sql('attributes_extra', key)}))"
-            for key in ("input.value", "output.value")
-        )
-        input_chars, output_chars = "input_length", "output_length"
-        extra_bytes = "length(attributes_extra)"
-        try:
-            projects_pointers = trajectory_read_state().projects_pointers
-        except TrajectoryHydrationUnavailable as exc:
-            raise EvidenceUnavailable("trajectory_hydration_unavailable") from exc
-        if projects_pointers:
-            # A compacted side's stored column is a preview and its promoted
-            # attribute left attributes_extra: charge both at the logical
-            # length the envelope records, as an inline row would be charged.
-            input_chars = logical_length_sql(INPUT_SIDE)
-            output_chars = logical_length_sql(OUTPUT_SIDE)
-            promoted = {
-                key: (
-                    f"payload_encoding = '{ENCODING_ITEMS_V1}' "
-                    f"AND JSONExtractString(attributes_extra, '{side.key_sentinel}') "
-                    f"= '{key}'"
-                )
-                for side, key in (
-                    (INPUT_SIDE, "input.value"),
-                    (OUTPUT_SIDE, "output.value"),
-                )
-            }
-            input_value, output_value = (
-                f"if({promoted[key]}, {logical_length_sql(side)}, {plain})"
-                for side, key, plain in (
-                    (INPUT_SIDE, "input.value", input_value),
-                    (OUTPUT_SIDE, "output.value", output_value),
-                )
-            )
-            # ``_cost_parts`` takes a promoted value (and its key) back out of
-            # ``extra_bytes``, which on such a row no longer holds them: add
-            # exactly that much, so the remainder is the stored attributes.
-            extra_bytes = "length(attributes_extra) + " + " + ".join(
-                f"if({promoted[key]}, {logical_length_sql(side)} + "
-                f"{_promoted_value_overhead(key)}, 0)"
-                for side, key in (
-                    (INPUT_SIDE, "input.value"),
-                    (OUTPUT_SIDE, "output.value"),
-                )
-            )
-        key_bytes = " + ".join(
-            f"arraySum(arrayMap(k -> length(k) + {overhead}, mapKeys({column})))"
-            for column, overhead in (
-                ("attrs_string", 16),
-                ("attrs_number", 24),
-                ("attrs_bool", 16),
-            )
-        )
-        params = {
-            "evidence_project_id": self.project_id,
-            "evidence_trace_ids": tuple(trace_ids),
-        }
-        as_of = self._as_of(params)
-        return (
-            f"""
-            /* insights_evidence:identity */
-            SELECT
-                trace_id,
-                id AS span_id,
-                start_time,
-                argMax(tuple(parent_span_id), _version).1 AS parent_span_id,
-                argMax(observation_type, _version) AS observation_type,
-                argMax(status, _version) AS status,
-                argMax({input_chars}, _version) AS input_chars,
-                argMax({output_chars}, _version) AS output_chars,
-                argMax({extra_bytes}, _version) AS extra_bytes,
-                argMax({input_value}, _version) AS input_value_chars,
-                argMax({output_value}, _version) AS output_value_chars,
-                argMax(length(span_events), _version) AS events_bytes,
-                argMax(arraySum(arrayMap(v -> length(v), mapValues(attrs_string))),
-                    _version) AS attrs_value_bytes,
-                argMax({key_bytes}, _version) AS attrs_key_bytes,
-                argMax(length(toJSONString(metadata)), _version) AS metadata_bytes,
-                argMax(length(status_message), _version) AS status_bytes,
-                argMax(is_deleted, _version) AS latest_is_deleted,
-                max(_version) AS latest_version
-            FROM {self.TABLE}
-            PREWHERE project_id = %(evidence_project_id)s
-              AND trace_id IN %(evidence_trace_ids)s{as_of}
-            GROUP BY project_id, trace_id, id, start_time
-            HAVING latest_is_deleted = 0
-            ORDER BY trace_id ASC, start_time ASC, span_id ASC
-            LIMIT {int(limit)}
-            """,
-            params,
-        )
-
-    def content_query(
-        self,
-        identities: Sequence[PhysicalSpanIdentity],
-        *,
-        heavy_chars: int,
-        status_chars: int = _STATUS_MESSAGE_CHARS,
-    ) -> tuple[str, dict[str, Any]]:
-        """Latest content of exact identities.
-
-        With ``heavy_chars`` > 0 every field is read, cut at that many chars
-        in ClickHouse with its full length returned, so a cut is recorded
-        rather than hidden. String attributes share one such allowance per
-        span: the smaller values are kept whole first and the largest are cut
-        (``attrs_string_cut`` maps each cut key to its full length).
-        ``input.value`` and ``output.value`` leave ``attributes_extra``: the
-        collector copies them into the input/output columns, so they come
-        back as ``input_value``/``output_value`` only when they differ from
-        the column (empty otherwise).
-
-        With ``heavy_chars`` = 0 only the span's scalars and its status
-        message (cut at ``status_chars``) are read; the identity read
-        already measured the rest."""
-        if not identities or len(identities) > 200:
-            raise ValueError("evidence content batch is empty or unbounded")
-        heavy = int(heavy_chars) > 0
-        params = {
-            "evidence_project_id": self.project_id,
-            "evidence_trace_ids": tuple(dict.fromkeys(i.trace_id for i in identities)),
-            "evidence_span_ids": tuple(dict.fromkeys(i.span_id for i in identities)),
-            "evidence_span_dates": tuple(
-                dict.fromkeys(i.start_time.date() for i in identities)
-            ),
-            "evidence_span_identities": tuple(
-                (i.trace_id, i.span_id, i.start_us) for i in identities
-            ),
-            "evidence_heavy_chars": int(heavy_chars),
-            "evidence_status_chars": int(status_chars),
-            "evidence_content_limit": len(identities) + 1,
-        }
-        as_of = self._as_of(params, keyword="  AND")
-        inner = derived = outer = ""
-        if heavy:
-            include_traj = trajectory_read_state().projects_pointers
-            inner = _CONTENT_HEAVY_TRAJ_INNER if include_traj else _CONTENT_HEAVY_INNER
-            derived = (
-                _CONTENT_HEAVY_DERIVED_TRAJ if include_traj else _CONTENT_HEAVY_DERIVED
-            )
-            outer = (
-                _CONTENT_HEAVY_OUTER_WITH_TRAJ if include_traj else _CONTENT_HEAVY_OUTER
-            )
-        return (
-            f"""
-            /* insights_evidence:content */
-            SELECT
-                grouped_trace_id AS trace_id,
-                grouped_id AS id,
-                grouped_start_time AS start_time,
-                latest_parent_span_id AS parent_span_id,
-                latest_name AS name,
-                latest_observation_type AS observation_type,
-                latest_end_time AS end_time,
-                latest_model AS model,
-                latest_provider AS provider,
-                latest_latency_ms AS latency_ms,
-                latest_prompt_tokens AS prompt_tokens,
-                latest_completion_tokens AS completion_tokens,
-                latest_total_tokens AS total_tokens,
-                latest_cost AS cost,
-                latest_status AS status,
-                substringUTF8(latest_status_message, 1, %(evidence_status_chars)s)
-                    AS status_message,
-                lengthUTF8(latest_status_message) AS status_message_chars,{outer}
-                toString(latest_trace_session_id) AS trace_session_id,
-                toString(latest_end_user_id) AS end_user_id,
-                toString(latest_org_id) AS org_id,
-                ifNull(latest_input_gcs_url, '') != '' AS input_offloaded,
-                ifNull(latest_output_gcs_url, '') != '' AS output_offloaded
-            FROM (
-                SELECT *{derived}
-                FROM (
-                    SELECT
-                        trace_id AS grouped_trace_id,
-                        id AS grouped_id,
-                        start_time AS grouped_start_time,
-                        argMax(tuple(parent_span_id), _version).1
-                            AS latest_parent_span_id,
-                        argMax(name, _version) AS latest_name,
-                        argMax(observation_type, _version) AS latest_observation_type,
-                        argMax(tuple(end_time), _version).1 AS latest_end_time,
-                        argMax(model, _version) AS latest_model,
-                        argMax(provider, _version) AS latest_provider,
-                        argMax(latency_ms, _version) AS latest_latency_ms,
-                        argMax(prompt_tokens, _version) AS latest_prompt_tokens,
-                        argMax(completion_tokens, _version)
-                            AS latest_completion_tokens,
-                        argMax(total_tokens, _version) AS latest_total_tokens,
-                        argMax(cost, _version) AS latest_cost,
-                        argMax(status, _version) AS latest_status,
-                        argMax(status_message, _version)
-                            AS latest_status_message,{inner}
-                        argMax(resource_attrs, _version) AS latest_resource_attrs,
-                        argMax(tuple(trace_session_id), _version).1
-                            AS latest_trace_session_id,
-                        argMax(tuple(end_user_id), _version).1 AS latest_end_user_id,
-                        argMax(tuple(org_id), _version).1 AS latest_org_id,
-                        argMax(tuple(input_gcs_url), _version).1
-                            AS latest_input_gcs_url,
-                        argMax(tuple(output_gcs_url), _version).1
-                            AS latest_output_gcs_url,
-                        argMax(is_deleted, _version) AS latest_is_deleted
-                    FROM {self.TABLE}
-                    PREWHERE project_id = %(evidence_project_id)s
-                      AND trace_id IN %(evidence_trace_ids)s
-                      AND id IN %(evidence_span_ids)s
-                    WHERE toDate(start_time) IN %(evidence_span_dates)s
-                      AND (trace_id, id, toUnixTimestamp64Micro(start_time))
-                            IN %(evidence_span_identities)s{as_of}
-                    GROUP BY project_id, trace_id, id, start_time
-                ) AS latest_evidence_spans
-                WHERE latest_is_deleted = 0
-            ) AS evidence_spans
-            ORDER BY grouped_trace_id ASC, grouped_start_time ASC, grouped_id ASC
-            LIMIT %(evidence_content_limit)s
-            """,
-            params,
-        )
-
-
-def _extra_value_sql(column: str, key: str) -> str:
-    """One key of an ``attributes_extra`` JSON object as text: a string value
-    unescaped, any other value as compact JSON, absent or null as ''."""
-    return (
-        f"multiIf(JSONType({column}, '{key}') = 'String', "
-        f"JSONExtractString({column}, '{key}'), "
-        f"JSONType({column}, '{key}') = 'Null', '', "
-        f"JSONExtractRaw({column}, '{key}'))"
-    )
-
-
-_CONTENT_HEAVY_INNER = """
-                        argMax(input, _version) AS latest_input,
-                        argMax(output, _version) AS latest_output,
-                        argMax(span_events, _version) AS latest_span_events,
-                        argMax(attributes_extra, _version) AS latest_attributes_extra,
-                        argMax(metadata, _version) AS latest_metadata,
-                        argMax(attrs_string, _version) AS latest_attrs_string,
-                        argMax(attrs_number, _version) AS latest_attrs_number,
-                        argMax(attrs_bool, _version) AS latest_attrs_bool,"""
-
-# With pointers, the content columns and the pointers come from ONE argMax
-# over a tuple (as in trace detail): two physical rows with an equal
-# _version (an items_v1 row and its inline copy) can never mix into a
-# preview labelled inline. Replaces _CONTENT_HEAVY_INNER in that case.
-_CONTENT_HEAVY_TRAJ_INNER = """
-                        argMax(
-                            tuple(
-                                input, output, span_events, attributes_extra,
-                                metadata, attrs_string, attrs_number, attrs_bool,
-                                input_item_hashes, output_item_hashes,
-                                tool_def_hashes, item_scope_id,
-                                payload_encoding, payload_envelope, created_at
-                            ),
-                            _version
-                        ) AS latest_content_tuple,
-                        tupleElement(latest_content_tuple, 1) AS latest_input,
-                        tupleElement(latest_content_tuple, 2) AS latest_output,
-                        tupleElement(latest_content_tuple, 3) AS latest_span_events,
-                        tupleElement(latest_content_tuple, 4)
-                            AS latest_attributes_extra,
-                        tupleElement(latest_content_tuple, 5) AS latest_metadata,
-                        tupleElement(latest_content_tuple, 6) AS latest_attrs_string,
-                        tupleElement(latest_content_tuple, 7) AS latest_attrs_number,
-                        tupleElement(latest_content_tuple, 8) AS latest_attrs_bool,
-                        tupleElement(latest_content_tuple, 9)
-                            AS latest_input_item_hashes,
-                        tupleElement(latest_content_tuple, 10)
-                            AS latest_output_item_hashes,
-                        tupleElement(latest_content_tuple, 11)
-                            AS latest_tool_def_hashes,
-                        tupleElement(latest_content_tuple, 12) AS latest_item_scope_id,
-                        tupleElement(latest_content_tuple, 13)
-                            AS latest_payload_encoding,
-                        tupleElement(latest_content_tuple, 14)
-                            AS latest_payload_envelope,
-                        tupleElement(latest_content_tuple, 15) AS latest_created_at,"""
-
-_CONTENT_HEAVY_DERIVED = f""",
-                    {_extra_value_sql("latest_attributes_extra", "input.value")}
-                        AS input_value_full,
-                    {_extra_value_sql("latest_attributes_extra", "output.value")}
-                        AS output_value_full,
-                    if(
-                        (position(latest_attributes_extra, '"input.value"') > 0
-                         OR position(latest_attributes_extra, '"output.value"') > 0)
-                        AND isValidJSON(latest_attributes_extra)
-                        AND JSONType(latest_attributes_extra) = 'Object',
-                        concat('{{', arrayStringConcat(arrayMap(
-                            kv -> concat(toJSONString(kv.1), ':', kv.2),
-                            arrayFilter(
-                                kv -> kv.1 NOT IN ('input.value', 'output.value'),
-                                JSONExtractKeysAndValuesRaw(latest_attributes_extra))),
-                            ','), '}}'),
-                        latest_attributes_extra
-                    ) AS extra_rest,
-                    toJSONString(latest_metadata) AS metadata_full,
-                    toJSONString(latest_resource_attrs) AS resource_attrs_full,
-                    arraySort((k, v) -> (lengthUTF8(v), k),
-                        mapKeys(latest_attrs_string), mapValues(latest_attrs_string))
-                        AS attr_keys,
-                    arraySort((v, k) -> (lengthUTF8(v), k),
-                        mapValues(latest_attrs_string), mapKeys(latest_attrs_string))
-                        AS attr_values,
-                    arrayMap(v -> lengthUTF8(v), attr_values) AS attr_sizes,
-                    arrayMap((total, own) -> total - own, arrayCumSum(attr_sizes),
-                        attr_sizes) AS attr_before"""
-
-# With pointers, items_v1 rows also drop the four compaction sentinels from
-# ``extra_rest`` (they are not span data); every other row keeps its keys as
-# stored, a customer key that merely shares a sentinel's name included.
-_TRAJ_SENTINELS_SQL = ", ".join(f"'{key}'" for key in SENTINEL_KEYS)
-
-
-def _replace_once(text: str, old: str, new: str) -> str:
-    """``text`` with its single ``old`` replaced; raises at import when the
-    base SQL drifted, so the sentinel filter can never silently vanish."""
-    if text.count(old) != 1:
-        raise RuntimeError(f"evidence SQL anchor not found exactly once: {old!r}")
-    return text.replace(old, new, 1)
-
-
-_CONTENT_HEAVY_DERIVED_TRAJ = _replace_once(
-    _replace_once(
-        _CONTENT_HEAVY_DERIVED,
-        """                        (position(latest_attributes_extra, '"input.value"') > 0
-                         OR position(latest_attributes_extra, '"output.value"') > 0)""",
-        f"""                        (position(latest_attributes_extra, '"input.value"') > 0
-                         OR position(latest_attributes_extra, '"output.value"') > 0
-                         OR (latest_payload_encoding = '{ENCODING_ITEMS_V1}'
-                             AND position(latest_attributes_extra, '"__fi_promoted_') > 0))""",
-    ),
-    "kv -> kv.1 NOT IN ('input.value', 'output.value'),",
-    "kv -> kv.1 NOT IN ('input.value', 'output.value')\n"
-    f"                                    AND NOT (latest_payload_encoding = '{ENCODING_ITEMS_V1}'\n"
-    f"                                        AND kv.1 IN ({_TRAJ_SENTINELS_SQL})),",
-)
-
-_CONTENT_HEAVY_TRAJ_OUTER = """
-                latest_input_item_hashes AS input_item_hashes,
-                latest_output_item_hashes AS output_item_hashes,
-                latest_tool_def_hashes AS tool_def_hashes,
-                latest_item_scope_id AS item_scope_id,
-                latest_payload_encoding AS payload_encoding,
-                latest_payload_envelope AS payload_envelope,
-                latest_created_at AS created_at,"""
-
-_CONTENT_HEAVY_OUTER = """
-                substringUTF8(latest_input, 1, %(evidence_heavy_chars)s) AS input,
-                lengthUTF8(latest_input) AS input_chars,
-                substringUTF8(latest_output, 1, %(evidence_heavy_chars)s) AS output,
-                lengthUTF8(latest_output) AS output_chars,
-                if(input_value_full = latest_input, '',
-                    substringUTF8(input_value_full, 1, %(evidence_heavy_chars)s))
-                    AS input_value,
-                if(input_value_full = latest_input, 0, lengthUTF8(input_value_full))
-                    AS input_value_chars,
-                if(output_value_full = latest_output, '',
-                    substringUTF8(output_value_full, 1, %(evidence_heavy_chars)s))
-                    AS output_value,
-                if(output_value_full = latest_output, 0,
-                    lengthUTF8(output_value_full)) AS output_value_chars,
-                substringUTF8(latest_span_events, 1, %(evidence_heavy_chars)s)
-                    AS span_events,
-                lengthUTF8(latest_span_events) AS span_events_chars,
-                substringUTF8(extra_rest, 1, %(evidence_heavy_chars)s)
-                    AS attributes_extra,
-                lengthUTF8(extra_rest) AS attributes_extra_chars,
-                substringUTF8(metadata_full, 1, %(evidence_heavy_chars)s)
-                    AS metadata_json,
-                lengthUTF8(metadata_full) AS metadata_chars,
-                substringUTF8(resource_attrs_full, 1, %(evidence_heavy_chars)s)
-                    AS resource_attrs_json,
-                lengthUTF8(resource_attrs_full) AS resource_attrs_chars,
-                mapFromArrays(attr_keys, arrayMap(
-                    (v, before) -> substringUTF8(v, 1, toUInt64(greatest(
-                        toInt64(%(evidence_heavy_chars)s) - toInt64(before), 0))),
-                    attr_values, attr_before)) AS attrs_string,
-                mapFromArrays(
-                    arrayFilter((k, size, before) ->
-                        size + before > %(evidence_heavy_chars)s,
-                        attr_keys, attr_sizes, attr_before),
-                    arrayFilter((size, before) ->
-                        size + before > %(evidence_heavy_chars)s,
-                        attr_sizes, attr_before)) AS attrs_string_cut,
-                arraySum(attr_sizes) AS attrs_string_chars,
-                latest_attrs_number AS attrs_number,
-                latest_attrs_bool AS attrs_bool,"""
-
-_CONTENT_HEAVY_OUTER_WITH_TRAJ = _CONTENT_HEAVY_OUTER.replace(
-    "lengthUTF8(latest_output) AS output_chars,",
-    f"lengthUTF8(latest_output) AS output_chars,{_CONTENT_HEAVY_TRAJ_OUTER}",
-    1,
-)
-
-
 class _Reader:
     """Executes statements inside one wall-clock budget, failing closed.
 
-    Each statement asks ClickHouse to stop at ``query_timeout_ms`` or at what
-    is left of the unit's deadline, whichever comes first: application reads
-    carry no server deadline unless the caller passes one. CPU work between
-    and after reads calls ``check`` so it is held to the same deadline."""
+    Each statement ends at ``query_timeout_ms`` or at what is left of the
+    unit's deadline, whichever comes first. CPU work between and after reads
+    calls ``check`` so it is held to the same deadline."""
 
     def __init__(self, analytics: _Analytics, limits: EvidenceLimits):
         self._analytics = analytics
@@ -2436,23 +1900,17 @@ class _Reader:
             raise EvidenceUnavailable("deadline_exceeded")
         cap_ms = min(self._limits.query_timeout_ms, remaining_ms)
         try:
-            result = self._analytics.execute_ch_query(
-                query,
-                params,
-                timeout_ms=cap_ms,
-                settings={**_READ_SETTINGS, "max_result_rows": max_rows},
-                server_execution_cap_ms=cap_ms,
-            )
-        except Exception as exc:
-            if isinstance(exc, ReadDeadlineExceeded):
-                raise EvidenceUnavailable("deadline_exceeded") from None
-            if is_read_budget_error(exc):
+            result = self._analytics.execute(query, params, timeout_ms=cap_ms)
+        except ReadDeadlineExceeded:
+            raise EvidenceUnavailable("deadline_exceeded") from None
+        except TrajectDbError as exc:
+            if is_read_budget_error(exc) or exc.code == _MEMORY_LIMIT_CODE:
                 raise EvidenceUnavailable("read_budget_exceeded") from None
-            if is_clickhouse_query_error(exc):
-                raise EvidenceUnavailable("clickhouse_query_failed") from None
+            if is_read_unavailable_error(exc):
+                raise EvidenceUnavailable("trajectdb_query_failed") from None
             raise
         self.query_count += 1
-        rows = list(result.data or [])
+        rows = result.as_dicts()
         if len(rows) > max_rows:
             raise EvidenceUnavailable("result_limit_exceeded")
         return rows
@@ -2467,36 +1925,19 @@ class _Reader:
         """Run one statement of the recording evidence read
         (``simulation_recordings.EvidenceExecute``) inside the unit's budget.
 
-        Its caps travel in its own ``SETTINGS`` clause, since application
-        reads drop the ones they are sent with. As ``evidence_execute`` does,
-        it refuses a client that drops that clause and a row read under
-        settings that may have hidden another. An error is raised as it is:
-        a cap overrun withholds the trace, any other is no verdict."""
-        client = getattr(self._analytics, "ch_client", None)
-        recordings._require_own_settings_honoured(client)
+        TrajectDB ignores a statement's settings, so its reply cap is held to
+        by the client. An error is raised as it is: a cap overrun withholds
+        the trace, any other is no verdict."""
         self.check()
         cap_ms = min(self._limits.query_timeout_ms, timeout_ms, self.remaining_ms())
-        clause = recordings._settings_clause(settings)
-        result = self._analytics.execute_ch_query(
-            f"/* insights_evidence:recording */\n{sql}\n{clause}",
+        result = self._analytics.execute(
+            f"/* insights_evidence:recording */\n{sql}",
             params,
             timeout_ms=cap_ms,
-            settings=settings,
-            server_execution_cap_ms=cap_ms,
+            max_response_bytes=settings.get("max_result_bytes"),
         )
         self.query_count += 1
-        rows = list(result.data or [])
-        for row in rows:
-            recordings._require_row_settings_safe(row, require_present=True)
-        return rows
-
-
-def version_of(moment: datetime) -> int:
-    """The ``_version`` an ingest at ``moment`` writes: UTC nanoseconds (a
-    naive time is UTC)."""
-    aware = moment if moment.tzinfo else moment.replace(tzinfo=UTC)
-    since = aware - datetime(1970, 1, 1, tzinfo=UTC)
-    return (since.days * 86_400 + since.seconds) * 10**9 + since.microseconds * 1_000
+        return result.as_dicts()
 
 
 def _naive_utc(value: datetime) -> datetime:
@@ -2537,16 +1978,15 @@ def safe_unit_key(project_id: str, kind: str, key: str) -> str:
 
 def resolve_lookup_ids(kind: str, key: str) -> list[str]:
     """The raw ids whose spans belong to a session or user, through its remap
-    table, so a consolidated session reads as one (``span_reader``)."""
+    table, so a consolidated session reads as one."""
     kind = normalize_unit_kind(kind)
     if kind == "trace":
         return [str(key)]
-    from tracer.services.clickhouse.v2 import get_reader
+    from tracer.services.trajectdb import TrajectDbQueryService
 
-    table = "trace_session_id_remap" if kind == "session" else "end_user_id_remap"
-    with get_reader() as reader:
-        _askers, aliases = reader.resolve_ids(table, [str(key)])
-    return sorted({str(key), *aliases})
+    builder = EvidenceQueryBuilder(project_id="")
+    rows = TrajectDbQueryService().execute(*builder.remap_query(kind, [str(key)])).rows
+    return sorted({str(key), *(str(value) for row in rows for value in row if value)})
 
 
 # --------------------------------------------------------------------------- #
@@ -2587,8 +2027,8 @@ def build_unit_snapshot(
 
     ``lookup_ids`` are the raw session/user ids to search (``resolve_lookup_ids``);
     the key alone by default. ``since``/``until`` bound a user's traces.
-    ``as_of`` reads the unit as it was ingested by then (later tombstones
-    still delete), so every build of it agrees; the latest data without."""
+    ``as_of`` reads only spans last written by then, so a span that arrives
+    later joins no build of the unit; the latest data without."""
     limits = limits or EvidenceLimits()
     kind = normalize_unit_kind(kind)
     project = _uuid_text(project_id)
@@ -2601,7 +2041,7 @@ def build_unit_snapshot(
     reader = _Reader(analytics, limits)
     builder = EvidenceQueryBuilder(
         project_id=project,
-        version_cutoff=None if as_of is None else version_of(as_of),
+        ingest_cutoff=None if as_of is None else epoch_ns(as_of),
     )
 
     plan = _plan_unit(reader, builder, kind, key, lookup_ids, since, until, limits)
@@ -2614,6 +2054,7 @@ def build_unit_snapshot(
     if len(selected) < len(ordered):
         plan.reasons.add("span_cap")
     kept = [node for node in priority if id(node) in selected]
+    _read_sizes(reader, builder, kept, limits)
     full, status_only, partial = _plan_reads(kept, limits)
     if len(full) < len(kept):
         plan.reasons.add("unit_read_cap")
@@ -2672,10 +2113,20 @@ def _plan_unit(
         )
     stats: dict[str, dict[str, Any]] = {}
     for batch in _chunks([t.trace_id for t in plan.traces], _ID_BATCH):
+        late: list[str] = []
         for row in reader.rows(
             builder.trace_stats_query(batch), max_rows=len(batch) + 1
         ):
-            stats[str(row["trace_id"])] = row
+            if int(row.get("late_spans") or 0):
+                late.append(str(row["trace_id"]))
+            else:
+                stats[str(row["trace_id"])] = row
+        # Spans arrived after the cutoff: count these traces without them.
+        for traces in _chunks(late, MAX_STATEMENT_TRACES):
+            for row in reader.rows(
+                builder.trace_stats_as_of_query(traces), max_rows=len(traces) + 1
+            ):
+                stats[str(row["trace_id"])] = row
     if kind == "trace" and not stats:
         raise EvidenceNotFound
     if len(stats) != len(plan.traces):
@@ -2685,8 +2136,8 @@ def _plan_unit(
         row = stats[trace.trace_id]
         trace.span_count = int(row.get("span_count") or 0)
         trace.error_count = int(row.get("error_count") or 0)
-        trace.start = row.get("trace_start") or trace.start
-        trace.end = row.get("trace_end")
+        trace.start = moment(row.get("trace_start_ns")) or trace.start
+        trace.end = moment(row.get("trace_end_ns"))
     plan.traces.sort(key=lambda t: (_naive_utc(t.start), t.trace_id))
     return plan
 
@@ -2721,9 +2172,9 @@ def _plan_roster(
         reasons.add("roster_cap")
     traces: dict[str, _Trace] = {}
     for row in rows:
-        trace_id, start = str(row["trace_id"]), row["start_time"]
+        trace_id, start = str(row["trace_id"]), moment(row["start_ns"])
         trace = traces.get(trace_id)
-        if trace is None or _naive_utc(start) < _naive_utc(trace.start):
+        if trace is None or start < trace.start:
             traces[trace_id] = _Trace(
                 trace_id=trace_id,
                 start=start,
@@ -2813,7 +2264,7 @@ def _read_identities(
     remaining = limits.max_identity_spans
     nodes: list[_Node] = []
     seen: set[tuple[str, str]] = set()
-    for batch in _chunks([t.trace_id for t in plan.traces], _ID_BATCH):
+    for batch in _chunks([t.trace_id for t in plan.traces], MAX_STATEMENT_TRACES):
         rows = reader.rows(
             builder.identity_query(batch, limit=remaining + 1), max_rows=remaining + 1
         )
@@ -2821,26 +2272,15 @@ def _read_identities(
             raise EvidenceUnavailable("span_identity_limit_exceeded")
         remaining -= len(rows)
         for row in rows:
-            if row.get("latest_is_deleted") or not isinstance(
-                row.get("start_time"), datetime
-            ):
-                continue
-            fixed, columns, status_chars, sizes = _cost_parts(row)
             node = _Node(
                 trace_id=str(row["trace_id"]),
                 span_id=str(row["span_id"]),
-                start=row["start_time"],
-                parent_id=str(row.get("parent_span_id") or ""),
-                kind=str(row.get("observation_type") or ""),
+                start=moment(row["start_ns"]),
+                parent_id=str(row.get("parent_id") or ""),
+                kind=str(row.get("span_kind") or ""),
                 status=str(row.get("status") or ""),
-                version=int(row.get("latest_version") or 0),
-                raw_chars=0,
-                status_chars=status_chars,
-                sizes=sizes,
-                fixed_chars=fixed,
-                columns=columns,
+                version=int(row.get("span_version") or 0),
             )
-            node.raw_chars = node.cost_at(limits.max_raw_field_chars)
             if node.key in seen:
                 # Parent links use a bare span id: either live copy could take
                 # the other's children, so refuse to guess.
@@ -2849,18 +2289,69 @@ def _read_identities(
             nodes.append(node)
     if not nodes:
         raise EvidenceNotFound
+    nodes.sort(key=lambda n: (n.trace_id, n.start, n.span_id))
     return nodes
 
 
-def _read_costs(
-    row: Mapping[str, Any], limits: EvidenceLimits
-) -> tuple[int, int, dict[str, int]]:
-    """What reading a span costs, from its identity row: every column the
-    content read returns, each capped as that read caps it; its status
-    message alone; and each field's source size, for a span left unread."""
-    fixed, columns, status, sizes = _cost_parts(row)
-    cost = fixed + sum(min(size, limits.max_raw_field_chars) for size in columns)
-    return cost, status, sizes
+def _read_sizes(
+    reader: _Reader,
+    builder: EvidenceQueryBuilder,
+    kept: list[_Node],
+    limits: EvidenceLimits,
+) -> None:
+    """What reading each selected span costs, on its node.
+
+    How much the server holds to measure a batch is not known before, so a
+    batch over its memory limit is halved, down to a single span."""
+    batches = list(_span_batches(sorted(kept, key=lambda n: n.order), MAX_SIZE_SPANS))
+    while batches:
+        batch = batches.pop()
+        try:
+            rows = reader.rows(
+                builder.size_query([node.key for node in batch]),
+                max_rows=len(batch) + 1,
+            )
+        except EvidenceUnavailable as exc:
+            if exc.code != "read_budget_exceeded" or len(batch) == 1:
+                raise
+            half = len(batch) // 2
+            batches += [batch[:half], batch[half:]]
+            continue
+        found = {(str(row["trace_id"]), str(row["span_id"])): row for row in rows}
+        if len(rows) != len(batch) or set(found) != {node.key for node in batch}:
+            raise EvidenceUnavailable("incomplete_content_replay")
+        for node in batch:
+            parts = _cost_parts(found[node.key])
+            node.fixed_chars, node.columns, node.status_chars, node.sizes = parts
+            node.raw_chars = node.cost_at(limits.max_raw_field_chars)
+
+
+def _span_batches(
+    nodes: Iterable[_Node],
+    max_spans: int,
+    max_chars: int | None = None,
+    cost_of: Callable[[_Node], int] = lambda node: 0,
+) -> Iterable[list[_Node]]:
+    """``nodes`` in runs that one statement may read: at most ``max_spans``
+    spans of ``MAX_STATEMENT_TRACES`` traces, and ``max_chars`` in all unless
+    a single span is larger."""
+    batch: list[_Node] = []
+    traces: set[str] = set()
+    chars = 0
+    for node in nodes:
+        cost = cost_of(node)
+        if batch and (
+            len(batch) >= max_spans
+            or (max_chars is not None and chars + cost > max_chars)
+            or (node.trace_id not in traces and len(traces) >= MAX_STATEMENT_TRACES)
+        ):
+            yield batch
+            batch, traces, chars = [], set(), 0
+        batch.append(node)
+        traces.add(node.trace_id)
+        chars += cost
+    if batch:
+        yield batch
 
 
 def _promoted_value_overhead(key: str) -> int:
@@ -2963,33 +2454,7 @@ def _read_content(
 ) -> dict[tuple[str, str], dict[str, Any]]:
     """Content rows in batches bounded by span count and by the chars each
     tier's read charges: full reads, status-only reads, scalar-only reads,
-    and a span read in part alone at its own cap.
-
-    One read-state snapshot covers every batch, so the SQL and its hydration
-    agree. Evidence fails closed: a hydration failure is
-    ``EvidenceUnavailable('trajectory_hydration_unavailable')`` and a span
-    whose full content is gone is ``EvidenceUnavailable(
-    'trajectory_items_missing')``; a preview is never evidence."""
-    try:
-        read_state = trajectory_read_state()
-    except TrajectoryHydrationUnavailable as exc:
-        raise EvidenceUnavailable("trajectory_hydration_unavailable") from exc
-    with pinned_read_state(read_state):
-        return _read_content_batches(
-            reader, builder, kept, full, status_only, partial, limits, read_state
-        )
-
-
-def _read_content_batches(
-    reader: _Reader,
-    builder: EvidenceQueryBuilder,
-    kept: list[_Node],
-    full: set[int],
-    status_only: set[int],
-    partial: Mapping[int, int],
-    limits: EvidenceLimits,
-    read_state: TrajectoryReadState,
-) -> dict[tuple[str, str], dict[str, Any]]:
+    and a span read in part alone at its own cap."""
     tiers: list[tuple[list[_Node], int, int, Callable[[_Node], int]]] = [
         ([], limits.max_raw_field_chars, _STATUS_MESSAGE_CHARS, lambda n: n.raw_chars),
         ([], 0, _STATUS_MESSAGE_CHARS, lambda n: _STATUS_READ_CHARS + n.status_chars),
@@ -3002,19 +2467,9 @@ def _read_content_batches(
         tiers[tier][0].append(node)
     batches: list[tuple[list[_Node], int, int]] = []
     for members, heavy, status, cost_of in tiers:
-        batch: list[_Node] = []
-        chars = 0
-        for node in members:
-            cost = cost_of(node)
-            if batch and (
-                len(batch) >= limits.content_batch_spans
-                or chars + cost > limits.content_batch_chars
-            ):
-                batches.append((batch, heavy, status))
-                batch, chars = [], 0
-            batch.append(node)
-            chars += cost
-        if batch:
+        for batch in _span_batches(
+            members, limits.content_batch_spans, limits.content_batch_chars, cost_of
+        ):
             batches.append((batch, heavy, status))
     for node in kept:
         if id(node) in partial:
@@ -3022,65 +2477,15 @@ def _read_content_batches(
 
     rows: dict[tuple[str, str], dict[str, Any]] = {}
     for batch, heavy, status in batches:
-        identities = [
-            PhysicalSpanIdentity(
-                project_id=builder.project_id,
-                trace_id=node.trace_id,
-                span_id=node.span_id,
-                start_time=node.start,
+        result = [
+            content_row(row, heavy)
+            for row in reader.rows(
+                builder.content_query(
+                    [node.key for node in batch], heavy_chars=heavy, status_chars=status
+                ),
+                max_rows=len(batch) + 1,
             )
-            for node in batch
         ]
-        result = reader.rows(
-            builder.content_query(identities, heavy_chars=heavy, status_chars=status),
-            max_rows=len(batch) + 1,
-        )
-        if (
-            heavy > 0
-            and read_state.projects_pointers
-            and any(row.get("payload_encoding") == ENCODING_ITEMS_V1 for row in result)
-        ):
-            pre_vals = [(row.get("input"), row.get("output")) for row in result]
-            try:
-                hydrate_span_dicts(
-                    result,
-                    lambda q, p: reader.rows(
-                        (q, p), max_rows=len(set(p.get("traj_pairs") or ())) + 1
-                    ),
-                    project_id_fallback=builder.project_id,
-                    state=read_state,
-                    surface="insights_evidence",
-                )
-            except TrajectoryHydrationUnavailable as exc:
-                raise EvidenceUnavailable("trajectory_hydration_unavailable") from exc
-            if any(content_unavailable_sides(row) for row in result):
-                raise EvidenceUnavailable("trajectory_items_missing")
-            for row, (pre_in, pre_out) in zip(result, pre_vals, strict=True):
-                if row.get("payload_encoding") == ENCODING_ITEMS_V1:
-                    raw_env = row.get("payload_envelope")
-                    try:
-                        parsed_env = (
-                            json.loads(raw_env)
-                            if isinstance(raw_env, str) and raw_env
-                            else (raw_env if isinstance(raw_env, dict) else {})
-                        )
-                    except (ValueError, TypeError):
-                        parsed_env = {}
-                    for field_name, env_key, pre_val in (
-                        ("input", "in", pre_in),
-                        ("output", "out", pre_out),
-                    ):
-                        # Only overwrite *_chars and re-slice sides that were
-                        # actually reconstructed from trajectory_items; an
-                        # un-extracted inline side (or missing-item fallback)
-                        # already carries its exact pre-truncation SQL length.
-                        if (
-                            parsed_env.get(env_key) is not None
-                            and row.get(field_name) != pre_val
-                        ):
-                            full_val = row.get(field_name) or ""
-                            row[f"{field_name}_chars"] = len(full_val)
-                            row[field_name] = full_val[:heavy]
         found = {(str(row["trace_id"]), str(row["id"])): row for row in result}
         if len(result) != len(batch) or set(found) != {node.key for node in batch}:
             raise EvidenceUnavailable("incomplete_content_replay")
@@ -3118,8 +2523,8 @@ def _span_sources(
     row: Mapping[str, Any], node: _Node, *, read_heavy: bool
 ) -> dict[str, _Source]:
     """Each field's raw value from a content row. A span outside the unit's
-    read budget has its heavy fields as unread sizes (from its identity
-    read), and its status message too when even that did not fit."""
+    read budget has its heavy fields as unread sizes (from its size read),
+    and its status message too when even that did not fit."""
     status = _text_source(row, "status_message", "status_message_chars")
     if status.chars and not status.value:
         status = _Source(status.chars, status.chars, unread=True)
@@ -3131,19 +2536,22 @@ def _span_sources(
         }
         return {**sources, "status_message": status}
 
-    cut = {str(k): int(v) for k, v in (row.get("attrs_string_cut") or {}).items()}
-    attributes: dict[str, Any] = {}
-    for key, value in (row.get("attrs_string") or {}).items():
-        key = str(key)
-        cut_short = key in cut and isinstance(value, str)
-        attributes[key] = _raw_text(value, cut[key]) if cut_short else value
-    attributes.update((str(k), v) for k, v in (row.get("attrs_number") or {}).items())
-    attributes.update(
-        (str(k), bool(v)) for k, v in (row.get("attrs_bool") or {}).items()
-    )
+    cut: dict[str, int] = row.get("attributes_cut") or {}
+    attributes: dict[str, Any] = {
+        key: _raw_text(value, cut[key]) if key in cut else value
+        for key, value in (row.get("attributes") or {}).items()
+    }
     extra = _text_source(row, "attributes_extra", "attributes_extra_chars")
     parsed = _parse_json(extra.value) if extra.value.strip() else {}
+    left_in: dict[str, _Source] = {}
     if isinstance(parsed, dict):
+        # A document the server could not read still holds its payload copies.
+        for name in ("input", "output"):
+            value = parsed.pop(f"{name}.value", None)
+            if value is not None:
+                if not isinstance(value, str):
+                    value = json.dumps(value, ensure_ascii=False)
+                left_in[name] = _Source(value, len(value))
         for key, value in parsed.items():
             name = str(key) if str(key) not in attributes else f"{key} (extra)"
             attributes[name] = value
@@ -3155,12 +2563,14 @@ def _span_sources(
         attributes["attributes_extra"] = parsed
 
     sources: dict[str, _Source] = {}
-    attributes_chars = int(row.get("attrs_string_chars") or 0) + extra.chars
+    attributes_chars = int(row.get("attributes_chars") or 0) + extra.chars
     attributes_cut = extra.truncated or bool(cut)
     for name in ("input", "output"):
         column = _text_source(row, name, f"{name}_chars")
         # ``input.value`` from attributes_extra, unless it repeated the column.
-        copy = _text_source(row, f"{name}_value", f"{name}_value_chars")
+        copy = left_in.get(name) or _text_source(
+            row, f"{name}_value", f"{name}_value_chars"
+        )
         if copy.value and not column.value:
             column = copy  # stands in for the empty column, cut flag and all
         elif copy.value and not _same_payload(column, copy):
@@ -3596,12 +3006,7 @@ def _assemble(
         "traces_total": plan.traces_total,
         "traces_included": len(plan.traces),
         "fields_truncated": truncations,
-        "fields_offloaded": [
-            {"span": span_alias[id(node)], "field": name}
-            for node in kept
-            for name in ("input", "output")
-            if rows[node.key].get(f"{name}_offloaded")
-        ],
+        "fields_offloaded": [],  # part of the schema; TrajectDB stores all content
         "spans_omitted": {
             "count": len(omitted),
             "by_kind": dict(
@@ -4196,5 +3601,4 @@ __all__ = [
     "safe_unit_key",
     "snapshot_digest",
     "verify_snapshot",
-    "version_of",
 ]

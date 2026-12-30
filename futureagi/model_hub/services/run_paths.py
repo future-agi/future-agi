@@ -13,7 +13,7 @@ from model_hub.services.persisted_run_comparison import _bindings
 from model_hub.services.results_catalog import ResultsReadError, bounded_list
 from model_hub.services.results_grid import assessed_scores
 from model_hub.services.results_root_causes import pass_rule_keys
-from tracer.services.clickhouse.v2.trace_detail_reads import TraceDetailReadUnavailable
+from tracer.services.trajectdb.trace_detail_reads import TraceDetailReadUnavailable
 
 MAX_SPANS = 100000
 READ_SECONDS = 15
@@ -169,15 +169,13 @@ def _number(value):
 
 
 def _reader(project_ids, deadline):
-    from tracer.services.clickhouse.v2.query_service import V2AnalyticsQueryService
-    from tracer.services.clickhouse.v2.trace_detail_reads import (
+    from tracer.services.trajectdb.trace_detail_reads import (
         TraceDetailNotFound,
         read_trace_detail,
     )
 
     if not project_ids:
         _unavailable()
-    analytics = V2AnalyticsQueryService()
 
     def read(trace_id):
         remaining = int((deadline - monotonic()) * 1000)
@@ -185,7 +183,6 @@ def _reader(project_ids, deadline):
             _unavailable()
         try:
             detail = read_trace_detail(
-                analytics=analytics,
                 project_ids=project_ids,
                 trace_id=trace_id,
                 include_annotations=False,

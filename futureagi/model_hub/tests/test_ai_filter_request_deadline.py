@@ -10,7 +10,7 @@ from rest_framework.test import APIRequestFactory, force_authenticate
 
 from model_hub.serializers.ai_filter import AIFilterRequestSerializer
 from model_hub.views import ai_filter
-from tracer.services.clickhouse.read_budget import ReadDeadlineExceeded
+from tracer.services.read_deadlines import ReadDeadlineExceeded
 
 
 class _FakeDeadline:
@@ -73,7 +73,7 @@ def test_non_smart_modes_propagate_one_request_deadline(mode, content, expected)
     deadline = _FakeDeadline(8_321)
     with (
         mock.patch(
-            "tracer.services.clickhouse.read_budget.ReadDeadline.start",
+            "tracer.services.read_deadlines.ReadDeadline.start",
             return_value=deadline,
         ) as start,
         mock.patch("agentic_eval.core.llm.llm.LLM") as llm_cls,
@@ -102,7 +102,7 @@ def test_non_smart_completion_failure_is_typed_and_sanitized(mode):
     deadline = _FakeDeadline(8_000)
     with (
         mock.patch(
-            "tracer.services.clickhouse.read_budget.ReadDeadline.start",
+            "tracer.services.read_deadlines.ReadDeadline.start",
             return_value=deadline,
         ),
         mock.patch("agentic_eval.core.llm.llm.LLM") as llm_cls,
@@ -127,7 +127,7 @@ def test_build_filter_does_not_run_local_fallback_after_deadline(content):
     )
     with (
         mock.patch(
-            "tracer.services.clickhouse.read_budget.ReadDeadline.start",
+            "tracer.services.read_deadlines.ReadDeadline.start",
             return_value=deadline,
         ),
         mock.patch("agentic_eval.core.llm.llm.LLM") as llm_cls,
@@ -158,7 +158,7 @@ def test_smart_mode_reuses_the_request_owned_deadline():
     ]
     with (
         mock.patch(
-            "tracer.services.clickhouse.read_budget.ReadDeadline.start",
+            "tracer.services.read_deadlines.ReadDeadline.start",
             return_value=deadline,
         ) as start,
         mock.patch.object(
@@ -200,7 +200,7 @@ def test_smart_completion_failure_is_typed_and_sanitized():
     ]
     with (
         mock.patch(
-            "tracer.services.clickhouse.read_budget.ReadDeadline.start",
+            "tracer.services.read_deadlines.ReadDeadline.start",
             return_value=deadline,
         ),
         mock.patch.object(

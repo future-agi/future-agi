@@ -135,7 +135,7 @@ def fetch_base_session_metrics(session_id: str, *, project_id: str):
     if not session_id or not project_id:
         raise ValueError("Session and project IDs are required")
 
-    from tracer.services.clickhouse.v2 import get_reader
+    from tracer.services.trajectdb.span_reader import get_reader
 
     raw_id = str(UUID(session_id))
     with get_reader() as reader:
@@ -154,7 +154,7 @@ def fetch_base_session_metrics(session_id: str, *, project_id: str):
     agg = per_session.get(canonical_id)
     if not agg or agg["start_time"] is None or agg["end_time"] is None:
         # PG path raised on missing duration via the subsequent subtraction;
-        # surface the same ValueError shape here when CH has no spans for
+        # surface the same ValueError shape here when TrajectDB has no spans for
         # the session yet (or the session_id is unknown).
         raise ValueError("Session duration is required")
 
@@ -273,7 +273,7 @@ def resolve_session_alias_ids(session_id: str) -> set[UUID]:
     A Postgres trace keeps the session ID it was ingested with, so filtering by
     one ID of the group would show only part of the session, while the metrics
     count all of it."""
-    from tracer.services.clickhouse.v2 import get_reader
+    from tracer.services.trajectdb.span_reader import get_reader
 
     raw_id = str(UUID(session_id))
     with get_reader() as reader:
@@ -364,7 +364,7 @@ def fetch_comparison_metrics(
 
 def fetch_voice_conversation_span(trace_id: str, *, project_ids=None) -> dict:
     """
-    Fetch the conversation span for a voice trace via ClickHouse.
+    Fetch the conversation span for a voice trace from TrajectDB.
     Returns a dict with span_attributes and eval_attributes (legacy shape).
 
     ``project_ids`` (the caller's organization's projects) is required: the
@@ -374,16 +374,16 @@ def fetch_voice_conversation_span(trace_id: str, *, project_ids=None) -> dict:
 
     Voice traces have at most a handful of conversation spans (typically one
     per trace), so list_by_trace + Python filter is bounded. `eval_attributes`
-    was a PG-only JSONField; in CH it round-trips through `attributes_extra`
-    (see tracer/services/clickhouse/v2/adapter.py:330). We reconstruct the
-    same dict shape downstream callers expect.
+    was a PG-only JSONField; in TrajectDB it round-trips through
+    `attributes_extra`. We reconstruct the same dict shape downstream callers
+    expect.
     """
     if not trace_id:
         raise ValueError("Trace ID is required")
     if project_ids is None:
         raise ValueError("The caller's project ids are required")
 
-    from tracer.services.clickhouse.v2 import get_reader
+    from tracer.services.trajectdb.span_reader import get_reader
 
     with get_reader() as reader:
         spans = reader.list_by_trace(
@@ -398,13 +398,11 @@ def fetch_voice_conversation_span(trace_id: str, *, project_ids=None) -> dict:
 
     # Legacy callers expect a dict shaped like
     # {"span_attributes": {...}, "eval_attributes": {...}}.
-    # CH's `span_attributes` is the merge of attrs_string/number/bool +
+    # `span_attributes` is the merge of attrs_string/number/bool +
     # attributes_extra (without the round-tripped eval_attributes /
     # model_parameters keys, which live alongside in attributes_extra).
     extra = type(reader).attributes_extra_as_dict(conversation_span)
-    # Defensive: attributes_extra_as_dict can yield a non-dict if the
-    # underlying CH column is a raw String (schema 013) rather than typed
-    # JSON. Treat anything that's not a dict as no overflow data.
+    # Defensive: treat overflow that is not a dict as no overflow data.
     if not isinstance(extra, dict):
         extra = {}
     span_attributes: dict = {}

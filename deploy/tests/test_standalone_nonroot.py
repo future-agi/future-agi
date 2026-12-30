@@ -368,7 +368,10 @@ class ComposePosture(unittest.TestCase):
         self.assertEqual(app["security_opt"], ["no-new-privileges:true"])
         # bin/update pins the Standalone service set and the app's mounts
         # (deploy/update/automatic-layout.json): nothing new there.
-        self.assertEqual(set(services), {"app", "postgres", "clickhouse", "serving", "code-executor"})
+        self.assertEqual(
+            set(services),
+            {"app", "postgres", "trajectdb", "trajectdb-pg-mirror", "serving", "code-executor"},
+        )
         self.assertNotIn("tmpfs", app)
         self.assertEqual(len(app["volumes"]), 3)
 

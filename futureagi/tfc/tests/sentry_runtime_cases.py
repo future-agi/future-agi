@@ -940,8 +940,8 @@ def test_embedding_rejection(monkeypatch, pipeline):
 
         # A rejection is logged with its traceback by the real manager, which
         # returns no matches. It must never reach the vector store.
-        store = Mock(spec=embedding_manager.ClickHouseVectorDB)
-        monkeypatch.setattr(embedding_manager, "ClickHouseVectorDB", lambda: store)
+        store = Mock(spec=embedding_manager.TrajectDBVectorDB)
+        monkeypatch.setattr(embedding_manager, "TrajectDBVectorDB", lambda: store)
         manager = embedding_manager.EmbeddingManager()
         matches = manager.retrieve_rag_based_examples(
             "fixture input", "feedbacks", "fixture-eval", "question"

@@ -85,12 +85,10 @@ from tracer.serializers.public_query import (
     PublicUserListQuerySerializer,
     PublicUserListResponseSerializer,
 )
-from tracer.services.clickhouse.list_cursor import ListCursorError
-from tracer.services.clickhouse.read_budget import (
-    ReadDeadlineExceeded,
-    is_clickhouse_api_read_unavailable_error,
-)
-from tracer.services.clickhouse.v2.saved_tags_writer import InvalidTagsError
+from tracer.services.read_deadlines.list_cursor import ListCursorError
+from tracer.services.read_deadlines import ReadDeadlineExceeded
+from tracer.services.trajectdb.errors import is_read_unavailable_error
+from tracer.services.trajectdb.writers.tags import InvalidTagsError
 from tracer.services.public_query.comments import comment_record, list_comments
 from tracer.services.public_query.expression import PublicQueryError
 from tracer.services.public_query.fields import RUNS, THREADS, TRACES
@@ -291,39 +289,13 @@ class _PublicQueryView(APIView):
             return self._gm.custom_error_response(
                 status.HTTP_400_BAD_REQUEST, str(exc), code=exc.code
             )
-        from tracer.services.clickhouse.v2.trajectory_hydration import (
-            TrajectoryHydrationUnavailable,
-        )
-
-        if isinstance(exc, TrajectoryHydrationUnavailable):
-            logger.warning(
-                "public_query_trajectory_unavailable",
-                resource=self.resource,
-                error_code=exc.code,
-                retryable=exc.retryable,
-            )
-            if not exc.retryable:
-                return self._gm.custom_error_response(
-                    status.HTTP_503_SERVICE_UNAVAILABLE,
-                    "This trace content read is not supported in this scope. "
-                    "Retrying will not help.",
-                    code="trace_content_unsupported",
-                )
-            response = self._gm.custom_error_response(
-                status.HTTP_503_SERVICE_UNAVAILABLE,
-                "Observe data is temporarily unavailable. Please retry.",
-                code="service_unavailable",
-            )
-            if exc.retry_after_s is not None:
-                response["Retry-After"] = str(exc.retry_after_s)
-            return response
-        if is_clickhouse_api_read_unavailable_error(exc):
+        if is_read_unavailable_error(exc):
             logger.warning(
                 "public_query_read_unavailable",
                 resource=self.resource,
                 error_type=type(exc).__name__,
             )
-            return self._gm.custom_error_response(
+            response = self._gm.custom_error_response(
                 status.HTTP_503_SERVICE_UNAVAILABLE,
                 (
                     READ_TOO_LONG_MESSAGE
@@ -332,6 +304,10 @@ class _PublicQueryView(APIView):
                 ),
                 code="service_unavailable",
             )
+            retry_after = getattr(exc, "retry_after_seconds", None)
+            if retry_after is not None:
+                response["Retry-After"] = str(retry_after)
+            return response
         logger.exception(
             "public_query_failed", resource=self.resource, error_type=type(exc).__name__
         )
@@ -844,7 +820,7 @@ class PublicCommentListView(_PublicQueryView):
                 status.HTTP_400_BAD_REQUEST, str(exc), code="invalid_mention"
             )
         except Exception as exc:  # noqa: BLE001 - mapped to sanitized envelopes
-            if is_clickhouse_api_read_unavailable_error(exc):
+            if is_read_unavailable_error(exc):
                 # The target lookup could not read Observe data.
                 return self._error(exc)
             logger.exception(
@@ -1078,7 +1054,7 @@ class PublicTraceBulkDeleteView(_PublicQueryView):
         }
         if failed:
             # Some traces are gone and the rest could not be tombstoned in
-            # ClickHouse: say which, so a retry sends only the failed ids.
+            # TrajectDB: say which, so a retry sends only the failed ids.
             body["failed"] = failed
             return Response(body, status=status.HTTP_207_MULTI_STATUS)
         return Response(body)
@@ -1125,7 +1101,7 @@ class PublicTraceTagsView(_PublicQueryView):
     ``TRACER_PUBLIC_TRACE_DELETE_*_THROTTLE_RATE``): tags and deletes of one
     organization or key count against the same windows.
 
-    Ids without a Postgres row cost at most three ClickHouse calls per request:
+    Ids without a Postgres row cost at most three TrajectDB calls per request:
     the live span count the trace delete uses, one read of the ``traces`` rows
     (aborted by the server after 5 s) and one insert; see
     ``tracer.services.trace_tags.tag_traces``. A deleted trace (a deleted
@@ -1142,7 +1118,7 @@ class PublicTraceTagsView(_PublicQueryView):
     @classmethod
     def as_view(cls, **initkwargs):
         # The Postgres edit commits before the ``traces`` rows are touched, and
-        # the project lock is held for the ClickHouse edit alone, even where
+        # the project lock is held for the TrajectDB edit alone, even where
         # ATOMIC_REQUESTS is on.
         return transaction.non_atomic_requests(super().as_view(**initkwargs))
 

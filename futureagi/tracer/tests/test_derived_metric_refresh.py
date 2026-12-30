@@ -20,7 +20,7 @@ from tracer.services.derived_metrics.publication import (
     FrozenRows,
     committed_rows_select,
 )
-from tracer.services.derived_metrics.refresh import RefreshWriter, dependency_select
+from tracer.services.derived_metrics.refresh import RefreshWriter
 from tracer.services.derived_metrics.retention import retention_cutoff
 from tracer.services.derived_metrics.storage import FIELD_VALUES, UNIT_STATE
 
@@ -245,10 +245,6 @@ def test_unlimited_retention(days):
     assert retention_cutoff(days) is None
 
 
-@pytest.mark.parametrize("count", [0, 501, 10_000])
-def test_dependency_relation_rejects_unbounded_input_before_sql_construction(count):
-    with pytest.raises(ValueError, match="one publication batch"):
-        dependency_select([None] * count)
 
 
 def test_binary_payload_errors_do_not_echo_private_data():

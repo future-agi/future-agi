@@ -12,6 +12,7 @@ the server builds from ids alike, on the single playground and both
 composite routes.
 """
 
+import itertools
 import json
 import uuid
 from types import SimpleNamespace
@@ -457,42 +458,54 @@ def evidence_execute_for(spans_by_trace, sent=None):
     """Stands in for ``simulation_recordings.evidence_execute``, which the
     evidence read looks up when it runs.
 
-    Answers the resource mark probe, the size probe and the evidence
-    statements for the traces of ``spans_by_trace`` (``{trace id:
-    [(attributes, metadata[, resources]), ...]}``), each span read by the
-    link resolver as the store's extraction reads it; a trace is resource
-    marked where a span's resources hold a simulation mark or run field
-    (``recording_resource_marks``). A trace it holds no span of has no row.
-    Each statement is recorded in ``sent`` when given.
+    Answers the resource mark probe, the size probe, the evidence and the
+    provenance statements for the traces of ``spans_by_trace`` (``{trace id:
+    [(attributes, metadata[, resources]), ...]}``), each span as the evidence
+    statement returns it; a trace is resource marked where a span's resources
+    hold a simulation mark or run field (``recording_resource_marks``). A
+    trace it holds no span of has no row, and no span named anything before
+    it was replaced. Each statement is recorded in ``sent`` when given.
     """
     from tracer.services.simulation_recordings import (
-        _mark_and_runs,
+        PROVENANCE_TABLE,
         recording_resource_marks,
-        span_call_links,
+    )
+    from tracer.services.trajectdb.query_builders import (
+        session_trace_evidence as evidence,
     )
 
-    def element(attributes, metadata=None, resources=None):
-        links, provider = span_call_links(attributes, metadata=metadata)
-        marked, refs = _mark_and_runs(attributes, metadata, resources)
-        if not (links or provider or marked):
-            return None
-        return (
-            tuple(sorted(links)),
-            str(provider or ""),
-            int(marked),
-            tuple(sorted(refs)) if marked else (),
-            0,
-            (),
-            (),
-            (),
-            "",
-        )
+    def raw(value):
+        return "" if value is None else json.dumps(value)
+
+    def span_row(attributes, metadata=None, resources=None):
+        attributes = attributes or {}
+        row = {
+            "ev_part": "span",
+            "ev_values": [raw(attributes.get(key)) for key in evidence._VALUES],
+            "ev_extra": [""] * len(evidence._VALUES),
+            "ev_metadata": metadata or "",
+            "ev_resource": resources or "",
+        }
+        for index, key in enumerate(evidence._CONTAINERS):
+            value = attributes.get(key)
+            fields = isinstance(value, dict)
+            row[f"ev_a{index}_fields"] = (
+                [raw(value.get(name)) for name in evidence._FIELDS] if fields else []
+            )
+            row[f"ev_a{index}_text"] = "" if fields else raw(value)
+            row[f"ev_x{index}_fields"] = []
+            row[f"ev_x{index}_text"] = ""
+        return row
 
     def execute(sql, params, settings, timeout_ms):
         if sent is not None:
             sent.append((sql, params, settings, timeout_ms))
+        if PROVENANCE_TABLE in sql:
+            return []
         rows = []
-        for project_id, trace_id in params["ev_pairs"]:
+        for project_id, trace_id in itertools.product(
+            params["ev_key_projects"], params["ev_key_traces"]
+        ):
             spans = spans_by_trace.get(trace_id)
             if not spans:
                 continue
@@ -504,18 +517,11 @@ def evidence_execute_for(spans_by_trace, sent=None):
                     if len(span) > 2
                 )
                 rows.append({**key, "ev_resource_mark": int(marked)})
-                continue
-            if "AS ev_rows" in sql:
+            elif "AS ev_rows" in sql:
                 rows.append({**key, "ev_rows": len(spans)})
-                continue
-            found = [item for span in spans if (item := element(*span)) is not None]
-            rows.append(
-                {
-                    **key,
-                    "evidence_rows": len(found),
-                    "evidence": list(dict.fromkeys(found)),
-                }
-            )
+            else:
+                rows.append({**key, "ev_part": "trace"})
+                rows.extend({**key, **span_row(*span)} for span in spans)
         return rows
 
     return execute
@@ -527,7 +533,7 @@ def _stand_in_trace_store(monkeypatch, span, trace_spans=None):
     and the evidence read of the trace answers from those spans."""
     spans = list(trace_spans) if trace_spans is not None else [span]
     monkeypatch.setattr(
-        "tracer.services.clickhouse.v2.get_reader",
+        "tracer.services.trajectdb.span_reader.get_reader",
         lambda: _Reader(span, trace_spans),
     )
     monkeypatch.setattr(
@@ -649,15 +655,16 @@ def server_context(monkeypatch, organization, workspace):
             "external_session_id": "voice-session",
             "bookmarked": False,
             "first_seen": None,
+            "canonical_session_id": session_id,
         }
         # The session mapping also pins the read to the organization's
         # projects (``project_ids``).
         monkeypatch.setattr(
-            "tracer.services.clickhouse.v2.trace_session_dict_reader."
+            "tracer.services.trajectdb.trace_session_dict_reader."
             "resolve_session_fields",
             lambda ids, **_kwargs: {session_id: fields},
         )
-        monkeypatch.setattr("tracer.services.clickhouse.v2.get_reader", _Reader)
+        monkeypatch.setattr("tracer.services.trajectdb.span_reader.get_reader", _Reader)
         monkeypatch.setattr(
             "tracer.utils.eval.build_session_context",
             lambda session: {
@@ -1410,7 +1417,7 @@ def test_a_span_whose_trace_evidence_read_fails_is_not_handed_over(
     # The evidence read of the child's trace runs out of time: no verdict is
     # reached, so no span context is handed over.
     from tracer.services import simulation_recordings
-    from tracer.services.clickhouse.read_budget import ReadDeadlineExceeded
+    from tracer.services.read_deadlines import ReadDeadlineExceeded
 
     fields = child_span(call_execution.id)
 

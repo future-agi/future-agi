@@ -50,11 +50,20 @@ CREATE TABLE IF NOT EXISTS deleted_traces (
     reason String DEFAULT '', source String DEFAULT ''
 ) ENGINE = MergeTree() ORDER BY (project_id, trace_id, deleted_at);
 
+-- Append-only: one row per stored state of a span that named a simulation call,
+-- a provider's call, the origin mark or a run. `spans` keeps the newest state
+-- only, so without this a rewrite that drops the name would free the recording.
 CREATE TABLE IF NOT EXISTS simulation_recording_provenance (
-    organization_id String, project_id String, recording_id String, trace_id String DEFAULT '',
-    source String DEFAULT '', recording_file String DEFAULT '', content_sha256 String DEFAULT '',
-    recorded_at DateTime64(6, 'UTC') DEFAULT now64(6, 'UTC'), metadata_json String DEFAULT '{}'
-) ENGINE = MergeTree() ORDER BY (organization_id, project_id, recording_id);
+    project_id String,
+    trace_id String,
+    span_id String DEFAULT '',
+    call_links Array(String) DEFAULT [],
+    provider_call_id String DEFAULT '',
+    simulation_origin UInt8 DEFAULT 0,
+    run_ids Array(String) DEFAULT [],
+    run_test_ids Array(String) DEFAULT []
+) ENGINE = MergeTree()
+ORDER BY (project_id, trace_id, span_id);
 
 CREATE TABLE IF NOT EXISTS tracer_eval_logger_v2 (
     id String, project_id String DEFAULT '', org_id String DEFAULT '', trace_id String DEFAULT '',

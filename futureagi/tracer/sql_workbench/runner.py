@@ -20,10 +20,14 @@ from tracer.services.trajectdb import (
     get_trajectdb_client,
 )
 
-from .compiler import MAX_COMPILED_BYTES, MAX_RESULT_BYTES, MAX_RESULT_ROWS
+from .atql_compiler import privileged_command, verify_sole_owner
+from .compiler import MAX_COMPILED_BYTES, MAX_RESULT_BYTES, MAX_RESULT_ROWS, UnsafeQuery
 
 MAX_SECONDS = 30
 ESTIMATE_SECONDS = 5
+# The limits of a run. TrajectDB 1.14.2 refuses SETTINGS and has no option for
+# them, so none is sent: ``run`` keeps the time and the bytes, the compiler the
+# rows and the size of the text, and ``check_scan_bound`` the rows to read.
 QUERY_SETTINGS = {
     "readonly": 2,
     "max_execution_time": MAX_SECONDS,
@@ -33,6 +37,10 @@ QUERY_SETTINGS = {
     "max_rows_to_read": 10_000_000,
 }
 ESTIMATE_SETTINGS = {**QUERY_SETTINGS, "max_execution_time": ESTIMATE_SECONDS}
+# Names no project: a token for it sees no rows.
+_NO_PROJECT = "00000000-0000-0000-0000-000000000000"
+SECRET_MISSING = "SQL Workbench needs TRAJECTDB_OIDC_HS256_SECRET, of at least 32 bytes, on this installation."
+TOKEN_REFUSED = "TrajectDB refuses SQL Workbench's project token. It must run with the same TRAJECTDB_OIDC_HS256_SECRET."
 
 
 class QueryUnavailable(Exception):
@@ -86,16 +94,66 @@ def connection_config():
     config = settings.TRAJECTDB
     if not config.get("TRAJECTDB_URL"):
         raise QueryUnavailable("Configure the TrajectDB URL first.")
+    try:
+        # Without a project token nothing limits a query to its project.
+        mint_project_token(_NO_PROJECT, secret=config.get("TRAJECTDB_OIDC_HS256_SECRET") or "")
+    except ValueError as exc:
+        raise QueryUnavailable(SECRET_MISSING) from exc
     return {"url": config["TRAJECTDB_URL"], "database": config.get("TRAJECTDB_DATABASE", "default"), "role": "sql_workbench"}
 
 
 def sql_connection_availability() -> tuple[bool, str | None]:
+    """Whether a run would work: configured, reachable, and the token accepted."""
     try:
         connection_config()
-        get_trajectdb_client("sql_workbench").healthz(timeout_seconds=2)
+    except QueryUnavailable as exc:
+        return False, str(exc)
+    try:
+        get_trajectdb_client("sql_workbench").query("SELECT 1", auth_token=_token(_NO_PROJECT), timeout_seconds=2, dialect="standard")
+    except TrajectDbError as exc:
+        if exc.status in {401, 403}:
+            return False, TOKEN_REFUSED
+        return False, "TrajectDB SQL Workbench service is unavailable."
     except Exception:
         return False, "TrajectDB SQL Workbench service is unavailable."
     return True, None
+
+
+def scan_rows(compiled_sql, scope, *, tier=1, timeout_seconds=ESTIMATE_SECONDS) -> int | None:
+    """How many spans a compiled statement reads: those of the window, once for
+    each time it names them. None for one that reads no window of spans."""
+    if tier == 2:
+        reads = int(compiled_sql.startswith("CLUSTER "))
+    else:
+        reads = compiled_sql.count(f"FROM {scope.database}.spans ")
+    if not reads:
+        return None
+    result = get_trajectdb_client("sql_workbench").query(
+        "SELECT count() FROM spans WHERE project_id = {project:String} "
+        "AND start_ns >= {start:Int64} AND start_ns < {end:Int64}",
+        {
+            "project": str(scope.project_id),
+            "start": int(scope.start.timestamp() * 1_000_000_000),
+            "end": int(scope.end.timestamp() * 1_000_000_000),
+        },
+        auth_token=_token(scope.project_id),
+        timeout_seconds=timeout_seconds,
+        database=scope.database,
+        dialect="standard",
+    )
+    return reads * int(result.rows[0][0])
+
+
+def check_scan_bound(compiled_sql, scope, *, tier=1) -> None:
+    """Refuse a run over the read limit before it starts. A count that fails
+    refuses nothing: the run has its own time limit, and reports the failure."""
+    try:
+        rows = scan_rows(compiled_sql, scope, tier=tier)
+    except (TrajectDbError, QueryUnavailable):
+        return
+    bound = QUERY_SETTINGS["max_rows_to_read"]
+    if rows is not None and rows > bound:
+        raise QueryUnavailable(f"This query would read more than {bound:,} spans. Choose a shorter time range, or name spans fewer times.")
 
 
 def verify_profile(*_args, **_kwargs):
@@ -133,13 +191,35 @@ def _columns(result):
     ]
 
 
+def _run_privileged(command, project_id, *, client, **options):
+    """Run ``SHOW TREE`` or ``ANALYZE VOICE`` with the service's own key.
+
+    TrajectDB 1.14.2 refuses both under a project token, and to every key
+    without the admin role. Under that role nothing filters by project, so the
+    statement runs only while every span it can show is the project's. That is
+    checked before, and again after: a span another project stored in between
+    would be in the result. The client marks each request read-only, which the
+    server enforces for the admin role as well.
+    """
+    verify_sole_owner(client, command, project_id)
+    result = client.atql(command.statement, **options)
+    owned = verify_sole_owner(client, command, project_id)
+    if command.command == "SHOW TREE":
+        shown = dict(zip(result.columns, result.rows[0], strict=False)).get("spans") if result.rows else None
+        if shown != owned:
+            raise UnsafeQuery("Trace not found")
+    return result
+
+
 def run(compiled_sql, query_id, cancelled, *, table_filters=None, project_id=None, dialect="sql", tier=1):
     """Execute one bounded request and normalize both TrajectDB wire shapes."""
     if project_id is None:
         raise QueryUnavailable("A project-scoped TrajectDB token is required.")
     started = time.monotonic()
     deadline = started + MAX_SECONDS
-    client = get_trajectdb_client("sql_workbench")
+    # Only the two commands a tenant token cannot run leave the token's client.
+    privileged = privileged_command(compiled_sql) if tier == 2 else None
+    client = get_trajectdb_client("admin" if privileged else "sql_workbench")
     token = _token(project_id)
     stopped = threading.Event()
     abort_reason: list[BaseException] = []
@@ -173,7 +253,9 @@ def run(compiled_sql, query_id, cancelled, *, table_filters=None, project_id=Non
     try:
         check_control()
         thread.start()
-        if tier == 2:
+        if privileged:
+            result = _run_privileged(privileged, project_id, client=client, query_id=str(query_id), timeout_seconds=max(0.1, deadline - time.monotonic()), max_response_bytes=MAX_RESULT_BYTES)
+        elif tier == 2:
             result = client.atql(compiled_sql, auth_token=token, query_id=str(query_id), timeout_seconds=max(0.1, deadline - time.monotonic()), max_response_bytes=MAX_RESULT_BYTES)
         else:
             result = client.query(compiled_sql, auth_token=token, query_id=str(query_id), timeout_seconds=max(0.1, deadline - time.monotonic()), database=settings.TRAJECTDB.get("TRAJECTDB_DATABASE", "default"), dialect="standard", max_response_bytes=MAX_RESULT_BYTES)
@@ -231,14 +313,15 @@ def run(compiled_sql, query_id, cancelled, *, table_filters=None, project_id=Non
             thread.join(timeout=2)
 
 
-def estimate(compiled_sql, *, project_id, dialect="sql", tier=1, **_kwargs):
-    if tier == 2:
-        return {"tables": [], "layout": {}, "advisory_note": "Diagnostic ATQL has no scan estimate."}
+def estimate(compiled_sql, *, scope, tier=1, **_kwargs):
+    """The rows a run would read, as ``check_scan_bound`` counts them. For a
+    tenant's statement ``EXPLAIN ESTIMATE`` gives the rows it returns."""
     try:
-        result = get_trajectdb_client("sql_workbench").query(f"EXPLAIN ESTIMATE {compiled_sql}", auth_token=_token(project_id), timeout_seconds=ESTIMATE_SECONDS, database=settings.TRAJECTDB.get("TRAJECTDB_DATABASE", "default"), dialect="standard", max_response_bytes=256_000)
+        rows = scan_rows(compiled_sql, scope, tier=tier)
     except Exception as exc:
         raise QueryUnavailable("Estimate unavailable. Run is not affected.") from exc
-    return {"tables": [], "layout": {}, "estimated_rows": result.row_count, "estimated_segments": None, "advisory_note": "TrajectDB returned an advisory estimate."}
+    note = "This query reads no spans." if rows is None else f"Reads about {rows:,} spans."
+    return {"tables": [], "layout": {}, "estimated_rows": rows, "advisory_note": note}
 
 
 def derived_metrics_availability():

@@ -36,7 +36,7 @@ test('OBS-E2E-004: live observed attributes retain types and work in the filter 
       rootAttributes: { customer_id: 12345678, support_region: 'beta-east', enabled: false } });
 
     await expect.poll(async () => {
-      const rows = await probe.ch<{ n: string }>(
+      const rows = await probe.tdb<{ n: string }>(
         'SELECT count() AS n FROM spans FINAL WHERE trace_id IN ({a:String}, {b:String})',
         { a: alpha.traceId, b: beta.traceId });
       return Number(rows[0].n);

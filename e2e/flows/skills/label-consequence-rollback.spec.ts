@@ -94,7 +94,7 @@ test('SKILLS-E2E-154: roll production back after its recorded regression; a repe
       'send the same rollback again under a new operation key',
     ],
     backendChecks: [
-      'the project ingestion created is in the owner\'s workspace, and ClickHouse holds exactly the 30 seeded traces per version, with OK roots before the move and ERROR roots after it',
+      'the project ingestion created is in the owner\'s workspace, and TrajectDB holds exactly the 30 seeded traces per version, with OK roots before the move and ERROR roots after it',
       'label history lists the v1→v2 move with a null consequence right after the move; once the v2 traces are readable and before any trigger, the skill\'s one consequence row is still as the move enrolled it (due at the move, no attempts, no outcome) unless a scheduled pass has already recorded regressed, and a row parked or settled with another outcome fails the flow with its state',
       'the scheduled job records regressed / worse_so_far on failed requests for 1 agent from 30 traces on each side; label history, the rollback preview and Postgres hold that same consequence',
       'the viewer\'s preview reports permission_denied, and its rollback is a 403 permission_denied that writes no label event',
@@ -159,10 +159,9 @@ test('SKILLS-E2E-154: roll production back after its recorded regression; a repe
     return traceIds.sort();
   };
   // The live root span of every trace with a live skill.load child that loaded this version for this
-  // agent. Both reads use FINAL, so each span is its latest revision, and both drop a deleted winner with
-  // is_deleted = 0. Children are matched to roots on project and trace. Both reads skip spans that started
-  // before spansFrom, so FINAL does not scan the whole spans table (start_time is in its partition key).
-  const roots = (version: Version) => probe.ch<Root>(`
+  // agent. A read returns each span's latest version, and no deleted one. Children are matched to roots on
+  // project and trace. Both reads skip spans that started before spansFrom, so neither scans the whole table.
+  const roots = (version: Version) => probe.tdb<Root>(`
     SELECT project_id, trace_id, status AS root_status
     FROM spans FINAL
     WHERE is_deleted = 0 AND ifNull(parent_span_id, '') = ''

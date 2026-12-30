@@ -42,7 +42,7 @@ test('EVAL-E2E-005: browser task submit retains a custom attribute predicate and
       'click the final Create task button', 'verify task and result inclusion and exclusion'],
     backendChecks: ['managed mock routing attested before model calls',
       'UI POST and stored task retain the custom predicate',
-      'completed task has exactly the matching span in PG and CH, with mock verdict and usage'],
+      'completed task has exactly the matching span in PG and TrajectDB, with mock verdict and usage'],
   }),
 }, async ({ page, actor, probe, mockModel }, testInfo) => {
   test.setTimeout(420_000);
@@ -134,10 +134,10 @@ test('EVAL-E2E-005: browser task submit retains a custom attribute predicate and
       childAttributes: { [ATTRIBUTE]: INCLUDED },
       resourceAttributes: { project_type: 'observe' },
     });
-    await expect.poll(async () => (await probe.ch<{ n: string }>(
+    await expect.poll(async () => (await probe.tdb<{ n: string }>(
       'SELECT count() AS n FROM spans FINAL WHERE trace_id={t:String}', { t: seeded.traceId }))[0].n,
     POLL.SPAN_VISIBLE).toBe('2');
-    const [{ project_id: projectId }] = await probe.ch<{ project_id: string }>(
+    const [{ project_id: projectId }] = await probe.tdb<{ project_id: string }>(
       'SELECT DISTINCT project_id FROM spans FINAL WHERE trace_id={t:String}', { t: seeded.traceId });
     await json('fixture.json', { projectId, projectName, organizationId: actor.organizationId,
       workspaceId: actor.workspaceId, traceId: seeded.traceId, taskName, evalName,
@@ -252,7 +252,7 @@ test('EVAL-E2E-005: browser task submit retains a custom attribute predicate and
       return body.result.id as string;
     });
 
-    await test.step('completed task/result scope includes only the matching span in PG and CH', async () => {
+    await test.step('completed task/result scope includes only the matching span in PG and TrajectDB', async () => {
       let task: { status: string } | undefined;
       await expect.poll(async () => {
         task = await actor.api.get<{ status: string }>(`${TASK_PATH}${taskId}/`);
@@ -268,19 +268,19 @@ test('EVAL-E2E-005: browser task submit retains a custom attribute predicate and
       expect(pgRows[0]).toMatchObject({ status: 'completed', output_bool: true,
         eval_explanation: `${verdict} saw ${INCLUDED}`, custom_eval_config_id: evalConfigId });
       expect(pgRows[0].output_metadata.usage).toEqual(MOCK_USAGE);
-      let chRows: { observation_span_id: string; status: string; output_bool: number | boolean;
+      let mirrorRows: { observation_span_id: string; status: string; output_bool: number | boolean;
         eval_explanation: string; output_metadata: string }[] = [];
       await expect.poll(async () => {
-        chRows = await probe.ch<typeof chRows[number]>(
-          `SELECT observation_span_id,status,output_bool,eval_explanation,output_metadata FROM tracer_eval_logger FINAL
+        mirrorRows = await probe.tdb<typeof mirrorRows[number]>(
+          `SELECT observation_span_id,status,output_bool,eval_explanation,output_metadata FROM pg_tracer_eval_logger FINAL
            WHERE eval_task_id={t:String} ORDER BY observation_span_id`, { t: taskId });
-        return chRows.map(row => [row.observation_span_id, row.status]);
-      }, POLL.CDC_VISIBLE).toEqual([[seeded.spanIds[1], 'completed']]);
-      await json('ch-results.json', chRows);
-      expect([1, true]).toContain(chRows[0].output_bool);
-      expect(chRows[0].eval_explanation).toBe(`${verdict} saw ${INCLUDED}`);
-      expect(JSON.parse(chRows[0].output_metadata).usage).toEqual(MOCK_USAGE);
-      const remaining = await probe.ch<{ id: string }>(
+        return mirrorRows.map(row => [row.observation_span_id, row.status]);
+      }, POLL.MIRROR_VISIBLE).toEqual([[seeded.spanIds[1], 'completed']]);
+      await json('mirror-results.json', mirrorRows);
+      expect([1, true]).toContain(mirrorRows[0].output_bool);
+      expect(mirrorRows[0].eval_explanation).toBe(`${verdict} saw ${INCLUDED}`);
+      expect(JSON.parse(mirrorRows[0].output_metadata).usage).toEqual(MOCK_USAGE);
+      const remaining = await probe.tdb<{ id: string }>(
         'SELECT id FROM spans FINAL WHERE project_id={p:String} ORDER BY id', { p: projectId });
       expect(remaining.map(row => row.id)).toEqual([...seeded.spanIds].sort());
       await json('source-span-preservation.json', remaining);

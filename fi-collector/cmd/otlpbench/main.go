@@ -118,7 +118,7 @@ func command(ctx context.Context, args []string, stdout io.Writer) error {
 	f.DurationVar(&c.Settle, "settle", c.Settle, "quiet settle window before independent verification, <= 10m")
 	f.DurationVar(&c.PollInterval, "poll-interval", c.PollInterval, "read-visible sentinel polling period, >= 100ms")
 	f.IntVar(&c.MaxSentinels, "max-sentinels", c.MaxSentinels, "at most this many read-visible lag sentinels (the first span of every k-th request)")
-	f.BoolVar(&c.DurableLag, "durable-lag", c.DurableLag, "measure created_at minus the scheduled send for every stored span (one extra query per verification chunk)")
+	f.BoolVar(&c.DurableLag, "durable-lag", c.DurableLag, "measure ingested_at_ns minus the scheduled send for every stored span (one extra query per verification chunk)")
 	f.DurationVar(&c.CollectorPollInterval, "collector-poll-interval", c.CollectorPollInterval, "collector /healthz backlog sampling period (with --collector-health-url)")
 	f.Int64Var(&c.VerifyChunk, "verify-chunk", c.VerifyChunk, "exact distinct verification chunk size in spans (bounded CH memory)")
 	f.DurationVar(&c.VerifyTimeout, "verify-timeout", c.VerifyTimeout, "exact-ID verification budget; 0 derives one from the run size")

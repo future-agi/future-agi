@@ -28,10 +28,8 @@ from tracer.serializers.span_attributes import (
     SpanAttributeDetailQuerySerializer,
     SpanAttributeValuesQuerySerializer,
 )
-from tracer.services.clickhouse.v2.span_reader import merge_span_attributes
-from tracer.services.clickhouse.v2.span_selectors import (
-    flatten_span_attributes_into_entry,
-)
+from tracer.services.trajectdb.span_reader import merge_span_attributes
+from tracer.services.trajectdb.span_selectors import flatten_span_attributes_into_entry
 from tracer.views.trace import (
     _serve_span_tree_without_attachments,
     _serve_trace_rows_without_attachments,
@@ -284,10 +282,10 @@ def test_the_trace_comparison_serves_no_content_reference_in_its_header(
     class _NoSpans:
         """The trace store the comparison's recording gate reads: no span."""
 
-        def execute_ch_query(self, query, params, **kwargs):
+        def run(self, query, params, **kwargs):
             return SimpleNamespace(data=[])
 
-    monkeypatch.setattr("tracer.views.trace.V2AnalyticsQueryService", _NoSpans)
+    monkeypatch.setattr("tracer.views.trace.TraceViewQueryService", _NoSpans)
     Trace.objects.create(
         project=project,
         project_version=project_version,

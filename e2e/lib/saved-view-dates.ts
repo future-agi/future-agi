@@ -303,16 +303,16 @@ export async function seedTwoDays(
     'SELECT id FROM tracer_project WHERE name = $1 AND organization_id = $2',
     [projectName, actor.organizationId])), POLL.SPAN_VISIBLE).toHaveLength(1);
   const projectId = projects[0].id;
-  // The two traces are independent, so their ClickHouse waits run together.
+  // The two traces are independent, so their TrajectDB waits run together.
   await Promise.all([today, yesterday].map((t) => expect.poll(async () => {
-    const rows = await probe.ch<{ n: string }>(
+    const rows = await probe.tdb<{ n: string }>(
       'SELECT count() AS n FROM spans FINAL WHERE project_id = {p:UUID} AND trace_id = {t:String}',
       { p: projectId, t: t.traceId });
     return Number(rows[0].n);
   }, POLL.SPAN_VISIBLE).toBe(t.spanIds.length)));
   const sessionOf = async (t: SeededTrace) => {
-    const rows = await probe.ch<{ s: string }>(
-      'SELECT DISTINCT toString(trace_session_id) AS s FROM spans FINAL WHERE project_id = {p:UUID} AND trace_id = {t:String} AND trace_session_id IS NOT NULL',
+    const rows = await probe.tdb<{ s: string }>(
+      'SELECT DISTINCT toString(trace_session_id) AS s FROM spans FINAL WHERE project_id = {p:UUID} AND trace_id = {t:String} AND trace_session_id != \'\'',
       { p: projectId, t: t.traceId });
     return rows.map((r) => r.s);
   };

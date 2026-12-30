@@ -36,7 +36,8 @@ from .host_facts import (DOCKER_CONTEXT_INVALID, HostInstallation, installation_
 from .httpcache import HttpCache
 from .install import COMPONENT_VARIABLES, ComposeCommand, resolve_compose_command
 from .manifest import canonical_json, is_version, parse_image_ref
-from .orchestrator import NotCovered, PrerequisiteRefused, check_binding, check_deployment, require, registered_installation
+from .orchestrator import (NotCovered, PrerequisiteRefused, check_binding, check_deployment, refuse_crossing, require,
+                           registered_installation)
 from .processes import ProcessSupervisor
 from .receipt import StateDir
 from .runner_state import LauncherConfig, Registration, StoreError, StaleGeneration, _wire
@@ -78,6 +79,7 @@ def qualify_restart_policies(installation):
     The full mount/volume/identity qualification remains the observer's job.
     Unknown contract/model/inspection data is unsupported, never a default pass.
     """
+    refuse_crossing(installation)
     try:
         layout = decode_document((Path(__file__).parent / 'automatic-layout.json').read_bytes())
         require(layout['schema_version'] == 1

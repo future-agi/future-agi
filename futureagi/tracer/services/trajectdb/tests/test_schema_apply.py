@@ -7,17 +7,19 @@ runs the retention path. Set ``TRAJECTDB_LIVE=0`` to skip in unit-only jobs.
 """
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import signal
 import subprocess
 import time
+import uuid
 from pathlib import Path
 
 import pytest
 
 from tracer.services.trajectdb.apply_schema import SchemaApplier, TrajectDBHTTP, split_statements
-from tracer.services.trajectdb.retention import RetentionItem, run_retention
+from tracer.services.trajectdb.retention import RetentionItem, purge_trace, run_retention
 
 ROOT = Path(__file__).resolve().parents[5]
 BINARY = Path("/Users/nikhilpareek/work/fagi-trajectdb/bin/trajectdb")
@@ -105,3 +107,76 @@ def test_retention_purge_tombstone_and_cleanup(live_client):
     assert set(result.optimized) == {"saved_tags", "feedbacks", "ground_truths", "dataset_embeddings", "trace_input_embeddings", "error_embeddings", "agentcc_semantic_cache"}
     body = live_client.execute("SELECT project_id, trace_id FROM deleted_traces WHERE trace_id = '11111111111111111111111111111111'")
     assert "project-live" in body
+
+
+def _spans(client, trace_id: str) -> list[tuple[str, str]]:
+    body = client.execute(f"SELECT project_id, span_id FROM spans WHERE trace_id = '{trace_id}' ORDER BY project_id, span_id FORMAT TSV")
+    return [tuple(line.split("\t")) for line in body.splitlines() if line]
+
+
+def _store(client, project: str, trace_id: str, *spans: str) -> None:
+    rows = "\n".join(json.dumps({"project_id": project, "trace_id": trace_id, "span_id": span, "name": "n", "start_ns": 1_796_083_200_000_000_000, "end_ns": 1_796_083_200_000_000_001, "is_deleted": 0, "_version": 1}) for span in spans)
+    client.execute(f"INSERT INTO spans FORMAT JSONEachRow\n{rows}")
+
+
+def _tombstones(client, trace_id: str) -> list[str]:
+    return client.execute(f"SELECT project_id FROM deleted_traces WHERE trace_id = '{trace_id}' FORMAT TSV").split()
+
+
+@pytest.mark.parametrize("theirs", ["same", "32 digits", "upper case"])
+def test_retention_never_erases_another_projects_spans(live_client, theirs):
+    """Both projects were sent the same trace id, in any spelling of it."""
+    trace_id = str(uuid.uuid4())
+    other = {"same": trace_id, "32 digits": trace_id.replace("-", ""), "upper case": trace_id.upper()}[theirs]
+    _store(live_client, "mine", trace_id, "a1", "a2")
+    _store(live_client, "theirs", other, "b1")
+    assert _spans(live_client, trace_id) == [("mine", "a1"), ("mine", "a2"), ("theirs", "b1")]
+    result = run_retention(live_client, [RetentionItem("mine", trace_id)], dry_run=False, cleanup_tables=())
+    assert (result.purged, result.tombstones) == (1, 1)
+    assert _spans(live_client, trace_id) == [("theirs", "b1")]
+    assert _tombstones(live_client, trace_id) == ["mine"]
+
+
+def test_purge_trace_records_the_trace_and_then_erases_it(live_client):
+    trace_id = str(uuid.uuid4())
+    _store(live_client, "mine", trace_id, "a1", "a2")
+    purge_trace(live_client, "mine", trace_id)
+    assert _spans(live_client, trace_id) == []
+    assert _tombstones(live_client, trace_id) == ["mine"]
+
+
+def test_a_trace_is_recorded_before_it_is_erased(live_client):
+    class Refusing:
+        def execute(self, sql):
+            if sql.startswith(("PURGE", "DELETE")):
+                raise RuntimeError("the server went away")
+            return live_client.execute(sql)
+
+    trace_id = str(uuid.uuid4())
+    _store(live_client, "mine", trace_id, "a1")
+    with pytest.raises(RuntimeError):
+        purge_trace(Refusing(), "mine", trace_id)
+    assert _tombstones(live_client, trace_id) == ["mine"]
+
+
+def test_a_batch_with_an_unusable_item_writes_nothing(live_client):
+    trace_id = str(uuid.uuid4())
+    for bad in (RetentionItem("mine", "0" * 32), RetentionItem("mine", ""), RetentionItem("", trace_id)):
+        with pytest.raises(ValueError):
+            run_retention(live_client, [RetentionItem("mine", trace_id), bad], dry_run=False)
+    assert _tombstones(live_client, trace_id) == []
+
+
+@pytest.mark.parametrize("text", ["x\\' OR 1 = 1 -- ", "x' OR 1 = 1 -- ", "ends with \\", "\\\\' OR 1 = 1 -- "])
+def test_a_crafted_id_or_user_name_stays_a_text(live_client, monkeypatch, tmp_path, text):
+    trace_id = str(uuid.uuid4())
+    _store(live_client, "bystander", trace_id, "b1")
+    run_retention(live_client, [RetentionItem(text, trace_id), RetentionItem("mine", text)], dry_run=False, cleanup_tables=())
+    assert _spans(live_client, trace_id) == [("bystander", "b1")]
+
+    monkeypatch.setenv("FI_MIGRATION_USER", text)
+    name = f"900_{uuid.uuid4().hex}.sql"
+    (tmp_path / name).write_text("SELECT 1;")
+    SchemaApplier(live_client, tmp_path).apply()
+    stored = live_client.execute(f"SELECT applied_by, mode FROM fi_schema_migrations WHERE filename = '{name}' FORMAT JSONEachRow")
+    assert json.loads(stored) == {"applied_by": text, "mode": "apply"}

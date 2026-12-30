@@ -21,8 +21,6 @@ from tracer.models.trace_error_analysis import (
     TraceErrorGroup,
 )
 from tracer.models.trace_scan import TraceScanIssue, TraceScanResult, TraceScanStatus
-from tracer.services.clickhouse.v2 import get_reader
-from tracer.services.clickhouse.v2.trajectory_hydration import unavailable_sides
 from tracer.services.grouping.human_edits import is_grouping_issue
 from tracer.services.trajectdb.client import get_trajectdb_client
 from tracer.services.trajectdb.clustering_tables import (
@@ -35,6 +33,7 @@ from tracer.services.trajectdb.clustering_tables import (
     write_centroid,
     write_trace_inputs,
 )
+from tracer.services.trajectdb.span_reader import get_reader
 from tracer.types.scan_types import ClusterableIssue, TraceInputData
 from tracer.utils.semantic_conventions import get_attribute
 
@@ -677,21 +676,14 @@ def get_trace_input_data(trace_ids: list[str], project_id: str) -> list[TraceInp
     if not scanned_trace_ids:
         return []
 
-    # First root span's input.value per scanned trace. roots_by_trace_ids returns
-    # one parentless row per trace in (trace_id, start_time, id) order (first root
-    # wins, matching PG); project-scoped + lean since only input.value is needed
-    # (it lives in attrs_string, kept real). Reading every span here would repeat
-    # the wide read that OOMs the scan step.
+    # The roots of the scanned traces by (trace_id, start_time, id): the first of
+    # a trace gives its input. Project-scoped and lean, since only the input is
+    # needed. Reading every span here would repeat the wide read of the scan step.
     with get_reader() as reader:
-        ch_spans = reader.roots_by_trace_ids(
-            scanned_trace_ids, project_id=str(project_id)
-        )
+        roots = reader.roots_by_trace_ids(scanned_trace_ids, project_id=str(project_id))
 
     input_texts: dict[str, str] = {}
-    # Traces whose root input is only a preview: skipped, and logged.
-    skipped_unavailable: list[str] = []
-    for span in ch_spans:
-        # Root span = no parent_span_id (CHSpan stores it as "" when absent).
+    for span in roots:
         if span.parent_span_id:
             continue
         trace_id_str = str(span.trace_id)
@@ -706,28 +698,11 @@ def get_trace_input_data(trace_ids: list[str], project_id: str) -> list[TraceInp
         # ever stored, and success-trace matching silently produced nothing.
         # The aliased attribute stays as a fallback for rows whose column
         # predates the extraction.
-        attr_input = get_attribute(span.attrs_string or {}, "input_value", "")
-        if "input" in unavailable_sides(span):
-            # The column holds a preview, not the root's input: it is never
-            # embedded as the trace's input. The exact attribute still is.
-            if not attr_input:
-                skipped_unavailable.append(trace_id_str)
-                input_texts[trace_id_str] = ""
-                continue
-            input_text = attr_input
-        else:
-            input_text = span.input or attr_input
+        input_text = span.input or get_attribute(
+            span.attrs_string or {}, "input_value", ""
+        )
         if input_text:
             input_texts[trace_id_str] = str(input_text)
-
-    if skipped_unavailable:
-        logger.warning(
-            "trace_input_embedding_skipped_content_unavailable",
-            project_id=str(project_id),
-            trace_ids=skipped_unavailable[:20],
-            trace_count=len(skipped_unavailable),
-            reason="root input full content unavailable",
-        )
 
     # A trace with no root input simply contributes no text (handled below).
 

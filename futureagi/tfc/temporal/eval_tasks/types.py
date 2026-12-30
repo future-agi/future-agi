@@ -43,7 +43,7 @@ class EvalTaskWorkflowInput:
     lost_entry_ids: list[str] = field(default_factory=list)
     # The longest one attempt at one eval may take before it is given up and
     # retried; None keeps the default ceiling (``_RUN_ENTRY_TIMEOUT``). Instant
-    # eval sets five minutes: its judge call stops at 90 s and each ClickHouse
+    # eval sets five minutes: its judge call stops at 90 s and each TrajectDB
     # read at 30 s, so an attempt still going after that has wedged, and a
     # person watching the run should see its last rows end as "couldn't
     # answer" within minutes, not after three half-hour attempts each.

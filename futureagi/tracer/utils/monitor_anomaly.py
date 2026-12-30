@@ -1,6 +1,6 @@
 """Anomaly detection for alert monitors: a rolling mean +/- k * std baseline.
 
-Pure functions, no database or ClickHouse. The worker (tracer.utils.monitor)
+Pure functions, no database or store. The worker (tracer.utils.monitor)
 fetches one value per past evaluation period and asks ``evaluate_anomaly``
 whether the current value is outside the band, on the side the monitor's
 operator watches (greater_than: above the upper bound; less_than: below the

@@ -104,9 +104,9 @@ def run(result: Result, config: Dict[str, Any], binary: str) -> None:
         with server.measure() as usage:
             for item in items:
                 begun = time.perf_counter()
-                retention.purge_trace(http, item.trace_id)
+                # Records the trace in deleted_traces, then erases it.
+                retention.purge_trace(http, item.project_id, item.trace_id, reason=item.reason, source=item.source)
                 purges.append(time.perf_counter() - begun)
-            retention.append_tombstones(http, items)
         result.metrics["purge"] = {"traces": len(doomed), "spans": total - kept_rows, "store_spans": total, "purge_ms": latency_ms(purges), **usage}
         result.log(f"purge: {result.metrics['purge']}")
 
@@ -116,7 +116,7 @@ def run(result: Result, config: Dict[str, Any], binary: str) -> None:
             int(client.scalar(f"SELECT count() FROM {table} WHERE trace_id IN ({listed})")) for table in ("spans", "traces", "scores")
         ], [0, 0, 0])
         result.equal("scores of kept traces remain", int(client.scalar("SELECT count() FROM scores")), len(doomed))
-        found = {r[0] for r in client.rows("SELECT trace_id FROM deleted_traces WHERE source = 'scale-suite'")}
+        found = {r[0] for r in client.rows("SELECT trace_id FROM deleted_traces")}
         result.gate("deleted_traces lists every deleted id", found == set(doomed), f"{len(found)} of {len(doomed)}")
         flagged = int(client.scalar("SELECT count() FROM spans WHERE is_deleted = 1"))
         result.equal("spans cannot answer the question: is_deleted = 1 matches nothing", flagged, 0)
@@ -134,7 +134,7 @@ def run(result: Result, config: Dict[str, Any], binary: str) -> None:
             )
         # Purging again removes them, as a periodic sweep would.
         for trace_id in probe:
-            retention.purge_trace(http, trace_id)
+            retention.purge_trace(http, owner[trace_id].project_id, trace_id, source="second-purge")
         result.equal("a second purge removes the late spans", int(client.scalar(f"SELECT count() FROM spans WHERE trace_id IN ({in_list(probe)})")), 0)
 
         # With the guard: late spans of every deleted trace, mixed with
@@ -179,7 +179,7 @@ def run(result: Result, config: Dict[str, Any], binary: str) -> None:
         client = server.client()
         result.equal("after a restart deleted traces are still gone and the rest is there", [
             int(client.scalar(f"SELECT count() FROM spans WHERE trace_id IN ({in_list(doomed[1:])})")), int(client.scalar("SELECT count() FROM spans")),
-            int(client.scalar("SELECT count() FROM deleted_traces WHERE source = 'scale-suite'")),
+            int(client.scalar("SELECT uniqExact(trace_id) FROM deleted_traces")),
         ], [0, before, len(doomed)])
         result.metrics["peak_memory"] = server.peak()
         client.close()

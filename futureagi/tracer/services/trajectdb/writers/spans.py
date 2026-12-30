@@ -208,10 +208,17 @@ def write_spans(
     A span marked deleted is erased, and so are the ``moved`` identities, once
     the live rows are in. A span that cannot be converted is logged and left
     out; the rest of the batch is written.
+
+    What a span names of a simulation call is recorded before the span is
+    stored. When that fails nothing is stored: a span whose name is not on
+    record would give its recording away once it is replaced.
     """
+    from tracer.services.simulation_recordings import PROVENANCE_TABLE, provenance_row
+
     client = client or get_trajectdb_client()
     now = time.time_ns()
     rows: list[dict[str, Any]] = []
+    named: list[dict[str, Any]] = []
     gone = list(moved)
     skipped = 0
     for span in spans:
@@ -219,11 +226,17 @@ def write_spans(
             gone.append(_identity(span))
             continue
         try:
-            rows.append(span_row(span, ingested_at_ns=now))
+            row = span_row(span, ingested_at_ns=now)
         except AdapterError:
             skipped += 1
+            continue
+        rows.append(row)
+        if name := provenance_row(row, span):
+            named.append(name)
     if skipped:
         logger.error("trajectdb_spans_not_convertible", n_spans=skipped)
+    if named:
+        client.insert_rows(PROVENANCE_TABLE, named, timeout_seconds=timeout_seconds)
     stored = insert_span_rows(rows, client=client, timeout_seconds=timeout_seconds)
     deletes.delete_spans(gone, client=client)
     return stored

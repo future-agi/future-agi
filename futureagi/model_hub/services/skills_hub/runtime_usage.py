@@ -432,7 +432,7 @@ def library_runtime(*, skill_ids, counts: Mapping, consumers: Mapping, moves: Ma
     """Batch projection; no serializer-per-row database calls.
 
     All maps must come from the caller's authorized scope. Missing counts mean
-    zero only after a successful CH read; the read adapter must propagate errors.
+    zero only after a successful read; the read adapter must propagate errors.
     The shared library view must provide this map through serializer context.
     """
     result = {}
@@ -447,7 +447,7 @@ def library_runtime(*, skill_ids, counts: Mapping, consumers: Mapping, moves: Ma
 
 
 def core_metrics(row: Mapping):
-    """Serialize the core CH aggregate; evals require the separate V8 adapter."""
+    """Serialize the core span aggregate; evals require the separate V8 adapter."""
 
     def number(key):
         value = _decimal(row[key])
@@ -486,9 +486,9 @@ def core_metrics(row: Mapping):
 
 def read_runtime_statement(session, statement, *, max_rows=None):
     """Translate recognized unavailable reads, never substitute an empty cohort."""
-    from tracer.services.clickhouse.read_budget import (
-        is_clickhouse_api_read_unavailable_error,
+    from tracer.services.trajectdb import (
         is_read_budget_error,
+        is_read_unavailable_error,
     )
 
     try:
@@ -500,7 +500,7 @@ def read_runtime_statement(session, statement, *, max_rows=None):
                 "This took too long. Try a shorter window.",
                 status=503,
             ) from exc
-        if is_clickhouse_api_read_unavailable_error(exc):
+        if is_read_unavailable_error(exc):
             raise SkillsHubError(
                 "runtime_read_unavailable",
                 "Runtime data is temporarily unavailable.",

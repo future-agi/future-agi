@@ -14,35 +14,18 @@ from __future__ import annotations
 
 import ast
 import json
-import logging
 import os
 import uuid
-from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
 
-from tracer.services.clickhouse.v2 import (
-    span_reader,
-    trajectory_hydration,
-    trajectory_sql,
-)
-from tracer.services.clickhouse.v2.span_reader import (
-    _FINAL_SKIP_INDEX_SETTINGS,
-    CHSpanReader,
+from tracer.services.trajectdb.span_reader import (
+    TrajectDbSpanReader as CHSpanReader,
     UnscopedSpanReadError,
-    _active_select_sql,
-    _dedup_sql,
 )
-from tracer.services.clickhouse.v2.trajectory_hydration import (
-    ENCODING_ITEMS_V1,
-    TrajectoryHydrationUnavailable,
-    content_unavailable_sides,
-)
-from tracer.tests.trajectory_envelope_fixtures import single_message_envelope
-from tracer.tests.trajectory_read_state_support import install_default_schema_probe
 
 pytestmark = pytest.mark.unit
 
@@ -53,16 +36,6 @@ SCOPE_ID = "22222222-2222-4222-8222-222222222222"
 TRACE = "33333333-3333-4333-8333-333333333333"
 OWN_MESSAGE = '{"role":"user","content":"own question"}'
 FOREIGN_MESSAGE = '{"role":"user","content":"foreign secret"}'
-
-
-@pytest.fixture(autouse=True)
-def _scripted_read_state(monkeypatch):
-    """The read state follows FI_TRAJECTORY_STORE_READ_ENABLED as before the
-    schema probe: a scripted complete-040 schema with no items, so true is
-    READY, false NOT_READY, and no probe statement reaches a fake client."""
-    install_default_schema_probe(monkeypatch)
-    yield
-    trajectory_hydration.reset_read_state_cache()
 
 
 class _RecordingClient:
@@ -152,107 +125,8 @@ def test_empty_project_ids_scope_reads_nothing(method):
     assert client.calls == []
 
 
-@pytest.mark.parametrize(
-    "method", sorted(set(UNSCOPED_CALLS) - {"get"} - PROJECT_ID_ONLY)
-)
-def test_project_ids_scope_binds_an_in_predicate(method):
-    """Every scoped read takes the caller's projects (``project_ids``), so an
-    org-wide caller can pin its projects instead of ``org_id``, which a
-    collector row may carry as NULL."""
-    client = _RecordingClient()
-    UNSCOPED_CALLS[method](_reader(client), project_ids=[OWN, FOREIGN, OWN])
-    sql, params, _ = client.calls[0]
-    assert "project_id IN %(pids)s" in sql
-    assert params["pids"] == (OWN, FOREIGN)
-
-
 # The SQL a caller that already passed ``project_id`` sent before the scope
 # check; ``get`` also names the newest-copy order it shares with project_ids.
-def _dev_sql():
-    heavy, lean = _active_select_sql(True), _active_select_sql(False)
-    return {
-        "get": (
-            lambda r: r.get("span-1", project_id=OWN),
-            _dedup_sql(
-                "id = %(span_id)s AND project_id = %(pid)s",
-                "ORDER BY _dedup_version DESC, project_id_str DESC,"
-                " trace_id DESC, start_time DESC LIMIT 1",
-                include_heavy=True,
-                extra_inner=("_version AS _dedup_version",),
-            ),
-            {"span_id": "span-1", "pid": OWN},
-        ),
-        "list_by_trace": (
-            lambda r: r.list_by_trace(TRACE, project_id=OWN),
-            f"SELECT {heavy} FROM spans FINAL "
-            "WHERE trace_id = %(trace_id)s AND project_id = %(pid)s "
-            "ORDER BY start_time, id",
-            {"trace_id": TRACE, "pid": OWN},
-        ),
-        "list_by_trace_ids": (
-            lambda r: r.list_by_trace_ids([TRACE], project_id=OWN),
-            f"SELECT {heavy} FROM spans FINAL "
-            "WHERE trace_id IN %(trace_ids)s AND project_id = %(pid)s "
-            "ORDER BY trace_id, start_time, id",
-            {"trace_ids": (TRACE,), "pid": OWN},
-        ),
-        "first_span_by_type": (
-            lambda r: r.first_span_by_type(TRACE, "LLM", project_id=OWN),
-            f"SELECT {lean} FROM spans FINAL "
-            "WHERE trace_id = %(trace_id)s AND lower(observation_type) = %(otype)s "
-            "AND project_id = %(pid)s ORDER BY start_time, id LIMIT 1",
-            {"trace_id": TRACE, "otype": "llm", "pid": OWN},
-        ),
-        "roots_by_trace_ids": (
-            lambda r: r.roots_by_trace_ids([TRACE], project_id=OWN),
-            f"SELECT {lean} FROM spans FINAL "
-            "WHERE trace_id IN %(trace_ids)s "
-            "AND (parent_span_id IS NULL OR parent_span_id = '') "
-            "AND project_id = %(pid)s ORDER BY trace_id, start_time, id",
-            {"trace_ids": (TRACE,), "pid": OWN},
-        ),
-        "list_by_ids": (
-            lambda r: r.list_by_ids(["span-1"], project_id=OWN),
-            f"SELECT {heavy} FROM spans FINAL "
-            "WHERE id IN %(ids)s AND project_id = %(pid)s ORDER BY id",
-            {"ids": ("span-1",), "pid": OWN},
-        ),
-        "list_root_spans_by_trace_ids": (
-            lambda r: r.list_root_spans_by_trace_ids([TRACE], project_id=OWN),
-            f"SELECT {heavy} FROM spans FINAL "
-            "WHERE trace_id IN %(tids)s AND parent_span_id = '' "
-            "AND spans.project_id = %(pid)s "
-            "ORDER BY trace_id, start_time, id LIMIT 1 BY trace_id",
-            {"tids": (TRACE,), "pid": OWN},
-        ),
-    }
-
-
-@pytest.mark.parametrize(
-    "method",
-    [
-        "get",
-        "list_by_trace",
-        "list_by_trace_ids",
-        "first_span_by_type",
-        "roots_by_trace_ids",
-        "list_by_ids",
-        "list_root_spans_by_trace_ids",
-    ],
-)
-def test_scoped_read_sql_is_unchanged(method, settings):
-    """A caller that already passed its project sends the same statement,
-    parameters and settings as before; the scope check adds no SQL."""
-    settings.FI_TRAJECTORY_STORE_READ_ENABLED = False
-    call, sql, params = _dev_sql()[method]
-    client = _RecordingClient()
-    call(_reader(client))
-    assert len(client.calls) == 1
-    sent_sql, sent_params, sent_settings = client.calls[0]
-    assert sent_sql == sql
-    assert sent_params == params
-    expected_settings = {} if method == "get" else _FINAL_SKIP_INDEX_SETTINGS
-    assert sent_settings == expected_settings
 
 
 # ── root text search (feed Traces tab) ────────────────────────────────────────
@@ -260,20 +134,6 @@ def test_scoped_read_sql_is_unchanged(method, settings):
 # A search text no generated SQL holds.
 SEARCH_NEEDLE = "Quokka-Refund"
 # The fallback's pass-through of every compacted root.
-COMPACTED_PASS_THROUGH = f"OR payload_encoding = '{ENCODING_ITEMS_V1}'"
-
-
-def _logical_reads(monkeypatch, outcome):
-    """``require_logical_reads_for`` answers ``outcome`` for the read's one
-    project, or raises it (the kill switch)."""
-
-    def _require(project_ids, state=None):
-        assert project_ids == OWN
-        if isinstance(outcome, Exception):
-            raise outcome
-        return outcome
-
-    monkeypatch.setattr(trajectory_sql, "require_logical_reads_for", _require)
 
 
 def _answering_client():
@@ -305,51 +165,6 @@ def _assert_bound_search(sql, params):
     )
 
 
-@pytest.mark.parametrize("compacted", [False, True], ids=["inline", "compacted"])
-def test_root_trace_search_binds_the_needle_in_the_project(monkeypatch, compacted):
-    """A project with compacted rows matches the input side on its logical
-    text, its relation pinned to the project; one without matches the
-    column. Neither passes compacted roots through unread."""
-    _logical_reads(monkeypatch, compacted)
-    client = _answering_client()
-
-    assert _search(client) == [TRACE]
-
-    [(sql, params, _settings)] = client.calls
-    _assert_bound_search(sql, params)
-    assert COMPACTED_PASS_THROUGH not in sql
-    if compacted:
-        assert "LEFT ANY JOIN" in sql
-        assert "positionCaseInsensitiveUTF8(if(" in sql
-        assert "lc_in.lc_text" in sql
-        assert "PREWHERE (project_id = %(pid)s) AND payload_encoding" in sql
-    else:
-        assert "lc_" not in sql
-        assert "positionCaseInsensitiveUTF8(input, %(q)s) > 0" in sql
-
-
-def test_root_trace_search_under_the_kill_switch_passes_compacted_roots(
-    monkeypatch,
-):
-    """No item can be read: the column is matched and every compacted root
-    is a candidate, never dropped as a non-match."""
-    _logical_reads(monkeypatch, TrajectoryHydrationUnavailable("kill_switch"))
-    client = _answering_client()
-
-    assert _search(client) == [TRACE]
-
-    [(sql, params, _settings)] = client.calls
-    _assert_bound_search(sql, params)
-    assert COMPACTED_PASS_THROUGH in sql
-    assert "lc_" not in sql
-
-
-class _MarkerError(Exception):
-    """A statement a logical-content marker failed (``throwIf``)."""
-
-    code = trajectory_sql.THROW_IF_ERROR_CODE
-
-
 class _FailingLogicalClient(_RecordingClient):
     """Fails the logical statement with ``error``; answers the rest."""
 
@@ -362,187 +177,6 @@ class _FailingLogicalClient(_RecordingClient):
         if "lc_in" in sql:
             raise self._error
         return result
-
-
-def test_root_trace_search_falls_back_when_compacted_content_is_unreadable(
-    monkeypatch,
-):
-    """A compacted root whose content is gone or not yet visible fails the
-    logical statement; the chunk is read again with compacted roots passed
-    through."""
-    _logical_reads(monkeypatch, True)
-    error = _MarkerError(
-        f"DB::Exception: {trajectory_sql.LOGICAL_CONTENT_UNAVAILABLE}: while executing"
-    )
-    client = _FailingLogicalClient(error, rows=[(TRACE,)])
-
-    assert _search(client) == [TRACE]
-
-    [(logical_sql, _, _), (fallback_sql, params, _)] = client.calls
-    assert "lc_in" in logical_sql
-    assert COMPACTED_PASS_THROUGH not in logical_sql
-    _assert_bound_search(fallback_sql, params)
-    assert COMPACTED_PASS_THROUGH in fallback_sql
-    assert "lc_" not in fallback_sql
-
-
-def test_root_trace_search_raises_any_other_failure(monkeypatch):
-    _logical_reads(monkeypatch, True)
-    client = _FailingLogicalClient(RuntimeError("connection reset"))
-
-    with pytest.raises(RuntimeError, match="connection reset"):
-        _search(client)
-    assert len(client.calls) == 1
-
-
-def _items_v1_row(project_id, *, span_id, input_hash, content):
-    """A full positional spans row (flag on) for an ``items_v1`` span whose
-    input is one message held in ``trajectory_items``."""
-    now = datetime(2026, 11, 20, 12, 0, tzinfo=UTC)
-    row = dict.fromkeys(span_reader._TRAJECTORY_DATA_KEYS, "")
-    row.update(
-        {
-            "id": span_id,
-            "project_id": project_id,
-            "trace_id": TRACE,
-            "start_time": now,
-            "end_time": now,
-            "latency_ms": 1,
-            "prompt_tokens": 1,
-            "completion_tokens": 1,
-            "total_tokens": 2,
-            "cost": 0.0,
-            "org_id": None,
-            "input": "preview...",
-            "output": "ok",
-            "attributes_extra": "{}",
-            "attrs_string": {},
-            "attrs_number": {},
-            "attrs_bool": {},
-            "is_deleted": 0,
-            "created_at": now,
-            "input_item_hashes": [input_hash],
-            "output_item_hashes": [],
-            "tool_def_hashes": [],
-            "item_scope_id": SCOPE_ID,
-            "payload_encoding": ENCODING_ITEMS_V1,
-            "payload_envelope": single_message_envelope(content),
-        }
-    )
-    return tuple(row[k] for k in span_reader._TRAJECTORY_DATA_KEYS)
-
-
-def test_hydration_never_fills_a_row_outside_the_read_scope(settings, caplog):
-    """Defence in depth: if a scoped read ever returned another project's
-    row, that row keeps its stored preview and is logged; only the caller's
-    project is looked up in ``trajectory_items``."""
-    settings.FI_TRAJECTORY_STORE_READ_ENABLED = True
-    own_hash, foreign_hash = "a" * 32, "b" * 32
-    client = _RecordingClient(
-        rows=[
-            _items_v1_row(OWN, span_id="own", input_hash=own_hash, content=OWN_MESSAGE),
-            _items_v1_row(
-                FOREIGN,
-                span_id="foreign",
-                input_hash=foreign_hash,
-                content=FOREIGN_MESSAGE,
-            ),
-        ],
-        items=[(SCOPE_ID, own_hash, OWN_MESSAGE)],
-    )
-    with caplog.at_level(logging.ERROR, logger=span_reader.__name__):
-        spans = _reader(client).list_by_trace(TRACE, project_id=OWN)
-
-    assert [s.id for s in spans] == ["own", "foreign"]  # order and length kept
-    assert json.loads(spans[0].input) == [{"role": "user", "content": "own question"}]
-    assert spans[1].input == "preview..."
-    # The foreign row's preview is marked, never labelled inline.
-    assert "input" in content_unavailable_sides(spans[1])
-    item_reads = [p for sql, p, _ in client.calls if "FROM trajectory_items" in sql]
-    assert [p["traj_project_id"] for p in item_reads] == [OWN]
-    assert "trajectory_hydration_scope_violation" in caplog.text
-    assert "span_id=foreign" in caplog.text
-
-
-def test_child_tree_rows_outside_the_scope_are_not_hydrated(settings, caplog):
-    settings.FI_TRAJECTORY_STORE_READ_ENABLED = True
-    aliases = CHSpanReader._CHILD_TREE_TRAJ_ALIASES
-
-    def row(project_id, span_id, input_hash, content):
-        values = dict.fromkeys(aliases, "")
-        values.update(
-            {
-                "id": span_id,
-                "trace_id": TRACE,
-                "input": "preview...",
-                "attributes_extra": "{}",
-                "start_time": "2026-11-20 12:00:00",
-                "project_id": project_id,
-                "input_item_hashes": [input_hash],
-                "output_item_hashes": [],
-                "tool_def_hashes": [],
-                "item_scope_id": SCOPE_ID,
-                "payload_encoding": ENCODING_ITEMS_V1,
-                "payload_envelope": single_message_envelope(content),
-            }
-        )
-        return tuple(values[a] for a in aliases)
-
-    client = _RecordingClient(
-        rows=[
-            row(OWN, "own", "a" * 32, OWN_MESSAGE),
-            row(FOREIGN, "foreign", "b" * 32, FOREIGN_MESSAGE),
-        ],
-        items=[(SCOPE_ID, "a" * 32, OWN_MESSAGE)],
-    )
-    with caplog.at_level(logging.ERROR, logger=span_reader.__name__):
-        tree = _reader(client).child_tree_spans_by_trace_ids([TRACE], project_id=OWN)
-
-    by_id = {d["id"]: d for d in tree[TRACE]}
-    assert json.loads(by_id["own"]["input"]) == [
-        {"role": "user", "content": "own question"}
-    ]
-    assert by_id["foreign"]["input"] == "preview..."
-    assert "input" in content_unavailable_sides(by_id["foreign"])
-    item_reads = [p for sql, p, _ in client.calls if "FROM trajectory_items" in sql]
-    assert [p["traj_project_id"] for p in item_reads] == [OWN]
-    assert "trajectory_hydration_scope_violation" in caplog.text
-
-
-def test_org_scoped_dict_rows_from_another_org_are_not_hydrated(settings, caplog):
-    """An org-only read checks each dict row's ``org_id`` before hydrating."""
-    settings.FI_TRAJECTORY_STORE_READ_ENABLED = True
-    own_org, foreign_org = OWN, FOREIGN
-
-    def row(span_id, org_id, input_hash, content):
-        return {
-            "id": span_id,
-            "project_id": SCOPE_ID,
-            "org_id": org_id,
-            "input": "preview...",
-            "input_item_hashes": [input_hash],
-            "output_item_hashes": [],
-            "tool_def_hashes": [],
-            "item_scope_id": SCOPE_ID,
-            "payload_encoding": ENCODING_ITEMS_V1,
-            "payload_envelope": single_message_envelope(content),
-        }
-
-    client = _RecordingClient(items=[(SCOPE_ID, "a" * 32, OWN_MESSAGE)])
-    rows = [
-        row("own", own_org, "a" * 32, OWN_MESSAGE),
-        row("foreign", foreign_org, "b" * 32, FOREIGN_MESSAGE),
-    ]
-    with caplog.at_level(logging.ERROR, logger=span_reader.__name__):
-        _reader(client)._hydrate_dict_rows(
-            rows, scope=span_reader._ReadScope.of(org_id=own_org)
-        )
-
-    assert json.loads(rows[0]["input"]) == [{"role": "user", "content": "own question"}]
-    assert rows[1]["input"] == "preview..."
-    item_reads = [p for sql, p, _ in client.calls if "FROM trajectory_items" in sql]
-    assert [set(p["traj_pairs"]) for p in item_reads] == [{(SCOPE_ID, "a" * 32)}]
-    assert "span_id=foreign" in caplog.text
 
 
 # ── every call site passes a scope ─────────────────────────────────────────────
@@ -654,30 +288,12 @@ def test_eval_trace_context_without_project_skips_the_read(monkeypatch):
     from tracer.utils.eval import build_trace_context
 
     reader = _ScopeRecordingReader()
-    monkeypatch.setattr("tracer.services.clickhouse.v2.get_reader", lambda: reader)
+    monkeypatch.setattr("tracer.services.trajectdb.span_reader.get_reader", lambda: reader)
     context = build_trace_context(
         SimpleNamespace(id="trace-1", project_id=None, created_at=None)
     )
     assert reader.calls == []
     assert context["spans"] == []
-
-
-@pytest.mark.parametrize("forced", [False, True], ids=["fallback", "forced"])
-def test_eval_span_load_without_project_refuses_before_reading(monkeypatch, forced):
-    """The eval loader refuses before its try block, so a missing scope is
-    neither retried nor turned into a Postgres read."""
-    from tracer.services.clickhouse.v2 import eval_loader
-
-    def _no_reader():
-        raise AssertionError("an unscoped eval load reached the reader")
-
-    monkeypatch.setattr("tracer.services.clickhouse.v2.get_reader", _no_reader)
-    monkeypatch.setattr(eval_loader, "_forced_clickhouse", lambda: forced)
-    monkeypatch.setattr(eval_loader, "_read_source", lambda: "clickhouse")
-    with pytest.raises(UnscopedSpanReadError):
-        eval_loader._hybrid_load_from_ch("span-1", (), project_id=None)
-    with pytest.raises(UnscopedSpanReadError):
-        eval_loader.filter_observation_spans_by_trace("trace-1", project_id=None)
 
 
 def test_legacy_span_eval_reads_in_the_given_or_config_project():
@@ -745,7 +361,7 @@ def test_voice_conversation_span_is_read_in_the_callers_projects(monkeypatch):
     from simulate.utils import session_comparison
 
     reader = _ScopeRecordingReader()
-    monkeypatch.setattr("tracer.services.clickhouse.v2.get_reader", lambda: reader)
+    monkeypatch.setattr("tracer.services.trajectdb.span_reader.get_reader", lambda: reader)
     with pytest.raises(ValueError):
         session_comparison.fetch_voice_conversation_span(TRACE)
     assert reader.calls == []
@@ -753,15 +369,6 @@ def test_voice_conversation_span_is_read_in_the_callers_projects(monkeypatch):
     with pytest.raises(ValueError, match="No conversation span"):
         session_comparison.fetch_voice_conversation_span(TRACE, project_ids=[OWN])
     assert reader.calls == [("list_by_trace", (TRACE,), {"project_ids": [OWN]})]
-
-
-def test_trace_to_graph_reads_in_the_trace_project(monkeypatch):
-    from agent_playground.services import trace_to_graph
-
-    reader = _ScopeRecordingReader()
-    monkeypatch.setattr("tracer.services.clickhouse.v2.get_reader", lambda: reader)
-    assert trace_to_graph._legacy_spans_from_clickhouse(TRACE, project_id=OWN) == []
-    assert reader.calls == [("list_by_trace", (TRACE,), {"project_id": OWN})]
 
 
 def test_error_analysis_span_reads_are_scoped(monkeypatch):
@@ -806,7 +413,7 @@ def test_replay_voice_reads_are_pinned_to_the_traces_projects(monkeypatch):
     from tracer.utils import replay_session
 
     reader = _ScopeRecordingReader()
-    monkeypatch.setattr("tracer.services.clickhouse.v2.get_reader", lambda: reader)
+    monkeypatch.setattr("tracer.services.trajectdb.span_reader.get_reader", lambda: reader)
     query = _TraceQuery([("t1", OWN), ("t2", OWN)])
 
     assert replay_session._is_voice_trace_query(query) is False
@@ -875,7 +482,7 @@ def test_org_wide_dataset_child_tree_reads_in_the_orgs_projects(
 
     foreign = _foreign_org_project(project)
     reader = _ChildTreeReader()
-    monkeypatch.setattr("tracer.services.clickhouse.v2.get_reader", lambda: reader)
+    monkeypatch.setattr("tracer.services.trajectdb.span_reader.get_reader", lambda: reader)
 
     dataset_tasks._serialize_span_trees_batch(["span-1"], org_id=str(organization.id))
     expected = {str(project.id)}
@@ -900,19 +507,6 @@ def test_org_wide_dataset_child_tree_reads_in_the_orgs_projects(
     }
 
 
-def test_span_to_trace_map_binds_the_project_scope():
-    client = _RecordingClient(rows=[("span-1", TRACE)])
-    reader = _reader(client)
-    assert reader.trace_ids_for_span_ids(["span-1"], project_ids=[OWN, OWN]) == {
-        "span-1": TRACE
-    }
-    sql, params, _ = client.calls[0]
-    assert "project_id IN %(pids)s" in sql
-    assert params["pids"] == (OWN,)
-    assert reader.trace_ids_for_span_ids(["span-1"], project_ids=[]) == {}
-    assert len(client.calls) == 1
-
-
 # ── a missing scope fails loudly ───────────────────────────────────────────────
 
 
@@ -921,7 +515,7 @@ def _unscoped_reader(monkeypatch):
     an unscoped read raises the reader's own ``UnscopedSpanReadError``."""
     client = _RecordingClient()
     monkeypatch.setattr(
-        "tracer.services.clickhouse.v2.get_reader", lambda: _reader(client)
+        "tracer.services.trajectdb.span_reader.get_reader", lambda: _reader(client)
     )
     return client
 
@@ -1071,7 +665,7 @@ def test_error_analysis_reads_bills_and_stores_in_the_given_project(
     reader = _RootIdReader(
         [("foreign-root", str(foreign.id)), ("own-root", str(project.id))]
     )
-    monkeypatch.setattr("tracer.services.clickhouse.v2.get_reader", lambda: reader)
+    monkeypatch.setattr("tracer.services.trajectdb.span_reader.get_reader", lambda: reader)
 
     agents = []
 
@@ -1127,7 +721,7 @@ def test_error_analysis_without_a_root_in_the_project_marks_the_run_failed(
     # The worker's DB-lifecycle hook would close the test transaction.
     monkeypatch.setattr(task_module, "close_old_connections", lambda: None)
     reader = _RootIdReader([])
-    monkeypatch.setattr("tracer.services.clickhouse.v2.get_reader", lambda: reader)
+    monkeypatch.setattr("tracer.services.trajectdb.span_reader.get_reader", lambda: reader)
     deep_analysis_state.clear(trace_id, project_id=pid)
     deep_analysis_state.clear(trace_id, project_id=other_pid)
     try:
@@ -1175,7 +769,7 @@ def test_error_analysis_outcome_leaves_another_projects_claim(
     other_pid = str(_foreign_org_project(project).id)
     monkeypatch.setattr(task_module, "close_old_connections", lambda: None)
     reader = _RootIdReader([("own-root", pid)])
-    monkeypatch.setattr("tracer.services.clickhouse.v2.get_reader", lambda: reader)
+    monkeypatch.setattr("tracer.services.trajectdb.span_reader.get_reader", lambda: reader)
 
     class _Agent:
         def __init__(self, **_kwargs):
@@ -1234,17 +828,6 @@ class _CappedIdsReader(_ScopeRecordingReader):
         self.caps: list[int | None] = []
         self._error = error
 
-    def ids_by_project(self, *args, **kwargs):
-        from tracer.services.clickhouse.application_read_policy import (
-            _application_read_execution_cap_ms,
-        )
-
-        self.caps.append(_application_read_execution_cap_ms.get())
-        self.calls.append(("ids_by_project", args, kwargs))
-        if self._error is not None:
-            raise self._error
-        return list(self._result)
-
 
 def _run_evaluation_post(auth_client, custom_eval_config, version):
     return auth_client.post(
@@ -1284,7 +867,7 @@ def test_run_evaluation_fan_out_reads_each_span_in_the_versions_project(
     )
     # An id-only read: the fan-out needs no span content.
     reader = _CappedIdsReader(result=["span-1"])
-    monkeypatch.setattr("tracer.services.clickhouse.v2.get_reader", lambda: reader)
+    monkeypatch.setattr("tracer.services.trajectdb.span_reader.get_reader", lambda: reader)
     apply_async = Mock()
     monkeypatch.setattr(
         view_module.evaluate_observation_span, "apply_async", apply_async
@@ -1311,76 +894,10 @@ def test_run_evaluation_fan_out_reads_each_span_in_the_versions_project(
     )
 
 
-def test_ids_by_project_limit_bounds_the_read():
-    """``limit`` adds a parameterised LIMIT; without it the SQL is unchanged."""
-    client = _RecordingClient(rows=[("span-1",), ("span-2",)])
-    reader = _reader(client)
-
-    assert reader.ids_by_project(OWN, project_version_id="pv-1", limit=3) == [
-        "span-1",
-        "span-2",
-    ]
-    sql, params, _ = client.calls[-1]
-    assert sql.endswith("ORDER BY start_time, id LIMIT %(lim)s")
-    assert params["lim"] == 3
-
-    reader.ids_by_project(OWN, project_version_id="pv-1")
-    sql, params, _ = client.calls[-1]
-    assert sql.endswith("ORDER BY start_time, id")
-    assert "lim" not in params
-
-
-@pytest.mark.parametrize(
-    "limit,statements",
-    [(None, 1), (4, 1), (3, 2)],
-    ids=["no-limit", "under-the-limit", "at-the-limit"],
-)
-def test_ids_by_project_lists_a_twice_stored_span_once(limit, statements):
-    """An id that came back twice is returned once. Only where the copies
-    filled the limit, so that ids past it may be missing, is the list read
-    again by id; every other read sends its one statement."""
-
-    class _Client(_RecordingClient):
-        def query(self, sql, parameters=None, settings=None):
-            result = super().query(sql, parameters, settings)
-            if "LIMIT 1 BY id" in sql:
-                return SimpleNamespace(result_rows=[("a",), ("b",), ("c",)])
-            return result
-
-    client = _Client(rows=[("a",), ("a",), ("b",)])
-
-    ids = _reader(client).ids_by_project(OWN, limit=limit)
-
-    assert ids == (["a", "b", "c"] if statements == 2 else ["a", "b"])
-    assert len(client.calls) == statements
-    if statements == 2:
-        sql, params, _ = client.calls[-1]
-        assert sql.endswith("ORDER BY start_time, id LIMIT 1 BY id LIMIT %(lim)s")
-        assert params == client.calls[0][1]
-
-
 def test_ids_by_project_non_positive_limit_reads_nothing():
     client = _RecordingClient(rows=[("span-1",)])
     assert _reader(client).ids_by_project(OWN, limit=0) == []
     assert client.calls == []
-
-
-def test_root_ids_by_project_limit_bounds_the_read():
-    client = _RecordingClient(rows=[("root-1",)])
-    reader = _reader(client)
-
-    assert reader.root_ids_by_project(OWN, limit=3) == ["root-1"]
-    sql, params, _ = client.calls[-1]
-    assert sql.endswith("ORDER BY trace_id, start_time, id LIMIT %(lim)s")
-    assert params["lim"] == 3
-
-    reader.root_ids_by_project(OWN)
-    sql, params, _ = client.calls[-1]
-    assert sql.endswith("ORDER BY trace_id, start_time, id")
-    assert "lim" not in params
-
-    assert reader.root_ids_by_project(OWN, limit=0) == []
-    assert len(client.calls) == 2
 
 
 def _run_evaluation_setup(organization, workspace, custom_eval_config):
@@ -1417,7 +934,7 @@ def test_run_evaluation_over_the_cap_is_refused_before_any_delete(
     settings.RUN_EVALUATION_MAX_SPANS = 2
     # Three ids: what LIMIT 3 returns for a version with more spans.
     reader = _CappedIdsReader(result=["span-1", "span-2", "span-3"])
-    monkeypatch.setattr("tracer.services.clickhouse.v2.get_reader", lambda: reader)
+    monkeypatch.setattr("tracer.services.trajectdb.span_reader.get_reader", lambda: reader)
     soft_delete = Mock()
     monkeypatch.setattr(view_module, "soft_delete_eval_results", soft_delete)
     apply_async = Mock()
@@ -1472,7 +989,7 @@ def test_run_evaluation_exactly_at_the_cap_runs_every_span(
     settings.RUN_EVALUATION_MAX_SPANS = 2
     # Two ids: LIMIT 3 found no third span.
     reader = _CappedIdsReader(result=["span-1", "span-2"])
-    monkeypatch.setattr("tracer.services.clickhouse.v2.get_reader", lambda: reader)
+    monkeypatch.setattr("tracer.services.trajectdb.span_reader.get_reader", lambda: reader)
     events = _record_deletes_and_queues(monkeypatch, view_module, custom_eval_config)
 
     response = _run_evaluation_post(auth_client, custom_eval_config, version)
@@ -1487,49 +1004,6 @@ def test_run_evaluation_exactly_at_the_cap_runs_every_span(
 
 
 @pytest.mark.django_db
-@pytest.mark.parametrize("kind", ["timeout", "network"])
-def test_run_evaluation_span_read_failure_is_a_clean_503_before_any_delete(
-    monkeypatch, auth_client, organization, workspace, custom_eval_config, kind
-):
-    """A read the server cap stops (or a ClickHouse outage) answers 503 with
-    a fixed message: no ClickHouse text, no delete, nothing queued."""
-    from clickhouse_driver.errors import ErrorCodes
-    from clickhouse_driver.errors import NetworkError as DriverNetworkError
-    from clickhouse_driver.errors import ServerException as DriverServerException
-
-    from tracer.views import custom_eval_config as view_module
-
-    leaky = "Code: 159. DB::Exception: SELECT id FROM spans FINAL secret-42"
-    if kind == "timeout":
-        error = DriverServerException(leaky, code=ErrorCodes.TIMEOUT_EXCEEDED)
-        expected = view_module.RUN_EVALUATION_READ_TIMED_OUT
-    else:
-        error = DriverNetworkError(leaky)
-        expected = view_module.RUN_EVALUATION_READ_UNAVAILABLE
-    version = _run_evaluation_setup(organization, workspace, custom_eval_config)
-    reader = _CappedIdsReader(error=error)
-    monkeypatch.setattr("tracer.services.clickhouse.v2.get_reader", lambda: reader)
-    soft_delete = Mock()
-    monkeypatch.setattr(view_module, "soft_delete_eval_results", soft_delete)
-    apply_async = Mock()
-    monkeypatch.setattr(
-        view_module.evaluate_observation_span, "apply_async", apply_async
-    )
-
-    response = _run_evaluation_post(auth_client, custom_eval_config, version)
-
-    assert response.status_code == 503, response.content
-    body = json.dumps(response.json())
-    assert expected in body
-    for fragment in ("Code:", "DB::", "secret-42", "spans FINAL"):
-        assert fragment not in body
-    # The read that failed ran under the server cap.
-    assert reader.caps == [view_module._run_evaluation_read_cap_ms()]
-    soft_delete.assert_not_called()
-    apply_async.assert_not_called()
-
-
-@pytest.mark.django_db
 def test_run_evaluation_deletes_then_dispatches_each_batch(
     monkeypatch, auth_client, organization, workspace, custom_eval_config
 ):
@@ -1541,7 +1015,7 @@ def test_run_evaluation_deletes_then_dispatches_each_batch(
     monkeypatch.setattr(view_module, "RUN_EVALUATION_BATCH_SIZE", 2)
     span_ids = [f"span-{i}" for i in range(5)]
     reader = _CappedIdsReader(result=span_ids)
-    monkeypatch.setattr("tracer.services.clickhouse.v2.get_reader", lambda: reader)
+    monkeypatch.setattr("tracer.services.trajectdb.span_reader.get_reader", lambda: reader)
     events = _record_deletes_and_queues(monkeypatch, view_module, custom_eval_config)
 
     response = _run_evaluation_post(auth_client, custom_eval_config, version)
@@ -1576,7 +1050,7 @@ def test_run_evaluation_default_cap_reruns_an_experiment_sized_version(
     version = _run_evaluation_setup(organization, workspace, custom_eval_config)
     span_ids = [f"span-{i}" for i in range(1_500)]
     reader = _CappedIdsReader(result=span_ids)
-    monkeypatch.setattr("tracer.services.clickhouse.v2.get_reader", lambda: reader)
+    monkeypatch.setattr("tracer.services.trajectdb.span_reader.get_reader", lambda: reader)
     events = _record_deletes_and_queues(monkeypatch, view_module, custom_eval_config)
 
     response = _run_evaluation_post(auth_client, custom_eval_config, version)

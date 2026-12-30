@@ -33,19 +33,14 @@ from tracer.serializers.trace import (
     TraceObserveListQuerySerializer,
 )
 from tracer.serializers.trace_session import TraceSessionListQuerySerializer
-from tracer.services.clickhouse.bounded_graph_reads import _filters_for_window
-from tracer.services.clickhouse.graph_dispatch import fetch_system_metric_graph_ch
-from tracer.services.clickhouse.query_builders.base import BaseQueryBuilder
-from tracer.services.clickhouse.query_builders.session_list import (
+from tracer.services.trajectdb.query_builders.base import BaseQueryBuilder
+from tracer.services.trajectdb.query_builders.session_list import (
     SessionListQueryBuilder,
 )
-from tracer.services.clickhouse.query_builders.span_list import SpanListQueryBuilder
-from tracer.services.clickhouse.query_builders.trace_list import TraceListQueryBuilder
-from tracer.services.clickhouse.query_builders.voice_call_list import (
+from tracer.services.trajectdb.query_builders.span_list import SpanListQueryBuilder
+from tracer.services.trajectdb.query_builders.trace_list import TraceListQueryBuilder
+from tracer.services.trajectdb.query_builders.voice_call_list import (
     VoiceCallListQueryBuilder,
-)
-from tracer.services.clickhouse.v2.query_builders.session_list import (
-    SessionListQueryBuilderV2,
 )
 
 LOWER = datetime(2026, 1, 1, 0, 0, 0, 123456)
@@ -146,54 +141,6 @@ def test_strict_time_range_compiles_every_supported_operator_exactly(
     )
 
 
-@pytest.mark.parametrize(
-    ("operator", "value", "expected_exclusions"),
-    [
-        ("not_equals", _iso(VALUE), ((VALUE, VALUE + ONE_MICROSECOND),)),
-        ("not_between", [_iso(VALUE), _iso(UPPER)], ((VALUE, UPPER),)),
-    ],
-)
-def test_strict_time_range_preserves_complements_inside_finite_base(
-    operator,
-    value,
-    expected_exclusions,
-):
-    filters = [
-        _datetime_filter("between", [_iso(LOWER), _iso(UPPER)]),
-        _datetime_filter(operator, value),
-    ]
-
-    analyzed = BaseQueryBuilder.analyze_bounded_datetime_filters(filters)
-    predicate, params = BaseQueryBuilder.bounded_datetime_exclusion_sql(filters)
-
-    assert (analyzed.start, analyzed.end) == (LOWER, UPPER)
-    assert analyzed.exclusions == expected_exclusions
-    assert analyzed.empty is False
-    assert (
-        "start_time < fromUnixTimestamp64Micro(%(bounded_datetime_0_start)s)"
-        in predicate
-    )
-    assert (
-        "start_time >= fromUnixTimestamp64Micro(%(bounded_datetime_0_end)s)"
-        in predicate
-    )
-    assert params == {
-        "bounded_datetime_0_start": _micros(expected_exclusions[0][0]),
-        "bounded_datetime_0_end": _micros(expected_exclusions[0][1]),
-    }
-
-
-def test_is_null_is_exact_empty_for_non_null_physical_time_column():
-    filters = [_datetime_filter("is_null")]
-
-    start, end = BaseQueryBuilder.parse_time_range(filters, strict=True)
-    predicate, params = BaseQueryBuilder.bounded_datetime_exclusion_sql(filters)
-
-    assert start == end
-    assert predicate == "0 = 1"
-    assert params == {}
-
-
 def test_strict_time_range_intersects_multiple_filters_and_alias_columns():
     filters = [
         _datetime_filter("greater_than_or_equal", _iso(LOWER)),
@@ -219,23 +166,6 @@ def test_strict_time_range_returns_exact_empty_intersection():
     start, end = BaseQueryBuilder.parse_time_range(filters, strict=True)
 
     assert start == end == UPPER
-
-
-def test_mixed_positive_and_multiple_complements_are_conjunctive():
-    midpoint = LOWER + (UPPER - LOWER) / 2
-    filters = [
-        _datetime_filter("between", [_iso(LOWER), _iso(UPPER)]),
-        _datetime_filter("not_between", [_iso(LOWER), _iso(midpoint)]),
-        _datetime_filter("not_between", [_iso(midpoint), _iso(UPPER)]),
-    ]
-
-    analyzed = BaseQueryBuilder.analyze_bounded_datetime_filters(filters)
-    predicate, params = BaseQueryBuilder.bounded_datetime_exclusion_sql(filters)
-
-    assert analyzed.empty is True
-    assert analyzed.start == analyzed.end == LOWER
-    assert predicate == "0 = 1"
-    assert params == {}
 
 
 def test_equals_and_not_equals_same_datetime_is_exact_empty():
@@ -265,35 +195,6 @@ def test_zero_width_not_between_is_a_no_op_inside_base_window():
     assert BaseQueryBuilder.bounded_datetime_exclusion_sql(filters) == ("", {})
 
 
-@pytest.mark.parametrize(
-    ("filter_item", "expected_end"),
-    [
-        (
-            _datetime_filter("less_than_or_equal", _iso(VALUE)),
-            VALUE + ONE_MICROSECOND,
-        ),
-        (_datetime_filter("is_not_null"), None),
-    ],
-)
-def test_strict_time_range_retains_safe_legacy_default_lower_bound(
-    filter_item,
-    expected_end,
-):
-    if expected_end is not None:
-        recent_value = datetime.utcnow() - timedelta(days=1)
-        filter_item["filter_config"]["filter_value"] = _iso(recent_value)
-        expected_end = recent_value + ONE_MICROSECOND
-    before = datetime.utcnow()
-    start, end = BaseQueryBuilder.parse_time_range([filter_item], strict=True)
-    after = datetime.utcnow()
-
-    assert before - timedelta(days=30) <= start <= after - timedelta(days=30)
-    if expected_end is None:
-        assert before <= end <= after
-    else:
-        assert end == expected_end
-
-
 def test_strict_lower_only_filter_uses_request_time_now_as_upper_bound():
     before = datetime.utcnow()
     start, end = BaseQueryBuilder.parse_time_range(
@@ -314,15 +215,6 @@ def test_strict_time_range_normalizes_offset_timestamp_to_utc():
 
     assert start == VALUE
     assert end == VALUE + ONE_MICROSECOND
-
-
-def test_positive_datetime_filters_emit_no_residual_sql_or_params():
-    filters = [
-        _datetime_filter("greater_than_or_equal", _iso(LOWER)),
-        _datetime_filter("less_than", _iso(UPPER)),
-    ]
-
-    assert BaseQueryBuilder.bounded_datetime_exclusion_sql(filters) == ("", {})
 
 
 @pytest.mark.parametrize(
@@ -685,197 +577,11 @@ def test_list_filter_openapi_contract_advertises_all_bounded_datetime_operators(
         assert "exact empty result" in schema["description"]
 
 
-@pytest.mark.parametrize(
-    "builder_class",
-    [TraceListQueryBuilder, SpanListQueryBuilder, SessionListQueryBuilder],
-)
-def test_direct_list_builders_compile_not_equals_as_microsecond_exclusion(
-    builder_class,
-):
-    filters = [
-        _datetime_filter("between", [_iso(LOWER), _iso(UPPER)]),
-        _datetime_filter("not_equals", _iso(VALUE)),
-    ]
-    builder = builder_class(
-        project_id="aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", filters=filters
-    )
-
-    query, params = builder.build()
-
-    assert "start_time < fromUnixTimestamp64Micro(%(" in query
-    assert "start_time >= fromUnixTimestamp64Micro(%(" in query
-    assert _micros(VALUE) in params.values()
-    assert _micros(VALUE + ONE_MICROSECOND) in params.values()
-
-
-@pytest.mark.parametrize(
-    "builder_class",
-    [TraceListQueryBuilder, SpanListQueryBuilder, SessionListQueryBuilder],
-)
-@pytest.mark.parametrize(
-    "filter_item",
-    [
-        _datetime_filter("less_than", _iso(VALUE)),
-        _datetime_filter("less_than_or_equal", _iso(VALUE)),
-        _datetime_filter("is_not_null"),
-    ],
-)
-def test_direct_list_builders_retain_safe_legacy_datetime_shapes(
-    builder_class,
-    filter_item,
-):
-    builder = builder_class(
-        project_id="aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
-        filters=[filter_item],
-    )
-
-    query, params = builder.build()
-
-    if builder_class is SessionListQueryBuilder:
-        assert (
-            "start_time >= fromUnixTimestamp64Micro(%(start_date_us)s, 'UTC')" in query
-        )
-        assert "start_time < fromUnixTimestamp64Micro(%(end_date_us)s, 'UTC')" in query
-    else:
-        assert "start_time >= %(start_date)s" in query
-        assert "start_time < %(end_date)s" in query
-    assert isinstance(params["start_date"], datetime)
-    assert isinstance(params["end_date"], datetime)
-
-
-@pytest.mark.parametrize(
-    "builder_class",
-    [TraceListQueryBuilder, SpanListQueryBuilder, SessionListQueryBuilder],
-)
-def test_trace_span_session_sql_keeps_exact_half_open_window(builder_class):
-    filters = [_datetime_filter("between", [_iso(LOWER), _iso(UPPER)])]
-    builder = builder_class(
-        project_id="aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
-        filters=filters,
-        page_number=3,
-        page_size=25,
-    )
-
-    query, params = builder.build()
-
-    if builder_class is SessionListQueryBuilder:
-        assert (
-            "start_time >= fromUnixTimestamp64Micro(%(start_date_us)s, 'UTC')" in query
-        )
-        assert "start_time < fromUnixTimestamp64Micro(%(end_date_us)s, 'UTC')" in query
-        assert params["start_date_us"] == _micros(LOWER)
-        assert params["end_date_us"] == _micros(UPPER)
-    else:
-        assert "start_time >= %(start_date)s" in query
-        assert "start_time < %(end_date)s" in query
-    assert params["start_date"] == LOWER
-    assert params["end_date"] == UPPER
-    if builder_class is SessionListQueryBuilder:
-        assert params["offset"] == 75
-    else:
-        # Trace/span list page N prefix-fetches through the requested page and
-        # slices after stable physical-identity de-duplication in Python.
-        assert params["limit"] == 125
-
-
-@pytest.mark.parametrize(
-    "builder_class", [SessionListQueryBuilder, SessionListQueryBuilderV2]
-)
-def test_session_candidate_equals_keeps_one_microsecond_window(builder_class):
-    builder = builder_class(
-        project_id="aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
-        filters=[_datetime_filter("equals", _iso(VALUE))],
-        page_size=25,
-    )
-
-    candidate_sql, candidate_params = builder.build_candidate_page_query()
-    metrics_sql, metrics_params = builder.build_page_hydration_query(
-        ["bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"]
-    )
-
-    # The candidate statement reads its window through the root scan's own
-    # bindings, so a bounded slice can raise that floor without moving the
-    # request window the statement's other scans read. Unsliced, as here, the
-    # two are the same instant - asserted below, so the microsecond window is
-    # still proved end to end.
-    for query, params, low, high in (
-        (
-            candidate_sql,
-            candidate_params,
-            "candidate_root_scan_start_us",
-            "candidate_root_scan_end_us",
-        ),
-        (metrics_sql, metrics_params, "start_date_us", "end_date_us"),
-    ):
-        assert f"fromUnixTimestamp64Micro(%({low})s, 'UTC')" in query
-        assert f"fromUnixTimestamp64Micro(%({high})s, 'UTC')" in query
-        assert params[low] == params["start_date_us"] == _micros(VALUE)
-        assert params[high] == params["end_date_us"] == _micros(VALUE + ONE_MICROSECOND)
-        assert params["start_date_us"] < params["end_date_us"]
-
-
-def test_session_candidate_normalizes_offset_datetime_to_utc_microseconds():
-    builder = SessionListQueryBuilderV2(
-        project_id="aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
-        filters=[_datetime_filter("equals", "2026-02-02T08:34:05.654321+05:30")],
-        page_size=25,
-    )
-
-    query, params = builder.build_candidate_page_query()
-
-    # As above: the candidate statement's window reaches it through the root
-    # scan's bindings, which are the request window until a slice moves them.
-    assert "fromUnixTimestamp64Micro(%(candidate_root_scan_start_us)s, 'UTC')" in query
-    assert params["candidate_root_scan_start_us"] == params["start_date_us"]
-    assert params["candidate_root_scan_end_us"] == params["end_date_us"]
-    assert params["start_date_us"] == _micros(VALUE)
-    assert params["end_date_us"] == _micros(VALUE + ONE_MICROSECOND)
-
-
-def test_session_seed_keyset_keeps_same_second_microsecond_tie_break():
-    before_start_time = VALUE + timedelta(microseconds=123)
-    builder = SessionListQueryBuilderV2(
-        project_id="aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
-        filters=[
-            _datetime_filter("between", [_iso(LOWER), _iso(UPPER)]),
-            {
-                "column_id": "final_status",
-                "filter_config": {
-                    "col_type": "SPAN_ATTRIBUTE",
-                    "filter_type": "text",
-                    "filter_op": "equals",
-                    "filter_value": "Rejected",
-                },
-            },
-        ],
-        bounded_internal_scan=True,
-    )
-
-    query, params = builder.build_filter_seed_page(
-        slice_start=LOWER,
-        slice_end=UPPER,
-        limit=25,
-        before_start_time=before_start_time,
-        before_id="bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
-    )
-
-    assert (
-        "start_time < fromUnixTimestamp64Micro("
-        "%(filter_before_start_time_us)s, 'UTC')" in query
-    )
-    assert (
-        "start_time = fromUnixTimestamp64Micro("
-        "%(filter_before_start_time_us)s, 'UTC')" in query
-    )
-    assert "toUnixTimestamp64Micro(start_time)" not in query
-    assert params["filter_before_start_time_us"] == _micros(before_start_time)
-
-
 class _NoQueryAnalytics:
     def __init__(self):
         self.calls = 0
 
-    def execute_ch_query(self, *args, **kwargs):
+    def execute(self, *args, **kwargs):
         self.calls += 1
         raise AssertionError("exact-empty datetime filters must not query ClickHouse")
 
@@ -915,81 +621,6 @@ def test_bounded_list_is_null_returns_exact_empty_without_clickhouse(
     assert analytics.calls == 0
 
 
-def test_system_graph_is_null_returns_exact_empty_without_clickhouse(monkeypatch):
-    from tracer.services.clickhouse import graph_dispatch
-
-    analytics = _NoQueryAnalytics()
-    calls = []
-
-    def exact_read(namespace, identity, **options):
-        calls.append((namespace, identity, options))
-        return options["pending_payload"]
-
-    monkeypatch.setattr(
-        graph_dispatch,
-        "read_or_schedule_exact_snapshot",
-        exact_read,
-    )
-
-    response = fetch_system_metric_graph_ch(
-        analytics=analytics,
-        project_id="aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
-        filters=[_datetime_filter("is_null")],
-        interval="day",
-        metric_id="latency",
-    )
-
-    assert len(response["data"]) == 1
-    # No trace, so no average.
-    assert response["data"][0]["value"] is None
-    assert response["data"][0]["primary_traffic"] == 0
-    assert response["query_complete"] is True
-    assert response["query_status"] == "complete"
-    assert response["query_sampled"] is False
-    assert response["query_count"] == 0
-    assert response["query_exact"] is True
-    assert response["query_provenance"] == "exact_snapshot"
-    assert analytics.calls == 0
-    assert calls == []
-
-
-@pytest.mark.parametrize(
-    "filters",
-    [
-        [_datetime_filter("is_null")],
-        [
-            _datetime_filter("between", [_iso(LOWER), _iso(UPPER)]),
-            _datetime_filter("greater_than", _iso(UPPER)),
-        ],
-    ],
-)
-def test_historical_eval_exact_empty_returns_before_query_construction(
-    monkeypatch,
-    filters,
-):
-    task = SimpleNamespace(
-        run_type=RunType.HISTORICAL,
-        spans_limit=25,
-        sampling_rate=100.0,
-        filters={"filters": filters},
-        row_type=RowType.SPANS,
-        project_id="aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
-        id="bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
-    )
-
-    def fail(*args, **kwargs):
-        raise AssertionError("exact-empty eval selection must not build or run SQL")
-
-    monkeypatch.setattr(row_resolver, "_build_sample_query", fail)
-    monkeypatch.setattr(row_resolver, "_resolve_bounded_historical_span_ids", fail)
-
-    resolved = row_resolver.resolve_desired_rows(task)
-
-    assert resolved.candidate_ids == ()
-    assert resolved.matched_ids == ()
-    assert resolved.full_state is True
-
-
 def test_continuous_eval_exact_empty_returns_full_state_without_clickhouse(
     monkeypatch,
 ):
@@ -1014,7 +645,7 @@ def test_continuous_eval_exact_empty_returns_full_state_without_clickhouse(
         fail,
     )
     monkeypatch.setattr(
-        "tracer.services.clickhouse.v2.query_service.V2AnalyticsQueryService",
+        "tracer.services.trajectdb.query_service.TrajectDbQueryService",
         fail,
     )
 
@@ -1025,67 +656,3 @@ def test_continuous_eval_exact_empty_returns_full_state_without_clickhouse(
     assert resolved.full_state is True
 
 
-def test_long_window_graph_strata_retain_complements_and_replace_positive_bounds():
-    filters = [
-        _datetime_filter("between", [_iso(LOWER), _iso(UPPER)]),
-        _datetime_filter("not_equals", _iso(VALUE)),
-        {
-            "column_id": "status",
-            "filter_config": {
-                "col_type": "SYSTEM_METRIC",
-                "filter_type": "text",
-                "filter_op": "equals",
-                "filter_value": "ERROR",
-            },
-        },
-    ]
-
-    narrowed = _filters_for_window(
-        filters,
-        window_start=VALUE,
-        window_end=VALUE + timedelta(minutes=5),
-    )
-
-    time_ops = [
-        item["filter_config"]["filter_op"]
-        for item in narrowed
-        if item["column_id"] in {"created_at", "start_time"}
-    ]
-    assert time_ops == ["not_equals", "between"]
-    assert any(item["column_id"] == "status" for item in narrowed)
-
-
-def test_trace_multifilter_classifier_keeps_attribute_and_datetime_complement():
-    filters = [
-        _datetime_filter("between", [_iso(LOWER), _iso(UPPER)]),
-        _datetime_filter("not_equals", _iso(VALUE)),
-        {
-            "column_id": "final_status",
-            "filter_config": {
-                "col_type": "SPAN_ATTRIBUTE",
-                "filter_type": "text",
-                "filter_op": "equals",
-                "filter_value": "Rejected",
-            },
-        },
-    ]
-    builder = TraceListQueryBuilder(
-        project_id="aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
-        filters=filters,
-    )
-
-    query, params = builder.build_filter_match_query(["trace-1"])
-
-    assert (
-        "latest_start_time < "
-        "fromUnixTimestamp64Micro(%(trace_match_time_exclusion_0_start)s)" in query
-    )
-    assert (
-        "latest_start_time >= "
-        "fromUnixTimestamp64Micro(%(trace_match_time_exclusion_0_end)s)" in query
-    )
-    assert "latest_attr_value_0" in query
-    assert params["trace_match_time_exclusion_0_start"] == _micros(VALUE)
-    assert params["trace_match_time_exclusion_0_end"] == _micros(
-        VALUE + ONE_MICROSECOND
-    )

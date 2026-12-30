@@ -22,7 +22,7 @@ TITLE = "SIGKILL durability and restart"
 
 # Table -> column that carries the batch id. deleted_traces is a plain
 # MergeTree: the only one of these where a second copy would be visible.
-TAGS = {"spans": "release", "syn": "file_id", "pg_model_hub_cell_source": "dataset_id", "deleted_traces": "reason"}
+TAGS = {"spans": "release", "syn": "file_id", "pg_model_hub_cell": "dataset_id", "deleted_traces": "reason"}
 
 
 class Witness:
@@ -62,12 +62,12 @@ def make_batch(rng: random.Random, project: "datagen.Project", vectors: "datagen
         rows = [{"project_id": "crash", "trace_id": f"{batch}-{i}", "reason": batch, "source": "x" * (i % 7)} for i in range(config["batch_rows"])]
         checksum = sum(i % 7 for i in range(config["batch_rows"]))
     else:
-        rows = [{"id": f"{batch}-{i}", "dataset_id": batch, "value": f"value {i}", "_version": i + 1, "is_deleted": 0} for i in range(config["batch_rows"])]
-        checksum = sum(r["_version"] for r in rows)
+        rows = [{"id": f"{batch}-{i}", "dataset_id": batch, "value": f"value {i}", "_peerdb_version": i + 1, "_peerdb_is_deleted": 0} for i in range(config["batch_rows"])]
+        checksum = sum(r["_peerdb_version"] for r in rows)
     return b"\n".join(map(encode_row, rows)), len(rows), checksum
 
 
-CHECKSUM = {"spans": "sum(total_tokens)", "syn": "sum(_version)", "pg_model_hub_cell_source": "sum(_version)", "deleted_traces": "sum(length(source))"}
+CHECKSUM = {"spans": "sum(total_tokens)", "syn": "sum(_version)", "pg_model_hub_cell": "sum(_peerdb_version)", "deleted_traces": "sum(length(source))"}
 
 
 def stored_batches(client: Client, table: str) -> Dict[str, Tuple[int, int]]:

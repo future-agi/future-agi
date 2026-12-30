@@ -4,11 +4,11 @@ import json
 
 from agentic_eval.metrics.tool_call_loop_repetition import validate_loop_window
 from model_hub.utils.function_eval_params import normalize_eval_runtime_config
-from tracer.services.clickhouse.v2.eval_loader import (
+from tracer.services.trajectdb.eval_loader import (
     EvalTelemetryReadError,
-    _construct_from_chspan,
-    _read_source,
+    observation_span_from,
 )
+from tracer.services.trajectdb.span_reader import get_reader
 
 
 def is_tool_call_loop_eval(template):
@@ -25,7 +25,7 @@ def _decode(value):
 
 
 def trace_tool_call_input(trace, template, runtime_config):
-    """Read the last configured window, never substitute PG for a failed CH read.
+    """Read the last configured window of the trace's tool spans.
 
     A missing/incomplete recording is not evidence of healthy tool execution.
     Inputs with no JSON object shape are preserved under an ``input`` argument.
@@ -36,36 +36,18 @@ def trace_tool_call_input(trace, template, runtime_config):
     window = validate_loop_window(
         params.get("window_size", 100), params.get("min_repeats", 3)
     )
-    if _read_source() == "clickhouse":
-        from tracer.services.clickhouse.v2 import get_reader
-
-        try:
-            with get_reader() as reader:
-                spans = [
-                    _construct_from_chspan(row)
-                    for row in reader.recent_tool_spans(
-                        str(trace.id), project_id=str(trace.project_id), limit=window
-                    )
-                ]
-        except Exception as exc:
-            raise EvalTelemetryReadError(
-                "Tool-call telemetry could not be loaded. Please retry."
-            ) from exc
-    else:
-        from tracer.models.observation_span import ObservationSpan
-
-        spans = list(
-            reversed(
-                list(
-                    ObservationSpan.objects.filter(
-                        trace_id=trace.id,
-                        project_id=trace.project_id,
-                        deleted=False,
-                        observation_type__iexact="tool",
-                    ).order_by("-start_time", "-id")[:window]
+    try:
+        with get_reader() as reader:
+            spans = [
+                observation_span_from(row)
+                for row in reader.recent_tool_spans(
+                    str(trace.id), project_id=str(trace.project_id), limit=window
                 )
-            )
-        )
+            ]
+    except Exception as exc:
+        raise EvalTelemetryReadError(
+            "Tool-call telemetry could not be loaded. Please retry."
+        ) from exc
     if not spans:
         raise ValueError("This trace has no recorded tool calls to evaluate.")
 

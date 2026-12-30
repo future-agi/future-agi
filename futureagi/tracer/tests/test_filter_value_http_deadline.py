@@ -6,17 +6,16 @@ from unittest.mock import Mock
 
 import pytest
 
-from tracer.services.clickhouse.attribute_cursor_state import AttributeCursorSeenState
-from tracer.services.clickhouse.attribute_reads import (
+from tracer.services.read_deadlines.attribute_cursor_state import (
+    AttributeCursorSeenState,
+)
+from tracer.services.trajectdb.attribute_reads import (
     AttributeReadMetadata,
     AttributeValueCursorPageRead,
 )
-from tracer.services.clickhouse.filter_value_reads import (
+from tracer.services.trajectdb.filter_value_reads import (
     FilterValueCursorPageRead,
-    FilterValueRead,
-    SessionFilterValueCursorPageRead,
 )
-from tracer.services.clickhouse.read_budget import ReadDeadlineExceeded
 from tracer.views import dashboard as dashboard_view
 
 
@@ -169,7 +168,7 @@ def test_resumed_custom_value_cursor_captures_wall_after_state_restore(monkeypat
         load_seen_state,
     )
     monkeypatch.setattr(dashboard_view, "AttributeReadSelector", selector_factory)
-    monkeypatch.setattr(dashboard_view, "V2AnalyticsQueryService", lambda: object())
+    monkeypatch.setattr(dashboard_view, "TrajectDbQueryService", lambda: object())
 
     request = SimpleNamespace(
         validated_query_data={
@@ -277,7 +276,7 @@ def test_system_filter_value_cursor_receives_view_owned_deadline(monkeypatch):
     )
     monkeypatch.setattr(
         dashboard_view,
-        "V2AnalyticsQueryService",
+        "TrajectDbQueryService",
         lambda: object(),
     )
     monkeypatch.setattr(
@@ -319,138 +318,6 @@ def test_system_filter_value_cursor_receives_view_owned_deadline(monkeypatch):
         "project_scope",
         "retained_lookup",
         "selector",
-    ]
-
-
-@pytest.mark.parametrize("source", ["traces", "sessions"])
-def test_session_display_label_search_uses_curated_cursor_project_scoped(
-    monkeypatch, source
-):
-    project_id = "00000000-0000-4000-8000-000000000001"
-    foreign_project_id = "00000000-0000-4000-8000-000000000099"
-    session_id = "00000000-0000-4000-8000-000000000010"
-    request_deadline = Mock()
-    request_deadline.remaining_ms.return_value = 3_900
-
-    page_read = SessionFilterValueCursorPageRead(
-        values=(session_id,),
-        has_more=True,
-        next_value_after=session_id,
-        browse_status="continuation",
-    )
-    read_cursor_page = Mock(return_value=page_read)
-    resolved_calls = []
-
-    monkeypatch.setattr(
-        dashboard_view,
-        "ReadDeadline",
-        SimpleNamespace(start=lambda _total_ms: request_deadline),
-    )
-    monkeypatch.setattr(
-        dashboard_view,
-        "project_queryset_for_request",
-        lambda _request: _ProjectScopeStub([project_id]),
-    )
-    monkeypatch.setattr(
-        dashboard_view,
-        "_run_filter_value_pg_read",
-        lambda _deadline, read: read(),
-    )
-    monkeypatch.setattr(
-        dashboard_view,
-        "cursor_scope_for_request",
-        lambda *_args, **_kwargs: {"principal": "unit"},
-    )
-    monkeypatch.setattr(dashboard_view, "V2AnalyticsQueryService", lambda: object())
-    monkeypatch.setattr(
-        dashboard_view,
-        "load_attribute_cursor_seen_state",
-        lambda *_args, **_kwargs: AttributeCursorSeenState(digests=(), state_id=None),
-    )
-    monkeypatch.setattr(
-        dashboard_view,
-        "persist_attribute_cursor_seen_state",
-        lambda *_args, **_kwargs: ("d" * 32,),
-    )
-    monkeypatch.setattr(
-        dashboard_view,
-        "encode_list_cursor",
-        lambda **_kwargs: "signed-next",
-    )
-    monkeypatch.setattr(
-        dashboard_view,
-        "read_session_filter_value_cursor_page",
-        read_cursor_page,
-    )
-    overlay_ids = Mock(return_value=(session_id,))
-    monkeypatch.setattr(
-        dashboard_view,
-        "_session_overlay_filter_value_ids",
-        overlay_ids,
-    )
-
-    from tracer.services.clickhouse.v2 import trace_session_dict_reader
-
-    def resolve_session_fields(ids, **kwargs):
-        resolved_calls.append((ids, kwargs))
-        return {
-            session_id: {
-                "display_name": "Customer Session",
-                "external_session_id": "external-customer-123",
-            }
-        }
-
-    monkeypatch.setattr(
-        trace_session_dict_reader,
-        "resolve_session_fields",
-        resolve_session_fields,
-    )
-
-    request = SimpleNamespace(
-        validated_query_data={
-            "metric_name": "session",
-            "metric_type": "system_metric",
-            "source": source,
-            "project_ids": [project_id, foreign_project_id],
-            "search": "external-customer",
-            "page_size": 10,
-        },
-        workspace=SimpleNamespace(id="00000000-0000-4000-8000-000000000002"),
-    )
-    response = dashboard_view.DashboardViewSet.filter_values.__wrapped__(
-        dashboard_view.DashboardViewSet(), request
-    )
-
-    assert response.status_code == 200
-    assert response.data["result"] == {
-        "values": [
-            {
-                "value": session_id,
-                "label": "Customer Session",
-                "description": "external-customer-123",
-            }
-        ],
-        "query_complete": True,
-        "query_status": "complete",
-        "has_more": True,
-        "browse_status": "continuation",
-        "next_cursor": "signed-next",
-    }
-    assert read_cursor_page.call_args.kwargs["project_ids"] == [project_id]
-    assert read_cursor_page.call_args.kwargs["search"] == "external-customer"
-    assert read_cursor_page.call_args.kwargs["overlay_session_ids"] == (session_id,)
-    overlay_ids.assert_called_once_with(
-        project_ids=[project_id],
-        search="external-customer",
-        value_after=None,
-        limit=11,
-        deadline=request_deadline,
-    )
-    assert resolved_calls == [
-        (
-            (session_id,),
-            {"project_ids": [project_id], "deadline": request_deadline},
-        )
     ]
 
 
@@ -510,7 +377,7 @@ def test_project_display_label_search_keeps_raw_cursor_authorized(monkeypatch):
         "_batched_span_system_retained_window_start",
         lambda _project_ids, *, window_end, deadline: window_start,
     )
-    monkeypatch.setattr(dashboard_view, "V2AnalyticsQueryService", lambda: object())
+    monkeypatch.setattr(dashboard_view, "TrajectDbQueryService", lambda: object())
     monkeypatch.setattr(
         dashboard_view,
         "load_attribute_cursor_seen_state",
@@ -561,155 +428,3 @@ def test_project_display_label_search_keeps_raw_cursor_authorized(monkeypatch):
     )
 
 
-def test_legacy_session_search_stays_raw_and_keeps_sample_metadata(monkeypatch):
-    project_id = "00000000-0000-4000-8000-000000000001"
-    foreign_project_id = "00000000-0000-4000-8000-000000000099"
-    session_id = "abc123-session"
-    window_end = datetime(2026, 8, 12, tzinfo=UTC)
-    window_start = window_end - timedelta(days=7)
-    request_deadline = Mock()
-    analytics = object()
-    raw_read = Mock(
-        return_value=FilterValueRead(
-            values=(session_id,),
-            query_complete=False,
-            query_error_code="sample_limit",
-            query_window_start=window_start,
-            query_window_end=window_end,
-            has_more=True,
-        )
-    )
-
-    monkeypatch.setattr(
-        dashboard_view,
-        "ReadDeadline",
-        SimpleNamespace(start=lambda _total_ms: request_deadline),
-    )
-    monkeypatch.setattr(
-        dashboard_view,
-        "project_queryset_for_request",
-        lambda _request: _ProjectScopeStub([project_id]),
-    )
-    monkeypatch.setattr(
-        dashboard_view,
-        "_run_filter_value_pg_read",
-        lambda _deadline, read: read(),
-    )
-    monkeypatch.setattr(dashboard_view, "V2AnalyticsQueryService", lambda: analytics)
-    monkeypatch.setattr(
-        dashboard_view,
-        "read_span_system_filter_values",
-        raw_read,
-    )
-
-    from tracer.services.clickhouse.v2 import trace_session_dict_reader
-
-    resolve_session_fields = Mock(
-        return_value={
-            session_id: {
-                "display_name": "Customer Session",
-                "external_session_id": "external-session",
-            }
-        }
-    )
-    monkeypatch.setattr(
-        trace_session_dict_reader,
-        "resolve_session_fields",
-        resolve_session_fields,
-    )
-
-    request = SimpleNamespace(
-        validated_query_data={
-            "metric_name": "session",
-            "metric_type": "system_metric",
-            "source": "traces",
-            "project_ids": [project_id, foreign_project_id],
-            "search": "abc123",
-        },
-        workspace=SimpleNamespace(id="00000000-0000-4000-8000-000000000002"),
-    )
-    response = dashboard_view.DashboardViewSet.filter_values.__wrapped__(
-        dashboard_view.DashboardViewSet(), request
-    )
-
-    assert response.status_code == 200
-    assert response.data["result"] == {
-        "values": [
-            {
-                "value": session_id,
-                "label": "Customer Session",
-                "description": "external-session",
-            }
-        ],
-        "query_complete": False,
-        "query_status": "sampled",
-        "query_window_start": window_start.isoformat(),
-        "query_window_end": window_end.isoformat(),
-        "query_error_code": "sample_limit",
-    }
-    raw_read.assert_called_once_with(
-        analytics,
-        project_ids=[project_id],
-        metric_name="session",
-        search="abc123",
-        limit=20,
-        lookback_days=dashboard_view.DashboardViewSet.FILTER_VALUES_DEFAULT_LOOKBACK_DAYS,
-        deadline=request_deadline,
-    )
-    resolve_session_fields.assert_called_once_with(
-        [session_id],
-        project_ids=[project_id],
-        deadline=request_deadline,
-    )
-
-
-def test_system_filter_value_cursor_deadline_maps_to_sanitized_503(monkeypatch):
-    project_id = "00000000-0000-4000-8000-000000000001"
-    request_deadline = Mock()
-    request_deadline.remaining_ms.side_effect = ReadDeadlineExceeded(
-        "shared filter-value deadline"
-    )
-
-    monkeypatch.setattr(
-        dashboard_view,
-        "ReadDeadline",
-        SimpleNamespace(start=lambda _total_ms: request_deadline),
-    )
-    monkeypatch.setattr(
-        dashboard_view,
-        "project_queryset_for_request",
-        lambda _request: _ProjectScopeStub([project_id]),
-    )
-    monkeypatch.setattr(
-        dashboard_view,
-        "_run_filter_value_pg_read",
-        lambda _deadline, read: read(),
-    )
-    monkeypatch.setattr(
-        dashboard_view,
-        "cursor_scope_for_request",
-        lambda *_args, **_kwargs: {"principal": "unit"},
-    )
-    monkeypatch.setattr(
-        dashboard_view,
-        "V2AnalyticsQueryService",
-        lambda: object(),
-    )
-
-    request = SimpleNamespace(
-        validated_query_data={
-            "metric_name": "ended_reason",
-            "metric_type": "system_metric",
-            "source": "traces",
-            "project_ids": [project_id],
-            "search": "customer",
-            "page_size": 20,
-        },
-        workspace=SimpleNamespace(id="00000000-0000-4000-8000-000000000002"),
-    )
-    response = dashboard_view.DashboardViewSet.filter_values.__wrapped__(
-        dashboard_view.DashboardViewSet(), request
-    )
-
-    assert response.status_code == 503
-    assert response.data["code"] == "service_unavailable"

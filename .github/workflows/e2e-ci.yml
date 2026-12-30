@@ -1146,7 +1146,7 @@ jobs:
       # bin/e2e and lib/managed-mock.ts pick the stack from this.
       E2E_STACK: ${{ matrix.stack }}
       # Always from source: the stack's compose file runs backend modules at
-      # boot (e.g. tracer.services.clickhouse.oss_cdc_install), so a released
+      # boot (e.g. tracer.services.trajectdb.cdc_bootstrap), so a released
       # :latest that predates them fails the boot for every PR that does not
       # touch futureagi/ — the same drift BUILD_FRONTEND/BUILD_GATEWAY avoid.
       BUILD_BACKEND: "true"
@@ -1281,19 +1281,18 @@ jobs:
       - name: Prefetch vendor images
         # Vendor-only pulls, in the background while the images build; the
         # await step before the boot fails the job if any pull failed. App,
-        # collector and gateway images and peerdb-temporal-init (the backend
-        # image) use the locally built tag. Pull one service at a time so a
-        # transient error cannot hide another image's permanent failure. Only
-        # pulls retry; bootstrap stays single-shot. It starts after the steps
-        # above write e2e.env and GITHUB_ENV, which compose reads.
+        # collector and gateway images use the locally built tag, and
+        # trajectdb-pg-mirror runs trajectdb's image. Pull one service at a
+        # time so a transient error cannot hide another image's permanent
+        # failure. Only pulls retry; bootstrap stays single-shot. It starts
+        # after the steps above write e2e.env and GITHUB_ENV, which compose
+        # reads.
         shell: bash
         run: |
           if [ "$E2E_STACK" = standalone ]; then
-            services=(postgres clickhouse mock-llm)
+            services=(postgres trajectdb mock-llm)
           else
-            services=(postgres clickhouse redis minio temporal mock-llm mock-slack mock-daytona
-              peerdb-server peerdb-flow-worker peerdb-flow-snapshot-worker
-              peerdb-flow-api peerdb-catalog peerdb-temporal peerdb-minio
+            services=(postgres trajectdb redis minio temporal mock-llm mock-slack mock-daytona
               property-catalog-kafka property-catalog-topic-init
               property-catalog-runtime-volume-init attachments-origin)
           fi
@@ -2202,19 +2201,18 @@ jobs:
       - name: Prefetch vendor images
         # Vendor-only pulls, in the background while the images build; the
         # await step before the boot fails the job if any pull failed. App,
-        # collector and gateway images and peerdb-temporal-init (the backend
-        # image) use the locally built tag. Pull one service at a time so a
-        # transient error cannot hide another image's permanent failure. Only
-        # pulls retry; bootstrap stays single-shot. It starts after the steps
-        # above write e2e.env and GITHUB_ENV, which compose reads.
+        # collector and gateway images use the locally built tag, and
+        # trajectdb-pg-mirror runs trajectdb's image. Pull one service at a
+        # time so a transient error cannot hide another image's permanent
+        # failure. Only pulls retry; bootstrap stays single-shot. It starts
+        # after the steps above write e2e.env and GITHUB_ENV, which compose
+        # reads.
         shell: bash
         run: |
           if [ "$E2E_STACK" = standalone ]; then
-            services=(postgres clickhouse mock-llm)
+            services=(postgres trajectdb mock-llm)
           else
-            services=(postgres clickhouse redis minio temporal mock-llm mock-slack mock-daytona
-              peerdb-server peerdb-flow-worker peerdb-flow-snapshot-worker
-              peerdb-flow-api peerdb-catalog peerdb-temporal peerdb-minio
+            services=(postgres trajectdb redis minio temporal mock-llm mock-slack mock-daytona
               property-catalog-kafka property-catalog-topic-init
               property-catalog-runtime-volume-init attachments-origin)
           fi
@@ -2681,19 +2679,18 @@ jobs:
       - name: Prefetch vendor images
         # Vendor-only pulls, in the background while the images build; the
         # await step before the boot fails the job if any pull failed. App,
-        # collector and gateway images and peerdb-temporal-init (the backend
-        # image) use the locally built tag. Pull one service at a time so a
-        # transient error cannot hide another image's permanent failure. Only
-        # pulls retry; bootstrap stays single-shot. It starts after the steps
-        # above write e2e.env and GITHUB_ENV, which compose reads.
+        # collector and gateway images use the locally built tag, and
+        # trajectdb-pg-mirror runs trajectdb's image. Pull one service at a
+        # time so a transient error cannot hide another image's permanent
+        # failure. Only pulls retry; bootstrap stays single-shot. It starts
+        # after the steps above write e2e.env and GITHUB_ENV, which compose
+        # reads.
         shell: bash
         run: |
           if [ "$E2E_STACK" = standalone ]; then
-            services=(postgres clickhouse mock-llm)
+            services=(postgres trajectdb mock-llm)
           else
-            services=(postgres clickhouse redis minio temporal mock-llm mock-slack mock-daytona
-              peerdb-server peerdb-flow-worker peerdb-flow-snapshot-worker
-              peerdb-flow-api peerdb-catalog peerdb-temporal peerdb-minio
+            services=(postgres trajectdb redis minio temporal mock-llm mock-slack mock-daytona
               property-catalog-kafka property-catalog-topic-init
               property-catalog-runtime-volume-init attachments-origin)
           fi
@@ -3273,9 +3270,7 @@ jobs:
         shell: bash
         run: |
           command -v rg >/dev/null || sudo apt-get install -y --no-install-recommends ripgrep
-          services=(postgres clickhouse redis minio temporal mock-llm mock-slack mock-daytona
-            peerdb-server peerdb-flow-worker peerdb-flow-snapshot-worker
-            peerdb-flow-api peerdb-catalog peerdb-temporal peerdb-minio
+          services=(postgres trajectdb redis minio temporal mock-llm mock-slack mock-daytona
             property-catalog-kafka property-catalog-topic-init
             property-catalog-runtime-volume-init)
           for service in "${services[@]}"; do
@@ -3326,12 +3321,16 @@ jobs:
             bin/e2e up
           fi
           bin/e2e verify-images "$ERROR_FEED_DIR/images" "$IMAGE_TAG"
-          for job in postgres-schema-bootstrap clickhouse-native-bootstrap peerdb-init clickhouse-cdc-bootstrap \
-              sql-workbench-bootstrap metrics-schema-bootstrap error-feed-feature-bootstrap; do
+          for job in postgres-schema-bootstrap trajectdb-bootstrap metrics-schema-bootstrap error-feed-feature-bootstrap; do
             id=$(bin/e2e compose ps --all --quiet "$job")
             test "$(docker inspect --format '{{.State.Status}} {{.State.ExitCode}}' "$id")" = 'exited 0'
             echo "$job: exited 0" >> "$ERROR_FEED_DIR/bootstrap"
           done
+          # A daemon, so it has no exit status: healthy is its /readyz, which
+          # answers once the first copy is done and changes stream.
+          id=$(bin/e2e compose ps --quiet trajectdb-pg-mirror)
+          test "$(docker inspect --format '{{.State.Health.Status}}' "$id")" = healthy
+          echo 'trajectdb-pg-mirror: healthy' >> "$ERROR_FEED_DIR/bootstrap"
       - name: List and run entitled cases serially without retries
         # The per-case budgets are ceilings; the suite as a whole gets 170 minutes.
         timeout-minutes: 170
@@ -3499,13 +3498,13 @@ jobs:
           path: ${{ runner.temp }}/e2e-db-record
       - name: Start what the entitled migrate reaches
         # Postgres, and what migrations reach outside it: Redis (usage 0023),
-        # ClickHouse (tracer 0078) and Temporal (tracer 0093).
+        # TrajectDB (model_hub 0117) and Temporal (tracer 0093).
         run: |
           command -v rg >/dev/null || sudo apt-get install -y --no-install-recommends ripgrep
-          for service in postgres redis clickhouse temporal; do
+          for service in postgres redis trajectdb temporal; do
             bash .github/scripts/registry-retry.sh "Vendor prefetch for $service" bin/e2e compose pull --policy missing "$service"
           done
-          bin/e2e compose up -d --wait postgres redis clickhouse temporal
+          bin/e2e compose up -d --wait postgres redis trajectdb temporal
       - name: Compare the restored and forward-migrated dump with a fresh entitled migrate
         timeout-minutes: 35
         env:

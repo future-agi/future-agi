@@ -198,7 +198,7 @@ def test_eval_retries_deduplicate_configuration_version_and_target(
             str(session_id): {"traces_count": 3}
         }
     )
-    monkeypatch.setattr("tracer.services.clickhouse.v2.get_reader", lambda: reader)
+    monkeypatch.setattr("tracer.services.trajectdb.span_reader.get_reader", lambda: reader)
     result = count_occurrences(cluster, T)
     assert result.unit == "failed_evaluations"
     assert result.current == 2
@@ -253,7 +253,7 @@ def test_future_eval_occurrence_counts_at_receive_time(
         return {sid: {"traces_count": 3} for sid in ids}
 
     reader = SimpleNamespace(aggregate_by_session_ids=aggregate_by_session_ids)
-    monkeypatch.setattr("tracer.services.clickhouse.v2.get_reader", lambda: reader)
+    monkeypatch.setattr("tracer.services.trajectdb.span_reader.get_reader", lambda: reader)
     result = count_occurrences(cluster, T)
     assert result.current == 1
     if target == "session":

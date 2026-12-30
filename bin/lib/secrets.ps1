@@ -189,58 +189,24 @@ function Set-PublishedGatewayTokens {
 }
 
 # FI_API_SECRET_PEPPER is handled separately in Write-Secrets.
-$installSecrets = @('SECRET_KEY', 'PG_PASSWORD', 'MINIO_ROOT_PASSWORD', 'AGENTCC_INTERNAL_API_KEY', 'AGENTCC_ADMIN_TOKEN', 'CH_PASSWORD')
-
-# The password this project's clickhouse container runs with: empty when its
-# environment has none, as on installs whose release ignored CH_PASSWORD.
-# $null when there is no container to tell by.
-function Get-ClickHouseRunningPassword {
-  param([string]$ProjectName)
-  $id = @(Invoke-Probe { docker ps -aq --filter "label=com.docker.compose.project=$ProjectName" --filter 'label=com.docker.compose.service=clickhouse' }) | Select-Object -First 1
-  if (-not $id) { return $null }
-  # Read only CLICKHOUSE_PASSWORD= entries from the container environment so
-  # other variables are never printed. JSON preserves embedded CR/LF; Docker
-  # writes UTF-8 regardless of Windows PowerShell's native output encoding.
-  $format = '{{range .Config.Env}}{{if ge (len .) 20}}{{if eq (slice . 0 20) "CLICKHOUSE_PASSWORD="}}{{json .}}{{"\n"}}{{end}}{{end}}{{end}}END'
-  $savedEncoding = [Console]::OutputEncoding
-  try {
-    [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
-    $raw = @(Invoke-Probe { docker inspect --format $format $id })
-  } finally {
-    [Console]::OutputEncoding = $savedEncoding
-  }
-  if ($raw.Count -eq 0 -or $raw[$raw.Count - 1] -cne 'END') { return $null }
-  $prefix = 'CLICKHOUSE_PASSWORD='
-  $password = ''
-  for ($i = 0; $i -lt $raw.Count - 1; $i++) {
-    $line = $raw[$i]
-    if (-not $line) { continue }
-    try { $entry = ConvertFrom-Json -InputObject $line -ErrorAction Stop } catch {
-      # Parser diagnostics may quote the input.
-      throw "Could not read the environment of this install's ClickHouse container."
-    }
-    if ($entry -is [string] -and $entry.StartsWith($prefix, [StringComparison]::Ordinal)) {
-      $password = $entry.Substring($prefix.Length)
-    }
-  }
-  return $password
-}
+$installSecrets = @('SECRET_KEY', 'PG_PASSWORD', 'MINIO_ROOT_PASSWORD', 'AGENTCC_INTERNAL_API_KEY', 'AGENTCC_ADMIN_TOKEN')
 
 # A fresh install (no volumes of this project) gets its own secrets instead
 # of the defaults published in the compose files. An existing install keeps
 # every value it has: Postgres stores its password in its volume, and a new
 # SECRET_KEY would sign everyone out. The exceptions are the two gateway
 # credentials the gateway refuses (Set-PublishedGatewayTokens), which nothing
-# but .env keeps, and the API secret pepper. Five keys hold no state
+# but .env keeps, and the API secret pepper. The others hold no state
 # and are filled on any install: without INTEGRATION_ENCRYPTION_KEY every
 # process, and without GATEWAY_POOL_MASTER_KEY the LLM gateway, starts with a
 # random key of its own, the standalone install's Redis
 # keeps nothing across restarts (the distributed stack's Redis takes none),
 # and the gateway and the app read AGENTCC_WEBHOOK_SECRET, code-executor
-# and the app read CODE_EXECUTOR_API_TOKEN, and the collector reads
-# FI_COLLECTOR_ADMIN_TOKEN, afresh on every start.
+# and the app read CODE_EXECUTOR_API_TOKEN, the collector reads
+# FI_COLLECTOR_ADMIN_TOKEN, and TrajectDB and its clients read
+# TRAJECTDB_API_KEY and TRAJECTDB_OIDC_HS256_SECRET, afresh on every start.
 function Write-Secrets {
-  param([bool]$Fresh, [bool]$Distributed, [string]$ProjectName)
+  param([bool]$Fresh, [bool]$Distributed)
   if ($Fresh) {
     foreach ($var in $installSecrets) {
       if (Test-SecretUnset $var) {
@@ -275,20 +241,6 @@ function Write-Secrets {
       Warn "Existing install: $($publishedDefaults -join ' ') still use the defaults published in this repository."
       Warn "  The installer does not change these on an existing install. See https://docs.futureagi.com/docs/self-hosting/configuration/reference#1-generated-by-the-installer"
     }
-    # ClickHouse takes CH_PASSWORD at every start, while Distributed's PeerDB
-    # peer keeps the password it was set up with, and the bootstrap re-creates
-    # the dictionaries with a new password but not without one. Neither value
-    # is printed. CH_PASSWORD is compared as Compose hands it to the
-    # container, `$$` read as `$`; one that names a variable is not checked.
-    $runningPassword = Get-ClickHouseRunningPassword $ProjectName
-    if ($null -ne $runningPassword) {
-      $configuredPassword = Get-ComposeEnvInterpolated 'CH_PASSWORD'
-      if ($null -eq $configuredPassword) {
-        Warn "CH_PASSWORD in .env holds a `$ the installer does not resolve, so it was not checked against the password this install's ClickHouse runs with."
-      } elseif (-not [string]::Equals($runningPassword, $configuredPassword, [StringComparison]::Ordinal)) {
-        Fail-Preflight "CH_PASSWORD differs from the password this install's ClickHouse runs with. Starting now would change that password, while what was set up with the old one keeps it: on Distributed the Postgres -> ClickHouse sync, and, when CH_PASSWORD is now empty, the dictionaries every span insert reads. Set CH_PASSWORD back to the password ClickHouse runs with (empty on installs made before the installer generated one), or see INSTALLATION.md > Secrets that must be changed"
-      }
-    }
   }
   if ($Fresh) {
     Set-FreshApiSecretPepper
@@ -314,6 +266,14 @@ function Write-Secrets {
   if (Test-SecretUnset 'FI_COLLECTOR_ADMIN_TOKEN') {
     Set-EnvValue 'FI_COLLECTOR_ADMIN_TOKEN' (New-HexSecret 32)
     Ok "Generated FI_COLLECTOR_ADMIN_TOKEN"
+  }
+  if (Test-SecretUnset 'TRAJECTDB_API_KEY') {
+    Set-EnvValue 'TRAJECTDB_API_KEY' (New-HexSecret 32)
+    Ok "Generated TRAJECTDB_API_KEY"
+  }
+  if (Test-SecretUnset 'TRAJECTDB_OIDC_HS256_SECRET') {
+    Set-EnvValue 'TRAJECTDB_OIDC_HS256_SECRET' (New-HexSecret 32)
+    Ok "Generated TRAJECTDB_OIDC_HS256_SECRET"
   }
   if (-not $Distributed -and (Test-SecretUnset 'REDIS_PASSWORD')) {
     Set-EnvValue 'REDIS_PASSWORD' (New-HexSecret 32)

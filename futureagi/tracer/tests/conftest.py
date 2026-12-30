@@ -28,14 +28,7 @@ from tracer.models.project import Project
 from tracer.models.project_version import ProjectVersion
 from tracer.models.trace import Trace
 from tracer.models.trace_session import TraceSession
-from tracer.tests._ch_seed import (
-    _ensure_ch_eval_logger_table,
-    _get_ch_client,
-    seed_ch_span,
-    seed_ch_spans,
-    seed_ch_trace_sessions,
-    truncate_ch_spans,
-)
+from tracer.tests._tdb_seed import seed_span, seed_spans, seed_trace_sessions
 
 
 def _load_suite_paths():
@@ -99,9 +92,9 @@ def pytest_collection_modifyitems(config, items):
 
 @pytest.fixture(autouse=True)
 def _metric_schema_installed(monkeypatch):
-    """Scenario fixtures create only the ClickHouse tables they read, so the
-    deployment readiness probe would refuse them. test_metric_schema_install
-    resets this to exercise the probe itself."""
+    """Most tests run without the metrics tables, so the deployment readiness
+    probe would refuse them. test_metric_schema_install resets this to exercise
+    the probe itself."""
     from tracer.services.derived_metrics import schema_install
 
     monkeypatch.setattr(schema_install._cache, "installed", True)
@@ -140,8 +133,7 @@ def _debug_failures_readable(monkeypatch):
 
 @pytest.fixture(autouse=True)
 def _stub_session_tombstone_task(monkeypatch):
-    """A CH-only session delete queues ClickHouse tombstones on commit
-    whenever ClickHouse is configured (test settings default it on); keep
+    """A session delete queues the TrajectDB delete on commit; keep
     transactional session-delete tests from reaching the Temporal server.
     Tests that check the queueing patch ``apply_async`` themselves."""
     from tracer.tasks import span_tombstones
@@ -156,15 +148,12 @@ def _stub_session_tombstone_task(monkeypatch):
 @pytest.fixture(autouse=True)
 def _no_stored_provider_calls(monkeypatch):
     """A provider poll first reads which of its calls were deleted and which
-    carry saved tags whenever ClickHouse is configured (test settings default
-    it on). Here no call was stored before, unless a test patches these two
-    reads itself."""
+    carry saved tags. Here no call was stored before, unless a test patches
+    these two reads itself."""
     from tracer.services import trace_tags
-    from tracer.services.clickhouse.v2 import collector_tombstones
+    from tracer.services.trajectdb.writers import deletes
 
-    monkeypatch.setattr(
-        collector_tombstones, "deleted_trace_ids", lambda *args, **kwargs: set()
-    )
+    monkeypatch.setattr(deletes, "deleted_trace_ids", lambda *args, **kwargs: set())
     monkeypatch.setattr(
         trace_tags, "collector_trace_tag_names", lambda *args, **kwargs: {}
     )
@@ -262,42 +251,22 @@ def retained_metrics_source_policy(workspace, monkeypatch):
     return policy
 
 
-@pytest.fixture(scope="module")
-def ch_eval_logger_table():
-    """Create the legacy CDC ``tracer_eval_logger`` table if it is absent.
-
-    The v2 schema apply does not create it, but ``CH25_EVAL_LOGGER_TABLE``
-    defaults to it. Request this fixture instead of relying on an earlier test
-    to have created it. Module scope re-checks after a test drops the table.
-    """
-    client = _get_ch_client()
-    try:
-        _ensure_ch_eval_logger_table(client)
-    finally:
-        client.close()
-
-
 @pytest.fixture
-def ch_seed():
-    """Seed ObservationSpan rows directly into the CH ``spans`` table.
+def store_spans():
+    """Store ``ObservationSpan`` rows in TrajectDB: ``store_spans(span)`` or
+    ``store_spans([span1, span2])``.
 
-    Tests that exercise CH-backed endpoints can request ``ch_seed`` and call
-    ``ch_seed(span)`` or ``ch_seed([span1, span2])``. The fixture wipes the
-    CH ``spans`` table after the test to keep cross-test state from leaking.
-
-    Use this when the test creates spans via ``ObservationSpan.objects.create``
-    and then hits an endpoint that reads from CH — without seeding CH, the
-    endpoint sees an empty table even though PG is populated.
+    For a test that creates spans with the ORM and then calls an endpoint that
+    reads TrajectDB, which would find none otherwise.
     """
 
-    def _seed(spans_or_span):
+    def _store(spans_or_span):
         if hasattr(spans_or_span, "__iter__") and not hasattr(spans_or_span, "id"):
-            return seed_ch_spans(spans_or_span)
-        seed_ch_span(spans_or_span)
+            return seed_spans(spans_or_span)
+        seed_span(spans_or_span)
         return 1
 
-    yield _seed
-    truncate_ch_spans()
+    return _store
 
 
 @pytest.fixture(autouse=True)
@@ -401,8 +370,8 @@ def session_trace(db, observe_project, trace_session):
 
 @pytest.fixture
 def observation_span(db, project, trace):
-    """Create a test observation span. Auto-seeds CH so endpoints that read
-    from the CH ``spans`` table see the row alongside PG."""
+    """Create a test observation span, in Postgres and in TrajectDB, which the
+    endpoints read."""
     span_id = f"span_{uuid.uuid4().hex[:16]}"
     span = ObservationSpan.objects.create(
         id=span_id,
@@ -423,14 +392,14 @@ def observation_span(db, project, trace):
         status="OK",
         metadata={"key": "value"},
     )
-    seed_ch_span(span)
+    seed_span(span)
     return span
 
 
 @pytest.fixture
 def child_span(db, project, trace, observation_span):
-    """Create a child observation span. Auto-seeds CH so the parent/child
-    chain is visible to endpoints that walk via parent_span_id in CH."""
+    """Create a child observation span, in Postgres and in TrajectDB, where
+    endpoints walk the parent/child chain."""
     span_id = f"child_span_{uuid.uuid4().hex[:16]}"
     span = ObservationSpan.objects.create(
         id=span_id,
@@ -446,7 +415,7 @@ def child_span(db, project, trace, observation_span):
         latency_ms=200,
         status="OK",
     )
-    seed_ch_span(span)
+    seed_span(span)
     return span
 
 
@@ -805,13 +774,10 @@ def populated_observe_project(db, observe_project):
                 )
             spans.extend(list(trace.observation_spans.order_by("start_time")))
 
-    # Seed CH so endpoints that read from ClickHouse see the rows. Spans carry
-    # the analytics; the curated `trace_sessions` rows back the post-P3c session
-    # reads (resolve_session_fields) — ingestion dual-writes them in prod, so the
-    # PG-direct fixture must seed them too or session reads resolve to "does not
-    # exist".
-    seed_ch_spans(spans)
-    seed_ch_trace_sessions(sessions)
+    # The endpoints read TrajectDB. The spans carry the analytics and only the
+    # session's id; without its own row a session reads as "does not exist".
+    seed_spans(spans)
+    seed_trace_sessions(sessions)
 
     return {
         "project": observe_project,

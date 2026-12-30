@@ -137,7 +137,7 @@ def load_source_summaries(rule, project, ids, include_io):
     Traces summarize their root span. Inputs/outputs are read only when
     ``include_io`` (already privacy-gated by the caller).
     """
-    from tracer.services.clickhouse.v2 import get_reader
+    from tracer.services.trajectdb.span_reader import get_reader
 
     ids = [str(value) for value in ids]
     if not ids:
@@ -326,14 +326,13 @@ def merge_tags(existing, tags):
 def add_trace_tags(project, trace_id, tags):
     """Add tags through the trace tag write path used by the trace API.
 
-    A PostgreSQL trace saves its JSON tags and mirrors the committed row to
-    ClickHouse; a collector-only trace reads its current CH tag list and writes
-    the merged list via update_collector_trace_tags.
+    A PostgreSQL trace saves its JSON tags and stores the committed row in
+    TrajectDB; a collector-only trace reads its current tag list and writes the
+    merged list via update_collector_trace_tags.
     """
     from tracer.models.trace import Trace
     from tracer.services import trace_tags
-    from tracer.services.clickhouse.v2 import trace_writer
-    from tracer.services.clickhouse.v2.query_service import V2AnalyticsQueryService
+    from tracer.services.trajectdb.writers.traces import store_traces_on_commit
 
     trace = (
         Trace.no_workspace_objects.filter(project=project, id=trace_id).first()
@@ -356,10 +355,10 @@ def add_trace_tags(project, trace_id, tags):
             if merged != list(trace.tags or []):
                 trace.tags = merged
                 trace.save(update_fields=["tags", "updated_at"])
-                trace_writer.mirror_traces_on_commit([trace.id])
+                store_traces_on_commit([trace.id])
         return
     current = trace_tags.read_collector_trace_tags(
-        V2AnalyticsQueryService(), trace_id=str(trace_id), project_id=str(project.pk)
+        trace_id=str(trace_id), project_id=str(project.pk)
     )
     if current is None:
         raise trace_tags.TraceTagsNotFound

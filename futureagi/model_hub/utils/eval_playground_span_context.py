@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
-    from tracer.services.clickhouse.read_budget import ReadDeadline
+    from tracer.services.read_deadlines import ReadDeadline
     from tracer.services.simulation_recordings import (
         EvidenceExecute,
         SpanEvidence,
@@ -17,15 +17,8 @@ if TYPE_CHECKING:
     )
 
 
-def build_span_context(span, *, consumer: str | None = None) -> dict:
+def build_span_context(span) -> dict:
     """Build a span_context dict from an ObservationSpan row.
-
-    A span whose full input or output could not be read (a compacted
-    trajectory side that is lost, corrupt or under the kill switch) keeps
-    its ``content_unavailable`` list in the result, so the preview it holds
-    is never mistaken for content. With ``consumer`` (an eval, an LLM) such
-    a span is refused instead: ``TrajectoryContentUnavailable`` names the
-    consumer. Inline and fully hydrated spans are unchanged.
 
     For voice spans (observation_type == 'conversation' or Vapi-style
     span_attributes present), promotes the most useful nested fields
@@ -42,16 +35,6 @@ def build_span_context(span, *, consumer: str | None = None) -> dict:
     instead of the deeply-nested real locations
     (`{{span.span_attributes.provider_transcript}}` etc.).
     """
-    from tracer.services.clickhouse.v2.trajectory_hydration import (
-        CONTENT_UNAVAILABLE_KEY,
-        require_full_content,
-        unavailable_sides,
-    )
-
-    if consumer is not None:
-        require_full_content(span, consumer=consumer)
-    unavailable = unavailable_sides(span)
-
     base = {
         "id": span.id,
         "trace_id": str(span.trace_id) if getattr(span, "trace_id", None) else None,
@@ -75,8 +58,6 @@ def build_span_context(span, *, consumer: str | None = None) -> dict:
         "metadata": span.metadata or {},
         "tags": span.tags or [],
     }
-    if unavailable:
-        base[CONTENT_UNAVAILABLE_KEY] = unavailable
 
     sa = span.span_attributes or {}
     is_voice = (
@@ -356,7 +337,7 @@ def read_trace_spans(
     Raises ``TraceSpansUnavailable`` only where the probe or the evidence
     read fails or runs out of time, or the read finds no row of the trace.
     """
-    from tracer.services.clickhouse.read_budget import ReadDeadline
+    from tracer.services.read_deadlines import ReadDeadline
     from tracer.services.simulation_recordings import (
         TraceEvidenceUnavailable,
         evidence_execute,
@@ -643,10 +624,7 @@ def read_trace_context_evidence(
     """
     if not trace_id or not project_id:
         return TraceSpanEvidence()
-    from tracer.services.clickhouse.read_budget import (
-        ReadDeadline,
-        ReadDeadlineExceeded,
-    )
+    from tracer.services.read_deadlines import ReadDeadline, ReadDeadlineExceeded
     from tracer.services.simulation_recordings import (
         TraceEvidenceUnavailable,
         evidence_execute,
@@ -730,7 +708,7 @@ class _RunRecordingGate:
         self._deadline: ReadDeadline | None = None
 
     def _evidence_deadline(self):
-        from tracer.services.clickhouse.read_budget import ReadDeadline
+        from tracer.services.read_deadlines import ReadDeadline
 
         if self._deadline is None:
             self._deadline = ReadDeadline.start(TRACE_SPAN_EVIDENCE_WALL_MS)
@@ -982,7 +960,7 @@ def session_context_for_run(
     all. Changes ``session_context`` in place and returns it.
     """
     from tracer.services import simulation_recordings
-    from tracer.services.clickhouse.read_budget import ReadDeadline
+    from tracer.services.read_deadlines import ReadDeadline
     from tracer.services.simulation_recordings import (
         TracePageRecordingGate,
         read_trace_evidence,

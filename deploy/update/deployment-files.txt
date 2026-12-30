@@ -19,10 +19,3 @@ deploy/.env.production.example
 agentcc-gateway/config.example.yaml
 # The code executor's seccomp profile: compose reads it at container create.
 deploy/seccomp/fa-code-executor.json
-deploy/clickhouse/users.d/zz-default-password.xml
-deploy/standalone/clickhouse/config.d/zz-small-host.xml
-deploy/standalone/clickhouse/users.d/zz-small-host.xml
-futureagi/.ci/clickhouse-storage-policy.xml
-futureagi/config/peerdb/temporal-dynamicconfig.yaml
-futureagi/scripts/property_catalog_oss
-futureagi/tracer/services/clickhouse/v2/observed_catalog

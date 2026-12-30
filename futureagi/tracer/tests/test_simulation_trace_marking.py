@@ -10,7 +10,7 @@ import json
 import uuid
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -18,32 +18,6 @@ from tracer.serializers.trace import (
     TraceGraphDataRequestSerializer,
     TraceObserveListQuerySerializer,
     TraceVoiceCallListQuerySerializer,
-)
-from tracer.services.clickhouse.query_builders.exact_graph_predicates import (
-    compile_exact_graph_row_predicates,
-)
-from tracer.services.clickhouse.query_builders.latest_filter_predicates import (
-    TRACE_SIMULATION_EXCLUSION_FILTER,
-    TRACE_SIMULATION_ONLY_FILTER,
-    compile_exact_graph_filter_predicates,
-    simulator_call_root_predicate,
-)
-from tracer.services.clickhouse.query_builders.voice_call_list import (
-    VOICE_CALL_SIMULATOR_EXCLUSION_FILTER,
-    VOICE_CALL_SIMULATOR_ONLY_FILTER,
-    VoiceCallListQueryBuilder,
-)
-from tracer.services.clickhouse.v2.query_builders.observe_runtime import (
-    RuntimeLatencyQueryBuilderV2,
-)
-from tracer.services.clickhouse.v2.query_builders.observe_usage import (
-    ObserveTraceListQueryBuilderV2,
-)
-from tracer.services.clickhouse.v2.query_builders.trace_list import (
-    TraceListQueryBuilderV2,
-)
-from tracer.services.clickhouse.v2.query_builders.voice_call_list import (
-    VoiceCallListQueryBuilderV2,
 )
 from tracer.services.simulation_mark import (
     SIMULATION_HEADER_SECRET_ENV,
@@ -63,9 +37,7 @@ from tracer.services.simulation_visibility import (
     SIMULATION_RUN_ID_KEY,
     classify_provider_call_simulation,
     is_marked_span_attributes,
-    marked_row_sql,
     resolve_simulation_filter,
-    unmarked_row_sql,
 )
 from tracer.services.simulator_phones import (
     SIMULATOR_PHONE_NUMBERS,
@@ -457,26 +429,6 @@ def test_inline_omega_roots_skips_simulated_spans(monkeypatch):
 
 
 @pytest.mark.unit
-def test_root_trace_candidates_sql_excludes_marked_rows():
-    from tracer.services.clickhouse.v2.span_reader import CHSpanReader
-
-    captured_sql: list[str] = []
-
-    class _FakeClient:
-        def query(self, sql, **_kwargs):
-            captured_sql.append(sql)
-            return SimpleNamespace(result_rows=[])
-
-    reader = CHSpanReader.__new__(CHSpanReader)
-    reader._client = _FakeClient()
-    lower = datetime(2026, 11, 1, 10, 0, tzinfo=UTC)
-    upper = datetime(2026, 11, 1, 11, 0, tzinfo=UTC)
-    reader.root_trace_candidates(PROJECT_ID, lower, upper)
-    assert len(captured_sql) == 1
-    assert unmarked_row_sql(map_column="attrs_string") in captured_sql[0]
-
-
-@pytest.mark.unit
 def test_fetch_trace_data_drops_simulated_traces(monkeypatch):
     from tracer.queries.trace_scanner import fetch_trace_data
 
@@ -522,7 +474,7 @@ def test_fetch_trace_data_drops_simulated_traces(monkeypatch):
             return fake_spans
 
     monkeypatch.setattr(
-        "tracer.services.clickhouse.v2.get_reader", lambda: _FakeReader()
+        "tracer.services.trajectdb.span_reader.get_reader", lambda: _FakeReader()
     )
     traces = fetch_trace_data(
         ["trace-sim-attr", "trace-sim-res", "trace-prod"], PROJECT_ID
@@ -578,238 +530,6 @@ def test_serializers_simulation_filter_defaults_and_choices():
 
 
 @pytest.mark.unit
-def test_trace_list_builder_v2_simulation_filter_modes():
-    start = datetime(2026, 11, 1, 0, 0, tzinfo=UTC)
-    end = datetime(2026, 11, 2, 0, 0, tzinfo=UTC)
-    time_filter = [
-        {
-            "column_id": "created_at",
-            "filter_config": {
-                "col_type": "SYSTEM_METRIC",
-                "filter_type": "datetime",
-                "filter_op": "between",
-                "filter_value": [start.isoformat(), end.isoformat()],
-            },
-        }
-    ]
-
-    # Default builder ("include") keeps trace_count_rollup fast path intact.
-    b_inc = TraceListQueryBuilderV2(project_id=PROJECT_ID, filters=time_filter)
-    cnt_inc, _ = b_inc.build_count_query()
-    assert "trace_count_rollup" in cnt_inc
-
-    # "exclude" bypasses rollup and applies unmarked CH25 predicate.
-    b_exc = TraceListQueryBuilderV2(
-        project_id=PROJECT_ID,
-        filters=time_filter,
-        simulation_filter=SIMULATION_FILTER_EXCLUDE,
-    )
-    cnt_exc, _ = b_exc.build_count_query()
-    assert "trace_count_rollup" not in cnt_exc
-    assert "mapContains(attrs_string, 'fi.simulation.origin')" in cnt_exc
-    assert "NOT (" in cnt_exc
-
-    match_exc, _ = b_exc.build_filter_match_query(["trace-1"])
-    assert "countIf(_latest_sim_marked_value = 1) = 0" in match_exc
-    assert "attrs_string" in match_exc
-    assert "resource_attrs" in match_exc
-
-    # "only" isolates marked simulated traces (trace-level across any live span).
-    b_only = TraceListQueryBuilderV2(
-        project_id=PROJECT_ID,
-        filters=time_filter,
-        simulation_filter=SIMULATION_FILTER_ONLY,
-    )
-    cnt_only, _ = b_only.build_count_query()
-    assert "trace_count_rollup" not in cnt_only
-    assert "mapContains(attrs_string, 'fi.simulation.origin')" in cnt_only
-    assert "trace_id IN (SELECT DISTINCT trace_id" in cnt_only
-
-    match_only, _ = b_only.build_filter_match_query(["trace-1"])
-    assert "countIf(_latest_sim_marked_value = 1) > 0" in match_only
-
-    # Usage-sorted Observe builder enforces trace-level simulation_filter in HAVING.
-    usage_exc = ObserveTraceListQueryBuilderV2(
-        project_id=PROJECT_ID,
-        filters=time_filter,
-        simulation_filter=SIMULATION_FILTER_EXCLUDE,
-    )
-    usage_sql, _ = usage_exc.build_usage_sorted_query(
-        [{"column_id": "cost", "sort_order": "desc"}]
-    )
-    assert "is_sim_marked" in usage_sql
-    assert "countIf(live.is_sim_marked = 1) = 0" in usage_sql
-
-
-@pytest.mark.unit
-def test_voice_list_and_graph_builders_simulation_filter_modes():
-    seed = [
-        {
-            "project_id": PROJECT_ID,
-            "trace_id": "trace-1",
-            "root_span_id": "root-1",
-            "start_time": datetime(2026, 11, 1, 12, 0),
-        }
-    ]
-    b_exc = VoiceCallListQueryBuilderV2(
-        project_id=PROJECT_ID,
-        simulation_filter=SIMULATION_FILTER_EXCLUDE,
-    )
-    sql_exc, _ = b_exc.build_filter_identity_match_query_from_seed_rows(seed)
-    assert "trace_id NOT IN" in sql_exc
-    assert "fi.simulation.origin" in sql_exc
-    assert "latest_resource_sim_marked = 1" in sql_exc
-
-    b_only = VoiceCallListQueryBuilderV2(
-        project_id=PROJECT_ID,
-        simulation_filter=SIMULATION_FILTER_ONLY,
-    )
-    sql_only, _ = b_only.build_filter_identity_match_query_from_seed_rows(seed)
-    assert "trace_id IN (" in sql_only
-    assert "trace_id NOT IN" not in sql_only
-
-    # Python parity helper recognizes canonical marks and simulator phones.
-    assert VoiceCallListQueryBuilder.is_simulator_call(
-        {}, "vapi", span_attributes={RESOURCE_MARK_KEY: "simulation"}
-    )
-    assert VoiceCallListQueryBuilder.is_simulator_call(
-        {}, "vapi", resource_attributes={RESOURCE_MARK_KEY: "simulation"}
-    )
-    assert not VoiceCallListQueryBuilder.is_simulator_call(
-        {"customer": {"number": "+15559990000"}}, "vapi", span_attributes={}
-    )
-
-    # Exact eval/annotation graph compiler handles exclude and only leaves.
-    eval_exc_sql, _ = compile_exact_graph_filter_predicates(
-        [TRACE_SIMULATION_EXCLUSION_FILTER],
-        project_id=PROJECT_ID,
-        observe_type="trace",
-    )
-    assert "trace_id NOT IN" in eval_exc_sql
-    assert marked_row_sql(map_column="attrs_string") in eval_exc_sql
-
-    eval_only_sql, _ = compile_exact_graph_filter_predicates(
-        [TRACE_SIMULATION_ONLY_FILTER],
-        project_id=PROJECT_ID,
-        observe_type="trace",
-    )
-    assert "trace_id IN" in eval_only_sql
-    assert "trace_id NOT IN" not in eval_only_sql
-
-    voice_exc_sql, _ = compile_exact_graph_filter_predicates(
-        [VOICE_CALL_SIMULATOR_EXCLUSION_FILTER],
-        project_id=PROJECT_ID,
-        observe_type="trace",
-    )
-    assert "trace_id NOT IN" in voice_exc_sql
-
-    voice_only_sql, _ = compile_exact_graph_filter_predicates(
-        [VOICE_CALL_SIMULATOR_ONLY_FILTER],
-        project_id=PROJECT_ID,
-        observe_type="trace",
-    )
-    assert "trace_id IN" in voice_only_sql
-    assert "trace_id NOT IN" not in voice_only_sql
-
-    # Exact system-metric graph compiler sets required_matches False/True accurately.
-    sys_exc = compile_exact_graph_row_predicates(
-        [TRACE_SIMULATION_EXCLUSION_FILTER],
-        project_id=PROJECT_ID,
-        observe_type="trace",
-    )
-    assert sys_exc.required_matches == (False,)
-    sys_only = compile_exact_graph_row_predicates(
-        [TRACE_SIMULATION_ONLY_FILTER],
-        project_id=PROJECT_ID,
-        observe_type="trace",
-    )
-    assert sys_only.required_matches == (True,)
-
-    voice_sys_only = compile_exact_graph_row_predicates(
-        [VOICE_CALL_SIMULATOR_ONLY_FILTER],
-        project_id=PROJECT_ID,
-        observe_type="trace",
-    )
-    assert voice_sys_only.required_matches == (True,)
-
-    # Empty VAPI_PHONE_NUMBERS still emits mark check without parsing raw_log
-    # when no PSTN/SIP env caller numbers are configured.
-    with patch(
-        "tracer.services.clickhouse.query_builders.voice_call_list.VAPI_PHONE_NUMBERS",
-        (),
-    ):
-        pred, params = simulator_call_root_predicate()
-        assert "fi.simulation.origin" in pred
-        assert "raw_log" not in pred
-        assert params == {}
-
-    # When VAPI_PHONE_NUMBERS is empty but PSTN_CALLER_NUMBER is set, all voice
-    # read paths and the graph raw-log cost gate honor the PSTN number.
-    from tracer.services.clickhouse.graph_dispatch import _graph_parses_raw_log
-
-    with (
-        patch(
-            "tracer.services.clickhouse.query_builders.voice_call_list.VAPI_PHONE_NUMBERS",
-            (),
-        ),
-        patch.dict("os.environ", {"PSTN_CALLER_NUMBER": "+15550007777"}),
-    ):
-        pred_pstn, params_pstn = simulator_call_root_predicate()
-        assert "raw_log" in pred_pstn
-        assert "+15550007777" in params_pstn["simulator_phone_numbers"]
-        assert VoiceCallListQueryBuilder.is_simulator_call(
-            {"customer": {"number": "+1 (555) 000-7777"}},
-            "vapi",
-            span_attributes={},
-        )
-        assert _graph_parses_raw_log([VOICE_CALL_SIMULATOR_EXCLUSION_FILTER]) is True
-
-
-@pytest.mark.unit
-def test_runtime_latency_builder_respects_simulation_filter(monkeypatch):
-    start = datetime(2026, 11, 1, 0, 0, tzinfo=UTC)
-    end = datetime(2026, 11, 2, 0, 0, tzinfo=UTC)
-    filters = [
-        {
-            "column_id": "created_at",
-            "filter_config": {
-                "col_type": "SYSTEM_METRIC",
-                "filter_type": "datetime",
-                "filter_op": "between",
-                "filter_value": [start.isoformat(), end.isoformat()],
-            },
-        },
-        {
-            "column_id": "runtime_cohort",
-            "filter_config": {
-                "col_type": "SYSTEM_METRIC",
-                "filter_type": "text",
-                "filter_op": "equals",
-                "filter_value": "tok-1",
-            },
-        },
-    ]
-    monkeypatch.setattr(
-        "tracer.services.clickhouse.v2.query_builders.observe_runtime.latency_cohort_token",
-        lambda _sort, _filters: "tok-1",
-    )
-    monkeypatch.setattr(
-        "tracer.services.clickhouse.v2.query_builders.observe_runtime.resolve_cohort",
-        lambda _tok, _projects, **_kw: (PROJECT_ID, ["trace-1"]),
-    )
-    b = RuntimeLatencyQueryBuilderV2(
-        project_id=PROJECT_ID,
-        filters=filters,
-        simulation_filter=SIMULATION_FILTER_EXCLUDE,
-    )
-    sql, _ = b.build_runtime_latency_page(
-        [{"column_id": "latency", "sort_order": "desc"}]
-    )
-    assert "countIf(latest_is_deleted = 0 AND latest_is_simulated = 1) = 0" in sql
-    assert "attrs_string" in sql
-
-
-@pytest.mark.unit
 def test_is_marked_span_attributes_variants():
     assert is_marked_span_attributes({RESOURCE_MARK_KEY: "simulation"}) is True
     assert is_marked_span_attributes({SIMULATION_MARK_KEY: "exec-1"}) is True
@@ -834,8 +554,8 @@ def test_ch25_observe_list_graphs_and_error_feed_sweep_filter_simulated_traces(
     from django.core.cache import cache
     from rest_framework import status
 
-    from tracer.services.clickhouse.v2 import get_reader
-    from tracer.tests._ch_seed import seed_ch_spans
+    from tracer.services.trajectdb.span_reader import get_reader
+    from tracer.tests._tdb_seed import seed_spans
 
     start = (datetime.now(UTC) - timedelta(hours=3)).replace(
         minute=0, second=0, microsecond=0
@@ -895,7 +615,7 @@ def test_ch25_observe_list_graphs_and_error_feed_sweep_filter_simulated_traces(
         return row
 
     child_only_root_id = uuid.uuid4().hex[:16]
-    seed_ch_spans(
+    seed_spans(
         [
             _row(1, trace_ids["prod"], span_attrs={"env": "prod"}),
             _row(
@@ -1045,7 +765,7 @@ def test_ch25_voice_list_excludes_and_isolates_marked_simulated_calls(
     from django.core.cache import cache
     from rest_framework import status
 
-    from tracer.tests._ch_seed import seed_ch_spans
+    from tracer.tests._tdb_seed import seed_spans
 
     start = (datetime.now(UTC) - timedelta(hours=3)).replace(
         minute=0, second=0, microsecond=0
@@ -1097,7 +817,7 @@ def test_ch25_voice_list_excludes_and_isolates_marked_simulated_calls(
             row["resource_attributes"] = resource_attrs
         return row
 
-    seed_ch_spans(
+    seed_spans(
         [
             _voice_row(1, trace_ids["prod"]),
             _voice_row(

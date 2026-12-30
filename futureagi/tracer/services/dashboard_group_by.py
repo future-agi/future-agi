@@ -2,16 +2,9 @@
 
 from copy import deepcopy
 
-from django.conf import settings
+from tracer.services.trajectdb.query_service import TrajectDbQueryService
 
-from tracer.services.clickhouse.query_builders.expressions import (
-    period_aggregate_group_by,
-    period_aggregate_select,
-)
-from tracer.services.clickhouse.v2.property_catalog.reader import (
-    ObservedRead,
-    observed_table,
-)
+SCALAR_TYPES = ("string", "number", "boolean")
 
 
 def bind_dashboard_group_by(
@@ -22,6 +15,9 @@ def bind_dashboard_group_by(
     Call only after dashboard project-scope authorization. The observed catalog
     is an inventory, not a time-window value scan; the metric query owns the
     requested time bounds. Mixed/structured types cannot become scalar groups.
+
+    ``executor`` is a ``TrajectDbQueryService``. A failed read raises its
+    ``TrajectDbError``: an unreadable catalog is not an unknown key.
     """
     group = config.get("group_by")
     if not group:
@@ -32,27 +28,33 @@ def bind_dashboard_group_by(
             {"type": "system_metric", "name": "tag", "source": "traces"}
         ]
         return result
-    scope = {
-        "organization_id": organization_id or config.get("organization_id"),
-        "workspace_id": workspace_id or config.get("workspace_id"),
-        "project_ids": tuple(config.get("project_ids") or ()),
-    }
-    if not scope["organization_id"] or not scope["workspace_id"]:
+    organization = organization_id or config.get("organization_id")
+    workspace = workspace_id or config.get("workspace_id")
+    projects = [str(project) for project in config.get("project_ids") or ()]
+    if not organization or not workspace:
         raise ValueError("Group-by catalog requires organization and workspace scope.")
-    reader = ObservedRead(
-        executor, catalog_database=settings.PROPERTY_CATALOG_DATABASE, deadline=deadline
+    rows = (
+        (executor or TrajectDbQueryService())
+        .execute(
+            "SELECT attribute_type FROM fi_observed_attribute_keys "
+            "WHERE organization_id = {organization_id:String} "
+            "AND workspace_id = {workspace_id:String} "
+            "AND project_id IN {project_ids:Array(String)} "
+            "AND source_kind = 'custom_attribute' "
+            "AND attribute_key = {group_by_key:String} "
+            "GROUP BY attribute_type ORDER BY attribute_type LIMIT 2",
+            {
+                "organization_id": str(organization),
+                "workspace_id": str(workspace),
+                "project_ids": projects,
+                "group_by_key": group["key"],
+            },
+            deadline=deadline,
+        )
+        .as_dicts()
     )
-    sql = f"""
-SELECT arraySort(groupUniqArray(toString(k.attribute_type))) AS attribute_types
-FROM {observed_table(reader.database, "observed_attribute_keys")} AS k
-PREWHERE k.organization_id = %(organization_id)s AND k.workspace_id = %(workspace_id)s
-  AND k.project_id IN %(project_ids)s AND k.source_kind = 'custom_attribute'
-WHERE k.attribute_key = %(group_by_key)s
-LIMIT 1
-"""
-    rows = reader.execute(sql, {**scope, "group_by_key": group["key"]}, 1)
-    types = rows[0].get("attribute_types", []) if rows else []
-    if len(types) != 1 or types[0] not in ("string", "number", "boolean"):
+    types = [row["attribute_type"] for row in rows]
+    if len(types) != 1 or types[0] not in SCALAR_TYPES:
         raise ValueError(
             "Group-by key must be a scalar attribute in this project's catalog."
         )
@@ -69,61 +71,61 @@ LIMIT 1
 
 def grouped_span_sql(
     *,
-    source,
+    body,
     bucket,
     dimension,
     metric_value,
     aggregate,
-    predicates,
     params,
     limit,
     max_rows,
     include_period_aggregate=False,
-    sampling_ratio=None,
-    estimated=None,
 ):
     """Rank by observation frequency over the full filtered window, ties by value.
 
-    All SQL fragments are builder-owned expressions. User keys and limits are
-    bindings. Aggregate raw observations AFTER bucketing: summing averages or
-    percentiles from discarded series would produce an incorrect Other value.
-    Prefix retained values so a real value named 'other' cannot collide with
-    the synthetic bucket. Both CTE scans use the identical scoped population.
+    ``body`` is the FROM and WHERE that the ranking and the chart both read, so
+    they count the identical scoped population. All SQL fragments are
+    builder-owned expressions; user keys and limits are bindings. Aggregate raw
+    observations AFTER ranking: summing averages or percentiles of discarded
+    series would produce an incorrect Other value. Prefix retained values so a
+    real value named 'other' cannot collide with the synthetic bucket.
     """
     if type(limit) is not int or not 1 <= limit <= 10:
         raise ValueError("Group-by limit must be between 1 and 10.")
     params = {**params, "group_by_limit": limit, "group_by_max_rows": max_rows}
-    period_select = period_aggregate_select(include_period_aggregate)
-    grouping = period_aggregate_group_by(
-        ["time_bucket", "breakdown_value"], include_period_aggregate
+    label = f"toString({dimension})"
+    # The dimension of a tag is an arrayJoin, which must be evaluated once per
+    # row: the ranking and the chart each derive their rows first.
+    ranked = (
+        "SELECT group_dimension AS top_value, 1 AS is_top FROM "
+        f"(SELECT {label} AS group_dimension {body}) AS counted "
+        "GROUP BY group_dimension ORDER BY count() DESC, group_dimension ASC "
+        "LIMIT {group_by_limit:UInt64}"
     )
-    sampling_projection = (
-        f", {sampling_ratio} AS group_sampling_ratio" if sampling_ratio else ""
+    rows = (
+        "SELECT held.time_bucket AS time_bucket, held.group_metric_value AS "
+        "group_metric_value, if(ifNull(top.is_top, 0) = 1, "
+        "concat('value:', held.group_dimension), 'other') AS breakdown_value "
+        f"FROM (SELECT {bucket} AS time_bucket, {label} AS group_dimension, "
+        f"{metric_value} AS group_metric_value {body}) AS held "
+        f"LEFT JOIN ({ranked}) AS top ON top.top_value = held.group_dimension"
     )
-    # Unweighted metrics pass no ratio (no Map read) and a constant flag.
-    if estimated is None and sampling_ratio:
-        estimated = "max(group_sampling_ratio < 1)"
-    estimated_select = f", {estimated} AS estimated" if estimated else ""
-    sql = f"""WITH dashboard_group_rows AS (
-    SELECT {bucket} AS time_bucket,
-           toString({dimension}) AS group_dimension,
-           {metric_value} AS group_metric_value{sampling_projection}
-    FROM {source}
-    WHERE {" AND ".join(predicates)}
-), dashboard_top_values AS (
-    SELECT group_dimension FROM dashboard_group_rows
-    GROUP BY group_dimension
-    ORDER BY count() DESC, group_dimension ASC
-    LIMIT %(group_by_limit)s
-)
-SELECT time_bucket,
-       if(group_dimension IN (SELECT group_dimension FROM dashboard_top_values),
-          concat('value:', group_dimension), 'other') AS breakdown_value,
-       {aggregate} AS value{estimated_select}{period_select}
-FROM dashboard_group_rows
-{grouping}
-ORDER BY time_bucket, breakdown_value
-LIMIT %(group_by_max_rows)s"""
+
+    def grouped(time_bucket, keys, period):
+        flag = f", {period} AS is_period_aggregate" if include_period_aggregate else ""
+        return (
+            f"SELECT {time_bucket} AS time_bucket, breakdown_value, "
+            f"{aggregate} AS value{flag} FROM ({rows}) AS grouped GROUP BY {keys}"
+        )
+
+    sql = grouped("time_bucket", "time_bucket, breakdown_value", 0)
+    if include_period_aggregate:
+        # The whole window is its own aggregation, never one of the buckets.
+        sql = (
+            f"SELECT * FROM ({sql} UNION ALL {grouped('0', 'breakdown_value', 1)}) "
+            "AS both_rows"
+        )
+    sql += " ORDER BY time_bucket, breakdown_value LIMIT {group_by_max_rows:UInt64}"
     return sql, params
 
 

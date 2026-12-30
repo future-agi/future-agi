@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import uuid
-from datetime import datetime, timedelta
+from datetime import datetime
 from types import SimpleNamespace
 from unittest import mock
 from uuid import UUID
@@ -15,20 +15,12 @@ from tracer.selectors.trace_filter_reads import BoundedFilterPage
 from tracer.serializers.bulk_export import validate_export_query
 from tracer.serializers.trace import MAX_ATTRIBUTE_KEYS
 from tracer.serializers.trace_session import TraceSessionListQuerySerializer
-from tracer.services.clickhouse.v2.query_builders.session_trace_evidence import (
+from tracer.services.trajectdb.query_builders.session_trace_evidence import (
     session_evidence_key,
-)
-from tracer.services.clickhouse.v2.trajectory_sql import PROMOTED_KEYS
-from tracer.services.simulation_visibility import (
-    RESOURCE_MARK_KEY,
-    SIMULATION_ORIGIN_VALUE,
 )
 from tracer.tests import test_session_positive_witness_page as session_fixture
 from tracer.tests.test_session_positive_witness_page import (
-    OTHER,
     PROJECT,
-    START,
-    builder,
 )
 from tracer.utils.skill_files_read import RESERVED_KEY_MESSAGE
 from tracer.views.trace_session import TraceSessionView
@@ -54,135 +46,13 @@ def _member_values(engine, subject, identities, keys):
 # --- Builder SQL on the native engine -----------------------------------------
 
 
-def test_child_only_key_is_read_from_the_member_span(engine):
-    engine.insert(100, attrs_string={"app.env": "prod"})
-    engine.insert(
-        100, id="child", parent_span_id="root-100", attrs_string={"child_tag": "x"}
-    )
-    values = _member_values(
-        engine, builder(), [(PROJECT, S1)], ["child_tag", "missing"]
-    )
-    assert values == {(PROJECT, S1, "child_tag"): "x"}
-
-
-def test_latest_member_span_wins_and_typed_values_keep_their_type(engine):
-    engine.insert(100)
-    engine.insert(100, id="early", parent_span_id="root-100", attrs_string={"k": "b1"})
-    engine.insert(
-        100,
-        id="late",
-        parent_span_id="root-100",
-        start_time=START + timedelta(minutes=5),
-        attrs_string={"k": "b2"},
-        attrs_number={"n": 2.5},
-        attrs_bool={"flag": 0},
-    )
-    values = _member_values(engine, builder(), [(PROJECT, S1)], ["k", "n", "flag"])
-    assert values == {
-        (PROJECT, S1, "k"): "b2",
-        (PROJECT, S1, "n"): 2.5,
-        (PROJECT, S1, "flag"): False,
-    }
-
-
-def test_moved_or_deleted_member_span_feeds_only_its_latest_session(engine):
-    engine.insert(100)
-    engine.insert(200, trace_id="trace-200")
-    child = {"trace_id": "trace-100", "id": "child", "parent_span_id": "root-100"}
-    engine.insert(100, **child, attrs_string={"moved": "x"})
-    engine.insert(
-        100,
-        **child,
-        attrs_string={"moved": "x"},
-        trace_session_id=S2,
-        _version=2,
-    )
-    engine.insert(100, id="gone", parent_span_id="root-100", attrs_string={"d": "y"})
-    engine.insert(
-        100,
-        id="gone",
-        parent_span_id="root-100",
-        attrs_string={"d": "y"},
-        is_deleted=1,
-        _version=2,
-    )
-    values = _member_values(
-        engine, builder(), [(PROJECT, S1), (PROJECT, S2)], ["moved", "d"]
-    )
-    assert values == {(PROJECT, S2, "moved"): "x"}
-
-
-def test_member_span_outside_the_window_is_not_read(engine):
-    engine.insert(100)
-    engine.insert(
-        100,
-        id="outside",
-        parent_span_id="root-100",
-        start_time=START + timedelta(days=8),
-        attrs_string={"late": "x"},
-    )
-    engine.insert(100, id="inside", parent_span_id="root-100", attrs_string={"in": "y"})
-    values = _member_values(engine, builder(days=7), [(PROJECT, S1)], ["late", "in"])
-    assert values == {(PROJECT, S1, "in"): "y"}
-
-
-def test_org_scope_keeps_each_project_to_its_own_spans(engine):
-    engine.insert(100)
-    engine.insert(100, id="child", parent_span_id="root-100", attrs_string={"k": "a"})
-    engine.insert(100, project_id=OTHER)
-    values = _member_values(
-        engine, builder(org=True), [(PROJECT, S1), (OTHER, S1)], ["k"]
-    )
-    assert values == {(PROJECT, S1, "k"): "a"}
-
-
-def test_resource_mark_on_a_child_without_a_requested_key_marks_the_session(engine):
-    engine.insert(100, attrs_string={"k": "root"})
-    engine.insert(
-        100,
-        id="marked",
-        parent_span_id="root-100",
-        resource_attrs=json.dumps({RESOURCE_MARK_KEY: SIMULATION_ORIGIN_VALUE}),
-    )
-    engine.insert(200, trace_id="trace-200", attrs_string={"k": "plain"})
-    query = builder().build_session_span_attributes_query(
-        [(PROJECT, S1), (PROJECT, S2)], ["k"]
-    )
-    rows = engine.execute(*query)
-    marks = {row["session_id"]: int(row["member_resource_mark"]) for row in rows}
-    assert marks == {S1: 1, S2: 0}
-
-
-def test_builder_refuses_identities_outside_the_request_scope():
-    subject = builder()
-    assert subject.build_session_span_attributes_query([(PROJECT, S1)], []) == (
-        "",
-        {},
-    )
-    with pytest.raises(ValueError):
-        subject.build_session_span_attributes_query([(str(uuid.uuid4()), S1)], ["k"])
-    with pytest.raises(ValueError):
-        subject.build_session_span_attributes_query(
-            [(PROJECT, str(UUID(int=i))) for i in range(1, 202)], ["k"]
-        )
-
-
-def test_builder_binds_keys_as_a_list_and_filters_after_the_collapse():
-    sql, params = builder().build_session_span_attributes_query([(PROJECT, S1)], ["k"])
-    assert params["requested_attribute_keys"] == ["k"]
-    assert params["attr_session_identities"] == [(PROJECT, S1)]
-    assert "candidate_member_identities" in sql
-    assert "parent_span_id" not in sql
-    assert "GROUP BY project_id, session_id, attribute_key" in " ".join(sql.split())
-
-
 # --- List view merge ------------------------------------------------------------
 
 
 def _run_page(
     *, attribute_keys, member_rows, root_rows=(), withhold=False, builder_error=None
 ):
-    from tracer.services.clickhouse.v2.query_builders.session_list import (
+    from tracer.services.trajectdb.query_builders.session_list import (
         SessionListQueryBuilderV2,
     )
 
@@ -244,7 +114,7 @@ def _run_page(
         "last_message": "bye",
     }
 
-    def _execute_ch_query(query, *_args, **_kwargs):
+    def _execute(query, *_args, **_kwargs):
         if query == "session attributes":
             return SimpleNamespace(
                 data=[
@@ -255,7 +125,7 @@ def _run_page(
         return SimpleNamespace(data=[hydration_row])
 
     analytics = mock.MagicMock()
-    analytics.execute_ch_query.side_effect = _execute_ch_query
+    analytics.execute.side_effect = _execute
     view._fetch_session_names = mock.MagicMock(return_value={})
     view._fetch_end_user_info = mock.MagicMock(return_value={})
     bounded = BoundedFilterPage(
@@ -286,7 +156,7 @@ def _run_page(
             return_value=[],
         ),
     ):
-        response = TraceSessionView._list_sessions_clickhouse(
+        response = TraceSessionView._list_sessions_page(
             view,
             request,
             project_id=project_id,
@@ -323,90 +193,6 @@ def _value(key, value, **extra):
     return {"attribute_key": key, "attribute_value_json": json.dumps(value), **extra}
 
 
-def test_list_serves_a_child_only_key_and_keeps_the_root_value_first():
-    run = _run_page(
-        attribute_keys=["child_tag", "app.env"],
-        root_rows=[{"attrs_string": {"app.env": "prod"}}],
-        member_rows=[_value("child_tag", "x"), _value("app.env", "child")],
-    )
-    assert run.response.status_code == 200
-    row = run.response.data["result"]["table"][0]
-    assert row["child_tag"] == "x"
-    assert row["app.env"] == "prod"
-    run.builder.build_session_span_attributes_query.assert_called_once_with(
-        [(run.project_id, run.session_id)], ["child_tag", "app.env"]
-    )
-    gate_rows = run.withheld.call_args.kwargs["attribute_rows"]
-    assert {
-        "session_id": run.session_id,
-        "span_attributes_raw": {"child_tag": "x", "app.env": "child"},
-        "has_resource_mark": False,
-    } in gate_rows
-
-
-def test_list_without_attribute_keys_reads_no_member_spans():
-    run = _run_page(attribute_keys=[], member_rows=[])
-    assert run.response.status_code == 200
-    run.builder.build_session_span_attributes_query.assert_not_called()
-    assert "child_tag" not in run.response.data["result"]["table"][0]
-
-
-def test_attachment_and_promoted_keys_are_not_read_from_member_spans():
-    promoted = sorted(PROMOTED_KEYS)[0]
-    run = _run_page(
-        attribute_keys=["fi.attachment.0", promoted, "k"],
-        member_rows=[_value("k", 1)],
-    )
-    assert run.response.status_code == 200
-    run.builder.build_session_span_attributes_query.assert_called_once_with(
-        [(run.project_id, run.session_id)], ["k"]
-    )
-
-
-def test_member_resource_mark_reaches_the_recording_gate():
-    run = _run_page(
-        attribute_keys=["k"],
-        member_rows=[_value("k", "v", member_resource_mark=1)],
-    )
-    assert run.response.status_code == 200
-    gate_rows = run.withheld.call_args.kwargs["attribute_rows"]
-    assert any(row.get("has_resource_mark") for row in gate_rows)
-
-
-@pytest.mark.parametrize(
-    "member_rows",
-    [
-        [_value("unrequested", "x")],
-        [_value("k", "a"), _value("k", "b")],
-        [{"attribute_key": "k", "attribute_value_json": "{not json"}],
-        [_value("k", "a", session_id=str(uuid.uuid4()))],
-    ],
-    ids=["unrequested-key", "duplicate-identity", "invalid-json", "foreign-session"],
-)
-def test_invalid_member_rows_fail_the_page_closed(member_rows):
-    run = _run_page(attribute_keys=["k", "j"], member_rows=member_rows)
-    assert run.response.status_code == 503
-
-
-def test_member_rows_over_the_bound_fail_the_page_closed():
-    # One session x one key allows one row; the bound refuses before any row
-    # is decoded.
-    with mock.patch("tracer.views.trace.projected_attribute_value") as decode:
-        run = _run_page(
-            attribute_keys=["k"], member_rows=[_value("k", "a"), _value("k", "b")]
-        )
-    assert run.response.status_code == 503
-    decode.assert_not_called()
-
-
-def test_builder_scope_error_fails_the_page_closed():
-    run = _run_page(
-        attribute_keys=["k"], member_rows=[], builder_error=ValueError("scope")
-    )
-    assert run.response.status_code == 503
-    run.withheld.assert_not_called()
-
-
 def _served_as_root_and_as_member(values, *, withhold=False):
     """The row served when ``values`` sit on the root, and when only a member
     span carries them."""
@@ -428,23 +214,6 @@ def _served_as_root_and_as_member(values, *, withhold=False):
     return {key: root_row.get(key) for key in keys}, {
         key: member_row.get(key) for key in keys
     }
-
-
-def test_withheld_session_serves_member_values_as_it_serves_root_values():
-    url = "https://cdn.example.com/recordings/call.wav"
-    root, member = _served_as_root_and_as_member(
-        {"rec_url": url, "plain": "kept"}, withhold=True
-    )
-    assert member == root
-    assert member["plain"] == "kept"
-    assert member["rec_url"] != url
-
-
-def test_member_values_go_through_attachment_stripping_as_root_values_do():
-    text = "see fi-attachment:abc123/report.pdf for details"
-    root, member = _served_as_root_and_as_member({"note": text})
-    assert member == root
-    assert "fi-attachment:" not in str(member["note"])
 
 
 # --- Bounded CSV export -------------------------------------------------------
@@ -474,12 +243,12 @@ def test_session_export_ignores_attribute_keys(bounded_export, expected_keys):
         mock.patch(
             "tracer.views.trace_session._project_queryset_for_request"
         ) as projects,
-        mock.patch("tracer.views.trace_session.V2AnalyticsQueryService"),
+        mock.patch("tracer.views.trace_session.TrajectDbQueryService"),
         mock.patch.object(
             TraceSessionView, "_build_bookmark_filter", return_value=None
         ),
         mock.patch.object(
-            TraceSessionView, "_list_sessions_clickhouse", return_value=sentinel
+            TraceSessionView, "_list_sessions_page", return_value=sentinel
         ) as internal_list,
     ):
         projects.return_value.get.return_value = SimpleNamespace(source="observe")

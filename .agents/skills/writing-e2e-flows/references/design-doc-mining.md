@@ -35,9 +35,9 @@ Four folder shapes:
 - **(D) A single top-level `.md`** — `dashboard-revamp.md`, `WORKSPACE-ISOLATION.md`,
   `graph-scenario-workflow-v3.md`, incident write-ups.
 
-In-repo, `futureagi/docs/` holds a few plans (annotation-queues hardening, CH25 migration) and
-`docs/` holds only the commit-checks note. `futureagi/docs/E2E_TESTS.md` describes the **older**
-pytest/Go collector suite, not this harness — treat it as history, not as guidance for a Playwright
+In-repo, `futureagi/docs/` holds a few plans (annotation-queues hardening) and
+`docs/` holds designs and runbooks. `futureagi/docs/E2E_TESTS.md` lists the
+pytest and Go suites of the span path, not this harness — it is no guidance for a Playwright
 flow. `internal-docs/TESTING.md` predates this harness and does
 not mention it — cite `e2e/README.md` for authoring and
 `internal-docs/e2e-testing-setup/02-architecture.md` for rationale.
@@ -66,14 +66,14 @@ request and response) → Testing Scope → Build Order.
 Scenarios**. The only doc type carrying explicit E2E scenarios; when one exists, read it first.
 
 **Engine/architecture designs** (e.g. the eval-task redesign) — what it replaces and why → the domain
-model → uniqueness invariants → schema changes incl. **Data stores (Postgres + ClickHouse)** →
+model → uniqueness invariants → schema changes incl. **Data stores (Postgres + ClickHouse in docs older than TrajectDB)** →
 **Lifecycle flows** → workflow architecture incl. error and timeout handling → **Edge cases and
 chosen defaults** → migration and cutover.
 
 **PHASES.md** — per phase a status table (PRD / UI-UX / Backend Arch / Backend Build / Frontend Build
 / Implemented / Tested) and a `### Docs: <subfolder>` line. Post-plan addenda are keyed by ticket.
 
-**WORKFLOW.md** — a **Code Locations** table mapping doc → backend directory, ClickHouse services,
+**WORKFLOW.md** — a **Code Locations** table mapping doc → backend directory, trace-store services,
 frontend components, API layer file. The fastest way to join a diff's file list to a doc.
 
 ## Section to lane map
@@ -87,8 +87,9 @@ frontend components, API layer file. The fastest way to join a diff's file list 
 | Schema changes / Data stores; Lifecycle flows; Error & timeout handling; Edge cases and defaults             | the storage lane, and which poll budget the check needs          |
 | WORKFLOW Code Locations; Files Changed Summary                                                               | confirming the doc actually governs the files in your diff       |
 
-Two cautions. Design docs quote CDC lag optimistically (~1–5 s); the harness measured ~20.7 s, so
-size storage-lane waits from `POLL.CDC_VISIBLE`, not from the doc. And a doc describes intent — where
+Two cautions. Docs older than TrajectDB quote ClickHouse table names and PeerDB lag; neither applies,
+so take tables from `futureagi/tracer/services/trajectdb/schema` and
+size storage-lane waits from `POLL.MIRROR_VISIBLE`, not from the doc. And a doc describes intent — where
 it disagrees with the serializer or the running app, the code wins and the doc is a finding.
 
 ## Ticket to doc, in seven steps
@@ -131,7 +132,7 @@ it disagrees with the serializer or the running app, the code wins and the doc i
 | `model_hub/views/{standalone_eval,eval_runner,eval_group,…}`, `sections/evals`, eval templates or playground                             | `evals-revamp/`                                                                           |
 | `model_hub/views/{annotation_queues,develop_annotations,scores}.py`, `sections/annotations`, labels or queues                            | `annotation-queues/` (+ `futureagi/docs/annotation-queues/hardening-deprecation/PLAN.md`) |
 | `tracer/views/{dashboard,charts}.py`, `sections/dashboards`                                                                              | `dashboards/` + `dashboard-revamp.md`                                                     |
-| dataset analytics, ClickHouse dataset tables                                                                                             | `dataset-analytics/`                                                                      |
+| dataset analytics, mirrored dataset tables                                                                                               | `dataset-analytics/`                                                                      |
 | `tracer/views/feed`, `error_analysis`, `sections/error`                                                                                  | `error-feed/`                                                                             |
 | `simulate/`, graph scenarios                                                                                                             | `graph-scenario-workflow-v3.md` (no folder)                                               |
 | `agentcc/`, `agentcc-gateway/`                                                                                                           | no design folder — see the coverage CSVs                                                  |

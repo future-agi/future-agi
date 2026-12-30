@@ -9,7 +9,7 @@ from datetime import UTC, datetime, timedelta, timezone
 
 import pytest
 
-from tracer.services.clickhouse.v2.query_builders import why_compare as sql
+from tracer.services.trajectdb.query_builders import why_compare as sql
 from tracer.services.why import compare, explanations
 from tracer.tests import test_why_explanations as run_harness
 from tracer.tests.test_why_compare import (

@@ -316,7 +316,7 @@ Call any model through one endpoint, and check every request on the way.
   <img alt="Integrations: agent frameworks (LangChain, LangGraph, LlamaIndex, CrewAI, OpenAI Agents SDK, Claude Agent SDK, Google ADK, PydanticAI, DSPy, Haystack, Mastra, Vercel AI SDK, smolagents, AutoGen, Instructor, LiteLLM), model providers (OpenAI, Anthropic, Gemini, Bedrock, Azure OpenAI, Mistral, Groq, OpenRouter, Ollama, vLLM, Hugging Face, xAI, DeepSeek, Together, Fireworks, Cohere), voice and retrieval (LiveKit, Pipecat, ElevenLabs, Qdrant, Milvus, MongoDB, Redis, pgvector), and standards and tools (OpenTelemetry, MCP, Agent2Agent, n8n, Guardrails AI, Elasticsearch, watsonx)." src=".github/assets/readme/integrations-light.png" width="100%">
 </picture>
 
-Future AGI uses open interfaces, so you keep the framework and models you already have: OpenTelemetry for traces, an OpenAI-compatible API for the gateway, and SQL on Postgres and ClickHouse for storage.
+Future AGI uses open interfaces, so you keep the framework and models you already have: OpenTelemetry for traces, an OpenAI-compatible API for the gateway, and SQL on Postgres and TrajectDB for storage.
 
 | Integration | Languages | How it connects |
 |---|---|---|
@@ -355,7 +355,7 @@ Also supported: Pinecone, Weaviate, Chroma, LanceDB, Agno, Strands, Semantic Ker
 | | **Standalone** (default) | **Distributed** | **Kubernetes** |
 |---|---|---|---|
 | Install | `./bin/install` | `./bin/install --distributed` | [Helm chart](deploy/helm/futureagi) |
-| Runs | one app container, Postgres, ClickHouse | one container per service, PeerDB, Kafka | the Distributed setup on Kubernetes 1.27+ |
+| Runs | one app container, Postgres, TrajectDB | one container per service, Kafka | the Distributed setup on Kubernetes 1.27+ |
 | Resources | 2 vCPUs, 4 GB | 4+ vCPUs, 12–16 GB | about 4 CPUs and 8 GiB to try it |
 
 **Choose before you add data:** there is no supported way to move a Standalone install's data to Distributed or Helm later ([Switching](INSTALLATION.md#switching-between-standalone-and-distributed)). If an install is enrolled in automatic updates, complete the [safe handoff to manual operations](deploy/update/README.md#safe-handoff-to-manual-operations) before you stop or uninstall it.

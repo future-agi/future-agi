@@ -13,12 +13,9 @@ from model_hub.services.skills_hub.runtime_files import (
     version_file_index,
 )
 from tracer.models.project import Project
-from tracer.services.clickhouse.query_builders.filters import (
-    resolve_skill_file_keys,
-    skill_file_cohort_labels,
-)
-from tracer.services.clickhouse.query_builders.latest_filter_predicates import (
+from tracer.services.trajectdb.query_builders.trace_skills import (
     UnsupportedFilterShapeError,
+    resolve_skill_file_keys,
 )
 
 VERSION = "11111111-1111-4111-8111-111111111111"
@@ -150,12 +147,6 @@ def test_keys_require_a_published_file_in_the_project_workspace(
         (*identity, "2"),
     ]
     assert resolve_skill_file_keys(values, projects[1:]) == []
-    labels = skill_file_cohort_labels(projects, set(values))
-    assert labels == {
-        f"{version.pk}:{i}": f"{version.skill.name} v{version.number} / {PATHS[i]}"
-        for i in (0, 2)
-    }
-    assert skill_file_cohort_labels(projects[1:], set(values)) == {}
     # Archiving keeps recorded loads in cohorts.
     version.skill.deleted = True
     version.skill.save(update_fields=["deleted"])
@@ -163,7 +154,6 @@ def test_keys_require_a_published_file_in_the_project_workspace(
         (*identity, "0"),
         (*identity, "2"),
     ]
-    assert skill_file_cohort_labels(projects, set(values)) == labels
 
 
 @pytest.mark.django_db
@@ -184,10 +174,10 @@ def test_file_key_requires_consistent_organization(
 def test_file_key_resolution_is_bounded(
     version, workspace, make_project, monkeypatch, limit
 ):
-    from tracer.services.clickhouse.query_builders import filters
+    from tracer.services.trajectdb.query_builders import trace_skills
 
     own = make_project("Own", workspace)
     values = [f"{version.pk}:0", f"{version.pk}:1"]
-    monkeypatch.setattr(filters, limit, 1)
+    monkeypatch.setattr(trace_skills, limit, 1)
     with pytest.raises(UnsupportedFilterShapeError, match="Choose fewer skill files"):
         resolve_skill_file_keys(values, [str(own.pk)])

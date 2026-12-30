@@ -178,7 +178,7 @@ def test_tracing_span_active_interactive_member_succeeds(active_context, monkeyp
     reader.__enter__.return_value = reader
     reader.list_by_trace.return_value = [span]
     monkeypatch.setattr(
-        "tracer.services.clickhouse.v2.get_reader", Mock(return_value=reader)
+        "tracer.services.trajectdb.span_reader.get_reader", Mock(return_value=reader)
     )
     result = dispatch(
         active_context,

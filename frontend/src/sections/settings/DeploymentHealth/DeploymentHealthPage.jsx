@@ -19,9 +19,9 @@ import { paths } from "src/routes/paths";
 import axios, { endpoints } from "src/utils/axios";
 import {
   deriveAuthHealth,
-  deriveClickHouseHealth,
   deriveCoreHealth,
   deriveGatewayHealth,
+  deriveTrajectDbHealth,
   summarizeOverallState,
 } from "./healthStatus";
 
@@ -137,10 +137,10 @@ export default function DeploymentHealthPage() {
     meta: { errorHandled: true },
   });
 
-  const clickhouseQuery = useQuery({
-    queryKey: ["deployment-health", "clickhouse"],
+  const trajectdbQuery = useQuery({
+    queryKey: ["deployment-health", "trajectdb"],
     queryFn: async ({ signal }) => {
-      const { data } = await axios.get(apiPath("/api/health/clickhouse/"), {
+      const { data } = await axios.get(endpoints.project.trajectdbHealth, {
         timeout: HEALTH_CHECK_TIMEOUT_MS,
         signal,
       });
@@ -167,27 +167,27 @@ export default function DeploymentHealthPage() {
 
   const core = deriveCoreHealth(coreQuery);
   const auth = deriveAuthHealth(authQuery);
-  const clickhouse = deriveClickHouseHealth(clickhouseQuery);
+  const trajectdb = deriveTrajectDbHealth(trajectdbQuery);
   const gateway = deriveGatewayHealth(gatewayQuery);
 
   const overall = summarizeOverallState([
     core.state,
     auth.state,
-    clickhouse.state,
+    trajectdb.state,
     gateway.state,
   ]);
 
   const isRefreshing =
     coreQuery.isFetching ||
     authQuery.isFetching ||
-    clickhouseQuery.isFetching ||
+    trajectdbQuery.isFetching ||
     gatewayQuery.isFetching ||
     capabilities.isFetching;
 
   const handleRefresh = () => {
     coreQuery.refetch();
     authQuery.refetch();
-    clickhouseQuery.refetch();
+    trajectdbQuery.refetch();
     gatewayQuery.refetch();
     capabilities.refetch();
   };
@@ -266,11 +266,11 @@ export default function DeploymentHealthPage() {
           detail={auth.detail}
         />
         <ServiceRow
-          id="clickhouse"
+          id="trajectdb"
           name="Analytics store"
-          description="ClickHouse trace & metrics storage"
-          state={clickhouse.state}
-          detail={clickhouse.detail}
+          description="TrajectDB trace & metrics storage"
+          state={trajectdb.state}
+          detail={trajectdb.detail}
         />
         <ServiceRow
           id="gateway"

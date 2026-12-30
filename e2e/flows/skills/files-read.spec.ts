@@ -9,10 +9,10 @@ import { TRACE_LIST_PATH, traceListFilters } from '../../lib/skill-cohort-reques
 import { POLL } from '../../lib/state-probe';
 
 // Wire/contracts: fi-collector pkg/adapter (IsFileReadKey, validFileReadValue: integer
-// ordinals and counts only) and clickhouse25exporter spanEventsJSON/flattenAttrs; the
+// ordinals and counts only) and trajectdbexporter spanEvents/flattenAttrs; the
 // group_by=file read (model_hub/services/skills_hub/runtime_api.py file_groups,
 // runtime_files.py version_file_index); the skill.file filter and picker
-// (tracer/services/clickhouse/query_builders/filters.py, runtime_reads.file_filter_values);
+// (tracer/services/trajectdb/query_builders/filters.py, runtime_reads.file_filter_values);
 // FilesReadTable on the skill Runtime tab. sendOtlpExport, not sendTrace: sendTrace
 // encodes every number as a double, and the collector keeps file evidence only as ints.
 const API = '/model-hub/skills/';
@@ -78,7 +78,7 @@ test('SKILLS-E2E-150: name the published files agents read without storing repor
     ],
     backendChecks: [
       'the winning revision of each stored load span keeps exactly its batch\'s integer ordinals and counts as its only file-read keys, and each batch\'s span event keeps only its allowlisted control value',
-      'the reported file text is in no physical span revision or trace row of the project in ClickHouse, no Postgres project, trace or span row for these traces, and not in the overlap trace\'s detail; the span scan and that detail do return the control value',
+      'the reported file text is in no stored span or trace row of the project in TrajectDB, no Postgres project, trace or span row for these traces, and not in the overlap trace\'s detail; the span scan and that detail do return the control value',
       'four stored batches make two logical loads in two traces; the count-only request adds no load',
       'usage grouped by file names all three files from the stored version with exact load and trace counts, including the file only a later batch reported, and sums the reported counts',
       'the file picker lists all three published files and the Observe file filter returns exactly the traces whose load read that file in any of its batches',
@@ -161,7 +161,7 @@ test('SKILLS-E2E-150: name the published files agents read without storing repor
     projectName, skillId: skill.id, versionId: version.id, traces, marker: MARKER, control: CONTROL, spans: [...first.spans, ...second.spans] }) });
 
   const expectedIds = [...Object.values(traces).map(t => `${t}:${ROOT}`), ...[...batches, control].map(b => `${b.trace}:${b.span}`)].sort();
-  const live = () => probe.ch<{ project_id: string; trace_id: string; id: string }>(
+  const live = () => probe.tdb<{ project_id: string; trace_id: string; id: string }>(
     'SELECT project_id, trace_id, id FROM spans FINAL WHERE trace_id IN ({a:String}, {b:String}, {c:String})',
     { a: traces.overlap, b: traces.repeat, c: traces.countOnly });
   await expect.poll(async () => (await live()).map(r => `${r.trace_id}:${r.id}`).sort(), POLL.SPAN_VISIBLE).toEqual(expectedIds);
@@ -172,9 +172,10 @@ test('SKILLS-E2E-150: name the published files agents read without storing repor
   expect([...new Set((await live()).map(r => r.project_id))]).toEqual([projectId]);
 
   await test.step('stored rows keep ordinals and counts, never the reported file text', async () => {
-    // The winning revision of each load: only the three integer keys survive in any column.
-    const loads = await probe.ch<StoredLoad>(`SELECT trace_id, id, toString(attributes_extra) AS extra, span_events AS events,
-        attrs_number['${UNMANAGED}'] AS unmanaged, attrs_number['${DROPPED}'] AS dropped,
+    // Each stored load: only the three integer keys survive in any column.
+    const loads = await probe.tdb<StoredLoad>(`SELECT trace_id, id, attributes_extra AS extra, toString(events) AS events,
+        toFloat64(ifNull(attrs_number['${UNMANAGED}'], 0)) AS unmanaged,
+        toFloat64(ifNull(attrs_number['${DROPPED}'], 0)) AS dropped,
         arrayConcat(mapKeys(attrs_string), mapKeys(attrs_number), mapKeys(attrs_bool)) AS map_keys
       FROM spans FINAL WHERE project_id = {p:UUID} AND name = 'skill.load'`, { p: projectId });
     const stored = loads.map(row => {
@@ -187,18 +188,19 @@ test('SKILLS-E2E-150: name the published files agents read without storing repor
       unmanaged: b.unmanaged ?? 0, dropped: b.dropped ?? 0,
       keys: [...(b.ordinals ? [ORDINAL] : []), ...(b.unmanaged ? [UNMANAGED] : []), ...(b.dropped ? [DROPPED] : [])].sort(),
       events: b.ordinals ? [{ [EVENT_CONTROL]: CONTROL }] : [] })).sort((a, b) => a.load.localeCompare(b.load)));
-    // Every physical revision and column of every span and trace row in the project.
-    const physical = await probe.ch<Record<string, unknown>>('SELECT * FROM spans WHERE project_id = {p:UUID}', { p: projectId });
-    expect([...new Set(physical.map(r => `${r.trace_id}:${r.id}`))].sort()).toEqual(expectedIds);
-    const spanDump = JSON.stringify(physical);
+    // Every column of every span and trace row in the project. A span sent again replaces the
+    // stored one, so no read can reach an earlier version.
+    const storedSpans = await probe.tdb<Record<string, unknown>>('SELECT * FROM spans WHERE project_id = {p:UUID}', { p: projectId });
+    expect([...new Set(storedSpans.map(r => `${r.trace_id}:${r.id}`))].sort()).toEqual(expectedIds);
+    const spanDump = JSON.stringify(storedSpans);
     expect(spanDump.includes(CONTROL), 'the scan reads stored attribute and event text').toBe(true);
     expect(spanDump.includes(MARKER), 'no stored span row carries reported file text').toBe(false);
-    await expect.poll(async () => [...new Set((await probe.ch<{ id: string }>(
-      'SELECT toString(id) AS id FROM traces WHERE project_id = {p:UUID}', { p: projectId })).map(r => r.id))].sort(),
+    await expect.poll(async () => [...new Set((await probe.tdb<{ id: string }>(
+      'SELECT trace_id AS id FROM curated_traces FINAL WHERE project_id = {p:UUID}', { p: projectId })).map(r => r.id))].sort(),
     POLL.SPAN_VISIBLE).toEqual(Object.values(traces).sort());
-    const traceRows = await probe.ch<Record<string, unknown>>('SELECT * FROM traces WHERE project_id = {p:UUID}', { p: projectId });
+    const traceRows = await probe.tdb<Record<string, unknown>>('SELECT * FROM curated_traces WHERE project_id = {p:UUID}', { p: projectId });
     expect(JSON.stringify(traceRows).includes(MARKER), 'no stored trace row carries reported file text').toBe(false);
-    // The collector writes ClickHouse only; the Postgres project row and any trace
+    // The collector writes TrajectDB only; the Postgres project row and any trace
     // or span row for these traces must not hold the reported text either.
     const pgRows = await probe.pg<{ source: string; row: string }>(`
       SELECT 'project' AS source, to_jsonb(p)::text AS row FROM tracer_project p WHERE p.id = $1

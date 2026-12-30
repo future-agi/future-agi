@@ -49,12 +49,12 @@ class Score(BaseModel):
         max_length=30,
         choices=QueueItemSourceType.get_choices(),
     )
-    # CH scale migration (SCALE_ARCHITECTURE.md §5/§9a): Trace, ObservationSpan
-    # and TraceSession move to ClickHouse, so their DB FK constraints are
+    # Scale migration (SCALE_ARCHITECTURE.md §5/§9a): Trace, ObservationSpan
+    # and TraceSession live in TrajectDB, so their DB FK constraints are
     # dropped here via db_constraint=False — this is the reversible EXPAND step.
     # The column + ORM accessor are kept (no code breaks; joins still resolve
     # while the PG tables exist), but the constraint no longer pins the PG
-    # table or rejects a CH-resident / TTL'd reference. CONTRACT (later) swaps
+    # table or rejects a TrajectDB-only / TTL'd reference. CONTRACT (later) swaps
     # these to plain id fields once reads are migrated off the joins.
     trace = models.ForeignKey(
         "tracer.Trace",

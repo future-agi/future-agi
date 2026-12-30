@@ -13,6 +13,7 @@ import subprocess
 import sys
 import tempfile
 from types import MappingProxyType, SimpleNamespace
+import uuid
 import unittest
 from unittest import mock
 
@@ -174,7 +175,7 @@ class RehearsalDriverTests(unittest.TestCase):
                    if r.get('table')=='simulate_call_execution_snapshot')
         driver.seed_reference_table(entry,100000)
         driver.seed_call_snapshot_reference.assert_called_once_with(100000)
-        for key,value in [('database','clickhouse'),('model','CallExecution'),('table','simulate_call_execution')]:
+        for key,value in [('database','trajectdb'),('model','CallExecution'),('table','simulate_call_execution')]:
             with self.subTest(key=key),self.assertRaisesRegex(rehearsal.ManualRelease,'high_volume_reference_unavailable'):
                 driver.seed_reference_table(dict(entry,**{key:value}),100000)
         driver.seed_call_snapshot_reference.assert_called_once_with(100000)
@@ -188,7 +189,7 @@ class RehearsalDriverTests(unittest.TestCase):
         driver.seed_reference_table(entry,100000)
         driver.seed_test_execution_reference.assert_called_once_with(100000)
         driver.seed_call_snapshot_reference.assert_not_called()
-        for key,value in [('database','clickhouse'),('model','CallExecution'),('table','simulate_call_execution')]:
+        for key,value in [('database','trajectdb'),('model','CallExecution'),('table','simulate_call_execution')]:
             with self.subTest(key=key),self.assertRaisesRegex(rehearsal.ManualRelease,'high_volume_reference_unavailable'):
                 driver.seed_reference_table(dict(entry,**{key:value}),100000)
         driver.seed_test_execution_reference.assert_called_once_with(100000)
@@ -222,7 +223,7 @@ class RehearsalDriverTests(unittest.TestCase):
         driver.seed_reference_table(entry,100000)
         # Calls need their parent executions, never the snapshot when it is not selected.
         self.assertEqual(order.mock_calls,[mock.call.test_execution(100000),mock.call.call_execution(100000)])
-        for key,value in [('database','clickhouse'),('model','CallTranscript'),('table','simulate_call_transcript')]:
+        for key,value in [('database','trajectdb'),('model','CallTranscript'),('table','simulate_call_transcript')]:
             with self.subTest(key=key),self.assertRaisesRegex(rehearsal.ManualRelease,'high_volume_reference_unavailable'):
                 driver.seed_reference_table(dict(entry,**{key:value}),100000)
         self.assertEqual(len(order.mock_calls),2)
@@ -330,11 +331,11 @@ class RehearsalDriverTests(unittest.TestCase):
         driver.seed_reference_table(row, 100000)
         self.assertEqual(order.mock_calls, [mock.call.row(100000)])
         for entry, mismatch in (
-            (row, dict(row, database='clickhouse', app_label=None, model=None)),
+            (row, dict(row, database='trajectdb', app_label=None, model=None)),
             (queueitem, dict(queueitem, model='Row')),
             (score, dict(score, table='model_hub_row')),
             (cell, dict(cell, model='Row')),
-            (cell, dict(cell, database='clickhouse', app_label=None, model=None)),
+            (cell, dict(cell, database='trajectdb', app_label=None, model=None)),
         ):
             with self.subTest(table=entry['table']), self.assertRaisesRegex(
                 rehearsal.ManualRelease, 'high_volume_reference_unavailable'
@@ -633,11 +634,11 @@ class RehearsalDriverTests(unittest.TestCase):
 class Wave4bDriverRegressionTests(unittest.TestCase):
     """Daemon-free refusals and diagnostic plumbing, NOT product qualification."""
     def test_A9_selects_only_touched_registered_tables_per_engine(self):
-        registry = ({'database':'postgres','table':'large'}, {'database':'clickhouse','table':'large'},
+        registry = ({'database':'postgres','table':'large'}, {'database':'trajectdb','table':'large'},
                     {'database':'postgres','table':'untouched'})
         plan = [dict(app_label='a',name='0001_change'), dict(app_label='a',name='0002_other')]
         scope = [dict(plan[0],tables=[dict(engine='postgres',table='public.large')]),
-                 dict(plan[1],tables=[dict(engine='clickhouse',table='default.small')])]
+                 dict(plan[1],tables=[dict(engine='trajectdb',table='default.small')])]
         selected = rehearsal.select_reference_registry(registry,scope,plan=plan)
         self.assertEqual(selected,(registry[0],))
         self.assertEqual(rehearsal.select_reference_registry(registry,[],plan=[]),())
@@ -1068,18 +1069,68 @@ class Wave4cDriverRegressionTests(unittest.TestCase):
         with self.assertRaises(rehearsal.RehearsalError):
             cases.render('target_readiness', rehearsal.topology_profile('standalone', ()), {})
 
-    def test_clickhouse_witness_reader_uses_the_installation_credentials(self):
+    @staticmethod
+    def trajectdb_reply(document, *, status=200):
+        """Run the shipped query program against one local HTTP server; return the process and requests."""
+        from http.server import BaseHTTPRequestHandler, HTTPServer
+        import threading
+        requests = []
+
+        class Reply(BaseHTTPRequestHandler):
+            def do_POST(self):
+                body = self.rfile.read(int(self.headers['Content-Length'])).decode()
+                requests.append((self.path, dict(self.headers), body))
+                raw = json.dumps(document).encode()
+                self.send_response(status)
+                self.send_header('Content-Length', str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
+
+            def log_message(self, *args):
+                pass
+
+        server = HTTPServer(('127.0.0.1', 0), Reply)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            # A proxy of the host must not see the key: the program ignores it.
+            done = subprocess.run([sys.executable, '-I', '-B', '-c'+shipping.TRAJECTDB_QUERY],
+                input=json.dumps(dict(sql='SELECT id FROM spans WHERE trace_id = {trace:String}',
+                                      params={'trace': 'controlled & id'})),
+                capture_output=True, text=True, timeout=30, env={
+                    'TRAJECTDB_URL': 'http://127.0.0.1:%d/' % server.server_port, 'http_proxy': 'http://127.0.0.1:1',
+                    'TRAJECTDB_API_KEY': 'not-a-real-secret', 'TRAJECTDB_ADMIN_API_KEY': ''})
+        finally:
+            server.shutdown(); server.server_close(); thread.join()
+        return done, requests
+
+    def test_trajectdb_reads_run_in_the_app_with_its_own_key_and_cannot_write(self):
         driver = object.__new__(shipping.ShippingRehearsal)
-        driver.installation = SimpleNamespace(containers=lambda: [dict(id='ch-id', service='clickhouse')],
-            env={'CH_PASSWORD': 'not-a-real-secret', 'CH_USERNAME': 'fixture-user'})
-        driver.installation.docker_run = mock.Mock(
-            return_value=SimpleNamespace(stdout='{"id":"span"}\n', returncode=0)
-        )
-        rows = driver.clickhouse('SELECT 1', params={'trace': 'controlled-id'})
-        self.assertEqual(rows, [{'id': 'span'}])
-        self.assertEqual(driver.installation.docker_run.call_args.args,
-            ('exec', 'ch-id', 'clickhouse-client', '--user', 'fixture-user', '--password',
-             'not-a-real-secret', '--query', 'SELECT 1', '--param_trace=controlled-id'))
+        driver.app_python = mock.Mock(return_value=[{'id': 'span'}])
+        self.assertEqual(driver.trajectdb('SELECT 1', params={'trace': 'controlled-id'}), [{'id': 'span'}])
+        driver.app_python.assert_called_once_with(shipping.TRAJECTDB_QUERY,
+                                                  dict(sql='SELECT 1', params={'trace': 'controlled-id'}))
+        done, requests = self.trajectdb_reply({'meta': [{'name': 'id', 'type': 'String'}], 'data': [['span']], 'rows': 1})
+        self.assertEqual((done.returncode, json.loads(done.stdout)), (0, [{'id': 'span'}]), done.stderr)
+        (path, headers, body), = requests
+        self.assertEqual(path, '/?param_trace=controlled+%26+id')
+        headers = {name.lower(): value for name, value in headers.items()}
+        self.assertEqual(headers['authorization'], 'Bearer not-a-real-secret')
+        self.assertEqual(headers['x-trajectdb-read-only'], '1')
+        self.assertEqual(body, 'SELECT id FROM spans WHERE trace_id = {trace:String} FORMAT JSONCompact')
+        self.assertNotIn('not-a-real-secret', path + body + done.stdout)
+
+    def test_an_incomplete_trajectdb_answer_is_never_an_empty_one(self):
+        meta = [{'name': 'id', 'type': 'String'}]
+        for document, status in (({'meta': meta, 'data': [], 'rows': 1}, 200), ({'data': [], 'rows': 0}, 200),
+                                 ({'meta': meta * 2, 'data': [['a', 'b']], 'rows': 1}, 200),
+                                 ({'meta': meta, 'data': [['a', 'b']], 'rows': 1}, 200),
+                                 ({'meta': meta, 'data': [], 'rows': 0}, 503)):
+            with self.subTest(document=document, status=status):
+                done, _ = self.trajectdb_reply(document, status=status)
+                self.assertNotEqual(done.returncode, 0)
+                self.assertEqual(done.stdout, '')
+                self.assertNotIn('not-a-real-secret', done.stderr)
 
 
 class SourceSnapshotMilestoneTests(unittest.TestCase):
@@ -1250,8 +1301,9 @@ class SourceSnapshotMilestoneTests(unittest.TestCase):
                 driver.root, environ={}, runner=runner, compose=['docker', 'compose']
             )
             driver.installation.containers = mock.Mock(
-                return_value=[dict(service='clickhouse', id='unit-clickhouse')]
+                return_value=[dict(service='app', id='unit-app')]
             )
+            driver.runner = runner
             driver.assemble = mock.Mock()
             driver.install_and_boot = mock.Mock()
             driver.cleanup = mock.Mock()
@@ -1270,9 +1322,8 @@ class SourceSnapshotMilestoneTests(unittest.TestCase):
                     '--through', 'source_snapshot', '--out', str(out),
                 ])
             self.assertEqual(code, 2)
-            argv = runner.call_args.args[0]
-            self.assertIn('--param_trace=' + trace, argv)
-            self.assertIn('--param_span=' + span, argv)
+            query = json.loads(runner.call_args.kwargs['input'])
+            self.assertEqual(query['params'], {'trace': trace, 'span': span})
             for filename in ('failure.json', 'milestone.json', 'diagnostics.json'):
                 raw = (out / filename).read_text()
                 for value in (sentinel, trace, span, 'permission denied'):
@@ -1280,14 +1331,15 @@ class SourceSnapshotMilestoneTests(unittest.TestCase):
                 report = json.loads(raw)
                 if filename == 'diagnostics.json':
                     self.assertEqual(report['product_operations'], [dict(
-                        operation='clickhouse_read', exit_code=23,
+                        operation='trajectdb_read', exit_code=23,
                         stderr_class='permission_denied',
+                        script_sha256=rehearsal.sha(shipping.TRAJECTDB_QUERY.encode()),
                     )])
                 else:
                     failure = report['failure']
                     self.assertEqual(failure['stage'], 'seed_and_enumerate')
-                    self.assertEqual(failure['exception_type'], 'InstallError')
-                    self.assertNotIn('detail', failure)
+                    self.assertEqual(failure['exception_type'], 'RehearsalError')
+                    self.assertEqual(failure['detail'], 'product witness operation failed')
 
     def test_sigterm_finalizes_failed_stage_and_reaps_real_supervised_child(self):
         import signal
@@ -1501,7 +1553,8 @@ class SourceSnapshotOperationTests(unittest.TestCase):
             driver.source_observation=SimpleNamespace(binding_sha256='b'*64)
             driver.binding=SimpleNamespace(raw=b'not-used')
             driver.execution={'files':{'docker-compose.yml':'c'*64}}
-            driver.image_inspections={'app':{'Id':'app-id'},'postgres':{'Id':'pg-id'},'clickhouse':{'Id':'ch-id'}}
+            driver.image_inspections={'app':{'Id':'app-id'},'postgres':{'Id':'pg-id'},'trajectdb':{'Id':'tdb-id'},
+                'trajectdb-pg-mirror':{'Id':'tdb-id'}}
             driver.installation=SimpleNamespace(root=driver.root,runner=SimpleNamespace(policy=AutomationPolicy()),
                 config=lambda **kw:{'name':'synthetic-source-model'})
             backup=mock.Mock()
@@ -1545,7 +1598,7 @@ class SourceSnapshotOperationTests(unittest.TestCase):
         import base64
         driver=SimpleNamespace(ports={},_secret_values=set(),corpus={})
         witnesses=shipping.ProductWitnesses(driver)
-        calls=[]
+        calls,datasets=[],[]
         # v1.53.0 UserSerializer returns `name`; `full_name` is signup-only.
         info={'id':'user-id','email':'fixture@example.test','name':'Fixture',
               'organization':{'id':'org-id','name':'Fixture'},'default_workspace_id':'ws-id',
@@ -1556,6 +1609,9 @@ class SourceSnapshotOperationTests(unittest.TestCase):
             if path=='/accounts/token/': return {'access':'synthetic-token'}
             if path=='/accounts/user-info/': return info
             if path=='/accounts/keys/': return {'data':{'api_key':'fixture-api','secret_key':'fixture-secret'}}
+            if path=='/model-hub/develops/create-empty-dataset/':
+                datasets.append(dict(id=str(uuid.uuid4()),name=kwargs['payload']['new_dataset_name']))
+                return dict(dataset_id=datasets[-1]['id'],dataset_name=datasets[-1]['name'])
             return {}
         witnesses._http=http
         def operation(source,arg):
@@ -1571,13 +1627,17 @@ class SourceSnapshotOperationTests(unittest.TestCase):
             self.assertEqual(source,shipping.TEMPORAL_OPERATION)
             return {'identity':arg['id']+'/completed-run','run_id':'completed-run','payload_sha256':'e'*64}
         driver.app_python=operation
-        driver.clickhouse=lambda sql,params:[{'id':params['span'],'trace_id':params['trace'],'name':'Fixture'}]
+        def stored(sql,params):
+            if 'dataset' in params: return [row for row in datasets if row['id']==params['dataset']]
+            return [{'id':params['span'],'trace_id':params['trace'],'name':'Fixture',
+                     'namespace':witnesses.namespaces['source']['namespace']}]
+        driver.trajectdb=stored
         with self.assertRaisesRegex(rehearsal.ManualRelease,'witness_operation_unavailable'):
             witnesses.create('source')
         signup=next(kwargs['payload'] for path,kwargs in calls if path=='/accounts/signup/')
         self.assertTrue(signup['company_name'])
         rows=witnesses.read('source')
-        self.assertEqual({r['domain'] for r in rows},{'postgres_app','clickhouse','object_store','temporal'})
+        self.assertEqual({r['domain'] for r in rows},{'postgres_app','trajectdb','pg_mirror','object_store','temporal'})
         self.assertEqual(len([r for r in rows if r['domain']=='postgres_app']),3)
         self.assertEqual({r['identity'] for r in rows if r['domain']=='postgres_app'},
                          {'user/user-id','organization/org-id','workspace/ws-id'})
@@ -2450,8 +2510,8 @@ class RestoreMilestoneTests(unittest.TestCase):
                     copied=destination/fixture.expected.attempt_id; shutil.copytree(original,copied)
                     if case=='substituted_archive':
                         # Model a DIFFERENT archive; this synthetic daemon uses
-                        # identical tar fixtures in all three roles by default.
-                        with (copied/'clickhouse-data.tar').open('ab') as f: f.write(b'\0'*512)
+                        # identical tar fixtures in all four roles by default.
+                        with (copied/'trajectdb-data.tar').open('ab') as f: f.write(b'\0'*512)
                     m.RestoreMilestone.corrupt_copy(copied,case)
                     ledger=RecoveryLedger.open(copied,expected=fixture.expected)
                     adapter=StandaloneRestore(fixture.fixture.install,fixture.fixture.binding,destination,

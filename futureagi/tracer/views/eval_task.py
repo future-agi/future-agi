@@ -107,7 +107,7 @@ from tracer.serializers.eval_task_conditions import (
     validate_run_condition,
 )
 from tracer.services.analysis_retention import end_instant_runs
-from tracer.services.clickhouse.read_budget import ReadDeadline, ReadDeadlineExceeded
+from tracer.services.read_deadlines import ReadDeadline, ReadDeadlineExceeded
 from tracer.services.eval_tasks.config_hash import resolved_config_hash
 from tracer.services.eval_tasks.dataset_source import SOURCE_TYPE_DATASET
 from tracer.services.eval_tasks.edit_options import validate_edit_action

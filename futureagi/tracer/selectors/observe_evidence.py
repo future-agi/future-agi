@@ -25,13 +25,14 @@ from model_hub.models.score import Score
 from simulate.utils.session_comparison import parse_voice_span_transcripts
 from tracer.models.project import Project
 from tracer.services.analysis_retention import retained_spans
-from tracer.services.clickhouse.v2.span_reader import (
-    CHSpan,
-    TraceUnit,
-    merge_span_attributes,
-)
 from tracer.services.instant_eval_rows import agent_text, message_text
 from tracer.services.simulation_visibility import is_marked_span_attributes
+from tracer.services.trajectdb.span_reader import (
+    TraceUnit,
+    TrajectDbSpan,
+    get_reader,
+    merge_span_attributes,
+)
 from tracer.utils.pii_scrubber import (
     BINARY_MARKER,
     MEDIA_MARKER,
@@ -139,8 +140,6 @@ def observe_evidence(
     or when a call read names a non-conversation trace. A trace read accepts
     standalone traces (including conversation roots and wrapper roots whose I/O
     lives on child LLM or agent spans)."""
-    from tracer.services.clickhouse.v2 import get_reader
-
     project_id = str(project.id)
     asked = {_canonical(source_id): source_id for source_id in source_ids}
     if not asked:
@@ -187,7 +186,7 @@ def observe_evidence(
         roots = retained_spans(project_id, roots)
         activity = _activity(reader, project_id, roots)
 
-        by_source: dict[str, dict[str, CHSpan]] = defaultdict(dict)
+        by_source: dict[str, dict[str, TrajectDbSpan]] = defaultdict(dict)
         for root in roots:
             key = root.trace_session_id if source_kind == "session" else root.trace_id
             source_id = asked.get(_canonical(key))
@@ -220,8 +219,6 @@ def traces_in_sessions(
     matched through its consolidation (its survivor), as Observe reads one; a trace
     whose root is deleted is left out. Bounded reads of the traces' roots
     (``trace_units``) and of the sessions' remaps."""
-    from tracer.services.clickhouse.v2 import get_reader
-
     traces = list(dict.fromkeys(trace_ids))
     if not traces or not session_ids:
         return set()
@@ -286,7 +283,7 @@ def _activity(reader, project_id: str, roots) -> dict[str, list[dict]] | None:
 def _evidence(
     source_id: str,
     source_kind: SourceKind,
-    roots: list[CHSpan],
+    roots: list[TrajectDbSpan],
     activity: dict[str, list[dict]] | None,
     labels: tuple[Label, ...],
     child_fallback: dict[str, list[Turn]] | None = None,
@@ -304,12 +301,6 @@ def _evidence(
             if not found and child_fallback:
                 found = list(child_fallback.get(str(root.trace_id), ()))
         turns.extend(found)
-    if source_kind != "call" and _session_content_unavailable(
-        [root for root in roots if root.observation_type != "conversation"]
-    ):
-        # A turn would be a preview, not what was said: no turn is
-        # kept, and the transcript reads as unreadable.
-        turns, unreadable = [], True
     calls, calls_truncated = _tool_calls(roots, activity)
     return SourceEvidence(
         source_id=source_id,
@@ -334,7 +325,7 @@ _CHILD_SPAN_CAP_PER_TRACE = 40
 def _child_turn_fallback(
     reader,
     project_id: str,
-    by_source: dict[str, dict[str, CHSpan]],
+    by_source: dict[str, dict[str, TrajectDbSpan]],
 ) -> dict[str, list[Turn]]:
     """For non-conversation traces whose wrapper root span carries no input or
     output text, fall back to child LLM/agent/chain spans in bounded order."""
@@ -361,7 +352,7 @@ def _child_turn_fallback(
             "observe_evidence_child_fallback_failed", traces=len(empty_trace_ids)
         )
         return {}
-    by_trace: dict[str, list[CHSpan]] = defaultdict(list)
+    by_trace: dict[str, list[TrajectDbSpan]] = defaultdict(list)
     for span in spans:
         if not span.parent_span_id:
             continue
@@ -378,17 +369,11 @@ def _child_turn_fallback(
             if str(s.observation_type or "").lower() in ("agent", "chain")
         ]
         turns = _session_turns(agent_spans) if agent_spans else []
-        used = agent_spans
         if not turns:
             llm_spans = [
                 s for s in children if str(s.observation_type or "").lower() == "llm"
             ]
             turns = _session_turns(llm_spans)
-            used = llm_spans
-        if turns and _session_content_unavailable(used):
-            # A turn read from a child whose full content could not be read
-            # would be its stored preview: the trace keeps no child turn.
-            continue
         if turns:
             extracted[trace_id] = turns
     return extracted
@@ -401,38 +386,7 @@ def head_and_tail(turns: list[Turn], keep: int) -> tuple[Turn, ...]:
     return tuple(turns[: keep - keep // 2] + turns[len(turns) - keep // 2 :])
 
 
-OBSERVE_EVIDENCE_CONSUMER = "observe_evidence"
-
-
-def _session_content_unavailable(roots: list[CHSpan]) -> bool:
-    """Whether a text session's turns would be read from a preview: a root
-    side whose full content could not be read and that no exact attribute
-    (``input.value`` / ``output.value``, which ``_session_turns`` prefers)
-    replaces."""
-    from tracer.services.clickhouse.v2.trajectory_hydration import (
-        TrajectoryContentUnavailable,
-        require_full_content,
-    )
-
-    for root in roots:
-        attrs = root.attrs_string or {}
-        used = [
-            side
-            for side, key in (("input", "input.value"), ("output", "output.value"))
-            if not attrs.get(key)
-        ]
-        try:
-            require_full_content(root, consumer=OBSERVE_EVIDENCE_CONSUMER, sides=used)
-        except TrajectoryContentUnavailable:
-            logger.warning(
-                "observe_evidence_transcript_content_unavailable",
-                trace_id=str(root.trace_id),
-            )
-            return True
-    return False
-
-
-def _session_turns(roots: list[CHSpan]) -> list[Turn]:
+def _session_turns(roots: list[TrajectDbSpan]) -> list[Turn]:
     """A text session: each trace is one exchange, the user's text in its input
     (``message_text``) then the agent's reply in its output (``agent_text``)."""
     turns = []
@@ -448,7 +402,7 @@ def _session_turns(roots: list[CHSpan]) -> list[Turn]:
     return turns
 
 
-def _call_turns(roots: list[CHSpan]) -> tuple[list[Turn], bool]:
+def _call_turns(roots: list[TrajectDbSpan]) -> tuple[list[Turn], bool]:
     """A call: the transcript its conversation span recorded, without the tool
     messages (those are read as tool calls), and whether a recorded transcript
     could not be parsed and nothing else could be read in its place."""
@@ -507,7 +461,7 @@ def recorded_turn(role, value: str, trace_id: str, at: datetime | None) -> Turn 
 
 
 def _tool_calls(
-    roots: list[CHSpan], activity: dict[str, list[dict]] | None
+    roots: list[TrajectDbSpan], activity: dict[str, list[dict]] | None
 ) -> tuple[tuple[ToolCall, ...] | None, bool]:
     if activity is None:
         return None, False
@@ -544,7 +498,7 @@ def _labels(
     reader,
     project: Project,
     source_kind: SourceKind,
-    by_source: dict[str, dict[str, CHSpan]],
+    by_source: dict[str, dict[str, TrajectDbSpan]],
 ) -> dict[str, tuple[Label, ...]]:
     """The annotations on each source, on itself, one of its traces or one of
     their spans: input evidence for a test, never its verdict. Read within the
@@ -647,7 +601,7 @@ def _provider_call_ids_from_attrs(attrs: Mapping[str, Any]) -> list[str]:
 def _simulated_by_source(
     project: Project,
     source_kind: SourceKind,
-    by_source: Mapping[str, Mapping[str, CHSpan]],
+    by_source: Mapping[str, Mapping[str, TrajectDbSpan]],
 ) -> dict[str, bool]:
     """Per-source simulation provenance for voice-provider call imports.
 

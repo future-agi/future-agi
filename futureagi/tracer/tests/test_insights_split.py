@@ -14,9 +14,7 @@ from rest_framework import status
 
 from tracer.models.insights import InsightConfig, InsightRun, InsightUnit
 from tracer.services import insights_split
-from tracer.services.clickhouse.v2.query_builders import (
-    insights_split as split_query,
-)
+from tracer.services.trajectdb.query_builders import insights_split as split_query
 from tracer.tests.test_insights_api import RUNS, population
 from tracer.tests.test_insights_api import insight_enabled as insight_enabled
 from tracer.tests.test_insights_scope import WINDOW, report
@@ -94,10 +92,10 @@ def test_classify_reads_the_units_spans_once_bounded_by_the_units_given():
     assert groups == {"s1": "a", "s2": "b"}
     assert len(asked) == 1
     sql, params = asked[0]
-    assert "toString(trace_session_id) IN %(ids)s" in sql
-    assert "observation_type = 'llm'" in sql
-    assert "max_bytes_to_read" in sql
-    assert params["ids"] == ("s1", "s2", "s3", "s4")
+    assert "trace_session_id IN {ids:Array(String)}" in sql
+    assert split_query.IS_LLM in sql
+    assert sql.rstrip().endswith(split_query.STATEMENT_BOUNDS.strip())
+    assert params["ids"] == ["s1", "s2", "s3", "s4"]
     assert params["project_id"] == "p1"
     # No units, no read.
     assert (
@@ -121,7 +119,7 @@ def test_a_sessions_id_is_read_as_its_uuid_and_kept_as_handed_over():
     groups = insights_split.classify(
         "p1", "sessions", [handed], FOUND, start, end, run=read
     )
-    assert asked == [(canonical,)]
+    assert asked == [[canonical]]
     assert groups == {handed: "a"}
 
 
@@ -135,25 +133,24 @@ def test_a_trace_is_split_by_its_own_spans():
         datetime(2026, 12, 2, tzinfo=UTC),
         datetime(2026, 12, 3, tzinfo=UTC),
     )
-    assert "toString(trace_id) IN %(ids)s" in sql
-    assert "LIMIT 1 BY trace_id, id" in sql
-    assert params["ids"] == ("t1",)
+    assert "trace_id IN {ids:Array(String)}" in sql
+    assert params["ids"] == ["t1"]
 
 
 def test_classify_says_when_the_spans_cannot_be_read():
     from datetime import UTC, datetime
 
-    from tracer.services.why import events
+    from tracer.services.trajectdb.errors import TrajectDbUnavailableError
 
     def offline(sql, params):
-        raise events.NotConnected
+        raise TrajectDbUnavailableError("offline")
 
     start, end = datetime(2026, 12, 2, tzinfo=UTC), datetime(2026, 12, 3, tzinfo=UTC)
     with pytest.raises(insights_split.SplitUnavailable):
         insights_split.classify("p1", "traces", ["t1"], FOUND, start, end, run=offline)
 
     # A read the cluster stopped for its budget may work again.
-    from tracer.services.clickhouse.read_budget import ReadDeadlineExceeded
+    from tracer.services.read_deadlines import ReadDeadlineExceeded
 
     def slow(sql, params):
         raise ReadDeadlineExceeded("too slow")

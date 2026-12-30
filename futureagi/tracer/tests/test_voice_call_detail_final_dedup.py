@@ -18,7 +18,7 @@ from model_hub.models.ai_model import AIModel
 from tracer.models.observation_span import ObservationSpan
 from tracer.models.project import Project
 from tracer.models.trace import Trace
-from tracer.tests._ch_seed import seed_ch_span, seed_ch_trace
+from tracer.tests._tdb_seed import seed_span, seed_trace
 
 VOICE_CALL_DETAIL_URL = "/tracer/trace/voice_call_detail/"
 
@@ -42,7 +42,7 @@ def observe_trace(db, observe_project):
         input={"prompt": "hi"},
         output={"response": "hello"},
     )
-    seed_ch_trace(trace)
+    seed_trace(trace)
     return trace
 
 
@@ -79,7 +79,7 @@ class TestVoiceCallDetailFinalDedup:
             observe_trace,
             {"id": "call-123", "status": "in-progress"},
         )
-        seed_ch_span(span)
+        seed_span(span)
 
         span.span_attributes = {
             "raw_log": {
@@ -89,7 +89,7 @@ class TestVoiceCallDetailFinalDedup:
             }
         }
         span.save(update_fields=["span_attributes"])
-        seed_ch_span(span)  # second CH row, same sort key, higher _version
+        seed_span(span)  # second CH row, same sort key, higher _version
 
         resp = _get_detail(auth_client, observe_trace)
         assert resp.status_code == status.HTTP_200_OK, resp.data
@@ -108,8 +108,8 @@ class TestVoiceCallDetailFinalDedup:
             observe_trace,
             {"id": "call-456", "status": "ended"},
         )
-        seed_ch_span(span)
-        seed_ch_span(span)  # identical re-ingest, same sort key + status
+        seed_span(span)
+        seed_span(span)  # identical re-ingest, same sort key + status
 
         resp = _get_detail(auth_client, observe_trace)
         assert resp.status_code == status.HTTP_200_OK, resp.data
@@ -125,7 +125,7 @@ class TestVoiceCallDetailFinalDedup:
             observe_trace,
             {"id": "call-789", "status": "ended"},
         )
-        seed_ch_span(root)
+        seed_span(root)
 
         child = ObservationSpan.objects.create(
             id=f"voice_child_{uuid.uuid4().hex[:16]}",
@@ -139,11 +139,11 @@ class TestVoiceCallDetailFinalDedup:
             latency_ms=500,
             status="OK",
         )
-        seed_ch_span(child)
+        seed_span(child)
 
         child.name = "llm turn v2"
         child.save(update_fields=["name"])
-        seed_ch_span(child)
+        seed_span(child)
 
         resp = _get_detail(auth_client, observe_trace)
         assert resp.status_code == status.HTTP_200_OK, resp.data
@@ -164,10 +164,10 @@ class TestVoiceCallDetailFinalDedup:
             observe_trace,
             {"id": "call-del", "status": "ended"},
         )
-        seed_ch_span(span)
+        seed_span(span)
 
         span.deleted = True
-        seed_ch_span(span)  # tombstone: is_deleted=1, higher _version
+        seed_span(span)  # tombstone: is_deleted=1, higher _version
 
         resp = _get_detail(auth_client, observe_trace)
         assert resp.status_code == status.HTTP_404_NOT_FOUND

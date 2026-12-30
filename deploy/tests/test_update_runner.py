@@ -18,7 +18,7 @@ from deploy.tests import test_update_public_status as pub  # noqa: E402
 from deploy.tests import test_update_download as downloads  # noqa: E402
 from deploy.tests.test_update_compatibility import NOW, prepare, default_v2  # noqa: E402
 from deploy.update.compatibility import Observations  # noqa: E402
-from deploy.update.contracts import ReasonCode  # noqa: E402
+from deploy.update.contracts import AUTOMATIC_VOLUMES, ReasonCode  # noqa: E402
 from deploy.update.discovery import DiscoveryResult  # noqa: E402
 from deploy.update.orchestrator import EngineResult, GuardRefused  # noqa: E402
 from deploy.update.public_status import PublicStatusPublisher  # noqa: E402
@@ -1049,7 +1049,7 @@ class RealLayoutTests(unittest.TestCase):
         self.assertEqual(context.inst.env['FUTURE_AGI_VERSION'],'v1.52.0')
         self.assertIsNone(context.store.read_state().active_attempt_id)
         self.assertEqual(len(list((stack.root/'backups').glob('*/inventory.json'))),1)
-        self.assertEqual(len(list((stack.root/'backups').glob('*/*.tar'))),3)
+        self.assertEqual(len(list((stack.root/'backups').glob('*/*.tar'))),len(AUTOMATIC_VOLUMES))
         public = context.publisher.capture()[1]
         self.assertEqual(public['last_run']['outcome'],'succeeded')
         self.assertEqual(public['safety']['backup_state'],'sealed')

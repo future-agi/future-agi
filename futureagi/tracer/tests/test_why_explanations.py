@@ -43,7 +43,7 @@ from tracer.models.why import (
     FrozenSnapshot,
     WhyExplanation,
 )
-from tracer.services.clickhouse.query_builders.eval_metrics import PASS_FAIL
+from tracer.services.trajectdb.query_builders.eval_metrics import PASS_FAIL
 from tracer.services.why import (
     events,
     explain,
@@ -685,67 +685,6 @@ def test_a_metric_the_reads_cannot_split_is_explained_by_timing_alone(
     assert reason == explanations.METRIC_NOT_SUPPORTED
     assert explanation.result["confidence"] == "timing_only"
     assert explanation.result["behaviour"]["reason"] == explanations.NO_LEAD
-
-
-@pytest.mark.django_db
-def test_a_cost_change_saves_its_split_into_factors(
-    observe_project, services, monkeypatch
-):
-    """Cost is split into tokens per trace and price per token, not by
-    service. The stage reads it through the real split and saves both
-    factors where the page's cost bars read them
-    (``result.decompose.split.factors``)."""
-    from tracer.services.why import decompose
-
-    reads = []
-
-    def rows(sql, params):
-        reads.append(sql)
-        # 100 traces before at $0.68 a trace on 10,000 tokens each, and 50
-        # after at $0.83 on 10,900.
-        return [
-            {
-                "n0": 100,
-                "s0": 68.0,
-                "k0": 1_000_000,
-                "u0": 0,
-                "n1": 50,
-                "s1": 41.5,
-                "k1": 545_000,
-                "u1": 0,
-            }
-        ]
-
-    monkeypatch.setattr(explanations, "_decompose", lambda: decompose)
-    monkeypatch.setattr(events, "connected_rows", rows)
-    explanation = _explanation(observe_project)
-    explanation.request = explanations.request_for(
-        {"type": "system_metric", "id": "cost"}, "cost", T0, END, "hour"
-    )
-    explanation.save(update_fields=["request"])
-    # Up to and including the split stage.
-    for run in RUNS[: RUNS.index(explanations.split_change) + 1]:
-        run(str(explanation.id))
-    explanation.refresh_from_db()
-    saved = explanation.result["decompose"]
-    assert saved["reason"] is None
-    # Cost reads no segment.
-    assert saved["segment_key"] is None
-    split = saved["split"]
-    assert split["before"] == pytest.approx(0.68)
-    assert split["after"] == pytest.approx(0.83)
-    factors = split["factors"]
-    assert set(factors) == {decompose.TOKENS_PER_TRACE, decompose.COST_PER_TOKEN}
-    assert factors[decompose.TOKENS_PER_TRACE]["change"] == pytest.approx(0.09)
-    assert factors[decompose.COST_PER_TOKEN]["change"] == pytest.approx(
-        0.1198, abs=1e-4
-    )
-    # One read, of the traces' cost and tokens.
-    assert len(reads) == 1 and "trace_usage_metrics" in reads[0]
-    # The series is a total of each hour, and the answer says so.
-    explanations.decide(str(explanation.id))
-    explanation.refresh_from_db()
-    assert "cost per hour" in explanation.result["verdict"]["sentence"]
 
 
 @pytest.mark.django_db

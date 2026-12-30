@@ -18,11 +18,10 @@ Placement (model_hub.apps), by write surface:
 
 from __future__ import annotations
 
-import json
 import re
 import sys
 from pathlib import Path
-from unittest.mock import Mock, patch
+from unittest.mock import Mock
 
 import pytest
 
@@ -197,48 +196,6 @@ def test_an_unlisted_trajectory_command_stays_refused(
 # --------------------------------------------------------------------------- #
 
 
-def test_preflight_executor_sends_every_statement_read_only():
-    from tracer.services.clickhouse.v2 import trajectory_preflight as preflight
-
-    config = {
-        "host": "ch",
-        "tcp_port": 9000,
-        "user": "u",
-        "password": "p",
-        "database": "db",
-    }
-    with (
-        patch("clickhouse_driver.Client") as client_class,
-        patch("tracer.services.clickhouse.v2.get_v2_config", return_value=config),
-    ):
-        client_class.return_value.execute.return_value = [(1,)]
-        execute, close = preflight.open_readonly_executor()
-        assert execute("SELECT 1") == [(1,)]
-        close()
-
-    client = client_class.return_value
-    assert client.execute.call_args.kwargs["settings"]["readonly"] == 2
-    client.disconnect.assert_called_once_with()
-
-
-def test_preflight_writes_only_the_snapshot_file_and_sends_only_selects(tmp_path):
-    from tracer.services.clickhouse.v2 import trajectory_preflight as preflight
-
-    statements: list[str] = []
-
-    def execute(sql, params=None):
-        statements.append(sql)
-        return []
-
-    snapshot = tmp_path / "spans-parts.json"
-    preflight.run_preflight(execute, database="db", snapshot_path=snapshot)
-    preflight.run_postflight(execute, snapshot=json.loads(snapshot.read_text()))
-
-    assert list(tmp_path.iterdir()) == [snapshot]
-    assert statements
-    assert [s for s in statements if not SELECT_ONLY.match(s)] == []
-
-
 def test_audit_opens_no_redis_connection():
     """Its ClickHouse statements are SELECT literals only
     (test_trajectory_lifecycle_ch25 pins that); it touches no Redis."""
@@ -251,94 +208,3 @@ def test_audit_opens_no_redis_connection():
         assert not re.search(r"^\s*(?:from|import) redis\b", source, re.M), relative
 
 
-@pytest.mark.parametrize("keep_state", [True, False])
-def test_canary_report_keeps_its_collector_scrape_in_redis(keep_state):
-    """Why the canary report is an operator command: by default it writes."""
-    from tracer.services.clickhouse.v2 import trajectory_canary as canary
-
-    redis = Mock()
-    redis.get.return_value = None
-    state = {"10.0.0.1:13133": {"started": 1}}
-    with (
-        patch(
-            "tracer.services.trajectory_seen_contract.open_seen_redis",
-            return_value=redis,
-        ),
-        patch.object(canary, "open_readonly_executor", return_value=(Mock(), Mock())),
-        patch.object(canary, "build_report", return_value=(Mock(), state)),
-    ):
-        canary.run(
-            projects=[], healthz="", cluster="", keep_state=keep_state, alerts=False
-        )
-
-    stored = [
-        call
-        for call in redis.set.call_args_list
-        if call.args and call.args[0] == canary.COLLECTOR_STATE_KEY
-    ]
-    assert bool(stored) is keep_state
-
-
-@pytest.mark.parametrize("separate", [True, False])
-def test_canary_memory_section_reads_the_redis_the_store_fills(separate):
-    """The scrape state stays on the collectors' Redis; the memory section
-    reads the seen store's own Redis when it has one. Both are closed."""
-    from tracer.services.clickhouse.v2 import trajectory_canary as canary
-
-    redis, store = Mock(), Mock()
-    redis.get.return_value = None
-    captured = {}
-
-    def build(**kwargs):
-        captured["memory"] = kwargs["redis_info"]()
-        return Mock(), {}
-
-    with (
-        patch(
-            "tracer.services.trajectory_seen_contract.open_seen_redis",
-            return_value=redis,
-        ),
-        patch(
-            "tracer.services.trajectory_seen_contract.open_separate_seen_redis",
-            return_value=store if separate else None,
-        ),
-        patch.object(canary, "open_readonly_executor", return_value=(Mock(), Mock())),
-        patch.object(canary, "build_report", side_effect=build),
-    ):
-        canary.run(projects=[], healthz="", cluster="", keep_state=False, alerts=False)
-    reader = store if separate else redis
-    assert captured["memory"] is reader.info.return_value
-    reader.info.assert_called_once_with("memory")
-    assert store.close.called is separate
-    assert redis.close.called
-
-
-def test_canary_marks_memory_unavailable_for_an_unusable_store_url():
-    """A bad FI_TRAJECTORY_SEEN_REDIS_URL fails the memory section only."""
-    from tracer.services.clickhouse.v2 import trajectory_canary as canary
-
-    redis = Mock()
-    redis.get.return_value = None
-    captured = {}
-
-    def build(**kwargs):
-        captured["memory"] = kwargs["redis_info"]
-        return Mock(), {}
-
-    with (
-        patch(
-            "tracer.services.trajectory_seen_contract.open_seen_redis",
-            return_value=redis,
-        ),
-        patch(
-            "tracer.services.trajectory_seen_contract.open_separate_seen_redis",
-            side_effect=ValueError("unusable URL"),
-        ),
-        patch.object(canary, "open_readonly_executor", return_value=(Mock(), Mock())),
-        patch.object(canary, "build_report", side_effect=build),
-    ):
-        canary.run(projects=[], healthz="", cluster="", keep_state=False, alerts=False)
-    with pytest.raises(ValueError):
-        captured["memory"]()
-    redis.info.assert_not_called()
-    assert redis.close.called

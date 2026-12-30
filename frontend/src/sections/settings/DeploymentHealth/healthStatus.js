@@ -41,25 +41,24 @@ export function deriveAuthHealth(query) {
   };
 }
 
-export function deriveClickHouseHealth(query) {
+/**
+ * GET /api/health/trajectdb/ answers 200 with `status` healthy or degraded, and
+ * 503 with `health_status` unhealthy, which the API client puts on the error.
+ */
+export function deriveTrajectDbHealth(query) {
   if (query.isPending || query.isLoading) {
     return { state: "checking", detail: "Checking analytics store status…" };
   }
   if (query.isError) {
     return {
       state: "unavailable",
-      detail: "Analytics store health check could not be completed.",
+      detail:
+        query.error?.health_status === "unhealthy"
+          ? "TrajectDB is not answering queries."
+          : "Analytics store health check could not be completed.",
     };
   }
-  const status = String(
-    query.data?.status || query.data?.result?.status || "",
-  ).toLowerCase();
-  if (status === "disabled") {
-    return {
-      state: "disabled",
-      detail: "ClickHouse analytics backend is not enabled on this deployment.",
-    };
-  }
+  const status = query.data?.status;
   if (status === "healthy") {
     return {
       state: "healthy",
@@ -70,13 +69,7 @@ export function deriveClickHouseHealth(query) {
     return {
       state: "degraded",
       detail:
-        "Analytics store is reachable but reporting degraded replication health.",
-    };
-  }
-  if (status === "unhealthy") {
-    return {
-      state: "unavailable",
-      detail: "Analytics store reported unhealthy connectivity.",
+        "TrajectDB is answering queries, but it or its Postgres mirror reports a problem.",
     };
   }
   return {

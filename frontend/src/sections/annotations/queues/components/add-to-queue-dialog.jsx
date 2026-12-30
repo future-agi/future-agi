@@ -43,7 +43,7 @@ AddToQueueDialog.propTypes = {
   sourceIds: PropTypes.array,
   onSuccess: PropTypes.func,
   itemName: PropTypes.string,
-  // Filter mode resolves the matching set server-side. Manual CH-native adds
+  // Filter mode resolves the matching set server-side. Manual adds of spans
   // also pass projectId so the existing resolver stays tenant-scoped and can
   // reject ambiguous bare span IDs.
   selectionMode: PropTypes.oneOf(["manual", "filter"]),

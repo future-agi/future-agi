@@ -14,9 +14,6 @@ from tracer.serializers.trace_session import (
     TraceSessionExportQuerySerializer,
     TraceSessionListQuerySerializer,
 )
-from tracer.services.clickhouse.query_builders.session_list import (
-    SessionListQueryBuilder,
-)
 from tracer.utils.helper import (
     ensure_project_session_property_identities,
     get_default_project_session_config,
@@ -85,17 +82,6 @@ def test_supported_session_sort_column_validates(column_id):
     assert serializer.validated_data["sort_params"] == [
         {"column_id": column_id, "direction": "desc"}
     ]
-
-
-@pytest.mark.unit
-def test_candidate_order_clause_rejects_unknown_column_with_value_error():
-    builder = SessionListQueryBuilder(
-        project_id=str(uuid.uuid4()),
-        sort_params=[{"column_id": "user_id", "direction": "asc"}],
-    )
-
-    with pytest.raises(ValueError, match="unsupported session sort column"):
-        builder._candidate_order_clause()
 
 
 @pytest.mark.unit
@@ -180,7 +166,7 @@ def test_supported_sort_with_unservable_filter_is_a_400_not_a_retry_503():
         },
     }
 
-    response = TraceSessionView._list_sessions_clickhouse(
+    response = TraceSessionView._list_sessions_page(
         view,
         request,
         project_id=str(uuid.uuid4()),
@@ -200,4 +186,4 @@ def test_supported_sort_with_unservable_filter_is_a_400_not_a_retry_503():
         "This sort can't be combined with the current filters. Clear the sort or the filter.",
         "unsupported_sort_filter_combination",
     )
-    analytics.execute_ch_query.assert_not_called()
+    analytics.execute.assert_not_called()

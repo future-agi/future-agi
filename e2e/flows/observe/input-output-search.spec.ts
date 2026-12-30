@@ -41,7 +41,7 @@ test('OBS-E2E-079: search traces and spans by input or output text from the tool
       'clear the search and get every row back',
     ],
     backendChecks: [
-      'all six seeded spans with their input/output are in CH spans (FINAL) for the project',
+      'all six seeded spans with their input/output are in TrajectDB spans for the project',
       'the browser list request carries exactly one input_output contains leaf, and none once cleared',
       'the visible rows equal the list API result for the same leaf, and a name-only match never appears',
     ],
@@ -74,7 +74,7 @@ test('OBS-E2E-079: search traces and spans by input or output text from the tool
     expect(projects).toHaveLength(1);
     const projectId = projects[0].id;
     await expect.poll(async () => {
-      const rows = await probe.ch<{ n: string }>(
+      const rows = await probe.tdb<{ n: string }>(
         'SELECT count() AS n FROM spans FINAL WHERE project_id={p:UUID} AND (input != \'\' OR output != \'\')',
         { p: projectId });
       return Number(rows[0]?.n ?? 0);

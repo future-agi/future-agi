@@ -10,8 +10,9 @@
 #     -f docker-compose.yml \
 #     -f docker-compose.dev.yml \
 #     -f docker-compose.harness.yml \
-#     up -d db pgbouncer redis clickhouse rabbitmq minio temporal temporal-ui \
-#        backend temporal-worker-dev temporal-worker-simulation-runner
+#     up -d db pgbouncer redis trajectdb trajectdb-pg-mirror rabbitmq minio \
+#        temporal temporal-ui backend temporal-worker-dev \
+#        temporal-worker-simulation-runner
 
 services:
   # Skip cron-schedule registration on boot: it blocks the HTTP server before
@@ -38,6 +39,7 @@ services:
       - TEMPORAL_HOST=temporal:7233
       - TEMPORAL_NAMESPACE=${TEMPORAL_NAMESPACE:-default}
       - TEMPORAL_TASK_QUEUE=simulation_runner
+      - TRAJECTDB_URL=http://trajectdb:4318
       # The dev LiveKit target greets on dispatch; let it speak first.
       - SIMULATOR_CONVERSATION_DIRECTION=${SIMULATOR_CONVERSATION_DIRECTION:-agent_first}
       - TEMPORAL_ALL_QUEUES=false

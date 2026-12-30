@@ -111,9 +111,8 @@ test.describe('15-trace pager interactions', () => {
   test.beforeAll(async ({ actor }) => {
     test.setTimeout(120_000);
     const req = await request.newContext();
-    const probe = new StateProbe({ api: actor.api, chUrl: E2E.chUrl,
-      chDatabase: E2E.chDatabase, chPassword: E2E.chPassword, pgUrl: E2E.pgUrl,
-      catalogChUrl: E2E.catalogChUrl, catalogChDatabase: E2E.catalogChDatabase });
+    const probe = new StateProbe({ api: actor.api, tdbUrl: E2E.tdbUrl,
+      tdbDatabase: E2E.tdbDatabase, tdbApiKey: E2E.tdbApiKey, pgUrl: E2E.pgUrl });
     try {
       sharedProjectId = await seedTraceProject(req, probe, actor, TOTAL, 'int15');
     } finally {
@@ -131,7 +130,7 @@ test.describe('15-trace pager interactions', () => {
               "capture the Next label's DOM node and observe it while alternating row heights for ~1.5s",
               'verify each row-height change re-renders the pager ancestor (INT-06)',
               'confirm the node is never removed from the DOM and stays connected'],
-      backendChecks: ['all 15 seeded trace_ids present in CH `spans` (FINAL) under the auto-created project'],
+      backendChecks: ['all 15 seeded trace_ids present in TrajectDB `spans` under the auto-created project'],
     }),
   }, async ({ page }) => {
     test.setTimeout(120_000);
@@ -182,7 +181,7 @@ test.describe('15-trace pager interactions', () => {
               'hold Next down while changing row heights and verifying the ancestor re-renders, then release',
               'confirm the page advanced with one press, release and click',
               'repeat the same dwell-click on Back and confirm the pager returns to page 1'],
-      backendChecks: ['all 15 seeded trace_ids present in CH `spans` (FINAL) under the auto-created project'],
+      backendChecks: ['all 15 seeded trace_ids present in TrajectDB `spans` under the auto-created project'],
     }),
   }, async ({ page }) => {
     test.setTimeout(120_000);
@@ -241,9 +240,8 @@ test.describe('45-trace pager interactions', () => {
   test.beforeAll(async ({ actor }) => {
     test.setTimeout(180_000);
     const req = await request.newContext();
-    const probe = new StateProbe({ api: actor.api, chUrl: E2E.chUrl,
-      chDatabase: E2E.chDatabase, chPassword: E2E.chPassword, pgUrl: E2E.pgUrl,
-      catalogChUrl: E2E.catalogChUrl, catalogChDatabase: E2E.catalogChDatabase });
+    const probe = new StateProbe({ api: actor.api, tdbUrl: E2E.tdbUrl,
+      tdbDatabase: E2E.tdbDatabase, tdbApiKey: E2E.tdbApiKey, pgUrl: E2E.pgUrl });
     try {
       sharedProjectId = await seedTraceProject(req, probe, actor, TOTAL, 'int45');
     } finally {
@@ -261,7 +259,7 @@ test.describe('45-trace pager interactions', () => {
               'walk forward three pages (into the window where a leading ellipsis has opened)',
               'switch the date filter to Past 30D',
               'confirm the pager resets to page 1 with its page-1 shape, and the resulting request carries no stale cursor'],
-      backendChecks: ['all 45 seeded trace_ids present in CH `spans` (FINAL) under the auto-created project'],
+      backendChecks: ['all 45 seeded trace_ids present in TrajectDB `spans` under the auto-created project'],
     }),
   }, async ({ page }, testInfo) => {
     test.setTimeout(180_000);
@@ -355,7 +353,7 @@ test.describe('45-trace pager interactions', () => {
               'walk forward via Next to the true last page (page 5)',
               'jump directly back to page 1 via the pager',
               'confirm page 5 is offered as a right-hand boundary button, is clickable, and navigating to it lands on the true last page again'],
-      backendChecks: ['all 45 seeded trace_ids present in CH `spans` (FINAL) under the auto-created project'],
+      backendChecks: ['all 45 seeded trace_ids present in TrajectDB `spans` under the auto-created project'],
     }),
   }, async ({ page }) => {
     test.setTimeout(180_000);

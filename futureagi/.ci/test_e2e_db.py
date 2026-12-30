@@ -1340,8 +1340,8 @@ class OutsideTest(unittest.TestCase):
     # A leg that restores the dump never runs these: its boot's migrate finds
     # them applied. Each one's effect has to reach the stack another way.
     KNOWN = {
-        # Both stacks set FI_SKIP_CH25_MIGRATION=1; their bootstraps apply the
-        # ClickHouse schema on every start.
+        # Both stacks set FI_SKIP_TRAJECTDB_MIGRATION=1; their bootstraps apply
+        # the TrajectDB schema on every start.
         "tracer/migrations/0078_ch25_apply_schema.py": "skipped",
         # Bridged by CI until the start-up registers them: on Distributed,
         # e2e-db-restore.sh adds them with Temporal's CLI (the stack refuses
@@ -1351,7 +1351,7 @@ class OutsideTest(unittest.TestCase):
         "tracer/migrations/0093_register_eval_task_search_attributes.py": (
             "bridged by CI until the start-up registers them"
         ),
-        # Reads ClickHouse only for queue items, and a new database has none.
+        # Reads TrajectDB only for queue items, and a new database has none.
         "model_hub/migrations/0117_backfill_queueitem_project.py": "nothing",
         # Clears cached Redis keys, and a new stack's Redis is empty.
         "ee/usage/migrations/0023_unlock_features_free_tier.py": "nothing",
@@ -1361,8 +1361,8 @@ class OutsideTest(unittest.TestCase):
         "ee/usage/migrations/0045_epoch_monthly_spend_to_usd_credits.py": "nothing",
     }
     OUTSIDE = re.compile(
-        r"^\s*(?:from|import)\s+[\w.]*\b(?:temporalio|temporal|clickhouse|redis|"
-        r"celery|requests|httpx|boto3|botocore|minio|kafka|peerdb)\b"
+        r"^\s*(?:from|import)\s+[\w.]*\b(?:temporalio|temporal|trajectdb|redis|"
+        r"celery|requests|httpx|boto3|botocore|minio|kafka)\b"
         r"|\bget_redis\(|\.apply_async\(|\.delay\(",
         re.M,
     )
@@ -1380,7 +1380,7 @@ class OutsideTest(unittest.TestCase):
         self.assertEqual(
             self.outside(ROOT / "futureagi"),
             sorted(self.KNOWN),
-            "A migration that reaches Temporal, ClickHouse, Redis or another "
+            "A migration that reaches Temporal, TrajectDB, Redis or another "
             "store outside Postgres was added or removed. The saved E2E dump "
             "holds it only as applied, so a leg that restores the dump never "
             "runs it. First choice: make each stack's start-up do the same "
@@ -1397,12 +1397,12 @@ class OutsideTest(unittest.TestCase):
         body = "from django.db import migrations\nops = [migrations.RunPython(f)]\n"
         samples_ = {
             "0001_a.py": "    from tfc.temporal.x import y\n",
-            "0002_b.py": "from tracer.services.clickhouse.v2 import get_reader\n",
+            "0002_b.py": "from tracer.services.trajectdb import get_trajectdb_client\n",
             "0003_c.py": "    r = get_redis()\n",
             "0004_d.py": "    task.delay(1)\n",
             "0005_e.py": "    import requests\n",
             # A model named after a store is not reaching it.
-            "0006_f.py": "    model_name='clickhouseannotation'\n",
+            "0006_f.py": "    model_name='trajectdbannotation'\n",
         }
         for name, line in samples_.items():
             (folder / name).write_text(body + line)
@@ -1416,9 +1416,11 @@ class OutsideTest(unittest.TestCase):
 
     def test_each_stack_makes_the_effects_the_dump_cannot_hold(self):
         compose = (ROOT / "docker-compose.distributed.yml").read_text()
-        self.assertIn('  FI_SKIP_CH25_MIGRATION: "1"\n', compose)
+        self.assertIn('  FI_SKIP_TRAJECTDB_MIGRATION: "1"\n', compose)
         bootstrap = (ROOT / "deploy/standalone/bin/bootstrap.py").read_text()
-        self.assertIn('os.environ.setdefault("FI_SKIP_CH25_MIGRATION", "1")', bootstrap)
+        self.assertIn(
+            'os.environ.setdefault("FI_SKIP_TRAJECTDB_MIGRATION", "1")', bootstrap
+        )
         self.assertIn("steps.register_search_attributes(log)", bootstrap)
         script = RESTORE.read_text()
         self.assertIn(e2e_db.BRIDGES["distributed"], script)
@@ -2665,11 +2667,11 @@ class ControlTest(Workspace):
             [
                 "postgres",
                 "redis",
-                "clickhouse",
+                "trajectdb",
                 "temporal",
                 "backend",
                 "worker",
-                "peerdb-server",
+                "trajectdb-pg-mirror",
                 "frontend",
                 "mock-llm",
             ]
@@ -2680,14 +2682,16 @@ class ControlTest(Workspace):
         )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         calls = (self.state / "calls").read_text().splitlines()
-        stop_call = "compose stop -t 5 backend worker peerdb-server frontend mock-llm"
+        stop_call = (
+            "compose stop -t 5 backend worker trajectdb-pg-mirror frontend mock-llm"
+        )
         migrate_call = (
             "compose run --rm --no-deps -T -e PG_DB=e2e_scratch_fresh"
             " --entrypoint python postgres-schema-bootstrap -c <wrapper>"
         )
         self.assertIn(stop_call, calls)
         self.assertLess(calls.index(stop_call), calls.index(migrate_call))
-        for kept in ("postgres", "redis", "clickhouse", "temporal"):
+        for kept in ("postgres", "redis", "trajectdb", "temporal"):
             self.assertNotIn(kept, stop_call.split())
         self.assertFalse(any("compose down" in c or "compose rm" in c for c in calls))
 
@@ -2707,7 +2711,7 @@ class ControlTest(Workspace):
 
     def test_quiesce_stack_stops_app_servers_and_helpers_on_standalone(self):
         running = "\n".join(
-            ["postgres", "clickhouse", "app", "code-executor", "mock-llm"]
+            ["postgres", "trajectdb", "app", "code-executor", "mock-llm"]
         )
         self.save(samples.sql())
         result = self.control(
@@ -2736,7 +2740,7 @@ class ControlTest(Workspace):
         self.assertIn(stop_call, calls)
         self.assertLess(calls.index(sup_call), calls.index(migrate_call))
         self.assertLess(calls.index(stop_call), calls.index(migrate_call))
-        for kept in ("postgres", "clickhouse", "app"):
+        for kept in ("postgres", "trajectdb", "app"):
             self.assertNotIn(kept, stop_call.split())
 
     def test_quiesce_stack_is_noop_on_error_feed_and_nonfatal_when_stop_fails(self):
@@ -2746,7 +2750,7 @@ class ControlTest(Workspace):
             E2E_STACK="error-feed",
             FOUND="true",
             PRODUCE="false",
-            FAKE_RUNNING_SERVICES="postgres\nredis\nclickhouse\ntemporal",
+            FAKE_RUNNING_SERVICES="postgres\nredis\ntrajectdb\ntemporal",
         )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         calls = (self.state / "calls").read_text().splitlines()

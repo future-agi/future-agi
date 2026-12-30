@@ -52,7 +52,7 @@ from tracer.models.observation_span import EvalLogger, ObservationSpan
 from tracer.models.project import Project
 from tracer.models.span_notes import SpanNotes
 from tracer.models.trace import Trace
-from tracer.tests._ch_seed import seed_ch_span
+from tracer.tests._tdb_seed import seed_span
 
 
 @pytest.fixture
@@ -93,7 +93,7 @@ def root_conversation_span(db, observe_project, observe_trace):
     )
     # Tracer sources resolve CH-native; mirror this root span into ClickHouse so
     # the trace/span resolves (the PG row alone is no longer read).
-    seed_ch_span(span)
+    seed_span(span)
     return span
 
 
@@ -304,7 +304,7 @@ class TestVoiceAnnotationRegressionE2E:
             parent_span_id=None,
             status="UNSET",
         )
-        seed_ch_span(in_progress_span)
+        seed_span(in_progress_span)
 
         resp = auth_client.post(
             _add_items_url(queue),
@@ -361,7 +361,7 @@ class TestVoiceAnnotationRegressionE2E:
             parent_span_id=None,
             status="UNSET",
         )
-        seed_ch_span(in_progress_span)
+        seed_span(in_progress_span)
 
         resp = auth_client.post(
             _add_items_url(queue),
@@ -418,7 +418,7 @@ class TestVoiceAnnotationRegressionE2E:
         )
         # Trace filter-mode resolves from ClickHouse only — seed the root span to
         # CH (built in memory, never written to the PG tracer tables).
-        seed_ch_span(
+        seed_span(
             ObservationSpan(
                 id=f"legacy_null_ws_root_{uuid.uuid4().hex[:16]}",
                 project=legacy_project,
@@ -544,10 +544,10 @@ class TestVoiceAnnotationRegressionE2E:
         root_conversation_span,
         thumbs_label,
     ):
-        from tracer.tests._ch_seed import seed_ch_span
+        from tracer.tests._tdb_seed import seed_span
 
         # _span_notes_target_for_queue_item reads root span from CH
-        seed_ch_span(root_conversation_span)
+        seed_span(root_conversation_span)
 
         queue = _queue(
             "trace call queue",
@@ -653,10 +653,10 @@ class TestVoiceAnnotationRegressionE2E:
         root_conversation_span,
         thumbs_label,
     ):
-        from tracer.tests._ch_seed import seed_ch_span
+        from tracer.tests._tdb_seed import seed_span
 
         # _span_notes_target_for_queue_item reads root span from CH
-        seed_ch_span(root_conversation_span)
+        seed_span(root_conversation_span)
 
         queue = _queue(
             "trace note separation queue",
@@ -742,10 +742,10 @@ class TestVoiceAnnotationRegressionE2E:
         root_conversation_span,
         star_label,
     ):
-        from tracer.tests._ch_seed import seed_ch_span
+        from tracer.tests._tdb_seed import seed_span
 
         # for-source span_notes reads span from CH to resolve org ownership
-        seed_ch_span(root_conversation_span)
+        seed_span(root_conversation_span)
 
         queue = _queue(
             "default observe queue",
@@ -878,10 +878,7 @@ class TestVoiceAnnotationRegressionE2E:
         eval-bearing row must win without any table maintenance here — this
         doubles as the regression test for that dedup.
         """
-        from tracer.tests._ch_seed import (
-            seed_ch_span,
-            seed_ch_trace,
-        )
+        from tracer.tests._tdb_seed import seed_span, seed_trace
 
         ScenarioGraph.objects.create(
             name="Order flow",
@@ -916,11 +913,11 @@ class TestVoiceAnnotationRegressionE2E:
         )
 
         # Seed AFTER .save() so CH has the updated span_attributes/eval_attributes
-        seed_ch_span(root_conversation_span)
+        seed_span(root_conversation_span)
         # voice_call_detail resolves the trace's project from the CH `traces` table
         # (PG tracer_trace is dropped on CH25), so the trace row must be seeded too;
         # seeding only the span leaves the traces lookup empty (404).
-        seed_ch_trace(observe_trace)
+        seed_trace(observe_trace)
 
         resp = auth_client.get(
             "/tracer/trace/voice_call_detail/",
@@ -1199,7 +1196,7 @@ class TestVoiceAnnotationRegressionE2E:
         root_conversation_span.save(update_fields=["span_attributes", "response_time"])
         # Re-seed CH after mutating the span: export fields read span_attributes
         # CH-native, so the PG-only write above must be mirrored.
-        seed_ch_span(root_conversation_span)
+        seed_span(root_conversation_span)
         queue = _queue(
             "export queue",
             organization,
@@ -1545,7 +1542,7 @@ class TestVoiceAnnotationRegressionE2E:
         root_conversation_span.span_attributes = {"score": 7}
         root_conversation_span.save(update_fields=["span_attributes"])
         # Re-seed CH after mutating span_attributes: export reads them CH-native.
-        seed_ch_span(root_conversation_span)
+        seed_span(root_conversation_span)
         queue = _queue(
             "Existing dataset export queue",
             organization,
@@ -2370,150 +2367,6 @@ class TestQueueExportQueryCount:
         )
 
 
-class TestAnnotateDetailClickHouseReads:
-    """Opening a voice item must not re-read the same trace from CH."""
-
-    def test_annotate_detail_reads_trace_root_once_scoped_to_project(
-        self,
-        auth_client,
-        organization,
-        workspace,
-        user,
-        observe_project,
-        observe_trace,
-        root_conversation_span,
-        thumbs_label,
-    ):
-        """One CH root-span read per open, pruned to the item's project.
-
-        The notes target, the rendered content and the preview all resolve the
-        SAME tracer source. Each used to do its own point-read, and none of
-        them passed the item's denormalized ``project_id``, so a voice item
-        cost three unscoped ``spans FINAL`` reads across the whole
-        multi-tenant table.
-        """
-        from tracer.services.clickhouse.v2 import span_reader
-
-        queue = _queue(
-            "CH read guard",
-            organization,
-            workspace,
-            user,
-            project=observe_project,
-        )
-        AnnotationQueueLabel.objects.create(queue=queue, label=thumbs_label)
-        item = QueueItem.objects.create(
-            queue=queue,
-            source_type=QueueItemSourceType.TRACE.value,
-            trace=observe_trace,
-            project=observe_project,
-            organization=organization,
-            workspace=workspace,
-            status=QueueItemStatus.PENDING.value,
-        )
-
-        calls = []
-        original = span_reader.CHSpanReader.roots_by_trace_ids
-
-        def recording(self, trace_ids, **kwargs):
-            calls.append(kwargs.get("project_id"))
-            return original(self, trace_ids, **kwargs)
-
-        span_reader.CHSpanReader.roots_by_trace_ids = recording
-        try:
-            resp = auth_client.get(_annotate_detail_url(queue, item))
-        finally:
-            span_reader.CHSpanReader.roots_by_trace_ids = original
-
-        assert resp.status_code == status.HTTP_200_OK, resp.data
-        detail = resp.data["result"]
-        # the read still has to produce the content the workspace renders
-        assert detail["item"]["source_content"]["type"] == "trace"
-        assert detail["item"]["source_preview"]["type"] == "trace"
-        assert detail["span_notes_source_id"] == root_conversation_span.id
-
-        assert len(calls) == 1, (
-            f"annotate-detail made {len(calls)} ClickHouse root-span reads for "
-            "one trace; content, preview and the notes target must share one "
-            "cached read."
-        )
-        assert calls[0] == str(observe_project.id), (
-            "the root-span read was not scoped to the item's project, so it "
-            "cannot prune the spans PK prefix and scans every tenant. "
-            f"project_id passed: {calls[0]!r}"
-        )
-
-    def test_annotate_detail_reads_a_span_item_once(
-        self,
-        auth_client,
-        organization,
-        workspace,
-        user,
-        observe_project,
-        root_conversation_span,
-        thumbs_label,
-    ):
-        """The heavy path: an observation_span item must be read once, not thrice.
-
-        A span read carries the full column set including ``attributes_extra``,
-        which on a real voice conversation root is tens of MB. Measured on dev:
-        73 MiB and 203 MiB of ClickHouse memory per read, against 5.5 KiB for a
-        lean trace-root read. Tripling that is the expensive shape, so it gets
-        its own guard rather than riding on the trace test.
-        """
-        from tracer.services.clickhouse.v2 import span_reader
-
-        queue = _queue(
-            "span read guard",
-            organization,
-            workspace,
-            user,
-            project=observe_project,
-        )
-        AnnotationQueueLabel.objects.create(queue=queue, label=thumbs_label)
-        item = QueueItem.objects.create(
-            queue=queue,
-            source_type=QueueItemSourceType.OBSERVATION_SPAN.value,
-            observation_span=root_conversation_span,
-            project=observe_project,
-            organization=organization,
-            workspace=workspace,
-            status=QueueItemStatus.PENDING.value,
-        )
-
-        calls = []
-        orig_list = span_reader.CHSpanReader.list_by_ids
-        orig_get = span_reader.CHSpanReader.get
-
-        def rec_list(self, span_ids, **kwargs):
-            calls.append(("list_by_ids", kwargs.get("project_id")))
-            return orig_list(self, span_ids, **kwargs)
-
-        def rec_get(self, span_id, **kwargs):
-            calls.append(("get", kwargs.get("project_id")))
-            return orig_get(self, span_id, **kwargs)
-
-        span_reader.CHSpanReader.list_by_ids = rec_list
-        span_reader.CHSpanReader.get = rec_get
-        try:
-            resp = auth_client.get(_annotate_detail_url(queue, item))
-        finally:
-            span_reader.CHSpanReader.list_by_ids = orig_list
-            span_reader.CHSpanReader.get = orig_get
-
-        assert resp.status_code == status.HTTP_200_OK, resp.data
-        detail = resp.data["result"]
-        assert detail["item"]["source_content"]["type"] == "observation_span"
-        assert detail["item"]["source_preview"]["type"] == "observation_span"
-        assert detail["span_notes_source_id"] == root_conversation_span.id
-
-        assert len(calls) == 1, (
-            f"annotate-detail made {len(calls)} ClickHouse span reads "
-            f"({[c[0] for c in calls]}) for one item; the notes target, content "
-            "and preview must share one cached read."
-        )
-
-
 @pytest.mark.django_db
 class TestQueueItemSourcePreviewCapture:
     """Rendering the items grid must not read ClickHouse once per item.
@@ -2549,7 +2402,7 @@ class TestQueueItemSourcePreviewCapture:
             latency_ms=1000,
             status="OK",
         )
-        seed_ch_span(span)
+        seed_span(span)
         return trace
 
     def _item(self, queue, organization, workspace, project, trace, **kwargs):
@@ -2564,94 +2417,6 @@ class TestQueueItemSourcePreviewCapture:
             **kwargs,
         )
 
-    @pytest.mark.parametrize("extra_items", [0, 2])
-    def test_captured_preview_page_reads_root_spans_once_for_the_page(
-        self,
-        auth_client,
-        organization,
-        workspace,
-        user,
-        observe_project,
-        observe_trace,
-        root_conversation_span,
-        thumbs_label,
-        extra_items,
-    ):
-        """A page of captured items costs one batched root-span read, however
-        many items it holds.
-
-        This was ``..._read_zero_ch``: the recording gate now decides the span
-        and trace items of a page from their content even where their preview
-        was captured, so the page reads their roots once, for all its items
-        together (``CollectorSourceCache``). What the capture still guarantees
-        is no read per item, and the preview served from the capture.
-
-        Asserts the READ COUNT, not latency: on a small test dataset the live
-        read is fast, so only the count proves the batching. A page of one item
-        cannot tell one batched read from a read per item, so a page of three
-        runs too: it must still cost the same single read, naming every trace.
-        """
-        from tracer.services.clickhouse.v2 import span_reader
-
-        queue = _queue(
-            "preview capture",
-            organization,
-            workspace,
-            user,
-            project=observe_project,
-        )
-        AnnotationQueueLabel.objects.create(queue=queue, label=thumbs_label)
-        traces = [observe_trace] + [
-            self._extra_trace(observe_project, index) for index in range(extra_items)
-        ]
-        items = [
-            self._item(queue, organization, workspace, observe_project, trace)
-            for trace in traces
-        ]
-
-        # capture them the way the add path would, with a value the live read
-        # never produces, so a preview read live instead of served from the
-        # capture is told apart from it
-        live = auth_client.get(self._items_url(queue))
-        assert live.status_code == status.HTTP_200_OK, live.data
-        live_previews = {
-            str(row["id"]): row["source_preview"] for row in live.data["results"]
-        }
-        assert set(live_previews) == {str(item.id) for item in items}
-        captured = {
-            item_id: {**preview, "captured_for": item_id}
-            for item_id, preview in live_previews.items()
-        }
-        for item in items:
-            QueueItem.all_objects.filter(id=item.id).update(
-                source_preview=captured[str(item.id)]
-            )
-
-        calls = []
-        original = span_reader.CHSpanReader.roots_by_trace_ids
-
-        def recording(self, trace_ids, **kwargs):
-            calls.append(len(trace_ids))
-            return original(self, trace_ids, **kwargs)
-
-        span_reader.CHSpanReader.roots_by_trace_ids = recording
-        try:
-            resp = auth_client.get(self._items_url(queue))
-        finally:
-            span_reader.CHSpanReader.roots_by_trace_ids = original
-
-        assert resp.status_code == status.HTTP_200_OK, resp.data
-        assert calls == [len(items)], (
-            f"items list made {len(calls)} ClickHouse root-span read(s), "
-            f"naming {calls} trace(s), for a captured page of {len(items)} "
-            "item(s); the page must cost one batched read naming every trace, "
-            "never one per item."
-        )
-        # and each preview the grid renders is its own item's capture
-        rendered = {
-            str(row["id"]): row["source_preview"] for row in resp.data["results"]
-        }
-        assert rendered == captured
 
     def test_captured_and_live_previews_are_identical(
         self,

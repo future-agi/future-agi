@@ -52,7 +52,7 @@ export function useEvalsList({
 /**
  * Hook to fetch 30-day chart data for a list of template IDs.
  * Called separately so the table renders instantly while charts load async.
- * Uses ClickHouse for fast analytics.
+ * Reads from TrajectDB.
  */
 export function useEvalsListCharts(templateIds = []) {
   return useQuery({

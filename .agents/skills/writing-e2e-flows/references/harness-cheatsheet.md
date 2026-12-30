@@ -8,7 +8,7 @@ flows; citations are `file:symbol`, so they survive edits to the files.
 - [Poll budgets](#poll-budgets)
 - [Pinned app facts](#pinned-app-facts)
 - [Mock LLM contract](#mock-llm-contract)
-- [ClickHouse and Postgres binding traps](#clickhouse-and-postgres-binding-traps)
+- [TrajectDB and Postgres traps](#trajectdb-and-postgres-traps)
 - [Running one flow](#running-one-flow)
 
 ## Primitives
@@ -90,7 +90,7 @@ the child defaults to `fi.span.kind='llm'`. Optional stable IDs and nanosecond
 timestamps support replay and grouping fixtures. See `lib/otlp.ts` for validation
 and `harness/otlp-shapes.spec.ts` for exercised cases.
 The collector auto-creates the Postgres `tracer_project` row under the key's scope.
-Returned `traceId` is the dashed UUID stored in ClickHouse; `spanIds` are 16-hex.
+Returned `traceId` is the dashed UUID stored in TrajectDB; `spanIds` are 16-hex.
 Use a fresh `await request.newContext()` (no `baseURL`) and dispose it in `finally`.
 Deeper trees, events and gRPC need a separately planned harness extension; do not
 assemble alternative seeding helpers inline in a flow.
@@ -98,7 +98,7 @@ assemble alternative seeding helpers inline in a flow.
 ### `StateProbe` — `e2e/lib/state-probe.ts:StateProbe`
 
 ```ts
-probe.ch<T>(query, params?)   // ClickHouse HTTP, server-side {name:Type} binding
+probe.tdb<T>(query, params?)  // TrajectDB SQL over HTTP, server-side {name:Type} binding
 probe.pg<T>(text, values?)    // node-postgres, $1 placeholders
 probe.apiList<T>(path, params?) // actor.api.get(...) unwrapped to body.result.table
 ```
@@ -127,14 +127,14 @@ have to keep yourself.
 ## Poll budgets
 
 `e2e/lib/state-probe.ts:POLL`. Pick by what you wait on, not by which flow you are writing. A flow
-that waits on a Temporal job and _then_ reads the row it produced out of ClickHouse spends both
+that waits on a Temporal job and _then_ reads the row it produced out of TrajectDB spends both
 budgets in sequence, and `test.setTimeout` must cover the sum plus navigation plus each `UI_READY`.
 
 | Budget         | Timeout | Covers                                                                                          |
 | -------------- | ------- | ----------------------------------------------------------------------------------------------- |
 | `SPAN_VISIBLE` | 15 s    | anything fi-collector writes: `spans`, curated `traces`                                         |
 | `EVAL_RESULT`  | 90 s    | a Temporal eval task reaching a terminal status                                                 |
-| `CDC_VISIBLE`  | 180 s   | any CDC-fed table — `tracer_eval_logger`, `model_hub_score`, datasets, prompts, simulate, usage |
+| `MIRROR_VISIBLE` | 60 s  | any `pg_<table>` — `pg_tracer_eval_logger`, `pg_model_hub_score`, datasets, prompts, simulate, usage |
 | `ASYNC_JOB`    | 60 s    | other Temporal workflow completion                                                              |
 
 Config defaults are 120 s per test and 10 s per expect (`e2e/playwright.config.ts`). The 10 s expect
@@ -220,22 +220,31 @@ instructions: `Reply with exactly this JSON: {"result": "Pass", "explanation": "
 The backend renders the prompt, substituting `{{output}}` with the mapped span attribute; the mock
 echoes it back; the verdict parser extracts `result` and `explanation`. Map `output` to an attribute
 that exists — `sendTrace` sets `fi.span.kind='llm'` on the **child** span only, so the child is the
-one evaluable span. Mint `verdict` per run: finding it in ClickHouse proves the whole
-prompt → gateway → mock → parse → Postgres → CDC → ClickHouse path ran.
+one evaluable span. Mint `verdict` per run: finding it in TrajectDB proves the whole
+prompt → gateway → mock → parse → Postgres → mirror → TrajectDB path ran.
 
-## ClickHouse and Postgres binding traps
+## TrajectDB and Postgres traps
 
-- Latest-state probes over replacing source/CDC tables use `FINAL`: `spans`,
-  `traces` and the mirrored fact tables can contain several versions of one row.
-  Observed catalog indexes use AggregatingMergeTree instead: group by the full
-  logical identity and read `min(first_seen)` / `max(last_seen)`, not `FINAL` or
-  physical row counts. Pin each table's actual engine before choosing the probe.
-- `spans.trace_id` is the dashed UUID **string** → bind `{t:String}`.
-- Curated `traces` has no `trace_id` column — it is keyed by `id` → bind `{t:UUID}`.
-- `spans.id` is the 16-hex span id.
-- `count()` comes back as a **string** in JSONEachRow → `Number(rows[0].n)`.
+- A read sees the latest version of a row, and a deleted span not at all. `FINAL` is accepted and
+  changes nothing. The observed indexes (`fi_observed_attribute_keys`, `fi_observed_attribute_values`)
+  can hold a key or value more than once: group by the full logical identity and read
+  `min(first_seen)` / `max(last_seen)`, never physical row counts.
+- **An unknown column reads as NULL, without an error.** A typing error makes an assertion compare
+  against `null`. Take names from `futureagi/tracer/services/trajectdb/schema`; only an unknown table
+  fails (code 60).
+- `spans.trace_id` is the dashed UUID **string** → bind `{t:String}`. `spans.id` is the 16-hex span id.
+- The curated rows are in `curated_traces` (keyed by `trace_id`), `curated_trace_sessions` and
+  `curated_end_users`.
+- A root span's `parent_span_id` is NULL → `ifNull(parent_span_id, '')`. NULL sorts first when
+  ascending.
+- Attributes: select `attributes` and split it with `spanAttributes()` or `typedAttribute()` from
+  `lib/state-probe`. `attrs_string['k']` answers for a key of any type, and a whole `attrs_*` map
+  selects as NULL. Lists and objects are JSON text in `attributes_extra`.
+- `count()` and every 64-bit integer come back as a **string** in JSONEachRow → `Number(rows[0].n)`.
+- Postgres tables are mirrored as `pg_<table>`: ids, timestamps, JSON and decimals are text
+  (`mirroredTime()` converts a timestamp), and soft-deleted rows stay → `NOT deleted`.
 - Postgres uses `$1` placeholders and `probe.pg(text, values)`.
-- The curated `traces` row is a separate best-effort insert after the span batch — poll it with its
+- The `curated_traces` row is a separate best-effort insert after the span batch — poll it with its
   own `expect.poll(..., POLL.SPAN_VISIBLE)`; do not assume it exists once the spans are visible.
 - Poll a **state**, not a count, where failure has a state: `.toBe('completed')` distinguishes a row
   that arrived and failed from one the mirror has not delivered.

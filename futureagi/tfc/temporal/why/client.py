@@ -6,7 +6,7 @@ from tfc.temporal.common.client import start_workflow_sync
 from tfc.temporal.why.types import QUEUE, WhyRunInput
 from tfc.temporal.why.workflows import WhyExplanationWorkflow
 
-# Each stage makes a few reads that ClickHouse caps at 20 seconds, so a run
+# Each stage makes a few reads, each capped at 20 seconds, so a run
 # takes minutes. Temporal closes one still going at this limit, which sits
 # above every stage's retries in a row (workflows.RUN_BUDGET) but does not
 # count time the activities wait on the queue; the lost-run sweep then fails

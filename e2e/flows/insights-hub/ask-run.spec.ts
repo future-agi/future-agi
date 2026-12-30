@@ -154,7 +154,7 @@ test('INSIGHTSHUB-E2E-019: ask a question in the hub, see the run say its answer
     }
     let rows: { project_id: string; traces: string }[] = [];
     await expect.poll(async () => {
-      rows = await probe.ch<{ project_id: string; traces: string }>(
+      rows = await probe.tdb<{ project_id: string; traces: string }>(
         `SELECT toString(project_id) AS project_id, toString(uniqExact(trace_id)) AS traces FROM spans FINAL
           WHERE trace_id IN (SELECT arrayJoin(JSONExtract({ids:String}, 'Array(String)'))) GROUP BY project_id`,
         { ids: JSON.stringify(traceIds) });

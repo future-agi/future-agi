@@ -6,8 +6,8 @@ from unittest.mock import MagicMock
 import pytest
 from django.conf import settings as django_settings
 
-from tracer.services.clickhouse import graph_action_deadline as action_deadline
-from tracer.services.clickhouse.read_budget import ReadDeadlineExceeded
+from tracer.services.read_deadlines import ReadDeadlineExceeded
+from tracer.services.read_deadlines import graph_action_deadline as action_deadline
 
 PROJECT_ID = "11111111-1111-4111-8111-111111111111"
 

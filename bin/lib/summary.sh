@@ -61,7 +61,7 @@ print_summary() { # frontend port, backend port
   if (( DISTRIBUTED == 1 )); then
     setup_line="Distributed setup: one container per service"
   else
-    setup_line="Standalone setup: one app container, next to Postgres and ClickHouse"
+    setup_line="Standalone setup: one app container, next to Postgres and TrajectDB"
   fi
 
   printf "\n"
@@ -153,11 +153,6 @@ print_summary() { # frontend port, backend port
     say "     LLM gateway  http://localhost:${gateway_port}  ${DIM}(this machine only; FI_GATEWAY_BIND=${gateway_bind})${RESET}"
   else
     say "     LLM gateway  http://localhost:${gateway_port}"
-  fi
-  if (( DISTRIBUTED == 1 )); then
-    profiles=",$(env_value COMPOSE_PROFILES ""),"
-    [[ "$profiles" == *,all,* || "$profiles" == *,full,* || "$profiles" == *,peerdb,* ]] && \
-      say "     PeerDB UI    http://localhost:$(env_value PEERDB_UI_PORT 3001)  ${DIM}(peerdb / peerdb)${RESET}"
   fi
 
   say ""

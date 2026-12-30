@@ -180,7 +180,6 @@ class TestAIEvalWriterGeneration:
                 "agentic_eval.core.llm.llm.litellm.completion", return_value=upstream
             ) as create,
             patch("agentic_eval.core.llm.llm.RETRY_DELAY", 0),
-            patch("agentic_eval.core.llm.llm.log_to_clickhouse"),
         ):
             response = auth_client.post(
                 "/model-hub/ai-eval-writer/",

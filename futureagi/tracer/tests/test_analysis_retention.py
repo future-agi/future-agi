@@ -731,36 +731,6 @@ def test_pg_trace_delete_retires_materialized_trace_and_session_copies(
     assert InstantEvalRow.objects.filter(task=task).count() == 1
 
 
-def test_ch_only_session_delete_retires_copies_without_a_pg_source(
-    observe_project, monkeypatch, cutoff
-):
-    from tracer.views import trace_session as view
-
-    session_id = str(uuid.uuid4())
-    _, run, row = report(observe_project, cutoff + timedelta(days=1))
-    row.unit_id = session_id
-    row.save(update_fields=["unit_id"])
-    fake = mock.Mock()
-    monkeypatch.setattr(
-        view,
-        "_resolve_ch_session_fields",
-        lambda *args: {
-            "project_id": str(observe_project.id),
-            "external_session_id": "customer-session",
-            "first_seen": timezone.now(),
-        },
-    )
-    monkeypatch.setattr(
-        "tracer.services.clickhouse.v2.curated_writer._get_client", lambda: fake
-    )
-    target = view.TraceSessionView()
-    target.kwargs = {"pk": session_id}
-    response = target._destroy_ch_only_session(SimpleNamespace())
-    assert response.status_code == 204
-    fake.insert.assert_called_once()
-    expired(run)
-
-
 @pytest.mark.django_db(transaction=True)
 def test_cloud_scheduler_uses_trace_entitlement_not_report_creation_time(
     observe_project, monkeypatch, settings, cutoff
@@ -837,7 +807,7 @@ def test_child_arrival_precedes_root_even_when_v2_reads_no_steps(
         root.created_at = cutoff + timedelta(days=1)
     for step in reader.steps:
         step["created_at"] = cutoff - timedelta(days=1)
-    monkeypatch.setattr("tracer.services.clickhouse.v2.get_reader", lambda: reader)
+    monkeypatch.setattr("tracer.services.trajectdb.span_reader.get_reader", lambda: reader)
     monkeypatch.setattr(units, "_user_labels", lambda ids: {})
     root = reader.roots[0]
     ids = {
@@ -964,55 +934,6 @@ def test_marker_lookup_skips_only_absent_legacy_tables(observe_project, monkeypa
     assert traces == set() and str(session_id) in sessions
 
 
-def test_ch_failed_delete_keeps_empty_marker_and_blocks_edit(
-    observe_project, monkeypatch, cutoff
-):
-    from django.http import Http404
-
-    from tracer.models.trace_session import TraceSessionOverlay
-    from tracer.views import trace_session as view
-
-    session_id = uuid.uuid4()
-    marker = TraceSessionOverlay._base_manager.create(
-        project_id=observe_project.id,
-        trace_session_id=session_id,
-        display_name="private rename",
-        bookmarked=True,
-    )
-    _, run, row = report(observe_project, cutoff + timedelta(days=1))
-    InsightUnit.objects.filter(pk=row.pk).update(unit_id=str(session_id))
-    real_resolver = view._resolve_ch_session_fields
-    monkeypatch.setattr(
-        view,
-        "_resolve_ch_session_fields",
-        lambda *args: {"project_id": str(observe_project.id)},
-    )
-    fake = mock.Mock()
-    fake.insert.side_effect = RuntimeError("synthetic CH outage")
-    monkeypatch.setattr(
-        "tracer.services.clickhouse.v2.curated_writer._get_client", lambda: fake
-    )
-    monkeypatch.setattr(
-        "tracer.services.clickhouse.v2.curated_writer._reset_client", lambda: None
-    )
-    target = view.TraceSessionView()
-    target.kwargs = {"pk": str(session_id)}
-    assert target._destroy_ch_only_session(SimpleNamespace()).status_code == 204
-    marker.refresh_from_db()
-    assert marker.deleted and marker.display_name is None and not marker.bookmarked
-    expired(run)
-    assert real_resolver(SimpleNamespace(), session_id) is None
-    with pytest.raises(Http404):
-        target._upsert_overlay(
-            session_id,
-            project_id=observe_project.id,
-            bookmarked=True,
-            display_name="late rename",
-        )
-    marker.refresh_from_db()
-    assert marker.deleted and marker.display_name is None and not marker.bookmarked
-
-
 def test_late_snapshot_put_is_deleted_after_retirement(
     observe_project, monkeypatch, settings, tmp_path, cutoff
 ):
@@ -1078,44 +999,6 @@ def test_queued_worker_stops_from_database_when_redis_is_down(
     assert pipeline.stop_requested(str(run.id)) is False
     retention.retire_insight_runs([run.id], organization_id=run.organization_id)
     assert pipeline.stop_requested(str(run.id)) is True
-
-
-@pytest.mark.parametrize("row_type", ["sessions", "traces", "spans"])
-@pytest.mark.parametrize("delete_alias", [True, False])
-def test_fresh_facets_refuse_deleted_owning_session_in_either_id_spelling(
-    observe_project, monkeypatch, row_type, delete_alias
-):
-    from tracer.models.trace_session import TraceSessionOverlay
-    from tracer.services import instant_eval_rows as rows
-
-    alias, canonical, trace_id, span_id = (str(uuid.uuid4()) for _ in range(4))
-    marker = alias if delete_alias else canonical
-    TraceSessionOverlay._base_manager.create(
-        project_id=observe_project.id, trace_session_id=marker, deleted=True
-    )
-    rid = {"sessions": alias, "traces": trace_id, "spans": span_id}[row_type]
-    real_resolve = rows._resolve
-
-    def resolve(kind, ids):
-        if kind == "sessions":
-            return {canonical: list(ids)}, {alias: canonical, canonical: canonical}
-        return real_resolve(kind, ids)
-
-    monkeypatch.setattr(rows, "_resolve", resolve)
-
-    def ch(sql, params):
-        assert "AS source_session_ids" in sql
-        return [
-            {
-                "rid": rid,
-                "tid": trace_id if row_type == "spans" else "",
-                "source_session_ids": [alias],
-                "traces": [trace_id],
-            }
-        ]
-
-    monkeypatch.setattr(rows, "_ch", ch)
-    assert rows.read_facets(str(observe_project.id), row_type, [rid]) == {}
 
 
 @pytest.mark.parametrize("row_type", ["traces", "spans"])
@@ -1200,7 +1083,7 @@ def _delete_from_postgres(kind, project, session_id, monkeypatch):
             lambda *args: {"project_id": str(project.id)},
         )
         monkeypatch.setattr(
-            "tracer.services.clickhouse.v2.curated_writer._get_client", mock.Mock()
+            "tracer.services.trajectdb.span_reader.curated_writer._get_client", mock.Mock()
         )
         target = view.TraceSessionView()
         target.kwargs = {"pk": session_id}
@@ -1212,64 +1095,6 @@ def _delete_from_postgres(kind, project, session_id, monkeypatch):
         _soft_delete_trace_tree([trace])
     else:
         view._soft_delete_trace_session_tree([session])
-
-
-@pytest.mark.parametrize("kind", ["trace", "session", "clickhouse-session"])
-def test_a_delete_in_a_remap_outage_retires_only_what_is_proven_and_retries_the_rest(
-    observe_project, monkeypatch, cutoff, django_capture_on_commit_callbacks, kind
-):
-    """ClickHouse can't say which ids the session was merged with: what is
-    stored under its own id goes with the delete, what is stored under another
-    waits for the queued retry, and nothing else in the project is touched. An
-    Ask run made since the delete read none of it, and is kept."""
-    from tracer.tasks.trace_delete_cascade import retire_merged_session_copies_task
-
-    task = retire_merged_session_copies_task
-    session_id, merged, unrelated = (str(uuid.uuid4()) for _ in range(3))
-
-    def copies(of, project=observe_project):
-        _, run, unit = report(project, cutoff + timedelta(days=1))
-        InsightUnit.objects.filter(pk=unit.pk).update(unit_id=of)
-        asked, _, row = instant(project, timezone.now(), unit="sessions", row_id=of)
-        EvalTask.objects.filter(pk=asked.pk).update(status=EvalTaskStatus.COMPLETED)
-        InstantEvalRow.objects.filter(pk=row.pk).update(source_session_ids=[of])
-        return [run, asked]
-
-    def left(rows):
-        return [not type(r)._base_manager.get(pk=r.pk).deleted for r in rows]
-
-    own, other_id, apart = copies(session_id), copies(merged), copies(unrelated)
-    elsewhere = Project.objects.create(
-        name="Unaffected project",
-        trace_type="observe",
-        organization=observe_project.organization,
-        workspace=observe_project.workspace,
-        model_type=observe_project.model_type,
-    )
-    apart += copies(session_id, elsewhere) + copies(merged, elsewhere)
-    queued = []
-    monkeypatch.setattr(task, "delay", lambda *args: queued.append(args))
-    monkeypatch.setattr(
-        retention,
-        "_session_aliases",
-        mock.Mock(side_effect=RuntimeError("synthetic remap outage")),
-    )
-    with django_capture_on_commit_callbacks(execute=True):
-        _delete_from_postgres(kind, observe_project, session_id, monkeypatch)
-    assert left(own) == [False, False]
-    assert all(left(other_id + apart))
-    ((project_id, asked_for, since_when, whole),) = queued
-    assert (project_id, asked_for) == (str(observe_project.id), [session_id])
-    # What was read trace by trace goes later too only with the whole session.
-    assert whole is (kind != "trace")
-
-    since = copies(merged)
-    monkeypatch.setattr(
-        retention, "_session_aliases", lambda ids: {session_id: merged, merged: merged}
-    )
-    task._original_func(project_id, asked_for, since_when, whole)
-    assert left(other_id) == [False, False]
-    assert all(left(apart + since))
 
 
 def test_a_retry_of_a_deleted_session_takes_what_was_read_of_its_traces(

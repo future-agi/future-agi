@@ -244,7 +244,7 @@ def assistant_chat_message(db, completed_text_call_execution, organization, work
 
 @pytest.fixture
 def session_reader(session_id: str) -> Iterator[MagicMock]:
-    with patch("tracer.services.clickhouse.v2.get_reader") as get_reader:
+    with patch("tracer.services.trajectdb.span_reader.get_reader") as get_reader:
         reader = get_reader.return_value.__enter__.return_value
         end = timezone.now()
         reader.aggregate_by_session_ids.return_value = {
@@ -579,7 +579,7 @@ class TestSessionComparisonChatSimAPI:
         )
 
         overlay.delete()
-        with patch("tracer.services.clickhouse.v2.get_reader") as get_reader:
+        with patch("tracer.services.trajectdb.span_reader.get_reader") as get_reader:
             response = auth_client.get(url)
 
         assert response.json()["status"] is False
@@ -632,7 +632,7 @@ class TestSessionComparisonChatSimAPI:
         )
 
         tracer_project.delete()
-        with patch("tracer.services.clickhouse.v2.get_reader") as get_reader:
+        with patch("tracer.services.trajectdb.span_reader.get_reader") as get_reader:
             response = auth_client.get(url)
 
         assert response.json()["status"] is False
@@ -747,7 +747,7 @@ class TestSessionComparisonChatSimAPI:
 
         call_id = completed_text_call_execution.pk
         url = f"/simulate/call-executions/{call_id}/session-comparison/"
-        with patch("tracer.services.clickhouse.v2.get_reader") as get_reader:
+        with patch("tracer.services.trajectdb.span_reader.get_reader") as get_reader:
             response = auth_client.get(url)
 
         assert response.json()["status"] is False
@@ -798,7 +798,7 @@ class TestSessionComparisonChatSimAPI:
 
         call_id = completed_text_call_execution.pk
         url = f"/simulate/call-executions/{call_id}/session-comparison/"
-        with patch("tracer.services.clickhouse.v2.get_reader") as get_reader:
+        with patch("tracer.services.trajectdb.span_reader.get_reader") as get_reader:
             response = auth_client.get(url)
 
         assert response.json()["status"] is False
@@ -937,7 +937,7 @@ def test_session_metrics_require_a_session_in_scope(
         session_id = str(uuid.uuid4())
 
     with (
-        patch("tracer.services.clickhouse.v2.get_reader") as reader,
+        patch("tracer.services.trajectdb.span_reader.get_reader") as reader,
         pytest.raises(ValueError, match="Session not found in organization scope"),
     ):
         resolve_session_project_id(
@@ -966,7 +966,7 @@ def _set_organization_role(user, organization, role, level):
 
 def _assert_out_of_scope(session_id, **scope):
     with (
-        patch("tracer.services.clickhouse.v2.get_reader") as reader,
+        patch("tracer.services.trajectdb.span_reader.get_reader") as reader,
         pytest.raises(ValueError, match=SCOPE_ERROR) as excinfo,
     ):
         resolve_session_project_id(session_id, **scope)
@@ -1076,7 +1076,7 @@ def test_comparison_without_workspace_reads_no_session_data_for_member(
 
     _set_organization_role(user, organization, OrganizationRoles.MEMBER, Level.MEMBER)
     with (
-        patch("tracer.services.clickhouse.v2.get_reader") as get_reader,
+        patch("tracer.services.trajectdb.span_reader.get_reader") as get_reader,
         patch(
             "simulate.views.session_comparison_chat_sim.fetch_comparison_transcripts"
         ) as transcripts,
@@ -1402,7 +1402,7 @@ def test_out_of_scope_session_returns_404_not_500(
     Trace.objects.create(project=other_project, session_id=uuid.UUID(session_id))
 
     url = f"/simulate/call-executions/{completed_text_call_execution.pk}/session-comparison/"
-    with patch("tracer.services.clickhouse.v2.get_reader") as get_reader:
+    with patch("tracer.services.trajectdb.span_reader.get_reader") as get_reader:
         response = auth_client.get(url)
 
     assert response.status_code == status.HTTP_404_NOT_FOUND
@@ -1425,7 +1425,7 @@ def test_legacy_account_without_membership_row_fails_closed_with_404(
     membership.delete()
     session_id = str(trace_session.id)
 
-    with patch("tracer.services.clickhouse.v2.get_reader") as get_reader:
+    with patch("tracer.services.trajectdb.span_reader.get_reader") as get_reader:
         response = _compare_without_workspace(
             completed_text_call_execution,
             session_id,
@@ -1516,7 +1516,7 @@ def test_transcripts_cover_every_id_of_a_remapped_session(tracer_project):
             output=f"{turn} reply",
         )
 
-    with patch("tracer.services.clickhouse.v2.get_reader") as get_reader:
+    with patch("tracer.services.trajectdb.span_reader.get_reader") as get_reader:
         reader = get_reader.return_value.__enter__.return_value
         reader.remap_groups.return_value = group
         for asked in (survivor_id, new_id, other_old_id):

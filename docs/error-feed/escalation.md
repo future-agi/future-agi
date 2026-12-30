@@ -31,7 +31,7 @@ were Escalating stay Escalating until a workspace is enabled. A missing source t
 transitions only when its finding was recorded inside the evaluation range (the
 current and baseline windows plus the processing allowance, about 25 hours): a
 finding is recorded after it occurs, so older rows can never change a count.
-Runtime retries recover those recent times with one batched ClickHouse read per
+Runtime retries recover those recent times with one batched TrajectDB read per
 issue per check. Unavailable timestamps are never replaced with migration time.
 Omega completion times available in PostgreSQL are recovered during migration.
 While a check keeps failing, the Feed APIs return `escalation_error`
@@ -145,10 +145,12 @@ failure's exit status. Never save `docker inspect` environment dumps.
   trap 'exit 129' HUP; trap 'exit 130' INT; trap 'exit 143' TERM
   bin/e2e up > "$proof/up.log" 2>&1
   bin/e2e verify-images "$proof/images.txt" "$tag" > "$proof/running-images.txt"
-  for job in postgres-schema-bootstrap clickhouse-native-bootstrap peerdb-init clickhouse-cdc-bootstrap error-feed-feature-bootstrap; do
+  for job in postgres-schema-bootstrap trajectdb-bootstrap metrics-schema-bootstrap error-feed-feature-bootstrap; do
     id=$(bin/e2e compose ps --all --quiet "$job")
     test "$(docker inspect --format '{{.State.Status}} {{.State.ExitCode}}' "$id")" = 'exited 0'
   done
+  mirror=$(bin/e2e compose ps --status running --quiet trajectdb-pg-mirror)
+  test "$(docker inspect --format '{{.State.Health.Status}}' "$mirror")" = healthy
   backend=$(bin/e2e compose ps --status running --quiet backend)
   test "$(docker inspect --format '{{.State.Health.Status}}' "$backend")" = healthy
   bin/e2e compose logs --no-color --no-log-prefix postgres-schema-bootstrap |

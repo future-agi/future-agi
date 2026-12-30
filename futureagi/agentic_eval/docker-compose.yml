@@ -1,17 +1,30 @@
-version: '3.7'
-
+# TrajectDB alone, for work on agentic_eval's vector stores outside the full
+# stack. The app's default TRAJECTDB_URL is this address.
 services:
-
-  clickhouse:
-    image: clickhouse/clickhouse-server:latest
+  trajectdb:
+    image: ghcr.io/future-agi/trajectdb:v1.14.2
+    command:
+      - serve
+      - --data
+      - /data
+      - --bind
+      - 0.0.0.0:4318
+      - --max-query-memory-mb
+      - "2048"
+      - --allow-insecure-bind
+    environment:
+      # Without keys the server refuses any other Host header.
+      TRAJECTDB_ALLOWED_HOSTS: "trajectdb,localhost,127.0.0.1"
     ports:
-      - "127.0.0.1:8123:8123"
-      - "127.0.0.1:9000:9000"
+      - "127.0.0.1:14318:4318"
     volumes:
-      - clickhouse_data:/var/lib/clickhouse
-      - ../../deploy/clickhouse/config.d/zz-access-control.xml:/etc/clickhouse-server/config.d/zz-access-control.xml:ro
+      - trajectdb_data:/data
+    healthcheck:
+      test: ["CMD", "trajectdb", "healthcheck", "--url", "http://127.0.0.1:4318/readyz"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
 
-
-volumes: 
-  clickhouse_data:
+volumes:
+  trajectdb_data:
     driver: local

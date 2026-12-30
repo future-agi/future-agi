@@ -15,7 +15,7 @@ from datetime import UTC, datetime
 from django.db.models import Q
 
 from tracer.models.project import Project
-from tracer.services.clickhouse.list_cursor import (
+from tracer.services.read_deadlines.list_cursor import (
     ListCursorError,
     cursor_scope_for_request,
     decode_list_cursor,

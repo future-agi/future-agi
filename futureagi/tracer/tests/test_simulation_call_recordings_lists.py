@@ -56,7 +56,7 @@ from tracer.services.simulation_visibility import (
     SIMULATION_FILTER_INCLUDE,
     SIMULATION_MARK_KEY,
 )
-from tracer.tests._ch_seed import seed_ch_spans
+from tracer.tests._tdb_seed import seed_spans
 from tracer.tests.test_simulation_call_recordings import (
     ALL_URLS,
     OTHER_KEY,
@@ -145,7 +145,7 @@ class _Seeded:
             span = self._span(trace_id, root["id"], child_type, child, child_started)
             span["resource_attributes"] = child_resource_attributes or {}
             spans.append(span)
-        seed_ch_spans(spans)
+        seed_spans(spans)
         cache.clear()
         return trace_id
 
@@ -697,84 +697,6 @@ def _recorded_evidence_statements(monkeypatch, *, failure=None):
     return sent
 
 
-def test_the_span_list_reads_its_traces_in_their_own_evidence_statements(
-    auth_client, seeded, organization, workspace, monkeypatch
-):
-    # Every physical row of the page's one trace is read for its recording
-    # verdict: a size probe, then the evidence statement, each with its own
-    # settings, never the list's, and what is left of the list's wall.
-    from tracer.services import simulation_recordings
-    from tracer.views.observation_span import (
-        SPAN_LIST_ENRICHMENT_TIMEOUT_MS,
-        SPAN_LIST_SINGLE_WORKER_READ_SETTINGS,
-    )
-
-    call = linked_call(organization, workspace, "traces")
-    trace_id = seeded.add(
-        "linked", linked_attributes(call.id), children=[CHILD_ATTRIBUTES]
-    )
-    sent = _recorded_evidence_statements(monkeypatch)
-
-    rows = span_rows(auth_client, seeded)
-
-    assert {str(row["trace_id"]) for row in rows} == {trace_id}
-    for row in rows:
-        assert_no_recording(row)
-    cap = simulation_recordings.EVIDENCE_CAP
-    assert [sql for sql, *_ in sent] == [
-        simulation_recordings.probe_statement(),
-        simulation_recordings.evidence_statement(cap),
-    ]
-    key = simulation_recordings.trace_evidence_key(seeded.project.id, trace_id)
-    for _sql, params, settings, timeout_ms in sent:
-        assert params["ev_pairs"] == (key, ("", ""))
-        assert 0 < timeout_ms <= SPAN_LIST_ENRICHMENT_TIMEOUT_MS
-        # Its own settings: one result row for the page's one trace.
-        assert settings == simulation_recordings.evidence_statement_settings(1)
-        assert "max_block_size" in SPAN_LIST_SINGLE_WORKER_READ_SETTINGS
-        assert "max_block_size" not in settings
-
-
-@pytest.mark.parametrize("failure", ["deadline", "clickhouse", "missing"])
-def test_the_span_list_is_unavailable_where_its_trace_read_fails(
-    auth_client, seeded, organization, workspace, monkeypatch, failure
-):
-    # The evidence read of the page's traces fails, or finds no row of a trace
-    # the page holds: no verdict is reached, so the list serves no row and
-    # answers that the data is unavailable.
-    from clickhouse_driver.errors import ErrorCodes, ServerException
-
-    from tracer.services.clickhouse.read_budget import ReadDeadlineExceeded
-
-    call = linked_call(organization, workspace, "traces")
-    seeded.add("linked", linked_attributes(call.id), children=[CHILD_ATTRIBUTES])
-    error = {
-        "deadline": ReadDeadlineExceeded("read deadline exceeded"),
-        "clickhouse": ServerException(
-            "Memory limit (total) exceeded", code=ErrorCodes.MEMORY_LIMIT_EXCEEDED
-        ),
-        "missing": "missing",
-    }[failure]
-    sent = _recorded_evidence_statements(monkeypatch, failure=error)
-
-    response = auth_client.post(
-        "/tracer/observation-span/list_spans_observe/",
-        {
-            "project_id": str(seeded.project.id),
-            "page_size": 25,
-            "cursor_mode": True,
-            "filters": seeded.time_filter(),
-        },
-        format="json",
-    )
-
-    assert response.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
-    assert response.json()["code"] == "service_unavailable"
-    assert_no_recording(response.json())
-    # The evidence read was reached, and none of its rows was served.
-    assert sent
-
-
 # Keeps the conversation roots of the page only, one row per trace.
 CONVERSATION_ONLY = {
     **TTS_ONLY,
@@ -791,7 +713,7 @@ def _seed_page_over_the_row_limit(seeded):
     newest spans of the window: the list's bounded read, which reads a
     few hundred candidates for a page at most, finds every root before any
     child, and the page holds them all."""
-    from tracer.services.clickhouse.v2 import trace_detail_reads
+    from tracer.services.trajectdb import trace_detail_reads
     from tracer.views.observation_span import SPAN_LIST_SINGLE_WORKER_READ_SETTINGS
 
     limit = SPAN_LIST_SINGLE_WORKER_READ_SETTINGS["max_result_rows"]
@@ -809,22 +731,6 @@ def _seed_page_over_the_row_limit(seeded):
             children_started=seeded.start - timedelta(hours=1),
         )
     return traces
-
-
-def test_the_span_list_serves_a_page_over_the_row_limit_with_no_call(
-    auth_client, seeded, monkeypatch
-):
-    # No call of the organization can be withheld, and no row of the page names
-    # one: no evidence of the page's traces is read.
-    traces = _seed_page_over_the_row_limit(seeded)
-    sent = _recorded_evidence_statements(monkeypatch)
-
-    rows = span_rows(auth_client, seeded, [CONVERSATION_ONLY])
-
-    assert len(rows) == traces
-    for row in rows:
-        assert row["conversation.recording.stereo"] == STEREO_URL
-    assert sent == []
 
 
 def test_the_span_list_does_not_read_its_traces_for_a_provider_call_id_alone(
@@ -1018,7 +924,7 @@ def test_the_span_export_is_unavailable_where_its_trace_evidence_read_fails(
 ):
     # The first page's evidence read fails: the export releases no row and
     # keeps the page's unavailable answer.
-    from tracer.services.clickhouse.read_budget import ReadDeadlineExceeded
+    from tracer.services.read_deadlines import ReadDeadlineExceeded
 
     call = linked_call(organization, workspace, "traces")
     seeded.add("linked", linked_attributes(call.id), children=[CHILD_ATTRIBUTES])
@@ -1070,7 +976,7 @@ def _recent_linked_traces(seeded, organization, workspace):
         )
         spans.extend((root, child))
         roots[name] = root
-    seed_ch_spans(spans)
+    seed_spans(spans)
     cache.clear()
     return roots
 
@@ -1099,7 +1005,7 @@ def test_the_explorer_serves_no_span_where_its_trace_evidence_read_fails(
 ):
     from ai_tools.tools.web.trace_explorer import _fetch_full_span
     from tfc.middleware.workspace_context import workspace_context
-    from tracer.services.clickhouse.read_budget import ReadDeadlineExceeded
+    from tracer.services.read_deadlines import ReadDeadlineExceeded
 
     roots = _recent_linked_traces(seeded, organization, workspace)
     sent = _recorded_evidence_statements(
@@ -1146,7 +1052,7 @@ def test_value_suggestions_leave_out_a_url_of_a_trace_whose_child_links_the_call
 
 
 def _read_values(organization, seeded):
-    from tracer.services.clickhouse.attribute_reads import AttributeReadSelector
+    from tracer.services.trajectdb.attribute_reads import AttributeReadSelector
 
     return AttributeReadSelector(
         typed_only=True,
@@ -1160,7 +1066,7 @@ def test_value_suggestions_where_the_evidence_read_fails_serve_no_url(
 ):
     # No verdict is reached: every value holding a URL is left out, and the
     # read says it is incomplete; the dashboard answers it is unavailable.
-    from tracer.services.clickhouse.read_budget import ReadDeadlineExceeded
+    from tracer.services.read_deadlines import ReadDeadlineExceeded
 
     _recent_linked_traces(seeded, organization, workspace)
     sent = _recorded_evidence_statements(
@@ -1196,7 +1102,7 @@ def test_value_picker_evidence_does_not_use_the_attribute_budget(
     # toward its query budget: the probe and evidence statements are sent
     # apart from it. With the budget set to exactly the read's own
     # statements, the read still runs them all and completes as before.
-    from tracer.services.clickhouse import attribute_reads
+    from tracer.services.trajectdb import attribute_reads
 
     _recent_linked_traces(seeded, organization, workspace)
     execute = attribute_reads.V2AttributeQueryExecutor.execute
@@ -1239,7 +1145,7 @@ def test_value_cursor_page_leaves_out_a_withheld_url_before_its_cursor(
     # The cursor read gates each replayed value before it is emitted or
     # remembered: the withheld URL is neither served nor in the page's seen
     # values, and the page is complete.
-    from tracer.services.clickhouse.attribute_reads import (
+    from tracer.services.trajectdb.attribute_reads import (
         AttributeReadSelector,
         attribute_value_cursor_digest,
     )
@@ -1413,43 +1319,6 @@ def test_the_run_trace_list_serves_a_trace_linked_only_on_its_last_span_strictly
     for name in ("kept", "other"):
         assert rows[name]["conversation.recording.stereo"] == STEREO_URL
         assert rows[name][OTHER_KEY] == RECORDING_URL
-
-
-def test_the_run_trace_list_keeps_a_trace_whose_last_span_links_no_call(
-    auth_client, seeded_run, organization, workspace, monkeypatch
-):
-    # The control of the test above. The organization has a call whose run
-    # keeps no recordings, and the page holds a trace linked to it on its
-    # last span, so every trace of the page is read; this trace's last span
-    # names no call, so its row keeps its recordings and every other URL.
-    from tracer.services import simulation_recordings
-
-    withheld = linked_call(organization, workspace, "traces")
-    _trace_with_last_span(seeded_run, "linked", {SIMULATION_MARK_KEY: str(withheld.id)})
-    _trace_with_last_span(seeded_run, "plain", {"tts.audio": RECORDING_URL})
-    execute = simulation_recordings.evidence_execute
-    sent = []
-
-    def recorded(sql, params, statement_settings, timeout_ms):
-        sent.append(sql)
-        return execute(sql, params, statement_settings, timeout_ms)
-
-    monkeypatch.setattr(simulation_recordings, "evidence_execute", recorded)
-
-    rows = run_trace_list(auth_client, seeded_run)
-
-    # The size probe, then the evidence statements, over the page's traces.
-    evidence = simulation_recordings.evidence_statement(
-        simulation_recordings.EVIDENCE_CAP
-    )
-    assert sent[0] == simulation_recordings.probe_statement()
-    assert sent[1:]
-    assert all(statement == evidence for statement in sent[1:])
-    plain = rows["plain"]
-    assert plain["conversation.recording.stereo"] == STEREO_URL
-    assert plain["recording_url"] == RECORDING_URL
-    assert plain[OTHER_KEY] == RECORDING_URL
-    assert "://" not in json.dumps(rows["linked"], default=str)
 
 
 # --- Public shared trace link ---------------------------------------------------

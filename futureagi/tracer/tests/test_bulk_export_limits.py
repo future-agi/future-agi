@@ -27,7 +27,7 @@ from tracer.services.bulk_export import (
     read_observe_page,
     run_export,
 )
-from tracer.services.clickhouse.list_cursor import encode_list_cursor
+from tracer.services.read_deadlines.list_cursor import encode_list_cursor
 from tracer.services.export_schedule import (
     RETRY_DELAY,
     SPLIT_FACTOR,

@@ -1,0 +1,84 @@
+[
+  {
+    "name": "an ordinary span names nothing",
+    "attributes": {"gen_ai.request.model": "gpt", "metadata": "{\"tier\": \"gold\"}", "eval_attributes": "{}", "fi": {"other": 1}},
+    "resource": {"service.name": "bot"},
+    "want": null
+  },
+  {
+    "name": "empty values name nothing",
+    "attributes": {"call_execution_id": "", "raw_log": "{\"id\": null, \"call_id\": \"\"}", "fi.simulation.origin": "", "fi.simulation.run_id": "", "fi": {"simulation": {"origin": false}, "simulator": {"call_execution_id": ""}}},
+    "want": null
+  },
+  {
+    "name": "every flat spelling, each id once in one form",
+    "attributes": {
+      "fi.simulator.call_execution_id": "AAAAAAAA-0000-4000-8000-000000000001",
+      "fi.simulator.callExecutionId": " aaaaaaaa000040008000000000000001 ",
+      "call_execution_id": "aaaaaaaa-0000-4000-8000-000000000002",
+      "callExecutionId": "not-a-uuid"
+    },
+    "want": {"call_links": ["aaaaaaaa-0000-4000-8000-000000000001", "aaaaaaaa-0000-4000-8000-000000000002", "not-a-uuid"]}
+  },
+  {
+    "name": "nested link, mark and runs",
+    "attributes": {"fi": {"simulator": {"callExecutionId": "c-1"}, "simulation": {"origin": "simulate", "run_id": "r-1", "run_test_id": "t-1"}}},
+    "want": {"call_links": ["c-1"], "simulation_origin": 1, "run_ids": ["r-1"], "run_test_ids": ["t-1"]}
+  },
+  {
+    "name": "flat mark and runs, number and boolean values",
+    "attributes": {"fi.simulation.origin": true, "fi.simulation.run_id": 42, "fi.simulation.run_test_id": "t-2"},
+    "want": {"simulation_origin": 1, "run_ids": ["42"], "run_test_ids": ["t-2"]}
+  },
+  {
+    "name": "a run without the mark is still recorded",
+    "attributes": {"fi.simulation.run_id": "r-3"},
+    "want": {"run_ids": ["r-3"]}
+  },
+  {
+    "name": "raw log as an object: the first provider key wins, its link counts",
+    "attributes": {"raw_log": {"sid": "sid-1", "call_id": "retell-1", "call_execution_id": "c-2", "transcript": ["hello"]}},
+    "want": {"call_links": ["c-2"], "provider_call_id": "retell-1"}
+  },
+  {
+    "name": "raw log as text, and as quoted text",
+    "attributes": {"raw_log": "\"{\\\"conversation_id\\\": \\\"eleven-1\\\"}\""},
+    "want": {"provider_call_id": "eleven-1"}
+  },
+  {
+    "name": "raw log with constants that are not JSON",
+    "attributes": {"raw_log": "{\"cost\": NaN, \"low\": -Infinity, \"note\": \"NaN \\\" Infinity\", \"id\": \"vapi-1\"}"},
+    "want": {"provider_call_id": "vapi-1"}
+  },
+  {
+    "name": "raw log that is no object",
+    "attributes": {"raw_log": "{\"id\": \"vapi-2\"} trailing"},
+    "want": null
+  },
+  {
+    "name": "a numeric provider id keeps its digits",
+    "attributes": {"raw_log": "{\"id\": 12345678901234567890}"},
+    "want": {"provider_call_id": "12345678901234567890"}
+  },
+  {
+    "name": "eval attributes",
+    "attributes": {"eval_attributes": "{\"fi\": {\"simulator\": {\"call_execution_id\": \"c-3\"}}}"},
+    "want": {"call_links": ["c-3"]}
+  },
+  {
+    "name": "metadata text: a link, a mark, and an escaped key",
+    "attributes": {"metadata": "{\"\\u0063all_execution_id\": \"c-4\", \"fi.simulation.origin\": \"simulate\", \"fi.simulation.run_id\": \"r-4\"}"},
+    "want": {"call_links": ["c-4"], "simulation_origin": 1, "run_ids": ["r-4"]}
+  },
+  {
+    "name": "metadata that holds a raw log",
+    "attributes": {"metadata": "{\"raw_log\": {\"id\": \"vapi-3\"}}"},
+    "want": {"provider_call_id": "vapi-3"}
+  },
+  {
+    "name": "resource attributes",
+    "attributes": {"input.value": "hi"},
+    "resource": {"fi.simulation.origin": "simulate", "fi.simulation.run_test_id": "t-5", "fi.simulator.call_execution_id": "c-5"},
+    "want": {"call_links": ["c-5"], "simulation_origin": 1, "run_test_ids": ["t-5"]}
+  }
+]

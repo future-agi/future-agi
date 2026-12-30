@@ -40,22 +40,23 @@ the way the design doc implies. Grouped, but each row stands alone: **symptom �
 11. **An eval assertion times out with no failure message worth reading** → the flow polled a row
     _count_ → poll a terminal state (`.toBe('completed')`) so "arrived and failed" is distinguishable
     from "not arrived yet".
-12. **A CDC-fed read never returns** → the wrong budget → `POLL.CDC_VISIBLE` (180 s) covers every
-    PeerDB-mirrored table; `POLL.SPAN_VISIBLE` (15 s) only covers what fi-collector writes directly.
+12. **A mirrored row never arrives** → the wrong table or budget → read `pg_<table>`, not the Postgres
+    name, with `POLL.MIRROR_VISIBLE` (60 s); `POLL.SPAN_VISIBLE` (15 s) only covers what fi-collector
+    writes directly. If it still never comes, look at `bin/e2e logs trajectdb-pg-mirror`.
 
-## ClickHouse and Postgres
+## TrajectDB and Postgres
 
-13. **A replacing source/CDC read returns a stale row** → no `FINAL` → add it.
-    A lifecycle update can leave several physical versions. This does not apply
-    to observed catalog AggregatingMergeTree indexes: group their logical identity
-    and aggregate `min(first_seen)` / `max(last_seen)` instead of using `FINAL`.
+13. **An assertion gets `null` for a value you know is there** → the column does not exist → TrajectDB
+    answers an unknown column with NULL, not with an error. Check the name against
+    `futureagi/tracer/services/trajectdb/schema`.
 14. **A `spans` lookup by trace matches nothing** → `spans.trace_id` bound as a UUID → bind
     `{t:String}`; it is the dashed UUID as a string.
-15. **A curated-trace lookup fails on an unknown column** → `traces` has no `trace_id` column → it is
-    keyed by `id`, bound `{t:UUID}`.
-16. **A count comparison is always false** → ClickHouse `count()` arrives as a string in JSONEachRow
+15. **A number attribute compares as text, or a whole `attrs_*` map is `null`** → `attrs_string['k']`
+    answers for a key of any type, and selecting a map gives NULL → select `attributes` and use
+    `spanAttributes()` or `typedAttribute()` from `lib/state-probe`.
+16. **A count comparison is always false** → TrajectDB `count()` arrives as a string in JSONEachRow
     → `Number(rows[0].n)`.
-17. **The curated `traces` row is missing right after the spans appear** → the collector writes it as
+17. **The `curated_traces` row is missing right after the spans appear** → the collector writes it as
     a separate best-effort insert after the span batch → give it its own
     `expect.poll(..., POLL.SPAN_VISIBLE)`.
 18. **`probe.apiList` returns `undefined` or throws on a valid endpoint** → it hard-codes the
@@ -64,7 +65,7 @@ the way the design doc implies. Grouped, but each row stands alone: **symptom �
 19. **`yarn typecheck` rejects a `probe.pg<Row>(...)` call whose `Row` is an `interface`** → `pg`'s
     type parameter is constrained to `pg.QueryResultRow`, and an `interface` has no implicit index
     signature, so it does not satisfy the constraint → declare the row shape as a **type alias**
-    (`type Row = { id: string }`), not an `interface`. `probe.ch<T>` has no such constraint, so the
+    (`type Row = { id: string }`), not an `interface`. `probe.tdb<T>` has no such constraint, so the
     same shape works there either way.
 
 ## Isolation and assertions
@@ -100,12 +101,10 @@ the way the design doc implies. Grouped, but each row stands alone: **symptom �
     collector or gateway your PR does not touch still runs as the released image — so an `e2e/`-only
     PR exercises your frontend against a released backend. The `docker-compose.distributed.dev.yml` overlay is
     not a substitute — it hardcodes `FAST_STARTUP`, which skips migrations.
-27. **Annotation-score or simulate assertions never see a row** → inspect the active mirror
-    schema and actual CDC state before assuming arrival. `harness/native-cdc.spec.ts` exercises
-    score and simulation-definition create/update/soft-delete on the managed stack. Its mirrors
-    represent absent deletion timestamps as epoch zero, unlike PG NULL. Compare deletion state,
-    not nullable representation. Fresh-bootstrap drift and unfiltered eval graphs remain separate
-    qualification gates; an allow-listed startup warning is not evidence that replication works.
+27. **Annotation-score or simulate assertions never see a row** → check that the mirror carries the
+    table (the `--tables` list of `trajectdb-pg-mirror`) and is healthy (`bin/e2e ps`) before assuming
+    arrival. `harness/native-cdc.spec.ts` exercises score and simulation-definition
+    create/update/soft-delete on the managed stack, and the mirror's slot and publication.
 28. **A harness self-test fails and takes your PR with it** → `harness/**` runs in every
     `bin/e2e test` and in CI alongside the flows → run `bin/e2e test harness/` first after a boot to
     separate "the stack is wrong" from "my flow is wrong".

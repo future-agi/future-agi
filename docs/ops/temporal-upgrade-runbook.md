@@ -12,7 +12,7 @@ approving an upgrade:
 | Component | Pin | Source of truth |
 | --- | --- | --- |
 | Python Temporal SDK | `temporalio==1.36.1` (`>=1.35.0` in `pyproject.toml`) | `futureagi/requirements.txt`, `futureagi/uv.lock` (`temporalio[opentelemetry]>=1.35.0` in `futureagi/pyproject.toml`) |
-| Docker Compose Temporal server | `temporalio/auto-setup` >= `1.29.7` (single digest-pinned `x.y.z@sha256:...` release shared by app and PeerDB compose files) | Enforced by `deploy/tests/test_temporal_compose_images.py` |
+| Docker Compose Temporal server | `temporalio/auto-setup` >= `1.29.7` (one digest-pinned `x.y.z@sha256:...` release) | Enforced by `deploy/tests/test_temporal_compose_images.py` |
 | Helm bundled Temporal server (evaluation only) | `temporalio/temporal:1.9.1` | `deploy/helm/futureagi/README.md` |
 | External Temporal server (production Kubernetes) | Self-hosted `1.2x` over plain gRPC | `deploy/helm/futureagi/README.md` |
 
@@ -60,7 +60,7 @@ Before rolling worker images onto a new `temporalio` pin or workflow revision:
    queue.
 3. Take a coordinated backup of Temporal persistence (its backing database for
    external Temporal, or the PVC/volume snapshot for bundled Temporal) alongside
-   PostgreSQL, ClickHouse, object storage, and encryption keys.
+   PostgreSQL, TrajectDB, object storage, and encryption keys.
 
 ## 3. Upgrade Temporal server and workers
 

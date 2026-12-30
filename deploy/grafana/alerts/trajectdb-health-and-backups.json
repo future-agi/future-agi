@@ -1,0 +1,708 @@
+{
+  "_comment": "Grafana alert rules for TrajectDB capacity, storage faults, the PostgreSQL mirror (trajectdb pg-mirror) and scheduled backups. Prometheus must scrape /metrics on TrajectDB's health port (8081) and on the mirror's port 8082. Apply each rule with POST /api/v1/provisioning/alert-rules (folderUID and Prometheus datasourceUid filled in at apply time). Routed by alert_group=trajectdb-health to #critical (see notification_policy_route).",
+  "rules": [
+    {
+      "uid": "trajectdb-memory-saturation",
+      "title": "TrajectDB memory usage above 85% of container limit",
+      "ruleGroup": "trajectdb-health",
+      "folderUID": "__FOLDER_UID__",
+      "condition": "C",
+      "noDataState": "OK",
+      "execErrState": "Error",
+      "for": "5m",
+      "labels": {
+        "alert_group": "trajectdb-health",
+        "severity": "critical",
+        "kind": "memory_saturation"
+      },
+      "annotations": {
+        "summary": "TrajectDB pod {{ $labels.pod }} memory at {{ $values.B.Value | printf \"%.1f\" }}% of limit",
+        "description": "TrajectDB working-set memory exceeded 85% of its Kubernetes memory limit for 5m. Sustained pressure above 85-90% risks an OOMKill. Check heavy analytical queries and compaction, compare --max-query-memory-mb and --block-cache-mb with the limit, and raise the memory limit or add a shard."
+      },
+      "data": [
+        {
+          "refId": "A",
+          "datasourceUid": "__PROMETHEUS_DATASOURCE_UID__",
+          "relativeTimeRange": {
+            "from": 600,
+            "to": 0
+          },
+          "model": {
+            "refId": "A",
+            "editorMode": "code",
+            "expr": "100 * (sum by (namespace, pod) (container_memory_working_set_bytes{container=\"trajectdb\"}) / sum by (namespace, pod) (kube_pod_container_resource_limits{container=\"trajectdb\",resource=\"memory\"}))",
+            "instant": true,
+            "range": false
+          }
+        },
+        {
+          "refId": "B",
+          "datasourceUid": "__expr__",
+          "model": {
+            "refId": "B",
+            "type": "reduce",
+            "expression": "A",
+            "reducer": "last"
+          }
+        },
+        {
+          "refId": "C",
+          "datasourceUid": "__expr__",
+          "model": {
+            "refId": "C",
+            "type": "threshold",
+            "expression": "B",
+            "conditions": [
+              {
+                "evaluator": {
+                  "type": "gt",
+                  "params": [85]
+                }
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "uid": "trajectdb-cpu-throttling",
+      "title": "TrajectDB CPU usage above 90% of container limit",
+      "ruleGroup": "trajectdb-health",
+      "folderUID": "__FOLDER_UID__",
+      "condition": "C",
+      "noDataState": "OK",
+      "execErrState": "Error",
+      "for": "10m",
+      "labels": {
+        "alert_group": "trajectdb-health",
+        "severity": "warning",
+        "kind": "cpu_saturation"
+      },
+      "annotations": {
+        "summary": "TrajectDB pod {{ $labels.pod }} CPU at {{ $values.B.Value | printf \"%.1f\" }}% of limit",
+        "description": "TrajectDB CPU utilization exceeded 90% of its Kubernetes CPU limit for 10m. Check ingest volume, compaction and query latency; add CPU headroom or scale out shards."
+      },
+      "data": [
+        {
+          "refId": "A",
+          "datasourceUid": "__PROMETHEUS_DATASOURCE_UID__",
+          "relativeTimeRange": {
+            "from": 900,
+            "to": 0
+          },
+          "model": {
+            "refId": "A",
+            "editorMode": "code",
+            "expr": "100 * (sum by (namespace, pod) (rate(container_cpu_usage_seconds_total{container=\"trajectdb\"}[5m])) / sum by (namespace, pod) (kube_pod_container_resource_limits{container=\"trajectdb\",resource=\"cpu\"}))",
+            "instant": true,
+            "range": false
+          }
+        },
+        {
+          "refId": "B",
+          "datasourceUid": "__expr__",
+          "model": {
+            "refId": "B",
+            "type": "reduce",
+            "expression": "A",
+            "reducer": "last"
+          }
+        },
+        {
+          "refId": "C",
+          "datasourceUid": "__expr__",
+          "model": {
+            "refId": "C",
+            "type": "threshold",
+            "expression": "B",
+            "conditions": [
+              {
+                "evaluator": {
+                  "type": "gt",
+                  "params": [90]
+                }
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "uid": "trajectdb-disk-saturation",
+      "title": "TrajectDB volume usage above 80%",
+      "ruleGroup": "trajectdb-health",
+      "folderUID": "__FOLDER_UID__",
+      "condition": "C",
+      "noDataState": "OK",
+      "execErrState": "Error",
+      "for": "10m",
+      "labels": {
+        "alert_group": "trajectdb-health",
+        "severity": "critical",
+        "kind": "disk_saturation"
+      },
+      "annotations": {
+        "summary": "TrajectDB PVC {{ $labels.persistentvolumeclaim }} is {{ $values.B.Value | printf \"%.1f\" }}% full",
+        "description": "TrajectDB persistent volume usage exceeded 80%. Compaction writes new segments before it drops the old ones, so expand the PVC before it runs out of room and the node refuses writes."
+      },
+      "data": [
+        {
+          "refId": "A",
+          "datasourceUid": "__PROMETHEUS_DATASOURCE_UID__",
+          "relativeTimeRange": {
+            "from": 900,
+            "to": 0
+          },
+          "model": {
+            "refId": "A",
+            "editorMode": "code",
+            "expr": "100 * (1 - (kubelet_volume_stats_available_bytes{persistentvolumeclaim=~\".*trajectdb.*\"} / kubelet_volume_stats_capacity_bytes{persistentvolumeclaim=~\".*trajectdb.*\"}))",
+            "instant": true,
+            "range": false
+          }
+        },
+        {
+          "refId": "B",
+          "datasourceUid": "__expr__",
+          "model": {
+            "refId": "B",
+            "type": "reduce",
+            "expression": "A",
+            "reducer": "last"
+          }
+        },
+        {
+          "refId": "C",
+          "datasourceUid": "__expr__",
+          "model": {
+            "refId": "C",
+            "type": "threshold",
+            "expression": "B",
+            "conditions": [
+              {
+                "evaluator": {
+                  "type": "gt",
+                  "params": [80]
+                }
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "uid": "trajectdb-not-ready",
+      "title": "TrajectDB not ready",
+      "ruleGroup": "trajectdb-health",
+      "folderUID": "__FOLDER_UID__",
+      "condition": "C",
+      "noDataState": "Alerting",
+      "execErrState": "Error",
+      "for": "5m",
+      "labels": {
+        "alert_group": "trajectdb-health",
+        "severity": "critical",
+        "kind": "not_ready"
+      },
+      "annotations": {
+        "summary": "TrajectDB {{ $labels.pod }} is not ready",
+        "description": "A TrajectDB node answered /readyz with an error for 5m, or no node reports at all. Traces cannot be stored or read. The collector keeps refused spans in its dead-letter file. Check the pod's logs, its volume and its last restart."
+      },
+      "data": [
+        {
+          "refId": "A",
+          "datasourceUid": "__PROMETHEUS_DATASOURCE_UID__",
+          "relativeTimeRange": {
+            "from": 600,
+            "to": 0
+          },
+          "model": {
+            "refId": "A",
+            "editorMode": "code",
+            "expr": "min by (namespace, pod) (trajectdb_component_ready{role!=\"pg_mirror\"})",
+            "instant": true,
+            "range": false
+          }
+        },
+        {
+          "refId": "B",
+          "datasourceUid": "__expr__",
+          "model": {
+            "refId": "B",
+            "type": "reduce",
+            "expression": "A",
+            "reducer": "last"
+          }
+        },
+        {
+          "refId": "C",
+          "datasourceUid": "__expr__",
+          "model": {
+            "refId": "C",
+            "type": "threshold",
+            "expression": "B",
+            "conditions": [
+              {
+                "evaluator": {
+                  "type": "lt",
+                  "params": [1]
+                }
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "uid": "trajectdb-storage-fault",
+      "title": "TrajectDB storage fault",
+      "ruleGroup": "trajectdb-health",
+      "folderUID": "__FOLDER_UID__",
+      "condition": "C",
+      "noDataState": "OK",
+      "execErrState": "Error",
+      "for": "0s",
+      "labels": {
+        "alert_group": "trajectdb-health",
+        "severity": "critical",
+        "kind": "storage_fault"
+      },
+      "annotations": {
+        "summary": "TrajectDB {{ $labels.pod }} reported a storage fault",
+        "description": "A write to the log or a segment failed in the last 10m, the node refuses writes after such a failure, or a scrub found a damaged object. Check disk space and the node's logs. A node that refuses writes needs a restart, which replays its log. For a damaged object, restore from a verified backup."
+      },
+      "data": [
+        {
+          "refId": "A",
+          "datasourceUid": "__PROMETHEUS_DATASOURCE_UID__",
+          "relativeTimeRange": {
+            "from": 900,
+            "to": 0
+          },
+          "model": {
+            "refId": "A",
+            "editorMode": "code",
+            "expr": "sum by (namespace, pod) (increase(trajectdb_wal_errors_total[10m])) + sum by (namespace, pod) (increase(trajectdb_flush_errors_total[10m])) + sum by (namespace, pod) (trajectdb_ingest_latched) + sum by (namespace, pod) (trajectdb_scrub_corrupted_objects)",
+            "instant": true,
+            "range": false
+          }
+        },
+        {
+          "refId": "B",
+          "datasourceUid": "__expr__",
+          "model": {
+            "refId": "B",
+            "type": "reduce",
+            "expression": "A",
+            "reducer": "last"
+          }
+        },
+        {
+          "refId": "C",
+          "datasourceUid": "__expr__",
+          "model": {
+            "refId": "C",
+            "type": "threshold",
+            "expression": "B",
+            "conditions": [
+              {
+                "evaluator": {
+                  "type": "gt",
+                  "params": [0]
+                }
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "uid": "trajectdb-pg-mirror-not-ready",
+      "title": "PostgreSQL mirror not ready",
+      "ruleGroup": "trajectdb-health",
+      "folderUID": "__FOLDER_UID__",
+      "condition": "C",
+      "noDataState": "Alerting",
+      "execErrState": "Error",
+      "for": "10m",
+      "labels": {
+        "alert_group": "trajectdb-health",
+        "severity": "critical",
+        "kind": "mirror_not_ready"
+      },
+      "annotations": {
+        "summary": "trajectdb pg-mirror (slot {{ $labels.slot }}) is not streaming",
+        "description": "The mirror has not been ready for 10m, or reports nothing at all. Eval results, annotation scores and dataset and simulation dashboards stop updating, and its replication slot keeps every new WAL segment on the PostgreSQL disk. Read last_error on the mirror's :8082/status and its logs. Its lag gauges stand still while it is stopped, so do not take a low lag as a sign of health."
+      },
+      "data": [
+        {
+          "refId": "A",
+          "datasourceUid": "__PROMETHEUS_DATASOURCE_UID__",
+          "relativeTimeRange": {
+            "from": 900,
+            "to": 0
+          },
+          "model": {
+            "refId": "A",
+            "editorMode": "code",
+            "expr": "min by (namespace, slot) (trajectdb_pg_mirror_ready)",
+            "instant": true,
+            "range": false
+          }
+        },
+        {
+          "refId": "B",
+          "datasourceUid": "__expr__",
+          "model": {
+            "refId": "B",
+            "type": "reduce",
+            "expression": "A",
+            "reducer": "last"
+          }
+        },
+        {
+          "refId": "C",
+          "datasourceUid": "__expr__",
+          "model": {
+            "refId": "C",
+            "type": "threshold",
+            "expression": "B",
+            "conditions": [
+              {
+                "evaluator": {
+                  "type": "lt",
+                  "params": [1]
+                }
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "uid": "trajectdb-pg-mirror-wal-lag",
+      "title": "PostgreSQL mirror more than 1 GiB of WAL behind",
+      "ruleGroup": "trajectdb-health",
+      "folderUID": "__FOLDER_UID__",
+      "condition": "C",
+      "noDataState": "OK",
+      "execErrState": "Error",
+      "for": "10m",
+      "labels": {
+        "alert_group": "trajectdb-health",
+        "severity": "critical",
+        "kind": "mirror_wal_lag"
+      },
+      "annotations": {
+        "summary": "trajectdb pg-mirror (slot {{ $labels.slot }}) is {{ $values.B.Value | printf \"%.0f\" }} MiB of WAL behind",
+        "description": "PostgreSQL keeps the WAL the mirror has not confirmed, so a mirror that stays behind fills the PostgreSQL disk. Look for a long transaction or a bulk update on PostgreSQL and for slow inserts on TrajectDB. Never drop the slot to free space without planning a new first copy."
+      },
+      "data": [
+        {
+          "refId": "A",
+          "datasourceUid": "__PROMETHEUS_DATASOURCE_UID__",
+          "relativeTimeRange": {
+            "from": 900,
+            "to": 0
+          },
+          "model": {
+            "refId": "A",
+            "editorMode": "code",
+            "expr": "max by (namespace, slot) (trajectdb_pg_mirror_wal_lag_bytes) / 1048576",
+            "instant": true,
+            "range": false
+          }
+        },
+        {
+          "refId": "B",
+          "datasourceUid": "__expr__",
+          "model": {
+            "refId": "B",
+            "type": "reduce",
+            "expression": "A",
+            "reducer": "last"
+          }
+        },
+        {
+          "refId": "C",
+          "datasourceUid": "__expr__",
+          "model": {
+            "refId": "C",
+            "type": "threshold",
+            "expression": "B",
+            "conditions": [
+              {
+                "evaluator": {
+                  "type": "gt",
+                  "params": [1024]
+                }
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "uid": "trajectdb-pg-mirror-delay",
+      "title": "PostgreSQL mirror more than 60 seconds late",
+      "ruleGroup": "trajectdb-health",
+      "folderUID": "__FOLDER_UID__",
+      "condition": "C",
+      "noDataState": "OK",
+      "execErrState": "Error",
+      "for": "10m",
+      "labels": {
+        "alert_group": "trajectdb-health",
+        "severity": "warning",
+        "kind": "mirror_delay"
+      },
+      "annotations": {
+        "summary": "trajectdb pg-mirror (slot {{ $labels.slot }}) applies changes {{ $values.B.Value | printf \"%.0f\" }}s late",
+        "description": "Changes reached TrajectDB more than 60 seconds after PostgreSQL committed them, for 10m. New eval results and scores show late. The value moves only when a change is applied, so a mirror that stopped is caught by the not-ready rule, not by this one."
+      },
+      "data": [
+        {
+          "refId": "A",
+          "datasourceUid": "__PROMETHEUS_DATASOURCE_UID__",
+          "relativeTimeRange": {
+            "from": 900,
+            "to": 0
+          },
+          "model": {
+            "refId": "A",
+            "editorMode": "code",
+            "expr": "max by (namespace, slot) (trajectdb_pg_mirror_replication_lag_ms) / 1000",
+            "instant": true,
+            "range": false
+          }
+        },
+        {
+          "refId": "B",
+          "datasourceUid": "__expr__",
+          "model": {
+            "refId": "B",
+            "type": "reduce",
+            "expression": "A",
+            "reducer": "last"
+          }
+        },
+        {
+          "refId": "C",
+          "datasourceUid": "__expr__",
+          "model": {
+            "refId": "C",
+            "type": "threshold",
+            "expression": "B",
+            "conditions": [
+              {
+                "evaluator": {
+                  "type": "gt",
+                  "params": [60]
+                }
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "uid": "trajectdb-pg-mirror-dead-letters",
+      "title": "PostgreSQL mirror set rows aside",
+      "ruleGroup": "trajectdb-health",
+      "folderUID": "__FOLDER_UID__",
+      "condition": "C",
+      "noDataState": "OK",
+      "execErrState": "Error",
+      "for": "0s",
+      "labels": {
+        "alert_group": "trajectdb-health",
+        "severity": "critical",
+        "kind": "mirror_dead_letters"
+      },
+      "annotations": {
+        "summary": "trajectdb pg-mirror (slot {{ $labels.slot }}) put {{ $values.B.Value | printf \"%.0f\" }} rows in its dead-letter table",
+        "description": "The mirror runs with --error-policy dead-letter and could not apply these rows, so TrajectDB is missing them. Read the dead-letter table for the reason, fix it, then repair with trajectdb pg-mirror --verify-parity-deep --heal-drift."
+      },
+      "data": [
+        {
+          "refId": "A",
+          "datasourceUid": "__PROMETHEUS_DATASOURCE_UID__",
+          "relativeTimeRange": {
+            "from": 1800,
+            "to": 0
+          },
+          "model": {
+            "refId": "A",
+            "editorMode": "code",
+            "expr": "sum by (namespace, slot) (increase(trajectdb_pg_mirror_dlq_rows_total[15m]))",
+            "instant": true,
+            "range": false
+          }
+        },
+        {
+          "refId": "B",
+          "datasourceUid": "__expr__",
+          "model": {
+            "refId": "B",
+            "type": "reduce",
+            "expression": "A",
+            "reducer": "last"
+          }
+        },
+        {
+          "refId": "C",
+          "datasourceUid": "__expr__",
+          "model": {
+            "refId": "C",
+            "type": "threshold",
+            "expression": "B",
+            "conditions": [
+              {
+                "evaluator": {
+                  "type": "gt",
+                  "params": [0]
+                }
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "uid": "trajectdb-backup-failed",
+      "title": "TrajectDB scheduled backup job failed",
+      "ruleGroup": "trajectdb-health",
+      "folderUID": "__FOLDER_UID__",
+      "condition": "C",
+      "noDataState": "OK",
+      "execErrState": "Error",
+      "for": "1m",
+      "labels": {
+        "alert_group": "trajectdb-health",
+        "severity": "critical",
+        "kind": "backup_failed"
+      },
+      "annotations": {
+        "summary": "TrajectDB backup job {{ $labels.job_name }} failed in namespace {{ $labels.namespace }}",
+        "description": "A Kubernetes Job matching *trajectdb*backup* recorded a failure. Inspect the job's pod logs, object-storage permissions and quota, and TrajectDB disk headroom, then run it again and check the result with trajectdb verify-backup before the next maintenance window."
+      },
+      "data": [
+        {
+          "refId": "A",
+          "datasourceUid": "__PROMETHEUS_DATASOURCE_UID__",
+          "relativeTimeRange": {
+            "from": 3600,
+            "to": 0
+          },
+          "model": {
+            "refId": "A",
+            "editorMode": "code",
+            "expr": "sum by (namespace, job_name) (kube_job_status_failed{job_name=~\".*trajectdb.*backup.*\"})",
+            "instant": true,
+            "range": false
+          }
+        },
+        {
+          "refId": "B",
+          "datasourceUid": "__expr__",
+          "model": {
+            "refId": "B",
+            "type": "reduce",
+            "expression": "A",
+            "reducer": "last"
+          }
+        },
+        {
+          "refId": "C",
+          "datasourceUid": "__expr__",
+          "model": {
+            "refId": "C",
+            "type": "threshold",
+            "expression": "B",
+            "conditions": [
+              {
+                "evaluator": {
+                  "type": "gt",
+                  "params": [0]
+                }
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "uid": "trajectdb-backup-stale",
+      "title": "TrajectDB backup older than 26 hours",
+      "ruleGroup": "trajectdb-health",
+      "folderUID": "__FOLDER_UID__",
+      "condition": "C",
+      "noDataState": "Alerting",
+      "execErrState": "Error",
+      "for": "15m",
+      "labels": {
+        "alert_group": "trajectdb-health",
+        "severity": "critical",
+        "kind": "backup_stale"
+      },
+      "annotations": {
+        "summary": "TrajectDB backup CronJob {{ $labels.cronjob }} has not succeeded in {{ $values.B.Value | printf \"%.1f\" }}h",
+        "description": "The TrajectDB backup CronJob has not recorded a successful completion within 26 hours (or emitted no schedule metric). Verify the CronJob is not suspended, check recent Job pods, and confirm a fresh backup exists in remote object storage."
+      },
+      "data": [
+        {
+          "refId": "A",
+          "datasourceUid": "__PROMETHEUS_DATASOURCE_UID__",
+          "relativeTimeRange": {
+            "from": 900,
+            "to": 0
+          },
+          "model": {
+            "refId": "A",
+            "editorMode": "code",
+            "expr": "(time() - max by (namespace, cronjob) (kube_cronjob_status_last_successful_time{cronjob=~\".*trajectdb.*backup.*\"})) / 3600",
+            "instant": true,
+            "range": false
+          }
+        },
+        {
+          "refId": "B",
+          "datasourceUid": "__expr__",
+          "model": {
+            "refId": "B",
+            "type": "reduce",
+            "expression": "A",
+            "reducer": "last"
+          }
+        },
+        {
+          "refId": "C",
+          "datasourceUid": "__expr__",
+          "model": {
+            "refId": "C",
+            "type": "threshold",
+            "expression": "B",
+            "conditions": [
+              {
+                "evaluator": {
+                  "type": "gt",
+                  "params": [26]
+                }
+              }
+            ]
+          }
+        }
+      ]
+    }
+  ],
+  "rule_group_interval_seconds": 60,
+  "notification_policy_route": {
+    "_comment": "Child route added under the root of GET/PUT /api/v1/provisioning/policies. receiver is the existing #critical / pager contact point's name, filled in at apply time.",
+    "receiver": "__CRITICAL_CONTACT_POINT__",
+    "object_matchers": [["alert_group", "=", "trajectdb-health"]],
+    "group_by": ["alertname", "namespace", "pod", "slot", "cronjob"],
+    "group_wait": "30s",
+    "group_interval": "5m",
+    "repeat_interval": "4h"
+  }
+}

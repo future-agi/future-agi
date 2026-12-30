@@ -21,6 +21,7 @@ from __future__ import annotations
 import json
 import uuid
 from dataclasses import replace
+from itertools import product
 
 import pytest
 from django.db import connection
@@ -61,9 +62,7 @@ from simulate.models import CallExecution, RunTest
 from simulate.utils.recording_visibility import recording_url_key
 from tracer.models.observation_span import EvalLogger
 from tracer.models.trace import Trace
-from tracer.services.clickhouse.read_budget import ReadDeadlineExceeded
-from tracer.services.clickhouse.v2.query_builders import trace_detail
-from tracer.services.clickhouse.v2.span_reader import CHSpan
+from tracer.services.read_deadlines import ReadDeadlineExceeded
 from tracer.services.simulation_recordings import (
     PageRecordingGate,
     RecordingLookupUnavailable,
@@ -73,6 +72,8 @@ from tracer.services.simulation_visibility import (
     RESOURCE_MARK_KEY,
     SIMULATION_RUN_ID_KEY,
 )
+from tracer.services.trajectdb import trace_detail_reads
+from tracer.services.trajectdb.span_reader import TrajectDbSpan as CHSpan
 from tracer.tests.test_recording_responses_tracer import DOCS_URL, _with_docs
 from tracer.tests.test_recording_trace_detail_parity import (
     RUN_TEST_ID_KEY,
@@ -133,7 +134,7 @@ def seed(auth_client, organization, workspace, monkeypatch):
         held = resources if evidence_resources == "same" else evidence_resources
         sent: list = []
         monkeypatch.setattr(
-            "tracer.services.clickhouse.v2.get_reader", lambda: _ReaderCM(span)
+            "tracer.services.trajectdb.span_reader.get_reader", lambda *_: _ReaderCM(span)
         )
         monkeypatch.setattr(
             "tracer.services.simulation_recordings.evidence_execute",
@@ -663,7 +664,7 @@ def _seed_page(auth_client, organization, workspace, monkeypatch, name, size, ca
     ]
     sent: list = []
     monkeypatch.setattr(
-        "tracer.services.clickhouse.v2.get_reader", lambda: _PageReaderCM(spans)
+        "tracer.services.trajectdb.span_reader.get_reader", lambda *_: _PageReaderCM(spans)
     )
     monkeypatch.setattr(
         "tracer.services.simulation_recordings.evidence_execute",
@@ -820,7 +821,7 @@ def test_a_trace_marked_only_in_its_root_resources_is_withheld_with_no_call(
         "trace", _with_docs(linked_attributes(None)), resources=resources
     )
     monkeypatch.setattr(
-        "tracer.services.clickhouse.v2.get_reader", lambda: _LeanRootReaderCM(span)
+        "tracer.services.trajectdb.span_reader.get_reader", lambda *_: _LeanRootReaderCM(span)
     )
 
     _assert_withheld(_served(surface, auth_client, queue, item))
@@ -846,7 +847,7 @@ def test_an_export_trace_set_aside_by_the_page_budget_is_read_on_its_own(
     for row in rows:
         assert RECORDING_URL in _text(row["source"])
     named = [
-        {pair for pair in params["ev_pairs"] if pair != ("", "")}
+        set(product(params["ev_key_projects"], params["ev_key_traces"]))
         for _sql, params, _settings, _timeout in sent
     ]
     set_aside = min(set().union(*named))
@@ -1007,13 +1008,13 @@ def test_the_urls_a_withheld_item_is_cut_of_are_those_its_span_detail_cuts(
         metadata={"recording_url": TRACE_ROW_URL},
     )
     cut_of: list = []
-    quoted = trace_detail._without_quoted_recordings
+    quoted = trace_detail_reads.without_quoted_recordings
 
     def spy(value, urls):
         cut_of.append(urls)
         return quoted(value, urls)
 
-    monkeypatch.setattr(trace_detail, "_without_quoted_recordings", spy)
+    monkeypatch.setattr(trace_detail_reads, "without_quoted_recordings", spy)
     gate = SourceRecordingGate()
 
     content = helpers.resolve_source_content(item, recording_gate=gate)

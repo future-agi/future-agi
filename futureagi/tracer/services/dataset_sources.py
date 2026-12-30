@@ -1,7 +1,7 @@
 """Bounded source previews for Observe-to-dataset imports."""
 
 from collections import Counter
-from datetime import UTC, timedelta
+from datetime import timedelta
 from typing import TYPE_CHECKING, cast
 
 from django.db.models import Q
@@ -10,13 +10,16 @@ from rest_framework import serializers
 
 from tracer.models.observation_span import EvalLogger
 from tracer.serializers.filters import BoundedFilterListField
-from tracer.services.clickhouse.query_builders.base import BaseQueryBuilder
-from tracer.services.clickhouse.v2 import get_reader
-from tracer.services.clickhouse.v2.span_reader import _FINAL_SKIP_INDEX_SETTINGS
 from tracer.services.eval_quality import pg_scored_q
 from tracer.services.eval_tiles import _verdict_value
 from tracer.services.filter_principal_context import (
     bind_request_my_annotations_principal,
+)
+from tracer.services.trajectdb.query_builders.base import BaseQueryBuilder
+from tracer.services.trajectdb.query_builders.dashboard_view_helpers import (
+    NIL_UUID,
+    SourceSpanSelection,
+    read_rows,
 )
 
 if TYPE_CHECKING:
@@ -26,10 +29,6 @@ MAX_SOURCES = 200
 # Completed eval results read, newest first, to find a capped preview's
 # failures; past this many the failure count is left unknown.
 MAX_FAILURE_SCAN = 5000
-# Up to MAX_FAILURE_SCAN trace ids and as many session ids reach the failure
-# reads' query text, about 40 bytes each: past ClickHouse's default 256 KiB
-# max_query_size, so those two reads raise it.
-_FAILURE_READ_SETTINGS = {"max_query_size": 2_097_152}
 # How far back a preview without pinned ids or Observe filters reads.
 SOURCE_WINDOWS = {
     "24h": timedelta(hours=24),
@@ -40,7 +39,7 @@ SOURCE_WINDOWS = {
 DEFAULT_SOURCE_WINDOW = "7d"
 _SOURCE_ID_COLUMNS = {
     "trace_ids": "trace_id",
-    "span_ids": "id",
+    "span_ids": "span_id",
     "session_ids": "trace_session_id",
 }
 
@@ -222,115 +221,67 @@ def preview_sources(project, options, *, request=None):
             "tuple[datetime, datetime]",
             BaseQueryBuilder.parse_time_range(options["filters"], strict=True),
         )
-        since, now = since.replace(tzinfo=UTC), now.replace(tzinfo=UTC)
     elif not any(key in options for key in _SOURCE_ID_COLUMNS):
         # Only discovery gets an implicit window. Pinned rows are bounded by
         # their IDs and may come from an older Observe window.
         now = timezone.now()
         since = now - SOURCE_WINDOWS[options.get("window") or DEFAULT_SOURCE_WINDOW]
-    # Pinned IDs may span full retention, so prune by the ID bloom indexes,
-    # which ClickHouse disables under FINAL by default. That setting must not
-    # meet an ``is_deleted`` predicate (its minmax index could prune a row's
-    # newest version); the ReplacingMergeTree(_version, is_deleted) engine
-    # already drops deleted rows under FINAL.
-    pinned = any(key in options for key in _SOURCE_ID_COLUMNS)
-    where = ["project_id = %(project)s", "org_id = %(org)s"]
-    if not pinned:
-        where.append("is_deleted = 0")
-    params: dict[str, str | datetime | tuple[str, ...]] = {
-        "project": str(project.id),
-        "org": str(project.organization_id),
+    pinned = {
+        column: options[key]
+        for key, column in _SOURCE_ID_COLUMNS.items()
+        if key in options
     }
-    if since is not None:
-        where.append("start_time >= %(since)s")
-        where.append("start_time < %(now)s" if scoped else "start_time <= %(now)s")
-        params.update(since=since, now=now)
-    if kind != "spans":
-        where.append("parent_span_id = ''")
-    if kind == "sessions":
-        where.append("trace_session_id IS NOT NULL")
-    column: str | int | None
-    for key, column in _SOURCE_ID_COLUMNS.items():
-        if key in options:
-            if not options[key]:
-                return {"items": [], "limited": False, "limit": MAX_SOURCES}
-            where.append(f"{column} IN %({key})s")
-            params[key] = tuple(str(value) for value in options[key])
+    if any(not ids for ids in pinned.values()):
+        return {"items": [], "limited": False, "limit": MAX_SOURCES}
+    selected = SourceSpanSelection(
+        str(project.id),
+        str(project.organization_id),
+        kind,
+        since=since,
+        until=now if since is not None else None,
+        until_included=not scoped,
+        ids=pinned,
+    )
+
     # Read identifiers and labels only. The worker reads payloads after confirmation.
-    with get_reader() as reader:
-        rows = reader._client.query(
-            "SELECT id, trace_id, trace_session_id, name, start_time FROM spans FINAL WHERE "
-            + " AND ".join(where)
-            + " ORDER BY start_time DESC, id LIMIT 201",
-            parameters=params,
-            **({"settings": _FINAL_SKIP_INDEX_SETTINGS} if pinned else {}),
-        ).result_rows
-        matching = None
-        failing = None
-        if (
-            len(rows) > MAX_SOURCES
-            and not selection_limited
-            and not pinned
-            and options["failures_only"]
-            and kind != "spans"
-        ):
-            # The newest 200 rows may hold none of the failures. Read the
-            # window's failing ids first, then list and count only rows that
-            # carry one, on the same predicates.
-            failing = _failing_sources(project, since)
-        if failing is not None:
-            failed_traces, failed_sessions = failing
-            clauses, failure_params = [], {}
-            if failed_traces:
-                failure_params["failed_traces"] = tuple(sorted(failed_traces))
-                if kind == "sessions":
-                    # A session that holds a failing trace is a failing session:
-                    # list all of its root traces, as the per-row filter below
-                    # does, not only the failing trace's own root.
-                    clauses.append(
-                        "trace_session_id IN (SELECT trace_session_id FROM spans "
-                        "FINAL WHERE project_id = %(project)s AND org_id = %(org)s "
-                        "AND is_deleted = 0 AND trace_session_id IS NOT NULL "
-                        "AND trace_id IN %(failed_traces)s)"
-                    )
-                else:
-                    clauses.append("trace_id IN %(failed_traces)s")
-            # A session-level failure marks every trace of its session, as the
-            # per-row filter below does, for traces previews too.
-            if failed_sessions:
-                clauses.append("trace_session_id IN %(failed_sessions)s")
-                failure_params["failed_sessions"] = tuple(sorted(failed_sessions))
-            if not clauses:
-                rows = []
-            else:
-                where = [*where, "(" + " OR ".join(clauses) + ")"]
-                params = {**params, **failure_params}
-                rows = reader._client.query(
-                    "SELECT id, trace_id, trace_session_id, name, start_time "
-                    "FROM spans FINAL WHERE "
-                    + " AND ".join(where)
-                    + " ORDER BY start_time DESC, id LIMIT 201",
-                    parameters=params,
-                    settings=_FAILURE_READ_SETTINGS,
-                ).result_rows
-        if (
-            len(rows) > MAX_SOURCES
-            and not selection_limited
-            and (not options["failures_only"] or failing is not None)
-        ):
-            # The full count on the same predicates. A failures-only count
-            # exists only when the failing ids were read first, above.
-            unit = {
-                "traces": "uniqExact(trace_id)",
-                "sessions": "uniqExact(trace_session_id)",
-                "spans": "count()",
-            }[kind]
-            counted = reader._client.query(
-                f"SELECT {unit} FROM spans FINAL WHERE " + " AND ".join(where),
-                parameters=params,
-                **({"settings": _FAILURE_READ_SETTINGS} if failing is not None else {}),
-            ).result_rows
-            matching = int(counted[0][0]) if counted else 0
+    def newest():
+        return [
+            (
+                row["span_id"],
+                row["trace_id"],
+                row["session_id"] if row["session_id"] != NIL_UUID else None,
+                row["name"],
+                row["timestamp"],
+            )
+            for row in read_rows(*selected.rows_query(MAX_SOURCES + 1))
+        ]
+
+    rows = newest()
+    matching = None
+    failing = None
+    if (
+        len(rows) > MAX_SOURCES
+        and not selection_limited
+        and not pinned
+        and options["failures_only"]
+        and kind != "spans"
+    ):
+        # The newest 200 rows may hold none of the failures. Read the
+        # window's failing ids first, then list and count only rows that
+        # carry one, on the same predicates.
+        failing = _failing_sources(project, since)
+    if failing is not None:
+        # A session-level failure marks every trace of its session, as the
+        # per-row filter below does, for traces previews too.
+        rows = newest() if selected.only_failing(*failing) else []
+    if (
+        len(rows) > MAX_SOURCES
+        and not selection_limited
+        and (not options["failures_only"] or failing is not None)
+    ):
+        # The full count on the same predicates. A failures-only count
+        # exists only when the failing ids were read first, above.
+        matching = int(read_rows(*selected.count_query())[0]["matching"])
     if scoped and kind == "spans":
         # The resolver returns bare span IDs. Another span in this window can
         # carry the same ID (for example under a different trace) without
@@ -409,12 +360,12 @@ def preview_sources(project, options, *, request=None):
 def validate_import_mapping(mapping, *, new_columns=True, session_fields=False):
     """Validate the complete mapping before creating destination state."""
     from model_hub.models.choices import DataTypeChoices
-    from tracer.services.clickhouse.v2.span_reader import _EXPORT_FIELD_COLUMNS
+    from tracer.services.trajectdb.span_reader import EXPORT_FIELD_COLUMNS
 
     supported_fields = (
         {"turns", "session_id", "user_id", "metrics"}
         if session_fields
-        else set(_EXPORT_FIELD_COLUMNS)
+        else set(EXPORT_FIELD_COLUMNS)
         | {
             "child_spans",
             "eval_metrics",

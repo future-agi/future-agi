@@ -68,7 +68,6 @@ BACKEND_READS = (
 # What every backend test loads or runs on: a change here reaches every test.
 # ci_impact.py reads this tuple too.
 GLOBAL_INPUTS = (
-    "deploy/clickhouse/**",
     "futureagi/conftest.py",
     "futureagi/pytest.ini",
     "futureagi/tfc/settings/**",
@@ -156,13 +155,8 @@ UPDATE_CI_PATHS = (
     ".github/workflows/build-image-multiarch.yml",
     ".github/workflows/helm-release.yml",
     "agentcc-gateway/config.example.yaml",
-    "deploy/clickhouse/users.d/**",
-    "deploy/standalone/clickhouse/**",
-    "futureagi/.ci/clickhouse-storage-policy.xml",
-    "futureagi/config/peerdb/temporal-dynamicconfig.yaml",
-    "futureagi/scripts/property_catalog_oss/**",
-    "futureagi/tracer/services/clickhouse/v2/observed_catalog/**",
     ".gitattributes",
+    "docs/MIGRATION_TRAJECTDB.md",
 )
 # What a pull request selects Update CI's ordinary jobs on: what those jobs
 # read. The push list without its whole-language and whole-product globs, plus
@@ -224,7 +218,6 @@ UPDATE_CI_PR_PATHS = tuple(
     "futureagi/tracer/models/trace_error_analysis.py",
     "futureagi/tracer/models/trace_investigation.py",
     "futureagi/tracer/models/trace_session.py",
-    "tests/slots/test_*.py",
 )
 
 
@@ -261,8 +254,8 @@ futureagi/tracer/models/project.py futureagi/tracer/models/observation_span.py
 futureagi/tracer/models/custom_eval_config.py futureagi/tracer/models/instant_eval.py
 futureagi/tracer/models/observability_provider.py futureagi/model_hub/models/evals_metric.py
 futureagi/tracer/queries/__init__.py futureagi/tracer/utils/semantic_conventions.py
-futureagi/tracer/services/clickhouse/** futureagi/tracer/migrations/** futureagi/tracer/ee_boundary.py
-futureagi/agentic_eval/core/database/ch_vector.py futureagi/agentic_eval/core/embeddings/embedding_manager.py
+futureagi/tracer/services/trajectdb/** futureagi/tracer/migrations/** futureagi/tracer/ee_boundary.py
+futureagi/agentic_eval/core/database/tdb_vector.py futureagi/agentic_eval/core/embeddings/embedding_manager.py
 futureagi/integrations/models/** futureagi/integrations/services/credentials.py futureagi/integrations/services/slack_service.py
 futureagi/tfc/temporal/**
 """.split()
@@ -301,8 +294,7 @@ futureagi/tracer/views/project.py futureagi/tracer/queries/projects.py futureagi
 fi-collector/** agentcc-gateway/** futureagi/code-executor/**
 futureagi/Dockerfile* futureagi/.dockerignore futureagi/docker/** futureagi/bin/**
 futureagi/entrypoint.sh futureagi/requirements.txt futureagi/uv.lock futureagi/pyproject.toml
-futureagi/.ci/lock_wheels.py futureagi/.ci/clickhouse-storage-policy.xml
-futureagi/scripts/property_catalog_oss/** futureagi/config/peerdb/** deploy/clickhouse/**
+futureagi/.ci/lock_wheels.py futureagi/tracer/services/derived_metrics/schema_install.py
 frontend/Dockerfile* frontend/.dockerignore frontend/*.sh frontend/*.conf
 frontend/vite.config.js frontend/package.json frontend/yarn.lock
 bin/e2e bin/lib/build-local.sh docker-compose.distributed.yml scripts/reclaim-runner-disk.sh
@@ -313,7 +305,7 @@ e2e/package.json e2e/yarn.lock e2e/playwright.config.ts e2e/tsconfig.json
 """.split()
 
 # Shared code the Error Feed legs also exercise: the tracer models and
-# ClickHouse services, accounts and tfc plumbing, the frontend shell and the
+# TrajectDB services, accounts and tfc plumbing, the frontend shell and the
 # other services. An ordinary pull request into dev leaves these to its
 # rollup and the merge queue, which run the legs on ERROR_FEED_PATHS.
 ERROR_FEED_SHARED = """
@@ -322,8 +314,8 @@ futureagi/tracer/models/project.py futureagi/tracer/models/observation_span.py
 futureagi/tracer/models/custom_eval_config.py futureagi/tracer/models/instant_eval.py
 futureagi/tracer/models/observability_provider.py futureagi/model_hub/models/evals_metric.py
 futureagi/tracer/queries/__init__.py futureagi/tracer/utils/semantic_conventions.py
-futureagi/tracer/services/clickhouse/** futureagi/tracer/ee_boundary.py
-futureagi/agentic_eval/core/database/ch_vector.py futureagi/agentic_eval/core/embeddings/embedding_manager.py
+futureagi/tracer/services/trajectdb/** futureagi/tracer/ee_boundary.py
+futureagi/agentic_eval/core/database/tdb_vector.py futureagi/agentic_eval/core/embeddings/embedding_manager.py
 futureagi/integrations/models/** futureagi/integrations/services/credentials.py futureagi/integrations/services/slack_service.py
 futureagi/tfc/temporal/**
 futureagi/accounts/authentication.py futureagi/accounts/urls.py futureagi/accounts/utils.py
@@ -357,15 +349,13 @@ fi-collector/** agentcc-gateway/** futureagi/code-executor/**
 # this policy and the workflow). The list adds back, from the shared globs,
 # the files that register the feature (URLs, its capability, its Temporal
 # schedule, pool and activities) and what a stack boot installs (BOOT_INPUTS
-# and BOOT_FILES: the ClickHouse schema and catalogs, the bootstrap).
+# and BOOT_FILES: the TrajectDB schema, the mirrored tables, the bootstrap).
 ERROR_FEED_PR_PATHS = [p for p in ERROR_FEED_PATHS if p not in ERROR_FEED_SHARED] + """
 futureagi/tfc/capabilities/registry.py futureagi/tfc/capabilities/compat.py
 futureagi/tfc/temporal/schedules/tracer.py futureagi/tfc/temporal/common/activity_pools.py
 futureagi/tfc/temporal/common/registry.py
-futureagi/tracer/services/clickhouse/v2/schema/** futureagi/tracer/services/clickhouse/v2/observed_catalog/**
-futureagi/tracer/services/clickhouse/v2/apply_schema*.py futureagi/tracer/services/clickhouse/v2/schema_topology.py
-futureagi/tracer/services/clickhouse/oss_cdc_install.py futureagi/tracer/services/clickhouse/oss_cdc_bootstrap.py
-futureagi/tracer/services/clickhouse/oss_native_bootstrap.py futureagi/tracer/services/clickhouse/oss_outbox_cdc.py
+futureagi/tracer/services/trajectdb/schema/** futureagi/tracer/services/trajectdb/apply_schema.py
+futureagi/tracer/services/trajectdb/cdc_bootstrap.py
 """.split()
 
 
@@ -418,26 +408,24 @@ RUNTIME_JSON = {
 # outcome depends on their content. Ordinary pull requests edit them to
 # record a review.
 STATIC_GATE_REGISTERS = {
-    b"deploy/update/clickhouse-sources.json",
-    b"deploy/update/clickhouse-change-reviews.json",
+    b"deploy/update/raw-sql-sources.json",
+    b"deploy/update/raw-sql-change-reviews.json",
     b"deploy/update/env-generators.json",
 }
-# The ClickHouse schema that a boot installs (manage.py bootstrap_install;
-# oss_native_bootstrap.py, which selects the native DDL; oss_cdc_bootstrap.py,
-# the spans DDL source), and the other
-# things only latest-stable -> PR takes from the pull request beside its
-# migrations, image builds and settings: the Standalone image's own directory
-# and the chart the job packages (CHART, below).
+# The TrajectDB schema that a boot installs (manage.py bootstrap_install;
+# apply_schema.py, which runs the numbered files; cdc_bootstrap.py, which
+# creates the tables the Postgres mirror fills; schema_install.py, the Metrics
+# columns), and the other things only latest-stable -> PR takes from the pull
+# request beside its migrations, image builds and settings: the Standalone
+# image's own directory and the chart the job packages (CHART, below).
 BOOT_INPUTS = (
     b"deploy/standalone/",
-    b"futureagi/tracer/services/clickhouse/v2/schema/",
-    b"futureagi/tracer/services/clickhouse/v2/observed_catalog/",
-    b"futureagi/scripts/property_catalog_oss/",
+    b"futureagi/tracer/services/trajectdb/schema/",
 )
 BOOT_FILES = re.compile(
     rb"futureagi/(tfc/management/commands/bootstrap_install"
-    rb"|tracer/services/clickhouse/(oss_cdc_install|oss_cdc_bootstrap|oss_native_bootstrap|oss_outbox_cdc"
-    rb"|v2/apply_schema[^/]*|v2/schema_topology))\.py"
+    rb"|tracer/services/trajectdb/(apply_schema|cdc_bootstrap)"
+    rb"|tracer/services/derived_metrics/schema_install)\.py"
 )
 # The chart, as deploy/tests/update_e2e/acceptance.py packages it: without its
 # hack/ and ci/ directories and without dot-files. Its prose (Markdown and the

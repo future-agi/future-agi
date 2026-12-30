@@ -151,15 +151,9 @@ jobs:
       PG_TEST_DB: test_tfc_test
       PG_USER: postgres
       PG_PASSWORD: postgres
-      CH_HOST: localhost
-      CH_PORT: 19000
-      CH_DATABASE: test_tfc
-      CH25_HOST: localhost
-      CH25_HTTP_PORT: 18123
-      CH25_TCP_PORT: 19000
-      CH25_DATABASE: test_tfc
-      CH_USE_REPLICATED_ENGINES: "false"
-      CH25_DROP_LEGACY_CDC_CHAIN: "true"
+      # test-trajectdb of docker-compose.test.yml, on loopback without API keys.
+      TRAJECTDB_URL: http://127.0.0.1:14318
+      TRAJECTDB_DATABASE: default
       REDIS_URL: redis://localhost:16379/0
       REDIS_LOCK_URL: redis://localhost:16379/2
       TESTING: "false"
@@ -201,32 +195,16 @@ jobs:
           base-ref: ${{ env.EE_BASE_REF }}
           sha: ${{ vars.EE_SHA }}
 
-      - name: Start ClickHouse test service
+      - name: Start TrajectDB test service
+        # As api-contracts.yml starts it: one file pins the version and flags.
         run: |
-          docker run -d \
-            --name futureagi-contracts-regen-clickhouse \
-            --ulimit nofile=262144:262144 \
-            -e CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT=1 \
-            -e CLICKHOUSE_SKIP_USER_SETUP=1 \
-            -e CLICKHOUSE_DB=test_tfc \
-            -p 18123:8123 \
-            -p 19000:9000 \
-            -v "$PWD/.ci/clickhouse-test-config.xml:/etc/clickhouse-server/config.d/test-overrides.xml:ro" \
-            -v "$PWD/.ci/clickhouse-storage-policy.xml:/etc/clickhouse-server/config.d/001_storage_policy.xml:ro" \
-            -v "$GITHUB_WORKSPACE/deploy/clickhouse/config.d/zz-access-control.xml:/etc/clickhouse-server/config.d/zz-access-control.xml:ro" \
-            mirror.gcr.io/clickhouse/clickhouse-server:25.3-alpine
-
-          for _ in {1..60}; do
-            if curl -fsS http://127.0.0.1:18123/ping >/dev/null; then
-              echo "ClickHouse is ready"
-              exit 0
-            fi
-            sleep 2
-          done
-
-          docker logs futureagi-contracts-regen-clickhouse
-          echo "::error::ClickHouse did not become ready on localhost:18123"
-          exit 1
+          compose=(docker compose -f docker-compose.test.yml -p futureagi-test)
+          bash "$GITHUB_WORKSPACE/.github/scripts/registry-retry.sh" "TrajectDB image pull" "${compose[@]}" pull --quiet test-trajectdb
+          if ! "${compose[@]}" up -d --pull never --wait --wait-timeout 120 test-trajectdb; then
+            "${compose[@]}" logs --tail 100 test-trajectdb
+            echo "::error::TrajectDB did not become ready on 127.0.0.1:14318"
+            exit 1
+          fi
 
       - name: Setup Python
         uses: actions/setup-python@v5
@@ -241,14 +219,8 @@ jobs:
       - name: Install backend dependencies
         run: uv sync --frozen --all-extras
 
-      - name: Apply ClickHouse test schema
-        run: >
-          uv run python -m tracer.services.clickhouse.v2.apply_schema
-          --schema-dir tracer/services/clickhouse/v2/schema
-          --ch-host localhost
-          --ch-http-port 18123
-          --ch-user default
-          --ch-database test_tfc
+      - name: Apply the TrajectDB schema
+        run: uv run python -m tracer.services.trajectdb.apply_schema --url "$TRAJECTDB_URL"
 
       - name: Setup Node.js
         uses: actions/setup-node@v4

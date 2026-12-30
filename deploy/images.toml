@@ -61,7 +61,7 @@ architectures = ["amd64", "arm64"]
 
 [[image]]
 name = "futureagi/fi-collector"
-runs = "OTLP receiver that writes spans to ClickHouse; also `fi-property-catalog-consumer` and `fi-observed-catalog-backfill`"
+runs = "OTLP receiver that writes spans to TrajectDB; also `fi-property-catalog-consumer` and `fi-observed-catalog-backfill`"
 setups = "Distributed, Helm (`fi-collector` and `fi-observed-catalog-backfill` bundled in `standalone`)"
 ports = "4317 gRPC, 4318 HTTP, 9464 admin"
 user = "`nonroot` (65532)"
@@ -121,6 +121,21 @@ runs = "Build input of `code-executor` (nsjail, Node.js, sandbox libraries); nev
 setups = "none"
 architectures = ["amd64", "arm64"]
 size = "counted in `code-executor`"
+
+# Published by the TrajectDB repository, not built here. `tag` is the version every
+# compose file runs, for the server and for its Postgres mirror
+# (deploy/tests/test_trajectdb_compose.py keeps them equal); the Helm chart pins its
+# own in values.yaml.
+[[image]]
+name = "ghcr.io/future-agi/trajectdb"
+tag = "v1.14.2"
+runs = "TrajectDB, the store of traces, spans, scores, metrics and vectors (`serve`), and the mirror that copies relational tables from Postgres into it (`pg-mirror`)"
+setups = "Standalone, Distributed, Helm"
+ports = "4318 HTTP, 8081 health; mirror: 8082 metrics and health"
+user = "`traject` (10001)"
+health_check = "`GET /readyz` with `trajectdb healthcheck`; the image has no curl or wget"
+architectures = ["amd64", "arm64"]
+size = "set by the TrajectDB release, not budgeted here"
 
 # Every org.opencontainers.image.* label the Dockerfiles set.
 [[label]]

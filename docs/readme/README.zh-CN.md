@@ -295,7 +295,7 @@ await provider.shutdown(); // 在脚本退出前发送追踪数据
   <img alt="集成：智能体框架（LangChain、LangGraph、LlamaIndex、CrewAI、OpenAI Agents SDK、Claude Agent SDK、Google ADK、PydanticAI、DSPy、Haystack、Mastra、Vercel AI SDK、smolagents、AutoGen、Instructor、LiteLLM），模型提供商（OpenAI、Anthropic、Gemini、Bedrock、Azure OpenAI、Mistral、Groq、OpenRouter、Ollama、vLLM、Hugging Face、xAI、DeepSeek、Together、Fireworks、Cohere），语音与检索（LiveKit、Pipecat、ElevenLabs、Qdrant、Milvus、MongoDB、Redis、pgvector），以及标准与工具（OpenTelemetry、MCP、Agent2Agent、n8n、Guardrails AI、Elasticsearch、watsonx）。" src="../../.github/assets/readme/integrations-light.png" width="100%">
 </picture>
 
-Future AGI 使用开放接口，因此你可以继续使用现有的框架和模型：追踪使用 OpenTelemetry，网关提供兼容 OpenAI 的 API，存储层通过 SQL 访问 Postgres 和 ClickHouse。
+Future AGI 使用开放接口，因此你可以继续使用现有的框架和模型：追踪使用 OpenTelemetry，网关提供兼容 OpenAI 的 API，存储层通过 SQL 访问 Postgres 和 TrajectDB。
 
 | 集成 | 语言 | 接入方式 |
 |---|---|---|
@@ -334,7 +334,7 @@ Future AGI 使用开放接口，因此你可以继续使用现有的框架和模
 | | <b>独立部署</b>（默认） | <b>分布式部署</b> | <b>Kubernetes</b> |
 |---|---|---|---|
 | 安装 | `./bin/install` | `./bin/install --distributed` | [Helm chart](../../deploy/helm/futureagi) |
-| 运行组件 | 一个应用容器、Postgres、ClickHouse | 每个服务一个容器，另有 PeerDB、Kafka | 在 Kubernetes 1.27 或更高版本上运行分布式部署 |
+| 运行组件 | 一个应用容器、Postgres、TrajectDB | 每个服务一个容器，另有 Kafka | 在 Kubernetes 1.27 或更高版本上运行分布式部署 |
 | 资源 | 2 个 vCPU，4 GB 内存 | 至少 4 个 vCPU，12–16 GB 内存 | 试用约需 4 个 CPU 和 8 GiB 内存 |
 
 <b>请在添加数据之前选择部署方式：</b>目前不支持将独立部署的数据迁移到分布式部署或 Helm 部署（见[切换部署方式](../../INSTALLATION.md#switching-between-standalone-and-distributed)）。如果实例已启用自动更新，请先[安全切换到手动运维](../../deploy/update/README.md#safe-handoff-to-manual-operations)，再停止或卸载实例。

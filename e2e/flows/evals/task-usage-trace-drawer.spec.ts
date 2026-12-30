@@ -26,8 +26,8 @@ interface UsageBody {
   result: { logs: { results: UsageRun[]; count: number } };
 }
 
-// Mirror columns: futureagi/tracer/services/clickhouse/schema.py (CDC_EVAL_LOGGER)
-// and tracer/models/observation_span.py (EvalLogger): id is UUID, task/span are strings.
+// Mirror columns: futureagi/tracer/services/trajectdb/schema/006_cdc_dicts_and_views.sql
+// (pg_tracer_eval_logger) and tracer/models/observation_span.py (EvalLogger): ids are text.
 interface MirroredEvalRow {
   id: string;
   eval_task_id: string | null;
@@ -54,7 +54,7 @@ test(
       steps: [
         "seed the same native two-span trace and run the same eval task via the managed mock judge",
         "verify the task and exact PG child/root outcomes",
-        "wait for the completed child's exact CDC mirror row, then verify its run/task/span identity and unique verdict",
+        "wait for the completed child's exact mirrored row, then verify its run/task/span identity and unique verdict",
         "open Usage and click the exact successful run",
         "read the seeded Trace ID and Span ID in the run panel",
         "open the trace drawer on the evaluated child and its Evals tab",
@@ -62,7 +62,7 @@ test(
       ],
       backendChecks: [
         "the task completes with exactly two PG results: the evaluated child completed, the unmapped root errored",
-        "the completed evaluation's exact run, task, span and verdict reach the ClickHouse mirror before drawer navigation",
+        "the completed evaluation's exact run, task, span and verdict reach the TrajectDB mirror before drawer navigation",
         "the Usage runs response carries only the completed run, with the seeded trace and span IDs",
         "the run panel shows the seeded trace and span IDs",
         "the drawer opens on the seeded trace with the evaluated span selected and its Evals tab open",
@@ -71,9 +71,9 @@ test(
     }),
   },
   async ({ page, actor, probe, mockModel }, testInfo) => {
-    // SPAN_VISIBLE (15 s) + EVAL_RESULT (90 s) + CDC_VISIBLE (180 s)
+    // SPAN_VISIBLE (15 s) + EVAL_RESULT (90 s) + MIRROR_VISIBLE (60 s)
     // + 6 * UI_READY (360 s: navigation, Usage request, run panel, drawer, two closes)
-    // + 30 s for seeding. Usage reads PG; the trace drawer reads the CDC mirror.
+    // + 30 s for seeding. Usage reads PG; the trace drawer reads the mirror.
     test.setTimeout(675_000);
     const req = await request.newContext();
     const suffix = `${testInfo.workerIndex}-${Date.now().toString(36)}`;
@@ -93,7 +93,7 @@ test(
           async () =>
             Number(
               (
-                await probe.ch<{ n: string }>(
+                await probe.tdb<{ n: string }>(
                   "SELECT count() AS n FROM spans FINAL WHERE trace_id={t:String}",
                   { t: seeded.traceId },
                 )
@@ -102,7 +102,7 @@ test(
           POLL.SPAN_VISIBLE,
         )
         .toBe(seeded.spanIds.length);
-      const [{ project_id: projectId }] = await probe.ch<{
+      const [{ project_id: projectId }] = await probe.tdb<{
         project_id: string;
       }>(
         "SELECT DISTINCT project_id FROM spans FINAL WHERE trace_id={t:String}",
@@ -222,23 +222,23 @@ test(
           };
         });
       const runId = runs.evaluated;
-      await test.step("storage lane: the exact completed run reaches the CDC mirror", async () => {
-        // As in eval-task.spec.ts, PG task completion does not imply CDC visibility.
-        // FINAL folds pending/running/terminal versions; the exact PG run id prevents
+      await test.step("storage lane: the exact completed run reaches the mirror", async () => {
+        // As in eval-task.spec.ts, PG task completion does not imply the mirror has it.
+        // A read returns the latest of the pending/running/terminal versions; the exact PG run id prevents
         // another result for this span from satisfying readiness for the drawer.
         // Keep the polled rows so identity and verdict assertions inspect that same state.
         let rows: MirroredEvalRow[] = [];
         try {
           await expect
             .poll(async () => {
-              rows = await probe.ch<MirroredEvalRow>(
+              rows = await probe.tdb<MirroredEvalRow>(
                 `SELECT id, eval_task_id, trace_id, observation_span_id, status, eval_explanation
-             FROM tracer_eval_logger FINAL
-             WHERE id={r:UUID} AND eval_task_id={t:String} AND observation_span_id={s:String}`,
+             FROM pg_tracer_eval_logger FINAL
+             WHERE id={r:String} AND eval_task_id={t:String} AND observation_span_id={s:String}`,
                 { r: runId, t: taskId, s: evaluatedSpanId },
               );
               return rows.map((row) => row.status);
-            }, POLL.CDC_VISIBLE)
+            }, POLL.MIRROR_VISIBLE)
             .toEqual(["completed"]);
           expect(rows[0]).toMatchObject({
             id: runId,
@@ -251,7 +251,7 @@ test(
         } finally {
           // Allowlisted synthetic identities, lifecycle state and verdict only; attach
           // even on failure without re-querying or including metadata/credentials.
-          await testInfo.attach("ch-result.json", {
+          await testInfo.attach("trajectdb-result.json", {
             contentType: "application/json",
             body: JSON.stringify(rows),
           });

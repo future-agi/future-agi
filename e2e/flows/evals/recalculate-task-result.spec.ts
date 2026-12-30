@@ -43,24 +43,24 @@ test('EVAL-E2E-015: Recalculate on an eval task\'s result replaces it in place',
             'open the eval, its Feedback tab, the feedback, Edit Feedback',
             'pick Re-calculate and re-tune and submit the feedback',
             'read the span\'s eval result in Observe'],
-    backendChecks: ['registering the LLM span in Postgres copies it to CH on the collector row\'s sort key: the span id keeps one physical identity',
+    backendChecks: ['registering the LLM span in Postgres copies it to TrajectDB over the collector\'s row: the span id keeps one identity',
                     'the eval task completes with one live completed entry for the span and eval in PG tracer_eval_logger, its verdict naming the span\'s first input',
                     'Recalculate answers 200 and the feedback row records action recalculate with the user\'s note',
                     'afterwards the span and eval have exactly one live entry: completed, of the same eval task, a new row whose verdict names the span\'s new input (the judge ran again)',
                     'the previous entry is retired (deleted = true), not left live beside the new one',
-                    'the CDC mirror carries both to CH tracer_eval_logger: the new entry completed, the previous one deleted'],
+                    'the Postgres mirror carries both to TrajectDB pg_tracer_eval_logger: the new entry completed, the previous one deleted'],
   }),
 }, async ({ page, actor, probe }, testInfo) => {
   // Budgets in sequence: the task's Temporal drain (EVAL_RESULT, 90 s), the
-  // first result through the CDC mirror (CDC_VISIBLE, 180 s), the synchronous
+  // first result through the Postgres mirror (MIRROR_VISIBLE, 60 s), the synchronous
   // Recalculate (one UI_READY), the replacement through the mirror again
-  // (CDC_VISIBLE, 180 s), plus seeding and the UI steps.
+  // (MIRROR_VISIBLE, 60 s), plus seeding and the UI steps.
   test.setTimeout(720_000);
   const req = await request.newContext();
   const suffix = `${testInfo.workerIndex}-${Date.now().toString(36)}`;
   const projectName = `e2e-recalc-${suffix}`;
   const evalName = `e2e recalc judge ${suffix}`;
-  // Travels judge prompt -> gateway -> mock -> parsed verdict -> PG -> CDC -> CH;
+  // Travels judge prompt -> gateway -> mock -> parsed verdict -> PG -> mirror -> TrajectDB;
   // exists nowhere else.
   const verdict = `e2e-recalc-verdict-${suffix}`;
   // The user's improvement note on the feedback.
@@ -68,7 +68,7 @@ test('EVAL-E2E-015: Recalculate on an eval task\'s result replaces it in place',
   // The span's mapped input as the task saw it, and as Recalculate sees it.
   const firstAnswer = `first-${suffix}`;
   const secondAnswer = `second-${suffix}`;
-  // Replaying the same ids and timestamps replaces the span's ClickHouse row
+  // Replaying the same ids and timestamps replaces the span's TrajectDB row
   // (lib/otlp.ts:SendTraceConfig, harness/otlp-shapes.spec.ts).
   const startTimeUnixNano = BigInt(Date.now()) * 1_000_000n;
   const traceConfig = (answer: string) => ({
@@ -81,8 +81,8 @@ test('EVAL-E2E-015: Recalculate on an eval task\'s result replaces it in place',
     childAttributes: { 'fi.span.kind': 'llm', [MAPPED_ATTRIBUTE]: answer },
   });
   const ids = traceConfig(firstAnswer);
-  const answerInCh = async (spanId: string) => {
-    const rows = await probe.ch<{ answer: string }>(
+  const storedAnswer = async (spanId: string) => {
+    const rows = await probe.tdb<{ answer: string }>(
       `SELECT attrs_string[{k:String}] AS answer FROM spans FINAL WHERE id = {s:String}`,
       { k: MAPPED_ATTRIBUTE, s: spanId });
     return rows[0]?.answer;
@@ -92,28 +92,28 @@ test('EVAL-E2E-015: Recalculate on an eval task\'s result replaces it in place',
     const seeded = await sendTrace(req, ids);
     const spanId = seeded.spanIds[1];
     await expect.poll(async () => {
-      const rows = await probe.ch<{ n: string }>(
+      const rows = await probe.tdb<{ n: string }>(
         'SELECT count() AS n FROM spans FINAL WHERE trace_id = {t:String}', { t: seeded.traceId });
       return Number(rows[0].n);
     }, POLL.SPAN_VISIBLE).toBe(seeded.spanIds.length);
-    const [{ project_id: projectId }] = await probe.ch<{ project_id: string }>(
+    const [{ project_id: projectId }] = await probe.tdb<{ project_id: string }>(
       'SELECT DISTINCT project_id FROM spans FINAL WHERE trace_id = {t:String}', { t: seeded.traceId });
 
     await test.step('register the trace and the LLM span in Postgres', async () => {
       // Feedback and Recalculate look the span up in Postgres
       // (tracer/views/observation_span.py:submit_feedback and
-      // submit_feedback_action_type), and fi-collector writes ClickHouse only.
+      // submit_feedback_action_type), and fi-collector writes TrajectDB only.
       // The Django ingestion path registers the same span, as an SDK sending it
-      // there too would. That path also copies the stored span to ClickHouse
-      // (tracer/services/clickhouse/v2/span_writer.py), so the span carries the
+      // there too would. That path also copies the stored span to TrajectDB
+      // (tracer/services/trajectdb/writers/spans.py), so the span carries the
       // collector's own project, type, service.name, start time, trace id and
-      // attributes: the copy then lands on the collector row's sort key and
-      // replaces it. A copy on any other key is a second span with this id,
+      // attributes: the copy has the collector row's trace and span id and
+      // replaces it. A copy in any other trace is a second span with this id,
       // which an eval task refuses (tracer/selectors/eval_tasks/row_resolver.py).
       // Bodies per tracer/views/trace.py:bulk_create and
       // tracer/views/observation_span.py:create_otel_span (tracer/utils/otel.py).
       const version = async () => {
-        const rows = await probe.ch<{ v: string }>(
+        const rows = await probe.tdb<{ v: string }>(
           'SELECT toString(max(_version)) AS v FROM spans WHERE id = {s:String}', { s: spanId });
         return BigInt(rows[0]?.v ?? '0');
       };
@@ -127,7 +127,7 @@ test('EVAL-E2E-015: Recalculate on an eval task\'s result replaces it in place',
         '/tracer/observation-span/create_otel_span/', [{
           // The collector creates the project of a resource without a type as observe.
           project_name: projectName, project_type: 'observe',
-          // The dashed form, as ClickHouse holds it.
+          // The dashed form, as TrajectDB holds it.
           trace_id: seeded.traceId,
           span_id: spanId, parent_id: seeded.spanIds[0], name: 'e2e.llm-call',
           // Integer nanoseconds (JSON numbers), the collector's own timestamps.
@@ -137,14 +137,14 @@ test('EVAL-E2E-015: Recalculate on an eval task\'s result replaces it in place',
           events: [], status: 'OK',
         }]);
       expect(registered.result.ids).toEqual([spanId]);
-      // The copy reached ClickHouse, on the collector's key: one span, one
+      // The copy reached TrajectDB, over the collector's row: one span, one
       // identity, still carrying the first answer.
       await expect.poll(async () => (await version()) > collectorVersion, POLL.SPAN_VISIBLE).toBe(true);
-      const [{ n: identities }] = await probe.ch<{ n: string }>(
+      const [{ n: identities }] = await probe.tdb<{ n: string }>(
         `SELECT uniqExact(project_id, observation_type, service_name, start_time, trace_id) AS n
            FROM spans WHERE id = {s:String} AND is_deleted = 0`, { s: spanId });
       expect(Number(identities), 'physical identities of the LLM span id').toBe(1);
-      expect(await answerInCh(spanId)).toBe(firstAnswer);
+      expect(await storedAnswer(spanId)).toBe(firstAnswer);
     });
 
     const { templateId, configId } = await test.step('configure an LLM judge that resolves to the mock', async () => {
@@ -235,7 +235,7 @@ test('EVAL-E2E-015: Recalculate on an eval task\'s result replaces it in place',
       // The same span, re-sent with a new value for the mapped attribute. Only
       // a judge that runs again can produce a verdict that names it.
       await sendTrace(req, { ...ids, childAttributes: { 'fi.span.kind': 'llm', [MAPPED_ATTRIBUTE]: secondAnswer } });
-      await expect.poll(() => answerInCh(spanId), POLL.SPAN_VISIBLE).toBe(secondAnswer);
+      await expect.poll(() => storedAnswer(spanId), POLL.SPAN_VISIBLE).toBe(secondAnswer);
     });
 
     await test.step('UI: Edit Feedback, pick Re-calculate and submit', async () => {
@@ -275,19 +275,19 @@ test('EVAL-E2E-015: Recalculate on an eval task\'s result replaces it in place',
       return live[0];
     });
 
-    await test.step('storage lane: the mirror carries the replacement and the retirement to CH', async () => {
-      // FINAL: the entries' PG rows are updated through their lifecycle, and an
-      // unmerged read of this ReplacingMergeTree returns a stale version.
+    await test.step('storage lane: the mirror carries the replacement and the retirement to TrajectDB', async () => {
+      // The entries' PG rows are updated through their lifecycle; the read
+      // returns the latest version of each.
       await expect.poll(async () => {
-        const rows = await probe.ch<{ id: string; status: string; deleted: number | boolean }>(
-          `SELECT toString(id) AS id, status, deleted FROM tracer_eval_logger FINAL
+        const rows = await probe.tdb<{ id: string; status: string; deleted: number | boolean }>(
+          `SELECT toString(id) AS id, status, deleted FROM pg_tracer_eval_logger FINAL
             WHERE observation_span_id = {s:String} AND toString(custom_eval_config_id) = {c:String}
             ORDER BY id`,
           { s: spanId, c: configId });
         return rows
           .map((r) => `${r.id === previous.id ? 'previous' : r.id === replacement.id ? 'replacement' : r.id}:${r.status}:${Number(r.deleted)}`)
           .sort();
-      }, POLL.CDC_VISIBLE).toEqual(['previous:completed:1', 'replacement:completed:0']);
+      }, POLL.MIRROR_VISIBLE).toEqual(['previous:completed:1', 'replacement:completed:0']);
     });
 
     await test.step('UI: the span shows the recalculated result in Observe', async () => {

@@ -40,7 +40,7 @@ class TraceUiDeleteResponseSerializer(serializers.Serializer):
         child=serializers.CharField(),
         required=False,
         help_text=(
-            "Only on a 207: ids whose ClickHouse tombstones could not be "
-            "written; retry with just these ids. Ids in `deleted` are done."
+            "Only on a 207: ids whose spans could not be erased; retry with "
+            "just these ids. Ids in `deleted` are done."
         ),
     )

@@ -21,7 +21,7 @@ if not native_ci() or os.environ.get('FAGI_UPDATE_BACKUP_E2E') != '1':
 
 pins=home_path(Path(os.environ['FAGI_UPDATE_NATIVE_BACKUP_IMAGES']))
 images=json.loads(pins.read_bytes())
-if set(images) != {'app','postgres','clickhouse','busybox'} or not all(
+if set(images) != {'app','postgres','trajectdb','busybox'} or not all(
         isinstance(v,str) and re.fullmatch(r'sha256:[0-9a-f]{64}',v) for v in images.values()):
     raise ValueError('invalid measured native fixture image IDs')
 

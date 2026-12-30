@@ -6,14 +6,14 @@ This module prepares what it needs and says what is still missing:
   1. PostgreSQL: logical WAL, the replication slot, the publication and a
      primary key on every mirrored table. Read only: the mirror creates its own
      slot and publication.
-  2. TrajectDB: one table per mirrored PostgreSQL table, then the dictionaries
-     and views of ``006_cdc_dicts_and_views.sql``.
+  2. TrajectDB: one table per mirrored PostgreSQL table, and the dictionaries
+     and views that read them, all from ``006_cdc_dicts_and_views.sql``.
   3. The mirror's status listener.
 
-The tables must come first. ``006`` declares the same names as views over
-``*_source`` tables, and the mirror cannot write to a view: it fails with "ALTER
-TABLE is not supported" and starts over for ever. A table that exists already
-makes ``CREATE VIEW IF NOT EXISTS`` do nothing.
+An earlier ``006`` declared the tables' names as views over ``*_source`` tables
+that nothing fills. The mirror cannot write to a view: it fails with "ALTER
+TABLE is not supported" and starts over for ever. A store that ran it is
+repaired here, since ``IF NOT EXISTS`` leaves an object of that name alone.
 
 An install runs this before the mirror has started, so an absent slot,
 publication or listener is *pending*. Only what the mirror can never get past
@@ -30,7 +30,12 @@ from contextlib import AbstractContextManager
 from dataclasses import asdict, dataclass
 from typing import Any, Literal
 
-from tracer.services.trajectdb.apply_schema import SchemaApplier, TrajectDBHTTP
+from tracer.services.trajectdb.apply_schema import (
+    DEFAULT_SCHEMA_DIR,
+    SchemaApplier,
+    TrajectDBHTTP,
+    split_statements,
+)
 from tracer.services.trajectdb.client import TrajectDbClient
 from tracer.services.trajectdb.consistency import (
     mirror_problems,
@@ -47,14 +52,7 @@ CdcState = Literal["ready", "pending", "blocked"]
 CDC_SCHEMA_FILE = "006_cdc_dicts_and_views.sql"
 CDC_VIEWS = ("dataset_cells", "simulate_calls")
 
-# The shape the mirror gives a table it creates itself (--compat-columns
-# peerdb). It adds the source columns to a table that exists already.
-_CREATE_TARGET = (
-    "CREATE TABLE IF NOT EXISTS {target} (id String, "
-    "_peerdb_version Int64 DEFAULT 0, _peerdb_is_deleted Int64 DEFAULT 0, "
-    "_peerdb_synced_at String DEFAULT '') "
-    "ENGINE = ReplacingMergeTree(_peerdb_version, _peerdb_is_deleted) ORDER BY (id)"
-)
+_CREATE_TABLE = re.compile(r"\bCREATE TABLE IF NOT EXISTS (pg_\w+) \(")
 _PLACEHOLDER_SOURCE = re.compile(r"\bFROM\s+(pg_\w+_source)\s*;?\s*\Z", re.I)
 _DICTIONARY_SOURCE = re.compile(r"(pg_\w+_source)\s*\Z")
 
@@ -275,6 +273,16 @@ def retire_outbox_capture(
 # -- TrajectDB ---------------------------------------------------------------
 
 
+def target_statements() -> dict[str, str]:
+    """``{table: CREATE TABLE statement}`` of the mirror's tables in ``006``."""
+    text = (DEFAULT_SCHEMA_DIR / CDC_SCHEMA_FILE).read_text(encoding="utf-8")
+    return {
+        match[1]: statement
+        for statement in split_statements(text)
+        if (match := _CREATE_TABLE.search(statement))
+    }
+
+
 def _view_source(client: TrajectDbClient, view: str) -> str | None:
     """The ``*_source`` table a view reads, ``None`` for any other view."""
     statement = str(client.query(f"SHOW CREATE VIEW {view}").scalar(""))
@@ -285,10 +293,11 @@ def _view_source(client: TrajectDbClient, view: str) -> str | None:
 def prepare_targets(client: TrajectDbClient, tables: Iterable[str]) -> PreparedTargets:
     """Create the tables the mirror writes to, unless they exist.
 
-    A view that ``006`` created under one of the names holds no rows of its own
-    and is replaced, but only while the table it reads is empty as well. Any
-    other object is left alone; the caller reports it as blocked.
+    A view that an earlier ``006`` created under one of the names holds no rows
+    of its own and is replaced, but only while the table it reads is empty as
+    well. Any other object is left alone; the caller reports it as blocked.
     """
+    statements = target_statements()
     targets = [mirror_target(table) for table in tables]
     engines = table_engines(client, targets)
     created: list[str] = []
@@ -305,17 +314,15 @@ def prepare_targets(client: TrajectDbClient, tables: Iterable[str]) -> PreparedT
                 continue
             client.command(f"DROP VIEW IF EXISTS {target}")
             replaced.append(target)
-        client.command(_CREATE_TARGET.format(target=target))
+        client.command(statements[target])
         created.append(target)
     return PreparedTargets(tuple(created), tuple(replaced))
 
 
-def unfed_readers(client: TrajectDbClient) -> tuple[str, ...]:
-    """Dictionaries and views of ``006`` that read a table nothing writes to.
-
-    They answer HTTP 200 with empty values, so no status code shows it.
-    """
-    names = [
+def _unfed(client: TrajectDbClient) -> dict[str, str]:
+    """``{name: kind}`` of the readers of an earlier ``006`` that read a
+    ``*_source`` table. They answer HTTP 200 with empty values."""
+    dictionaries = [
         str(name)
         for name, source in client.query(
             "SELECT name, source FROM system.dictionaries ORDER BY name"
@@ -323,8 +330,25 @@ def unfed_readers(client: TrajectDbClient) -> tuple[str, ...]:
         if _DICTIONARY_SOURCE.search(str(source))
     ]
     existing = table_engines(client, CDC_VIEWS)
-    names += [v for v in CDC_VIEWS if v in existing and _view_source(client, v)]
-    return tuple(names)
+    views = [v for v in CDC_VIEWS if v in existing and _view_source(client, v)]
+    return {
+        **dict.fromkeys(dictionaries, "DICTIONARY"),
+        **dict.fromkeys(views, "VIEW"),
+    }
+
+
+def unfed_readers(client: TrajectDbClient) -> tuple[str, ...]:
+    """Dictionaries and views that read a table nothing writes to."""
+    return tuple(_unfed(client))
+
+
+def retire_unfed_readers(client: TrajectDbClient) -> tuple[str, ...]:
+    """Drop them, so that ``006`` makes them again over the mirror's tables.
+    They hold no rows of their own. Returns the dropped names."""
+    unfed = _unfed(client)
+    for name, kind in unfed.items():
+        client.command(f"DROP {kind} IF EXISTS {name}")
+    return tuple(unfed)
 
 
 def bootstrap_cdc(
@@ -346,7 +370,10 @@ def bootstrap_cdc(
     source = check_source(cursor, tables=tables, health=health)
 
     prepared = prepare_targets(client, tables)
-    [applied] = SchemaApplier(schema).apply(selected=(CDC_SCHEMA_FILE,))
+    retire_unfed_readers(client)
+    # ``force``: a store that ran an earlier 006 has another checksum on record.
+    # Every statement of the file is IF NOT EXISTS, so it is safe to run again.
+    [applied] = SchemaApplier(schema).apply(selected=(CDC_SCHEMA_FILE,), force=True)
     missing, unwritable = split_targets(
         table_engines(client, map(mirror_target, tables)), tables
     )
@@ -384,5 +411,7 @@ __all__ = [
     "check_source",
     "prepare_targets",
     "retire_outbox_capture",
+    "retire_unfed_readers",
+    "target_statements",
     "unfed_readers",
 ]

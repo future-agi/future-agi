@@ -3,208 +3,274 @@
   "table_identity": "database:unqualified_table_name; runtime resolves configured database/schema",
   "tables": [
     {
-      "database": "clickhouse",
-      "table": "trace_session",
-      "source": "futureagi/tracer/services/clickhouse/schema.py",
-      "reason": "Legacy per-conversation session facts retained across upgrades"
-    },
-    {
-      "database": "clickhouse",
-      "table": "trace_annotation",
-      "source": "futureagi/tracer/services/clickhouse/schema.py",
-      "reason": "Legacy per-observation annotation history"
-    },
-    {
-      "database": "clickhouse",
-      "table": "model_hub_score",
-      "source": "futureagi/tracer/services/clickhouse/schema.py",
-      "reason": "Legacy per-label score facts replicated from PostgreSQL"
-    },
-    {
-      "database": "clickhouse",
-      "table": "tracer_enduser",
-      "source": "futureagi/tracer/services/clickhouse/schema.py",
-      "reason": "One user identity record per ingested end user"
-    },
-    {
-      "database": "clickhouse",
-      "table": "span_metrics_hourly",
-      "source": "futureagi/tracer/services/clickhouse/schema.py",
-      "reason": "Legacy span metrics retain project/dimension/hour history"
-    },
-    {
-      "database": "clickhouse",
-      "table": "eval_metrics_hourly",
-      "source": "futureagi/tracer/services/clickhouse/schema.py",
-      "reason": "Legacy evaluation metrics retain configuration/dimension/hour history"
-    },
-    {
-      "database": "clickhouse",
-      "table": "simulate_test_execution",
-      "source": "futureagi/tracer/services/clickhouse/schema.py",
-      "reason": "Retained replicated simulation run history"
-    },
-    {
-      "database": "clickhouse",
-      "table": "simulate_call_execution",
-      "source": "futureagi/tracer/services/clickhouse/schema.py",
-      "reason": "Retained replicated per-trial call results and payloads"
-    },
-    {
-      "database": "clickhouse",
-      "table": "usage_apicalllog",
-      "source": "futureagi/tracer/services/clickhouse/schema.py",
-      "reason": "One metering fact per API action replicated for analytics"
-    },
-    {
-      "database": "clickhouse",
-      "table": "dashboard_attr_rollup",
-      "source": "futureagi/tracer/services/clickhouse/v2/schema/021_dashboard_attr_rollup.sql",
-      "reason": "Per-span/trace/user ingestion, attribute fan-out or evaluation/rollup history grows with product traffic"
-    },
-    {
-      "database": "clickhouse",
-      "table": "end_user_id_remap",
-      "source": "futureagi/tracer/services/clickhouse/v2/schema/019_id_remap.sql",
-      "reason": "Per-span/trace/user ingestion, attribute fan-out or evaluation/rollup history grows with product traffic"
-    },
-    {
-      "database": "clickhouse",
-      "table": "end_users",
-      "source": "futureagi/tracer/services/clickhouse/v2/schema/017_end_users.sql",
-      "reason": "Per-span/trace/user ingestion, attribute fan-out or evaluation/rollup history grows with product traffic"
-    },
-    {
-      "database": "clickhouse",
-      "table": "eval_per_config",
-      "source": "futureagi/tracer/services/clickhouse/v2/schema/009_per_eval_rollup.sql",
-      "reason": "Per-span/trace/user ingestion, attribute fan-out or evaluation/rollup history grows with product traffic"
-    },
-    {
-      "database": "clickhouse",
-      "table": "model_hub_cell",
-      "source": "futureagi/tracer/services/clickhouse/schema.py",
-      "reason": "Legacy CDC copy of high-volume observation, dataset or evaluation rows remains on retained installations"
-    },
-    {
-      "database": "clickhouse",
-      "table": "model_hub_row",
-      "source": "futureagi/tracer/services/clickhouse/schema.py",
-      "reason": "Legacy CDC copy of high-volume observation, dataset or evaluation rows remains on retained installations"
-    },
-    {
-      "database": "clickhouse",
-      "table": "observed_attribute_keys",
-      "source": "futureagi/tracer/services/clickhouse/v2/observed_catalog/schema.sql",
-      "reason": "Per-span/trace/user ingestion, attribute fan-out or evaluation/rollup history grows with product traffic"
-    },
-    {
-      "database": "clickhouse",
-      "table": "observed_attribute_values",
-      "source": "futureagi/tracer/services/clickhouse/v2/observed_catalog/schema.sql",
-      "reason": "Per-span/trace/user ingestion, attribute fan-out or evaluation/rollup history grows with product traffic"
-    },
-    {
-      "database": "clickhouse",
-      "table": "property_catalog_deliveries",
-      "source": "futureagi/tracer/services/clickhouse/v2/schema/027_property_catalog_delivery.sql",
-      "reason": "Per-span/trace/user ingestion, attribute fan-out or evaluation/rollup history grows with product traffic"
-    },
-    {
-      "database": "clickhouse",
-      "table": "property_definition_catalog",
-      "source": "futureagi/tracer/services/clickhouse/v2/schema/025_property_catalog_data.sql",
-      "reason": "Per-span/trace/user ingestion, attribute fan-out or evaluation/rollup history grows with product traffic"
-    },
-    {
-      "database": "clickhouse",
-      "table": "span_attribute_value_catalog",
-      "source": "futureagi/tracer/services/clickhouse/v2/schema/025_property_catalog_data.sql",
-      "reason": "Per-span/trace/user ingestion, attribute fan-out or evaluation/rollup history grows with product traffic"
-    },
-    {
-      "database": "clickhouse",
-      "table": "span_user_rollup",
-      "source": "futureagi/tracer/services/clickhouse/v2/schema/016_span_user_rollup.sql",
-      "reason": "Per-span/trace/user ingestion, attribute fan-out or evaluation/rollup history grows with product traffic"
-    },
-    {
-      "database": "clickhouse",
+      "database": "trajectdb",
       "table": "spans",
-      "source": "futureagi/tracer/services/clickhouse/v2/schema/002_spans_v2.sql",
-      "reason": "Per-span/trace/user ingestion, attribute fan-out or evaluation/rollup history grows with product traffic"
+      "source": "futureagi/tracer/services/trajectdb/schema/001_builtin_extensions.sql",
+      "reason": "Every ingested span and every score of one; grows with product traffic"
     },
     {
-      "database": "clickhouse",
-      "table": "spans_hourly_rollup",
-      "source": "futureagi/tracer/services/clickhouse/v2/schema/010_hourly_downsample.sql",
-      "reason": "Per-span/trace/user ingestion, attribute fan-out or evaluation/rollup history grows with product traffic"
+      "database": "trajectdb",
+      "table": "scores",
+      "source": "futureagi/tracer/services/trajectdb/schema/001_builtin_extensions.sql",
+      "reason": "Every ingested span and every score of one; grows with product traffic"
     },
     {
-      "database": "clickhouse",
-      "table": "spans_per_session",
-      "source": "futureagi/tracer/services/clickhouse/v2/schema/008_per_session_rollup.sql",
-      "reason": "Per-span/trace/user ingestion, attribute fan-out or evaluation/rollup history grows with product traffic"
+      "database": "trajectdb",
+      "table": "curated_end_users",
+      "source": "futureagi/tracer/services/trajectdb/schema/002_core_tables.sql",
+      "reason": "One record per trace, session, end user or evaluation result, and rollups over them; grows with product traffic"
     },
     {
-      "database": "clickhouse",
-      "table": "spans_v2_dead_letter",
-      "source": "futureagi/tracer/services/clickhouse/v2/schema/003_dead_letter.sql",
-      "reason": "Per-span/trace/user ingestion, attribute fan-out or evaluation/rollup history grows with product traffic"
+      "database": "trajectdb",
+      "table": "curated_trace_sessions",
+      "source": "futureagi/tracer/services/trajectdb/schema/002_core_tables.sql",
+      "reason": "One record per trace, session, end user or evaluation result, and rollups over them; grows with product traffic"
     },
     {
-      "database": "clickhouse",
-      "table": "trace_count_rollup",
-      "source": "futureagi/tracer/services/clickhouse/v2/schema/012_trace_name_and_count_rollup.sql",
-      "reason": "Per-span/trace/user ingestion, attribute fan-out or evaluation/rollup history grows with product traffic"
+      "database": "trajectdb",
+      "table": "curated_traces",
+      "source": "futureagi/tracer/services/trajectdb/schema/002_core_tables.sql",
+      "reason": "One record per trace, session, end user or evaluation result, and rollups over them; grows with product traffic"
     },
     {
-      "database": "clickhouse",
-      "table": "trace_session_id_remap",
-      "source": "futureagi/tracer/services/clickhouse/v2/schema/019_id_remap.sql",
-      "reason": "Per-span/trace/user ingestion, attribute fan-out or evaluation/rollup history grows with product traffic"
-    },
-    {
-      "database": "clickhouse",
-      "table": "trace_sessions",
-      "source": "futureagi/tracer/services/clickhouse/v2/schema/018_trace_sessions.sql",
-      "reason": "Per-span/trace/user ingestion, attribute fan-out or evaluation/rollup history grows with product traffic"
-    },
-    {
-      "database": "clickhouse",
-      "table": "tracer_eval_logger",
-      "source": "futureagi/tracer/services/clickhouse/schema.py",
-      "reason": "Legacy CDC copy of high-volume observation, dataset or evaluation rows remains on retained installations"
-    },
-    {
-      "database": "clickhouse",
+      "database": "trajectdb",
       "table": "tracer_eval_logger_v2",
-      "source": "futureagi/tracer/services/clickhouse/v2/schema/011_eval_logger_v2.sql",
-      "reason": "Per-span/trace/user ingestion, attribute fan-out or evaluation/rollup history grows with product traffic"
+      "source": "futureagi/tracer/services/trajectdb/schema/002_core_tables.sql",
+      "reason": "One record per trace, session, end user or evaluation result, and rollups over them; grows with product traffic"
     },
     {
-      "database": "clickhouse",
-      "table": "tracer_observation_span",
-      "source": "futureagi/tracer/services/clickhouse/schema.py",
-      "reason": "Legacy CDC copy of high-volume observation, dataset or evaluation rows remains on retained installations"
+      "database": "trajectdb",
+      "table": "spans_per_session",
+      "source": "futureagi/tracer/services/trajectdb/schema/002_core_tables.sql",
+      "reason": "One record per trace, session, end user or evaluation result, and rollups over them; grows with product traffic"
     },
     {
-      "database": "clickhouse",
-      "table": "tracer_trace",
-      "source": "futureagi/tracer/services/clickhouse/schema.py",
-      "reason": "Legacy CDC copy of high-volume observation, dataset or evaluation rows remains on retained installations"
+      "database": "trajectdb",
+      "table": "spans_hourly_rollup",
+      "source": "futureagi/tracer/services/trajectdb/schema/002_core_tables.sql",
+      "reason": "One record per trace, session, end user or evaluation result, and rollups over them; grows with product traffic"
     },
     {
-      "database": "clickhouse",
-      "table": "traces",
-      "source": "futureagi/tracer/services/clickhouse/v2/schema/015_traces_and_trace_dict.sql",
-      "reason": "Per-span/trace/user ingestion, attribute fan-out or evaluation/rollup history grows with product traffic"
+      "database": "trajectdb",
+      "table": "trace_count_rollup",
+      "source": "futureagi/tracer/services/trajectdb/schema/002_core_tables.sql",
+      "reason": "One record per trace, session, end user or evaluation result, and rollups over them; grows with product traffic"
     },
     {
-      "database": "clickhouse",
+      "database": "trajectdb",
+      "table": "span_user_rollup",
+      "source": "futureagi/tracer/services/trajectdb/schema/002_core_tables.sql",
+      "reason": "One record per trace, session, end user or evaluation result, and rollups over them; grows with product traffic"
+    },
+    {
+      "database": "trajectdb",
+      "table": "dashboard_attr_rollup",
+      "source": "futureagi/tracer/services/trajectdb/schema/002_core_tables.sql",
+      "reason": "One record per trace, session, end user or evaluation result, and rollups over them; grows with product traffic"
+    },
+    {
+      "database": "trajectdb",
+      "table": "spans_v2_dead_letter",
+      "source": "futureagi/tracer/services/trajectdb/schema/002_core_tables.sql",
+      "reason": "One row per refused span, deleted trace, simulated recording or remapped identity; kept across upgrades"
+    },
+    {
+      "database": "trajectdb",
+      "table": "deleted_traces",
+      "source": "futureagi/tracer/services/trajectdb/schema/002_core_tables.sql",
+      "reason": "One row per refused span, deleted trace, simulated recording or remapped identity; kept across upgrades"
+    },
+    {
+      "database": "trajectdb",
+      "table": "simulation_recording_provenance",
+      "source": "futureagi/tracer/services/trajectdb/schema/002_core_tables.sql",
+      "reason": "One row per refused span, deleted trace, simulated recording or remapped identity; kept across upgrades"
+    },
+    {
+      "database": "trajectdb",
+      "table": "end_user_id_remap",
+      "source": "futureagi/tracer/services/trajectdb/schema/002_core_tables.sql",
+      "reason": "One row per refused span, deleted trace, simulated recording or remapped identity; kept across upgrades"
+    },
+    {
+      "database": "trajectdb",
+      "table": "trace_session_id_remap",
+      "source": "futureagi/tracer/services/trajectdb/schema/002_core_tables.sql",
+      "reason": "One row per refused span, deleted trace, simulated recording or remapped identity; kept across upgrades"
+    },
+    {
+      "database": "trajectdb",
       "table": "trajectory_items",
-      "source": "futureagi/tracer/services/clickhouse/v2/schema/040_trajectory_items.sql",
+      "source": "futureagi/tracer/services/trajectdb/schema/002_core_tables.sql",
       "reason": "Content-addressed message and tool-definition store grows with unique trajectory items across ingested LLM spans"
+    },
+    {
+      "database": "trajectdb",
+      "table": "fi_observed_attribute_keys",
+      "source": "futureagi/tracer/services/trajectdb/schema/003_observed_catalog.sql",
+      "reason": "Attribute fan-out of every ingested span, per project, key and value"
+    },
+    {
+      "database": "trajectdb",
+      "table": "fi_observed_attribute_values",
+      "source": "futureagi/tracer/services/trajectdb/schema/003_observed_catalog.sql",
+      "reason": "Attribute fan-out of every ingested span, per project, key and value"
+    },
+    {
+      "database": "trajectdb",
+      "table": "derived_metric_inputs",
+      "source": "futureagi/tracer/services/trajectdb/schema/004_derived_metrics.sql",
+      "reason": "Metric inputs, results and per-bucket state per unit and time bucket; grows with traffic and configured metrics"
+    },
+    {
+      "database": "trajectdb",
+      "table": "derived_metric_results",
+      "source": "futureagi/tracer/services/trajectdb/schema/004_derived_metrics.sql",
+      "reason": "Metric inputs, results and per-bucket state per unit and time bucket; grows with traffic and configured metrics"
+    },
+    {
+      "database": "trajectdb",
+      "table": "derived_metric_commits",
+      "source": "futureagi/tracer/services/trajectdb/schema/004_derived_metrics.sql",
+      "reason": "Metric inputs, results and per-bucket state per unit and time bucket; grows with traffic and configured metrics"
+    },
+    {
+      "database": "trajectdb",
+      "table": "metric_field_values",
+      "source": "futureagi/tracer/services/trajectdb/schema/004_derived_metrics.sql",
+      "reason": "Metric inputs, results and per-bucket state per unit and time bucket; grows with traffic and configured metrics"
+    },
+    {
+      "database": "trajectdb",
+      "table": "metric_bucket_totals",
+      "source": "futureagi/tracer/services/trajectdb/schema/004_derived_metrics.sql",
+      "reason": "Metric inputs, results and per-bucket state per unit and time bucket; grows with traffic and configured metrics"
+    },
+    {
+      "database": "trajectdb",
+      "table": "metric_unit_state",
+      "source": "futureagi/tracer/services/trajectdb/schema/004_derived_metrics.sql",
+      "reason": "Metric inputs, results and per-bucket state per unit and time bucket; grows with traffic and configured metrics"
+    },
+    {
+      "database": "trajectdb",
+      "table": "metric_source_dependencies",
+      "source": "futureagi/tracer/services/trajectdb/schema/004_derived_metrics.sql",
+      "reason": "Metric inputs, results and per-bucket state per unit and time bucket; grows with traffic and configured metrics"
+    },
+    {
+      "database": "trajectdb",
+      "table": "derived_metric_snapshot_units",
+      "source": "futureagi/tracer/services/trajectdb/schema/004_derived_metrics.sql",
+      "reason": "Metric inputs, results and per-bucket state per unit and time bucket; grows with traffic and configured metrics"
+    },
+    {
+      "database": "trajectdb",
+      "table": "derived_metric_snapshot_buckets",
+      "source": "futureagi/tracer/services/trajectdb/schema/004_derived_metrics.sql",
+      "reason": "Metric inputs, results and per-bucket state per unit and time bucket; grows with traffic and configured metrics"
+    },
+    {
+      "database": "trajectdb",
+      "table": "list_current_root_facts",
+      "source": "futureagi/tracer/services/trajectdb/schema/004_derived_metrics.sql",
+      "reason": "Current list state per trace, member and user; grows with product traffic"
+    },
+    {
+      "database": "trajectdb",
+      "table": "list_current_members",
+      "source": "futureagi/tracer/services/trajectdb/schema/004_derived_metrics.sql",
+      "reason": "Current list state per trace, member and user; grows with product traffic"
+    },
+    {
+      "database": "trajectdb",
+      "table": "list_current_user_activity",
+      "source": "futureagi/tracer/services/trajectdb/schema/004_derived_metrics.sql",
+      "reason": "Current list state per trace, member and user; grows with product traffic"
+    },
+    {
+      "database": "trajectdb",
+      "table": "trace_input_embeddings",
+      "source": "futureagi/tracer/services/trajectdb/schema/005_vector_tables.sql",
+      "reason": "One embedding or grouping row per trace input, error, dataset cell or cached answer; vectors make each row large"
+    },
+    {
+      "database": "trajectdb",
+      "table": "error_embeddings",
+      "source": "futureagi/tracer/services/trajectdb/schema/005_vector_tables.sql",
+      "reason": "One embedding or grouping row per trace input, error, dataset cell or cached answer; vectors make each row large"
+    },
+    {
+      "database": "trajectdb",
+      "table": "dataset_embeddings",
+      "source": "futureagi/tracer/services/trajectdb/schema/005_vector_tables.sql",
+      "reason": "One embedding or grouping row per trace input, error, dataset cell or cached answer; vectors make each row large"
+    },
+    {
+      "database": "trajectdb",
+      "table": "f6_grouping_features",
+      "source": "futureagi/tracer/services/trajectdb/schema/005_vector_tables.sql",
+      "reason": "One embedding or grouping row per trace input, error, dataset cell or cached answer; vectors make each row large"
+    },
+    {
+      "database": "trajectdb",
+      "table": "f6_grouping_buckets",
+      "source": "futureagi/tracer/services/trajectdb/schema/005_vector_tables.sql",
+      "reason": "One embedding or grouping row per trace input, error, dataset cell or cached answer; vectors make each row large"
+    },
+    {
+      "database": "trajectdb",
+      "table": "agentcc_semantic_cache",
+      "source": "futureagi/tracer/services/trajectdb/schema/005_vector_tables.sql",
+      "reason": "One embedding or grouping row per trace input, error, dataset cell or cached answer; vectors make each row large"
+    },
+    {
+      "database": "trajectdb",
+      "table": "pg_tracer_eval_logger",
+      "source": "futureagi/tracer/services/trajectdb/schema/006_cdc_dicts_and_views.sql",
+      "reason": "The pg-mirror's copy of a high-volume PostgreSQL table; a rewrite reads every mirrored row"
+    },
+    {
+      "database": "trajectdb",
+      "table": "pg_trace_annotation",
+      "source": "futureagi/tracer/services/trajectdb/schema/006_cdc_dicts_and_views.sql",
+      "reason": "The pg-mirror's copy of a high-volume PostgreSQL table; a rewrite reads every mirrored row"
+    },
+    {
+      "database": "trajectdb",
+      "table": "pg_model_hub_score",
+      "source": "futureagi/tracer/services/trajectdb/schema/006_cdc_dicts_and_views.sql",
+      "reason": "The pg-mirror's copy of a high-volume PostgreSQL table; a rewrite reads every mirrored row"
+    },
+    {
+      "database": "trajectdb",
+      "table": "pg_model_hub_row",
+      "source": "futureagi/tracer/services/trajectdb/schema/006_cdc_dicts_and_views.sql",
+      "reason": "The pg-mirror's copy of a high-volume PostgreSQL table; a rewrite reads every mirrored row"
+    },
+    {
+      "database": "trajectdb",
+      "table": "pg_model_hub_cell",
+      "source": "futureagi/tracer/services/trajectdb/schema/006_cdc_dicts_and_views.sql",
+      "reason": "The pg-mirror's copy of a high-volume PostgreSQL table; a rewrite reads every mirrored row"
+    },
+    {
+      "database": "trajectdb",
+      "table": "pg_simulate_test_execution",
+      "source": "futureagi/tracer/services/trajectdb/schema/006_cdc_dicts_and_views.sql",
+      "reason": "The pg-mirror's copy of a high-volume PostgreSQL table; a rewrite reads every mirrored row"
+    },
+    {
+      "database": "trajectdb",
+      "table": "pg_simulate_call_execution",
+      "source": "futureagi/tracer/services/trajectdb/schema/006_cdc_dicts_and_views.sql",
+      "reason": "The pg-mirror's copy of a high-volume PostgreSQL table; a rewrite reads every mirrored row"
+    },
+    {
+      "database": "trajectdb",
+      "table": "pg_usage_apicalllog",
+      "source": "futureagi/tracer/services/trajectdb/schema/006_cdc_dicts_and_views.sql",
+      "reason": "The pg-mirror's copy of a high-volume PostgreSQL table; a rewrite reads every mirrored row"
     },
     {
       "database": "postgres",
@@ -229,18 +295,6 @@
       "model": "AgentccWebhookEvent",
       "source": "futureagi/agentcc/models/webhook.py",
       "reason": "One delivery log per outgoing gateway webhook"
-    },
-    {
-      "database": "postgres",
-      "table": "fi_cdc_outbox",
-      "source": "futureagi/tracer/services/clickhouse/oss_outbox_cdc.py",
-      "reason": "One change-capture event per relational write; backlog grows while drain is behind"
-    },
-    {
-      "database": "postgres",
-      "table": "fi_cdc_deadletter",
-      "source": "futureagi/tracer/services/clickhouse/oss_outbox_cdc.py",
-      "reason": "Failed change-capture deliveries accumulate per event until repaired"
     },
     {
       "database": "postgres",

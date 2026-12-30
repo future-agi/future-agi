@@ -115,8 +115,8 @@ def run(root: Path, files: list[Path]) -> int:
 
 
 if __name__ == "__main__":
-    # The tests import deploy.*, and one the backend's SQL Workbench code.
-    sys.path[:0] = [str(ROOT), str(ROOT / "futureagi")]
+    # The tests import deploy.*.
+    sys.path.insert(0, str(ROOT))
     chosen = selected(ROOT / "deploy/tests")
     if sys.argv[1:] == ["--list"]:
         print(*(path.relative_to(ROOT) for path in chosen), sep="\n")

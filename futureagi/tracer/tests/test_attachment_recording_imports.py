@@ -186,7 +186,7 @@ def configure_recording_sources(scope, settings, monkeypatch, *, started_at=None
         return result
 
     reader.list_by_ids.side_effect = projected
-    monkeypatch.setattr("tracer.services.clickhouse.v2.get_reader", lambda: reader)
+    monkeypatch.setattr("tracer.services.trajectdb.span_reader.get_reader", lambda: reader)
     import tfc.ee_gates
 
     monkeypatch.setattr(

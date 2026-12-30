@@ -26,12 +26,12 @@ test('DATA-E2E-002: dataset discovery follows cell edits and column deletion', {
       'delete the column through its menu',
       'delete the synthetic dataset through Configure and check discovery again'],
     backendChecks: ['scoped cell and column edits preserve their exact immutable identities',
-      'latest edited ClickHouse cells match the exact Postgres identities and values',
+      'latest edited TrajectDB cells match the exact Postgres identities and values',
       'current property label, value choices and filtered UI/API rows agree after editing',
       'removed columns and datasets cannot be rediscovered through metadata or value requests'],
   }),
 }, async ({ page, actor, probe }, testInfo) => {
-  // ASYNC_JOB 60 + CDC_VISIBLE 180 + 6 UI_READY 360 + 60 navigation headroom.
+  // ASYNC_JOB 60 + MIRROR_VISIBLE 60 + 6 UI_READY 360 + 60 navigation headroom.
   test.setTimeout(660_000);
   page.setDefaultTimeout(UI_READY);
   const suffix = `${testInfo.workerIndex}-${Date.now().toString(36)}`;
@@ -112,11 +112,11 @@ test('DATA-E2E-002: dataset discovery follows cell edits and column deletion', {
       'SELECT id, row_id, value FROM model_hub_cell WHERE dataset_id = $1 AND column_id = $2 AND NOT deleted ORDER BY row_id::text',
       [datasetId, columnId]), POLL.ASYNC_JOB).toEqual(expectedCells);
   });
-  await test.step('backend check 2: latest edited cells reach ClickHouse', async () => {
-    await expect.poll(() => probe.ch<Cell>(
-      `SELECT id, row_id, value FROM model_hub_cell FINAL
-       WHERE dataset_id = {d:UUID} AND column_id = {c:UUID} AND NOT deleted AND _peerdb_is_deleted = 0
-       ORDER BY toString(row_id)`, { d: datasetId, c: columnId }), POLL.CDC_VISIBLE).toEqual(expectedCells);
+  await test.step('backend check 2: latest edited cells reach TrajectDB', async () => {
+    await expect.poll(() => probe.tdb<Cell>(
+      `SELECT id, row_id, value FROM pg_model_hub_cell FINAL
+       WHERE dataset_id = {d:String} AND column_id = {c:String} AND NOT deleted
+       ORDER BY row_id`, { d: datasetId, c: columnId }), POLL.MIRROR_VISIBLE).toEqual(expectedCells);
   });
 
   const valueParams = { property_id: `dataset_column:${columnId}`, metric_name: columnId,

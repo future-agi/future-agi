@@ -24,8 +24,6 @@ services:
   # through Google's Docker Hub mirror (mirror.gcr.io: same tags and digests,
   # no registry login). These stanzas and the mirror.gcr.io image: lines below
   # only change the registry; docker-compose.distributed.yml keeps Docker Hub.
-  property-catalog-clickhouse-bootstrap:
-    image: mirror.gcr.io/clickhouse/clickhouse-server:25.3-alpine
   property-catalog-kafka-volume-init:
     image: mirror.gcr.io/apache/kafka:4.1.0
   property-catalog-runtime-volume-init:
@@ -34,7 +32,7 @@ services:
     image: mirror.gcr.io/apache/kafka:4.1.0
   postgres:
     image: mirror.gcr.io/library/postgres:16
-    # Preserves docker-compose.distributed.yml's CDC/connection settings and
+    # Preserves docker-compose.distributed.yml's replication/connection settings and
     # disables crash-safety fsyncs: E2E Postgres is throwaway per run, and
     # Postgres 16 otherwise fsyncs every DDL/index across 880+ migrations.
     command: >
@@ -70,15 +68,21 @@ services:
       interval: 5s
       start_period: 30s
       start_interval: 1s
-  clickhouse:
-    image: mirror.gcr.io/clickhouse/clickhouse-server:25.3-alpine
-    # Seatbelt on 16GB CI runners: CH is the first OOM-kill victim otherwise.
+  # The base file publishes it on ${TRAJECTDB_PORT}, 24318 in this stack, and
+  # starts it with --allow-insecure-bind (plain HTTP on the Compose network).
+  trajectdb:
+    # Seatbelt on 16GB CI runners: above the server's own 2048 MB query limit.
     mem_limit: 3g
-    volumes:
-      - ./e2e/stack/clickhouse-metric-log.xml:/etc/clickhouse-server/config.d/e2e-metric-log.xml:ro
     healthcheck:
       interval: 5s
       start_period: 30s
+      start_interval: 1s
+  # Ready once the first copy is done and changes stream; the suite's reads of
+  # pg_* tables need that, and `up --wait` waits for it.
+  trajectdb-pg-mirror:
+    mem_limit: 1g
+    healthcheck:
+      interval: 5s
       start_interval: 1s
   property-catalog-kafka:
     image: mirror.gcr.io/apache/kafka:4.1.0
@@ -91,7 +95,7 @@ services:
     ports:
       - "127.0.0.1:${TEMPORAL_PORT:-7233}:7233"
     # Temporal opens a pool per internal service. Its default 20/10 pools can
-    # exhaust the shared 100-connection test Postgres alongside CDC and the API.
+    # exhaust the shared test Postgres alongside the mirror and the API.
     environment:
       SQL_MAX_CONNS: "5"
       SQL_MAX_IDLE_CONNS: "2"
@@ -99,17 +103,6 @@ services:
       SQL_VIS_MAX_IDLE_CONNS: "1"
     healthcheck:
       interval: 5s
-      start_interval: 1s
-  peerdb-catalog:
-    image: mirror.gcr.io/library/postgres:16-alpine
-    healthcheck:
-      interval: 5s
-      start_period: 30s
-      start_interval: 1s
-  peerdb-minio:
-    healthcheck:
-      interval: 5s
-      start_period: 30s
       start_interval: 1s
   postgres-schema-bootstrap:
     # This one-shot job registers the Temporal schedules. The attachment
@@ -129,24 +122,20 @@ services:
     depends_on:
       attachments-storage-bootstrap:
         condition: service_completed_successfully
-  # A live process is not namespace readiness; the one-shot must not race it.
-  peerdb-temporal:
-    image: mirror.gcr.io/temporalio/auto-setup:1.29.7@sha256:f14912b699cf73015ad5c4fc18d522d4b014db90e794039214dfb7c022c2644f
-    healthcheck:
-      test:
-        [
-          "CMD",
-          "temporal",
-          "operator",
-          "namespace",
-          "describe",
-          "--namespace",
-          "default",
-          "--address",
-          "peerdb-temporal:7233",
-        ]
-      interval: 5s
-      start_interval: 1s
+  # bootstrap_install registers the Temporal schedules again. Without the same
+  # values it would put back the default intervals and leave out the attachment
+  # schedules of the job above.
+  trajectdb-bootstrap:
+    environment:
+      <<: *e2e-attachments-env
+      FUTURE_AGI_TELEMETRY_DISABLED: "true"
+      FUTURE_AGI_TELEMETRY_URL: http://127.0.0.1:9
+      LITELLM_LOCAL_MODEL_COST_MAP: "True"
+      FI_SCHEDULE_PROCESS_INLINE_EVALS_SECONDS: "3"
+      FI_SCHEDULE_CHECK_ALERTS_SECONDS: "10"
+      FI_SCHEDULE_DRAIN_FEED_ALERTS_SECONDS: "3"
+      FI_SCHEDULE_RUN_EVALS_ON_SPANS_SECONDS: "3"
+      FI_SCHEDULE_DISPATCH_DERIVED_METRICS_SECONDS: "10"
   backend:
     # Here the executor is on link-public instead of the base file's executor
     # network; !override keeps each caller's membership exact (managed-mock
@@ -155,8 +144,6 @@ services:
     depends_on:
       mock-google:
         condition: service_healthy
-      sql-workbench-bootstrap:
-        condition: service_completed_successfully
       attachments-storage-bootstrap:
         condition: service_completed_successfully
       metrics-schema-bootstrap:
@@ -240,8 +227,6 @@ services:
       ALK_DAYTONA_SNAPSHOT: e2e-mock
       AGENTCC_BASE_URL: http://agentcc-gateway:8080
       AGENTCC_HARNESS_API_KEY: ${AGENTCC_INTERNAL_API_KEY:-local-dev-only-shared-secret-replace-me}
-      SQL_WORKBENCH_CH_USER: e2e_sql_service
-      SQL_WORKBENCH_CH_PASSWORD: e2e-sql-workbench-password-for-tests
       # The Why explainer's write APIs answer 404 unless this is on.
       WHY_EXPLAINER: "on"
       TOPICS_EXPLORE: "on"
@@ -274,7 +259,7 @@ services:
       ENABLE_GRPC: "false"
       GRANIAN_WORKERS: ${E2E_GRANIAN_WORKERS:-2}
       GRANIAN_THREADS: ${E2E_GRANIAN_THREADS:-2}
-      CH_POOL_SIZE: "16"
+      TRAJECTDB_POOL_SIZE: "16"
       FI_SCHEDULE_PROCESS_INLINE_EVALS_SECONDS: "3"
       FI_SCHEDULE_CHECK_ALERTS_SECONDS: "10"
       FI_SCHEDULE_DRAIN_FEED_ALERTS_SECONDS: "3"
@@ -392,13 +377,9 @@ services:
       METRICS_ENABLED: "1"
       LITELLM_LOCAL_MODEL_COST_MAP: "True"
       TEMPORAL_WORKER_RELOAD: "false"
-      SQL_WORKBENCH_CH_USER: e2e_sql_service
-      SQL_WORKBENCH_CH_PASSWORD: e2e-sql-workbench-password-for-tests
     depends_on:
       backend:
         condition: service_healthy
-      sql-workbench-bootstrap:
-        condition: service_completed_successfully
       metrics-schema-bootstrap:
         condition: service_completed_successfully
     healthcheck: *worker-health
@@ -486,44 +467,17 @@ services:
       FUTURE_AGI_TELEMETRY_URL: http://127.0.0.1:9
       LITELLM_LOCAL_MODEL_COST_MAP: "True"
       TEMPORAL_WORKER_RELOAD: "false"
-      SQL_WORKBENCH_CH_USER: e2e_sql_service
-      SQL_WORKBENCH_CH_PASSWORD: e2e-sql-workbench-password-for-tests
     depends_on:
       backend:
         condition: service_healthy
-      sql-workbench-bootstrap:
-        condition: service_completed_successfully
     healthcheck: *worker-health
-  sql-workbench-bootstrap:
-    image: futureagi/future-agi:${FUTURE_AGI_VERSION:-latest}
-    entrypoint: ["python", "/app/backend/bootstrap_sql.py"]
-    restart: "no"
-    mem_limit: 256m
-    cpus: 0.5
-    environment:
-      FUTURE_AGI_E2E_FIXTURE: sql-workbench
-      FUTURE_AGI_TELEMETRY_DISABLED: "true"
-      FUTURE_AGI_TELEMETRY_URL: http://127.0.0.1:9
-      SQL_WORKBENCH_CH_USER: e2e_sql_service
-      SQL_WORKBENCH_CH_PASSWORD: e2e-sql-workbench-password-for-tests
-      CH_HOST: clickhouse
-      CH_PORT: "9000"
-      CH_DATABASE: ${CH25_DATABASE:-${CH_DATABASE:-default}}
-      CH_USERNAME: ${CH_USERNAME:-default}
-      CH_PASSWORD: ${CH_PASSWORD:-e2e-clickhouse-password}
-      CH25_EVAL_LOGGER_TABLE: ${CH25_EVAL_LOGGER_TABLE:-tracer_eval_logger}
-    depends_on:
-      clickhouse-cdc-bootstrap:
-        condition: service_completed_successfully
   # docker-compose.distributed.yml's metrics-schema-bootstrap applies the Metrics
-  # ClickHouse schema (009, 011, 028-038) only while METRICS_ENABLED is on, which
-  # this stack sets per service rather than in .env. Without it every refresh
-  # fails (metric_schema_not_installed) and no Metrics value is ever published.
+  # tables and columns only while METRICS_ENABLED is on, which this stack sets
+  # per service rather than in .env. Without it every refresh fails
+  # (metric_schema_not_installed) and no Metrics value is ever published.
   metrics-schema-bootstrap:
     environment:
       METRICS_ENABLED: "1"
-      # Passed to the runner through the environment, never argv.
-      CH_PASSWORD: ${CH_PASSWORD:-e2e-clickhouse-password}
       FUTURE_AGI_TELEMETRY_DISABLED: "true"
       FUTURE_AGI_TELEMETRY_URL: http://127.0.0.1:9
   fi-collector:
@@ -570,14 +524,6 @@ services:
       AGENTCC_ADMIN_LISTEN_ADDR: ""
       AGENTCC_LOG_FLUSH_INTERVAL: "250ms"
       AGENTCC_OTLP_FLUSH_INTERVAL: "250ms"
-  peerdb-init:
-    environment:
-      # Root compose never passes the flag to peerdb-init, so the setup script
-      # attempts the retired tracer_observation_span mirror.
-      CH25_DROP_LEGACY_CDC_CHAIN: "true"
-      PEERDB_IDLE_TIMEOUT_SECONDS: "2"
-      FUTURE_AGI_TELEMETRY_DISABLED: "true"
-      FUTURE_AGI_TELEMETRY_URL: http://127.0.0.1:9
   skills-fakes:
     image: mirror.gcr.io/library/node:22-alpine@sha256:83d923b3c7447fd998cbada9d918d67f64efc7375a104f4ce681f0e8cd496400
     command: ["node", "/srv/server.mjs"]
@@ -606,18 +552,6 @@ services:
   # Literal values, not ${...} defaults: a value exported in the caller's shell
   # takes precedence over the env file, and these services must keep sending
   # telemetry registration to loopback. The services above set the same pair.
-  clickhouse-native-bootstrap:
-    environment:
-      FUTURE_AGI_TELEMETRY_DISABLED: "true"
-      FUTURE_AGI_TELEMETRY_URL: http://127.0.0.1:9
-  clickhouse-cdc-bootstrap:
-    environment:
-      FUTURE_AGI_TELEMETRY_DISABLED: "true"
-      FUTURE_AGI_TELEMETRY_URL: http://127.0.0.1:9
-  peerdb-temporal-init:
-    environment:
-      FUTURE_AGI_TELEMETRY_DISABLED: "true"
-      FUTURE_AGI_TELEMETRY_URL: http://127.0.0.1:9
   serving:
     environment:
       FUTURE_AGI_TELEMETRY_DISABLED: "true"

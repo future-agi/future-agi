@@ -68,7 +68,7 @@ from tracer.serializers.public_score_configs import (
     PublicScoreConfigResponseSerializer,
     PublicScoreConfigWriteSerializer,
 )
-from tracer.services.clickhouse.list_cursor import (
+from tracer.services.read_deadlines.list_cursor import (
     ListCursorError,
     cursor_scope_for_request,
     decode_list_cursor,

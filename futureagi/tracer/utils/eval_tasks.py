@@ -258,38 +258,21 @@ def parsing_evaltask_filters(
 
 
 def _derive_session_candidate_ids(eval_task) -> list[str]:
-    """Re-derive the in-scope session candidate ids from ClickHouse (P3b step2,
-    Slice C / DESIGN §5) — the CH replacement for the old PG ``Trace.objects
-    .filter(span matches).exclude(session__isnull=True).values('session_id')``
-    subquery.
+    """The ids of the sessions the task's filters select, read from the spans.
 
-    Post-flip the ``Trace.session`` FK is ``None`` (only spans carry the
-    deterministic ``trace_session_id``), so the PG subquery silently omits every
-    net-new session and a session-level eval would never run on it. CH derives
-    the candidate set straight off the spans the filters match:
+    Only spans carry a session's id: the ``Trace.session`` foreign key is empty
+    for collected sessions, so PostgreSQL cannot list them.
 
-      • ``parsing_evaltask_filters_for_ch`` produces the same narrow filter
-        kwargs the PG ``parsing_evaltask_filters`` Q encodes (the companion used
-        by ``eval_task.py`` for the rerun count).
-      • ``project_id`` is force-scoped to the eval_task's own tenant (the spans
-        table is multi-tenant — defense-in-depth, exactly like
-        ``eval_task.py``'s tenant gate), so the candidate set can't leak another
-        tenant's sessions even if ``filters`` carry a different project_id.
-      • ``distinct_session_ids_with_filters`` is remap-aware: a straddler's old +
-        new id spans collapse to ONE survivor id (the session appears once,
-        under its canonical/old id) and a net-new session's deterministic id has
-        no remap row → it is included.
+      • ``parsing_evaltask_filters_for_ch`` gives the same narrow filters as
+        ``parsing_evaltask_filters`` does for PostgreSQL.
+      • ``project_id`` is always the task's own, whatever the filters carry.
+      • A session known by an old and a new id comes back once, under its old
+        one.
 
-    ``span_attributes_filters`` are NOT translated by ``_for_ch`` (they need the
-    v2 FilterEngine) and — unlike the trace/span paths — sessions have no PG
-    fallback to widen to. We log when a task carries them so an over-inclusive
-    candidate set (the filtered-out attribute subset is ignored) is visible
-    rather than silent; the CH25-TODO mirrors ``eval_task.py:1554``.
-    CH25-TODO(span_attributes_filters_for_ch): wire a v2-FilterEngine-backed
-    attribute predicate so 100% of session filter shapes route through CH.
+    ``span_attributes_filters`` are not applied here, so the set can be too
+    wide. A task that carries them is logged.
     """
-    from tracer.services.clickhouse.v2 import get_reader
-    from tracer.services.clickhouse.v2.span_reader import CHSpanReader
+    from tracer.services.trajectdb.span_reader import TrajectDbSpanReader, get_reader
 
     raw_filters = eval_task.filters or {}
     if isinstance(raw_filters, dict) and raw_filters.get("span_attributes_filters"):
@@ -301,12 +284,12 @@ def _derive_session_candidate_ids(eval_task) -> list[str]:
                 "session candidate derivation; candidate set ignores that subset"
             ),
         )
-    ch_kwargs = CHSpanReader.parsing_evaltask_filters_for_ch(raw_filters)
+    span_filters = TrajectDbSpanReader.parsing_evaltask_filters_for_ch(raw_filters)
     # Force-scope to the eval_task's tenant regardless of any project_id the
     # payload filters carry (mirrors eval_task.py's tenant gate).
-    ch_kwargs["project_id"] = str(eval_task.project_id)
+    span_filters["project_id"] = str(eval_task.project_id)
     with get_reader() as reader:
-        return reader.distinct_session_ids_with_filters(**ch_kwargs)
+        return reader.distinct_session_ids_with_filters(**span_filters)
 
 
 def _bridge_retired_dispatcher(eval_task: EvalTask) -> bool:

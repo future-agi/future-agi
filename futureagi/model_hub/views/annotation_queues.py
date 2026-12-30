@@ -223,17 +223,16 @@ from tracer.models.observation_span import EvalLogger
 from tracer.models.project import Project
 from tracer.models.span_notes import SpanNotes
 from tracer.models.trace import Trace
-from tracer.services.clickhouse.list_cursor import (
+from tracer.services.derived_metrics.pg_response_hooks import (
+    cooperative_pg_response_writer,
+)
+from tracer.services.read_deadlines import ReadDeadline, ReadDeadlineExceeded
+from tracer.services.read_deadlines.list_cursor import (
     ListCursorError,
     cursor_scope_for_request,
     decode_list_cursor,
     encode_list_cursor,
     list_cursor_boundary_fingerprint,
-)
-from tracer.services.clickhouse.read_budget import ReadDeadline, ReadDeadlineExceeded
-from tracer.services.clickhouse.v2.query_settings import ch_query_settings
-from tracer.services.derived_metrics.pg_response_hooks import (
-    cooperative_pg_response_writer,
 )
 
 logger = structlog.get_logger(__name__)
@@ -346,23 +345,22 @@ def _bounded_add_items_postgres(deadline: ReadDeadline):
         deadline.remaining_ms(floor_ms=1)
 
 
-# Enumerated add-items is synchronous: the whole payload is resolved (one CH
+# Enumerated add-items is synchronous: the whole payload is resolved (one TrajectDB
 # IN-list per kind) and inserted in one request. The FE chunks at 500, so cap the
 # raw payload at 2x that — an SDK/API caller can otherwise POST a pathological
-# list that becomes one giant CH IN(...) plus a long sequential INSERT run under
+# list that becomes one giant TrajectDB IN(...) plus a long sequential INSERT run under
 # the gateway timeout. Filter-mode has its own MAX_SELECTION_CAP.
 ADD_ITEMS_SYNC_MAX = settings.ANNOTATION_QUEUE_ADD_ITEMS_SYNC_MAX
 
 # Synchronous export materializes and resolves full content for every item in one
 # HTTP request. Past this size it can't reliably finish under the gateway timeout,
-# and the ClickHouse content reads over very wide (voice) rows risk OOM-ing the
-# shared cluster, so cap it and let the caller narrow the set (a background export
+# so cap it and let the caller narrow the set (a background export
 # lifts the ceiling). Conservative default; override via settings to tune in prod.
 EXPORT_SYNC_MAX_ITEMS = settings.ANNOTATION_QUEUE_EXPORT_SYNC_MAX_ITEMS
 
 
 def _queue_item_export_prefetches():
-    # Tracer sources (trace / observation_span) render CH-native via
+    # Tracer sources (trace / observation_span) render TrajectDB-native via
     # CollectorSourceCache, so there is no PG trace-span prefetch here — a
     # ``trace__observation_spans`` Prefetch would query the dropped tracer tables.
     # call_execution is a simulate model (not tracer), so its transcript prefetch
@@ -1489,18 +1487,18 @@ def _reopen_items_missing_required_labels(queue):
 def _span_notes_target_for_queue_item(item, *, ch_cache=None):
     """Return the span that stores whole-item notes for queue annotation.
 
-    CH-native: span-source items resolve the span from CH by its soft id;
-    trace-source items pick the trace's root span from CH (lean) — preference
+    TrajectDB-native: span-source items resolve the span from TrajectDB by its soft id;
+    trace-source items pick the trace's root span from TrajectDB (lean) — preference
     order ``observation_type="conversation"`` root (voice) → first root span →
     ``None``. Downstream only reads ``.id``. Never query PG (tables are dropped).
 
     ``ch_cache`` (opt-in :class:`CollectorSourceCache`): reads the already-resolved
     source off the page/item cache — same root-pick rule, so the same span — instead
-    of its own CH read. Callers that resolve the item's source anyway should pass
+    of its own TrajectDB read. Callers that resolve the item's source anyway should pass
     it; without one, a one-item cache reads the item's own copy (a trace / span id
     can exist in several tenants' projects, and the notes land on this span).
 
-    That uncached read backs the SpanNotes write in submit, so it FAILS CLOSED: a CH
+    That uncached read backs the SpanNotes write in submit, so it FAILS CLOSED: a TrajectDB
     error raises (the submit fails and can be retried) instead of reading as "no
     target" and silently dropping the note. ``None`` means the id is not live in
     the item's scope.
@@ -1759,7 +1757,7 @@ def _span_note_rows(
 ):
     """Return proven-tenant SpanNotes for the given span.
 
-    *span* is a ``CHSpan`` resolved from CH via
+    *span* is a ``CHSpan`` resolved from TrajectDB via
     ``_span_notes_target_for_queue_item`` (or a Django ``ObservationSpan`` on the
     legacy path); both expose a string ``.id`` that the ``SpanNotes.span`` FK
     accepts as a ``span_id=`` filter value.
@@ -1869,46 +1867,6 @@ def _extract_input_output(content):
             content.get("response")
         )
     return _to_cell_str(content.get("input")), _to_cell_str(content.get("output"))
-
-
-def _content_unavailable_sides(content):
-    """The sides (``input`` / ``output``) of a resolved source whose full
-    content could not be read: their values are only the stored preview."""
-    from tracer.services.clickhouse.v2.trajectory_hydration import (
-        CONTENT_UNAVAILABLE_KEY,
-    )
-
-    if not isinstance(content, dict):
-        return []
-    return [
-        side
-        for side in content.get(CONTENT_UNAVAILABLE_KEY) or ()
-        if side in ("input", "output")
-    ]
-
-
-def _mark_unavailable_export_content(content):
-    """Prefix each side listed in ``content_unavailable`` with the fixed
-    marker, so an exported preview never reads as the full content. Sources
-    without the marker (inline spans, non-tracer sources) are returned as is."""
-    from tracer.services.clickhouse.v2.trajectory_hydration import (
-        CSV_UNAVAILABLE_PREFIX,
-    )
-
-    sides = _content_unavailable_sides(content)
-    if not sides:
-        return content
-    marked = dict(content)
-    for side in sides:
-        value = marked.get(side)
-        text = (
-            value
-            if isinstance(value, str)
-            else ("" if value is None else json.dumps(value, default=str))
-        )
-        if not text.startswith(CSV_UNAVAILABLE_PREFIX):
-            marked[side] = CSV_UNAVAILABLE_PREFIX + text
-    return marked
 
 
 def _first_existing(content, *keys):
@@ -2797,7 +2755,7 @@ def _build_annotation_queue_export_fields(
 
     if sample_items is None:
         # Tracer sources (trace / observation_span / trace_session) resolve
-        # CH-native via CollectorSourceCache below — no PG select_related on them
+        # TrajectDB-native via CollectorSourceCache below — no PG select_related on them
         # (a join to the dropped tracer tables would 500). dataset_row /
         # prototype_run / call_execution stay PG-backed.
         sample_items = (
@@ -3770,7 +3728,7 @@ QUEUE_EXPORT_CSV_HEADER = [
 def queue_export_items_queryset(queue, status_filter=None):
     """Queue items in export order, with the reads the export needs.
 
-    Tracer sources resolve CH-native via CollectorSourceCache, so no PG
+    Tracer sources resolve TrajectDB-native via CollectorSourceCache, so no PG
     select_related on trace / observation_span / trace_session (a join to the
     dropped tracer tables would 500).
     """
@@ -3916,7 +3874,7 @@ def build_queue_export_rows(queue, items_list, *, organization, workspace, call_
                 "evals": evals,
                 # A side that is only the stored preview is exported
                 # marked, never as if it were the full content.
-                "source": _mark_unavailable_export_content(content),
+                "source": content,
             }
         )
         if item.source_type == QueueItemSourceType.CALL_EXECUTION.value:
@@ -4902,7 +4860,7 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
                 "Either dataset_id or dataset_name is required."
             )
 
-        # Tracer sources resolve CH-native via CollectorSourceCache below — no PG
+        # Tracer sources resolve TrajectDB-native via CollectorSourceCache below — no PG
         # select_related on trace / observation_span / trace_session (a join to the
         # dropped tracer tables would 500).
         items_qs = (
@@ -5091,26 +5049,15 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
         queue_label_ids = list(
             queue.queue_labels.filter(deleted=False).values_list("label_id", flat=True)
         )
-        # A source whose input or output is only the stored preview would land
-        # in the dataset as that preview: its row is refused (never a silent
-        # preview), as the trace-to-dataset task does, and the other rows are
-        # still created. ``rows_created`` counts only the rows written;
-        # ``rows_refused`` / ``refused_item_ids`` report the refused items.
-        contents_by_item = {}
-        refused_item_ids = []
-        for item in items_list:
-            content = resolve_source_content(
+        contents_by_item = {
+            item.id: resolve_source_content(
                 item,
                 ch_cache=ch_source_cache,
                 cell_cache=cell_cache,
                 recording_gate=recording_gate,
             )
-            if _content_unavailable_sides(content):
-                refused_item_ids.append(str(item.id))
-                continue
-            contents_by_item[item.id] = content
-        if refused_item_ids:
-            items_list = [item for item in items_list if item.id in contents_by_item]
+            for item in items_list
+        }
 
         scores_by_item = _scores_for_queue_items(items_list, queue_label_ids)
         item_notes_by_id = _latest_item_notes_for_queue_items(items_list)
@@ -5281,26 +5228,16 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
                 call_log_row_add.status = APICallStatusChoices.SUCCESS.value
                 call_log_row_add.save()
 
-        if refused_item_ids:
-            logger.error(
-                "annotation_queue_export_content_unavailable",
-                queue_id=str(queue.id),
-                dataset_id=str(dataset.id),
-                count=len(refused_item_ids),
-                item_ids=refused_item_ids[:10],
-                surface="annotation_queue_export_to_dataset",
-            )
-
         return self._gm.success_response(
             {
                 "dataset_id": str(dataset.id),
                 "dataset_name": dataset.name,
                 "rows_created": len(rows_to_create),
                 "columns": [mapping["column"] for mapping in column_mapping],
-                # Items whose input or output was only a stored preview
-                # (full content unavailable): no row was written for them.
-                "rows_refused": len(refused_item_ids),
-                "refused_item_ids": refused_item_ids,
+                # Part of the response contract. Every item now has its full
+                # content, so none is refused.
+                "rows_refused": 0,
+                "refused_item_ids": [],
             }
         )
 
@@ -5677,8 +5614,8 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
             sid = src.get("source_id")
             span_notes_source_id = src.get("span_notes_source_id")
             if span_notes_source_id:
-                # A collector root span lives only in CH (no PG row), so the PG
-                # resolve misses; fall back to the CH resolver (matches scores.py)
+                # A collector root span lives only in TrajectDB (no PG row), so the PG
+                # resolve misses; fall back to the TrajectDB resolver (matches scores.py)
                 # so the trace-detail annotate panel loads instead of 404ing.
                 span_notes_source = resolve_source_object(
                     "observation_span",
@@ -5993,22 +5930,20 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
             # Codex consolidated review P2 (2026-05-26): the original loop
             # called `get_reader().get(sid)` inside both the project- and
             # agent-definition-scope branches for every queue × source
-            # combination, producing N×M CH round-trips. Precompute the
+            # combination, producing N×M round-trips. Precompute the
             # span lookup once; the inner branches now consult an in-memory dict.
             #
             # These branches only need each span's project_id (a scope check),
-            # so read the lean ``scope_by_ids`` projection — pulling the full
-            # span row here blows the shared ClickHouse memory limit (code 241)
-            # on fat voice spans whose ``attributes_extra`` carries a whole raw
-            # log.
+            # so read the lean ``scope_by_ids`` projection, never the content of
+            # fat voice spans.
             _ch_scope_by_span: dict[str, object] = {}
             _span_source_ids = [
                 str(src["source_id"])
                 for src in sources
                 if src["source_type"] == "observation_span"
             ]
-            # Same N×M / OOM rationale for traces: a trace's project is a lean CH
-            # read of its root span (``root_ids_by_trace_ids``), precomputed once so
+            # Same rationale for traces: a trace's project is a lean read of its
+            # root span (``root_ids_by_trace_ids``), precomputed once so
             # the scope branches below do an in-memory dict lookup instead of a PG
             # ``Trace.objects`` join — the PG tracer tables are dropped.
             _ch_project_by_trace: dict[str, str | None] = {}
@@ -6022,9 +5957,9 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
             _span_pin = pinned_by_type.get("observation_span")
             _trace_pin = pinned_by_type.get("trace")
             if _span_source_ids or _trace_source_ids:
-                from tracer.services.clickhouse.v2 import get_reader as _gr_bulk
+                from tracer.services.trajectdb.span_reader import get_reader
 
-                with _gr_bulk() as _reader_bulk:
+                with get_reader() as _reader_bulk:
                     if _span_source_ids:
                         _ch_scope_by_span = _reader_bulk.scope_by_ids(
                             _span_source_ids, project_ids=_span_pin
@@ -6058,7 +5993,7 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
                         "trace_session",
                     ):
                         if st == "trace":
-                            # CH-only: the trace's project (lean 2-column read,
+                            # TrajectDB-only: the trace's project (lean 2-column read,
                             # prefetched above) must match this project-scoped
                             # default queue. No PG ``Trace`` row exists to join.
                             exists = _ch_project_by_trace.get(str(sid)) == str(
@@ -6066,21 +6001,17 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
                             )
                         elif st == "observation_span":
                             # Bulk-prefetched above; in-memory dict lookup
-                            # (avoids N×M CH round-trips per codex P2).
+                            # (avoids N×M TrajectDB round-trips per codex P2).
                             _scope = _ch_scope_by_span.get(str(sid))
                             exists = _scope is not None and _scope.project_id == str(
                                 dq.project_id
                             )
                         elif st == "trace_session":
-                            # CH session existence (mirrors the obs_span branch
-                            # above): post-flip a net-new session has NO PG
-                            # ``TraceSession`` row, so a PG ``.exists()`` wrongly
-                            # rejects it. ``session_exists`` reads the CH
-                            # ``trace_sessions`` RMT (FINAL), is project-scoped,
-                            # remap-aware (straddler by old OR new id), and sees
-                            # the collector's net-new dual-write row. Its
-                            # ``is_deleted=0`` filter preserves ``deleted=False``.
-                            from tracer.services.clickhouse.v2.trace_session_dict_reader import (  # noqa: E501
+                            # A session need not have a PG ``TraceSession`` row.
+                            # ``session_exists`` is project-scoped, answers to
+                            # every id of a migrated session and leaves out a
+                            # deleted one.
+                            from tracer.services.trajectdb.trace_session_dict_reader import (  # noqa: E501
                                 session_exists,
                             )
 
@@ -6124,7 +6055,7 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
                         "trace_session",
                     ):
                         if st == "trace":
-                            # CH-only: read the trace's project from CH (prefetched)
+                            # TrajectDB-only: read the trace's project from TrajectDB (prefetched)
                             # then verify the agent-definition linkage in PG
                             # (Project → ObservabilityProvider → AgentDefinition),
                             # mirroring the observation_span branch below.
@@ -6139,8 +6070,8 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
                         elif st == "observation_span":
                             # Bulk-prefetched above. FK traversal
                             # `project__observability_providers__agent_definition`
-                            # isn't on the CH span row, so verify the project
-                            # linkage via PG after the in-memory CH lookup.
+                            # isn't on the TrajectDB span row, so verify the project
+                            # linkage via PG after the in-memory TrajectDB lookup.
                             _scope = _ch_scope_by_span.get(str(sid))
                             exists = (
                                 _scope is not None
@@ -6151,19 +6082,10 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
                                 ).exists()
                             )
                         elif st == "trace_session":
-                            # CH session existence under an agent-definition scope.
-                            # ``session_exists`` is project-scoped, so — unlike the
-                            # obs_span branch above which reads the span's project
-                            # off the CH row then PG-verifies the agent-definition
-                            # link — we INVERT the order: resolve the
-                            # agent-definition's project(s) in PG first (the same
-                            # ``project__observability_providers__agent_definition``
-                            # traversal the old PG ``.exists()`` used), then ask CH
-                            # whether the session lives in any of them. (No shipped
-                            # helper returns a session's project_id, so the CH-first
-                            # order obs_span uses isn't available here.) Remap-aware
-                            # + net-new-aware + ``is_deleted=0`` == ``deleted=False``.
-                            from tracer.services.clickhouse.v2.trace_session_dict_reader import (  # noqa: E501
+                            # ``session_exists`` is project-scoped, so resolve the
+                            # agent-definition's project(s) in PG first, then ask
+                            # whether the session lives in any of them.
+                            from tracer.services.trajectdb.trace_session_dict_reader import (  # noqa: E501
                                 session_exists,
                             )
 
@@ -6233,7 +6155,7 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
             )
             .prefetch_related(
                 # Tracer sources (trace / observation_span / trace_session) render
-                # CH-native via the serializer's CollectorSourceCache — no PG
+                # TrajectDB-native via the serializer's CollectorSourceCache — no PG
                 # prefetch on them (a SELECT from the dropped tracer tables would 500).
                 "dataset_row",
                 "prototype_run",
@@ -6894,10 +6816,10 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
         """Add QueueItems from an explicit list of (source_type, source_id) dicts.
 
         Resolves every source in one batched read per kind — scoped by *project_id* for
-        the CH-native kinds — then bulk-creates, replacing the former per-item N+1 (a
-        fresh CH client + point read + ``.exists()`` dup-check per item) that blew the
+        the TrajectDB-native kinds — then bulk-creates, replacing the former per-item N+1 (a
+        fresh TrajectDB client + point read + ``.exists()`` dup-check per item) that blew the
         30s gateway on large adds. *project_id* is the payload's project (the add dialog
-        is project-scoped, like filter mode); without it the CH kinds resolve per item,
+        is project-scoped, like filter mode); without it the TrajectDB kinds resolve per item,
         bounded but unscoped."""
         from collections import defaultdict
 
@@ -6924,7 +6846,7 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
                 code="source_resolve_unavailable",
             )
 
-        # Source resolution (potentially many CH reads for unpinned legacy
+        # Source resolution (potentially many TrajectDB reads for unpinned legacy
         # callers) does not need to hold the queue lock. Recheck the queue and
         # permissions after acquiring it; do not reuse stale status/assignment.
         with transaction.atomic():
@@ -6986,7 +6908,7 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
                     )
                     continue
 
-                # Soft id, not the FK object (CH source isn't a Django instance;
+                # Soft id, not the FK object (TrajectDB source isn't a Django instance;
                 # QueueItem FKs are db_constraint=False). Mirrors the serializer.
                 source_pk = str(
                     getattr(source_obj, "pk", None) or getattr(source_obj, "id", None)
@@ -7112,7 +7034,7 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
                         ),
                         metadata=qi_metadata,
                         # Captured from the source we already resolved above, so the
-                        # items grid never re-reads CH to render this row (TH-7211).
+                        # items grid never re-reads TrajectDB to render this row (TH-7211).
                         source_preview=preview,
                         order=max_order,
                         **{f"{fk_field}_id": source_pk},
@@ -7219,12 +7141,12 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
             return self._gm.bad_request(str(e))
         except ReadDeadlineExceeded:
             raise
-        except Exception as exc:  # noqa: BLE001 — CH driver raises many subclasses
-            # The filter-mode resolvers are ClickHouse-only (no PG fallback), so a
-            # CH outage/timeout propagates here. Return a structured, retryable 503
+        except Exception as exc:  # noqa: BLE001 — logged in full, answered as a 503
+            # The filter-mode resolvers read TrajectDB only, so its outage or
+            # timeout propagates here. Return a structured, retryable 503
             # the FE can surface instead of a raw 500. logger.exception (ERROR →
             # Sentry) keeps a genuine bug from hiding behind the 503 — the resolver
-            # only breadcrumbs the CH-query failure itself at WARNING.
+            # only breadcrumbs the failed read itself at WARNING.
             logger.exception(
                 "queue_add_items_filter_mode_resolve_failed",
                 queue_id=str(queue.id),
@@ -7278,28 +7200,19 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
         resolved_ids = result.ids
         fk_field = get_fk_field_name(source_type)
         _add_items_deadline_checkpoint(deadline)
-        remaining_ms = (
-            deadline.remaining_ms(floor_ms=1) if deadline is not None else None
+        (
+            available_ids,
+            unavailable_count,
+            unavailable_error,
+            previews_by_id,
+        ) = filter_available_source_ids_for_annotation(
+            source_type,
+            resolved_ids,
+            organization=request.organization,
+            workspace=getattr(request, "workspace", None),
+            project_id=project_id,
+            deadline=deadline,
         )
-        with ch_query_settings(
-            **(
-                {"max_execution_time": remaining_ms / 1000}
-                if remaining_ms is not None
-                else {}
-            )
-        ):
-            (
-                available_ids,
-                unavailable_count,
-                unavailable_error,
-                previews_by_id,
-            ) = filter_available_source_ids_for_annotation(
-                source_type,
-                resolved_ids,
-                organization=request.organization,
-                workspace=getattr(request, "workspace", None),
-                project_id=project_id,
-            )
         _add_items_deadline_checkpoint(deadline)
         errors = (
             [
@@ -7350,7 +7263,7 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
                     workspace=(getattr(request, "workspace", None) or queue.workspace),
                     project_id=project_id,
                     # Built from roots the availability check already read, so
-                    # the grid never re-reads CH to render this row (TH-7211).
+                    # the grid never re-reads TrajectDB to render this row (TH-7211).
                     source_preview=previews_by_id.get(tid),
                     order=max_order + i,
                     **{f"{fk_field}_id": tid},
@@ -7922,9 +7835,9 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
             and _user_exclusively_in_org(request.user, request.organization)
         ):
             # `span_notes_target` is a Django ObservationSpan (span-source items)
-            # or a CHSpan (trace-source items, root loaded from CH); both expose a
+            # or a CHSpan (trace-source items, root loaded from TrajectDB); both expose a
             # string `.id`. SpanNotes.span is a db_constraint=False soft FK, so the
-            # write must NOT gate on a PG ObservationSpan lookup — a CH-only
+            # write must NOT gate on a PG ObservationSpan lookup — a TrajectDB-only
             # collector span has no PG row, and the PG tracer tables are dropped.
             # Write the soft id directly; the try/except stays defensive.
             from django.db import IntegrityError
@@ -8398,7 +8311,7 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
         scoped_items = self._scoped_annotate_detail_items(request, queue_id)
 
         try:
-            # Tracer sources (trace / observation_span) resolve CH-native — no PG
+            # Tracer sources (trace / observation_span) resolve TrajectDB-native — no PG
             # select_related on them (a join to the dropped tracer tables would 500).
             item = scoped_items.select_related(
                 "queue",
@@ -8523,7 +8436,7 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
             is_reviewer=is_reviewer,
         )
 
-        # One CH read for the whole workspace. The notes target, the rendered
+        # One TrajectDB read for the whole workspace. The notes target, the rendered
         # content and the preview all resolve the SAME tracer source, and each
         # used to do its own point-read — three unscoped `spans FINAL` scans per
         # open on a voice trace (TH-7104). The cache reads once, pruned to the

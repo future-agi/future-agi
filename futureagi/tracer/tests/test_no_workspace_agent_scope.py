@@ -10,10 +10,8 @@ from model_hub.models.evals_metric import EvalTemplate
 from simulate.models import AgentDefinition
 from simulate.models.eval_config import SimulateEvalConfig
 from simulate.models.run_test import RunTest
-from tracer.services.clickhouse.read_budget import ReadDeadline
-from tracer.services.clickhouse.v2.property_catalog.source_adapters import (
-    CurrentDefinitionSource,
-)
+from tracer.services.property_catalog.source_adapters import CurrentDefinitionSource
+from tracer.services.read_deadlines import ReadDeadline
 from tracer.services.dashboard_metrics_catalog import (
     resolve_property_catalog_agent_scope,
 )

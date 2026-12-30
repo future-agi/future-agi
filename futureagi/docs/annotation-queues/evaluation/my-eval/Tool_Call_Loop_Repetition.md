@@ -87,7 +87,7 @@ The adapter consumes exported call data; it does not collect Gateway runs.
    repeated arguments, evaluated call count and configured window. Submit the
    task to evaluate the selected traces and retain the results.
 
-Preview and the trace-task engine use the same input adapter and ClickHouse
+Preview and the trace-task engine use the same input adapter and TrajectDB
 recordings, including traces without a PostgreSQL copy. The legacy runner uses
 its configured PostgreSQL read source. Reads are scoped to the trace's project
 and ordered by start time then span ID, independently of arrival order. Only the

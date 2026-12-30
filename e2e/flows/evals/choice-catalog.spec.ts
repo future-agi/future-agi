@@ -64,7 +64,7 @@ test('EVAL-E2E-002: configured evaluator choices stay current in the bound proje
       }));
     }
     await testInfo.attach('trace-ids', { body: JSON.stringify(traces), contentType: 'application/json' });
-    await expect.poll(async () => (await probe.ch<{ id: string }>(
+    await expect.poll(async () => (await probe.tdb<{ id: string }>(
       'SELECT id FROM spans FINAL WHERE trace_id IN ({a:String}, {b:String})',
       { a: traces[0].traceId, b: traces[1].traceId })).map(r => r.id).sort(), POLL.SPAN_VISIBLE)
       .toEqual(traces.flatMap(t => t.spanIds).sort());

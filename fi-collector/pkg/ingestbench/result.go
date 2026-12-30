@@ -170,13 +170,13 @@ type MissingRange struct {
 	MissingSpans    uint64  `json:"missing_spans"`
 }
 
-// DurableLagResult is, for every distinct stored span of the run, TrajectDB's
-// own insert timestamp (created_at, DEFAULT now64(6) evaluated when the server
-// processes the INSERT, not set by the collector) minus the scheduled send of
-// the span's request, corrected by the measured server-minus-generator clock
-// offset. created_at is taken before the part is committed, so this is a lower
-// bound on scheduled-send-to-commit latency; duplicates count once, with their
-// first insert.
+// DurableLagResult is, for every distinct stored span of the run, the time
+// the collector sent it to TrajectDB (ingested_at_ns) minus the scheduled send
+// of the span's request, corrected by the measured server-minus-generator clock
+// offset: TrajectDB exposes no insert time of its own, so this assumes that the
+// collector shares its clock. The row is stamped before it is committed, so
+// this is a lower bound on scheduled-send-to-commit latency; duplicates count
+// once.
 type DurableLagResult struct {
 	Status string `json:"status"`
 	Method string `json:"method"`
@@ -506,8 +506,8 @@ func newResult(c Config) Result {
 			"Accepted/acknowledged means the collector's OTLP response claims acceptance; neither means durable storage.",
 			"No client retries. Ambiguous exports may still be persisted; partial success does not identify rejected IDs, so loss inside partial-success requests is a lower bound.",
 			"Read-visible lag is measured on sentinel spans of the load (the first span of every k-th acknowledged request) and bracketed by the polls around it; its upper bound includes polling/query delay. It is not storage commit latency.",
-			"Durable lag uses TrajectDB's created_at, evaluated when the server processes the INSERT and before the part is committed, corrected by a measured clock offset: a lower bound on commit latency.",
-			"Duplicate counts cover rows visible during verification, not duplicates already removed by MergeTree merges.",
+			"Durable lag uses ingested_at_ns, stamped by the collector when it sends the row to TrajectDB, corrected by TrajectDB's measured clock offset (which assumes both share a clock): a lower bound on commit latency.",
+			"TrajectDB keeps one row per span ID, so a span it stored twice is not counted as a duplicate.",
 			"Verification is chunked by trace range and time window, not a transactional cross-shard snapshot; quiesce the run and record replica routing/consistency.",
 			"Direct TrajectDB reads measure database latency for fixed probe queries, not application API or browser latency.",
 			"A target profile is not evidence of reaching that rate; full-scale sustained and burst acceptance remain pending until measured.",

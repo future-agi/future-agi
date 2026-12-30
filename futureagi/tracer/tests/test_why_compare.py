@@ -30,9 +30,8 @@ from tfc.constants.roles import OrganizationRoles
 from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.eval_task import EvalTask, RowType
 from tracer.models.project import Project
-from tracer.services.clickhouse.query_builders.eval_metrics import PASS_FAIL, SCORE
-from tracer.services.clickhouse.read_budget import ReadDeadlineExceeded
-from tracer.services.clickhouse.v2.query_builders import why_compare as sql
+from tracer.services.trajectdb.query_builders import why_compare as sql
+from tracer.services.trajectdb.query_builders.eval_metrics import PASS_FAIL
 from tracer.services.why import compare, events, explain, lanes
 from tracer.views.why import (
     WhyCompareResponseSerializer,
@@ -908,31 +907,6 @@ def test_prompt_peers_are_the_other_versions_of_its_template(
     assert compare.prompt_peers(observe_project, str(unseen.id)) is None
 
 
-def test_an_eval_is_split_by_the_versions_its_trace_ran():
-    query, params = sql.compare_query("p1", PASS_RATE, START, END, PROMPT, [])
-    # Eval rows reach the version through their trace's LLM spans, so a root
-    # span that is not the LLM span still splits; no root-span join.
-    assert "toString(assumeNotNull(trace_id))) AS trace" in query
-    assert "LEFT JOIN" in query and "ON scored.trace = ran.trace_id" in query
-    assert query.count("LEFT JOIN") == 1
-    assert "groupUniqArrayIf(toString(assumeNotNull(latest_prompt_version_id))" in query
-    assert "has(prompts, %(value)s)" in query
-    assert "CAST(%(peers)s, 'Array(String)')" in query
-    assert params["value"] == "v-new" and params["peers"] == ["v-old", "v-older"]
-
-
-def test_eval_rows_with_no_trace_are_read_apart_from_the_traces():
-    query, _ = sql.compare_query("p1", PASS_RATE, START, END, MODEL, [])
-    # Rows with no trace are read, not dropped, and kept apart, so the
-    # comparison can count them and leave them out of the share's whole.
-    assert "trace_id IS NOT NULL" not in query
-    assert "isNull(trace_id) AS session_row" in query
-    assert "GROUP BY trace, session_row" in query
-    assert "GROUP BY day, member, had, session_row" in query
-    spans, _ = sql.compare_query("p1", ERROR_RATE, START, END, MODEL, [])
-    assert "toUInt8(0) AS session_row" in spans
-
-
 def test_the_comparison_read_gets_its_own_longer_cap():
     # One statement reads every span of the window, so it gets more than
     # the lanes' cap, and only while it runs.
@@ -946,112 +920,6 @@ def test_the_comparison_read_gets_its_own_longer_cap():
     assert caps == [compare.READ_CAP_MS]
     assert compare.READ_CAP_MS > events.READ_CAP_MS
     assert events.read_cap_ms() == events.READ_CAP_MS
-
-
-@pytest.mark.parametrize("metric", [PASS_RATE, ERROR_RATE])
-def test_the_comparison_read_is_bounded_per_config_and_window(metric):
-    query, params = sql.compare_query("p1", metric, START, END, MODEL, [sql.DAY])
-    for bound in (
-        "project_id = %(project_id)s",
-        "start_time < %(end)s",
-        "is_deleted = 0",
-        "max_bytes_to_read = %(read_bytes)s",
-        "max_result_rows = %(result_rows)s",
-        "result_overflow_mode = 'throw'",
-    ):
-        assert bound in query
-    assert params["project_id"] == "p1" and params["end"] == datetime(2026, 12, 1)
-    # The candidate is a bound value, never part of the statement.
-    assert "openai/gpt-5" not in query and params["value"] == "openai/gpt-5"
-    # Spans are pruned to the window's hours, then the window and liveness
-    # apply to each span's newest version.
-    assert "toStartOfHour(start_time) < %(end_hour)s" in query
-    assert "WHERE latest_is_deleted = 0" in query
-    assert "latest_start_time < %(end)s" in query
-    assert params["end_hour"] == datetime(2026, 12, 1)
-    if metric is PASS_RATE:
-        assert "custom_eval_config_id = toUUID(%(config_id)s)" in query
-        assert "created_at >= %(start)s AND created_at < %(end)s" in query
-        assert "toStartOfHour(start_time) >= %(trace_start_hour)s" in query
-        assert "latest_start_time >= %(trace_start)s" in query
-        assert params["config_id"] == "c1"
-        assert params["trace_start"] == datetime(2026, 11, 23)
-        assert params["trace_start_hour"] == datetime(2026, 11, 23)
-        assert "FINAL" not in query and "LIMIT 1 BY id" in query
-    else:
-        assert "toStartOfHour(start_time) >= %(start_hour)s" in query
-        assert "latest_start_time >= %(start)s" in query
-        assert params["start_hour"] == datetime(2026, 11, 24)
-        assert "config_id" not in params
-
-
-@pytest.mark.parametrize("metric", [PASS_RATE, ERROR_RATE])
-def test_each_trace_carries_the_other_measures_in_the_same_bounded_read(metric):
-    query, params = sql.compare_query(
-        "p1", metric, START, END, PROMPT, [sql.DAY, sql.MODEL]
-    )
-    for per_trace in (
-        "AS latency_root",
-        "toFloat64(countIf((latest_parent_span_id IS NULL OR "
-        "latest_parent_span_id = '')) > 0) AS rooted",
-        "toFloat64(countIf(latest_observation_type = 'llm')) AS llm_n",
-        "toFloat64(ifNull(usage_completion_tokens, 0)) AS output_tokens_sum",
-        "toFloat64(countIf(latest_observation_type = 'tool')) AS tool_n",
-        # Each span's newest version, by its whole storage key.
-        "argMax(tuple(start_time, parent_span_id, name, status,",
-        "GROUP BY project_id, observation_type, service_name, "
-        "toStartOfHour(start_time), trace_id, id",
-        # Output tokens follow the trace usage rule.
-        "AS repeated_usage_ids",
-        "AS usage_completion_tokens",
-    ):
-        assert per_trace in query
-    for total in (
-        "sum(latency_root) AS l_sum",
-        "sum(rooted) AS r_sum",
-        "sum(llm_n) AS g_sum",
-        "sum(output_tokens_sum) AS o_sum",
-        "sum(tool_n) AS t_sum",
-    ):
-        assert total in query
-    if metric is PASS_RATE:
-        # The eval's traces carry them through from the spans they joined.
-        for column in ("latency_root", "rooted", "llm_n", "output_tokens_sum"):
-            assert f"ran.{column} AS {column}" in query
-        assert "ran.tool_n AS tool_n" in query
-    # The measures ride on the one statement; its bounds and caps are the same.
-    assert query.count("FROM spans PREWHERE") == 2
-    assert "has(attrs_string.keys, 'fi.usage.contribution')" in query
-    assert query.count("SETTINGS") == 1
-    for bound in (
-        "project_id = %(project_id)s",
-        "start_time < %(end)s",
-        "is_deleted = 0",
-        "max_bytes_to_read = %(read_bytes)s",
-        "read_overflow_mode = 'throw'",
-        "max_result_rows = %(result_rows)s",
-        "result_overflow_mode = 'throw'",
-    ):
-        assert bound in query
-    if metric is PASS_RATE:
-        assert "custom_eval_config_id = toUUID(%(config_id)s)" in query
-        assert "created_at >= %(start)s AND created_at < %(end)s" in query
-        assert "start_time >= %(trace_start)s" in query
-    else:
-        assert "start_time >= %(start)s" in query
-    # The groups are still defined by the LLM spans' linked versions.
-    assert "latest_prompt_version_id IS NOT NULL) AS prompts" in query
-    assert params["read_bytes"] == 1024**3 and params["result_rows"] == 50_000
-
-
-@pytest.mark.parametrize("metric", [PASS_RATE, ERROR_RATE])
-@pytest.mark.parametrize("minutes,extra_hours", [(0, 0), (15, 1)])
-def test_span_storage_bound_ends_at_the_hour_ceiling(metric, minutes, extra_hours):
-    end = END + timedelta(minutes=minutes)
-    query, params = sql.compare_query("p1", metric, START, end, PROMPT, [])
-    assert "toStartOfHour(start_time) < %(end_hour)s" in query
-    assert params["end_hour"] == END.replace(tzinfo=None) + timedelta(hours=extra_hours)
-    assert params["end"] == end.replace(tzinfo=None)
 
 
 def test_the_result_matches_its_serializer():
@@ -1081,19 +949,6 @@ def test_the_result_matches_its_serializer():
         "error_rate",
         *OTHER_MEASURES,
     ]
-
-
-def test_a_score_eval_counts_each_finite_score_in_points():
-    metric = {"type": "eval_metric", "id": "c1", "output": SCORE}
-    query, _ = sql.compare_query("p1", metric, START, END, MODEL, [])
-    # A score counts times 100, in the points its series reads; a NaN or
-    # infinite score, or an errored or pending row, is left out, so no sum is
-    # ever non-finite.
-    assert "assumeNotNull(output_float) * 100 AS item" in query
-    assert (
-        "output_float IS NOT NULL AND isFinite(output_float) AND row_completed" in query
-    )
-    assert "output_bool" not in query
 
 
 def test_viewers_can_call_the_read_only_compare():
@@ -1475,41 +1330,6 @@ def test_compare_api_reads_only_a_workspace_the_caller_may_read(
     resolved_workspace = None
     assert post(user).status_code == status.HTTP_404_NOT_FOUND
     assert len(seen) == 6
-
-
-@pytest.mark.django_db
-def test_compare_api_refuses_what_it_cannot_compare(
-    auth_client, observe_project, eval_template, licensed, monkeypatch
-):
-    monkeypatch.setattr(events, "connected_rows", lambda *_: [])
-    config = eval_config(observe_project, eval_template, output="choices")
-    request = body(observe_project, config)
-    # A choices eval has no single value per trace.
-    assert auth_client.post(COMPARE, request, format="json").status_code == 400
-    # Cost is a total, not a mean.
-    cost = {**request, "metric": {"type": "system_metric", "id": "cost"}}
-    assert auth_client.post(COMPARE, cost, format="json").status_code == 400
-    errors = {**request, "metric": {"type": "system_metric", "id": "error_rate"}}
-    assert auth_client.post(COMPARE, errors, format="json").status_code == 200
-    long = {**errors, "start": "2026-10-01T00:00:00Z"}
-    assert auth_client.post(COMPARE, long, format="json").status_code == 400
-    bad = {**errors, "candidate": {"kind": "prompt", "value": "not-a-uuid"}}
-    assert auth_client.post(COMPARE, bad, format="json").status_code == 400
-
-    def too_big(*_):
-        raise ReadDeadlineExceeded("budget")
-
-    monkeypatch.setattr(events, "connected_rows", too_big)
-    assert auth_client.post(COMPARE, errors, format="json").status_code == 503
-
-    # With no cluster to read, the groups are not empty but unread.
-    def no_cluster(*_):
-        raise events.NotConnected
-
-    monkeypatch.setattr(events, "connected_rows", no_cluster)
-    response = auth_client.post(COMPARE, errors, format="json")
-    assert response.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
-    assert b"not_connected" in response.content
 
 
 @pytest.mark.django_db

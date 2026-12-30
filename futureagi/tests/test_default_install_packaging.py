@@ -53,12 +53,13 @@ def _programs() -> dict[str, dict[str, str]]:
     }
 
 
-def test_standalone_compose_is_four_containers_plus_one_profile() -> None:
+def test_standalone_compose_is_five_containers_plus_one_profile() -> None:
     services = _compose(STANDALONE_COMPOSE)["services"]
     assert set(services) == {
         "app",
         "postgres",
-        "clickhouse",
+        "trajectdb",
+        "trajectdb-pg-mirror",
         "serving",
         "code-executor",
     }
@@ -68,11 +69,15 @@ def test_standalone_compose_is_four_containers_plus_one_profile() -> None:
     assert services["code-executor"]["user"] == "65534:65534"
     assert services["code-executor"]["cap_drop"] == ["ALL"]
     assert services["code-executor"]["cap_add"] == ["NET_ADMIN"]
-    for name in ("app", "postgres", "clickhouse", "code-executor"):
+    for name in set(services) - {"serving"}:
         assert "profiles" not in services[name]
-    # Datastores stay on the compose network.
+    # Datastores stay on the compose network; TrajectDB, which has keys, also
+    # answers on the host's loopback.
     assert "ports" not in services["postgres"]
-    assert "ports" not in services["clickhouse"]
+    assert "ports" not in services["trajectdb-pg-mirror"]
+    assert services["trajectdb"]["ports"] == [
+        "127.0.0.1:${TRAJECTDB_PORT:-14318}:4318"
+    ]
     assert "rabbitmq" not in STANDALONE_COMPOSE.read_text(encoding="utf-8").lower()
 
 
@@ -88,53 +93,64 @@ def test_code_executor_and_privileged_services_are_host_only() -> None:
                 )
 
 
-CH_PASSWORD = "${CH_PASSWORD:-}"
-CLICKHOUSE_USERS = (
-    ROOT / "deploy" / "clickhouse" / "users.d" / "zz-default-password.xml"
-)
+TRAJECTDB_KEY = "${TRAJECTDB_API_KEY:-local-dev-only-trajectdb-api-key}"
+TRAJECTDB_ADMIN_KEY = f"${{TRAJECTDB_ADMIN_API_KEY:-{TRAJECTDB_KEY}}}"
 
 
-def test_clickhouse_and_every_client_of_its_default_user_share_ch_password() -> None:
-    """ClickHouse reads CH_PASSWORD at every start; a client without it gets
-    AUTHENTICATION_FAILED on an install whose .env sets one."""
-    assert '<password from_env="CLICKHOUSE_PASSWORD"/>' in CLICKHOUSE_USERS.read_text(
-        encoding="utf-8"
-    )
-    mount = (
-        "./deploy/clickhouse/users.d/zz-default-password.xml:"
-        "/etc/clickhouse-server/users.d/zz-default-password.xml:ro"
-    )
-    password_keys = ("CH_PASSWORD", "FI_CH_PASSWORD", "DST_CH_PASSWORD")
+def test_trajectdb_and_every_client_of_it_share_the_api_key() -> None:
+    """TrajectDB refuses a client without its key, so one that names the server
+    must also be given the key, with the same default."""
     for compose in (STANDALONE_COMPOSE, DISTRIBUTED_COMPOSE):
         services = _compose(compose)["services"]
-        clickhouse = services.pop("clickhouse")
-        # Also the entrypoint's login when it creates CLICKHOUSE_DB.
-        assert clickhouse["environment"]["CLICKHOUSE_PASSWORD"] == CH_PASSWORD
-        assert mount in clickhouse["volumes"]
+        server = services.pop("trajectdb")["environment"]
+        # One key has the admin role; a separate admin key makes it an app key.
+        assert server["TRAJECTDB_API_KEYS"].startswith(f"admin:{TRAJECTDB_ADMIN_KEY}")
+        assert f"app:{TRAJECTDB_KEY}" in server["TRAJECTDB_API_KEYS"]
+        clients = set()
         for name, service in services.items():
             env = service.get("environment") or {}
-            # The observed-attribute index's own users have their own passwords.
-            clients = [
+            urls = [
                 key
                 for key, value in env.items()
-                if re.search(r"(^|//)clickhouse(:|$)", str(value))
-                and not key.startswith(("FI_OBSERVED_CATALOG_", "PROPERTY_CATALOG_"))
+                if re.search(r"//trajectdb(:|/|$)", str(value))
             ]
-            if not clients:
+            if not urls:
                 continue
+            clients.add(name)
             given = {
-                key: env[key]
-                for key in (*password_keys, "CLICKHOUSE_PASSWORD")
-                if key in env
+                env[key]
+                for key in env
+                if key.endswith("TRAJECTDB_API_KEY") and env[key]
             }
-            assert given, (
-                f"{compose.name}: {name} reaches ClickHouse without a password"
+            assert given, f"{compose.name}: {name} reaches TrajectDB without a key"
+            assert given <= {TRAJECTDB_KEY, TRAJECTDB_ADMIN_KEY}, (
+                f"{compose.name}: {name}"
             )
-            assert set(given.values()) == {CH_PASSWORD}, f"{compose.name}: {name}"
-            # The collector sends credentials only along with a user name.
-            if name in ("app", "fi-collector"):
-                assert env["FI_CH_USERNAME"] == "${CH_USERNAME:-default}", name
-                assert env["FI_CH_PASSWORD"] == CH_PASSWORD, name
+        collector = "app" if compose == STANDALONE_COMPOSE else "fi-collector"
+        assert {collector, "trajectdb-pg-mirror"} <= clients, compose.name
+        env = services[collector]["environment"]
+        assert env["FI_TRAJECTDB_API_KEY"] == TRAJECTDB_KEY
+
+
+def test_the_mirror_and_the_app_name_the_same_slot_and_publication() -> None:
+    """Postgres keeps WAL for a slot nobody reads, and a purge looks at the
+    mirror's position: the two services must mean the same one."""
+    standalone = _compose(STANDALONE_COMPOSE)["services"]
+    distributed = _compose(DISTRIBUTED_COMPOSE)
+    for services, app in (
+        (standalone, standalone["app"]["environment"]),
+        (distributed["services"], distributed["x-backend-env"]),
+    ):
+        mirror = services["trajectdb-pg-mirror"]
+        for key in ("TRAJECTDB_PG_SLOT", "TRAJECTDB_PG_PUBLICATION"):
+            assert mirror["environment"][key] == app[key]
+        assert mirror["image"] == services["trajectdb"]["image"]
+        assert mirror["command"][0] == "pg-mirror"
+        assert app["TRAJECTDB_PG_MIRROR_STATUS_URL"] == (
+            "http://trajectdb-pg-mirror:8082/status"
+        )
+        # Its checkpoint must outlive the container.
+        assert any(volume.endswith(":/data") for volume in mirror["volumes"])
 
 
 def test_standalone_app_service_contract() -> None:
@@ -149,8 +165,9 @@ def test_standalone_app_service_contract() -> None:
     )
     assert "build" not in app
     assert env["NO_STARTUP_DB_MUTATIONS"] == "true"
-    assert env["FI_SKIP_CH25_MIGRATION"] == "1"
-    assert env["FI_CDC_MODE"] == "${FI_CDC_MODE:-outbox}"
+    # The bootstrap applies the TrajectDB schema, not Django's migration.
+    assert env["FI_SKIP_TRAJECTDB_MIGRATION"] == "1"
+    assert env["TRAJECTDB_URL"] == "http://trajectdb:4318"
     assert env["CHANNEL_LAYER_BACKEND"] == "redis"
     assert env["CHANNEL_REDIS_URL"] == (
         "redis://:${REDIS_PASSWORD:-local-dev-only-redis-password}@127.0.0.1:6379/3"
@@ -159,15 +176,10 @@ def test_standalone_app_service_contract() -> None:
         "${EXACT_AGGREGATION_TASK_QUEUE:-exact_aggregation}"
     )
     # No Kafka: the collector writes the observed-attribute index the
-    # bootstrap provisions, as its writer, from a spool on the data volume.
+    # bootstrap provisions, from a spool on the data volume.
+    assert env["FI_TRAJECTDB_URL"] == env["TRAJECTDB_URL"]
+    assert env["FI_TRAJECTDB_DATABASE"] == env["TRAJECTDB_DATABASE"]
     assert env["FI_OBSERVED_CATALOG_MODE"] == "direct"
-    assert env["FI_OBSERVED_CATALOG_CH_URL"] == "http://clickhouse:8123"
-    assert env["FI_OBSERVED_CATALOG_CH_DATABASE"] == env["PROPERTY_CATALOG_DATABASE"]
-    assert env["FI_OBSERVED_CATALOG_CH_USERNAME"] == "observed_catalog_writer"
-    assert (
-        env["FI_OBSERVED_CATALOG_CH_PASSWORD"]
-        == env["PROPERTY_CATALOG_CONSUMER_PASSWORD"]
-    )
     assert env["FI_OBSERVED_CATALOG_SPOOL_DIR"].startswith("/data/collector/")
     assert env["FI_PROPERTY_CATALOG_MODE"] == "disabled"
     assert env["ENABLE_GRPC"] == "false"
@@ -182,7 +194,7 @@ def test_standalone_app_service_contract() -> None:
     # The image's HEALTHCHECK command, with its proxy-free opener.
     assert "test" not in app["healthcheck"]
     assert "app-data:/data" in app["volumes"]
-    assert set(app["depends_on"]) == {"postgres", "clickhouse"}
+    assert set(app["depends_on"]) == {"postgres", "trajectdb"}
     # The setup screen probes the in-container collector, on its container
     # port (.env's FI_COLLECTOR_OTLP_PORT is the host port).
     assert env["FI_COLLECTOR_HOST"] == "127.0.0.1"
@@ -200,8 +212,8 @@ def test_standalone_app_service_contract() -> None:
     # host ports also when they are set in the shell rather than in .env.
     assert env["FRONTEND_PORT"] == "${FRONTEND_PORT:-3000}"
     assert env["BACKEND_PORT"] == "${BACKEND_PORT:-8000}"
-    # ClickHouse runs two threads a query here, so list pages get 15 s
-    # instead of 5 s before they come back partial.
+    # The store shares a small host here, so list pages get 15 s instead of 5 s
+    # before they come back partial.
     for page in ("SPAN", "TRACE", "SESSION"):
         wall = f"{page}_LIST_PAGE_WALL_MS"
         assert env[wall] == f"${{{wall}:-15000}}"
@@ -329,7 +341,7 @@ def test_standalone_and_distributed_postgres_share_one_image() -> None:
     standalone = _compose(STANDALONE_COMPOSE)["services"]["postgres"]
     distributed = _compose(DISTRIBUTED_COMPOSE)["services"]["postgres"]
     assert standalone["image"] == distributed["image"]
-    # A distributed install's PeerDB slots must not stop Postgres from starting.
+    # The mirror reads Postgres by logical replication, through a slot.
     assert "wal_level=logical" in standalone["command"]
     assert "max_replication_slots" in standalone["command"]
 
@@ -343,7 +355,6 @@ def test_distributed_compose_has_no_rabbitmq_and_uses_redis_channels() -> None:
     env = config["x-backend-env"]
     assert env["CHANNEL_LAYER_BACKEND"] == "redis"
     assert env["CHANNEL_REDIS_URL"] == "redis://redis:6379/3"
-    assert env["FI_CDC_MODE"] == "peerdb"
     assert "CELERY_BROKER_URL" not in env
     # Workers relay live updates to the backend service (granian on :80), not
     # to BASE_URL's localhost:8000, which no full-stack container serves.
@@ -951,10 +962,7 @@ STANDALONE_OWN_BACKEND_ENV = {
     "AGENTCC_ADMIN_TOKEN": "bin/start generates a random token per start when unset",
     "AGENTCC_INTERNAL_API_KEY": "bin/start generates a random key per start when unset",
     # Choices of the setup.
-    "FI_CDC_MODE": "Standalone syncs through the outbox, Distributed through PeerDB",
     "CODE_EXECUTOR_LOCAL_FALLBACK": "the API process holds every secret and /data",
-    "CH_ENABLED": "the app always has its ClickHouse",
-    "CH_USE_REPLICATED_ENGINES": "one ClickHouse node",
     "FUTURE_AGI_VERSION": (
         "Standalone pins its default tag to the release manifest version"
     ),
@@ -968,10 +976,6 @@ STANDALONE_OWN_BACKEND_ENV = {
 # Keys of Distributed's backends that the Standalone app does without, and why.
 DISTRIBUTED_OWN_BACKEND_ENV = {
     "FAST_STARTUP": "only futureagi/entrypoint.sh reads it; the app starts through bin/start",
-    "FI_TRAJECTORY_SEEN_REDIS_URL": (
-        "the seen store's own Redis; Standalone's one collector keeps its seen store "
-        "in memory (FI_TRAJECTORY_SEEN_REDIS=off in supervisord.conf)"
-    ),
     "SECRET_KEY_FILE": (
         "Distributed shares a generated SECRET_KEY across backend/worker "
         "containers via the secrets-data volume"
@@ -1198,19 +1202,6 @@ def test_parallel_keys_left_out_of_the_service_env_keep_the_app_defaults(
         assert env.get(SERVICE_ENV_MARKER[0]) == SERVICE_ENV_MARKER[1], name
         for key in PARALLEL_KEYS_IN_SERVICE_ENV:
             assert key not in env, f"{name}: {key}={env[key]!r}"
-
-
-def test_cdc_defaults_cover_schedules_and_an_adopted_peerdb() -> None:
-    """The bootstrap passes no options: the outbox module's defaults must sync
-    the schedules and take over from a stopped PeerDB (an adopted Distributed
-    install's database always has its slots, publications and raw tables)."""
-    import inspect
-
-    from tracer.services.clickhouse import oss_outbox_cdc
-
-    params = inspect.signature(oss_outbox_cdc.ensure_installed).parameters
-    assert params["schedules"].default is True
-    assert params["takeover_peerdb"].default is True
 
 
 # --- code-executor fallback (no nsjail), as run in the standalone install --------
@@ -1450,7 +1441,7 @@ def evaluate(ports, **kwargs):
     _landlock_abi() < 4, reason="needs Landlock's TCP rules (Linux 6.7+)"
 )
 def test_fallback_connects_only_to_the_egress_ports(monkeypatch) -> None:
-    """Temporal (7233, no auth), ClickHouse, Postgres and Redis may listen on
+    """Temporal (7233, no auth), TrajectDB, Postgres and Redis may listen on
     host/fallback tests: a guarded fallback run may reach only the listed ports."""
     with _listening() as allowed, _listening() as internal:
         ports = [allowed.getsockname()[1], internal.getsockname()[1]]

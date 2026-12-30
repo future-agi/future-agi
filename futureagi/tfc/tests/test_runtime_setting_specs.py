@@ -11,7 +11,6 @@ from tfc.settings.runtime_setting_specs import (
     LONGEST_RUNNING_ENTRY_SECONDS,
     PROPERTY_CATALOG_RUNTIME_SETTING_SPECS,
     RUNTIME_NUMERIC_SETTING_SPECS,
-    bounded_bulk_worst_case_query_count,
     load_numeric_settings,
     validate_dataset_read_settings,
     validate_eval_execution_settings,
@@ -426,49 +425,14 @@ def test_dataset_ordered_limits_reject_inverted_values(lower_name, upper_name):
         validate_dataset_read_settings(values)
 
 
-def test_interactive_cross_field_limits_are_validated():
-    values = load_numeric_settings(INTERACTIVE_READ_SETTING_SPECS, source={})
-    values["BULK_SELECTION_MAX_EXCLUDE_COUNT"] = values[
-        "BULK_SELECTION_MAX_RAW_PAGE_SIZE"
-    ]
+def test_bulk_selection_has_only_the_limits_its_resolver_reads():
+    names = {n for n in INTERACTIVE_READ_SETTING_SPECS if n.startswith("BULK_")}
 
-    with pytest.raises(ValueError, match="MAX_EXCLUDE_COUNT"):
-        validate_interactive_read_settings(values)
-
-
-@pytest.mark.parametrize(
-    ("overrides", "message"),
-    (
-        (
-            {
-                "BULK_SELECTION_MAX_RAW_PAGE_SIZE": 10_000,
-                "BULK_SELECTION_MAX_EXCLUDE_COUNT": 9_999,
-            },
-            "overflow sentinel",
-        ),
-        ({"BULK_SELECTION_MAX_SEED_ATTEMPTS": 63}, "MAX_SEED_ATTEMPTS"),
-        ({"BULK_SELECTION_MAX_QUERY_COUNT": 127}, "MAX_QUERY_COUNT"),
-    ),
-)
-def test_bulk_selection_runtime_limits_must_form_a_complete_proof_budget(
-    overrides, message
-):
-    values = load_numeric_settings(INTERACTIVE_READ_SETTING_SPECS, source={})
-    values.update(overrides)
-
-    with pytest.raises(ValueError, match=message):
-        validate_interactive_read_settings(values)
-
-
-def test_bulk_selection_query_budget_formula_is_shared_with_the_resolver():
-    assert (
-        bounded_bulk_worst_case_query_count(
-            raw_page_size=12_799,
-            max_candidates=200,
-            classify_batch_size=200,
-        )
-        == 128
-    )
+    assert names == {
+        "BULK_SELECTION_MAX_CAP",
+        "BULK_SELECTION_DEADLINE_MS",
+        "BULK_SELECTION_MAX_EXCLUDE_COUNT",
+    }
 
 
 @pytest.mark.parametrize(
@@ -551,10 +515,6 @@ def test_bulk_selection_query_budget_formula_is_shared_with_the_resolver():
         (
             "SMART_FILTER_VALUE_READ_WALL_MS",
             "SMART_FILTER_REQUEST_WALL_MS",
-        ),
-        (
-            "BULK_SELECTION_CLASSIFY_BATCH_SIZE",
-            "BULK_SELECTION_MAX_CANDIDATES",
         ),
         (
             "PROMPT_METRICS_MAX_CHOICE_UTF8_BYTES",

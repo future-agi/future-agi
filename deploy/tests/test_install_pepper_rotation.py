@@ -27,7 +27,8 @@ PG_PASSWORD=synthetic-postgres-password
 MINIO_ROOT_PASSWORD=synthetic-minio-password
 AGENTCC_INTERNAL_API_KEY=synthetic-gateway-key
 AGENTCC_ADMIN_TOKEN=synthetic-admin-token
-CH_PASSWORD=synthetic-clickhouse-password
+TRAJECTDB_API_KEY=synthetic-trajectdb-key
+TRAJECTDB_OIDC_HS256_SECRET=synthetic-trajectdb-oidc-secret
 INTEGRATION_ENCRYPTION_KEY=synthetic-existing-encryption-key
 GATEWAY_POOL_MASTER_KEY=synthetic-existing-gateway-pool-key
 AGENTCC_WEBHOOK_SECRET=synthetic-webhook-secret
@@ -35,8 +36,6 @@ CODE_EXECUTOR_API_TOKEN=synthetic-executor-token
 AGENTCC_MCP_STATE_KEYS=synthetic-configured-mcp-state-key
 FI_COLLECTOR_ADMIN_TOKEN=synthetic-collector-token
 REDIS_PASSWORD=synthetic-redis-password
-SQL_WORKBENCH_CH_USER=futureagi_sql_service
-SQL_WORKBENCH_CH_PASSWORD=synthetic-workbench-password
 """
 
 
@@ -91,11 +90,10 @@ ok() {{ printf '%s\\n' "$*"; printf '%s\\n' "$*" >&3; }}
 warn() {{ printf '%s\\n' "$*" >&2; printf '%s\\n' "$*" >&3; }}
 preflight_fail() {{ exit 90; }}
 docker() {{ exit 91; }}
-clickhouse_running_password() {{ return 1; }}
 """
         if fail_generator:
             script += "gen_secret() { return 42; }\n"
-        script += f"write_secrets {int(fresh)} {int(distributed)} futureagi\n"
+        script += f"write_secrets {int(fresh)} {int(distributed)}\n"
         command = ["bash", "-c", script]
     else:
         script = f"""
@@ -107,11 +105,10 @@ function Ok {{ param($m) Write-Output $m; Add-Content install.log $m }}
 function Warn {{ param($m) Write-Output $m; Add-Content install.log $m }}
 function Fail-Preflight {{ throw 'Unexpected preflight' }}
 function docker {{ throw 'Docker must not run' }}
-function Get-ClickHouseRunningPassword {{ return $null }}
 """
         if fail_generator:
             script += "function New-HexSecret { throw 'Generator failed' }\n"
-        script += f"Write-Secrets ${str(fresh).lower()} ${str(distributed).lower()} futureagi\n"
+        script += f"Write-Secrets ${str(fresh).lower()} ${str(distributed).lower()}\n"
         command = ["pwsh", "-NoProfile", "-NonInteractive", "-Command", script]
     return subprocess.run(
         command,
@@ -274,7 +271,7 @@ def test_generator_failure_leaves_env_unchanged(tmp_path: Path, writer: str) -> 
     "extra",
     [
         "EXTRA_NOTE: hello\n",
-        'CLICKHOUSE_PASSWORD="line1\nline2"\n',
+        'OTHER_PASSWORD="line1\nline2"\n',
         'OTHER="x" ANOTHER=1\n',
     ],
     ids=["colon-line", "multiline-quoted", "after-closing-quote"],

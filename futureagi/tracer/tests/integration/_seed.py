@@ -1,19 +1,16 @@
 """Dual-write seeding helpers for the eval-task filter integration suite.
 
-Every seeded row lands in BOTH Postgres (Django ORM) and ClickHouse — direct
-inserts into the v2 read tables (`spans` / `traces` / `trace_sessions` via
-``tracer.tests._ch_seed``, plus the v2-shaped eval-logger tables).
+Every seeded row lands in BOTH Postgres (Django ORM) and TrajectDB, through
+``tracer.tests._tdb_seed``.
 The base corpus is a fixed 24-row span set across 6 traces and 3 sessions, with
 distinct values for every column the FilterCase matrix can filter on.
 """
 
 from __future__ import annotations
 
-import json
 import uuid
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
-from typing import Any
 
 from tracer.models.observation_span import (
     EvalLogger,
@@ -22,6 +19,13 @@ from tracer.models.observation_span import (
 )
 from tracer.models.trace import Trace
 from tracer.models.trace_session import TraceSession
+from tracer.tests._tdb_seed import (
+    seed_eval_loggers,
+    seed_scores,
+    seed_spans,
+    seed_trace_sessions,
+    seed_traces,
+)
 
 # ---------- Base corpus shape ------------------------------------------------
 
@@ -211,9 +215,8 @@ class SeededRow:
 
 @dataclass
 class DualWriter:
-    ch: Any  # clickhouse_connect Client
-    ch_database: str
     seeded: list[SeededRow] = field(default_factory=list)
+    evals: list[EvalLogger] = field(default_factory=list)
 
     # Lazily-allocated when first eval / annotation row is seeded; the matrix
     # uses these to target EVAL_METRIC / ANNOTATION cases.
@@ -334,7 +337,7 @@ class DualWriter:
         rows.append(extra_row)
 
         self.seeded = rows
-        self._flush_ch(span_objs, traces, sessions, score_objs)
+        self._store(span_objs, traces, sessions, score_objs)
         return {
             "span_count": len(rows),
             "session_count": len(sessions),
@@ -375,11 +378,24 @@ class DualWriter:
 
     def _insert_evals(self, row, trace, cfg) -> None:
         if row.has_eval:
-            self._insert_eval_pg_ch(row, trace, cfg["eval_config"])
+            self._create_eval(
+                row,
+                trace,
+                cfg["eval_config"],
+                output_float=row.eval_value,
+                output_bool=(row.eval_value or 0) >= 0.5,
+            )
         if row.has_choice_eval:
-            self._insert_choice_eval_pg_ch(row, trace, cfg["choice_eval_config"])
+            self._create_eval(
+                row,
+                trace,
+                cfg["choice_eval_config"],
+                output_str_list=[row.choice_value],
+            )
         if row.has_pf_eval:
-            self._insert_pf_eval_pg_ch(row, trace, cfg["pf_eval_config"])
+            self._create_eval(
+                row, trace, cfg["pf_eval_config"], output_bool=bool(row.pf_value)
+            )
 
     # ------- row construction ----------------------------------------------
 
@@ -697,122 +713,29 @@ class DualWriter:
         span.created_at = row.created_at
         return span
 
-    def _flush_ch(self, spans, traces, sessions, scores=()) -> None:
-        from tracer.tests._ch_seed import (
-            seed_ch_scores,
-            seed_ch_spans,
-            seed_ch_trace_sessions,
-            seed_ch_traces,
-        )
-
-        seed_ch_spans(spans)
-        seed_ch_traces(traces)
-        seed_ch_trace_sessions(sessions)
+    def _store(self, spans, traces, sessions, scores=()) -> None:
+        seed_spans(spans)
+        seed_traces(traces)
+        seed_trace_sessions(sessions)
+        seed_eval_loggers(self.evals)
         if scores:
-            seed_ch_scores(scores)
-        # trace_dict / trace_sessions_dict are HASHED dictionaries with a
-        # 30-60s LIFETIME sourced from the tables we just seeded; the voice
-        # endpoints resolve project scope via dictGet. Force a reload so the
-        # fresh rows are visible immediately and deterministically, instead of
-        # racing the refresh cycle (the source of prior timing-based flakiness).
-        for dictionary in ("trace_dict", "trace_sessions_dict"):
-            self.ch.command(f"SYSTEM RELOAD DICTIONARY {dictionary}")
+            seed_scores(scores)
 
-    # The filter subqueries hardcode ``tracer_eval_logger``; eval-config
-    # discovery reads ``settings.CH25_EVAL_LOGGER_TABLE`` (tracer_eval_logger_v2
-    # under test settings). Both carry the v2 shape in the test CH (see the
-    # integration conftest's ch_schema) — mirror eval rows to both.
-    _EVAL_LOGGER_TABLES = ("tracer_eval_logger", "tracer_eval_logger_v2")
-
-    def _insert_eval_pg_ch(self, row: SeededRow, trace, eval_config) -> None:
+    def _create_eval(self, row: SeededRow, trace, eval_config, **output) -> None:
         # Span-level eval row mirrors what process_eval_task would create
         # (target_type=SPAN, FK to span + trace).
-        EvalLogger.objects.create(
+        log = EvalLogger.objects.create(
             id=uuid.uuid4(),
             observation_span_id=row.span_id,
             trace=trace,
             custom_eval_config=eval_config,
             target_type=EvalTargetType.SPAN,
-            output_float=row.eval_value,
-            output_bool=(row.eval_value or 0) >= 0.5,
+            **output,
         )
-        created = row.created_at.strftime("%Y-%m-%d %H:%M:%S")
-        for table in self._EVAL_LOGGER_TABLES:
-            self.ch.command(
-                f"""
-                INSERT INTO {self.ch_database}.{table}
-                  (id, observation_span_id, trace_id,
-                   custom_eval_config_id, target_type,
-                   output_float, output_bool,
-                   created_at, updated_at)
-                VALUES
-                  ('{uuid.uuid4()}', '{row.span_id}', '{row.trace_id}',
-                   '{eval_config.id}', 'span',
-                   {row.eval_value}, {int((row.eval_value or 0) >= 0.5)},
-                   '{created}', '{created}')
-                """
-            )
-
-    def _insert_choice_eval_pg_ch(self, row: SeededRow, trace, eval_config) -> None:
-        # CHOICE-type EvalLogger: output_str_list set, output_float/_bool null.
-        # The `When(output_str_list__isnull=False, ...)` branch of the metric
-        # annotation requires the null shape to dispatch correctly.
-        EvalLogger.objects.create(
-            id=uuid.uuid4(),
-            observation_span_id=row.span_id,
-            trace=trace,
-            custom_eval_config=eval_config,
-            target_type=EvalTargetType.SPAN,
-            output_str_list=[row.choice_value],
-        )
-        created = row.created_at.strftime("%Y-%m-%d %H:%M:%S")
-        # CH expects output_str_list as a JSON string ("[\"good\"]"). output_str
-        # mirrors the prod dual-write (single canonical value) — the choice
-        # not_contains handler ANDs ``NOT (... OR output_str ILIKE ...)`` and a
-        # NULL output_str collapses the whole predicate to NULL.
-        choice_json = json.dumps([row.choice_value])
-        for table in self._EVAL_LOGGER_TABLES:
-            self.ch.command(
-                f"""
-                INSERT INTO {self.ch_database}.{table}
-                  (id, observation_span_id, trace_id,
-                   custom_eval_config_id, target_type,
-                   output_str_list, output_str,
-                   created_at, updated_at)
-                VALUES
-                  ('{uuid.uuid4()}', '{row.span_id}', '{row.trace_id}',
-                   '{eval_config.id}', 'span',
-                   '{choice_json}', '{row.choice_value}',
-                   '{created}', '{created}')
-                """
-            )
-
-    def _insert_pf_eval_pg_ch(self, row: SeededRow, trace, eval_config) -> None:
-        """PASS_FAIL EvalLogger: output_bool set (output_float null)."""
-        EvalLogger.objects.create(
-            id=uuid.uuid4(),
-            observation_span_id=row.span_id,
-            trace=trace,
-            custom_eval_config=eval_config,
-            target_type=EvalTargetType.SPAN,
-            output_bool=bool(row.pf_value),
-        )
-        created = row.created_at.strftime("%Y-%m-%d %H:%M:%S")
-        for table in self._EVAL_LOGGER_TABLES:
-            self.ch.command(
-                f"""
-                INSERT INTO {self.ch_database}.{table}
-                  (id, observation_span_id, trace_id,
-                   custom_eval_config_id, target_type,
-                   output_bool,
-                   created_at, updated_at)
-                VALUES
-                  ('{uuid.uuid4()}', '{row.span_id}', '{row.trace_id}',
-                   '{eval_config.id}', 'span',
-                   {int(bool(row.pf_value))},
-                   '{created}', '{created}')
-                """
-            )
+        # BaseModel.created_at is auto_now_add — override post-create.
+        EvalLogger.objects.filter(id=log.id).update(created_at=row.created_at)
+        log.created_at = row.created_at
+        self.evals.append(log)
 
     def _insert_annotations(self, row: SeededRow, trace, project, cfg) -> list:
         """Create the numeric / text / thumbs / categorical Scores for a
@@ -892,6 +815,8 @@ class DualWriter:
             organization=project.organization,
             workspace=project.workspace,
             score_source=ScoreSource.HUMAN.value,
+            # The score views set this from the source.
+            tracer_project_id=project.id,
         )
         return score
 
@@ -950,7 +875,7 @@ class DualWriter:
             rows.append(row)
 
         self.seeded = rows
-        self._flush_ch(span_objs, traces, [sess], score_objs)
+        self._store(span_objs, traces, [sess], score_objs)
         return {"span_count": len(rows), "session_count": 1, "trace_count": 24}
 
     # ------- accessors ------------------------------------------------------

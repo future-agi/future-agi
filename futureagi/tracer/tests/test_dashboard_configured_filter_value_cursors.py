@@ -6,7 +6,7 @@ import pytest
 
 from model_hub.models.score import Score
 from tracer.services.annotation_label_source import AnnotationLabelScoresProjectPG
-from tracer.services.clickhouse.list_cursor import ListCursorError
+from tracer.services.read_deadlines.list_cursor import ListCursorError
 from tracer.services.configured_value_options import configured_value_options
 from tracer.views.dashboard import (
     _filter_value_options_for_search,

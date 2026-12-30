@@ -34,7 +34,10 @@ from scripts.update_rehearsal_shipping import (
     pull_compose_image, require_rehearsal_signup_open, require_rehearsal_telemetry, wire,
 )
 from deploy.tests.update_e2e.real_automatic import ProductHarness
+from deploy.update.contracts import STANDALONE_SERVICES
+from deploy.update.crossing import REFUSAL, crosses
 
+DEPENDENCIES = tuple(service for service in STANDALONE_SERVICES if service != 'app')
 VERSION = 'v1.53.0'
 PLATFORM = 'linux/amd64'
 DIGEST = 'sha256:1bcaf9deccd6ff8b999a66e8ebd44657811d91419aeb5339a6d6327d1cbef7fd'
@@ -181,7 +184,7 @@ INTERRUPTION_CAUSE_KEYS = ('exception_type', 'reason', 'location', 'exit_code', 
 INTERRUPTION_CAUSE_TYPES = frozenset({
     'GuardRefused', 'RuntimeRefused', 'ProcessError', 'RecoveryError', 'RestoreError',
     'BackupError', 'StoreError', 'RehearsalError', 'ManualRelease', 'CommandError',
-    'ObservationFailure', 'ResourceObservationError', 'ObservedSpoolWitnessError',
+    'ObservationFailure', 'ResourceObservationError', 'DeadLetterWitnessError',
     'AssertionError', 'TimeoutError', 'RuntimeError', 'ValueError', 'OSError',
 })
 INTERRUPTION_CAUSE_SOURCES = {
@@ -364,7 +367,7 @@ def archive_deployment(destination):
                 target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
                 with archive.extractfile(member) as source, target.open('xb') as out:
                     shutil.copyfileobj(source, out, 65536)
-                # Native ClickHouse uid 101 must read its read-only XML bind.
+                # The app container's own user must read its read-only config bind.
                 target.chmod(0o644)
     p.need(all((destination/name).is_file() for name in names), 'incomplete retained deployment')
     return commit, {'files':{name:hash_path(destination,name) for name in names}}
@@ -435,7 +438,7 @@ class SnapshotMilestone(ShippingRehearsal):
             FUTURE_AGI_VERSION=self.source_version+'@'+self.source_digest, GOOGLE_APPLICATION_CREDENTIALS='/dev/null',
             **REHEARSAL_TELEMETRY, **REHEARSAL_SIGNUP)
         values['INTEGRATION_ENCRYPTION_KEY'] = base64.urlsafe_b64encode(secrets.token_bytes(32)).decode()
-        for key in ('SECRET_KEY','REDIS_PASSWORD','PG_PASSWORD','CH_PASSWORD','MINIO_ROOT_PASSWORD',
+        for key in ('SECRET_KEY','REDIS_PASSWORD','PG_PASSWORD','TRAJECTDB_API_KEY','TRAJECTDB_OIDC_HS256_SECRET','MINIO_ROOT_PASSWORD',
                     'AGENTCC_INTERNAL_API_KEY','AGENTCC_ADMIN_TOKEN','AGENTCC_WEBHOOK_SECRET'):
             values[key] = secrets.token_hex(32)
         self._secret_values.update(str(v) for k,v in values.items() if re.search('KEY|PASSWORD|SECRET|TOKEN',k))
@@ -455,7 +458,9 @@ class SnapshotMilestone(ShippingRehearsal):
         p.need(info['OSType']=='linux' and info['Architecture'] in ('x86_64','amd64'), 'native amd64 daemon required')
         self.daemon = info['ID']
         model = self.installation.config(refresh=True)
-        p.need(set(model['services'])=={'app','postgres','clickhouse'} and
+        # No rehearsal starts from a ClickHouse release: that crossing is manual by design.
+        p.need(not crosses(model['services'], {'trajectdb'}), 'trajectdb_crossing: ' + REFUSAL)
+        p.need(set(model['services'])==set(STANDALONE_SERVICES) and
                set(model['volumes'])==set(p.VOLUME_ROLES), 'unsupported retained deployment')
         require_rehearsal_telemetry(model)
         require_rehearsal_signup_open(model)
@@ -502,7 +507,7 @@ class SnapshotMilestone(ShippingRehearsal):
         from deploy.update.manifest import parse_image_ref
         p = producer()
         actual = []
-        for service in ('postgres', 'clickhouse'):
+        for service in DEPENDENCIES:
             # Retained Compose files use short Hub names (postgres:16); signed
             # proofs require the canonical tagged reference for the same image.
             image = parse_image_ref(model['services'][service]['image'])
@@ -614,7 +619,7 @@ class SnapshotMilestone(ShippingRehearsal):
             if str(exc)!='witness_operation_unavailable' or 'source' not in self.witnesses.namespaces:
                 raise
             rows = self.witnesses.read('source')
-        p.need({'postgres_app','clickhouse','object_store','temporal'} <= {r['domain'] for r in rows},
+        p.need({'postgres_app','trajectdb','pg_mirror','object_store','temporal'} <= {r['domain'] for r in rows},
                'missing core persistent domain witness')
         # Also enumerate the collector-created PostgreSQL project (read-only
         # ORM enumeration, NOT an ORM seed), with an exact controlled namespace.
@@ -680,7 +685,7 @@ print(json.dumps(rows))
         storage_preimage = {k:storage[k] for k in ('daemon','volumes','volume_root_ids')}
         self.source_observation = RuntimeObservationV2(VERSION,p.manifest_hash(self.descriptor),datetime.now(timezone.utc),
             installation_binding_hash(binding),PLATFORM,{'app':images['app']},
-            {s:images[s] for s in ('postgres','clickhouse')},migration['inventory_sha256'],
+            {s:images[s] for s in DEPENDENCIES},migration['inventory_sha256'],
             migration['applied_sha256'],p.manifest_hash(mapping),p.manifest_hash(self.execution),
             p.sha((self.root/'.env').read_bytes()),p.manifest_hash(preimage),
             p.manifest_hash(storage_preimage),p.manifest_hash(identities),
@@ -1700,7 +1705,7 @@ print(json.dumps({'exists':get_user_model().objects.filter(email=a['email']).exi
         archive=directory/'app-data.tar'
         if case=='truncated_archive':
             with archive.open('r+b') as f: f.truncate(max(1,archive.stat().st_size//2))
-        elif case=='substituted_archive': shutil.copyfile(directory/'clickhouse-data.tar',archive)
+        elif case=='substituted_archive': shutil.copyfile(directory/'trajectdb-data.tar',archive)
         elif case=='tampered_archive':
             with archive.open('r+b') as f:
                 f.seek(1024); old=f.read(1); f.seek(1024); f.write(bytes([old[0]^1]))

@@ -232,7 +232,7 @@ def test_snapshot_characteristics_precede_first_read_and_never_override_outer(ou
 
 @pytest.mark.parametrize("phase", ["before", "after", "between"])
 def test_request_expiry_is_not_installed_as_statement_timeout(phase):
-    from tracer.services.clickhouse.read_budget import ReadDeadlineExceeded
+    from tracer.services.read_deadlines import ReadDeadlineExceeded
 
     pg = FakePostgres()
     expired = [phase == "before"]
@@ -271,13 +271,12 @@ def test_pg_callers_share_policy_and_restore_previous_setting():
     from textwrap import dedent
 
     from tracer.services import dashboard_metrics_catalog
-    from tracer.services.clickhouse import (
+    from tracer.services.read_deadlines import (
         dashboard_action_deadline,
-        exact_graph_reads,
         graph_action_deadline,
         list_request_deadline,
     )
-    from tracer.services.clickhouse.v2 import trace_session_dict_reader
+    from tracer.services.trajectdb import trace_session_dict_reader
 
     callers = [
         list_request_deadline.bounded_list_postgres_reads,
@@ -285,9 +284,6 @@ def test_pg_callers_share_policy_and_restore_previous_setting():
         dashboard_action_deadline.bounded_dashboard_postgres_reads,
         dashboard_metrics_catalog._run_metrics_catalog_pg_read,
         dashboard_metrics_catalog._run_metrics_catalog_pg_snapshot,
-        exact_graph_reads._owned_user_eval_config_ids,
-        exact_graph_reads.read_exact_eval_graph,
-        exact_graph_reads.read_exact_annotation_graph,
         trace_session_dict_reader.resolve_session_fields,
     ]
     for caller in callers:
@@ -350,7 +346,7 @@ def test_bounded_list_postgres_reads_does_not_hold_transaction_across_clickhouse
 ):
     from unittest import mock
 
-    from tracer.services.clickhouse import list_request_deadline as list_deadline
+    from tracer.services.read_deadlines import list_request_deadline as list_deadline
 
     pg = FakePostgres(outer=False, timeout="750ms")
     monkeypatch.setattr(list_deadline, "connection", pg)

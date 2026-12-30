@@ -93,9 +93,9 @@ def resolve_ch_trace_project(
     reader: Any | None = None,
     preferred_project_id: str | None = None,
 ) -> tuple[Project | None, str | None]:
-    """Resolve a ClickHouse-only trace's authorized PG ``Project``.
+    """Resolve a TrajectDB-only trace's authorized PG ``Project``.
 
-    Collector traces write spans directly to ClickHouse without creating a
+    Collector traces write spans directly to TrajectDB without creating a
     PostgreSQL ``Trace`` row. This resolves the trace strictly within the
     caller's authorized project scope using the span reader's ``project_ids``
     filter, refusing cross-workspace projects as not found and refusing
@@ -108,7 +108,7 @@ def resolve_ch_trace_project(
     from contextlib import nullcontext
 
     from tracer.models.project import Project
-    from tracer.services.clickhouse.v2 import get_reader
+    from tracer.services.trajectdb.span_reader import get_reader
 
     trace_id_str = str(trace_id)
     scoped_projects = Project.no_workspace_objects.filter(

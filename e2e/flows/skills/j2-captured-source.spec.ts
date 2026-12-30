@@ -62,7 +62,7 @@ test('SKILLS-E2E-021: captured span identity and inputs reach context Tests with
   const seeded = await sendTrace(request, { collectorUrl: E2E.collectorUrl, apiKey: actor.apiKey, secretKey: actor.secretKey, projectName, rootName: 'Synthetic refund failure', startTimeUnixNano: start,
     rootAttributes: { 'input.value': JSON.stringify({ messages: [{ role: 'system', content: 'Hidden system' }, { role: 'user', content: requestText }, { role: 'tool', content: toolText }, { role: 'user', content: followupText }, { role: 'tool', content: followupToolText }, { role: 'assistant', content: 'False refund success' }] }), 'output.value': 'False refund success', 'fi.context.id': created.context_id, 'fi.context.version_id': version.id, 'fi.context.digest': version.digest },
   });
-  await expect.poll(async () => (await probe.ch<{ n: string }>('SELECT count() AS n FROM spans FINAL WHERE trace_id={t:String}', { t: seeded.traceId }))[0].n, POLL.SPAN_VISIBLE).toBe('2');
+  await expect.poll(async () => (await probe.tdb<{ n: string }>('SELECT count() AS n FROM spans FINAL WHERE trace_id={t:String}', { t: seeded.traceId }))[0].n, POLL.SPAN_VISIBLE).toBe('2');
   const projects = await probe.pg<{ id: string }>('SELECT id FROM tracer_project WHERE name=$1 AND organization_id=$2', [projectName, actor.organizationId]);
   expect(projects).toHaveLength(1);
   await page.goto('/dashboard/observe');

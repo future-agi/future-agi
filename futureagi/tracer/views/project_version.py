@@ -65,8 +65,9 @@ from tracer.services.analysis_retention import (
     read_session_aliases,
     retire_instant_tasks_for_spans,
 )
-from tracer.services.clickhouse.v2 import get_reader, span_writer
 from tracer.services.eval_tasks.entries import soft_delete_eval_results
+from tracer.services.trajectdb.span_reader import get_reader
+from tracer.services.trajectdb.writers.spans import store_stored_spans_on_commit
 from tracer.utils.bounded_csv import escape_csv_formula
 from tracer.utils.filters import ColType, FilterEngine
 from tracer.utils.helper import (
@@ -79,9 +80,7 @@ from tracer.utils.sql_queries import SQL_query_handler
 
 logger = structlog.get_logger(__name__)
 _VERSION_SPAN_BATCH_SIZE = 1000
-# Trace ids bound into one statement of the run insights read. Parameters are
-# inlined (about 40 bytes a UUID) and ClickHouse parses at most max_query_size
-# (256 KiB) of a statement.
+# Trace ids bound into one statement of the run insights read.
 _INSIGHTS_TRACE_BATCH_SIZE = 2500
 
 ## TODO: need a major revamp. queries are wrong.
@@ -226,7 +225,7 @@ def _soft_delete_project_version_tree(project_versions):
     project_versions = list(project_versions)
     if not project_versions:
         return []
-    # A ClickHouse read, so before the projects are locked. A trace added to
+    # A TrajectDB read, so before the projects are locked. A trace added to
     # another session meanwhile leaves that session to the queued retry.
     session_ids = list(
         Trace.no_workspace_objects.using("default")
@@ -278,14 +277,10 @@ def _soft_delete_project_version_tree(project_versions):
                 project_id=project_version.project_id
             )
             # Their traces stay live, so no trace tombstone covers them: the
-            # deleted rows go to ClickHouse ``spans`` after commit.
-            span_ids = (
-                list(version_spans.values_list("pk", flat=True))
-                if span_writer.span_dual_write_enabled()
-                else []
-            )
+            # deleted rows go to TrajectDB after commit.
+            span_ids = list(version_spans.values_list("pk", flat=True))
             version_spans.update(deleted=True, deleted_at=now, updated_at=now)
-            span_writer.mirror_stored_spans_on_commit(span_ids)
+            store_stored_spans_on_commit(span_ids)
 
             project_version.deleted = True
             project_version.deleted_at = now

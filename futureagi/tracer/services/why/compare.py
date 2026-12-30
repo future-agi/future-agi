@@ -28,8 +28,8 @@ from datetime import UTC, datetime
 from typing import TypedDict
 
 from model_hub.models.run_prompt import PromptVersion
-from tracer.services.clickhouse.v2.query_builders import why_compare
-from tracer.services.clickhouse.v2.query_builders.why_compare import (
+from tracer.services.trajectdb.query_builders import why_compare
+from tracer.services.trajectdb.query_builders.why_compare import (
     DAY,
     MODEL,
     PROMPT,
@@ -508,8 +508,7 @@ def compare(
     are in neither group and not in ``share``'s whole; ``skipped_session_rows``
     counts them, and is 0 for a span metric. Both count only rows with a
     verdict, as the whole does. Raises ``SessionsOnly`` when the window has
-    such rows and no row with a trace, and ``events.NotConnected`` when there
-    is no cluster to read.
+    such rows and no row with a trace.
 
     The without side also carries ``series``, its hourly points
     ``[{t, value, n}]``, when the hourly control observations account for
@@ -525,8 +524,12 @@ def compare(
     run = run or events.connected_rows
     dims = list(balance_on)
     with events.read_cap(READ_CAP_MS):
-        read = run(
-            *why_compare.compare_query(project.id, metric, start, end, candidate, dims)
+        read = why_compare.compare_rows(
+            run(
+                *why_compare.compare_query(
+                    project.id, metric, start, end, candidate, dims
+                )
+            )
         )
     skipped = round(sum(float(row["m_sum"]) for row in read if row["session_row"]))
     rows = [row for row in read if not row["session_row"]]

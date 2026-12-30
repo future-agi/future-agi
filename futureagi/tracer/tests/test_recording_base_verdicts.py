@@ -889,7 +889,7 @@ def _span_detail(context: _Context, fixture: _Fixture) -> Any:
         spans.append(ch_span(trace_id, project_id, fixture.child, "{}"))
         evidence_spans.append((fixture.child, "{}"))
     context.monkeypatch.setattr(
-        "tracer.services.clickhouse.v2.get_reader", _trace_reader(spans, spans, [])
+        "tracer.services.trajectdb.span_reader.get_reader", _trace_reader(spans, spans, [])
     )
     context.monkeypatch.setattr(
         simulation_recordings,
@@ -918,8 +918,6 @@ def _span_detail(context: _Context, fixture: _Fixture) -> Any:
 def _span_detail_by_reference(
     context: _Context, fixtures: list[_Fixture]
 ) -> dict[str, Any]:
-    # The reference read is stood in for below, so no store is opened.
-    context.monkeypatch.setattr(span_views, "V2AnalyticsQueryService", object)
     return {item.name: _span_detail(context, item) for item in fixtures}
 
 

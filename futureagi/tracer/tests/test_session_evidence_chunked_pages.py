@@ -6,8 +6,8 @@ import uuid
 
 import pytest
 
-from tracer.services.clickhouse.read_budget import ReadDeadline
-from tracer.services.clickhouse.v2.query_builders.session_trace_evidence import (
+from tracer.services.read_deadlines import ReadDeadline
+from tracer.services.trajectdb.query_builders.session_trace_evidence import (
     MAX_PAGE_SESSIONS,
     session_trace_evidence_query,
 )

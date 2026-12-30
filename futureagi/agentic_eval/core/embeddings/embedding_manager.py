@@ -1402,8 +1402,11 @@ class EmbeddingManager:
         local replica so a re-embed (insert-after-delete) does not race the
         soft-delete and leave the prior rows readable.
         """
-        table_rows = self.db_client.execute_read(f"EXISTS TABLE {table_name}")
-        table_exists = bool(table_rows and table_rows[0][0])
+        table_rows = self.db_client.execute_read(
+            "SELECT count() FROM system.tables WHERE name = {t:String}",
+            params={"t": table_name},
+        )
+        table_exists = bool(table_rows and int(table_rows[0][0]))
         if not table_exists:
             logger.info(
                 "vectors_soft_delete_skipped_table_missing",
@@ -1444,8 +1447,11 @@ class EmbeddingManager:
             table_name (str): The name of the table holding the chunks
             organization_id (str): The organization that owns the chunks
         """
-        table_rows = self.db_client.execute_read(f"EXISTS TABLE {table_name}")
-        table_exists = bool(table_rows and table_rows[0][0])
+        table_rows = self.db_client.execute_read(
+            "SELECT count() FROM system.tables WHERE name = {t:String}",
+            params={"t": table_name},
+        )
+        table_exists = bool(table_rows and int(table_rows[0][0]))
         if not table_exists:
             logger.warning(
                 "kb_soft_delete_table_missing",
@@ -1473,8 +1479,11 @@ class EmbeddingManager:
         record, so the per-file delete never reaches them. Errors propagate
         so the caller can mark the knowledge base as failed.
         """
-        table_rows = self.db_client.execute_read(f"EXISTS TABLE {table_name}")
-        table_exists = bool(table_rows and table_rows[0][0])
+        table_rows = self.db_client.execute_read(
+            "SELECT count() FROM system.tables WHERE name = {t:String}",
+            params={"t": table_name},
+        )
+        table_exists = bool(table_rows and int(table_rows[0][0]))
         if not table_exists:
             logger.warning("kb_chunks_delete_skipped_no_table", table_name=table_name)
             return

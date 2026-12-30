@@ -28,38 +28,26 @@
         }
       ]
     },
-    "clickhouse": {
+    "trajectdb": {
       "profiles": [],
       "restart": "unless-stopped",
       "mounts": [
         {
-          "type": "bind",
-          "source": "./futureagi/.ci/clickhouse-storage-policy.xml",
-          "target": "/etc/clickhouse-server/config.d/storage-policy.xml",
-          "read_only": true
-        },
-        {
-          "type": "bind",
-          "source": "./deploy/standalone/clickhouse/config.d/zz-small-host.xml",
-          "target": "/etc/clickhouse-server/config.d/zz-small-host.xml",
-          "read_only": true
-        },
-        {
-          "type": "bind",
-          "source": "./deploy/clickhouse/users.d/zz-default-password.xml",
-          "target": "/etc/clickhouse-server/users.d/zz-default-password.xml",
-          "read_only": true
-        },
-        {
-          "type": "bind",
-          "source": "./deploy/standalone/clickhouse/users.d/zz-small-host.xml",
-          "target": "/etc/clickhouse-server/users.d/zz-small-host.xml",
-          "read_only": true
-        },
+          "type": "volume",
+          "source": "trajectdb-data",
+          "target": "/data",
+          "read_only": false
+        }
+      ]
+    },
+    "trajectdb-pg-mirror": {
+      "profiles": [],
+      "restart": "unless-stopped",
+      "mounts": [
         {
           "type": "volume",
-          "source": "clickhouse-data",
-          "target": "/var/lib/clickhouse",
+          "source": "trajectdb-pg-mirror-data",
+          "target": "/data",
           "read_only": false
         }
       ]
@@ -95,7 +83,8 @@
   },
   "volumes": {
     "app-data": {},
-    "clickhouse-data": {},
+    "trajectdb-data": {},
+    "trajectdb-pg-mirror-data": {},
     "postgres-data": {}
   },
   "automatic_unsupported": {
@@ -119,15 +108,23 @@
         "postgres_app"
       ],
       "restore": "same_named_volume",
-      "reason": "All PostgreSQL application relations, CDC outbox and migration recorder"
+      "reason": "All PostgreSQL application relations, the pg-mirror's replication slot and migration recorder"
     },
-    "clickhouse-data": {
+    "trajectdb-data": {
       "method": "cold_archive",
       "domains": [
-        "clickhouse"
+        "trajectdb"
       ],
       "restore": "same_named_volume",
-      "reason": "All ClickHouse table parts, dictionaries and observed catalog"
+      "reason": "All TrajectDB segments, custom tables, WAL, indexes, mirrored tables, observed attributes and audit log"
+    },
+    "trajectdb-pg-mirror-data": {
+      "method": "cold_archive",
+      "domains": [
+        "pg_mirror"
+      ],
+      "restore": "same_named_volume",
+      "reason": "The pg-mirror's checkpoint; valid only with the PostgreSQL and TrajectDB data of the same snapshot"
     }
   },
   "service_storage": {
@@ -145,12 +142,19 @@
       "ephemeral": false,
       "reason": "The PostgreSQL data directory is cold-archived before target startup"
     },
-    "clickhouse": {
+    "trajectdb": {
       "volumes": [
-        "clickhouse-data"
+        "trajectdb-data"
       ],
       "ephemeral": false,
-      "reason": "The ClickHouse data directory is cold-archived before target startup"
+      "reason": "The TrajectDB data directory is cold-archived after its clean stop and before target startup"
+    },
+    "trajectdb-pg-mirror": {
+      "volumes": [
+        "trajectdb-pg-mirror-data"
+      ],
+      "ephemeral": false,
+      "reason": "The checkpoint is cold-archived before target startup, in the same snapshot as its slot"
     },
     "serving": {
       "volumes": [],
@@ -171,22 +175,6 @@
     "app:/etc/futureagi/secrets/vertex.json": {
       "method": "empty_device",
       "reason": "Save/verify exact private bytes and metadata; default /dev/null is identity-checked"
-    },
-    "clickhouse:/etc/clickhouse-server/config.d/storage-policy.xml": {
-      "method": "retained_deployment",
-      "reason": "Authenticated retained deployment file; verify bytes before start and restore"
-    },
-    "clickhouse:/etc/clickhouse-server/config.d/zz-small-host.xml": {
-      "method": "retained_deployment",
-      "reason": "Authenticated retained deployment file; verify bytes before start and restore"
-    },
-    "clickhouse:/etc/clickhouse-server/users.d/zz-default-password.xml": {
-      "method": "retained_deployment",
-      "reason": "Authenticated retained deployment file; verify bytes before start and restore"
-    },
-    "clickhouse:/etc/clickhouse-server/users.d/zz-small-host.xml": {
-      "method": "retained_deployment",
-      "reason": "Authenticated retained deployment file; verify bytes before start and restore"
     }
   }
 }

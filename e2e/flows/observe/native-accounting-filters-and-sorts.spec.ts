@@ -438,7 +438,8 @@ test(
       }
       // Also exercise the full native set, including zero and both unknown costs.
       // Cost is ordered by the compiler, with start_time DESC as deterministic tie
-      // breaker (observe_usage.py); ClickHouse default places NULL last both ways.
+      // breaker (trace_view_helpers.py), which writes NULLS LAST for both directions:
+      // TrajectDB on its own puts NULL first when ascending.
       await page.goto(
         `/dashboard/observe/${projectId}/llm-tracing?tab=traces`,
         { waitUntil: "domcontentloaded" },

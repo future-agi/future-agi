@@ -1643,9 +1643,9 @@ def _stored_call_changes(
     same calls again later, instead of bringing a deleted trace back.
     """
     from tracer.services import trace_tags
-    from tracer.services.clickhouse.v2 import collector_tombstones
+    from tracer.services.trajectdb.writers.deletes import deleted_trace_ids
 
-    if not call_ids or not collector_tombstones.clickhouse_reads_enabled():
+    if not call_ids:
         return set(), {}
     calls = {
         str(_provider_collector_trace_id(project.id, provider, call_id)): call_id
@@ -1656,12 +1656,7 @@ def _stored_call_changes(
     tags: dict[str, list[str]] = {}
     for start in range(0, len(trace_ids), _STORED_CALLS_CHUNK):
         chunk = trace_ids[start : start + _STORED_CALLS_CHUNK]
-        gone = collector_tombstones.deleted_trace_ids(
-            project.id,
-            chunk,
-            observation_type=_PROVIDER_OBSERVATION_TYPE,
-            service_name=_PROVIDER_SERVICE_NAME,
-        )
+        gone = deleted_trace_ids(project.id, chunk)
         deleted.update(calls[trace_id] for trace_id in gone)
         kept = [trace_id for trace_id in chunk if trace_id not in gone]
         saved = trace_tags.collector_trace_tag_names(project.id, kept)

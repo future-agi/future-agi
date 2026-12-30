@@ -4,7 +4,7 @@
 # Future AGI — self-hosted installer
 #
 #   ./bin/install                      # Standalone (default), interactive:
-#                                      # app + postgres + clickhouse on one
+#                                      # app + postgres + trajectdb on one
 #                                      # machine (docker-compose.yml)
 #   ./bin/install --distributed        # Distributed: one container per
 #                                      # service, scaled independently
@@ -637,9 +637,13 @@ set_project_name_in_env() {
 # project and service, so both show whether this project already holds an
 # install, and of which stack.
 project_name=$(compose_project_name)
+# clickhouse-data and the peerdb volumes are of releases before TrajectDB: they
+# mark an existing install, and --wipe-volumes takes them too.
 declare -a PERSISTENT_VOLUME_SUFFIXES=(
   app-data
   postgres-data
+  trajectdb-data
+  trajectdb-pg-mirror-data
   clickhouse-data
   minio-data
   redis-data
@@ -650,7 +654,8 @@ declare -a PERSISTENT_VOLUME_SUFFIXES=(
   fi-collector-data
 )
 # Volumes and services only the distributed stack has. rabbitmq-data and a rabbitmq
-# container come from releases before Redis carried live updates.
+# container come from releases before Redis carried live updates, the peerdb ones
+# from releases before TrajectDB.
 declare -a DISTRIBUTED_ONLY_VOLUME_SUFFIXES=(
   minio-data
   redis-data
@@ -729,9 +734,9 @@ fi
 # The standalone install is docker-compose.yml. The distributed stack is recorded as
 # COMPOSE_FILE=docker-compose.distributed.yml in .env, which Compose reads by itself,
 # so re-runs and a plain `docker compose up -d` stay on it. An existing
-# install never changes stack: the two keep workflows, stored files and the
-# Postgres → ClickHouse sync in different places, so its data would not carry
-# over. A refused switch leaves .env unchanged.
+# install never changes stack: the two keep workflows and stored files in
+# different places, so its data would not carry over. A refused switch leaves
+# .env unchanged.
 DISTRIBUTED_DETECTED=0
 compose_file_setting=$(env_value COMPOSE_FILE "")
 
@@ -1145,7 +1150,7 @@ fi
 # what each kind of install gets).
 FRESH_INSTALL=1
 if (( ${#STALE_VOLS[@]} > 0 && WIPE_VOLS == 0 )); then FRESH_INSTALL=0; fi
-write_secrets "$FRESH_INSTALL" "$DISTRIBUTED" "$project_name"
+write_secrets "$FRESH_INSTALL" "$DISTRIBUTED"
 # An upgraded install keeps the UI and LLM gateway on every interface when
 # they listen there now (bin/lib/ports.sh).
 if (( FRESH_INSTALL == 0 )); then
@@ -1617,6 +1622,15 @@ if (( DISTRIBUTED == 1 )) && project_has_service rabbitmq; then
   warn "  Once the stack is healthy, remove it with: $DC up -d --remove-orphans"
   warn "  Its data volume stays until you delete it: docker volume rm ${project_name}_rabbitmq-data"
 fi
+# Traces of releases before TrajectDB stay where they are: nothing here copies
+# or deletes them.
+if (( WIPE_VOLS == 0 )) && docker volume inspect "${project_name}_clickhouse-data" >/dev/null 2>&1; then
+  warn "This release keeps traces, scores and metrics in TrajectDB. The ones from before this upgrade are still in the volume ${project_name}_clickhouse-data and do not show in the UI until you migrate them: docs/MIGRATION_TRAJECTDB.md."
+  if project_has_service clickhouse || project_has_service peerdb-server; then
+    warn "  The containers of the old store still run, and the migration reads from them. When you no longer need them, remove them with: $DC up -d --remove-orphans"
+  fi
+  warn "  The volume stays until you delete it."
+fi
 
 # ---------------- readiness wait ----------------
 if (( DISTRIBUTED == 1 )); then
@@ -1844,13 +1858,13 @@ save_readiness_diagnostics() {
   if (( DISTRIBUTED == 1 )); then
     $DC logs --tail 80 property-catalog-kafka property-catalog-kafka-volume-init \
       property-catalog-runtime-volume-init property-catalog-topic-init \
-      property-catalog-clickhouse-bootstrap metrics-schema-bootstrap \
+      trajectdb-bootstrap trajectdb trajectdb-pg-mirror metrics-schema-bootstrap \
       post-rollout-reconcile \
       fi-collector fi-property-catalog-consumer \
       backend \
       >&3 2>&1 || true
   else
-    $DC logs --tail 200 app postgres clickhouse >&3 2>&1 || true
+    $DC logs --tail 200 app postgres trajectdb trajectdb-pg-mirror >&3 2>&1 || true
   fi
 }
 
@@ -1884,7 +1898,7 @@ declare -a catalog_jobs=(
   property-catalog-kafka-volume-init
   property-catalog-runtime-volume-init
   property-catalog-topic-init
-  property-catalog-clickhouse-bootstrap
+  trajectdb-bootstrap
 )
 declare -a catalog_services=(
   fi-collector
@@ -2067,68 +2081,6 @@ while true; do
   sleep 5
 done
 trap - EXIT
-
-# ---------------- provision SQL Workbench principal ----------------
-sql_wb_user=$(env_value SQL_WORKBENCH_CH_USER "")
-sql_wb_pass=$(env_value SQL_WORKBENCH_CH_PASSWORD "")
-if [[ -n "$sql_wb_user" && -n "$sql_wb_pass" ]]; then
-  step "Provisioning SQL Workbench ClickHouse principal"
-  set +eE
-  trap - ERR
-  sql_client_cidr=""
-  sql_net=$(docker network inspect "${project_name}_default" --format '{{range .IPAM.Config}}{{.Subnet}}{{end}}' 2>/dev/null | head -n1 || true)
-  if [[ -n "$sql_net" && "$sql_net" != "0.0.0.0/0" && "$sql_net" != "::/0" ]]; then
-    sql_client_cidr="$sql_net"
-  else
-    sql_client_cidr="172.16.0.0/12"
-  fi
-  ch_pass=$(env_value CH_PASSWORD "")
-  ch_base_args=(clickhouse-client)
-  # Empty when CH_PASSWORD is, so expand it as ${a[@]+"${a[@]}"}: with `set -u`,
-  # bash before 4.4 (macOS has 3.2) fails on "${a[@]}" of an empty array.
-  ch_env_args=()
-  if [[ -n "$ch_pass" ]]; then
-    ch_env_args=(-e "CLICKHOUSE_PASSWORD=${ch_pass}")
-  fi
-  ch_user_exists() {
-    local count=""
-    count=$($DC exec -T ${ch_env_args[@]+"${ch_env_args[@]}"} clickhouse "${ch_base_args[@]}" \
-      --param_u "$sql_wb_user" \
-      --query "SELECT count() FROM system.users WHERE name = {u:String}" 2>/dev/null | tr -d '[:space:]' || true)
-    [[ "$count" =~ ^[1-9][0-9]*$ ]]
-  }
-  if ch_user_exists; then
-    ok "ClickHouse SQL Workbench principal ($sql_wb_user) already provisioned"
-  else
-    # App startup / Django settings may log to stdout as well as stderr. Keep
-    # stderr out of the DDL stream and extract only the delimited SQL lines
-    # emitted by provision_sql_service so ClickHouse never receives log lines.
-    sql_ddl_raw=$($DC exec -T -e "SQL_WORKBENCH_CH_USER=${sql_wb_user}" -e "SQL_WORKBENCH_CH_PASSWORD=${sql_wb_pass}" \
-      "$APP_SVC" python manage.py provision_sql_service \
-      --principal "$sql_wb_user" --client-cidr "$sql_client_cidr" 2>/dev/null)
-    sql_ddl_rc=$?
-    sql_ddl=$(printf '%s\n' "$sql_ddl_raw" | awk '
-      /^-- Application service principal only\./ { emit = 1; print; next }
-      emit && /;$/ { print }
-    ')
-    if (( sql_ddl_rc == 0 )) && [[ -n "$sql_ddl" ]]; then
-      if sql_apply_out=$(printf '%s\n' "$sql_ddl" | $DC exec -T ${ch_env_args[@]+"${ch_env_args[@]}"} clickhouse "${ch_base_args[@]}" --multiquery 2>&1); then
-        if ch_user_exists; then
-          ok "Provisioned ClickHouse SQL Workbench principal ($sql_wb_user)"
-        else
-          warn "SQL Workbench ClickHouse provisioning ran without error, but principal ($sql_wb_user) was not found in system.users; SQL Workbench queries may require manual provisioning."
-        fi
-      else
-        warn "SQL Workbench ClickHouse provisioning returned non-zero (continuing): $(printf '%s' "$sql_apply_out" | tail -3)"
-      fi
-    else
-      warn "Could not generate SQL Workbench DDL (exit $sql_ddl_rc); SQL Workbench queries may require manual provisioning."
-    fi
-  fi
-  unset sql_ddl_raw sql_ddl sql_wb_pass ch_pass ch_env_args
-  trap 'on_err $LINENO' ERR
-  set -eE
-fi
 
 # ---------------- telemetry in this project's containers ----------------
 # After `up`, checked when the configuration is off or unknown; an install

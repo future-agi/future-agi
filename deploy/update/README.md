@@ -51,6 +51,14 @@ See `gateway_tokens.py`.
 2. **Plan.** It finds the installed version of every Future AGI image (the tag
    in the env file, or—when the env key is unset/empty or follows `:latest`—the
    version label of the running image) and refuses the update when:
+   - the install still keeps its traces, scores and metrics in ClickHouse and
+     the release reads TrajectDB (`trajectdb_crossing`). Moving that data is
+     manual by design: follow
+     [docs/MIGRATION_TRAJECTDB.md](../../docs/MIGRATION_TRAJECTDB.md) with
+     `futureagi-migrate-to-trajectdb`. Automatic updates and
+     `bin/update setup` refuse it the same way. Once the old `clickhouse`
+     container is gone and TrajectDB's volume exists, updates work again; keep
+     the `clickhouse-data` volume for a rollback,
    - the release is older than or equal to what runs (it never downgrades),
    - the install is older than the release's `minimum_version`
      (`deploy/update/upgrade-floor`),
@@ -956,7 +964,7 @@ output is discarded. Each tick:
 11. **Prefetches** the new images and verifies their digests while the running
     version keeps serving.
 12. **Checks capacity and time (A6)** while the running version is still
-    healthy: it measures the tables the release's migrations touch, the three
+    healthy: it measures the tables the release's migrations touch, the four
     data volumes and the free space where the backup and Docker's data live, and
     estimates backup, migration and restore from the proof's measured rates (see
     [Releases that stay notify-only](#releases-that-stay-notify-only)). If the
@@ -970,8 +978,8 @@ Below, A is the running version and B the release being applied.
 
 1. Reserves the attempt and its private recovery ledger in the backup directory.
 2. **Stops A** and verifies that every container is stopped.
-3. **Takes a cold backup** of the `postgres-data`, `clickhouse-data` and
-   `app-data` volumes (archives with a hash inventory, written by a
+3. **Takes a cold backup** of the `postgres-data`, `trajectdb-data`,
+   `trajectdb-pg-mirror-data` and `app-data` volumes (archives with a hash inventory, written by a
    network-less helper from the installed Postgres image) plus the private
    configuration file the app mounts, then seals it. **From here on A stays
    stopped** until B passes its checks or A is restored.
@@ -1010,7 +1018,9 @@ and before success is durably decided**, the updater records the decision to
 restore and then, from that sealed backup:
 
 1. stops B's containers, checking each one's exact identity;
-2. restores the three volumes in place from the archives, verifying every hash;
+2. restores the four volumes in place from the archives, verifying every hash.
+   All four, always: the pg-mirror's replication position must be of the same
+   moment as PostgreSQL and TrajectDB, or changes in between never arrive;
 3. puts back the version keys of `.env` exactly as they were;
 4. starts A's exact previous images and waits for health and the stability
    period;
@@ -1119,7 +1129,7 @@ How the time and disk estimates (A6) work:
   empty plan. Repeated use of the same reference table across migrations remains
   refused until intermediate-size bounds are supported.
 - Your sizes come from the running installation: the row counts and bytes of the
-  tables the migrations touch, the three volumes' sizes and the free bytes of the
+  tables the migrations touch, the four volumes' sizes and the free bytes of the
   backup directory and of Docker's data filesystem. A touched table with more
   rows or bytes than the rehearsal's reference is not extrapolated: the release
   stays notify-only (`restore_capacity_unknown`).

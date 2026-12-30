@@ -36,7 +36,7 @@ def _call(duration_seconds=600, started_at=None, completed_at=None):
 def _compare(call):
     session_id = str(uuid4())
     with (
-        patch("tracer.services.clickhouse.v2.get_reader") as get_reader,
+        patch("tracer.services.trajectdb.span_reader.get_reader") as get_reader,
         patch.object(
             session_comparison,
             "fetch_tool_calls",

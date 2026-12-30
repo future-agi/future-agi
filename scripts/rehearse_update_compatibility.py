@@ -179,7 +179,7 @@ from deploy.update.compatibility import (  # noqa: E402
     topology_profile, transition_measurements, validate_release_proof,
 )
 from deploy.update.apply import Interrupted  # noqa: E402
-from deploy.update.contracts import pending_migration_plan_hash  # noqa: E402
+from deploy.update.contracts import AUTOMATIC_VOLUMES, STANDALONE_SERVICES, pending_migration_plan_hash  # noqa: E402
 from deploy.update.discovery import ReleaseDiscovery  # noqa: E402
 from deploy.update.httpcache import HttpCache  # noqa: E402
 from deploy.update.manifest import (  # noqa: E402
@@ -200,7 +200,7 @@ PRODUCER = 'standalone-product-rehearsal-v2'
 RESOURCE_PREFIX = 'fagi-upd-e2e-release-'
 SHIPPING_REHEARSAL_CONTRACT = 'standalone-disposable-rehearsal-v1'
 REFERENCE_ROWS = 100000
-VOLUME_ROLES = ('app-data', 'postgres-data', 'clickhouse-data')
+VOLUME_ROLES = AUTOMATIC_VOLUMES
 
 
 class RehearsalError(RuntimeError):
@@ -456,7 +456,7 @@ def load_high_volume_registry(path=None):
         need(type(entry) is dict and {'database', 'table', 'source', 'reason'} <= set(entry)
              and set(entry) <= {'database', 'table', 'source', 'reason', 'app_label', 'model'}, 'invalid registry entry')
         engine, table = entry['database'], entry['table']
-        need(engine in ('postgres', 'clickhouse') and type(table) is str
+        need(engine in ('postgres', 'trajectdb') and type(table) is str
              and re.fullmatch(r'[a-z_][a-z0-9_]{0,127}', table) is not None, 'invalid registry table')
         need((engine, table) not in seen, 'duplicate registry table')
         seen.add((engine, table))
@@ -482,7 +482,7 @@ def select_reference_registry(registry, pending_migration_tables, *, plan=None):
         seen = set()
         for table in item['tables']:
             need(type(table) is dict and set(table) == {'engine', 'table'} and
-                 table['engine'] in ('postgres', 'clickhouse') and type(table['table']) is str and
+                 table['engine'] in ('postgres', 'trajectdb') and type(table['table']) is str and
                  re.fullmatch(r'[a-z_][a-z0-9_]{0,63}\.[a-z_][a-z0-9_]{0,63}', table['table']),
                  'invalid resolved pending migration table')
             key = (table['engine'], table['table'])
@@ -522,7 +522,7 @@ except ImportError:
     from django.db.migrations.operations.utils import resolve_relation
 import ast, re
 schemas=a['database_schemas']
-assert type(schemas) is dict and set(schemas)=={'postgres','clickhouse'}
+assert type(schemas) is dict and set(schemas)=={'postgres','trajectdb'}
 assert all(type(v) is str and re.fullmatch(r'[a-z_][a-z0-9_]{0,62}',v) for v in schemas.values())
 IDENT=r'[a-z_][a-z0-9_]{0,62}'
 def resolved(engine, table):
@@ -581,7 +581,7 @@ def declared(migration):
     assert type(declaration.get('tables')) is list
     result=set()
     for table in declaration['tables']:
-        assert type(table) is str and re.fullmatch(r'(postgres|clickhouse):[A-Za-z_][A-Za-z_0-9]*',table)
+        assert type(table) is str and re.fullmatch(r'(postgres|trajectdb):[A-Za-z_][A-Za-z_0-9]*',table)
         engine,table=table.split(':',1)
         result.add(resolved(engine,table))
     return result
@@ -699,7 +699,7 @@ def pending_table_scope_record(result, *, target_image_digest, source_applied_sh
 
     The stage driver runs the fixed program (not TARGET_LOADER_PLAN alone) in
     its networkless read-only B loader with stdin {'applied': A's observed
-    applied set, 'database_schemas': {'postgres','clickhouse'} read from cold A},
+    applied set, 'database_schemas': {'postgres','trajectdb'} read from cold A},
     decodes the final line, and stores this as private evidence
     'pending_table_scope_probe' plus 'pending_migration_tables' = its scope.
     """
@@ -729,7 +729,7 @@ def validate_scope_probe(fields, corpus, target):
           'table scope target inventory differs')
     equal(probe['source_applied_sha256'], fields['migration_evidence']['source_applied_set_sha256'],
           'table scope source applied set differs')
-    _keys(probe['database_schemas'], ('postgres', 'clickhouse'), 'missing independently observed database schemas')
+    _keys(probe['database_schemas'], ('postgres', 'trajectdb'), 'missing independently observed database schemas')
     need(all(type(v) is str and re.fullmatch(r'[a-z_][a-z0-9_]{0,62}', v)
              for v in probe['database_schemas'].values()), 'invalid independently observed database schemas')
     equal(probe['pending_migration_tables'], corpus['pending_migration_tables'], 'table probe scope differs')
@@ -769,9 +769,9 @@ def witness_inventory(rows):
     Origins explicitly exclude arbitrary files named spool and uncompleted
     Temporal signals. Missing naturally produced spool is a gap, not a fixture.
     """
-    origins = {'postgres_app': {'product_api'}, 'clickhouse': {'collector_ingestion'},
-        'object_store': {'product_api', 'bundled_s3_api'},
-        'temporal': {'completed_product_workflow'}, 'shared_files': {'product_spool'}}
+    origins = {'postgres_app': {'product_api'}, 'trajectdb': {'collector_ingestion'},
+        'pg_mirror': {'product_api_replicated'}, 'object_store': {'product_api', 'bundled_s3_api'},
+        'temporal': {'completed_product_workflow'}, 'shared_files': {'collector_dead_letter', 'product_spool'}}
     need(type(rows) is list and 1 <= len(rows) <= 100000, 'unrun witness namespace')
     seen, result = set(), []
     for row in rows:
@@ -954,7 +954,7 @@ def validate_reference_inventory(reference, *, registry=None, pending_migration_
     resolved = set()
     for table in reference['tables']:
         need(type(table) is dict and set(table) == {'engine', 'table', 'rows', 'bytes'} and
-             table['engine'] in ('postgres', 'clickhouse') and type(table['table']) is str and
+             table['engine'] in ('postgres', 'trajectdb') and type(table['table']) is str and
              re.fullmatch(r'[a-z_][a-z0-9_]*\.[a-z_][a-z0-9_]*', table['table']) and
              _integer(table['rows']) and _integer(table['bytes']), 'invalid independent table measurement')
         key = (table['engine'], table['table'])
@@ -1056,10 +1056,10 @@ def _snapshot_volume_bytes(snapshot, members):
                 else:
                     link = row['link']
                     need(type(link) is str and 0 < len(link) <= 4096 and '\0' not in link, 'invalid snapshot symlink')
-                    target = posixpath.normpath(link if link.startswith('/') else posixpath.join(posixpath.dirname(name), link))
-                    need((role == 'clickhouse-data' and (target == '/var/lib/clickhouse' or
-                         target.startswith('/var/lib/clickhouse/'))) if link.startswith('/') else
-                         target != '..' and not target.startswith('../'), 'snapshot link escapes volume')
+                    # As in archive_inventory: no store of this release writes an absolute link.
+                    target = posixpath.normpath(posixpath.join(posixpath.dirname(name), link))
+                    need(not link.startswith('/') and target != '..' and not target.startswith('../'),
+                         'snapshot link escapes volume')
             by_name[name] = row
             raw = canonical_tree(row) + b'\n'
             digest.update(raw); size += len(raw)
@@ -1098,7 +1098,7 @@ def validate_source_preimages(corpus, source, binding, containers):
           'incomplete source configuration preimage')
     equal(manifest_hash(configuration), source.config_sha256, 'source configuration preimage differs')
     equal(manifest_hash(configuration['config']), binding['compose_sha256'], 'snapshot Compose model differs from source')
-    _keys(identities, ('app', 'postgres', 'clickhouse'), 'incomplete source container preimages')
+    _keys(identities, STANDALONE_SERVICES, 'incomplete source container preimages')
     _keys(storage, VOLUME_ROLES, 'incomplete source storage preimages')
     equal(manifest_hash(identities), source.container_roster_sha256, 'source container preimages differ')
     from deploy.update.standalone_backup import VOLUMES
@@ -1292,7 +1292,7 @@ def validate_snapshot_evidence(fields, corpus, *, target, predecessor_raw):
         need(type(mounts) is list and all(type(m) is dict for m in mounts), 'invalid snapshot mounts')
         expected_mounts = {destination: ('volume', volume['Mountpoint'], True)}
         expected_mounts.update({d: ('bind', p if p == '/dev/null' else binding['root'] + '/' + p, False)
-                                for d, p in BINDS[service].items()})
+                                for d, p in BINDS.get(service, {}).items()})
         need(len(mounts) == len(expected_mounts) and {m['Destination']: (m['Type'], m['Source'], m['RW']) for m in mounts} == expected_mounts and
              all(m.get('Name') == volume['Name'] for m in mounts if m['Type'] == 'volume'), 'snapshot mount mapping differs')
     validate_source_preimages(corpus, source, binding, snapshot['containers'])
@@ -1656,7 +1656,7 @@ def failure_diagnostics(exc, executor=None, *, completed_rows=0):
     from deploy.update.recovery import RecoveryError
     from deploy.update.standalone_backup import BackupError
     from scripts.update_rehearsal_resources import ResourceObservationError, sampling_failure_diagnostics
-    from scripts.update_rehearsal_spool import ObservedSpoolWitnessError
+    from scripts.update_rehearsal_spool import DeadLetterWitnessError
     code = getattr(exc, 'reason_code', getattr(exc, 'refusal_code', None))
     if code is None and isinstance(exc, (BackupError, RecoveryError, ResourceObservationError)):
         code = exc.code
@@ -1693,7 +1693,7 @@ def failure_diagnostics(exc, executor=None, *, completed_rows=0):
                     and frame_code.co_name not in ('require', '_require', 'need', '_need')):
                 result['refusal_site'] = Path(frame_code.co_filename).name + ':' + str(trace.tb_lineno)
             trace = trace.tb_next
-    if isinstance(exc, ObservedSpoolWitnessError):
+    if isinstance(exc, DeadLetterWitnessError):
         result['assertion_detail'] = exc.safe_detail
     if isinstance(exc, ResourceObservationError):
         summary = sampling_failure_diagnostics(exc.sampling_failure) if exc.code == 'resource_sampling_gap' else None

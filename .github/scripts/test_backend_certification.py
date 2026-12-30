@@ -16,8 +16,9 @@ COMPOSE = """services:
     ports: ["15432:5432"]
   test-redis:
     image: redis:7-alpine
-  test-clickhouse:
-    image: clickhouse/clickhouse-server:25.3-alpine
+  test-trajectdb:
+    # The version deploy/images.toml pins.
+    image: ghcr.io/future-agi/trajectdb:v1.14.2
   other:
     image: minio/minio
 """
@@ -89,7 +90,7 @@ class Certification(unittest.TestCase):
             {
                 "test-db": "postgres:16-alpine@sha256:abc",
                 "test-redis": "redis:7-alpine",
-                "test-clickhouse": "clickhouse/clickhouse-server:25.3-alpine",
+                "test-trajectdb": "ghcr.io/future-agi/trajectdb:v1.14.2",
             },
         )
         self.assertEqual(data["exclusions"], ["pytest --ignore=tests/stress"])

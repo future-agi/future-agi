@@ -10,7 +10,7 @@ build), so the totals/graph are validated against the production code path.
 
 import pytest
 
-from tracer.services.clickhouse.query_builders.trace_detail import (
+from tracer.services.trajectdb.query_builders.trace_detail import (
     compute_trace_summary_and_graph,
 )
 

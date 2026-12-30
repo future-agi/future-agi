@@ -8,7 +8,6 @@ the production registry case requires the complete locked backend environment.
 
 import copy
 import importlib.util
-import json
 import os
 from pathlib import Path
 import subprocess
@@ -2880,7 +2879,7 @@ gate.django_gate(root,[],gate.document(root/"deploy/update/migration-apps.json")
             "ENV_TYPE": "local",
             "LITELLM_MODE": "PRODUCTION",
             "NO_STARTUP_DB_MUTATIONS": "true",
-            "FI_SKIP_CH25_MIGRATION": "1",
+            "FI_SKIP_TRAJECTDB_MIGRATION": "1",
         }
         process = subprocess.run(
             [

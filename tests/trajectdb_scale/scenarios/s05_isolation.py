@@ -95,7 +95,7 @@ class Tenant:
             "derived_metric_results": [{"org_id": org, "workspace_id": "", "project_id": pid, "metric_id": mark(), "run_id": "r", "result_id": "x", "status": "ok", "value": 1.0, "result_json": mark(), "window_start": "2026-12-30 00:00:00.000000", "window_end": "2026-12-30 01:00:00.000000", "as_of": "2026-12-30 01:00:00.000000"}],
             "trace_input_embeddings": [{"organization_id": org, "project_id": pid, "trace_id": self.trace_ids[0], "embedding": json.loads(source.text()), "_version": 1}],
             "syn": [{"organization_id": org, "eval_id": "kb-main", "file_id": "f", "chunk_id": "c", "id": mark(), "chunk_text": mark(), "vector": json.loads(source.text()), "_version": 1}],
-            "pg_model_hub_dataset_source": [{"id": self.dataset_id, "organization_id": org, "name": mark(), "_version": 1, "is_deleted": 0}],
+            "pg_model_hub_dataset": [{"id": self.dataset_id, "organization_id": org, "name": mark(), "_peerdb_version": 1, "_peerdb_is_deleted": 0}],
         }
 
 
@@ -161,7 +161,7 @@ SQL_READS: List[Tuple[str, Expect]] = [
     ("SELECT * FROM syn", None),
     ("SELECT id, cosineDistance(vector, arrayMap(x -> 0.1, range(384))) AS d FROM syn ORDER BY d LIMIT 50", None),
     ("SELECT * FROM trace_input_embeddings", None),
-    ("SELECT * FROM pg_model_hub_dataset_source", None),
+    ("SELECT * FROM pg_model_hub_dataset", None),
     ("SELECT * FROM pg_model_hub_dataset", None),
     ("SELECT dictGet('pg_dataset_dict', 'name', '{their_dataset}')", None),
     ("SELECT dictGetOrDefault('pg_dataset_dict', 'organization_id', '{their_dataset}', 'none')", None),
@@ -482,7 +482,7 @@ def snapshot(client: Client) -> Dict[str, Any]:
     names = sorted(r[0] for r in client.rows("SHOW TABLES"))
     state: Dict[str, Any] = {"tables": names}
     for table in ("spans", "traces", "scores", "annotations", "saved_tags", "curated_end_users", "curated_trace_sessions", "falcon_analysis_log", "deleted_traces",
-                  "metric_bucket_totals", "derived_metric_results", "trace_input_embeddings", "syn", "pg_model_hub_dataset_source", "datasets", "checkpoints", "memories"):
+                  "metric_bucket_totals", "derived_metric_results", "trace_input_embeddings", "syn", "pg_model_hub_dataset", "datasets", "checkpoints", "memories"):
         state[table] = int(client.scalar(f"SELECT count() FROM {table}"))
     state["span_sums"] = [round(float(x), 6) for x in client.rows("SELECT sum(total_tokens), sum(cost), sum(length(input)) FROM spans")[0]]
     state["columns"] = {t: len(client.rows(f"DESCRIBE TABLE {t}")) for t in ("spans", "saved_tags")}

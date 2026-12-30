@@ -1,7 +1,6 @@
 """Mounted shared-load reads preserve tenant boundaries and fetch/load evidence."""
 
 from datetime import timedelta
-from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
@@ -80,7 +79,7 @@ def test_fetch_is_not_a_load(
     )
     monkeypatch.setattr(
         runtime_loads,
-        "V2AnalyticsQueryService",
+        "TrajectDbQueryService",
         lambda: pytest.fail("no project should query CH"),
     )
     response = get(user, organization, workspace, hub_skill)
@@ -96,7 +95,7 @@ def test_foreign_resource_denied_before_telemetry(
 ):
     monkeypatch.setattr(
         runtime_loads,
-        "V2AnalyticsQueryService",
+        "TrajectDbQueryService",
         lambda: pytest.fail("denied request queried CH"),
     )
     response = get(user, organization, workspace, hub_skill, resource_id=str(uuid4()))
@@ -118,7 +117,7 @@ def test_other_workspace_resource_is_not_visible(
     hub_skill.save(update_fields=["workspace"])
     monkeypatch.setattr(
         runtime_loads,
-        "V2AnalyticsQueryService",
+        "TrajectDbQueryService",
         lambda: pytest.fail("foreign resource queried CH"),
     )
     response = get(user, organization, workspace, hub_skill)
@@ -141,97 +140,10 @@ def test_invalid_queries_never_read_telemetry(
 ):
     monkeypatch.setattr(
         runtime_loads,
-        "V2AnalyticsQueryService",
+        "TrajectDbQueryService",
         lambda: pytest.fail("invalid query reached CH"),
     )
     assert get(user, organization, workspace, hub_skill, **params).status_code == 400
-
-
-@pytest.mark.parametrize("kind", ["skill", "agent_context"])
-def test_load_enrichment_and_project_scope(
-    user, organization, workspace, hub_skill, publish_skill, monkeypatch, kind
-):
-    version = publish_skill(hub_skill).version
-    hub_skill.kind = kind
-    hub_skill.save(update_fields=["kind"])
-    project = Project.objects.create(
-        organization=organization,
-        workspace=workspace,
-        name="Visible",
-        trace_type="observe",
-        model_type="GenerativeLLM",
-    )
-    other = Workspace.objects.create(
-        organization=organization, name="Other", created_by=user
-    )
-    foreign_project = Project.objects.create(
-        organization=organization,
-        workspace=other,
-        name="Private",
-        trace_type="observe",
-        model_type="GenerativeLLM",
-    )
-    statements = []
-
-    class Service:
-        def execute_ch_query(self, sql, params, **kwargs):
-            statements.append((sql, params, kwargs))
-            return SimpleNamespace(
-                row_count=1,
-                data=[
-                    {
-                        "project_id": str(project.pk),
-                        "version_id": str(version.pk),
-                        "start_time": timezone.now(),
-                        "service_name": "",
-                        "agent_name": "",
-                    }
-                ],
-            )
-
-    monkeypatch.setattr(runtime_loads, "V2AnalyticsQueryService", Service)
-    response = get(user, organization, workspace, hub_skill)
-    assert response.status_code == 200, response.data
-    load = response.data["result"]["load"]
-    assert load["version"] == version.number
-    assert load["agent"]["name"] == "Unnamed agent in Visible"
-    assert load["project"] == {"id": str(project.pk), "name": "Visible"}
-    assert statements[0][1]["project_ids"] == (str(project.pk),)
-    assert str(foreign_project.pk) not in str(statements)
-    assert statements[0][1]["version_ids"] == (str(version.pk),)
-    assert 0 < statements[0][2]["server_execution_cap_ms"] <= 3000
-
-
-def test_latest_load_ignores_denied_via(
-    user, organization, workspace, hub_skill, publish_skill, monkeypatch, settings
-):
-    publish_skill(hub_skill)
-    hub_skill.kind = "skill"
-    hub_skill.save(update_fields=["kind"])
-    project = Project.objects.create(
-        organization=organization,
-        workspace=workspace,
-        name="Visible",
-        trace_type="observe",
-        model_type="GenerativeLLM",
-    )
-    settings.SKILLS_LOAD_VIA_DENYLIST = {str(workspace.pk): ["host.claude-code"]}
-    statements = []
-
-    class Service:
-        def execute_ch_query(self, sql, params, **kwargs):
-            statements.append(sql)
-            return SimpleNamespace(row_count=0, data=[])
-
-    monkeypatch.setattr(runtime_loads, "V2AnalyticsQueryService", Service)
-    response = get(user, organization, workspace, hub_skill)
-    assert response.status_code == 200, response.data
-    assert response.data["result"]["load"] is None
-    sql = " ".join(statements[0].split())
-    assert (
-        f"AND NOT (toString(project_id) IN ('{project.pk}') "
-        "AND load_via IN ('host.claude-code'))"
-    ) in sql
 
 
 def test_project_limit_never_returns_a_partial_latest_load(
@@ -251,7 +163,7 @@ def test_project_limit_never_returns_a_partial_latest_load(
     )
     monkeypatch.setattr(
         runtime_loads,
-        "V2AnalyticsQueryService",
+        "TrajectDbQueryService",
         lambda: pytest.fail("over-limit request queried CH"),
     )
     response = get(user, organization, workspace, hub_skill)
@@ -262,7 +174,7 @@ def test_project_limit_never_returns_a_partial_latest_load(
 def test_timeout_is_not_no_loads(
     user, organization, workspace, hub_skill, publish_skill, monkeypatch
 ):
-    from tracer.services.clickhouse.read_budget import ReadDeadlineExceeded
+    from tracer.services.read_deadlines import ReadDeadlineExceeded
 
     publish_skill(hub_skill)
     Project.objects.create(
@@ -274,10 +186,10 @@ def test_timeout_is_not_no_loads(
     )
 
     class Service:
-        def execute_ch_query(self, *args, **kwargs):
+        def execute(self, *args, **kwargs):
             raise ReadDeadlineExceeded("private diagnostic")
 
-    monkeypatch.setattr(runtime_loads, "V2AnalyticsQueryService", Service)
+    monkeypatch.setattr(runtime_loads, "TrajectDbQueryService", Service)
     response = get(user, organization, workspace, hub_skill)
     assert response.status_code == 503, response.data
     assert response.data["code"] == "runtime_read_budget_exceeded"

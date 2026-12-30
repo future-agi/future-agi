@@ -3,13 +3,15 @@
 from model_hub.models.row_sources import RowSource
 from model_hub.services.results_catalog import ResultsReadError
 from model_hub.services.task_trace_steps import decoded
-from tracer.services.clickhouse.v2.query_builders.session_detail import (
-    build_session_detail_traces_query,
+from model_hub.utils.span_usage import usage_row
+from tracer.services.trajectdb.span_reader import (
+    SESSION_REMAP,
+    get_reader,
+    trace_usage,
 )
-from tracer.services.clickhouse.v2.query_service import V2AnalyticsQueryService
-from tracer.services.clickhouse.v2.trace_session_dict_reader import (
-    resolve_session_fields,
-)
+from tracer.services.trajectdb.trace_session_dict_reader import resolve_session_fields
+
+MAX_SESSION_TRACES = 32
 
 
 def row_session_source(request, dataset, row_id):
@@ -57,13 +59,23 @@ def session_source(request, dataset, row_id, lane_id, *, deadline=None):
     return source, fields
 
 
+def _trace_output(spans):
+    """The answer of one trace of a session, whose spans are in start order.
+
+    It is the root's, or the first span's when the root is of no session. Where that
+    span holds no message, the last model call that has an output gives it.
+    """
+    first = next((s for s in spans if not s.get("parent_span_id")), spans[0])
+    if first.get("input") or first.get("output"):
+        return first.get("output")
+    replies = [
+        s["output"] for s in spans if s["observation_type"] == "llm" and s.get("output")
+    ]
+    return replies[-1] if replies else None
+
+
 def session_lane(request, dataset, row_id, rid, traces):
     from model_hub.services.task_comparison import text
-    from tracer.views.trace_session import (
-        _expand_session_group,
-        _resolve_session_ids_to_canonical,
-        _session_read_settings,
-    )
 
     source, fields = session_source(
         request,
@@ -72,53 +84,50 @@ def session_lane(request, dataset, row_id, rid, traces):
         rid,
         deadline=traces.deadline,
     )
-    analytics = V2AnalyticsQueryService()
     try:
-        canonical = _resolve_session_ids_to_canonical(
-            analytics,
-            [source.session_id],
-            deadline=traces.deadline,
-            settings=_session_read_settings(max_result_rows=1),
-        ).get(source.session_id, source.session_id)
-        group = _expand_session_group(
-            analytics,
-            canonical,
-            deadline=traces.deadline,
-        )
-        sql, params = build_session_detail_traces_query(
-            str(source.project_id),
-            group,
-            limit=33,
-            offset=0,
-        )
-        rows = (
-            analytics.execute_ch_query(
-                sql,
-                params,
-                timeout_ms=traces.deadline.remaining_ms(3000),
-                settings=_session_read_settings(max_result_rows=33),
-            ).data
-            or []
-        )
+        with get_reader(traces.deadline) as reader:
+            # Every id the session is stored under.
+            _, group = reader.resolve_ids(SESSION_REMAP, [source.session_id])
+            trace_ids = reader.session_trace_ids(
+                str(source.project_id), source.session_id
+            )
     except Exception as exc:
         raise ResultsReadError("Session is temporarily unavailable", 503) from exc
-    rows = list({r["trace_id"]: r for r in rows}.values())
-    if not rows:
+    if not trace_ids:
         raise ResultsReadError("Session not found on this row", 404)
-    if len(rows) > 32:
+    if len(trace_ids) > MAX_SESSION_TRACES:
         raise ResultsReadError("Session exceeds the trace read limit", 503)
-    spans = []
-    for row in rows:
-        detail = traces.read(row["trace_id"], [str(source.project_id)])
-        if detail is None:
+    by_trace = []
+    for trace_id in trace_ids:
+        detail = traces.read(trace_id, [str(source.project_id)])
+        members = [
+            s
+            for s in (detail.spans if detail else ())
+            if str(s.get("trace_session_id")) in group
+        ]
+        if not members:
             raise ResultsReadError("Session trace is unavailable", 503)
-        spans.extend(s for s in detail.spans if str(s.get("trace_session_id")) in group)
-    output = decoded(rows[-1].get("output"))
+        members.sort(key=lambda s: (s["start_time"], s["id"]))
+        by_trace.append(members)
+    by_trace.sort(key=lambda members: (members[0]["start_time"], members[0]["trace_id"]))
+    spans = [span for members in by_trace for span in members]
+    totals = []
+    for members in by_trace:
+        usage = trace_usage([usage_row(span) for span in members])
+        roots = [s["latency_ms"] for s in members if not s.get("parent_span_id")]
+        totals.append(
+            {
+                "cost_usd": usage.cost,
+                "tokens": usage.tokens,
+                "wall_ms": min(roots) if roots else None,
+            }
+        )
+    output = decoded(_trace_output(by_trace[-1]))
     trial = {
         "trial": 1,
         "outcome": "production",
-        "trace_id": rows[0]["trace_id"],
-        "trace_ids": [r["trace_id"] for r in rows],
+        "trace_id": by_trace[0][0]["trace_id"],
+        "trace_ids": [members[0]["trace_id"] for members in by_trace],
         "output": output,
         "final_answer": text(output) if output is not None else None,
         "checks": [],
@@ -126,12 +135,8 @@ def session_lane(request, dataset, row_id, rid, traces):
         "error": None,
         "project_id": str(source.project_id),
     }
-    for name, column in (
-        ("cost_usd", "total_cost"),
-        ("wall_ms", "root_latency_ms"),
-        ("tokens", "total_tokens"),
-    ):
-        values = [r.get(column) for r in rows]
+    for name in ("cost_usd", "wall_ms", "tokens"):
+        values = [total[name] for total in totals]
         trial[name] = sum(values) if all(v is not None for v in values) else None
     traces.attach(trial, spans)
     return {

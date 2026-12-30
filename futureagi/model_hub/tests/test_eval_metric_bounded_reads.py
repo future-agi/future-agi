@@ -16,7 +16,7 @@ from model_hub.serializers.contracts import (
     EvalMetricResponseSerializer,
 )
 from model_hub.views import separate_evals
-from tracer.services.clickhouse.query_builders.base import BoundedDateTimeRange
+from tracer.services.trajectdb.query_builders.base import BoundedDateTimeRange
 
 
 def _between(start: datetime, end: datetime):

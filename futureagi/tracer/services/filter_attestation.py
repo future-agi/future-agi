@@ -48,18 +48,28 @@ def _canonical_json(value: Any) -> str:
     )
 
 
+def _is_window_filter(item: dict[str, Any]) -> bool:
+    """Whether a time filter only bounds the base window. One that takes times
+    out of it stays an executable filter of its own."""
+    from tracer.services.trajectdb.query_builders.base import BaseQueryBuilder
+
+    config = item.get("filter_config") or item.get("filterConfig") or {}
+    operator = config.get("filter_op") or config.get("filterOp")
+    return BaseQueryBuilder.is_datetime_filter(item) and operator not in (
+        "not_equals",
+        "not_between",
+        "is_null",
+    )
+
+
 def applied_filter_leaves(filters: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Return the canonical executable leaves outside the positive base window."""
-
-    from tracer.services.clickhouse.query_builders.base import BaseQueryBuilder
 
     leaves: list[dict[str, Any]] = []
     for item in filters or []:
         if not isinstance(item, dict):
             raise ValueError("filter attestation requires object leaves")
-        if BaseQueryBuilder.is_datetime_filter(item) and not (
-            BaseQueryBuilder.is_datetime_complement_filter(item)
-        ):
+        if _is_window_filter(item):
             continue
         leaves.append(_canonical_value(item))
     # Conjunction order does not change membership. Sorting makes equivalent
@@ -106,7 +116,7 @@ def graph_execution_filters(
 ) -> list[dict[str, Any]]:
     """Freeze the builder's effective base window into one exact public leaf."""
 
-    from tracer.services.clickhouse.query_builders.base import BaseQueryBuilder
+    from tracer.services.trajectdb.query_builders.base import BaseQueryBuilder
 
     normalized_filters = list(filters or [])
     window_start, window_end = BaseQueryBuilder.parse_time_range(
@@ -115,12 +125,7 @@ def graph_execution_filters(
     )
     if not isinstance(window_start, datetime) or not isinstance(window_end, datetime):
         raise ValueError("graph execution requires a bounded query window")
-    retained = [
-        item
-        for item in normalized_filters
-        if not BaseQueryBuilder.is_datetime_filter(item)
-        or BaseQueryBuilder.is_datetime_complement_filter(item)
-    ]
+    retained = [item for item in normalized_filters if not _is_window_filter(item)]
     return [
         {
             "column_id": "created_at",
@@ -143,7 +148,7 @@ def graph_query_evidence(
 ) -> dict[str, Any]:
     """Return exact public graph-window and applied-filter evidence."""
 
-    from tracer.services.clickhouse.query_builders.base import BaseQueryBuilder
+    from tracer.services.trajectdb.query_builders.base import BaseQueryBuilder
 
     window_start, window_end = BaseQueryBuilder.parse_time_range(filters, strict=True)
     if not isinstance(window_start, datetime) or not isinstance(window_end, datetime):

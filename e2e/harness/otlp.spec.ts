@@ -4,7 +4,7 @@ import { sendTrace } from '../lib/otlp';
 import { POLL } from '../lib/state-probe';
 import { E2E } from '../lib/env';
 
-test('seeded OTLP trace lands in ClickHouse under the actor org', async ({ actor, probe }, testInfo) => {
+test('seeded OTLP trace lands in TrajectDB under the actor org', async ({ actor, probe }, testInfo) => {
   const req = await request.newContext();
   const projectName = `e2e-${testInfo.testId}`;
   const seeded = await sendTrace(req, {
@@ -12,12 +12,12 @@ test('seeded OTLP trace lands in ClickHouse under the actor org', async ({ actor
   });
 
   await expect.poll(async () => {
-    const rows = await probe.ch<{ n: string }>(
+    const rows = await probe.tdb<{ n: string }>(
       'SELECT count() AS n FROM spans FINAL WHERE trace_id = {t:String}', { t: seeded.traceId });
     return Number(rows[0].n);
   }, POLL.SPAN_VISIBLE).toBe(seeded.spanIds.length);
 
-  const spans = await probe.ch<{ id: string; org_id: string }>(
+  const spans = await probe.tdb<{ id: string; org_id: string }>(
     'SELECT id, org_id FROM spans FINAL WHERE trace_id = {t:String} ORDER BY id', { t: seeded.traceId });
   expect(spans.map(s => s.id)).toEqual([...seeded.spanIds].sort());
   expect(new Set(spans.map(s => s.org_id))).toEqual(new Set([actor.organizationId]));

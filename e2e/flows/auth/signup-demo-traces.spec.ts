@@ -44,7 +44,7 @@ test('AUTH-E2E-004: fresh signup seeds demo traces visible in Observe', {
     backendChecks: [
       'the onboarding POST and the fresh accounts_user row contain exactly the selected role and goal',
       'the fresh user organization has both demo datasets and both demo projects, each with one trace, one session and 35 linked spans in PostgreSQL',
-      'ClickHouse has the same trace, session and span identities for both projects, without depending on legacy span CDC',
+      'TrajectDB has the same trace, session and span identities for both projects',
     ],
   }),
 }, async ({ page, request }, testInfo) => {
@@ -54,7 +54,7 @@ test('AUTH-E2E-004: fresh signup seeds demo traces visible in Observe', {
   const email = `e2e-demo-seed-${suffix}@futureagi.com`;
   const password = `E2e-demo-${suffix}!`;
   const probe = new StateProbe({ api: new ApiClient(request, E2E.apiUrl),
-    chUrl: E2E.chUrl, chDatabase: E2E.chDatabase, chPassword: E2E.chPassword, pgUrl: E2E.pgUrl });
+    tdbUrl: E2E.tdbUrl, tdbDatabase: E2E.tdbDatabase, tdbApiKey: E2E.tdbApiKey, pgUrl: E2E.pgUrl });
   await testInfo.attach('signup-identity', { contentType: 'application/json', body: JSON.stringify({ email }) });
   let releaseOnboarding!: () => void;
   const onboardingGate = new Promise<void>(resolve => { releaseOnboarding = resolve; });
@@ -171,11 +171,11 @@ test('AUTH-E2E-004: fresh signup seeds demo traces visible in Observe', {
       session: p.session_id, spans: (await probe.pg<{ id: string }>(
         'SELECT id FROM tracer_observation_span WHERE trace_id = $1 ORDER BY id', [p.trace_id])).map(s => s.id) })));
     await expect.poll(async () => Promise.all(projects.map(async p => {
-      const traces = await probe.ch<{ id: string; session_id: string }>(
-        'SELECT id, session_id FROM traces FINAL WHERE project_id = {p:UUID}', { p: p.id });
-      const sessions = await probe.ch<{ id: string }>(
-        'SELECT trace_session_id AS id FROM trace_sessions FINAL WHERE project_id = {p:UUID}', { p: p.id });
-      const spans = await probe.ch<{ id: string; trace_id: string; trace_session_id: string }>(
+      const traces = await probe.tdb<{ id: string; session_id: string }>(
+        'SELECT trace_id AS id, trace_session_id AS session_id FROM curated_traces FINAL WHERE project_id = {p:UUID}', { p: p.id });
+      const sessions = await probe.tdb<{ id: string }>(
+        'SELECT trace_session_id AS id FROM curated_trace_sessions FINAL WHERE project_id = {p:UUID}', { p: p.id });
+      const spans = await probe.tdb<{ id: string; trace_id: string; trace_session_id: string }>(
         'SELECT id, trace_id, trace_session_id FROM spans FINAL WHERE project_id = {p:UUID} ORDER BY id', { p: p.id });
       return { project: p.id, traces, sessions, spans };
     })), POLL.ASYNC_JOB).toEqual(expected.map(p => ({ project: p.project,

@@ -14,6 +14,7 @@ import (
 	"sort"
 	"time"
 
+	"github.com/future-agi/future-agi/fi-collector/pkg/curatedwriter"
 	"github.com/google/uuid"
 )
 
@@ -26,11 +27,18 @@ const (
 // rowTime is the collector's DateTime64(6) layout; the fraction is optional.
 const rowTime = "2006-01-02 15:04:05.999999"
 
-const tracesTable = "curated_traces"
+const (
+	tracesTable = "curated_traces"
+	// provenanceTable holds what a span named of a simulation call. Its rows
+	// have no time and no content, so none is too old to send.
+	provenanceTable = curatedwriter.TableProvenance
+)
 
 // curatedTime names, per curated table the collector dead-letters, the
-// column its age is read from.
-var curatedTime = map[string]string{tracesTable: "created_at", "curated_end_users": "first_seen", "curated_trace_sessions": "first_seen"}
+// column its age is read from, "" for none.
+var curatedTime = map[string]string{
+	tracesTable: "created_at", "curated_end_users": "first_seen", "curated_trace_sessions": "first_seen", provenanceTable: "",
+}
 
 // safeID is the trace and span ids the deleted-trace check can look up: it
 // skips any other, which must not pass for one that was not deleted.
@@ -301,7 +309,7 @@ func (r *replayer) classify(l line, cutoff time.Time) (item, string) {
 	}
 	at, _ := it.row[timeCol].(string)
 	t, err := time.Parse(rowTime, at)
-	if it.table == tracesTable {
+	if it.table == tracesTable || it.table == provenanceTable {
 		// Checked against deleted traces: needs a readable project and id.
 		project, _ := it.row["project_id"].(string)
 		id, _ := it.row["trace_id"].(string)
@@ -320,7 +328,7 @@ func (r *replayer) classify(l line, cutoff time.Time) (item, string) {
 		}
 		it.project, it.key = project, spanKey{trace, id}
 	}
-	if !r.opts.includeOld && (err != nil || t.Before(cutoff)) {
+	if timeCol != "" && !r.opts.includeOld && (err != nil || t.Before(cutoff)) {
 		// No readable time counts as old: retention may have deleted the row.
 		return it, reasonTooOld
 	}
@@ -328,7 +336,7 @@ func (r *replayer) classify(l line, cutoff time.Time) (item, string) {
 }
 
 // absentSpans returns the lines of span items TrajectDB does not have, and
-// the lines (absent spans and curated_traces rows) of traces the user
+// the lines (absent spans, curated_traces and provenance rows) of traces the user
 // deleted, checked per project before anything is inserted. A failed check
 // fails the batch: nothing is inserted on a guess.
 func (r *replayer) absentSpans(ctx context.Context, items []item) (absent, deleted map[int64]bool, err error) {
@@ -336,7 +344,7 @@ func (r *replayer) absentSpans(ctx context.Context, items []item) (absent, delet
 		keys   []spanKey
 		traces []string
 		items  []item
-		rows   []item // curated_traces rows
+		rows   []item // curated_traces and provenance rows
 	}
 	byProject := map[string]*window{}
 	var projects []string
@@ -344,7 +352,7 @@ func (r *replayer) absentSpans(ctx context.Context, items []item) (absent, delet
 	// sees what earlier batches inserted.
 	seen := map[string]bool{}
 	for _, it := range items {
-		if it.table == tracesTable {
+		if it.table == tracesTable || it.table == provenanceTable {
 			w := byProject[it.project]
 			if w == nil {
 				w = &window{}

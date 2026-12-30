@@ -2,7 +2,7 @@ import { request, type Request, type Response } from '@playwright/test';
 import { test, expect } from '../../lib/mock-model-fixtures';
 import { sendTrace } from '../../lib/otlp';
 import { E2E } from '../../lib/env';
-import { POLL } from '../../lib/state-probe';
+import { mirroredTime, POLL, spanAttributes } from '../../lib/state-probe';
 import { flowAnnotation } from '../../lib/flow-meta';
 
 // A failing result can dispatch clustering: use the existing background-routing attestation.
@@ -19,7 +19,7 @@ const SPAN_LIST = '/tracer/observation-span/list_spans_observe/';
 const UI_READY = 60_000;
 const SPAN_POLL = { timeout: POLL.SPAN_VISIBLE.timeout, intervals: [300, 500, 1000] };
 const EVAL_POLL = { timeout: POLL.EVAL_RESULT.timeout, intervals: [1000, 1500] };
-const CDC_POLL = { timeout: POLL.CDC_VISIBLE.timeout, intervals: [1000, 2000] };
+const MIRROR_POLL = { timeout: POLL.MIRROR_VISIBLE.timeout, intervals: [1000, 2000] };
 // stack/mock-llm/server.mjs: evidence that the real judge path reached the managed mock.
 const MOCK_USAGE = { prompt_tokens: 7, completion_tokens: 7, total_tokens: 14 };
 
@@ -30,7 +30,7 @@ type EvalRow = {
   deleted: boolean; output_bool: boolean | null; output_float: number | null;
   output_str: string | null; eval_explanation: string; usage: typeof MOCK_USAGE; created_at: string;
 };
-type CHRow = Omit<EvalRow, 'usage' | 'error' | 'deleted' | 'output_bool'> & {
+type MirrorRow = Omit<EvalRow, 'usage' | 'error' | 'deleted' | 'output_bool'> & {
   usage: string | null; error: number; deleted: number; output_bool: number | null;
 };
 type Rollup = { scope: string; error?: boolean; evals: Array<{
@@ -70,13 +70,13 @@ test('OBS-E2E-037: Observe count tiles use one latest completed eval per span', 
     backendChecks: [
       'the project and config have the exact actor scope; both source spans and the curated trace retain their identities across replay',
       'two distinct completed task/logger rows retain the same config and child span, with Pass then a newer Fail and exact mapped explanations and mock usage',
-      'ClickHouse tracer_eval_logger FINAL equals both exact Postgres rows, including task/logger/trace/span IDs and verdicts',
+      'TrajectDB pg_tracer_eval_logger equals both exact Postgres rows, including task/logger/trace/span IDs and verdicts',
       'the actual trace and span list responses and API replays expose the minted span-target config and exactly {pass:0,fail:1}',
       'trace-root and recursively located child detail rollups contain only the latest Fail and explanation; eval-cell click opens Evals and the expanded breakdown displays them',
     ],
   }),
 }, async ({ page, actor, probe, mockModel }, testInfo) => {
-  // 2*90 task + 180 CDC + 2*15 source + 10*60 UI + 90 seeding/headroom = 1080s.
+  // 2*90 task + 60 mirror + 2*15 source + 10*60 UI + 210 seeding/headroom = 1080s.
   test.setTimeout(1_080_000);
   page.setDefaultTimeout(UI_READY);
   const req = await request.newContext();
@@ -115,15 +115,18 @@ test('OBS-E2E-037: Observe count tiles use one latest completed eval per span', 
 
     type Source = { id: string; org_id: string; project_id: string; trace_id: string;
       parent_span_id: string; start_us: string; end_us: string; attrs_string: Record<string, string> };
-    const readSources = () => probe.ch<Source>(`SELECT id,org_id,project_id,trace_id,parent_span_id,
+    const readSources = async (): Promise<Source[]> => (await probe.tdb<Omit<Source, 'attrs_string'>
+      & { attributes: Record<string, unknown> }>(`SELECT id,org_id,project_id,trace_id,
+      ifNull(parent_span_id,'') AS parent_span_id,
       toString(toUnixTimestamp64Micro(start_time)) AS start_us,
-      toString(toUnixTimestamp64Micro(end_time)) AS end_us,attrs_string
-      FROM spans FINAL WHERE trace_id={t:String} ORDER BY id`, { t: seed.traceId });
+      toString(toUnixTimestamp64Micro(end_time)) AS end_us,attributes
+      FROM spans FINAL WHERE trace_id={t:String} ORDER BY id`, { t: seed.traceId }))
+      .map(({ attributes, ...row }) => ({ ...row, attrs_string: spanAttributes(attributes).attrs_string }));
     let firstSources: Source[] = [];
     await expect.poll(async () => {
       const [spans, traces] = await Promise.all([
         readSources(),
-        probe.ch<{ id: string }>('SELECT id FROM traces FINAL WHERE id={t:UUID}', { t: seed.traceId }),
+        probe.tdb<{ id: string }>('SELECT trace_id AS id FROM curated_traces FINAL WHERE trace_id={t:UUID}', { t: seed.traceId }),
       ]);
       firstSources = spans;
       return { ids: spans.map(row => row.id), traces: traces.map(row => row.id) };
@@ -197,7 +200,7 @@ test('OBS-E2E-037: Observe count tiles use one latest completed eval per span', 
     const replaySources = firstSources.map(row => row.id === seed.spanIds[1]
       ? { ...row, attrs_string: { ...row.attrs_string, answer: '"Fail"', marker: markers[1] } } : row);
     await expect.poll(readSources, SPAN_POLL).toEqual(replaySources);
-    expect(await probe.ch('SELECT id,project_id FROM traces FINAL WHERE id={t:UUID}', { t: seed.traceId }))
+    expect(await probe.tdb('SELECT trace_id AS id,project_id FROM curated_traces FINAL WHERE trace_id={t:UUID}', { t: seed.traceId }))
       .toEqual([{ id: seed.traceId, project_id: projectId }]);
     await attach('replayed-sources', replaySources);
     const secondTask = await runTask('second');
@@ -210,24 +213,24 @@ test('OBS-E2E-037: Observe count tiles use one latest completed eval per span', 
     expect(rows[1].id).not.toBe(rows[0].id);
     expect(Date.parse(rows[1].created_at)).toBeGreaterThan(Date.parse(rows[0].created_at));
 
-    const readCH = async () => (await probe.ch<CHRow>(`SELECT id,custom_eval_config_id,eval_task_id,
+    const readMirror = async () => (await probe.tdb<MirrorRow>(`SELECT id,custom_eval_config_id,eval_task_id,
       trace_id,observation_span_id,target_type,status,toUInt8(error) AS error,toUInt8(deleted) AS deleted,
       toUInt8(output_bool) AS output_bool,output_float,output_str,eval_explanation,
-      nullIf(JSONExtractRaw(output_metadata,'usage'),'') AS usage,
-      formatDateTime(created_at,'%Y-%m-%dT%H:%i:%S.%fZ','UTC') AS created_at
-      FROM tracer_eval_logger FINAL WHERE eval_task_id IN ({first:String},{second:String})
-      ORDER BY created_at,toString(id)`, { first: firstTask, second: secondTask })).map(row => ({ ...row,
+      nullIf(JSONExtractRaw(output_metadata,'usage'),'') AS usage,created_at
+      FROM pg_tracer_eval_logger FINAL WHERE eval_task_id IN ({first:String},{second:String})
+      ORDER BY created_at,id`, { first: firstTask, second: secondTask })).map(row => ({ ...row,
         error: row.error === 1, deleted: row.deleted === 1,
         output_bool: row.output_bool === null ? null : row.output_bool === 1,
-        // Pending CDC versions need not have usage yet; the terminal equality below requires it.
-        usage: row.usage === null ? null : JSON.parse(row.usage), created_at: new Date(row.created_at).toISOString(),
+        // Pending versions need not have usage yet; the terminal equality below requires it.
+        usage: row.usage === null ? null : JSON.parse(row.usage),
+        created_at: new Date(mirroredTime(row.created_at)).toISOString(),
       }));
-    let latestCH: EvalRow[] = [];
+    let mirrored: EvalRow[] = [];
     await expect.poll(async () => {
-      latestCH = await readCH() as EvalRow[];
-      return latestCH;
-    }, CDC_POLL).toEqual(rows);
-    await attach('both-clickhouse-attempts', latestCH);
+      mirrored = await readMirror() as EvalRow[];
+      return mirrored;
+    }, MIRROR_POLL).toEqual(rows);
+    await attach('both-mirrored-attempts', mirrored);
 
     const counts = { pass: 0, fail: 1 };
     const checkList = (body: ListBody, spans: boolean) => {

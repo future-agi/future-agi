@@ -44,15 +44,11 @@ sides on the same days (``pairs``).
 import math
 from difflib import SequenceMatcher
 
-from clickhouse_driver.errors import ErrorCodes, ServerException
 
 from model_hub.models.run_prompt import PromptVersion
-from tracer.services.clickhouse.read_budget import (
-    ReadDeadlineExceeded,
-    is_read_budget_error,
-)
-from tracer.services.clickhouse.v2.query_builders import why_behaviour
-from tracer.services.clickhouse.v2.query_builders.why_behaviour import MODEL, PROMPT
+from tracer.services.trajectdb.errors import is_read_budget_error
+from tracer.services.trajectdb.query_builders import why_behaviour
+from tracer.services.trajectdb.query_builders.why_behaviour import MODEL, PROMPT
 from tracer.services.why import events, pairs
 from tracer.services.why.collectors.prompt import _name, _template_scope
 from tracer.services.why.lanes import utc
@@ -361,16 +357,6 @@ def _path(rows, traces: dict[bool, int]) -> dict | None:
     }
 
 
-def _read(run, statement):
-    try:
-        return run(*statement)
-    except ServerException as exc:
-        # The server can reject the estimated runtime before the deadline fires.
-        if exc.code != ErrorCodes.TOO_SLOW:
-            raise
-        raise ReadDeadlineExceeded("Estimated read time exceeds the budget") from exc
-
-
 def summarise(project, start, end, candidate, run=None, *, outcome=None) -> dict:
     """``{a: {label}, b: {label}, rows, path, traces: {a, b}, reason, flips,
     example_pair, pairs_reason}``.
@@ -389,11 +375,12 @@ def summarise(project, start, end, candidate, run=None, *, outcome=None) -> dict
     ``flips``, ``example_pair`` and ``pairs_reason`` are the matched pairs on
     the same days (``pairs.compare``), whose outcome is the error flag, or
     with ``outcome`` (``pairs.eval_outcome``) an eval's pass. With a
-    ``reason`` nothing is paired and all three are None. Raises
-    ``events.NotConnected`` when there is no cluster to read.
+    ``reason`` nothing is paired and all three are None.
     """
     run = run or events.connected_rows
-    rows = _read(run, why_behaviour.measures_query(project.id, start, end, candidate))
+    rows = why_behaviour.measures_rows(
+        run(*why_behaviour.measures_query(project.id, start, end, candidate))
+    )
     days = _same_days(rows)
     kept = [row for row in rows if _day(row) in days] if days else rows
     split = {had: _sums([r for r in kept if bool(r["had"]) is had]) for had in SIDES}
@@ -425,7 +412,7 @@ def summarise(project, start, end, candidate, run=None, *, outcome=None) -> dict
         project.id, start, end, candidate, sorted(days)
     )
     try:
-        paths = _read(run, statement)
+        paths = why_behaviour.path_rows(run(*statement))
     except Exception as exc:
         if not is_read_budget_error(exc):
             raise

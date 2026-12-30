@@ -68,9 +68,9 @@ class SyntheticExecutor:
         self.corpus = snapshot_evidence_fixture(binding, target=self.target, predecessor_raw=old_raw)
         generation = p.sha(canonical_json(self.corpus['source_snapshot_inventory']))
         transfer = transfer_fixture(self.fields, self.corpus['source_snapshot_inventory'])
-        origins = {'postgres_app': 'product_api', 'clickhouse': 'collector_ingestion',
-            'object_store': 'bundled_s3_api', 'temporal': 'completed_product_workflow',
-            'shared_files': 'product_spool'}
+        origins = {'postgres_app': 'product_api', 'trajectdb': 'collector_ingestion',
+            'pg_mirror': 'product_api_replicated', 'object_store': 'bundled_s3_api',
+            'temporal': 'completed_product_workflow', 'shared_files': 'collector_dead_letter'}
         witnesses = [dict(domain=domain, origin=origin, identity='SYNTHETIC-ONLY-' + domain,
             payload_sha256='1'*64) for domain, origin in origins.items()]
         self.corpus.update(source_witnesses=witnesses, restored_witnesses=copy.deepcopy(witnesses),
@@ -82,7 +82,7 @@ class SyntheticExecutor:
                 target_image_digest=self.target['components']['standalone']['digest'],
                 target_inventory_sha256=self.fields['migration_evidence']['target_inventory_sha256'],
                 source_applied_sha256=self.fields['migration_evidence']['source_applied_set_sha256'],
-                database_schemas=dict(postgres='public', clickhouse='default'), pending_migration_tables=[]))
+                database_schemas=dict(postgres='public', trajectdb='default'), pending_migration_tables=[]))
         self.corpus['volume_role_transfers'] = role_records(self.corpus)
 
     def pending_migration_tables(self): return []
@@ -684,7 +684,7 @@ class DispatchTests(unittest.TestCase):
 class TransferAndScopeTests(unittest.TestCase):
     def test_each_real_callable_is_timed_once_and_numerator_is_from_sealed_trees(self):
         executor = SyntheticExecutor()
-        stamps = iter((10, 11, 11, 12, 12, 13))
+        stamps = iter((10, 11, 11, 12, 12, 13, 13, 14))
         measurements = p.VolumeRoleTransfers(clock=lambda: next(stamps))
         events = []
         for role in p.VOLUME_ROLES:
@@ -755,7 +755,7 @@ class TransferAndScopeTests(unittest.TestCase):
         digest = p.sha(json.dumps(inventory, sort_keys=True, separators=(',', ':'), ensure_ascii=False,
                                   allow_nan=False).encode())
         output = dict(planned=[['tracer', '0001_initial']], inventory=inventory, inventory_sha256=digest,
-            pending=[], database_schemas=dict(postgres='public', clickhouse='default'), pending_migration_tables=[])
+            pending=[], database_schemas=dict(postgres='public', trajectdb='default'), pending_migration_tables=[])
         record = p.pending_table_scope_record(output, target_image_digest='sha256:'+'2'*64,
                                               source_applied_sha256='3'*64)
         self.assertEqual(record['program_sha256'], p.sha(p.target_table_scope_probe().encode()))

@@ -183,7 +183,7 @@ def clear(root, expected):
                     os.close(child)
                 os.rmdir(name, dir_fd=parent)
             else:
-                # Unlink symlinks, never follow them, including absolute CH links.
+                # Unlink symlinks, never follow them, absolute ones included.
                 os.unlink(name, dir_fd=parent)
         os.fsync(parent)
     try:
@@ -199,7 +199,7 @@ def main():
     need(1 <= seconds <= 86400)
     signal.alarm(seconds)  # daemon-side bound survives loss of the Docker client
     operation, root = sys.argv[1:3]
-    need(root in ('/data', '/var/lib/postgresql/data', '/var/lib/clickhouse'))
+    need(root in ('/data', '/var/lib/postgresql/data'))
     fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
         info, capacity = os.fstat(fd), os.fstatvfs(fd)

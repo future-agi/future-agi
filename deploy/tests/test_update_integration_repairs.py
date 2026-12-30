@@ -11,7 +11,7 @@ REGISTRY = registry()
 
 class StaticConstructionRegressionTests(unittest.TestCase):
     def requires_exact_source_review(self, source, suffix='py'):
-        # A change that introduces a ClickHouse schema or mutation statement
+        # A change that introduces a raw schema or mutation statement
         # needs a declaration bound to its exact before/after blob hashes.
         # Exercise these constructions through that public API, rather than
         # calling parser internals.
@@ -26,20 +26,20 @@ class StaticConstructionRegressionTests(unittest.TestCase):
                 {'pattern': 'product/**', 'reason': 'Schema source changes require exact review.'}], 'exclusions': []}
             reviews = {'schema_version': 1, 'changes': []}
             def base_bytes(root, base, name):
-                return None if name == 'deploy/update/clickhouse-sources.json' else previous
+                return None if name == 'deploy/update/raw-sql-sources.json' else previous
             with mock.patch.object(gate, 'base_bytes', side_effect=base_bytes):
                 with self.assertRaisesRegex(gate.GateError, 'require human-reviewed declarations'):
-                    gate.check_clickhouse_changes(root, [('M', path)], 'fixture-base', sources, reviews, REGISTRY)
-                declaration = reviewed([{'table': 'clickhouse:spans', 'risk_class': 'clickhouse_change'}])
+                    gate.check_raw_sql_changes(root, [('M', path)], 'fixture-base', sources, reviews, REGISTRY)
+                declaration = reviewed([{'table': 'trajectdb:spans', 'risk_class': 'raw_sql_change'}])
                 reviews['changes'] = [{'path': path, 'before_sha256': gate.content_sha(previous),
                     'after_sha256': gate.content_sha(target.read_bytes()), 'declaration': declaration}]
-                risks = gate.check_clickhouse_changes(root, [('M', path)], 'fixture-base', sources, reviews, REGISTRY)
-                self.assertIn('clickhouse:spans', risks[0]['tables'])
+                risks = gate.check_raw_sql_changes(root, [('M', path)], 'fixture-base', sources, reviews, REGISTRY)
+                self.assertIn('trajectdb:spans', risks[0]['tables'])
                 target.write_text(source+'\n# another change\n')
                 with self.assertRaisesRegex(gate.GateError, 'exact base-to-head change'):
-                    gate.check_clickhouse_changes(root, [('M', path)], 'fixture-base', sources, reviews, REGISTRY)
+                    gate.check_raw_sql_changes(root, [('M', path)], 'fixture-base', sources, reviews, REGISTRY)
 
-    def test_mutated_python_lists_cannot_hide_clickhouse_rewrites(self):
+    def test_mutated_python_lists_cannot_hide_raw_sql_rewrites(self):
         for mutation in ("parts.append('MODIFY COLUMN latency_ms Int64;')",
                          "parts.extend(['MODIFY COLUMN', 'latency_ms Int64;'])",
                          "parts.insert(2, 'MODIFY COLUMN latency_ms Int64;')",
@@ -61,9 +61,9 @@ class StaticConstructionRegressionTests(unittest.TestCase):
                 {'pattern': 'product/**', 'reason': 'Schema source changes require exact review.'}], 'exclusions': []}
             reviews = {'schema_version': 1, 'changes': []}
             def base_bytes(root, base, name):
-                return None if name == 'deploy/update/clickhouse-sources.json' else b'package p\n'
+                return None if name == 'deploy/update/raw-sql-sources.json' else b'package p\n'
             with mock.patch.object(gate, 'base_bytes', side_effect=base_bytes):
-                self.assertEqual(gate.check_clickhouse_changes(root, [('M', path)], 'fixture-base', sources,
+                self.assertEqual(gate.check_raw_sql_changes(root, [('M', path)], 'fixture-base', sources,
                                                                reviews, REGISTRY), [])
 
     def test_go_constant_concatenation_keeps_executable_sql_together(self):

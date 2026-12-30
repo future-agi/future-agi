@@ -333,6 +333,8 @@ postgres:
       digest: ""
     # -- Server settings passed as `-c name=value`.
     parameters:
+      # The Postgres mirror and the bootstrap job both need logical replication.
+      wal_level: logical
       max_connections: "300"
       shared_buffers: 256MB
       idle_in_transaction_session_timeout: 60s
@@ -367,6 +369,8 @@ trajectdb:
   readerApiKey: ""
   # -- Optional administrator API key for schema and maintenance operations.
   adminApiKey: ""
+  # -- Secret of at least 32 characters that signs the one-project tokens SQL Workbench reads with. A bundled TrajectDB with an API key gets a generated one; an external one must be given the same value. Without it SQL Workbench cannot run queries. Prefer existingSecret for production.
+  oidcHs256Secret: ""
   # -- Existing Secret holding TrajectDB API keys.
   existingSecret: ""
   # -- Key of the application API key in existingSecret.
@@ -375,6 +379,8 @@ trajectdb:
   existingSecretReaderApiKeyKey: TRAJECTDB_READER_API_KEY
   # -- Key of the administrator API key in existingSecret.
   existingSecretAdminApiKeyKey: TRAJECTDB_ADMIN_API_KEY
+  # -- Key of the token-signing secret in existingSecret. It may be missing: SQL Workbench then cannot run queries.
+  existingSecretOidcHs256SecretKey: TRAJECTDB_OIDC_HS256_SECRET
   external:
     # -- [TRAJECTDB_URL] external HTTP endpoint host. Port is normally 4318.
     host: ""

@@ -41,6 +41,7 @@ from deploy.update.readiness import NotReady
 from deploy.update.runner import HostRunner
 from deploy.update.runner_state import InstallationBinding, LauncherConfig, Registration, RunnerStateStore
 from deploy.update.settings import load_settings
+from deploy.update import contracts
 from deploy.update import standalone_backup as backup
 from deploy.update.trust import HttpResponse, Verifier
 
@@ -223,7 +224,8 @@ class RecordedInstallation(FakeInstallation):
         self.daemon, self.runner, self.artifacts = daemon, daemon, artifacts
         self.environ = daemon.environment
         self.docker = ['docker', '--context', 'test-backup']
-        self.third_party = {s: 'docker.io/library/synthetic-' + s + ':1' for s in ('postgres', 'clickhouse')}
+        self.third_party = {s: 'docker.io/library/synthetic-' + s.removesuffix('-pg-mirror') + ':1'
+                            for s in ('postgres', 'trajectdb', 'trajectdb-pg-mirror')}
         self.up_pull_never = True
         self.local_images = daemon.local_images
         for version in VERSIONS:
@@ -289,7 +291,7 @@ class RecordedInstallation(FakeInstallation):
         elif args[0] == 'create':
             assert args == ('create', '--no-build', '--pull', 'never', '--force-recreate')
             self.daemon.events.append(['up', self.env['FUTURE_AGI_VERSION']])
-            for service in ('app','postgres','clickhouse'):
+            for service in contracts.STANDALONE_SERVICES:
                 old = self.daemon.find(service)
                 del self.daemon.containers[old['Id']]
                 old['Id'] = sha(('container-'+service+'-'+self.env['FUTURE_AGI_VERSION']).encode())
@@ -415,7 +417,7 @@ def process_tick(root, artifacts, operation='tick', fault='', hooks=None):
         daemon.find('app')['Image'] = daemon.images['app'] = image_id(VERSIONS[0])
         daemon.local_images = {'docker.io/futureagi/standalone:' + VERSIONS[0]: image_id(VERSIONS[0]),
                               'docker.io/library/synthetic-postgres:1': daemon.images['postgres'],
-                              'docker.io/library/synthetic-clickhouse:1': daemon.images['clickhouse']}
+                              'docker.io/library/synthetic-trajectdb:1': daemon.images['trajectdb']}
     if fault in ('backup_failed','preseal_terminal_before_state'):
         daemon.mode = 'partial'
     if fault == 'backup_uncertain':

@@ -40,6 +40,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"time"
 
 	"github.com/future-agi/future-agi/fi-collector/pkg/tdbwriter"
@@ -50,6 +51,9 @@ const (
 	tableEndUsers      = "curated_end_users"
 	tableTraceSessions = "curated_trace_sessions"
 	tableTraces        = "curated_traces"
+	// TableProvenance is append-only and written before the spans
+	// (WriteProvenance), unlike the three above.
+	TableProvenance = "simulation_recording_provenance"
 )
 
 // COLUMN CONTRACT. JSONEachRow maps by NAME, so the row maps built in
@@ -68,6 +72,22 @@ const (
 //	                        trace_session_id  tags  input  output
 //	                        error_analysis_status  created_at  updated_at
 //	                        version  is_deleted
+//	simulation_recording_provenance:
+//	                        project_id  trace_id  span_id  call_links
+//	                        provider_call_id  simulation_origin  run_ids
+//	                        run_test_ids
+
+// Provenance is what one received state of a span named of a simulation call.
+// The backend withholds a recording by these names, and TrajectDB keeps only
+// the newest state of a span, so each state that names something is kept here.
+// The ids are those of the span's row.
+type Provenance struct {
+	ProjectID, TraceID, SpanID string
+	CallLinks                  []string
+	ProviderCallID             string
+	SimulationOrigin           bool
+	RunIDs, RunTestIDs         []string
+}
 
 // EndUser is one `curated_end_users` identity to mirror: the deterministic
 // EndUserID + the SDK-sourced curated fields the collector already parsed off
@@ -138,6 +158,8 @@ type Batch struct {
 	euSeen   map[string]int      // index into endUsers keyed by EndUserID
 	sessSeen map[string]struct{} // dedup set keyed by TraceSessionID
 	trcIdx   map[traceKey]int    // dedup index keyed by (ProjectID, trace ID)
+	// Not deduped: two states of one span may name two calls.
+	provenance []Provenance
 }
 
 // NewBatch returns an empty Batch ready to collect identities.
@@ -222,10 +244,17 @@ func (b *Batch) AddTraceTags(projectID, id, tagsJSON string) {
 	}
 }
 
-// DropTraces removes any curated trace rows whose (ProjectID, ID) appears in
-// deleted (keyed by projectID -> traceID -> true).
+// AddProvenance records what one span state named.
+func (b *Batch) AddProvenance(p Provenance) { b.provenance = append(b.provenance, p) }
+
+// DropTraces removes any curated trace and provenance rows whose (ProjectID,
+// ID) appears in deleted (keyed by projectID -> traceID -> true).
 func (b *Batch) DropTraces(deleted map[string]map[string]bool) {
-	if b == nil || len(b.traces) == 0 || len(deleted) == 0 {
+	if b == nil || len(deleted) == 0 {
+		return
+	}
+	b.provenance = slices.DeleteFunc(b.provenance, func(p Provenance) bool { return deleted[p.ProjectID][p.TraceID] })
+	if len(b.traces) == 0 {
 		return
 	}
 	kept := b.traces[:0]
@@ -305,7 +334,11 @@ func (b *Batch) Merge(other *Batch) {
 	for _, t := range other.traces {
 		b.AddTrace(t)
 	}
+	b.provenance = append(b.provenance, other.provenance...)
 }
+
+// Provenance returns what the batch's spans named (arrival order).
+func (b *Batch) Provenance() []Provenance { return b.provenance }
 
 // EndUsers returns the distinct end_user identities collected (insertion order).
 func (b *Batch) EndUsers() []EndUser { return b.endUsers }
@@ -319,7 +352,7 @@ func (b *Batch) Traces() []Trace { return b.traces }
 // Empty reports whether the batch collected no curated identities at all — the
 // caller skips the writer entirely in that (common) case.
 func (b *Batch) Empty() bool {
-	return len(b.endUsers) == 0 && len(b.sessions) == 0 && len(b.traces) == 0
+	return len(b.endUsers) == 0 && len(b.sessions) == 0 && len(b.traces) == 0 && len(b.provenance) == 0
 }
 
 // Writer writes a Batch's curated identities over the shared tdbwriter (one
@@ -335,6 +368,41 @@ type Writer struct {
 // Table (spans) is irrelevant here: Write names its tables.
 func New(w *tdbwriter.Writer) *Writer {
 	return &Writer{w: w}
+}
+
+// WriteProvenance records what the batch's spans named. Call it BEFORE the
+// spans are inserted: a stored span whose name is not on record gives its
+// recording away once it is replaced. A row that cannot be stored goes to the
+// curated dead-letter file, like any curated row, and fi-dead-letter-replay
+// sends it again. A nil batch, or one that named nothing, is a no-op.
+func (cw *Writer) WriteProvenance(ctx context.Context, b *Batch) error {
+	if b == nil || len(b.provenance) == 0 {
+		return nil
+	}
+	rows := make([]map[string]any, len(b.provenance))
+	for i, p := range b.provenance {
+		rows[i] = provenanceRow(p)
+	}
+	return cw.w.InsertBestEffort(ctx, TableProvenance, rows)
+}
+
+// provenanceRow sends every column: a NULL one would withhold the trace.
+func provenanceRow(p Provenance) map[string]any {
+	list := func(values []string) []string { return append([]string{}, values...) }
+	origin := uint8(0)
+	if p.SimulationOrigin {
+		origin = 1
+	}
+	return map[string]any{
+		"project_id":        p.ProjectID,
+		"trace_id":          p.TraceID,
+		"span_id":           p.SpanID,
+		"call_links":        list(p.CallLinks),
+		"provider_call_id":  p.ProviderCallID,
+		"simulation_origin": origin,
+		"run_ids":           list(p.RunIDs),
+		"run_test_ids":      list(p.RunTestIDs),
+	}
 }
 
 // Write writes the batch's distinct curated identities. BEST-EFFORT: it returns

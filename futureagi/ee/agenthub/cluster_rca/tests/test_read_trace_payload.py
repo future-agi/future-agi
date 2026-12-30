@@ -28,13 +28,11 @@ from ee.agenthub.cluster_rca.agent import (
     ClusterAnalysisAgent,
     _budgeted_field,
 )
-from tracer.services.clickhouse.span_attribute_lookups import (
+from tracer.services.trajectdb.span_attribute_lookups import (
     TraceAttribute,
     TraceAttributesUnavailable,
 )
-from tracer.services.clickhouse.v2.trajectory_hydration import (
-    TrajectoryHydrationUnavailable,
-)
+from tracer.services.trajectdb.errors import TrajectDbError
 
 TRACE_UUID = "11111111-1111-1111-1111-111111111111"
 
@@ -162,10 +160,10 @@ class TestAFailedAttributeLookupIsNotReadAsNoAttributes:
         assert logged["log_level"] == "warning"
         assert logged["error_code"] == "trace_attributes_read_failed"
 
-    def test_a_trajectory_refusal_is_not_swallowed(self):
+    def test_a_store_refusal_is_not_swallowed(self):
         # The tool dispatch reports it; it never becomes an empty attribute set.
-        refusal = TrajectoryHydrationUnavailable("items_not_yet_visible")
-        with pytest.raises(TrajectoryHydrationUnavailable) as err:
+        refusal = TrajectDbError("unavailable")
+        with pytest.raises(TrajectDbError) as err:
             _read_with_failing_lookup(_agent([_span(0)]), refusal)
         assert err.value is refusal
 

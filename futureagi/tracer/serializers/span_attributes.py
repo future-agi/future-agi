@@ -5,7 +5,7 @@ from tracer.serializers.attribute_key import (
     ExactAttributeKeyField,
     ExactValueAttributeKeyField,
 )
-from tracer.services.clickhouse.attribute_reads import validate_attribute_search
+from tracer.services.trajectdb.attribute_reads import validate_attribute_search
 
 SPAN_ATTRIBUTE_TYPES = ("string", "number", "boolean", "array", "map", "json")
 SPAN_ATTRIBUTE_KEY_TYPES = SPAN_ATTRIBUTE_TYPES

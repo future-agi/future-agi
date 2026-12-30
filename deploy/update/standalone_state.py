@@ -16,7 +16,7 @@ import tempfile
 from datetime import datetime, timezone
 
 from .compatibility import Observations, RuntimeImage, decode_document, topology_profile
-from .contracts import ReasonCode
+from .contracts import ReasonCode, STANDALONE_STORES
 from .discovery import DiscoveredRelease
 from .docker_host import (bounded_installation, checked_daemon, docker_json, fixed_source)
 from .envfile import read_env, render_changes
@@ -24,15 +24,16 @@ from .install import VERSION_VARIABLES
 from .manifest import hash_path, manifest_hash, parse_image_ref, parse_version
 from .orchestrator import GuardRefused, NotCovered, check_binding, fingerprints, require
 from .host_facts import safe_path
-MOUNTS = {"app": ("/data", "app-data"), "postgres": ("/var/lib/postgresql/data", "postgres-data"),
-          "clickhouse": ("/var/lib/clickhouse", "clickhouse-data")}
+MOUNTS = {service: (target, role) for role, (service, target) in STANDALONE_STORES.items()}
+# Persistent domain -> the service whose volume holds it; every other one is under the app's /data.
+DOMAIN_SERVICES = {"postgres_app": "postgres", "trajectdb": "trajectdb", "pg_mirror": "trajectdb-pg-mirror"}
 EPHEMERAL_SERVICES = frozenset({"code-executor"})
 PIN_KEYS = frozenset(VERSION_VARIABLES)
 MAX_ENV = 1024 * 1024
-PROBE_ENV = ("PG_DB", "PG_USER", "PG_PASSWORD", "PG_HOST", "PG_PORT", "CH_HOST", "CH_HTTP_PORT",
-             "CH_USERNAME", "CH_PASSWORD", "PROPERTY_CATALOG_DATABASE", "REDIS_HOST", "REDIS_PORT",
-             "REDIS_PASSWORD", "TEMPORAL_HOST", "STORAGE_BACKEND", "S3_ENDPOINT_URL", "FI_CDC_MODE",
-             "EE_LICENSE_KEY", "CLOUD_DEPLOYMENT", "COMPOSE_PROFILES")
+PROBE_ENV = ("PG_DB", "PG_USER", "PG_PASSWORD", "PG_HOST", "PG_PORT", "TRAJECTDB_URL", "TRAJECTDB_API_KEY",
+             "TRAJECTDB_ADMIN_API_KEY", "TRAJECTDB_PG_MIRROR_STATUS_URL", "TRAJECTDB_PG_SLOT",
+             "TRAJECTDB_PG_PUBLICATION", "REDIS_HOST", "REDIS_PORT", "REDIS_PASSWORD", "TEMPORAL_HOST",
+             "STORAGE_BACKEND", "S3_ENDPOINT_URL", "EE_LICENSE_KEY", "CLOUD_DEPLOYMENT", "COMPOSE_PROFILES")
 
 
 def _sha(raw):
@@ -186,15 +187,15 @@ def load_migration_mapping():
     return load_fixed_data("migration-apps.json")
 
 
-def probe_source(*, postgres_tables=None, clickhouse_tables=()):
+def probe_source(*, postgres_tables=None, trajectdb_tables=()):
     mapping = load_migration_mapping()
     source = fixed_source("standalone.py")
     # repr(JSON) cannot inject Python statements. Values are reviewed fixed data
     # or validated table identifiers, never a SQL/script/path from a release.
     call = "\nmain(json.loads(" + repr(json.dumps(mapping, sort_keys=True)) + ")"
     if postgres_tables is not None:
-        pg, ch = _table_requests(postgres_tables, clickhouse_tables)
-        call += ", postgres_tables=" + repr(list(pg)) + ", clickhouse_tables=" + repr(list(ch))
+        pg, tdb = _table_requests(postgres_tables, trajectdb_tables)
+        call += ", postgres_tables=" + repr(list(pg)) + ", trajectdb_tables=" + repr(list(tdb))
     return source + (call + ")\n").encode()
 
 
@@ -631,9 +632,9 @@ class ColdHoldObservation:
     contract: str = "standalone-cold-hold-v1"
 
 
-def _table_requests(postgres_tables, clickhouse_tables):
+def _table_requests(postgres_tables, trajectdb_tables):
     result = []
-    for tables in (postgres_tables, clickhouse_tables):
+    for tables in (postgres_tables, trajectdb_tables):
         require(type(tables) in (tuple, list) and len(tables) <= 256, ReasonCode.RESTORE_CAPACITY_UNKNOWN)
         require(all(type(t) is str and re.fullmatch(r"[a-z_][a-z0-9_]{0,127}\.[a-z_][a-z0-9_]{0,127}", t)
                     for t in tables) and len(tables) == len(set(tables)), ReasonCode.RESTORE_CAPACITY_UNKNOWN)
@@ -654,7 +655,7 @@ class StandaloneStateObserver:
         volume = next(row["Name"] for row in app["mounts"] if row["Destination"] == "/data")
         actual = dict(pair.split("=", 1) for pair in app["config"].get("Env", []) if "=" in pair)
         environment = {key: actual.get(key, "") for key in PROBE_ENV}
-        environment.update(NO_STARTUP_DB_MUTATIONS="true", FI_SKIP_CH25_MIGRATION="1",
+        environment.update(NO_STARTUP_DB_MUTATIONS="true", FI_SKIP_TRAJECTDB_MIGRATION="1",
             PYTHONDONTWRITEBYTECODE="1", OTEL_SDK_DISABLED="true", SERVICE_TYPE="readonly-observer")
         return run_readonly_helper(inst, binding, image_id=app["image"], source=source,
             volume_name=volume, mount_target="/data", network="container:" + app["id"], environment=environment)
@@ -747,8 +748,7 @@ class StandaloneStateObserver:
             trust_fingerprint=release.trust_fingerprint, boundary=boundary, owner_confirmed=True, topology_qualified=True,
             runtime_complete=True, no_source_build=True, no_pending_migrations=True, no_pending_transaction=no_pending,
             runtime_observation=runtime, binding_sha256=runtime.binding_sha256)
-        domains = {domain: volumes["postgres" if domain == "postgres_app" else "clickhouse" if domain == "clickhouse" else "app"]
-                   for domain in layout.backup_domains}
+        domains = {domain: volumes[DOMAIN_SERVICES.get(domain, "app")] for domain in layout.backup_domains}
         return StandaloneObservation(facts, raw_env, MappingProxyType(domains), runtime,
                                      _immutable(identities), storage.storage_sha256)
 
@@ -824,11 +824,11 @@ class StandaloneStateObserver:
             selected = measurements.migration_measurements
             if isinstance(selected, BootstrapEnvelopeMeasurement):
                 pg = sorted({t.table for t in selected.tables if t.engine == "postgres"})
-                ch = sorted({t.table for t in selected.tables if t.engine == "clickhouse"})
+                tdb = sorted({t.table for t in selected.tables if t.engine == "trajectdb"})
             else:
                 pg = sorted({t.table for m in selected if m.engine == "postgres" for t in m.tables})
-                ch = sorted({t.table for m in selected if m.engine == "clickhouse" for t in m.tables})
-            _table_requests(pg, ch)
+                tdb = sorted({t.table for m in selected if m.engine == "trajectdb" for t in m.tables})
+            _table_requests(pg, tdb)
             inst = bounded_installation(installation, self.timeout)
             binding = self.registration.binding
             check_binding(inst, binding)
@@ -839,7 +839,7 @@ class StandaloneStateObserver:
                       and "code-executor" in inst.config(refresh=True).get("services", {}))
             layout = topology_profile(binding.topology, binding.profiles, has_code_executor=has_ce)
             before = _runtime(inst, binding, None, layout)
-            sizes, storage = self._measure_sizes(inst, binding, before[1]["app"], pg, ch, backup_destination)
+            sizes, storage = self._measure_sizes(inst, binding, before[1]["app"], pg, tdb, backup_destination)
             require(_runtime(inst, binding, None, layout) == before, ReasonCode.RESTORE_CAPACITY_UNKNOWN)
             return sizes
         except GuardRefused:
@@ -847,14 +847,14 @@ class StandaloneStateObserver:
         except (OSError, ValueError, TypeError, KeyError, RuntimeError):
             raise GuardRefused(ReasonCode.RESTORE_CAPACITY_UNKNOWN) from None
 
-    def _measure_sizes(self, inst, binding, app, pg, ch, backup_destination):
-        raw = self._probe(inst, binding, app, probe_source(postgres_tables=pg, clickhouse_tables=ch))
+    def _measure_sizes(self, inst, binding, app, pg, tdb, backup_destination):
+        raw = self._probe(inst, binding, app, probe_source(postgres_tables=pg, trajectdb_tables=tdb))
         data = decode_document(raw, 128 * 1024)
         require(set(data) == {"schema_version", "table_sizes"} and type(data["schema_version"]) is int
                 and data["schema_version"] == 1 and type(data["table_sizes"]) is list, ReasonCode.RESTORE_CAPACITY_UNKNOWN)
         tables = tuple(HostTableSize(**row) for row in data["table_sizes"])
-        require({(r.engine, r.table) for r in tables} == {("postgres", t) for t in pg} | {("clickhouse", t) for t in ch}
-                and len(tables) == len(pg) + len(ch), ReasonCode.RESTORE_CAPACITY_UNKNOWN)
+        require({(r.engine, r.table) for r in tables} == {("postgres", t) for t in pg} | {("trajectdb", t) for t in tdb}
+                and len(tables) == len(pg) + len(tdb), ReasonCode.RESTORE_CAPACITY_UNKNOWN)
         storage = inspect_volume_storage(inst, self.registration, helper_image_id=app["image"], timeout=self.timeout)
         require(storage.status == "available" and len({v.backing_sha256 for v in storage.volumes}) == 1,
                 ReasonCode.RESTORE_CAPACITY_UNKNOWN)
@@ -863,7 +863,7 @@ class StandaloneStateObserver:
                 min(v.free_bytes for v in storage.volumes), backup["free_bytes"], True,
                 volume_storage=storage.volumes), storage)
 
-    def measure_sizes(self, installation, *, source_observation, postgres_tables=(), clickhouse_tables=(),
+    def measure_sizes(self, installation, *, source_observation, postgres_tables=(), trajectdb_tables=(),
                       backup_destination):
         """A6 sizes for selected authenticated tables and the ENROLLED destination.
 
@@ -872,7 +872,7 @@ class StandaloneStateObserver:
         Disk co-location stays conservative across Docker/client namespaces.
         """
         try:
-            pg, ch = _table_requests(postgres_tables, clickhouse_tables)
+            pg, tdb = _table_requests(postgres_tables, trajectdb_tables)
             require(isinstance(source_observation, StandaloneObservation) and source_observation.ready,
                     ReasonCode.RESTORE_CAPACITY_UNKNOWN)
             inst = bounded_installation(installation, self.timeout)
@@ -889,7 +889,7 @@ class StandaloneStateObserver:
             layout = topology_profile(binding.topology, binding.profiles, has_code_executor=has_ce)
             before = _runtime(inst, binding, None, layout)
             require(_immutable(before[1]) == source_observation.containers, ReasonCode.RESTORE_CAPACITY_UNKNOWN)
-            sizes, storage = self._measure_sizes(inst, binding, app, pg, ch, backup_destination)
+            sizes, storage = self._measure_sizes(inst, binding, app, pg, tdb, backup_destination)
             require(storage.storage_sha256 == source_observation.volume_storage_sha256
                     and _runtime(inst, binding, None, layout) == before,
                     ReasonCode.RESTORE_CAPACITY_UNKNOWN)

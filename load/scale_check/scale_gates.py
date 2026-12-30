@@ -257,19 +257,19 @@ def _resource_gates(gates, bundle, budgets):
         limits["postgres_active_idle_tx_max"],
         "active plus idle in transaction",
     )
-    ch = res["clickhouse"]
-    ch_limit = limits["clickhouse_memory_peak_max_ratio"] * ch["memory_limit_bytes"]
+    tdb = res["trajectdb"]
+    tdb_limit = limits["trajectdb_memory_peak_max_ratio"] * tdb["memory_limit_bytes"]
     gates.add(
-        "resources.clickhouse_memory",
-        ch["memory_peak_bytes"] <= ch_limit + EPS,
-        ch["memory_peak_bytes"],
-        ch_limit,
+        "resources.trajectdb_memory",
+        tdb["memory_peak_bytes"] <= tdb_limit + EPS,
+        tdb["memory_peak_bytes"],
+        tdb_limit,
         "peak against its share of the container limit",
     )
     gates.add(
-        "resources.clickhouse_pool_wait",
-        ch["pool_wait_timeouts"] == 0,
-        ch["pool_wait_timeouts"],
+        "resources.trajectdb_pool_wait",
+        tdb["pool_wait_timeouts"] == 0,
+        tdb["pool_wait_timeouts"],
         0,
         "",
     )

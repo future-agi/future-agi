@@ -1,10 +1,8 @@
-"""Regression tests for ClickHouse v2 ``get_reader`` monkeypatch isolation.
+"""A patched ``span_reader.get_reader`` never stays behind in a module that was
+first imported while it was patched (``tfc.tests.trajectdb_reader_isolation``).
 
-When a test patches ``tracer.services.clickhouse.v2.get_reader`` before a
-module with top-level ``from tracer.services.clickhouse.v2 import get_reader``
-(such as ``tracer.views.dataset`` via Django URLconf) is first imported on an
-xdist worker, the newly imported module must not remain stuck on the fake once
-the patch exits.
+Without that, the first test on an xdist worker that patches the reader and
+loads the URL conf leaves ``tracer.views.dataset`` with the fake for good.
 """
 
 from __future__ import annotations
@@ -17,144 +15,113 @@ from unittest import mock
 
 import pytest
 
-import tracer.services.clickhouse.v2 as ch_v2
-from tfc.tests import ch_v2_reader_isolation
+from tfc.tests import trajectdb_reader_isolation
+from tracer.services.trajectdb import span_reader
+
+READER = "tracer.services.trajectdb.span_reader.get_reader"
 
 
-def _import_dynamic_consumer(name: str, monkeypatch: pytest.MonkeyPatch):
-    """Execute a fresh module importing ``get_reader`` from ``ch_v2``."""
+def _import_consumer(name: str, monkeypatch: pytest.MonkeyPatch) -> types.ModuleType:
+    """A fresh module with ``get_reader`` imported at its top."""
     module = types.ModuleType(name)
-    exec("from tracer.services.clickhouse.v2 import get_reader\n", module.__dict__)
+    exec(
+        "from tracer.services.trajectdb.span_reader import get_reader\n",
+        module.__dict__,
+    )
     monkeypatch.setitem(sys.modules, name, module)
     return module
 
 
-def test_pytest_ini_loads_ch_v2_reader_isolation_plugin(
-    request: pytest.FixtureRequest,
-) -> None:
-    """Default pytest configuration activates the leak-isolation plugin."""
-    assert (
-        request.config.pluginmanager.get_plugin("tfc.tests.ch_v2_reader_isolation")
-        is ch_v2_reader_isolation
+def test_pytest_ini_loads_the_plugin(request: pytest.FixtureRequest) -> None:
+    plugin = request.config.pluginmanager.get_plugin(
+        "tfc.tests.trajectdb_reader_isolation"
     )
-    assert isinstance(ch_v2, ch_v2_reader_isolation._TrackedChV2Module)
+    assert plugin is trajectdb_reader_isolation
+    assert isinstance(span_reader, trajectdb_reader_isolation._TrackedReaderModule)
 
 
-def test_lazy_import_during_monkeypatch_is_repaired_on_undo(
+def test_a_module_imported_during_a_monkeypatch_gets_the_reader_back(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A module imported while ``v2.get_reader`` is patched restores cleanly."""
-    real_get_reader = ch_v2.get_reader
-
-    class _FakeReader:
-        pass
-
+    real = span_reader.get_reader
+    fake = object()
     inner = pytest.MonkeyPatch()
-    mod_name = "_test_lazy_dataset_consumer_monkeypatch"
     try:
-        inner.setattr("tracer.services.clickhouse.v2.get_reader", _FakeReader)
-        consumer = _import_dynamic_consumer(mod_name, monkeypatch)
-        assert consumer.get_reader is _FakeReader
+        inner.setattr(READER, fake)
+        consumer = _import_consumer("_test_lazy_consumer", monkeypatch)
+        assert consumer.get_reader is fake
     finally:
         inner.undo()
 
-    assert ch_v2.get_reader is real_get_reader
-    assert consumer.get_reader is real_get_reader
+    assert span_reader.get_reader is real
+    assert consumer.get_reader is real
 
 
-def test_nested_mock_patches_repair_all_lazily_imported_consumers(
+def test_nested_patches_are_undone_with_the_outermost(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Nested patches keep outer fakes intact until the outermost restore."""
-    real_get_reader = ch_v2.get_reader
-    outer_fake = mock.Mock(name="outer_fake")
-    inner_fake = mock.Mock(name="inner_fake")
+    real = span_reader.get_reader
+    with mock.patch(READER, mock.Mock(name="outer")) as outer_fake:
+        outer = _import_consumer("_test_lazy_consumer_outer", monkeypatch)
+        with mock.patch(READER, mock.Mock(name="inner")) as inner_fake:
+            inner = _import_consumer("_test_lazy_consumer_inner", monkeypatch)
+            assert inner.get_reader is inner_fake
+        assert span_reader.get_reader is outer_fake
+        assert outer.get_reader is outer_fake
 
-    with mock.patch("tracer.services.clickhouse.v2.get_reader", outer_fake):
-        outer_consumer = _import_dynamic_consumer(
-            "_test_lazy_consumer_outer", monkeypatch
-        )
-        assert outer_consumer.get_reader is outer_fake
-
-        with mock.patch("tracer.services.clickhouse.v2.get_reader", inner_fake):
-            inner_consumer = _import_dynamic_consumer(
-                "_test_lazy_consumer_inner", monkeypatch
-            )
-            assert inner_consumer.get_reader is inner_fake
-
-        # Inner exited back to outer_fake; outermost patch is still active.
-        assert ch_v2.get_reader is outer_fake
-        assert outer_consumer.get_reader is outer_fake
-
-    assert ch_v2.get_reader is real_get_reader
-    assert outer_consumer.get_reader is real_get_reader
-    assert inner_consumer.get_reader is real_get_reader
+    assert span_reader.get_reader is real
+    assert outer.get_reader is real
+    assert inner.get_reader is real
 
 
-def test_unrelated_get_reader_bindings_and_direct_module_patches_are_untouched(
+def test_other_get_readers_and_patches_of_a_module_itself_are_left_alone(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Tracker rebinds only exact leaked fakes, never unrelated symbols."""
-    real_get_reader = ch_v2.get_reader
+    real = span_reader.get_reader
+    earlier = types.ModuleType("_test_earlier_consumer")
+    earlier.get_reader = real
+    monkeypatch.setitem(sys.modules, earlier.__name__, earlier)
 
-    def _own_get_reader():
-        return "own"
-
-    preexisting = types.ModuleType("_test_preexisting_consumer")
-    preexisting.get_reader = real_get_reader
-    monkeypatch.setitem(sys.modules, preexisting.__name__, preexisting)
-
-    direct_fake = mock.Mock(name="direct_fake")
-    v2_fake = mock.Mock(name="v2_fake")
-
-    with mock.patch.object(preexisting, "get_reader", direct_fake):
-        with mock.patch("tracer.services.clickhouse.v2.get_reader", v2_fake):
-            unrelated = types.ModuleType("_test_unrelated_get_reader_mod")
-            unrelated.get_reader = _own_get_reader
+    with mock.patch.object(earlier, "get_reader", mock.Mock(name="direct")) as direct:
+        with mock.patch(READER, mock.Mock(name="reader")):
+            unrelated = types.ModuleType("_test_unrelated_get_reader")
+            unrelated.get_reader = own = object()
             monkeypatch.setitem(sys.modules, unrelated.__name__, unrelated)
-        # Restoring v2.get_reader must preserve both unrelated.get_reader and
-        # the direct per-module patch on preexisting.
-        assert unrelated.get_reader is _own_get_reader
-        assert preexisting.get_reader is direct_fake
+        assert unrelated.get_reader is own
+        assert earlier.get_reader is direct
 
-    assert preexisting.get_reader is real_get_reader
+    assert earlier.get_reader is real
 
 
-def test_real_dataset_view_imported_under_patched_v2_does_not_leak() -> None:
-    """End-to-end check on real ``tracer.views.dataset`` in a fresh Python process."""
-    futureagi_dir = Path(__file__).resolve().parents[2]
-    probe = """
-import os, sys, django
+def test_the_dataset_views_imported_under_a_patch_do_not_keep_it() -> None:
+    probe = f"""
+import os, sys
 from unittest import mock
+
+import django
 
 os.environ.setdefault("DJANGO_SETTINGS_MODULE", "tfc.settings.test")
 django.setup()
 
-from tfc.tests import ch_v2_reader_isolation
-ch_v2_reader_isolation.install()
+from tfc.tests import trajectdb_reader_isolation
+from tracer.services.trajectdb import span_reader
 
-import tracer.services.clickhouse.v2 as ch_v2
-real = ch_v2.get_reader
+trajectdb_reader_isolation.install()
+real = span_reader.get_reader
 assert "tracer.views.dataset" not in sys.modules
 
-class _Reader:
-    pass
-
-with mock.patch("tracer.services.clickhouse.v2.get_reader", _Reader):
+with mock.patch("{READER}") as fake:
     import tracer.views.dataset as dataset_views
-    assert dataset_views.get_reader is _Reader
+    assert dataset_views.get_reader is fake
 
-assert ch_v2.get_reader is real
+assert span_reader.get_reader is real
 assert dataset_views.get_reader is real
 """
     result = subprocess.run(
         [sys.executable, "-c", probe],
-        cwd=str(futureagi_dir),
+        cwd=Path(__file__).resolve().parents[2],
         capture_output=True,
         text=True,
         check=False,
     )
-    assert result.returncode == 0, (
-        f"fresh-process probe failed (rc={result.returncode}):\n"
-        f"STDOUT:\n{result.stdout}\nSTDERR:\n{result.stderr}"
-    )
+    assert result.returncode == 0, result.stderr[-3000:]

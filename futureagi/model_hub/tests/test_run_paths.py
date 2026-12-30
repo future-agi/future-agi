@@ -9,7 +9,7 @@ from model_hub.models.dataset_versions import DatasetVersion
 from model_hub.models.develop_dataset import Dataset
 from model_hub.models.experiments import ExperimentRun, ExperimentRunItem
 from tracer.models.project import Project
-from tracer.services.clickhouse.v2 import trace_detail_reads
+from tracer.services.trajectdb import trace_detail_reads
 
 pytestmark = [
     pytest.mark.django_db,
@@ -101,9 +101,9 @@ def store(monkeypatch, organization, workspace):
 
     monkeypatch.setattr(trace_detail_reads, "read_trace_detail", read)
     # Constructing a query service is not part of this route's DB proof.
-    from tracer.services.clickhouse.v2 import query_service
+    from tracer.services.trajectdb import query_service
 
-    monkeypatch.setattr(query_service, "V2AnalyticsQueryService", object)
+    monkeypatch.setattr(query_service, "TrajectDbQueryService", object)
     return fake
 
 

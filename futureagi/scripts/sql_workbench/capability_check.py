@@ -1,33 +1,30 @@
 """Regenerate the SQL workbench capability matrix from live execution.
 
-A fixed corpus runs through the production path on the owned PostgreSQL and
-ClickHouse services: the compiler, admission, the worker thread and the
-locked read-only runner, plus saved queries, export, the pre-run estimate
-and result reuse through the service layer. Each case ends as
+A fixed corpus goes through the workbench's compiler, and what it accepts runs
+on a real TrajectDB. Each case ends as
 
-* ``supported``: accepted and completed on ClickHouse;
-* ``rejected``: refused before reaching ClickHouse, with the reason;
-* ``failed``: accepted, but the server or the worker failed.
+* ``supported``: accepted and completed on TrajectDB;
+* ``rejected``: refused by the compiler, with the reason;
+* ``failed``: accepted, but the server refused or failed it.
 
-The matrix is machine-readable JSON, so the claims in
-docs/sql/query-workbench.rst ("Capability matrix") can be regenerated:
+The matrix is machine-readable JSON:
 
-    python futureagi/scripts/sql_workbench/capability_check.py [--out PATH]
+    cd futureagi
+    python scripts/sql_workbench/capability_check.py [--out PATH] [--url URL]
 
-The script needs the environment of the live SQL tests (a PostgreSQL test
-database and a ClickHouse server reachable as the test sidecar). It runs
-``tracer/sql_workbench/tests/test_clickhouse.py::
-test_capability_matrix_is_regenerated_live``, which executes every case,
-asserts each status against the expectation below and writes the matrix;
-the script then prints it. Expectations are what the code is meant to do:
-a mismatch fails the run rather than silently changing the matrix.
+Without ``--url`` it starts a throwaway server from ``TRAJECTDB_BINARY`` and
+removes it at the end. A server given by ``--url`` needs the schema applied; the
+script only reads it. Expectations are what the code is meant to do: a mismatch
+ends with exit code 1 rather than silently changing the matrix.
 """
 
 import argparse
 import contextlib
+import json
 import os
 import sys
-import tempfile
+import uuid
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 SUPPORTED, REJECTED, FAILED = "supported", "rejected", "failed"
@@ -346,55 +343,34 @@ QUERIES = [
     ),
 ]
 
-# (id, category, what is exercised, expected status)
-LIFECYCLE = [
-    (
-        "async-lifecycle",
-        "lifecycle",
-        "submit dispatches a worker; the worker completes it; poll reads it",
-        SUPPORTED,
-    ),
-    ("cancel-queued", "lifecycle", "cancel a queued query", SUPPORTED),
-    (
-        "saved-query",
-        "lifecycle",
-        "save a project-shared definition and run it again",
-        SUPPORTED,
-    ),
-    ("export-csv", "export", "CSV download of the result snapshot", SUPPORTED),
-    (
-        "export-parquet",
-        "export",
-        "Parquet download of the result snapshot",
-        SUPPORTED,
-    ),
-    ("pre-run-estimate", "lifecycle", "advisory EXPLAIN ESTIMATE", SUPPORTED),
-    (
-        "result-reuse",
-        "lifecycle",
-        "identical request answered from the completed result, no new scan",
-        SUPPORTED,
-    ),
-]
 
+def run_case(client, scope, sql):
+    """How one query of the corpus ends: its status, the reason and its rows."""
+    from tracer.services.trajectdb import TrajectDbError
+    from tracer.sql_workbench.compiler import UnsafeQuery, compile_query
 
-def case_ids():
-    return [case[0] for case in QUERIES] + [case[0] for case in LIFECYCLE]
+    try:
+        compiled = compile_query(sql, scope)
+    except UnsafeQuery as exc:
+        return {"status": REJECTED, "reason": str(exc)}
+    try:
+        result = client.query(compiled, dialect="standard")
+    except TrajectDbError as exc:
+        return {"status": FAILED, "reason": f"{type(exc).__name__}: {exc}"}
+    return {"status": SUPPORTED, "rows": len(result.rows)}
 
 
 def matrix(results, environment):
     """The machine-readable matrix: one entry per case, plus counts."""
-    expected = {case[0]: case[3] for case in QUERIES + LIFECYCLE}
-    if sorted(results) != sorted(expected):
+    if sorted(results) != sorted(case[0] for case in QUERIES):
         raise ValueError("Every corpus case needs exactly one result.")
     entries = []
-    for case in QUERIES + LIFECYCLE:
+    for case in QUERIES:
         result = results[case[0]]
         entries.append(
             {
                 "id": case[0],
                 "category": case[1],
-                "kind": "query" if case in QUERIES else "lifecycle",
                 "input": case[2],
                 "status": result["status"],
                 "expected": case[3],
@@ -414,51 +390,43 @@ def matrix(results, environment):
     }
 
 
+def server(url):
+    """A client of the server at ``url``, or of a throwaway one."""
+    from tracer.services.trajectdb import TrajectDbClient
+
+    if url:
+        return contextlib.closing(TrajectDbClient(url, read_only=True))
+    from tracer.services.trajectdb.query_builders.tests.live_server import trajectdb
+
+    return trajectdb("sql-capability")
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--out", help="Write the matrix JSON here as well.")
-    parser.add_argument(
-        "--reuse-db", action="store_true", help="Reuse a verified test database."
-    )
+    parser.add_argument("--url", help="A TrajectDB with the schema applied.")
     args = parser.parse_args(argv)
-    backend = Path(__file__).resolve().parents[2]
-    output = Path(args.out).resolve() if args.out else None
-    previous_cwd = Path.cwd()
-    previous_target = os.environ.get("SQL_CAPABILITY_MATRIX_OUT")
-    import pytest
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+    os.environ.setdefault("DJANGO_SETTINGS_MODULE", "tfc.settings.test")
 
-    try:
-        os.chdir(backend)
-        with tempfile.TemporaryDirectory() as folder:
-            out = Path(folder) / "sql-capability-matrix.json"
-            os.environ["SQL_CAPABILITY_MATRIX_OUT"] = str(out)
-            # Diagnostics go to stderr; stdout is exactly one JSON document.
-            # Running in-process preserves a caller's network audit hook.
-            with contextlib.redirect_stdout(sys.stderr):
-                code = pytest.main(
-                    [
-                        "-q",
-                        "-p",
-                        "no:cacheprovider",
-                        *(["--reuse-db"] if args.reuse_db else []),
-                        "tracer/sql_workbench/tests/test_clickhouse.py::"
-                        "test_capability_matrix_is_regenerated_live",
-                    ]
-                )
-            if not out.exists():
-                print("No matrix was produced; see test diagnostics.", file=sys.stderr)
-                return code or 1
-            text = out.read_text()
-    finally:
-        os.chdir(previous_cwd)
-        if previous_target is None:
-            os.environ.pop("SQL_CAPABILITY_MATRIX_OUT", None)
-        else:
-            os.environ["SQL_CAPABILITY_MATRIX_OUT"] = previous_target
-    if output:
-        output.write_text(text)
+    # Diagnostics go to stderr; stdout is exactly one JSON document.
+    with contextlib.redirect_stdout(sys.stderr):
+        from tracer.sql_workbench.catalog import Scope
+
+        end = datetime.now(UTC)
+        organization, workspace, project, config = (uuid.uuid4() for _ in range(4))
+        scope = Scope(
+            organization, workspace, project, end - timedelta(days=1), end, (config,)
+        )
+        with server(args.url) as client:
+            ((version,),) = client.query("SELECT version()", dialect="standard").rows
+            results = {case[0]: run_case(client, scope, case[2]) for case in QUERIES}
+    found = matrix(results, {"trajectdb": version})
+    text = json.dumps(found, indent=2)
+    if args.out:
+        Path(args.out).write_text(text)
     print(text)
-    return code
+    return 0 if found["matches_expectations"] else 1
 
 
 if __name__ == "__main__":

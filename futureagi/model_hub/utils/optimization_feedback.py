@@ -35,5 +35,24 @@ class DatasetFeedbackVectorDB(TrajectDBVectorDB):
             for row, distance in rows
         ]
 
+    def feedback_vector_ids(self, eval_id: Any) -> list[str]:
+        """The live vector rows of the allowed feedback for one template."""
+        if not self.feedback_ids:
+            return []
+        vector_ids: list[str] = []
+        eval_id_str = str(uuid.UUID(str(eval_id)))
+        for offset in range(0, len(self.feedback_ids), ID_BATCH_SIZE):
+            rows = self.execute_read(
+                f"SELECT id FROM {FEEDBACK_TABLE_NAME} WHERE is_deleted = 0"
+                " AND eval_id = {eval_id:String}"
+                " AND feedback_id IN {feedback_ids:Array(String)}",
+                {
+                    "eval_id": eval_id_str,
+                    "feedback_ids": self.feedback_ids[offset : offset + ID_BATCH_SIZE],
+                },
+            )
+            vector_ids.extend(str(row[0]) for row in rows)
+        return list(dict.fromkeys(vector_ids))
+
     def vector_similarity_search_with_threshold(self, *args: Any, **kwargs: Any):
         return []

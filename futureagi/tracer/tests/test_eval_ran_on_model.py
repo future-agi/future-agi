@@ -29,10 +29,7 @@ from evaluations.constants import (
 from evaluations.engine.runner import EvalResult
 from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.observation_span import EvalLogger
-from tracer.tests._ch_seed import (
-    seed_ch_eval_loggers_v2,
-    truncate_ch_eval_logger_v2,
-)
+from tracer.tests._tdb_seed import seed_eval_loggers
 
 CONFIGURED_MODEL = "gpt-4o"
 RAN_ON_MODEL = "falcon_ai"
@@ -131,15 +128,6 @@ def _configure(custom_eval_config, eval_type_id, model=CONFIGURED_MODEL):
 @pytest.fixture
 def agent_eval(custom_eval_config):
     return _configure(custom_eval_config, AGENT_EVALUATOR_TYPE_ID)
-
-
-@pytest.fixture
-def ch_eval_logger(settings):
-    """Seed only the direct-write table the session eval log reads."""
-    settings.CH25_EVAL_LOGGER_TABLE = "tracer_eval_logger_v2"
-    truncate_ch_eval_logger_v2()
-    yield
-    truncate_ch_eval_logger_v2()
 
 
 def _evaluate(target, custom_eval_config, *, eval_task_id=None, **targets):
@@ -281,10 +269,9 @@ def test_the_session_eval_log_does_not_show_the_model_an_agent_ran_on(
     agent_eval,
     engine,
     stub_cost_log,
-    ch_eval_logger,
 ):
     eval_log = _evaluate("session", agent_eval, trace_session=trace_session)
-    seed_ch_eval_loggers_v2([eval_log])
+    seed_eval_loggers([eval_log])
 
     response = auth_client.get(f"/tracer/trace-session/{trace_session.id}/eval_logs/")
 

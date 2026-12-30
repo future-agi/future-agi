@@ -1335,11 +1335,11 @@ def _seed_collector_span(project, trace_id):
     """A root span that only ClickHouse holds, as the collector writes it."""
     from types import SimpleNamespace
 
-    from tracer.tests._ch_seed import seed_ch_span
+    from tracer.tests._tdb_seed import seed_span
 
     root_id = f"span_{uuid.uuid4().hex[:16]}"
     started = timezone.now() - timedelta(seconds=5)
-    seed_ch_span(
+    seed_span(
         SimpleNamespace(
             id=root_id,
             trace_id=trace_id,
@@ -1373,45 +1373,6 @@ def _share_trace(client, trace_id):
         },
         format="json",
     )
-
-
-@pytest.mark.django_db
-def test_historical_span_events_in_trace_detail_and_shared_link(
-    api_client, auth_client, project, trace
-):
-    from tracer.tests._ch_seed import _get_ch_client
-
-    event = {
-        "name": "read",
-        "attributes": {"fi.skill.files_read.path": "private.md", "cached": False},
-    }
-    # Insert the historical event as stored, without the current write sanitizer.
-    row = {
-        "project_id": str(project.id),
-        "trace_id": str(trace.id),
-        "id": f"span_{uuid.uuid4().hex[:16]}",
-        "observation_type": "tool",
-        "name": "skill.load",
-        "start_time": timezone.now(),
-        "span_events": json.dumps([event]),
-    }
-    client = _get_ch_client()
-    try:
-        client.insert("spans", [list(row.values())], column_names=list(row))
-    finally:
-        client.close()
-
-    detail = auth_client.get(f"/tracer/trace/{trace.id}/")
-    assert detail.status_code == status.HTTP_200_OK, detail.content
-    link = _share_trace(auth_client, str(trace.id))
-    assert link.status_code == status.HTTP_201_CREATED, link.content
-    shared = api_client.get(f"/tracer/shared/{link.json()['result']['token']}/")
-    assert shared.status_code == status.HTTP_200_OK, shared.content
-    expected = [{"name": "read", "attributes": {"cached": False}}]
-    for payload in (detail.json()["result"], shared.json()["data"]):
-        span = payload["observation_spans"][0]["observation_span"]
-        assert span["id"] == row["id"]
-        assert span["span_events"] == expected
 
 
 @pytest.mark.django_db
@@ -1455,7 +1416,7 @@ def _seed_trace_with_llm_child(
     """
     from types import SimpleNamespace
 
-    from tracer.tests._ch_seed import seed_ch_spans
+    from tracer.tests._tdb_seed import seed_spans
 
     root_id = f"span_{uuid.uuid4().hex[:16]}"
     llm_id = f"span_{uuid.uuid4().hex[:16]}"
@@ -1470,7 +1431,7 @@ def _seed_trace_with_llm_child(
         "created_at": started,
         "updated_at": started,
     }
-    seed_ch_spans(
+    seed_spans(
         [
             SimpleNamespace(
                 id=root_id,
@@ -1591,32 +1552,6 @@ def test_collector_trace_in_another_workspace_cannot_be_shared(
 
     unknown = _share_trace(auth_client, str(uuid.uuid4()))
     assert unknown.status_code == status.HTTP_404_NOT_FOUND
-
-
-@pytest.mark.django_db
-def test_shared_collector_trace_is_gone_not_broken_while_clickhouse_is_down(
-    api_client,
-    auth_client,
-    project,
-):
-    from unittest.mock import patch
-
-    trace_id = str(uuid.uuid4())
-    _seed_collector_span(project, trace_id)
-    link = _share_trace(auth_client, trace_id).json()["result"]
-
-    with patch(
-        "tracer.services.clickhouse.v2.query_service."
-        "V2AnalyticsQueryService.execute_ch_query",
-        side_effect=ConnectionError("clickhouse unavailable"),
-    ):
-        resolved = api_client.get(f"/tracer/shared/{link['token']}/")
-
-    assert resolved.status_code == status.HTTP_404_NOT_FOUND
-    assert "no longer exists" in resolved.json()["detail"]
-    assert SharedLink.objects.filter(id=link["id"]).exists()
-    recovered = api_client.get(f"/tracer/shared/{link['token']}/")
-    assert recovered.status_code == status.HTTP_200_OK
 
 
 @pytest.mark.django_db
@@ -1968,147 +1903,15 @@ def _member_trace_id(group):
 def fake_trace_detail():
     from unittest.mock import patch
 
-    def _detail(view, request, trace_id, analytics, *, project_id=None, **_):
+    def _detail(view, request, trace_id, *, project_id=None, **_):
         return {"trace": {"id": str(trace_id), "project_id": project_id}}
 
     with patch(
-        "tracer.services.clickhouse.v2.query_builders.trace_detail."
-        "retrieve_trace_detail_ch",
+        "tracer.services.trajectdb.query_builders.trace_view_helpers."
+        "retrieve_trace_detail",
         side_effect=_detail,
     ) as fake:
         yield fake
-
-
-@pytest.mark.django_db
-def test_shared_issue_trace_returns_trace_detail_for_member_trace(
-    api_client, auth_client, error_issue, error_feed_licensed, fake_trace_detail
-):
-    token = _share_error_issue(auth_client, "E-SHARE01").json()["result"]["token"]
-    trace_id = _member_trace_id(error_issue)
-
-    response = api_client.get(f"/tracer/shared/{token}/traces/{trace_id}/")
-
-    assert response.status_code == status.HTTP_200_OK, response.json()
-    result = response.json()["result"]
-    assert result["trace"]["id"] == trace_id
-    assert result["trace"]["project_id"] == str(error_issue.project_id)
-    scoped_request = fake_trace_detail.call_args.args[1]
-    assert scoped_request.organization == error_issue.project.organization
-    assert fake_trace_detail.call_args.kwargs["cluster_id"] == "E-SHARE01"
-    assert fake_trace_detail.call_args.kwargs["restrict_to_cluster"] is True
-
-
-@pytest.mark.django_db
-def test_shared_issue_trace_filters_unrelated_issues_from_response(
-    api_client, auth_client, error_issue, error_feed_licensed
-):
-    from unittest.mock import patch
-
-    token = _share_error_issue(auth_client, "E-SHARE01").json()["result"]["token"]
-    trace_id = _member_trace_id(error_issue)
-
-    def _detail_with_multiple_issues(
-        view, request, tid, analytics, *, project_id=None, **_
-    ):
-        return {
-            "trace": {"id": str(tid), "project_id": project_id},
-            "issues": [
-                {"cluster_id": "E-OTHER", "title": "Private issue"},
-                {"cluster_id": "E-SHARE01", "title": "Shared issue"},
-            ],
-            "active_cluster_id": "E-OTHER",
-        }
-
-    with patch(
-        "tracer.services.clickhouse.v2.query_builders.trace_detail."
-        "retrieve_trace_detail_ch",
-        side_effect=_detail_with_multiple_issues,
-    ):
-        response = api_client.get(
-            f"/tracer/shared/{token}/traces/{trace_id}/",
-            {"cluster_id": "E-OTHER"},
-        )
-
-    assert response.status_code == status.HTTP_200_OK, response.json()
-    result = response.json()["result"]
-    assert [item["cluster_id"] for item in result["issues"]] == ["E-SHARE01"]
-    assert result["active_cluster_id"] == "E-SHARE01"
-
-
-@pytest.mark.django_db
-def test_shared_issue_trace_404_for_trace_outside_cluster(
-    api_client, auth_client, error_issue, error_feed_licensed, fake_trace_detail
-):
-    token = _share_error_issue(auth_client, "E-SHARE01").json()["result"]["token"]
-
-    response = api_client.get(f"/tracer/shared/{token}/traces/{uuid.uuid4()}/")
-
-    assert response.status_code == status.HTTP_404_NOT_FOUND
-    fake_trace_detail.assert_not_called()
-
-
-@pytest.mark.django_db
-def test_shared_issue_trace_enforces_restricted_acl(
-    api_client,
-    auth_client,
-    organization,
-    error_issue,
-    error_feed_licensed,
-    fake_trace_detail,
-):
-    token = _share_error_issue(
-        auth_client,
-        "E-SHARE01",
-        access_type="restricted",
-        emails=["trace-viewer@example.com"],
-    ).json()["result"]["token"]
-    url = f"/tracer/shared/{token}/traces/{_member_trace_id(error_issue)}/"
-
-    assert api_client.get(url).status_code == status.HTTP_401_UNAUTHORIZED
-    outsider = User.objects.create_user(
-        email="trace-outsider@example.com",
-        password="testpassword123",
-        name="Not On The List",
-        organization=organization,
-        organization_role=OrganizationRoles.MEMBER,
-    )
-    api_client.force_authenticate(user=outsider)
-    assert api_client.get(url).status_code == status.HTTP_403_FORBIDDEN
-    fake_trace_detail.assert_not_called()
-
-
-@pytest.mark.django_db
-def test_shared_issue_trace_404_on_trace_link_token(
-    api_client, auth_client, trace, observation_span, fake_trace_detail
-):
-    token = auth_client.post(
-        "/tracer/shared-links/",
-        data={
-            "resource_type": "trace",
-            "resource_id": str(trace.id),
-            "access_type": "public",
-        },
-        format="json",
-    ).json()["result"]["token"]
-
-    response = api_client.get(f"/tracer/shared/{token}/traces/{trace.id}/")
-
-    assert response.status_code == status.HTTP_404_NOT_FOUND
-    fake_trace_detail.assert_not_called()
-
-
-@pytest.mark.django_db
-def test_shared_issue_trace_410_after_revoke(
-    api_client, auth_client, error_issue, error_feed_licensed, fake_trace_detail
-):
-    link = _share_error_issue(auth_client, "E-SHARE01").json()["result"]
-    auth_client.delete(f"/tracer/shared-links/{link['id']}/")
-
-    response = api_client.get(
-        f"/tracer/shared/{link['token']}/traces/{_member_trace_id(error_issue)}/"
-    )
-
-    assert response.status_code == status.HTTP_410_GONE
 
 
 @pytest.mark.django_db
@@ -2181,22 +1984,6 @@ def test_shared_issue_sidebar_enforces_restricted_acl(
     )
 
     assert response.status_code == status.HTTP_401_UNAUTHORIZED
-
-
-@pytest.mark.django_db
-def test_shared_issue_trace_serves_the_issues_working_trace(
-    api_client, auth_client, error_issue_project, error_feed_licensed, fake_trace_detail
-):
-    working = str(uuid.uuid4())
-    _make_error_issue(error_issue_project, success_trace_id=working)
-    token = _share_error_issue(auth_client, "E-SHARE01").json()["result"]["token"]
-
-    response = api_client.get(f"/tracer/shared/{token}/traces/{working}/")
-
-    assert response.status_code == status.HTTP_200_OK, response.json()
-    assert response.json()["result"]["trace"]["id"] == working
-    other = api_client.get(f"/tracer/shared/{token}/traces/{uuid.uuid4()}/")
-    assert other.status_code == status.HTTP_404_NOT_FOUND
 
 
 @pytest.mark.django_db

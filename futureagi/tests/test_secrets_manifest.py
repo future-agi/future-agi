@@ -99,7 +99,7 @@ def test_a_not_credential_needs_a_reason(data: dict) -> None:
 
 def test_an_installer_that_disagrees_with_the_manifest_is_reported(data: dict) -> None:
     broken = copy.deepcopy(data)
-    entry(broken, "CH_PASSWORD")["generated_by"] = ["helm"]
+    entry(broken, "SECRET_KEY")["generated_by"] = ["helm"]
     found = sm.problems(broken)
     assert any("bin/lib/secrets.ps1" in p for p in found)
     assert any("env-generators.json" in p for p in found)
@@ -108,9 +108,9 @@ def test_an_installer_that_disagrees_with_the_manifest_is_reported(data: dict) -
 
 def test_the_chart_generates_only_what_the_manifest_says(data: dict) -> None:
     broken = copy.deepcopy(data)
-    entry(broken, "PROPERTY_CATALOG_API_PASSWORD")["generated_by"] = []
+    entry(broken, "TRAJECTDB_API_KEY")["generated_by"] = []
     assert any(
-        p.startswith("PROPERTY_CATALOG_API_PASSWORD:") and "chart generates it" in p
+        p.startswith("TRAJECTDB_API_KEY:") and "chart generates it" in p
         for p in sm.problems(broken)
     )
 
@@ -135,7 +135,6 @@ def test_the_bash_include_lists_what_bin_install_generates(data: dict) -> None:
         "MINIO_ROOT_PASSWORD",
         "AGENTCC_INTERNAL_API_KEY",
         "AGENTCC_ADMIN_TOKEN",
-        "CH_PASSWORD",
     ], "bin/install's order, which its messages print"
     assert set(array.group(1).split()) == fresh
 

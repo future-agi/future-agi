@@ -358,6 +358,28 @@ func TestRowsFromBeforeTheCutoverAreRewritten(t *testing.T) {
 	}
 }
 
+// What a span named of a simulation call has no time, so it is never too old,
+// and it stays out when its trace was deleted.
+func TestRecordedNamesAreReplayed(t *testing.T) {
+	db, srv := newFakeDB(t)
+	db.deleted["tgone"] = true
+	named := func(trace string) string {
+		return `{"_dead_letter_table":"` + provenanceTable + `","project_id":"` + projectA + `","trace_id":"` + trace + `","span_id":"s","call_links":["c-1"]}`
+	}
+	path := writeSnapshot(t, named("tlive")+"\n"+named("tgone")+"\n")
+	out, err := runTool(t, srv, "--file", path, "--apply")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := lastSummary(t, out)
+	if !s.Done || !reflect.DeepEqual(s.Inserted, map[string]int64{provenanceTable: 1}) || !reflect.DeepEqual(s.Remainder, map[string]int64{reasonTraceDeleted: 1}) {
+		t.Fatalf("summary %+v", s)
+	}
+	if len(db.inserts) != 1 || !strings.Contains(db.inserts[0].rawRow, "tlive") {
+		t.Errorf("inserts %+v, want the live trace's row", db.inserts)
+	}
+}
+
 func TestIncludeOlderThanRetention(t *testing.T) {
 	db, srv := newFakeDB(t)
 	path := writeSnapshot(t, spanLine(t, "old", 200*24*time.Hour, nil)+"\n")

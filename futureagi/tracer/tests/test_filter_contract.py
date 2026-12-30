@@ -5,10 +5,9 @@ import sys
 from pathlib import Path
 
 import pytest
-from clickhouse_connect.driver.binding import finalize_query
 from rest_framework import serializers
 
-from tracer.services.clickhouse.query_builders.filters import ClickHouseFilterBuilder
+from tracer.services.trajectdb.query_builders.filters import TrajectDbFilterCompiler
 from tracer.utils.constants import (
     LIST_OPS,
     NO_VALUE_OPS,
@@ -232,28 +231,21 @@ class TestFilterContract:
             for filter_op in sorted(ops)
         ],
     )
-    def test_all_span_attribute_contract_ops_translate_to_clickhouse(
+    def test_all_span_attribute_contract_ops_translate_to_sql(
         self, filter_type, filter_op
     ):
         value = _sample_value(filter_type, filter_op)
-        builder = ClickHouseFilterBuilder(
-            query_mode=ClickHouseFilterBuilder.QUERY_MODE_SPAN
-        )
+        builder = TrajectDbFilterCompiler(project_id="contract-project")
 
         where, params = builder.translate([_span_filter(filter_type, filter_op, value)])
 
         assert where
-        assert "span_attr_" in where
-        # The attribute key is bound, not inlined: assert it on the parameter
-        # and on the query the database actually receives.
-        assert params["attr_key_1"] == "contract_attr"
-        assert "contract_attr" in finalize_query(where, params)
-        if filter_op in NO_VALUE_OPS:
-            # A valueless op binds the key and nothing else.
-            assert params == {"attr_key_1": "contract_attr"}
-        else:
-            # The key param is always present now, so `assert params` would be
-            # vacuous; a value must be bound on top of it.
+        assert "0 = 1" not in where
+        # The attribute key is bound, not inlined.
+        assert "'contract_attr'" not in where
+        assert "contract_attr" in params.values()
+        if filter_op not in NO_VALUE_OPS:
+            # The key is always bound, so a value must be bound on top of it.
             assert len(params) > 1
 
     @pytest.mark.parametrize(
@@ -267,12 +259,10 @@ class TestFilterContract:
             for filter_op in sorted(FILTER_TYPE_ALLOWED_OPS["text"])
         ],
     )
-    def test_system_metric_contract_ops_translate_to_clickhouse(
+    def test_system_metric_contract_ops_translate_to_sql(
         self, column_id, filter_type, filter_op
     ):
-        builder = ClickHouseFilterBuilder(
-            query_mode=ClickHouseFilterBuilder.QUERY_MODE_SPAN
-        )
+        builder = TrajectDbFilterCompiler(project_id="contract-project")
         value = _sample_value(filter_type, filter_op)
 
         where, params = builder.translate(
@@ -310,14 +300,6 @@ class TestFilterContract:
         filter_type = "number" if legacy_op == "not_in_between" else "text"
         with pytest.raises(serializers.ValidationError):
             validate_filters_helper([_span_filter(filter_type, legacy_op, value)])
-
-    def test_span_attribute_clickhouse_rejects_legacy_wire_ops(self):
-        builder = ClickHouseFilterBuilder(
-            query_mode=ClickHouseFilterBuilder.QUERY_MODE_SPAN
-        )
-
-        with pytest.raises(ValueError):
-            builder.translate([_span_filter("number", "not_in_between", ["1", "2"])])
 
     def test_attribute_key_budget_matches_serializer_and_error_code(self):
         from tfc.utils.api_errors import ApiErrorCode

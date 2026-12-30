@@ -2,10 +2,10 @@
 
 import pytest
 
-from tracer.services.clickhouse.query_builders.trace_detail import (
+from tracer.services.trajectdb.query_builders.trace_detail import (
     compute_trace_summary_and_graph,
 )
-from tracer.services.clickhouse.query_builders.trace_usage import (
+from tracer.services.trajectdb.query_builders.trace_usage import (
     repeated_usage_summary_ids,
 )
 

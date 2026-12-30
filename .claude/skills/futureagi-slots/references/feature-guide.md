@@ -22,20 +22,22 @@ The normal topology is intentionally asymmetric:
 
 ```text
 shared control plane (one per machine)
-  PostgreSQL, ClickHouse, Redis, RabbitMQ, MinIO, Temporal, Temporal UI, Traefik
+  PostgreSQL, Redis, RabbitMQ, MinIO, Temporal, Temporal UI, Traefik
              |
 shared default providers (one pool, reused by slots)
-  backend/worker, simulation, gateway, collector, serving, executor,
-  PeerDB group, Jaeger
+  gateway, serving, executor, Jaeger
              |
-slot 01      +-- private frontend
-slot 02      +-- private frontend + selected private providers
-slot 03      +-- private frontend + private backend/state closure
+slot 01      +-- private frontend, TrajectDB, backend/worker, simulation, collector
+slot 02      +-- the same + selected private providers
 ```
 
-The first slot starts the control plane and shared default provider pool, so it
-creates many containers even when `SERVICES=none`. Later frontend-only slots
-normally add just one frontend container and reuse that pool.
+TrajectDB is never shared: each slot has a server and a volume of its own, because its
+tables live in one database per server. The backend, the simulation runner and the
+collector follow its state, so they are private in every slot too, also with
+`SERVICES=none`.
+
+The first slot also starts the control plane and the shared default provider pool.
+Later slots reuse both.
 
 ## Feature summary
 
@@ -55,28 +57,28 @@ normally add just one frontend container and reuse that pool.
 ## Choose the private services
 
 `SERVICES` controls additional private provider groups. The frontend is always
-private and must not be included in `SERVICES`.
+private and must not be included in `SERVICES`. `backend`, `trajectdb`, `simulation`
+and `collector` are always private as well, so naming them changes nothing; with the
+frontend they make every slot about 3,700 MiB.
 
 | Value | Use it when the worktree changes | Private estimate |
 |---|---|---:|
-| `none` | frontend only | 0 MiB beyond frontend |
+| `none` | nothing beyond the always-private groups | 0 MiB beyond those |
 | `backend` | Django/API, backend dependencies, or shared state contract | 1,300 MiB |
 | `simulation` | simulation runner | 700 MiB |
 | `gateway` | agent control gateway | 350 MiB |
 | `collector` | telemetry collector | 350 MiB |
 | `serving` | model serving | 600 MiB |
 | `executor` | code executor | 600 MiB |
-| `peerdb` | PeerDB integration and UI | 700 MiB |
+| `trajectdb` | TrajectDB schema or version | 1,000 MiB |
 | `observability` | tracing/Jaeger | 500 MiB |
 | `all` | cross-cutting or uncertain changes | every provider group |
 
 Multiple groups use commas, for example
 `SERVICES=gateway,serving`. Dependencies are expanded automatically.
 
-A private backend also makes `simulation`, `collector`, and `peerdb` private.
-Those groups are state-coupled and must consume the same state identity. This
-means `SERVICES=backend` is deliberately larger than a backend container plus
-worker.
+The always-private groups are state-coupled and must consume the same state identity,
+which is why they come together.
 
 Before using a shared default, `slot-up` compares the provider's relevant paths
 against `${BASE_REF:-origin/dev}` and checks staged, unstaged, and relevant
@@ -144,7 +146,7 @@ uses its slot's identity.
 | Engine | Logical separation |
 |---|---|
 | PostgreSQL | database |
-| ClickHouse | database |
+| TrajectDB | none: a slot's TrajectDB is a server and a volume of its own |
 | Redis | three database numbers: application, cache, lock |
 | RabbitMQ | vhost |
 | MinIO | bucket |
@@ -153,7 +155,7 @@ uses its slot's identity.
 For physical isolation, pass one or more engines:
 
 ```bash
-ISOLATE_INFRA=postgres,clickhouse,redis,rabbitmq,minio,temporal
+ISOLATE_INFRA=postgres,trajectdb,redis,rabbitmq,minio,temporal
 ```
 
 Physical isolation requires `SERVICES=backend`, because infrastructure and the
@@ -163,15 +165,15 @@ slot-private containers and named volumes.
 | Engine | Estimated memory |
 |---|---:|
 | PostgreSQL | 700 MiB |
-| ClickHouse | 1,000 MiB |
+| TrajectDB | 1,000 MiB |
 | Redis | 200 MiB |
 | RabbitMQ | 500 MiB |
 | MinIO | 500 MiB |
 | Temporal | 900 MiB |
 
 Isolated engine ports are bound to loopback in the slot's numeric band. The
-base is `20000 + SLOT * 100`; offsets are PostgreSQL `+1`, ClickHouse HTTP
-`+2`, ClickHouse native `+3`, Redis `+4`, RabbitMQ `+5`, RabbitMQ management
+base is `20000 + SLOT * 100`; offsets are PostgreSQL `+1`, TrajectDB
+`+2`, Redis `+4`, RabbitMQ `+5`, RabbitMQ management
 `+6`, MinIO API `+7`, MinIO console `+8`, and Temporal `+9`.
 
 ## Command reference
@@ -239,7 +241,6 @@ Traefik uses the generated slot route to dispatch each hostname.
 | Frontend | `http://N.localhost` |
 | Backend API | `http://api.N.localhost` |
 | Temporal UI | `http://temporal.N.localhost` |
-| PeerDB UI | `http://peerdb.N.localhost` |
 | MinIO API | `http://minio.N.localhost` |
 | MinIO console | `http://minio-console.N.localhost` |
 | RabbitMQ management | `http://rabbitmq.N.localhost` |
@@ -277,10 +278,9 @@ port, and URLs become `http://N.localhost:8088` and so on. Always use
 The backend container runs migrations automatically during normal startup.
 The backend worker uses fast startup and does not repeat migrations.
 
-The PeerDB provider is a group rather than a single long-running container. It
-can include its catalog, Temporal and initialization job, MinIO and setup job,
-flow API and worker, server, UI, and final initialization job. One-shot helper
-containers may remain visible in Docker after successfully completing.
+TrajectDB has no browser route: reach it on its loopback port (`+2` in the slot's
+band). One-shot helper containers may remain visible in Docker after successfully
+completing.
 
 ## Resource admission
 

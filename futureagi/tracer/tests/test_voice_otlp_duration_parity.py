@@ -4,10 +4,6 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from tracer.services.clickhouse.query_builders.filters import ClickHouseFilterBuilder
-from tracer.services.clickhouse.query_builders.voice_filter_expressions import (
-    VOICE_DURATION_FILTER_EXPRESSION,
-)
 from tracer.views.trace import _backfill_span_call_times
 
 
@@ -53,13 +49,3 @@ def test_backfill_span_call_times_preserves_existing_duration_and_clamps_negativ
     assert missing_end["duration_seconds"] is None
 
 
-@pytest.mark.unit
-def test_voice_duration_filter_expression_wired_into_filter_builder():
-    assert (
-        ClickHouseFilterBuilder.VOICE_SYSTEM_METRIC_EXPRS["duration"]
-        == VOICE_DURATION_FILTER_EXPRESSION
-    )
-    root_expr = ClickHouseFilterBuilder.VOICE_PUBLIC_ROOT_SYSTEM_METRIC_EXPRS[
-        "duration"
-    ]
-    assert VOICE_DURATION_FILTER_EXPRESSION in root_expr

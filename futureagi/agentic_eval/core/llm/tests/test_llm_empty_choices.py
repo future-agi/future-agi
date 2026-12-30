@@ -88,7 +88,6 @@ def test_empty_completion_does_not_switch_judges(contents, asynchronous):
     with (
         patch.object(llm, "_requires_managed_transport", return_value=False),
         patch.object(llm, fallback) as other_judge,
-        patch("agentic_eval.core.llm.llm.log_to_clickhouse"),
         patch(
             f"agentic_eval.core.llm.llm.litellm.{transport}",
             new_callable=AsyncMock if asynchronous else MagicMock,
@@ -181,7 +180,6 @@ def test_selected_completion_returns_verbatim_content():
     }
     with (
         patch.object(llm, "_requires_managed_transport", return_value=False),
-        patch("agentic_eval.core.llm.llm.log_to_clickhouse"),
         patch("agentic_eval.core.llm.llm.calculate_total_cost", return_value=cost),
         patch("agentic_eval.core.llm.llm.litellm.completion") as selected,
     ):
@@ -202,7 +200,6 @@ def test_generation_returns_whitespace_reply_unchanged():
     with (
         patch.object(llm, "_requires_managed_transport", return_value=False),
         patch.object(llm, "_handle_final_fallback") as fallback,
-        patch("agentic_eval.core.llm.llm.log_to_clickhouse"),
         patch("agentic_eval.core.llm.llm.litellm.completion") as selected,
     ):
         selected.return_value = _response_with_contents([text])
@@ -225,7 +222,6 @@ def test_whitespace_stream_is_empty_only_for_judges(judge):
         patch.object(llm, "_requires_managed_transport", return_value=False),
         patch.object(llm, "_handle_final_fallback") as fallback,
         patch("agentic_eval.core.llm.llm.call_websocket", side_effect=record_status),
-        patch("agentic_eval.core.llm.llm.log_to_clickhouse"),
         patch("agentic_eval.core.llm.llm.RETRY_DELAY", 0),
         patch("agentic_eval.core.llm.llm.litellm.completion", return_value=stream),
     ):
@@ -260,7 +256,6 @@ def test_stream_checks_assembled_text_not_usage_chunks(chunks, judge):
         patch.object(llm, "_requires_managed_transport", return_value=False),
         patch.object(llm, "_handle_final_fallback") as fallback,
         patch("agentic_eval.core.llm.llm.call_websocket", side_effect=record_status),
-        patch("agentic_eval.core.llm.llm.log_to_clickhouse"),
         patch("agentic_eval.core.llm.llm.RETRY_DELAY", 0),
         patch(
             "agentic_eval.core.llm.llm.litellm.completion", return_value=stream
@@ -372,7 +367,6 @@ def test_tool_completion_returns_empty_turn_unchanged():
     response.choices[0].message.tool_calls = None
     with (
         patch.object(llm, "_try_gateway_completion", return_value=None),
-        patch("agentic_eval.core.llm.llm.log_to_clickhouse"),
         patch(
             "agentic_eval.core.llm.llm.litellm.completion", return_value=response
         ) as create,
@@ -401,7 +395,6 @@ def test_empty_http_completion_is_not_a_verdict(provider, choices):
         patch.object(llm, "_handle_final_fallback") as fallback,
         patch("agentic_eval.core.llm.llm.requests.post") as post,
         patch("agentic_eval.core.llm.llm.RETRY_DELAY", 0),
-        patch("agentic_eval.core.llm.llm.log_to_clickhouse"),
     ):
         post.return_value.status_code = 200
         post.return_value.json.return_value = {"choices": choices}
@@ -450,8 +443,7 @@ def _raises_empty_response(is_judge, message="Empty response from model", llm=No
 class TestGetCompletionContentEmptyChoices:
     """Keep the existing public error message on managed and direct clients."""
 
-    @patch("agentic_eval.core.llm.llm.log_to_clickhouse")
-    def test_gateway_empty_choices_raises_value_error(self, mock_ch, is_judge):
+    def test_gateway_empty_choices_raises_value_error(self, is_judge):
         from agentic_eval.core.llm.llm import LLM
 
         llm = _make_llm(is_judge=is_judge)
@@ -467,8 +459,7 @@ class TestGetCompletionContentEmptyChoices:
                     messages=[{"role": "user", "content": "hello"}]
                 )
 
-    @patch("agentic_eval.core.llm.llm.log_to_clickhouse")
-    def test_xai_empty_choices_raises_value_error(self, mock_ch, is_judge):
+    def test_xai_empty_choices_raises_value_error(self, is_judge):
         from agentic_eval.core.llm.llm import LLM
 
         llm = _make_llm(provider="xai", is_judge=is_judge)
@@ -503,8 +494,7 @@ class TestGetCompletionContentAsyncEmptyChoices:
             temperature=llm.temperature,
         )
 
-    @patch("agentic_eval.core.llm.llm.log_to_clickhouse")
-    def test_gateway_empty_choices_raises_value_error(self, mock_ch, is_judge):
+    def test_gateway_empty_choices_raises_value_error(self, is_judge):
         from agentic_eval.core.llm.llm import LLM
 
         llm = _make_llm(is_judge=is_judge)

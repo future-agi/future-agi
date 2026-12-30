@@ -210,12 +210,12 @@ func (ch trajectDB) observe(ctx context.Context, targets []pollTarget) (map[int6
 			hi = target.built
 		}
 	}
-	// IDs are generated hexadecimal/UUID values, not user strings.
-	params["ids"] = "['" + strings.Join(ids, "','") + "']"
-	params["traces"] = "['" + strings.Join(traces, "','") + "']"
+	// IDs are generated hexadecimal/UUID values, not user strings. They go in
+	// the body: as parameters they exceed TrajectDB's 8 KiB request line.
+	idList, traceList := "('"+strings.Join(ids, "','")+"')", "('"+strings.Join(traces, "','")+"')"
 	params["time_lo"] = formatCHTime(lo.Add(-maxSpanDuration - windowSlack))
 	params["time_hi"] = formatCHTime(hi.Add(windowSlack))
-	body, err := ch.query(ctx, "SELECT DISTINCT id"+ch.scope()+" AND id IN {ids:Array(String)} AND trace_id IN {traces:Array(String)}"+
+	body, err := ch.query(ctx, "SELECT DISTINCT id"+ch.scope()+" AND id IN "+idList+" AND trace_id IN "+traceList+
 		" AND start_time >= {time_lo:DateTime64(6, 'UTC')} AND start_time < {time_hi:DateTime64(6, 'UTC')}", params)
 	if err != nil {
 		return nil, err

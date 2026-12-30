@@ -20,9 +20,7 @@ from agentic_eval.core_evals.run_prompt.available_models import (
     AVAILABLE_MODELS,
     RETIRED_MODELS,
 )
-from model_hub.models.ai_model import AIModel
 from model_hub.models.choices import DataTypeChoices
-from model_hub.models.conversations import Message, Node
 from model_hub.models.metric import Metric
 from model_hub.services.custom_endpoint import CustomEndpointError, post_custom_endpoint
 from model_hub.services.huggingface_access import (
@@ -49,9 +47,6 @@ from model_hub.utils.custom_model_credentials import (
 )
 from model_hub.utils.litellm_client_guard import guarded_litellm_client
 from sockets.targets import relay_delivery
-from tfc.utils.clickhouse import ClickHouseClientSingleton
-from tfc.utils.error_codes import get_error_message
-from tfc.utils.types import ClickhouseDatatypes
 
 logger = structlog.get_logger(__name__)
 
@@ -215,151 +210,6 @@ def convert_messages_to_text_only(messages):
             converted_messages.append({"role": "user", "content": content})
 
     return converted_messages
-
-
-def convert_vals(vals):
-    if ClickhouseDatatypes.get_data_type(vals) == ClickhouseDatatypes.JSON:
-        return json.dumps(vals)
-
-    return str(vals)
-
-
-def check_valid_metrics(metric_type, ai_model_id):
-    client = ClickHouseClientSingleton()
-
-    filter_query = f"""
-        SELECT DISTINCT arrayElement(Features.Value, indexOf(Features.Key, 'node_id')) AS FeatureValue
-        FROM events
-        WHERE AIModel = '{ai_model_id}'
-        AND has(Features.Key, 'node_id')
-        AND deleted=0
-        ORDER BY EventDateTime ASC
-        LIMIT 10
-
-    """
-    clickhouse_data = client.execute_read(filter_query)
-    node_ids = [d[0] for d in clickhouse_data]
-    prompt_template = False
-    context = False
-    content = False
-    for node in node_ids:
-        node_data = Node.objects.filter(id=node).get()
-        message = Message.objects.filter(id=node_data.message.id).get()
-        if message.author.get("role") == "user":
-            content = message.content
-            rag_info = content.get("rag_info")
-
-            if rag_info.get("variables"):
-                pass
-            if rag_info.get("prompt_template"):
-                prompt_template = True
-            if rag_info.get("context"):
-                context = True
-            break
-
-    if metric_type == "EVALUATE_CONTEXT":
-        if not context:
-            return False, get_error_message("METRIC_VALID_CONTEXT")
-    elif metric_type == "EVALUATE_PROMPT_TEMPLATE":
-        if not prompt_template:
-            return False, get_error_message("METRIC_VALID_TEMPLATE")
-    else:
-        if not content:
-            return False, get_error_message("METRIC_VALID_CONTENT")
-    return True, True
-
-
-def check_data_valid_for_model(model_type, ai_model_id, conversation):
-    client = ClickHouseClientSingleton()
-
-    filter_query = f"""
-        SELECT DISTINCT arrayElement(Features.Value, indexOf(Features.Key, 'node_id')) AS FeatureValue
-        FROM events
-        WHERE AIModel = '{ai_model_id}'
-        AND has(Features.Key, 'node_id')
-        AND deleted=0
-        ORDER BY EventDateTime ASC
-        LIMIT 10
-
-    """
-    clickhouse_data = client.execute_read(filter_query)
-    node_ids = [d[0] for d in clickhouse_data]
-    if node_ids:
-        variables = False
-        prompt_template = False
-        context = False
-        content = False
-        for node in node_ids:
-            node_data = Node.objects.filter(id=node).get()
-            message = Message.objects.filter(id=node_data.message.id).get()
-            if message.author.get("role") == "user":
-                rag_info = message.content.get("rag_info")
-
-                if message.content:
-                    content = True
-                if rag_info.get("variables"):
-                    variables = True
-                if rag_info.get("prompt_template"):
-                    prompt_template = True
-                if rag_info.get("context"):
-                    context = True
-                break
-        variables_input = False
-        prompt_template_input = False
-        context_input = False
-        content_input = False
-
-        if model_type == AIModel.ModelTypes.GENERATIVE_LLM:
-            if "chat_history" in conversation:
-                chat_history = conversation["chat_history"]
-                for _index, item in enumerate(chat_history):
-                    if item.get("role") == "user":
-                        if item.get("content"):
-                            content_input = True
-                        if item.get("context"):
-                            context_input = True
-                        if item.get("variables"):
-                            variables_input = True
-                        if item.get("prompt_template"):
-                            prompt_template_input = True
-                        break
-            elif "chat_graph" in conversation:
-                chat_graph = conversation["chat_graph"]
-                for node_data in chat_graph["nodes"]:
-                    item = node_data["message"]
-                    if item["author"].get("role") == "user":
-                        if item.get("content"):
-                            content_input = True
-                        if item.get("context"):
-                            context_input = True
-                        if item.get("variables"):
-                            variables_input = True
-                        if item.get("prompt_template"):
-                            prompt_template_input = True
-                        break
-
-        elif model_type == AIModel.ModelTypes.GENERATIVE_IMAGE:
-            chat_history = conversation["chat_history"]
-            for _index, item in enumerate(chat_history):
-                if item.get("role") == "user":
-                    if item.get("content"):
-                        content_input = True
-                    if item.get("context"):
-                        context_input = True
-                    if item.get("variables"):
-                        variables_input = True
-                    if item.get("prompt_template"):
-                        prompt_template_input = True
-                    break
-
-        if (
-            variables != variables_input
-            or prompt_template != prompt_template_input
-            or content != content_input
-            or context != context_input
-        ):
-            return False, get_error_message("INPUT_DATA_MISMATCHED")
-    return True, True
 
 
 def get_evaluation_type(evaluation_type):

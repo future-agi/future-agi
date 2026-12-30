@@ -5,8 +5,10 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from typing import Any, Literal, TypedDict
 
+from .why_decompose import SUMMARY_NAME, usage_ctes
+from .why_decompose import USAGE_COLUMNS as LIVE_USAGE_COLUMNS
+
 USAGE_COLUMNS = ("cost_usd", "total_tokens", "input_tokens", "output_tokens")
-SUMMARY_NAME = "pydantic_ai.agent.run"
 
 
 class CaptureCoverage(TypedDict):
@@ -48,15 +50,37 @@ def deterministic_sum_sql(expr: str) -> str:
     return f"sumKahan({expr})"
 
 
-def usage_aggregate_sql(*, alias: str = "s", prefix: str = "", **_: Any) -> str:
-    p = f"{prefix}." if prefix and not prefix.endswith(".") else prefix
+def usage_rows_sql(where: str) -> str:
+    """One row per trace of the spans that ``where`` selects, with the usage that
+    counts: ``trace_id``, ``cost_usd``, ``input_tokens``, ``output_tokens`` and
+    ``cost_unknown``.
+
+    An agent span repeats what the model calls under it used. The rule that
+    leaves it out is ``why_decompose.usage_ctes``, the one the change
+    explanations use. A trace of which no span counts has no row.
+    """
+    return f"""(
+        WITH live AS (
+            SELECT {LIVE_USAGE_COLUMNS} FROM spans WHERE {where} AND trace_id != ''
+        ), {usage_ctes()}
+        SELECT used_trace AS trace_id, used_cost AS cost_usd,
+            used_input AS input_tokens, used_output AS output_tokens, cost_unknown
+        FROM trace_usage
+    )"""  # noqa: S608 - fragments built in code; values are bound
+
+
+def usage_aggregate_sql(*, alias: str = "", prefix: str = "", **_: Any) -> str:
+    """Totals over ``usage_rows_sql``, never over ``spans``: there an agent span
+    and the calls it wraps would both count."""
+    p = prefix or alias
+    p = f"{p}." if p and not p.endswith(".") else p
     return ",\n".join(
         (
-            f"sumKahan(ifNull({p}cost_usd, 0)) AS total_cost",
-            f"sum(ifNull({p}cost_unknown, 0)) AS unknown_cost_count",
-            f"sum(ifNull({p}input_tokens, 0) + ifNull({p}output_tokens, 0)) AS total_tokens",
-            f"sum(ifNull({p}input_tokens, 0)) AS input_tokens",
-            f"sum(ifNull({p}output_tokens, 0)) AS output_tokens",
+            f"round(sum({p}cost_usd), 12) AS total_cost",
+            f"sum({p}cost_unknown) AS unknown_cost_count",
+            f"sum({p}input_tokens) + sum({p}output_tokens) AS total_tokens",
+            f"sum({p}input_tokens) AS input_tokens",
+            f"sum({p}output_tokens) AS output_tokens",
         )
     )
 
@@ -101,4 +125,4 @@ def repeated_usage_ids_sql(*, child_condition: str = "1") -> str:
     return f"SELECT span_id FROM spans WHERE ({child_condition}) GROUP BY span_id HAVING count() > 1"
 
 
-__all__ = ["CaptureCoverage", "SUMMARY_NAME", "USAGE_COLUMNS", "capture_coverage_from_counts", "deterministic_sum_sql", "is_usage_summary_candidate", "ordered_float_sum_sql", "repeated_usage_ids_sql", "repeated_usage_summary_ids", "source_summary_sql", "usage_aggregate_sql", "usage_coverage_sql"]
+__all__ = ["CaptureCoverage", "SUMMARY_NAME", "USAGE_COLUMNS", "capture_coverage_from_counts", "deterministic_sum_sql", "is_usage_summary_candidate", "ordered_float_sum_sql", "repeated_usage_ids_sql", "repeated_usage_summary_ids", "source_summary_sql", "usage_aggregate_sql", "usage_coverage_sql", "usage_rows_sql"]

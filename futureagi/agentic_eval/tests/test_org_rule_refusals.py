@@ -140,7 +140,6 @@ def direct():
 
 def _llm(gateway, monkeypatch, *, own_key):
     monkeypatch.setenv("OPENAI_API_KEY", "sk-platform-test-key")
-    monkeypatch.setattr("agentic_eval.core.llm.llm.log_to_clickhouse", MagicMock())
     monkeypatch.setattr(LLM, "GATEWAY_RETRY_BACKOFF", (0, 0, 0))
     monkeypatch.setattr(
         "model_hub.services.gateway_provider_keys.lookup_gateway_provider_credential",

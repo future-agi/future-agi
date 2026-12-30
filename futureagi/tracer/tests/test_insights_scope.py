@@ -573,12 +573,7 @@ def test_a_users_report_on_status_reads_each_users_spans(
     """``status`` is one of the span dimensions the Users list answers from
     each user's spans (users with any span of that status), so it is a Users
     filter like any other, here as in the Users view."""
-    from tracer.services.clickhouse.v2.query_builders.user_list import (
-        UserListQueryBuilderV2,
-    )
-
     errored = _system("status", "ERROR")
-    assert UserListQueryBuilderV2.native_span_dimension(errored) == "status"
     assert users_service.unsupported_filter_columns([errored]) == []
     estimate = auth_client.post(
         ESTIMATE,

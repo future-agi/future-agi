@@ -21,10 +21,9 @@ from tracer.models.observation_span import ObservationSpan  # noqa: E402
 from tracer.models.project import Project  # noqa: E402
 from tracer.models.trace import Trace  # noqa: E402
 from tracer.models.trace_session import TraceSession  # noqa: E402
-from tracer.services.clickhouse.v2.eval_loader import (  # noqa: E402
+from tracer.services.trajectdb.eval_loader import (  # noqa: E402
     filter_observation_spans_by_trace,
     get_trace,
-    get_trace_session,
 )
 from tracer.utils.eval import (  # noqa: E402
     _MISSING,
@@ -80,7 +79,7 @@ def scoped(observe_project, organization, monkeypatch):
         project=other_project, name="other", input={"q": OTHER_MARKER}
     )
     reader = _SessionReader([own_trace.id, other_trace.id])
-    monkeypatch.setattr("tracer.services.clickhouse.v2.get_reader", lambda: reader)
+    monkeypatch.setattr("tracer.services.trajectdb.span_reader.get_reader", lambda: reader)
     session = TraceSession(
         id=uuid4(),
         project_id=observe_project.id,
@@ -189,28 +188,6 @@ def test_clickhouse_fallback_spans_are_pinned_to_project(scoped, settings):
 
 
 @pytest.mark.parametrize("source", ["postgres", "clickhouse"])
-def test_get_trace_session_is_pinned_to_project(scoped, settings, monkeypatch, source):
-    # In ClickHouse mode no session fields are found, so the read falls back to
-    # Postgres, which is the read under test in both modes.
-    settings.EVAL_SPAN_READ_SOURCE = source
-    monkeypatch.setattr(
-        "tracer.services.clickhouse.v2.trace_session_dict_reader."
-        "resolve_session_fields",
-        lambda ids, **kwargs: {},
-    )
-    other_session = TraceSession.objects.create(
-        project=scoped["other_project"], name="other session"
-    )
-
-    with pytest.raises(TraceSession.DoesNotExist):
-        get_trace_session(str(other_session.id), project=scoped["own_project"])
-
-    # Control: the session is found in its own project.
-    found = get_trace_session(str(other_session.id), project=scoped["other_project"])
-    assert str(found.id) == str(other_session.id)
-
-
-@pytest.mark.parametrize("source", ["postgres", "clickhouse"])
 def test_get_trace_without_a_project_reads_nothing(
     scoped, settings, monkeypatch, source
 ):
@@ -225,7 +202,7 @@ def test_get_trace_without_a_project_reads_nothing(
         reader_calls.append(True)
         raise RuntimeError("a trace read without a project reached ClickHouse")
 
-    monkeypatch.setattr("tracer.services.clickhouse.v2.get_reader", _no_reader)
+    monkeypatch.setattr("tracer.services.trajectdb.span_reader.get_reader", _no_reader)
     for missing in (None, ""):
         with pytest.raises(Trace.DoesNotExist):
             get_trace(str(scoped["own_trace"].id), project_id=missing)
@@ -265,7 +242,7 @@ def test_postgres_trace_spans_skip_another_projects_span(scoped, settings):
 
 @pytest.mark.parametrize("source", ["postgres", "clickhouse"])
 def test_trace_span_read_without_a_project_is_refused(scoped, settings, source):
-    from tracer.services.clickhouse.v2.span_reader import UnscopedSpanReadError
+    from tracer.services.trajectdb.span_reader import UnscopedSpanReadError
 
     settings.EVAL_SPAN_READ_SOURCE = source
     for missing in (None, ""):

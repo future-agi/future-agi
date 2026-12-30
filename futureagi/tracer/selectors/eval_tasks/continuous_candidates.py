@@ -29,11 +29,6 @@ from types import SimpleNamespace
 from typing import Any, TypeVar
 
 from tracer.models.eval_task import RowType
-from tracer.services.clickhouse.v2.id_remap_sql import (
-    NIL_UUID,
-    resolved_id_expr,
-    survivor_map_subquery,
-)
 from tracer.services.trajectdb.consistency import (
     MirrorNotReadyError,
     mirror_target,
@@ -42,6 +37,14 @@ from tracer.services.trajectdb.consistency import (
 from tracer.services.trajectdb.errors import (
     TrajectDbQueryError,
     is_read_unavailable_error,
+)
+from tracer.services.trajectdb.query_builders.merged_ids import (
+    NIL_ID as NIL_UUID,
+)
+from tracer.services.trajectdb.query_builders.merged_ids import (
+    SESSION_REMAP,
+    USER_REMAP,
+    stored_id,
 )
 from tracer.services.trajectdb.query_service import TrajectDbQueryService
 
@@ -330,7 +333,7 @@ def _discover_continuous_candidate_window(
     if session_identity_dependent:
         changed_session_ids = _read_changed_remap_ids(
             analytics,
-            table="trace_session_id_remap",
+            table=SESSION_REMAP,
             floor=floor,
             ceiling=ceiling,
             budget=budget,
@@ -357,7 +360,7 @@ def _discover_continuous_candidate_window(
         changed_end_user_ids.extend(
             _read_changed_remap_ids(
                 analytics,
-                table="end_user_id_remap",
+                table=USER_REMAP,
                 floor=floor,
                 ceiling=ceiling,
                 budget=budget,
@@ -483,19 +486,11 @@ class _TrajectDbReads:
 
 
 def _trajectdb_reader(analytics: Any) -> Any:
-    """``analytics`` as a TrajectDB reader.
-
-    ``row_resolver`` and ``automation_destinations`` still pass the ClickHouse
-    service. The tables read here do not exist there, so it is replaced; that
-    branch goes when they pass a ``TrajectDbQueryService``.
-    """
-
-    from tracer.services.clickhouse.query_service import AnalyticsQueryService
+    """A ``TrajectDbQueryService`` as the selectors' reader; anything else is
+    one already."""
 
     if isinstance(analytics, TrajectDbQueryService):
         return _TrajectDbReads(analytics)
-    if isinstance(analytics, AnalyticsQueryService):
-        return _TrajectDbReads(TrajectDbQueryService())
     return analytics
 
 
@@ -1057,7 +1052,7 @@ def _read_changed_remap_ids(
 ) -> tuple[str, ...]:
     """Exhaust a small remap change stream without an unscoped capped prefix."""
 
-    if table not in {"trace_session_id_remap", "end_user_id_remap"}:
+    if table not in {SESSION_REMAP, USER_REMAP}:
         raise ValueError("unsupported remap table")
     values: list[str] = []
     after_version: Any | None = None
@@ -1102,7 +1097,7 @@ def _read_changed_remap_ids(
                 version AS arrival_order,
                 toString(old_id) AS old_id,
                 toString(new_id) AS new_id
-            FROM {table} FINAL
+            FROM {table}
             WHERE version >= %(arrival_floor_ns)s AND version < %(arrival_ceiling_ns)s
               {keyset}
             ORDER BY arrival_order, old_id, new_id
@@ -1199,29 +1194,39 @@ def _resolve_session_id_batch(
     *,
     budget: _ReadBudget,
 ) -> tuple[str, ...]:
-    placeholders = ", ".join(
-        f"toUUID(%(session_id_{index})s)" for index in range(len(raw_ids))
-    )
-    params = {f"session_id_{index}": value for index, value in enumerate(raw_ids)}
-    ts_map = survivor_map_subquery("trace_session_id_remap")
-    resolved = resolved_id_expr("raw_session_id", "ts_remap")
-    rows = _read_candidate_rows(
+    """The id each session is known by: the smallest old id of the group it was
+    merged into, or its own. The rule of ``merged_ids.survivor_map_sql``, for
+    the groups of these sessions only."""
+
+    asked = tuple(dict.fromkeys(stored_id(value) for value in raw_ids))
+    if not asked:
+        return ()
+    pairs = _execute(
         analytics,
         f"""
-        WITH ts_survivor_map AS ({ts_map})
-        SELECT DISTINCT toString({resolved}) AS session_id
-        FROM (
-            SELECT arrayJoin([{placeholders}]) AS raw_session_id
-        ) AS raw_sessions
-        LEFT JOIN ts_survivor_map AS ts_remap
-            ON raw_session_id = ts_remap.any_id
+        SELECT old_id, new_id FROM {SESSION_REMAP}
+        WHERE new_id IN (
+            SELECT new_id FROM {SESSION_REMAP}
+            WHERE old_id IN %(session_ids)s OR new_id IN %(session_ids)s
+        )
         """,
-        {**params, "candidate_limit": _MAX_PUBLIC_CANDIDATES + 1},
+        {"session_ids": asked},
         budget,
-        keys=("session_id",),
     )
-    _raise_if_overflow(rows, budget=budget)
-    return _bounded_unique((str(row["session_id"]) for row in rows), budget=budget)
+    first_old: dict[str, str] = {}
+    for row in pairs:
+        old, new = str(row["old_id"]), str(row["new_id"])
+        first_old[new] = min(first_old.get(new, old), old)
+    survivors: dict[str, str] = {}
+    for row in pairs:
+        old, new = str(row["old_id"]), str(row["new_id"])
+        for member in (old, new):
+            survivors[member] = min(
+                survivors.get(member, first_old[new]), first_old[new]
+            )
+    return _bounded_unique(
+        (survivors.get(value, value) for value in asked), budget=budget
+    )
 
 
 def _read_root_ids_for_traces(

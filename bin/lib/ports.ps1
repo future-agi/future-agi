@@ -3,7 +3,7 @@
 
 # All host-bound ports of the chosen stack, as the compose files publish them
 # (futureagi/tests/test_oss_install_hardening.py compares them). The
-# standalone install publishes no Postgres, ClickHouse, Redis or Temporal port.
+# standalone install publishes no Postgres, Redis or Temporal port.
 function Get-StackPorts {
   param([bool]$Distributed, [string[]]$Profiles)
   if ($Distributed) {
@@ -14,8 +14,7 @@ function Get-StackPorts {
       'SERVING_PORT'         = 8080
       'CODE_EXECUTOR_PORT'   = 8060
       'PG_PORT'              = 5432
-      'CH_HTTP_PORT'         = 8123
-      'CH_PORT'              = 9000
+      'TRAJECTDB_PORT'       = 14318
       'REDIS_PORT'           = 6379
       'MINIO_API_PORT'       = 9005
       'MINIO_CONSOLE_PORT'   = 9006
@@ -23,10 +22,8 @@ function Get-StackPorts {
       'FI_COLLECTOR_OTLP_PORT'      = 4317
       'FI_COLLECTOR_OTLP_HTTP_PORT' = 4318
       'FI_COLLECTOR_ADMIN_PORT'     = 9464
-      'PEERDB_PORT'          = 9900
     }
     # UIs that only run under a COMPOSE_PROFILES entry.
-    if ($Profiles -contains 'all' -or $Profiles -contains 'full' -or $Profiles -contains 'peerdb') { $ports['PEERDB_UI_PORT'] = 3001 }
     if ($Profiles -contains 'all' -or $Profiles -contains 'full' -or $Profiles -contains 'observability') { $ports['TEMPORAL_UI_PORT'] = 8085 }
   } else {
     $ports = [ordered]@{
@@ -36,6 +33,7 @@ function Get-StackPorts {
       'FI_COLLECTOR_OTLP_HTTP_PORT' = 4318
       'AGENTCC_GATEWAY_PORT'        = 8090
       'MINIO_API_PORT'              = 9005
+      'TRAJECTDB_PORT'              = 14318
     }
   }
   return $ports

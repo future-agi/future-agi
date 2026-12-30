@@ -6,7 +6,7 @@ import { test, expect } from '../../lib/fixtures';
 import { sendTrace, type OtlpAttributes } from '../../lib/otlp';
 import { E2E } from '../../lib/env';
 import { followCursor } from '../../lib/cursor-walk';
-import { POLL, type StateProbe } from '../../lib/state-probe';
+import { POLL, spanAttributes, type StateProbe } from '../../lib/state-probe';
 import type { TestActor } from '../../lib/provisioning';
 
 // Public routes: tracer/urls.py; ProjectSerializer; TraceVoiceCallListQuerySerializer;
@@ -252,20 +252,17 @@ export const voiceFlow = async (part: VoicePart, { page, actor, probe }: { page:
       'SELECT id,name,organization_id,workspace_id,source FROM tracer_project WHERE id=ANY($1::uuid[]) AND deleted=false ORDER BY id', [projects.map(p => p.id)]);
     await test.step('authoritative scoped source facts', async () => {
       await expect.poll(async () => {
-        const [spans, traces] = await Promise.all([
-          // project_id leads the spans sorting key, so under FINAL it can filter
-          // as PREWHERE, but ClickHouse only moves it there with
-          // optimize_move_to_prewhere_if_final=1. Without it every poll decodes
-          // other projects' map columns from each part (7-9 s on a populated store).
-          probe.ch<Source>('SELECT org_id,project_id,trace_id,id,parent_span_id,observation_type,'
+        const [stored, traces] = await Promise.all([
+          probe.tdb<Omit<Source, 'attrs_string' | 'attrs_number'> & { attributes: Record<string, unknown> }>(
+            'SELECT org_id,project_id,trace_id,id,ifNull(parent_span_id,\'\') AS parent_span_id,observation_type,'
             + 'toString(toUnixTimestamp64Micro(start_time)) AS start_us,toString(toUnixTimestamp64Micro(end_time)) AS end_us,'
-            + 'is_deleted,attrs_string,attrs_number,toString(attributes_extra) AS extra FROM spans FINAL'
-            + ' WHERE project_id IN ({primary:UUID},{sibling:UUID}) ORDER BY id'
-            + ' SETTINGS readonly=1,optimize_move_to_prewhere_if_final=1', { primary: primary.id, sibling: sibling.id }),
-          probe.ch<{ id: string; project_id: string; is_deleted: number }>(
-            'SELECT id,project_id,is_deleted FROM traces FINAL WHERE project_id IN (SELECT arrayJoin(JSONExtract({p:String},\'Array(UUID)\')))'
-            + ' ORDER BY toString(id) SETTINGS readonly=1,max_threads=1', { p: JSON.stringify(projects.map(p => p.id)) }),
+            + 'is_deleted,attributes,attributes_extra AS extra FROM spans FINAL'
+            + ' WHERE project_id IN ({primary:UUID},{sibling:UUID}) ORDER BY id', { primary: primary.id, sibling: sibling.id }),
+          probe.tdb<{ id: string; project_id: string; is_deleted: number }>(
+            'SELECT trace_id AS id,project_id,is_deleted FROM curated_traces FINAL WHERE project_id IN (SELECT arrayJoin(JSONExtract({p:String},\'Array(String)\')))'
+            + ' ORDER BY trace_id', { p: JSON.stringify(projects.map(p => p.id)) }),
         ]);
+        const spans: Source[] = stored.map(({ attributes, ...row }) => ({ ...row, ...spanAttributes(attributes) }));
         evidence.push({ phase: 'source poll', spans, traces });
         return { spans: sorted(spans.map(r => ({ org_id: r.org_id, project_id: r.project_id, trace_id: r.trace_id,
           id: r.id, parent_span_id: r.parent_span_id, observation_type: r.observation_type,
@@ -399,7 +396,7 @@ export const voiceFlow = async (part: VoicePart, { page, actor, probe }: { page:
       // Every stage waits for the custom values it reads; the API contracts below are asserted once, in discovery.
       if (part !== 'discovery') return;
       // Bound all independent read-only filter_values/catalog/call-list queries
-      // to 4 so concurrent Playwright workers never saturate ClickHouse's 10-slot semaphore.
+      // to 4 so concurrent Playwright workers never saturate the storage server's query slots.
       const runPool = async (tasks: (() => Promise<void>)[], limit: number) => {
         let next = 0, failed = false;
         const settled = await Promise.allSettled(Array.from({ length: Math.min(limit, tasks.length) }, async () => {

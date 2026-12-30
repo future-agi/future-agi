@@ -30,7 +30,6 @@ def agent_transport():
         patch.object(LLM, "_requires_managed_transport", return_value=False),
         patch.object(LLM, "_try_gateway_completion", return_value=None),
         patch.object(LLM, "_handle_final_fallback") as fallback,
-        patch("agentic_eval.core.llm.llm.log_to_clickhouse"),
         patch("agentic_eval.core.llm.llm.RETRY_DELAY", 0),
         patch("agentic_eval.core.llm.llm.litellm.completion") as transport,
     ):
@@ -114,7 +113,6 @@ def test_empty_fallback_reply_does_not_rerun_the_judge():
         patch.object(LLM, "_init_client"),
         patch.object(LLM, "_requires_managed_transport", return_value=False),
         patch.object(LLM, "_try_gateway_completion", return_value=None),
-        patch("agentic_eval.core.llm.llm.log_to_clickhouse"),
         patch("agentic_eval.core.llm.llm.RETRY_DELAY", 0),
         patch(
             "agentic_eval.core.llm.llm.litellm.completion", side_effect=transport
@@ -178,7 +176,6 @@ def test_empty_fallback_reply_in_parse_retry_is_not_repaired():
         patch.object(LLM, "_init_client"),
         patch.object(LLM, "_requires_managed_transport", return_value=False),
         patch.object(LLM, "_try_gateway_completion", return_value=None),
-        patch("agentic_eval.core.llm.llm.log_to_clickhouse"),
         patch("agentic_eval.core.llm.llm.RETRY_DELAY", 0),
         patch(
             "agentic_eval.core.llm.llm.litellm.completion", side_effect=transport

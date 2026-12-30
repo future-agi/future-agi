@@ -37,32 +37,8 @@ import model_hub.tasks  # noqa: F401, E402
 from tracer.models.observation_span import ObservationSpan  # noqa: E402
 from tracer.models.trace import Trace  # noqa: E402
 from tracer.models.trace_session import TraceSession  # noqa: E402
-from tracer.tests._ch_seed import seed_ch_spans, truncate_ch_spans  # noqa: E402
+from tracer.tests._tdb_seed import seed_spans
 from tracer.utils.eval import _MISSING, _resolve_session_path  # noqa: E402
-
-
-@pytest.fixture(autouse=True)
-def _ch_spans_isolation():
-    """Per-test CH isolation: refuse the ch_rehearsal baseline (seeding here must
-    never touch it), skip if CH is unreachable, and TRUNCATE the shared ``spans``
-    table before AND after so each ordering case sees only its own seeded rows."""
-    from tracer.services.clickhouse.v2 import get_v2_config
-
-    cfg = get_v2_config()
-    if cfg.get("database") == "ch_rehearsal":
-        pytest.skip(
-            "refusing to seed CH spans against the ch_rehearsal baseline "
-            "(set CH25_DATABASE to the writable test db, e.g. test_tfc)"
-        )
-    try:
-        truncate_ch_spans()
-    except Exception:
-        pytest.skip("ClickHouse not reachable for the session-path-resolver test")
-    yield
-    try:
-        truncate_ch_spans()
-    except Exception:
-        pass
 
 
 @pytest.mark.integration
@@ -140,11 +116,11 @@ class TestResolveSessionPathTraceOrdering:
         )
 
         # Seed CH so ``session_trace_ids`` (the migrated ``traces`` branch)
-        # discovers BOTH traces: seed_ch_spans derives each row's
+        # discovers BOTH traces: seed_spans derives each row's
         # ``trace_session_id`` from ``span.trace.session_id`` (= this session),
         # so both root spans carry the session id. The PG rows above stay for
         # hydration + the PG ``_root_start`` ordering subquery.
-        seed_ch_spans(
+        seed_spans(
             ObservationSpan.objects.filter(id__in=["root_alpha", "root_beta"])
         )
 
@@ -261,7 +237,7 @@ class TestResolveSessionPathTraceOrdering:
         )
 
         # Seed CH so BOTH traces are in the session's trace set (each has >=1 span).
-        seed_ch_spans(
+        seed_spans(
             ObservationSpan.objects.filter(id__in=["child_early", "root_late"])
         )
 

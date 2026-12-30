@@ -19,7 +19,7 @@ from typing import Any
 from django.db.models import Max, Q
 
 from tracer.models.monitor import UserAlertMonitor, UserAlertMonitorLog
-from tracer.services.clickhouse.list_cursor import (
+from tracer.services.read_deadlines.list_cursor import (
     decode_list_cursor,
     encode_list_cursor,
 )

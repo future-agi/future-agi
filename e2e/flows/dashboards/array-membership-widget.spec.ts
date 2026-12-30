@@ -4,7 +4,7 @@ import { request, type Response } from '@playwright/test';
 import { test, expect } from '../../lib/scope-actors';
 import { sendTrace, type OtlpAttributes } from '../../lib/otlp';
 import { E2E } from '../../lib/env';
-import { POLL } from '../../lib/state-probe';
+import { POLL, typedAttribute } from '../../lib/state-probe';
 import { flowAnnotation } from '../../lib/flow-meta';
 import { readJsonWithin } from '../../lib/response-body';
 
@@ -134,23 +134,25 @@ test('DASH-E2E-006: a saved widget retains native array membership through popup
   const projectIds = projectNames.map(name => projects.find(project => project.name === name)!.id);
   expect(new Set(projectIds).size).toBe(3);
   const projectParams = { primary: projectIds[0], sibling: projectIds[1], foreign: projectIds[2] };
-  // adapter.go / 002_spans_v2.sql / harness/otlp-shapes: arrays/objects live in JSON
-  // overflow, scalar strings in attrs_string. Presence, not a Map default, owns type.
-  const sourceSql = `SELECT id, trace_id, project_id, org_id, parent_span_id, observation_type, name, model, status, cost,
-    attrs_string[{arrayKey:String}] AS member_string, mapContains(attrs_string, {arrayKey:String}) AS has_member_string,
-    attrs_number[{arrayKey:String}] AS member_number, mapContains(attrs_number, {arrayKey:String}) AS has_member_number,
-    attrs_bool[{arrayKey:String}] AS member_bool, mapContains(attrs_bool, {arrayKey:String}) AS has_member_bool,
-    attrs_string[{objectKey:String}] AS object_string, mapContains(attrs_string, {objectKey:String}) AS has_object_string,
-    attrs_number[{objectKey:String}] AS object_number, mapContains(attrs_number, {objectKey:String}) AS has_object_number,
-    attrs_bool[{objectKey:String}] AS object_bool, mapContains(attrs_bool, {objectKey:String}) AS has_object_bool,
-    attrs_string[{cohortKey:String}] AS cohort, mapContains(attrs_string, {cohortKey:String}) AS has_cohort,
-    mapContains(attrs_number, {cohortKey:String}) AS cohort_has_number, mapContains(attrs_bool, {cohortKey:String}) AS cohort_has_bool,
-    attrs_string[{foreignKey:String}] AS foreign_value, mapContains(attrs_string, {foreignKey:String}) AS has_foreign,
-    mapContains(attrs_number, {foreignKey:String}) AS foreign_has_number, mapContains(attrs_bool, {foreignKey:String}) AS foreign_has_bool,
-    toString(attributes_extra) AS extra, toUnixTimestamp64Micro(start_time) AS start_us,
+  // adapter.go / harness/otlp-shapes: arrays/objects live in attributes_extra,
+  // scalars among the span's attributes. Presence, not a default, owns type.
+  const sourceSql = `SELECT id, trace_id, project_id, org_id, ifNull(parent_span_id, '') AS parent_span_id, observation_type, name, model, status, cost,
+    attributes, attributes_extra AS extra, toUnixTimestamp64Micro(start_time) AS start_us,
     toUnixTimestamp64Micro(end_time) AS end_us, toString(_version) AS version, is_deleted
     FROM spans FINAL WHERE project_id IN ({primary:UUID}, {sibling:UUID}, {foreign:UUID}) ORDER BY id`;
-  const sourceParams = { ...projectParams, arrayKey, objectKey, cohortKey, foreignKey };
+  const readSources = async (): Promise<Span[]> => (await probe.tdb<Span & { attributes: Record<string, unknown> }>(
+    sourceSql, projectParams)).map(({ attributes, ...row }) => {
+    const member = typedAttribute(attributes, arrayKey), object = typedAttribute(attributes, objectKey);
+    const cohort = typedAttribute(attributes, cohortKey), foreign = typedAttribute(attributes, foreignKey);
+    return { ...row,
+      member_string: member.string, has_member_string: member.has_string, member_number: member.number,
+      has_member_number: member.has_number, member_bool: member.bool, has_member_bool: member.has_bool,
+      object_string: object.string, has_object_string: object.has_string, object_number: object.number,
+      has_object_number: object.has_number, object_bool: object.bool, has_object_bool: object.has_bool,
+      cohort: cohort.string, has_cohort: cohort.has_string, cohort_has_number: cohort.has_number, cohort_has_bool: cohort.has_bool,
+      foreign_value: foreign.string, has_foreign: foreign.has_string,
+      foreign_has_number: foreign.has_number, foreign_has_bool: foreign.has_bool } as Span;
+  });
   const expectedSources = seeds.flatMap(seed => seed.spanIds.map((id, index) => ({
     id, trace_id: seed.traceId, project_id: projectIds[seed.project],
     org_id: seed.project === 2 ? scopeActors.ownerB.organizationId : actor.organizationId,
@@ -169,7 +171,7 @@ test('DASH-E2E-006: a saved widget retains native array membership through popup
   let initialSources: Span[] = [];
   try {
     await expect.poll(async () => {
-      initialSources = await probe.ch<Span>(sourceSql, sourceParams);
+      initialSources = await readSources();
       return initialSources.map(({ extra, version, ...row }) => {
         const parsed = JSON.parse(extra);
         return { ...row, extra_members: Object.hasOwn(parsed, arrayKey) ? parsed[arrayKey] : null,
@@ -182,9 +184,9 @@ test('DASH-E2E-006: a saved widget retains native array membership through popup
   // Check2 is deliberately outside the literal poll oracle and never feeds the input.
   expect(JSON.parse(initialSources.find(row => row.id === seeds[0].spanIds[1])!.extra)[arrayKey][2])
     .toBe(EXPECTED_A_CHILD_NUMERIC_MEMBER);
-  const traceSql = 'SELECT id, project_id FROM traces FINAL WHERE project_id IN ({primary:UUID}, {sibling:UUID}, {foreign:UUID}) ORDER BY toString(id)';
+  const traceSql = 'SELECT trace_id AS id, project_id FROM curated_traces FINAL WHERE project_id IN ({primary:UUID}, {sibling:UUID}, {foreign:UUID}) ORDER BY trace_id';
   const expectedTraces = seeds.map(seed => ({ id: seed.traceId, project_id: projectIds[seed.project] })).sort((left, right) => left.id.localeCompare(right.id));
-  await expect.poll(() => probe.ch(traceSql, projectParams), POLL.SPAN_VISIBLE).toEqual(expectedTraces);
+  await expect.poll(() => probe.tdb(traceSql, projectParams), POLL.SPAN_VISIBLE).toEqual(expectedTraces);
   await testInfo.attach('trace-identities', { contentType: 'application/json', body: JSON.stringify(expectedTraces) });
 
   // source_adapters.py: count metadata does not make an array/map a native metric.
@@ -665,7 +667,7 @@ test('DASH-E2E-006: a saved widget retains native array membership through popup
           await row.click(); await popup.getByRole('button', { name: 'Add', exact: true }).click();
         });
         await assertEditorControls(); await saveWidget('restored-token', configFor([h], true));
-        const finalSources = await probe.ch<Span>(sourceSql, sourceParams), finalTraces = await probe.ch(traceSql, projectParams);
+        const finalSources = await readSources(), finalTraces = await probe.tdb(traceSql, projectParams);
         await testInfo.attach('unchanged-source-and-versions', { contentType: 'application/json', body: JSON.stringify({ initialSources, finalSources, expectedTraces, finalTraces }) });
         expect(finalSources).toEqual(initialSources); expect(finalTraces).toEqual(expectedTraces);
       }, { timeout: UI_READY });

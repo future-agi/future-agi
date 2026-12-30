@@ -6,7 +6,6 @@ Django setup, migration execution, image descriptors or release-supplied SQL.
 """
 import ast
 import asyncio
-import base64
 import hashlib
 import json
 import os
@@ -18,11 +17,13 @@ import sysconfig
 import urllib.parse
 import urllib.request
 
-PERSISTENCE = {"postgres_app": True, "clickhouse": True, "temporal": True,
+PERSISTENCE = {"postgres_app": True, "trajectdb": True, "pg_mirror": True, "temporal": True,
                "object_store": True, "redis": False, "shared_files": True}
 LIMIT = 4 * 1024 * 1024
 MAX_MIGRATIONS = 10000
 MAX_TABLES = 256
+TRAJECTDB = "http://trajectdb:4318"
+PG_MIRROR_STATUS = "http://trajectdb-pg-mirror:8082/status"
 TABLE = re.compile(r"[a-z_][a-z0-9_]{0,127}\.[a-z_][a-z0-9_]{0,127}\Z")
 
 
@@ -278,16 +279,29 @@ def http(url, *, headers=None, limit=LIMIT, data=None):
         return raw
 
 
-def clickhouse(query, parameters=None):
-    token = base64.b64encode((os.environ["CH_USERNAME"] + ":" + os.environ["CH_PASSWORD"]).encode()).decode()
-    params = {"query": query, "readonly": "1", "max_execution_time": "5", "max_result_rows": "1000",
-              "result_overflow_mode": "throw", "max_result_bytes": str(LIMIT)}
-    params.update(parameters or {})
-    # GET implicitly installs ClickHouse readonly=2, which then REFUSES changing
-    # readonly to 1. POST the fixed catalog SELECT with explicit readonly=1;
-    # this is stricter than GET's default and cannot execute release SQL.
-    return json.loads(http("http://clickhouse:8123/?" + urllib.parse.urlencode(params),
-                           headers={"Authorization": "Basic " + token}, data=b""))["data"]
+def trajectdb(query, parameters=None):
+    # The app's key, or the admin key where the operator set one. The read-only header makes the
+    # server refuse every write and DDL statement, whatever role the key has. Its answer counts
+    # only in the exact shape expected here: it returns 200 for much that is not a result.
+    key = os.environ.get("TRAJECTDB_ADMIN_API_KEY") or os.environ["TRAJECTDB_API_KEY"]
+    result = json.loads(http(TRAJECTDB + "/?" + urllib.parse.urlencode(parameters or {}),
+        headers={"Authorization": "Bearer " + key, "Content-Type": "text/plain; charset=utf-8",
+                 "X-TrajectDB-Read-Only": "1"}, data=(query + " FORMAT JSONCompact").encode()))
+    require(type(result) is dict and type(result.get("data")) is list and result.get("rows") == len(result["data"]))
+    return result["data"]
+
+
+def pg_mirror_readiness():
+    """The mirror reads the slot this install names and has copied every table.
+
+    It does NOT prove that the checkpoint belongs to this PostgreSQL: a mirror restored with a newer
+    checkpoint also answers ready. Only restoring all volumes of one snapshot does.
+    """
+    status = json.loads(http(PG_MIRROR_STATUS, limit=65536))
+    require(type(status) is dict and status.get("ready") is True and status.get("snapshot_complete") is True
+            and status.get("lag_alert_active") is False
+            and status.get("slot") == os.environ["TRAJECTDB_PG_SLOT"]
+            and status.get("publication") == os.environ["TRAJECTDB_PG_PUBLICATION"])
 
 
 def redis_readiness():
@@ -323,9 +337,10 @@ def health_and_directories():
 def fixed_environment():
     require(os.environ.get("NO_STARTUP_DB_MUTATIONS") == "true"
             and os.environ.get("SERVICE_TYPE") == "readonly-observer")
-    fixed = {"PG_HOST": "postgres", "PG_PORT": "5432", "CH_HOST": "clickhouse", "CH_HTTP_PORT": "8123",
+    fixed = {"PG_HOST": "postgres", "PG_PORT": "5432", "TRAJECTDB_URL": TRAJECTDB,
+             "TRAJECTDB_PG_MIRROR_STATUS_URL": PG_MIRROR_STATUS,
              "REDIS_HOST": "127.0.0.1", "REDIS_PORT": "6379", "TEMPORAL_HOST": "127.0.0.1:7233",
-             "STORAGE_BACKEND": "minio", "S3_ENDPOINT_URL": "http://127.0.0.1:9005", "FI_CDC_MODE": "outbox"}
+             "STORAGE_BACKEND": "minio", "S3_ENDPOINT_URL": "http://127.0.0.1:9005"}
     require(all(os.environ.get(key) == value for key, value in fixed.items()))
     require(not os.environ.get("EE_LICENSE_KEY") and not os.environ.get("CLOUD_DEPLOYMENT")
             and not os.environ.get("COMPOSE_PROFILES"))
@@ -337,7 +352,8 @@ def observe(mapping):
     fixed_environment()
     inventory = migration_inventory(mapping)
     applied_sha = postgres_migrations(migration_names(inventory))
-    require(clickhouse("SELECT 1 FORMAT JSONCompact") == [[1]])
+    require(trajectdb("SELECT 1") == [["1"]])
+    pg_mirror_readiness()
     asyncio.run(temporal_readiness())
     redis_readiness()
     health_and_directories()
@@ -434,32 +450,38 @@ def postgres_table_sizes(tables):
     return rows
 
 
-def clickhouse_table_sizes(tables):
+def trajectdb_table_sizes(tables):
+    """Rows and stored bytes of the active parts, summed here.
+
+    Only `spans` and the MergeTree family list their parts. A rollup, a view or an unknown name also
+    answers 200 with no rows, which would read as an empty table, so the engine is checked first. An
+    existing table without parts is empty. Rows not flushed yet count, with 0 bytes.
+    """
     rows = []
     for table in table_names(tables):
         database, name = table.split(".")
         params = {"param_database": database, "param_table": name}
-        exists = clickhouse("SELECT toUInt8(count() = 1) FROM system.tables WHERE database={database:String} AND name={table:String} AND endsWith(engine,'MergeTree') FORMAT JSONCompact", params)
-        require(exists == [[1]], "restore_capacity_unknown")
-        result = clickhouse("SELECT sum(rows),sum(bytes_on_disk) FROM system.parts WHERE active AND database={database:String} AND table={table:String} FORMAT JSONCompact", params)
-        require(type(result) is list and len(result) == 1 and len(result[0]) == 2, "restore_capacity_unknown")
-        # ClickHouse JSON quotes UInt64 by default. Accept ONLY decimal digits.
-        count, size = result[0]
-        require(all((type(v) is int and v >= 0) or (type(v) is str and re.fullmatch(r"[0-9]{1,16}", v))
-                    for v in (count, size)), "restore_capacity_unknown")
-        rows.append({"engine": "clickhouse", "table": table, "rows": int(count), "bytes": int(size)})
+        engine = trajectdb("SELECT engine FROM system.tables WHERE database={database:String} AND name={table:String}", params)
+        require(len(engine) == 1 and type(engine[0]) is list and len(engine[0]) == 1 and type(engine[0][0]) is str
+                and (engine[0][0] == "NativeColumnar" or engine[0][0].endswith("MergeTree")), "restore_capacity_unknown")
+        parts = trajectdb("SELECT rows,bytes_on_disk FROM system.parts WHERE active AND database={database:String} AND table={table:String}", params)
+        # 64-bit integers arrive quoted. Accept ONLY decimal digits.
+        require(all(type(part) is list and len(part) == 2 and all(
+                    type(v) is str and re.fullmatch(r"[0-9]{1,16}", v) for v in part) for part in parts), "restore_capacity_unknown")
+        rows.append({"engine": "trajectdb", "table": table, "rows": sum(int(part[0]) for part in parts),
+                     "bytes": sum(int(part[1]) for part in parts)})
     return rows
 
 
-def measure_tables(postgres_tables, clickhouse_tables):
+def measure_tables(postgres_tables, trajectdb_tables):
     fixed_environment()
-    return {"schema_version": 1, "table_sizes": postgres_table_sizes(postgres_tables) + clickhouse_table_sizes(clickhouse_tables)}
+    return {"schema_version": 1, "table_sizes": postgres_table_sizes(postgres_tables) + trajectdb_table_sizes(trajectdb_tables)}
 
 
-def main(mapping, *, postgres_tables=None, clickhouse_tables=None):
+def main(mapping, *, postgres_tables=None, trajectdb_tables=None):
     signal.alarm(45)
     try:
-        result = observe(mapping) if postgres_tables is None else measure_tables(postgres_tables, clickhouse_tables)
+        result = observe(mapping) if postgres_tables is None else measure_tables(postgres_tables, trajectdb_tables)
         print(json.dumps(result, sort_keys=True, separators=(",", ":"), allow_nan=False))
     except ProbeError as exc:
         code = str(exc)

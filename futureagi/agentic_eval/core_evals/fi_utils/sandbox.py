@@ -2069,7 +2069,7 @@ def _call_executor_service(
     actual_language = language
     try:
         # default=str so non-JSON-native types coming through trace/span column
-        # mapping (Decimal from clickhouse-driver, datetime, UUID) serialize
+        # mapping (Decimal, datetime, UUID) serialize
         # cleanly. The eval body still gets a string for those keys, which
         # matches what `str(kwargs.get(...))` already expects in every system eval.
         request_body = {

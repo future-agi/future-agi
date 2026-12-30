@@ -2,6 +2,8 @@
 {{- $v := .Values.trajectdb -}}
 {{- $ctx := dict "root" . "component" "trajectdb" -}}
 {{- $name := include "futureagi.component" $ctx -}}
+{{- /* bundled.auth brings a file of keys of its own. */ -}}
+{{- $serverKeys := and (not $v.bundled.auth.enabled) (or $v.existingSecret $v.apiKey) -}}
 apiVersion: v1
 kind: Service
 metadata:
@@ -43,7 +45,7 @@ spec:
       labels:
         {{- include "futureagi.datastorePodLabels" $ctx | nindent 8 }}
       annotations:
-        checksum/secrets: {{ toJson (pick $v "apiKey" "existingSecret" "existingSecretApiKeyKey" "tls" "auth") | sha256sum }}
+        checksum/secrets: {{ toJson (list (pick $v "apiKey" "readerApiKey" "adminApiKey" "oidcHs256Secret" "existingSecret" "existingSecretApiKeyKey" "existingSecretReaderApiKeyKey" "existingSecretAdminApiKeyKey" "existingSecretOidcHs256SecretKey") (pick $v.bundled "tls" "auth")) | sha256sum }}
     spec:
       automountServiceAccountToken: false
       enableServiceLinks: false
@@ -56,7 +58,50 @@ spec:
         - name: trajectdb
           image: {{ include "futureagi.image" (dict "root" . "image" $v.bundled.image) }}
           imagePullPolicy: {{ include "futureagi.imagePullPolicy" (dict "root" . "image" $v.bundled.image) }}
+          {{- if or $serverKeys $v.bundled.auth.enabled }}
+          {{- if $serverKeys }}
+          # The keys the other pods send, each with its role. As in
+          # deploy/docker-compose.production.yml, the application key is the
+          # admin when there is no key for that, and one key has one role: the
+          # server does not start with a key it has twice. A shell joins them,
+          # because the reader and admin keys may be missing from the Secret and
+          # Kubernetes would leave $(NAME) of a missing one as the key itself.
+          {{- end }}
+          # SQL Workbench reads with tokens the backend signs, each limited to
+          # one project; the names are futureagi/tfc/utils/trajectdb_auth.py's.
+          # The Secret may lack that key, and the server does not start with an
+          # issuer and no secret.
+          command:
+            - sh
+            - -c
+            - |
+              set -eu
+              {{- if $serverKeys }}
+              : "${TRAJECTDB_API_KEY:?the Secret holds no application API key}"
+              admin="${TRAJECTDB_ADMIN_API_KEY:-$TRAJECTDB_API_KEY}"
+              reader="${TRAJECTDB_READER_API_KEY:-}"
+              keys="admin:$admin"
+              if [ "$TRAJECTDB_API_KEY" != "$admin" ]; then
+                keys="$keys,app:$TRAJECTDB_API_KEY"
+              fi
+              if [ -n "$reader" ] && [ "$reader" != "$admin" ] && [ "$reader" != "$TRAJECTDB_API_KEY" ]; then
+                keys="$keys,reader:$reader"
+              fi
+              export TRAJECTDB_API_KEYS="$keys"
+              {{- end }}
+              if [ -n "${TRAJECTDB_OIDC_HS256_SECRET:-}" ]; then
+                export TRAJECTDB_OIDC_ISSUER=futureagi
+                export TRAJECTDB_OIDC_AUDIENCE=trajectdb-sqlbench
+                export TRAJECTDB_OIDC_TENANT_CLAIM=project_id
+                export TRAJECTDB_OIDC_TENANT_COLUMN=project_id
+              else
+                unset TRAJECTDB_OIDC_HS256_SECRET
+              fi
+              exec trajectdb serve "$@"
+            - trajectdb
+          {{- else }}
           command: ["trajectdb", "serve"]
+          {{- end }}
           args:
             - --data
             - /data
@@ -81,6 +126,24 @@ spec:
             {{- if $v.bundled.auth.enabled }}
             - --api-keys-file
             - /run/trajectdb/auth/api-keys
+            {{- end }}
+          env:
+            # Without API keys the server answers 403 to any Host header but a
+            # loopback one or one listed here, and with a list to every other.
+            # The names of the Service, with any port.
+            - name: TRAJECTDB_ALLOWED_HOSTS
+              value: {{ printf "%[1]s,%[1]s.%[2]s.svc,%[1]s.%[2]s.svc.cluster.local,localhost,127.0.0.1,[::1]" $name .Release.Namespace | quote }}
+            {{- if $serverKeys }}
+            {{- include "futureagi.trajectdb.apiKeyEnv" (dict "root" . "name" "TRAJECTDB_API_KEY") | nindent 12 }}
+            {{- with include "futureagi.trajectdb.readerApiKeyEnv" (dict "root" . "name" "TRAJECTDB_READER_API_KEY") }}
+            {{- . | nindent 12 }}
+            {{- end }}
+            {{- with include "futureagi.trajectdb.adminApiKeyEnv" (dict "root" . "name" "TRAJECTDB_ADMIN_API_KEY") }}
+            {{- . | nindent 12 }}
+            {{- end }}
+            {{- end }}
+            {{- if or $serverKeys $v.bundled.auth.enabled }}
+            {{- include "futureagi.trajectdb.oidcSecretEnv" (dict "root" . "name" "TRAJECTDB_OIDC_HS256_SECRET") | nindent 12 }}
             {{- end }}
           ports:
             - name: http

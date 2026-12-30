@@ -50,12 +50,12 @@ test('append-only journal survives an interrupted action; mutation and mixed run
   } finally { await rm(root, { recursive: true }); }
 });
 
-test('the ledger accepts every registered job and a ClickHouse stage receipt, and refuses unknown jobs', async () => {
+test('the ledger accepts every registered job and a TrajectDB stage receipt, and refuses unknown jobs', async () => {
   const ledger = new ActionLedger({ runId: 'host-loads', job: 'J7', mode: 'selftest' });
   const step = { ...action, step: 'verify-host-loads', phase: 'recurring' };
   await ledger.measure(step, () => {});
-  ledger.stage({ step: 'verify-host-loads', phase: 'recurring', source: 'clickhouse', artifactHash: 'a'.repeat(64), actionSequences: [1] });
-  assert.equal(ledger.events().at(-1).source, 'clickhouse');
+  ledger.stage({ step: 'verify-host-loads', phase: 'recurring', source: 'trajectdb', artifactHash: 'a'.repeat(64), actionSequences: [1] });
+  assert.equal(ledger.events().at(-1).source, 'trajectdb');
   assert.equal(verifyLedger(ledger.events()).complete, true);
   assert.throws(() => ledger.stage({ step: 'confirm-next-loads', phase: 'recurring', source: 'product_toast', artifactHash: 'a'.repeat(64) }),
     /Independent stage evidence required/);

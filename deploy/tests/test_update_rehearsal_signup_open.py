@@ -157,14 +157,18 @@ class RehearsalSignupOpenTests(unittest.TestCase):
                         harness.prepare("sha256:" + "a" * 64, version="v1.53.0")
 
     def boot_model(self, environment):
-        from deploy.tests.test_update_rehearsal_image_identity import IMAGE
+        from deploy.tests.test_update_rehearsal_image_identity import (
+            IMAGE,
+            STORES,
+            TRAJECTDB_IMAGE,
+        )
         from scripts import rehearse_update_compatibility as p
 
         return {
             "services": {
                 "app": {"image": IMAGE, "environment": environment},
                 "postgres": {"image": "postgres:16"},
-                "clickhouse": {"image": "clickhouse/clickhouse-server:25.3-alpine"},
+                **{name: {"image": TRAJECTDB_IMAGE} for name in STORES},
             },
             "volumes": {role: {} for role in p.VOLUME_ROLES},
         }

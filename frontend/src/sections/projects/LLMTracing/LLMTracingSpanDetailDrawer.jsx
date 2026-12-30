@@ -9,8 +9,8 @@ import { useAnnotationGridRefresh } from "./useAnnotationGridRefresh";
 const LLMTracingSpanDetailDrawer = ({ refreshGrid }) => {
   const { observeId } = useParams();
   // The drawer reports a saved annotation through refreshParentGrid. Refresh
-  // now (SpanGrid's default purge), then re-read without purging so the rows
-  // stay on screen while the score's CDC copy lands.
+  // now (SpanGrid's default purge), then re-read once without purging, so the
+  // rows stay on screen while the score reaches TrajectDB.
   const refreshGridNow = useCallback(() => refreshGrid?.(), [refreshGrid]);
   const refreshGridKeepingRows = useCallback(
     () => refreshGrid?.(false),

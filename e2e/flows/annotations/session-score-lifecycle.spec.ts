@@ -16,11 +16,11 @@ const LIST = '/tracer/trace-session/list_sessions/';
 // ObserveToolbar: definitions use traces; annotation values use sessions.
 const METRICS = '/tracer/dashboard/metrics/';
 const VALUES = '/tracer/dashboard/filter_values/';
-const UI_READY = 60_000; // README Writing a flow: browser readiness, not CDC.
-// Same 180s CDC budget as POLL.CDC_VISIBLE, polled sooner: the mirror lands in ~7-12s here.
-const CDC = { timeout: POLL.CDC_VISIBLE.timeout, intervals: [1000, 2000] };
+const UI_READY = 60_000; // README Writing a flow: browser readiness, not storage.
+// Same budget as POLL.MIRROR_VISIBLE, polled every 1-2s.
+const MIRROR = { timeout: POLL.MIRROR_VISIBLE.timeout, intervals: [1000, 2000] };
 // Bound read-only API sweeps at 4 and write/DELETE mutations at 2 so concurrent
-// Playwright workers never saturate ClickHouse's 10-slot semaphore or Granian.
+// Playwright workers never saturate the storage server's query slots or Granian.
 const READ_CONCURRENCY = 4;
 const WRITE_CONCURRENCY = 2;
 
@@ -67,7 +67,7 @@ type Filter = { column_id: string; property_id?: string; filter_config: {
 type ListPage = { result: { table: { session_id: string; project_id: string; total_traces_count: number }[];
   metadata: { has_more: boolean; next_cursor: string | null; query_complete: boolean;
     query_status: string; query_error_code: string | null; total_rows_is_lower_bound: boolean } } };
-// trace_session._empty_session_list_response: a workspace with no projects skips CH entirely.
+// trace_session._empty_session_list_response: a workspace with no projects skips TrajectDB entirely.
 type EmptyWorkspacePage = { result: { table: never[]; metadata: { total_rows: number } } };
 type MetricsPage = { result: { metrics: { property_id: string; output_type: string }[] } };
 type ValuePage = { result: { values: { value: string; label: string }[]; has_more: boolean; next_cursor: string | null } };
@@ -116,7 +116,7 @@ test('ANNOT-E2E-004: corrected session annotations match only current authorized
     backendChecks: [
       'exact cohort grouping, scoped projectless labels/default queue and unchanged source telemetry',
       'six UI-created Scores have exact session, label, annotator, queue, tenant and typed values; trace/span references are null',
-      'latest ClickHouse Scores equal exact Postgres identities and typed state',
+      'latest TrajectDB Scores equal exact Postgres identities and typed state',
       'definition choices and actual UI/list results agree for every annotation type; after the correction the list API matches only the new value for every type, and the UI-built multi-choice filter equals the replayed one',
       'correction preserves Score IDs; the history holds every value given before, in order, with the previous one at its own time',
       'public soft deletion excludes retained predicates without changing source spans',
@@ -124,9 +124,9 @@ test('ANNOT-E2E-004: corrected session annotations match only current authorized
     ],
   }),
 }, async ({ browser, request, scopeActors: scopes, scopeProbe: probe }, testInfo) => {
-  // Approved ANNOT002/003 target batch: 780s + 180s public-deletion CDC.
-  // 2*SPAN_VISIBLE(15) + 3*CDC_VISIBLE(180) + 6*UI_READY(60) + 30 headroom = 960s.
-  // Each CDC barrier covers all six labels together, never one budget per type.
+  // Approved ANNOT002/003 target batch: 780s + 180s public-deletion mirror wait.
+  // 2*SPAN_VISIBLE(15) + 3*MIRROR_VISIBLE(60) + 6*UI_READY(60) + 390 headroom = 960s.
+  // Each mirror barrier covers all six labels together, never one budget per type.
   test.setTimeout(960_000);
   const prefix = `e2e-annot4-${testInfo.workerIndex}-${Date.now().toString(36)}`;
   const actor = scopes.ownerA;
@@ -146,7 +146,7 @@ test('ANNOT-E2E-004: corrected session annotations match only current authorized
   await testInfo.attach('seeded-sessions', { body: JSON.stringify(seeds), contentType: 'application/json' });
   // server.go:handleHTTPTraces awaits StampResourceAttrs -> ResolveProjectsForKey ->
   // pgresolver.GetOrCreateProject's PG INSERT/RETURNING before enqueue/HTTP 200.
-  // Only CH delivery is batched; a missing project here is not ingestion lag.
+  // Only TrajectDB delivery is batched; a missing project here is not ingestion lag.
   const projects = await probe.pg<{ id: string; name: string }>(
     'SELECT id, name FROM tracer_project WHERE name = ANY($1) AND organization_id = $2 AND workspace_id = $3',
     [[prefix, siblingName], actor.organizationId, actor.workspaceId]);
@@ -154,8 +154,8 @@ test('ANNOT-E2E-004: corrected session annotations match only current authorized
   const projectId = projects.find(p => p.name === prefix)!.id;
   const siblingId = projects.find(p => p.name === siblingName)!.id;
   const projectParams = { p: projectId, q: siblingId };
-  const readSessions = () => probe.ch<Session>(`SELECT project_id, trace_session_id, external_session_id
-    FROM trace_sessions FINAL WHERE project_id IN ({p:UUID}, {q:UUID}) AND is_deleted = 0
+  const readSessions = () => probe.tdb<Session>(`SELECT project_id, trace_session_id, external_session_id
+    FROM curated_trace_sessions FINAL WHERE project_id IN ({p:UUID}, {q:UUID}) AND is_deleted = 0
     ORDER BY project_id, trace_session_id`, projectParams);
   let sessions: Session[] = [];
   await test.step('check 1: collector sessions and authoritative span grouping', async () => {
@@ -169,7 +169,7 @@ test('ANNOT-E2E-004: corrected session annotations match only current authorized
       return { id, trace_id: seed.traceId, project_id: p,
         trace_session_id: sessions.find(s => s.project_id === p && s.external_session_id === seed.session)!.trace_session_id };
     })).sort((a, b) => a.id.localeCompare(b.id));
-    await expect.poll(() => probe.ch(`SELECT id, trace_id, project_id, trace_session_id
+    await expect.poll(() => probe.tdb(`SELECT id, trace_id, project_id, trace_session_id
       FROM spans FINAL WHERE project_id IN ({p:UUID}, {q:UUID}) ORDER BY id`, projectParams), POLL.SPAN_VISIBLE).toEqual(expected);
     await testInfo.attach('scoped-source-identities', { body: JSON.stringify({ projects, sessions, expected,
       organizationId: actor.organizationId, workspaceId: actor.workspaceId }), contentType: 'application/json' });
@@ -177,7 +177,7 @@ test('ANNOT-E2E-004: corrected session annotations match only current authorized
   const sessionId = sessions.find(s => s.project_id === projectId && s.external_session_id === shared)!.trace_session_id;
   const siblingSessionId = sessions.find(s => s.project_id === siblingId)!.trace_session_id;
   const initialGrid = sessions.filter(s => s.project_id === projectId).map(s => s.trace_session_id).sort();
-  const readSource = () => probe.ch('SELECT * FROM spans FINAL WHERE project_id IN ({p:UUID}, {q:UUID}) ORDER BY id', projectParams);
+  const readSource = () => probe.tdb('SELECT * FROM spans FINAL WHERE project_id IN ({p:UUID}, {q:UUID}) ORDER BY id', projectParams);
   const sourceBefore = await readSource();
   await testInfo.attach('source-spans-before', { body: JSON.stringify(sourceBefore), contentType: 'application/json' });
   // Same native settings/value objects as ANNOT002/003; LabelInput + AnnotationsLabels.validate_settings.
@@ -236,14 +236,12 @@ test('ANNOT-E2E-004: corrected session annotations match only current authorized
   const readPG = () => probe.pg<Score>(`SELECT ${fields}, ${otherRefs.join(', ')}, value, value_history,
     deleted::integer AS deleted, CASE WHEN deleted_at > to_timestamp(0) THEN 1 ELSE 0 END AS has_delete_timestamp
     FROM model_hub_score WHERE label_id = ANY($1) ORDER BY label_id::text`, [labelIds]);
-  // CDC_MODEL_HUB_SCORE bootstraps nullable refs; existing PeerDB mirrors use
-  // UUID zero / String empty for absent refs (verified via system.columns).
-  // Normalize only alternate refs; the required session/tenant/Score IDs stay exact.
-  const readCH = async () => (await probe.ch<Omit<Score, 'value' | 'value_history'> & { value: string; value_history: string }>(
-    `SELECT ${fields}, ${otherRefs.map(f => `nullIf(toString(${f}), '${f === 'observation_span_id' ? '' : '00000000-0000-0000-0000-000000000000'}') AS ${f}`).join(', ')}, value, value_history,
-      toUInt8(deleted) AS deleted, toUInt8(ifNull(deleted_at > toDateTime64(0, 6), 0)) AS has_delete_timestamp
-     FROM model_hub_score FINAL WHERE label_id IN (${labelIds.map((_, i) => `{l${i}:UUID}`).join(', ')})
-       AND _peerdb_is_deleted = 0 ORDER BY toString(label_id)`, Object.fromEntries(labelIds.map((id, i) => [`l${i}`, id]))))
+  // pg_model_hub_score keeps an absent reference as NULL, as Postgres does.
+  const readMirror = async () => (await probe.tdb<Omit<Score, 'value' | 'value_history'> & { value: string; value_history: string }>(
+    `SELECT ${fields}, ${otherRefs.join(', ')}, value, value_history,
+      toUInt8(deleted) AS deleted, toUInt8(deleted_at IS NOT NULL) AS has_delete_timestamp
+     FROM pg_model_hub_score FINAL WHERE label_id IN (${labelIds.map((_, i) => `{l${i}:String}`).join(', ')})
+     ORDER BY label_id`, Object.fromEntries(labelIds.map((id, i) => [`l${i}`, id]))))
     .map(s => ({ ...s, value: JSON.parse(s.value), value_history: JSON.parse(s.value_history) }));
   expect(await readPG()).toEqual([]);
   const context = await scopes.openContext(browser, actor);
@@ -583,10 +581,10 @@ test('ANNOT-E2E-004: corrected session annotations match only current authorized
             .toHaveText(display, { timeout: UI_READY });
         }
       });
-      await test.step(`check ${phase ? 5 : 3}: one exact latest-score CDC barrier`, async () => {
-        await expect.poll(readCH, CDC).toEqual(current);
+      await test.step(`check ${phase ? 5 : 3}: one exact latest-score mirror barrier`, async () => {
+        await expect.poll(readMirror, MIRROR).toEqual(current);
         expect(await readSource()).toEqual(sourceBefore);
-        await testInfo.attach(`score-storage-${phase}`, { body: JSON.stringify({ postgres: current, clickhouse: await readCH() }), contentType: 'application/json' });
+        await testInfo.attach(`score-storage-${phase}`, { body: JSON.stringify({ postgres: current, trajectdb: await readMirror() }), contentType: 'application/json' });
       });
       await test.step(`check 4: ${phase ? 'old and corrected' : 'initial'} native catalog/UI/list facts`, async () => {
         // Flatten all 12 independent read-only catalog/value reads into a 4-slot pool.
@@ -716,7 +714,7 @@ test('ANNOT-E2E-004: corrected session annotations match only current authorized
       await mapLimit(initial, WRITE_CONCURRENCY, score => actor.api.delete(`${SCORES}${score.id}/`));
       const deleted = await readPG();
       expect(deleted).toEqual(current.map(s => ({ ...s, deleted: 1, has_delete_timestamp: 1 })));
-      await expect.poll(readCH, CDC).toEqual(deleted);
+      await expect.poll(readMirror, MIRROR).toEqual(deleted);
       await mapLimit(saved, READ_CONCURRENCY, async entry => {
         const body = await readAPIList(actor.api, entry.params);
         expect(body.table).toEqual([]);
@@ -735,10 +733,10 @@ test('ANNOT-E2E-004: corrected session annotations match only current authorized
       const body = await mainUi.readUIList(response);
       expect(body.table).toEqual([]);
       await expect.poll(mainUi.rowsInGrid, { timeout: UI_READY }).toEqual([]);
-      const [sourceAfter, sessionsAfter, chAfter] = await Promise.all([readSource(), readSessions(), readCH()]);
+      const [sourceAfter, sessionsAfter, mirrorAfter] = await Promise.all([readSource(), readSessions(), readMirror()]);
       expect(sourceAfter).toEqual(sourceBefore);
       expect(sessionsAfter).toEqual(sessions);
-      await testInfo.attach('deleted-score-state', { body: JSON.stringify({ postgres: deleted, clickhouse: chAfter, refreshed: body }), contentType: 'application/json' });
+      await testInfo.attach('deleted-score-state', { body: JSON.stringify({ postgres: deleted, trajectdb: mirrorAfter, refreshed: body }), contentType: 'application/json' });
     });
   } finally {
     await testInfo.attach('browser-catalog-statuses', { body: JSON.stringify(catalogResponses), contentType: 'application/json' });

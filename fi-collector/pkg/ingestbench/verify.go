@@ -214,8 +214,37 @@ func (ch trajectDB) preflight(ctx context.Context) (uint64, error) {
 	return *row.Rows, nil
 }
 
-const sequenceExpr = "toUInt64OrDefault(attrs_string['benchmark.seq'], toUInt64(18446744073709551615))"
-const identityExpr = "(id = leftPad(lower(hex(seq + toUInt64(1))), 16, '0') AND replaceAll(trace_id, '-', '') = concat({run:String}, leftPad(lower(hex(intDiv(seq, {spt:UInt64}) + toUInt64(1))), 16, '0')))"
+// The verification SQL is written for TrajectDB: it has no scalar
+// "WITH <expression> AS name" (HTTP 400, Code 62), toUInt64OrDefault, leftPad
+// or bitShiftRight (Code 36), and a UInt64 above the Int64 range is NULL. So
+// each step is a derived table and sequence numbers are Int64, -1 when a row
+// has none.
+
+// sequenceExpr is a stored span's sequence number.
+const sequenceExpr = "ifNull(toInt64OrNull(attrs_string['benchmark.seq']), -1)"
+
+// hex16 is expr (a non-negative integer) as 16 lower-case hex digits.
+func hex16(expr string) string {
+	return "substring(concat('0000000000000000', lower(hex(" + expr + "))), length(hex(" + expr + ")) + 1, 16)"
+}
+
+// identifiedSpans is a relation of (seq, valid) and the extra columns, one row
+// per stored span of from: valid says that the span lies in [lo, hi) and has
+// the deterministic span and trace ID of its sequence number.
+func identifiedSpans(from string, extra ...string) string {
+	columns, names := "", ""
+	for _, c := range extra {
+		columns += ", " + c
+		names += ", " + c
+	}
+	return "SELECT seq" + names + ", (seq >= {lo:Int64} AND seq < {hi:Int64} AND id = " + hex16("seq + 1") +
+		" AND replaceAll(trace_id, '-', '') = concat({run:String}, " + hex16("intDiv(seq, {spt:Int64}) + 1") + ")) AS valid" +
+		" FROM (SELECT id, trace_id" + columns + ", " + sequenceExpr + " AS seq" + from + ")"
+}
+
+// invalidRequest is the chunk query's group of rows without a valid identity.
+const invalidRequest = int64(-1)
+
 const sentinelRequest = uint64(math.MaxUint64)
 
 // timeline records which sequence numbers were generated in each second of
@@ -356,7 +385,7 @@ func (a *verifyAccum) closeRange() {
 }
 
 // lagOrigin places each request's scheduled send on the server's clock, so the
-// server can compute created_at minus the scheduled send for every stored span.
+// server can compute ingested_at_ns minus the scheduled send for every stored span.
 type lagOrigin struct {
 	StartUnixMicro   int64 `json:"load_start_unix_micro"`
 	Rate             int64 `json:"rate"`
@@ -384,19 +413,28 @@ func (c Config) durableLagOrigin(start time.Time, clock ClockSample) *lagOrigin 
 // latencyBucketSQL is latencyBucketMicros in TrajectDB SQL, for a
 // non-negative Int64 lag_us: exact below 256 us, else 128 sub-buckets per power
 // of two, clamped to the last bucket. The exponent e is floor(log2(lag_us)),
-// taken from log2 and then corrected by one either way with exact shifts, so
-// floating-point rounding can never move a value to a neighbouring bucket.
-const latencyBucketSQL = "if(lag_us < 256, lag_us, least(toInt64(" + histogramLastBucket + "), 256 + (e - 8) * 128 + toInt64(bitShiftRight(lag_us, greatest(e - 7, 0))) - 128))"
+// taken from log2 and then corrected by one either way with exact integer
+// divisions, so floating-point rounding can never move a value to a
+// neighbouring bucket.
+const latencyBucketSQL = "if(lag_us < 256, lag_us, least(" + histogramLastBucket + ", 256 + (e - 8) * 128 + intDiv(lag_us, toInt64(pow(2, greatest(e - 7, 0)))) - 128))"
 
-const latencyExponentSQL = "toInt64(floor(log2(greatest(lag_us, 1)))) AS e0, e0 - toInt64(bitShiftRight(lag_us, e0) = 0) + toInt64(bitShiftRight(lag_us, e0 + 1) > 0) AS e"
+// bucketedLags is a relation of (lag_us, b), b being the histogram bucket of
+// each lag_us of the relation lags.
+func bucketedLags(lags string) string {
+	return "SELECT lag_us, " + latencyBucketSQL + " AS b FROM (SELECT lag_us, multiIf(intDiv(lag_us, toInt64(pow(2, e0))) = 0, e0 - 1," +
+		" intDiv(lag_us, toInt64(pow(2, e0 + 1))) > 0, e0 + 1, e0) AS e FROM (SELECT lag_us, toInt64(floor(log2(greatest(lag_us, 1)))) AS e0 FROM (" + lags + ")))"
+}
 
 // durableLagQuery buckets, per distinct stored span of a chunk, its first
-// created_at minus its request's scheduled send (microseconds, offset
+// ingested_at_ns minus its request's scheduled send (microseconds, offset
 // corrected) into the latency histogram's buckets; bucket -1 holds negative
-// lags (inserted before the scheduled send: clock error or a forged value).
-const durableLagQuery = "WITH " + latencyExponentSQL + " SELECT if(lag_us < 0, toInt64(-1), " + latencyBucketSQL + ") AS b," +
-	" count() AS n, max(lag_us) AS max_us FROM (WITH " + sequenceExpr + " AS seq, (" + identityExpr + " AND seq >= {lo:UInt64} AND seq < {hi:UInt64}) AS valid" +
-	" SELECT seq, toInt64(min(toUnixTimestamp64Micro(created_at))) - {offset:Int64} - ({origin:Int64} + toInt64(intDiv(intDiv(seq, {batch:UInt64}) * {batch:UInt64} * 1000000, {rate:UInt64}))) AS lag_us"
+// lags (sent before the scheduled send: clock error or a forged value).
+func durableLagQuery(from string) string {
+	return "SELECT if(lag_us < 0, -1, b) AS b, count() AS n, max(lag_us) AS max_us FROM (" +
+		bucketedLags("SELECT seq, intDiv(min(ingested_at_ns), 1000) - {offset:Int64} - ({origin:Int64} + intDiv(intDiv(seq, {batch:Int64}) * {batch:Int64} * 1000000, {rate:Int64})) AS lag_us"+
+			" FROM ("+identifiedSpans(from, "ingested_at_ns")+") WHERE valid GROUP BY seq") +
+		") GROUP BY b ORDER BY b"
+}
 
 const checkpointSchema = "fi.otlpbench.verify-checkpoint.v3"
 
@@ -757,9 +795,8 @@ func (vf *verifier) chunk(ctx context.Context, idx int64, accumulate bool) (chun
 	}
 	filter := " AND trace_id >= {trace_lo:String} AND trace_id " + upper + " {trace_hi:String}" +
 		" AND start_time >= {time_lo:DateTime64(6, 'UTC')} AND start_time < {time_hi:DateTime64(6, 'UTC')}"
-	query := "WITH " + sequenceExpr + " AS seq, (" + identityExpr + " AND seq >= {lo:UInt64} AND seq < {hi:UInt64}) AS valid" +
-		" SELECT if(valid, intDiv(seq, {batch:UInt64}), toUInt64(18446744073709551615)) AS r, uniqExactIf(seq, valid) AS d, count() AS n" +
-		vf.ch.scope() + filter + " GROUP BY r ORDER BY r"
+	query := "SELECT if(valid, intDiv(seq, {batch:Int64}), -1) AS r, uniqExactIf(seq, valid) AS d, count() AS n" +
+		" FROM (" + identifiedSpans(vf.ch.scope()+filter) + ") GROUP BY r ORDER BY r"
 	qctx, cancel := vf.exactContext(ctx)
 	body, err := vf.withRetries(qctx, query, params)
 	cancel()
@@ -776,7 +813,7 @@ func (vf *verifier) chunk(ctx context.Context, idx int64, accumulate bool) (chun
 	d := json.NewDecoder(bytes.NewReader(body))
 	for {
 		var row struct {
-			R *uint64 `json:"r"`
+			R *int64  `json:"r"`
 			D *uint64 `json:"d"`
 			N *uint64 `json:"n"`
 		}
@@ -787,16 +824,18 @@ func (vf *verifier) chunk(ctx context.Context, idx int64, accumulate bool) (chun
 		if err != nil || row.R == nil || row.D == nil || row.N == nil || *row.D > *row.N {
 			return chunkSummary{}, fmt.Errorf("invalid verification chunk response")
 		}
-		if *row.R != sentinelRequest {
-			if *row.R < uint64(firstReq) || *row.R > uint64(lastReq) || *row.D > uint64(overlap(int64(*row.R))) {
+		request := sentinelRequest
+		if *row.R != invalidRequest {
+			if *row.R < firstReq || *row.R > lastReq || *row.D > uint64(overlap(*row.R)) {
 				return chunkSummary{}, fmt.Errorf("invalid verification chunk response")
 			}
+			request = uint64(*row.R)
 		} else if *row.D != 0 {
 			return chunkSummary{}, fmt.Errorf("invalid verification chunk response")
 		}
-		groups = append(groups, group{*row.R, *row.D, *row.N})
+		groups = append(groups, group{request, *row.D, *row.N})
 		summary.Rows += *row.N
-		if *row.R == sentinelRequest {
+		if request == sentinelRequest {
 			summary.Unexpected += *row.N
 		} else {
 			summary.Distinct += *row.D
@@ -893,7 +932,7 @@ func (vf *verifier) durableLag(distinct uint64, complete bool) DurableLagResult 
 		return DurableLagResult{Status: "not-measured", Method: "disabled (--durable-lag=false)"}
 	}
 	a := vf.cp.Accum
-	r := DurableLagResult{Method: "per distinct stored span: first created_at (server, DEFAULT now64(6)) minus the scheduled send of its request, corrected by the measured clock offset",
+	r := DurableLagResult{Method: "per distinct stored span: first ingested_at_ns (stamped by the collector when it sends the row; TrajectDB exposes no insert time of its own) minus the scheduled send of its request, corrected by the measured TrajectDB clock offset, which assumes the collector shares TrajectDB's clock",
 		Rows: uint64(a.DurableLag.N) + a.DurableNegative, NegativeRows: a.DurableNegative, Lag: a.DurableLag.summary(true), Buckets: a.DurableLag.buckets(),
 		ClockOffsetMS: float64(o.OffsetMicro) / 1000, ClockUncertaintyMS: float64(o.UncertaintyMicro) / 1000, ClockMeasured: o.OffsetMeasured}
 	switch {
@@ -929,7 +968,7 @@ func (vf *verifier) durableChunk(ctx context.Context, idx int64, spec chunkSpec,
 	params["offset"], params["origin"], params["rate"] = strconv.FormatInt(o.OffsetMicro, 10), strconv.FormatInt(o.StartUnixMicro, 10), strconv.FormatInt(o.Rate, 10)
 	dctx, cancel := context.WithTimeout(ctx, left)
 	began := time.Now()
-	body, err := vf.withRetries(dctx, durableLagQuery+vf.ch.scope()+filter+" AND valid GROUP BY seq) GROUP BY b ORDER BY b", params)
+	body, err := vf.withRetries(dctx, durableLagQuery(vf.ch.scope()+filter), params)
 	vf.durableSpent += time.Since(began)
 	budgetOver := dctx.Err() != nil
 	cancel()

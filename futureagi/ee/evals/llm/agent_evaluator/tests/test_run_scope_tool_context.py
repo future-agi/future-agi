@@ -139,7 +139,9 @@ def test_session_span_detail_reads_spans_in_the_run_workspace_only(
         workspace_context,
     )
     from tracer.models.project import Project
-    from tracer.services.clickhouse.v2.span_reader import CHSpanReader
+    from tracer.services.trajectdb.span_reader import (
+        TrajectDbSpanReader as CHSpanReader,
+    )
 
     other_ws = Workspace.objects.create(
         name="Other team",
@@ -197,7 +199,7 @@ def test_session_span_detail_reads_spans_in_the_run_workspace_only(
     try:
         with (
             patch(
-                "tracer.services.clickhouse.v2.get_reader",
+                "tracer.services.trajectdb.span_reader.get_reader",
                 return_value=_FakeReader(spans),
             ),
             patch.object(CHSpanReader, "to_django_dict", new=lambda span: span.full),

@@ -12,7 +12,7 @@ import { flowAnnotation } from '../../lib/flow-meta';
 //     tags: newTags,
 // (AddTagsPopover.jsx:36-40 sends the same body.) Routed by futureagi/tracer/urls.py:125
 // to views/observation_span.py:2245-2297, which accepts a span that exists only in
-// ClickHouse (_collector_span_project, :789-796).
+// TrajectDB (_collector_span_project).
 const SPAN_TAGS = '/tracer/observation-span/update-tags/';
 // Trace tag write. The trace list's tag popover, AddTagsPopover.jsx:34-35:
 //   axios.patch(apiPath("/tracer/trace/{id}/tags/", { id }), { tags: newTags });
@@ -59,13 +59,14 @@ function hashColor(name: string): string {
 interface TagItem { name: string; color: string }
 const uiTag = (name: string): TagItem => ({ name, color: hashColor(name) });
 
-// Storage. spans.trace_id is the dashed UUID string, traces is keyed by id (a UUID).
-// _version is the collector's conversion time (fi-collector converter.go:720-723,
-// :761), so a re-send of the same span lands with a newer one.
-const SPANS_SQL = `SELECT id, parent_span_id, toString(project_id) AS pid, toString(_version) AS v
+// Storage. spans and curated_traces both hold the dashed UUID string as trace_id.
+// _version is the collector's conversion time (fi-collector
+// exporter/trajectdbexporter/converter.go), so a re-send of the same span lands
+// with a newer one.
+const SPANS_SQL = `SELECT id, ifNull(parent_span_id, '') AS parent_span_id, project_id AS pid, toString(_version) AS v
   FROM spans FINAL WHERE trace_id = {t:String} ORDER BY id`;
-const TRACES_SQL = 'SELECT id, toString(project_id) AS pid FROM traces FINAL WHERE id = {t:UUID}';
-// saved_tags (schema 041_saved_tags.sql:44-58) is written only by the tag endpoints. Its
+const TRACES_SQL = 'SELECT trace_id AS id, project_id AS pid FROM curated_traces FINAL WHERE trace_id = {t:UUID}';
+// saved_tags (tracer/services/trajectdb/schema/002_core_tables.sql) is written only by the tag endpoints. Its
 // tags column is the JSON array normalize_tag_items returned, objects kept as sent
 // (saved_tags_writer.py:161-193, tags_to_text :250-253).
 const SAVED_TAGS_SQL = `SELECT entity_type, entity_id, tags, is_deleted
@@ -153,7 +154,7 @@ test('OBS-E2E-075: tags saved on a collector-only span and trace survive a re-se
       "ask for the project's tag suggestions with the minted prefix, as the tag input does",
     ],
     backendChecks: [
-      'the seeded root and child spans are in ClickHouse spans (FINAL) and the curated row in traces (FINAL), all under the auto-created project; after the re-send both spans carry a newer _version',
+      'the seeded root and child spans are in TrajectDB spans and the curated row in curated_traces, all under the auto-created project; after the re-send both spans carry a newer _version',
       'both tag writes answer 200 for collector-only ids and echo the item sent, and saved_tags FINAL holds exactly the span row and the trace row with is_deleted 0, each storing the one {name, color} object sent',
       'after the re-send, the trace-list endpoint (replaying the UI request) and the trace-detail endpoint return the saved {name, color} tags, not the ingested []: the trace carries the trace tag, the tagged span the span tag and the other span none',
       "the tag suggestion read (POST /tracer/dashboard/filter_values/, metric 'tag', as useDashboardFilterValues sends it) returns exactly the two tag names for the minted prefix",
@@ -202,8 +203,8 @@ test('OBS-E2E-075: tags saved on a collector-only span and trace survive a re-se
 
     const { projectId, firstVersions } = await test.step('storage: both spans and the curated trace arrive under the auto-created project', async () => {
       await expect.poll(async () => ({
-        spans: (await probe.ch<SpanRow>(SPANS_SQL, { t: traceId })).map((row) => row.id),
-        traces: (await probe.ch<TraceRow>(TRACES_SQL, { t: traceId })).map((row) => row.id),
+        spans: (await probe.tdb<SpanRow>(SPANS_SQL, { t: traceId })).map((row) => row.id),
+        traces: (await probe.tdb<TraceRow>(TRACES_SQL, { t: traceId })).map((row) => row.id),
       }), POLL.SPAN_VISIBLE).toEqual({ spans: spanIds, traces: [traceId] });
 
       const projects = await probe.pg<{ id: string }>(
@@ -212,11 +213,11 @@ test('OBS-E2E-075: tags saved on a collector-only span and trace survive a re-se
       expect(projects).toHaveLength(1);
       const id = projects[0].id;
 
-      const spans = await probe.ch<SpanRow>(SPANS_SQL, { t: traceId });
+      const spans = await probe.tdb<SpanRow>(SPANS_SQL, { t: traceId });
       expect(spans.map((row) => ({ id: row.id, parent_span_id: row.parent_span_id, pid: row.pid })))
         .toEqual(spanIds.map((spanId) => ({
           id: spanId, parent_span_id: spanId === rootSpanId ? '' : rootSpanId, pid: id })));
-      expect(await probe.ch<TraceRow>(TRACES_SQL, { t: traceId })).toEqual([{ id: traceId, pid: id }]);
+      expect(await probe.tdb<TraceRow>(TRACES_SQL, { t: traceId })).toEqual([{ id: traceId, pid: id }]);
       return { projectId: id, firstVersions: new Map(spans.map((row) => [row.id, BigInt(row.v)])) };
     });
     await testInfo.attach('project', {
@@ -232,7 +233,7 @@ test('OBS-E2E-075: tags saved on a collector-only span and trace survive a re-se
 
       // The insert is synchronous in the request (saved_tags_writer.py:312), so this
       // normally holds on the first read; SPAN_VISIBLE is only its ceiling.
-      await expect.poll(async () => (await probe.ch<SavedRow>(SAVED_TAGS_SQL, { p: projectId }))
+      await expect.poll(async () => (await probe.tdb<SavedRow>(SAVED_TAGS_SQL, { p: projectId }))
         .map((row) => ({ ...row, tags: JSON.parse(row.tags) as unknown })), POLL.SPAN_VISIBLE)
         .toEqual([
           { entity_type: 'span', entity_id: taggedSpanId, tags: [spanItem], is_deleted: 0 },
@@ -243,10 +244,10 @@ test('OBS-E2E-075: tags saved on a collector-only span and trace survive a re-se
     await test.step('storage: the same trace sent again lands with a newer _version', async () => {
       expect(await send()).toEqual(seeded);
       await expect.poll(async () => ({
-        advanced: (await probe.ch<SpanRow>(SPANS_SQL, { t: traceId }))
+        advanced: (await probe.tdb<SpanRow>(SPANS_SQL, { t: traceId }))
           .filter((row) => BigInt(row.v) > (firstVersions.get(row.id) ?? BigInt(row.v)))
           .map((row) => row.id),
-        traces: (await probe.ch<TraceRow>(TRACES_SQL, { t: traceId })).map((row) => row.id),
+        traces: (await probe.tdb<TraceRow>(TRACES_SQL, { t: traceId })).map((row) => row.id),
       }), POLL.SPAN_VISIBLE).toEqual({ advanced: spanIds, traces: [traceId] });
     });
 

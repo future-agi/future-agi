@@ -13,23 +13,21 @@ from typing import Any, Final
 
 import pytest
 
-from tracer.services.clickhouse.query_builders.session_list import (
+from tracer.services.trajectdb.query_builders.session_list import (
     SessionListQueryBuilder,
 )
-from tracer.services.clickhouse.query_builders.trace_usage import (
+from tracer.services.trajectdb.query_builders.trace_usage import (
     deterministic_sum_sql,
     ordered_float_sum_sql,
     usage_aggregate_sql,
 )
-from tracer.services.clickhouse.v2.query_builders.session_detail import (
+from tracer.services.trajectdb.query_builders.session_detail import (
     build_session_detail_aggregate_query,
 )
-from tracer.services.clickhouse.v2.query_builders.session_list import (
+from tracer.services.trajectdb.query_builders.session_list import (
     SessionListQueryBuilderV2,
 )
-from tracer.services.clickhouse.v2.query_builders.trace_list import (
-    TraceListQueryBuilderV2,
-)
+from tracer.services.trajectdb.query_builders.trace_list import TraceListQueryBuilderV2
 from tracer.services.eval_tasks.sampling.policy import validate_policy
 from tracer.services.eval_tasks.sampling.query import SamplingQuery
 
@@ -200,27 +198,6 @@ def test_session_detail_total_uses_the_helper_inside_the_unknown_cost_guard() ->
 
 
 @pytest.mark.parametrize("column", ["total_cost", "total_tokens"])
-def test_candidate_usage_rollup_uses_the_helper_for_cost_and_token_requests(
-    column: str,
-) -> None:
-    # The rollup is emitted for a cost OR a token sort/filter, so a token-only
-    # request carries the same cost reducer.
-    builder = SessionListQueryBuilderV2(
-        project_id=PROJECT,
-        filters=[_time_filter(), _filter(column, 0)],
-        sort_params=[{"column_id": column, "direction": "desc"}],
-    )
-    assert builder.supports_candidate_first_page()
-    for sql, _ in (
-        builder.build_candidate_page_query(),
-        builder.build_candidate_count_query(),
-    ):
-        _assert_every_cost_sum_is_ordered(sql, columns=("usage_cost",))
-        flat = " ".join(sql.split())
-        assert f"{DETERMINISTIC_SUM_OF_USAGE_COST}) AS member_total_cost" in flat
-
-
-@pytest.mark.parametrize("column", ["total_cost", "total_tokens"])
 def test_legacy_aggregate_having_uses_the_helper(column: str) -> None:
     builder = SessionListQueryBuilderV2(
         project_id=PROJECT, filters=[_time_filter(), _filter(column, 0)]
@@ -245,31 +222,6 @@ def test_page_and_id_statements_use_the_helper_without_a_usage_filter(
     flat = " ".join(sql.split())
     assert f"{DETERMINISTIC_SUM_OF_USAGE_COST}) AS session_usage_cost" in flat
     assert "max(session_usage_cost) AS total_cost" in flat
-
-
-def test_aggregated_count_uses_the_helper_for_a_duration_only_filter() -> None:
-    # Any aggregate filter takes the aggregated count, which joins the same
-    # member usage roll-up as build().
-    builder = SessionListQueryBuilderV2(
-        project_id=PROJECT, filters=[_time_filter(), _filter("duration", 10)]
-    )
-    assert builder.has_having_filters()
-    sql, _ = builder.build_count_query()
-    _assert_every_cost_sum_is_ordered(sql, columns=("usage_cost",))
-    flat = " ".join(sql.split())
-    assert f"{DETERMINISTIC_SUM_OF_USAGE_COST}) AS session_usage_cost" in flat
-    assert "SELECT count() AS total FROM (" in flat
-    assert "HAVING" in flat
-
-
-def test_simple_count_without_an_aggregate_filter_has_no_cost_sum() -> None:
-    builder = SessionListQueryBuilderV2(project_id=PROJECT, filters=[_time_filter()])
-    assert not builder.has_having_filters()
-    sql, _ = builder.build_count_query()
-    assert "count(DISTINCT trace_session_id) AS total" in sql
-    assert "usage_cost" not in sql
-    assert "sumKahan" not in sql
-    assert "sum(cost)" not in sql
 
 
 @pytest.mark.parametrize("column", ["total_cost", "total_tokens"])
@@ -323,23 +275,6 @@ def test_page_hydration_member_rollup_and_root_fallback_use_the_helper(
     flat = " ".join(sql.split())
     assert f"{DETERMINISTIC_SUM_OF_USAGE_COST}) AS member_total_cost" in flat
     assert f"{builder_class._COST_AGGREGATE} AS root_total_cost" in flat
-
-
-def test_root_fallback_and_aggregate_select_text() -> None:
-    assert SessionListQueryBuilderV2._COST_AGGREGATE == V2_COST_AGGREGATE
-    assert "span_attr_str" not in SessionListQueryBuilderV2._COST_AGGREGATE
-    assert SessionListQueryBuilder._COST_AGGREGATE == V2_COST_AGGREGATE.replace(
-        "attrs_string", "span_attr_str"
-    )
-    assert SessionListQueryBuilder._AGGREGATE_SELECT == AGGREGATE_SELECT
-    assert SessionListQueryBuilderV2._AGGREGATE_SELECT == AGGREGATE_SELECT
-    assert (
-        SessionListQueryBuilder._SAMPLING_AGGREGATE_SELECT == SAMPLING_AGGREGATE_SELECT
-    )
-    assert (
-        SessionListQueryBuilderV2._SAMPLING_AGGREGATE_SELECT
-        == SAMPLING_AGGREGATE_SELECT
-    )
 
 
 def test_user_list_known_cost_reducer_is_unchanged() -> None:

@@ -24,9 +24,7 @@ from model_hub.models.ai_model import AIModel
 from tracer.models.observation_span import ObservationSpan
 from tracer.models.project import Project
 from tracer.models.trace import Trace
-from tracer.services.clickhouse.v2.deterministic_id import (
-    deterministic_trace_session_id,
-)
+from tracer.services.trajectdb.deterministic_id import deterministic_trace_session_id
 from tracer.tests.id_tokens import TEST_ID_TOKEN_SECRET, assert_collision_logged
 from tracer.utils import trace_ingestion
 

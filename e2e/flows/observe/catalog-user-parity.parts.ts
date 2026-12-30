@@ -4,7 +4,7 @@ import { test, expect, type ScopeActor, type ScopeActors } from '../../lib/scope
 import { authInitScript } from '../../lib/auth';
 import { sendTrace, type OtlpAttributes, type SeededTrace } from '../../lib/otlp';
 import { E2E } from '../../lib/env';
-import { POLL, type StateProbe } from '../../lib/state-probe';
+import { POLL, spanAttributes, type StateProbe } from '../../lib/state-probe';
 
 // UsersGrid.buildBaseParams, ObserveToolbar (users namespace / sessions values /
 // traces attributes), and UsersQuerySerializer. POSTs here are public read aliases.
@@ -194,20 +194,22 @@ export async function runUsersParity({ browser: launched, scopeActors: scopes, s
   // project_id leads the spans sorting key, so it prunes the FINAL read to this
   // cohort's projects; trace_id alone scans every project's spans. Call only
   // after project ids are resolved. Polls read ids alone (sourceIds); the wide
-  // Map columns are read once, after the poll matches (source).
-  const sourceWhere = `FROM spans FINAL WHERE project_id IN (SELECT arrayJoin(JSONExtract({p:String}, 'Array(UUID)')))
+  // attribute map is read once, after the poll matches (source).
+  const sourceWhere = `FROM spans FINAL WHERE project_id IN (SELECT arrayJoin(JSONExtract({p:String}, 'Array(String)')))
      AND trace_id IN (SELECT arrayJoin(JSONExtract({ids:String}, 'Array(String)'))) ORDER BY id`;
   const sourceParams = () => ({ p: JSON.stringify(projects.map(p => p.id)),
     ids: JSON.stringify(facts.map(f => f.seeded.traceId)) });
-  const sourceIds = () => probe.ch<{ id: string }>(`SELECT id ${sourceWhere}`, sourceParams());
-  const source = () => probe.ch<{ id: string; trace_id: string; project_id: string; org_id: string;
+  const sourceIds = () => probe.tdb<{ id: string }>(`SELECT id ${sourceWhere}`, sourceParams());
+  const source = async () => (await probe.tdb<{ id: string; trace_id: string; project_id: string; org_id: string;
     end_user_id: string | null; trace_session_id: string; parent_span_id: string; start_us: string; end_us: string;
-    attrs_string: Record<string, string>; attrs_number: Record<string, number>; attrs_bool: Record<string, number>;
+    attributes: Record<string, unknown>;
     extra: string; prompt_tokens: number; completion_tokens: number; total_tokens: number; cost: number }>(
-    `SELECT id, trace_id, project_id, org_id, end_user_id, trace_session_id, parent_span_id,
+    `SELECT id, trace_id, project_id, org_id, nullIf(end_user_id, '') AS end_user_id, trace_session_id,
+     ifNull(parent_span_id, '') AS parent_span_id,
      toString(toUnixTimestamp64Micro(start_time)) AS start_us, toString(toUnixTimestamp64Micro(end_time)) AS end_us,
-     attrs_string, attrs_number, attrs_bool, toString(attributes_extra) AS extra, prompt_tokens, completion_tokens, total_tokens, cost
-     ${sourceWhere}`, sourceParams());
+     attributes, attributes_extra AS extra, toUInt32(input_tokens) AS prompt_tokens,
+     toUInt32(output_tokens) AS completion_tokens, toUInt32(total_tokens) AS total_tokens, cost_usd AS cost
+     ${sourceWhere}`, sourceParams())).map(({ attributes, ...row }) => ({ ...row, ...spanAttributes(attributes) }));
   const headers = async (response: Response) => {
     const h = await response.request().allHeaders();
     expect([h['x-organization-id'], h['x-workspace-id'], h.authorization])
@@ -363,33 +365,31 @@ export async function runUsersParity({ browser: launched, scopeActors: scopes, s
       facts: facts.map(f => ({ ...f.seeded, sessionId: f.sessionId, userId: f.person?.id ?? null })) });
 
     await test.step('check 1: independent identities and complete authoritative facts', async () => {
-      // These collector-owned nullable columns have their own contract; do not
-      // copy a PG NULL -> non-null String CDC convention from annotation scores.
-      const identitySchema = await probe.ch<{ table: string; name: string; type: string }>(
+      // The collector's identity columns: an absent user or session is '', only
+      // an absent parent is NULL.
+      const identitySchema = await probe.tdb<{ table: string; name: string; type: string }>(
         `SELECT table, name, type FROM system.columns WHERE database={db:String}
-         AND ((table='end_users' AND name IN ('end_user_id','user_id','user_id_type','user_id_hash'))
+         AND ((table='curated_end_users' AND name IN ('end_user_id','user_id','user_id_type','user_id_hash'))
            OR (table='spans' AND name IN ('end_user_id','trace_session_id','parent_span_id'))
-           OR (table='traces' AND name='id')) ORDER BY table, name`, { db: E2E.chDatabase });
+           OR (table='curated_traces' AND name='trace_id')) ORDER BY table, name`, { db: E2E.tdbDatabase });
       await attach('identity-source-schema', identitySchema);
       expect(ordered(identitySchema)).toEqual(ordered([
-        { table: 'end_users', name: 'end_user_id', type: 'UUID' },
-        { table: 'end_users', name: 'user_id', type: 'String' },
-        { table: 'end_users', name: 'user_id_type', type: 'LowCardinality(Nullable(String))' },
-        { table: 'end_users', name: 'user_id_hash', type: 'String' },
-        { table: 'spans', name: 'end_user_id', type: 'Nullable(UUID)' },
-        { table: 'spans', name: 'trace_session_id', type: 'Nullable(UUID)' },
-        { table: 'spans', name: 'parent_span_id', type: 'String' },
-        { table: 'traces', name: 'id', type: 'UUID' },
+        { table: 'curated_end_users', name: 'end_user_id', type: 'String' },
+        { table: 'curated_end_users', name: 'user_id', type: 'String' },
+        { table: 'curated_end_users', name: 'user_id_type', type: 'String' },
+        { table: 'curated_end_users', name: 'user_id_hash', type: 'String' },
+        { table: 'spans', name: 'end_user_id', type: 'String' },
+        { table: 'spans', name: 'trace_session_id', type: 'String' },
+        { table: 'spans', name: 'parent_span_id', type: 'Nullable(String)' },
+        { table: 'curated_traces', name: 'trace_id', type: 'String' },
       ]));
       await expect.poll(async () => {
         const spans = await sourceIds();
-        const users = await probe.ch('SELECT project_id, end_user_id, organization_id, user_id, user_id_type, user_id_hash FROM end_users FINAL WHERE project_id IN (SELECT arrayJoin(JSONExtract({p:String}, \'Array(UUID)\'))) AND is_deleted=0',
+        const users = await probe.tdb('SELECT project_id, end_user_id, org_id AS organization_id, user_id, nullIf(user_id_type, \'\') AS user_id_type, user_id_hash FROM curated_end_users FINAL WHERE project_id IN (SELECT arrayJoin(JSONExtract({p:String}, \'Array(String)\'))) AND is_deleted=0',
           { p: JSON.stringify(projects.map(p => p.id)) });
-        const sessions = await probe.ch('SELECT project_id, trace_session_id, external_session_id FROM trace_sessions FINAL WHERE project_id IN (SELECT arrayJoin(JSONExtract({p:String}, \'Array(UUID)\'))) AND is_deleted=0',
+        const sessions = await probe.tdb('SELECT project_id, trace_session_id, external_session_id FROM curated_trace_sessions FINAL WHERE project_id IN (SELECT arrayJoin(JSONExtract({p:String}, \'Array(String)\'))) AND is_deleted=0',
           { p: JSON.stringify(projects.map(p => p.id)) });
-        // traces.id is UUID, while the independent expected set uses lexical
-        // dashed strings. Order by its String representation, not UUID storage.
-        const traces = await probe.ch<{ id: string }>('SELECT id FROM traces FINAL WHERE id IN (SELECT arrayJoin(JSONExtract({p:String}, \'Array(UUID)\'))) ORDER BY toString(id)',
+        const traces = await probe.tdb<{ id: string }>('SELECT trace_id AS id FROM curated_traces FINAL WHERE trace_id IN (SELECT arrayJoin(JSONExtract({p:String}, \'Array(String)\'))) ORDER BY trace_id',
           { p: JSON.stringify(facts.map(f => f.seeded.traceId)) });
         return { spanIds: spans.map(s => s.id), users: ordered(users), sessions: ordered(sessions), traceIds: traces.map(t => t.id) };
       }, POLL.SPAN_VISIBLE).toEqual({ spanIds: facts.flatMap(f => f.seeded.spanIds).sort(),
@@ -408,7 +408,7 @@ export async function runUsersParity({ browser: launched, scopeActors: scopes, s
         for (const [k, value] of Object.entries(f.attributes)) {
           if (typeof value === 'string') expect(row.attrs_string[k]).toBe(value);
           else if (typeof value === 'number') expect(row.attrs_number[k]).toBe(value);
-          else if (typeof value === 'boolean') expect(row.attrs_bool[k]).toBe(value ? 1 : 0);
+          else if (typeof value === 'boolean') expect(row.attrs_bool[k]).toBe(value);
           else expect(JSON.parse(row.extra)[k]).toEqual(value);
         }
       }
@@ -419,9 +419,9 @@ export async function runUsersParity({ browser: launched, scopeActors: scopes, s
     const expected = [{ type: 'string', value: '7' }, { type: 'number', value: 7 },
       { type: 'string', value: '007' }, { type: 'boolean', value: false }];
     const observedMixed = () => expect.poll(async () => {
-      const rows = await probe.catalogCh<{ attribute_type: string; value_json: string; value_fingerprint: string }>(
+      const rows = await probe.tdb<{ attribute_type: string; value_json: string; value_fingerprint: string }>(
         `SELECT organization_id, workspace_id, project_id, source_kind, attribute_key, attribute_type, value_fingerprint, value_json
-         FROM observed_attribute_values WHERE organization_id={o:String} AND workspace_id={w:String}
+         FROM fi_observed_attribute_values WHERE organization_id={o:String} AND workspace_id={w:String}
          AND project_id={p:String} AND source_kind='custom_attribute' AND attribute_key={k:String}
          GROUP BY organization_id, workspace_id, project_id, source_kind, attribute_key, attribute_type, value_fingerprint, value_json`,
         { o: a1.organizationId, w: a1.workspaceId, p: p1.id, k: key.mixed });
@@ -546,9 +546,11 @@ export async function runUsersParity({ browser: launched, scopeActors: scopes, s
     add('native guardrail positive', 'num_guardrails_triggered', 'number', 'equals', 1, ['B']);
     add('native error zero/nonmatch only', 'num_traces_with_errors', 'number', 'greater_than', 0, []);
     // activated_at is curatedwriter's insertion time, not the SDK event time.
-    // Its independently read CH source is the oracle; last_active is exact seed end.
-    const dates = await probe.ch<{ end_user_id: string; first_seen: string }>(
-      'SELECT end_user_id, formatDateTime(first_seen, \'%Y-%m-%dT%H:%i:%S.%fZ\') AS first_seen FROM end_users FINAL WHERE project_id={p:UUID} AND is_deleted=0', { p: p1.id });
+    // Its independently read stored row is the oracle; last_active is exact seed end.
+    const dates = (await probe.tdb<{ end_user_id: string; first_us: string }>(
+      'SELECT end_user_id, toString(toUnixTimestamp64Micro(first_seen)) AS first_us FROM curated_end_users FINAL WHERE project_id={p:UUID} AND is_deleted=0', { p: p1.id }))
+      .map(({ end_user_id, first_us }) => ({ end_user_id, // ISO text with all six decimals.
+        first_seen: `${new Date(Number(first_us.slice(0, -3))).toISOString().slice(0, -1)}${first_us.slice(-3)}Z` }));
     for (const field of ['activated_at', 'last_active']) {
       const values = own.map(u => field === 'activated_at' ? dates.find(d => d.end_user_id === u.id)!.first_seen
         : new Date(Math.max(...facts.filter(f => f.person === u).map(f => f.startMs + 50))).toISOString());
@@ -585,7 +587,7 @@ export async function runUsersParity({ browser: launched, scopeActors: scopes, s
         for (const row of baseline.rows) {
           const i = own.findIndex(u => u.id === row.end_user_id), u = own[i];
           // user_list.format_rows preserves nullable type, but explicitly maps
-          // the CH hash String sentinel '' to API null. Never normalize actuals.
+          // the stored hash sentinel '' to API null. Never normalize actuals.
           expect([row.user_id, row.user_id_type, row.user_id_hash]).toEqual([u.label, u.normalizedType, u.hash || null]);
           for (const [metric, values] of Object.entries(metricsExpected)) expect(Number(row[metric]), `${u.code}.${metric}`).toBeCloseTo(values[i], 5);
           expect(Date.parse(row.last_active)).toBe(Math.max(...facts.filter(f => f.person === u).map(f => f.startMs + 50)));

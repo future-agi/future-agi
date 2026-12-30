@@ -7,8 +7,8 @@ from unittest.mock import patch
 import pytest
 
 from tracer.serializers.dashboard import DashboardQuerySerializer
-from tracer.services.clickhouse.query_builders.dashboard import DashboardQueryBuilder
-from tracer.services.clickhouse.v2.query_builders.dashboard import (
+from tracer.services.trajectdb.query_builders.dashboard import (
+    DashboardQueryBuilder,
     DashboardQueryBuilderV2,
 )
 from tracer.tests.test_dashboard_annotation_grouping import config_for

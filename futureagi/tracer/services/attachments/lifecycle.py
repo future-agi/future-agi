@@ -209,7 +209,7 @@ def sweep(*, now=None):
 
 def clickhouse_spans(project_id, parents):
     """Live (trace_id, span_id) pairs; reader failures propagate to the sweep."""
-    from tracer.services.clickhouse.v2 import get_reader
+    from tracer.services.trajectdb.span_reader import get_reader
 
     rows = get_reader().list_by_ids(
         sorted({span for _, span in parents}),

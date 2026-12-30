@@ -125,7 +125,6 @@ celery==5.6.2
     #   flower
 certifi==2026.10.23
     # via
-    #   clickhouse-connect
     #   httpcore
     #   httpx
     #   minio
@@ -178,12 +177,6 @@ click-plugins==1.1.1.2
     # via celery
 click-repl==0.3.0
     # via celery
-clickhouse-cityhash==1.0.2.5
-    # via core-backend
-clickhouse-connect==1.1.1
-    # via core-backend
-clickhouse-driver==0.2.10
-    # via core-backend
 cloudpathlib==0.23.0
     # via weasel
 colorama==0.4.6 ; sys_platform == 'win32'
@@ -648,9 +641,7 @@ lxml==6.1.3
     #   python-docx
     #   xmlsec
 lz4==4.4.5
-    # via
-    #   clickhouse-connect
-    #   core-backend
+    # via core-backend
 mako==1.4.3
     # via alembic
 markdown-it-py==4.0.0
@@ -1185,7 +1176,6 @@ python-socketio==5.16.4
     # via daytona
 pytz==2025.2
     # via
-    #   clickhouse-driver
     #   drf-yasg
     #   flower
     #   pandas
@@ -1528,7 +1518,6 @@ typing-inspection==0.4.2
     #   pydantic-settings
 tzdata==2025.3
     # via
-    #   clickhouse-connect
     #   django
     #   django-celery-beat
     #   kombu
@@ -1536,9 +1525,7 @@ tzdata==2025.3
     #   psycopg
     #   tzlocal
 tzlocal==5.3.1
-    # via
-    #   celery
-    #   clickhouse-driver
+    # via celery
 uritemplate==4.2.0
     # via
     #   drf-yasg
@@ -1546,7 +1533,6 @@ uritemplate==4.2.0
 urllib3==2.8.0
     # via
     #   botocore
-    #   clickhouse-connect
     #   core-backend
     #   daytona
     #   daytona-analytics-api-client
@@ -1641,6 +1627,4 @@ yarl==1.25.1
 zipp==3.23.0
     # via importlib-metadata
 zstandard==0.25.0
-    # via
-    #   clickhouse-connect
-    #   langsmith
+    # via langsmith

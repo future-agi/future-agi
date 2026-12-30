@@ -364,7 +364,7 @@ def delete_collector_trace(source, monkeypatch):
     """The delete of a trace known only by its id: a collector's trace has no
     Postgres row, but Ask runs and eval results that point at it."""
     from tracer.services import trace_delete
-    from tracer.services.clickhouse.v2 import collector_tombstones
+    from tracer.services.trajectdb.writers import deletes as collector_tombstones
 
     monkeypatch.setattr(collector_tombstones, "session_ids_of_traces", lambda *args: [])
     return lambda **deleted: trace_delete._retire_ch_only_dependents(

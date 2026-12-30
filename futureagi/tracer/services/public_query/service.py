@@ -1,41 +1,32 @@
-"""Execute public runs/traces/threads reads and shape the stable responses.
+"""Execute public runs, traces and threads reads and shape the stable responses.
 
-Pagination is keyset-based: every page is ordered by the requested
-allowlisted column followed by the immutable CH25 span identity (or the
-session id for threads), so the order is total and a page boundary is the
-last row's complete order tuple. The continuation token is the shared signed
-Observe list cursor (:mod:`tracer.services.clickhouse.list_cursor`): it
-freezes the request window, carries the keyset and is bound to the caller's
-organization, workspace, principal, API key, project, the normalized filter
-and the order. ``select`` is deliberately not part of the cursor identity.
+Every page is ordered by the requested column, then by a span's start, trace and
+id (a thread's id), so the order is total and a page ends at the last row's
+complete position. The continuation token is the shared signed list cursor
+(``tracer.services.read_deadlines.list_cursor``): it freezes the request window,
+carries that position and is bound to the caller's organization, workspace,
+principal, API key, project, filter and order. ``select`` is not part of it.
+
+A request has one deadline for all its statements. When it runs out the read
+raises ``ReadDeadlineExceeded``, which the views answer with 503: a page is never
+silently short.
 """
 
 from __future__ import annotations
 
 import json
 import math
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any, cast
 
 from django.conf import settings
 
-from tracer.services.clickhouse.list_cursor import (
-    ListCursorError,
-    cursor_scope_for_request,
-    decode_list_cursor,
-    encode_list_cursor,
+from tracer.services.public_query.builder import (
+    PublicObserveQueryBuilder,
+    group_text,
 )
-from tracer.services.clickhouse.read_budget import ReadDeadline, WallCappedAnalytics
-from tracer.services.clickhouse.v2.saved_tags_flag import saved_tags_enabled
-from tracer.services.clickhouse.v2.saved_tags_guard import read_saved_tags_tolerant
-from tracer.services.clickhouse.v2.saved_tags_overlay import (
-    build_saved_tags_query,
-    saved_tags_from_rows,
-    tag_names,
-)
-from tracer.services.clickhouse.v2.saved_tags_writer import ENTITY_SPAN, ENTITY_TRACE
-from tracer.services.public_query.builder import PublicObserveQueryBuilder
 from tracer.services.public_query.expression import Comparison
 from tracer.services.public_query.fields import (
     RUNS,
@@ -51,6 +42,30 @@ from tracer.services.public_query.translator import (
     end_user_leaf,
     environment_leaf,
 )
+from tracer.services.read_deadlines.list_cursor import (
+    ListCursorError,
+    cursor_scope_for_request,
+    decode_list_cursor,
+    encode_list_cursor,
+)
+from tracer.services.read_deadlines.read_deadline import ReadDeadline
+from tracer.services.trajectdb.end_user_dict_reader import resolve_user_ids
+from tracer.services.trajectdb.query_service import TrajectDbQueryService
+from tracer.services.trajectdb.span_reader import (
+    ROOT_SQL,
+    USER_REMAP,
+    SpanReadScope,
+    TrajectDbSpanReader,
+    from_ns,
+    get_reader,
+)
+from tracer.services.trajectdb.writers.tags import (
+    ENTITY_TRACE,
+    build_saved_tags_query,
+    parse_tags,
+    saved_tags_from_rows,
+    tag_names,
+)
 from tracer.utils.media_offload import ResolveBudget, resolve_media
 
 DEFAULT_LIMIT = 20
@@ -60,24 +75,8 @@ CURSOR_RESOURCE = {
     TRACES: "public_traces",
     THREADS: "public_threads",
 }
-_SPAN_KEYSET_LENGTH = 6
+_SPAN_KEYSET_LENGTH = 4
 _THREAD_KEYSET_LENGTH = 2
-
-
-def _read_settings() -> dict[str, Any]:
-    # The Observe list reads' settings. On an application read
-    # (``application_read_settings``) only the memory ceiling and the block
-    # size remain: the byte and row limits are reset to 0 (no limit), like every
-    # other statement abort cap. The server cap ``_execute`` sends is what
-    # stops a statement that runs too long.
-    return {
-        "max_block_size": cast(Any, settings).OBSERVABILITY_LIST_MAX_BLOCK_SIZE,
-        "max_memory_usage": cast(Any, settings).OBSERVABILITY_LIST_MAX_MEMORY_BYTES,
-        "max_bytes_to_read": cast(Any, settings).OBSERVABILITY_LIST_MAX_BYTES,
-        "max_result_rows": cast(Any, settings).OBSERVABILITY_LIST_MAX_RESULT_ROWS,
-        "read_overflow_mode": "throw",
-        "result_overflow_mode": "throw",
-    }
 
 
 def _timeout_ms() -> int:
@@ -91,45 +90,42 @@ def _execute(
     *,
     max_result_rows: int | None = None,
 ) -> list[dict[str, Any]]:
-    """Run one statement; under ``deadline`` the server stops it at what is left.
-
-    A request that runs several statements passes the one deadline it started,
-    so the statements share a single wall instead of one each. Below the floor
-    nothing is sent and ``ReadDeadlineExceeded`` is raised (the views answer
-    503). Without a deadline the statement carries its own server cap of
-    ``_timeout_ms()``, as before; with one, the cap is the smaller of that and
-    what is left of the request's wall.
-    """
-
+    """The rows of one statement by column, within ``deadline`` and the wall of
+    one read. More than ``max_result_rows`` rows is a ``ValueError``: the server
+    has no such limit, so a statement brings its own LIMIT."""
     if not query:
         return []
-    from tracer.services.clickhouse.v2.query_service import V2AnalyticsQueryService
-
-    read_settings = _read_settings()
-    if max_result_rows is not None:
-        # A caller's own bound may tighten the operator's ceiling, never lift
-        # it. A ceiling of 0 is ClickHouse's "no limit": the caller's applies.
-        ceiling = int(read_settings["max_result_rows"] or 0)
-        read_settings["max_result_rows"] = (
-            min(ceiling, max_result_rows) if ceiling > 0 else max_result_rows
-        )
-    analytics: Any = V2AnalyticsQueryService()
-    if deadline is not None:
-        analytics = WallCappedAnalytics(
-            analytics,
-            deadline,
-            floor_ms=int(cast(Any, settings).EXACT_GRAPH_MIN_REMAINING_MS),
-        )
-    # ``timeout_ms`` is not a statement deadline; the server cap is. A statement
-    # the server stops raises ReadDeadlineExceeded, which the views answer 503.
-    result = analytics.execute_ch_query(
-        query,
-        params,
-        timeout_ms=_timeout_ms(),
-        settings=read_settings,
-        server_execution_cap_ms=_timeout_ms(),
+    rows = (
+        TrajectDbQueryService()
+        .execute(query, params, deadline=deadline, timeout_ms=_timeout_ms())
+        .as_dicts()
     )
-    return list(result.data or [])
+    if max_result_rows is not None and len(rows) > max_result_rows:
+        raise ValueError("the read returned more rows than its caller allows")
+    return rows
+
+
+def _open_reader() -> TrajectDbSpanReader:
+    return get_reader(ReadDeadline.start(_timeout_ms()))
+
+
+def _builder(
+    reader: TrajectDbSpanReader, project: Any, filters: list[dict] | None = None
+) -> PublicObserveQueryBuilder:
+    def end_user_ids(user_id: str) -> list[str]:
+        """Every id that spans of this sender's user carry."""
+        rows = reader.query(
+            "SELECT DISTINCT end_user_id FROM curated_end_users "
+            "WHERE project_id = {project_id:String} AND user_id = {user_id:String} "
+            "AND is_deleted = 0",
+            {"project_id": str(project.id), "user_id": user_id},
+        )
+        _, aliases = reader.resolve_ids(USER_REMAP, [row[0] for row in rows])
+        return sorted(aliases)
+
+    return PublicObserveQueryBuilder(
+        project_id=str(project.id), filters=filters, end_user_ids=end_user_ids
+    )
 
 
 @dataclass(frozen=True)
@@ -156,13 +152,6 @@ def _iso(value: Any) -> str | None:
 
 def _blank_none(value: Any) -> Any:
     return None if value in (None, "") else value
-
-
-def _uuid_text(value: Any) -> str | None:
-    if value in (None, ""):
-        return None
-    text = str(value)
-    return None if text == "00000000-0000-0000-0000-000000000000" else text
 
 
 def _json_or_text(value: Any) -> Any:
@@ -192,71 +181,89 @@ def _number(value: Any, cast: type) -> Any:
         return None
 
 
-def _span_payload(row: dict[str, Any]) -> dict[str, Any]:
-    status = row.get("status") or ""
+# The span fields behind each public field of a run or trace.
+_PAYLOAD_FIELDS = (
+    "id",
+    "trace_id",
+    "parent_span_id",
+    "trace_session_id",
+    "project_id",
+    "name",
+    "observation_type",
+    "status",
+    "status_message",
+    "start_time",
+    "end_time",
+    "latency_ms",
+    "model",
+    "provider",
+    "prompt_tokens",
+    "completion_tokens",
+    "total_tokens",
+    "cost",
+    "tags",
+)
+_CONTENT_FIELDS = {
+    "inputs": ("input",),
+    "outputs": ("output",),
+    "attributes": ("attrs_string", "attrs_number", "attrs_bool"),
+}
+
+
+def _span_payload(row: Mapping[str, Any]) -> dict[str, Any]:
+    status = row["status"]
     return {
-        "id": str(row.get("id") or ""),
-        "trace_id": str(row.get("trace_id") or ""),
-        "parent_run_id": _blank_none(row.get("parent_span_id")),
-        "session_id": _uuid_text(row.get("trace_session_id")),
-        "project_id": str(row.get("project_id") or ""),
-        "name": row.get("name") or "",
-        "run_type": row.get("observation_type") or "",
+        "id": row["id"],
+        "trace_id": row["trace_id"],
+        "parent_run_id": _blank_none(row["parent_span_id"]),
+        "session_id": row["trace_session_id"],
+        "project_id": row["project_id"],
+        "name": row["name"],
+        "run_type": row["observation_type"],
         "status": status or None,
-        "status_message": _blank_none(row.get("status_message")),
+        "status_message": _blank_none(row["status_message"]),
         "error": status == "ERROR",
-        "start_time": _iso(row.get("start_time")),
-        "end_time": _iso(row.get("end_time")),
-        "latency_ms": _number(row.get("latency_ms"), int),
-        "model": _blank_none(row.get("model")),
-        "provider": _blank_none(row.get("provider")),
-        "prompt_tokens": _number(row.get("prompt_tokens"), int),
-        "completion_tokens": _number(row.get("completion_tokens"), int),
-        "total_tokens": _number(row.get("total_tokens"), int),
-        "cost": _number(row.get("cost"), float),
-        "tags": _tags(row.get("tags")),
+        "start_time": _iso(row["start_time"]),
+        "end_time": _iso(row["end_time"]),
+        "latency_ms": row["latency_ms"],
+        "model": _blank_none(row["model"]),
+        "provider": _blank_none(row["provider"]),
+        "prompt_tokens": row["prompt_tokens"],
+        "completion_tokens": row["completion_tokens"],
+        "total_tokens": row["total_tokens"],
+        # A span whose price is unknown is stored, and shown, as 0.
+        "cost": 0.0 if row["cost"] is None else row["cost"],
+        "tags": _tags(row["tags"]),
     }
 
 
-def _attributes(content: dict[str, Any] | None) -> dict[str, Any]:
-    if not content:
-        return {}
-    merged: dict[str, Any] = {}
-    for column, converter in (
-        ("attrs_string", None),
-        ("attrs_number", None),
-        ("attrs_bool", bool),
-    ):
-        values = content.get(column) or {}
-        for key, value in dict(values).items():
-            merged[str(key)] = converter(value) if converter else value
-    return merged
-
-
-def _run_record(row: dict[str, Any], content: dict | None, fields) -> dict:
-    payload = _span_payload(row)
+def _content(row: Mapping[str, Any], fields) -> dict[str, Any]:
+    content: dict[str, Any] = {}
     if "attributes" in fields:
-        payload["attributes"] = _attributes(content)
+        content["attributes"] = {
+            **row["attrs_string"],
+            **row["attrs_number"],
+            **{key: bool(value) for key, value in row["attrs_bool"].items()},
+        }
     if "inputs" in fields:
-        payload["inputs"] = _json_or_text((content or {}).get("input"))
+        content["inputs"] = _json_or_text(row["input"])
     if "outputs" in fields:
-        payload["outputs"] = _json_or_text((content or {}).get("output"))
-    return {field: payload.get(field) for field in fields}
+        content["outputs"] = _json_or_text(row["output"])
+    return content
 
 
-def _trace_record(row: dict[str, Any], content, tags, fields) -> dict:
-    payload = _span_payload(row)
+def _run_record(row: Mapping[str, Any], fields) -> dict:
+    payload = {**_span_payload(row), **_content(row, fields)}
+    return {name: payload.get(name) for name in fields}
+
+
+def _trace_record(row: Mapping[str, Any], tags: list[str] | None, fields) -> dict:
+    payload = {**_span_payload(row), **_content(row, fields)}
     payload["root_run_id"] = payload["id"]
     payload["id"] = payload.pop("trace_id")
     if tags is not None:
-        # Saved trace tags win, then native ones; a trace with neither keeps
-        # its root span's tags.
-        payload["tags"] = _tags(tags)
-    if "inputs" in fields:
-        payload["inputs"] = _json_or_text((content or {}).get("input"))
-    if "outputs" in fields:
-        payload["outputs"] = _json_or_text((content or {}).get("output"))
-    return {field: payload.get(field) for field in fields}
+        payload["tags"] = tags
+    return {name: payload.get(name) for name in fields}
 
 
 _MEDIA_FIELDS = ("inputs", "outputs", "attributes")
@@ -275,103 +282,88 @@ def _resolve_media_fields(records, project, budget=None):
     return [_resolve_media_fields(record, project, budget) for record in records]
 
 
-def _thread_record(row: dict[str, Any], name: str | None, project_id, fields) -> dict:
+def _thread_record(row: Mapping[str, Any], name: str | None, project_id, fields) -> dict:
     payload = {
-        "id": str(row.get("session_id") or ""),
+        "id": str(row["session_id"]),
         "name": _blank_none(name),
         "project_id": str(project_id),
-        "start_time": _iso(row.get("session_start")),
-        "end_time": _iso(row.get("session_end")),
-        "latency_ms": _number(row.get("agg_latency_ms"), int),
-        "trace_count": _number(row.get("trace_count"), int),
-        "run_count": _number(row.get("run_count"), int),
-        "error_count": _number(row.get("error_count"), int),
-        "prompt_tokens": _number(row.get("agg_prompt_tokens"), int),
-        "completion_tokens": _number(row.get("agg_completion_tokens"), int),
-        "total_tokens": _number(row.get("agg_total_tokens"), int),
-        "cost": _number(row.get("agg_cost"), float),
+        "start_time": _iso(from_ns(row["session_start"])),
+        "end_time": _iso(from_ns(row["session_end"])),
+        "cost": _number(row["cost"], float),
     }
-    return {field: payload.get(field) for field in fields}
+    for column in (
+        "latency_ms",
+        "trace_count",
+        "run_count",
+        "error_count",
+        "prompt_tokens",
+        "completion_tokens",
+        "total_tokens",
+    ):
+        payload[column] = _number(row[column], int)
+    return {name: payload.get(name) for name in fields}
 
 
 # ---------------------------------------------------------------------------
-# hydration of fat / dimension columns for one finite page
+# the rest of a finite page
 # ---------------------------------------------------------------------------
 
 
-def _content_map(
-    builder, rows, fields, deadline=None
-) -> dict[tuple[str, str, int], dict]:
-    if not {"inputs", "outputs", "attributes"} & set(fields) or not rows:
-        return {}
-    from tracer.services.clickhouse.v2 import trajectory_sql
-    from tracer.services.clickhouse.v2.trajectory_hydration import (
-        TrajectoryHydrationUnavailable,
-    )
-
-    if trajectory_sql.require_logical_reads_for(builder.project_id):
-        raise TrajectoryHydrationUnavailable("logical_public_content_unsupported")
-    query, params = builder.build_public_content(
-        [(row["trace_id"], row["id"]) for row in rows]
-    )
-    return {
-        (str(c["trace_id"]), str(c["id"]), int(c["public_start_us"])): c
-        for c in _execute(query, params, deadline)
-    }
-
-
-def _content_for(row, contents):
-    return contents.get(
-        (str(row["trace_id"]), str(row["id"]), int(row["public_start_us"]))
-    )
-
-
-def _saved_tags(builder, entity_type, entity_ids, deadline=None) -> dict[str, Any]:
-    """Names of the tags saved in Observe, per id that has a live saved row.
-
-    A cleared list is a saved value (``[]``). Nothing is read while saved tags
-    are off, and a missing table reads as no saved rows.
-    """
-    if not saved_tags_enabled():
-        return {}
-    query, params = build_saved_tags_query(
-        project_id=builder.project_id, entity_type=entity_type, entity_ids=entity_ids
-    )
-    rows: list[dict[str, Any]] = read_saved_tags_tolerant(
-        lambda: _execute(query, params, deadline), default=[]
-    )
-    saved = saved_tags_from_rows((r["entity_id"], r["latest_tags"]) for r in rows)
-    return {entity_id: tag_names(tags) for entity_id, tags in saved.items()}
-
-
-def _with_saved_run_tags(
-    builder, rows: list[dict[str, Any]], fields, deadline=None
+def _spans_of_page(
+    reader: TrajectDbSpanReader, builder, page: list[dict[str, Any]], fields
 ) -> list[dict[str, Any]]:
-    if "tags" not in fields or not rows:
-        return rows
-    saved = _saved_tags(builder, ENTITY_SPAN, [row["id"] for row in rows], deadline)
-    return [
-        {**row, "tags": saved[str(row["id"])]} if str(row["id"]) in saved else row
-        for row in rows
+    """The page's spans with every selected field, in the page's order. A span
+    deleted since the page was read is left out."""
+    columns = [
+        *_PAYLOAD_FIELDS,
+        *(column for name in fields for column in _CONTENT_FIELDS.get(name, ())),
     ]
+    rows = reader.load(SpanReadScope.of(project_id=builder.project_id), page, columns)
+    found = {(row["trace_id"], row["id"]): row for row in rows}
+    keys = [(row["trace_id"], row["id"]) for row in page]
+    return [found[key] for key in keys if key in found]
 
 
-def _trace_tags(builder, rows, fields, deadline=None) -> dict[str, Any]:
+def _trace_tags(
+    reader: TrajectDbSpanReader, builder, rows, fields
+) -> dict[str, list[str]]:
+    """``{trace_id: tag names}``: the tags edited in Observe, a cleared list
+    included, else those the trace was stored with. A trace with neither is
+    absent and shows its root's."""
     if "tags" not in fields or not rows:
         return {}
     ids = [row["trace_id"] for row in rows]
-    query, params = builder.build_public_trace_tags(ids)
-    native = {str(r["trace_id"]): r["tags"] for r in _execute(query, params, deadline)}
-    return {**native, **_saved_tags(builder, ENTITY_TRACE, ids, deadline)}
+    stored = reader.query(
+        "SELECT trace_id, tags FROM curated_traces "
+        "WHERE project_id = {project_id:String} "
+        "AND trace_id IN {ids:Array(String)} AND is_deleted = 0",
+        {"project_id": builder.project_id, "ids": ids},
+    )
+    query, params = build_saved_tags_query(
+        project_id=builder.project_id, entity_type=ENTITY_TRACE, entity_ids=ids
+    )
+    tags = {
+        **{str(trace_id): parse_tags(value) or [] for trace_id, value in stored},
+        **saved_tags_from_rows(reader.query(query, params)),
+    }
+    return {trace_id: tag_names(items) for trace_id, items in tags.items()}
 
 
-def _thread_names(builder, rows, fields, deadline=None) -> dict[str, str]:
+def _thread_names(reader: TrajectDbSpanReader, builder, rows, fields) -> dict[str, str]:
     if "name" not in fields or not rows:
         return {}
-    query, params = builder.build_public_thread_names(
-        [row["session_id"] for row in rows]
-    )
-    return {str(r["session_id"]): r["name"] for r in _execute(query, params, deadline)}
+    return {
+        str(session_id): name
+        for session_id, name in reader.query(
+            "SELECT trace_session_id, external_session_id FROM curated_trace_sessions "
+            "WHERE project_id = {project_id:String} "
+            "AND trace_session_id IN {ids:Array(String)} AND is_deleted = 0",
+            {
+                "project_id": builder.project_id,
+                "ids": [str(row["session_id"]) for row in rows],
+            },
+        )
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -386,17 +378,10 @@ def cursor_scope(request, project) -> dict[str, Any]:
     return scope
 
 
-def _row_keyset(resource: str, row: dict[str, Any]) -> tuple[Any, ...]:
+def _row_keyset(resource: str, order: OrderSpec, row: Mapping[str, Any]) -> tuple:
     if resource == THREADS:
-        return (row["public_sort_key"], str(row["session_id"]))
-    return (
-        row["public_sort_key"],
-        int(row["public_start_us"]),
-        str(row["trace_id"]),
-        str(row["id"]),
-        str(row["observation_type"]),
-        str(row["service_name"]),
-    )
+        return (row[order.expression], str(row["session_id"]))
+    return (row["sort_key"], row["start_ns"], row["trace_id"], row["id"])
 
 
 def _check_keyset(resource: str, order: OrderSpec, keyset: tuple) -> tuple:
@@ -439,47 +424,80 @@ def _window_leaf(start: datetime, end: datetime) -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 
 
-def _page_rows(
+def _span_page(
+    reader: TrajectDbSpanReader,
     builder: PublicObserveQueryBuilder,
-    resource: str,
     *,
     order: OrderSpec,
     keyset: tuple[Any, ...] | None,
     limit: int,
-    deadline: ReadDeadline,
+    roots_only: bool,
 ) -> list[dict[str, Any]]:
-    """The first ``limit`` rows of a page.
+    """The positions of the first ``limit`` runs or traces of a page.
 
-    Runs and traces ordered by start time are read from the page boundary
-    outwards, one part of the window at a time, and stop at the part that
-    fills the page. All parts share the request's one deadline.
+    By start time the window is read in parts, from the page's start outwards,
+    until the page is full. A trace is listed at its earliest root in the window
+    only, so a later root is dropped and the read goes on after it.
     """
-
-    if resource == THREADS:
-        query, params = builder.build_public_threads_page(
-            order=order, keyset=keyset, limit=limit
-        )
-        return _execute(query, params, deadline)
-    roots_only = resource == TRACES
-    build = (
-        builder.build_public_traces_page
-        if roots_only
-        else builder.build_public_runs_page
-    )
-    rows: list[dict[str, Any]] = []
-    for time_slice in builder.public_time_slices(
-        order=order, keyset=keyset, roots_only=roots_only
-    ):
-        query, params = build(
-            order=order,
-            keyset=keyset,
-            limit=limit - len(rows),
-            time_slice=time_slice,
-        )
-        rows.extend(_execute(query, params, deadline))
-        if len(rows) >= limit:
+    page: list[dict[str, Any]] = []
+    for part in builder.public_time_slices(order=order, keyset=keyset):
+        after = keyset
+        while len(page) < limit:
+            wanted = limit - len(page)
+            query, params = builder.build_page(
+                order=order,
+                keyset=after,
+                limit=wanted,
+                roots_only=roots_only,
+                time_slice=part,
+            )
+            names = ("project_id", "trace_id", "id", "start_ns", "sort_key")
+            rows = [
+                dict(zip(names, values, strict=True))
+                for values in reader.query(query, params)
+            ]
+            if rows:
+                after = _row_keyset(TRACES, order, rows[-1])
+            page += _earliest_roots(reader, builder, rows) if roots_only else rows
+            if len(rows) < wanted:
+                break
+        if len(page) >= limit:
             break
-    return rows
+    return page
+
+
+def _earliest_roots(
+    reader: TrajectDbSpanReader,
+    builder: PublicObserveQueryBuilder,
+    rows: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Those of ``rows`` that are their trace's earliest root in the window."""
+    window = builder.window
+    where = [ROOT_SQL, "start_ns >= {low:Int64}", "start_ns < {high:Int64}"]
+    params = {"low": window.start_ns, "high": window.end_ns}
+    for number, (low, high) in enumerate(window.excluded):
+        where.append(
+            f"(start_ns < {{low_{number}:Int64}} OR start_ns >= {{high_{number}:Int64}})"
+        )
+        params |= {f"low_{number}": low, f"high_{number}": high}
+    first = reader.first_roots(
+        SpanReadScope.of(project_id=builder.project_id),
+        [row["trace_id"] for row in rows],
+        where=where,
+        params=params,
+    )
+    return [
+        row
+        for row in rows
+        if row["trace_id"] in first and first[row["trace_id"]]["id"] == row["id"]
+    ]
+
+
+def _threads(
+    reader: TrajectDbSpanReader, statement: tuple[str, dict[str, Any]]
+) -> list[dict[str, Any]]:
+    names = PublicObserveQueryBuilder.THREAD_COLUMNS
+    return [dict(zip(names, row, strict=True)) for row in reader.query(*statement)]
 
 
 def list_resource(
@@ -495,7 +513,7 @@ def list_resource(
     start_time: datetime | None = None,
     end_time: datetime | None = None,
 ) -> PublicPage:
-    deadline = ReadDeadline.start(_timeout_ms())
+    reader = _open_reader()
     order_spec = parse_order(resource, order)
     fields = parse_select(resource, select)
     items = compile_public_filter(
@@ -522,105 +540,87 @@ def list_resource(
         keyset = _check_keyset(resource, order_spec, tuple(state.order))
         seen_rows = state.seen_rows
         builder_filters.append(_window_leaf(state.window_start, state.window_end))
-    builder = PublicObserveQueryBuilder(
-        project_id=str(project.id), filters=builder_filters
-    )
-    window_start, window_end = builder.parse_time_range(builder.filters)
-    rows = _page_rows(
-        builder,
-        resource,
-        order=order_spec,
-        keyset=keyset,
-        limit=limit + 1,
-        deadline=deadline,
-    )
+    builder = _builder(reader, project, builder_filters)
+    if resource == THREADS:
+        rows = _threads(
+            reader,
+            builder.build_public_threads_page(
+                order=order_spec, keyset=keyset, limit=limit + 1
+            ),
+        )
+    else:
+        rows = _span_page(
+            reader,
+            builder,
+            order=order_spec,
+            keyset=keyset,
+            limit=limit + 1,
+            roots_only=resource == TRACES,
+        )
     has_more = len(rows) > limit
     rows = rows[:limit]
-
     next_cursor = None
-    if has_more and rows:
-        assert window_start is not None and window_end is not None
+    if has_more:
         next_cursor = encode_list_cursor(
             resource=CURSOR_RESOURCE[resource],
             scope=scope,
             query=cursor_query,
             page_size=limit,
-            window_start=window_start,
-            window_end=window_end,
-            order=_row_keyset(resource, rows[-1]),
+            window_start=builder.window.start,
+            window_end=builder.window.end,
+            order=_row_keyset(resource, order_spec, rows[-1]),
             seen_rows=seen_rows + len(rows),
         )
+    data = _records(reader, builder, project, resource, rows, fields)
+    return PublicPage(data=data, next_cursor=next_cursor, has_more=has_more)
 
-    if resource == RUNS:
-        contents = _content_map(builder, rows, fields, deadline)
-        rows = _with_saved_run_tags(builder, rows, fields, deadline)
-        data = [_run_record(row, _content_for(row, contents), fields) for row in rows]
-    elif resource == TRACES:
-        contents = _content_map(builder, rows, fields, deadline)
-        tags = _trace_tags(builder, rows, fields, deadline)
-        data = [
-            _trace_record(
-                row,
-                _content_for(row, contents),
-                tags.get(str(row["trace_id"])),
-                fields,
-            )
-            for row in rows
-        ]
-    else:
-        names = _thread_names(builder, rows, fields, deadline)
-        data = [
+
+def _records(
+    reader: TrajectDbSpanReader,
+    builder: PublicObserveQueryBuilder,
+    project: Any,
+    resource: str,
+    rows: list[dict[str, Any]],
+    fields,
+) -> list[dict[str, Any]]:
+    """The public records of a page's positions, or of its threads."""
+    if resource == THREADS:
+        names = _thread_names(reader, builder, rows, fields)
+        return [
             _thread_record(row, names.get(str(row["session_id"])), project.id, fields)
             for row in rows
         ]
-    if resource in (RUNS, TRACES):
-        data = _resolve_media_fields(data, project)
-    return PublicPage(data=data, next_cursor=next_cursor, has_more=has_more)
+    spans = _spans_of_page(reader, builder, rows, fields)
+    if resource == RUNS:
+        if "tags" in fields:
+            spans = reader.with_saved_tags(spans, names_only=True)
+        records = [_run_record(row, fields) for row in spans]
+    else:
+        tags = _trace_tags(reader, builder, spans, fields)
+        records = [_trace_record(row, tags.get(row["trace_id"]), fields) for row in spans]
+    return cast(list[dict[str, Any]], _resolve_media_fields(records, project))
 
 
 def get_resource(
     project, resource: str, resource_id: str, *, select: str | None = None
 ) -> dict[str, Any] | None:
-    deadline = ReadDeadline.start(_timeout_ms())
+    reader = _open_reader()
     fields = parse_select(resource, select)
-    builder = PublicObserveQueryBuilder(project_id=str(project.id))
-    if resource == RUNS:
-        rows = _execute(*builder.build_public_run(resource_id), deadline)
-        if not rows:
-            return None
-        contents = _content_map(builder, rows, fields, deadline)
-        rows = _with_saved_run_tags(builder, rows, fields, deadline)
-        return cast(
-            dict[str, Any],
-            _resolve_media_fields(
-                _run_record(rows[0], _content_for(rows[0], contents), fields), project
-            ),
-        )
-    if resource == TRACES:
-        rows = _execute(*builder.build_public_trace(resource_id), deadline)
-        if not rows:
-            return None
-        contents = _content_map(builder, rows, fields, deadline)
-        tags = _trace_tags(builder, rows, fields, deadline)
-        return cast(
-            dict[str, Any],
-            _resolve_media_fields(
-                _trace_record(
-                    rows[0],
-                    _content_for(rows[0], contents),
-                    tags.get(str(rows[0]["trace_id"])),
-                    fields,
-                ),
-                project,
-            ),
-        )
-    rows = _execute(*builder.build_public_thread(resource_id), deadline)
+    builder = _builder(reader, project)
+    scope = SpanReadScope.of(project_id=builder.project_id)
+    if resource == THREADS:
+        rows = _threads(reader, builder.build_public_thread(resource_id))
+    elif resource == TRACES:
+        rows = list(reader.first_roots(scope, [resource_id]).values())
+    else:
+        # A span id can be in two traces: the later one is served.
+        copies = reader.index(scope, "span_id", [str(resource_id)])
+        copies.sort(key=lambda row: (row["start_time"], row["trace_id"]))
+        rows = copies[-1:]
     if not rows:
         return None
-    names = _thread_names(builder, rows, fields, deadline)
-    return _thread_record(
-        rows[0], names.get(str(rows[0]["session_id"])), project.id, fields
-    )
+    records = _records(reader, builder, project, resource, rows, fields)
+    return records[0] if records else None
 
 
 # ---------------------------------------------------------------------------
@@ -701,7 +701,7 @@ def daily_metrics(
     spans is in one of them, exactly like the Observe environment filter.
     """
 
-    deadline = ReadDeadline.start(_timeout_ms())
+    reader = _open_reader()
     limit = max(1, min(int(limit), MAX_METRICS_LIMIT))
     page = max(1, int(page))
     days = metrics_days(start_time, end_time)
@@ -729,47 +729,38 @@ def daily_metrics(
         page_start = max(window[-1], start_time)
         page_end = min(window[0] + timedelta(days=1), end_time)
 
-        builder = PublicObserveQueryBuilder(project_id=str(project.id), filters=items)
-        for row in _execute(
-            *builder.build_public_daily_traces(
-                page_start=page_start, page_end=page_end
-            ),
-            deadline,
+        builder = _builder(reader, project, items)
+        for number, traces, p50, p95 in reader.query(
+            *builder.build_public_daily_traces(page_start=page_start, page_end=page_end)
         ):
-            day = rows.get(str(row["day"]))
-            if day is None:
-                continue
-            day["trace_count"] = _number(row.get("trace_count"), int) or 0
-            day["latency_p50"] = _finite(row.get("latency_p50"))
-            day["latency_p95"] = _finite(row.get("latency_p95"))
-
-        builder = PublicObserveQueryBuilder(project_id=str(project.id), filters=items)
-        query, params = builder.build_public_daily_usage(
-            page_start=page_start, page_end=page_end
+            started = datetime(1970, 1, 1, tzinfo=UTC) + timedelta(days=int(number))
+            day = rows.get(started.strftime("%Y-%m-%d"))
+            if day is not None:
+                day["trace_count"] = int(traces)
+                day["latency_p50"] = _finite(p50)
+                day["latency_p95"] = _finite(p95)
+        usage = reader.query(
+            *builder.build_public_daily_usage(page_start=page_start, page_end=page_end)
         )
-        for row in _execute(query, params, deadline):
-            day = rows.get(str(row["day"]))
+        # The dearest model of a day first.
+        for started, model, runs, cost, tokens_in, tokens_out in sorted(
+            usage, key=lambda row: (-float(row[3] or 0), str(row[1] or ""))
+        ):
+            day = rows.get((from_ns(started) or window[0]).strftime("%Y-%m-%d"))
             if day is None:
                 continue
-            count = _number(row.get("run_count"), int) or 0
-            cost = _number(row.get("usage_cost"), float) or 0.0
-            input_tokens = _number(row.get("usage_input_tokens"), int) or 0
-            output_tokens = _number(row.get("usage_output_tokens"), int) or 0
-            day["observation_count"] += count
-            day["total_cost"] += cost
-            day["input_tokens"] += input_tokens
-            day["output_tokens"] += output_tokens
-            model = row.get("model_name") or ""
+            figures = {
+                "count": int(runs),
+                "cost": float(cost or 0),
+                "input_tokens": int(tokens_in or 0),
+                "output_tokens": int(tokens_out or 0),
+            }
+            day["observation_count"] += figures["count"]
+            day["total_cost"] += figures["cost"]
+            day["input_tokens"] += figures["input_tokens"]
+            day["output_tokens"] += figures["output_tokens"]
             if model:
-                day["usage"].append(
-                    {
-                        "model": str(model),
-                        "count": count,
-                        "cost": cost,
-                        "input_tokens": input_tokens,
-                        "output_tokens": output_tokens,
-                    }
-                )
+                day["usage"].append({"model": str(model), **figures})
     return DailyMetricsPage(
         data=[rows[day.strftime("%Y-%m-%d")] for day in window],
         page=page,
@@ -802,9 +793,6 @@ MAX_GROUPS_LIMIT = 100
 # Rows one metrics read may return: groups (plus the probe group) times buckets.
 MAX_SERIES_POINTS = 50_000
 _INTERVAL_SECONDS = {"hour": 3600, "day": 86_400}
-_INTEGER_METRICS = frozenset(
-    {"trace_count", "span_count", "input_tokens", "output_tokens"}
-)
 
 
 @dataclass(frozen=True)
@@ -825,10 +813,34 @@ def series_point_bound(
     return (int(limit) + 1) * buckets
 
 
-def _metric_value(name: str, value: Any) -> Any:
-    if name in _INTEGER_METRICS:
-        return _number(value, int)
-    return _finite(value)
+def _metric(name: str, row: Mapping[str, Any]) -> Any:
+    """A figure no run of the point reports is None, never 0."""
+    if name in ("trace_count", "span_count"):
+        return int(row[name])
+    if name == "error_rate":
+        return row["error_count"] / row["span_count"] if row["span_count"] else None
+    if name == "total_cost":
+        return _finite(row["cost"]) if row["priced_runs"] else None
+    if name == "input_tokens":
+        return int(row[name]) if row["runs_with_input"] else None
+    if name == "output_tokens":
+        return int(row[name]) if row["runs_with_output"] else None
+    return _finite(row[name])
+
+
+def _user_names(
+    reader: TrajectDbSpanReader, project: Any, end_user_ids: list[Any]
+) -> tuple[dict[str, list[str]], list[str]]:
+    """``{name: the ids spans of that user carry}`` for these users, and the ids
+    among them that were not asked for. A migrated user has several ids; one
+    without a stored name keeps its id."""
+    asked = {str(value) for value in end_user_ids if value}
+    _, aliases = reader.resolve_ids(USER_REMAP, asked)
+    stored = resolve_user_ids(set(aliases.values()), project_ids=[project.id])
+    names: dict[str, list[str]] = {}
+    for raw, survivor in sorted(aliases.items()):
+        names.setdefault(stored.get(survivor) or survivor, []).append(raw)
+    return names, sorted(set(aliases) - asked)
 
 
 def metrics_query(
@@ -860,34 +872,52 @@ def metrics_query(
     items = compile_public_comparisons(
         TRACES, [], start_time=start_time, end_time=end_time
     )
-    builder = PublicObserveQueryBuilder(project_id=str(project.id), filters=items)
-    query, params = builder.build_public_metrics(
-        start=start_time,
-        end=end_time,
-        interval=interval,
-        group=group,
-        group_key=group_key,
-        metrics=names,
-        groups_limit=limit + 1,
-    )
-    rows = _execute(query, params, max_result_rows=MAX_SERIES_POINTS)
+    reader = _open_reader()
+    builder = _builder(reader, project, items)
+    columns = ("group", "bucket", *builder.METRIC_COLUMNS)
 
+    def read(
+        interval: str,
+        groups: list[Any] | None,
+        rows: int,
+        merged: dict[str, list[str]] | None = None,
+    ) -> list[dict[str, Any]]:
+        query, params = builder.build_public_metrics(
+            start=start_time,
+            end=end_time,
+            interval=interval,
+            group=group,
+            group_key=group_key,
+            groups=groups,
+            limit=rows,
+            merged=merged,
+        )
+        found = reader.query(query, params)
+        return [dict(zip(columns, row, strict=True)) for row in found]
+
+    # First the groups with the highest cost, one more than asked for, then the
+    # points of those.
+    top: list[Any] = [None]
+    if group is not None:
+        top = [row["group"] for row in read("none", None, limit + 1)]
+    names_of_users: dict[str, list[str]] = {}
+    if group == "end_user":
+        names_of_users, others = _user_names(reader, project, top)
+        top = [*top, *others]
+    points = (
+        read(interval, top, MAX_SERIES_POINTS + 1, names_of_users) if top else []
+    )
+    if len(points) > MAX_SERIES_POINTS:
+        raise ValueError("the request asks for too many points")
     series: dict[str | None, list[dict[str, Any]]] = {}
     rank: dict[str | None, float] = {}
-    for row in rows:
-        key = _blank_none(row.get("grp"))
-        key = None if key is None else str(key)
-        point: dict[str, Any] = {
-            "t": (
-                None
-                if interval == "none"
-                else _iso(datetime.fromtimestamp(int(row["bucket"]), UTC))
-            )
-        }
-        for name in names:
-            point[name] = _metric_value(name, row.get(name))
-        series.setdefault(key, []).append(point)
-        rank[key] = rank.get(key, 0.0) + (_finite(row.get("rank_cost")) or 0.0)
+    for row in points:
+        key = None if row["group"] in (None, "") else group_text(row["group"])
+        started = None if interval == "none" else _iso(from_ns(row["bucket"]))
+        series.setdefault(key, []).append(
+            {"t": started, **{name: _metric(name, row) for name in names}}
+        )
+        rank[key] = rank.get(key, 0.0) + (_finite(row["cost"]) or 0.0)
 
     ordered = sorted(series, key=lambda key: (-rank[key], key or ""))
     return MetricsPage(

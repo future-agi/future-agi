@@ -52,7 +52,7 @@ test('ESC-E2E-001: New issues require evidence before showing Escalating', {
         const row = await expectFeedStatus(scopeActors, project, issue, 'for_review');
         expect(row.status_origin).toBe('system');
         expect(await listIssues(scopeActors, project, 'escalating')).toEqual([]);
-        // Qualify each adapter against real PG/ClickHouse provenance, not only
+        // Qualify each adapter against real PG/TrajectDB provenance, not only
         // the creation default. One observation never confirms escalation.
         await harness.evaluate(project, 10);
         const evaluated = await storedIssue(scopeProbe, issue);

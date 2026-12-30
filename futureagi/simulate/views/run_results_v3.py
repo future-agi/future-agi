@@ -176,7 +176,7 @@ from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_serializers import ApiErrorResponseSerializer
 from tfc.utils.general_methods import GeneralMethods
 from tfc.utils.serializer_fields import JsonValueField
-from tracer.services.clickhouse.client import CHError
+from tracer.services.trajectdb import TrajectDbError
 
 logger = structlog.get_logger(__name__)
 
@@ -1475,7 +1475,7 @@ class RunTracesV3View(APIView):
             return GeneralMethods(request=request).bad_request(
                 "call_execution_id is not a call of this run."
             )
-        except (CHError, TimeoutError) as exc:
+        except (TrajectDbError, TimeoutError) as exc:
             logger.warning(
                 "run_traces_read_failed",
                 test_execution_id=str(execution.id),

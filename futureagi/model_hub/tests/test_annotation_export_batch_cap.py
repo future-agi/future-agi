@@ -51,7 +51,7 @@ from simulate.models.run_test import RunTest
 from simulate.models.scenarios import Scenarios
 from simulate.models.test_execution import CallExecution, TestExecution
 from tracer.models.project import Project, ProjectSourceChoices
-from tracer.services.clickhouse.v2.span_reader import CHSpan
+from tracer.services.trajectdb.span_reader import TrajectDbSpan as CHSpan
 
 EXPORT_URL = "/model-hub/annotation-queues/{queue_id}/export/"
 EXPORT_TO_DATASET_URL = "/model-hub/annotation-queues/{queue_id}/export-to-dataset/"
@@ -655,7 +655,7 @@ def test_export_trace_items_no_project_n_plus_one(
     )
     reader = _TraceRootsReaderCM(seed["roots"])
     with (
-        mock.patch("tracer.services.clickhouse.v2.get_reader", return_value=reader),
+        mock.patch("tracer.services.trajectdb.span_reader.get_reader", return_value=reader),
         CaptureQueriesContext(connection) as cap,
     ):
         resp = auth_client.get(

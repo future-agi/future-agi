@@ -1,6 +1,6 @@
 """Ingestion must read its own writes, even while opted-in replicas lag.
 
-Only outbound ClickHouse calls are stubbed. All reads and writes use the real
+Only outbound TrajectDB calls are stubbed. All reads and writes use the real
 router and the frozen PostgreSQL connection from ``lagging_replica``.
 """
 
@@ -8,7 +8,6 @@ import json
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
-from unittest.mock import MagicMock
 
 import pytest
 from django.db import connections, transaction
@@ -17,65 +16,53 @@ from integrations.transformers.langfuse_transformer import LangfuseTransformer
 from tfc.tests.lagging_replica import lagging_replica  # noqa: F401
 from tracer.models.observation_span import EvalLogger, ObservationSpan
 from tracer.models.trace import Trace
-from tracer.services.clickhouse.v2 import trace_writer
-from tracer.services.clickhouse.v2.deterministic_id import (
-    deterministic_trace_session_id,
-)
+from tracer.services.trajectdb.deterministic_id import deterministic_trace_session_id
+from tracer.services.trajectdb.writers import traces as trace_writer
 from tracer.utils.create_otel_span import create_single_otel_span
 from tracer.utils.langfuse_upsert import upsert_langfuse_trace
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
 
-@pytest.fixture(autouse=True)
-def disable_external_mirrors(monkeypatch):
-    monkeypatch.setenv("CH25_TRACE_DUAL_WRITE", "false")
-
-
 @pytest.fixture
-def mirror_client(monkeypatch):
-    monkeypatch.setenv("CH25_TRACE_DUAL_WRITE", "true")
-    client = MagicMock()
-    monkeypatch.setattr(trace_writer, "_get_client", lambda: client)
-    return client
+def stored(monkeypatch):
+    """The ``traces`` rows sent to TrajectDB."""
+    rows = []
+
+    def insert(batch, **_kwargs):
+        rows.extend(batch)
+        return len(batch)
+
+    monkeypatch.setattr(trace_writer, "insert_trace_rows", insert)
+    return rows
 
 
-def _mirrored_row(client):
-    client.insert.assert_called_once()
-    args, kwargs = client.insert.call_args
-    assert args[0] == "traces"
-    assert len(args[1]) == 1
-    return dict(zip(kwargs["column_names"], args[1][0], strict=True))
-
-
-def test_new_trace_mirrors_once_after_commit(
+def test_new_trace_is_stored_once_after_commit(
     lagging_replica,  # noqa: F811
     observe_project,
-    mirror_client,
+    stored,
 ):
-    """C46: a trace not yet on the replica must still reach ClickHouse."""
+    """C46: a trace not yet on the replica must still reach TrajectDB."""
     lagging_replica.freeze()
     with transaction.atomic():
         trace = Trace.objects.create(project=observe_project, name="new trace")
-        transaction.on_commit(
-            lambda: trace_writer.mirror_traces_to_clickhouse([trace.id])
-        )
-        mirror_client.insert.assert_not_called()
+        trace_writer.store_traces_on_commit([trace.id])
+        assert stored == []
 
-    row = _mirrored_row(mirror_client)
-    assert row["id"] == str(trace.id)
+    (row,) = stored
+    assert row["trace_id"] == str(trace.id)
     assert row["name"] == "new trace"
     assert row["is_deleted"] == 0
 
 
 @pytest.mark.parametrize("deleted", [False, True])
-def test_updated_trace_mirrors_current_fields_and_tombstone(
+def test_updated_trace_is_stored_with_current_fields_and_tombstone(
     lagging_replica,  # noqa: F811
     observe_project,
-    mirror_client,
+    stored,
     deleted,
 ):
-    """C46: do not mirror stale fields or lose an all_objects tombstone."""
+    """C46: do not store stale fields or lose an all_objects tombstone."""
     trace = Trace.objects.create(project=observe_project, name="old", input="old input")
     lagging_replica.freeze()
     session_id = uuid.uuid4()
@@ -86,16 +73,14 @@ def test_updated_trace_mirrors_current_fields_and_tombstone(
         trace.session_id = session_id
         trace.deleted = deleted
         trace.save()
-        transaction.on_commit(
-            lambda: trace_writer.mirror_traces_to_clickhouse([trace.id])
-        )
-        mirror_client.insert.assert_not_called()
+        trace_writer.store_traces_on_commit([trace.id])
+        assert stored == []
 
-    row = _mirrored_row(mirror_client)
+    (row,) = stored
     assert row["name"] == "updated"
     assert json.loads(row["input"]) == {"question": "latest"}
     assert row["output"] == "latest output"
-    assert row["session_id"] == str(session_id)
+    assert row["trace_session_id"] == str(session_id)
     assert row["is_deleted"] == int(deleted)
 
 

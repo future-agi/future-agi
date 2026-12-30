@@ -7,6 +7,7 @@ and wires them together based on the original parent-child hierarchy.
 
 from __future__ import annotations
 
+import json
 import uuid
 from collections import defaultdict
 from typing import Any
@@ -23,63 +24,37 @@ from agent_playground.models.node_template import NodeTemplate
 from agent_playground.utils.version_content import update_version_content
 from model_hub.models.choices import DatasetSourceChoices
 from model_hub.models.develop_dataset import Dataset
-from tracer.models.observation_span import ObservationSpan
 from tracer.models.trace import Trace
-from tracer.services.clickhouse.v2.trajectory_hydration import (
-    TrajectoryContentUnavailable,
-    TrajectoryHydrationUnavailable,
-    require_full_content,
+from tracer.services.trajectdb.span_reader import (
+    TrajectDbSpan,
+    TrajectDbSpanReader,
+    get_reader,
+    span_attributes,
 )
 
 logger = structlog.get_logger(__name__)
 
-TRACE_TO_GRAPH_CONSUMER = "agent_playground_trace_to_graph"
+# JSON columns of a stored span that travel in its overflow attributes; they are
+# no attributes of the span.
+_COLUMN_ATTRIBUTES = (
+    "model_parameters",
+    "input_images",
+    "eval_input",
+    "eval_attributes",
+)
 
 
-def _chspan_to_legacy_dict(span) -> dict[str, Any]:
-    """Build the legacy ``.values(...)`` dict shape this module used to get
-    from Django ``ObservationSpan.no_workspace_objects.filter(...).values(...)``.
-
-    ``model_parameters`` and ``span_attributes`` aren't flat CHSpan fields:
-    they round-trip through ``attributes_extra`` (see adapter.py:330) and
-    the typed-maps respectively. ``input`` / ``output`` come back as JSON
-    strings from CH and are decoded so the downstream consumers see the
-    same Python dicts they did from PG's JSONField.
-
-    The ``no_workspace_objects`` legacy manager bypassed workspace filtering;
-    the CH spans store does not encode workspace at all, so the manager
-    semantics naturally match (no extra filter needed).
-    """
-    import json as _json
-
-    from tracer.services.clickhouse.v2.span_reader import CHSpanReader
-
-    extra = CHSpanReader.attributes_extra_as_dict(span)
-    # Defensive: attributes_extra_as_dict can yield a non-dict if the
-    # underlying CH column is a raw String (schema 013) rather than typed
-    # JSON. Treat anything that's not a dict as no overflow data.
-    if not isinstance(extra, dict):
-        extra = {}
-
-    span_attributes: dict = {}
-    span_attributes.update(span.attrs_string or {})
-    span_attributes.update(span.attrs_number or {})
-    span_attributes.update(span.attrs_bool or {})
-    for k, v in extra.items():
-        if k not in (
-            "model_parameters",
-            "input_images",
-            "eval_input",
-            "eval_attributes",
-        ):
-            span_attributes[k] = v
+def _span_dict(span: TrajectDbSpan) -> dict[str, Any]:
+    """The span as this module reads it: its attributes in one dict, its input
+    and output decoded where they are JSON."""
+    attributes = span_attributes(span)
 
     def _decode_json(s):
         if not s:
             return None
         try:
-            return _json.loads(s)
-        except (_json.JSONDecodeError, TypeError):
+            return json.loads(s)
+        except (json.JSONDecodeError, TypeError):
             return s
 
     return {
@@ -90,54 +65,25 @@ def _chspan_to_legacy_dict(span) -> dict[str, Any]:
         "input": _decode_json(span.input),
         "output": _decode_json(span.output),
         "model": span.model,
-        "model_parameters": extra.get("model_parameters"),
-        "span_attributes": span_attributes,
+        "model_parameters": TrajectDbSpanReader.attributes_extra_as_dict(span).get(
+            "model_parameters"
+        ),
+        "span_attributes": {
+            key: value
+            for key, value in attributes.items()
+            if key not in _COLUMN_ATTRIBUTES
+        },
     }
 
 
-def _legacy_spans_from_postgres(
-    trace_id: str, *, project_id: str
-) -> list[dict[str, Any]]:
-    # Pinned like the ClickHouse read: the trace's project was resolved within
-    # the caller's scope, and the same trace id can exist in another project.
-    return list(
-        ObservationSpan.no_workspace_objects.filter(
-            trace_id=trace_id, project_id=project_id, deleted=False
-        )
-        .order_by("start_time")
-        .values(
-            "id",
-            "name",
-            "observation_type",
-            "parent_span_id",
-            "input",
-            "output",
-            "model",
-            "model_parameters",
-            "span_attributes",
-        )
-    )
-
-
-def _legacy_spans_from_clickhouse(
-    trace_id: str, *, project_id: str
-) -> list[dict[str, Any]]:
-    from tracer.services.clickhouse.v2 import get_reader
-
+def _trace_spans(trace_id: str, *, project_id: str) -> list[dict[str, Any]]:
+    # Pinned to the trace's project, which was resolved within the caller's
+    # scope: the same trace id can exist in another project or organization.
     with get_reader() as reader:
-        # list_by_trace orders by start_time, id — matching the prior
-        # `.order_by("start_time")` (ties on start_time previously broke
-        # by row order; here they break by id, which is stable). Pinned to
-        # the trace's project: the same trace id can exist in another
-        # project or organization.
-        chspans = reader.list_by_trace(trace_id, project_id=project_id)
-    # The LLM spans become persisted prompt templates: one whose full input
-    # or output could not be read is refused, never templated from a preview.
-    require_full_content(
-        [s for s in chspans if s.observation_type == "llm"],
-        consumer=TRACE_TO_GRAPH_CONSUMER,
-    )
-    return [_chspan_to_legacy_dict(s) for s in chspans]
+        return [
+            _span_dict(span)
+            for span in reader.list_by_trace(trace_id, project_id=project_id)
+        ]
 
 
 def convert_trace_to_graph(
@@ -157,21 +103,7 @@ def convert_trace_to_graph(
     trace_id = str(trace.id)
     project_id = str(trace.project_id)
 
-    try:
-        spans = _legacy_spans_from_clickhouse(trace_id, project_id=project_id)
-    except (TrajectoryContentUnavailable, TrajectoryHydrationUnavailable):
-        # Content that cannot be read now is not "no ClickHouse spans": the
-        # Postgres copy is not a substitute, and the request answers 503.
-        raise
-    except Exception:
-        logger.warning(
-            "trace_to_graph_clickhouse_failed, falling back to postgres",
-            trace_id=trace_id,
-            exc_info=True,
-        )
-        spans = []
-    if not spans:
-        spans = _legacy_spans_from_postgres(trace_id, project_id=project_id)
+    spans = _trace_spans(trace_id, project_id=project_id)
 
     llm_spans = [s for s in spans if s["observation_type"] == "llm"]
     if not llm_spans:

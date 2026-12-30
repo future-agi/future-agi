@@ -94,7 +94,7 @@ function seedFor(directory) {
     organizationId: "00000000-0000-4000-8000-000000000001",
     statusDirectory: directory,
     storageLane:
-      "Not applicable: host update reporting owns no Postgres or ClickHouse rows",
+      "Not applicable: host update reporting owns no Postgres or TrajectDB rows",
   };
 }
 function messageFor(mutation, seed) {

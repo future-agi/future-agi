@@ -48,14 +48,14 @@ export function standaloneMockStack(evalBackground: boolean): MockStack {
   return {
     project: 'futureagi-e2e-standalone',
     extraNetworks: { app: ['link-public'] },
-    services: ['app', 'mock-llm', 'mock-google', 'postgres', 'clickhouse'],
+    services: ['app', 'mock-llm', 'mock-google', 'postgres', 'trajectdb'],
     // `app` has no extra hosts: the code-executor loopback alias is gone, and flows that
     // register the Distributed gateway URL reach `app` through its agentcc-gateway network alias.
     extraHosts: { app: [] },
     endpoints: [
       ['mock-google', '28443/tcp', E2E.googleMockUrl],
       ['app', '3000/tcp', E2E.appUrl], ['app', '8000/tcp', E2E.apiUrl], ['app', '8080/tcp', E2E.gatewayUrl],
-      ['postgres', '5432/tcp', E2E.pgUrl], ['clickhouse', '8123/tcp', E2E.chUrl],
+      ['postgres', '5432/tcp', E2E.pgUrl], ['trajectdb', '4318/tcp', E2E.tdbUrl],
     ],
     sources: [
       ['mock-google', '/srv/server.py', fileURLToPath(new URL('../stack/mock-google/server.py', import.meta.url)), ['/srv/server.py']],

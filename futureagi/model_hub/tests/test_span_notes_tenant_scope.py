@@ -32,7 +32,8 @@ from tfc.constants.roles import OrganizationRoles
 from tfc.middleware.workspace_context import clear_workspace_context
 from tracer.models.project import Project
 from tracer.models.span_notes import SpanNotes
-from tracer.services.clickhouse.v2.span_reader import CHSpan, SpanScope
+from tracer.services.trajectdb.span_reader import SpanScope
+from tracer.services.trajectdb.span_reader import TrajectDbSpan as CHSpan
 
 _PASSWORD = "testpassword123"
 _SHARED_SPAN_ID = "a1b2c3d4e5f60718"
@@ -424,7 +425,7 @@ def two_org_span_env(db, monkeypatch):
         ),
     ]
     monkeypatch.setattr(
-        "tracer.services.clickhouse.v2.get_reader",
+        "tracer.services.trajectdb.span_reader.get_reader",
         lambda: _SharedSpanReader(copies),
     )
 

@@ -1,6 +1,7 @@
 """Precision planning and explicit per-cell targets preserve classification."""
 
 import math
+from datetime import UTC, datetime
 from unittest.mock import patch
 
 import pytest
@@ -13,7 +14,23 @@ from tracer.services.eval_tasks.sampling.policy import (
     policy_version,
     validate_policy,
 )
-from tracer.tests.test_eval_sampling_policy import NOW, PROJECT, policy
+
+NOW = datetime(2026, 10, 21, tzinfo=UTC)
+PROJECT = "ba052ed0-921f-4aa9-972d-7bbbc79e5d30"
+
+
+def policy(**changes):
+    value = {
+        "version": 1,
+        "sampling_unit": "session",
+        "mode": "closed",
+        "window": {"start": "2026-10-19T00:00:00Z", "end": "2026-10-20T00:00:00Z"},
+        "default": {"target_n": 10},
+        **changes,
+    }
+    if changes.get("mode") == "live" and "window" not in changes:
+        value["window"]["end"] = None
+    return value
 
 
 def test_empty_cell_quotas_do_not_change_historical_policy_versions():

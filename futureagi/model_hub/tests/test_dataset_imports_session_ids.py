@@ -22,11 +22,10 @@ SENT = "walk-session-033"
 
 @pytest.fixture
 def observe(actors):
-    """The Observe reads behind the real session export, with ClickHouse mocked.
+    """The Observe reads behind the real session export, with TrajectDB mocked.
 
-    The span reader returns ``trace_session_id`` as a ``uuid.UUID``, as
-    clickhouse-connect does for a UUID column. The first session carries the
-    session.id the trace sent; the second was stored without one.
+    The first session carries the session.id the trace sent; the second was
+    stored without one.
     """
     a = actors[0]
     project = project_of(a)
@@ -62,9 +61,15 @@ def observe(actors):
         {sid: [sid] for sid in ids},
         {sid: sid for sid in ids},
     )
-    # The preview's discovery read: id, trace_id, trace_session_id, name, start.
-    reader._client.query.return_value.result_rows = [
-        (root.id, root.trace_id, root.trace_session_id, "root", start) for root in roots
+    discovered = [
+        {
+            "span_id": root.id,
+            "trace_id": root.trace_id,
+            "session_id": str(root.trace_session_id),
+            "name": "root",
+            "timestamp": start,
+        }
+        for root in roots
     ]
 
     def session_fields(ids, **kwargs):
@@ -75,15 +80,14 @@ def observe(actors):
         }
 
     with (
-        patch("tracer.services.clickhouse.v2.get_reader") as export_reader,
-        patch("tracer.services.dataset_sources.get_reader") as source_reader,
+        patch("tracer.services.trajectdb.span_reader.get_reader") as export_reader,
+        patch("tracer.services.dataset_sources.read_rows", return_value=discovered),
         patch(
-            "tracer.services.clickhouse.v2.trace_session_dict_reader.resolve_session_fields",
+            "tracer.services.trajectdb.trace_session_dict_reader.resolve_session_fields",
             side_effect=session_fields,
         ),
     ):
         export_reader.return_value.__enter__.return_value = reader
-        source_reader.return_value.__enter__.return_value = reader
         yield SimpleNamespace(
             project=project,
             named=named,

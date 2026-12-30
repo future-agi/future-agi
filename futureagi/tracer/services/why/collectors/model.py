@@ -16,12 +16,12 @@ attribute catalog can list a project's other keys before its speech keys.
 
 import structlog
 
-from tracer.services.clickhouse.read_budget import (
-    is_clickhouse_api_read_unavailable_error,
-)
-from tracer.services.clickhouse.v2.query_builders.why_events import (
+from tracer.services.trajectdb.errors import is_read_unavailable_error
+from tracer.services.trajectdb.query_builders.why_events import (
     model_ramp_query,
+    model_ramp_rows,
     speech_ramp_query,
+    timed_rows,
 )
 from tracer.services.why import lanes
 
@@ -112,15 +112,14 @@ def _speech_rows(project, start, end, run, partial=None) -> list[dict]:
     there are none, so the LLM models still do, and ``partial`` (a set) gets
     ``SPEECH_PART``: the speech models were not checked."""
     try:
-        rows: list[dict] = run(*speech_ramp_query(project.id, start, end))
+        return timed_rows(run(*speech_ramp_query(project.id, start, end)))
     except Exception as exc:
-        if not is_clickhouse_api_read_unavailable_error(exc):
+        if not is_read_unavailable_error(exc):
             raise
         logger.info("why_speech_ramp_unavailable", project_id=str(project.id))
         if partial is not None:
             partial.add(SPEECH_PART)
         return []
-    return rows or []
 
 
 def _speech_events(rows, start) -> tuple[str, list[dict]]:
@@ -232,7 +231,9 @@ def collect(project, start, end, run, *, partial=None) -> tuple[str, list[dict]]
     The ramps read from ``lanes.LOOKBACK`` before ``start``, so a model that
     already served then is not reported as new.
     """
-    rows = run(*model_ramp_query(project.id, start - lanes.LOOKBACK, end))
+    rows = model_ramp_rows(
+        run(*model_ramp_query(project.id, start - lanes.LOOKBACK, end))
+    )
     origin, events = "", []
     if any(_key(row) for row in rows):
         origin = FROM_SPANS

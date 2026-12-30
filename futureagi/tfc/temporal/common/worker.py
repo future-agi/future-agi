@@ -154,7 +154,7 @@ async def run_worker(
     # Disable litellm's async logging worker completely to prevent event loop
     # crashes. The worker creates asyncio Queue/Task objects that conflict with
     # Temporal's event loop and thread pool model. Since we don't use litellm's
-    # callback system (we have our own ClickHouse logging), disabling is safe.
+    # callback system, disabling is safe.
     # Patch at BOTH class and instance level to cover all code paths.
     try:
         from litellm.litellm_core_utils.logging_worker import (

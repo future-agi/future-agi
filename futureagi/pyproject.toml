@@ -17,18 +17,12 @@ dependencies = [
     "django-anymail",
     "django-cors-headers",
 
-    "clickhouse-driver",
     "sqlglot==28.10.1",
     # <25 (was <24): transformers>=5.25.0 (CVE-2026-145808) needs
     # huggingface-hub>=2.4.0, which only datasets>=5.1.0 accepts, and
     # datasets>=5.1.0 needs pyarrow>=24.0.0.
     "pyarrow>=23.0.1,<25",
-    "clickhouse-cityhash==1.0.2.5",
     "lz4==4.4.5",
-    # HTTP-based CH client used by tracer/services/clickhouse/v2/apply_schema.py.
-    # Without it the boot hook in model_hub/apps.py:_migrate_v1_spans_if_needed
-    # can't re-apply the v2 schema after dropping a v1 spans table.
-    "clickhouse-connect",
     # litellm 1.84.x requires openai>=2.20.0; the floor records that so a
     # resolution without litellm cannot drop back to a version it rejects.
     "openai>=2.20.0",
@@ -409,8 +403,6 @@ django_settings_module = "tfc.settings.settings"
 
 [dependency-groups]
 dev = [
-    # Embedded ClickHouse engine for the native SQL parity fixtures; not a runtime dependency.
-    "chdb==3.7.2; sys_platform == 'linux' or sys_platform == 'darwin'",
     "en-core-web-sm @ https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.8.0/en_core_web_sm-3.8.0-py3-none-any.whl",
     "pytest>=8.4.1",
     "pytest-asyncio>=0.21.0",

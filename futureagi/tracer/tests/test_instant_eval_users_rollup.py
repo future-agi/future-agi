@@ -14,7 +14,7 @@ import pytest
 from tracer.models.eval_task import EvalTask, EvalTaskStatus, RunType
 from tracer.models.instant_eval import InstantEvalRow, InstantEvalRun
 from tracer.models.observation_span import EvalLogger
-from tracer.services.clickhouse.v2.trajectory_hydration import CSV_UNAVAILABLE_PREFIX
+from tracer.services.instant_eval_summary import CSV_UNAVAILABLE_PREFIX
 from tracer.services.instant_eval_answers import record_answer
 from tracer.tests.test_instant_eval_scale import (
     EXPORT,

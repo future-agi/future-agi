@@ -68,9 +68,9 @@ An assertion that cannot fail is worse than no assertion, because it reads as co
 - **Deltas** where a pre-existing row would satisfy the check: count before, act, require growth.
 - **A state, not a count**, wherever failure has a state: poll for the terminal status so a row that
   arrived and failed is distinguishable from one that has not arrived.
-- Every read of a ClickHouse ReplacingMergeTree — the spans table and every CDC-fed table — uses
-  `FINAL`. Without it an unmerged read hands back the stale version and the assertion passes on the
-  wrong row.
+- Every column a TrajectDB read names exists in `futureagi/tracer/services/trajectdb/schema` (or in the
+  mirrored Postgres table). An unknown column reads as NULL without an error, so an assertion that
+  expects `null`, an empty string or no rows can pass on a typing error.
 - API-lane reads go through the same list endpoint the UI calls, and the response is typed against
   the one real envelope. **No `||` or `??` fallback chains on response fields**: read the serializer,
   or capture a live request, and code against what it actually returns.
@@ -88,7 +88,7 @@ An assertion that cannot fail is worse than no assertion, because it reads as co
 ## Waiting
 
 - Waits on a store or an async job use the shared `POLL` budgets from `lib/state-probe.ts`, chosen by
-  **what is being waited on** — collector writes, an eval task's own status, any CDC-fed table,
+  **what is being waited on** — collector writes, an eval task's own status, any mirrored `pg_` table,
   generic async work — not by which flow is being written. A literal timeout on one of _those_ waits
   is a finding: it means a budget was retuned for one flow instead of at its source.
 - Browser waits are the exception, and they have their own convention: every `expect`, `toHaveURL`

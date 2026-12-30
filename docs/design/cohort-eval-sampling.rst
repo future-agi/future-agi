@@ -45,12 +45,12 @@ Implemented requirements
   context are persisted. The same metadata survives evaluation result writes.
 * Continuous reconciles admit late-arriving eligible rows of previously selected
   units. Closed cohorts never rerank or evict existing members on later polls.
-* Queries aggregate units in ClickHouse and stream blocks of at most 1,000 rows.
+* Queries aggregate units in TrajectDB and read blocks of at most 1,000 rows.
   Closed expansion transfers only selected member batches, bounded by unit
   count and parameter bytes, and pushes each batch's unit IDs (with their
   remap aliases) into every physical ``spans`` read, so a batch replays only
   the traces of its own members instead of rescanning the whole window.
-  ClickHouse inlines a CTE at every reference, so the canonical session/user
+  The canonical session/user
   remap maps take the ids they expand from an id-only physical scan of the
   same scope rather than from the replayed latest state: a
   statement replays the latest state once per ``sampling_source`` reference
@@ -160,7 +160,7 @@ For a non-Instant historical task with a closed policy, the first workflow
 reconcile waits until the task's original ``created_at + S``. Temporal owns
 this timer: restart does not start a fresh margin and a continue-as-new hop
 skips the initial reconcile. This does not change ``frozen_at`` to creation
-time. The ClickHouse clock at the actual read still sets the cutoff; clock
+time. The TrajectDB clock at the actual read still sets the cutoff; clock
 skew, a late wake or intervening arrivals can change membership.
 
 During a rolling upgrade an older status activity returns no deadline and
@@ -243,7 +243,7 @@ Evidence: ``test_prn_nesting_overlap_and_rotation`` (10,000 ids: nested rates
 and quotas, 100% cross-task agreement against about 1% for independent
 policies, disjoint rotations, order/pagination stability),
 ``test_prn_hash_uniformity_chi_square_100k`` (100,000 ids in 100 bins at two
-start points, chi-square p > 0.001) and the real-ClickHouse
+start points, chi-square p > 0.001) and, on ClickHouse,
 ``test_coordinated_prn_sql_matches_reference_nests_and_persists`` (closed
 bottom-k and two-rule live Bernoulli, including an interval that wraps past the
 top of the circle, equal the Python reference unit for unit; a deliberately
@@ -261,7 +261,7 @@ audit" tab, present only for policy tasks.
 
 * Closed cohorts: the realized sample is the persisted membership. The
   population of every stratum is re-read once at the cohort's ``frozen_at``
-  with the preview statement (one bounded ClickHouse read under the sampling
+  with the preview statement (one bounded TrajectDB read under the sampling
   read budget and the per-actor preview admission), so strata whose quota is
   zero are reported too. A stratum whose re-read population or quota no longer
   equals the persisted ``population_size`` and member count is marked
@@ -304,7 +304,7 @@ Evidence: ``test_eval_sampling_audit.py`` checks the report against
 hand-computed values (for example ``n_eff = 1536/277`` and ``deff = 831/512``
 for weights 2.5 x 2, 10 x 4 and 1 x 3; chi-square ``271/15`` on 3 df) and the
 endpoint statuses (404 unknown task, other workspace or no cohort, 400 no
-policy, 409 uncertified cohort). The real-ClickHouse
+policy, 409 uncertified cohort). On ClickHouse,
 ``test_closed_audit_endpoint_reports_frozen_design_weights_and_balance``
 freezes a five-cell design, checks every per-cell number, ``n_eff =
 13824/1693``, the weighted population of 48, the locale balance and the
@@ -378,7 +378,7 @@ pass before its next write; an expired holder is fenced out.
 
 **Pending-proof exception:** revalidation holds the PostgreSQL transaction,
 task and shared evaluator row locks, cohort lease-update lock, and one page of
-pending-entry row locks across its bounded ClickHouse current-state read and,
+pending-entry row locks across its bounded TrajectDB current-state read and,
 for trace filters, witness reads. This prevents the drain from claiming entries
 while a negative proof is in flight and serializes the proof with configuration
 edits. Consequently, a slow pending proof can block task/evaluator edits until
@@ -388,7 +388,7 @@ reader/compiler (with only its network stream controlled), prove competing
 NOWAIT locks fail during the proof, and prove they succeed after commit.
 Most other engine tests replace the pending reader with a PostgreSQL-derived
 answer; their discovery-stream probes do not qualify this exception. Separate
-ClickHouse tests exercise actual pending proofs. Idempotent materialization and
+tests on ClickHouse exercised actual pending proofs. Idempotent materialization and
 the forward-only cursor (updated last) make a retried pass safe.
 
 Every selected ``EvalLogger`` carries ``output_metadata._task_selection.sampling``::
@@ -443,9 +443,9 @@ queryset as task creation. Its statuses are precise: invalid policies,
 unsupported task filters, user-relative filter principals, explicit time
 filters, oversized identities, an over-budget compiled statement and read
 ceilings return 400 with the cause;
-time/memory pressure, a refused/reset/timed-out/dropped connection or a ClickHouse
+time/memory pressure, a refused/reset/timed-out/dropped connection or a TrajectDB
 connection/concurrency exhaustion returns a sanitized 503; anything else,
-including any other ClickHouse server error, returns a sanitized 500. Each actor (organization and user) may
+including any other TrajectDB server error, returns a sanitized 500. Each actor (organization and user) may
 have one preview in flight and 12 per minute (``EVAL_SAMPLING_PREVIEW_CONCURRENCY``
 and ``EVAL_SAMPLING_PREVIEW_PER_MINUTE``); excess requests get 429 with
 ``Retry-After``, and the guard fails closed (503) if its cache is unavailable. No policy accepts another tenant's policy/project/
@@ -454,7 +454,7 @@ checks. The planner receives the authorized project, uses fixed table names,
 and binds all external values. Remap expansion is restricted to IDs touched by
 that project's finite source window, avoiding a global remap fanout.
 
-Sampling freezes and forward watermarks use the ClickHouse server's UTC clock,
+Sampling freezes and forward watermarks use the TrajectDB server's UTC clock,
 the authority for physical arrival versions, rather than the API host's clock.
 Policy cursors are not clamped to PostgreSQL task creation time, so host/DB clock
 skew cannot create an arrival gap. Native reads retain microseconds by binding
@@ -483,7 +483,7 @@ The preview reports per-cell eligible/selected units and rows and expected
 evaluation runs. It is a population snapshot, not a reservation, and returns
 ``estimated_cost: null`` rather than a provider-price estimate. Closed cohorts
 retain their frozen membership; late eligible rows of already selected units
-can be admitted on later polls, as exercised by the real-ClickHouse suite below.
+can be admitted on later polls, as the ClickHouse suite below exercised.
 
 Verification and rollout
 ------------------------
@@ -505,13 +505,11 @@ Reproducible commands, using the project's backend environment and Node 22.18::
 
     cd futureagi
     python -m pytest tracer/tests/test_eval_sampling_policy.py \
-      tracer/tests/test_eval_sampling_engine.py \
-      tracer/tests/test_eval_sampling_clickhouse.py
+      tracer/tests/test_eval_sampling_engine.py
     python manage.py makemigrations --check --dry-run
     cd ..
-    python scripts/verify-eval-sampling-native.py \
-      --clickhouse /path/to/verified/clickhouse \
-      --backend-python /path/to/backend/python
+    bash futureagi/.ci/trajectdb-binary.sh /tmp/trajectdb
+    futureagi/.venv/bin/python scripts/verify-eval-sampling-native.py --trajectdb /tmp/trajectdb
     scripts/generate-openapi-schema.sh
     cd frontend
     npm run contracts:generate
@@ -520,7 +518,9 @@ Reproducible commands, using the project's backend environment and Node 22.18::
       src/sections/tasks/__tests__/TaskCreatePage.mixed-filters.test.jsx \
       src/sections/common/EvalsTasks/__tests__/getDefaultTaskValues.test.js
 
-The real-ClickHouse suite also proves, through ``system.query_log``, that
+The store suite and every figure in the next two paragraphs are from ClickHouse, the
+trace store until TrajectDB replaced it. They have not been measured again on
+TrajectDB. That suite also proved, through ``system.query_log``, that
 adding 24 non-member contacts (one part each) grows the full-window read by at
 least their 96 spans while a closed member page returns identical rows and its
 own read grows by less than an eighth of that, and that a live proof never
@@ -542,8 +542,16 @@ legacy ``observation_type`` filter, from 113,942,676 to 40,442,460 bytes and
 from 5.5 s to 3.2 s. Read bytes are deterministic; timings on that host are
 noisy and are not a production benchmark.
 
-The native script executes the production query compiler on real ClickHouse
-25.8+ with bounded synthetic fixtures (at most 220 spans per case), including a
+.. warning::
+
+   On TrajectDB v1.14.2 every case of the native script fails (21 of 21, on
+   2026-12-30). The sampling queries still call ``throwIf``, which TrajectDB does not
+   have, so cohort sampling itself does not work there yet. The tests this page names
+   as evidence ran on ClickHouse.
+
+The native script executes the production query compiler on servers of its own,
+started from the given TrajectDB binary,
+with bounded synthetic fixtures (at most 220 spans per case), including a
 5-by-4 cell population, overlap, rare-case census, independently ranked members,
 remapped session/user IDs, missing IDs and span/trace/session row types. It is not
 an ingestion/load benchmark. The database engine tests include a 5,000-row
@@ -553,7 +561,7 @@ An isolated SQLite smoke harness is useful for logic checks but does not qualify
 PostgreSQL migrations, row locks, constraints or concurrency.
 
 The approved browser flow is EVAL-E2E-020 in the generated E2E catalog. Release
-gates remain the full PostgreSQL + CH25 integration suite, managed execution of
+gates remain the full PostgreSQL + TrajectDB integration suite, managed execution of
 that create/edit/preview/late-selection flow and a one-sided fallibility run
 per backend assertion. Catalog/typecheck and mocked HTTP component tests are not
 substitutes for those gates. Automatic recurring windows, unbounded contact

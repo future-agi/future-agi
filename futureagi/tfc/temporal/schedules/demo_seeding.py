@@ -8,6 +8,6 @@ DEMO_SEEDING_SCHEDULES = [
         activity_name="recover_demo_data_activity",
         interval_seconds=60,
         queue="default",
-        description="Retry persisted demo seeding and ClickHouse publication intents",
+        description="Retry persisted demo seeding and TrajectDB publication intents",
     ),
 ]

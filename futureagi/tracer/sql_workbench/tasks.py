@@ -15,7 +15,7 @@ from .catalog import CatalogUnavailable, EvalConfigLimitExceeded
 from .atql_compiler import compile_atql, preflight_ownership
 from .compiler import UnsafeQuery, compile_query
 from .errors import user_message
-from .runner import QueryCancelled, QueryDeadlineExpired, QueryUnavailable, project_token, run
+from .runner import QueryCancelled, QueryDeadlineExpired, QueryUnavailable, check_scan_bound, project_token, run
 from .service import (
     EXECUTION_SECONDS,
     confirm_stopped,
@@ -90,6 +90,7 @@ def execute_sql(job_id):
                 raise QueryDeadlineExpired()
             return False
 
+        check_scan_bound(sql, scope, tier=tier)
         result = run(sql, job.id, cancelled, project_id=job.project_id, dialect=job.dialect, tier=tier)
         # Revocation during execution must not publish a previously admitted result.
         project = authorize(actor, job.project_id)

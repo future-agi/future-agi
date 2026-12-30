@@ -104,7 +104,7 @@ test('EVAL-E2E-084: a Tracing test input cleared before Save Version stays empty
         childAttributes: attributes,
       });
       await expect.poll(async () => {
-        const rows = await probe.ch<{ n: string }>(
+        const rows = await probe.tdb<{ n: string }>(
           'SELECT count() AS n FROM spans FINAL WHERE trace_id = {t:String}',
           { t: trace.traceId },
         );

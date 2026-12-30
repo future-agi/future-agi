@@ -1,6 +1,6 @@
 """Shared dashboard query contract constants.
 
-Keep serializer inference and ClickHouse validation on the same aggregation
+Keep serializer inference and TrajectDB validation on the same aggregation
 classification so a request cannot be accepted as text and fail later in the
 query builder.
 """

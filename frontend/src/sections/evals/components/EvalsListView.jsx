@@ -523,7 +523,7 @@ const EvalsListView = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [allEvalNames, creatorsVersion]);
 
-  // Fetch 30-day charts separately (ClickHouse, async)
+  // Fetch 30-day charts separately (TrajectDB, async)
   const templateIds = useMemo(() => items.map((item) => item.id), [items]);
   const {
     data: chartsRead,

@@ -11,7 +11,7 @@ from accounts.models.organization import Organization
 from model_hub.views import separate_evals as playground
 from tracer.models.project import Project
 from tracer.models.trace import Trace
-from tracer.tests._ch_seed import seed_ch_span, seed_ch_trace
+from tracer.tests._tdb_seed import seed_span, seed_trace
 from tracer.utils.eval import build_trace_context
 
 pytestmark = pytest.mark.django_db
@@ -74,7 +74,7 @@ def preview(auth_client, monkeypatch):
 
 def _seed_span(project, trace_id, start, name, tokens):
     span_id = str(uuid4())
-    seed_ch_span(
+    seed_span(
         {
             "id": span_id,
             "project_id": str(project.id),
@@ -113,7 +113,7 @@ def test_preview_injects_project_scoped_trace_context(preview, projects, source)
         # No curated CH trace row: the original PG metadata must still be used.
         trace.save()
     else:
-        seed_ch_trace(trace)
+        seed_trace(trace)
         assert not Trace.objects.filter(pk=trace.id).exists()
 
     span_id = _seed_span(own, trace.id, start, "own span", 7)
@@ -208,8 +208,8 @@ def test_trace_of_another_workspace_sends_no_context_to_the_judge(
     if source == "postgres":
         trace.save()
     else:
-        seed_ch_trace(trace)
-    seed_ch_span(
+        seed_trace(trace)
+    seed_span(
         {
             "id": str(uuid4()),
             "project_id": str(other_workspace_project.id),
@@ -236,7 +236,7 @@ def test_trace_of_another_workspace_sends_no_context_to_the_judge(
 def test_preview_foreign_trace_is_indistinguishable_from_missing(preview, projects):
     _, other = projects
     foreign = Trace(project=other, name="Foreign trace")
-    seed_ch_trace(foreign)
+    seed_trace(foreign)
     _seed_span(other, foreign.id, datetime.now(UTC), "Foreign span", 21)
 
     missing_response, missing_context = preview(uuid4())
@@ -261,7 +261,7 @@ def _seed_usage_span(
     span_attributes=None,
 ):
     resolved_id = span_id or str(uuid4())
-    seed_ch_span(
+    seed_span(
         {
             "id": resolved_id,
             "project_id": str(project.id),

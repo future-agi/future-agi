@@ -302,8 +302,8 @@ class RestoreTests(unittest.TestCase):
 
     def test_restore_all_stores_and_config_before_start_and_verified_resume_never_reextracts(self):
         self.adapter.restore_volumes()
-        self.assertEqual(sum(p == 'clear' for _, p in LocalHelpers.calls), 3)
-        self.assertEqual(sum(p == 'extract' for _, p in LocalHelpers.calls), 3)
+        self.assertEqual(sum(p == 'clear' for _, p in LocalHelpers.calls), len(backup.VOLUMES))
+        self.assertEqual(sum(p == 'extract' for _, p in LocalHelpers.calls), len(backup.VOLUMES))
         LocalHelpers.calls = []
         self.adapter.restore_volumes()
         self.assertFalse(any(p in ('clear', 'extract') for _, p in LocalHelpers.calls))
@@ -386,7 +386,7 @@ class RestoreTests(unittest.TestCase):
         self.assertEqual(self.ledger.backup_seal.snapshot_at, self.artifact.seal.snapshot_at)
 
     def test_every_damaged_archive_or_member_inventory_refuses_before_clear(self):
-        for leaf in ('app-data.tar', 'postgres-data.tar', 'clickhouse-data.tar', 'app-data.members.jsonl', 'inventory.json'):
+        for leaf in ('app-data.tar', 'postgres-data.tar', 'trajectdb-data.tar', 'trajectdb-pg-mirror-data.tar', 'app-data.members.jsonl', 'inventory.json'):
             path = self.ledger.directory / leaf
             original = path.read_bytes()
             path.write_bytes(original[:100])
@@ -410,7 +410,7 @@ class PresealAvailabilityRecoveryTests(unittest.TestCase):
 
     def test_acknowledged_source_stop_and_bookkeeping_survive_each_completion_crash_edge(self):
         for edge in ('after_result_fsync', 'after_completion'):
-            for stop in (1, 2, 3):
+            for stop in (1, 2, 3, 4):
                 with self.subTest(edge=edge, stop=stop):
                     f, ledger, source = self.fixture()
                     real_complete, real_save = ledger.complete, ledger._save
@@ -434,7 +434,7 @@ class PresealAvailabilityRecoveryTests(unittest.TestCase):
                         f.adapter.run_quiesced(f.expected, ledger, source, proof_directory_fd=f.proof_fd)
                     fresh = RecoveryLedger.open(ledger.directory, expected=f.expected)
                     self.assertIsNone(fresh.snapshot['pending'])
-                    self.assertEqual(fresh.snapshot['stopped_container_ids'], [str(i) * 64 for i in range(1, stop + 1)])
+                    self.assertEqual(fresh.snapshot['stopped_container_ids'], [i * 64 for i in '1423'[:stop]])  # app, mirror, postgres, trajectdb
                     self.assertIsNone(fresh.backup_seal)
                     self.assertFalse((f.proof_dir / 'proof.json').exists())
                     f.daemon.calls.clear()
@@ -447,7 +447,7 @@ class PresealAvailabilityRecoveryTests(unittest.TestCase):
                     self.assertFalse(any(c[0] in ('start', 'stop', 'run') for c in f.daemon.calls))
 
     def test_unacknowledged_source_stop_still_blocks_availability_restart(self):
-        for stop in (1, 2, 3):
+        for stop in (1, 2, 3, 4):
             with self.subTest(stop=stop):
                 f, ledger, source = self.fixture()
                 real_complete = ledger.complete
@@ -561,9 +561,7 @@ class ArchiveInventoryV2Tests(unittest.TestCase):
         self.assertEqual(result['inventory_version'], 2)
         self.assertEqual(rows[0]['name'], '.')
 
-    def test_absolute_symlink_qualification_is_clickhouse_only(self):
-        _, rows = self.verify([self.member('link', tarfile.SYMTYPE, '/var/lib/clickhouse/store/a')], root='/var/lib/clickhouse')
-        self.assertEqual(rows[0]['link'], '/var/lib/clickhouse/store/a')
+    def test_no_store_of_this_release_qualifies_for_an_absolute_symlink(self):
         for root in ('/data', '/var/lib/postgresql/data'):
             with self.assertRaises(backup.BackupError):
                 self.verify([self.member('link', tarfile.SYMTYPE, root + '/other')], root=root)

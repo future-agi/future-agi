@@ -1,10 +1,10 @@
-"""Regression guard: no new TTL DELETE and no new ClickHouse hard-delete code.
+"""Regression guard: no new TTL DELETE and no new hard-delete code.
 
 Owner ruling: soft delete only. Customer data is never removed by a
 table TTL or by a hard-delete statement. This test fails on any NEW occurrence of:
 
 * a table or column ``TTL`` rule whose action is ``DELETE`` or that names no
-  action (``DELETE`` is the default) in a v2 schema file or a Python DDL string;
+  action (``DELETE`` is the default) in a schema file or a Python DDL string;
 * ``ttl_only_drop_parts = 1`` in the same places;
 * ``ALTER TABLE <t> [ON CLUSTER c] DELETE`` (templated tables, a templated
   ``{on_cluster}`` and ``+`` / implicit string concatenation included),
@@ -12,8 +12,8 @@ table TTL or by a hard-delete statement. This test fails on any NEW occurrence o
   case, templated and f-string tables included), ``DROP TABLE`` / ``DROP
   DATABASE``, ``TRUNCATE``, ``CREATE OR REPLACE TABLE`` / ``REPLACE TABLE``,
   ``DROP PARTITION`` / ``DROP PART`` / ``DETACH PARTITION`` / ``DROP DETACHED
-  PARTITION`` and ``APPLY DELETED MASK`` in non-test Python (docstrings
-  excluded), SQL (anywhere under ``futureagi/``), Go (``fi-collector/``), shell
+  PARTITION``, ``APPLY DELETED MASK`` and TrajectDB's ``PURGE TRACE`` in non-test
+  Python (docstrings excluded), SQL (anywhere under ``futureagi/``), Go (``fi-collector/``), shell
   scripts (``*.sh`` anywhere in the repository) and YAML / Helm files under
   ``deploy/``, beyond the per-occurrence allowlist below. The same shell and
   deploy files are scanned for TTL DELETE and ``ttl_only_drop_parts = 1``.
@@ -34,14 +34,8 @@ directory, ``*_test.go``, ``conftest.py``) are the only exclusion. A
 modules carry such names (``simulate/services/test_executor.py``,
 ``model_hub/management/commands/gt_roundtrip_test.py``).
 
-The v2 schema files 002-016 are hash-tracked by ``apply_schema`` (an edit makes
-every cluster report drift and exit 2), so their old TTL clauses cannot be edited
-out. They are grandfathered by name below. ``020_remove_ttls.sql`` removes those
-TTLs on clusters where it ran. New schema files must stay clean.
-
-Allowlist entries carry a reason. GRANDFATHERED means "present before this guard
-and not yet ruled on by the owner": it blocks nothing new but is not an approval.
-A reason that cites an owner ruling records the owner's decision on that entry.
+Allowlist entries carry a reason. A reason that cites an owner ruling records the
+owner's decision on that entry.
 
 Scope limits:
 
@@ -54,12 +48,8 @@ Scope limits:
   EE checkout at ``futureagi/ee/cloud/`` included when present, against
   ceilings), ``*.go`` under ``fi-collector/``, ``*.sh`` anywhere in the
   repository and ``*.yaml`` / ``*.yml`` / ``*.tpl`` under ``deploy/``. TTL
-  rules are also read from the v2 schema directory, which lies under
+  rules are also read from the TrajectDB schema directory, which lies under
   ``futureagi/``. Other file types and other roots are not scanned.
-
-This file lives under ``tracer/tests/`` on purpose: that directory is an exact
-reviewed test exclusion in ``deploy/update/clickhouse-sources.json``, and this
-module quotes the very statements the update-safety source scan looks for.
 """
 
 from __future__ import annotations
@@ -71,51 +61,12 @@ from pathlib import Path
 FUTUREAGI = Path(__file__).resolve().parents[2]
 REPO_ROOT = FUTUREAGI.parent
 COLLECTOR = REPO_ROOT / "fi-collector"
-SCHEMA_DIR = FUTUREAGI / "tracer" / "services" / "clickhouse" / "v2" / "schema"
-SCHEMA_REL_PREFIX = "futureagi/tracer/services/clickhouse/v2/schema/"
+SCHEMA_DIR = FUTUREAGI / "tracer" / "services" / "trajectdb" / "schema"
+SCHEMA_REL_PREFIX = "futureagi/tracer/services/trajectdb/schema/"
 
 # --------------------------------------------------------------------------
 # Allowlists
 # --------------------------------------------------------------------------
-
-# Hash-frozen schema files that still declare a TTL clause. Editing them breaks
-# apply_schema hash tracking, so the clauses stay; 020_remove_ttls.sql removes
-# them on live clusters.
-FROZEN_TTL_FILES = {
-    "002_spans_v2.sql": (
-        "hash-frozen; spans TTL 7 DAY TO VOLUME + 90 DAY DELETE and "
-        "ttl_only_drop_parts = 1; removed by 020 (spans REMOVE TTL)"
-    ),
-    "003_dead_letter.sql": (
-        "hash-frozen; dead-letter TTL 30 DAY DELETE is on the owner KEEP list "
-        "(self-cleaning triage table, no customer data)"
-    ),
-    "008_per_session_rollup.sql": "hash-frozen; derived rollup TTL; removed by 020",
-    "009_per_eval_rollup.sql": "hash-frozen; derived rollup TTL; removed by 020",
-    "010_hourly_downsample.sql": (
-        "hash-frozen; derived rollup TTL; removed by 020. Its header comment "
-        "(lines 33-34) proposes MODIFY TTL ... 7 DAY DELETE on spans. That is a "
-        "rejected plan under the soft-delete-only ruling and must NOT be run. "
-        "The comment is not edited because any edit changes the file sha256 and "
-        "trips apply_schema drift detection (exit 2) on every cluster"
-    ),
-    "012_trace_name_and_count_rollup.sql": (
-        "hash-frozen; derived rollup TTL; removed by 020"
-    ),
-    "016_span_user_rollup.sql": "hash-frozen; derived rollup TTL; removed by 020",
-}
-
-FROZEN_TTL_ONLY_DROP_PARTS_FILES = {
-    "002_spans_v2.sql": "hash-frozen; the TTL it would act on is removed by 020",
-}
-
-# Python files whose DDL carries ttl_only_drop_parts = 1 (path from the repo root).
-PY_TTL_ONLY_DROP_PARTS_ALLOWLIST = {
-    "futureagi/model_hub/services/legacy_ch_tables.py": (
-        "GRANDFATHERED: legacy table DDL sets ttl_only_drop_parts = 1 but declares "
-        "no TTL, so nothing is dropped"
-    ),
-}
 
 # Owner exception: customer-requested erasure keeps
 # hard-deleting. These files are exempt from the occurrence count entirely
@@ -137,11 +88,7 @@ _DROP_PARTITION = "DROP/DETACH PARTITION"
 _DROP_TABLE = "DROP TABLE / DATABASE"
 _TRUNCATE = "TRUNCATE"
 _REPLACE_TABLE = "CREATE OR REPLACE / REPLACE TABLE"
-
-_MIGRATE_LEGACY_CMD = (
-    "futureagi/model_hub/management/commands/"
-    "migrate_legacy_default_tables_to_replicated.py"
-)
+_PURGE_TRACE = "PURGE TRACE"
 
 # Grandfathered hard-delete statements (every kind in _MUTATIONS, table and
 # database drops and TRUNCATE included), per occurrence: path from the repo root
@@ -149,50 +96,9 @@ _MIGRATE_LEGACY_CMD = (
 # files raises the count and fails; removing one also fails until the entry is
 # lowered. Test files are exempt by location, see _is_test_file.
 MUTATION_ALLOWLIST = {
-    # Owner KEEP list, accepted as is.
-    "futureagi/tracer/services/derived_metrics/history_gc.py": (
-        {_APPLY_MASK: 1},
-        "KEEP: history GC, APPLY DELETED MASK on derived-metric tables",
-    ),
-    "futureagi/tracer/queries/scan_clustering.py": (
-        {_ALTER_DELETE: 1},
-        "KEEP: scan_clustering centroids refresh",
-    ),
-    # Present before the guard, not on the owner's lists. Pending owner review.
-    "futureagi/tracer/management/commands/ch25_doctor.py": (
-        {_ALTER_DELETE: 1},
-        "GRANDFATHERED: clears backfill_checkpoints rows (operational state)",
-    ),
-    "futureagi/tracer/services/derived_metrics/refresh.py": (
-        {_DELETE_FROM: 1, _ALTER_DELETE: 1},
-        "GRANDFATHERED: derived-metric refresh replaces its own derived rows",
-    ),
-    "futureagi/tracer/services/derived_metrics/retention.py": (
-        {_ALTER_DELETE: 1},
-        "GRANDFATHERED: derived-metric retention and privacy cleanup",
-    ),
-    "futureagi/tracer/services/clickhouse/v2/retention.py": (
-        {_ALTER_DELETE: 1, _DROP_PARTITION: 1},
-        "manual trace retention (manage.py ch_trace_retention --apply): drops or "
-        "deletes trace data past each org's retention window",
-    ),
-    "futureagi/tracer/services/derived_metrics/compaction_ranges.py": (
-        {_ALTER_DELETE: 1},
-        "GRANDFATHERED: derived-metric compaction range cleanup",
-    ),
-    "futureagi/agentic_eval/core/embeddings/embedding_manager.py": (
-        {_ALTER_DELETE: 1},
-        "GRANDFATHERED: knowledge-base chunk delete (customer data): "
-        "delete_kb_chunks when a whole KB is deleted, scoped by eval_id and "
-        "organization_id (reviewed in #12384); per-file removal now uses "
-        "soft_delete_file_chunks",
-    ),
-    "futureagi/tfc/temporal/backfill/minimal_backfill.py": (
-        {_DROP_TABLE: 1},
-        "Vapi recording backfill drops its own per-run scratch mapping table "
-        "(vapi-drop-observability-mapping) after the run; no customer table",
-    ),
-    # Not ClickHouse: PostgreSQL DELETE FROM.
+    # The deletes on TrajectDB (tracer/services/trajectdb, derived_metrics,
+    # agentic_eval) have no entry: the owner has not ruled on them.
+    # PostgreSQL DELETE FROM.
     "futureagi/accounts/services/envelope_store.py": (
         {_DELETE_FROM: 1},
         "PostgreSQL: bounded cleanup of expired envelope replay nonces "
@@ -206,7 +112,7 @@ MUTATION_ALLOWLIST = {
         {_DROP_TABLE: 1},
         "PostgreSQL local dev only: drops the disposable local Hub dev "
         "database via psycopg on localhost:${PG_PORT:-15432}; never touches "
-        "ClickHouse or production",
+        "the trace store or production",
     ),
     "futureagi/model_hub/migrations/0144_datasets_experiments_v2_triggers.py": (
         {_DELETE_FROM: 1},
@@ -215,43 +121,19 @@ MUTATION_ALLOWLIST = {
         "trigger purges orphan model_hub_rowactivity rows for hard-deleted "
         "model_hub_row records",
     ),
-    # Not ClickHouse: Snowflake staging/target table replacement in export sink.
+    # Snowflake staging/target table replacement in the export sink.
     "futureagi/tracer/services/export_destination.py": (
         {_DELETE_FROM: 1, _DROP_TABLE: 2},
         "Snowflake: DELETE FROM and transient DROP TABLE on customer-configured "
-        "Snowflake warehouse export staging/target tables, not platform ClickHouse",
-    ),
-    # Mixed stores: PostgreSQL deletes and drops plus one ClickHouse drop.
-    "futureagi/tracer/services/clickhouse/oss_outbox_cdc.py": (
-        {_DELETE_FROM: 2, _DROP_TABLE: 2},
-        "PostgreSQL: deletes delivered outbox and dead-letter scratch rows. "
-        "DROP TABLE :523 (PostgreSQL, uninstall_capture) drops the CDC capture "
-        "tables fi_cdc_outbox / fi_cdc_state / fi_cdc_deadletter. "
-        "DROP TABLE :1509 (ClickHouse, take_over_from_peerdb) drops an inactive "
-        "PeerDB's _peerdb_raw_* staging tables; owner ruling 2026-12-03: "
-        "transient replication staging, allowed",
+        "Snowflake warehouse export staging/target tables, not the trace store",
     ),
     # Table / database drops and TRUNCATE found once the guard counted those
     # kinds. Present before the guard; each reason says whether the owner has
     # ruled on it or the statement is text only.
-    "futureagi/agentic_eval/core/database/ch_vector.py": (
-        {_DROP_TABLE: 1},
-        "owner ruling 2026-12-03: dead knowledge-base table drop, to be removed "
-        "(customer data is never dropped); the removal lowers this count to 0. "
-        "ClickHouse; drop_table drops a knowledge-base vector table (embedding "
-        "rows). Its only caller in this repository, EmbeddingManager.delete_table, "
-        "has no caller here",
-    ),
-    _MIGRATE_LEGACY_CMD: (
-        {_TRUNCATE: 2},
-        "text only, not executed: ClickHouse; the command prints operator "
-        "advice to TRUNCATE TABLE the replicated target (:393 dry-run, :444 "
-        "append-only refusal) before a re-run",
-    ),
     "futureagi/scripts/sql_workbench/capability_check.py": (
         {_DROP_TABLE: 1},
-        "ClickHouse SQL workbench capability corpus: 'DROP TABLE spans' is a "
-        "negative case expected REJECTED before it reaches ClickHouse",
+        "SQL workbench capability corpus: 'DROP TABLE spans' is a negative case "
+        "expected REJECTED before it reaches the server",
     ),
     "futureagi/tracer/management/commands/drop_legacy_observation_span.py": (
         {_DROP_TABLE: 2},
@@ -264,46 +146,6 @@ MUTATION_ALLOWLIST = {
         "Owner: Accounts team (migration review signed off in PR 10676). "
         "PostgreSQL rollback removes accounts_authscoperevision created by "
         "this migration after uninstalling its triggers and functions",
-    ),
-    "futureagi/tracer/migrations/0078_ch25_apply_schema.py": (
-        {_DROP_TABLE: 4},
-        "text only, not executed: ClickHouse; backwards() refuses and its error "
-        "text lists manual DROP TABLE commands for spans, spans_v2_dead_letter, "
-        "backfill_checkpoints and schema_versions",
-    ),
-    "futureagi/tracer/services/clickhouse/schema.py": (
-        {_DROP_TABLE: 2},
-        "owner ruling 2026-12-03: :2103 legacy CDC chain = replication objects, "
-        "allowed; :2184 full teardown = tests only, to be refused outside test "
-        "settings. ClickHouse. :2103 "
-        "get_legacy_chain_drop_statements drops the legacy CDC chain tables "
-        "(tracer_observation_span, tracer_trace, trace_session, tracer_enduser, "
-        "span_metrics_hourly, eval_metrics_hourly), run by ch25_remove_pg. "
-        ":2184 get_drop_statements tears down every schema table; its callers "
-        "in this repository are tests",
-    ),
-    # ClickHouse DROP TEMPORARY TABLE of session-scoped ENGINE=Memory scratch
-    # copies. No persistent table loses rows; counted because leaving
-    # temporary tables out of the kind needs an owner ruling.
-    "futureagi/tracer/services/derived_metrics/frozen_relations.py": (
-        {_DROP_TABLE: 3},
-        "ClickHouse scratch: drops the session's metric_capture_* temporary "
-        "table on a failed build (:85) and on exit (:103), and a frozen "
-        "relation's temporary tables on exit (:448)",
-    ),
-    "futureagi/tracer/services/derived_metrics/service.py": (
-        {_DROP_TABLE: 1},
-        "ClickHouse scratch: drops the metric preview temporary table after the "
-        "preview query",
-    ),
-    "futureagi/tracer/services/derived_metrics/span_evidence.py": (
-        {_DROP_TABLE: 1},
-        "ClickHouse scratch: drops the span-capture temporary table when the "
-        "capture context exits",
-    ),
-    "futureagi/tracer/services/derived_metrics/span_sampling.py": (
-        {_DROP_TABLE: 1},
-        "ClickHouse scratch: drops the span-sampling context temporary table on exit",
     ),
 }
 
@@ -562,6 +404,8 @@ _MUTATIONS = {
     _DROP_TABLE: _DROP_TABLE_RE,
     _TRUNCATE: _TRUNCATE_RE,
     _REPLACE_TABLE: _REPLACE_TABLE_RE,
+    # TrajectDB's hard delete of one trace, whatever project stored it.
+    _PURGE_TRACE: re.compile(r"\bPURGE\s+TRACE\b", re.IGNORECASE),
 }
 
 
@@ -1023,6 +867,12 @@ def test_scanner_flags_drop_table_and_database():
         assert mutation_counts(text) == {}, text
 
 
+def test_scanner_flags_purge_trace():
+    for form in ('client.command("PURGE TRACE {trace_id:String}")', "purge\ntrace 'a'"):
+        assert mutation_counts(form) == {_PURGE_TRACE: 1}, form
+    assert mutation_counts("purge_trace(client, project, trace)") == {}
+
+
 def test_scanner_flags_truncate_forms():
     forms = [
         "TRUNCATE TABLE t",
@@ -1223,7 +1073,7 @@ def test_scanner_reads_go_and_sql_ddl():
 
 def test_test_file_exclusion_is_narrow():
     assert _is_test_file(Path("futureagi/tracer/tests/test_x.py"))
-    assert _is_test_file(Path("futureagi/tracer/tests/_ch_seed.py"))
+    assert _is_test_file(Path("futureagi/tracer/tests/_tdb_seed.py"))
     assert _is_test_file(Path("futureagi/tracer/test/helpers.py"))
     assert _is_test_file(Path("futureagi/tests/stress/conftest.py"))
     assert _is_test_file(Path("futureagi/conftest.py"))
@@ -1247,30 +1097,24 @@ def test_test_file_exclusion_is_narrow():
 # --------------------------------------------------------------------------
 
 
-def test_v2_schema_files_declare_no_new_ttl_delete():
+def test_schema_files_declare_no_ttl_delete():
     sources = _schema_sources()
-    assert sources, "no v2 schema files found"
+    assert sources, "no schema files found"
     for name, text in sources.items():
         found = ttl_delete_rules(text)
-        if name in FROZEN_TTL_FILES:
-            assert found, f"{name} is allowlisted but has no TTL DELETE; drop it"
-        else:
-            assert not found, (
-                f"{name}: TTL DELETE or an actionless TTL (DELETE is the default) "
-                f"is not allowed under the soft-delete-only ruling: {found}"
-            )
-    for name in FROZEN_TTL_FILES:
-        assert name in sources, f"allowlisted schema file {name} no longer exists"
+        assert not found, (
+            f"{name}: TTL DELETE or an actionless TTL (DELETE is the default) "
+            f"is not allowed under the soft-delete-only ruling: {found}"
+        )
 
 
-def test_v2_schema_files_set_no_new_ttl_only_drop_parts():
+def test_schema_files_set_no_ttl_only_drop_parts():
     sources = _schema_sources()
+    assert sources, "no schema files found"
     for name, text in sources.items():
-        found = bool(_TTL_ONLY_DROP_PARTS.search(text))
-        if name in FROZEN_TTL_ONLY_DROP_PARTS_FILES:
-            assert found, f"{name} is allowlisted but does not set it; drop it"
-        else:
-            assert not found, f"{name}: ttl_only_drop_parts = 1 is not allowed"
+        assert not _TTL_ONLY_DROP_PARTS.search(text), (
+            f"{name}: ttl_only_drop_parts = 1 is not allowed"
+        )
 
 
 def test_python_ddl_declares_no_ttl_delete_or_ttl_only_drop_parts():
@@ -1279,21 +1123,18 @@ def test_python_ddl_declares_no_ttl_delete_or_ttl_only_drop_parts():
     for rel, text in sources.items():
         found = ttl_delete_rules(text, python=True)
         assert not found, f"{rel}: TTL DELETE or actionless TTL in DDL: {found}"
-        if _TTL_ONLY_DROP_PARTS.search(text):
-            assert rel in PY_TTL_ONLY_DROP_PARTS_ALLOWLIST, (
-                f"{rel}: ttl_only_drop_parts = 1 is not allowed"
-            )
-    for rel in PY_TTL_ONLY_DROP_PARTS_ALLOWLIST:
-        assert rel in sources, f"allowlisted file {rel} no longer exists"
+        assert not _TTL_ONLY_DROP_PARTS.search(text), (
+            f"{rel}: ttl_only_drop_parts = 1 is not allowed"
+        )
 
 
-def test_sql_outside_v2_schema_declares_no_ttl_delete_or_ttl_only_drop_parts():
+def test_sql_outside_the_schema_declares_no_ttl_delete_or_ttl_only_drop_parts():
     sources = {
         rel: text
         for rel, text in _sql_sources().items()
         if not rel.startswith(SCHEMA_REL_PREFIX)
     }
-    assert sources, "no SQL files found outside the v2 schema"
+    assert sources, "no SQL files found outside the schema"
     for rel, text in sources.items():
         found = ttl_delete_rules(text)
         assert not found, f"{rel}: TTL DELETE or actionless TTL in SQL: {found}"
@@ -1331,7 +1172,7 @@ def test_collector_go_declares_no_ttl_delete_or_ttl_only_drop_parts():
         )
 
 
-def test_clickhouse_hard_deletes_stay_inside_the_allowlist():
+def test_hard_deletes_stay_inside_the_allowlist():
     sources = {
         **_python_sources(),
         **_sql_sources(),
@@ -1370,12 +1211,6 @@ def test_allowlists_name_existing_files_and_give_reasons():
         *EE_MUTATION_CEILINGS.values(),
     ):
         assert reason.strip()
-    for table in (
-        FROZEN_TTL_FILES,
-        FROZEN_TTL_ONLY_DROP_PARTS_FILES,
-        PY_TTL_ONLY_DROP_PARTS_ALLOWLIST,
-        ERASURE_EXEMPT_FILES,
-    ):
-        assert all(reason.strip() for reason in table.values())
+    assert all(reason.strip() for reason in ERASURE_EXEMPT_FILES.values())
     for counts, _reason in MUTATION_ALLOWLIST.values():
         assert counts and all(n > 0 for n in counts.values())

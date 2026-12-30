@@ -23,10 +23,6 @@ from tracer.serializers.run_summary import (
     RunSummaryQuerySerializer,
     RunSummaryResponseSerializer,
 )
-from tracer.services.clickhouse.read_budget import (
-    is_clickhouse_query_error,
-    is_read_budget_error,
-)
 from tracer.services.run_summary import (
     DEFAULT_RUN_SUMMARY_WINDOW,
     MAX_RUN_SUMMARY_PROJECTS,
@@ -34,6 +30,7 @@ from tracer.services.run_summary import (
     project_run_summaries,
     resolve_window,
 )
+from tracer.services.trajectdb.errors import is_read_unavailable_error
 from tracer.views.trace import _project_queryset_for_request
 
 logger = structlog.get_logger(__name__)
@@ -81,7 +78,7 @@ class _RunSummaryMixin(APIView):
         try:
             return project_run_summaries(project_ids, window), None
         except Exception as exc:
-            if is_read_budget_error(exc) or is_clickhouse_query_error(exc):
+            if is_read_unavailable_error(exc):
                 logger.warning(
                     "run_summary_query_unavailable",
                     project_count=len(project_ids),

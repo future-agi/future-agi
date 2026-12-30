@@ -34,7 +34,7 @@ from tracer.services.eval_tasks.entries import (
     soft_delete_live,
     writing_onto_entry,
 )
-from tracer.tests._ch_seed import seed_ch_spans
+from tracer.tests._tdb_seed import seed_spans
 
 
 def _config(project, eval_template, name):
@@ -74,7 +74,7 @@ def _seed_past(spans, *, delta=timedelta(minutes=1)):
     )
     for s in spans:
         s.refresh_from_db()
-    seed_ch_spans(spans)
+    seed_spans(spans)
 
 
 def _make_spans(

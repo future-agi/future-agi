@@ -6,8 +6,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from tracer.models.why import ChangeMarker
-from tracer.services.clickhouse.read_budget import ReadDeadlineExceeded
-from tracer.services.clickhouse.v2.query_builders import why_events as sql
+from tracer.services.read_deadlines import ReadDeadlineExceeded
 from tracer.services.why import events, lanes
 from tracer.services.why.collectors import agent
 
@@ -158,16 +157,3 @@ def test_spans_with_no_release_do_not_connect_the_lane(observe_project):
     assert found == ("", [])
 
 
-def test_the_release_read_is_bounded_by_project_window_and_llm_spans():
-    query, params = sql.release_ramp_query("p1", START, END)
-    for bound in (
-        "project_id = %(project_id)s",
-        "< %(end)s",
-        "observation_type = 'llm'",
-        "max_bytes_to_read = %(read_bytes)s",
-        "result_overflow_mode = 'throw'",
-    ):
-        assert bound in query
-    # The release column, never the attribute maps.
-    assert "attrs_string" not in query
-    assert params["start"] == START.replace(tzinfo=None)

@@ -81,8 +81,8 @@ NOTE = re.compile(
     r"|\d+ earlier sessions not shown|binary data)\]"
 )
 # An image or audio part of a chat input (OpenAI, Anthropic and Gemini
-# shapes), quoted or JSON-escaped. ClickHouse counts them in each step's input
-# with the same patterns (re2 reads them as Python does).
+# shapes), quoted or JSON-escaped. The span reader counts them in each step's
+# input with the same patterns.
 IMAGE_PART = (
     r'\\?"(?:type\\?"\s*:\s*\\?"(?:image_url|input_image|image)'
     r'|mime_?[tT]ype\\?"\s*:\s*\\?"image/)'
@@ -117,10 +117,6 @@ class UnitText:
     # Each turn's trace, when it began and how long it took (``trace_id``,
     # ``time``, ``latency_ms``), oldest first. Only when asked for (``whole``).
     exchanges: list[dict] = field(default_factory=list)
-    # A root's full input or output could not be read (lost or corrupt
-    # trajectory items, the kill switch): the unit holds no text at all,
-    # never a preview, and is skipped with that reason.
-    content_unavailable: bool = False
 
 
 @dataclass
@@ -522,36 +518,6 @@ def _call_note(spans) -> str:
     return f"{CALL_NOTE}\n\n" if called else ""
 
 
-UNITS_CONSUMER = "insights_units"
-
-
-def _content_unavailable(spans) -> bool:
-    """Whether any root's text would be built from a preview: a side whose
-    full content could not be read and that no exact attribute replaces
-    (``_io`` prefers ``input.value`` / ``output.value``)."""
-    from tracer.services.clickhouse.v2.trajectory_hydration import (
-        TrajectoryContentUnavailable,
-        require_full_content,
-    )
-
-    for span in spans:
-        attrs = span.attrs_string or {}
-        used = [
-            side
-            for side, key in (("input", "input.value"), ("output", "output.value"))
-            if not attrs.get(key)
-        ]
-        try:
-            require_full_content(span, consumer=UNITS_CONSUMER, sides=used)
-        except TrajectoryContentUnavailable:
-            logger.warning(
-                "insight_unit_content_unavailable",
-                trace_id=str(getattr(span, "trace_id", "") or ""),
-            )
-            return True
-    return False
-
-
 def _is_error(span) -> bool:
     return str(span.status or "").upper() == "ERROR"
 
@@ -561,9 +527,7 @@ def _user_labels(end_user_ids) -> dict[str, str]:
     if not ids:
         return {}
     try:
-        from tracer.services.clickhouse.v2.end_user_dict_reader import (
-            resolve_user_ids,
-        )
+        from tracer.services.trajectdb.end_user_dict_reader import resolve_user_ids
 
         return {k: v for k, v in resolve_user_ids(ids).items() if v}
     except Exception:
@@ -966,7 +930,7 @@ def load_traces(
     """Each trace's text and metrics; its cost and tokens are None unless
     ``read_usage``. ``clear_cuts`` and ``whole`` as ``load_sessions`` reads
     them."""
-    from tracer.services.clickhouse.v2 import get_reader
+    from tracer.services.trajectdb.span_reader import get_reader
 
     with get_reader() as reader:
         roots = reader.roots_by_trace_ids(
@@ -984,9 +948,6 @@ def load_traces(
     labels = _user_labels(s.end_user_id for s in latest.values())
     units = {}
     for trace_id, span in latest.items():
-        if _content_unavailable([span]):
-            units[trace_id] = UnitText(unit_id=trace_id, content_unavailable=True)
-            continue
         text_in, text_out = _io(span)
         readable = text_in.strip() or text_out.strip()
         if not (keep_empty or readable):
@@ -1042,7 +1003,7 @@ def load_sessions(
     in it is clear of a value redaction would replace (``_cut_clear``), so no
     part of one is kept. ``whole``: with each turn's messages as they were
     written (``UnitText.said``)."""
-    from tracer.services.clickhouse.v2 import get_reader
+    from tracer.services.trajectdb.span_reader import get_reader
 
     with get_reader() as reader:
         roots = reader.roots_by_session_ids(
@@ -1070,9 +1031,6 @@ def load_sessions(
     units = {}
     for session_id, traces in by_session.items():
         spans = sorted(traces.values(), key=lambda s: s.start_time)
-        if _content_unavailable(spans):
-            units[session_id] = UnitText(unit_id=session_id, content_unavailable=True)
-            continue
         texts = [_io(s) for s in spans]
         readable = any(u.strip() or a.strip() for u, a in texts)
         if not (keep_empty or readable):
@@ -1175,7 +1133,7 @@ def load_users(
     read_usage: bool = False,
     version_cutoff: int | None = None,
 ) -> dict[str, UnitText]:
-    from tracer.services.clickhouse.v2 import get_reader
+    from tracer.services.trajectdb.span_reader import get_reader
 
     with get_reader() as reader:
         roots = reader.roots_by_end_user_ids(
@@ -1212,12 +1170,7 @@ def load_users(
     for end_user_id, ordered in grouped.items():
         spans = sorted(by_user[end_user_id].values(), key=lambda s: s.start_time)
         recent = ordered[-USER_SESSIONS:]
-        # The roots whose text the unit holds: the shown turns, the first
-        # input and the last output.
         read = [span for group in recent for span in group[:USER_TURNS_PER_SESSION]]
-        if _content_unavailable([ordered[0][0], *read, spans[-1]]):
-            units[end_user_id] = UnitText(unit_id=end_user_id, content_unavailable=True)
-            continue
         before = len(ordered) - len(recent)
         blocks = _user_sessions(recent, before + 1, activity, None)
         if (size := len("\n\n".join(blocks))) > USER_CHARS:

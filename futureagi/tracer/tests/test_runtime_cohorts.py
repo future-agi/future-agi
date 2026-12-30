@@ -7,12 +7,10 @@ import pytest
 from django.core.cache import cache
 
 from tracer.serializers.filters import FilterListField
-from tracer.services.clickhouse.query_builders.latest_filter_predicates import (
-    UnsupportedFilterShapeError,
-)
-from tracer.services.clickhouse.runtime_cohorts import cohort_filter
-from tracer.services.clickhouse.v2.query_builders.filters import (
+from tracer.services.read_deadlines.runtime_cohorts import cohort_filter
+from tracer.services.trajectdb.query_builders.filters import (
     ClickHouseFilterBuilderV2,
+    FilterTranslationError as UnsupportedFilterShapeError,
 )
 
 
@@ -85,15 +83,14 @@ def test_cohort_bound_is_not_a_truncation():
 def test_latency_sort_requires_the_measured_window_and_rejects_oversized_literals():
     from datetime import UTC, datetime
 
-    from tracer.services.clickhouse.query_builders.base import _unix_microseconds
-    from tracer.services.clickhouse.runtime_cohorts import LATENCY_DESC
-    from tracer.services.clickhouse.v2.query_builders.observe_runtime import (
+    from tracer.services.read_deadlines.runtime_cohorts import LATENCY_DESC
+    from tracer.services.trajectdb.query_builders.observe_runtime import (
         RuntimeLatencyQueryBuilderV2,
     )
 
     project = str(uuid4())
     dates = [datetime(2026, 11, day, tzinfo=UTC) for day in (1, 2)]
-    window = tuple(map(_unix_microseconds, dates))
+    window = tuple(int(d.timestamp()) * 1_000_000 for d in dates)
     date = {
         "column_id": "created_at",
         "filter_config": {

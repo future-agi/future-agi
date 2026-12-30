@@ -20,7 +20,7 @@ from django.db import connection
 from model_hub.models.run_prompt import PromptTemplate, PromptVersion
 from tracer.models.topics import Topic, TopicAssignment, TopicConfig, TopicSessionFact
 from tracer.models.why import ChangeMarker, WhyExplanation
-from tracer.services.clickhouse.v2.query_builders import why_compare
+from tracer.services.trajectdb.query_builders import why_compare
 from tracer.services.why import compare, explain, explanations, lanes, topic_series
 from tracer.services.why.collectors import agent as agent_lane
 from tracer.services.why.collectors import model as model_lane

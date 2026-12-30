@@ -26,6 +26,7 @@ vi.mock("src/components/traceDetail/TraceDetailDrawerV2", () => ({
 }));
 
 import LLMTracingSpanDetailDrawer from "../LLMTracingSpanDetailDrawer";
+import { ANNOTATION_FOLLOW_UP_REFRESH_DELAY_MS } from "../useAnnotationGridRefresh";
 
 const lastDrawerProps = () => mocks.drawerProps.mock.lastCall[0];
 
@@ -72,40 +73,31 @@ describe("LLMTracingSpanDetailDrawer grid refresh after annotation", () => {
     expect(refreshGrid).toHaveBeenCalledTimes(1);
   });
 
-  // The score reaches the list API through CDC up to ~8 s after
-  // the save, so the first refresh can still read "-". Grid auto-refresh is
-  // off by default, so the drawer must re-read on its own, then stop.
-  it("re-reads the Spans grid after the score's CDC copy can land, then stops", () => {
+  // `trajectdb pg-mirror` copies the score to TrajectDB in batches, so the
+  // first refresh can still read "-". Grid auto-refresh is off by default, so
+  // the drawer must re-read on its own: once, and without polling.
+  it("re-reads the Spans grid once after the score can reach TrajectDB", () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     const refreshGrid = vi.fn();
 
     render(<LLMTracingSpanDetailDrawer refreshGrid={refreshGrid} />);
 
     act(() => lastDrawerProps().refreshParentGrid());
-    expect(refreshGrid).toHaveBeenCalledTimes(1);
-    expect(refreshGrid).toHaveBeenLastCalledWith();
+    expect(refreshGrid.mock.calls).toEqual([[]]);
 
     act(() => {
-      vi.advanceTimersByTime(8000);
+      vi.advanceTimersByTime(ANNOTATION_FOLLOW_UP_REFRESH_DELAY_MS);
     });
-    const refreshesBy8s = refreshGrid.mock.calls.length;
-    act(() => {
-      vi.advanceTimersByTime(2000);
-    });
-    const refreshesBy10s = refreshGrid.mock.calls.length;
-    expect(refreshesBy10s).toBeGreaterThan(refreshesBy8s);
-    // Follow-ups keep the current rows on screen instead of purging.
-    expect(refreshGrid.mock.calls.slice(1)).toEqual(
-      Array(refreshesBy10s - 1).fill([false]),
-    );
+    // The follow-up keeps the current rows on screen instead of purging.
+    expect(refreshGrid.mock.calls).toEqual([[], [false]]);
 
     act(() => {
       vi.advanceTimersByTime(60000);
     });
-    expect(refreshGrid).toHaveBeenCalledTimes(refreshesBy10s);
+    expect(refreshGrid).toHaveBeenCalledTimes(2);
   });
 
-  it("restarts the follow-ups on a second save instead of stacking them", () => {
+  it("restarts the follow-up on a second save instead of stacking them", () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     const refreshGrid = vi.fn();
 
@@ -113,24 +105,21 @@ describe("LLMTracingSpanDetailDrawer grid refresh after annotation", () => {
 
     act(() => lastDrawerProps().refreshParentGrid());
     act(() => {
-      vi.advanceTimersByTime(70000);
-    });
-    const refreshesPerSave = refreshGrid.mock.calls.length;
-    expect(refreshesPerSave).toBeGreaterThan(1);
-
-    refreshGrid.mockClear();
-    act(() => lastDrawerProps().refreshParentGrid());
-    act(() => {
-      vi.advanceTimersByTime(1000);
+      vi.advanceTimersByTime(ANNOTATION_FOLLOW_UP_REFRESH_DELAY_MS - 1);
     });
     act(() => lastDrawerProps().refreshParentGrid());
     act(() => {
+      vi.advanceTimersByTime(ANNOTATION_FOLLOW_UP_REFRESH_DELAY_MS - 1);
+    });
+    // The first save's follow-up never ran; the second save's is still due.
+    expect(refreshGrid.mock.calls).toEqual([[], []]);
+    act(() => {
       vi.advanceTimersByTime(70000);
     });
-    expect(refreshGrid).toHaveBeenCalledTimes(refreshesPerSave + 1);
+    expect(refreshGrid.mock.calls).toEqual([[], [], [false]]);
   });
 
-  it("stops the follow-ups when the Spans grid unmounts", () => {
+  it("stops the follow-up when the Spans grid unmounts", () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     const refreshGrid = vi.fn();
 

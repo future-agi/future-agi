@@ -23,6 +23,7 @@ from uuid import UUID, uuid4
 import structlog
 from django.conf import settings
 from django.core.cache import cache
+from django.core.exceptions import ImproperlyConfigured
 from django_redis.exceptions import ConnectionInterrupted
 from redis.exceptions import RedisError
 
@@ -51,11 +52,11 @@ EXACT_AGGREGATION_WORKFLOW_RUN_TIMEOUT_SECONDS = 14 * 60 * 60
 EXACT_AGGREGATION_WORKFLOW_EXECUTION_TIMEOUT_SECONDS = 24 * 60 * 60
 # The running lease must outlive the Temporal start-to-close timeout.  Without
 # this margin, a replacement claim could start while the timed-out worker's
-# synchronous ClickHouse call is still unwinding.  Token fencing would protect
-# publication, but it would not protect ClickHouse from overlapping work.
+# synchronous database read is still unwinding.  Token fencing would protect
+# publication, but it would not protect the database from overlapping work.
 _DEFAULT_REFRESH_LOCK_SECONDS = EXACT_AGGREGATION_ACTIVITY_TIMEOUT_SECONDS + 5 * 60
 # A refresh claim starts as a dispatch lease and is promoted to the shorter
-# running lease before it touches ClickHouse.  The dedicated worker deliberately
+# running lease before it touches the database.  The dedicated worker deliberately
 # admits one activity at a time, so valid work can wait behind another exact read.
 # Keep this lease beyond TaskRunnerWorkflow's twelve-hour schedule-to-start
 # ceiling; terminal-workflow reconciliation still releases incompatible-worker
@@ -328,11 +329,19 @@ _SKILL_IDENTITY_MARKER = "skill"
 
 
 def _skill_load_via_key_suffix() -> str:
-    from tracer.services.clickhouse.query_builders.filters import (
-        skill_load_via_denylist_fingerprint,
+    from tfc.settings.skill_load_via import (
+        parse_skill_load_via_denylist,
+        skill_load_via_denylist_digest,
     )
 
-    fingerprint = skill_load_via_denylist_fingerprint()
+    try:
+        denylist = parse_skill_load_via_denylist(
+            getattr(settings, "SKILLS_LOAD_VIA_DENYLIST", {})
+        )
+    except ValueError as exc:
+        # A bad value never means "deny nothing".
+        raise ImproperlyConfigured(str(exc)) from exc
+    fingerprint = skill_load_via_denylist_digest(denylist)
     # Canonical JSON escapes control characters, so no identity ends in "\n".
     return f"\nskill-load-via-denylist:{fingerprint}" if fingerprint else ""
 
@@ -380,8 +389,8 @@ def normalize_exact_observe_identity(identity: Any) -> Any:
         return normalized_identity
 
     from tracer.serializers.filters import validate_filter_list_complexity
-    from tracer.services.clickhouse.list_cursor import normalize_filter_conjunction
-    from tracer.services.clickhouse.query_builders.base import BaseQueryBuilder
+    from tracer.services.read_deadlines.list_cursor import normalize_filter_conjunction
+    from tracer.services.trajectdb.query_builders.base import BaseQueryBuilder
 
     filters = normalize_filter_conjunction(normalized_identity.get("filters") or [])
     validate_filter_list_complexity(filters)
@@ -452,7 +461,7 @@ def raw_observe_identity_key(namespace: str, identity: Any, suffix: str) -> str 
         or "filters" not in normalized_identity
     ):
         return None
-    from tracer.services.clickhouse.list_cursor import normalize_filter_conjunction
+    from tracer.services.read_deadlines.list_cursor import normalize_filter_conjunction
 
     normalized_identity["filters"] = normalize_filter_conjunction(
         normalized_identity.get("filters") or []
@@ -841,7 +850,7 @@ def _claim_exact_refresh_admission(
             "exact_aggregation_scope_admission_failed",
             exc_info=True,
         )
-        # Fail closed: cache impairment must not remove the ClickHouse load
+        # Fail closed: cache impairment must not remove the database load
         # boundary for a cold, potentially hour-long aggregation.
         return False
 
@@ -1653,7 +1662,7 @@ def activate_exact_refresh(namespace: str, identity: Any, token: str) -> bool:
     """Promote a current dispatch lease to the long running-query lease.
 
     Promotion is token-fenced and atomic on Redis.  An activity delivered after
-    its dispatch lease expired therefore exits before querying ClickHouse, even
+    its dispatch lease expired therefore exits before querying the database, even
     if a later poll has already claimed and queued a replacement refresh.
     """
 
@@ -1993,7 +2002,7 @@ def _served_refresh_state(
 def _names_a_topic(identity: Any) -> bool:
     """Whether the chart is of one Insights topic (``topics.observe_filter``)."""
 
-    from tracer.services.clickhouse.query_builders.session_filters import (
+    from tracer.services.trajectdb.query_builders.session_filters import (
         TOPIC_FILTER_COL,
     )
 
@@ -2259,7 +2268,7 @@ def read_or_schedule_exact_snapshot(
         and exact_refresh_workers_ready(namespace)
     ):
         # Interactive readers use this cache-only probe before attempting the
-        # direct ClickHouse path.  A running refresh must suppress duplicate
+        # direct database path.  A running refresh must suppress duplicate
         # foreground work, while a true cold miss must remain free to run
         # synchronously instead of being queued pre-emptively.  An identity
         # waiting for an admission slot instead falls through to one claim.

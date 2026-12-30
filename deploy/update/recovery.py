@@ -16,7 +16,7 @@ from dataclasses import asdict
 from datetime import datetime
 from pathlib import Path
 
-from .contracts import BackupSeal
+from .contracts import BackupSeal, STANDALONE_STORES
 from .manifest import canonical_json
 
 MAX_LEDGER_BYTES = 4 * 1024 * 1024
@@ -374,7 +374,7 @@ class RecoveryLedger:
 
     def volume_phase(self, volume, phase, *, restart=False):
         self.assert_data_mutable()
-        _need(volume in ('app-data', 'postgres-data', 'clickhouse-data') and phase in VOLUME_PHASES)
+        _need(volume in STANDALONE_STORES and phase in VOLUME_PHASES)
         doc = self.snapshot
         previous = doc['volumes'].get(volume)
         if restart:
@@ -388,7 +388,7 @@ class RecoveryLedger:
 
     def arm_previous_start(self):
         _need(self.direction == 'restore_decided' and self._doc['pending'] is None)
-        _need(set(self._doc['volumes']) == {'app-data', 'postgres-data', 'clickhouse-data'}
+        _need(set(self._doc['volumes']) == set(STANDALONE_STORES)
               and all(v == 'verified' for v in self._doc['volumes'].values()))
         _need(self.phase in ('restore_data_committed', 'previous_create_pending', 'previous_created', 'previous_start_armed'))
         self._evidence('previous-start-armed.json', dict(attempt_id=self._doc['attempt_id'],

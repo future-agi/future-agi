@@ -1004,7 +1004,7 @@ def eval_story_rows(projects_by_key: dict) -> dict:
 def _eval_metric(config) -> dict:
     """The eval metric an explanation of ``config`` asks about, as the Why
     page sends it, with its output type."""
-    from tracer.services.clickhouse.query_builders.eval_metrics import (
+    from tracer.services.trajectdb.query_builders.eval_metrics import (
         normalize_eval_output_type,
     )
     from tracer.utils.helper import eval_output_type_for_config

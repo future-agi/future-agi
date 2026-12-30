@@ -4,7 +4,7 @@ import { request, type Response } from '@playwright/test';
 import { test, expect } from '../../lib/scope-actors';
 import { sendTrace } from '../../lib/otlp';
 import { E2E } from '../../lib/env';
-import { POLL } from '../../lib/state-probe';
+import { POLL, typedAttribute } from '../../lib/state-probe';
 import { flowAnnotation } from '../../lib/flow-meta';
 import { readJsonWithin } from '../../lib/response-body';
 
@@ -139,7 +139,7 @@ test('DASH-E2E-008: a saved User widget keeps project and identifier-type scope'
   expect(new Set(projectIds).size).toBe(3);
   const projectParams = { primary: projectIds[0], sibling: projectIds[1], foreign: projectIds[2] };
   // Independent UUID oracle uses only publicly resolved, PG-verified project scope
-  // and planted labels/types. No CH/API result value is used to invent an expected ID.
+  // and planted labels/types. No TrajectDB/API result value is used to invent an expected ID.
   const userIds = [[0, U1, 'email'], [0, U2, 'phone'], [1, U1, 'email'], [2, U1, 'email']].map(([index, user, type]) => {
     const project = Number(index), org = project === 2 ? scopeActors.ownerB.organizationId : actor.organizationId;
     return { project, user: String(user), type: String(type), org,
@@ -151,28 +151,31 @@ test('DASH-E2E-008: a saved User widget keeps project and identifier-type scope'
   expect(new Set(userIds.map(user => user.id)).size).toBe(4);
   expect(new Set(sessionIds.map(session => session.id)).size).toBe(4);
   await testInfo.attach('independent-typed-uuids', { contentType: 'application/json', body: JSON.stringify({ projects, userIds, sessionIds }) });
-  // CH25 schemas 002/015/017/018: scalar Map presence, nullable UUID FKs, typed
-  // curated rows and versions. All reads are confined to the three owned projects.
-  const sourceSql = `SELECT id, trace_id, project_id, org_id, parent_span_id, observation_type, name, cost,
-    end_user_id, trace_session_id, attrs_string['user.id'] AS user_label, attrs_string['user.id.type'] AS user_type,
-    attrs_string['session.id'] AS session_label,
-    mapContains(attrs_string, 'user.id') AS has_user, mapContains(attrs_number, 'user.id') AS user_number,
-    mapContains(attrs_bool, 'user.id') AS user_bool, mapContains(attrs_string, 'user.id.type') AS has_type,
-    mapContains(attrs_number, 'user.id.type') AS type_number, mapContains(attrs_bool, 'user.id.type') AS type_bool,
-    mapContains(attrs_string, 'session.id') AS has_session, mapContains(attrs_number, 'session.id') AS session_number,
-    mapContains(attrs_bool, 'session.id') AS session_bool, attrs_string[{foreignKey:String}] AS foreign_value,
-    mapContains(attrs_string, {foreignKey:String}) AS has_foreign, mapContains(attrs_number, {foreignKey:String}) AS foreign_number,
-    mapContains(attrs_bool, {foreignKey:String}) AS foreign_bool,
+  // converter.go and curatedwriter.go: typed attribute presence, the span's user
+  // and session ids, curated rows and versions. All reads are confined to the
+  // three owned projects.
+  const sourceSql = `SELECT id, trace_id, project_id, org_id, ifNull(parent_span_id, '') AS parent_span_id, observation_type, name, cost,
+    end_user_id, trace_session_id, attributes,
     toUnixTimestamp64Micro(start_time) AS start_us, toUnixTimestamp64Micro(end_time) AS end_us,
     toString(_version) AS version, is_deleted FROM spans FINAL
     WHERE project_id IN ({primary:UUID}, {sibling:UUID}, {foreign:UUID}) ORDER BY id`;
-  const sourceParams = { ...projectParams, foreignKey };
-  const userSql = `SELECT project_id, end_user_id, organization_id, user_id, user_id_type, user_id_hash, metadata,
-    toString(first_seen) AS first_seen, toString(version) AS version, is_deleted FROM end_users FINAL
-    WHERE project_id IN ({primary:UUID}, {sibling:UUID}, {foreign:UUID}) ORDER BY toString(end_user_id)`;
+  const readSources = async (): Promise<Span[]> => (await probe.tdb<Omit<Span, 'user_type'>
+    & { attributes: Record<string, unknown> }>(sourceSql, projectParams)).map(({ attributes: stored, ...row }) => {
+    const attributes = stored as Record<string, unknown>;
+    const user = typedAttribute(attributes, 'user.id'), type = typedAttribute(attributes, 'user.id.type');
+    const session = typedAttribute(attributes, 'session.id'), foreign = typedAttribute(attributes, foreignKey);
+    return { ...row, user_label: user.string, has_user: user.has_string, user_number: user.has_number, user_bool: user.has_bool,
+      user_type: type.string, has_type: type.has_string, type_number: type.has_number, type_bool: type.has_bool,
+      session_label: session.string, has_session: session.has_string, session_number: session.has_number,
+      session_bool: session.has_bool, foreign_value: foreign.string, has_foreign: foreign.has_string,
+      foreign_number: foreign.has_number, foreign_bool: foreign.has_bool } as unknown as Span;
+  });
+  const userSql = `SELECT project_id, end_user_id, org_id AS organization_id, user_id, user_id_type, user_id_hash, metadata,
+    toString(first_seen) AS first_seen, toString(version) AS version, is_deleted FROM curated_end_users FINAL
+    WHERE project_id IN ({primary:UUID}, {sibling:UUID}, {foreign:UUID}) ORDER BY end_user_id`;
   const sessionSql = `SELECT project_id, trace_session_id, external_session_id, toString(first_seen) AS first_seen,
-    toString(version) AS version, is_deleted FROM trace_sessions FINAL
-    WHERE project_id IN ({primary:UUID}, {sibling:UUID}, {foreign:UUID}) ORDER BY toString(trace_session_id)`;
+    toString(version) AS version, is_deleted FROM curated_trace_sessions FINAL
+    WHERE project_id IN ({primary:UUID}, {sibling:UUID}, {foreign:UUID}) ORDER BY trace_session_id`;
   const expectedUsers = userIds.map(user => ({ project_id: projectIds[user.project], end_user_id: user.id,
     organization_id: user.org, user_id: user.user, user_id_type: user.type, user_id_hash: '', metadata: '{}', is_deleted: 0 }))
     .sort((a, b) => a.end_user_id.localeCompare(b.end_user_id));
@@ -194,7 +197,7 @@ test('DASH-E2E-008: a saved User widget keeps project and identifier-type scope'
   try {
     await expect.poll(async () => {
       [initialSources, initialUsers, initialSessions] = await Promise.all([
-        probe.ch<Span>(sourceSql, sourceParams), probe.ch<EndUser>(userSql, projectParams), probe.ch<Session>(sessionSql, projectParams),
+        readSources(), probe.tdb<EndUser>(userSql, projectParams), probe.tdb<Session>(sessionSql, projectParams),
       ]);
       return { spans: initialSources.map(({ version, ...row }) => row),
         users: initialUsers.map(({ first_seen, version, ...row }) => row),
@@ -207,48 +210,48 @@ test('DASH-E2E-008: a saved User widget keeps project and identifier-type scope'
   }
   for (const row of initialSources) expect(BigInt(row.version)).toBeGreaterThan(0n);
   for (const row of [...initialUsers, ...initialSessions]) {
-    expect(row.first_seen).toMatch(/^\d{4}-\d{2}-\d{2} /); expect(row.version).toMatch(/^\d{4}-\d{2}-\d{2} /);
+    expect(row.first_seen).toMatch(/^\d{4}-\d{2}-\d{2} /); expect(BigInt(row.version)).toBeGreaterThan(0n);
   }
   for (const user of initialUsers) expect(JSON.parse(user.metadata)).toEqual({});
   // Check2 remains independent of the readiness oracle and the producer input.
   expect(initialSources.find(row => row.id === seeds[0].spanIds[1])!.user_type,
     `Check2: A child ${seeds[0].spanIds[1]} stored user.id.type`).toBe(EXPECTED_A_CHILD_TYPE);
-  const schema = await probe.ch(`SELECT table, name, type FROM system.columns WHERE database={db:String}
-    AND ((table='end_users' AND name IN ('end_user_id','user_id','user_id_type'))
-      OR (table='spans' AND name IN ('trace_id','end_user_id','trace_session_id')) OR (table='traces' AND name='id')) ORDER BY table, name`, { db: E2E.chDatabase });
+  const schema = await probe.tdb(`SELECT table, name, type FROM system.columns WHERE database={db:String}
+    AND ((table='curated_end_users' AND name IN ('end_user_id','user_id','user_id_type'))
+      OR (table='spans' AND name IN ('trace_id','end_user_id','trace_session_id')) OR (table='curated_traces' AND name='trace_id')) ORDER BY table, name`, { db: E2E.tdbDatabase });
   await testInfo.attach('typed-identity-schema', { contentType: 'application/json', body: JSON.stringify(schema) });
   expect(schema).toEqual([
-    { table: 'end_users', name: 'end_user_id', type: 'UUID' }, { table: 'end_users', name: 'user_id', type: 'String' },
-    { table: 'end_users', name: 'user_id_type', type: 'LowCardinality(Nullable(String))' },
-    { table: 'spans', name: 'end_user_id', type: 'Nullable(UUID)' }, { table: 'spans', name: 'trace_id', type: 'String' },
-    { table: 'spans', name: 'trace_session_id', type: 'Nullable(UUID)' }, { table: 'traces', name: 'id', type: 'UUID' },
+    { table: 'curated_end_users', name: 'end_user_id', type: 'String' }, { table: 'curated_end_users', name: 'user_id', type: 'String' },
+    { table: 'curated_end_users', name: 'user_id_type', type: 'String' }, { table: 'curated_traces', name: 'trace_id', type: 'String' },
+    { table: 'spans', name: 'end_user_id', type: 'String' }, { table: 'spans', name: 'trace_id', type: 'String' },
+    { table: 'spans', name: 'trace_session_id', type: 'String' },
   ]);
-  const traceSql = `SELECT id, project_id, name, session_id, toUnixTimestamp64Micro(created_at) AS created_us,
-    toString(updated_at) AS updated_at, toString(_version) AS version, is_deleted FROM traces FINAL
-    WHERE project_id IN ({primary:UUID}, {sibling:UUID}, {foreign:UUID}) ORDER BY toString(id)`;
+  const traceSql = `SELECT trace_id AS id, project_id, name, trace_session_id AS session_id, toUnixTimestamp64Micro(created_at) AS created_us,
+    toString(updated_at) AS updated_at, toString(version) AS version, is_deleted FROM curated_traces FINAL
+    WHERE project_id IN ({primary:UUID}, {sibling:UUID}, {foreign:UUID}) ORDER BY trace_id`;
   const expectedTraces = seeds.map(seed => ({ id: seed.traceId, project_id: projectIds[seed.project], name: `${prefix}-${seed.key}-root`,
     session_id: sessionIds.find(session => session.project === seed.project && session.label === seed.session)!.id,
     created_us: String(start / 1000n), is_deleted: 0 })).sort((a, b) => a.id.localeCompare(b.id));
   let initialTraces: Trace[] = [];
   try {
     await expect.poll(async () => {
-      initialTraces = await probe.ch<Trace>(traceSql, projectParams);
+      initialTraces = await probe.tdb<Trace>(traceSql, projectParams);
       return initialTraces.map(({ version, updated_at, ...row }) => row);
     }, POLL.SPAN_VISIBLE).toEqual(expectedTraces);
   } finally {
     await testInfo.attach('curated-traces', { contentType: 'application/json', body: JSON.stringify({ expectedTraces, initialTraces }) });
   }
   for (const row of initialTraces) expect(BigInt(row.version)).toBeGreaterThan(0n);
-  // 019_id_remap: fresh identities have no historical aliases. Inspect only
+  // end_user_id_remap, trace_session_id_remap: fresh identities have no historical aliases. Inspect only
   // these independently computed IDs; never populate/refresh a remap or dictionary.
   const remapParams = { users: JSON.stringify(userIds.map(user => user.id)), sessions: JSON.stringify(sessionIds.map(session => session.id)) };
   const remapSql = `SELECT 'end_user' AS kind, old_id, new_id, toString(version) AS version FROM end_user_id_remap FINAL
-    WHERE old_id IN (SELECT arrayJoin(JSONExtract({users:String}, 'Array(UUID)')))
-       OR new_id IN (SELECT arrayJoin(JSONExtract({users:String}, 'Array(UUID)')))
+    WHERE old_id IN (SELECT arrayJoin(JSONExtract({users:String}, 'Array(String)')))
+       OR new_id IN (SELECT arrayJoin(JSONExtract({users:String}, 'Array(String)')))
     UNION ALL SELECT 'session' AS kind, old_id, new_id, toString(version) AS version FROM trace_session_id_remap FINAL
-    WHERE old_id IN (SELECT arrayJoin(JSONExtract({sessions:String}, 'Array(UUID)')))
-       OR new_id IN (SELECT arrayJoin(JSONExtract({sessions:String}, 'Array(UUID)')))`;
-  const initialRemaps = await probe.ch(remapSql, remapParams);
+    WHERE old_id IN (SELECT arrayJoin(JSONExtract({sessions:String}, 'Array(String)')))
+       OR new_id IN (SELECT arrayJoin(JSONExtract({sessions:String}, 'Array(String)')))`;
+  const initialRemaps = await probe.tdb(remapSql, remapParams);
   expect(initialRemaps).toEqual([]);
 
   // source_adapters.py: native display label Users, but canonical name user_count.
@@ -771,8 +774,8 @@ test('DASH-E2E-008: a saved User widget keeps project and identifier-type scope'
         await queryAfter('restored-U1-email', canonicalU1, u1Groups, () => replaceIdentity('user_id_type', 'phone', 'email'));
         await assertControls(U1, 'email'); await saveWidget('restored-U1-email', canonicalU1, u1Groups);
         const [finalSources, finalUsers, finalSessions, finalTraces, finalRemaps, finalProjects] = await Promise.all([
-          probe.ch<Span>(sourceSql, sourceParams), probe.ch<EndUser>(userSql, projectParams), probe.ch<Session>(sessionSql, projectParams),
-          probe.ch<Trace>(traceSql, projectParams), probe.ch(remapSql, remapParams), probe.pg<Project>(projectSql, [projectNames]),
+          readSources(), probe.tdb<EndUser>(userSql, projectParams), probe.tdb<Session>(sessionSql, projectParams),
+          probe.tdb<Trace>(traceSql, projectParams), probe.tdb(remapSql, remapParams), probe.pg<Project>(projectSql, [projectNames]),
         ]);
         await testInfo.attach('unchanged-source-and-versions', { contentType: 'application/json', body: JSON.stringify({
           projects, finalProjects, initialSources, finalSources, initialUsers, finalUsers, initialSessions, finalSessions,

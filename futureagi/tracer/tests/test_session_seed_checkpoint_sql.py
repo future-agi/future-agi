@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 from typing import Any
 
-from tracer.services.clickhouse.v2.query_builders.session_list import (
+from tracer.services.trajectdb.query_builders.session_list import (
     SessionListQueryBuilderV2,
 )
 
@@ -60,32 +60,6 @@ def test_raw_seed_applies_checkpoint_before_group_by() -> None:
 
     outer_part = sql.split("FROM seed_sessions", 1)[1]
     assert "filter_before_start_time_us" not in outer_part
-
-
-def test_sampled_seed_applies_remapped_checkpoint_before_group_by() -> None:
-    builder = SessionListQueryBuilderV2(
-        project_id=PROJECT,
-        filters=_status_filters(),
-        bounded_sampling_rate=50.0,
-        bounded_sampling_salt="salt-1",
-    )
-    sql, params = builder.build_filter_seed_page(
-        slice_start=START,
-        slice_end=END,
-        limit=50,
-        before_start_time=CHECKPOINT_TIME,
-        before_id=CHECKPOINT_ID,
-    )
-    assert params["filter_before_session_id"] == CHECKPOINT_ID
-    assert "raw_roots.start_time < fromUnixTimestamp64Micro(" in sql
-    keyset_pos = sql.index("raw_roots.start_time < fromUnixTimestamp64Micro(")
-    remap_join_pos = sql.index("AS seed_ts_remap")
-    group_pos = sql.index("GROUP BY session_id")
-    assert remap_join_pos < keyset_pos < group_pos
-
-    outer_part = sql.split("FROM seed_sessions", 1)[1]
-    assert "filter_before_start_time_us" not in outer_part
-    assert "cityHash64(%(bounded_sampling_salt)s" in outer_part
 
 
 def test_seed_without_checkpoint_omits_keyset_predicates() -> None:

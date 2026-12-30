@@ -1,66 +1,50 @@
-"""Live ClickHouse end-to-end tests for GT tenant isolation.
+"""Live TrajectDB end-to-end tests for GT tenant isolation.
 
-Exercises the real ``futureagi.ground_truths`` table on the test
-ClickHouse instance: vectors written under tenant A's ``organization_id``
-/ ``workspace_id`` metadata must not be returned to tenant B's retrieval
-call, and vice versa.
+Exercises the real ``ground_truths`` table on a TrajectDB of the test's
+own: vectors written under tenant A's ``organization_id`` / ``workspace_id``
+metadata must not be returned to tenant B's retrieval call, and vice versa.
 
 The embedding model is patched to return a deterministic vector so the
 test never reaches the embedding-serving cluster. The DB call itself is
-real - this is the regression test for the historic CH-side filter that
-made tenant scope possible.
+real - this is the regression test for the filter that makes tenant scope
+possible.
 """
 
 from __future__ import annotations
 
-import os
 import uuid
 from typing import Any
 
 import pytest
 
+from agentic_eval.core.database import tdb_vector
 from agentic_eval.core.database.tdb_vector import TrajectDBVectorDB
 from agentic_eval.core.embeddings import embedding_manager as em
 from agentic_eval.core.embeddings.embedding_manager import (
     GROUND_TRUTH_TABLE_NAME,
     EmbeddingManager,
 )
-from conftest import _ch_test_native_port, _open_ch_test_native_client
+from tracer.services.trajectdb.query_builders.tests.live_server import trajectdb
 
 _DIM = 384
 
 
+@pytest.fixture(scope="module")
+def server():
+    with trajectdb("ground-truth") as client:
+        yield client
+
+
 @pytest.fixture
-def gt_table(monkeypatch):
-    # ``TrajectDBVectorDB`` reads CH connection from raw env vars (not
-    # Django settings), so point them at the port the root conftest guard
-    # resolves: never a default, never a forwarded port, and the opted-in
-    # sidecar port only after the server proves it is the test sidecar.
-    from django.conf import settings
-
-    ch = getattr(settings, "CLICKHOUSE", {}) or {}
-    database = str(ch.get("CH_DATABASE") or "test_tfc")
-    pytest.importorskip("clickhouse_driver")
-    _open_ch_test_native_client(owned_database=database).disconnect()
-    monkeypatch.setenv("CH_HOST", os.environ.get("CH25_HOST", "127.0.0.1"))
-    monkeypatch.setenv("CH_PORT", str(_ch_test_native_port().port))
-    monkeypatch.setenv("CH_USERNAME", str(ch.get("CH_USERNAME") or "default"))
-    monkeypatch.setenv("CH_PASSWORD", str(ch.get("CH_PASSWORD") or ""))
-    monkeypatch.setenv("CH_DATABASE", database)
-
-    try:
-        db = TrajectDBVectorDB()
-        db.client.execute("SELECT 1")
-    except Exception as exc:
-        pytest.skip(f"test ClickHouse not reachable: {exc}")
-    # ``get_or_create_collection`` has a truthiness bug on the EXISTS
-    # check (a returned ``[(0,)]`` is truthy), so always call create_table
-    # directly. CREATE TABLE IF NOT EXISTS is idempotent.
+def gt_table(server, monkeypatch):
+    """The table on the module's server, for every vector client of the test.
+    Each test scopes by a fresh ``eval_id``, so rows do not leak across cases."""
+    config = {"url": server._base_url, "api_key": "", "database": "default"}
+    monkeypatch.setattr(tdb_vector, "get_trajectdb_config", lambda: dict(config))
+    db = TrajectDBVectorDB()
     db.create_table(GROUND_TRUTH_TABLE_NAME)
     yield db
-    # No teardown drop: other tests may share the table within the same
-    # session. Each test scopes by a fresh ``eval_id`` so rows do not leak
-    # across cases.
+    db.close()
 
 
 @pytest.fixture
@@ -79,6 +63,7 @@ def stub_text_model(monkeypatch):
         def tolist(self):
             return list(self)
 
+    monkeypatch.setattr(em, "serving_available", lambda: True)
     monkeypatch.setattr(em.model_manager, "_use_serving", True)
     monkeypatch.setattr(
         type(em.model_manager),

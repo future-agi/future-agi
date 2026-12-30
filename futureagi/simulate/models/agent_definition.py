@@ -316,7 +316,7 @@ class AgentEpochConstraint(models.Model):
     """Per-agent rules every Epoch reads and may only narrow, never widen.
 
     Stored out of line from ``AgentDefinition`` because
-    ``simulate_agent_definition`` is replicated to ClickHouse while Epoch
+    ``simulate_agent_definition`` is mirrored to TrajectDB while Epoch
     constraints are Django control-plane state only. Absence of a row means
     safe defaults (Prompt and Tools only, model locked, no protected paths).
     """

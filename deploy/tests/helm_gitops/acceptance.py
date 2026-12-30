@@ -593,8 +593,12 @@ class Fixture:
                 },
             }
         )
-        for store in ("postgres", "trajectdb", "redis"):
+        for store in ("postgres", "redis"):
             self.values[store]["password"] = "Fixture-" + self.token
+        # Both are given: a renderer that cannot read the live Secret back would
+        # generate another one on every sync.
+        self.values["trajectdb"]["apiKey"] = "Fixture-" + self.token
+        self.values["trajectdb"]["oidcHs256Secret"] = "Fixture-oidc-secret-for-the-gitops-run-" + self.token
         self.values["objectStorage"].update(
             accessKey="fixture-access", secretKey="Fixture-" + self.token
         )

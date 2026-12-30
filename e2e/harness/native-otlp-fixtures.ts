@@ -4,14 +4,14 @@ import {
 } from '../lib/otlp';
 
 /** SYNTHETIC fixtures, never evidence of a live vendor session. Source at the
- * candidate head: fi-collector/exporter/clickhouse25exporter/testdata/
+ * candidate head: fi-collector/exporter/trajectdbexporter/testdata/
  * copilot_1_0_98_otlp.json. Preserve its int64 usage values and five-span tree.
  * Routing IDs are deliberately removed; the sender's fresh actor keys own scope.
  * No real coding-agent homes, credentials or external providers are consulted. */
 let cachedSource: OtlpExport | undefined;
 function loadSource(): OtlpExport {
   cachedSource ??= JSON.parse(readFileSync(new URL(
-    '../../fi-collector/exporter/clickhouse25exporter/testdata/copilot_1_0_98_otlp.json', import.meta.url),
+    '../../fi-collector/exporter/trajectdbexporter/testdata/copilot_1_0_98_otlp.json', import.meta.url),
   'utf8')) as OtlpExport;
   return cachedSource;
 }

@@ -37,7 +37,7 @@ const SCOPE_OPT_IN = '/tracer/e2e/attachment-scope/';
 const TRACE_DETAIL = (trace: string) => `/tracer/trace/${trace}/`;
 const VOICE_DETAIL = '/tracer/trace/voice_call_detail/';
 // TraceSessionView.destroy supports collector-only sessions (unlike the PG-only
-// trace DELETE). The target below is read from CH, never inferred from a trace id.
+// trace DELETE). The target below is read from TrajectDB, never inferred from a trace id.
 const SESSION = (session: string) => `/tracer/trace-session/${session}/`;
 // One-sided diagnostic: the deletion assertion remains unchanged when skipped.
 const SKIP_DELETE = process.env.E2E_ATTACHMENTS_SKIP_DELETE === '1';
@@ -69,7 +69,7 @@ const gatewayIds = (path: string) => {
 // playback.py SESSION_HEADER: the non-secret handle the browser's own exchange
 // returned. API replays of resolve must name it with the same bearer and org.
 const MEDIA_SESSION_HEADER = 'x-attachment-media-session';
-// LiveKit roots as fi-collector clickhouse25exporter/converter.go liveKitJobRoot (and
+// LiveKit roots as fi-collector trajectdbexporter/converter.go liveKitJobRoot (and
 // tracer/utils/otel.py resolve_observation_type) map them: an untyped, parentless
 // job_entrypoint carrying lk.job_id is the conversation root; traceai_livekit binds
 // the session recording on its agent_session child (view_enrichment.enrich_voice_detail).
@@ -124,7 +124,7 @@ type Seeded = Media & { attachmentId: string; occurrenceId: string; uploadId: st
   facts: Readonly<AttachmentSeedFacts> };
 type SpanAttachment = { reference: { occurrence_id: string; attachment_id: string; mime_type: string; modality: string;
   direction: string; purpose?: string; message_index?: number; part_index?: number; role?: string }; status: string };
-// CH trace_detail.py:_parse_content returns parsed input, not a carrier-helper projection.
+// trace_detail.py:_parse_content returns parsed input, not a carrier-helper projection.
 type DetailEntry = { observation_span: { id: string; name: string; input: unknown; output?: unknown; attachments?: SpanAttachment[] }; children: DetailEntry[] };
 
 const sha256 = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex');
@@ -303,16 +303,16 @@ test('OBS-E2E-066: a recorded voice call and a traced image play and render on t
       'open the model trace, select the model span, switch to Chat and see the PNG inside user message 2',
       'play the WAV beside turn.audio in Attributes, and download the PDF, which has no inline preview',
       'open each call on the dedicated Voice full-page route and play its Attachment recording to the end',
-      'delete only the LiveKit CH session through the supported session API',
+      'delete only the LiveKit session, which only TrajectDB holds, through the supported session API',
     ],
     backendChecks: [
       'PG: exactly the five seeded occurrences have their own scope, capture binding, trace/span and placement, ready Attachment-owned verified MIME/length/sha256 equal to the pre-upload ledger, and complete immutable version and storage binding',
-      'CH spans FINAL: every seeded span is stored and none holds a fi.attachment.* attribute in any attribute column, both voice roots remain parentless conversation roots, and stored input plus trace-detail input retain image/PDF fi-attachment occurrence URIs independently of placement and carrier construction',
+      'TrajectDB spans: every seeded span is stored and none holds a fi.attachment.* attribute in any attribute column, both voice roots remain parentless conversation roots, and stored input plus trace-detail input retain image/PDF fi-attachment occurrence URIs independently of placement and carrier construction',
       'API: voice detail projects each call\'s recording as ready on its own parent span with a mixed Ogg/Opus manifest of 7,000 ms (LiveKit) and 200 ms (Pipecat), and the trace detail projects exactly the seeded attachments as ready and carries the tool span\'s seeded input and output, which Conversation never renders',
       'API: the viewer gateway serves all five originals with fixture length/MIME/sha256, recording Range/HEAD and renewal preserve exact bytes, anonymous media is denied and resolve without credentials is 401; a known authorized attachment UUID used as an occurrence is not_found',
       'API: the waveform uses the selected peaks grant, its actual gateway bytes and their dimension header; the unavailable-peaks slider remains keyboard operable',
       'API: every media request the page made went through the gateway for exactly the three loaded audio occurrences (zero legacy requests)',
-      'API and PG: deleting the CH-only LiveKit session returns 204, immediately denies the unchanged unexpired cookie/grant and tombstones its occurrence while complete immutable facts survive; Pipecat remains playable with unchanged bytes. Physical erasure is separate storage qualification',
+      'API and PG: deleting the TrajectDB-only LiveKit session returns 204, immediately denies the unchanged unexpired cookie/grant and tombstones its occurrence while complete immutable facts survive; Pipecat remains playable with unchanged bytes. Physical erasure is separate storage qualification',
     ],
   }),
 }, async ({ page, actor, probe }, testInfo) => {
@@ -334,7 +334,7 @@ test('OBS-E2E-066: a recorded voice call and a traced image play and render on t
       const suffix = `${testInfo.workerIndex}-${Date.now().toString(36)}`;
       const voiceName = `e2e-att-voice-${suffix}`, traceName = `e2e-att-trace-${suffix}`;
       const jobId = `e2e-att-job-${suffix}`, userText = `e2e-att-user-${suffix}`;
-      // fi-collector clickhouse25exporter/converter.go maps session.id to a
+      // fi-collector trajectdbexporter/converter.go maps session.id to a
       // project-scoped deterministic trace_session_id. Calls must not share it.
       const livekitSessionName = `e2e-att-lk-${suffix}`, pipecatSessionName = `e2e-att-pc-${suffix}`;
       const voiceProject = await createProject(actor, voiceName);
@@ -469,7 +469,7 @@ test('OBS-E2E-066: a recorded voice call and a traced image play and render on t
       }))) });
     });
 
-    await test.step('storage: CH spans FINAL hold no attachment attribute; both voice roots are conversation roots', async () => {
+    await test.step('storage: TrajectDB spans hold no attachment attribute; both voice roots are conversation roots', async () => {
       // carriers() sent all four keys on three of these spans; each span is listed, so a missing one fails.
       const withoutKeys = (...spanIds: string[]) => [...spanIds].sort().map(id => ({ id, keys: [] as string[] }));
       const roots = (traceKey: string) => readAttachmentRoots(probe, voiceProject, traceKey);

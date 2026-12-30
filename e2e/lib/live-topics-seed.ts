@@ -6,7 +6,7 @@ export type SessionOutcome = 'resolved' | 'partially_resolved' | 'escalated' | '
 
 /** A session stored in the project already, as Topics read it. */
 export interface ReadSession {
-  /** Its canonical id: `trace_session_id` in ClickHouse `trace_sessions`. */
+  /** Its canonical id: `trace_session_id` in TrajectDB `curated_trace_sessions`. */
   id: string;
   /** When it started, ISO 8601. */
   startedAt: string;
@@ -30,7 +30,7 @@ export interface TopicSeed {
  * how a session ended nor name a topic. See e2e/lib/live_topics_seed.py. Everything after that is the
  * product's: the pages, their counts, and what is made from a topic's sessions, which are real ones.
  *
- * Send the sessions through the collector first and read their ids from ClickHouse. A session left out
+ * Send the sessions through the collector first and read their ids from TrajectDB. A session left out
  * here stays unsorted, as one sent after the setup does. The stack must run live Topics
  * (lib/topics-live.ts). Turn Topics off in the project when the flow is done
  * (flows/insights-hub/loop-steps.ts stopLoop): the sweep looks at every live project every 90 seconds.

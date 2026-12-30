@@ -564,7 +564,7 @@ def test_child_only_trace_does_not_enable_foreground_score(
     observe_project, user, scoring_followups
 ):
     from ai_tools.tools.tracing.submit_trace_scores import SubmitTraceScoresTool
-    from tracer.tests._ch_seed import delete_ch_spans, seed_ch_spans
+    from tracer.tests._tdb_seed import delete_spans_for_project, seed_spans
 
     tid, sid = str(uuid4()), str(uuid4())
     project = observe_project
@@ -572,7 +572,7 @@ def test_child_only_trace_does_not_enable_foreground_score(
     row = TraceErrorAnalysis.objects.create(project=project, trace_id=tid)
     try:
         assert (
-            seed_ch_spans(
+            seed_spans(
                 [
                     {
                         "id": sid,
@@ -598,7 +598,7 @@ def test_child_only_trace_does_not_enable_foreground_score(
     finally:
         from tracer.tests._falcon_analysis import clear_owned_falcon_redis_state
 
-        delete_ch_spans([sid], project_ids=[project.pk])
+        delete_spans_for_project(project.pk)
         clear_owned_falcon_redis_state(
             org_ids=[project.organization_id],
             project_trace_pairs=[(project.pk, tid)],

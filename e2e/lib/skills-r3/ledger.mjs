@@ -6,7 +6,7 @@ export const ACTIONS = Object.freeze(['click', 'field_edit', 'command', 'review'
 export const DIMENSIONS = Object.freeze(['A', 'S', 'H', 'R']);
 const PHASES = ['cold', 'recurring', 'recovery', 'exit'];
 const EVENT_TYPES = ['registration', 'start', 'end', 'observation', 'fault', 'outcome', 'stage'];
-export const STAGE_SOURCES = Object.freeze(['api', 'pg', 'clickhouse', 'filesystem', 'git', 'model_boundary', 'guest', 'external_trace', 'external_pipeline', 'external_github']);
+export const STAGE_SOURCES = Object.freeze(['api', 'pg', 'trajectdb', 'filesystem', 'git', 'model_boundary', 'guest', 'external_trace', 'external_pipeline', 'external_github']);
 
 function validateDecision(decision) {
   requireValue(decision && Object.keys(decision).sort().join(',') === 'packet_sha256,preconditions_sha256'

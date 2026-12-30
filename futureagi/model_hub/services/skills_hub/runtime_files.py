@@ -68,7 +68,7 @@ class LoadFiles:
 
 
 def read_count(value: Any) -> int:
-    # ClickHouse stores numeric attributes in a Float64 map.
+    # Numeric span attributes are read as floats.
     if type(value) not in (float, int) or not 0 <= value <= MAX_COUNT:
         return 0
     return int(value) if value == int(value) else 0

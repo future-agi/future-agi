@@ -33,7 +33,6 @@ def test_empty_voice_verdict_is_not_saved(empty_stage, blank):
         patch.object(LLM, "_try_gateway_completion", side_effect=responses) as create,
         patch("agentic_eval.core.llm.llm.litellm.completion") as direct,
         patch("agentic_eval.core.llm.llm.RETRY_DELAY", 0),
-        patch("agentic_eval.core.llm.llm.log_to_clickhouse"),
         pytest.raises(EmptyCompletionError),
     ):
         agent.summarize()

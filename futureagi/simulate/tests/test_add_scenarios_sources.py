@@ -91,7 +91,7 @@ from tracer.models.trace_investigation import (
     TraceInvestigationSource,
 )
 from tracer.selectors.observe_evidence import _call_turns, observe_evidence
-from tracer.services.clickhouse.v2.span_reader import CHSpan
+from tracer.services.trajectdb.span_reader import TrajectDbSpan as CHSpan
 
 
 def _make_job(
@@ -249,7 +249,7 @@ class TestObserveEvidenceTraceFixes:
 
         with (
             patch(
-                "tracer.services.clickhouse.v2.get_reader",
+                "tracer.services.trajectdb.span_reader.get_reader",
                 return_value=reader,
             ),
             patch(
@@ -298,7 +298,7 @@ class TestObserveEvidenceTraceFixes:
 
         with (
             patch(
-                "tracer.services.clickhouse.v2.get_reader",
+                "tracer.services.trajectdb.span_reader.get_reader",
                 return_value=reader,
             ),
             patch(

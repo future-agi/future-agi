@@ -20,7 +20,7 @@ const SPAN_ID_COLUMN = 'id';
 // beside other workers, so not the 10s expect default.
 const UI_READY = 60_000;
 // Background chunk export runs on the shared Temporal tasks_l worker alongside
-// other parallel E2E specs and retries transient ClickHouse visibility lag, so
+// other parallel E2E specs and retries transient TrajectDB visibility lag, so
 // give it headroom beyond the 60s POLL.ASYNC_JOB default.
 const EXPORT_READY = { ...POLL.ASYNC_JOB, timeout: 120_000 };
 const SECOND_NS = 1_000_000_000n;
@@ -88,7 +88,7 @@ test('OBS-E2E-071: select-all add to a new dataset keeps the grid filter, time w
       'Actions → Move to dataset → Add to a new dataset with the default mapping',
       'filter by a trace name that matches nothing, select all and see no bulk actions offered',
       'send the same add-to-new-dataset request with that empty filter through the API'],
-    backendChecks: ['all twelve seeded spans present in CH `spans` (FINAL) under the auto-created project',
+    backendChecks: ['all twelve seeded spans present in TrajectDB `spans` under the auto-created project',
       'the new dataset has exactly the grid count minus one rows in PG model_hub_row',
       "the dataset's `id` cells in PG model_hub_cell are exactly the root spans of the two still-selected recent traces: no unticked, non-matching or out-of-window trace",
       'the no-match add is refused with a 400 carrying "No rows match the selection.", and no dataset of that name exists in PG model_hub_dataset'],
@@ -125,9 +125,9 @@ test('OBS-E2E-071: select-all add to a new dataset keeps the grid filter, time w
     await testInfo.attach('seeded-traces', { body: JSON.stringify({ recent, other, old, unticked }),
       contentType: 'application/json' });
 
-    const projectId = await test.step('storage: every seeded span is in ClickHouse', async () => {
+    const projectId = await test.step('storage: every seeded span is in TrajectDB', async () => {
       await expect.poll(async () => {
-        const rows = await probe.ch<{ n: string }>(
+        const rows = await probe.tdb<{ n: string }>(
           `SELECT count() AS n FROM spans FINAL WHERE trace_id IN (${all.map((_, i) => `{t${i}:String}`).join(', ')})`,
           Object.fromEntries(all.map((t, i) => [`t${i}`, t.traceId])));
         return Number(rows[0].n);

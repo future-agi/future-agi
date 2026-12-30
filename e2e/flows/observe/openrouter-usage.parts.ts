@@ -155,8 +155,10 @@ export const runOpenRouterScenario = async ({ page, actor, probe }: OpenRouterFi
     const eligible = primary.filter(c => c.total > 20);
     expect(eligible.length).toBe(ELIGIBLE);
     type Stored = { trace_id: string; id: string; parent_span_id: string; project_id: string; observation_type: string; total_tokens: number; cost: number; end_user_id: string | null; trace_session_id: string | null; project_type: string };
-    const readSources = () => probe.ch<Stored>(`SELECT trace_id, id, parent_span_id, project_id, observation_type, total_tokens, cost, end_user_id, trace_session_id,
-      JSONExtractString(toJSONString(resource_attrs), 'project_type') AS project_type
+    const readSources = () => probe.tdb<Stored>(`SELECT trace_id, id, ifNull(parent_span_id, '') AS parent_span_id, project_id, observation_type,
+      toUInt32(total_tokens) AS total_tokens, cost_usd AS cost,
+      nullIf(end_user_id, '') AS end_user_id, nullIf(trace_session_id, '') AS trace_session_id,
+      JSONExtractString(resource_attrs, 'project_type') AS project_type
       FROM spans FINAL WHERE project_id IN ({p:UUID}, {e:UUID}) ORDER BY trace_id, id`, { p: projectId, e: experimentId });
     let source: Stored[] = [];
     await test.step('A: exact scoped source identities and accounting shape', async () => {
@@ -573,7 +575,7 @@ export const runOpenRouterScenario = async ({ page, actor, probe }: OpenRouterFi
     if (part === 'session') await test.step('D: Users UI/API equals exact stored identities', async () => {
       const expected = [orUser, plainUser].sort();
       const [stored, api] = await Promise.all([
-        probe.ch<{ user_id: string }>('SELECT user_id FROM end_users FINAL WHERE project_id = {p:UUID} AND is_deleted = 0 ORDER BY user_id', { p: projectId }),
+        probe.tdb<{ user_id: string }>('SELECT user_id FROM curated_end_users FINAL WHERE project_id = {p:UUID} AND is_deleted = 0 ORDER BY user_id', { p: projectId }),
         actor.api.get<{ result: { table: { user_id: string }[] } }>(USERS, { project_id: projectId, page_size: 25 }),
         page.goto(`/dashboard/observe/${projectId}/users`, { waitUntil: 'domcontentloaded' }),
       ]);

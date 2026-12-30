@@ -26,7 +26,7 @@ function Show-Summary {
   $uiUrl = "http://localhost:$FrontendPort"
   $upgradeCmd = 'git pull; .\bin\install.ps1'
   if ($FromSource -or (Get-EnvValue 'FUTURE_AGI_VERSION') -eq 'local') { $upgradeCmd += ' -FromSource' }
-  $setupLine = if ($IsDistributed) { 'Distributed setup: one container per service' } else { 'Standalone setup: one app container, next to Postgres and ClickHouse' }
+  $setupLine = if ($IsDistributed) { 'Distributed setup: one container per service' } else { 'Standalone setup: one app container, next to Postgres and TrajectDB' }
 
   Write-Host ""
   Write-Host "  +-------------------------------------------+" -ForegroundColor Green
@@ -84,14 +84,6 @@ function Show-Summary {
     Say "     LLM gateway  http://localhost:$gatewayPort  (this machine only; FI_GATEWAY_BIND=$gatewayBind)"
   } else {
     Say "     LLM gateway  http://localhost:$gatewayPort"
-  }
-  if ($IsDistributed) {
-    $profiles = @((Get-EnvValue 'COMPOSE_PROFILES') -split ',' | ForEach-Object { $_.Trim() })
-    if ($profiles -contains 'all' -or $profiles -contains 'full' -or $profiles -contains 'peerdb') {
-      $peerdbUiPort = Get-EnvValue 'PEERDB_UI_PORT'
-      if (-not $peerdbUiPort) { $peerdbUiPort = 3001 }
-      Say "     PeerDB UI    http://localhost:$peerdbUiPort  (peerdb / peerdb)"
-    }
   }
   Say ""
   Say "  Manage"

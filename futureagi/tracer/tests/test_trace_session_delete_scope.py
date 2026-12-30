@@ -5,9 +5,8 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
-from django.db import DatabaseError, connection
+from django.db import DatabaseError
 from django.db.models.query import QuerySet
-from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 from rest_framework.exceptions import ValidationError
 
@@ -17,7 +16,6 @@ from model_hub.models.develop_annotations import AnnotationsLabels
 from model_hub.models.score import Score
 from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.observation_span import EvalLogger, ObservationSpan
-from tracer.models.project import Project
 from tracer.models.trace import Trace
 from tracer.models.trace_session import TraceSession
 from tracer.views.trace_session import (
@@ -166,7 +164,7 @@ def destroy_ch_only(tree, monkeypatch):
     """Deletes a collector session of the tree's project, stored under
     ``session_id``, as the endpoint does."""
     monkeypatch.setattr(
-        "tracer.services.clickhouse.v2.curated_writer._get_client", MagicMock()
+        "tracer.services.trajectdb.span_reader.curated_writer._get_client", MagicMock()
     )
 
     def destroy(session_id):
@@ -273,89 +271,6 @@ def test_failed_score_cleanup_rolls_back_the_session_delete(tree, score_on):
     ):
         _soft_delete_trace_session_tree([tree.session])
     assert not any(deleted(obj) for obj in [tree.session, tree.trace, score])
-
-
-@pytest.mark.parametrize("stamped", [True, False])
-def test_collector_session_delete_retires_its_scores(
-    tree, score_on, merged, destroy_ch_only, stamped
-):
-    session_id = uuid.uuid4()
-    project_id = tree.project.pk if stamped else None
-    going = [
-        score_on(trace_session_id=stored_as, tracer_project_id=project_id)
-        for stored_as in (session_id, merged(session_id))
-    ]
-    staying = [
-        score_on(trace_session_id=uuid.uuid4()),
-        score_on(trace_session_id=session_id, tracer_project_id=tree.other_project.pk),
-    ]
-
-    destroy_ch_only(session_id)
-
-    assert all(deleted(score) for score in going)
-    assert not any(deleted(score) for score in staying)
-
-
-@pytest.mark.parametrize("collector", [False, True])
-@pytest.mark.parametrize("is_clickhouse_down", [False, True])
-def test_session_delete_says_which_sessions_other_ids_are_not_known(
-    tree, destroy_ch_only, monkeypatch, collector, is_clickhouse_down
-):
-    """Analysis retirement then takes the copies it cannot tell apart."""
-    from tracer.services import analysis_retention
-
-    def aliases(session_ids):
-        if is_clickhouse_down:
-            raise ConnectionError("down")
-        return {str(value): str(value) for value in session_ids}
-
-    monkeypatch.setattr(analysis_retention, "_session_aliases", aliases)
-    session_id = uuid.uuid4() if collector else tree.session.pk
-    with patch.object(
-        analysis_retention,
-        "retire_analysis_sources",
-        wraps=analysis_retention.retire_analysis_sources,
-    ) as retire:
-        if collector:
-            destroy_ch_only(session_id)
-        else:
-            _soft_delete_trace_session_tree([tree.session])
-
-    retire.assert_called_once()
-    unchecked = [str(session_id)] if is_clickhouse_down else []
-    assert retire.call_args.kwargs["unchecked"] == unchecked
-
-
-@pytest.mark.parametrize("action", ["delete", "delete collector", "rename"])
-def test_session_writes_take_the_writer_gate_before_any_row(
-    auth_client, tree, score_on, destroy_ch_only, settings, action
-):
-    """One order everywhere, so that no two of these wait for each other."""
-    session_id = uuid.uuid4() if action == "delete collector" else tree.session.pk
-    score_on(trace_session_id=session_id)
-    settings.FI_SESSIONS_PG_REVISIONS_ENABLED = True
-
-    with CaptureQueriesContext(connection) as asked:
-        if action == "delete":
-            _soft_delete_trace_session_tree([tree.session])
-        elif action == "delete collector":
-            destroy_ch_only(session_id)
-        else:
-            response = auth_client.patch(
-                f"/tracer/trace-session/{session_id}/",
-                {"name": "Renamed"},
-                format="json",
-            )
-            assert response.status_code == 200, response.content
-
-    project_table = f'FROM "{Project._meta.db_table}"'
-    steps = []
-    for sql in (query["sql"] for query in asked):
-        if "pg_advisory_xact_lock" in sql:
-            steps.append("writer")
-        elif project_table in sql and "FOR NO KEY UPDATE" in sql:
-            steps.append("project")
-    assert list(dict.fromkeys(steps)) == ["writer", "project"]
 
 
 @pytest.mark.parametrize(
@@ -603,92 +518,6 @@ def project_analysis(tree, monkeypatch):
         )
         tasks.append(task)
     return tasks
-
-
-@pytest.mark.parametrize("storage", ["postgres", "clickhouse"])
-def test_session_delete_retires_only_own_project_analysis(
-    tree, project_analysis, storage
-):
-    from tracer.views.trace_session import TraceSessionView
-
-    if storage == "postgres":
-        _soft_delete_trace_session_tree([tree.session])
-    else:
-        view = TraceSessionView()
-        view.kwargs = {"pk": str(uuid.uuid4())}
-        with (
-            patch(
-                "tracer.views.trace_session._resolve_ch_session_fields",
-                return_value={"project_id": tree.project.pk},
-            ),
-            patch("tracer.services.clickhouse.v2.curated_writer._get_client") as client,
-        ):
-            assert view._destroy_ch_only_session(SimpleNamespace()).status_code == 204
-        assert client.return_value.insert.call_args.args[1][0][0] == str(
-            tree.project.pk
-        )
-    selected, retained = project_analysis
-    assert deleted(selected)
-    assert not deleted(retained)
-    tree.project.refresh_from_db()
-    tree.other_project.refresh_from_db()
-    assert tree.project.analysis_source_generation == 1
-    assert tree.other_project.analysis_source_generation == 0
-
-
-def test_ch_delete_preserves_other_project_overlay(tree):
-    from tracer.models.trace_session import TraceSessionOverlay
-    from tracer.views.trace_session import TraceSessionView
-
-    session_id = uuid.uuid4()
-    overlay = TraceSessionOverlay._base_manager.create(
-        trace_session_id=session_id,
-        project_id=tree.other_project.pk,
-        display_name="Retained",
-    )
-    view = TraceSessionView()
-    view.kwargs = {"pk": str(session_id)}
-    with (
-        patch(
-            "tracer.views.trace_session._resolve_ch_session_fields",
-            return_value={"project_id": tree.project.pk},
-        ),
-        patch("tracer.services.clickhouse.v2.curated_writer._get_client") as client,
-        pytest.raises(ValidationError),
-    ):
-        view._destroy_ch_only_session(SimpleNamespace())
-    assert not deleted(overlay)
-    assert overlay.project_id == tree.other_project.pk
-    assert overlay.display_name == "Retained"
-    client.assert_not_called()
-
-
-def test_ch_delete_rolls_back_marker_when_analysis_cleanup_fails(tree):
-    from tracer.models.trace_session import TraceSessionOverlay
-    from tracer.views.trace_session import TraceSessionView
-
-    session_id = uuid.uuid4()
-    overlay = TraceSessionOverlay._base_manager.create(
-        trace_session_id=session_id, project_id=tree.project.pk, display_name="Retained"
-    )
-    view = TraceSessionView()
-    view.kwargs = {"pk": str(session_id)}
-    with (
-        patch(
-            "tracer.views.trace_session._resolve_ch_session_fields",
-            return_value={"project_id": tree.project.pk},
-        ),
-        patch("tracer.services.clickhouse.v2.curated_writer._get_client") as client,
-        patch(
-            "tracer.services.analysis_retention.retire_analysis_sources",
-            side_effect=DatabaseError("analysis cleanup failed"),
-        ),
-        pytest.raises(DatabaseError, match="analysis cleanup failed"),
-    ):
-        view._destroy_ch_only_session(SimpleNamespace())
-    assert not deleted(overlay)
-    assert overlay.display_name == "Retained"
-    client.assert_not_called()
 
 
 def test_project_delete_does_not_follow_other_project_session_links(

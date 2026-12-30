@@ -89,7 +89,9 @@ def synthetic_release(mode="standalone", profiles=(), platform="linux/amd64"):
              "state_domains": copy.deepcopy(domains), "predecessors": [{
                  "predecessor": copy.deepcopy(predecessor), "predecessor_components": copy.deepcopy(old["components"]),
                  "predecessor_deployment": copy.deepcopy(old["deployment"]), "persistence": dict(layout.persistence),
-                 "dependencies": [{"service": service, "image": "docker.io/library/synthetic-" + service + ":1",
+                 # The mirror runs the server's image, as in docker-compose.yml.
+                 "dependencies": [{"service": service, "image": "docker.io/library/synthetic-" +
+                                   service.removesuffix("-pg-mirror") + ":1",
                                    "digest": "sha256:" + "c" * 64} for service in layout.dependencies],
                  "suites": {suite: "passed" for suite in SUITES},
              }]}
@@ -289,7 +291,7 @@ class ReleaseProofTests(unittest.TestCase):
     def test_all_builtin_topologies_profiles_have_synthetic_matching_proofs(self):
         for mode, profiles in (("standalone", ()), ("standalone", ("ml", "sandbox")),
                                ("distributed", ()), ("distributed", ("workers",)),
-                               ("distributed", ("peerdb", "observability")), ("distributed", ("full",)),
+                               ("distributed", ("workers", "observability")), ("distributed", ("full",)),
                                ("distributed", ("all",))):
             with self.subTest(mode=mode, profiles=profiles):
                 target, _, _, raw = synthetic_release(mode, profiles)
@@ -324,8 +326,8 @@ class ReleaseProofTests(unittest.TestCase):
             return result
 
         for mode, combinations in (("standalone", [(), ("ml",), ("sandbox",), ("ml", "sandbox")]),
-                                   ("distributed", [(), ("workers",), ("peerdb",), ("observability",),
-                                                    ("all",), ("full",), ("workers", "peerdb", "observability")])):
+                                   ("distributed", [(), ("workers",), ("observability",),
+                                                    ("all",), ("full",), ("workers", "observability")])):
             path = ROOT / ("docker-compose.yml" if mode == "standalone" else "docker-compose.distributed.yml")
             services = ComposeYaml(path.read_text()).parse()["services"]
             if mode == "distributed":
@@ -336,12 +338,11 @@ class ReleaseProofTests(unittest.TestCase):
                 self.assertEqual(sql_worker["image"], f"futureagi/future-agi:${{FUTURE_AGI_VERSION:-v{release}}}")
                 self.assertEqual(sql_worker["image"], queue_worker["image"])
                 self.assertEqual(sql_worker["depends_on"], queue_worker["depends_on"])
-                self.assertEqual(sql_worker["depends_on"]["clickhouse-cdc-bootstrap"],
+                self.assertEqual(sql_worker["depends_on"]["trajectdb-bootstrap"],
                                  {"condition": "service_completed_successfully"})
                 environment = merged(sql_worker["environment"])
                 for key, value in {"SERVICE_TYPE": "temporal-worker", "TEMPORAL_TASK_QUEUE": "sql_workbench",
-                                   "NO_STARTUP_DB_MUTATIONS": "true", "CH25_DROP_LEGACY_CDC_CHAIN": "false",
-                                   "CH25_TRACE_DUAL_WRITE": "false", "CH_DUAL_WRITE": "false"}.items():
+                                   "NO_STARTUP_DB_MUTATIONS": "true"}.items():
                     self.assertEqual(environment[key], value, key)
             for profiles in combinations:
                 products, dependencies = {}, set()
@@ -371,7 +372,7 @@ class ReleaseProofTests(unittest.TestCase):
         from deploy.update.compatibility import _images
 
         components = valid_manifest()["components"]
-        supported = ("workers", "peerdb", "observability", "all", "full")
+        supported = ("workers", "observability", "all", "full")
         for size in range(len(supported) + 1):
             for profiles in combinations(supported, size):
                 with self.subTest(profiles=profiles):
@@ -399,8 +400,10 @@ class ReleaseProofTests(unittest.TestCase):
         self.assertNotIn("redis", standalone.backup_domains)
         self.assertNotIn("component_protocols", standalone.backup_domains)
         distributed = topology_profile("distributed", ())
-        self.assertEqual(set(distributed.backup_domains), {"postgres_app", "clickhouse", "object_store", "temporal",
-                         "peerdb_catalog", "peerdb_temporal", "peerdb_objects", "redis", "kafka_catalog", "shared_files"})
+        self.assertEqual(set(distributed.backup_domains), {"postgres_app", "trajectdb", "pg_mirror", "object_store",
+                         "temporal", "redis", "kafka_catalog", "shared_files"})
+        with self.assertRaises(CompatibilityError):
+            topology_profile("distributed", ("peerdb",))
 
     def test_raw_digest_tamper_whitespace_and_extra_bytes_fail(self):
         target, _, _, raw = synthetic_release()
@@ -970,11 +973,11 @@ class AmendmentA6Tests(unittest.TestCase):
         result = self.estimate(measured, host, policy)
         self.assertTrue(result.allowed, result.reason_codes)
         e = result.estimate
-        self.assertEqual((e.backup_seconds, e.migration_seconds, e.restore_seconds, e.extra_disk_bytes), (6, 30, 6, 6900))
-        self.assertEqual(e.protected_restore_reserve_bytes, 6000 + policy.disk_watermark_reserve_bytes)
+        self.assertEqual((e.backup_seconds, e.migration_seconds, e.restore_seconds, e.extra_disk_bytes), (8, 30, 8, 6900))
+        self.assertEqual(e.protected_restore_reserve_bytes, 8000 + policy.disk_watermark_reserve_bytes)
         self.assertEqual(e.backup_required_free_bytes, e.protected_restore_reserve_bytes)
         self.assertEqual(e.docker_required_free_bytes, e.protected_restore_reserve_bytes + 6900)
-        self.assertEqual((e.forward_seconds, e.recovery_seconds, e.total_seconds), (1896, 1866, 3762))
+        self.assertEqual((e.forward_seconds, e.recovery_seconds, e.total_seconds), (1898, 1868, 3766))
         self.assertEqual(e.migration_deadline_seconds, 30)
         self.assertEqual(e.migration_stall_timeout_seconds, policy.migration_stall_timeout_seconds)
 
@@ -1032,7 +1035,7 @@ class AmendmentA6Tests(unittest.TestCase):
 
     def test_missing_table_unknown_engine_and_unmeasured_reference_capacity_refuse(self):
         measured, host, _ = a6_context()
-        for tables in ((), (HostTableSize("clickhouse", "public.synthetic_table", 100, 1000),)):
+        for tables in ((), (HostTableSize("trajectdb", "public.synthetic_table", 100, 1000),)):
             self.assertEqual(self.estimate(measured, replace(host, table_sizes=tables)).reason_codes,
                              (ReasonCode.RESTORE_CAPACITY_UNKNOWN,))
         m = measured.migration_measurements[0]
@@ -1048,7 +1051,7 @@ class AmendmentA6Tests(unittest.TestCase):
     def test_both_engines_risks_and_throughput_units_have_positive_contract_examples(self):
         from deploy.update.contracts import MigrationMeasurement
         target, _, proof, _ = restore_release(1)
-        for engine in ("postgres", "clickhouse"):
+        for engine in ("postgres", "trajectdb"):
             for risk in ("metadata_only", "scan", "rewrite", "index_build", "data_backfill", "other"):
                 for unit in ("rows_per_second", "bytes_per_second"):
                     row = copy.deepcopy(proof["predecessors"][0])
@@ -1170,7 +1173,7 @@ class TransferBasisA6Tests(unittest.TestCase):
     space keeps the conservative restore workload.
     """
     estimate = AmendmentA6Tests.estimate
-    MEMBERS = {"app-data": 10, "postgres-data": 10, "clickhouse-data": 10}
+    MEMBERS = {"app-data": 10, "postgres-data": 10, "trajectdb-data": 10, "trajectdb-pg-mirror-data": 10}
 
     def measured(self, members=MEMBERS):
         measured = a6_context()[0]
@@ -1187,17 +1190,17 @@ class TransferBasisA6Tests(unittest.TestCase):
         return result, (result.estimate.backup_seconds, result.estimate.restore_seconds)
 
     def test_member_metadata_allowance_does_not_scale_time_for_the_same_trees(self):
-        work = {"app-data": 31000, "postgres-data": 1000, "clickhouse-data": 1000}
+        work = {"app-data": 31000, "postgres-data": 1000, "trajectdb-data": 1000, "trajectdb-pg-mirror-data": 1000}
         result, seconds = self.seconds(self.host(work, {n: 1000 for n in AUTOMATIC_VOLUMES}, self.MEMBERS))
         self.assertTrue(result.allowed, result.reason_codes)
-        self.assertEqual(seconds, (6, 6))
+        self.assertEqual(seconds, (8, 8))
 
     def test_pathname_growth_scales_time_even_with_constant_payload(self):
         # Review finding: 300x more (empty) files with the same payload.
         members = dict(self.MEMBERS, **{"app-data": 3000})
-        work = {"app-data": 1000 + 3000 * 8192, "postgres-data": 1000, "clickhouse-data": 1000}
+        work = {"app-data": 1000 + 3000 * 8192, "postgres-data": 1000, "trajectdb-data": 1000, "trajectdb-pg-mirror-data": 1000}
         _, seconds = self.seconds(self.host(work, {n: 1000 for n in AUTOMATIC_VOLUMES}, members))
-        self.assertEqual(seconds, (1800, 1800))
+        self.assertEqual(seconds, (2400, 2400))
 
     def test_zero_payload_role_still_scales_by_its_pathnames(self):
         measured = self.measured()
@@ -1206,27 +1209,27 @@ class TransferBasisA6Tests(unittest.TestCase):
         measured = replace(measured, backup_measurement=transfer, restore_measurement=transfer)
         members = dict(self.MEMBERS, **{"app-data": 500})
         host = self.host({n: 10**6 for n in AUTOMATIC_VOLUMES}, {"app-data": 0, "postgres-data": 1000,
-                         "clickhouse-data": 1000}, members)
-        self.assertEqual(self.estimate(measured, host).estimate.backup_seconds, 4 * 50)
+                         "trajectdb-data": 1000, "trajectdb-pg-mirror-data": 1000}, members)
+        self.assertEqual(self.estimate(measured, host).estimate.backup_seconds, 6 * 50)
 
     def test_logical_growth_still_scales_by_the_largest_role_ratio(self):
-        transfer = {"app-data": 5000, "postgres-data": 1000, "clickhouse-data": 1000}
+        transfer = {"app-data": 5000, "postgres-data": 1000, "trajectdb-data": 1000, "trajectdb-pg-mirror-data": 1000}
         _, seconds = self.seconds(self.host({n: 9000 for n in AUTOMATIC_VOLUMES}, transfer, self.MEMBERS))
-        self.assertEqual(seconds, (30, 30))
+        self.assertEqual(seconds, (40, 40))
 
     def test_space_still_uses_the_conservative_restore_workload(self):
         policy = a6_context()[2]
-        work = {"app-data": 31000, "postgres-data": 1000, "clickhouse-data": 1000}
+        work = {"app-data": 31000, "postgres-data": 1000, "trajectdb-data": 1000, "trajectdb-pg-mirror-data": 1000}
         transfer = {n: 1000 for n in AUTOMATIC_VOLUMES}
         result, _ = self.seconds(self.host(work, transfer, self.MEMBERS))
-        self.assertEqual(result.estimate.backup_required_free_bytes, 2 * 33000 + policy.disk_watermark_reserve_bytes)
-        tight = self.host(work, transfer, self.MEMBERS, free=2 * 3000 + policy.disk_watermark_reserve_bytes)
+        self.assertEqual(result.estimate.backup_required_free_bytes, 2 * 34000 + policy.disk_watermark_reserve_bytes)
+        tight = self.host(work, transfer, self.MEMBERS, free=2 * 4000 + policy.disk_watermark_reserve_bytes)
         self.assertIn(ReasonCode.INSUFFICIENT_DISK_FOR_BACKUP, self.estimate(self.measured(), tight).reason_codes)
 
     def test_missing_pathname_basis_on_either_side_refuses(self):
         # Review: restore workload bytes are not a time bound for pathname
         # growth, so neither side may fall back to them.
-        work = {"app-data": 31000, "postgres-data": 1000, "clickhouse-data": 1000}
+        work = {"app-data": 31000, "postgres-data": 1000, "trajectdb-data": 1000, "trajectdb-pg-mirror-data": 1000}
         transfer = {n: 1000 for n in AUTOMATIC_VOLUMES}
         for host, members in ((self.host(work), self.MEMBERS), (self.host(work, transfer), self.MEMBERS),
                               (self.host(work, transfer, self.MEMBERS), None)):
@@ -1272,8 +1275,8 @@ class ReviewerA6RegressionTests(unittest.TestCase):
         measured = self.measured_row(target, proof)
         policy = replace(a6_context()[2], disk_watermark_reserve_bytes=1)
         host = HostSizeObservation((HostTableSize("postgres", "public.synthetic_table", 1000, 10000),),
-            {"app-data": 1, "postgres-data": 10000, "clickhouse-data": 1}, 380005, 10**9, False,
-            {"app-data": 1, "postgres-data": 10000, "clickhouse-data": 1}, transfer_members={role: 1 for role in AUTOMATIC_VOLUMES})
+            {"app-data": 1, "postgres-data": 10000, "trajectdb-data": 1, "trajectdb-pg-mirror-data": 1}, 380005, 10**9, False,
+            {"app-data": 1, "postgres-data": 10000, "trajectdb-data": 1, "trajectdb-pg-mirror-data": 1}, transfer_members={role: 1 for role in AUTOMATIC_VOLUMES})
         for free in (380005, 10**12):
             result = self.estimate(measured, replace(host, docker_free_bytes=free), policy)
             self.assertFalse(result.allowed)
@@ -1281,7 +1284,7 @@ class ReviewerA6RegressionTests(unittest.TestCase):
             self.assertIsNone(result.estimate)
 
     def test_repeat_tables_refuse_even_with_no_measured_disk_growth_or_nonadjacent_use(self):
-        for engine in ("postgres", "clickhouse"):
+        for engine in ("postgres", "trajectdb"):
             for risk in ("metadata_only", "scan", "rewrite", "index_build", "data_backfill", "other"):
                 for separation in (0, 1):
                     target, _, proof, _ = restore_release(2 + separation)
@@ -1307,7 +1310,7 @@ class ReviewerA6RegressionTests(unittest.TestCase):
             if same_engine:
                 second["tables"][0]["table"] = "public.independent_table"
             else:
-                second["engine"] = "clickhouse"
+                second["engine"] = "trajectdb"
             measured = self.measured_row(target, proof)
             host = HostSizeObservation(tuple(HostTableSize(m.engine, m.tables[0].table, 100, 1000)
                 for m in measured.migration_measurements),
@@ -1325,8 +1328,8 @@ class ReviewerA6RegressionTests(unittest.TestCase):
             peak_disk_amplification_factor=1.1, wal_bytes=0, temp_bytes=0, risk_class="index_build")
         measured = self.measured_row(target, proof)
         host = HostSizeObservation((HostTableSize("postgres", "public.synthetic_table", 1000, 100000),),
-            {"app-data": 1, "postgres-data": 100000, "clickhouse-data": 1}, 220006, 10**9, False,
-            {"app-data": 1, "postgres-data": 100000, "clickhouse-data": 1}, transfer_members={role: 1 for role in AUTOMATIC_VOLUMES})
+            {"app-data": 1, "postgres-data": 100000, "trajectdb-data": 1, "trajectdb-pg-mirror-data": 1}, 220006, 10**9, False,
+            {"app-data": 1, "postgres-data": 100000, "trajectdb-data": 1, "trajectdb-pg-mirror-data": 1}, transfer_members={role: 1 for role in AUTOMATIC_VOLUMES})
         policy = replace(a6_context()[2], disk_watermark_reserve_bytes=1)
         # The current contract has no scaling bound, including for index_build.
         # Refusal is required even if the host offers ample time and disk.
@@ -1355,7 +1358,7 @@ class ReviewerA6RegressionTests(unittest.TestCase):
         target, _, proof, _ = restore_release(1)
         measured = self.measured_row(target, proof)
         original = measured.migration_measurements[0]
-        for engine in ("postgres", "clickhouse"):
+        for engine in ("postgres", "trajectdb"):
             for unit in ("rows_per_second", "bytes_per_second"):
                 for rows in (1, 100, 1000):
                     for byte_count in (1, 1000, 10000):
@@ -1400,7 +1403,7 @@ class ReviewerA6RegressionTests(unittest.TestCase):
     def test_reviewer_role_mix_transfer_refuses_both_sixty_second_timeouts(self):
         target, _, proof, _ = restore_release(0)
         mib = 1024**2
-        reference = {"app-data": mib, "postgres-data": 9998 * mib, "clickhouse-data": mib}
+        reference = {"app-data": mib, "postgres-data": 9998 * mib, "trajectdb-data": mib, "trajectdb-pg-mirror-data": mib}
         reference_duration = Fraction(1) + Fraction(9998, 1000) + Fraction(1, 1000)
         rate = float(Fraction(sum(reference.values())) / reference_duration)
         for field in ("backup_measurement", "restore_measurement"):
@@ -1408,7 +1411,7 @@ class ReviewerA6RegressionTests(unittest.TestCase):
                                              "reference_volume_members": {role: 1 for role in AUTOMATIC_VOLUMES},
                                              "throughput_bytes_per_second": rate}
         measured = self.measured_row(target, proof)
-        sizes = {"app-data": 9998 * mib, "postgres-data": mib, "clickhouse-data": mib}
+        sizes = {"app-data": 9998 * mib, "postgres-data": mib, "trajectdb-data": mib, "trajectdb-pg-mirror-data": mib}
         host = HostSizeObservation((), sizes, 10**12, 10**12, False, sizes, transfer_members={role: 1 for role in AUTOMATIC_VOLUMES})
         policy = replace(a6_context()[2], backup_timeout_seconds=60, restore_timeout_seconds=60)
         result = self.estimate(measured, host, policy)
@@ -1421,7 +1424,7 @@ class ReviewerA6RegressionTests(unittest.TestCase):
     def test_transfer_scales_by_each_role_and_keeps_measured_reference_floor(self):
         target, _, proof, _ = restore_release(0)
         measured = self.measured_row(target, proof)
-        reference = {"app-data": 2, "postgres-data": 1000, "clickhouse-data": 5}
+        reference = {"app-data": 2, "postgres-data": 1000, "trajectdb-data": 5, "trajectdb-pg-mirror-data": 5}
         transfer = replace(measured.backup_measurement, reference_volume_bytes=reference,
                            throughput_bytes_per_second=100)
         measured = replace(measured, backup_measurement=transfer, restore_measurement=transfer)
@@ -1473,8 +1476,8 @@ class NonlinearA6RegressionTests(unittest.TestCase):
         host = HostSizeObservation((HostTableSize("postgres", "public.left_input", 1000, 10000),
                                    HostTableSize("postgres", "public.right_input", 1000, 10000),
                                    HostTableSize("postgres", "public.pairs", 0, 0)),
-            {"app-data": 1, "postgres-data": 20000, "clickhouse-data": 1}, 2040005, 10**12, False,
-            {"app-data": 1, "postgres-data": 20000, "clickhouse-data": 1}, transfer_members={role: 1 for role in AUTOMATIC_VOLUMES})
+            {"app-data": 1, "postgres-data": 20000, "trajectdb-data": 1, "trajectdb-pg-mirror-data": 1}, 2040005, 10**12, False,
+            {"app-data": 1, "postgres-data": 20000, "trajectdb-data": 1, "trajectdb-pg-mirror-data": 1}, transfer_members={role: 1 for role in AUTOMATIC_VOLUMES})
         policy = replace(a6_context()[2], disk_watermark_reserve_bytes=1)
         for free in (2040005, 10**12):
             with self.subTest(docker_free_bytes=free):
@@ -1487,7 +1490,7 @@ class NonlinearA6RegressionTests(unittest.TestCase):
         target, _, proof, _ = restore_release(1)
         measured = self.measured_row(target, proof)
         original = measured.migration_measurements[0]
-        for engine in ("postgres", "clickhouse"):
+        for engine in ("postgres", "trajectdb"):
             for risk in ("metadata_only", "scan", "rewrite", "index_build", "data_backfill", "other"):
                 for unit in ("rows_per_second", "bytes_per_second"):
                     migration = replace(original, engine=engine, risk_class=risk, peak_disk_amplification_factor=1,

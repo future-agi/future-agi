@@ -74,28 +74,26 @@ def _scoped_project(request, project_id):
 
 def _trace_exists(project_id, trace_id):
     """Whether the project has a live span in ``trace_id``: one bounded point
-    query that reads no payload column (a lean trace read still selects
-    input/output, which runs ClickHouse out of memory on a large voice trace)."""
-    from tracer.services.clickhouse.v2 import reader_with_server_cap
+    query that reads no payload column."""
+    from tracer.services.trajectdb.span_reader import reader_with_server_cap
 
     with reader_with_server_cap(_target_read_cap_ms()) as reader:
-        rows = reader._client.query(
-            "SELECT 1 FROM spans FINAL "
-            "WHERE project_id = %(pid)s AND trace_id = %(tid)s "
-            "AND is_deleted = 0 LIMIT 1",
-            parameters={"pid": project_id, "tid": trace_id},
-        ).result_rows
+        rows = reader.query(
+            "SELECT 1 FROM spans WHERE project_id = {project_id:String} "
+            "AND trace_id = {trace_id:String} AND is_deleted = 0 LIMIT 1",
+            {"project_id": project_id, "trace_id": trace_id},
+        )
     return bool(rows)
 
 
 def _target_exists(project, target_type, target_id):
     """Whether ``target_id`` names a live span, trace or session of ``project``.
 
-    Reads the same ClickHouse v2 sources the Observe drawers use, pinned to the
-    project so an id that only exists in another project does not count. The
-    span and trace reads carry a server cap (``_target_read_cap_ms``).
+    Reads the sources the Observe drawers use, pinned to the project so an id
+    that only exists in another project does not count. The span and trace reads
+    carry a server cap (``_target_read_cap_ms``).
     """
-    from tracer.services.clickhouse.v2 import reader_with_server_cap
+    from tracer.services.trajectdb.span_reader import reader_with_server_cap
 
     project_id = str(project.id)
     if target_type == "span":
@@ -104,14 +102,13 @@ def _target_exists(project, target_type, target_id):
                 [target_id], project_ids=[project_id]
             )
     try:
-        uuid.UUID(target_id)
+        canonical_id = str(uuid.UUID(target_id))
     except (ValueError, AttributeError):
         return False
     if target_type == "trace":
-        return _trace_exists(project_id, target_id)
-    from tracer.services.clickhouse.v2.trace_session_dict_reader import (
-        session_exists,
-    )
+        # TrajectDB compares ids as text, and stores this spelling.
+        return _trace_exists(project_id, canonical_id)
+    from tracer.services.trajectdb.trace_session_dict_reader import session_exists
 
     return session_exists(project_id, target_id)
 

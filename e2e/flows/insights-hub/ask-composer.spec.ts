@@ -102,7 +102,7 @@ async function sendTraces(actor: TestActor, projectName: string, tag: string,
 
 /** Each project the traces landed in, with how many of them it holds. */
 function tracesByProject(probe: StateProbe, traceIds: string[]) {
-  return probe.ch<{ project_id: string; traces: string }>(
+  return probe.tdb<{ project_id: string; traces: string }>(
     `SELECT toString(project_id) AS project_id, toString(uniqExact(trace_id)) AS traces FROM spans FINAL
       WHERE trace_id IN (SELECT arrayJoin(JSONExtract({ids:String}, 'Array(String)'))) GROUP BY project_id`,
     { ids: JSON.stringify(traceIds) });

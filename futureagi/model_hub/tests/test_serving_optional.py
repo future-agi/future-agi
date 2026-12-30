@@ -291,7 +291,7 @@ def test_rag_retrieval_returns_nothing_without_model_serving(model_serving_down)
     trying to embed each input first."""
     from agentic_eval.core.embeddings import embedding_manager as em
 
-    with patch.object(em, "ClickHouseVectorDB"):
+    with patch.object(em, "TrajectDBVectorDB"):
         manager = em.EmbeddingManager()
     with patch.object(manager, "retrieve_rag_based_examples") as per_input:
         result = manager.retrieve_avg_rag_based_examples(
@@ -313,7 +313,7 @@ def test_the_knowledge_base_gate_is_the_shared_serving_probe(monkeypatch):
 
     monkeypatch.setenv("MODEL_SERVING_URL", "http://serving:8080")
     calls = _counting_probe(monkeypatch, False)
-    with patch.object(em, "ClickHouseVectorDB"):
+    with patch.object(em, "TrajectDBVectorDB"):
         manager = em.EmbeddingManager()
 
     assert serving_available() is False

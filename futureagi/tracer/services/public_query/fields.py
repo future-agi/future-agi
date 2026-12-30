@@ -5,10 +5,10 @@ Each resource declares:
 * the fields a ``filter=`` expression may name and how each maps onto the
   canonical Observe filter DSL (``column_id`` + ``filter_config``);
 * the public response fields ``select=`` may choose from;
-* the ``order=`` allowlist and the ClickHouse sort expression behind it.
+* the ``order=`` allowlist and the name of the sort key behind it, which
+  ``builder`` turns into SQL.
 
-Nothing here is request-controlled SQL: sort expressions are constants keyed
-by an allowlisted public name.
+Nothing here is SQL, and nothing a caller sent reaches a statement as text.
 """
 
 from __future__ import annotations
@@ -176,7 +176,7 @@ MAX_SELECT_FIELDS = 64
 class OrderSpec:
     name: str  # public order key, e.g. "latency"
     descending: bool
-    expression: str  # constant ClickHouse sort expression
+    expression: str  # name of the sort key
     value_kind: str  # datetime | number | text
 
     @property

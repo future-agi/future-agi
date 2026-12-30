@@ -88,15 +88,20 @@ class TraceSessionFilterValuesQuerySerializer(serializers.Serializer):
     )
 
     def validate_search(self, value):
-        from tracer.services.clickhouse.attribute_reads import (
-            InvalidAttributeSearch,
-            validate_attribute_search,
-        )
-
+        """A search is plain text: no control characters, at most 512 bytes."""
+        if any(ord(char) < 32 or ord(char) == 127 for char in value):
+            raise serializers.ValidationError(
+                "Attribute search contains control characters"
+            )
         try:
-            return validate_attribute_search(value)
-        except InvalidAttributeSearch as exc:
-            raise serializers.ValidationError(str(exc)) from exc
+            encoded = value.encode("utf-8")
+        except UnicodeEncodeError as exc:
+            raise serializers.ValidationError(
+                "Attribute search must be valid UTF-8"
+            ) from exc
+        if len(encoded) > 512:
+            raise serializers.ValidationError("Attribute search is too long")
+        return value
 
 
 class TraceSessionListQuerySerializer(StrictInputSerializer):
@@ -139,14 +144,14 @@ class TraceSessionListQuerySerializer(StrictInputSerializer):
     )
 
     def validate(self, attrs):
-        from tracer.services.clickhouse.query_builders.session_list import (
-            SessionListQueryBuilder,
+        from tracer.services.trajectdb.query_builders.session_user_view_helpers import (
+            SessionPage,
         )
 
         attrs = super().validate(attrs)
         attrs["attribute_keys"] = validate_attribute_keys(attrs.get("attribute_keys"))
         if any(
-            not SessionListQueryBuilder.is_sortable_column(item.get("column_id"))
+            not SessionPage.is_sortable_column(item.get("column_id"))
             for item in attrs.get("sort_params") or []
         ):
             raise serializers.ValidationError(

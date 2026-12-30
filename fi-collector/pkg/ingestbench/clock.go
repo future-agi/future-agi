@@ -6,7 +6,7 @@ import (
 	"time"
 )
 
-// The durable lag compares TrajectDB's own insert timestamp (created_at) with
+// The durable lag compares the time a span was sent to TrajectDB (ingested_at_ns) with
 // the generator's schedule, so the two clocks must be compared. The offset is
 // measured NTP-style over the read connection: for each probe, server time minus
 // the midpoint of the request, keeping the probe with the shortest round trip;

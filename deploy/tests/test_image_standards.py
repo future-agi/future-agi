@@ -2162,7 +2162,7 @@ class BackendHealthcheck(unittest.TestCase):
             for argv, expected in (
                 (b"bash\0/app/backend/entrypoint.sh\0", True),
                 (b"/sbin/docker-init\0--\0bash\0./entrypoint.sh\0", True),
-                (b"python\0-m\0tracer.services.clickhouse.oss_cdc_install\0", False),
+                (b"python\0manage.py\0bootstrap_install\0", False),
             ):
                 cmdline.seek(0)
                 cmdline.truncate()

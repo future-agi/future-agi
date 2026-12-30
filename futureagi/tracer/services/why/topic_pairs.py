@@ -51,10 +51,9 @@ from django.db.models import F, TextField, Value, Window
 from django.db.models.fields.json import KeyTextTransform
 from django.db.models.functions import MD5, Coalesce, RowNumber, TruncDay
 
-from tracer.services.clickhouse.read_budget import (
-    is_clickhouse_api_read_unavailable_error,
-)
-from tracer.services.clickhouse.v2.query_builders import why_behaviour
+from tracer.services.trajectdb.errors import is_read_unavailable_error
+from tracer.services.trajectdb.query_builders import why_behaviour
+from tracer.services.trajectdb.query_builders.why_events import complete
 from tracer.services.topics import measures, store, transcript
 from tracer.services.why import events, pairs, topic_compare, topic_series
 from tracer.services.why.lanes import utc
@@ -233,7 +232,10 @@ def _present(project, unit: str, rows: list[dict], run) -> set[str]:
     statement = why_behaviour.units_present_query(
         project.id, since, until, ids, sessions=unit != "traces"
     )
-    return {transcript.canonical_unit_id(unit, row["unit"]) for row in run(*statement)}
+    return {
+        transcript.canonical_unit_id(unit, row["unit"])
+        for row in complete(run(*statement))
+    }
 
 
 def _spanned(project, unit: str, rows: list[dict], limit: int, run) -> list[dict]:
@@ -455,10 +457,8 @@ def _example(project, metric: dict, rows: list[dict], good: bool, run):
         tries = _readable_pairs(project, unit, rows, good, run)
         ids = [str(pair[side]["unit_id"]) for pair in tries for side in ("a", "b")]
         texts = _texts(project, unit, ids) if ids else {}
-    except events.NotConnected:
-        return None
     except Exception as exc:
-        if not is_clickhouse_api_read_unavailable_error(exc):
+        if not is_read_unavailable_error(exc):
             raise
         return None
     one = measures.unit_words(project, unit)["one"]
@@ -535,7 +535,7 @@ def compare(
     (``worse_change``); a change for the better shows none. Both are None
     with a ``pairs_reason`` when the measure has no failing session
     (``not_pass_fail``) or there are under MIN_PAIRS pairs
-    (``too_few_pairs``). ``run`` reads ClickHouse (``events.connected_rows``
+    (``too_few_pairs``). ``run`` reads TrajectDB (``events.connected_rows``
     by default); with no cluster there is no example, and the counts stand."""
     run = run or events.connected_rows
     result: dict = {"flips": None, "example_pair": None, "pairs_reason": None}

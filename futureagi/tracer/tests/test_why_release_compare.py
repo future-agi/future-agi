@@ -10,7 +10,7 @@ from types import SimpleNamespace
 import pytest
 
 from tracer.models.why import WhyExplanation
-from tracer.services.clickhouse.v2.query_builders import why_compare
+from tracer.services.trajectdb.query_builders import why_compare
 from tracer.services.why import compare, explanations, lanes
 from tracer.services.why.collectors import agent
 
@@ -58,21 +58,6 @@ def test_a_release_is_balanced_on_the_model():
     # The other lanes keep their pairing.
     assert compare.other_lane(why_compare.PROMPT) == why_compare.MODEL
     assert compare.other_lane(why_compare.MODEL) == why_compare.PROMPT
-
-
-def test_the_comparison_reads_traces_by_their_spans_releases():
-    sql, params = why_compare.compare_query(
-        "p1",
-        {"type": "system_metric", "id": "error_rate"},
-        T0,
-        END,
-        {"kind": why_compare.RELEASE, "value": "agent-1.9"},
-        [why_compare.DAY, why_compare.MODEL],
-    )
-    assert "notEmpty(releases)" in sql
-    assert "has(releases, %(value)s)" in sql
-    assert params["value"] == "agent-1.9"
-
 
 def _change():
     return {

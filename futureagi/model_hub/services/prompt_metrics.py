@@ -25,7 +25,7 @@ from model_hub.utils.helpers import (
 from model_hub.utils.workspace_scope import request_workspace_filter
 from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.observation_span import EvalLogger, EvalTargetType
-from tracer.services.clickhouse.read_budget import ReadDeadline
+from tracer.services.read_deadlines import ReadDeadline
 from tracer.utils.helper import update_column_config_based_on_eval_config
 
 logger = structlog.get_logger(__name__)

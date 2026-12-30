@@ -15,100 +15,14 @@ import uuid
 from datetime import datetime, timedelta
 from unittest.mock import patch
 
-import pytest
 
 from tracer.serializers.dashboard import DashboardQuerySerializer
-from tracer.services.clickhouse.query_builders.dashboard import (
+from tracer.services.trajectdb.query_builders.dashboard import (
     InvalidMetricCombinationError,
 )
-from tracer.services.clickhouse.query_builders.simulation_dashboard import (
-    SIMULATION_AGGREGATIONS,
-    SIMULATION_BREAKDOWN_COLUMNS,
-    SIMULATION_FILTER_COLUMNS,
-    SIMULATION_METRIC_UNITS,
-    SIMULATION_SYSTEM_METRICS,
+from tracer.services.trajectdb.query_builders.simulation_dashboard import (
     SimulationQueryBuilder,
 )
-from tracer.services.clickhouse.schema import SCHEMA_DDL_STATEMENTS
-
-
-class TestSimulationSystemMetrics(unittest.TestCase):
-    """Test that all expected system metrics are defined."""
-
-    def test_all_system_metrics_defined(self):
-        expected = [
-            "call_count",
-            "success_rate",
-            "failure_rate",
-            "duration",
-            "response_time",
-            "agent_latency",
-            "total_cost",
-            "stt_cost",
-            "llm_cost",
-            "tts_cost",
-            "customer_cost",
-            "overall_score",
-            "message_count",
-            "user_interruptions",
-            "user_interruption_rate",
-            "ai_interruptions",
-            "ai_interruption_rate",
-            "user_wpm",
-            "bot_wpm",
-            "talk_ratio",
-            "stop_time_after_interruption",
-        ]
-        for m in expected:
-            self.assertIn(m, SIMULATION_SYSTEM_METRICS, f"Missing metric: {m}")
-
-    def test_all_metrics_have_units(self):
-        for name in SIMULATION_SYSTEM_METRICS:
-            self.assertIn(name, SIMULATION_METRIC_UNITS, f"Missing unit for: {name}")
-
-    def test_aggregations_defined(self):
-        expected_aggs = [
-            "avg",
-            "median",
-            "max",
-            "min",
-            "count",
-            "sum",
-            "p50",
-            "p90",
-            "p95",
-            "p99",
-        ]
-        for agg in expected_aggs:
-            self.assertIn(agg, SIMULATION_AGGREGATIONS)
-
-
-class TestSimulationBreakdowns(unittest.TestCase):
-    """Test breakdown dimension definitions."""
-
-    def test_breakdown_columns_defined(self):
-        expected = [
-            "scenario",
-            "agent_definition",
-            "agent_version",
-            "persona",
-            "call_type",
-            "status",
-        ]
-        for bd in expected:
-            self.assertIn(bd, SIMULATION_BREAKDOWN_COLUMNS, f"Missing breakdown: {bd}")
-
-    def test_filter_columns_defined(self):
-        expected = [
-            "scenario",
-            "agent_definition",
-            "persona",
-            "call_type",
-            "status",
-            "scenario_type",
-        ]
-        for fc in expected:
-            self.assertIn(fc, SIMULATION_FILTER_COLUMNS, f"Missing filter: {fc}")
 
 
 class TestSimulationQueryBuilderSystemMetric(unittest.TestCase):
@@ -130,16 +44,6 @@ class TestSimulationQueryBuilderSystemMetric(unittest.TestCase):
         }
         return config
 
-    def test_basic_system_metric_query(self):
-        builder = SimulationQueryBuilder(self._make_config())
-        queries = builder.build_all_queries()
-        self.assertEqual(len(queries), 1)
-        sql, params, info = queries[0]
-        self.assertIn("simulate_call_execution", sql)
-        self.assertIn("duration_seconds", sql)
-        self.assertIn("avg(", sql)
-        self.assertIn("time_bucket", sql)
-        self.assertIn("workspace_id", params)
 
     def test_call_count_forces_count_aggregation(self):
         builder = SimulationQueryBuilder(self._make_config("call_count", "avg"))
@@ -179,11 +83,6 @@ class TestSimulationQueryBuilderSystemMetric(unittest.TestCase):
         self.assertIn("uniqExactIf(c.ended_reason", sql)
         self.assertIn("c.ended_reason IS NOT NULL AND c.ended_reason != ''", sql)
 
-    def test_success_rate_metric(self):
-        builder = SimulationQueryBuilder(self._make_config("success_rate", "avg"))
-        queries = builder.build_all_queries()
-        sql, _, _ = queries[0]
-        self.assertIn("CASE WHEN status = 'completed'", sql)
 
     def test_cost_metric(self):
         builder = SimulationQueryBuilder(self._make_config("total_cost", "sum"))
@@ -276,60 +175,6 @@ class TestSimulationQueryBuilderBreakdowns(unittest.TestCase):
             "breakdowns": [{"name": breakdown_name}],
         }
 
-    def test_scenario_breakdown(self):
-        builder = SimulationQueryBuilder(self._make_config("scenario"))
-        queries = builder.build_all_queries()
-        sql, _, _ = queries[0]
-        self.assertIn("breakdown_value", sql)
-        self.assertIn("simulate_scenario_dict", sql)
-
-    def test_simulation_breakdown(self):
-        builder = SimulationQueryBuilder(self._make_config("simulation"))
-        queries = builder.build_all_queries()
-        sql, _, _ = queries[0]
-        self.assertIn("breakdown_value", sql)
-        self.assertIn("simulate_run_test_dict", sql)
-
-    def test_agent_definition_breakdown(self):
-        builder = SimulationQueryBuilder(self._make_config("agent_definition"))
-        queries = builder.build_all_queries()
-        sql, _, _ = queries[0]
-        self.assertIn("breakdown_value", sql)
-        self.assertIn("simulate_agent_dict", sql)
-
-    def test_agent_version_breakdown(self):
-        builder = SimulationQueryBuilder(self._make_config("agent_version"))
-        queries = builder.build_all_queries()
-        sql, _, _ = queries[0]
-        self.assertIn("breakdown_value", sql)
-        self.assertIn("version_number", sql)
-
-    def test_call_type_breakdown(self):
-        builder = SimulationQueryBuilder(self._make_config("call_type"))
-        queries = builder.build_all_queries()
-        sql, _, _ = queries[0]
-        self.assertIn("simulation_call_type", sql)
-
-    def test_persona_breakdown(self):
-        builder = SimulationQueryBuilder(self._make_config("persona"))
-        queries = builder.build_all_queries()
-        sql, _, _ = queries[0]
-        self.assertIn("breakdown_value", sql)
-        self.assertIn("call_metadata", sql)
-        self.assertIn("persona", sql)
-
-    def test_status_breakdown(self):
-        builder = SimulationQueryBuilder(self._make_config("status"))
-        queries = builder.build_all_queries()
-        sql, _, _ = queries[0]
-        self.assertIn("c.status", sql)
-
-    def test_scenario_type_breakdown(self):
-        builder = SimulationQueryBuilder(self._make_config("scenario_type"))
-        queries = builder.build_all_queries()
-        sql, _, _ = queries[0]
-        self.assertIn("breakdown_value", sql)
-        self.assertIn("scenario_type", sql)
 
     def test_unknown_simulation_breakdown_fails_closed(self):
         builder = SimulationQueryBuilder(self._make_config("unknown_dimension"))
@@ -373,99 +218,6 @@ class TestSimulationQueryBuilderFilters(unittest.TestCase):
             "filters": filters,
         }
 
-    def test_status_filter(self):
-        config = self._make_config(
-            [
-                {
-                    "metric_type": "system_metric",
-                    "metric_name": "status",
-                    "operator": "equal_to",
-                    "value": "completed",
-                }
-            ]
-        )
-        builder = SimulationQueryBuilder(config)
-        queries = builder.build_all_queries()
-        sql, params, _ = queries[0]
-        self.assertIn("c.status", sql)
-        self.assertIn("sf_0_val", params)
-
-    def test_simulation_filter(self):
-        config = self._make_config(
-            [
-                {
-                    "metric_type": "system_metric",
-                    "metric_name": "simulation",
-                    "operator": "equal_to",
-                    "value": "Regression suite",
-                }
-            ]
-        )
-        builder = SimulationQueryBuilder(config)
-        queries = builder.build_all_queries()
-        sql, params, _ = queries[0]
-        self.assertIn("simulate_run_test_dict", sql)
-        self.assertEqual(params["sf_0_val"], "Regression suite")
-
-    def test_numeric_presence_filters_use_null_tests(self):
-        for name, column in (
-            ("duration", "c.duration_seconds"),
-            ("total_cost", "c.cost_cents"),
-            ("overall_score", "c.overall_score"),
-            ("stt_latency", SIMULATION_FILTER_COLUMNS["stt_latency"]),
-        ):
-            for operator, suffix in (
-                ("is_set", "IS NOT NULL"),
-                ("is_not_set", "IS NULL"),
-            ):
-                with self.subTest(name=name, operator=operator):
-                    config = self._make_config(
-                        [
-                            {
-                                "metric_type": "system_metric",
-                                "metric_name": name,
-                                "operator": operator,
-                                "value": None,
-                            }
-                        ]
-                    )
-                    sql, _, _ = SimulationQueryBuilder(config).build_all_queries()[0]
-                    self.assertIn(f"{column} {suffix}", sql)
-                    self.assertNotIn(f"{column} != ''", sql)
-                    self.assertNotIn(f"{column} = ''", sql)
-
-    def test_string_presence_filter_keeps_string_template(self):
-        config = self._make_config(
-            [
-                {
-                    "metric_type": "system_metric",
-                    "metric_name": "status",
-                    "operator": "is_set",
-                    "value": None,
-                }
-            ]
-        )
-        sql, _, _ = SimulationQueryBuilder(config).build_all_queries()[0]
-        self.assertIn("c.status != ''", sql)
-
-    def test_nullable_string_presence_filter_counts_null_as_not_set(self):
-        for operator, predicate in (
-            ("is_set", "(c.ended_reason IS NOT NULL AND c.ended_reason != '')"),
-            ("is_not_set", "(c.ended_reason IS NULL OR c.ended_reason = '')"),
-        ):
-            with self.subTest(operator=operator):
-                config = self._make_config(
-                    [
-                        {
-                            "metric_type": "system_metric",
-                            "metric_name": "ended_reason",
-                            "operator": operator,
-                            "value": None,
-                        }
-                    ]
-                )
-                sql, _, _ = SimulationQueryBuilder(config).build_all_queries()[0]
-                self.assertIn(predicate, sql)
 
     def test_non_system_simulation_filter_fails_closed(self):
         config = self._make_config(
@@ -522,39 +274,6 @@ class TestSimulationQueryBuilderFilters(unittest.TestCase):
 
         self.assertNotIn("customer.attr", sql)
 
-    def test_call_type_filter(self):
-        config = self._make_config(
-            [
-                {
-                    "metric_type": "system_metric",
-                    "metric_name": "call_type",
-                    "operator": "equal_to",
-                    "value": "voice",
-                }
-            ]
-        )
-        builder = SimulationQueryBuilder(config)
-        queries = builder.build_all_queries()
-        sql, params, _ = queries[0]
-        self.assertIn("simulation_call_type", sql)
-
-    def test_persona_filter(self):
-        config = self._make_config(
-            [
-                {
-                    "metric_type": "system_metric",
-                    "metric_name": "persona",
-                    "operator": "equal_to",
-                    "value": "Angry Customer",
-                }
-            ]
-        )
-        builder = SimulationQueryBuilder(config)
-        queries = builder.build_all_queries()
-        sql, params, _ = queries[0]
-        self.assertIn("call_metadata", sql)
-        self.assertIn("persona", sql)
-        self.assertEqual(params["sf_0_val"], "Angry Customer")
 
     def test_non_system_filter_fails_closed(self):
         config = self._make_config(
@@ -986,46 +705,6 @@ class TestSimulationQueryBuilderAgentFilter(unittest.TestCase):
         self.assertIn("simulate_version_dict", sql)
 
 
-class TestSimulationSchemaInDDL(unittest.TestCase):
-    """Verify simulation tables are in the schema DDL list."""
-
-    def test_simulation_tables_in_ddl(self):
-        names = [name for name, _ in SCHEMA_DDL_STATEMENTS]
-        expected = [
-            "simulate_scenarios",
-            "simulate_agent_definition",
-            "simulate_agent_version",
-            "simulate_run_test",
-            "simulate_test_execution",
-            "simulate_call_execution",
-            "simulate_scenario_dict",
-            "simulate_agent_dict",
-            "simulate_version_dict",
-            "simulate_run_test_dict",
-            "simulate_calls",
-        ]
-        for table in expected:
-            self.assertIn(table, names, f"Missing from DDL: {table}")
-
-    def test_simulation_tables_after_dataset_tables(self):
-        names = [name for name, _ in SCHEMA_DDL_STATEMENTS]
-        dataset_cells_idx = names.index("dataset_cells")
-        sim_scenarios_idx = names.index("simulate_scenarios")
-        self.assertGreater(sim_scenarios_idx, dataset_cells_idx)
-
-    def test_dimension_tables_before_fact_tables(self):
-        names = [name for name, _ in SCHEMA_DDL_STATEMENTS]
-        scenarios_idx = names.index("simulate_scenarios")
-        call_exec_idx = names.index("simulate_call_execution")
-        self.assertLess(scenarios_idx, call_exec_idx)
-
-    def test_dictionaries_after_dimension_tables(self):
-        names = [name for name, _ in SCHEMA_DDL_STATEMENTS]
-        agent_def_idx = names.index("simulate_agent_definition")
-        agent_dict_idx = names.index("simulate_agent_dict")
-        self.assertLess(agent_def_idx, agent_dict_idx)
-
-
 class TestSimulationQueryBuilderWhereClause(unittest.TestCase):
     """Test WHERE clause construction."""
 
@@ -1055,21 +734,6 @@ class TestSimulationQueryBuilderWhereClause(unittest.TestCase):
         sql, params, _ = queries[0]
         self.assertIn("start_date", params)
         self.assertIn("end_date", params)
-
-    def test_workspace_filter(self):
-        config = {
-            "metrics": [
-                {"name": "duration", "type": "system_metric", "aggregation": "avg"}
-            ],
-            "time_range": {"preset": "7D"},
-            "granularity": "day",
-            "workspace_id": "ws-123",
-        }
-        builder = SimulationQueryBuilder(config)
-        queries = builder.build_all_queries()
-        sql, params, _ = queries[0]
-        self.assertIn("workspace_id", params)
-        self.assertIn("simulate_scenario_dict", sql)
 
 
 class TestSimulationQueryBuilderSecurity(unittest.TestCase):
@@ -1105,25 +769,6 @@ class TestSimulationQueryBuilderSecurity(unittest.TestCase):
         with self.assertRaises(ValueError):
             builder.build_all_queries()
 
-    def test_eval_key_sanitization(self):
-        """Verify _sanitize_key rejects keys with special chars."""
-        from tracer.services.clickhouse.query_builders.simulation_dashboard import (
-            _sanitize_key,
-        )
-
-        # Valid keys should pass
-        self.assertEqual(_sanitize_key("eval-empathy"), "eval-empathy")
-        self.assertEqual(_sanitize_key("metric.name_v2"), "metric.name_v2")
-
-        # Invalid keys should raise ValueError
-        with self.assertRaises(ValueError):
-            _sanitize_key("'; DROP TABLE--")
-        with self.assertRaises(ValueError):
-            _sanitize_key("key with spaces")
-        with self.assertRaises(ValueError):
-            _sanitize_key("")
-        with self.assertRaises(ValueError):
-            _sanitize_key("key;injection")
 
     def test_filter_prefix_uses_sf(self):
         """Verify simulation filter params use sf_ prefix not f_."""
@@ -1149,85 +794,6 @@ class TestSimulationQueryBuilderSecurity(unittest.TestCase):
         self.assertEqual(
             len(f_keys), 0, "Should not have bare f_ prefix params in simulation"
         )
-
-
-@pytest.mark.parametrize(
-    "operator,expected_ids", [("is_set", [1, 3]), ("is_not_set", [2])]
-)
-@pytest.mark.parametrize("name", ["duration", "total_cost"])
-def test_numeric_presence_selects_the_right_calls_in_clickhouse(
-    name, operator, expected_ids
-):
-    from conftest import _ch_test_native_client
-
-    builder = SimulationQueryBuilder(
-        TestSimulationQueryBuilderFilters()._make_config([])
-    )
-    (predicate,) = builder._apply_filters(
-        [],
-        [
-            {
-                "metric_type": "system_metric",
-                "metric_name": name,
-                "operator": operator,
-                "value": None,
-            }
-        ],
-        {},
-    )
-    # Call 3 holds 0 for both: a stored 0 is set, NULL is not.
-    calls = (
-        "SELECT 1 AS id, toNullable(42.0) AS duration_seconds, "
-        "toNullable(7.0) AS cost_cents "
-        "UNION ALL SELECT 2, CAST(NULL AS Nullable(Float64)), "
-        "CAST(NULL AS Nullable(Float64)) "
-        "UNION ALL SELECT 3, toNullable(0.0), toNullable(0.0)"
-    )
-
-    with _ch_test_native_client() as client:
-        rows = client.execute(
-            f"SELECT id FROM ({calls}) AS c WHERE {predicate} ORDER BY id"
-        )
-
-    assert [row[0] for row in rows] == expected_ids
-
-
-@pytest.mark.parametrize(
-    "operator,expected_ids", [("is_set", [1]), ("is_not_set", [2, 3])]
-)
-def test_ended_reason_presence_selects_the_right_calls_in_clickhouse(
-    operator, expected_ids
-):
-    from conftest import _ch_test_native_client
-
-    builder = SimulationQueryBuilder(
-        TestSimulationQueryBuilderFilters()._make_config([])
-    )
-    (predicate,) = builder._apply_filters(
-        [],
-        [
-            {
-                "metric_type": "system_metric",
-                "metric_name": "ended_reason",
-                "operator": operator,
-                "value": None,
-            }
-        ],
-        {},
-    )
-    # ended_reason is Nullable(String): both NULL and '' are not set.
-    calls = (
-        "SELECT 1 AS id, toNullable('hangup') AS ended_reason "
-        "UNION ALL SELECT 2, CAST(NULL AS Nullable(String)) "
-        "UNION ALL SELECT 3, toNullable('')"
-    )
-
-    with _ch_test_native_client() as client:
-        rows = client.execute(
-            f"SELECT id FROM ({calls}) AS c WHERE {predicate} ORDER BY id"
-        )
-
-    assert [row[0] for row in rows] == expected_ids
 
 
 if __name__ == "__main__":

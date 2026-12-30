@@ -1,7 +1,7 @@
 const nonEmptyString = (value) => typeof value === "string" && value.length > 0;
 
 /**
- * ClickHouse spans are physically identified by this complete tuple. A bare
+ * Stored spans are physically identified by this complete tuple. A bare
  * OpenTelemetry span_id is not globally unique and can repeat in other traces.
  */
 export const getSpanPhysicalIdentity = (row) => {

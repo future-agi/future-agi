@@ -69,11 +69,8 @@ from tracer.serializers.shared_link import (
     SharedLinkUpdateSerializer,
 )
 from tracer.serializers.trace import TraceDetailResponseSerializer
-from tracer.services.clickhouse.v2.trace_detail_reads import TraceDetailReadUnavailable
-from tracer.services.clickhouse.v2.trajectory_hydration import (
-    TrajectoryContentUnavailable,
-    TrajectoryHydrationUnavailable,
-)
+from tracer.services.trajectdb.errors import is_read_unavailable_error
+from tracer.services.trajectdb.trace_detail_reads import TraceDetailReadUnavailable
 
 logger = structlog.get_logger(__name__)
 _gm = GeneralMethods()
@@ -600,20 +597,8 @@ def resolve_shared_issue_trace(request, token, trace_id):
         detail = _in_link_workspace(
             link, _resolve_shared_issue_trace, request, link, trace_id
         )
-    except (TrajectoryContentUnavailable, TrajectoryHydrationUnavailable):
-        # The trace exists; its content cannot be read right now. The global
-        # handler answers 503 (Retry-After when retrying can help), as for
-        # _resolve_resource, never the 404 "not found".
-        raise
     except Exception as exc:
-        cause = exc.__cause__
-        if isinstance(exc, TraceDetailReadUnavailable) and isinstance(
-            cause, (TrajectoryContentUnavailable, TrajectoryHydrationUnavailable)
-        ):
-            # The trace detail read raises this from a trajectory read it
-            # could not finish (its items not yet visible, the read state
-            # unknown): answer as for that error, never "not found".
-            raise cause from None
+        _raise_if_unavailable(exc)
         logger.exception(
             "shared_issue_trace_failed", link_id=str(link.id), trace_id=trace_id
         )
@@ -678,10 +663,8 @@ class SharedIssueSidebarView(APIView):
 
         try:
             data = _in_link_workspace(link, _build)
-        except (TrajectoryContentUnavailable, TrajectoryHydrationUnavailable):
-            # A 503 from the global handler, as for the issue's trace.
-            raise
-        except Exception:
+        except Exception as exc:
+            _raise_if_unavailable(exc)
             logger.exception("shared_issue_sidebar_failed", link_id=str(link.id))
             data = None
         if data is None:
@@ -746,11 +729,25 @@ def _shared_issue_working_trace_id(group, project_ids):
     return str(detail.success_trace.trace_id)
 
 
+def _raise_if_unavailable(exc):
+    """Raise the TrajectDB outage or overrun behind ``exc``, if there is one.
+
+    What the link shares exists; it cannot be read right now. The global handler
+    answers 503, never the 404 "no longer exists".
+    """
+    cause = exc
+    while cause is not None:
+        if is_read_unavailable_error(cause):
+            raise cause from None
+        cause = cause.__cause__
+
+
 def _resolve_shared_issue_trace(request, link, trace_id):
     from types import SimpleNamespace
 
-    from tracer.services.clickhouse.v2.query_builders import trace_detail
-    from tracer.services.clickhouse.v2.query_service import V2AnalyticsQueryService
+    from tracer.services.trajectdb.query_builders.trace_view_helpers import (
+        retrieve_trace_detail,
+    )
     from tracer.views.trace import TraceView
 
     scope = _shared_issue_scope(link, trace_id)
@@ -770,11 +767,10 @@ def _resolve_shared_issue_trace(request, link, trace_id):
     view.request = request
     view.format_kwarg = None
     view.kwargs = {"pk": trace_id}
-    detail = trace_detail.retrieve_trace_detail_ch(
+    detail = retrieve_trace_detail(
         view,
         scoped_request,
         trace_id,
-        V2AnalyticsQueryService(),
         project_id=str(group.project_id),
         cluster_id=shared_cluster_id,
         restrict_to_cluster=True,
@@ -810,22 +806,27 @@ def _resolve_resource(link):
     Fetch resource data by type and ID.
     Returns a dict or None if not found.
 
-    A trace of a known organization is served only once the recording
-    evidence of every stored row of it is read, every time; where that read
-    fails or runs out of time it returns None, as for any read that cannot
-    complete, and no trace is served.
+    A trace of a known organization is served only once its recording evidence
+    is read, every time. A read that TrajectDB cannot answer now, or not in
+    time, raises (``_raise_if_unavailable``), and any other failure returns
+    None: no trace is served either way.
     """
     try:
         if link.resource_type == "trace":
-            from tracer.services.clickhouse.read_budget import ReadDeadline
-            from tracer.services.clickhouse.v2 import get_reader
-            from tracer.services.clickhouse.v2.span_reader import CHSpanReader
-            from tracer.services.clickhouse.v2.trace_detail_reads import (
-                TRACE_DETAIL_DEADLINE_MS,
-            )
+            from tracer.services.read_deadlines import ReadDeadline
             from tracer.services.simulation_recordings import (
                 recording_resource_marks,
             )
+            from tracer.services.trajectdb.span_reader import (
+                TrajectDbSpanReader,
+                get_reader,
+            )
+            from tracer.services.trajectdb.trace_detail_reads import (
+                TRACE_DETAIL_DEADLINE_MS,
+                read_saved_tags,
+                trace_summary_from_spans,
+            )
+            from tracer.services.trajectdb.writers.tags import ENTITY_TRACE
 
             trace_id = str(uuid.UUID(str(link.resource_id)))
             # One wall for the reads of the link, as the trace detail keeps one
@@ -857,40 +858,29 @@ def _resolve_resource(link):
             if not project_id:
                 return None
 
-            # Spans read from CH 25.3. The reader returns CHSpan dataclasses;
-            # `to_django_dict()` shapes them like ObservationSpanSerializer
-            # output so the tree-building below stays unchanged.
-            with get_reader() as reader:
-                ch_spans = reader.list_by_trace(trace_id, project_id=project_id)
-            spans_data = [CHSpanReader.to_django_dict(s) for s in ch_spans]
-            from tracer.services.clickhouse.v2.query_builders.trace_detail import (
-                trace_summary_from_span_dicts,
-            )
-
+            # The live spans, with the tags edited in the app, shaped like
+            # ObservationSpanSerializer output.
+            with get_reader(read_deadline) as reader:
+                spans = reader.list_by_trace(trace_id, project_id=project_id)
+            spans_data = [TrajectDbSpanReader.to_django_dict(s) for s in spans]
             # The same rollup the in-app trace detail serves; None (a repeated
             # span id) leaves the totals unknown.
-            rollup = trace_summary_from_span_dicts(spans_data) or {}
+            rollup = trace_summary_from_spans(spans) or {}
             # The mark and run fields of each span's resource attributes, in
             # the order of ``spans_data``: gate input only, never served.
-            span_resources = [
-                recording_resource_marks(getattr(s, "resource_attrs", None))
-                for s in ch_spans
-            ]
-            saved_trace_tags = _apply_saved_shared_tags(
-                trace_id, project_id, spans_data
-            )
+            span_resources = [recording_resource_marks(s.resource_attrs) for s in spans]
+            saved_trace_tags = read_saved_tags(
+                project_id=project_id, entity_type=ENTITY_TRACE, entity_ids=[trace_id]
+            ).get(trace_id)
             # The Postgres trace row, read before the gate: its own metadata
             # may link the call too, as the trace detail reads it.
             trace_row = _shared_trace_row(trace_id, project_id)
-            # The link serves the latest stored row of each span, yet the
-            # trace detail decides recordings by every stored row: the evidence
-            # of every stored row of the trace (not its content) is read, as it
-            # does, for every trace, so a version stored after the identity
-            # read above is read too. Where the organization is unknown every
-            # span is served with no URL at all whatever the evidence, so none
-            # is read. A read that fails or runs out of time raises: the link
-            # then answers as it does any read it cannot complete, with no
-            # trace served.
+            # What the trace names decides its recordings, also what a span
+            # named before it was written again: that evidence (not the
+            # content) is read for every trace, so a span stored after the read
+            # above counts too. Where the organization is unknown every span is
+            # served with no URL at all whatever the evidence, so none is read.
+            # A read that fails or runs out of time raises: no trace is served.
             span_evidence, evidence_strict = (), False
             if link.organization is not None:
                 span_evidence, evidence_strict = _shared_trace_version_evidence(
@@ -985,12 +975,8 @@ def _resolve_resource(link):
         # Extend for other resource types as needed
         return None
 
-    except (TrajectoryContentUnavailable, TrajectoryHydrationUnavailable):
-        # The resource exists; its trace content cannot be read right now.
-        # The global handler answers 503 (with Retry-After when retrying can
-        # help), never the 404 "no longer exists".
-        raise
-    except Exception:
+    except Exception as exc:
+        _raise_if_unavailable(exc)
         logger.exception("Failed to resolve shared resource", link_id=str(link.id))
         return None
 
@@ -1280,7 +1266,7 @@ def _get_shared_trace_project_id(
 ):
     """The trace's project id when its spans live in the org and workspace.
 
-    Collector traces only reach ClickHouse, so the spans decide whether the
+    Collector traces only reach TrajectDB, so the spans decide whether the
     trace exists, as in the trace drawer.
     """
     if pinned_project_id is not None:
@@ -1288,10 +1274,6 @@ def _get_shared_trace_project_id(
             resource_id, pinned_project_id, organization, workspace
         )
     from tracer.models.project import Project
-    from tracer.services.clickhouse.v2.query_service import V2AnalyticsQueryService
-    from tracer.services.clickhouse.v2.trace_detail_reads import (
-        TraceDetailReadBuilder,
-    )
 
     trace_id = str(uuid.UUID(str(resource_id)))
     project_ids = [
@@ -1302,16 +1284,28 @@ def _get_shared_trace_project_id(
     ]
     if not project_ids:
         return None
-    query, params = TraceDetailReadBuilder(
-        project_ids=project_ids, trace_id=trace_id
-    ).build_identity_query()
-    rows = V2AnalyticsQueryService().execute_ch_query(query, params).data or []
-    live_projects = {
-        str(row["project_id"])
-        for row in rows
-        if row.get("project_id") is not None and not row.get("latest_is_deleted")
-    }
+    live_projects = _projects_holding_trace(trace_id, project_ids)
     return live_projects.pop() if len(live_projects) == 1 else None
+
+
+def _projects_holding_trace(trace_id, project_ids) -> set[str]:
+    """Those of ``project_ids`` with a live span of the trace."""
+    from tracer.services.trajectdb.query_service import TrajectDbQueryService
+    from tracer.services.trajectdb.trace_detail_reads import TRACE_DETAIL_DEADLINE_MS
+
+    rows = (
+        TrajectDbQueryService()
+        .execute(
+            "SELECT project_id, count() AS spans FROM spans "
+            "WHERE trace_id = {trace_id:String} "
+            "AND project_id IN {project_ids:Array(String)} AND is_deleted = 0 "
+            "GROUP BY project_id",
+            {"trace_id": trace_id, "project_ids": project_ids},
+            timeout_ms=TRACE_DETAIL_DEADLINE_MS,
+        )
+        .rows
+    )
+    return {str(project_id) for project_id, _spans in rows}
 
 
 def _legacy_trace_link_ids(qs, resource_id, project_id, request) -> list:
@@ -1347,10 +1341,6 @@ def _resolve_bound_shared_trace_project_id(
 ):
     """Return ``pinned_project_id`` if it is in scope and holds live spans."""
     from tracer.models.project import Project
-    from tracer.services.clickhouse.v2.query_service import V2AnalyticsQueryService
-    from tracer.services.clickhouse.v2.trace_detail_reads import (
-        TraceDetailReadBuilder,
-    )
 
     trace_id = str(uuid.UUID(str(resource_id)))
     pinned_str = str(uuid.UUID(str(pinned_project_id)))
@@ -1361,34 +1351,22 @@ def _resolve_bound_shared_trace_project_id(
     )
     if not in_scope:
         return None
-    query, params = TraceDetailReadBuilder(
-        project_ids=[pinned_str], trace_id=trace_id
-    ).build_identity_query()
-    rows = V2AnalyticsQueryService().execute_ch_query(query, params).data or []
-    live_projects = {
-        str(row["project_id"])
-        for row in rows
-        if row.get("project_id") is not None and not row.get("latest_is_deleted")
-    }
-    return pinned_str if pinned_str in live_projects else None
+    return pinned_str if _projects_holding_trace(trace_id, [pinned_str]) else None
 
 
 def _shared_trace_version_evidence(project_id, trace_id, deadline):
-    """What every stored row of the trace names, for its recording verdict,
-    read as the trace detail reads it: ``(span_evidence, strict)``.
+    """What the trace's spans name, or named before they were written again, for
+    its recording verdict: ``(span_evidence, strict)``.
 
-    Read for every shared trace of a known organization, whatever stored
-    rows the identity read saw, so a version stored after that read is read
-    too. ``strict`` is set where the read serves the trace in strict mode
-    (over its bounds), and ``span_evidence`` is then empty. The read runs
-    under what is left of ``deadline``. A read that fails or runs out of
-    time raises ``TraceDetailReadUnavailable``: no verdict is reached, so
-    the trace is not served.
+    Read for every shared trace of a known organization, whatever spans the
+    link read, so one stored after that read is read too. ``strict`` is set
+    where the read serves the trace in strict mode (over its bounds), and
+    ``span_evidence`` is then empty. The read runs under what is left of
+    ``deadline``. A read that fails or runs out of time raises
+    ``TraceDetailReadUnavailable``: no verdict is reached, so the trace is not
+    served.
     """
     from tracer.services import simulation_recordings
-    from tracer.services.clickhouse.v2.trace_detail_reads import (
-        TraceDetailReadUnavailable,
-    )
 
     key = simulation_recordings.trace_evidence_key(project_id, trace_id)
     try:
@@ -1425,9 +1403,9 @@ def _withhold_shared_trace_recordings(
     shares, its metadata included, and the simulation mark and run
     references held only in its resource attributes are read from
     ``span_resources`` (in the order of ``spans_data``), which is never
-    served. ``span_evidence`` holds what every stored row of the trace
-    names, those not served included (``_shared_trace_version_evidence``),
-    each read as one span more, and ``evidence_strict`` is set where that
+    served. ``span_evidence`` holds what the trace names beyond the spans
+    served (``_shared_trace_version_evidence``), each read as one span more,
+    and ``evidence_strict`` is set where that
     read serves the trace in strict mode: every span is then served without
     recordings and with no URL at all. Where the link's organization is
     unknown no link can be checked there, so every span is served without
@@ -1464,50 +1442,6 @@ def _withhold_shared_trace_recordings(
     return withhold_trace_spans(spans_data, gate.call_urls(), every_url=True)
 
 
-def _read_saved_tags(entity_type, project_id, entity_ids):
-    """``{entity_id: tags}`` of the live saved tags among ``entity_ids``. A
-    missing ``saved_tags`` table (UNKNOWN_TABLE) reads as no saved tags."""
-    from tracer.services.clickhouse.v2.query_service import V2AnalyticsQueryService
-    from tracer.services.clickhouse.v2.saved_tags_guard import (
-        read_saved_tags_tolerant,
-    )
-    from tracer.services.clickhouse.v2.saved_tags_overlay import (
-        build_saved_tags_query,
-        saved_tags_from_rows,
-    )
-
-    if not entity_ids:
-        return {}
-    query, params = build_saved_tags_query(
-        project_id=project_id, entity_type=entity_type, entity_ids=entity_ids
-    )
-    rows = read_saved_tags_tolerant(
-        lambda: V2AnalyticsQueryService().execute_ch_query(query, params).data,
-        default=None,
-    )
-    return saved_tags_from_rows(
-        (row["entity_id"], row["latest_tags"]) for row in rows or []
-    )
-
-
-def _apply_saved_shared_tags(trace_id, project_id, spans_data):
-    """Show the saved tags of the trace's spans, and return the trace's own
-    saved tags (``None`` when it has none). A saved list replaces the ingested
-    tags of its span, an empty one included. Nothing is read, and ``None`` is
-    returned, while ``FI_SAVED_TAGS_ENABLED`` is off."""
-    from tracer.services.clickhouse.v2.saved_tags_flag import saved_tags_enabled
-
-    if not saved_tags_enabled():
-        return None
-    span_tags = _read_saved_tags(
-        "span", project_id, [span["id"] for span in spans_data]
-    )
-    for span in spans_data:
-        if str(span["id"]) in span_tags:
-            span["tags"] = span_tags[str(span["id"])]
-    return _read_saved_tags("trace", project_id, [trace_id]).get(str(trace_id))
-
-
 def _shared_trace_row(trace_id, project_id):
     """The Postgres trace row of the trace, as its header, or ``None``."""
     from django.db.utils import ProgrammingError
@@ -1540,7 +1474,7 @@ def _shared_trace_header(trace_id, project_id, roots, trace_row=None):
         return trace_row
     root = roots[0]["observation_span"] if roots else {}
     start_time = root.get("start_time")
-    header = {
+    return {
         "id": trace_id,
         "name": root.get("name"),
         "project_id": project_id,
@@ -1550,11 +1484,6 @@ def _shared_trace_header(trace_id, project_id, roots, trace_row=None):
         "tags": root.get("tags") or [],
         "created_at": str(start_time) if start_time else None,
     }
-    # The header copies the root's input/output: a side that is only the
-    # stored preview stays marked here as it is on the root span.
-    if root_unavailable := root.get("content_unavailable"):
-        header["content_unavailable"] = list(root_unavailable)
-    return header
 
 
 def _get_shared_dashboard(resource_id, organization, workspace):
@@ -1761,7 +1690,7 @@ def _resolve_link_workspace(
 
 
 def _shared_resource_workspace(
-    resource_type, resource_id, organization, *, allow_clickhouse=True
+    resource_type, resource_id, organization, *, read_spans=True
 ):
     """Return ``(found, workspace)`` for a shared link's target resource.
 
@@ -1847,7 +1776,7 @@ def _shared_resource_workspace(
                 trace = None
             if trace is not None:
                 return True, trace.project.workspace
-            if not allow_clickhouse:
+            if not read_spans:
                 return False, None
             project_id = _get_shared_trace_project_id(trace_id, organization, None)
             if not project_id:
@@ -1873,7 +1802,7 @@ def _null_workspace_link_in_default_workspace(link, organization, default_worksp
         link.resource_type,
         link.resource_id,
         organization,
-        allow_clickhouse=False,
+        read_spans=False,
     )
     if not found:
         return False

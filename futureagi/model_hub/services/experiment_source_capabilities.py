@@ -142,7 +142,7 @@ def _traces_path_installed():
     records through the external-run writer, so its service must be importable."""
     try:
         from model_hub.services import trace_run_source
-        from tracer.services.clickhouse.v2 import trace_run_reads
+        from tracer.services.trajectdb import trace_run_reads
     except ImportError:
         return False
 

@@ -42,6 +42,7 @@ if str(ROOT) not in sys.path:
 from deploy.tests.update_e2e.real_automatic import (
     CONTEXT, failed_command_class, home_path, native_ci, redacted_tail, tail_operation)
 from deploy.tests.update_e2e.oci_registry import DockerHubMirror, MIRROR_HOST, OCIRegistry, REGISTRY_IMAGE
+from deploy.update.crossing import CROSSING, GUIDE, TOOL, crosses
 from deploy.update.manifest import (COMPONENT_REPOSITORIES, COMPONENT_TAG_SUFFIX, PRODUCT,
                                     canonical_json, deployment_hashes, hash_path, parse_version,
                                     read_deployment_file_list, read_upgrade_floor, parse_image_ref, is_version, validate_manifest)
@@ -107,12 +108,40 @@ def object_store_program(text):
     return None
 
 
-def checkout_file(name):
-    """This checkout's file as text, or None when it is absent or unreadable."""
+def text_file(path):
+    """The file as text, or None when it is absent or unreadable."""
     try:
-        return (ROOT/name).read_text()
+        return path.read_text()
     except (OSError, UnicodeDecodeError):
         return None
+
+
+def checkout_file(name):
+    """This checkout's file as text, or None when it is absent or unreadable."""
+    return text_file(ROOT/name)
+
+
+def compose_services(text):
+    """The service names of one of our Compose files, or an empty set when it is unreadable.
+
+    Stdlib only, like the rest of this entrypoint. An unreadable file keeps the ordinary legs, whose own
+    validate_model refuses an unsupported service set.
+    """
+    found, inside = set(), False
+    for line in text.splitlines() if isinstance(text, str) else ():
+        if re.match(r'\S', line) and not line.startswith('#'):
+            inside = line.split('#')[0].rstrip() == 'services:'
+        elif inside and (name := re.fullmatch(r'  ([A-Za-z0-9][\w.-]*):\s*(?:#.*)?', line)):
+            found.add(name[1])
+    return frozenset(found)
+
+
+def trajectdb_crossing(source_compose, candidate_compose):
+    """Whether a leg would go from a ClickHouse release to TrajectDB, by the updater's own rule.
+
+    Once the source is a TrajectDB release this is False and the legs are the ordinary legs again.
+    """
+    return crosses(compose_services(source_compose), compose_services(candidate_compose))
 
 
 def minio_crossing(source_conf, candidate_conf):
@@ -121,7 +150,9 @@ def minio_crossing(source_conf, candidate_conf):
     Until deploy/standalone/migrate-object-store runs, the launcher refuses
     MinIO's files and the app's health check fails; no automatic update runs
     it (INSTALLATION.md, Upgrading). Once the source runs the launcher too,
-    this is False and the legs are the ordinary legs again.
+    this is False and the legs are the ordinary legs again. Every release that
+    bundled MinIO also ran ClickHouse, so trajectdb_crossing ends such a leg
+    before this is asked.
     """
     return (object_store_program(source_conf) == 'minio'
             and object_store_program(candidate_conf) == 'launcher')
@@ -141,19 +172,24 @@ class ManualByDesign(int):
     The leg exits with it, non-zero, never 0: a green job reads as a
     successful update to every reader, and the job's proof steps run on
     success() without reading summary.json. Red with this name, they skip.
+    `summary` is what summary.json adds; without it, the MinIO crossing's.
     """
 
-    def __new__(cls, code):
-        return super().__new__(cls, code if code else 1)
+    def __new__(cls, code, **summary):
+        self = super().__new__(cls, code if code else 1)
+        self.summary = summary or dict(guide=MANUAL_CROSSING_GUIDE, hidden_probes=list(HIDDEN_PROBES))
+        return self
 
 
 MANUAL_CROSSING_GUIDE = 'INSTALLATION.md \u203a Upgrading'
 # A workflow-command title: no ':' or ','.
 MANUAL_BY_DESIGN_TITLE = 'Manual by design (expected while the source bundles MinIO)'
+TRAJECTDB_CROSSING_TITLE = 'Manual by design (expected while the source runs ClickHouse)'
 # The app's health check also probes these; while the launcher alone keeps it
 # failing, a fault in any of them cannot be seen.
 HIDDEN_PROBES = ('api', 'collector', 'gateway', 'ui')
-STANDALONE_SERVICES = frozenset({'app', 'postgres', 'clickhouse'})
+# What a release that bundled MinIO ran; not this release's STANDALONE_SERVICES.
+MINIO_RELEASE_SERVICES = frozenset({'app', 'postgres', 'clickhouse'})
 # The refusal comes after the source snapshot, before any other suite ran.
 SOURCE_ONLY_SUITES = {'source_snapshot': 'passed', 'migration_forward': 'unrun', 'target_readiness': 'unrun',
                       'backup_integrity': 'unrun', 'failure_restore': 'unrun', 'interruption_restore': 'unrun'}
@@ -183,7 +219,7 @@ def _sample_ids(sample):
 
 def _sample_containers(sample):
     containers = sample.get('containers')
-    if (not isinstance(containers, dict) or set(containers) != STANDALONE_SERVICES
+    if (not isinstance(containers, dict) or set(containers) != MINIO_RELEASE_SERVICES
             or not all(isinstance(row, dict) for row in containers.values())):
         return None
     return containers
@@ -252,7 +288,7 @@ def manual_by_design(diagnostic):
                 and checkpoint.get('sealed') is True and checkpoint.get('pending_operation') is None):
             return False
         inspect = product['stack_inspect']
-        if not isinstance(inspect, dict) or set(inspect) != STANDALONE_SERVICES:
+        if not isinstance(inspect, dict) or set(inspect) != MINIO_RELEASE_SERVICES:
             return False
         restored = set()
         for row in inspect.values():
@@ -305,6 +341,30 @@ def manual_by_design(diagnostic):
         return False
 
 
+def _warn_manual_by_design(title, text):
+    """One titled workflow warning, and the same words in the job summary when there is one."""
+    print('::warning title=' + title + '::' + text, flush=True)
+    step_summary = os.environ.get('GITHUB_STEP_SUMMARY')
+    if step_summary:
+        try:
+            with open(step_summary, 'a', encoding='utf-8') as job_summary:
+                job_summary.write('### ' + title + '\n\nReal automatic acceptance: manual by design. ' + text + '\n')
+        except OSError:
+            pass
+
+
+def report_trajectdb_crossing(out, version):
+    """Name the crossing and end the run: nothing is built, installed or qualified. Red, never a pass."""
+    (out/'failure.json').write_bytes(canonical_json(dict(
+        status=MANUAL_BY_DESIGN, reason=CROSSING, qualification_evidence=False, automatic_case_ran=False,
+        source_version=version, guide=GUIDE)))
+    _warn_manual_by_design(TRAJECTDB_CROSSING_TITLE,
+        version + ' keeps its traces, scores and metrics in ClickHouse and this checkout reads TrajectDB only. '
+        'Moving them is manual (' + GUIDE + ', ' + TOOL + '); bin/update refuses it and no automatic update runs it. '
+        'Nothing was built, installed or qualified. The leg is red by design, never a pass.')
+    return ManualByDesign(1, guide=GUIDE, crossing=CROSSING)
+
+
 def report_qualification_refusal(out, returncode, *, crossing):
     """Surface the producer's fixed refusal; the status the leg ends with.
 
@@ -343,15 +403,7 @@ def report_qualification_refusal(out, returncode, *, crossing):
                     'runs it. The candidate migrated, stayed up and the source was restored; the automatic case '
                     'did not run. Its other health probes (' + ', '.join(HIDDEN_PROBES) + ') are hidden while this '
                     'holds. The leg is red by design, never a pass.')
-            print('::warning title=' + MANUAL_BY_DESIGN_TITLE + '::' + text, flush=True)
-            step_summary = os.environ.get('GITHUB_STEP_SUMMARY')
-            if step_summary:
-                try:
-                    with open(step_summary, 'a', encoding='utf-8') as job_summary:
-                        job_summary.write('### ' + MANUAL_BY_DESIGN_TITLE + '\n\nReal automatic acceptance: '
-                                          'manual by design. ' + text + '\n')
-                except OSError:
-                    pass
+            _warn_manual_by_design(MANUAL_BY_DESIGN_TITLE, text)
             return ManualByDesign(returncode)
         (out/'failure.json').write_bytes(canonical_json(summary))
         print('real automatic acceptance refused by qualification: '+code, file=sys.stderr)
@@ -1080,6 +1132,9 @@ class NativeAcceptance:
         for version in versions:
             candidates[version],directory=self.published(version,registry)
             deployments[version]=str(directory)
+            # Known from the first release's own file, before the others are fetched or this checkout is built.
+            if trajectdb_crossing(text_file(Path(directory)/'docker-compose.yml'), checkout_file('docker-compose.yml')):
+                return report_trajectdb_crossing(self.out,version)
         if mode == 'upgrade':
             target=self.build_pr(candidates[versions[0]],registry)
             versions.append(target['version']); candidates[target['version']]=target
@@ -1235,8 +1290,7 @@ def main(argv=None):
             status=MANUAL_BY_DESIGN if manual else 'passed' if status == 0 else 'failed',
             product_acceptance_passed=status == 0,
             phase_1_complete=False,**({'scenario':args.scenario} if args.scenario is not None else {}),
-            **({'automatic_case_ran':False,'guide':MANUAL_CROSSING_GUIDE,'hidden_probes':list(HIDDEN_PROBES)}
-               if manual else {}))))
+            **({'automatic_case_ran':False,**status.summary} if manual else {}))))
     # The named outcome exits with the refusal's own non-zero code: a green job
     # would read as a successful update and would run the proof steps.
     # summary.json and the titled warning carry the name.

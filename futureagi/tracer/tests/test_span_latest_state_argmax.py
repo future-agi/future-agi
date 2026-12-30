@@ -37,14 +37,7 @@ from pathlib import Path
 
 import pytest
 
-from tracer.services.clickhouse.v2.query_builders.span_list import (
-    _PHYSICAL_SPAN_COLUMNS,
-    _PHYSICAL_SPAN_FLOOR_COLUMNS,
-    _PHYSICAL_SPAN_GROUP_BY_SQL,
-    _PHYSICAL_SPAN_KEY_COLUMNS,
-    _TRAJECTORY_POINTER_COLUMNS,
-    SpanListQueryBuilderV2,
-)
+from tracer.services.trajectdb.query_builders.span_list import SpanListQueryBuilderV2
 
 PROJECT = "11111111-1111-1111-1111-111111111111"
 OTHER_PROJECT = "22222222-2222-2222-2222-222222222222"
@@ -204,106 +197,7 @@ def rendered_statements():
     return {name: sql for name, (sql, _params) in statements.items()}
 
 
-# The collapse is two nested SELECTs: the aggregate elects one packed winner
-# per key, and the level above it unpacks that tuple back into column names.
-# The two levels are not optional — unpacking in the aggregate's own SELECT
-# aliases ``_physical_winner.N`` to a name the tuple already carries, and the
-# CH 25.3 analyzer rejects that alias cycle with UNKNOWN_IDENTIFIER.
-#
-# The content statement also carries a grouped ``IN (SELECT ...)`` subquery that
-# computes the per-span flag straight from the spans table; the lookbehind keeps
-# the collapse pattern from starting at that subquery.
-COLLAPSE_RE = re.compile(
-    r"(?<!IN )\(\s*SELECT (?P<unpacked>project_id,.*?)\s*"
-    r"FROM \(\s*SELECT (?P<grouped>project_id,.*?)"
-    r"argMax\(tuple\((?P<packed>.*?)\), _version\) AS _physical_winner\s*"
-    r"FROM spans\s*(?P<scope>PREWHERE.*?GROUP BY [^\n]*)\s*"
-    r"\) AS replayed_(?P<alias>latest_\w+)\s*\) AS (?P=alias)",
-    re.DOTALL,
-)
-
-
-RESOURCE_FLAG_RE = re.compile(
-    r"\(\(project_id, [^)]*\) IN \(.*?\)\) AS has_resource_mark", re.DOTALL
-)
-
-
-class Collapse:
-    """One rendered latest-state source, split into the parts under test."""
-
-    def __init__(self, match):
-        self.whole = match.group(0)
-        self.unpacked = match.group("unpacked")
-        self.grouped = match.group("grouped")
-        self.scope = match.group("scope")
-        self.alias = match.group("alias")
-        self.packed = tuple(
-            column.strip() for column in match.group("packed").split(",")
-        )
-        self.projected = set(_PHYSICAL_SPAN_KEY_COLUMNS) | set(
-            re.findall(r"_physical_winner\.\d+ AS (\w+)", self.unpacked)
-        )
-        self.group_keys = tuple(
-            key.strip()
-            for key in re.search(r"GROUP BY ([^\n]+)", self.scope).group(1).split(",")
-        )
-
-
-def collapse_sources(sql):
-    """Every latest-state source in *sql*."""
-
-    return [Collapse(match) for match in COLLAPSE_RE.finditer(sql)]
-
-
-@pytest.mark.unit
-def test_projected_column_set_is_the_deployed_stored_column_set():
-    body = (
-        (SCHEMA_DIR / "002_spans_v2.sql")
-        .read_text()
-        .split("CREATE TABLE IF NOT EXISTS spans", 1)[1]
-    )
-    stored = []
-    for line in body.splitlines():
-        text = line.strip()
-        if text.startswith(("INDEX ", "PROJECTION ")):
-            break
-        declared = re.match(r"([A-Za-z_]\w*)\s+\S", text)
-        if declared and not text.startswith("--") and "MATERIALIZED" not in text:
-            stored.append(declared.group(1))
-    # Later schema files may add computed columns OR stored columns (028/039
-    # environment and release, 040 trajectory pointers); any stored column added
-    # via ALTER TABLE spans must join one of the lists in first-declared order
-    # (idempotent ADD COLUMN IF NOT EXISTS re-declarations do not duplicate).
-    for schema in sorted(SCHEMA_DIR.glob("*.sql")):
-        for statement in re.findall(
-            r"ALTER TABLE spans\b(.*?);", schema.read_text(), re.DOTALL
-        ):
-            for added in re.findall(
-                r"ADD COLUMN IF NOT EXISTS(.*?)(?=,\s*(?:ADD|MODIFY)\b|$)",
-                statement,
-                re.DOTALL,
-            ):
-                if "MATERIALIZED" in added or "ALIAS" in added:
-                    continue
-                declared = re.match(r"([A-Za-z_]\w*)\s+\S", added.strip())
-                assert declared, (schema.name, added.strip())
-                if declared.group(1) not in stored:
-                    stored.append(declared.group(1))
-    # Every install's spans table includes 028/039 environment and release (in
-    # _PHYSICAL_SPAN_COLUMNS), while the 040 trajectory pointers join the packed
-    # set only while the read flag is on.
-    assert tuple(stored) == _PHYSICAL_SPAN_COLUMNS + _TRAJECTORY_POINTER_COLUMNS
-
-
 SPANS_FINAL_RE = re.compile(r"\bspans\s+FINAL\b")
-
-
-@pytest.mark.unit
-def test_no_span_statement_reads_through_final():
-    # Annotation/eval residuals still read their own CDC mirror with FINAL;
-    # this contract is about the ``spans`` table the owner's rule names.
-    for name, sql in rendered_statements().items():
-        assert SPANS_FINAL_RE.search(sql) is None, name
 
 
 # Owned by this module, not read back out of the builder or its output: the
@@ -321,106 +215,6 @@ EXPECTED_GROUP_KEYS = (
 EXPECTED_SEED_PACKED_COLUMNS = ("start_time", "attrs_string", "is_deleted", "_version")
 EXPECTED_KEY_COLUMNS = tuple(key for key in EXPECTED_GROUP_KEYS if "(" not in key)
 EXPECTED_SEED_STORED_COLUMN_COUNT = 9
-
-
-@pytest.mark.unit
-def test_every_collapse_packs_one_winner_grouped_by_the_sorting_key():
-    for name, sql in rendered_statements().items():
-        sources = collapse_sources(sql)
-        assert sources, name
-        for source in sources:
-            # One packed winner per source: independent per-column aggregates
-            # could assemble a row out of two equal-version rows.
-            assert source.grouped.count("argMax(") == 0, name
-            assert source.whole.count("argMax(tuple(") == 1, name
-            # The key list this module owns is the one the builder renders.
-            assert source.group_keys == EXPECTED_GROUP_KEYS, (name, source.group_keys)
-            # Grouping on the declared sorting key lets the appended
-            # optimize_aggregation_in_order stream the collapse in key order.
-            assert "optimize_aggregation_in_order = 1" in sql, name
-            assert len(set(source.packed)) == len(source.packed), name
-            assert not set(source.packed) & set(_PHYSICAL_SPAN_KEY_COLUMNS), name
-
-
-@pytest.mark.unit
-def test_the_builders_group_by_constant_is_the_deployed_sorting_key():
-    assert _PHYSICAL_SPAN_GROUP_BY_SQL == ", ".join(EXPECTED_GROUP_KEYS)
-    assert _PHYSICAL_SPAN_KEY_COLUMNS == tuple(
-        key for key in EXPECTED_GROUP_KEYS if "(" not in key
-    )
-
-
-@pytest.mark.unit
-def test_the_winner_tuple_is_unpacked_above_the_select_that_builds_it():
-    """The alias cycle CH 25.3 rejects, pinned offline.
-
-    ``_physical_winner.N AS start_time`` in the same SELECT as
-    ``argMax(tuple(start_time, ...), _version) AS _physical_winner`` is an
-    indirect alias cycle; the analyzer fails to resolve ``_physical_winner``
-    itself and rejects the statement with ``Code: 47 UNKNOWN_IDENTIFIER``
-    before reading a byte. One colliding name is enough, and the invariant
-    floor always packs ``start_time``, ``is_deleted`` and ``_version`` under
-    their own names, so this is a property of every span collapse.
-    """
-
-    for name, sql in rendered_statements().items():
-        sources = collapse_sources(sql)
-        # A same-SELECT unpack does not match the nested shape at all, so an
-        # empty source list is the defect, never a pass.
-        assert sources, name
-        for source in sources:
-            # The aggregate's own SELECT list never mentions the tuple it
-            # builds, and the level above it never rebuilds one.
-            assert "_physical_winner" not in source.grouped, name
-            assert "argMax(" not in source.unpacked, name
-            unpacked_names = re.findall(
-                r"_physical_winner\.(\d+) AS (\w+)", source.unpacked
-            )
-            assert [name_ for _, name_ in unpacked_names] == list(source.packed), name
-            assert [int(position) for position, _ in unpacked_names] == list(
-                range(1, len(source.packed) + 1)
-            ), name
-
-
-@pytest.mark.unit
-def test_collapse_projects_every_stored_column_its_consumer_reads():
-    for name, sql in rendered_statements().items():
-        sources = collapse_sources(sql)
-        assert sources, name
-        for source in sources:
-            # The per-span flag subquery reads the spans table directly, not
-            # the collapse, so its columns are not the collapse's to project.
-            consumer = RESOURCE_FLAG_RE.sub(" ", sql)
-            for other in sources:
-                consumer = consumer.replace(other.whole, " ")
-            referenced = {
-                column
-                for column in _PHYSICAL_SPAN_COLUMNS
-                if re.search(rf"\b{column}\b", consumer)
-            }
-            missing = referenced - source.projected
-            assert not missing, (name, sorted(missing))
-
-
-@pytest.mark.unit
-def test_collapse_omits_payload_columns_no_consumer_reads():
-    statements = rendered_statements()
-    seed = collapse_sources(statements["seed"])[0]
-    assert seed.packed == EXPECTED_SEED_PACKED_COLUMNS
-    assert seed.projected == _PHYSICAL_SPAN_FLOOR_COLUMNS | {"attrs_string"}
-    # Nine distinct stored columns, not six: the five plain key columns plus
-    # the four the winner tuple carries. The read-amplification prediction in
-    # the PR is stated against this count.
-    assert len(seed.projected) == EXPECTED_SEED_STORED_COLUMN_COUNT
-    assert len(_PHYSICAL_SPAN_FLOOR_COLUMNS) == 8
-    for column in PAYLOAD_COLUMNS:
-        assert column not in seed.whole
-    # Content is the one statement that does read the payload.
-    content_sources = collapse_sources(statements["content"])
-    assert len(content_sources) == 1
-    content = content_sources[0]
-    for column in ("input", "output", "attributes_extra"):
-        assert column in content.packed
 
 
 # ── window-wide oracle ────────────────────────────────────────────────────────

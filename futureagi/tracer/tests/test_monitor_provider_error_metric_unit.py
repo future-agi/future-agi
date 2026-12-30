@@ -2,8 +2,7 @@
 
 A monitor still marked "earlier" (saved before the threshold update and not
 converted) keeps the share of providers with no errors, the meaning its saved
-numbers are in. These exercise the real SQL builders without executing a
-ClickHouse query.
+numbers are in. These exercise the real SQL builder without executing a query.
 """
 
 from datetime import UTC, datetime
@@ -12,11 +11,8 @@ from types import SimpleNamespace
 import pytest
 
 from tracer.models.monitor import MonitorMetricTypeChoices, ThresholdRuleChoices
-from tracer.services.clickhouse.query_builders.monitor_metrics import (
+from tracer.services.trajectdb.query_builders.monitor_metrics import (
     MonitorMetricsQueryBuilder,
-)
-from tracer.services.clickhouse.v2.query_builders.monitor_metrics import (
-    MonitorMetricsQueryBuilderV2,
 )
 from tracer.utils import monitor as alert_worker
 
@@ -27,10 +23,18 @@ START = datetime(2026, 8, 10, 10, tzinfo=UTC)
 END = datetime(2026, 8, 10, 11, tzinfo=UTC)
 FREQUENCY_SECONDS = 300
 PROVIDER = MonitorMetricTypeChoices.SERVICE_PROVIDER_ERROR_RATES
-BUILDERS = (MonitorMetricsQueryBuilder, MonitorMetricsQueryBuilderV2)
+MODES = ("value", "historical", "series")
+HAS_ERROR = "countIf(status IN ('ERROR', 'error')) > 0"
 
 
-def _query(builder, mode: str, metric_type: str = PROVIDER) -> str:
+def _query(
+    mode: str, metric_type: str = PROVIDER, *, provider_error_free: bool = False
+) -> str:
+    builder = MonitorMetricsQueryBuilder(
+        project_id=PROJECT_ID,
+        filters={"observation_type": "llm"},
+        provider_error_free=provider_error_free,
+    )
     if mode == "value":
         sql, _ = builder.build_metric_value_query(metric_type, START, END)
     elif mode == "historical":
@@ -43,68 +47,36 @@ def _query(builder, mode: str, metric_type: str = PROVIDER) -> str:
     return " ".join(sql.split())
 
 
-@pytest.fixture(params=BUILDERS, ids=("base", "v2"))
-def builder(request):
-    return request.param(project_id=PROJECT_ID, filters={"observation_type": "llm"})
-
-
-@pytest.fixture(params=BUILDERS, ids=("base", "v2"))
-def earlier_builder(request):
-    return request.param(
-        project_id=PROJECT_ID,
-        filters={"observation_type": "llm"},
-        provider_error_free=True,
-    )
-
-
-@pytest.mark.parametrize("mode", ("value", "series"))
-def test_provider_rate_counts_providers_with_any_error(builder, mode) -> None:
-    sql = _query(builder, mode)
+@pytest.mark.parametrize("mode", MODES)
+def test_provider_rate_counts_providers_with_any_error(mode) -> None:
+    sql = _query(mode)
 
     # One ERROR among any number of successful spans makes that provider count.
     # The denominator is distinct providers.
-    assert "uniqIf(provider, error_count > 0) / uniq(provider)" in sql
-    assert "countIf(status = 'ERROR') AS error_count" in sql
-    assert "uniqIf(provider, error_count = 0)" not in sql
+    assert f"provider, if({HAS_ERROR}, 1.0, 0.0) AS unit" in sql
     assert "provider != ''" in sql
+    assert "avg(unit)" in sql
 
 
-def test_provider_historical_indicator_is_one_for_errors(builder) -> None:
-    sql = _query(builder, "historical")
+@pytest.mark.parametrize("mode", MODES)
+def test_earlier_rows_count_error_free_providers(mode) -> None:
+    sql = _query(mode, provider_error_free=True)
 
-    assert (
-        "CASE WHEN countIf(status = 'ERROR') > 0 THEN 1.0 ELSE 0.0 END AS is_error"
-    ) in sql
-    assert "ifNotFinite(avg(is_error), NULL) AS mean" in sql
-    assert "ifNotFinite(stddevPop(is_error), NULL) AS stddev" in sql
-    assert "is_error_free" not in sql
+    assert f"provider, 1.0 - if({HAS_ERROR}, 1.0, 0.0) AS unit" in sql
 
 
-@pytest.mark.parametrize("mode", ("value", "historical", "series"))
-def test_earlier_rows_count_error_free_providers(earlier_builder, mode) -> None:
-    sql = _query(earlier_builder, mode)
+@pytest.mark.parametrize("mode", MODES)
+@pytest.mark.parametrize("provider_error_free", (False, True))
+def test_session_metric_still_counts_error_free_sessions(
+    mode, provider_error_free
+) -> None:
+    sql = _query(
+        mode,
+        MonitorMetricTypeChoices.ERROR_FREE_SESSION_RATES,
+        provider_error_free=provider_error_free,
+    )
 
-    if mode == "historical":
-        assert (
-            "CASE WHEN countIf(status = 'ERROR') > 0 "
-            "THEN 0.0 ELSE 1.0 END AS is_error_free"
-        ) in sql
-        assert "ifNotFinite(avg(is_error_free), NULL) AS mean" in sql
-    else:
-        assert "uniqIf(provider, error_count = 0) / uniq(provider)" in sql
-        assert "uniqIf(provider, error_count > 0)" not in sql
-
-
-@pytest.mark.parametrize("mode", ("value", "historical", "series"))
-def test_session_metric_still_counts_error_free_sessions(builder, mode) -> None:
-    sql = _query(builder, mode, MonitorMetricTypeChoices.ERROR_FREE_SESSION_RATES)
-
-    if mode == "historical":
-        assert "is_error_free" in sql
-    else:
-        assert (
-            "uniqIf(trace_session_id, error_count = 0) / uniq(trace_session_id)"
-        ) in sql
+    assert f"session_id, if({HAS_ERROR}, 0.0, 1.0) AS unit" in sql
 
 
 def _monitor(metric_type: str = PROVIDER, **fields) -> SimpleNamespace:

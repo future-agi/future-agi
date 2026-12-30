@@ -18,8 +18,7 @@ reading are left to the sweep.
 
 A unit with no text to read is skipped, never read from nothing or from a
 preview, and counted under its reason (``SKIP_REASONS``): ``content_unavailable``
-when a root's full content could not be read (lost or corrupt trajectory
-items, the kill switch; the loader then gives it no text at all), and
+when a loader says a root's full content could not be read, and
 ``no_text`` when the loader found no readable input or output. A skipped unit
 is not a failure: it does not hold the sweep's watermark. A unit whose
 reading failed is noted and tried again later (``_note_unread``).
@@ -153,8 +152,8 @@ def _load_units(project_id: str, unit: str, unit_ids: list[str], redact_pii: boo
 
 
 def _parse_time(value) -> datetime | None:
-    """The time with its zone; one without a zone is UTC, as ClickHouse
-    gives it."""
+    """The time with its zone; one without a zone is UTC, as the
+    span store keeps it."""
     if not value:
         return None
     try:

@@ -3,13 +3,9 @@ from collections.abc import Iterator
 from concurrent.futures import Future, ThreadPoolExecutor
 from copy import deepcopy
 from dataclasses import dataclass, replace
-from datetime import UTC, date, datetime, timedelta
-from decimal import Decimal
+from datetime import UTC, datetime, timedelta
 from hashlib import blake2b
-from math import isfinite
-from numbers import Real
 from threading import BoundedSemaphore, Lock, Thread
-from time import monotonic
 from typing import Any
 from uuid import UUID
 
@@ -67,116 +63,6 @@ from tracer.services.annotation_label_source import (
     AnnotationLabelScoresProjectPG,
     AnnotationScoreReadUnavailable,
 )
-from tracer.services.clickhouse.attribute_cursor_state import (
-    AttributeCursorStateError,
-    load_attribute_cursor_seen_state,
-    persist_attribute_cursor_seen_state,
-)
-from tracer.services.clickhouse.attribute_reads import (
-    ATTRIBUTE_PROPERTY_PICKER_WALL_TIMEOUT_MS,
-    ATTRIBUTE_READ_MAX_PROJECTS,
-    ATTRIBUTE_READ_METADATA_TIMEOUT_MS,
-    AttributeReadSelector,
-    InvalidAttributeKey,
-    ReservedAttributeKey,
-)
-from tracer.services.clickhouse.client import (
-    get_clickhouse_client,
-    is_clickhouse_enabled,
-)
-from tracer.services.clickhouse.dashboard_action_deadline import (
-    DashboardActionUnavailable,
-    bounded_dashboard_action_request,
-    start_dashboard_action_deadline,
-)
-from tracer.services.clickhouse.dashboard_read_density import (
-    density_scope_key,
-    estimated_rows_for,
-    exceeds_remaining_deadline,
-    observe_completed_read,
-    probe_candidate_estimates,
-)
-from tracer.services.clickhouse.filter_value_counts import (
-    count_system_filter_values,
-    with_value_counts,
-)
-from tracer.services.clickhouse.filter_value_reads import (
-    SYSTEM_FILTER_VALUE_METRICS,
-    gate_end_user_filter_values,
-    gate_session_filter_options,
-    read_end_user_filter_value_cursor_page,
-    read_session_filter_value_cursor_page,
-    read_span_system_filter_value_cursor_page,
-    read_span_system_filter_values,
-)
-from tracer.services.clickhouse.list_cursor import (
-    ListCursorError,
-    cursor_scope_for_request,
-    decode_list_cursor,
-    encode_list_cursor,
-)
-from tracer.services.clickhouse.query_builders.base import long_window_interval
-from tracer.services.clickhouse.query_builders.dashboard import (
-    DISTRIBUTION_QUERY_MODE,
-    GRANULARITY_TO_CH,
-    METRIC_UNITS,
-    DashboardQueryBuilder,
-    InvalidMetricCombinationError,
-    _generate_time_buckets,
-    calendar_preset_day,
-)
-from tracer.services.clickhouse.query_builders.dataset_dashboard import (
-    DATASET_FILTER_COLUMNS,
-    DATASET_METRIC_UNITS,
-    DatasetQueryBuilder,
-    dataset_metric_filter_applies,
-)
-from tracer.services.clickhouse.query_builders.hourly_aggregate_states import (
-    ERROR_RATE_MERGE_EXPRESSION,
-    hourly_aggregate_state_source,
-    trace_count_state_source,
-)
-from tracer.services.clickhouse.query_builders.simulation_dashboard import (
-    _STRING_DIMENSION_METRICS,
-    SIMULATION_FILTER_COLUMNS,
-    SIMULATION_METRIC_UNITS,
-    SimulationQueryBuilder,
-)
-from tracer.services.clickhouse.query_service import AnalyticsQueryService
-from tracer.services.clickhouse.read_budget import (
-    ReadDeadline,
-    ReadDeadlineExceeded,
-    is_clickhouse_api_read_unavailable_error,
-    is_clickhouse_query_error,
-    is_read_budget_error,
-)
-from tracer.services.clickhouse.v2.property_catalog.cursor import (
-    PropertyCatalogCursorError,
-    decode_native_list_cursor,
-)
-from tracer.services.clickhouse.v2.property_catalog.reader import (
-    PropertyCatalogReader,
-    PropertyCatalogUnavailable,
-)
-from tracer.services.clickhouse.v2.property_catalog.source_adapters import (
-    CurrentDefinitionSource,
-    eval_template_scope_q,
-    system_property_value_adapter,
-)
-from tracer.services.clickhouse.v2.property_catalog.value_cursor import (
-    PropertyCatalogValueCursorError,
-)
-from tracer.services.clickhouse.v2.property_catalog.value_reader import (
-    PROPERTY_CATALOG_VALUE_ADAPTER,
-    PropertyCatalogValueNotReady,
-    PropertyCatalogValueReader,
-    PropertyCatalogValueUnavailable,
-)
-from tracer.services.clickhouse.v2.query_builders.dashboard import (
-    DashboardQueryBuilderV2,
-)
-from tracer.services.clickhouse.v2.query_service import V2AnalyticsQueryService
-from tracer.services.clickhouse.value_recording_gate import value_holds_a_url
 from tracer.services.configured_value_options import configured_value_options
 from tracer.services.dashboard_metrics_catalog import (
     METRICS_CATALOG_TIMEOUT_MS,
@@ -207,9 +93,95 @@ from tracer.services.exact_aggregation_cache import (
     read_or_schedule_exact_snapshot,
 )
 from tracer.services.postgres_read_policy import application_postgres_reads
+from tracer.services.property_catalog.cursor import (
+    PropertyCatalogCursorError,
+    decode_native_list_cursor,
+)
+from tracer.services.property_catalog.reader import (
+    PropertyCatalogReader,
+    PropertyCatalogUnavailable,
+)
+from tracer.services.property_catalog.source_adapters import (
+    CurrentDefinitionSource,
+    eval_template_scope_q,
+    system_property_value_adapter,
+)
+from tracer.services.property_catalog.value_cursor import (
+    PropertyCatalogValueCursorError,
+)
+from tracer.services.property_catalog.value_reader import (
+    PROPERTY_CATALOG_VALUE_ADAPTER,
+    PropertyCatalogValueNotReady,
+    PropertyCatalogValueReader,
+    PropertyCatalogValueUnavailable,
+)
+from tracer.services.read_deadlines import ReadDeadline, ReadDeadlineExceeded
+from tracer.services.read_deadlines.attribute_cursor_state import (
+    AttributeCursorStateError,
+    load_attribute_cursor_seen_state,
+    persist_attribute_cursor_seen_state,
+)
+from tracer.services.read_deadlines.dashboard_action_deadline import (
+    DashboardActionUnavailable,
+    bounded_dashboard_action_request,
+    start_dashboard_action_deadline,
+)
+from tracer.services.read_deadlines.list_cursor import (
+    ListCursorError,
+    cursor_scope_for_request,
+    decode_list_cursor,
+    encode_list_cursor,
+)
 from tracer.services.simulation_recordings import (
     request_organization as recording_organization,
 )
+from tracer.services.trajectdb.attribute_reads import (
+    ATTRIBUTE_PROPERTY_PICKER_WALL_TIMEOUT_MS,
+    ATTRIBUTE_READ_MAX_PROJECTS,
+    ATTRIBUTE_READ_METADATA_TIMEOUT_MS,
+    AttributeReadSelector,
+    InvalidAttributeKey,
+    ReservedAttributeKey,
+)
+from tracer.services.trajectdb.errors import (
+    is_read_budget_error,
+    is_read_unavailable_error,
+)
+from tracer.services.trajectdb.filter_value_counts import (
+    count_system_filter_values,
+    with_value_counts,
+)
+from tracer.services.trajectdb.filter_value_reads import (
+    SYSTEM_FILTER_VALUE_METRICS,
+    gate_end_user_filter_values,
+    gate_session_filter_options,
+    read_end_user_filter_value_cursor_page,
+    read_session_filter_value_cursor_page,
+    read_span_system_filter_value_cursor_page,
+    read_span_system_filter_values,
+)
+from tracer.services.trajectdb.query_builders.dashboard_view_helpers import (
+    DATASET_FILTER_COLUMNS,
+    DATASET_METRIC_UNITS,
+    DISTRIBUTION_QUERY_MODE,
+    METRIC_UNITS,
+    SIMULATION_FILTER_COLUMNS,
+    SIMULATION_METRIC_UNITS,
+    DashboardQueryBuilder,
+    DatasetQueryBuilder,
+    InvalidMetricCombinationError,
+    SimulationQueryBuilder,
+    calendar_preset_day,
+    cell_status_values_query,
+    dataset_metric_filter_applies,
+    end_user_values_query,
+    generate_time_buckets,
+    long_window_interval,
+    read_rows,
+    simulation_values_query,
+)
+from tracer.services.trajectdb.query_service import TrajectDbQueryService
+from tracer.services.trajectdb.trace_session_dict_reader import resolve_session_fields
 from tracer.utils.helper import get_annotation_labels_by_project
 from tracer.utils.property_registry import (
     names_a_stored_definition,
@@ -305,7 +277,7 @@ def _catalog_value_counts(query_params, values, deadline) -> dict:
     try:
         decoded = parse_property_registry_id(query_params.get("property_id"))
         return count_system_filter_values(
-            V2AnalyticsQueryService(),
+            TrajectDbQueryService(),
             project_ids=project_ids,
             metric_name=str(decoded.get("metric_name") or ""),
             values=[option.get("value") for option in values],
@@ -346,18 +318,9 @@ def _invalid_metric_combination_cause(
 
 
 def _dashboard_api_read_unavailable(exc: Exception) -> bool:
-    from tracer.services.clickhouse.v2.trajectory_hydration import (
-        TrajectoryHydrationUnavailable,
-    )
-
-    return (
-        getattr(exc, "error_code", None) == "read_budget_exceeded"
-        or is_read_budget_error(exc)
-        or is_clickhouse_query_error(exc)
-        # A trajectory filter that cannot be answered exactly (refused, or
-        # failed closed on an unreadable item) is the same typed 503.
-        or isinstance(exc, TrajectoryHydrationUnavailable)
-    )
+    return getattr(
+        exc, "error_code", None
+    ) == "read_budget_exceeded" or is_read_unavailable_error(exc)
 
 
 class DashboardQueryScopeError(ValueError):
@@ -423,14 +386,6 @@ def _refuse_reserved_dashboard_query(query_config: Any) -> None:
     keys = _dashboard_query_attribute_keys(query_config)
     if any(reserved_value_key(key) for key in keys):
         raise ReservedDashboardQueryError(RESERVED_KEY_MESSAGE)
-
-
-class DashboardBoundedReadError(RuntimeError):
-    """A dashboard fast read cannot safely produce chartable aggregate data."""
-
-    def __init__(self, error_code: str):
-        super().__init__(error_code)
-        self.error_code = error_code
 
 
 def _project_queryset_for_dashboard_scope(workspace):
@@ -515,21 +470,6 @@ def _materialize_dashboard_query_scope(
     return scoped
 
 
-# Exact dashboards may hydrate wide attribute Maps. Do not impose a row-count
-# ceiling: wide but selective production reads can legitimately scan many
-# compact rows. Bound the work by wall time, bytes, memory, result size, and
-# concurrency instead so a read either completes or fails closed without
-# monopolising the shared cluster.
-_DASHBOARD_TRACE_READ_SETTINGS = {
-    "max_threads": settings.DASHBOARD_TRACE_READ_MAX_THREADS,
-    "max_bytes_to_read": settings.DASHBOARD_TRACE_READ_MAX_BYTES,
-    "max_memory_usage": settings.DASHBOARD_TRACE_READ_MAX_MEMORY_BYTES,
-    "read_overflow_mode": "throw",
-    "max_result_rows": settings.DASHBOARD_TRACE_READ_MAX_RESULT_ROWS,
-    "max_result_bytes": settings.DASHBOARD_TRACE_READ_MAX_RESULT_BYTES,
-    "result_overflow_mode": "throw",
-    "timeout_overflow_mode": "throw",
-}
 _DASHBOARD_TRACE_MAX_CONCURRENT_METRICS = (
     settings.DASHBOARD_TRACE_MAX_CONCURRENT_METRICS
 )
@@ -814,29 +754,12 @@ class _RetainedLookupInFlight:
     """Process-wide holder for the one in-flight lookup pages may join."""
 
     def __init__(self) -> None:
-        # Guards ``current`` and the slot hand-over, never a ClickHouse read.
+        # Guards ``current`` and the slot hand-over, never a TrajectDB read.
         self.lock = Lock()
         self.current: _RetainedLookup | None = None
 
 
 _RETAINED = _RetainedLookupInFlight()
-
-
-def _retained_lookup_refused_reason() -> str | None:
-    """Name a lane that would refuse the optional lookup, before any slot.
-
-    A server profile locked at readonly=1 accepts no client settings, and the
-    optional metadata read is never sent without its server-side time cap.
-    """
-    # Resolve at call time; the selector uses this same process-wide client.
-    from tracer.services.clickhouse.v2 import query_service
-
-    client = query_service.get_v2_query_client()
-    if getattr(client, "server_enforced_readonly", False) and not getattr(
-        client, "allow_query_settings_with_server_readonly", False
-    ):
-        return "server_enforced_readonly"
-    return None
 
 
 def _joined_retained_start(
@@ -883,20 +806,6 @@ def _batched_span_system_retained_window_start(
     except ReadDeadlineExceeded:
         return _FILTER_VALUE_RETAINED_START
     if budget < 25:
-        return _FILTER_VALUE_RETAINED_START
-    try:
-        refused_reason = _retained_lookup_refused_reason()
-    except Exception as exc:  # noqa: BLE001 - optional metadata; epoch is lossless
-        logger.warning(
-            "dashboard_filter_value_retained_window_lookup_failed",
-            error_class=type(exc).__name__,
-        )
-        return _FILTER_VALUE_RETAINED_START
-    if refused_reason is not None:
-        logger.info(
-            "dashboard_filter_value_retained_window_lookup_skipped",
-            reason=refused_reason,
-        )
         return _FILTER_VALUE_RETAINED_START
     lookup_deadline = replace(
         lookup_deadline, total_ms=min(budget, lookup_deadline.total_ms)
@@ -1457,75 +1366,21 @@ def _finite_filter_value_cursor_page(
     return payload
 
 
-# Public dashboard misses must return in the same wall budget as the rest of
-# the interactive analytics surface. The rollup route issues at most two
-# statements (span states plus the independently keyed trace-count states),
-# and both consume one request-owned deadline.
-_DASHBOARD_INTERACTIVE_TIMEOUT_MS = settings.INTERACTIVE_ANALYTICS_DEFAULT_WALL_MS
-_DASHBOARD_ROLLUP_MAX_QUERIES = settings.DASHBOARD_ROLLUP_MAX_QUERIES
-_DASHBOARD_ROLLUP_MAX_POINTS = settings.DASHBOARD_ROLLUP_MAX_POINTS
-_DASHBOARD_ROLLUP_READ_SETTINGS = {
-    "max_threads": settings.DASHBOARD_TRACE_READ_MAX_THREADS,
-    "max_bytes_to_read": settings.DASHBOARD_TRACE_READ_MAX_BYTES,
-    "max_memory_usage": settings.DASHBOARD_TRACE_READ_MAX_MEMORY_BYTES,
-    "read_overflow_mode": "throw",
-    "max_result_rows": _DASHBOARD_ROLLUP_MAX_POINTS + 1,
-    "max_result_bytes": settings.DASHBOARD_ROLLUP_MAX_RESULT_BYTES,
-    "result_overflow_mode": "throw",
-    "timeout_overflow_mode": "throw",
-}
-
-# Token of the physical source that answers span metrics: ``spans``'s own
-# hourly aggregate states, merged from the projections maintained inside the
-# table. It replaced ``spans_hourly_rollup``, a separate materialized view
-# that counted insert deliveries the ReplacingMergeTree base had already
-# collapsed, so unfiltered widgets read a multiple of the filtered truth.
-_DASHBOARD_SPAN_STATE_SOURCE = "spans_hourly_states"
-
-_DASHBOARD_ROLLUP_SUM_COLUMNS = {
-    "tokens": "total_tokens_sum",
-    "total_tokens": "total_tokens_sum",
-    "input_tokens": "prompt_tokens_sum",
-    "output_tokens": "completion_tokens_sum",
-    "cost": "cost_sum",
-}
-_DASHBOARD_ROLLUP_LATENCY_INDEX = {
-    "avg": 1,
-    "median": 1,
-    "p50": 1,
-    "p95": 2,
-    "p99": 3,
-}
-
-
-def _fetch_exact_dashboard_rows(
-    *,
-    analytics,
-    sql,
-    params,
-    timeout_ms,
-    settings,
-    on_result=None,
-):
+def _fetch_exact_dashboard_rows(sql, params, *, deadline):
     """Run one exact full-window statement without rewriting query semantics.
 
-    ``start_date`` and ``end_date`` can scope window-global latest-state,
-    deduplication, evaluation, and filter relations in addition to the final
-    output buckets. Replaying the SQL with narrower values is therefore not an
-    equivalent partition. The executor sends the builder's SQL and parameters
-    through unchanged and relies on finite ClickHouse read/result settings plus
-    the worker timeout to fail closed.
+    The window bounds can scope evaluation and filter relations in addition to
+    the final output buckets. Replaying the SQL with narrower values is
+    therefore not an equivalent partition. The statement runs unchanged; the
+    request's deadline and the row ceiling make it fail closed.
     """
 
-    result = analytics.execute_ch_query(
+    return read_rows(
         sql,
-        params=params,
-        timeout_ms=timeout_ms,
-        settings=settings,
+        params,
+        deadline=deadline,
+        max_rows=settings.DASHBOARD_TRACE_READ_MAX_RESULT_ROWS,
     )
-    if on_result is not None:
-        on_result(result)
-    return list(result.data or [])
 
 
 def _pending_dashboard_payload(query_config):
@@ -1547,94 +1402,6 @@ def _dashboard_metric_key(metric):
     return str(metric.get("id") or metric.get("name") or "").strip().lower()
 
 
-def _dashboard_rollup_expression(metric):
-    """Return (physical source, aggregate expression, estimate strategy).
-
-    Expressions are selected only from this code-owned whitelist. No request
-    value is interpolated as a table, column, function, or alias.
-    """
-
-    if metric.get("type", "system_metric") != "system_metric":
-        return None
-    metric_name = _dashboard_metric_key(metric)
-    aggregation = str(metric.get("aggregation") or "avg").lower()
-
-    if metric_name == "latency":
-        quantile_index = _DASHBOARD_ROLLUP_LATENCY_INDEX.get(aggregation)
-        if quantile_index is None:
-            return None
-        strategy = (
-            "hourly_tdigest_p50_proxy_for_average"
-            if aggregation == "avg"
-            else "hourly_tdigest"
-        )
-        return (
-            _DASHBOARD_SPAN_STATE_SOURCE,
-            f"(quantilesTDigestMerge(0.5, 0.95, 0.99)(latency_q))[{quantile_index}]",
-            strategy,
-        )
-
-    if metric_name in _DASHBOARD_ROLLUP_SUM_COLUMNS:
-        column = _DASHBOARD_ROLLUP_SUM_COLUMNS[metric_name]
-        if aggregation == "sum":
-            expression = f"sumMerge({column})"
-        elif aggregation == "avg":
-            expression = f"sumMerge({column}) / greatest(countMerge(n), 1)"
-        elif aggregation == "count":
-            expression = "countMerge(n)"
-        else:
-            return None
-        return (
-            _DASHBOARD_SPAN_STATE_SOURCE,
-            expression,
-            "hourly_aggregate_states",
-        )
-
-    if metric_name == "error_rate":
-        if aggregation == "avg":
-            expression = ERROR_RATE_MERGE_EXPRESSION
-        elif aggregation == "sum":
-            expression = "countMergeIf(n, status = 'ERROR')"
-        elif aggregation == "count":
-            expression = "countMerge(n)"
-        else:
-            return None
-        return (
-            _DASHBOARD_SPAN_STATE_SOURCE,
-            expression,
-            "hourly_aggregate_states",
-        )
-
-    if metric_name in {"span_count", "traffic"} and aggregation in {
-        "count",
-        "count_distinct",
-        "sum",
-    }:
-        return (
-            _DASHBOARD_SPAN_STATE_SOURCE,
-            "countMerge(n)",
-            "hourly_aggregate_states",
-        )
-
-    if metric_name == "project" and aggregation in {"count", "count_distinct"}:
-        return (
-            _DASHBOARD_SPAN_STATE_SOURCE,
-            "uniqExact(project_id)",
-            "hourly_state_keys",
-        )
-
-    if metric_name == "trace_count" and aggregation in {
-        "count",
-        "count_distinct",
-    }:
-        return (
-            "trace_count_rollup",
-            "uniqExactMerge(uniq_traces_state)",
-            "hourly_exact_trace_states",
-        )
-    return None
-
-
 # Widest window the widget editor offers at minute (7 days); an unaligned 7-day
 # window spans one extra partial minute bucket.
 _DASHBOARD_MAX_TIME_BUCKETS = int(timedelta(days=7) / timedelta(minutes=1)) + 1
@@ -1648,39 +1415,12 @@ def _dashboard_bounded_granularity(
     order = _DASHBOARD_GRANULARITY_ORDER
     start = order.index(granularity) if granularity in order else order.index("day")
     for candidate in order[start:]:
-        buckets = _generate_time_buckets(
+        buckets = generate_time_buckets(
             window_start, window_end, candidate, limit=_DASHBOARD_MAX_TIME_BUCKETS
         )
         if len(buckets) <= _DASHBOARD_MAX_TIME_BUCKETS:
             return candidate
     return None
-
-
-def _dashboard_resolved_config(query_config):
-    """Freeze a rolling preset once and enforce the public point ceiling."""
-
-    window_builder = DatasetQueryBuilder(query_config)
-    window_start, window_end = window_builder.parse_time_range()
-    if window_start >= window_end:
-        raise DashboardBoundedReadError("invalid_window")
-    buckets = _generate_time_buckets(
-        window_start,
-        window_end,
-        query_config.get("granularity", "day"),
-    )
-    if len(buckets) > _DASHBOARD_ROLLUP_MAX_POINTS:
-        raise DashboardBoundedReadError("sample_limit")
-    return (
-        {
-            **query_config,
-            "time_range": {
-                "custom_start": window_start.isoformat(),
-                "custom_end": window_end.isoformat(),
-            },
-        },
-        window_start,
-        window_end,
-    )
 
 
 def _dashboard_degraded_payload(
@@ -1768,34 +1508,6 @@ def _dashboard_refresh_or_degraded(query_config, *, refresh_state, error_code):
     )
 
 
-def _validate_dashboard_rollup_result(result, expected_columns):
-    columns = list(getattr(result, "columns", None) or [])
-    rows = getattr(result, "data", None)
-    if not isinstance(rows, list) or not set(expected_columns).issubset(columns):
-        raise DashboardBoundedReadError("malformed_result")
-    if len(rows) > _DASHBOARD_ROLLUP_MAX_POINTS:
-        raise DashboardBoundedReadError("sample_limit")
-    for row in rows:
-        if not isinstance(row, dict):
-            raise DashboardBoundedReadError("malformed_result")
-        time_bucket = row.get("time_bucket")
-        if not isinstance(time_bucket, (str, date, datetime)):
-            raise DashboardBoundedReadError("malformed_result")
-        for column in expected_columns:
-            if column == "time_bucket":
-                continue
-            if column not in row:
-                raise DashboardBoundedReadError("malformed_result")
-            value = row.get(column)
-            if value is not None and not isinstance(value, (Real, Decimal)):
-                raise DashboardBoundedReadError("malformed_result")
-            if isinstance(value, Decimal) and not value.is_finite():
-                raise DashboardBoundedReadError("malformed_result")
-            if isinstance(value, Real) and not isfinite(float(value)):
-                raise DashboardBoundedReadError("malformed_result")
-    return rows
-
-
 def _read_dashboard_snapshot(
     query_config,
     cache_identity,
@@ -1861,305 +1573,12 @@ def _dashboard_snapshot_is_renderable(payload):
     )
 
 
-def _read_dashboard_rollup_fast_path(
-    query_config,
-    *,
-    refresh_state=None,
-    deadline=None,
-):
-    """Read simple trace metrics from bounded materialized hourly states."""
-
-    if (
-        query_config.get("filters")
-        or query_config.get("breakdowns")
-        or query_config.get("granularity") == "minute"
-    ):
-        return _dashboard_refresh_or_degraded(
-            query_config,
-            refresh_state=refresh_state,
-            error_code="bounded_shape_unavailable",
-        )
-
-    metrics = query_config.get("metrics", [])
-    prepared = []
-    for index, metric in enumerate(metrics):
-        if metric.get("source", "traces") not in {"traces", "both", "all"}:
-            return _dashboard_refresh_or_degraded(
-                query_config,
-                refresh_state=refresh_state,
-                error_code="bounded_shape_unavailable",
-            )
-        if metric.get("filters"):
-            return _dashboard_refresh_or_degraded(
-                query_config,
-                refresh_state=refresh_state,
-                error_code="bounded_shape_unavailable",
-            )
-        expression = _dashboard_rollup_expression(metric)
-        if expression is None:
-            return _dashboard_refresh_or_degraded(
-                query_config,
-                refresh_state=refresh_state,
-                error_code="bounded_shape_unavailable",
-            )
-        source, aggregate_expression, strategy = expression
-        prepared.append(
-            {
-                "index": index,
-                "metric": metric,
-                "source": source,
-                "alias": f"metric_{index}",
-                "expression": aggregate_expression,
-                "strategy": strategy,
-            }
-        )
-
-    try:
-        frozen_config, window_start, window_end = _dashboard_resolved_config(
-            query_config
-        )
-    except DashboardBoundedReadError as exc:
-        return _dashboard_refresh_or_degraded(
-            query_config,
-            error_code=exc.error_code,
-            refresh_state=refresh_state,
-        )
-
-    project_ids = frozen_config.get("project_ids", [])
-    builder = DashboardQueryBuilderV2(frozen_config)
-    if not project_ids:
-        metric_results: list[tuple[dict[str, Any], list[dict[str, Any]]]] = []
-        for item in prepared:
-            metric_info = builder.metric_info(item["metric"])
-            metric_info.update(
-                {
-                    "source": "traces",
-                    "query_complete": True,
-                    "query_status": "complete",
-                    "query_sampled": False,
-                }
-            )
-            metric_results.append((metric_info, []))
-        formatted = builder.format_results(metric_results)
-        formatted.update(
-            {
-                "query_complete": True,
-                "query_status": "complete",
-                "query_sampled": False,
-                "query_exact": True,
-                "query_provenance": "authorized_empty_scope",
-                "query_count": 0,
-            }
-        )
-        for metric in formatted["metrics"]:
-            metric.update(
-                {
-                    "query_exact": True,
-                    "query_provenance": "authorized_empty_scope",
-                }
-            )
-        if isinstance(refresh_state, dict):
-            for key in ("query_refreshing", "query_refresh_failed"):
-                if key in refresh_state:
-                    formatted[key] = refresh_state[key]
-        return formatted
-
-    bucket_fn = GRANULARITY_TO_CH.get(frozen_config.get("granularity"))
-    if bucket_fn is None:
-        return _dashboard_refresh_or_degraded(
-            frozen_config,
-            error_code="bounded_shape_unavailable",
-            refresh_state=refresh_state,
-        )
-
-    grouped: dict[str, list[dict[str, Any]]] = {}
-    for item in prepared:
-        grouped.setdefault(item["source"], []).append(item)
-    if len(grouped) > _DASHBOARD_ROLLUP_MAX_QUERIES:
-        return _dashboard_refresh_or_degraded(
-            frozen_config,
-            error_code="bounded_shape_unavailable",
-            refresh_state=refresh_state,
-        )
-
-    if deadline is None:
-        deadline = ReadDeadline.start(_DASHBOARD_INTERACTIVE_TIMEOUT_MS)
-    try:
-        deadline.remaining_ms(_DASHBOARD_INTERACTIVE_TIMEOUT_MS)
-    except ReadDeadlineExceeded:
-        return _dashboard_refresh_or_degraded(
-            frozen_config,
-            error_code="read_budget_exceeded",
-            refresh_state=refresh_state,
-        )
-    rows_by_index: dict[int, list[dict[str, Any]]] = {
-        item["index"]: [] for item in prepared
-    }
-    started = monotonic()
-    query_count = 0
-    rows_returned = 0
-    try:
-        # Span metrics come from `spans`'s own hourly aggregate states and
-        # trace counts from a materialized view over the same direct-write
-        # table; bind both to that physical generation explicitly.
-        analytics = V2AnalyticsQueryService()
-        if not bool(getattr(analytics, "supports_per_query_read_settings", True)):
-            return _dashboard_refresh_or_degraded(
-                frozen_config,
-                error_code="read_settings_unavailable",
-                refresh_state=refresh_state,
-            )
-        for source, items in grouped.items():
-            select_values = ",\n       ".join(
-                f"{item['expression']} AS {item['alias']}" for item in items
-            )
-            if source == _DASHBOARD_SPAN_STATE_SOURCE:
-                # The inner source carries its own project and window scope:
-                # its predicates have to sit on the projection's own key
-                # expressions for the states to be readable at all.
-                from_clause = hourly_aggregate_state_source(
-                    "project_id IN %(project_ids)s"
-                )
-                query = (
-                    f"SELECT {bucket_fn}(hour) AS time_bucket,\n"
-                    f"       {select_values}\n"
-                    f"FROM {from_clause}\n"
-                    "GROUP BY time_bucket\n"
-                    "ORDER BY time_bucket\n"
-                    "LIMIT %(result_limit)s"
-                )
-            elif source == "trace_count_rollup":
-                # Same window split as the span states: whole hours from the
-                # rollup, partial edge hours from raw root spans, so both
-                # sources of one widget cover the same [start, end).
-                from_clause = trace_count_state_source("project_id IN %(project_ids)s")
-                query = (
-                    f"SELECT {bucket_fn}(hour) AS time_bucket,\n"
-                    f"       {select_values}\n"
-                    f"FROM {from_clause}\n"
-                    "GROUP BY time_bucket\n"
-                    "ORDER BY time_bucket\n"
-                    "LIMIT %(result_limit)s"
-                )
-            else:  # Defensive fence; source values are code-owned above.
-                raise DashboardBoundedReadError("bounded_shape_unavailable")
-            expected_columns = ["time_bucket", *(item["alias"] for item in items)]
-            result = analytics.execute_ch_query(
-                query,
-                {
-                    "project_ids": project_ids,
-                    "start_date": window_start,
-                    "end_date": window_end,
-                    "result_limit": _DASHBOARD_ROLLUP_MAX_POINTS + 1,
-                },
-                timeout_ms=deadline.remaining_ms(_DASHBOARD_INTERACTIVE_TIMEOUT_MS),
-                settings=_DASHBOARD_ROLLUP_READ_SETTINGS,
-            )
-            rows = _validate_dashboard_rollup_result(result, expected_columns)
-            query_count += 1
-            rows_returned += len(rows)
-            for item in items:
-                rows_by_index[item["index"]] = [
-                    {
-                        "time_bucket": row["time_bucket"],
-                        "value": row[item["alias"]],
-                    }
-                    for row in rows
-                ]
-    except DashboardBoundedReadError as exc:
-        return _dashboard_refresh_or_degraded(
-            frozen_config,
-            error_code=exc.error_code,
-            refresh_state=refresh_state,
-        )
-    except Exception as exc:
-        if is_read_budget_error(exc):
-            error_code = "read_budget_exceeded"
-            logger.warning(
-                "dashboard_rollup_read_budget_exceeded",
-                query_count=query_count,
-            )
-        elif is_clickhouse_query_error(exc):
-            error_code = "query_failed"
-            logger.warning(
-                "dashboard_rollup_read_unavailable",
-                error_type=type(exc).__name__,
-            )
-        else:
-            error_code = "query_failed"
-            logger.exception(
-                "dashboard_rollup_read_failed",
-                error_type=type(exc).__name__,
-            )
-        return _dashboard_refresh_or_degraded(
-            frozen_config,
-            error_code=error_code,
-            refresh_state=refresh_state,
-        )
-
-    metric_results = []
-    for item in prepared:
-        metric_info = builder.metric_info(item["metric"])
-        metric_info.update(
-            {
-                "source": "traces",
-                "query_complete": True,
-                "query_status": "complete",
-                "query_sampled": False,
-                "query_sampling_strategy": item["strategy"],
-                "query_sampling_interval_seconds": 3_600,
-            }
-        )
-        metric_results.append((metric_info, rows_by_index[item["index"]]))
-    formatted = builder.format_results(metric_results)
-    formatted.update(
-        {
-            "query_complete": True,
-            "query_status": "complete",
-            "query_sampled": False,
-            # Neither source reduces to the latest live row version: the span
-            # states are built per physical part, so unmerged versions and
-            # retained ``is_deleted`` tombstones are counted, and trace counts
-            # come from an independently refreshed rollup.
-            "query_exact": False,
-            "query_provenance": "materialized_rollup",
-            "query_count": query_count,
-            "query_rows_returned": rows_returned,
-            "query_elapsed_ms": round((monotonic() - started) * 1000, 2),
-        }
-    )
-    if isinstance(refresh_state, dict):
-        for key in ("query_refreshing", "query_refresh_failed"):
-            if key in refresh_state:
-                formatted[key] = refresh_state[key]
-    for item, formatted_metric in zip(prepared, formatted["metrics"], strict=True):
-        formatted_metric.update(
-            {
-                "query_exact": False,
-                "query_provenance": "materialized_rollup",
-                "query_sampling_strategy": item["strategy"],
-                "query_sampling_interval_seconds": 3_600,
-            }
-        )
-    try:
-        deadline.remaining_ms(floor_ms=1)
-    except ReadDeadlineExceeded:
-        return _dashboard_refresh_or_degraded(
-            frozen_config,
-            error_code="read_budget_exceeded",
-            refresh_state=refresh_state,
-        )
-    return formatted
-
-
 def _read_public_dashboard_query(
     query_config,
     *,
     cache_identity,
     refresh,
     namespace="dashboard-query",
-    deadline=None,
-    try_rollup=True,
 ):
     """Serve cached data or dispatch one deduplicated heavy refresh.
 
@@ -2168,45 +1587,6 @@ def _read_public_dashboard_query(
     """
 
     _refuse_reserved_dashboard_query(query_config)
-    if deadline is None:
-        deadline = ReadDeadline.start(_DASHBOARD_INTERACTIVE_TIMEOUT_MS)
-    if not try_rollup:
-        try:
-            snapshot = _read_dashboard_snapshot(
-                query_config,
-                cache_identity,
-                namespace=namespace,
-                refresh=bool(refresh),
-            )
-        except Exception:
-            logger.exception("dashboard_exact_snapshot_schedule_failed")
-            return _dashboard_degraded_payload(
-                query_config,
-                error_code="read_budget_exceeded",
-                refresh_state={
-                    "query_refreshing": False,
-                    "query_refresh_failed": True,
-                },
-            )
-        if _dashboard_snapshot_is_renderable(snapshot):
-            return _decorate_dashboard_exact_payload(snapshot)
-        if isinstance(snapshot, dict) and snapshot.get("query_status") == "pending":
-            return _dashboard_refresh_or_degraded(
-                query_config,
-                refresh_state=snapshot,
-                error_code="read_budget_exceeded",
-            )
-        return snapshot
-    try:
-        # Snapshot scheduling may spend up to two seconds in Redis/Temporal.
-        # Reserve that time inside the same public wall instead of beginning a
-        # fresh dispatch after synchronous ClickHouse work consumed the budget.
-        deadline.remaining_ms(floor_ms=2_100)
-    except ReadDeadlineExceeded:
-        return _dashboard_degraded_payload(
-            query_config,
-            error_code="read_budget_exceeded",
-        )
     try:
         snapshot = _read_dashboard_snapshot(
             query_config,
@@ -2216,14 +1596,23 @@ def _read_public_dashboard_query(
         )
     except Exception:
         logger.exception("dashboard_exact_snapshot_schedule_failed")
-        snapshot = {"query_refreshing": False, "query_refresh_failed": True}
+        return _dashboard_degraded_payload(
+            query_config,
+            error_code="read_budget_exceeded",
+            refresh_state={
+                "query_refreshing": False,
+                "query_refresh_failed": True,
+            },
+        )
     if _dashboard_snapshot_is_renderable(snapshot):
         return _decorate_dashboard_exact_payload(snapshot)
-    return _read_dashboard_rollup_fast_path(
-        query_config,
-        refresh_state=snapshot if isinstance(snapshot, dict) else None,
-        deadline=deadline,
-    )
+    if isinstance(snapshot, dict) and snapshot.get("query_status") == "pending":
+        return _dashboard_refresh_or_degraded(
+            query_config,
+            refresh_state=snapshot,
+            error_code="read_budget_exceeded",
+        )
+    return snapshot
 
 
 def _complete_empty_metric_results(builder, source):
@@ -2741,20 +2130,12 @@ class DashboardViewSet(BaseModelViewSetMixin, ModelViewSet):
             {**query_config, "metrics": query_config["metrics"]}
         )
         start_date, end_date = formatter.parse_time_range()
-        from tracer.services.clickhouse.query_builders.dashboard_base import (
-            _generate_time_buckets,
-        )
-
-        all_buckets = _generate_time_buckets(
-            start_date, end_date, formatter.granularity
-        )
+        all_buckets = generate_time_buckets(start_date, end_date, formatter.granularity)
         unit_map = {**METRIC_UNITS, **DATASET_METRIC_UNITS, **SIMULATION_METRIC_UNITS}
         formatted_metrics = []
         for metric_info, rows in all_metric_results:
             formatted_metrics.append(
-                formatter._format_metric_result(
-                    metric_info, rows, all_buckets, unit_map
-                )
+                formatter.format_metric_result(metric_info, rows, all_buckets, unit_map)
             )
 
         return {
@@ -2765,29 +2146,6 @@ class DashboardViewSet(BaseModelViewSetMixin, ModelViewSet):
             },
             "granularity": formatter.granularity,
         }
-
-    def _run_simulation_analytics_queries(self, analytics, simulation_config):
-        builder = SimulationQueryBuilder(simulation_config)
-        return DashboardViewSet._run_metric_queries(
-            builder,
-            "simulation",
-            lambda sql, params: (
-                analytics.execute_ch_query(
-                    sql,
-                    params,
-                    timeout_ms=_DASHBOARD_EXACT_QUERY_TIMEOUT_MS,
-                ).data
-            ),
-        )
-
-    def _run_simulation_clickhouse_queries(self, ch_client, simulation_config):
-        def _fetch_rows(sql, params):
-            rows, column_types, _ = ch_client.execute_read(sql, params)
-            col_names = [ct[0] for ct in column_types]
-            return [dict(zip(col_names, row, strict=True)) for row in rows]
-
-        builder = SimulationQueryBuilder(simulation_config)
-        return DashboardViewSet._run_metric_queries(builder, "simulation", _fetch_rows)
 
     def _normalize_metric_sources(self, metrics):
         """Route simulation-scoped trace attributes through the trace builder.
@@ -3281,33 +2639,23 @@ class DashboardViewSet(BaseModelViewSetMixin, ModelViewSet):
         except (ImportError, Exception):
             pass
 
-        # CH-only span attribute key inventory. PG fallback removed
-        # post-migration — the attrs_* typed-Map indexes on CH are the
-        # authoritative source of which keys exist for a project.
         custom_attributes = []
-        # Attribute inventory is served by CH25/V2, whose configuration is
-        # independent from the legacy ClickHouse feature gate.
-        analytics = AnalyticsQueryService()
         for pid in project_ids:
             try:
-                keys = analytics.get_span_attribute_keys_ch(pid)
+                keys = (
+                    AttributeReadSelector(typed_only=True, wall_timeout_ms=1_500)
+                    .discover_keys([pid])
+                    .rows
+                )
             except Exception as exc:
                 logger.warning(
                     "dashboard_span_attribute_discovery_failed",
                     project_id=pid,
                     error_type=type(exc).__name__,
                 )
-                keys = []
+                keys = ()
             for key in keys:
-                key_name = key.get("key") if isinstance(key, dict) else key
-                key_type = (
-                    key.get("type", "string") if isinstance(key, dict) else "string"
-                )
-                attr = {
-                    "name": key_name,
-                    "display_name": key_name,
-                    "type": key_type,
-                }
+                attr = {"name": key.key, "display_name": key.key, "type": key.type}
                 if attr not in custom_attributes:
                     custom_attributes.append(attr)
 
@@ -3535,7 +2883,7 @@ class DashboardViewSet(BaseModelViewSetMixin, ModelViewSet):
         # Every adapter, including native dataset/simulation readers, shares
         # one request-owned wall. Starting this after metadata authorization
         # lets a slow PostgreSQL lookup consume the interaction SLA before the
-        # bounded ClickHouse statement begins.
+        # bounded TrajectDB statement begins.
         filter_value_deadline = ReadDeadline.start(
             _FILTER_VALUES_INTERACTIVE_TIMEOUT_MS
         )
@@ -4077,11 +3425,7 @@ class DashboardViewSet(BaseModelViewSetMixin, ModelViewSet):
                     }
                 )
 
-            # Filter-value reads are backed exclusively by the direct-write
-            # CH25 tables.  Using the legacy service here silently targets the
-            # wrong cluster in split deployments even though the SQL names the
-            # same ``spans``/``end_users`` tables.
-            analytics = V2AnalyticsQueryService()
+            analytics = TrajectDbQueryService()
 
             if metric_type == "system_metric":
                 if not project_ids and not project_scope.batched:
@@ -4118,9 +3462,6 @@ class DashboardViewSet(BaseModelViewSetMixin, ModelViewSet):
                 def system_value_options(raw_values):
                     if metric_name == "session":
                         from tracer.services.attachments import session_deletion
-                        from tracer.services.clickhouse.v2.trace_session_dict_reader import (
-                            resolve_session_fields,
-                        )
 
                         deleted_ids = session_deletion.deleted_survivor_ids(
                             project_ids, raw_values, deadline=filter_value_deadline
@@ -4693,28 +4034,18 @@ class DashboardViewSet(BaseModelViewSetMixin, ModelViewSet):
                 if metric_name in enduser_string_cols:
                     enduser_col = enduser_string_cols[metric_name]
                     try:
-                        sql = (
-                            f"SELECT DISTINCT toString({enduser_col}) AS val "
-                            f"FROM end_users FINAL "
-                            f"WHERE project_id IN %(project_ids)s "
-                            f"AND is_deleted = 0 "
-                            f"AND {enduser_col} IS NOT NULL "
-                            f"AND toString({enduser_col}) != '' "
-                            f"ORDER BY val "
-                            f"LIMIT 500"
-                        )
-                        result = analytics.execute_ch_query(
-                            sql,
-                            {"project_ids": project_ids},
-                            timeout_ms=filter_value_deadline.remaining_ms(
-                                _FILTER_VALUES_INTERACTIVE_TIMEOUT_MS
-                            ),
-                        )
-                        raw_enduser_values = [str(row["val"]) for row in result.data]
+                        raw_enduser_values = [
+                            str(row["val"])
+                            for row in read_rows(
+                                *end_user_values_query(project_ids, enduser_col),
+                                service=analytics,
+                                deadline=filter_value_deadline,
+                            )
+                        ]
                     except Exception as exc:
-                        if is_clickhouse_api_read_unavailable_error(exc):
+                        if is_read_unavailable_error(exc):
                             logger.warning(
-                                "filter_values_ch_query_unavailable",
+                                "filter_values_query_unavailable",
                                 metric_name=metric_name,
                                 error_type=type(exc).__name__,
                             )
@@ -4785,9 +4116,9 @@ class DashboardViewSet(BaseModelViewSetMixin, ModelViewSet):
                     )
                     values = list(value_read.values)
                 except Exception as exc:
-                    if is_clickhouse_api_read_unavailable_error(exc):
+                    if is_read_unavailable_error(exc):
                         logger.warning(
-                            "filter_values_ch_query_unavailable",
+                            "filter_values_query_unavailable",
                             metric_name=metric_name,
                             error_type=type(exc).__name__,
                         )
@@ -5808,7 +5139,7 @@ class DashboardViewSet(BaseModelViewSetMixin, ModelViewSet):
                 except Exception as exc:
                     if is_attribute_api_read_unavailable_error(exc):
                         logger.warning(
-                            "filter_values_ch_query_unavailable",
+                            "filter_values_query_unavailable",
                             metric_name=metric_name,
                             error_type=type(exc).__name__,
                         )
@@ -5864,7 +5195,7 @@ class DashboardViewSet(BaseModelViewSetMixin, ModelViewSet):
                 code=exc.code,
             )
         except Exception as exc:
-            if is_clickhouse_api_read_unavailable_error(exc):
+            if is_read_unavailable_error(exc):
                 logger.warning(
                     "fetch_filter_values_unavailable",
                     error_type=type(exc).__name__,
@@ -5990,51 +5321,17 @@ class DashboardViewSet(BaseModelViewSetMixin, ModelViewSet):
                 ]
             else:
                 # Cell status is per-cell data that no PostgreSQL index
-                # answers for a whole workspace; it still reads the mirror.
-                if not is_clickhouse_enabled():
-                    return self._gm.custom_error_response(
-                        status.HTTP_503_SERVICE_UNAVAILABLE,
-                        get_error_message("FILTER_VALUES_UNAVAILABLE"),
-                        code=ApiErrorCode.SERVICE_UNAVAILABLE,
-                    )
-                sql = (
-                    f"SELECT DISTINCT {col_expr} AS val "
-                    f"FROM model_hub_cell AS c FINAL "
-                    f"WHERE c._peerdb_is_deleted = 0 "
-                    f"AND c.dataset_id IN ("
-                    f"SELECT id FROM model_hub_dataset FINAL "
-                    f"WHERE _peerdb_is_deleted = 0 "
-                    f"AND deleted = 0 "
-                    f"AND workspace_id = toUUID(%(workspace_id)s)"
-                    f") "
-                    f"AND {col_expr} != '' "
-                    f"AND (%(search)s = '' OR "
-                    f"positionCaseInsensitiveUTF8(toString({col_expr}), "
-                    f"%(search)s) > 0) "
-                    f"ORDER BY val "
-                    f"LIMIT %(result_limit)s"
-                )
-                result = AnalyticsQueryService().execute_ch_query(
-                    sql,
-                    {
-                        "workspace_id": str(request.workspace.id),
-                        "search": search,
-                        "result_limit": result_limit,
-                    },
-                    timeout_ms=deadline.remaining_ms(
-                        _FILTER_VALUES_INTERACTIVE_TIMEOUT_MS
-                    ),
-                    settings={
-                        "max_result_rows": result_limit,
-                        "max_result_bytes": (
-                            _FINITE_NATIVE_FILTER_VALUE_MAX_RESULT_BYTES
-                        ),
-                        "result_overflow_mode": "throw",
-                    },
-                )
+                # answers for a whole workspace; it reads the mirror.
                 values = [
                     {"value": row["val"], "label": str(row["val"])}
-                    for row in result.data
+                    for row in read_rows(
+                        *cell_status_values_query(
+                            str(request.workspace.id),
+                            search=search,
+                            limit=result_limit,
+                        ),
+                        deadline=deadline,
+                    )
                 ]
 
             return self._finite_native_filter_values_response(
@@ -6064,7 +5361,7 @@ class DashboardViewSet(BaseModelViewSetMixin, ModelViewSet):
                 code=ApiErrorCode.SERVICE_UNAVAILABLE,
             )
         except Exception as exc:
-            if is_clickhouse_api_read_unavailable_error(exc):
+            if is_read_unavailable_error(exc):
                 logger.warning(
                     "fetch_dataset_filter_values_unavailable",
                     error_type=type(exc).__name__,
@@ -6357,15 +5654,6 @@ class DashboardViewSet(BaseModelViewSetMixin, ModelViewSet):
                     },
                 )
 
-            if not is_clickhouse_enabled():
-                return self._gm.custom_error_response(
-                    status.HTTP_503_SERVICE_UNAVAILABLE,
-                    get_error_message("FILTER_VALUES_UNAVAILABLE"),
-                    code=ApiErrorCode.SERVICE_UNAVAILABLE,
-                )
-
-            analytics = AnalyticsQueryService()
-            workspace_id = str(request.workspace.id)
             search = query_params.get("search", "")
             result_limit = (
                 _FINITE_NATIVE_FILTER_VALUE_MAX
@@ -6374,47 +5662,21 @@ class DashboardViewSet(BaseModelViewSetMixin, ModelViewSet):
             ) + 1
 
             if metric_type == "system_metric":
-                col_expr = SIMULATION_FILTER_COLUMNS.get(metric_name)
-                if not col_expr:
+                if metric_name not in SIMULATION_FILTER_COLUMNS:
                     return self._gm.bad_request(
                         "Unsupported simulation filter-value property."
                     )
-
-                sql = (
-                    f"SELECT DISTINCT {col_expr} AS val "
-                    f"FROM simulate_call_execution AS c FINAL "
-                    f"WHERE c._peerdb_is_deleted = 0 "
-                    f"AND c.deleted = 0 "
-                    f"AND dictGetOrDefault('simulate_scenario_dict', 'workspace_id', "
-                    f"c.scenario_id, NULL) = toUUID(%(workspace_id)s) "
-                    f"AND {self._simulation_filter_value_presence_expr(metric_name, col_expr)} "
-                    f"AND (%(search)s = '' OR "
-                    f"positionCaseInsensitiveUTF8(toString({col_expr}), "
-                    f"%(search)s) > 0) "
-                    f"ORDER BY val "
-                    f"LIMIT %(result_limit)s"
-                )
-                result = analytics.execute_ch_query(
-                    sql,
-                    {
-                        "workspace_id": workspace_id,
-                        "search": search,
-                        "result_limit": result_limit,
-                    },
-                    timeout_ms=deadline.remaining_ms(
-                        _FILTER_VALUES_INTERACTIVE_TIMEOUT_MS
-                    ),
-                    settings={
-                        "max_result_rows": result_limit,
-                        "max_result_bytes": (
-                            _FINITE_NATIVE_FILTER_VALUE_MAX_RESULT_BYTES
-                        ),
-                        "result_overflow_mode": "throw",
-                    },
-                )
                 values = [
                     {"value": row["val"], "label": str(row["val"])}
-                    for row in result.data
+                    for row in read_rows(
+                        *simulation_values_query(
+                            str(request.workspace.id),
+                            metric_name,
+                            search=search,
+                            limit=result_limit,
+                        ),
+                        deadline=deadline,
+                    )
                 ]
             else:
                 return self._gm.bad_request(
@@ -6438,7 +5700,7 @@ class DashboardViewSet(BaseModelViewSetMixin, ModelViewSet):
                 code=ApiErrorCode.SERVICE_UNAVAILABLE,
             )
         except Exception as exc:
-            if is_clickhouse_api_read_unavailable_error(exc):
+            if is_read_unavailable_error(exc):
                 logger.warning(
                     "fetch_simulation_filter_values_unavailable",
                     error_type=type(exc).__name__,
@@ -6457,11 +5719,6 @@ class DashboardViewSet(BaseModelViewSetMixin, ModelViewSet):
                 "Filter values could not be loaded",
                 code="server_error",
             )
-
-    def _simulation_filter_value_presence_expr(self, metric_name, col_expr):
-        if metric_name in _STRING_DIMENSION_METRICS:
-            return f"{col_expr} IS NOT NULL AND {col_expr} != ''"
-        return f"{col_expr} IS NOT NULL"
 
     @action(detail=False, methods=["get"], url_path="simulation-agents")
     def simulation_agents(self, request):
@@ -6716,11 +5973,6 @@ class DashboardWidgetViewSet(BaseModelViewSetMixin, ModelViewSet):
     def _get_trace_query_timeout_ms(self, trace_config):
         return DashboardViewSet._get_trace_query_timeout_ms(self, trace_config)
 
-    def _run_simulation_clickhouse_queries(self, ch_client, simulation_config):
-        return DashboardViewSet._run_simulation_clickhouse_queries(
-            self, ch_client, simulation_config
-        )
-
     def _normalize_metric_sources(self, metrics):
         return DashboardViewSet._normalize_metric_sources(self, metrics)
 
@@ -6927,7 +6179,7 @@ class DashboardWidgetViewSet(BaseModelViewSetMixin, ModelViewSet):
         cache_identity_override=None,
         _read_deadline=None,
     ):
-        """Execute a query_config against ClickHouse and return formatted results.
+        """Execute a query_config against TrajectDB and return formatted results.
 
         Routes each metric to the appropriate builder based on source.
         """
@@ -7028,7 +6280,9 @@ class DashboardWidgetViewSet(BaseModelViewSetMixin, ModelViewSet):
                 )
             except ValueError as exc:
                 return self._gm.bad_request(str(exc))
-            except PropertyCatalogUnavailable:
+            except Exception as exc:
+                if not is_read_unavailable_error(exc):
+                    raise
                 return self._gm.custom_error_response(
                     status.HTTP_503_SERVICE_UNAVAILABLE,
                     "Group-by attribute catalog is temporarily unavailable. Please retry.",
@@ -7126,8 +6380,6 @@ class DashboardWidgetViewSet(BaseModelViewSetMixin, ModelViewSet):
                 cache_identity=cache_identity,
                 namespace=namespace,
                 refresh=True,
-                deadline=read_deadline,
-                try_rollup=False,
             )
             return self._gm.success_response(payload)
 
@@ -7157,18 +6409,6 @@ class DashboardWidgetViewSet(BaseModelViewSetMixin, ModelViewSet):
             elif _dashboard_refresh_is_running(cached):
                 return self._gm.success_response(cached)
 
-            # Independently refreshed rollups cannot establish latest physical
-            # span state. Exact trace reads must not fall back to those values.
-            rollup_payload = (
-                None
-                if trace_metrics
-                else _read_dashboard_rollup_fast_path(
-                    query_config,
-                    deadline=read_deadline,
-                )
-            )
-            if _dashboard_snapshot_is_renderable(rollup_payload):
-                return self._gm.success_response(rollup_payload)
             # Until workers accept a zoned identity, a light refresh reads inline.
             if refresh and zoned_ready and exact_refresh_workers_ready(namespace):
                 return _schedule_heavy_dashboard_read()
@@ -7204,8 +6444,6 @@ class DashboardWidgetViewSet(BaseModelViewSetMixin, ModelViewSet):
                 )
             query_config["granularity"] = bounded
 
-        ch_client = None
-        legacy_analytics = None
         results_by_index: dict[int, tuple[dict, list[dict]]] = {}
 
         def _store_results(source, results):
@@ -7220,29 +6458,19 @@ class DashboardWidgetViewSet(BaseModelViewSetMixin, ModelViewSet):
             and not simulation_metrics
             and query_config.get("query_mode") != DISTRIBUTION_QUERY_MODE
         )
-        trace_analytics = None
         trace_builder = None
         trace_prepared = ()
-        trace_query_groups = ()
-        trace_density_scope_key = None
-        trace_candidate_estimates = {}
         dataset_builder = None
         dataset_prepared = ()
         simulation_builder = None
         simulation_prepared = ()
         if trace_metrics:
-            trace_config = {
-                **query_config,
-                "metrics": trace_metrics,
-                # Disable the independently refreshed attribute rollup. The
-                # public CH25 path resolves the latest physical span state.
-                "require_versioned_snapshot": True,
-            }
+            trace_config = {**query_config, "metrics": trace_metrics}
             project_ids = trace_config.get("project_ids", [])
             # Reuse the exact same scope helper as cache-key materialization.
             # Default workspaces deliberately include legacy workspace-null
             # projects; strict ``workspace=`` equality rejected those already
-            # authorized IDs before ClickHouse could run.
+            # authorized IDs before the statement could run.
             valid_count = (
                 _project_queryset_for_dashboard_scope(workspace)
                 .filter(id__in=project_ids)
@@ -7254,22 +6482,12 @@ class DashboardWidgetViewSet(BaseModelViewSetMixin, ModelViewSet):
                 )
             trace_config["project_ids"] = [str(pid) for pid in project_ids]
             query_config["project_ids"] = trace_config["project_ids"]
-            trace_density_scope_key = density_scope_key(trace_config["project_ids"])
             trace_config["organization_id"] = str(workspace.organization_id)
             trace_config["workspace_id"] = str(workspace.id)
-            trace_analytics = V2AnalyticsQueryService(
-                read_timeout_ceiling_ms=(
-                    statement_timeout_ms if _exact_worker else None
-                )
-            )
-            trace_builder = DashboardQueryBuilderV2(trace_config)
-            trace_builder._latest_state_spans_required = True
+            trace_builder = DashboardQueryBuilder(trace_config)
             trace_builder.include_period_aggregate = trace_only_format
             if project_ids:
                 trace_prepared = DashboardViewSet._prepare_metric_queries(trace_builder)
-                trace_query_groups = trace_builder.group_prepared_metric_queries(
-                    trace_prepared
-                )
             else:
                 _store_results(
                     "traces", _complete_empty_metric_results(trace_builder, "traces")
@@ -7280,11 +6498,10 @@ class DashboardWidgetViewSet(BaseModelViewSetMixin, ModelViewSet):
                 **query_config,
                 "metrics": dataset_metrics,
                 # ``dataset_ids`` is the concrete, PG-authorized scope. A
-                # strict ClickHouse workspace predicate would silently drop
-                # legacy workspace-null datasets that belong to a default
+                # strict workspace predicate would silently drop legacy
+                # workspace-null datasets that belong to a default
                 # workspace's canonical scope.
                 "workspace_id": "",
-                "exact_snapshot_dimensions": True,
             }
             dataset_builder = DatasetQueryBuilder(ds_config)
             if query_config.get("dataset_ids"):
@@ -7301,204 +6518,37 @@ class DashboardWidgetViewSet(BaseModelViewSetMixin, ModelViewSet):
             sim_config = {
                 **query_config,
                 "metrics": simulation_metrics,
+                "organization_id": str(workspace.organization_id),
                 "workspace_id": str(workspace.id),
-                "exact_snapshot_dimensions": True,
             }
             simulation_builder = SimulationQueryBuilder(sim_config)
             simulation_prepared = DashboardViewSet._prepare_metric_queries(
                 simulation_builder
             )
 
-        read_settings = dict(_DASHBOARD_TRACE_READ_SETTINGS)
-        if dataset_prepared or simulation_prepared:
-            ch_client = get_clickhouse_client()
-            legacy_analytics = AnalyticsQueryService(
-                ch_client=ch_client,
-                read_timeout_ceiling_ms=(
-                    statement_timeout_ms if _exact_worker else None
-                ),
+        def _fetch_rows(sql, params):
+            return _fetch_exact_dashboard_rows(sql, params, deadline=read_deadline)
+
+        for source, builder, prepared in (
+            ("traces", trace_builder, trace_prepared),
+            ("datasets", dataset_builder, dataset_prepared),
+            ("simulation", simulation_builder, simulation_prepared),
+        ):
+            if not prepared:
+                continue
+            results = DashboardViewSet._run_metric_queries(
+                builder, source, _fetch_rows, prepared_queries=prepared
             )
-
-        trace_breakdowns_gated = False
-        if trace_prepared:
-            # Cost the read before the statement, on BOTH lanes. The probe
-            # reads part metadata only; charging its time to the same deadline
-            # keeps one request on one wall budget. The worker probes too, not
-            # to route - it is already the lane a heavy read was handed to -
-            # but so that its completed statement teaches the scope its bytes
-            # per estimated row. On the highest-volume tenant no filtered
-            # widget beyond a week completes inline, so a scope whose density
-            # only ever learned from inline completions never learned at all,
-            # and every request on it spent the interactive wall before the
-            # identical statement ran here.
-            trace_candidate_estimates = probe_candidate_estimates(
-                [
-                    (
-                        (trace_prepared[indices[0]][1], trace_prepared[indices[0]][2])
-                        if plan is None
-                        else (plan.sql, plan.params)
-                    )
-                    for indices, plan in trace_query_groups
-                ],
-                analytics=trace_analytics,
-                deadline=read_deadline,
-            )
-            if not _exact_worker:
-                try:
-                    remaining_ms = read_deadline.remaining_ms(statement_timeout_ms)
-                except ReadDeadlineExceeded:
-                    remaining_ms = 0
-                if exceeds_remaining_deadline(
-                    trace_candidate_estimates,
-                    scope_key=trace_density_scope_key,
-                    remaining_ms=remaining_ms,
-                ):
-                    # Nothing ran in the foreground, so the exact worker is
-                    # the first and only execution of this statement.
-                    return _schedule_heavy_dashboard_read()
-
-            def _observe_trace_read(sql, params, result):
-                observe_completed_read(
-                    trace_density_scope_key,
-                    estimated_rows_for(trace_candidate_estimates, sql, params),
-                    result,
-                )
-
-            def _fetch_trace_rows(sql, params):
-                return _fetch_exact_dashboard_rows(
-                    analytics=trace_analytics,
-                    sql=sql,
-                    params=params,
-                    timeout_ms=read_deadline.remaining_ms(statement_timeout_ms),
-                    settings=read_settings,
-                    on_result=lambda result: _observe_trace_read(sql, params, result),
-                )
-
-            def _exec_trace_group(item):
-                indices, plan = item
-                if plan is None:
-                    return DashboardViewSet._run_metric_queries(
-                        trace_builder,
-                        "traces",
-                        _fetch_trace_rows,
-                        max_workers=1,
-                        prepared_queries=(trace_prepared[indices[0]],),
-                    )
-                try:
-                    grouped_rows = _fetch_trace_rows(plan.sql, plan.params)
-                    _complete, results = trace_builder.metric_group_results(
-                        plan, grouped_rows
-                    )
-                except Exception as exc:
-                    if not (
-                        is_read_budget_error(exc) or is_clickhouse_query_error(exc)
-                    ):
-                        raise
-                    raise DashboardExactReadError(
-                        "dashboard metric group exceeded its read budget",
-                        error_code="read_budget_exceeded",
-                    ) from exc
-                return results
-
-            try:
-                if len(trace_query_groups) == 1:
-                    grouped_results = [_exec_trace_group(trace_query_groups[0])]
-                else:
-                    with ThreadPoolExecutor(
-                        max_workers=min(
-                            len(trace_query_groups),
-                            _DASHBOARD_TRACE_MAX_CONCURRENT_METRICS,
-                        )
-                    ) as pool:
-                        grouped_results = list(
-                            pool.map(_exec_trace_group, trace_query_groups)
-                        )
-            except DashboardExactReadError:
-                if not _exact_worker:
-                    return _schedule_heavy_dashboard_read()
-                raise
-            trace_indices = indices_by_source["traces"]
-            for (indices, _plan), results in zip(
-                trace_query_groups, grouped_results, strict=True
-            ):
-                for index, result in zip(indices, results, strict=True):
-                    results_by_index[trace_indices[index]] = result
-            present_trace_indices = [
-                idx for idx in trace_indices if idx in results_by_index
-            ]
-            trace_results = [results_by_index[idx] for idx in present_trace_indices]
-            gate_breakdowns_fn = getattr(trace_builder, "gate_breakdown_results", None)
-            if (
-                trace_results
-                and callable(gate_breakdowns_fn)
-                and any(
-                    isinstance(row.get("breakdown_value"), str)
-                    and value_holds_a_url(row.get("breakdown_value"))
-                    for _metric_info, rows in trace_results
-                    for row in rows
-                )
-            ):
-                gated_trace_results = gate_breakdowns_fn(
-                    trace_results,
+            if source == "traces":
+                results = builder.gate_breakdown_results(
+                    results,
                     organization=getattr(workspace, "organization", None),
                     deadline=read_deadline,
                     # Only the snapshot worker fails on an errored URL lookup,
                     # so a transient failure is retried, not cached complete.
                     degrade_on_lookup_error=_exact_worker,
                 )
-                for idx, gated_result in zip(
-                    present_trace_indices, gated_trace_results, strict=True
-                ):
-                    results_by_index[idx] = gated_result
-                trace_breakdowns_gated = True
-
-        if dataset_prepared:
-            if legacy_analytics is None:
-                raise DashboardExactReadError("dataset query executor is unavailable")
-
-            def _fetch_ds_rows(sql, params):
-                return _fetch_exact_dashboard_rows(
-                    analytics=legacy_analytics,
-                    sql=sql,
-                    params=params,
-                    timeout_ms=read_deadline.remaining_ms(statement_timeout_ms),
-                    settings=read_settings,
-                )
-
-            _store_results(
-                "datasets",
-                DashboardViewSet._run_metric_queries(
-                    dataset_builder,
-                    "datasets",
-                    _fetch_ds_rows,
-                    prepared_queries=dataset_prepared,
-                ),
-            )
-
-        if simulation_prepared:
-            if legacy_analytics is None:
-                raise DashboardExactReadError(
-                    "simulation query executor is unavailable"
-                )
-
-            def _fetch_simulation_rows(sql, params):
-                return _fetch_exact_dashboard_rows(
-                    analytics=legacy_analytics,
-                    sql=sql,
-                    params=params,
-                    timeout_ms=read_deadline.remaining_ms(statement_timeout_ms),
-                    settings=read_settings,
-                )
-
-            _store_results(
-                "simulation",
-                DashboardViewSet._run_metric_queries(
-                    simulation_builder,
-                    "simulation",
-                    _fetch_simulation_rows,
-                    prepared_queries=simulation_prepared,
-                ),
-            )
+            _store_results(source, results)
 
         try:
             metric_results = [
@@ -7550,7 +6600,7 @@ class DashboardWidgetViewSet(BaseModelViewSetMixin, ModelViewSet):
         formatter = DatasetQueryBuilder(formatter_config)
 
         if query_config.get("query_mode") == DISTRIBUTION_QUERY_MODE:
-            dist_builder = DashboardQueryBuilderV2(query_config)
+            dist_builder = DashboardQueryBuilder(query_config)
             formatted = dist_builder.format_distribution_results(metric_results)
         elif trace_only_format:
             project_ids = query_config.get("project_ids", [])
@@ -7560,21 +6610,17 @@ class DashboardWidgetViewSet(BaseModelViewSetMixin, ModelViewSet):
                 ).values_list("id", "name")
             )
             project_name_map = {str(k): v for k, v in project_names.items()}
-            if trace_breakdowns_gated:
-                formatted = DashboardQueryBuilderV2(query_config).format_results(
-                    metric_results,
-                    project_name_map=project_name_map,
-                    gate_breakdowns=False,
-                )
-            else:
-                formatted = DashboardQueryBuilderV2(query_config).format_results(
-                    metric_results, project_name_map=project_name_map
-                )
+            # The breakdown labels were gated above, before anything formats them.
+            formatted = DashboardQueryBuilder(query_config).format_results(
+                metric_results,
+                project_name_map=project_name_map,
+                gate_breakdowns=False,
+            )
         else:
             formatted = formatter.format_results(metric_results)
 
-        # Every trace statement now selects latest physical state before
-        # applying mutable predicates; budget errors never publish partial rows.
+        # TrajectDB holds only the latest state of a span, and a statement that
+        # ran out of its budget never publishes partial rows.
         query_exact = True
         query_provenance = "exact_snapshot"
         formatted.update(
@@ -7611,11 +6657,8 @@ class DashboardWidgetViewSet(BaseModelViewSetMixin, ModelViewSet):
     )
     @action(detail=True, methods=["post"], url_path="query")
     def execute_query(self, request, *args, **kwargs):
-        """Execute the widget's query_config against ClickHouse and return results."""
+        """Execute the widget's query_config and return its chart data."""
         try:
-            if not is_clickhouse_enabled():
-                return self._gm.bad_request("ClickHouse is not enabled.")
-
             widget = self.get_object()
             if not widget.query_config or not widget.query_config.get("metrics"):
                 return self._gm.bad_request(
@@ -7678,9 +6721,6 @@ class DashboardWidgetViewSet(BaseModelViewSetMixin, ModelViewSet):
         read_deadline = kwargs.pop("_dashboard_action_deadline", None)
         read_deadline = read_deadline or start_dashboard_action_deadline()
         try:
-            if not is_clickhouse_enabled():
-                return self._gm.bad_request("ClickHouse is not enabled.")
-
             query_config = {
                 **request.validated_data["query_config"],
                 "allow_sampled": False,

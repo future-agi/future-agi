@@ -23,6 +23,8 @@ from typing import Any, Mapping, Optional
 from urllib.error import HTTPError, URLError
 from urllib.request import ProxyHandler, Request, build_opener
 
+from deploy.update.contracts import AUTOMATIC_VOLUMES, STANDALONE_SERVICES, STANDALONE_STOP_ORDER
+from deploy.update.crossing import crosses
 from scripts.update_rehearsal_shipping import artifact_log_summary, redacted_tail
 
 CONTEXT = "colima-fagi-update"
@@ -230,7 +232,7 @@ def acceptance_policy(rows, *, mode, source_boot_seconds=None):
     if not measurements:
         raise ValueError('measured transition rows required')
     def transfer(name):
-        # The installed A keeps running (ClickHouse system logs, WAL) for an hour
+        # The installed A keeps running (TrajectDB parts and logs, WAL) for an hour
         # or more past the qualification snapshot. The estimator scales by host
         # logical bytes per role, so leave room for that growth; it still
         # refuses a host that has outgrown even this ceiling.
@@ -838,7 +840,7 @@ def closed_replay_result(returncode, output):
                 row = json.loads(line[len('FAGI-VOLUMES '):])
                 result['volumes'] = {role: {k: row[role][k] for k in ('logical', 'used', 'members')
                                             if type(row[role].get(k)) is int}
-                                     for role in ('app-data', 'postgres-data', 'clickhouse-data')
+                                     for role in AUTOMATIC_VOLUMES
                                      if isinstance(row.get(role), dict)}
             elif line.startswith('FAGI-SIZES '):
                 row = json.loads(line[len('FAGI-SIZES '):])
@@ -986,9 +988,11 @@ def resource_name(name: str) -> str:
 def validate_model(model: Mapping[str, Any], project: str) -> None:
     resource_name(project)
     services = model.get("services", {})
-    if set(services) != {"app", "postgres", "clickhouse"}:
-        raise ValueError("only the three-service base Standalone is supported")
-    if set(model.get("volumes", {})) != {"app-data", "postgres-data", "clickhouse-data"}:
+    if crosses(services, {"trajectdb"}):
+        raise ValueError("trajectdb_crossing: a ClickHouse release is moved by hand, never by this harness")
+    if set(services) != set(STANDALONE_SERVICES):
+        raise ValueError("only the four-service base Standalone is supported")
+    if set(model.get("volumes", {})) != set(AUTOMATIC_VOLUMES):
         raise ValueError("unexpected persistent stores")
     for volume in model["volumes"].values():
         if (volume.get("external") or volume.get("driver_opts")
@@ -1112,12 +1116,6 @@ class ProductHarness:
         self.source_manifest = validate_manifest(manifest)
         self.root.mkdir(mode=0o700)
         copy_retained_files(Path(directory), self.root, manifest['deployment'])
-        # Native binds retain host modes. Only the shipped ClickHouse XML data
-        # needs uid-101 readability; no env, generated secret or evidence file
-        # is made public, and retained deployment bytes/hashes do not change.
-        from deploy.update.standalone_backup import BINDS
-        for name in BINDS['clickhouse'].values():
-            (self.root/name).chmod(0o644)
 
     def install(self):
         if self.source_manifest is None:
@@ -1203,13 +1201,10 @@ class ProductHarness:
                               input=canonical(data), timeout=180)
         return decode_product_output(result.stdout)
 
-    def clickhouse(self, sql, *, params=None):
-        from deploy.update.envfile import read_env
-        env = read_env(self.root/'.env')
-        args = ['exec', self.service_id('clickhouse'), 'clickhouse-client',
-                '--password', env['CH_PASSWORD'], '--query', sql]
-        args.extend('--param_'+key+'='+str(value) for key, value in (params or {}).items())
-        return [json.loads(line) for line in self.docker(*args).stdout.splitlines() if line]
+    def trajectdb(self, sql, *, params=None):
+        """Rows of one fixed read-only query, asked from the app with its own key."""
+        from scripts.update_rehearsal_shipping import TRAJECTDB_QUERY
+        return self.app_python(TRAJECTDB_QUERY, dict(sql=sql, params=params or {}))
 
     def migration_inventory(self):
         from scripts.update_rehearsal_shipping import DJANGO_PREFIX
@@ -1235,7 +1230,7 @@ print(json.dumps({'planned':planned,'applied':applied,'pending':[n for n in plan
         from deploy.update.manifest import manifest_hash, parse_image_ref
         rows = self.containers()
         services = {c['Config']['Labels'].get('com.docker.compose.service'): c for c in rows}
-        if len(rows) != 3 or set(services) != {'app', 'postgres', 'clickhouse'}:
+        if len(rows) != len(STANDALONE_SERVICES) or set(services) != set(STANDALONE_SERVICES):
             raise AssertionError('installed service roster differs')
         if any(not c['State']['Running'] or c['State'].get('Health', {}).get('Status') != 'healthy'
                for c in rows):
@@ -1296,7 +1291,7 @@ print(json.dumps({'planned':planned,'applied':applied,'pending':[n for n in plan
                 raise
             initial = witnesses.read(generation)
         domains = {row['domain'] for row in initial}
-        if not {'postgres_app','clickhouse','object_store','temporal'} <= domains:
+        if not {'postgres_app','trajectdb','pg_mirror','object_store','temporal'} <= domains:
             raise AssertionError('incomplete real product witness corpus')
         self._witness_generations[generation] = initial
         self.record('witness-inventory.private.json', dict(generations=self._witness_generations,
@@ -1650,7 +1645,8 @@ print(json.dumps({'identity':a['identity'],'absent':absent}))
         import base64
         values["INTEGRATION_ENCRYPTION_KEY"] = base64.urlsafe_b64encode(secrets.token_bytes(32)).decode()
         # The secrets bin/install generates (bin/lib/secrets.sh), including the webhook secret.
-        for key in ("SECRET_KEY", "REDIS_PASSWORD", "PG_PASSWORD", "CH_PASSWORD", "MINIO_ROOT_PASSWORD",
+        for key in ("SECRET_KEY", "REDIS_PASSWORD", "PG_PASSWORD", "TRAJECTDB_API_KEY",
+                    "TRAJECTDB_OIDC_HS256_SECRET", "MINIO_ROOT_PASSWORD",
                     "AGENTCC_INTERNAL_API_KEY", "AGENTCC_ADMIN_TOKEN", "AGENTCC_WEBHOOK_SECRET"):
             values[key] = secrets.token_hex(32)
         self._secret_values.update(str(value) for key, value in values.items()
@@ -1744,7 +1740,7 @@ print(json.dumps({'identity':a['identity'],'absent':absent}))
                 healthy, health_body = None, {}
             if healthy == 200 and time.monotonic() < deadline:
                 containers = self.containers()
-                if (len(containers) == 3 and time.monotonic() < deadline
+                if (len(containers) == len(STANDALONE_SERVICES) and time.monotonic() < deadline
                         and all(c["State"].get("Health", {}).get("Status") == "healthy" for c in containers)):
                     result = dict(status="ready", seconds=time.monotonic() - started,
                                   phases=phases, health=health_body)
@@ -1837,13 +1833,13 @@ print(json.dumps({'identity':a['identity'],'absent':absent}))
     def stop_cold(self) -> dict:
         started = time.monotonic()
         before = self.containers()
-        for service in ("app", "postgres", "clickhouse"):
+        for service in (name for name in STANDALONE_STOP_ORDER if name in STANDALONE_SERVICES):
             rows = [c for c in before if c["Config"]["Labels"].get("com.docker.compose.service") == service]
             if len(rows) != 1:
                 raise ValueError("missing source service")
             self.docker("stop", "--time", "60", rows[0]["Id"], timeout=90)
         after = self.containers()
-        if len(after) != 3 or any(c["State"]["Running"] for c in after):
+        if len(after) != len(STANDALONE_SERVICES) or any(c["State"]["Running"] for c in after):
             raise ValueError("cold stop unconfirmed")
         clean = all(c["State"]["ExitCode"] in (0, 143) and not c["State"].get("OOMKilled") for c in after)
         result = dict(seconds=time.monotonic() - started, clean=clean, containers=after)
@@ -1860,7 +1856,7 @@ print(json.dumps({'identity':a['identity'],'absent':absent}))
         and leave A stopped. All image-declared PG storage is explicitly mounted.
         """
         original = self.containers()
-        if len(original) != 3 or any(c["State"]["Running"] for c in original):
+        if len(original) != len(STANDALONE_SERVICES) or any(c["State"]["Running"] for c in original):
             raise ValueError("archive requires all source containers stopped")
         witness = self.evidence / "witness-inventory.private.json"
         if not witness.is_file():
@@ -1880,7 +1876,7 @@ print(json.dumps({'identity':a['identity'],'absent':absent}))
                     if not name.startswith(self.project + "_"):
                         raise ValueError("foreign source volume")
                     stores[name] = mount["Destination"]
-        if set(stores) != {self.project + "_" + key for key in ("app-data", "postgres-data", "clickhouse-data")}:
+        if set(stores) != {self.project + "_" + key for key in AUTOMATIC_VOLUMES}:
             raise ValueError("incomplete source stores")
         archives = {}
         for name, mount_root in stores.items():
@@ -1993,14 +1989,14 @@ print(json.dumps({'identity':a['identity'],'absent':absent}))
             return completed.stdout
         try:
             ids = read('ps', '-aq', '--filter', 'label=com.docker.compose.project='+self.project).decode().split()
-            if len(ids) > 3 or any(not re.fullmatch(r'[0-9a-f]{12,64}', cid) for cid in ids):
+            if len(ids) > len(STANDALONE_SERVICES) or any(not re.fullmatch(r'[0-9a-f]{12,64}', cid) for cid in ids):
                 raise ValueError('diagnostic roster differs')
             for cid in ids:
                 row = json.loads(read('inspect', cid))[0]
                 labels = row['Config']['Labels']
                 service = labels.get('com.docker.compose.service')
                 if (labels.get('com.docker.compose.project') != self.project
-                        or service not in ('app', 'postgres', 'clickhouse') or service in result['services']):
+                        or service not in STANDALONE_SERVICES or service in result['services']):
                     raise ValueError('diagnostic ownership differs')
                 state = row['State']
                 summary = dict(status=state['Status'], health=state.get('Health', {}).get('Status'),

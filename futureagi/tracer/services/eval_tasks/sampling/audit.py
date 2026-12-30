@@ -1,9 +1,11 @@
 """Per-cohort sampling audit: design, realized sample, weights and balance.
 
 Closed cohorts: the realized sample is the persisted membership. The
-population of every stratum is re-read once from ClickHouse at the cohort's
-frozen snapshot (one bounded preview statement), so strata that selected no
-unit are reported too and any drift since the freeze is visible per stratum.
+population of every stratum is re-read once from TrajectDB at the cohort's
+frozen snapshot (one bounded preview), so strata that selected no unit are
+reported too and any drift since the freeze is visible per stratum. A span
+written again after the freeze counts as such drift: only its newest version
+is kept.
 Live cohorts: every first decision (selected and rejected) is persisted, so
 the audit reads PostgreSQL only and tests realized counts against the
 configured rates (sample-ratio mismatch).
@@ -279,7 +281,7 @@ def _frozen_population(
 ) -> dict:
     """Per-stratum (N, k) of the frozen population, read at the freeze time."""
 
-    from tracer.services.eval_tasks.sampling.query import SamplingQuery, stream_query
+    from tracer.services.eval_tasks.sampling.query import SamplingQuery
 
     context = cohort.selection_context or {}
     population_task = EvalTask(
@@ -289,18 +291,17 @@ def _frozen_population(
         filters=context.get("filters", task.filters or {}),
         sampling_policy=policy,
     )
-    statement = SamplingQuery(
+    strata = SamplingQuery(
         population_task, policy, cohort.policy_version, cohort.frozen_at
     ).preview()
-    cells: dict[str, tuple[int, int]] = {}
-    for block in stream_query(*statement):
-        for name, population, _rows, _units, _expected, selected, _selected in block:
-            cells[str(name)] = (int(population), int(selected))
-            if len(cells) > MAX_AUDIT_STRATA:
-                raise SamplingAuditTooLarge(
-                    f"This cohort has more than {MAX_AUDIT_STRATA} strata to audit."
-                )
-    return cells
+    if len(strata) > MAX_AUDIT_STRATA:
+        raise SamplingAuditTooLarge(
+            f"This cohort has more than {MAX_AUDIT_STRATA} strata to audit."
+        )
+    return {
+        name: (population, selected)
+        for name, population, _rows, _units, _expected, selected, _selected in strata
+    }
 
 
 def sampling_audit(task: EvalTask, *, cohort_id=None) -> dict:

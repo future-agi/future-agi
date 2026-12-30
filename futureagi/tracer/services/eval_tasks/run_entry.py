@@ -19,7 +19,6 @@ from agentic_eval.core_evals.fi_utils.code_sandbox_cause import code_sandbox_cau
 from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.eval_task import EvalTask
 from tracer.models.observation_span import EvalEntryStatus, EvalLogger, EvalTargetType
-from tracer.services.clickhouse.v2.eval_loader import EvalTelemetryReadError
 from tracer.services.eval_tasks.config_hash import resolved_config_hash
 from tracer.services.eval_tasks.entries import (
     mark_terminal,
@@ -27,6 +26,7 @@ from tracer.services.eval_tasks.entries import (
     writing_onto_entry,
 )
 from tracer.services.eval_tasks.webhook import notify_eval_task_result
+from tracer.services.trajectdb.eval_loader import EvalTelemetryReadError
 
 if TYPE_CHECKING:
     pass
@@ -338,10 +338,8 @@ def _run_for_target(
     task_project,
     feedback_id: str | None = None,
 ) -> None:
-    """Dispatch to the per-target_type evaluation core (reused from eval.py),
-    forcing eval input to load from ClickHouse for the duration."""
-    from tracer.services.clickhouse.v2.eval_loader import (
-        eval_read_source,
+    """Dispatch to the per-target_type evaluation core (reused from eval.py)."""
+    from tracer.services.trajectdb.eval_loader import (
         get_observation_span,
         get_trace,
         get_trace_session,
@@ -361,13 +359,10 @@ def _run_for_target(
 
     task_id = entry.eval_task_id
 
-    with (
-        eval_read_source("clickhouse"),
-        writing_onto_entry(
-            entry.id,
-            task_id=entry.eval_task_id,
-            output_metadata=entry.output_metadata,
-        ),
+    with writing_onto_entry(
+        entry.id,
+        task_id=entry.eval_task_id,
+        output_metadata=entry.output_metadata,
     ):
         # The template id, or for a pinned run the template as its version
         # saw it, so the mapping reads the optional keys of the version that runs.

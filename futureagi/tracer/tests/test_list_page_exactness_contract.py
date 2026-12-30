@@ -17,7 +17,7 @@ from pathlib import Path
 
 import pytest
 
-from tracer.services.clickhouse.list_page_contract import list_page_exactness
+from tracer.services.read_deadlines.list_page_contract import list_page_exactness
 
 pytestmark = pytest.mark.unit
 
@@ -119,10 +119,10 @@ def test_every_list_page_publishing_completeness_also_publishes_exactness(
 def test_voice_list_counts_the_statements_its_page_cost():
     from tracer.views.trace import TraceView
 
-    source = inspect.getsource(TraceView._list_voice_calls_clickhouse)
+    source = inspect.getsource(TraceView._list_voice_calls)
     assert '"query_count"' in source, (
-        "the voice list must publish its ClickHouse statement count like the "
-        "trace and span lists do"
+        "the voice list must publish its statement count like the trace and span "
+        "lists do"
     )
 
 

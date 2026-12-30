@@ -1262,7 +1262,7 @@ export function useDashboardFilterValues({
     refetchOnMount: refetchEmptyFilterValuesOnMount,
     refetchOnReconnect: false,
     // This surface renders a deliberately generic retry state. Prevent the
-    // global query handler from echoing a backend/ClickHouse error payload.
+    // global query handler from echoing a backend/TrajectDB error payload.
     meta: { errorHandled: true },
   });
 

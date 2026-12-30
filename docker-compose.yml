@@ -1,5 +1,5 @@
 # ============================================================================
-# Future AGI — Standalone, the default self-hosted install. Four containers:
+# Future AGI — Standalone, the default self-hosted install. Five containers:
 #
 #   app            futureagi/standalone (deploy/standalone): API with the Temporal
 #                  worker in one process, Temporal dev server, fi-collector,
@@ -7,7 +7,10 @@
 #                  supervisord, all as uid 10001
 #   code-executor  non-privileged nsjail sandbox for Python and JavaScript code evals
 #   postgres       postgres:16 with small-host settings
-#   clickhouse     clickhouse-server 25.3 with small-host settings
+#   trajectdb      TrajectDB, the store of traces, spans, scores and metrics
+#   trajectdb-pg-mirror
+#                  the same image, copying the relational tables the analytics
+#                  read from Postgres into TrajectDB (logical replication)
 #
 # Optional services in this file:
 #   --profile ml        `serving`: embedding-based evals and knowledge bases
@@ -16,7 +19,7 @@
 #   ./bin/install        or        docker compose up -d
 #
 # docker-compose.distributed.yml is the Distributed setup: one container per
-# service, PeerDB CDC, Kafka-backed observed attributes, per-queue workers.
+# service, Kafka-backed observed attributes, per-queue workers.
 # ============================================================================
 name: futureagi
 
@@ -55,10 +58,9 @@ services:
       # Only the bootstrap process (deploy/standalone/bin/bootstrap.py) changes
       # schema; the API and `docker compose exec` sessions never do.
       NO_STARTUP_DB_MUTATIONS: "true"
-      FI_SKIP_CH25_MIGRATION: "1"
-      # Postgres -> ClickHouse change data capture: capture triggers plus a
-      # Temporal drain inside the app, no PeerDB.
-      FI_CDC_MODE: ${FI_CDC_MODE:-outbox}
+      # The bootstrap applies the TrajectDB schema itself, after creating the
+      # tables trajectdb-pg-mirror fills; Django migration 0078 must not.
+      FI_SKIP_TRAJECTDB_MIGRATION: "1"
       OTEL_ENABLED: ${OTEL_ENABLED:-false}
       # x-release-please-start-version
       FUTURE_AGI_VERSION: ${FUTURE_AGI_VERSION:-v1.68.0}
@@ -150,9 +152,9 @@ services:
       BACKEND_PORT: ${BACKEND_PORT:-8000}
       AGENTCC_GATEWAY_PORT: ${AGENTCC_GATEWAY_PORT:-8090}
       # List pages publish the rows found within this wall plus a cursor
-      # ("degraded" when the walk stopped early). Standalone's ClickHouse runs
-      # two threads a query (clickhouse/users.d/zz-small-host.xml), so it gets
-      # longer than the 5 s default before a page comes back partial.
+      # ("degraded" when the walk stopped early). Standalone runs on small
+      # hosts, so it gets longer than the 5 s default before a page comes back
+      # partial.
       SPAN_LIST_PAGE_WALL_MS: ${SPAN_LIST_PAGE_WALL_MS:-15000}
       TRACE_LIST_PAGE_WALL_MS: ${TRACE_LIST_PAGE_WALL_MS:-15000}
       SESSION_LIST_PAGE_WALL_MS: ${SESSION_LIST_PAGE_WALL_MS:-15000}
@@ -171,7 +173,7 @@ services:
       # Empty = unset: the app defaults to futureagi-private on bundled MinIO only.
       PRIVATE_STORAGE_BUCKET: ${PRIVATE_STORAGE_BUCKET:-}
 
-      # --- Postgres and ClickHouse -----------------------------------------
+      # --- Postgres and TrajectDB ------------------------------------------
       PG_HOST: postgres
       PG_PORT: "5432"
       PG_USER: ${PG_USER:-futureagi}
@@ -184,35 +186,27 @@ services:
       # connections from GRANIAN_WORKERS.
       TOPICS_READER_CONNECTIONS:
       TOPICS_READ_WORK_MEM:
-      CH_HOST: clickhouse
-      CH_PORT: "9000"
-      CH_HTTP_PORT: "8123"
-      CH_USER: default
-      CH_USERNAME: ${CH_USERNAME:-default}
-      # ./bin/install generates it on a fresh install (clickhouse below).
-      CH_PASSWORD: ${CH_PASSWORD:-}
-      CH_ENABLED: "true"
-      CH_DATABASE: ${CH_DATABASE:-default}
-      CH25_DATABASE: ${CH25_DATABASE:-${CH_DATABASE:-default}}
-      CH_USE_REPLICATED_ENGINES: "false"
-      CH25_DROP_LEGACY_CDC_CHAIN: ${CH25_DROP_LEGACY_CDC_CHAIN:-true}
-      CH25_EVAL_LOGGER_TABLE: ${CH25_EVAL_LOGGER_TABLE:-tracer_eval_logger}
-      CH25_QUERY_TYPES_V2_ONLY: ${CH25_QUERY_TYPES_V2_ONLY:-span_list,trace_list,session_list,voice_call_list,dashboard,monitor_metrics,eval_metrics,filter_builder,trace_detail,annotation_labels}
-      # Observed-attribute index (property and value suggestions in filters,
-      # widgets and tasks): the bootstrap creates it and its users; the
-      # collector writes it directly (FI_OBSERVED_CATALOG_* below), no Kafka.
-      PROPERTY_CATALOG_DATABASE: ${PROPERTY_CATALOG_DATABASE:-property_catalog}
-      PROPERTY_CATALOG_CH_HOST: clickhouse
-      PROPERTY_CATALOG_CH_PORT: "9000"
-      PROPERTY_CATALOG_CH_USER: observed_catalog_reader
-      PROPERTY_CATALOG_CH_PASSWORD: ${PROPERTY_CATALOG_API_PASSWORD:-oss-observed-reader-local-only}
-      PROPERTY_CATALOG_CONSUMER_PASSWORD: ${PROPERTY_CATALOG_CONSUMER_PASSWORD:-oss-observed-writer-local-only}
+      TRAJECTDB_URL: http://trajectdb:4318
+      TRAJECTDB_DATABASE: ${TRAJECTDB_DATABASE:-default}
+      # ./bin/install generates the first two (trajectdb below reads the same
+      # values). The admin and reader keys are optional: without them the app
+      # uses TRAJECTDB_API_KEY for everything.
+      TRAJECTDB_API_KEY: ${TRAJECTDB_API_KEY:-local-dev-only-trajectdb-api-key}
+      TRAJECTDB_OIDC_HS256_SECRET: ${TRAJECTDB_OIDC_HS256_SECRET:-local-dev-only-trajectdb-oidc-secret-replace-me}
+      TRAJECTDB_ADMIN_API_KEY: ${TRAJECTDB_ADMIN_API_KEY:-}
+      TRAJECTDB_READER_API_KEY: ${TRAJECTDB_READER_API_KEY:-}
+      # trajectdb-pg-mirror below: where the app reads its lag, and the names
+      # the bootstrap looks for in Postgres.
+      TRAJECTDB_PG_MIRROR_STATUS_URL: http://trajectdb-pg-mirror:8082/status
+      TRAJECTDB_PG_SLOT: futureagi_pg_mirror
+      TRAJECTDB_PG_PUBLICATION: futureagi_publication
 
       # --- fi-collector ----------------------------------------------------
-      FI_CH_URL: http://clickhouse:8123
-      FI_CH_DATABASE: ${FI_CH_DATABASE:-${CH25_DATABASE:-${CH_DATABASE:-default}}}
-      FI_CH_USERNAME: ${CH_USERNAME:-default}
-      FI_CH_PASSWORD: ${CH_PASSWORD:-}
+      FI_TRAJECTDB_URL: http://trajectdb:4318
+      FI_TRAJECTDB_DATABASE: ${TRAJECTDB_DATABASE:-default}
+      FI_TRAJECTDB_API_KEY: ${TRAJECTDB_API_KEY:-local-dev-only-trajectdb-api-key}
+      # Plain HTTP inside the Compose network.
+      FI_TRAJECTDB_ALLOW_INSECURE_HTTP: "true"
       # Collector releases before the split FI_PG_WRITE_{HOST,...} fields read
       # only these DSNs; without them they fall back to a baked-in db:5432.
       # bin/start percent-encodes PG_USER/PG_PASSWORD/PG_DB when they need it.
@@ -240,17 +234,11 @@ services:
       FI_COLLECTOR_GOMEMLIMIT: ${FI_COLLECTOR_GOMEMLIMIT:-512MiB}
       FI_INGEST_BUDGET_MIB: ${FI_INGEST_BUDGET_MIB:-}
       FI_INSERT_CONCURRENCY: ${FI_INSERT_CONCURRENCY:-}
-      # Trajectory store dedup (off, canary, on). Off in this release: the
-      # collector refuses to start otherwise. The one collector here keeps
-      # its seen store in memory (FI_TRAJECTORY_SEEN_REDIS=off, supervisord).
-      FI_TRAJECTORY_DEDUP_MODE: ${FI_TRAJECTORY_DEDUP_MODE:-off}
-      # Observed attributes go through a local spool straight into the index,
-      # as the index's writer (Distributed publishes them to Kafka instead).
+      # Observed attributes (property and value suggestions in filters, widgets
+      # and tasks) go through a local spool straight into their index, on the
+      # TrajectDB the spans go to and with the same key (Distributed publishes
+      # them to Kafka instead).
       FI_OBSERVED_CATALOG_MODE: direct
-      FI_OBSERVED_CATALOG_CH_URL: http://clickhouse:8123
-      FI_OBSERVED_CATALOG_CH_DATABASE: ${PROPERTY_CATALOG_DATABASE:-property_catalog}
-      FI_OBSERVED_CATALOG_CH_USERNAME: observed_catalog_writer
-      FI_OBSERVED_CATALOG_CH_PASSWORD: ${PROPERTY_CATALOG_CONSUMER_PASSWORD:-oss-observed-writer-local-only}
       FI_OBSERVED_CATALOG_SPOOL_DIR: /data/collector/observed-catalog
       # Obsolete; kept "disabled" so an old .env value cannot stop the collector.
       FI_PROPERTY_CATALOG_MODE: disabled
@@ -279,7 +267,7 @@ services:
       # The most bytes of org settings in one load (empty: 500 MiB).
       AGENTCC_ORG_SYNC_MAX_BYTES: ${AGENTCC_ORG_SYNC_MAX_BYTES:-}
       # Provider base URLs on private networks (a local Ollama or vLLM); read
-      # by the gateway and the API. Off: ClickHouse and the rest of the Docker
+      # by the gateway and the API. Off: TrajectDB and the rest of the Docker
       # network would be reachable through a provider URL. Which gateways and
       # APIs read it:
       # https://docs.futureagi.com/docs/self-hosting/configuration/reference#application-behaviour
@@ -429,7 +417,7 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
-      clickhouse:
+      trajectdb:
         condition: service_healthy
     healthcheck:
       # The image's HEALTHCHECK (deploy/standalone/Dockerfile) probes the API
@@ -467,11 +455,12 @@ services:
     # file: Debian (glibc) and Alpine (musl) images sort text differently,
     # which silently corrupts indexes built by the other.
     image: postgres:16
-    # Small-host settings. wal_level=logical and the slot limit are kept so a
-    # volume from a distributed install (PeerDB slots) still boots and the app can
-    # explain what to do, instead of Postgres refusing to start.
+    # Small-host settings. trajectdb-pg-mirror needs wal_level=logical, one
+    # replication slot and one WAL sender. The slot limit is higher so a volume
+    # from an older Distributed install (a slot per mirrored table) still boots
+    # and the app can explain what to do, instead of Postgres refusing to start.
     # max_connections covers the API (a connection per running sync view),
-    # the embedded worker's activity slots, the CDC drain and the collector.
+    # the embedded worker's activity slots, the mirror and the collector.
     command: >
       postgres
       -c max_connections=200
@@ -483,6 +472,7 @@ services:
       -c max_wal_size=512MB
       -c min_wal_size=64MB
       -c wal_level=logical
+      -c max_wal_senders=25
       -c max_replication_slots=25
     environment:
       POSTGRES_USER: ${PG_USER:-futureagi}
@@ -501,35 +491,107 @@ services:
       retries: 10
     restart: unless-stopped
 
-  clickhouse:
-    # 25.3 is the floor for the v2 spans schema (typed-JSON columns).
-    image: clickhouse/clickhouse-server:25.3-alpine
+  trajectdb:
+    # The version is pinned in deploy/images.toml too; change both together.
+    image: ghcr.io/future-agi/trajectdb:v1.14.2
+    # The image's entrypoint is the trajectdb binary. --allow-insecure-bind:
+    # plain HTTP on the Compose network; the server refuses to listen beyond
+    # loopback without TLS otherwise. It still asks every caller for a key.
+    command:
+      - serve
+      - --data
+      - /data
+      - --bind
+      - 0.0.0.0:4318
+      - --max-query-memory-mb
+      - "2048"
+      - --allow-insecure-bind
     environment:
-      # Keep the upstream default user (no IP allowlist), as in the distributed stack.
-      CLICKHOUSE_SKIP_USER_SETUP: "1"
-      CLICKHOUSE_DB: ${CH_DATABASE:-default}
-      # The default user's password (deploy/clickhouse/users.d), which the
-      # entrypoint also logs in with to create CLICKHOUSE_DB. Empty on
-      # installs made before ./bin/install generated one.
-      CLICKHOUSE_PASSWORD: ${CH_PASSWORD:-}
+      # role:key pairs. Without an admin key of its own, the app's key has the
+      # admin role: the app also changes tables and deletes traces.
+      TRAJECTDB_API_KEYS: "admin:${TRAJECTDB_ADMIN_API_KEY:-${TRAJECTDB_API_KEY:-local-dev-only-trajectdb-api-key}}${TRAJECTDB_ADMIN_API_KEY:+,app:${TRAJECTDB_API_KEY:-local-dev-only-trajectdb-api-key}}${TRAJECTDB_READER_API_KEY:+,reader:${TRAJECTDB_READER_API_KEY:-}}"
+      # The SQL Workbench reads with tokens the app signs, each limited to one
+      # project. The names are futureagi/tfc/utils/trajectdb_auth.py's.
+      TRAJECTDB_OIDC_HS256_SECRET: ${TRAJECTDB_OIDC_HS256_SECRET:-local-dev-only-trajectdb-oidc-secret-replace-me}
+      TRAJECTDB_OIDC_ISSUER: futureagi
+      TRAJECTDB_OIDC_AUDIENCE: trajectdb-sqlbench
+      TRAJECTDB_OIDC_TENANT_CLAIM: project_id
+      TRAJECTDB_OIDC_TENANT_COLUMN: project_id
+    ports:
+      # 4318 on the host is fi-collector's OTLP/HTTP port.
+      - "127.0.0.1:${TRAJECTDB_PORT:-14318}:4318"
     volumes:
-      - clickhouse-data:/var/lib/clickhouse
-      - ./deploy/clickhouse/users.d/zz-default-password.xml:/etc/clickhouse-server/users.d/zz-default-password.xml:ro
-      # `tiered` storage policy required by the v2 spans schema.
-      - ./futureagi/.ci/clickhouse-storage-policy.xml:/etc/clickhouse-server/config.d/storage-policy.xml:ro
-      # Smaller caches and merge pools, no system log tables.
-      - ./deploy/standalone/clickhouse/config.d/zz-small-host.xml:/etc/clickhouse-server/config.d/zz-small-host.xml:ro
-      - ./deploy/standalone/clickhouse/users.d/zz-small-host.xml:/etc/clickhouse-server/users.d/zz-small-host.xml:ro
+      # /data belongs to the image's user (uid 10001); a new volume takes that
+      # ownership over.
+      - trajectdb-data:/data
     ulimits:
       nofile:
         soft: 262144
         hard: 262144
     healthcheck:
-      # IPv4 literal: `localhost` resolves IPv6 first on some hosts (Colima).
-      test: ["CMD", "wget", "--spider", "-q", "http://127.0.0.1:8123/ping"]
+      # The image has no shell tools for HTTP. IPv4 literal: `localhost`
+      # resolves IPv6 first on some hosts (Colima).
+      test: ["CMD", "trajectdb", "healthcheck", "--url", "http://127.0.0.1:4318/readyz"]
       interval: 10s
       timeout: 5s
       retries: 10
+      start_period: 30s
+    # A stopping server writes its memory tables and log to disk first.
+    stop_grace_period: 60s
+    restart: unless-stopped
+
+  # Copies the relational tables the analytics read (datasets, evals, scores,
+  # simulations, prompts) from Postgres into TrajectDB as pg_<table>, and keeps
+  # them current. It creates its own replication slot and publication, and
+  # answers 503 on /readyz until every table exists: a first boot migrates first.
+  trajectdb-pg-mirror:
+    image: ghcr.io/future-agi/trajectdb:v1.14.2
+    command:
+      - pg-mirror
+      - --pg-tls-mode
+      - disable
+      - --tables
+      - tracer_eval_logger,trace_annotation,model_hub_score,model_hub_dataset,model_hub_column,model_hub_row,model_hub_cell,model_hub_promptversion,model_hub_prompttemplate,model_hub_promptlabel,simulate_test_execution,simulate_call_execution,simulate_scenarios,simulate_agent_definition,simulate_agent_version,simulate_run_test,usage_apicalllog
+      - --auto-create-publication
+      - --target-prefix
+      - pg_
+      - --compat-columns
+      - peerdb
+      - --checkpoint
+      - /data/pg_mirror.pgcd
+      - --metrics-bind
+      - 0.0.0.0:8082
+      # Postgres and TrajectDB have private addresses here.
+      - --allow-private-endpoints
+    environment:
+      TRAJECTDB_PG_HOST: postgres
+      TRAJECTDB_PG_PORT: "5432"
+      TRAJECTDB_PG_DB: ${PG_DB:-futureagi}
+      TRAJECTDB_PG_USER: ${PG_USER:-futureagi}
+      TRAJECTDB_PG_PASSWORD: ${PG_PASSWORD:-futureagi}
+      TRAJECTDB_PG_SLOT: futureagi_pg_mirror
+      TRAJECTDB_PG_PUBLICATION: futureagi_publication
+      TRAJECTDB_PG_TARGET_URL: http://trajectdb:4318
+      TRAJECTDB_PG_TARGET_DB: ${TRAJECTDB_DATABASE:-default}
+      # The admin key: the bootstrap creates the mirrored tables with it, and
+      # only an admin may add columns to them.
+      TRAJECTDB_API_KEY: ${TRAJECTDB_ADMIN_API_KEY:-${TRAJECTDB_API_KEY:-local-dev-only-trajectdb-api-key}}
+    volumes:
+      # The replication position. Without it the mirror refuses to continue an
+      # existing slot: keep it with the postgres and trajectdb volumes.
+      - trajectdb-pg-mirror-data:/data
+    depends_on:
+      postgres:
+        condition: service_healthy
+      trajectdb:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "trajectdb", "healthcheck", "--url", "http://127.0.0.1:8082/readyz"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      # As the app's: the source tables appear during its first boot.
+      start_period: 3600s
     restart: unless-stopped
 
   # --profile ml: embedding model server for embedding-based evals and
@@ -585,4 +647,5 @@ services:
 volumes:
   app-data:
   postgres-data:
-  clickhouse-data:
+  trajectdb-data:
+  trajectdb-pg-mirror-data:

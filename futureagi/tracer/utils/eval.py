@@ -12,14 +12,15 @@ from typing import TYPE_CHECKING, Any, Literal
 import structlog
 from django.core.exceptions import ObjectDoesNotExist
 from django.db import DatabaseError, transaction
+from django.utils import timezone
 
 from accounts.models.workspace import Workspace
 
 # NOTE: trigger_error_localization_for_span is imported lazily inside the
 # function that uses it (see line ~1358). Eager import here re-enters
 # model_hub.tasks.__init__ which imports tracer.utils.eval_tasks, which imports
-# back from this module — a cycle that surfaces under settings where the
-# ClickHouse client warms up at startup. Keep it lazy.
+# back from this module — a cycle that surfaces when model_hub.tasks loads
+# first. Keep it lazy.
 from agentic_eval.core_evals.fi_evals import *  # noqa: F403
 from agentic_eval.core_evals.fi_utils.code_sandbox_cause import code_sandbox_cause
 from common.utils.data_injection import normalize as _di_normalize
@@ -381,29 +382,27 @@ def _deferred_input_error(error):
     """The retryable error that ends a run whose inputs could not be read yet,
     or None when the run records its error as before.
 
-    A trajectory refusal that can clear (``TrajectoryHydrationUnavailable``
-    whose ``retryable`` is True: replica lag, a failed items read or schema
-    probe, the read kill switch), raised while the eval-task engine builds
-    one entry's inputs, becomes ``EvalTelemetryReadError``. ``run_entry``
-    re-raises that error, so the run-entry activity's bounded retry policy
-    runs the entry again instead of recording an ERRORED result that is
-    never re-run. A refusal that cannot clear, content that is gone
-    (``TrajectoryContentUnavailable``), any other error, and every run
-    outside the engine (nothing retries it there) keep the ERRORED result.
+    A read that TrajectDB did not answer (it is down, busy or too slow), raised
+    while the eval-task engine builds one entry's inputs, becomes
+    ``EvalTelemetryReadError``. ``run_entry`` re-raises that error, so the
+    run-entry activity's bounded retry policy runs the entry again instead of
+    recording an ERRORED result that is never re-run. Any other error, and
+    every run outside the engine (nothing retries it there), keep the ERRORED
+    result.
     """
-    from tracer.services.clickhouse.v2.eval_loader import EvalTelemetryReadError
-    from tracer.services.clickhouse.v2.trajectory_hydration import (
-        TrajectoryHydrationUnavailable,
-    )
     from tracer.services.eval_tasks.entries import in_engine_write_mode
+    from tracer.services.trajectdb.errors import is_read_unavailable_error
+    from tracer.services.trajectdb.eval_loader import EvalTelemetryReadError
 
-    if not isinstance(error, TrajectoryHydrationUnavailable) or not error.retryable:
+    unread = isinstance(error, EvalTelemetryReadError)
+    if not unread and not is_read_unavailable_error(error):
         return None
     if not in_engine_write_mode():
         return None
-    logger.warning("eval_input_not_readable_yet", code=error.code)
+    reason = type(error).__name__
+    logger.warning("eval_input_not_readable_yet", error_type=reason)
     return EvalTelemetryReadError(
-        f"Evaluation input could not be read yet ({error.code}); the entry is retried."
+        f"Evaluation input could not be read yet ({reason}); the entry is retried."
     )
 
 
@@ -559,7 +558,7 @@ def _metadata_parent_value(span_attrs: dict, candidate: str, literal):
     """Original JSON integer for a ``metadata.<key>`` number derived at ingest.
 
     Ingest copies top-level scalars of the ``metadata`` JSON string into
-    typed ``metadata.<key>`` attributes. Numbers come back from ClickHouse
+    typed ``metadata.<key>`` attributes. Numbers can come back from the store
     as floats, so ``{"retry_count": 3}`` reads as ``3.0`` and would render
     as ``"3.0"``. When the literal is a float and the ``metadata`` parent
     holds the same top-level key as an equal integer, return that integer
@@ -714,7 +713,7 @@ SPAN_IO_DIGEST_NOTE = (
 SPAN_CONTEXT_IO_MAX_CHARS = 3_900
 
 # Session read behind a digest-carrying ``session_context``
-# (``CHSpanReader.list_by_session_bounded``). At most this many span rows are
+# (``TrajectDbSpanReader.list_by_session_bounded``). At most this many span rows are
 # read, tool spans first, then error spans, then other non-LLM spans, then LLM
 # spans, newest first in each group; the digest itself shows well under a
 # hundred of them, so 2,000 leaves the evidence untouched for any ordinary
@@ -722,11 +721,11 @@ SPAN_CONTEXT_IO_MAX_CHARS = 3_900
 # context and its digest both say "truncated: N of M spans", and the
 # session totals cover the N spans read.
 SESSION_CONTEXT_SPAN_READ_CAP = 2_000
-# Input/output cut in ClickHouse for that read. Larger than any clip the
+# Input/output cut by that read. Larger than any clip the
 # digest applies (SPAN_IO_FIELD_MAX_CHARS), so the digest decides what shows.
 SESSION_CONTEXT_IO_READ_MAX_CHARS = 2_000
 # The same bounds for the trace read behind a digest-carrying
-# ``trace_context`` (``CHSpanReader.list_by_trace_bounded``), in eval tasks
+# ``trace_context`` (``TrajectDbSpanReader.list_by_trace_bounded``), in eval tasks
 # and in Test Evaluation. When the cap bites, the context and its digest say
 # "truncated: N of M spans" and the trace totals cover the N spans read.
 TRACE_CONTEXT_SPAN_READ_CAP = SESSION_CONTEXT_SPAN_READ_CAP
@@ -783,7 +782,7 @@ def build_span_io_digest(
 ) -> dict:
     """Bounded, deterministic digest of span inputs/outputs for the eval judge.
 
-    ``spans`` are span rows (ClickHouse ``CHSpan`` or span-shaped objects)
+    ``spans`` are span rows (``TrajectDbSpan`` or span-shaped objects)
     already read for the context; no extra read happens here. See the
     module comment above SPAN_IO_DIGEST_MAX_CHARS for the size contract.
 
@@ -791,29 +790,11 @@ def build_span_io_digest(
     characters, so a value that long reports its length as a lower bound.
     ``read_note``: set when the read itself was capped ("truncated: N of M
     spans ..."); carried as ``read_note`` and shown to the judge.
-
-    A side whose full content could not be read (a compacted span whose
-    trajectory items are gone or not yet visible) is shown as the fixed
-    ``CONTENT_UNAVAILABLE_TEXT`` marker, never as its stored preview.
     """
-    from tracer.services.clickhouse.v2.trajectory_hydration import (
-        CONTENT_UNAVAILABLE_TEXT,
-        unavailable_sides,
-    )
-
     candidates = []
     for span in spans or ():
-        missing = unavailable_sides(span)
-        raw_input = (
-            CONTENT_UNAVAILABLE_TEXT
-            if "input" in missing
-            else _span_io_text(getattr(span, "input", None))
-        )
-        raw_output = (
-            CONTENT_UNAVAILABLE_TEXT
-            if "output" in missing
-            else _span_io_text(getattr(span, "output", None))
-        )
+        raw_input = _span_io_text(getattr(span, "input", None))
+        raw_output = _span_io_text(getattr(span, "output", None))
         is_error = str(getattr(span, "status", "") or "").upper() == "ERROR"
         if not (raw_input or raw_output or is_error):
             continue
@@ -1034,10 +1015,7 @@ def build_trace_context(
     ``anchor_span_id`` is set by the span handler to pin the originating
     span — null for trace-level evals. Aggregate query failures fall back
     to empty values rather than raising; the eval continues without the
-    optional context fields. A span read that trajectory content refused
-    (``TrajectoryHydrationUnavailable``, ``TrajectoryContentUnavailable``)
-    is raised instead: an empty context would describe a trace with no
-    spans, and the evaluator would judge it.
+    optional context fields.
 
     ``digest`` adds ``span_io`` (see build_span_io_digest) and reads the
     spans through the capped, lean ``list_by_trace_bounded``
@@ -1052,14 +1030,8 @@ def build_trace_context(
     ``span_io`` would tell the judge that no span recorded anything. The
     caller then omits the context (the judge is told it is missing) and the
     run cache does not keep the failure. A read that succeeds with no spans
-    still returns the payload. A trajectory refusal is raised with or
-    without ``digest``, never turned into None.
+    still returns the payload.
     """
-    from tracer.services.clickhouse.v2.trajectory_hydration import (
-        TrajectoryContentUnavailable,
-        TrajectoryHydrationUnavailable,
-    )
-
     _read_failed = False
     _read_error: str | None = None
     _read_note: str | None = None
@@ -1067,18 +1039,15 @@ def build_trace_context(
     _spans_truncated = False
 
     try:
-        # Read from CH 25.3 (was ObservationSpan.objects.filter(trace=trace,
-        # deleted=False).aggregate(...) + .order_by("start_time").values(...)).
-        # CHSpanReader.list_by_trace already filters is_deleted=0 and orders
-        # by start_time, id; we aggregate in Python so we can preserve the
-        # Count(filter=Q(status='ERROR')) shape without a new reader method.
-        # Per-trace span count is bounded (UI/agent already caps display at
-        # 200) so a single pass over the rows is cheap.
-        from tracer.services.clickhouse.query_builders.trace_usage import (
+        # list_by_trace returns the live spans by start_time and id; one pass
+        # over them gives the aggregates and the span list.
+        from tracer.services.trajectdb.query_builders.trace_usage import (
             repeated_usage_summary_ids,
         )
-        from tracer.services.clickhouse.v2 import get_reader
-        from tracer.services.clickhouse.v2.span_reader import merge_span_attributes
+        from tracer.services.trajectdb.span_reader import (
+            get_reader,
+            merge_span_attributes,
+        )
 
         trace_id = getattr(trace, "id", None)
         project_id = getattr(trace, "project_id", None)
@@ -1168,9 +1137,7 @@ def build_trace_context(
             if _span_evidence_failed:
                 _span_evidence_available = False
 
-    except (TrajectoryHydrationUnavailable, TrajectoryContentUnavailable):
-        raise
-    except Exception as e:  # noqa: BLE001 - CH read; digest path returns None
+    except Exception as e:  # noqa: BLE001 - failed read; digest path returns None
         _agg, _spans, _ch_spans = {}, [], []
         _read_failed = True
         _read_error = type(e).__name__
@@ -1268,7 +1235,7 @@ def _created_sort_key(value) -> tuple[bool, datetime]:
 class _SpanDerivedTrace:
     """A session trace with no Postgres ``Trace`` row, described by its spans.
 
-    Traces ingested through the collector exist only in ClickHouse. The
+    Traces ingested through the collector exist only in TrajectDB. The
     session context still lists them: the name of the root span (else the
     earliest span), the earliest span start as the creation time.
     """
@@ -1301,7 +1268,7 @@ def _session_trace_page(trace_qs, session_trace_ids, ch_spans):
     """The session's live traces, oldest first, capped for the prompt.
 
     Returns ``(page, trace_count)``. A trace with a live Postgres row keeps
-    that row; one without (collector ingestion writes ClickHouse only) is
+    that row; one without (collector ingestion writes TrajectDB only) is
     described by its spans. ``session_trace_ids`` already holds only traces
     with live spans.
     """
@@ -1382,10 +1349,7 @@ def build_session_context(
     Same shape the playground produces (model_hub/views/separate_evals.py),
     so the agent gets a consistent payload regardless of which surface
     triggered the eval. Returns None on lookup/aggregation failure rather
-    than raising — the eval continues without the optional context. A span
-    read that trajectory content refused (``TrajectoryHydrationUnavailable``,
-    ``TrajectoryContentUnavailable``) is raised instead: an evaluator that
-    asked for the session context never runs without it.
+    than raising — the eval continues without the optional context.
 
     ``capped`` (default: same as ``digest``) reads the session's spans
     through the capped, lean ``list_by_session_bounded``
@@ -1401,19 +1365,15 @@ def build_session_context(
         capped = digest
     if session is None:
         return None
-    from tracer.services.clickhouse.v2.trajectory_hydration import (
-        TrajectoryContentUnavailable,
-        TrajectoryHydrationUnavailable,
-    )
 
     try:
         from tracer.models.trace import Trace
-        from tracer.services.clickhouse.query_builders.trace_usage import (
+        from tracer.services.trajectdb.query_builders.trace_usage import (
             repeated_usage_summary_ids,
         )
-        from tracer.services.clickhouse.v2 import get_reader
+        from tracer.services.trajectdb.span_reader import get_reader
 
-        # Derive the session's trace set from CH spans, NOT the ``Trace.session``
+        # Derive the session's trace set from its spans, NOT the ``Trace.session``
         # reverse FK (Slice D, DESIGN §5 / PG_ORM_READ_MIGRATION): post-flip that
         # FK is ``None`` for EVERY trace (only spans carry ``trace_session_id``),
         # so ``Trace.objects.filter(session=session)`` returns EMPTY for ALL
@@ -1450,27 +1410,11 @@ def build_session_context(
             deleted=False,
         )
 
-        # Read from CH 25.3 (was three separate ObservationSpan.objects
-        # queries: session-wide aggregate, per-trace aggregate, per-trace
-        # span listing). list_by_session covers the same row set as the
-        # original ObservationSpan.objects.filter(trace__in=trace_qs,
-        # deleted=False) — soft-deleted traces cascade to spans (see
-        # _soft_delete_trace_tree in tracer/views/trace.py) and
-        # CHSpanReader filters is_deleted=0. The session aggregate is
-        # computed over the FULL row set (matching the original ORM
-        # aggregate which was not capped); the per-trace breakdown and
-        # the inline span list are only populated for traces in the
-        # 100-trace page so trace_summaries below still iterates the
-        # capped set. (``session_id`` resolved once at the top of the try.)
-        # ``list_by_session`` matches the RAW input ``session_id`` (it resolves
-        # each span new→old and compares to this id), whereas ``session_trace_ids``
-        # above resolves the INPUT id too. They agree because every caller of this
-        # path hands a SURVIVOR (old) or NET-NEW id, never a straddler's raw NEW id
-        # (the session list/detail surfaces resolved/old ids — trace_session.py — and
-        # the eval session vehicle is built with the survivor/net-new id); for those
-        # the input resolves to itself, so both reads see the same session. (A
-        # straddler's NEW id would split here — empty span-agg vs full trace set —
-        # but no entry point produces one.)
+        # The live spans of the session and of those merged into it, the same
+        # ids ``session_trace_ids`` resolves above. The session aggregate is
+        # computed over every span read; the per-trace breakdown and the
+        # inline span list are only populated for traces in the 100-trace page
+        # so trace_summaries below still iterates the capped set.
         _read_note = None
         if session_id is None or project_id is None:
             _ch_spans = []
@@ -1499,13 +1443,13 @@ def build_session_context(
 
         # Cap at 100 traces for the in-prompt summary; the agent uses
         # explore_trace for deeper drill-down. A trace with no Postgres row
-        # (collector ingestion writes ClickHouse only) is listed from its
+        # (collector ingestion writes TrajectDB only) is listed from its
         # spans instead of being dropped (TH-11001).
         traces_page, _trace_count = _session_trace_page(
             trace_qs, _session_trace_ids, _ch_spans
         )
         # Stringified, as a set, so the per-trace bucket lookups below stay
-        # O(1) and match the str trace_id CH returns on each span row.
+        # O(1) and match the str trace_id of each span row.
         _page_trace_id_strs = {str(t.id) for t in traces_page}
 
         # Scope the proof to each trace, including descendant LLMs under
@@ -1629,7 +1573,7 @@ def build_session_context(
             t_id = getattr(t, "id", None)
             if t_id is None:
                 continue
-            # CH returns trace_id as a string, but Trace.id is a UUID — look
+            # A span's trace_id is a string, but Trace.id is a UUID — look
             # up per_trace / spans_by_trace by the stringified id so the join
             # works regardless of source type.
             t_id_key = str(t_id)
@@ -1720,8 +1664,6 @@ def build_session_context(
                 read_note=_read_note,
             )
         return payload
-    except (TrajectoryHydrationUnavailable, TrajectoryContentUnavailable):
-        raise
     except Exception as e:  # noqa: BLE001 - best-effort context; class logged only
         logger.warning(
             "build_session_context_failed",
@@ -1788,7 +1730,7 @@ def _session_fk(obj):
     """``obj.session`` (a Postgres FK), or None when unset or unloadable."""
     try:
         return getattr(obj, "session", None)
-    except Exception as e:  # noqa: BLE001 - lazy FK load; CH lookup follows
+    except Exception as e:  # noqa: BLE001 - lazy FK load; TrajectDB lookup follows
         logger.warning("eval_session_fk_load_failed", error_type=type(e).__name__)
         return None
 
@@ -1798,9 +1740,9 @@ def eval_session_for_trace(trace_id, project_id, *, fk_session=None):
 
     Prefers a loaded Postgres ``Trace.session``. Post-flip that FK is None for
     every trace, and collector-ingested traces have no Postgres row at all, so
-    otherwise the session id is read from the trace's root span in ClickHouse
+    otherwise the session id is read from the trace's root span in TrajectDB
     (remap-resolved) within the trace's project, and an unsaved
-    ``TraceSession`` vehicle is built from the curated CH session fields,
+    ``TraceSession`` vehicle is built from the curated session fields,
     the same shape the session-level handler uses. Returns None when the
     trace has no session or the read fails.
     """
@@ -1809,8 +1751,8 @@ def eval_session_for_trace(trace_id, project_id, *, fk_session=None):
     if not trace_id or not project_id:
         return None
     try:
-        from tracer.services.clickhouse.v2 import get_reader
-        from tracer.services.clickhouse.v2.trace_session_dict_reader import (
+        from tracer.services.trajectdb.span_reader import get_reader
+        from tracer.services.trajectdb.trace_session_dict_reader import (
             resolve_session_fields,
         )
 
@@ -1835,12 +1777,12 @@ def eval_session_for_trace(trace_id, project_id, *, fk_session=None):
             ),
             bookmarked=bool(fields.get("bookmarked")),
         )
-        # Unsaved vehicle: created_at stays None unless CH has first_seen.
+        # Unsaved vehicle: created_at stays None without a stored first_seen.
         first_seen = fields.get("first_seen")
         if isinstance(first_seen, datetime):
             session.created_at = first_seen
         return session
-    except Exception as e:  # noqa: BLE001 - CH reads; no session context
+    except Exception as e:  # noqa: BLE001 - failed reads; no session context
         logger.warning(
             "eval_session_for_trace_failed",
             trace_id=str(trace_id),
@@ -2004,7 +1946,7 @@ def span_eval_contexts(observation_span, eval_template, binding_config) -> dict:
     if _di["span_context"]:
         contexts["span_context"] = build_span_context(observation_span, include_io=True)
     if _di["trace_context"]:
-        # The originating span's trace, read from ClickHouse in the span's
+        # The originating span's trace, read from TrajectDB in the span's
         # project: span list plus the clipped span input/output digest, with
         # the span pinned as ``span_id``.
         # Own cache kind: this build has no trace row (name and created_at
@@ -2024,7 +1966,7 @@ def span_eval_contexts(observation_span, eval_template, binding_config) -> dict:
             trace_ctx["span_id"] = str(observation_span.id)
             contexts["trace_context"] = trace_ctx
     if _di["session_context"]:
-        # Sessions are resolved from ClickHouse when the Postgres
+        # Sessions are resolved from TrajectDB when the Postgres
         # ``Trace.session`` FK is absent (always, post-flip; collector traces
         # have no Postgres row). A trace with no session skips the kwarg so
         # the agent sees no session_context rather than partial data.
@@ -2096,7 +2038,7 @@ def trace_eval_contexts(trace, anchor_span, eval_template, binding_config) -> di
         if _trace_ctx is not None:
             contexts["trace_context"] = _trace_ctx
     if _di["session_context"]:
-        # ClickHouse-resolved when the Postgres ``Trace.session`` FK is absent
+        # TrajectDB-resolved when the Postgres ``Trace.session`` FK is absent
         # (always, post-flip); see eval_session_for_trace.
         _session = _cached_context(
             "trace_session",
@@ -2959,12 +2901,9 @@ def _execute_composite_on_span(
     from model_hub.utils.composite_execution import execute_composite_children_sync
 
     try:
-        # CH 25.3 read when EVAL_SPAN_READ_SOURCE=clickhouse. Hybrid loader
-        # constructs a partial Django ObservationSpan from the CH row; the
-        # `select_related` FK preload is honored on the PG fallback path,
-        # and project/organization/workspace lazy-load from PG on attribute
-        # access in the CH path.
-        from tracer.services.clickhouse.v2.eval_loader import (
+        # The span comes from TrajectDB as an unsaved ObservationSpan; its
+        # project, organization and workspace load from Postgres on access.
+        from tracer.services.trajectdb.eval_loader import (
             EvalTelemetryReadError,
             get_observation_span,
         )
@@ -3327,7 +3266,7 @@ def _execute_composite_on_session(
             "target_type": EvalTargetType.SESSION.value,
             "trace": None,
             "observation_span": None,
-            # Unsaved CH vehicle → write the FK by id column (db_constraint=False);
+            # Unsaved vehicle → write the FK by id column (db_constraint=False);
             # see ``_execute_evaluation_for_session`` for the full rationale.
             "trace_session_id": str(trace_session.id),
             "output_metadata": response["metadata"],
@@ -3343,7 +3282,7 @@ def _execute_composite_on_session(
             "target_type": EvalTargetType.SESSION.value,
             "trace": None,
             "observation_span": None,
-            # Unsaved CH vehicle → id-column FK write (see success branch).
+            # Unsaved vehicle → id-column FK write (see success branch).
             "trace_session_id": str(trace_session.id),
             "output_metadata": {
                 "error": reason,
@@ -3385,7 +3324,7 @@ def _execute_evaluation(
 
     raw_mapping = run_params.copy()
     try:
-        from tracer.services.clickhouse.v2.eval_loader import (
+        from tracer.services.trajectdb.eval_loader import (
             EvalTelemetryReadError,
             get_observation_span,
         )
@@ -3564,11 +3503,10 @@ def _execute_evaluation(
         # --- Build context for data_injection support ---
         # See span_eval_contexts; AGENT_EVAL_CONTEXT_DIGEST_TASKS decides
         # between the original contexts and the digest-carrying ones.
-        # Inside the try: a context that cannot be read (span content that
-        # trajectory hydration refused) ends this run through the handler
-        # below, which also closes the API call log row. The run is retried
-        # when the eval-task engine runs it and the refusal can clear
-        # (``_deferred_input_error``); otherwise it records an error.
+        # Inside the try: a context that cannot be read ends this run through
+        # the handler below, which also closes the API call log row. The run is
+        # retried when the eval-task engine runs it and TrajectDB did not
+        # answer (``_deferred_input_error``); otherwise it records an error.
         _eval_inputs = dict(gt_params)
         _eval_inputs.update(
             span_eval_contexts(observation_span, eval_model, custom_eval_config.config)
@@ -3723,7 +3661,7 @@ def _execute_evaluation(
 
             if in_engine_write_mode():
                 # Engine: land the result on the materialized entry. A PG get with
-                # ``select_related('observation_span')`` would inner-join a CH-only
+                # ``select_related('observation_span')`` would inner-join a TrajectDB-only
                 # span (no PG row) and find nothing, so route through the entry.
                 eval_log = _persist_eval_logger(logger_kwargs)
             else:
@@ -3940,7 +3878,7 @@ def evaluate_observation_span(
             )
         else:
             custom_eval_config = CustomEvalConfig.objects.get(id=custom_eval_config_id)
-        from tracer.services.clickhouse.v2.eval_loader import get_observation_span
+        from tracer.services.trajectdb.eval_loader import get_observation_span
 
         observation_span = get_observation_span(
             observation_span_id,
@@ -4169,7 +4107,7 @@ def evaluate_observation_span_observe(
             )
         else:
             custom_eval_config = CustomEvalConfig.objects.get(id=custom_eval_config_id)
-        from tracer.services.clickhouse.v2.eval_loader import get_observation_span
+        from tracer.services.trajectdb.eval_loader import get_observation_span
 
         observation_span = get_observation_span(
             observation_span_id,
@@ -4278,8 +4216,11 @@ def evaluate_observation_span_observe(
 def _save_eval_status(observation_span, eval_status) -> None:
     """Save the span's ``eval_status`` and send the change to TrajectDB after
     commit. Only the status is written, so a span deleted or edited while its
-    evals ran keeps that change. A span with no Postgres row (eval_loader) is
-    not saved there, so it did not change and is not sent."""
+    evals ran keeps that change. A span with no Postgres row did not change and
+    is not sent.
+
+    An update by key: ``observation_span`` comes from ``eval_loader``, whose
+    ``save()`` does nothing, and the scheduler reads the status in Postgres."""
     from tracer.services.trajectdb.writers.spans import (
         changed_spans,
         store_spans_on_commit,
@@ -4288,7 +4229,9 @@ def _save_eval_status(observation_span, eval_status) -> None:
 
     before = stored_spans([observation_span.id])
     observation_span.eval_status = eval_status
-    observation_span.save(update_fields=["eval_status", "updated_at"])
+    ObservationSpan._base_manager.using("default").filter(
+        pk=observation_span.id, project_id=observation_span.project_id
+    ).update(eval_status=eval_status, updated_at=timezone.now())
     store_spans_on_commit(changed_spans(stored_spans([observation_span.id]), before))
 
 
@@ -4309,11 +4252,9 @@ def _save_eval_status(observation_span, eval_status) -> None:
 def eval_observation_span_runner(observation_span_id, eval_tags):
     observation_span = None
     try:
-        # Goes via CH 25.3 when EVAL_SPAN_READ_SOURCE=clickhouse (CH 25.3
-        # span point-read replaces the heavy JSONB select on tracer_observation_span);
-        # falls back to PG ORM otherwise. Raises ObservationSpan.DoesNotExist
-        # in both modes — downstream `except` blocks unchanged.
-        from tracer.services.clickhouse.v2.eval_loader import get_observation_span
+        # Read from TrajectDB: a span that is not stored there raises
+        # ObservationSpan.DoesNotExist.
+        from tracer.services.trajectdb.eval_loader import get_observation_span
 
         span_project_id = _runner_span_project_id(observation_span_id)
         if span_project_id is None:
@@ -4679,43 +4620,21 @@ def score_categorical(evals: list, value):
 # and skips the EvalLogger write.
 
 
+def _span_start_order(span) -> tuple:
+    """Sort key: by start then id, spans without a start last."""
+    start = span.start_time
+    return (start is None, start or datetime.min.replace(tzinfo=UTC), str(span.id))
+
+
 def _find_anchor_span(trace: Trace):
     # Root spans (parent_span_id empty) sort first; ties break on start_time
     # then id for determinism. Empty traces → None, matching the contract.
-    from tracer.services.clickhouse.v2.eval_loader import (
-        _read_source,
-        filter_observation_spans_by_trace,
-    )
+    from tracer.services.trajectdb.eval_loader import filter_observation_spans_by_trace
 
-    if _read_source() == "clickhouse":
-        spans = filter_observation_spans_by_trace(
-            str(trace.id), project_id=trace.project_id
-        )
-        if not spans:
-            return None
-        spans.sort(
-            key=lambda s: (
-                0 if not s.parent_span_id else 1,
-                s.start_time is None,
-                s.start_time,
-                str(s.id),
-            )
-        )
-        return spans[0]
-
-    from django.db.models import Case, IntegerField, When
-
-    return (
-        trace.observation_spans.filter(project_id=trace.project_id)
-        .annotate(
-            _root_rank=Case(
-                When(parent_span_id__isnull=True, then=0),
-                default=1,
-                output_field=IntegerField(),
-            )
-        )
-        .order_by("_root_rank", "start_time", "id")
-        .first()
+    return min(
+        filter_observation_spans_by_trace(str(trace.id), project_id=trace.project_id),
+        key=lambda span: (bool(span.parent_span_id), *_span_start_order(span)),
+        default=None,
     )
 
 
@@ -5087,36 +5006,24 @@ def _ordered_trace_spans(trace: Trace) -> list:
     if memo is not None and memo_key in memo:
         return memo[memo_key]
 
-    from tracer.services.clickhouse.v2.eval_loader import (
-        _read_source,
-        filter_observation_spans_by_trace,
-    )
+    from tracer.services.trajectdb.eval_loader import filter_observation_spans_by_trace
 
-    if _read_source() == "clickhouse":
-        # A read path that gates the attributes it serves reads every span
-        # with its attributes_extra, so the gate reads every link a span holds
-        # there (its eval attributes, a raw provider log held as an object)
-        # before any of its attributes is served. Otherwise spans stay lean
-        # but for the heavy ids a lean-first wrapper set.
-        load_options: dict = (
-            {"include_heavy": True}
-            if _span_attributes_gate.get() is not None
-            else {"heavy_span_ids": _heavy_span_ids.get()}
-        )
-        spans = sorted(
-            filter_observation_spans_by_trace(
-                str(trace.id), project_id=trace.project_id, **load_options
-            ),
-            key=lambda s: (s.start_time is None, s.start_time, str(s.id)),
-        )
-    else:
-        # Pinned to the trace's project: spans of another project can name the
-        # same trace id.
-        spans = list(
-            trace.observation_spans.filter(project_id=trace.project_id).order_by(
-                "start_time", "id"
-            )
-        )
+    # A read path that gates the attributes it serves reads every span with
+    # its attributes_extra, so the gate reads every link a span holds there
+    # (its eval attributes, a raw provider log held as an object) before any
+    # of its attributes is served. Otherwise spans stay lean but for the heavy
+    # ids a lean-first wrapper set.
+    load_options: dict = (
+        {"include_heavy": True}
+        if _span_attributes_gate.get() is not None
+        else {"heavy_span_ids": _heavy_span_ids.get()}
+    )
+    spans = sorted(
+        filter_observation_spans_by_trace(
+            str(trace.id), project_id=trace.project_id, **load_options
+        ),
+        key=_span_start_order,
+    )
     limits = _session_mapping_limits.get()
     span_budget = _session_mapping_span_budget.get()
     if limits is not None and span_budget is not None:
@@ -5181,7 +5088,7 @@ def _utc_datetime(value) -> datetime | None:
 
 
 def _witness_span(trace: Trace, witness: dict):
-    """Resolve one namespaced witness by its full physical CH identity."""
+    """Resolve one namespaced witness by its full physical identity."""
 
     if str(witness.get("project_id") or "") != str(trace.project_id) or str(
         witness.get("trace_id") or ""
@@ -5284,7 +5191,7 @@ def _resolve_trace_path(trace: Trace, path: str):
 # Default None = no active scope → always recompute (behaviour outside the
 # wrapper is unchanged).
 # Reusable per-request caps for eval playground / session mapping reads so
-# wide sessions cannot trigger unbounded ClickHouse/PG trace and span fan-out.
+# wide sessions cannot trigger unbounded trace and span fan-out.
 SESSION_MAPPING_MAX_TRACES: int = 200
 SESSION_MAPPING_MAX_SPANS: int = 2000
 
@@ -5334,22 +5241,19 @@ def session_mapping_limits(
 
 
 def _session_traces_ch(trace_session) -> list:
-    """Return the session's CH traces ordered by earliest root-span start_time.
+    """Return the session's stored traces ordered by earliest root-span start_time.
 
     Derives trace ids via ``session_trace_ids``, then loads and sorts the
-    hydrated Trace objects by ``(root_start is None, root_start, str(id))``,
-    matching the ordering ``list_traces_of_session`` and ``_resolve_session_path``
-    produce in CH mode. Factored out so ``_heavy_span_ids_for_session_mapping``
+    Trace objects by ``(root_start is None, root_start, str(id))``, the order
+    of ``list_traces_of_session``; a trace with no root span yet goes by its
+    ``created_at``. Factored out so ``_heavy_span_ids_for_session_mapping``
     and ``_resolve_session_path`` share identical ordering without drift.
-
-    Only valid in CH mode — callers are responsible for the ``_read_source()``
-    guard.
     """
-    from tracer.services.clickhouse.v2 import get_reader
-    from tracer.services.clickhouse.v2.eval_loader import (
+    from tracer.services.trajectdb.eval_loader import (
         EvalTelemetryReadError,
         get_trace,
     )
+    from tracer.services.trajectdb.span_reader import get_reader
 
     _project_id = getattr(trace_session, "project_id", None)
     _session_id = getattr(trace_session, "id", None)
@@ -5368,7 +5272,7 @@ def _session_traces_ch(trace_session) -> list:
         raise
     except Exception as e:
         raise EvalTelemetryReadError(
-            "Evaluation session traces could not be loaded from ClickHouse."
+            "Evaluation session traces could not be loaded."
         ) from e
 
     limits = _session_mapping_limits.get()
@@ -5397,7 +5301,7 @@ def _session_traces_ch(trace_session) -> list:
         raise
     except Exception as e:
         raise EvalTelemetryReadError(
-            "Evaluation session trace ordering could not be loaded from ClickHouse."
+            "Evaluation session trace ordering could not be loaded."
         ) from e
 
     def _trace_order(t):
@@ -5433,16 +5337,8 @@ def _resolve_session_path(trace_session: TraceSession, path: str):
         walked = _walk_dotted_path(value, rest)
         return walked if walked is not None else _MISSING
 
-    # Transcripts read the session's ordered traces; outside ClickHouse mode
-    # they reuse the ``traces`` branch below to get the same ordering.
-    transcript_requested = None
     if head in (SESSION_TRANSCRIPT_FIELD, SESSION_FULL_TRANSCRIPT_FIELD) and not rest:
-        from tracer.services.clickhouse.v2.eval_loader import _read_source
-
-        if _read_source() == "clickhouse":
-            return _render_session(head, _session_traces_ch(trace_session))
-        transcript_requested = head
-        head, rest = "traces", ""
+        return _render_session(head, _session_traces_ch(trace_session))
 
     if head == "traces":
         # Match the trace-listing UI's ordering (``list_traces_of_session``
@@ -5452,73 +5348,9 @@ def _resolve_session_path(trace_session: TraceSession, path: str):
         # SDK stamps every trace in a run with the same instant) tie-break
         # by id alphabetically -- picking a "trace 0" the user never sees
         # at the top of the trace list.
-        from tracer.services.clickhouse.v2.eval_loader import _read_source
-
-        if _read_source() == "clickhouse":
-            # Delegate to the shared CH helper so the ordering here and in
-            # ``_heavy_span_ids_for_session_mapping`` cannot drift.
-            traces = _session_traces_ch(trace_session)
-        else:
-            from django.db.models import OuterRef, Subquery
-            from django.db.models.functions import Coalesce
-
-            from tracer.services.clickhouse.v2 import get_reader
-
-            # Derive the session's trace ids from CH spans, NOT the
-            # ``trace_session.traces`` reverse FK (Slice D, DESIGN §5 /
-            # PG_ORM_READ_MIGRATION): post-flip the ``Trace.session`` FK is ``None``
-            # for EVERY trace, so the reverse accessor returns EMPTY for ALL sessions
-            # (and ``trace_session`` here is the UNSAVED vehicle
-            # ``evaluate_trace_session_observe`` builds — it has no DB rows pointing at
-            # it at all). ``session_trace_ids`` is remap-aware on the input id AND each
-            # span's id, so a straddler yields its old∪new traces as one set and a
-            # net-new session yields its real set. The vehicle carries ``.id`` and
-            # its owning ``.project_id``. Trace stays PG → ``id__in``.
-            _project_id = getattr(trace_session, "project_id", None)
-            _session_id = getattr(trace_session, "id", None)
-            if _project_id is None or _session_id is None:
-                _trace_ids: list[str] = []
-            else:
-                with get_reader() as reader:
-                    _trace_ids = reader.session_trace_ids(
-                        str(_project_id), str(_session_id)
-                    )
-
-            limits = _session_mapping_limits.get()
-            if limits is not None and len(_trace_ids) > limits[0]:
-                raise SessionMappingLimitExceeded(
-                    "traces",
-                    limit=limits[0],
-                    observed=len(_trace_ids),
-                )
-
-            root_start = (
-                # Earliest-root-span ordering stays a PG correlated Subquery; the
-                # trace SET is CH-derived above, the ORDERING remains PG.
-                ObservationSpan.objects.filter(
-                    project_id=OuterRef("project_id"),
-                    trace_id=OuterRef("id"),
-                    parent_span_id__isnull=True,
-                )
-                .order_by("start_time")
-                .values("start_time")[:1]
-            )
-            # Pinned to the session's project: a trace id is chosen by the
-            # client and can belong to another project's trace row.
-            traces = (
-                list(
-                    Trace.objects.filter(
-                        project_id=_project_id, id__in=_trace_ids, deleted=False
-                    )
-                    .annotate(_root_start=Coalesce(Subquery(root_start), "created_at"))
-                    .order_by("_root_start", "id")
-                )
-                if _project_id is not None
-                else []
-            )
-        if transcript_requested:
-            return _render_session(transcript_requested, traces)
-        return _resolve_collection_path(traces, rest, _resolve_trace_path)
+        return _resolve_collection_path(
+            _session_traces_ch(trace_session), rest, _resolve_trace_path
+        )
 
     return _MISSING
 
@@ -5657,7 +5489,7 @@ def _heavy_span_ids_for_trace_mapping(mapping: dict | None, trace) -> frozenset[
 
     Scans the mapping values for ``spans.<sel>.<tail>`` paths where
     ``_is_heavy_span_tail(tail)`` and collects their selectors. If none
-    reference a heavy tail, returns empty *without touching CH* — a mapping that
+    reference a heavy tail, returns empty *without any read* — a mapping that
     only reads ``input``/``output``/scalar fields pays no span load here. When at
     least one does, loads the trace's sorted lean spans once (same sort key as
     ``_resolve_trace_path``) and resolves each selector to a span id.
@@ -5680,14 +5512,12 @@ def _heavy_span_ids_for_trace_mapping(mapping: dict | None, trace) -> frozenset[
     if not selectors:
         return frozenset()
 
-    from tracer.services.clickhouse.v2.eval_loader import (
-        filter_observation_spans_by_trace,
-    )
+    from tracer.services.trajectdb.eval_loader import filter_observation_spans_by_trace
 
     # Load the sorted lean spans once (same sort key as _resolve_trace_path).
     spans = sorted(
         filter_observation_spans_by_trace(str(trace.id), project_id=trace.project_id),
-        key=lambda s: (s.start_time is None, s.start_time, str(s.id)),
+        key=_span_start_order,
     )
     n = len(spans)
 
@@ -5708,7 +5538,7 @@ def resolve_trace_mapping_lean_first(
     *,
     filter_witnesses: list[dict] | tuple[dict, ...] | None = None,
 ) -> dict:
-    """Lean-first wrapper around ``_process_trace_mapping`` for the CH eval path.
+    """Lean-first wrapper around ``_process_trace_mapping``.
 
     Computes the span ids whose heavy columns (attributes_extra / span_events /
     resource_attrs) the mapping references *up front*, sets the contextvar so
@@ -5726,16 +5556,8 @@ def resolve_trace_mapping_lean_first(
     ``spans.first.llm.messages.transcript``) as empty and never retry. It is also
     strictly cheaper on the heavy path (one lean + one heavy load, versus the
     old lean + lean + heavy).
-
-    Falls through to plain ``_process_trace_mapping`` when not in CH mode
-    (PG path already has full columns).
     """
-    from tracer.services.clickhouse.v2.eval_loader import _read_source
-
     _require_mapping_paths(mapping, f"trace {trace.id}")
-
-    if _read_source() != "clickhouse":
-        return _process_trace_mapping(mapping, trace, template_id)
 
     normalized_witnesses: list[dict] = []
     for raw_witness in filter_witnesses or ():
@@ -5775,7 +5597,7 @@ def _heavy_span_ids_for_session_mapping(
     Mirrors ``_heavy_span_ids_for_trace_mapping`` but one level up: iterates
     mapping values, parses ``traces.<sel_t>.spans.<sel_s>.<tail>`` paths where
     ``_is_heavy_span_tail(tail)`` is true, resolves ``<sel_t>`` against the
-    session's CH-ordered trace list (via ``_session_traces_ch`` — same ordering
+    session's ordered trace list (via ``_session_traces_ch`` — same ordering
     as ``_resolve_session_path``), loads each selected trace's lean spans with
     the same sort key ``_resolve_trace_path`` uses, then resolves ``<sel_s>``
     via ``_selector_index`` to add that span's id. Returns the flat union across
@@ -5789,7 +5611,7 @@ def _heavy_span_ids_for_session_mapping(
     if not mapping:
         return frozenset()
 
-    # Parse the heavy-referencing paths first; only touch CH if at least one
+    # Parse the heavy-referencing paths first; only read if at least one
     # ``traces.<sel_t>.spans.<sel_s>.<tail>`` value names a heavy span tail.
     pairs: list[tuple[str, str]] = []
     for attribute in mapping.values():
@@ -5812,9 +5634,7 @@ def _heavy_span_ids_for_session_mapping(
     if not pairs:
         return frozenset()
 
-    from tracer.services.clickhouse.v2.eval_loader import (
-        filter_observation_spans_by_trace,
-    )
+    from tracer.services.trajectdb.eval_loader import filter_observation_spans_by_trace
 
     traces = _session_traces_ch(trace_session)
     n_traces = len(traces)
@@ -5835,7 +5655,7 @@ def _heavy_span_ids_for_session_mapping(
                 filter_observation_spans_by_trace(
                     str(trace.id), project_id=trace.project_id
                 ),
-                key=lambda s: (s.start_time is None, s.start_time, str(s.id)),
+                key=_span_start_order,
             )
         spans = _spans_cache[trace_idx]
         span_idx = _selector_index(sel_s, len(spans))
@@ -5849,7 +5669,7 @@ def _heavy_span_ids_for_session_mapping(
 def resolve_session_mapping_lean_first(
     mapping: dict | None, trace_session, template_id
 ) -> dict:
-    """Lean-first wrapper around ``_process_session_mapping`` for the CH eval path.
+    """Lean-first wrapper around ``_process_session_mapping``.
 
     Session twin of ``resolve_trace_mapping_lean_first``: computes the inner-span
     ids the mapping's ``traces.<sel_t>.spans.<sel_s>.<tail>`` paths reference *up
@@ -5864,16 +5684,8 @@ def resolve_session_mapping_lean_first(
     heavy-id computation and every ``traces.*`` lookup in ``_resolve_session_path``
     — the session heavy branch previously re-ran ``session_trace_ids`` +
     ``per_trace_root_span_start_times`` + a ``get_trace`` per trace several times.
-
-    Falls through to plain ``_process_session_mapping`` when not in CH mode
-    (PG path already has full columns).
     """
-    from tracer.services.clickhouse.v2.eval_loader import _read_source
-
     _require_mapping_paths(mapping, f"session {trace_session.id}")
-
-    if _read_source() != "clickhouse":
-        return _process_session_mapping(mapping, trace_session, template_id)
 
     memo_token = _session_traces_memo.set({})
     try:
@@ -6112,11 +5924,10 @@ def _execute_evaluation_for_trace(
         # --- Build context for data_injection support (trace-scoped) ---
         # Mirrors the span-level _execute_evaluation block; see
         # trace_eval_contexts.
-        # Inside the try: a context that cannot be read (span content that
-        # trajectory hydration refused) ends this run through the handler
-        # below, which also closes the API call log row. The run is retried
-        # when the eval-task engine runs it and the refusal can clear
-        # (``_deferred_input_error``); otherwise it records an error.
+        # Inside the try: a context that cannot be read ends this run through
+        # the handler below, which also closes the API call log row. The run is
+        # retried when the eval-task engine runs it and TrajectDB did not
+        # answer (``_deferred_input_error``); otherwise it records an error.
         _eval_inputs = dict(gt_params)
         _eval_inputs.update(
             trace_eval_contexts(
@@ -6411,11 +6222,10 @@ def _execute_evaluation_for_session(
         # --- Build context for data_injection support (session-scoped) ---
         # Mirrors the span-level _execute_evaluation block; see
         # session_eval_contexts.
-        # Inside the try: a context that cannot be read (span content that
-        # trajectory hydration refused) ends this run through the handler
-        # below, which also closes the API call log row. The run is retried
-        # when the eval-task engine runs it and the refusal can clear
-        # (``_deferred_input_error``); otherwise it records an error.
+        # Inside the try: a context that cannot be read ends this run through
+        # the handler below, which also closes the API call log row. The run is
+        # retried when the eval-task engine runs it and TrajectDB did not
+        # answer (``_deferred_input_error``); otherwise it records an error.
         _eval_inputs = dict(gt_params)
         _eval_inputs.update(
             session_eval_contexts(
@@ -6503,9 +6313,9 @@ def _execute_evaluation_for_session(
             "trace": None,
             "observation_span": None,
             # Write the session FK by its id column (db_constraint=False) — the
-            # ``trace_session`` here is an UNSAVED CH-sourced vehicle with no PG
+            # ``trace_session`` here is an UNSAVED vehicle with no PG
             # row, so the relation can't be assigned, but the soft id is exactly
-            # what the column needs (same pattern as the already-CH-only
+            # what the column needs (same pattern as the TrajectDB-only
             # trace/observation_span FKs on this row).
             "trace_session_id": str(trace_session.id),
             "output_metadata": _output_metadata,
@@ -6530,7 +6340,7 @@ def _execute_evaluation_for_session(
             "target_type": EvalTargetType.SESSION.value,
             "trace": None,
             "observation_span": None,
-            # See success branch: id-column FK write for the unsaved CH vehicle.
+            # See success branch: id-column FK write for the unsaved vehicle.
             "trace_session_id": str(trace_session.id),
             "output_metadata": {
                 "error": error_message,
@@ -6606,7 +6416,7 @@ def _create_error_eval_logger_for_session(
             "target_type": EvalTargetType.SESSION.value,
             "trace": None,
             "observation_span": None,
-            # ``trace_session`` is the unsaved CH-sourced vehicle (no PG row) —
+            # ``trace_session`` is the unsaved vehicle (no PG row) —
             # write the FK by its id column (db_constraint=False), never the
             # relation. See ``_execute_evaluation_for_session``.
             "trace_session_id": str(trace_session.id),
@@ -6643,13 +6453,14 @@ def evaluate_trace_observe(
     look up the trace + eval config, idempotency-check on
     ``(trace_id, target_type='trace', eval_config, eval_task)``, soft-delete
     any prior attempts for the same triple, resolve mapping variables off
-    the trace via ``_process_trace_mapping``, run the engine, write a
+    the trace via ``resolve_trace_mapping_lean_first``, run the engine, write a
     target_type='trace' EvalLogger row anchored to the trace's root span.
     """
     if _redirect_retired_eval_task_activity(eval_task_id):
         return
     if not trace_id or not custom_eval_config_id:
         raise ValueError("trace_id and custom_eval_config_id are required parameters")
+    from tracer.services.trajectdb.eval_loader import EvalTelemetryReadError
 
     try:
         custom_eval_config = CustomEvalConfig.objects.get(id=custom_eval_config_id)
@@ -6708,7 +6519,7 @@ def evaluate_trace_observe(
         return False
 
     try:
-        run_params = _process_trace_mapping(
+        run_params = resolve_trace_mapping_lean_first(
             custom_eval_config.mapping,
             trace,
             _mapping_template_for(custom_eval_config),
@@ -6754,6 +6565,9 @@ def evaluate_trace_observe(
             trace, anchor_span, custom_eval_config, eval_task_id, reason, error=e
         )
         return False
+    except EvalTelemetryReadError:
+        # Nothing is written yet: the activity runs again.
+        raise
     except Exception as e:
         _log_failure_class("evaluate_trace_observe_failed", e)
         return False
@@ -6796,15 +6610,16 @@ def evaluate_trace_session_observe(
             f"CustomEvalConfig with id {custom_eval_config_id} does not exist."
         ) from None
 
-    # Resolve the eval TARGET's identity from CH (DESIGN §5 / Slice C), NOT the
+    # Resolve the eval TARGET's identity from TrajectDB, NOT the
     # PG ``TraceSession`` table: a net-new session (first seen post-flip) has no
     # PG row, and a straddler queried by its NEW deterministic id would 404 the
     # old ``.get``. ``resolve_session_fields`` is remap-aware (straddler old|new
     # id → ONE survivor) and returns {external_session_id, first_seen,
     # bookmarked, display_name}. Lazy import keeps the eval.py↔eval_tasks.py
-    # cycle (see module-top NOTE) and the CH client warm-up off this module's
+    # cycle (see module-top NOTE) and the reader off this module's
     # import path, mirroring the existing ``get_reader`` lazy imports.
-    from tracer.services.clickhouse.v2.trace_session_dict_reader import (
+    from tracer.services.trajectdb.eval_loader import EvalTelemetryReadError
+    from tracer.services.trajectdb.trace_session_dict_reader import (
         resolve_session_fields,
     )
 
@@ -6820,7 +6635,7 @@ def evaluate_trace_session_observe(
     # Build an UNSAVED TraceSession vehicle so the unchanged downstream
     # (``_process_session_mapping`` / ``_execute_evaluation_for_session`` /
     # composite / ``build_session_context``) keeps reading session fields by
-    # attribute — but every field is now sourced from CH + the PG overlay, not a
+    # attribute — but every field is sourced from TrajectDB + the PG overlay, not a
     # PG ``trace_session`` row that may not exist:
     #   • name      ← display_name override else external_session_id (DESIGN
     #                 §5.2 COALESCE); feeds ``_SESSION_PUBLIC_FIELDS`` mapping.
@@ -6854,7 +6669,7 @@ def evaluate_trace_session_observe(
         return
 
     try:
-        run_params = _process_session_mapping(
+        run_params = resolve_session_mapping_lean_first(
             custom_eval_config.mapping,
             trace_session,
             _mapping_template_for(custom_eval_config),
@@ -6900,6 +6715,9 @@ def evaluate_trace_session_observe(
             trace_session, custom_eval_config, eval_task_id, reason, error=e
         )
         return False
+    except EvalTelemetryReadError:
+        # Nothing is written yet: the activity runs again.
+        raise
     except Exception as e:
         _log_failure_class("evaluate_trace_session_observe_failed", e)
         return False

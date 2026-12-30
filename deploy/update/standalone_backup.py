@@ -34,9 +34,18 @@ incompatible vendor image is a setup prerequisite failure, not a helper pull.
 
 Restore procedure standalone-cold-volumes-v1: verify inventory and archive/member
 hashes; extract numeric ownership, permissions, ACLs and xattrs into NEW, empty,
-owned disposable volumes at their ORIGINAL logical mount roots (preserving
-ClickHouse's internal absolute symlinks) using the same GNU tar image; start the exact original
-images with the retained private config and read domain records. Never restore
+owned disposable volumes at their ORIGINAL logical mount roots using the same GNU tar
+image; start the exact original images with the retained private config and read domain records.
+Restore all four volumes of ONE snapshot. A pg-mirror checkpoint older than, newer than or
+missing beside its PostgreSQL slot is not an outage the mirror reports: with a newer one it
+answers ready and drops the changes in between.
+
+Why the archives are cold trees and not `trajectdb backup`: a stopped TrajectDB has flushed its
+memory tables and log (SIGTERM, exit 0) and keeps no symlinks, so its directory is complete as
+it is. The native command opens the store for writing, which a sealed read-only source forbids;
+its restore gives every file mode 0644, the audit MAC key included. It serves as the independent
+check instead: deploy/tests/test_update_e2e_backup.py runs backup, verify-backup and restore on
+a disposable copy of the restored tree. Never restore
 into an existing installation. deploy/tests/test_update_e2e_backup.py exercises
 that procedure. Checksums/healthy originals alone are NOT a restore guarantee
 or real-product/Temporal qualification. Release rehearsals must supply those.
@@ -60,35 +69,28 @@ from pathlib import Path
 from typing import Mapping, Optional, Tuple
 
 from .backup_proof import BackupExpectation, BackupProof, read_backup_proof, validate_backup_proof
-from .contracts import BackupSeal, ColdHold
+from .contracts import (BackupSeal, ColdHold, PERSISTENT_DOMAINS, STANDALONE_SERVICES,
+    STANDALONE_START_ORDER, STANDALONE_STOP_ORDER, STANDALONE_STORES)
 from .envcommit import CommitError, _filesystem, _plain_metadata, qualify_retained_env, sync_dir, sync_file
 from .manifest import canonical_json
 from .processes import ProcessSupervisor
 
-DOMAINS = ('clickhouse', 'object_store', 'postgres_app', 'shared_files', 'temporal')
+DOMAINS = PERSISTENT_DOMAINS
 RESTORE_PROCEDURE = 'standalone-cold-volumes-v1'
-VOLUMES = {'app-data': ('app', '/data'),
-           'postgres-data': ('postgres', '/var/lib/postgresql/data'),
-           'clickhouse-data': ('clickhouse', '/var/lib/clickhouse')}
-CONFIG_FILES = ('.env', 'docker-compose.yml', 'agentcc-gateway/config.example.yaml',
-                'deploy/clickhouse/users.d/zz-default-password.xml',
-                'futureagi/.ci/clickhouse-storage-policy.xml',
-                'deploy/standalone/clickhouse/config.d/zz-small-host.xml',
-                'deploy/standalone/clickhouse/users.d/zz-small-host.xml')
+VOLUMES = dict(STANDALONE_STORES)
+# Volumes whose v1 archives may hold absolute links inside their own root. Keyed by volume, not by
+# mount target: app-data and both TrajectDB volumes are all mounted at /data, and TrajectDB
+# writes no links at all.
+LEGACY_LINK_VOLUMES = frozenset({'app-data', 'postgres-data'})
+CONFIG_FILES = ('.env', 'docker-compose.yml', 'agentcc-gateway/config.example.yaml')
 BINDS = {'app': {'/etc/futureagi/secrets/agentcc.yaml': CONFIG_FILES[2],
-                 '/etc/futureagi/secrets/vertex.json': '/dev/null'},
-         'postgres': {},
-         'clickhouse': {'/etc/clickhouse-server/users.d/zz-default-password.xml': CONFIG_FILES[3],
-                        '/etc/clickhouse-server/config.d/storage-policy.xml': CONFIG_FILES[4],
-                        '/etc/clickhouse-server/config.d/zz-small-host.xml': CONFIG_FILES[5],
-                        '/etc/clickhouse-server/users.d/zz-small-host.xml': CONFIG_FILES[6]}}
+                 '/etc/futureagi/secrets/vertex.json': '/dev/null'}}
 LOCAL_ENV = {'STORAGE_BACKEND': 'minio', 'S3_ENDPOINT_URL': 'http://127.0.0.1:9005',
              'TEMPORAL_HOST': '127.0.0.1:7233', 'PG_HOST': 'postgres', 'PG_PORT': '5432',
-             'PGBOUNCER_HOST': 'postgres', 'PGBOUNCER_PORT': '5432', 'CH_HOST': 'clickhouse',
-             'CH_PORT': '9000', 'CH_HTTP_PORT': '8123', 'PROPERTY_CATALOG_CH_HOST': 'clickhouse',
-             'PROPERTY_CATALOG_CH_PORT': '9000', 'FI_CH_URL': 'http://clickhouse:8123',
-             'FI_DEAD_LETTER_FILE': '/data/collector/dead_letter.jsonl',
-             'FI_OBSERVED_CATALOG_MODE': 'direct', 'FI_OBSERVED_CATALOG_CH_URL': 'http://clickhouse:8123',
+             'PGBOUNCER_HOST': 'postgres', 'PGBOUNCER_PORT': '5432', 'TRAJECTDB_URL': 'http://trajectdb:4318',
+             'TRAJECTDB_PG_MIRROR_STATUS_URL': 'http://trajectdb-pg-mirror:8082/status',
+             'FI_TRAJECTDB_URL': 'http://trajectdb:4318',
+             'FI_DEAD_LETTER_FILE': '/data/collector/dead_letter.jsonl', 'FI_OBSERVED_CATALOG_MODE': 'direct',
              'FI_OBSERVED_CATALOG_SPOOL_DIR': '/data/collector/observed-catalog',
              'REDIS_HOST': '127.0.0.1', 'REDIS_PORT': '6379', 'FI_AUTH_REDIS_ADDR': '127.0.0.1:6379'}
 MAX_METADATA = 4 * 1024 * 1024
@@ -363,7 +365,7 @@ def _ready(container, service):
     if not state.get('Running') or state.get('Paused') or state.get('Restarting') or state.get('Dead'):
         return False
     health = state.get('Health', {}).get('Status')
-    return health == 'healthy' if service in ('app', 'postgres', 'clickhouse', 'code-executor') or health else True
+    return health == 'healthy' if service in (*STANDALONE_SERVICES, 'code-executor') or health else True
 
 
 def _volume(raw):
@@ -381,7 +383,7 @@ def _observe(installation, context, daemon, project, profiles, images, *, runnin
     _need(_json(installation, context, 'info', '--format', '{{json .ID}}') == daemon, 'daemon_changed')
     model = installation.config(refresh=True)
     _need(model.get('name') == project and isinstance(model.get('services'), dict))
-    services = {'app', 'postgres', 'clickhouse'}
+    services = set(STANDALONE_SERVICES)
     services.update({'serving'} if 'ml' in profiles else set())
     if 'sandbox' in profiles or (not profiles and 'code-executor' in model['services']):
         services.add('code-executor')
@@ -616,10 +618,11 @@ def _member_path(name):
 
 
 def verify_archive(fd: int, inventory_fd: int, policy: BackupPolicy, *, deadline: float,
-                   volume_root: Optional[str] = None, complete_tree: bool = False) -> dict:
+                   volume_root: Optional[str] = None, complete_tree: bool = False,
+                   volume: Optional[str] = None) -> dict:
     from .archive_inventory import verify_archive as verify
-    return verify(fd, inventory_fd, policy, deadline=deadline, volume_root=volume_root,
-                  complete_tree=complete_tree, allow_legacy_absolute_links=not complete_tree)
+    return verify(fd, inventory_fd, policy, deadline=deadline, volume_root=volume_root, complete_tree=complete_tree,
+                  allow_legacy_absolute_links=not complete_tree and volume in LEGACY_LINK_VOLUMES)
 
 
 @dataclass(frozen=True, repr=False)
@@ -739,7 +742,7 @@ class StandaloneBackup:
         self._exact(ledger)  # all-or-nothing preflight BEFORE starting any original
         ledger['phase'] = 'restoring_availability'
         self._save(directory, ledger)
-        for service in ('postgres', 'clickhouse', 'app', 'serving', 'code-executor'):
+        for service in STANDALONE_START_ORDER:
             if service not in ledger['containers']:
                 continue
             containers = self._exact(ledger)
@@ -798,7 +801,8 @@ class StandaloneBackup:
             sync_file(fd)
             member_fd = _new(directory, key + '.members.jsonl')
             try:
-                entry = verify_archive(fd, member_fd, self.policy, deadline=self.deadline, volume_root=VOLUMES[key][1])
+                entry = verify_archive(fd, member_fd, self.policy, deadline=self.deadline,
+                                       volume_root=VOLUMES[key][1], volume=key)
             finally:
                 os.close(member_fd)
             _need(entry['size'] == result.size and entry['sha256'] == result.sha256, 'archive_changed')
@@ -849,7 +853,7 @@ class StandaloneBackup:
                               start_times={s: c['State']['StartedAt'] for s, c in containers.items()},
                               restart_counts={s: c['RestartCount'] for s, c in containers.items()})
                 _atomic(directory, 'ledger.json', canonical_json(ledger))
-                for service in ('app', 'serving', 'code-executor', 'postgres', 'clickhouse'):
+                for service in STANDALONE_STOP_ORDER:
                     if service not in containers:
                         continue
                     self._exact(ledger)
@@ -1015,7 +1019,7 @@ class StandaloneBackup:
                 containers={s: _identity(c) for s, c in containers.items()},
                 start_times={s: c['State']['StartedAt'] for s, c in containers.items()},
                 restart_counts={s: c['RestartCount'] for s, c in containers.items()}, stopped_container_ids=[])
-            for service in ('app', 'code-executor', 'postgres', 'clickhouse'):
+            for service in STANDALONE_STOP_ORDER:
                 if service not in containers:
                     continue
                 identity = _identity(containers[service])
@@ -1140,7 +1144,7 @@ class StandaloneBackup:
             _need(all(c['State']['Running'] or c['Id'] in doc.get('stopped_container_ids', [])
                       for c in containers.values()), 'restore_child_ambiguous')
             ledger.checkpoint('abort_quiescence')
-            for service in ('postgres', 'clickhouse', 'code-executor', 'app'):
+            for service in STANDALONE_START_ORDER:
                 if service not in doc['containers']:
                     continue
                 cid = doc['containers'][service]['Id']

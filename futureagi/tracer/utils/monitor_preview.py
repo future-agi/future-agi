@@ -15,13 +15,10 @@ from tracer.models.monitor import (
     MonitorMetricTypeChoices,
     ThresholdCalculationMethodChoices,
 )
-from tracer.services.clickhouse.query_service import AnalyticsQueryService
-from tracer.services.clickhouse.read_budget import (
-    ReadDeadlineExceeded,
-    is_read_budget_error,
-)
+from tracer.services.read_deadlines import ReadDeadlineExceeded
+from tracer.services.trajectdb.errors import is_read_budget_error
+from tracer.services.trajectdb.query_builders.dashboard_view_helpers import read_rows
 from tracer.utils.monitor import (
-    MONITOR_CH_SETTINGS,
     _compare,
     get_baseline_bucket_seconds,
     get_interval_kind,
@@ -89,34 +86,20 @@ def get_threshold_preview(monitor, *, now=None, deadline=None):
         "window_end": end.isoformat(),
         "window_limited": count * frequency < _PREVIEW_MINUTES,
     }
-    settings = {
-        **MONITOR_CH_SETTINGS,
-        "max_result_rows": MAX_PREVIEW_BUCKETS,
-        "max_result_bytes": 1_000_000,
-        "result_overflow_mode": "throw",
-    }
-    analytics = AnalyticsQueryService()
 
     def execute(query_and_params):
         query, params = query_and_params
-        if not analytics.supports_per_query_read_settings:
-            raise ReadDeadlineExceeded(
-                "Monitor preview requires a server execution cap"
-            )
-        remaining_ms = deadline.remaining_ms(
-            MONITOR_GRAPH_CH_TIMEOUT_CAP_MS, floor_ms=1
-        )
-        response = analytics.execute_ch_query(
+        rows = read_rows(
             query,
             params,
-            timeout_ms=remaining_ms,
-            server_execution_cap_ms=remaining_ms,
-            settings=settings,
+            timeout_ms=deadline.remaining_ms(
+                MONITOR_GRAPH_CH_TIMEOUT_CAP_MS, floor_ms=1
+            ),
         )
         deadline.remaining_ms(floor_ms=1)
-        if len(response.data) > MAX_PREVIEW_BUCKETS:
+        if len(rows) > MAX_PREVIEW_BUCKETS:
             raise MonitorGraphUnavailable("Monitor preview exceeded its row budget")
-        return response.data
+        return rows
 
     try:
         builder = _build_monitor_graph_ch_builder(monitor, deadline)
@@ -173,8 +156,8 @@ def get_threshold_preview(monitor, *, now=None, deadline=None):
             # Never include a partial first/last bucket.
             if timestamp < start or timestamp + timedelta(seconds=seconds) > end:
                 continue
-            # v2 represents missing token data as zero; the live evaluator
-            # deliberately returns NULL instead of firing a low-spend alert.
+            # The series gives a period without tokens as zero; the live evaluator
+            # deliberately reads it as no data and fires no low-spend alert.
             if (
                 monitor.metric_type == MonitorMetricTypeChoices.TOKEN_USAGE
                 and value == 0

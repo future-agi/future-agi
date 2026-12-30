@@ -26,8 +26,6 @@ from common.utils.data_injection import is_hosted_call_context
 
 logger = structlog.get_logger(__name__)
 
-TRACE_EXPLORER_CONSUMER = "falcon_trace_explorer"
-
 # In-memory store for eval context data during an eval run.
 # Keyed by (eval_id, root) so each auto-context root (row/span/trace/
 # session/call) has its own slot. Cleared per eval run in the evaluator
@@ -205,9 +203,6 @@ class TraceExplorerTool(BaseTool):
                 )
                 if not full_span:
                     return ToolResult.error(f"Span '{params.query}' not found")
-                refused = _content_unavailable_error(full_span)
-                if refused is not None:
-                    return refused
                 # Render using the same format as _span_detail's tail.
                 lines = [f"## Span Detail: {full_span.get('name', '?')}\n"]
                 for key, val in full_span.items():
@@ -650,11 +645,6 @@ class TraceExplorerTool(BaseTool):
         # If the span is a lightweight summary (no input/output), fetch
         # the full span from DB for detailed inspection.
         if target.get("id") and "input" not in target and "output" not in target:
-            from tracer.services.clickhouse.v2.trajectory_hydration import (
-                TrajectoryContentUnavailable,
-                TrajectoryHydrationUnavailable,
-            )
-
             try:
                 full_span = (
                     _fetch_full_span(target["id"], context=context)
@@ -663,19 +653,10 @@ class TraceExplorerTool(BaseTool):
                 )
                 if full_span:
                     target = full_span
-            except (TrajectoryContentUnavailable, TrajectoryHydrationUnavailable):
-                return ToolResult.error(
-                    f"The content of span '{target.get('id')}' cannot be read "
-                    "right now. Do not quote or infer its input or output.",
-                    error_code="CONTENT_UNAVAILABLE",
-                )
             except Exception as exc:  # noqa: BLE001 - Use the loaded span summary.
                 logger.warning(
                     "explorer_span_summary_used", error_type=type(exc).__name__
                 )
-        refused = _content_unavailable_error(target)
-        if refused is not None:
-            return refused
 
         lines = [f"## Span Detail: {target.get('name', '?')}\n"]
         for key, val in target.items():
@@ -821,7 +802,10 @@ class TraceExplorerTool(BaseTool):
         if not trace_id:
             return ToolResult.error("Provide a trace_id in `query` to list its spans.")
         try:
-            from tracer.services.clickhouse.v2 import get_reader
+            from tracer.services.trajectdb.span_reader import (
+                TrajectDbSpanReader,
+                get_reader,
+            )
 
             # Org scoping is the only authorization check between an
             # agent-supplied trace_id and the DB. If we don't have an org
@@ -835,13 +819,9 @@ class TraceExplorerTool(BaseTool):
                     "Cannot list spans without an authenticated organization context."
                 )
 
-            # Read from CH 25.3 (was ObservationSpan.objects.filter(
-            # trace_id=, deleted=False, project__organization=)
-            # .order_by("start_time").values(...)[: limit*10]).
-            # CHSpanReader.list_by_trace already filters is_deleted=0 and
-            # orders by start_time, id; we hydrate to dicts in the same
-            # shape Django's .values() produced so the tree-building
-            # downstream is unchanged. Org-tenant scope: the read is pinned to
+            # list_by_trace returns the live spans by start_time and id; they
+            # become dicts of the shape Django's .values() has, which the
+            # tree-building reads. Org-tenant scope: the read is pinned to
             # the caller's scoped projects (the same trace id can exist in
             # another organization or workspace), and each span's project is
             # checked again below.
@@ -871,12 +851,10 @@ class TraceExplorerTool(BaseTool):
             selected = ch_spans_raw[: limit * 10]
             spans: list[dict[str, Any]] = []
             if selected:
-                from tracer.services.clickhouse.v2.span_reader import CHSpanReader
-
                 entries: list[Any] = []
                 raw_spans: list[tuple[dict[str, Any], Any]] = []
                 for s in selected:
-                    full = CHSpanReader.to_django_dict(s)
+                    full = TrajectDbSpanReader.to_django_dict(s)
                     attrs = full["span_attributes"]
                     entries.append(
                         (
@@ -1241,8 +1219,8 @@ _ZERO_UUID = "00000000-0000-0000-0000-000000000000"
 def _explorer_trace_recording_gate(org, span_entries, *, memo: dict | None = None):
     """Build a trace recording gate across every stored row of each span's trace.
 
-    Evaluates ClickHouse trace evidence unconditionally (covering latest,
-    superseded, deleted, and sibling span rows), PostgreSQL trace metadata,
+    Evaluates TrajectDB trace evidence unconditionally (covering every
+    sibling span of the trace), PostgreSQL trace metadata,
     and bounded PostgreSQL sibling spans (at most ``_EXPLORER_PG_SPAN_CAP``
     rows, read under the recording lookup statement timeout). Fails closed
     when any trace key is missing, when the PostgreSQL sibling row bound is
@@ -1258,7 +1236,7 @@ def _explorer_trace_recording_gate(org, span_entries, *, memo: dict | None = Non
     from simulate.utils.recording_visibility import _bounded_lookup
     from tracer.models.observation_span import ObservationSpan
     from tracer.services import simulation_recordings as recordings
-    from tracer.services.clickhouse.read_budget import ReadDeadline
+    from tracer.services.read_deadlines import ReadDeadline
 
     if memo is None:
         memo = {}
@@ -1374,24 +1352,17 @@ def _fetch_full_span(
     an unscoped query against an LLM-supplied span_id.
 
     The span is served as its whole trace is: every stored row of the trace
-    (ClickHouse evidence, PostgreSQL trace metadata, and bounded sibling
+    (TrajectDB evidence, PostgreSQL trace metadata, and bounded sibling
     spans) is checked unconditionally; a withheld trace serves the span with
     no URL at all. A read or lookup that fails serves no span: None, or,
     with raise_unavailable, SpanReadUnavailable, so that a caller can
     tell it from a span that is not there.
-
-    A side whose full content could not be read keeps ``content_unavailable``
-    in the result (callers refuse it); a read that cannot be answered now
-    raises instead of reading as "not found".
     """
-    from tracer.services.clickhouse.v2.trajectory_hydration import (
-        CONTENT_UNAVAILABLE_KEY,
-        TrajectoryContentUnavailable,
-        TrajectoryHydrationUnavailable,
-    )
-
     try:
-        from tracer.services.clickhouse.v2 import get_reader
+        from tracer.services.trajectdb.span_reader import (
+            TrajectDbSpanReader,
+            get_reader,
+        )
 
         org = _resolve_scope_org(context)
         if not org:
@@ -1400,12 +1371,9 @@ def _fetch_full_span(
             )
             return None
 
-        # CH read replaces ObservationSpan.objects.filter(id=, deleted=False,
-        # project__organization=org).first(). The read is pinned to the caller's
-        # scoped projects (the same span id can exist in another organization
-        # or workspace), and the span's project is checked again below.
-        from tracer.services.clickhouse.v2.span_reader import CHSpanReader
-
+        # The read is pinned to the caller's scoped projects (the same span id
+        # can exist in another organization or workspace), and the span's
+        # project is checked again below.
         project_qs = _scoped_projects_queryset(org, context=context)
         org_project_ids = [str(p) for p in project_qs.values_list("id", flat=True)]
         if not org_project_ids:
@@ -1419,10 +1387,10 @@ def _fetch_full_span(
 
         # Build the same shape this function used to emit. The dict the
         # caller expects looks like Django ORM .__dict__-ish but with
-        # parsed JSON for metadata/tags/span_attributes. CHSpanReader.
-        # to_django_dict() already does that mapping; we read out the
-        # subset this function exposes.
-        full = CHSpanReader.to_django_dict(span)
+        # parsed JSON for metadata/tags/span_attributes. to_django_dict()
+        # already does that mapping; we read out the subset this function
+        # exposes.
+        full = TrajectDbSpanReader.to_django_dict(span)
         attributes = full["span_attributes"]
         gate, [key] = _explorer_trace_recording_gate(
             org,
@@ -1460,14 +1428,7 @@ def _fetch_full_span(
             "parent_span_id": full["parent_span_id"],
             "span_attributes": full["span_attributes"] or {},
         }
-        if full.get(CONTENT_UNAVAILABLE_KEY):
-            # The sides that hold a preview, not the span's content: kept so
-            # every caller can refuse them.
-            result[CONTENT_UNAVAILABLE_KEY] = list(full[CONTENT_UNAVAILABLE_KEY])
         return result
-    except (TrajectoryContentUnavailable, TrajectoryHydrationUnavailable):
-        # Content that cannot be read now is not "span not found".
-        raise
     except Exception as exc:  # noqa: BLE001 - no span is served on any failure
         logger.warning("explorer_full_span_unavailable", error_type=type(exc).__name__)
         if raise_unavailable:
@@ -1475,23 +1436,3 @@ def _fetch_full_span(
             # answers unavailable, not "not found".
             raise SpanReadUnavailable("span read failed") from exc
         return None
-
-
-def _content_unavailable_error(span: dict) -> ToolResult | None:
-    """A tool error when a span's full input or output could not be read, so
-    its preview is never shown to the agent as the span's content."""
-    from tracer.services.clickhouse.v2.trajectory_hydration import (
-        TrajectoryContentUnavailable,
-        require_full_content,
-    )
-
-    try:
-        require_full_content(span, consumer=TRACE_EXPLORER_CONSUMER)
-    except TrajectoryContentUnavailable:
-        return ToolResult.error(
-            f"The full content of span '{span.get('id', '?')}' is unavailable "
-            "(its stored trajectory content could not be read). Do not quote or "
-            "infer its input or output.",
-            error_code="CONTENT_UNAVAILABLE",
-        )
-    return None

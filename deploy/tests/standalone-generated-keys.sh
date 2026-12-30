@@ -14,7 +14,7 @@
 # entrypoint, and a volume of its own. It gets no network and no published
 # ports: what is checked runs inside the container (bin/start, the object
 # storage behind nginx on :9005, and the app's Python code). Postgres and
-# ClickHouse are not started, so the bootstrap keeps waiting for them and the
+# TrajectDB are not started, so the bootstrap keeps waiting for them and the
 # API does not start; neither is needed here.
 #
 #   1. bin/start wrote /data/secrets/object-storage with mode 0640, owned by

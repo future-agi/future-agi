@@ -13,7 +13,7 @@ from rest_framework import status
 
 from tracer.models.topics import Topic, TopicConfig
 from tracer.models.why import COMPLETED, ChangeMarker, WhyExplanation
-from tracer.services.clickhouse.v2.query_builders import why_compare
+from tracer.services.trajectdb.query_builders import why_compare
 from tracer.services.why import (
     events,
     explain,

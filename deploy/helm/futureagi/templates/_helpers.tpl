@@ -341,6 +341,22 @@ Datastore endpoints
 {{- end -}}
 {{- end -}}
 
+{{/*
+The secret SQL Workbench's project tokens are signed with: the backend and the
+workers sign, the bundled server checks. Empty when there is none. An
+existingSecret may lack it. The chart makes one for a bundled server that has
+API keys; a server without any must not get one, since it would then refuse the
+pods, which send no credential.
+*/}}
+{{- define "futureagi.trajectdb.oidcSecretEnv" -}}
+{{- $v := .root.Values.trajectdb -}}
+{{- if $v.existingSecret -}}
+{{ include "futureagi.secretEnv" (dict "name" .name "secret" $v.existingSecret "key" ($v.existingSecretOidcHs256SecretKey | default "TRAJECTDB_OIDC_HS256_SECRET") "optional" true) }}
+{{- else if or $v.oidcHs256Secret (and (eq $v.mode "bundled") (or $v.apiKey $v.bundled.auth.enabled)) -}}
+{{ include "futureagi.secretEnv" (dict "name" .name "secret" (include "futureagi.secretName" .root) "key" "TRAJECTDB_OIDC_HS256_SECRET") }}
+{{- end -}}
+{{- end -}}
+
 {{- define "futureagi.redis.host" -}}
 {{- if eq .Values.redis.mode "bundled" -}}
 {{- include "futureagi.component" (dict "root" . "component" "redis") -}}

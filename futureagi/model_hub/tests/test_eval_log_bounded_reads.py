@@ -14,7 +14,7 @@ from model_hub.serializers.contracts import (
     EvalApiLogTableResponseSerializer,
 )
 from model_hub.views import separate_evals
-from tracer.services.clickhouse.read_budget import ReadDeadlineExceeded
+from tracer.services.read_deadlines import ReadDeadlineExceeded
 
 
 class _Deadline:

@@ -750,11 +750,6 @@ INTERACTIVE_READ_SETTING_SPECS = {
             ("ANNOTATION_QUEUE_AUTOMATION_MAX_PAGE_SIZE", 100, 1, 500),
             ("BULK_SELECTION_MAX_CAP", 10_000, 1, 100_000),
             ("BULK_SELECTION_DEADLINE_MS", 15_000, 100, 60_000),
-            ("BULK_SELECTION_MAX_SEED_ATTEMPTS", 64, 1, 512),
-            ("BULK_SELECTION_MAX_QUERY_COUNT", 128, 1, 1024),
-            ("BULK_SELECTION_MAX_CANDIDATES", 200, 1, 5_000),
-            ("BULK_SELECTION_CLASSIFY_BATCH_SIZE", 200, 1, 5_000),
-            ("BULK_SELECTION_MAX_RAW_PAGE_SIZE", 12_799, 1, 100_000),
             ("BULK_SELECTION_MAX_EXCLUDE_COUNT", 12_797, 0, 100_000),
             ("SMART_FILTER_REQUEST_WALL_MS", 9_000, 100, 60_000),
             ("SMART_FILTER_VALUE_READ_WALL_MS", 4_000, 100, 10_000),
@@ -1141,40 +1136,6 @@ def validate_interactive_read_settings(values: Mapping[str, Numeric]) -> None:
         values["FILTER_SELECTOR_MAX_BUILDER_QUERY_TIMEOUT_MS"],
         "FILTER_SELECTOR_MAX_OPT_IN_QUERY_TIMEOUT_MS cannot exceed FILTER_SELECTOR_MAX_BUILDER_QUERY_TIMEOUT_MS",
     )
-    if (
-        values["BULK_SELECTION_MAX_EXCLUDE_COUNT"]
-        >= values["BULK_SELECTION_MAX_RAW_PAGE_SIZE"]
-    ):
-        raise ValueError(
-            "BULK_SELECTION_MAX_EXCLUDE_COUNT must be less than BULK_SELECTION_MAX_RAW_PAGE_SIZE"
-        )
-    if (
-        values["BULK_SELECTION_MAX_CAP"] + 1
-        > values["BULK_SELECTION_MAX_RAW_PAGE_SIZE"]
-    ):
-        raise ValueError(
-            "BULK_SELECTION_MAX_RAW_PAGE_SIZE must fit the capped result plus its overflow sentinel"
-        )
-    bulk_prefix_rows = values["BULK_SELECTION_MAX_RAW_PAGE_SIZE"] + 1
-    bulk_seed_queries = _ceil_div(
-        bulk_prefix_rows,
-        values["BULK_SELECTION_MAX_CANDIDATES"],
-    )
-    if bulk_seed_queries > values["BULK_SELECTION_MAX_SEED_ATTEMPTS"]:
-        raise ValueError(
-            "BULK_SELECTION_MAX_SEED_ATTEMPTS cannot prove the configured raw page"
-        )
-    if (
-        bounded_bulk_worst_case_query_count(
-            raw_page_size=int(values["BULK_SELECTION_MAX_RAW_PAGE_SIZE"]),
-            max_candidates=int(values["BULK_SELECTION_MAX_CANDIDATES"]),
-            classify_batch_size=int(values["BULK_SELECTION_CLASSIFY_BATCH_SIZE"]),
-        )
-        > values["BULK_SELECTION_MAX_QUERY_COUNT"]
-    ):
-        raise ValueError(
-            "BULK_SELECTION_MAX_QUERY_COUNT cannot prove the configured raw page"
-        )
     _require_at_most(
         values["SIMULATION_PREVIEW_DEFAULT_PAGE_SIZE"],
         values["SIMULATION_PREVIEW_MAX_PAGE_SIZE"],
@@ -1236,11 +1197,6 @@ def validate_interactive_read_settings(values: Mapping[str, Numeric]) -> None:
         values["SMART_FILTER_VALUE_READ_WALL_MS"],
         values["SMART_FILTER_REQUEST_WALL_MS"],
         "smart-filter value wall cannot exceed the request wall",
-    )
-    _require_at_most(
-        values["BULK_SELECTION_CLASSIFY_BATCH_SIZE"],
-        values["BULK_SELECTION_MAX_CANDIDATES"],
-        "bulk-selection classify batch cannot exceed the candidate bound",
     )
     _require_at_most(
         values["PROMPT_METRICS_MAX_CHOICE_UTF8_BYTES"],
@@ -1342,25 +1298,3 @@ def _require_at_least(left: Numeric, right: Numeric, message: str) -> None:
     if left < right:
         raise ValueError(message)
 
-
-def _ceil_div(numerator: int, denominator: int) -> int:
-    return (numerator + denominator - 1) // denominator
-
-
-def bounded_bulk_worst_case_query_count(
-    *,
-    raw_page_size: int,
-    max_candidates: int,
-    classify_batch_size: int,
-) -> int:
-    """Count seed and classifier reads needed to prove a raw result prefix."""
-
-    if raw_page_size < 0 or max_candidates < 1 or classify_batch_size < 1:
-        raise ValueError("bulk-selection query-count inputs must be positive")
-    prefix_needed = raw_page_size + 1
-    full_seed_pages, final_seed_rows = divmod(prefix_needed, max_candidates)
-    classifiers_per_full_seed = _ceil_div(max_candidates, classify_batch_size)
-    query_count = full_seed_pages * (1 + classifiers_per_full_seed)
-    if final_seed_rows:
-        query_count += 1 + _ceil_div(final_seed_rows, classify_batch_size)
-    return query_count

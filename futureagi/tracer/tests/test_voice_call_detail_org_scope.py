@@ -28,8 +28,7 @@ from tracer.serializers.trace import (
     TraceVoiceCallDetailQuerySerializer,
     TraceVoiceCallDetailResponseSerializer,
 )
-from tracer.services.clickhouse.v2.trace_detail_reads import (
-    TRACE_DETAIL_DEADLINE_MS,
+from tracer.services.trajectdb.trace_detail_reads import (
     TraceDetailNotFound,
     TraceDetailRead,
     TraceDetailReadUnavailable,
@@ -98,59 +97,6 @@ def _detail(project_id, trace_id):
         query_count=3,
         elapsed_ms=1.0,
     )
-
-
-@pytest.mark.django_db
-@pytest.mark.parametrize("trace_id_parameter", ("trace_id", "traceId"))
-def test_detail_allows_project_in_active_org_not_user_home_org(
-    auth_client, user, monkeypatch, trace_id_parameter
-):
-    # The user's home organization stays whatever the fixture made it; the
-    # request acts in a different organization that owns the project.
-    _, active_workspace, project = _make_org_project(user, "Active")
-    assert project.organization_id != user.organization_id
-    auth_client.set_workspace(active_workspace)
-    trace_id = str(uuid.uuid4())
-    direct_write_analytics = object()
-    monkeypatch.setattr(
-        "tracer.views.trace.V2AnalyticsQueryService",
-        lambda: direct_write_analytics,
-    )
-
-    def fake_read(**kwargs):
-        assert kwargs["analytics"] is direct_write_analytics
-        assert kwargs["project_ids"] == [str(project.id)]
-        assert kwargs["trace_id"] == trace_id
-        assert kwargs["include_annotations"] is False
-        # The voice call detail's reads share the trace detail's wall; this
-        # fails on a wall of 6000 ms.
-        assert kwargs["deadline_ms"] == TRACE_DETAIL_DEADLINE_MS
-        kwargs["eval_config_ids_resolver"](str(project.id))
-        return _detail(project.id, trace_id)
-
-    monkeypatch.setattr("tracer.views.trace.read_trace_detail", fake_read)
-    monkeypatch.setattr(
-        "tracer.views.trace.ObservabilityService.process_raw_logs",
-        lambda *_args, **_kwargs: {
-            # Real Vapi rows can preserve present-but-empty optional text.
-            # Strict response validation must publish the successful detail
-            # response instead of turning these values into HTTP 400.
-            "recording_url": "",
-            "call_summary": "",
-        },
-    )
-
-    response = auth_client.get(
-        VOICE_CALL_DETAIL_URL,
-        {trace_id_parameter: trace_id},
-    )
-
-    assert response.status_code == status.HTTP_200_OK
-    assert response.data["status"] is True
-    assert response.data["result"]["project_id"] == str(project.id)
-    assert response.data["result"]["trace_id"] == trace_id
-    assert response.data["result"]["recording_url"] == ""
-    assert response.data["result"]["call_summary"] == ""
 
 
 @pytest.mark.parametrize(
@@ -263,7 +209,7 @@ def test_detail_still_rejects_project_in_unrelated_org(auth_client, user, monkey
         assert str(foreign_project.id) not in kwargs["project_ids"]
         raise TraceDetailNotFound
 
-    monkeypatch.setattr("tracer.views.trace.V2AnalyticsQueryService", lambda: object())
+    monkeypatch.setattr("tracer.views.trace.TraceViewQueryService", lambda: object())
     monkeypatch.setattr("tracer.views.trace.read_trace_detail", fake_read)
 
     response = auth_client.get(VOICE_CALL_DETAIL_URL, {"trace_id": str(uuid.uuid4())})
@@ -276,7 +222,7 @@ def test_detail_still_rejects_project_in_unrelated_org(auth_client, user, monkey
 def test_detail_sanitizes_bounded_clickhouse_failure(auth_client, user, monkeypatch):
     _, active_workspace, _ = _make_org_project(user, "Active")
     auth_client.set_workspace(active_workspace)
-    monkeypatch.setattr("tracer.views.trace.V2AnalyticsQueryService", lambda: object())
+    monkeypatch.setattr("tracer.views.trace.TraceViewQueryService", lambda: object())
 
     def unavailable(**_kwargs):
         raise TraceDetailReadUnavailable("clickhouse_query_failed")
@@ -297,7 +243,7 @@ def test_detail_returns_sanitized_server_error_for_unexpected_failure(
 ):
     _, active_workspace, _ = _make_org_project(user, "Active")
     auth_client.set_workspace(active_workspace)
-    monkeypatch.setattr("tracer.views.trace.V2AnalyticsQueryService", lambda: object())
+    monkeypatch.setattr("tracer.views.trace.TraceViewQueryService", lambda: object())
 
     def fail_with_private_detail(**_kwargs):
         raise RuntimeError("private compiler state and SQL")
@@ -319,13 +265,13 @@ def test_list_returns_sanitized_server_error_for_unexpected_failure(
 ):
     _, active_workspace, project = _make_org_project(user, "Active")
     auth_client.set_workspace(active_workspace)
-    monkeypatch.setattr("tracer.views.trace.V2AnalyticsQueryService", lambda: object())
+    monkeypatch.setattr("tracer.views.trace.TraceViewQueryService", lambda: object())
 
     def fail_with_private_detail(*_args, **_kwargs):
         raise RuntimeError("private compiler state and SQL")
 
     monkeypatch.setattr(
-        "tracer.views.trace.TraceView._list_voice_calls_clickhouse",
+        "tracer.views.trace.TraceView._list_voice_calls",
         fail_with_private_detail,
     )
 

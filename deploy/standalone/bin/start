@@ -897,7 +897,7 @@ write_omega_nginx_conf /run/futureagi/omega-routes.conf
 # In-container clients use 127.0.0.1. The browser comes in through the port
 # docker-compose.yml publishes on the host, which Docker forwards from the
 # network's gateway. Every other address on a network this container is
-# attached to is another container (postgres, clickhouse, ...) and is denied.
+# attached to is another container (postgres, trajectdb, ...) and is denied.
 # Read from /proc/net/route, so it needs no `ip`; if no attached network is
 # found, only loopback gets in.
 write_objects_access_conf() {

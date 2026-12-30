@@ -135,7 +135,7 @@ const requestWithinDeadline = async ({ request, params, remainingMs }) => {
  *
  * The navigator deliberately owns a single forward-only cursor chain. It can
  * therefore satisfy a drawer cache miss without ever translating the visible
- * row index into a numbered deep-page ClickHouse request. Sparse bounded
+ * row index into a numbered deep-page TrajectDB request. Sparse bounded
  * responses are transport checkpoints, not empty pages: the navigator follows
  * them until it reaches the requested row, a terminal response, or its local
  * safety bound. Progress is retained so an explicit retry resumes at the last

@@ -30,7 +30,6 @@ from tracer.serializers.usage_coverage import (
     CaptureCoverageSerializer,
     CostCoverageSerializer,
 )
-from tracer.services.clickhouse.v2.saved_tags_flag import saved_tags_enabled
 from tracer.services.simulation_visibility import (
     SIMULATION_FILTER_CHOICES,
     SIMULATION_FILTER_EXCLUDE,
@@ -126,10 +125,9 @@ class TraceSerializer(serializers.ModelSerializer):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        # With FI_SAVED_TAGS_ENABLED on, tags change only through the tags
-        # endpoint, which writes the saved tags. Creation still takes them as
-        # source data.
-        if self.instance is not None and saved_tags_enabled():
+        # Tags change only through the tags endpoint, which writes the saved
+        # tags. Creation still takes them as source data.
+        if self.instance is not None:
             self.fields["tags"].read_only = True
         # References resolve only within the projects the request can read now;
         # without a request they resolve to nothing.
@@ -298,15 +296,13 @@ class TraceObserveListQuerySerializer(StrictInputSerializer):
         attrs = super().validate(attrs)
         attrs["attribute_keys"] = validate_attribute_keys(attrs.get("attribute_keys"))
         if attrs.get("sort_params"):
-            from tracer.services.clickhouse.query_builders.base import BaseQueryBuilder
-            from tracer.services.clickhouse.query_builders.trace_usage import (
-                USAGE_COLUMNS,
-            )
-            from tracer.services.clickhouse.runtime_cohorts import (
+            from tracer.services.read_deadlines.runtime_cohorts import (
                 LATENCY_DESC,
                 latency_cohort_token,
             )
-            from tracer.services.clickhouse.v2.query_builders.observe_usage import (
+            from tracer.services.trajectdb.query_builders.base import BaseQueryBuilder
+            from tracer.services.trajectdb.query_builders.trace_view_helpers import (
+                USAGE_COLUMNS,
                 usage_column,
             )
 
@@ -391,7 +387,7 @@ class TraceObserveListMetadataSerializer(serializers.Serializer):
     )
     query_applied_filter_count = serializers.IntegerField(required=False, min_value=0)
     # Exactness is published on every successful list page, next to the
-    # completeness it qualifies; see tracer.services.clickhouse.
+    # completeness it qualifies; see tracer.services.read_deadlines.
     # list_page_contract.
     query_exact = serializers.BooleanField(required=False)
     ordering_exact = serializers.BooleanField(required=False)
@@ -482,7 +478,7 @@ def _optional_char():
 class _TimestampCellField(serializers.CharField):
     """A timestamp cell, a string on the wire.
 
-    List views put ClickHouse ``datetime`` values in rows as they are and the
+    List views put stored ``datetime`` values in rows as they are and the
     JSON renderer writes them as ISO 8601 text, so the response check accepts
     a ``datetime`` or ``date`` as well as a string.
     """
@@ -510,7 +506,7 @@ def _optional_timestamp():
 class TraceListTableRowSerializer(_ExtraSessionCellsMixin, serializers.Serializer):
     """Typed core cells for one ``list_traces_of_session`` row.
 
-    ClickHouse ``start_time`` values serialize without a guaranteed timezone
+    Stored ``start_time`` values serialize without a guaranteed timezone
     suffix, so timestamp cells stay strings while tags, eval, annotation,
     metadata, and attribute columns pass through unchanged as JSON.
     """
@@ -781,7 +777,7 @@ class TraceVoiceCallListQuerySerializer(TraceExportQuerySerializer):
 class TraceVoiceCallRowSerializer(_ExtraSessionCellsMixin, serializers.Serializer):
     """Typed core cells for one voice-call list row.
 
-    Rows are assembled in ``TraceView._list_voice_calls_clickhouse`` from the
+    Rows are assembled in ``TraceView._list_voice_calls`` from the
     provider call log plus eval, annotation, and span-attribute columns, which
     pass through unchanged as JSON.
     """
@@ -1170,11 +1166,13 @@ class TraceGraphDataRequestSerializer(ObserveGraphDataRequestSerializer):
         if attrs.get("split_by"):
             from datetime import timedelta
 
-            from tracer.services.clickhouse.query_builders.base import BaseQueryBuilder
-            from tracer.services.clickhouse.query_builders.filters import (
+            from tracer.services.trajectdb.query_builders.base import BaseQueryBuilder
+            from tracer.services.trajectdb.query_builders.trace_skills import (
                 is_skill_filter,
             )
-            from tracer.services.clickhouse.skill_graph import METRICS
+            from tracer.services.trajectdb.query_builders.trace_view_helpers import (
+                SKILL_SPLIT_METRICS,
+            )
 
             window = BaseQueryBuilder.analyze_bounded_datetime_filters(attrs["filters"])
             if window.end - window.start > timedelta(days=90, microseconds=1):
@@ -1185,7 +1183,7 @@ class TraceGraphDataRequestSerializer(ObserveGraphDataRequestSerializer):
             if (
                 attrs.get("observe_type") != "trace"
                 or config.get("type") != "SYSTEM_METRIC"
-                or str(config.get("id", "")).lower() not in METRICS
+                or str(config.get("id", "")).lower() not in SKILL_SPLIT_METRICS
                 or not any(is_skill_filter(item) for item in attrs["filters"])
             ):
                 raise serializers.ValidationError(

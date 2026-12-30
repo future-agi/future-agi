@@ -17,7 +17,7 @@
 #
 # The released line is origin/main, unless the checkout is itself a commit of
 # origin/main. Then origin/main holds nothing the checkout lacks, the diff is
-# empty, and the change checks (migrations, ClickHouse SQL) see nothing. That
+# empty, and the change checks (migrations, raw SQL) see nothing. That
 # is every scheduled run. Such a run compares with the newest exact release
 # tag (vX.Y.Z, not a preview) in the checkout's history that is not the
 # checkout itself: what the release changed. With no such tag the script

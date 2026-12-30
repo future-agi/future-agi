@@ -30,8 +30,15 @@ ROOT = Path(__file__).resolve().parents[1]
 DATA = Path("deploy/update")
 SAFE_PATTERNS = "add a nullable column, backfill in batches, add the index in its own migration"
 RISK_CLASSES = {"type_change", "not_null", "volatile_default", "index", "constraint",
-                "data_migration", "table_rewrite", "clickhouse_rewrite", "clickhouse_mutation", "clickhouse_change"}
-DOMAINS = {"postgres_app", "clickhouse", "object_store", "temporal", "shared_files"}
+                "data_migration", "table_rewrite", "raw_sql_rewrite", "raw_sql_mutation", "raw_sql_change"}
+DOMAINS = {"postgres_app", "trajectdb", "pg_mirror", "object_store", "temporal", "shared_files"}
+# Schema/mutation SQL outside Django migrations, PostgreSQL and TrajectDB alike: where it is
+# looked for, and the human review of every change to it.
+SQL_SOURCES = DATA / "raw-sql-sources.json"
+SQL_REVIEWS = DATA / "raw-sql-change-reviews.json"
+# The review register up to the last ClickHouse release. Read from git history only, so that a
+# comparison of two releases across the TrajectDB crossing still finds the older reviews.
+LEGACY_SQL_REVIEWS = "deploy/update/clickhouse-change-reviews.json"
 # Sentinel names that stand in for a reviewer instead of naming one (any case;
 # anything starting with PENDING is one too).
 PLACEHOLDER_REVIEWERS = {"TBD", "TODO", "OWNER", "REVIEWER", "NONE", "NA", "N-A",
@@ -452,12 +459,14 @@ def check_env(compose_text, reference_text, generators):
     require(isinstance(generators, set), "generator registry must be validated first", DATA / "env-generators.json")
     rows = env_rows(reference_text)
     compose_text = "\n".join(s for s in compose_text.splitlines() if not s.lstrip().startswith("#"))
-    defaults = set()
-    for key, operator in references(compose_text):
+    used = list(references(compose_text))
+    defaults = {key for key, operator in used if operator in ("-", ":-")}
+    for key, operator in used:
         require(key in rows, f"docker-compose.yml: {key} is undocumented", "deploy/env-reference.toml")
-        if operator in ("-", ":-"):
-            defaults.add(key)
-        require(operator in ("-", ":-") or key in generators,
+        # `:+` adds something only when the variable is set. That is an unattended default once
+        # another reference says what unset means; on its own it says nothing about that.
+        optional = operator in ("+", ":+") and key in defaults
+        require(operator in ("-", ":-") or optional or key in generators,
                 f"docker-compose.yml: {key} has no unattended default or registered generator",
                 "docker-compose.yml or deploy/update/env-generators.json, and deploy/env-reference.toml")
     for key, candidates in rows.items():
@@ -614,7 +623,7 @@ def validate_declaration(value, risks, registry, path):
     # Arbitrary code is intentionally NOT analyzed. Its reviewer declares the
     # complete actual table roster, including small/non-model tables. No '*' or
     # sentinel identities can masquerade as measurable qualification inputs.
-    require(all(re.fullmatch(r"(?:postgres|clickhouse):[A-Za-z_][A-Za-z_0-9]*", table)
+    require(all(re.fullmatch(r"(?:postgres|trajectdb):[A-Za-z_][A-Za-z_0-9]*", table)
                 for table in value["tables"]), f"{path}: invalid tables", update)
     require(set(classes) <= set(value["risk_classes"]) and set(tables) <= set(value["tables"]),
             f"{path}: declaration does not cover detected tables/classes {tables}/{classes}; safe patterns: {SAFE_PATTERNS}{locks}", update)
@@ -1602,7 +1611,7 @@ ALTER_MUTATION_RE = re.compile(
     r"^ALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?\S+(?:\s+ON\s+CLUSTER\s+\S+)?\s+(?:DELETE|UPDATE)\b",
     re.I,
 )
-CLICKHOUSE_REWRITE_RE = re.compile(
+RAW_SQL_REWRITE_RE = re.compile(
     r"^(?:TRUNCATE(?:\s+TABLE)?|OPTIMIZE\s+TABLE)\b|"
     r"^ALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?\S+(?:\s+ON\s+CLUSTER\s+\S+)?\s+"
     r"(?:MODIFY\s+ORDER\s+BY|MATERIALIZE\s+(?:INDEX|PROJECTION|TTL|COLUMN)|CLEAR\s+(?:INDEX|PROJECTION|COLUMN))\b",
@@ -1648,7 +1657,7 @@ def _is_postgres_execute_call(node):
 
 
 def _extract_python_sql_chunks(text):
-    """Extract non-docstring, non-Postgres string literals from Python source via AST."""
+    """(string literal, "postgres" when a pg cursor executes it) for every non-docstring literal, via AST."""
     tree = ast.parse(text)
     docstring_nodes = set()
     for node in ast.walk(tree):
@@ -1660,26 +1669,28 @@ def _extract_python_sql_chunks(text):
 
     chunks = []
 
-    def visit(node):
-        if id(node) in docstring_nodes or _is_postgres_execute_call(node):
+    def visit(node, engine=None):
+        if id(node) in docstring_nodes:
             return
+        if _is_postgres_execute_call(node):
+            engine = "postgres"
         if isinstance(node, (ast.JoinedStr, ast.BinOp)):
             flattened = _flatten_py_string_expr(node)
             if flattened is not None:
-                chunks.append(flattened)
+                chunks.append((flattened, engine))
                 return
         if isinstance(node, ast.Constant) and isinstance(node.value, str):
-            chunks.append(node.value)
+            chunks.append((node.value, engine))
             return
         for child in ast.iter_child_nodes(node):
-            visit(child)
+            visit(child, engine)
 
     visit(tree)
     return chunks
 
 
 def _extract_target_table(after_kw):
-    """Return clickhouse:<table> for a literal table target, never falling back to a schema qualifier."""
+    """The unqualified name of a literal table target, never falling back to a schema qualifier."""
     match = _TARGET_QUAL_OR_NAME.match(after_kw)
     if not match:
         return None
@@ -1692,24 +1703,29 @@ def _extract_target_table(after_kw):
         raw_name = match.group("first")
     lit = _LITERAL_IDENT_RE.match(raw_name)
     if lit and lit.group(1).upper() not in _SQL_NON_TABLE_IDENTS:
-        return f"clickhouse:{lit.group(1)}"
+        return lit.group(1)
     return None
 
 
-def clickhouse_statement_risks(content, path=None):
-    """Derive minimum required risk classes and literal target tables from a ClickHouse blob."""
+def raw_sql_statement_risks(content, path=None, declared=()):
+    """The risk classes and literal target tables a review of this blob must at least name.
+
+    PostgreSQL is certain for a statement in its dialect or run on a pg cursor. Otherwise the text
+    alone does not say which store runs it: the table counts as TrajectDB's unless the review
+    (`declared`) names the PostgreSQL one. Either way the table has to be declared.
+    """
     if content is None:
-        return [{"risk_class": "clickhouse_change"}]
+        return [{"risk_class": "raw_sql_change"}]
     text = content.decode("utf-8", errors="strict")
     if path is not None and str(path).endswith(".py"):
         try:
             chunks = _extract_python_sql_chunks(text)
         except SyntaxError:
-            chunks = [re.sub(r"(?m)^[ \t]*(?:#|//|--)[^\n]*", lambda m: " " * len(m.group()), text)]
+            chunks = [(re.sub(r"(?m)^[ \t]*(?:#|//|--)[^\n]*", lambda m: " " * len(m.group()), text), None)]
     else:
-        chunks = [re.sub(r"(?m)^[ \t]*(?:#|//|--)[^\n]*", lambda m: " " * len(m.group()), text)]
+        chunks = [(re.sub(r"(?m)^[ \t]*(?:#|//|--)[^\n]*", lambda m: " " * len(m.group()), text), None)]
     risks = []
-    for chunk in chunks:
+    for chunk, chunk_engine in chunks:
         cleaned = re.sub(r"(?m)^[ \t]*(?:--)[^\n]*", lambda m: " " * len(m.group()), chunk)
         matches = list(DDL_DISCOVERY.finditer(cleaned))
         for idx, match in enumerate(matches):
@@ -1718,24 +1734,26 @@ def clickhouse_statement_risks(content, path=None):
             semi = stmt.find(";")
             if semi != -1:
                 stmt = stmt[:semi]
-            if _POSTGRES_STMT_RE.search(stmt):
-                continue
             table = None
             kw_match = TARGET_TABLE_KW.search(stmt)
             if kw_match:
-                table = _extract_target_table(stmt[kw_match.end():])
+                name = _extract_target_table(stmt[kw_match.end():])
+                if name:
+                    postgres = (chunk_engine == "postgres" or _POSTGRES_STMT_RE.search(stmt)
+                                or f"postgres:{name}" in declared)
+                    table = f"{'postgres' if postgres else 'trajectdb'}:{name}"
             stripped = stmt.lstrip(" \t;\"'`")
-            classes = {"clickhouse_change"}
+            classes = {"raw_sql_change"}
             if re.match(r"^DELETE\s+FROM\b", stripped, re.I) or ALTER_MUTATION_RE.match(stripped):
-                classes.add("clickhouse_mutation")
-            if CLICKHOUSE_REWRITE_RE.match(stripped):
-                classes.add("clickhouse_rewrite")
+                classes.add("raw_sql_mutation")
+            if RAW_SQL_REWRITE_RE.match(stripped):
+                classes.add("raw_sql_rewrite")
             for risk_class in sorted(classes):
                 entry = {"risk_class": risk_class}
                 if table:
                     entry["table"] = table
                 risks.append(entry)
-    return risks or [{"risk_class": "clickhouse_change"}]
+    return risks or [{"risk_class": "raw_sql_change"}]
 
 
 def test_directory_pattern(pattern):
@@ -1751,10 +1769,10 @@ def matches(path, rows):
 
 
 def source_registry(value):
-    path = DATA / "clickhouse-sources.json"
+    path = SQL_SOURCES
     closed(value, {"schema_version", "sources", "exclusions"}, path)
     require(type(value["schema_version"]) is int and value["schema_version"] == 1,
-            "unsupported ClickHouse source registry", path)
+            "unsupported raw SQL source registry", path)
     for name in ("sources", "exclusions"):
         require(isinstance(value[name], list), f"invalid {name}", path)
         seen = set()
@@ -1789,7 +1807,7 @@ def check_source_coverage(root, registry, paths=None):
         target = root / path
         if source_candidate(path):
             require(not target.is_symlink() or not matches(path, registry["sources"]),
-                    f"{path}: indirect source path is unsupported", DATA / "clickhouse-sources.json")
+                    f"{path}: indirect source path is unsupported", SQL_SOURCES)
         if not target.is_file():
             continue
         # A suffix cannot rule out a shell script. Inspect only a short prefix
@@ -1797,7 +1815,7 @@ def check_source_coverage(root, registry, paths=None):
         with target.open("rb") as stream:
             if not source_blob(path, stream.read(256)):
                 continue
-        require(target.resolve() == root.resolve() / path, f"{path}: indirect source path is unsupported", DATA / "clickhouse-sources.json")
+        require(target.resolve() == root.resolve() / path, f"{path}: indirect source path is unsupported", SQL_SOURCES)
         # Django migration SQL is covered by the immutable-history check and
         # mandatory real-loader RunSQL/RunPython declarations, not two reviews.
         if migration_path(path):
@@ -1810,8 +1828,8 @@ def check_source_coverage(root, registry, paths=None):
         else:
             missing.append(path)
     require(not missing, f"unregistered schema/mutation statement sources: {missing}",
-            "deploy/update/clickhouse-sources.json (source path/rationale, or an exact reviewed non-ClickHouse exclusion), "
-            "then add human-reviewed entries to deploy/update/clickhouse-change-reviews.json")
+            f"{SQL_SOURCES} (source path/rationale, or an exact reviewed exclusion of SQL that never runs in the product), "
+            f"then add human-reviewed entries to {SQL_REVIEWS}")
     return covered
 
 
@@ -1831,7 +1849,7 @@ def content_sha(content):
     return hashlib.sha256(content).hexdigest() if content is not None else None
 
 
-def clickhouse_review_candidates(root, changes, baseline, sources, head=None):
+def raw_sql_review_candidates(root, changes, baseline, sources, head=None):
     """Changed production blobs with literal schema/mutation statements.
 
     Paths define scan coverage, never a review trigger. A raw keyword scan is
@@ -1856,22 +1874,20 @@ def clickhouse_review_candidates(root, changes, baseline, sources, head=None):
 
 
 def review_rows(reviews, registry, path):
-    """The validated rows of one version of the ClickHouse change-review registry, by path."""
+    """The validated rows of one version of the raw SQL change-review registry, by path."""
     closed(reviews, {"schema_version", "changes"}, path)
     require(type(reviews["schema_version"]) is int and reviews["schema_version"] == 1 and isinstance(reviews["changes"], list),
-            "invalid ClickHouse change-review registry", path)
+            "invalid raw SQL change-review registry", path)
     entries = {}
     for row in reviews["changes"]:
         closed(row, {"path", "before_sha256", "after_sha256", "declaration"}, path)
         relative_path(row["path"], path)
-        require(row["path"] not in entries, "duplicate ClickHouse change review path", path)
+        require(row["path"] not in entries, "duplicate raw SQL change review path", path)
         for key in ("before_sha256", "after_sha256"):
             require(row[key] is None or isinstance(row[key], str) and re.fullmatch(r"[0-9a-f]{64}", row[key]),
                     f"{row['path']}: invalid {key}", path)
         require(row["before_sha256"] != row["after_sha256"], "review must describe an actual blob change", path)
-        validate_declaration(row["declaration"], [{"risk_class": "clickhouse_change"}], registry, str(path))
-        require(any(t.startswith("clickhouse:") for t in row["declaration"]["tables"]),
-                "ClickHouse review must name ClickHouse tables", path)
+        validate_declaration(row["declaration"], [{"risk_class": "raw_sql_change"}], registry, str(path))
         entries[row["path"]] = row
     return entries
 
@@ -1884,20 +1900,36 @@ def review_history(root, baseline, registry):
     A scheduled run compares two releases, and between them a path can change
     several times, each under its own review that the next one replaced. Each
     version of the registry committed since `baseline` is read and validated
-    as the current one is; an invalid past version fails the gate.
+    as the current one is; an invalid past version fails the gate. The register
+    of the ClickHouse releases links its reviewed changes too, but names no
+    tables: those stores are gone, so nothing of them is left to rehearse.
     """
-    relative = "deploy/update/clickhouse-change-reviews.json"
-    commits = git(root, "log", "--format=%H", f"{baseline}..HEAD", "--", relative).split()
     edges = {}
-    # Newest first: a pair reviewed twice keeps its latest declaration.
-    for commit in commits:
-        blob = base_bytes(root, commit, relative)
-        if blob is None:
-            continue
-        rows = review_rows(json.loads(blob), registry, f"{relative}@{commit[:12]}")
-        for path, row in rows.items():
-            edges.setdefault(path, {}).setdefault((row["before_sha256"], row["after_sha256"]), row["declaration"])
+    for relative in (str(SQL_REVIEWS), LEGACY_SQL_REVIEWS):
+        # Newest first: a pair reviewed twice keeps its latest declaration.
+        for commit in git(root, "log", "--format=%H", f"{baseline}..HEAD", "--", relative).split():
+            blob = base_bytes(root, commit, relative)
+            if blob is None:
+                continue
+            where = f"{relative}@{commit[:12]}"
+            if relative == LEGACY_SQL_REVIEWS:
+                rows = legacy_review_rows(json.loads(blob), where)
+            else:
+                rows = review_rows(json.loads(blob), registry, where)
+            for path, row in rows.items():
+                edges.setdefault(path, {}).setdefault((row["before_sha256"], row["after_sha256"]), row["declaration"])
     return edges
+
+
+def legacy_review_rows(reviews, path):
+    """Rows of the ClickHouse releases' register, already judged by the gate of their own release."""
+    rows = {}
+    for row in reviews["changes"]:
+        require(all(row[key] is None or isinstance(row[key], str) and re.fullmatch(r"[0-9a-f]{64}", row[key])
+                    for key in ("before_sha256", "after_sha256")) and row["declaration"]["reviewer"],
+                f"{row['path']}: invalid legacy review", path)
+        rows[row["path"]] = {**row, "declaration": {"tables": [], "risk_classes": ["raw_sql_change"]}}
+    return rows
 
 
 RELEASE_TAG = re.compile(r"v[0-9]+\.[0-9]+\.[0-9]+")
@@ -1965,7 +1997,7 @@ def reviewed_chain(states, edges, relative, sources):
     return reached.get(len(states) - 1)
 
 
-def check_clickhouse_changes(root, changes, baseline, sources, reviews, registry, history=None):
+def check_raw_sql_changes(root, changes, baseline, sources, reviews, registry, history=None):
     """Require human declarations only for keyword-discovered statement sources.
 
     `history`, a callable returning review_history(), lets a change that
@@ -1973,15 +2005,15 @@ def check_clickhouse_changes(root, changes, baseline, sources, reviews, registry
     called only when a review does not match the change exactly. Every link must be a validated
     row; a gap, a changed hash or an unreviewed step fails as before.
     """
-    path = DATA / "clickhouse-change-reviews.json"
+    path = SQL_REVIEWS
     source_registry(sources)
     entries = review_rows(reviews, registry, path)
-    candidates = clickhouse_review_candidates(root, changes, baseline, sources)
+    candidates = raw_sql_review_candidates(root, changes, baseline, sources)
     missing = [row for row in candidates if row["path"] not in entries]
     require(not missing,
             "schema/mutation statements require human-reviewed declarations: " + json.dumps(missing, sort_keys=True) +
             "; for EACH path add {path, before_sha256, after_sha256, declaration}; declaration needs schema_version=1, "
-            "risk_classes including clickhouse_change, complete clickhouse:<table> roster, mitigation, actual reviewer, "
+            "risk_classes including raw_sql_change, complete postgres:<table>/trajectdb:<table> roster, mitigation, actual reviewer, "
             "actual PR discussion review URL and large_volume_rehearsal=true; do not invent approval",
             path)
     required = []
@@ -2010,7 +2042,7 @@ def check_clickhouse_changes(root, changes, baseline, sources, reviews, registry
         if source_blob(relative, after_blob):
             validate_declaration(
                 row["declaration"],
-                clickhouse_statement_risks(after_blob, path=relative),
+                raw_sql_statement_risks(after_blob, path=relative, declared=row["declaration"]["tables"]),
                 registry,
                 relative,
             )
@@ -2044,7 +2076,7 @@ def check_registry_models(apps, registry, mapping, inventory="oss"):
 # License, telemetry, cloud-gateway and gateway URLs point at a closed loopback
 # port, so none of them can be reached from a child.
 GATE_ENV = {"DJANGO_SETTINGS_MODULE": "tfc.settings.settings", "EE_LICENSE_KEY": "", "ENV_TYPE": "local",
-            "LITELLM_MODE": "PRODUCTION", "NO_STARTUP_DB_MUTATIONS": "true", "FI_SKIP_CH25_MIGRATION": "1",
+            "LITELLM_MODE": "PRODUCTION", "NO_STARTUP_DB_MUTATIONS": "true", "FI_SKIP_TRAJECTDB_MIGRATION": "1",
             "FUTURE_AGI_TELEMETRY_DISABLED": "true", "FUTURE_AGI_LICENSE_URL": "http://127.0.0.1:9",
             "FUTURE_AGI_TELEMETRY_URL": "http://127.0.0.1:9", "FUTUREAGI_CLOUD_GATEWAY_URL": "http://127.0.0.1:9",
             "AGENTCC_GATEWAY_INTERNAL_URL": "http://127.0.0.1:9", "AGENTCC_INTERNAL_URL": "http://127.0.0.1:9",
@@ -2184,7 +2216,7 @@ def calibrate_releases(root):
     """
     mapping = document(root / DATA / "migration-apps.json")
     registry = document(root / DATA / "high-volume-tables.json")
-    sources = source_registry(document(root / DATA / "clickhouse-sources.json"))
+    sources = source_registry(document(root / SQL_SOURCES))
     reports, previous, ee_spent = [], "v1.47.1", 0.0
     for minor in range(48, 56):
         tag = f"v1.{minor}.0"
@@ -2233,10 +2265,10 @@ def calibrate_releases(root):
                     literal_requirements.append({"path": relative, "operation_spellings": calls,
                                                  "app_conditions": [row["condition"] for row in app_rows],
                                                  "classification": "source_inventory_only_not_loader_evidence"})
-            candidates = clickhouse_review_candidates(root, changed_paths(root, previous, tag), previous, sources, head=tag)
+            candidates = raw_sql_review_candidates(root, changed_paths(root, previous, tag), previous, sources, head=tag)
             report = {"release": tag, "base": previous, "added_migrations": len(paths),
-                      "clickhouse_source_changes_requiring_review": [row["path"] for row in candidates],
-                      "clickhouse_statement_reviews": candidates,
+                      "raw_sql_source_changes_requiring_review": [row["path"] for row in candidates],
+                      "raw_sql_statement_reviews": candidates,
                       "data_operation_source_inventory": literal_requirements}
             report["calibration_seconds"] = oss_elapsed
             report["calibration_timeout_seconds"] = oss_timeout
@@ -2252,7 +2284,7 @@ def calibrate_releases(root):
             report["developer_cost"] = {
                 "migration_declarations": len(declarations) if complete else None,
                 "migration_paths_requiring_declaration": declarations if complete else None,
-                "clickhouse_reviews": len(candidates),
+                "raw_sql_reviews": len(candidates),
                 "exact_migration_cost_verified": complete,
                 "note": "One declaration per migration file, one review per keyword-bearing changed production file; "
                         "source inventory alone is not a schema-risk count."}
@@ -2271,7 +2303,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, default=ROOT)
     parser.add_argument("--base", help="PR base commit/ref (required; diff is merge-base to working tree)")
-    parser.add_argument("--static", action="store_true", help="Compose, env and changed ClickHouse checks")
+    parser.add_argument("--static", action="store_true", help="Compose, env and changed raw SQL checks")
     parser.add_argument("--django", action="store_true", help="real OSS app registry/loader and new migration risk checks")
     parser.add_argument("--calibrate", action="store_true", help="audit added migrations in v1.48.0..v1.55.0 with fresh real historical loaders")
     parser.add_argument("--compose-model", type=Path, help="pre-rendered all-profile default Compose JSON")
@@ -2312,10 +2344,10 @@ def main(argv=None):
             check_layout(document(args.compose_model) if args.compose_model else compose_model(root), document(root / DATA / "automatic-layout.json"))
             generators = check_generators(root, document(root / DATA / "env-generators.json"))
             check_env((root / "docker-compose.yml").read_text(), (root / "deploy/env-reference.toml").read_text(), generators)
-            sources = document(root / DATA / "clickhouse-sources.json")
+            sources = document(root / SQL_SOURCES)
             check_source_coverage(root, sources)
-            rehearsals += check_clickhouse_changes(root, changes, baseline, sources,
-                                                  document(root / DATA / "clickhouse-change-reviews.json"), registry,
+            rehearsals += check_raw_sql_changes(root, changes, baseline, sources,
+                                                  document(root / SQL_REVIEWS), registry,
                                                   history=release_span_history(root, args.base, baseline, registry))
         if args.django:
             # AppConfig.ready() diagnostics must not corrupt the JSON API.

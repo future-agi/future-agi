@@ -5,7 +5,6 @@ commits fixture rows so the activity's own connection can see them.
 """
 
 import asyncio
-import uuid
 
 import pytest
 from temporalio.exceptions import ApplicationError
@@ -36,7 +35,10 @@ class RecordingReader:
         self.light_calls.append((trace_ids, project_id))
         return self.spans
 
-    def close(self):
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_exc):
         self.closed = True
 
 
@@ -55,7 +57,7 @@ def readers(monkeypatch, spans):
         created.append(reader)
         return reader
 
-    monkeypatch.setattr("tracer.services.clickhouse.v2.get_reader", fake_get_reader)
+    monkeypatch.setattr("tracer.services.trajectdb.span_reader.get_reader", fake_get_reader)
     return created
 
 
@@ -153,7 +155,10 @@ def test_fetch_skips_trace_outside_view_project(
 
     assert refused.value.type == "TraceNotFound"
     assert refused.value.non_retryable
-    assert readers == []
+    # The store is only asked about the view's own project.
+    assert [
+        project_id for reader in readers for _, project_id, _ in reader.calls
+    ] == [str(observe_project.id)]
 
 
 @pytest.mark.django_db(transaction=True)
@@ -242,96 +247,3 @@ def test_fetch_omits_total_on_duplicate_span_ids(
     assert readers[0].closed
 
 
-@pytest.mark.django_db(transaction=True)
-def test_fetch_reads_collector_only_trace_in_view_project(
-    observe_project,
-    organization,
-    spans,
-    readers,
-    monkeypatch,
-):
-    from tracer.services.clickhouse.v2 import collector_tombstones
-
-    collector_trace_id = str(uuid.uuid4())
-    lookup_calls = []
-    spans.extend(
-        [
-            make_span(
-                id="root-1",
-                name="collector-root",
-                latency_ms=120,
-                total_tokens=45,
-                input="hello collector",
-                output="world collector",
-            ),
-            make_span(
-                id="child-1",
-                parent_span_id="root-1",
-                name="collector-tool",
-                latency_ms=30,
-                total_tokens=15,
-            ),
-        ]
-    )
-
-    monkeypatch.setattr(collector_tombstones, "clickhouse_reads_enabled", lambda: True)
-
-    def fake_live_span_counts(project_id, trace_ids, **_kwargs):
-        lookup_calls.append((str(project_id), list(trace_ids)))
-        return {collector_trace_id: 2}
-
-    monkeypatch.setattr(collector_tombstones, "live_span_counts", fake_live_span_counts)
-
-    context = run_fetch(
-        collector_trace_id, str(organization.id), str(observe_project.id)
-    )
-
-    assert f"Trace ID: {collector_trace_id}" in context
-    assert f"Project: {observe_project.name}" in context
-    assert "Spans: 2\n" in context
-    assert "Total: 120ms latency, 60 tokens" in context
-    assert "Input: hello collector" in context
-    assert "Output: world collector" in context
-    assert lookup_calls == [(str(observe_project.id), [collector_trace_id])]
-    assert len(readers) == 1
-    assert readers[0].calls == [
-        ([collector_trace_id], str(observe_project.id), MAX_LISTED_SPANS)
-    ]
-    assert readers[0].closed
-
-
-@pytest.mark.django_db(transaction=True)
-def test_fetch_refuses_tombstoned_or_disappeared_collector_trace(
-    observe_project,
-    organization,
-    readers,
-    monkeypatch,
-):
-    from tracer.services.clickhouse.v2 import collector_tombstones
-
-    trace_id = str(uuid.uuid4())
-    monkeypatch.setattr(collector_tombstones, "clickhouse_reads_enabled", lambda: True)
-    monkeypatch.setattr(
-        collector_tombstones, "live_span_counts", lambda *_args, **_kwargs: {}
-    )
-
-    with pytest.raises(ApplicationError) as refused:
-        run_fetch(trace_id, str(organization.id), str(observe_project.id))
-
-    assert refused.value.type == "TraceNotFound"
-    assert refused.value.non_retryable
-    assert readers == []
-
-    monkeypatch.setattr(
-        collector_tombstones,
-        "live_span_counts",
-        lambda *_args, **_kwargs: {trace_id: 1},
-    )
-
-    with pytest.raises(ApplicationError) as disappeared:
-        run_fetch(trace_id, str(organization.id), str(observe_project.id))
-
-    assert disappeared.value.type == "TraceNotFound"
-    assert disappeared.value.non_retryable
-    assert len(readers) == 1
-    assert readers[0].closed

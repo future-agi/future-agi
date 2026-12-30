@@ -31,7 +31,6 @@ COPY e2e/stack/backend/e2e_feed_issue.py /app/backend/tracer/views/e2e_feed_issu
 COPY e2e/stack/backend/e2e_legacy_eval.py /app/backend/sdk/views/e2e_legacy_eval.py
 
 COPY e2e/stack/backend/e2e_google.py /app/backend/tfc/views/e2e_google.py
-COPY e2e/stack/backend/bootstrap_sql.py /app/backend/bootstrap_sql.py
 
 # Attachments (OBS-E2E-066). The validate drain runs the real bubblewrap
 # sandbox, which needs /usr/bin/bwrap and /usr/bin/python3; the product image

@@ -345,7 +345,7 @@ def _decode_telemetry(value: Any) -> Any:
 def _coerce_span_dict(
     span_raw: dict[str, Any], *, wrapped_io: bool = False
 ) -> dict[str, Any]:
-    """Normalize a ClickHouse span row or read(span) payload for validation."""
+    """Normalize a TrajectDB span row or read(span) payload for validation."""
     out: dict[str, Any] = dict(span_raw)
     for key in ("input", "output", "metadata", "error", "status_message"):
         if key not in out:

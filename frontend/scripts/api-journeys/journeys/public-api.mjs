@@ -1531,31 +1531,26 @@ export const publicApiJourneys = [
         mode: deployment.body.result.mode,
       });
 
-      const clickhouse = await request(
+      const trajectdb = await request(
         apiBase,
         "GET",
-        apiPath("/api/health/clickhouse/"),
+        apiPath("/api/health/trajectdb/"),
       );
-      assertStatus(clickhouse, 200, "ClickHouse health");
+      // An unhealthy store answers 503. Without the internal credential the
+      // body is the status alone: no checks, mirror lag or table names.
+      assertStatus(trajectdb, 200, "TrajectDB health");
       assert(
-        ["healthy", "degraded", "unhealthy", "disabled"].includes(
-          clickhouse.body?.status,
-        ) &&
-          typeof clickhouse.body?.clickhouse_connected === "boolean" &&
-          clickhouse.body?.cdc_lag &&
-          typeof clickhouse.body.cdc_lag === "object" &&
-          clickhouse.body?.routing &&
-          typeof clickhouse.body.routing === "object",
-        `ClickHouse health payload mismatch: ${formatBody(clickhouse.body)}`,
+        ["healthy", "degraded"].includes(trajectdb.body?.status) &&
+          Object.keys(trajectdb.body).length === 1,
+        `TrajectDB health payload mismatch: ${formatBody(trajectdb.body)}`,
       );
-      assertNoSensitiveTokens(clickhouse.body, "ClickHouse health");
+      assertNoSensitiveTokens(trajectdb.body, "TrajectDB health");
       evidence.push({
-        label: "ClickHouse health",
+        label: "TrajectDB health",
         method: "GET",
-        path: apiPath("/api/health/clickhouse/"),
-        status: clickhouse.status,
-        health_status: clickhouse.body.status,
-        clickhouse_connected: clickhouse.body.clickhouse_connected,
+        path: apiPath("/api/health/trajectdb/"),
+        status: trajectdb.status,
+        health_status: trajectdb.body.status,
       });
 
       const authGuardEndpoints = [

@@ -25,7 +25,7 @@
   "resources": {
     "postgres_total_connections_max": 240,
     "postgres_active_idle_tx_max": 180,
-    "clickhouse_memory_peak_max_ratio": 0.85,
+    "trajectdb_memory_peak_max_ratio": 0.85,
     "host_ram_max_ratio": 0.85,
     "stack_core_pinned_max_seconds": 60
   },

@@ -62,7 +62,7 @@ class TraceRunCreateView(APIView):
     )
     @primary_required
     def post(self, request: Request, dataset_id: UUID) -> Any:
-        from tracer.services.clickhouse.v2.trace_detail_reads import (
+        from tracer.services.trajectdb.trace_detail_reads import (
             TraceDetailReadUnavailable,
         )
         from tracer.views.trace import _project_queryset_for_request

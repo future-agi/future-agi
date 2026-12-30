@@ -64,7 +64,7 @@ def migration_driver():
     target_witnesses = [dict(row, identity='target/'+row['identity']) for row in driver.corpus['source_witnesses']]
     driver.witnesses.create = mock.Mock(return_value=copy.deepcopy(target_witnesses))
     driver.witnesses.read = mock.Mock(return_value=copy.deepcopy(target_witnesses))
-    driver.spool_witness = SimpleNamespace(observe_bootstrap_delivery=mock.Mock(return_value=None))
+    driver.witnesses.mirror_follows = mock.Mock(return_value=None)
     return driver, cases
 
 
@@ -108,7 +108,7 @@ class QualificationAssertionTests(unittest.TestCase):
         driver, cases = migration_driver()
         driver.migration_suite()
         self.assert_suite(cases, 'migration_forward')
-        driver.spool_witness.observe_bootstrap_delivery.assert_called_once_with('source')
+        driver.witnesses.mirror_follows.assert_called_once_with('source')
         driver.witnesses.create.assert_called_once_with('target')
         driver.witnesses.read.assert_called_once_with('target')
 
@@ -369,8 +369,13 @@ class QualificationAssertionTests(unittest.TestCase):
         from scripts.update_rehearsal_shipping import ProductWitnesses
 
         relations = ('project', 'workspace', 'organization', 'user')
-        rows = [{'id': 'private-span'}] if 'collector span' in remaining else []
-        spool = mock.Mock(return_value='shared-file spool' not in remaining)
+
+        def stored(sql, params):
+            # Exactly the two TrajectDB stores: the span, and the mirror's copy of a PostgreSQL row.
+            kind = {('trace', 'span'): 'collector span', ('dataset',): 'mirrored dataset'}[tuple(params)]
+            return [{'id': 'private-row'}] if kind in remaining else []
+
+        spool = mock.Mock(return_value='dead-letter record' not in remaining)
         io_driver = SimpleNamespace(
             deadline=float('inf'), _diagnostic_data={},
             app_python=mock.Mock(side_effect=[
@@ -378,7 +383,7 @@ class QualificationAssertionTests(unittest.TestCase):
                 {'absent': 'stored object' not in remaining},
                 {'absent': 'Temporal workflow' not in remaining},
             ]),
-            clickhouse=mock.Mock(return_value=rows),
+            trajectdb=mock.Mock(side_effect=stored),
             spool_witness=SimpleNamespace(assert_absent=spool),
         )
         witnesses = ProductWitnesses(io_driver)
@@ -390,13 +395,14 @@ class QualificationAssertionTests(unittest.TestCase):
             span_id='private-span',
             object=dict(bucket='private-b', key='private-key', body='private-body'),
             workflow={'run_id': 'private-run'},
+            dataset_id='private-dataset',
         )
         return witnesses
 
     def test_absence_diagnostics_name_only_surviving_kinds_in_order(self):
         all_kinds = (
-            'user', 'organization', 'workspace', 'project', 'collector span',
-            'stored object', 'Temporal workflow', 'shared-file spool',
+            'user', 'organization', 'workspace', 'project', 'collector span', 'mirrored dataset',
+            'stored object', 'Temporal workflow', 'dead-letter record',
         )
         scenarios = [(), ('collector span', 'stored object'), all_kinds]
         scenarios.extend((kind,) for kind in all_kinds)
@@ -441,7 +447,7 @@ class QualificationAssertionTests(unittest.TestCase):
                 else:
                     self.assertNotIn('failed_assertion_detail', exported)
                 self.assertEqual(io_driver.app_python.call_count, 3)
-                io_driver.clickhouse.assert_called_once()
+                self.assertEqual(io_driver.trajectdb.call_count, 2)
                 io_driver.spool_witness.assert_absent.assert_called_once_with('target')
 
     def test_interruption_details_identify_the_state_under_test(self):
@@ -478,13 +484,13 @@ class QualificationAssertionTests(unittest.TestCase):
             ([present, error, OSError('private')], ['object_store', 'temporal']),
         ):
             with self.subTest(stores=stores):
-                witnesses = self.absence_witnesses(('shared-file spool',))
+                witnesses = self.absence_witnesses(('dead-letter record',))
                 witnesses.d.app_python.side_effect = responses
                 with self.assertRaises(RuntimeError) as caught:
                     witnesses.assert_absent('target')
                 self.assertIs(caught.exception, error)
                 self.assertEqual(witnesses.d._diagnostic_data['witness_absence'], {
-                    'failed_probes': stores, 'survivors': ['user', 'shared-file spool'],
+                    'failed_probes': stores, 'survivors': ['user', 'dead-letter record'],
                 })
 
     def test_no_more_probes_start_after_the_read_budget_expires(self):
@@ -495,14 +501,14 @@ class QualificationAssertionTests(unittest.TestCase):
             witnesses.d.deadline = 0
             raise error
 
-        witnesses.d.clickhouse.side_effect = expire
+        witnesses.d.trajectdb.side_effect = expire
         with self.assertRaises(OSError) as caught:
             witnesses.assert_absent('target')
         self.assertIs(caught.exception, error)
         self.assertEqual(witnesses.d.app_python.call_count, 1)
         witnesses.d.spool_witness.assert_absent.assert_not_called()
         self.assertEqual(witnesses.d._diagnostic_data['witness_absence'], {
-            'failed_probes': ['clickhouse'], 'survivors': ['user'],
+            'failed_probes': ['trajectdb'], 'survivors': ['user'],
         })
 
     def test_failed_object_read_exports_only_operation_status_and_witness_kinds(self):
@@ -510,7 +516,7 @@ class QualificationAssertionTests(unittest.TestCase):
 
         witnesses = self.absence_witnesses(())
         driver = object.__new__(ShippingRehearsal)
-        driver.clickhouse = witnesses.d.clickhouse
+        driver.trajectdb = witnesses.d.trajectdb
         driver.spool_witness = witnesses.d.spool_witness
         witnesses.d = driver
         driver.deadline = float('inf')
@@ -701,31 +707,32 @@ class QualificationAssertionTests(unittest.TestCase):
             data['resources'][-1]['bootstrap'], {'phase': 'postgres_schema_bootstrap'}
         )
 
-    def test_spool_presence_and_unavailable_observations_are_distinct(self):
-        from scripts.update_rehearsal_spool import ObservedSpoolWitnessError
+    def test_dead_letter_presence_and_an_unavailable_file_are_distinct(self):
+        from scripts.update_rehearsal_spool import DeadLetterWitnessError
 
-        for location in ('spool', 'index'):
-            with self.subTest(location=location):
-                witnesses = self.absence_witnesses(('user',))
-                witnesses.d.spool_witness.assert_absent.side_effect = (
-                    ObservedSpoolWitnessError(
-                        'target-only observed-catalog record remains in ' + location
-                    )
-                )
-                with self.assertRaises(p.RehearsalError) as caught:
-                    witnesses.assert_absent('target')
-                self.assertEqual(
-                    str(caught.exception),
-                    'target-only witnesses present after restore: '
-                    'user, shared-file spool',
-                )
+        witnesses = self.absence_witnesses(('user', 'dead-letter record'))
+        with self.assertRaises(p.RehearsalError) as caught:
+            witnesses.assert_absent('target')
+        self.assertEqual(
+            str(caught.exception),
+            'target-only witnesses present after restore: user, dead-letter record',
+        )
 
         witnesses = self.absence_witnesses(('user',))
-        error = ObservedSpoolWitnessError('observed-catalog index read failed')
+        error = DeadLetterWitnessError('dead-letter file is unavailable or unsupported')
         witnesses.d.spool_witness.assert_absent.side_effect = error
-        with self.assertRaises(ObservedSpoolWitnessError) as caught:
+        with self.assertRaises(DeadLetterWitnessError) as caught:
             witnesses.assert_absent('target')
         self.assertIs(caught.exception, error)
+
+        # No answer at all is not an absence either.
+        for answer in (None, 1, 'absent'):
+            witnesses = self.absence_witnesses(())
+            witnesses.d.spool_witness.assert_absent.return_value = answer
+            with self.subTest(answer=answer), self.assertRaisesRegex(
+                p.RehearsalError, 'absence was not observed'
+            ):
+                witnesses.assert_absent('target')
 
     def test_restore_callback_requires_positive_absence_confirmation(self):
         for verdict in (False, None, 1, {'absent':True}):

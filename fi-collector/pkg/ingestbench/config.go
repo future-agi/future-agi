@@ -110,7 +110,7 @@ type Config struct {
 	// k-th request, k chosen so the run has at most this many (sentinel.go).
 	MaxSentinels int `json:"max_sentinels"`
 	// DurableLag adds one query per verification chunk that measures, for every
-	// stored span, the server's insert timestamp (created_at) minus the
+	// stored span, the time the collector sent it (ingested_at_ns) minus the
 	// scheduled send of its request.
 	DurableLag bool `json:"durable_lag"`
 	// DeclaredFaults are disruptions an operator performs outside the tool

@@ -26,12 +26,14 @@ services:
     profiles: [isolated-trajectdb]
     image: ghcr.io/future-agi/trajectdb:v1.14.2
     container_name: ${SLOT_ISOLATED_TRAJECTDB_NAME:-futureagi-slot-${SLOT_ID:?SLOT_ID is required}-trajectdb}
-    command: ["trajectdb", "serve", "--data", "/data", "--bind", "0.0.0.0:4318", "--allow-insecure-bind", "--max-query-memory-mb", "2048"]
+    command: ["serve", "--data", "/data", "--bind", "0.0.0.0:4318", "--allow-insecure-bind", "--max-query-memory-mb", "2048"]
+    environment:
+      TRAJECTDB_ALLOWED_HOSTS: "${SLOT_ISOLATED_TRAJECTDB_NAME:-futureagi-slot-${SLOT_ID:?SLOT_ID is required}-trajectdb},localhost,127.0.0.1"
     ports: ["127.0.0.1:${SLOT_TRAJECTDB_PORT:?SLOT_TRAJECTDB_PORT is required}:4318"]
     volumes: ["slot-trajectdb-data:/data"]
     networks: [slots]
     healthcheck:
-      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:4318/readyz >/dev/null"]
+      test: ["CMD", "trajectdb", "healthcheck", "--url", "http://127.0.0.1:4318/readyz"]
       interval: 10s
       timeout: 5s
       retries: 15
@@ -206,6 +208,8 @@ networks:
 volumes:
   slot-postgres-data:
     name: ${SLOT_POSTGRES_VOLUME:-futureagi_slot_${SLOT_ID:?SLOT_ID is required}_postgres_data}
+  slot-trajectdb-data:
+    name: ${SLOT_TRAJECTDB_VOLUME:-futureagi_slot_${SLOT_ID:?SLOT_ID is required}_trajectdb_data}
   slot-redis-data:
     name: ${SLOT_REDIS_VOLUME:-futureagi_slot_${SLOT_ID:?SLOT_ID is required}_redis_data}
   slot-rabbitmq-data:

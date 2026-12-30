@@ -99,7 +99,7 @@ def events(monkeypatch):
     def reader():
         yield SimpleNamespace(root_ids_by_trace_ids=lambda *a, **k: {"trace-1": "root"})
 
-    monkeypatch.setattr("tracer.services.clickhouse.v2.get_reader", reader)
+    monkeypatch.setattr("tracer.services.trajectdb.span_reader.get_reader", reader)
     monkeypatch.setattr(
         "tracer.queries.helpers.get_default_workspace_for_project",
         lambda project: SimpleNamespace(id="workspace-1"),

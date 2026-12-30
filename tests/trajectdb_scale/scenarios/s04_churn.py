@@ -14,8 +14,8 @@ TITLE = "Mirror-table churn, dictionaries, compaction"
 
 # Real versions are nanoseconds: above 2^53, where a float would lose digits.
 VERSION_BASE = 1_798_000_000_000_000_001
-DATASET, PROMPT, CELL = "pg_model_hub_dataset_source", "pg_model_hub_prompt_version_source", "pg_model_hub_cell_source"
-COLUMNS = {DATASET: ("organization_id", "name"), PROMPT: ("template_id", "version"), CELL: ("dataset_id", "value")}
+DATASET, PROMPT, CELL = "pg_model_hub_dataset", "pg_model_hub_promptversion", "pg_model_hub_cell"
+COLUMNS = {DATASET: ("organization_id", "name"), PROMPT: ("original_template_id", "template_version"), CELL: ("dataset_id", "value")}
 
 Change = Tuple[str, Dict[str, Any]]
 
@@ -39,7 +39,7 @@ def make_changes(config: Dict[str, Any]) -> Tuple[List[Change], Dict[str, Dict[s
         if rng.random() < config["deleted"]:
             history.append((history[-1][0], 1))
         for step, (value, deleted) in enumerate(history):
-            row = {"id": row_id, first: f"parent-{i % 97}", second: value, "_version": VERSION_BASE + i * 8 + step, "is_deleted": deleted}
+            row = {"id": row_id, first: f"parent-{i % 97}", second: value, "_peerdb_version": VERSION_BASE + i * 8 + step, "_peerdb_is_deleted": deleted}
             changes.append((table, row))
             if step < len(history) - 1 and rng.random() < 0.05:
                 changes.append((table, row))
@@ -81,8 +81,8 @@ def compare(client: Client, final: Dict[str, Dict[str, Dict[str, Any]]]) -> Tupl
     checked, wrong = 0, []
     for table, rows in final.items():
         first, second = COLUMNS[table]
-        got = {r[0]: (r[1], r[2], int(r[3])) for r in client.rows(f"SELECT id, {first}, {second}, _version FROM {table}")}
-        want = {k: (r[first], r[second], r["_version"]) for k, r in rows.items() if not r["is_deleted"]}
+        got = {r[0]: (r[1], r[2], int(r[3])) for r in client.rows(f"SELECT id, {first}, {second}, _peerdb_version FROM {table}")}
+        want = {k: (r[first], r[second], r["_peerdb_version"]) for k, r in rows.items() if not r["_peerdb_is_deleted"]}
         checked += len(want)
         if got != want:
             missing, extra = want.keys() - got.keys(), got.keys() - want.keys()
@@ -92,10 +92,10 @@ def compare(client: Client, final: Dict[str, Dict[str, Dict[str, Any]]]) -> Tupl
 
 
 def check_dictionaries(result: Result, client: Client, final: Dict[str, Dict[str, Dict[str, Any]]], label: str) -> None:
-    for name, table, attributes in (("pg_dataset_dict", DATASET, ("organization_id", "name")), ("pg_prompt_version_dict", PROMPT, ("template_id", "version"))):
+    for name, table, attributes in (("pg_dataset_dict", DATASET, ("organization_id", "name")), ("pg_prompt_version_dict", PROMPT, ("original_template_id", "template_version"))):
         rows = final[table]
-        live = {k: tuple(r[a] for a in attributes) for k, r in rows.items() if not r["is_deleted"]}
-        gone = [k for k, r in rows.items() if r["is_deleted"]]
+        live = {k: tuple(r[a] for a in attributes) for k, r in rows.items() if not r["_peerdb_is_deleted"]}
+        gone = [k for k, r in rows.items() if r["_peerdb_is_deleted"]]
         looked = ", ".join(f"dictGet('{name}', '{a}', id)" for a in attributes)
         got = {r[0]: tuple(r[1:]) for r in client.rows(f"SELECT id, {looked} FROM {table}")}
         listed = ", ".join(f"'{k}'" for k in gone[:2000])
@@ -105,7 +105,7 @@ def check_dictionaries(result: Result, client: Client, final: Dict[str, Dict[str
 
 def dictionary_delay(client: Client, table_row: Dict[str, Any], limit: float) -> Dict[str, Any]:
     """Seconds until a dictionary shows a change on its own."""
-    changed = {**table_row, "name": "changed-later", "_version": table_row["_version"] + 5}
+    changed = {**table_row, "name": "changed-later", "_peerdb_version": table_row["_peerdb_version"] + 5}
     client.insert_rows(DATASET, [changed])
     lookup = f"SELECT dictGet('pg_dataset_dict', 'name', '{changed['id']}')"
     begun = time.perf_counter()
@@ -152,7 +152,7 @@ def check_metric_tables(result: Result, server: Server, client: Client, config: 
 
 def run(result: Result, config: Dict[str, Any], binary: str) -> None:
     changes, final = make_changes(config)
-    deleted = sum(r["is_deleted"] for rows in final.values() for r in rows.values())
+    deleted = sum(r["_peerdb_is_deleted"] for rows in final.values() for r in rows.values())
     with running_server("s04", binary=binary) as server:
         client = server.client()
         with server.measure() as usage:
@@ -162,18 +162,16 @@ def run(result: Result, config: Dict[str, Any], binary: str) -> None:
         result.equal("every change batch was acknowledged", summary["failed"], 0)
         checked, wrong = compare(client, final)
         result.gate("every key shows its latest version and deleted keys are gone", not wrong, f"{checked} live rows compared; {wrong}")
-        flagged = sum(int(client.scalar(f"SELECT countIf(is_deleted = 1) FROM {t}") or 0) for t in COLUMNS)
-        result.equal("control: rows with is_deleted = 1 are hidden from SELECT", flagged, 0)
-        through_view = int(client.scalar("SELECT count() FROM pg_model_hub_dataset"))
-        result.equal("the pg_model_hub_dataset view agrees", through_view, sum(not r["is_deleted"] for r in final[DATASET].values()))
+        flagged = sum(int(client.scalar(f"SELECT countIf(_peerdb_is_deleted = 1) FROM {t}") or 0) for t in COLUMNS)
+        result.equal("control: rows with _peerdb_is_deleted = 1 are hidden from SELECT", flagged, 0)
 
         for name in ("pg_dataset_dict", "pg_prompt_version_dict"):
             client.command(f"SYSTEM RELOAD DICTIONARY {name}")
         check_dictionaries(result, client, final, "after reload")
         if config["stale_seconds"]:
-            key, row = next((k, r) for k, r in final[DATASET].items() if not r["is_deleted"])
+            key, row = next((k, r) for k, r in final[DATASET].items() if not r["_peerdb_is_deleted"])
             delay = dictionary_delay(client, row, config["stale_seconds"])
-            final[DATASET][key] = {**row, "name": "changed-later", "_version": row["_version"] + 5}
+            final[DATASET][key] = {**row, "name": "changed-later", "_peerdb_version": row["_peerdb_version"] + 5}
             result.metrics["dictionary_delay"] = delay
             result.finding(
                 f"A dictionary showed a changed row after {delay['seconds']}s (LIFETIME is 30 to 60s)." if delay["refreshed_on_its_own"]
@@ -186,7 +184,7 @@ def run(result: Result, config: Dict[str, Any], binary: str) -> None:
             with server.measure() as usage:
                 reply = client.command(f"OPTIMIZE TABLE {table} FINAL CLEANUP")
             sizes[table] = {**usage, "reply": reply.text.strip(), "disk_mb_before": round(before / 1e6, 1), "disk_mb_after": round(server.disk_bytes() / 1e6, 1)}
-            live = sum(not r["is_deleted"] for r in final[table].values())
+            live = sum(not r["_peerdb_is_deleted"] for r in final[table].values())
             result.gate(f"{table}: OPTIMIZE FINAL CLEANUP keeps exactly the live rows", str(live) in reply.text.split() and int(client.scalar(f"SELECT count() FROM {table}")) == live, reply.text.strip())
         result.metrics.setdefault("optimize", {}).update(sizes)
         checked, wrong = compare(client, final)
@@ -197,10 +195,10 @@ def run(result: Result, config: Dict[str, Any], binary: str) -> None:
         check_metric_tables(result, server, client, config)
 
         # CLEANUP drops the tombstone itself. What does an old event do then?
-        gone = {k for k, r in final[CELL].items() if r["is_deleted"]}
+        gone = {k for k, r in final[CELL].items() if r["_peerdb_is_deleted"]}
         old = {}
         for table, row in changes:
-            if table == CELL and row["id"] in gone and not row["is_deleted"]:
+            if table == CELL and row["id"] in gone and not row["_peerdb_is_deleted"]:
                 old[row["id"]] = row
         replay = list(old.values())[:200]
         client.insert_rows(CELL, replay, "late-replay")

@@ -45,17 +45,13 @@ from tracer.services.bulk_export_topic import (
     resolve_topic_filter_within_cap,
     topic_too_large_message,
 )
-from tracer.services.clickhouse.read_budget import (
-    ReadDeadline,
-    ReadDeadlineExceeded,
-    is_clickhouse_query_size_error,
+from tracer.services.read_deadlines import ReadDeadline, ReadDeadlineExceeded
+from tracer.services.trajectdb.errors import (
+    TrajectDbQueryError,
     is_read_budget_error,
+    is_read_unavailable_error,
 )
-from tracer.services.clickhouse.v2 import get_reader, reader_with_server_cap
-from tracer.services.clickhouse.v2.trajectory_hydration import (
-    TrajectoryContentUnavailable,
-    TrajectoryHydrationUnavailable,
-)
+from tracer.services.trajectdb.span_reader import get_reader, reader_with_server_cap
 from tracer.services.dataset_bulk import SPANS_UNAVAILABLE, import_spans_bulk
 from tracer.services.dataset_export_scope import export_scope, workspace_scope_q
 from tracer.services.dataset_sources import (
@@ -385,10 +381,9 @@ class DatasetView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             logger.exception(f"Error in creating dataset observe:  {str(e)}")
             return self._gm.bad_request(f"Error creating the dataset observe {str(e)}")
 
-        except (TrajectoryHydrationUnavailable, TrajectoryContentUnavailable):
-            raise  # 503 (Retry-After when retryable) from the global handler
-
         except Exception as e:
+            if is_read_unavailable_error(e):
+                raise  # 503 from the global handler
             logger.exception(f"Error in creating dataset observe:  {str(e)}")
             return self._gm.internal_server_error_response(
                 f"Error creating the dataset observe {str(e)}"
@@ -579,10 +574,9 @@ class DatasetView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             logger.exception(f"Error in adding to existing dataset:  {str(e)}")
             return self._gm.bad_request(f"Error adding to existing dataset {str(e)}")
 
-        except (TrajectoryHydrationUnavailable, TrajectoryContentUnavailable):
-            raise  # 503 (Retry-After when retryable) from the global handler
-
         except Exception as e:
+            if is_read_unavailable_error(e):
+                raise  # 503 from the global handler
             logger.exception(f"Error in adding to existing dataset: {str(e)}")
             return self._gm.internal_server_error_response(
                 f"Error adding to existing dataset {str(e)}"
@@ -988,7 +982,10 @@ def _span_ids_for_select_all(
             else:
                 ch_span_ids = []
     except Exception as exc:
-        if is_clickhouse_query_size_error(exc):
+        if (
+            isinstance(exc, TrajectDbQueryError)
+            and exc.error_class == "payload_too_large"
+        ):
             raise ValueError(
                 "Too many rows are excluded from the selection. Send filters "
                 "that leave them out and try again."

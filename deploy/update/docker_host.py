@@ -22,7 +22,7 @@ from dataclasses import dataclass
 from typing import Optional, Tuple
 
 from .compatibility import decode_document
-from .contracts import ReasonCode
+from .contracts import ReasonCode, STANDALONE_STORES
 from .host_facts import daemon_space_available
 from .orchestrator import GuardRefused, require
 
@@ -32,10 +32,10 @@ LISTING_ATTEMPTS = 5
 SOURCE_DIGESTS = {
     "daemon_storage.py": "5ff3278b2a92ea7a0fef2223c9f1c69806859504e02fae14e27ce955e547b8ef",
     "daemon_overlay2.py": "575b9968ad17d8126bf300ec9f029d34803a17822b595cd94e5d6cbd0ed4b84d",
-    "standalone.py": "e2db5a3a98aa5db99f4a59d1634d3c8162a56204be3341eeb429ea4b6854776f",
+    "standalone.py": "ee758e7a0eba5b64d1fce759c97981d5680e3543f3df2d7ef64f881cccc016dd",
     "volume_storage.py": "b4be2088a0fdf80fa82b3d92b0dd7766f9d73706cebe0a84e2a5cef5ab69a31a",
-    "migration-apps.json": "eb9875370b13dd56a6fbcb5a71bf7cb6e8d9f3233c65f0827e9f8a492c5be799",
-    "automatic-layout.json": "d554751f1ad97fcb4f6e45b49b2ffe2b6f0a2f22bcb07755904e04d57a1a94b1",
+    "migration-apps.json": "0d4404bb42f45d97edf22333b96b513aee03d5dbd5c8f419e6298ac7d0d704ba",
+    "automatic-layout.json": "360bb805f4899e3f5f6e4a84ed31f376b422a8617dec563deb2e5875d3e56b7b",
 }
 
 
@@ -346,7 +346,7 @@ def observe_daemon_storage(installation, registration, *, helper_image_id=None, 
                                   timeout=timeout).available_bytes
 
 
-VOLUME_ROLES = {"app-data": "app", "postgres-data": "postgres", "clickhouse-data": "clickhouse"}
+VOLUME_ROLES = {role: service for role, (service, _) in STANDALONE_STORES.items()}
 HELPER_LABEL = "ai.futureagi.readonly-observation"
 # Match standalone_restore.preflight_capacity's per-member metadata allowance.
 RESTORE_MEMBER_OVERHEAD_BYTES = 8192

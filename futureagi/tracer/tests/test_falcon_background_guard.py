@@ -26,7 +26,7 @@ def test_unready_background_analysis_fails_before_spend_or_dispatch(
     trace_id, project_id = str(uuid.uuid4()), str(project.id)
     sentinels = []
     for target in (
-        "tracer.services.clickhouse.v2.get_reader",
+        "tracer.services.trajectdb.span_reader.get_reader",
         "tracer.queries.deep_analysis_state.set_running",
         "django.core.cache.cache.add",
         "django.core.cache.cache.set",

@@ -59,7 +59,7 @@ function driverFor(observed = {}) {
     async perform(stage, { ledger }) {
       await ledger.measure({ dimension: 'A', primitive: stage.human_actions[0] ?? 'command', actor: 'synthetic-operator', step: stage.id,
         phase: stage.phase, target: 'synthetic-target', items: ['synthetic-item'], decision }, () => {});
-      ledger.stage({ step: stage.id, phase: stage.phase, source: stage.id === 'verify-host-loads' ? 'clickhouse' : 'api', artifactHash: hash, decision });
+      ledger.stage({ step: stage.id, phase: stage.phase, source: stage.id === 'verify-host-loads' ? 'trajectdb' : 'api', artifactHash: hash, decision });
       // The configured cohort skips cold stages, so faults belong to the first performed stage.
       if (!faulted) { faulted = true; for (const fault of job.fault_ids) ledger.fault(fault, `scenario-${fault}`); }
     },

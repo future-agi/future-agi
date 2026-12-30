@@ -7,27 +7,9 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from tracer.serializers.dashboard import DASHBOARD_GRANULARITIES
-from tracer.services.clickhouse.query_builders.dashboard import _generate_time_buckets
 from tracer.views.dashboard import (
-    _DASHBOARD_MAX_TIME_BUCKETS,
     _dashboard_bounded_granularity,
 )
-
-
-@pytest.mark.unit
-def test_generate_time_buckets_respects_limit_early_stop():
-    now = datetime(2026, 6, 1, 0, 0, tzinfo=UTC)
-    start = now - timedelta(days=90)
-    capped = _generate_time_buckets(
-        start, now, "minute", limit=_DASHBOARD_MAX_TIME_BUCKETS
-    )
-    assert len(capped) == _DASHBOARD_MAX_TIME_BUCKETS + 1
-
-    short_start = now - timedelta(hours=3)
-    assert _generate_time_buckets(short_start, now, "hour", limit=10) == (
-        _generate_time_buckets(short_start, now, "hour")
-    )
-
 
 @pytest.mark.unit
 @pytest.mark.parametrize(

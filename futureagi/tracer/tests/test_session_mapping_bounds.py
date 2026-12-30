@@ -48,8 +48,8 @@ def test_session_traces_ch_enforces_trace_cap_inside_session_mapping_limits() ->
         return SimpleNamespace(id=tid, created_at=datetime(2026, 12, 19, tzinfo=UTC))
 
     with (
-        patch("tracer.services.clickhouse.v2.get_reader", _fake_reader),
-        patch("tracer.services.clickhouse.v2.eval_loader.get_trace", _fake_get_trace),
+        patch("tracer.services.trajectdb.span_reader.get_reader", _fake_reader),
+        patch("tracer.services.trajectdb.eval_loader.get_trace", _fake_get_trace),
         session_mapping_limits(max_traces=3, max_spans=100),
     ):
         traces = _session_traces_ch(session)
@@ -88,8 +88,8 @@ def test_session_traces_ch_allows_background_eval_over_cap_without_limits() -> N
         return SimpleNamespace(id=tid, created_at=datetime(2026, 12, 19, tzinfo=UTC))
 
     with (
-        patch("tracer.services.clickhouse.v2.get_reader", _fake_reader),
-        patch("tracer.services.clickhouse.v2.eval_loader.get_trace", _fake_get_trace),
+        patch("tracer.services.trajectdb.span_reader.get_reader", _fake_reader),
+        patch("tracer.services.trajectdb.eval_loader.get_trace", _fake_get_trace),
     ):
         traces = _session_traces_ch(session)
 
@@ -120,11 +120,7 @@ def test_ordered_trace_spans_enforces_cumulative_span_budget_only_when_bounded()
 
     with (
         patch(
-            "tracer.services.clickhouse.v2.eval_loader._read_source",
-            return_value="clickhouse",
-        ),
-        patch(
-            "tracer.services.clickhouse.v2.eval_loader.filter_observation_spans_by_trace",
+            "tracer.services.trajectdb.eval_loader.filter_observation_spans_by_trace",
             side_effect=lambda tid, **kwargs: spans_by_trace[tid],
         ),
         patch.object(eval_utils, "_prime_span_attributes_gate"),
@@ -190,7 +186,7 @@ def test_eval_playground_view_returns_400_with_limit_message_on_session_cap() ->
         ),
         patch("tracer.models.project.Project.objects.filter", return_value=project_qs),
         patch(
-            "tracer.services.clickhouse.v2.trace_session_dict_reader.resolve_session_fields",
+            "tracer.services.trajectdb.trace_session_dict_reader.resolve_session_fields",
             return_value={
                 session_id: {
                     "project_id": project_id,

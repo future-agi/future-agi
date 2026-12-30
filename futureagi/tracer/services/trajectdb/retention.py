@@ -1,8 +1,13 @@
 """TrajectDB retention and erasure runner.
 
-Retention never drops partitions. It purges individual trace IDs through the
-native ``PURGE TRACE`` ledger and records an append-only tombstone for custom
-rows. Cleanup is requested only after the purge batch has been accepted.
+Retention never drops partitions. It records an append-only tombstone for each
+trace, and then erases it through the native ``PURGE TRACE`` ledger. Cleanup is
+requested only after the purge batch has been accepted.
+
+``PURGE TRACE`` takes a trace id and nothing else, and the sender chooses the
+id: it also erases what another project stored under it. So it runs only for an
+id that no other project holds. The spans of a shared one are deleted by a
+statement that names the project (as ``writers.deletes`` does).
 """
 from __future__ import annotations
 
@@ -14,7 +19,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Iterable, Sequence
 
-from .apply_schema import TrajectDBHTTP
+from .apply_schema import TrajectDBHTTP, sql_literal as _sql_literal
 
 
 @dataclass(frozen=True)
@@ -46,21 +51,54 @@ DEFAULT_CLEANUP_TABLES = (
 )
 
 
-def _sql_literal(value: str) -> str:
-    """``value`` as a quoted literal for ``POST /``.
-
-    That route reads backslash escapes whatever the dialect header says, so an
-    unescaped trailing backslash would run past the closing quote. Backslashes
-    go first, or the ones added here would be escaped too.
-    """
-    return "'" + str(value).replace("\\", "\\\\").replace("'", "''") + "'"
+class SpansStillLive(RuntimeError):
+    """The project's spans of a trace were still readable after its erasure."""
 
 
-def purge_trace(client: TrajectDBHTTP, trace_id: str) -> None:
-    """Purge one non-zero trace id through TrajectDB's GDPR ledger."""
-    if not trace_id or not trace_id.strip("0-"):
+def _count(client: TrajectDBHTTP, table: str, where: str) -> int:
+    reply = client.execute(f"SELECT count() FROM {table} WHERE {where} FORMAT TSV")
+    return int(reply.strip() or 0)
+
+
+def _held_elsewhere(client: TrajectDBHTTP, project_id: str, trace_id: str) -> bool:
+    """Whether another project has spans or scores under this trace id. The
+    server matches the dashed, the 32-digit and the upper-case form alike."""
+    other = (
+        f"trace_id = {_sql_literal(trace_id)} "
+        f"AND project_id NOT IN ('', {_sql_literal(project_id)})"
+    )
+    return any(_count(client, table, other) for table in ("spans", "scores"))
+
+
+def _erase_trace(client: TrajectDBHTTP, project_id: str, trace_id: str) -> None:
+    own = (
+        f"project_id = {_sql_literal(project_id)} "
+        f"AND trace_id = {_sql_literal(trace_id)}"
+    )
+    if _held_elsewhere(client, project_id, trace_id):
+        # TrajectDB 1.14.2 cannot delete ``scores`` of one project: they stay.
+        client.execute(f"DELETE FROM spans WHERE {own}")
+    else:
+        client.execute(f"PURGE TRACE {_sql_literal(trace_id)}")
+    if _count(client, "spans", own):
+        raise SpansStillLive("spans of an erased trace are still live")
+
+
+def _checked(item: RetentionItem) -> RetentionItem:
+    if not item.project_id or not item.project_id.strip():
+        raise ValueError("project_id is required")
+    # An all-zero id is the one every malformed trace shares.
+    if not item.trace_id or not item.trace_id.strip("0-"):
         raise ValueError("trace_id must be non-zero")
-    client.execute(f"PURGE TRACE {_sql_literal(trace_id)}")
+    return item
+
+
+def purge_trace(client: TrajectDBHTTP, project_id: str, trace_id: str, *, reason: str = "retention", source: str = "retention_runner") -> None:
+    """Record one trace of the project in ``deleted_traces``, then erase it.
+
+    Raises when a statement fails or spans are left. Repeating the call finishes
+    what is left. Nothing of another project is touched."""
+    run_retention(client, [RetentionItem(project_id, trace_id, reason=reason, source=source)], dry_run=False, cleanup_tables=())
 
 
 def append_tombstones(client: TrajectDBHTTP, items: Sequence[RetentionItem]) -> int:
@@ -111,13 +149,14 @@ def run_retention(
     """
     if dry_run:
         return RetentionResult(len(items), 0, 0, (), True)
-    purged = 0
-    for item in items:
-        purge_trace(client, item.trace_id)
-        purged += 1
+    # Refused before anything is written, and the tombstones go first: a late
+    # span must not bring back a trace whose erasure was interrupted.
+    items = [_checked(item) for item in items]
     tombstones = append_tombstones(client, items)
+    for item in items:
+        _erase_trace(client, item.project_id, item.trace_id)
     optimized = optimize_cleanup(client, cleanup_tables) if items else ()
-    return RetentionResult(len(items), purged, tombstones, optimized, False)
+    return RetentionResult(len(items), len(items), tombstones, optimized, False)
 
 
 def _parser() -> argparse.ArgumentParser:

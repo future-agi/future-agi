@@ -7,7 +7,7 @@
 # Ports (18xxx-19xxx range to avoid collisions):
 #   - PostgreSQL: 15432
 #   - Redis: 16379
-#   - ClickHouse: 19000 (native), 18123 (HTTP)
+#   - TrajectDB: 14318 (HTTP; settings.TRAJECTDB's default URL)
 #   - MinIO: 19005 (API), 19006 (Console)
 #   - Serving: 18080
 
@@ -19,6 +19,7 @@ services:
   test-db:
     image: postgres:16-alpine
     container_name: sdk-test-db
+    command: ["postgres", "-c", "wal_level=logical"]
     environment:
       POSTGRES_USER: test_user
       POSTGRES_PASSWORD: test_password
@@ -42,19 +43,27 @@ services:
       timeout: 3s
       retries: 5
 
-  test-clickhouse:
-    image: clickhouse/clickhouse-server:25.3.14.14-alpine
-    container_name: sdk-test-clickhouse
+  test-trajectdb:
+    image: ghcr.io/future-agi/trajectdb:v1.14.2
+    container_name: sdk-test-trajectdb
+    command:
+      - serve
+      - --data
+      - /data
+      - --bind
+      - 0.0.0.0:4318
+      - --max-query-memory-mb
+      - "2048"
+      - --allow-insecure-bind
+    environment:
+      TRAJECTDB_ALLOWED_HOSTS: "test-trajectdb,localhost,127.0.0.1"
     ports:
-      - "18123:8123"
-      - "19000:9000"
-    volumes:
-      - ../deploy/clickhouse/config.d/zz-access-control.xml:/etc/clickhouse-server/config.d/zz-access-control.xml:ro
+      - "127.0.0.1:14318:4318"
     healthcheck:
-      test: ["CMD", "wget", "--quiet", "--tries=1", "--spider", "http://localhost:8123/ping"]
+      test: ["CMD", "trajectdb", "healthcheck", "--url", "http://127.0.0.1:4318/readyz"]
       interval: 5s
       timeout: 3s
-      retries: 5
+      retries: 10
 
   test-minio:
     # Frozen build of the last community MinIO release (upstream images are

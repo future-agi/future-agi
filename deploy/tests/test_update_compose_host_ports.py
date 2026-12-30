@@ -48,7 +48,7 @@ def beyond_loopback(*files: str, **env_overrides: str) -> tuple[set[str], set[st
 class DistributedHostPortTest(unittest.TestCase):
     def test_only_the_public_services_listen_beyond_loopback(self):
         services, beyond = beyond_loopback("docker-compose.distributed.yml")
-        self.assertTrue({"temporal-ui", "peerdb-ui", "serving"} <= services)
+        self.assertTrue({"temporal-ui", "trajectdb", "serving"} <= services)
         self.assertEqual(beyond, {"backend"})
 
     def test_ui_and_gateway_bind_vars_override_loopback_and_persist_on_update(self):

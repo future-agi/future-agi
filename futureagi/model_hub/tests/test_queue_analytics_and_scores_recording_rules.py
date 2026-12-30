@@ -8,7 +8,7 @@ Verifies that:
 - ``GET /model-hub/scores/for-source/``, ``GET /model-hub/scores/``, and
   ``GET /model-hub/scores/{id}/`` apply the same recording visibility rules to
   score ``value``, ``notes``, ``value_history``, ``QueueItemNote`` rows, and
-  legacy ``SpanNotes`` rows without reading full span rows from ClickHouse.
+  legacy ``SpanNotes`` rows without reading full span rows from TrajectDB.
 - Unavailable evidence or lookup failures fail closed, and an aged-out/missing
   trace in a batch withholds only itself while preserving kept traces.
 """
@@ -19,7 +19,6 @@ import json
 import uuid
 
 import pytest
-from clickhouse_connect.driver.exceptions import DatabaseError, OperationalError
 from rest_framework import status
 from rest_framework.test import APIClient
 
@@ -51,9 +50,10 @@ from model_hub.tests.test_eval_playground_call_recording_gate import (
 )
 from tfc.constants.roles import OrganizationRoles
 from tracer.models.span_notes import SpanNotes
-from tracer.services.clickhouse.v2.span_reader import SpanScope
 from tracer.services.simulation_recordings import RecordingLookupUnavailable
 from tracer.services.simulation_visibility import SIMULATION_RUN_ID_KEY
+from tracer.services.trajectdb import TrajectDbConnectionError, TrajectDbError
+from tracer.services.trajectdb.span_reader import SpanScope
 from tracer.tests.test_recording_responses_tracer import DOCS_URL, _with_docs
 from tracer.tests.test_recording_trace_detail_parity import _marked, _run
 from tracer.tests.test_simulation_call_recordings import linked_attributes, linked_call
@@ -94,7 +94,7 @@ RESOURCES = {
 
 
 class _LeanScopeReader:
-    """ClickHouse reader stub allowing only lean scope projections."""
+    """Span reader stub allowing only lean scope projections."""
 
     def __init__(self, spans):
         self._spans = list(spans)
@@ -191,7 +191,7 @@ def _make_text_label(organization, workspace, name: str) -> AnnotationsLabels:
 def _install_store(monkeypatch, spans, spans_by_trace):
     reader = _LeanScopeReader(spans)
     sent: list = []
-    monkeypatch.setattr("tracer.services.clickhouse.v2.get_reader", lambda: reader)
+    monkeypatch.setattr("tracer.services.trajectdb.span_reader.get_reader", lambda: reader)
     monkeypatch.setattr(
         "tracer.services.simulation_recordings.evidence_execute",
         evidence_execute_for(spans_by_trace, sent=sent),
@@ -727,7 +727,7 @@ def test_queue_score_surfaces_follow_call_recording_level(
     assert SCORE_NOTE_URL in score.notes
 
 
-@pytest.mark.parametrize("failure", [DatabaseError, OperationalError])
+@pytest.mark.parametrize("failure", [TrajectDbError, TrajectDbConnectionError])
 def test_missing_span_scope_withholds_scores_on_reader_error(
     user, organization, workspace, monkeypatch, failure
 ):
@@ -754,7 +754,7 @@ def test_missing_span_scope_withholds_scores_on_reader_error(
         raise failure("scope unavailable")
 
     monkeypatch.setattr(reader, "scope_by_ids", unavailable)
-    monkeypatch.setattr("tracer.services.clickhouse.v2.get_reader", lambda: reader)
+    monkeypatch.setattr("tracer.services.trajectdb.span_reader.get_reader", lambda: reader)
     client = _jwt_client(user, organization, workspace)
     paths = [SCORE_URL, f"{SCORE_URL}{score.id}/", f"{QUEUE_URL}{queue.id}/analytics/"]
     for path in paths:
@@ -857,7 +857,7 @@ def test_unavailable_recording_evidence_fails_closed_on_analytics_and_scores(
         )
 
     reader = _LeanScopeReader([span])
-    monkeypatch.setattr("tracer.services.clickhouse.v2.get_reader", lambda: reader)
+    monkeypatch.setattr("tracer.services.trajectdb.span_reader.get_reader", lambda: reader)
 
     def evidence_down(*_args, **_kwargs):
         raise RuntimeError("trace store unavailable")

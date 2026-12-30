@@ -6,8 +6,8 @@
 # same process, a Temporal dev server (SQLite on /data), fi-collector,
 # agentcc-gateway, the UI (nginx), Redis (no persistence) and S3-compatible
 # object storage. Code evals run in the dedicated `code-executor` container.
-# Postgres and ClickHouse keep
-# their official images (docker-compose.yml). docker-compose.distributed.yml runs the
+# Postgres and TrajectDB (the server, and its mirror of Postgres) keep their
+# official images (docker-compose.yml). docker-compose.distributed.yml runs the
 # same components as separate services.
 #
 # The image is assembled from the published component images, so the build
@@ -198,9 +198,6 @@ ENV MALLOC_ARENA_MAX=2
 # app writes its upload bucket's policy in the form VersityGW accepts
 # (tfc/utils/storage_client.py, BUNDLED_VERSITYGW).
 ENV STORAGE_BUNDLED_SERVER=versitygw
-# Postgres -> ClickHouse change data capture without PeerDB: capture triggers
-# drained by the embedded Temporal worker. The backend's default is peerdb.
-ENV FI_CDC_MODE=outbox
 
 VOLUME ["/data"]
 EXPOSE 3000 8000 4317 4318 8080 9005

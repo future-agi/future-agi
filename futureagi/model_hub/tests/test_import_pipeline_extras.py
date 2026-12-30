@@ -236,7 +236,7 @@ class TestRowActivityAndImageSlotsAndChunkReceipts:
 
         with (
             patch(
-                "tracer.services.clickhouse.v2.get_reader",
+                "tracer.services.trajectdb.span_reader.get_reader",
                 return_value=nullcontext(object()),
             ),
             patch.object(

@@ -27,7 +27,6 @@ from tracer.utils.eval import (
     evaluate_observation_span,
     evaluate_observation_span_observe,
     evaluate_trace_observe,
-    evaluate_trace_session_observe,
 )
 
 MARKER = "synthetic-judge-body-41c9"
@@ -79,7 +78,7 @@ def span_run(mocker, observation_span, project_version):
     observation_span.project_version = project_version
     observation_span.save(update_fields=["project_version"])
     mocker.patch(
-        "tracer.services.clickhouse.v2.eval_loader.get_observation_span",
+        "tracer.services.trajectdb.eval_loader.get_observation_span",
         return_value=observation_span,
     )
     mocker.patch("tracer.utils.eval._process_mapping", return_value=dict(RUN_PARAMS))
@@ -105,7 +104,7 @@ def session_id(monkeypatch, trace_session):
         "bookmarked": False,
     }
     monkeypatch.setattr(
-        "tracer.services.clickhouse.v2.trace_session_dict_reader."
+        "tracer.services.trajectdb.trace_session_dict_reader."
         "resolve_session_fields",
         lambda ids, **kwargs: {sid: fields},
     )
@@ -211,34 +210,6 @@ def test_a_failed_trace_run_stores_and_logs_no_judge_text(
     assert_logged_by_class_only(logs, capsys)
 
 
-@pytest.mark.django_db
-def test_a_failed_session_run_stores_and_logs_no_judge_text(
-    mocker,
-    session_id,
-    custom_eval_config,
-    failing_judge,
-    cost_rows,
-    capsys,
-):
-    mocker.patch(
-        "tracer.utils.eval._process_session_mapping", return_value=dict(RUN_PARAMS)
-    )
-
-    with capture_logs() as logs:
-        result = evaluate_trace_session_observe._original_func(
-            session_id=session_id,
-            custom_eval_config_id=str(custom_eval_config.id),
-        )
-
-    assert result is True
-    row = EvalLogger.objects.get(
-        trace_session_id=session_id, custom_eval_config=custom_eval_config
-    )
-    assert_fixed_failure_row(row)
-    assert_fixed_cost_row(cost_rows)
-    assert_logged_by_class_only(logs, capsys)
-
-
 # -- 3. A plain ValueError out of the mapping step ----------------------------
 
 
@@ -280,47 +251,6 @@ def test_a_trace_value_error_records_the_fixed_reason(
     assert MARKER not in captured.out + captured.err
 
 
-@pytest.mark.django_db
-def test_a_session_value_error_records_the_fixed_reason(
-    mocker,
-    no_retired_redirect,
-    session_id,
-    custom_eval_config,
-    eval_task,
-    capsys,
-):
-    mocker.patch(
-        "tracer.utils.eval._process_session_mapping",
-        side_effect=ValueError(f"mapping blew up: {MARKER}"),
-    )
-
-    with capture_logs() as logs:
-        result = evaluate_trace_session_observe._original_func(
-            session_id=session_id,
-            custom_eval_config_id=str(custom_eval_config.id),
-            eval_task_id=str(eval_task.id),
-        )
-
-    assert result is False
-    eval_task.refresh_from_db()
-    assert eval_task.failed_spans[-1]["error"] == EVALUATION_FAILED_REASON
-    assert MARKER not in repr(eval_task.failed_spans)
-    row = EvalLogger.objects.get(
-        trace_session_id=session_id, custom_eval_config=custom_eval_config
-    )
-    assert row.error is True
-    assert row.results_explanation == {"reason": EVALUATION_FAILED_REASON}
-    assert row.error_message == FAILED_MESSAGE
-    assert MARKER not in repr(
-        [row.output_metadata, row.results_explanation, row.eval_explanation]
-    )
-    assert_input_error_logged(
-        logs, "evaluate_trace_session_observe_input_error", "ValueError"
-    )
-    captured = capsys.readouterr()
-    assert MARKER not in captured.out + captured.err
-
-
 # -- 4. A missing required attribute is user-fixable text and is kept ---------
 
 
@@ -355,41 +285,6 @@ def test_a_trace_missing_attribute_keeps_its_own_text(
     assert warning["error_type"] == "EvalInputError"
 
 
-@pytest.mark.django_db
-def test_a_session_missing_attribute_keeps_its_own_text(
-    no_retired_redirect, session_id, custom_eval_config, eval_task
-):
-    custom_eval_config.mapping = {"input": "no_such_session_field"}
-    custom_eval_config.save(update_fields=["mapping"])
-    expected = (
-        "Required attribute 'no_such_session_field' for key 'input' "
-        f"not found on session {session_id}"
-    )
-
-    with capture_logs() as logs:
-        result = evaluate_trace_session_observe._original_func(
-            session_id=session_id,
-            custom_eval_config_id=str(custom_eval_config.id),
-            eval_task_id=str(eval_task.id),
-        )
-
-    assert result is False
-    eval_task.refresh_from_db()
-    assert eval_task.failed_spans[-1]["error"] == expected
-    row = EvalLogger.objects.get(
-        trace_session_id=session_id, custom_eval_config=custom_eval_config
-    )
-    assert row.error is True
-    assert row.results_explanation == {"reason": expected}
-    assert row.error_message == f"Error during evaluation: {expected}"
-    [warning] = [
-        e
-        for e in logs
-        if e.get("event") == "evaluate_trace_session_observe_input_error"
-    ]
-    assert warning["error_type"] == "EvalInputError"
-
-
 # -- 5. A span missing a mapped attribute is a skip, not a failure ------------
 
 
@@ -399,7 +294,7 @@ def test_a_span_missing_attribute_is_a_skip(
     activity, mocker, observation_span, custom_eval_config
 ):
     mocker.patch(
-        "tracer.services.clickhouse.v2.eval_loader.get_observation_span",
+        "tracer.services.trajectdb.eval_loader.get_observation_span",
         return_value=observation_span,
     )
     custom_eval_config.mapping = {"input": "no_such_attribute"}
@@ -688,24 +583,6 @@ def test_an_unexpected_trace_failure_logs_the_class_only(
 
 
 @pytest.mark.django_db
-def test_an_unexpected_session_failure_logs_the_class_only(
-    mocker, no_retired_redirect, session_id, custom_eval_config
-):
-    mocker.patch(
-        "tracer.utils.eval._process_session_mapping", side_effect=_raise_with_marker()
-    )
-
-    with capture_logs() as logs:
-        result = evaluate_trace_session_observe._original_func(
-            session_id=session_id,
-            custom_eval_config_id=str(custom_eval_config.id),
-        )
-
-    assert result is False
-    assert_class_only_event(logs, "evaluate_trace_session_observe_failed")
-
-
-@pytest.mark.django_db
 def test_a_failed_trace_task_update_logs_the_class_only(
     mocker, no_retired_redirect, trace, observation_span, custom_eval_config, eval_task
 ):
@@ -725,28 +602,6 @@ def test_a_failed_trace_task_update_logs_the_class_only(
         )
 
     assert_class_only_event(logs, "trace_eval_failed_spans_update_failed")
-
-
-@pytest.mark.django_db
-def test_a_failed_session_task_update_logs_the_class_only(
-    mocker, no_retired_redirect, session_id, custom_eval_config, eval_task
-):
-    mocker.patch(
-        "tracer.utils.eval._process_session_mapping",
-        side_effect=ValueError("mapping failed"),
-    )
-    mocker.patch.object(
-        type(eval_task), "save", side_effect=_raise_with_marker(), create=True
-    )
-
-    with capture_logs() as logs:
-        evaluate_trace_session_observe._original_func(
-            session_id=session_id,
-            custom_eval_config_id=str(custom_eval_config.id),
-            eval_task_id=str(eval_task.id),
-        )
-
-    assert_class_only_event(logs, "session_eval_failed_spans_update_failed")
 
 
 def test_a_setup_error_keeps_its_own_text():

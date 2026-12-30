@@ -46,7 +46,7 @@ from tracer.models.why import (
 from tracer.services import instant_eval_rows
 from tracer.services import instant_eval_run as instant_run
 from tracer.services.analysis_retention import source_time
-from tracer.services.clickhouse.v2.query_builders.why_events import (
+from tracer.services.trajectdb.query_builders.why_events import (
     RESCORE_ROW_COLUMNS,
     rescore_sample_query,
     rescore_targets_query,

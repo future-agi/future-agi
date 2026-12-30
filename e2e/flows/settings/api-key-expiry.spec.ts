@@ -13,7 +13,7 @@ const DISABLE = '/accounts/key/disable_key/';
 const HEALTH = '/api/public/health';
 // routes/paths.js and sections/keys/view/{ApiKeyBar,CreateApiKey,dev-keys-view}.jsx.
 const PAGE = '/dashboard/keys';
-// e2e/README.md: first-paint budget, not a CDC wait.
+// e2e/README.md: first-paint budget, not a storage wait.
 const UI_READY = 60_000;
 // CreateSecretKeySerializer.validate_expires_at rejects only <= timezone.now().
 // 32s exceeds the 30s default request client timeout so queueing cannot turn
@@ -146,7 +146,7 @@ test('SET-E2E-003: optional-expiry keys stop access and remain distinguishable f
 
   // The admin journey runs while the short-lived key ages, so its near-expiry
   // wait overlaps that one instead of following it. Create and warm both keys
-  // concurrently (distinct projects), then wait once for both traces in CH.
+  // concurrently (distinct projects), then wait once for both traces in TrajectDB.
   const adminKinds = ['past', 'near'] as const;
   const changedKeys = (await Promise.all(adminKinds.map(kind =>
     actor.api.post<Created>(CREATE, {
@@ -165,7 +165,7 @@ test('SET-E2E-003: optional-expiry keys stop access and remain distinguishable f
     return seeded.traceId;
   }));
   await expect.poll(async () => {
-    const rows = await probe.ch<{ trace_id: string; n: string }>(
+    const rows = await probe.tdb<{ trace_id: string; n: string }>(
       'SELECT trace_id, count() AS n FROM spans FINAL WHERE trace_id IN ({a:String}, {b:String}) GROUP BY trace_id ORDER BY trace_id',
       { a: warmedTraces[0], b: warmedTraces[1] });
     return rows.map(r => ({ trace_id: r.trace_id, n: Number(r.n) }));

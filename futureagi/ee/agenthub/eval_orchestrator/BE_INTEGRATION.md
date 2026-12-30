@@ -73,7 +73,7 @@ available_resources = gather_available_resources(
 # Returns:
 # {
 #     "knowledge_bases": [{"id": "...", "name": "...", "description": "..."}],
-#     "feedback_count":  12,   # number of human feedback examples in ClickHouse
+#     "feedback_count":  12,   # number of human feedback examples in TrajectDB
 #     "mcp_tools":       [{"name": "...", "description": "..."}],
 # }
 ```
@@ -243,7 +243,7 @@ the deterministic agent.
 
 **Why it's needed:** `EvalPlayGroundFeedbackAPIView` (the human feedback endpoint)
 reads `APICallLog.config["mappings"]` to know which fields the eval ran against,
-so it can store feedback in ClickHouse under the right keys.
+so it can store feedback in TrajectDB under the right keys.
 
 **Config structure to use when building the log:**
 
@@ -273,7 +273,7 @@ config["mappings"] = {
 ```
 
 `log.source_id` must be set to the `eval_template_id` — this is what
-`data_formatter` uses as `eval_id` when writing feedback to ClickHouse.
+`data_formatter` uses as `eval_id` when writing feedback to TrajectDB.
 
 ---
 

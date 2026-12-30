@@ -28,10 +28,10 @@ test('Temporal link evaluations complete offline in the isolated executor with f
     const seeded = await sendTrace(req, { collectorUrl: E2E.collectorUrl,
       apiKey: actor.apiKey, secretKey: actor.secretKey, projectName: `e2e-worker-links-${suffix}`,
       childAttributes: { 'e2e.link.text': `http://worker-allowed.example${path}` } });
-    await expect.poll(async () => Number((await probe.ch<{ n: string }>(
+    await expect.poll(async () => Number((await probe.tdb<{ n: string }>(
       'SELECT count() AS n FROM spans FINAL WHERE trace_id = {t:String}', { t: seeded.traceId }))[0].n),
     POLL.SPAN_VISIBLE).toBe(2);
-    const [{ project_id: projectId }] = await probe.ch<{ project_id: string }>(
+    const [{ project_id: projectId }] = await probe.tdb<{ project_id: string }>(
       'SELECT DISTINCT project_id FROM spans FINAL WHERE trace_id = {t:String}', { t: seeded.traceId });
     const configs: string[] = [];
     for (const template of templates) {

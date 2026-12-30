@@ -13,25 +13,6 @@ from model_hub.models.ai_model import AIModel
 from tracer.models.observation_span import ObservationSpan
 from tracer.models.project import Project
 from tracer.models.trace import Trace
-from tracer.services.clickhouse.v2.query_builders.span_list import (
-    SpanListQueryBuilderV2,
-)
-
-
-def test_latest_state_subquery_handles_empty_packed_columns(monkeypatch):
-    builder = SpanListQueryBuilderV2(
-        project_id=str(uuid.uuid4()),
-        page_size=10,
-    )
-    monkeypatch.setattr(builder, "_latest_state_packed_columns", lambda _sql: ())
-    sql = builder._latest_state_source_sql(
-        "_latest_spans",
-        scope_sql="project_id = %(project_id)s",
-        consumer_sql="SELECT id FROM _latest_spans",
-    )
-    assert "SELECT" in sql
-    assert "AS _latest_spans" in sql
-    assert "_physical_winner" not in sql
 
 
 @pytest.mark.integration
@@ -39,7 +20,7 @@ def test_latest_state_subquery_handles_empty_packed_columns(monkeypatch):
 def test_list_spans_observe_with_minimal_payload_returns_200_and_rows(
     auth_client, organization, workspace, caplog
 ):
-    from tracer.tests._ch_seed import seed_ch_span
+    from tracer.tests._tdb_seed import seed_span
 
     project = Project.no_workspace_objects.create(
         name=f"Observe Spans Minimal {uuid.uuid4().hex[:6]}",
@@ -64,7 +45,7 @@ def test_list_spans_observe_with_minimal_payload_returns_200_and_rows(
         start_time=now - timedelta(seconds=5),
         end_time=now,
     )
-    seed_ch_span(span)
+    seed_span(span)
 
     with caplog.at_level(logging.ERROR):
         response = auth_client.post(
@@ -108,7 +89,7 @@ def test_list_spans_observe_serves_only_requested_attribute_keys(
     auth_client, organization, workspace, record_property
 ):
     """Embedding vectors stay off list rows unless their column is requested."""
-    from tracer.tests._ch_seed import seed_ch_spans
+    from tracer.tests._tdb_seed import seed_spans
 
     project = Project.no_workspace_objects.create(
         name=f"Observe Spans Attr Keys {uuid.uuid4().hex[:6]}",
@@ -143,7 +124,7 @@ def test_list_spans_observe_serves_only_requested_attribute_keys(
         )
         for n in range(25)
     ]
-    seed_ch_spans(spans)
+    seed_spans(spans)
 
     full = _span_list_rows(auth_client, organization, workspace, project)
     lean = _span_list_rows(

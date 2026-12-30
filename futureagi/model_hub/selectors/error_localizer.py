@@ -244,7 +244,7 @@ def get_observe_error_localizer_state(
     skip reason lives only on the task, so readers that show a span eval need
     this to tell "failed" apart from "never ran".
 
-    Reads the primary: the result comes from ClickHouse, which can be ahead
+    Reads the primary: the result comes from TrajectDB, which can be ahead
     of a lagging replica, so the worker's task row may be seconds old.
     """
     if not eval_logger_id or organization is None:

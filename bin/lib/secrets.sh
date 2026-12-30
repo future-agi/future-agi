@@ -277,43 +277,24 @@ replace_published_gateway_tokens() { # distributed (0|1)
 . "${BASH_SOURCE[0]%/*}/secrets-manifest.sh"
 INSTALL_SECRETS=("${MANIFEST_FRESH_SECRETS[@]}")
 
-# Sets _CLICKHOUSE_RUNNING_PASSWORD to the container's value, or empty on
-# installs whose release ignored CH_PASSWORD. Fails if it cannot inspect one.
-clickhouse_running_password() { # project
-  local id entry
-  id=$(docker ps -aq --filter "label=com.docker.compose.project=$1" \
-    --filter "label=com.docker.compose.service=clickhouse" 2>/dev/null | head -1)
-  [[ -n "$id" ]] || return 1
-  # Environment entries cannot contain NUL, but can contain any number of LFs.
-  # The final empty record distinguishes a complete result from a failed probe.
-  local format='{{range .Config.Env}}{{printf "%s\x00" .}}{{end}}{{printf "\x00"}}'
-  _CLICKHOUSE_RUNNING_PASSWORD=''
-  while LC_ALL=C IFS= read -r -d '' entry; do
-    case "$entry" in
-      '') return 0 ;;
-      CLICKHOUSE_PASSWORD=*) _CLICKHOUSE_RUNNING_PASSWORD="${entry#*=}" ;;
-    esac
-  done < <(docker inspect --format "$format" "$id" 2>/dev/null || :)
-  return 1
-}
-
 # A fresh install (no volumes of this project) gets its own secrets instead
 # of the defaults published in the compose files. An existing install keeps
 # every value it has: Postgres stores its password in its volume, and a new
 # SECRET_KEY would sign everyone out. Only empty or CHANGEME-* keys are
 # filled, and only on a fresh install. The exceptions are the two gateway
 # credentials the gateway refuses (replace_published_gateway_tokens), which
-# nothing but .env keeps, and the API secret pepper. Five keys hold no state and
+# nothing but .env keeps, and the API secret pepper. Seven keys hold no state and
 # are filled on any install: without INTEGRATION_ENCRYPTION_KEY every process,
 # and without GATEWAY_POOL_MASTER_KEY the LLM gateway, starts with a random key
 # of its own, so nothing encrypted before survives a restart anyway, the
 # standalone install's Redis keeps nothing across restarts (the distributed
 # stack's Redis takes no password), and the gateway and the app read
-# AGENTCC_WEBHOOK_SECRET, and code-executor and the app CODE_EXECUTOR_API_TOKEN,
+# AGENTCC_WEBHOOK_SECRET, code-executor and the app CODE_EXECUTOR_API_TOKEN, and
+# TrajectDB and its clients TRAJECTDB_API_KEY and TRAJECTDB_OIDC_HS256_SECRET,
 # afresh on every start.
-write_secrets() { # fresh (0|1), distributed (0|1), project
-  local fresh="$1" distributed="$2" project="$3" var minio_pwd mcp_state_key
-  local _CLICKHOUSE_RUNNING_PASSWORD _ENV_RESOLVED
+write_secrets() { # fresh (0|1), distributed (0|1)
+  local fresh="$1" distributed="$2" var minio_pwd mcp_state_key
+  local _ENV_RESOLVED
   local -a published_defaults=()
   mcp_state_key=$(prepare_mcp_state_keys) || return 1
   if (( fresh == 1 )); then
@@ -349,18 +330,6 @@ write_secrets() { # fresh (0|1), distributed (0|1), project
       warn "Existing install: ${published_defaults[*]} still use the defaults published in this repository."
       warn "  The installer does not change these on an existing install. See https://docs.futureagi.com/docs/self-hosting/configuration/reference#1-generated-by-the-installer"
     fi
-    # ClickHouse takes CH_PASSWORD at every start, while Distributed's PeerDB
-    # peer keeps the password it was set up with, and the bootstrap re-creates
-    # the dictionaries with a new password but not without one. Neither value
-    # is printed. CH_PASSWORD is compared as Compose hands it to the container,
-    # `$$` read as `$`; one that names a variable is not checked.
-    if clickhouse_running_password "$project"; then
-      if ! compose_env_interpolated CH_PASSWORD; then
-        warn "CH_PASSWORD in .env holds a \$ the installer does not resolve, so it was not checked against the password this install's ClickHouse runs with."
-      elif [ "$_CLICKHOUSE_RUNNING_PASSWORD" != "$_ENV_RESOLVED" ]; then
-        preflight_fail "CH_PASSWORD differs from the password this install's ClickHouse runs with. Starting now would change that password, while what was set up with the old one keeps it: on Distributed the Postgres → ClickHouse sync, and, when CH_PASSWORD is now empty, the dictionaries every span insert reads. Set CH_PASSWORD back to the password ClickHouse runs with (empty on installs made before the installer generated one), or see INSTALLATION.md › Secrets that must be changed"
-      fi
-    fi
   fi
   if (( fresh == 1 )); then
     fill_fresh_api_secret_pepper
@@ -376,11 +345,7 @@ write_secrets() { # fresh (0|1), distributed (0|1), project
     set_env_var AGENTCC_MCP_STATE_KEYS "$mcp_state_key"
     ok "Generated AGENTCC_MCP_STATE_KEYS"
   fi
+  fill_secret TRAJECTDB_API_KEY gen_secret
+  fill_secret TRAJECTDB_OIDC_HS256_SECRET gen_secret
   if (( distributed == 0 )); then fill_secret REDIS_PASSWORD gen_secret; fi
-  # SQL Workbench service principal credentials (idempotent: keep existing values).
-  if [[ -z "$(env_value SQL_WORKBENCH_CH_USER "")" ]]; then
-    set_env_var SQL_WORKBENCH_CH_USER "futureagi_sql_service"
-    ok "Set SQL_WORKBENCH_CH_USER=futureagi_sql_service"
-  fi
-  fill_secret SQL_WORKBENCH_CH_PASSWORD gen_secret
 }

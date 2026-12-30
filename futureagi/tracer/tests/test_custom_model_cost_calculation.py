@@ -21,10 +21,6 @@ from accounts.models.organization import Organization
 from accounts.models.user import User
 from accounts.models.workspace import Workspace
 from model_hub.models.custom_models import CustomAIModel
-from tfc.settings.xdist_isolation import (
-    BASE_CH_DATABASE_VARIABLE,
-    worker_scoped_name,
-)
 from tracer.models.observation_span import ObservationSpan
 from tracer.utils.otel import calculate_cost, calculate_cost_from_tokens
 from tracer.views.observation_span import _matches_resolved_project
@@ -432,7 +428,6 @@ def test_observe_bulk_prices_through_cache_failure(
 def test_observe_bulk_project_identity_over_http(
     live_server, user, workspace, observe_project, project, session_trace, custom_rate
 ):
-    from contextlib import closing
     from unittest.mock import patch
 
     import requests
@@ -440,12 +435,12 @@ def test_observe_bulk_project_identity_over_http(
 
     from accounts.authentication import generate_encrypted_message
     from accounts.models.auth_token import AuthToken, AuthTokenType
-    from conftest import _open_ch_test_http_client
     from ee.usage.models.usage import UsageEventLog, UsageSummary
     from ee.usage.services.emitter import STREAM_KEY, get_redis
     from integrations.models.sync_log import SyncLog
     from tfc.utils.api_errors import build_error_envelope
     from tracer.models.trace_grouping import TraceGroupingOutbox
+    from tracer.services.trajectdb.client import get_trajectdb_client
 
     token = AuthToken.objects.create(
         user=user, auth_type=AuthTokenType.ACCESS.value, last_used_at=timezone.now()
@@ -496,7 +491,7 @@ def test_observe_bulk_project_identity_over_http(
         for name, cost in [("estimate", 2.5), ("free", 0), ("reported", 0.75)]
     }
 
-    def snapshot(ch):
+    def snapshot():
         tables = (
             ObservationSpan,
             UsageEventLog,
@@ -512,36 +507,43 @@ def test_observe_bulk_project_identity_over_http(
             ],
             sorted(redis.scan_iter(match="usage:*")),
             redis.xrange(STREAM_KEY),
-            ch.query(
-                "SELECT project_id, trace_id, id FROM spans ORDER BY project_id, trace_id, id"
-            ).result_rows,
+            stored_spans(),
         )
 
-    base = os.environ.get(BASE_CH_DATABASE_VARIABLE, "test_tfc")
-    database = worker_scoped_name(base)
-    with closing(_open_ch_test_http_client(database=database)) as ch:
-        before = snapshot(ch)
-        # Reject during validation: even attempting persistence is a failure.
-        projects = type(project).objects
-        with (
-            patch.object(
-                ObservationSpan.objects, "bulk_create", side_effect=AssertionError
-            ) as insert,
-            patch.object(projects, "get", wraps=projects.get) as lookup,
-        ):
-            conflict = {**span, "project_id": str(project.pk)}
-            for batch in ([conflict], [span, conflict]):
-                response = post(batch)
-                assert response.status_code == 400
-                assert response.json() == build_error_envelope(
-                    "project_id must match project"
-                )
-                insert.assert_not_called()
-                assert [call.kwargs["id"] for call in lookup.call_args_list] == [
-                    str(observe_project.pk)
-                ] * len(batch)
-                lookup.reset_mock()
-                assert snapshot(ch) == before
+    def stored_spans():
+        return (
+            get_trajectdb_client()
+            .query(
+                "SELECT project_id, trace_id, span_id FROM spans "
+                "WHERE project_id IN {projects:Array(String)} "
+                "ORDER BY project_id, trace_id, span_id",
+                {"projects": [str(observe_project.pk), str(project.pk)]},
+            )
+            .rows
+        )
+
+    before = snapshot()
+    # Reject during validation: even attempting persistence is a failure.
+    projects = type(project).objects
+    with (
+        patch.object(
+            ObservationSpan.objects, "bulk_create", side_effect=AssertionError
+        ) as insert,
+        patch.object(projects, "get", wraps=projects.get) as lookup,
+    ):
+        conflict = {**span, "project_id": str(project.pk)}
+        for batch in ([conflict], [span, conflict]):
+            response = post(batch)
+            assert response.status_code == 400
+            assert response.json() == build_error_envelope(
+                "project_id must match project"
+            )
+            insert.assert_not_called()
+            assert [call.kwargs["id"] for call in lookup.call_args_list] == [
+                str(observe_project.pk)
+            ] * len(batch)
+            lookup.reset_mock()
+            assert snapshot() == before
 
 
 @pytest.mark.django_db

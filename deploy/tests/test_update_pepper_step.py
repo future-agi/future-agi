@@ -97,7 +97,7 @@ CASES = (
     ),
     (
         "multiline unrelated value with published pepper",
-        f'CLICKHOUSE_PASSWORD="line1\nline2"\n{PEPPER}={PUBLISHED}\n',
+        f'TRAJECTDB_API_KEY="line1\nline2"\n{PEPPER}={PUBLISHED}\n',
         "rotated",
         [PUBLISHED],
     ),

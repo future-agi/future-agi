@@ -28,7 +28,7 @@ from tfc.temporal import temporal_activity
 logger = structlog.get_logger(__name__)
 
 # Items resolved per batch. Every per-item read (scores, notes, eval metrics,
-# ClickHouse sources, dataset cells) is batched over the chunk, so this bounds
+# trace sources, dataset cells) is batched over the chunk, so this bounds
 # how many resolved items are alive at once. Call executions are the widest rows
 # and are what the size is picked for.
 EXPORT_CHUNK_SIZE = 200

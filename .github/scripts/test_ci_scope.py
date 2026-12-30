@@ -95,6 +95,8 @@ UPDATE_CI_NAMES = {
     "futureagi/code-executor",
     "load",
     "services",
+    # A JUnit count and a path part, never the root folder.
+    "tests",
 }
 # Glob literals that are workflow text a test pins, not files it reads.
 UPDATE_CI_PINNED_TEXT = {
@@ -356,7 +358,7 @@ class UpdateCiAdmission(unittest.TestCase):
         push = self.triggers().split("  push:\n", 1)[1].split("  merge_group:", 1)[0]
         listed = re.findall(r'^      - "([^"]+)"$', pull_request, re.MULTILINE)
         pushed = re.findall(r'^      - "([^"]+)"$', push, re.MULTILINE)
-        self.assertEqual(len(listed), 47)
+        self.assertEqual(len(listed), 42)
         self.assertEqual(
             [path for path in pushed if path not in listed],
             ["api_contracts/host-update/**"],
@@ -834,22 +836,16 @@ class RehearsalInputs(unittest.TestCase):
             "deploy/standalone/nginx.conf",
             "deploy/helm/futureagi/Chart.yaml",
             "futureagi/tfc/management/commands/bootstrap_install.py",
-            "futureagi/tracer/services/clickhouse/oss_cdc_install.py",
-            "futureagi/tracer/services/clickhouse/oss_native_bootstrap.py",
-            "futureagi/tracer/services/clickhouse/oss_cdc_bootstrap.py",
-            # bootstrap_install and the Standalone bootstrap install it at boot.
-            "futureagi/tracer/services/clickhouse/oss_outbox_cdc.py",
-            "futureagi/tracer/services/clickhouse/v2/apply_schema.py",
-            "futureagi/tracer/services/clickhouse/v2/apply_schema_rewriter.py",
-            "futureagi/tracer/services/clickhouse/v2/schema_topology.py",
-            "futureagi/tracer/services/clickhouse/v2/observed_catalog/schema.sql",
-            "futureagi/scripts/property_catalog_oss/validate_clickhouse.sql",
+            "futureagi/tracer/services/trajectdb/apply_schema.py",
+            "futureagi/tracer/services/trajectdb/cdc_bootstrap.py",
+            # Standalone and Distributed run it after the schema pack.
+            "futureagi/tracer/services/derived_metrics/schema_install.py",
         ):
             self.assertTrue((ROOT / path).is_file(), path)
             self.assertEqual(rehearsal(path), (False, True), path)
-        schema = ROOT / "futureagi/tracer/services/clickhouse/v2/schema"
+        schema = ROOT / "futureagi/tracer/services/trajectdb/schema"
         files = [path for path in schema.rglob("*") if path.is_file()]
-        self.assertGreater(len(files), 10)
+        self.assertGreater(len(files), 5)
         for path in files:
             self.assertTrue(rehearsal(str(path.relative_to(ROOT)))[1], path)
         # Each image the job builds: its Dockerfile is an input.
@@ -864,7 +860,7 @@ class RehearsalInputs(unittest.TestCase):
         # dependencies are left to the push to dev and the nightly run.
         for path in (
             "futureagi/tracer/views/observation_span.py",
-            "futureagi/tracer/services/clickhouse/v2/span_reader.py",
+            "futureagi/tracer/services/trajectdb/span_reader.py",
             "futureagi/tfc/settings/settings.py",
             "futureagi/tfc/settings/runtime_setting_specs.py",
             "futureagi/uv.lock",
@@ -1358,16 +1354,18 @@ class CandidateScope(unittest.TestCase):
     def test_collector_merge_group_runs_for_what_it_lands(self):
         for ahead, own, expected in (
             (None, "futureagi/accounts/views/user.py", "false"),
-            (None, "futureagi/tracer/services/clickhouse/v2/span_reader.py", "false"),
+            (None, "futureagi/tracer/services/trajectdb/span_reader.py", "false"),
             (None, "frontend/src/app.jsx", "false"),
             (None, "docs/page.mdx", "false"),
             (None, "fi-collector/pkg/server/server.go", "true"),
             (None, "deploy/standalone/bin/start", "true"),
             (None, "docker-compose.yml", "true"),
-            (None, "futureagi/tracer/services/clickhouse/oss_cdc_install.py", "true"),
-            # Read by go test and mounted by the benchmark's compose file.
+            # The schema pack and the server its live tests run against.
+            (None, "futureagi/tracer/services/trajectdb/schema/002_core_tables.sql", "true"),
+            (None, "futureagi/tracer/services/trajectdb/apply_schema.py", "true"),
+            (None, "futureagi/docker-compose.test.yml", "true"),
+            # Read by go test.
             (None, "futureagi/tracer/utils/helper.py", "true"),
-            (None, "futureagi/.ci/clickhouse-storage-policy.xml", "true"),
             (None, ".github/workflows/fi-collector-ci.yml", "true"),
             (None, ".github/workflows/e2e-ci.yml", "true"),
             (None, ".github/actions/setup-helm-tools/action.yml", "true"),
@@ -1430,7 +1428,6 @@ class CandidateScope(unittest.TestCase):
                 "collector",
                 "integration",
                 "otlp-benchmark-smoke",
-                "replicated",
                 "compose",
             ],
         )
@@ -1564,7 +1561,6 @@ class CandidateScope(unittest.TestCase):
             ("futureagi/requirements-test.txt",),
             ("futureagi/docker-compose.test.yml",),
             ("futureagi/.ci/collected_ids.py",),
-            ("deploy/clickhouse/users.d/x.xml",),
             (".github/workflows/backend-ci.yml",),
             (".github/scripts/ci_scope.py",),
             (".github/actions/backend-test-packages/database/action.yml",),
@@ -2016,7 +2012,7 @@ class CandidateScope(unittest.TestCase):
             "attachment-schema-isolated",
             "collection",
             "terminal-parity",
-            "owned-session",
+            "trajectdb-scale",
             "saml-multiworker",
             "migrated-database",
             "agentic-eval",
@@ -2158,7 +2154,7 @@ class CandidateScope(unittest.TestCase):
             "attachment-schema-isolated",
             "collection",
             "terminal-parity",
-            "owned-session",
+            "trajectdb-scale",
             "saml-multiworker",
             "migrated-database",
             "agentic-eval",
@@ -2218,7 +2214,7 @@ class CandidateScope(unittest.TestCase):
             "gce-result": {"result": "skipped"},
             "gce-rerun": {"result": "skipped"},
         }
-        for job in ("plan", "test", "collection", "terminal-parity", "owned-session",
+        for job in ("plan", "test", "collection", "terminal-parity", "trajectdb-scale",
                     "saml-multiworker", "migrated-database", "agentic-eval", "slim-smoke"):
             needs[job] = {"result": "success"}
         # The isolated attachment schema leg runs with the backend suite,
@@ -2233,7 +2229,7 @@ class CandidateScope(unittest.TestCase):
 
         self.assertTrue(accepts(needs))
         # Any leg or job that ran and failed is still red.
-        for job in ("test", "collection", "terminal-parity", "owned-session", "agentic-eval"):
+        for job in ("test", "collection", "terminal-parity", "trajectdb-scale", "agentic-eval"):
             with self.subTest(failed=job):
                 self.assertFalse(accepts({**needs, job: {"result": "failure"}}))
         self.assertFalse(accepts({**needs, "attachment-schema-isolated": {"result": "failure"}}))
@@ -2241,7 +2237,7 @@ class CandidateScope(unittest.TestCase):
         outputs = {**needs["changes"]["outputs"], "backend": "false", "metrics": "true",
                    "shards": json.dumps({"include": []})}
         skipped = {**needs, "changes": {**needs["changes"], "outputs": outputs}}
-        for job in ("plan", "test", "collection", "terminal-parity", "owned-session",
+        for job in ("plan", "test", "collection", "terminal-parity", "trajectdb-scale",
                     "saml-multiworker", "migrated-database", "agentic-eval", "slim-smoke"):
             skipped[job] = {"result": "skipped"}
         skipped["attachment-schema-isolated"] = {"result": "skipped"}
@@ -3126,7 +3122,7 @@ class ErrorFeedToRollup(unittest.TestCase):
     SHARED = (
         "futureagi/accounts/models/user.py",
         "futureagi/tracer/models/project.py",
-        "futureagi/tracer/services/clickhouse/v2/queries.py",
+        "futureagi/tracer/services/trajectdb/queries.py",
         "futureagi/tfc/middleware/workspace.py",
         "futureagi/tfc/temporal/drop_in/workflow.py",
         "frontend/src/routes/paths.js",
@@ -3145,7 +3141,7 @@ class ErrorFeedToRollup(unittest.TestCase):
         "futureagi/tfc/settings/base.py",
         "futureagi/tracer/migrations/0200_x.py",
         "futureagi/accounts/migrations/0100_x.py",
-        "futureagi/tracer/services/clickhouse/v2/schema/spans.sql",
+        "futureagi/tracer/services/trajectdb/schema/spans.sql",
         # Carved out of shared globs: what registers the feature or boots a stack.
         "futureagi/tracer/urls.py",
         "futureagi/tfc/capabilities/registry.py",
@@ -3154,11 +3150,9 @@ class ErrorFeedToRollup(unittest.TestCase):
         "futureagi/tfc/temporal/common/activity_pools.py",
         "futureagi/tfc/temporal/common/registry.py",
         "futureagi/tfc/management/commands/bootstrap_install.py",
-        "futureagi/tracer/services/clickhouse/v2/observed_catalog/schema.sql",
-        "futureagi/tracer/services/clickhouse/v2/apply_schema.py",
-        "futureagi/tracer/services/clickhouse/v2/schema_topology.py",
-        "futureagi/tracer/services/clickhouse/oss_native_bootstrap.py",
-        "futureagi/tracer/services/clickhouse/oss_outbox_cdc.py",
+        "futureagi/tracer/services/trajectdb/apply_schema.py",
+        "futureagi/tracer/services/trajectdb/cdc_bootstrap.py",
+        "futureagi/tracer/services/derived_metrics/schema_install.py",
         "e2e/lib/env.ts",
         "e2e/stack/e2e.env",
         ".github/workflows/e2e-ci.yml",

@@ -505,8 +505,8 @@ class RehearsalWorkflowTest(unittest.TestCase):
         # ordinary pull request edits them to record a review.
         for path in (
             b"deploy/update/review.json",
-            b"deploy/update/clickhouse-change-reviews.json",
-            b"deploy/update/clickhouse-sources.json",
+            b"deploy/update/raw-sql-change-reviews.json",
+            b"deploy/update/raw-sql-sources.json",
             b"deploy/update/env-generators.json",
             b"deploy/update/README.md",
             b"futureagi/example.py",

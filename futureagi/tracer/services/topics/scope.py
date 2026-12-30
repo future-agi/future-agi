@@ -28,16 +28,20 @@ import time
 import uuid
 import zlib
 from collections import Counter, defaultdict
-from collections.abc import Mapping
+from collections.abc import Iterable
 from contextlib import nullcontext
 from datetime import UTC, datetime, timedelta
-from typing import NamedTuple
+from typing import TYPE_CHECKING, NamedTuple
 
 import structlog
 from django.core.cache import cache
 from rest_framework import status
 
 from tracer.services.topics import freshness, night
+
+if TYPE_CHECKING:
+    from tracer.services.read_deadlines import ReadDeadline
+    from tracer.services.trajectdb.filter_value_reads import SystemField
 
 logger = structlog.get_logger(__name__)
 
@@ -53,7 +57,7 @@ CACHE_MAX_BYTES = 16 * 1024 * 1024
 CACHE_SECONDS = 300
 # One read at a time per question: a request asking what another is reading
 # right now (All projects' counts and its full read, sent together) waits
-# up to READ_WAIT_S for that answer instead of reading ClickHouse again. The
+# up to READ_WAIT_S for that answer instead of reading the spans again. The
 # mark that a read is under way is held for READ_LOCK_S at most, and lapses in
 # seconds when its reader's process is killed (``analytics._held``); a refusal
 # is told to the requests waiting on it for READ_REFUSED_S.
@@ -113,40 +117,23 @@ ORG_FIELDS_MAX_PROJECTS = 100
 # serves the hour's reads and the next hour's, read ahead in the hour's last
 # minutes (``org_overview.warm_filter_fields``).
 ORG_FIELDS_CACHE_S = 4200
-# Up to this many span rows in the window, E22 reads every one (the counts
-# are those of every trace). Past it, the largest projects are read over a
-# sample of their traces (``_org_sample_plan``) and their counts are scaled
-# up and marked "about": a week of 180,000 sessions (about 1.8M rows) is
-# read whole. A sample of traces costs less to group, not to read
-# (``_ORG_SAMPLED_VALUES_SQL``): past ORG_SCAN_ROWS rows, the largest
-# projects are also read over some of the window's hours only, those that hold
-# about that many rows (``_org_hours``). 18.1M rows take 2.5 s of
-# ORG_READ_CAP_MS.
-ORG_EXACT_ROWS = 4_000_000
-ORG_SCAN_ROWS = 20_000_000
-# What ClickHouse reads for those hours is more than their rows: whole blocks
-# of rows, for each kind of span of each service in each run of hours. It is
-# asked first (``_org_fitting_hours``), and fewer hours are read when it is
-# over this many times ORG_SCAN_ROWS.
-ORG_SCAN_SLACK = 1.5
-# Hours are taken in runs of this many next to each other (counted from
-# midnight UTC): a run costs those extra blocks once, not once an hour.
-ORG_RUN_HOURS = 4
-# The window's newest hours, always read: a model or a prompt version released
-# since the last hour read would else be missing from the panel.
-ORG_NEWEST_HOURS = 2
-# An hour holding this share of a project's rows, and over twice its mean
-# hour, is always read: what was sent only then (an import, a load test) is in
-# the panel, and the other hours don't stand for it.
-ORG_BIG_HOUR = 0.05
-# The rows of one of the spans' blocks (``index_granularity``), and more blocks
-# than one part of the table holds (two thousand million rows).
-ORG_BLOCK_ROWS = 8192
-ORG_PART_BLOCKS = 262_144
+# Up to this many spans in the window, E22 reads every one for a field (the
+# counts are those of every trace). Past it, the largest projects are read over
+# a part of the window (``_org_sample_plan``) and their counts are scaled up and
+# marked "about". A trace's name is its root span's, and telling which span is a
+# root takes some fifty times longer than reading a field of it.
+ORG_EXACT_SPANS = 1_000_000
+ORG_EXACT_ROOT_FIELD_SPANS = 60_000
+# That part is the newest end of each of this many equal slices of the window:
+# every time of day is in it, and so are the newest hours, for a model or a
+# prompt version released since.
+ORG_SLICES = 24
+# Values one statement may answer, and those kept per project of a field.
+ORG_MOST_VALUES = 20_000
+ORG_PROJECT_VALUES = 50
 # A read that runs out of time or memory leaves the next ones of its projects
-# half the rows, down to one in ORG_LEAST_ROWS of them, for this long: a server
-# too slow for the whole read, or spans too spread out for the count above,
-# would else fail every one.
+# half the spans, down to one in ORG_LEAST_ROWS of them, for this long: a server
+# too slow for the whole read would else fail every one.
 ORG_LEAST_ROWS = 16
 ORG_FEWER_ROWS_S = 24 * 3600
 # Callers asking for fields another is reading wait up to this long for its
@@ -166,175 +153,12 @@ ORG_FIELDS_FAILED_S = 60
 # read, whatever the window's end (``_org_drift``).
 ORG_FIELDS_DRIFT = timedelta(hours=24)
 
-# One statement for every project: each field's values per project, counted
-# in traces (top 50 per field). It reads the span rows as stored, without
-# first folding each span to its latest version: the count is of distinct
-# traces, so a span's repeated versions count once, and the fold (a GROUP BY
-# over every span of every project in the week) took ~8 s on 180,000
-# sessions a week, past ORG_READ_CAP_MS, where this takes ~2 s with the same
-# rows. The cost: until ClickHouse merges them, a span whose value changed
-# between versions lists both values, and a deleted span's earlier row
-# still lists its values (the demo week has neither: 1,786,855 rows, as
-# many spans). The panel lists values to pick; the counts are a guide, so
-# traces are counted with uniq, not uniqExact: on the demo week (5.4M rows
-# read, 2 threads) the same 25 values, counts within 0.4%, in 0.85 s and
-# 44 MiB where uniqExact took 1.3 s and 194 MiB. The spans are read in a
-# subquery: in one statement, ``project_id`` in PREWHERE named the outer
-# ``toString(project_id)`` alias, the primary key could not narrow the read
-# to the projects' rows, and every project's spans in the window were read
-# (26.9M rows for three projects holding 3.2M).
-_ORG_VALUES_SQL = """
-SELECT
-    toString(project_id) AS project_id,
-    kv.1 AS field,
-    kv.2 AS v,
-    uniq(trace_id) AS n
-FROM (
-    SELECT project_id, trace_id, parent_span_id, name, status, model,
-        observation_type, service_name, provider, prompt_version_id,
-        prompt_label_id
-    FROM spans
-    PREWHERE project_id IN %(project_ids)s
-      AND start_time >= %(window_start)s
-      AND start_time < %(window_end)s
-    WHERE is_deleted = 0
+# The panel's fields that have another name among the value reads'.
+_ORG_FIELD_READS = {"node_type": "observation_type"}
+_ORG_SCOPE_SQL = (
+    "project_id IN {projects:Array(String)} AND is_deleted = 0 "
+    "AND start_ns >= {from_ns:Int64} AND start_ns < {to_ns:Int64}"
 )
-ARRAY JOIN [
-    ('name', if(parent_span_id IS NULL OR parent_span_id = '',
-        toString(name), '')),
-    ('status', toString(status)),
-    ('model', toString(model)),
-    ('node_type', toString(observation_type)),
-    ('service_name', toString(service_name)),
-    ('provider', toString(provider)),
-    ('prompt_name', toString(dictGetOrDefault('prompt_dict', 'prompt_name',
-        ifNull(prompt_version_id, toUUID(%(nil)s)), ''))),
-    ('prompt_version', toString(dictGetOrDefault('prompt_dict', 'template_version',
-        ifNull(prompt_version_id, toUUID(%(nil)s)), ''))),
-    ('prompt_label', toString(dictGetOrDefault('prompt_label_dict', 'name',
-        ifNull(prompt_label_id, toUUID(%(nil)s)), '')))
-] AS kv
-WHERE kv.2 NOT IN ('', %(nil)s)
-GROUP BY project_id, field, v
-ORDER BY n DESC
-LIMIT 50 BY project_id, field
-"""
-_ORG_WINDOW_END = "      AND start_time < %(window_end)s\n"
-# The same statement over one in ``one_in`` of the window's traces, each
-# trace in or out whole by a hash of its id: every hour and every kind of
-# trace is in the sample as it is in the window, however the traffic moves.
-# Every span row of the window is still read (which traces are in the sample
-# is not in the primary key); only the sample's are grouped. On a week of
-# 18.1M rows, one trace in 10 took 2.5 s where all of them took 10.4 s, each
-# value's count within 1.5% of the count of them all.
-_ORG_SAMPLED_VALUES_SQL = _ORG_VALUES_SQL.replace(
-    _ORG_WINDOW_END,
-    _ORG_WINDOW_END + "      AND modulo(cityHash64(trace_id), %(one_in)s) = 0\n",
-)
-
-
-# Each span's values, as the statements above list them.
-_ORG_SPAN_VALUES = _ORG_VALUES_SQL.partition("ARRAY JOIN [\n")[2].partition(
-    "\n] AS kv\n"
-)[0]
-
-
-def _org_hours_spans(hours: str, reading: str, more: str = "") -> str:
-    """The spans of ``_ORG_HOURS_VALUES_SQL`` in the hours of one parameter,
-    with what their traces stand for (``reading``)."""
-    return f"""
-    SELECT project_id, parent_span_id, name, status, model, observation_type,
-        service_name, provider, prompt_version_id, prompt_label_id,
-        cityHash64(trace_id) AS trace,
-        cityHash64(trace_id, observation_type, service_name) AS in_kind,
-        cityHash64(trace_id, intDiv(toUnixTimestamp(start_time),
-            {ORG_RUN_HOURS * 3600})) AS in_run,
-        {reading} AS reading
-    FROM spans
-    PREWHERE project_id IN %(project_ids)s
-      AND start_time >= %(window_start)s
-      AND start_time < %(window_end)s
-      AND toStartOfHour(start_time) IN %({hours})s{more}
-      AND modulo(cityHash64(trace_id), %(one_in)s) = 0
-    WHERE is_deleted = 0"""
-
-
-# That sample over some of the window's hours only (``_org_hours``): the hour
-# is in the primary key, so most of the others' rows are skipped.
-#
-# - Hours too full to read whole (``in_blocks``) are read over one block of
-#   rows in ``one_block_in``. The primary key can't narrow an hour, but a row's
-#   place in its part can: ClickHouse drops the other blocks before it reads
-#   them (an hour of 60M rows, one block in three: 20M). Apart from the others,
-#   as an OR of the two conditions drops nothing. A part has fewer blocks than
-#   ORG_PART_BLOCKS.
-# - ``reading`` says what an hour's traces stand for: 0, themselves; 1, the
-#   other blocks' too; 2, the hours not read too (3: the first such hour of a
-#   run). A value's traces are counted apart for each, a trace in several once,
-#   in the first: ``alone``, then ``known`` less that, then ``n`` less that.
-# - ``spread`` counts them in the hours that stand for others, ``in_kinds`` for
-#   each kind of span and service there that carries the value, ``in_runs`` in
-#   each run of those hours they are in, and ``at_start`` those the run's first
-#   hour holds: the rest start in it (``_org_traces``).
-# - The field ``trace`` is not one of the panel's: every trace, and those that
-#   start in the hours read in blocks.
-_ORG_TRACES = "trace"
-_ORG_WHOLE_HOURS = _org_hours_spans(
-    "hours",
-    "multiIf(toStartOfHour(start_time) IN %(alone)s, 0,\n"
-    "            toStartOfHour(start_time) IN %(starts)s, 3, 2)",
-)
-_ORG_HOURS_IN_BLOCKS = _org_hours_spans(
-    "in_blocks",
-    "1",
-    f"\n      AND intDiv(_part_offset, {ORG_BLOCK_ROWS}) IN (\n"
-    f"        SELECT arrayJoin(range(0, {ORG_PART_BLOCKS}, %(one_block_in)s)))",
-)
-_ORG_HOURS_VALUES_SQL = f"""
-SELECT
-    toString(project_id) AS project_id,
-    kv.1 AS field,
-    kv.2 AS v,
-    uniqIf(trace, reading = 0) AS alone,
-    uniqIf(trace, reading <= 1) AS known,
-    uniq(trace) AS n,
-    uniqIf(trace, reading >= 2) AS spread,
-    uniqIf(in_kind, reading >= 2) AS in_kinds,
-    uniqIf(in_run, reading >= 2) AS in_runs,
-    uniqIf(in_run, reading = 3) AS at_start
-FROM ({_ORG_WHOLE_HOURS}
-    UNION ALL{_ORG_HOURS_IN_BLOCKS}
-)
-ARRAY JOIN [
-{_ORG_SPAN_VALUES},
-    ('trace', 'any'),
-    ('trace', if(reading = 1 AND (parent_span_id IS NULL OR parent_span_id = ''),
-        'root', ''))
-] AS kv
-WHERE kv.2 NOT IN ('', %(nil)s)
-GROUP BY project_id, field, v
-ORDER BY alone + (known - alone) * %(one_block_in)s + (n - known) * %(stand_for)s DESC
-LIMIT 50 BY project_id, field
-"""
-# How many span rows each project holds in each hour of the window. Asked for
-# as the spans' hourly projection keeps it (``countState()`` by project and
-# ``toStartOfHour(start_time)``, bounds on that expression: see
-# ``query_builders/hourly_aggregate_states.py``), so it reads some rows an
-# hour, however many spans there are: 8,000 rows in 25 ms for a week of 18.1M
-# spans, where counting the spans took 0.6 s and grew with them. A window
-# that starts or ends inside an hour counts all of it.
-_ORG_ROWS_SQL = """
-SELECT toString(project_id) AS project_id, hour, countMerge(n) AS n
-FROM (
-    SELECT project_id, toStartOfHour(start_time) AS hour, countState() AS n
-    FROM spans
-    WHERE project_id IN %(project_ids)s
-      AND toStartOfHour(start_time) >= %(first_hour)s
-      AND toStartOfHour(start_time) < %(window_end)s
-    GROUP BY project_id, toStartOfHour(start_time)
-)
-GROUP BY project_id, hour
-"""
 
 
 class ScopeUnavailable(ValueError):
@@ -359,11 +183,9 @@ class UnitIds(set):
     A broad filter's tens of thousands of ids are then sorted for it once,
     not on every read, and the name goes with the set.
 
-    ``tiles`` says the ids were read with the Sessions grid's count
-    statement (``_session_ids_sql``): a session matches through a root span
-    that started in the window and whose trace matches, each span on its
-    own. The ids of windows that tile a longer one are then exactly that
-    one's (``joined_unit_ids``)."""
+    ``tiles`` says a session matches through one of its spans that started in
+    the window, each span on its own (``_tiles``). The ids of windows that tile
+    a longer one are then exactly that one's (``joined_unit_ids``)."""
 
     digest: tuple[int, str] | None = None
     tiles: bool = False
@@ -526,175 +348,41 @@ def _window_item(start: datetime, end: datetime) -> dict:
     }
 
 
-_SESSION_COUNT_HEAD = re.compile(
-    r"\A\s*SELECT\s+count\(\s*DISTINCT\s+trace_session_id\s*\)\s+AS\s+total\b",
-    re.IGNORECASE,
+# What a session is matched by one of its spans alone, for ``_tiles``: a span
+# attribute, or a text field of the span, and an operator that some span meets.
+_SPAN_COLUMNS = frozenset(
+    {"name", "status", "model", "node_type", "service_name", "provider"}
 )
+_ONE_SPAN_MEETS = frozenset({"equals", "in", "contains", "starts_with", "ends_with"})
 
 
-def _session_ids_sql(builder) -> tuple[str, dict] | None:
-    """The statement listing every session the Sessions grid counts, ids
-    only: its own count statement (``build_count_query``) with the count
-    replaced by the distinct session ids. That reads the sessions' root
-    spans and the id remap alone, a few times faster than the list's id
-    statement, which also rolls up each session's usage. None when the
-    filters need the sessions' totals (duration, cost, tokens: the count
-    then reads the full roll-up) or the count isn't the shape expected; the
-    caller reads the list's id statement then."""
-    try:
-        if builder.has_having_filters():
-            return None
-        # The grid builds its page first; that binds the window its count
-        # statement reads.
-        builder.build()
-        sql, params = builder.build_count_query()
-    except Exception:  # noqa: BLE001 - the list's id statement reads it then
-        return None
-    head = _SESSION_COUNT_HEAD.match(sql or "")
-    if head is None:
-        return None
-    return (
-        "SELECT DISTINCT toString(trace_session_id) AS rid" + sql[head.end() :],
-        dict(params),
-    )
-
-
-_PLACEHOLDER = re.compile(r"%\((\w+)\)s")
-# The count statement's window: its root spans' start, once each.
-_ROOT_WINDOW = (
-    "start_time >= fromUnixTimestamp64Micro(%(start_date_us)s",
-    "start_time < fromUnixTimestamp64Micro(%(end_date_us)s",
-)
-_WINDOW_KEYS = {"start_date_us": 1, "end_date_us": 1}
-
-
-def _tiles(sql: str) -> bool:
-    """Whether the count statement ``sql`` reads its window only through
-    its root spans' start, once each (``_ROOT_WINDOW``), and no other time
-    at all: each root span is then kept or not on its own, and the ids of
-    windows that tile a longer one are that one's (``UnitIds.tiles``). A
-    statement bounding anything else by time (a part of a filter read over
-    the window too) does not tile."""
-    if not all(part in sql for part in _ROOT_WINDOW):
+def _tiles(narrowing: list[dict]) -> bool:
+    """Whether the sessions these filters keep in a window are those they keep
+    in the parts that tile it (``UnitIds.tiles``). True for one filter that a
+    single span meets: that span starts in one of the parts. Two filters can be
+    met by spans of different parts, and a total (cost, duration) or a "no span
+    has it" is of the whole window."""
+    if len(narrowing) != 1:
         return False
-    timed = Counter(
-        key
-        for key in _PLACEHOLDER.findall(sql)
-        if "date" in key or "time" in key or key.endswith("_us")
-    )
-    return dict(timed) == _WINDOW_KEYS
-
-
-def _bounded_ids_sql(sql: str) -> str:
-    """The session ids statement ``sql`` (``_session_ids_sql``) as one
-    bounded row: how many ids it keeps, counted only to one past
-    MAX_MATCHED (``scope_matched``), and the ids themselves only when there
-    are no more than MAX_MATCHED (``scope_ids``). A filter keeping too many
-    is then refused from that count, without the million ids crossing to
-    the server (receiving and reading them took 0.6-1 s more). Wrapped, as
-    the count ends in its SETTINGS clause."""
-    return (
-        "SELECT length(scope_all) AS scope_matched, "
-        "if(length(scope_all) > %(scope_max)s, [], scope_all) AS scope_ids "
-        "FROM (SELECT groupArray(rid) AS scope_all "
-        f"FROM (SELECT rid FROM ({sql}) LIMIT %(scope_cap)s))"
+    config = _config(narrowing[0])
+    if config.get("filter_op") not in _ONE_SPAN_MEETS:
+        return False
+    return config.get("col_type") == "SPAN_ATTRIBUTE" or (
+        config.get("col_type") in (None, "", "SYSTEM_METRIC", "NORMAL")
+        and narrowing[0].get("column_id") in _SPAN_COLUMNS
     )
 
 
-# Threads the ids statement is read on again after ClickHouse refused it for
-# memory: at ten times the demo week it peaked near 390 MiB on the default 4
-# and 290 MiB on 2 (the trace filter's match set and the root scan, not the
-# ids). Its own cap is far above that, so a refusal is likely the server's
-# limit for every statement at once; a second, smaller read may then fit.
-LEAN_RETRY_THREADS = 2
-
-
-def _lean_read(rows_service, sql: str, params: dict) -> list[dict]:
-    """``sql`` read as the Topics reads are (``rows_service._ch``), and read
-    once more on LEAN_RETRY_THREADS threads when ClickHouse refuses it for
-    memory. When that fails too, whatever the reason, the filters are refused
-    (TOO_SLOW): the list's id statement, which the caller reads filters this
-    one can't, sorts every match and needs more memory than this one."""
-    from clickhouse_driver.errors import ErrorCodes
-
-    from tracer.services.clickhouse.read_budget import clickhouse_error_code
-    from tracer.services.clickhouse.v2.query_service import V2AnalyticsQueryService
-
-    try:
-        rows: list[dict] = rows_service._ch(sql, params)
-        return rows
-    except Exception as exc:
-        if clickhouse_error_code(exc) != ErrorCodes.MEMORY_LIMIT_EXCEEDED:
-            raise
-        logger.warning("topics_scope_lean_read_memory_retry")
-    try:
-        return list(
-            V2AnalyticsQueryService()
-            .execute_ch_query(
-                sql,
-                params,
-                timeout_ms=None,
-                settings={"max_threads": LEAN_RETRY_THREADS},
-            )
-            .data
-            or []
-        )
-    except Exception as exc:
-        logger.warning("topics_scope_lean_read_memory_refused", exc_info=True)
-        raise ScopeUnavailable(TOO_SLOW) from exc
-
-
-class _NoCountRead(Exception):
-    """The count statement can't read these filters (``_every_match``)."""
-
-
-def _every_match(
-    rows_service,
-    project_id: str,
-    unit: str,
-    pinned: list[dict],
-    *,
-    counted_only: bool = False,
-):
-    """Every unit ``pinned`` keeps, as (row id, 0), up to MAX_MATCHED + 1,
-    and whether they were read with the count statement (they tile:
-    ``UnitIds.tiles``). Sessions are read with the grid's count statement
-    (``_session_ids_sql``, bounded by ``_bounded_ids_sql``) where it
-    applies, and refused (TOO_MANY) there when they are too many; anything
-    else through ``pick_rows``, as is a filter the count statement can't
-    read (a Prompt version filter names a column its roots don't carry:
-    ClickHouse refuses it). With ``counted_only`` those raise _NoCountRead
-    instead."""
-    from tracer.services.clickhouse.read_budget import is_read_budget_error
-
-    row_type = rows_service.ROW_TYPE[unit]
-    if row_type == "sessions":
-        builder, _ = rows_service._builder(str(project_id), row_type, pinned)
-        lean = _session_ids_sql(builder)
-        if lean is not None:
-            sql, params = lean
-            params["scope_cap"] = MAX_MATCHED + 1
-            params["scope_max"] = MAX_MATCHED
-            try:
-                rows = _lean_read(rows_service, _bounded_ids_sql(sql), params)
-            except (TimeoutError, ScopeUnavailable):
-                raise
-            except Exception as exc:  # noqa: BLE001 - pick_rows reads it then
-                if is_read_budget_error(exc):
-                    raise
-                logger.warning("topics_scope_lean_read_refused", exc_info=True)
-            else:
-                row = rows[0] if rows else {}
-                if int(row.get("scope_matched") or 0) > MAX_MATCHED:
-                    raise ScopeUnavailable(TOO_MANY)
-                found = [(str(rid), 0) for rid in row.get("scope_ids") or () if rid]
-                return found, _tiles(sql)
-    if counted_only:
-        raise _NoCountRead
-    picked = rows_service.pick_rows(
-        str(project_id), unit, pinned, n=MAX_MATCHED + 1, after=None
-    )
-    return picked, False
+def _every_match(rows_service, project_id: str, unit: str, pinned: list[dict]) -> set:
+    """Every unit ``pinned`` keeps; refused (TOO_MANY) past MAX_MATCHED."""
+    view = rows_service.view_rows(str(project_id), rows_service.ROW_TYPE[unit], pinned)
+    deadline = rows_service.view_deadline(int(READ_WAIT_S * 1000))
+    found: set[str] = set()
+    for ids in view.id_batches(deadline=deadline):
+        found.update(ids)
+        if len(found) > MAX_MATCHED:
+            raise ScopeUnavailable(TOO_MANY)
+    return found
 
 
 def _keeps_every_session(rows_service, project_id: str, window, matched: int) -> bool:
@@ -702,26 +390,22 @@ def _keeps_every_session(rows_service, project_id: str, window, matched: int) ->
     of the window's sessions, with no filter, is no more. A check that
     can't be read answers False (the ids are then read as any others)."""
     try:
-        pinned, _, _ = rows_service._frozen_filters([_window_item(*window)], "sessions")
-        builder, _ = rows_service._builder(str(project_id), "sessions", pinned)
-        lean = _session_ids_sql(builder)
-        if lean is None:
-            return False
-        sql, params = lean
-        rows = rows_service._ch(f"SELECT count() AS n FROM ({sql})", params)
+        counted = rows_service.count_population(
+            str(project_id), "sessions", [_window_item(*window)]
+        )
     except Exception:  # noqa: BLE001 - only a shortcut is lost
         logger.warning("topics_scope_every_unit_unreadable", exc_info=True)
         return False
-    total = int((rows[0].get("n") if rows else 0) or 0)
+    total = int(counted.count)
     return 0 < total <= matched
 
 
 def _read_more_than(project_id: str, unit: str, window, matched: int) -> bool:
     """Whether Topics read more of the window's units than ``matched``: the
     filters then can't keep every session, and the grid's count of them all
-    (``_keeps_every_session``, a second ClickHouse read of the window) is
-    not needed. One count on the facts' window index. A count that can't
-    be read answers False (the check is read then)."""
+    (``_keeps_every_session``, a second read of the window) is not needed.
+    One count on the facts' window index. A count that can't be read answers
+    False (the check is read then)."""
     try:
         from tracer.services.topics import store
 
@@ -741,8 +425,6 @@ def matching_unit_ids(
     filters: list[dict],
     window: Window,
     limit: int | None = None,
-    *,
-    _counted_only: bool = False,
 ) -> set[str] | None:
     """The ids of the units ``filters`` keep in ``window``, or None when no
     filter narrows (a date range among them doesn't: the window decides
@@ -750,15 +432,14 @@ def matching_unit_ids(
     any trace or call in it matches. Every match is read, so the counts
     drawn from them are exact; a caller that refuses more than some number
     of units passes ``limit``, one more than that, and gets no more than the
-    builders' fixed hash sample of that many ids: never a population.
+    fixed hash sample of that many ids: never a population.
 
     The window is widened to whole minutes, so a page's requests share one
     read, and a request asking while another reads the same waits for its
     answer (``_wait_for``) rather than reading it again. Two weeks are read
     as their weeks, at once, where that gives the same ids
-    (``_read_in_weeks``; ``_counted_only`` is how it reads each). Raises
-    ScopeUnavailable when the filters can't be read, take too long, or keep
-    more than MAX_MATCHED units."""
+    (``_read_in_weeks``). Raises ScopeUnavailable when the filters can't be
+    read, take too long, or keep more than MAX_MATCHED units."""
     narrowing = [
         item
         for item in (filters or [])
@@ -804,18 +485,12 @@ def matching_unit_ids(
             # An earlier read's refusal (it took too long) is not this read's.
             _cache_call("delete", f"{key}:refused")
         try:
-            if not limit and not _counted_only:
+            if not limit:
                 joined = _read_in_weeks(project_id, unit, narrowing, (start, end))
                 if joined is not None:
                     return joined
             return _read_unit_ids(
-                project_id,
-                unit,
-                narrowing,
-                (start, end),
-                limit,
-                key,
-                counted_only=_counted_only,
+                project_id, unit, narrowing, (start, end), limit, key
             )
         except ScopeUnavailable as exc:
             exc.read = key
@@ -889,7 +564,7 @@ def _wait_for(key: str, deadline: float, stands: night.Standing) -> set[str] | N
 
 def is_kept(project_id: str, unit: str, filters: list[dict], window: Window) -> bool:
     """Whether ``matching_unit_ids`` would answer these filters over
-    ``window`` without reading ClickHouse: from the ids kept, or by refusing
+    ``window`` without reading any span: from the ids kept, or by refusing
     them again (``is_refused``), or as no filter narrows. A page starts
     nothing beside such an answer."""
     key = _window_key(project_id, unit, filters, window)
@@ -963,9 +638,7 @@ def _read_in_weeks(
             # The other week was refused, so the window is: not read for it.
             return
         try:
-            found[part] = matching_unit_ids(
-                project_id, unit, narrowing, part, _counted_only=True
-            )
+            found[part] = matching_unit_ids(project_id, unit, narrowing, part)
         except Exception as exc:  # noqa: BLE001 - raised below
             failed[part] = exc
 
@@ -974,8 +647,6 @@ def _read_in_weeks(
         if part not in found and part not in failed:
             # Its reader is late: read it here (it waits for that answer).
             read(part)
-    if any(isinstance(exc, _NoCountRead) for exc in failed.values()):
-        return None
     for exc in failed.values():
         raise exc
     joined = joined_unit_ids(
@@ -1000,31 +671,26 @@ def _read_unit_ids(
     window: Window,
     limit: int | None,
     key: str,
-    *,
-    counted_only: bool = False,
 ) -> set[str]:
-    """``matching_unit_ids``' read of ClickHouse over ``window`` (whole
-    minutes), kept under ``key``. ``counted_only`` raises _NoCountRead for
-    filters the count statement can't read (``_every_match``)."""
+    """``matching_unit_ids``' read over ``window`` (whole minutes), kept under
+    ``key``."""
     start, end = window
     began = time.time()
 
     from tracer.services import instant_eval_rows as rows_service
-    from tracer.services.clickhouse.read_budget import is_read_budget_error
+    from tracer.services.trajectdb.errors import is_read_budget_error
 
     wire = [*narrowing, _window_item(start, end)]
-    tiles = False
+    found: Iterable[str]
     try:
         pinned, _, _ = rows_service._frozen_filters(wire, rows_service.ROW_TYPE[unit])
         if limit:
             picked = rows_service.pick_rows(
                 str(project_id), unit, pinned, n=int(limit), after=None
             )
+            found = [row_id for row_id, _ in picked]
         else:
-            # One more than the most a read keeps tells "too many" from all.
-            picked, tiles = _every_match(
-                rows_service, project_id, unit, pinned, counted_only=counted_only
-            )
+            found = _every_match(rows_service, project_id, unit, pinned)
     except ScopeUnavailable:
         # Refused already (TOO_MANY): a ValueError, but not one that can't
         # be read.
@@ -1040,9 +706,7 @@ def _read_unit_ids(
             raise ScopeUnavailable(TOO_SLOW) from exc
         raise
 
-    if not limit and len(picked) > MAX_MATCHED:
-        raise ScopeUnavailable(TOO_MANY)
-    ids = UnitIds(_canonical(unit, row_id) for row_id, _ in picked if row_id)
+    ids = UnitIds(_canonical(unit, row_id) for row_id in found if row_id)
     if (
         not limit
         and unit == "sessions"
@@ -1053,7 +717,7 @@ def _read_unit_ids(
         # The filters keep every session of the window: reads over it need
         # not narrow to 180,000 ids to give the same exact numbers.
         ids = AllUnits(ids, (start, end))
-    ids.tiles = bool(tiles)
+    ids.tiles = not limit and unit == "sessions" and _tiles(narrowing)
     ids.read_at = began
     _keep(key, ids)
     return ids
@@ -1085,30 +749,14 @@ def _keep(key: str, ids: UnitIds, stands: night.Standing | None = None) -> None:
 
 
 def reads_tile(project_id: str, unit: str, filters: list[dict], window: Window) -> bool:
-    """Whether ``matching_unit_ids`` reads these filters with the Sessions
-    grid's count statement in a way that tiles (``_tiles``), told from the
-    statement it would send, without sending it. False when it can't be
-    told."""
+    """Whether what ``matching_unit_ids`` answers for these filters tiles
+    (``_tiles``), told without reading."""
     narrowing = [
         item
         for item in (filters or [])
         if isinstance(item, dict) and item and not _is_date_item(item)
     ]
-    if not narrowing or unit != "sessions":
-        return False
-    from tracer.services import instant_eval_rows as rows_service
-
-    start, end = _floor_minute(window[0]), _ceil_minute(window[1])
-    try:
-        wire = [*narrowing, _window_item(start, end)]
-        row_type = rows_service.ROW_TYPE[unit]
-        pinned, _, _ = rows_service._frozen_filters(wire, row_type)
-        builder, _ = rows_service._builder(str(project_id), row_type, pinned)
-        lean = _session_ids_sql(builder)
-    except Exception:  # noqa: BLE001 - read as before
-        logger.warning("topics_scope_tiling_unread", exc_info=True)
-        return False
-    return lean is not None and _tiles(lean[0])
+    return unit == "sessions" and _tiles(narrowing)
 
 
 def joined_unit_ids(
@@ -1120,13 +768,13 @@ def joined_unit_ids(
 ) -> set[str] | None:
     """The ids ``filters`` keep in ``window``, joined from the ids they keep
     in ``parts`` ((window, ids) each, as ``matching_unit_ids`` answered),
-    without reading ClickHouse again; None when they can't be joined
+    without reading any span again; None when they can't be joined
     exactly, and the caller reads the window itself.
 
     They join when every part's ids tile (``UnitIds.tiles``: a session
-    matches through a root span that started in the part and whose trace
-    matches, each span on its own, so a session is kept over the window
-    exactly when it is kept in one of its parts) and the parts, rounded to
+    matches through a span that started in the part, each span on its own,
+    so a session is kept over the window exactly when it is kept in one of
+    its parts) and the parts, rounded to
     whole minutes as the reads round them, cover the window end to end
     without a gap (an overlap is fine). The answer is kept as the window's own
     read would be, so the reads that ask for the window find it. It is
@@ -1352,65 +1000,41 @@ def pinned_values(filters: list[dict]) -> dict[str, list[str]]:
 ORG_TOO_SLOW = "Filter fields took too long to read."
 
 
-def _without_zone(value):
-    """A time as an E22 statement sends it, alone or in a tuple: in UTC,
-    without its zone. ClickHouse reads the literal in the column's own zone,
-    UTC, while the driver writes an aware time in the server's: on a server
-    in India a window would move by 5.5 hours, and none of the hours asked
-    for would be a whole one."""
-    if isinstance(value, datetime):
-        return _utc(value).replace(tzinfo=None)
-    if isinstance(value, tuple):
-        return tuple(_without_zone(item) for item in value)
-    return value
+def _org_statement(sql: str, params: dict, deadline: ReadDeadline) -> list[tuple]:
+    """One E22 statement, capped at what is left of the read's ``deadline``
+    (ORG_READ_CAP_MS for all of them); raises ScopeUnavailable when it runs out
+    of time or memory."""
+    from tracer.services.trajectdb.errors import is_read_budget_error
+    from tracer.services.trajectdb.query_service import TrajectDbQueryService
 
-
-def _org_statement(sql: str, params: dict, deadline) -> list[dict]:
-    """One E22 statement, on the filter value reads' settings and capped at
-    what is left of the read's ``deadline`` (ORG_READ_CAP_MS for all of
-    them); raises ScopeUnavailable when it runs out of time or memory."""
-    from tracer.services.clickhouse.filter_value_reads import (
-        FILTER_VALUE_READ_SETTINGS,
-    )
-    from tracer.services.clickhouse.read_budget import is_read_budget_error
-    from tracer.services.clickhouse.v2.query_service import V2AnalyticsQueryService
-
-    settings = {
-        key: value
-        for key, value in FILTER_VALUE_READ_SETTINGS.items()
-        if key not in ("max_result_bytes", "result_overflow_mode")
-    }
     try:
-        result = V2AnalyticsQueryService().execute_ch_query(
-            sql,
-            {key: _without_zone(value) for key, value in params.items()},
-            timeout_ms=None,
-            settings=settings,
-            server_execution_cap_ms=deadline.remaining_ms(floor_ms=ORG_READ_FLOOR_MS),
+        return (
+            TrajectDbQueryService()
+            .execute(
+                sql,
+                params,
+                timeout_ms=deadline.remaining_ms(floor_ms=ORG_READ_FLOOR_MS),
+            )
+            .rows
         )
-    except TimeoutError as exc:
-        raise ScopeUnavailable(ORG_TOO_SLOW) from exc
     except Exception as exc:
-        if is_read_budget_error(exc):
+        if isinstance(exc, TimeoutError) or is_read_budget_error(exc):
             raise ScopeUnavailable(ORG_TOO_SLOW) from exc
         raise
-    return list(result.data or [])
 
 
 def _org_sample_plan(
-    rows: dict[str, int], exact: int = ORG_EXACT_ROWS
+    rows: dict[str, int], exact: int = ORG_EXACT_SPANS
 ) -> tuple[list[str], list[str], int]:
-    """How E22 reads the projects, given each one's span rows in the window
-    (``rows``): (projects read whole, projects read over one in ``one_in`` of
-    their traces, ``one_in``: what the sample's counts are multiplied by).
+    """How E22 reads a field of the projects, given each one's spans in the
+    window (``rows``): (projects read whole, projects read over one in
+    ``one_in`` of the window, ``one_in``).
 
-    Up to ``exact`` rows in all, every project is read whole. Past it, the
+    Up to ``exact`` spans in all, every project is read whole. Past it, the
     largest projects are sampled until those left hold at most half of it,
-    with the least ``one_in`` that brings the rows grouped for them under the
-    other half. Which traces are in the sample follows from their ids alone
-    (``_ORG_SAMPLED_VALUES_SQL``): a window moving by the hour keeps them. A
-    value only a handful of traces carry can be missed; the panel then takes
-    it typed."""
+    with the least ``one_in`` that brings the spans read of them under the
+    other half. A value only a handful of traces carry can be missed; the
+    panel then takes it typed."""
     total = sum(rows.values())
     ids = sorted(rows, key=lambda pid: (-rows[pid], pid))
     if total <= exact:
@@ -1428,222 +1052,90 @@ def _org_sample_plan(
     return whole, sampled, math.ceil(big / half)
 
 
-# The step between one run of hours and the next in ``_org_hours``' order, in
-# turns of a circle: the golden ratio's, whose first points, however many are
-# taken, are the most evenly spread.
-_RUN_STEP = (math.sqrt(5) - 1) / 2
-
-
-def _run_of(hour: datetime) -> int:
-    """The run of ORG_RUN_HOURS an hour is in, as the statement tells them
-    apart (``in_run``)."""
-    return int(hour.timestamp()) // (ORG_RUN_HOURS * 3600)
-
-
-class _OrgHours(NamedTuple):
-    """The hours of the window the sampled projects are read over
-    (``_org_hours``), by what their rows stand for."""
-
-    # Read whole, standing for themselves.
-    alone: list[datetime]
-    # Too full to read whole: one block of rows in ``one_block_in`` is.
-    in_blocks: list[datetime]
-    one_block_in: int
-    # Read whole, standing for the hours left out too.
-    spread: list[datetime]
-    # The rows the spread ones may hold.
-    room: int
-
-    @property
-    def starts(self) -> list[datetime]:
-        """The first of the spread hours of each run."""
-        first: dict[int, datetime] = {}
-        for hour in self.spread:
-            first.setdefault(_run_of(hour), hour)
-        return list(first.values())
-
-    def read_rows(self, rows: Mapping[datetime, int]) -> int:
-        """The rows of these hours a read groups, of each hour's ``rows``."""
-        whole = sum(rows.get(hour, 0) for hour in (*self.alone, *self.spread))
-        full = sum(rows.get(hour, 0) for hour in self.in_blocks)
-        return whole + math.ceil(full / self.one_block_in)
-
-    def params(self) -> dict:
-        """What ``_ORG_HOURS_VALUES_SQL`` takes of them."""
-        return {
-            "hours": tuple(sorted((*self.alone, *self.spread))),
-            "alone": tuple(self.alone),
-            "in_blocks": tuple(self.in_blocks),
-            "starts": tuple(self.starts),
-            "one_block_in": self.one_block_in,
-        }
-
-
-def _org_hours(
-    held: dict[str, dict[datetime, int]], budget: int, room: int | None = None
-) -> _OrgHours | None:
-    """The hours of the window the sampled projects are read over, given each
-    one's span rows in each hour (``held``); None for all of them, while they
-    hold at most ``budget`` rows.
-
-    Past that, some are read whatever the others, for themselves alone: the
-    newest (ORG_NEWEST_HOURS), those that hold a large share of a project's
-    rows (ORG_BIG_HOUR) and those fuller than half the budget. The last two
-    are read whole while they and the rest fit ORG_SCAN_SLACK budgets, else
-    each over some of its blocks of rows.
-
-    The others are read in runs of ORG_RUN_HOURS spread evenly over the window
-    and over the day, up to ``room`` rows (by default what the budget has
-    left, a quarter of it at least), and stand for those left out. The first
-    hour that does not fit ends them: taking the quieter ones that still do
-    would make those stand for the busy ones. A run's place in the order they
-    are taken in follows from its hours alone, so a window moving by the hour
-    keeps most of them. Always one hour, and one of each project's (its
-    fullest): a project none of the others fall on would drop out."""
-    rows: Counter = Counter()
-    for by_hour in held.values():
-        rows.update(by_hour)
-    if sum(rows.values()) <= budget:
-        return None
-    half, quarter = budget // 2, budget // 4
-    big = {hour for hour, n in rows.items() if n > half}
-    for by_hour in held.values():
-        total = sum(by_hour.values())
-        least = max(total * ORG_BIG_HOUR, 2 * total / len(by_hour))
-        big.update(hour for hour, n in by_hour.items() if n > least)
-    alone = [hour for hour in sorted(rows)[-ORG_NEWEST_HOURS:] if hour not in big]
-    in_blocks = sorted(big)
-    whole = sum(rows[hour] for hour in alone)
-    full = sum(rows[hour] for hour in in_blocks)
-    fits = max(budget * ORG_SCAN_SLACK - whole - quarter, half)
-    one_block_in = max(1, math.ceil(full / fits))
-    if one_block_in == 1:
-        alone, in_blocks = [*alone, *in_blocks], []
-    if room is None:
-        room = max(budget - whole - full // one_block_in, quarter)
-
-    others = {hour: n for hour, n in rows.items() if hour not in {*alone, *in_blocks}}
-
-    def place(hour: datetime) -> tuple[float, datetime]:
-        return _run_of(hour) * _RUN_STEP % 1, hour
-
-    spread: list[datetime] = []
-    total = 0
-    for hour in sorted(others, key=place):
-        total += others[hour]
-        if spread and total > room:
-            break
-        spread.append(hour)
-    for by_hour in held.values():
-        mine = [hour for hour in by_hour if hour in others]
-        if mine and not any(hour in by_hour for hour in spread):
-            spread.append(max(mine, key=lambda hour: (by_hour[hour], hour)))
-    return _OrgHours(sorted(alone), in_blocks, one_block_in, sorted(spread), room)
-
-
-def _org_fitting_hours(
-    held: dict[str, dict[datetime, int]], budget: int, params: dict, deadline
-) -> _OrgHours | None:
-    """``_org_hours`` for what ClickHouse reads for them, not their rows
-    alone: a read takes whole blocks of rows for each kind of span of each
-    service in each run of hours, and a hundred services make that several
-    times the rows of the hours asked for. ``EXPLAIN ESTIMATE`` of the read's
-    own statement counts them from the primary key (40 ms), and fewer hours
-    are spread while that is over ORG_SCAN_SLACK budgets: of 100M rows a week
-    over 300 kinds and services, 31M are read, in 3 s, not 79M. The newest
-    hours and one other are read whatever they take."""
-    hours = _org_hours(held, budget)
-    if hours is None:
-        return None
-    rows: Counter = Counter()
-    for by_hour in held.values():
-        rows.update(by_hour)
-    most = budget * ORG_SCAN_SLACK
-    for _ in range(4):
-        asked = _org_rows_to_read({**params, **hours.params()}, deadline)
-        if asked <= most:
-            break
-        fixed = hours.read_rows(rows) - sum(rows[hour] for hour in hours.spread)
-        share = max(most - fixed, 0) / max(asked - fixed, 1)
-        fewer = _org_hours(held, budget, int(hours.room * share))
-        if fewer is None or len(fewer.spread) >= len(hours.spread):
-            break
-        hours = fewer
-    return hours
-
-
-def _org_rows_to_read(params: dict, deadline) -> int:
-    """How many rows ClickHouse would read for ``_ORG_HOURS_VALUES_SQL``, all
-    of the blocks it takes counted; 0 when it does not say."""
-    from tracer.services.clickhouse.graph_read_cost import reduce_spans_estimate
-
-    try:
-        found = _org_statement(
-            "EXPLAIN ESTIMATE" + _ORG_HOURS_VALUES_SQL, params, deadline
+def _org_part(window: tuple[int, int], one_in: int) -> tuple[str, dict[str, int]]:
+    """A test of the spans in one in ``one_in`` of the window (nanoseconds): the
+    newest end of each of ORG_SLICES equal slices of it."""
+    start, end = window
+    width = (end - start) // ORG_SLICES
+    read = max(width // one_in, 1)
+    tests, params = [], {}
+    for number in range(ORG_SLICES):
+        until = end - number * width
+        params |= {f"since_{number}": until - read, f"until_{number}": until}
+        tests.append(
+            f"(start_ns >= {{since_{number}:Int64}} AND start_ns < {{until_{number}:Int64}})"
         )
-    except ScopeUnavailable:
-        raise
-    except Exception:  # noqa: BLE001 - the read is still held to its time
-        logger.warning("topics_org_filter_fields_not_estimated", exc_info=True)
-        return 0
-    return reduce_spans_estimate(found, found[0] if found else None) or 0
+    return f"({' OR '.join(tests)})", params
 
 
-def _org_traces(
-    row: Mapping, by_hour: Mapping[datetime, int], hours: _OrgHours, roots: int
-) -> float:
-    """How many of the project's traces in the window carry a value, from its
-    ``row`` of ``_ORG_HOURS_VALUES_SQL`` and the project's span rows in each
-    hour of the window.
+class _OrgValue(NamedTuple):
+    """A value of a field in a project, and how many of its traces carry it."""
 
-    Those of the hours that stand for themselves are as counted. An hour read
-    in blocks shows one in ``one_block_in`` of them, and more of a value that
-    several kinds of a trace's spans carry, as each kind lies in a block of its
-    own: how many do is told from the spread hours, which are read whole. No
-    value is in more traces than start there (``roots``, when the project
-    sends any: a root span is in one block).
-
-    One seen in a spread hour stands for as many as the hours left out hold
-    its rows, at most. A trace that carries the value for several hours is
-    seen by any one of them: with one hour in five read, nearly every trace of
-    an agent working for five hours was counted, then multiplied by five. So
-    those that start in a run, not in its first hour already, are scaled by
-    its later hours' rows alone, and added to those there at one time, less
-    the ones counted above. A value a trace stops carrying for an hour or more
-    and carries again is taken to start twice."""
-    alone, spread = int(row["alone"]), int(row["spread"])
-    n = float(alone)
-    in_blocks = max(int(row["known"]) - alone, 0)
-    if in_blocks:
-        kinds = max(int(row["in_kinds"]) / spread, 1.0) if spread else 1.0
-        shown = 1 - (1 - 1 / hours.one_block_in) ** kinds
-        n += min(in_blocks / shown, roots * hours.one_block_in or math.inf)
-    seen = max(int(row["n"]) - alone - in_blocks, 0)
-    if not seen:
-        return n
-    stand_for = _stand_for(by_hour, hours)
-    most = seen * stand_for
-    starts = [by_hour.get(hour, 0) for hour in hours.starts]
-    rows = sum(by_hour.get(hour, 0) for hour in hours.spread)
-    later = rows - sum(starts)
-    # Told from few rows, how many start would be a guess.
-    if not later or later < rows / 4:
-        return n + most
-    at_start = int(row["at_start"])
-    starting = max(int(row["in_runs"]) - at_start, 0) * stand_for * rows / later
-    at_one_time = at_start / max(sum(1 for held in starts if held), 1)
-    counted = max(spread - seen, 0)
-    return n + min(most, max(starting + at_one_time - counted, seen))
+    project_id: str
+    value: str
+    traces: float
+    about: bool
 
 
-def _stand_for(by_hour: Mapping[datetime, int], hours: _OrgHours) -> float:
-    """How many times their rows the spread hours stand for: themselves and
-    the hours left out, given the span rows in each hour of the window."""
-    spread = sum(by_hour.get(hour, 0) for hour in hours.spread)
-    if not spread:
-        return 1.0
-    apart = {*hours.alone, *hours.in_blocks}
-    return sum(n for hour, n in by_hour.items() if hour not in apart) / spread
+def _org_field(
+    system: SystemField,
+    held: dict[str, int],
+    window: tuple[int, int],
+    exact: int,
+    deadline: ReadDeadline,
+) -> list[_OrgValue]:
+    """The values of a field in the projects' spans, ``held`` of which are in the
+    window: every one's up to ``exact`` spans, else as ``_org_sample_plan``."""
+    whole, sampled, one_in = _org_sample_plan(held, exact)
+    found = []
+    for projects, part in ((whole, None), (sampled, _org_part(window, one_in))):
+        if not projects:
+            continue
+        test, params = part or ("", {})
+        scope = " AND ".join([_ORG_SCOPE_SQL, test] if test else [_ORG_SCOPE_SQL])
+        params |= {"projects": projects, "from_ns": window[0], "to_ns": window[1]}
+        stands_for = dict.fromkeys(projects, 1.0)
+        if part:
+            read = _org_statement(
+                f"SELECT project_id, count() AS spans FROM spans WHERE {scope} "  # noqa: S608
+                "GROUP BY project_id",
+                params,
+                deadline,
+            )
+            stands_for = {str(pid): held[str(pid)] / int(n) for pid, n in read}
+        for pid, value, traces in _org_statement(
+            f"SELECT project_id, {system.sql} AS v, uniqExact(trace_id) AS n "  # noqa: S608
+            f"FROM spans WHERE {' AND '.join([scope, *system.where])} "
+            "GROUP BY project_id, v ORDER BY n DESC LIMIT {most:UInt32}",
+            {**params, "most": ORG_MOST_VALUES},
+            deadline,
+        ):
+            if value not in (None, "", NIL_UUID):
+                scaled = int(traces) * stands_for.get(str(pid), one_in)
+                found.append(_OrgValue(str(pid), str(value), scaled, bool(part)))
+    return found
+
+
+def _org_named(system: SystemField, values: list[_OrgValue]) -> list[_OrgValue]:
+    """The values as the panel shows them: a prompt by its name, not the ids of
+    its versions. A trace that used two of them is in both counts, so what
+    several ids add up to is no exact count."""
+    if system.named is None:
+        return values
+    names = system.named(None, sorted({one.value for one in values}))
+    by_name: dict[tuple[str, str], _OrgValue] = {}
+    for one in values:
+        name = names.get(one.value)
+        if not name:
+            continue
+        key = one.project_id, name
+        known = by_name.get(key)
+        by_name[key] = (
+            one._replace(value=name)
+            if known is None
+            else known._replace(traces=known.traces + one.traces, about=True)
+        )
+    return list(by_name.values())
 
 
 def _org_slow_key(project_ids) -> str:
@@ -1666,11 +1158,10 @@ def _about(n: int) -> int:
 def _read_org_system_values(project_ids: list[str], window: Window) -> list[dict]:
     """Each value field's values per project in the window, counted in
     traces: [{"project_id", "field", "v", "n"}], a sampled project's rows
-    also with ``"about": True`` and its count scaled up
-    (``_org_sample_plan``; past ORG_SCAN_ROWS, over some of the window's hours,
-    ``_org_hours``, by what those stand for, ``_org_scales``). ORG_READ_CAP_MS
+    also with ``"about": True`` and its count scaled up (``_org_field``), and
+    a row without a field for each project that sent anything. ORG_READ_CAP_MS
     for all of its statements; raises ScopeUnavailable when they run out of
-    time or memory, and the next read of these projects takes half the rows
+    time or memory, and the next read of these projects takes half the spans
     (ORG_FEWER_ROWS_S)."""
     slow = _org_slow_key(project_ids)
     fewer = _cache_call("get", slow)
@@ -1684,80 +1175,48 @@ def _read_org_system_values(project_ids: list[str], window: Window) -> list[dict
 
 
 def _read_org_values(project_ids: list[str], window: Window, fewer: int) -> list[dict]:
-    """``_read_org_system_values`` over one in ``fewer`` of the rows a read
-    takes (ORG_EXACT_ROWS, ORG_SCAN_ROWS)."""
-    from tracer.services.clickhouse.read_budget import ReadDeadline
+    """``_read_org_system_values`` over one in ``fewer`` of the spans a read
+    takes (ORG_EXACT_SPANS)."""
+    from tracer.services.read_deadlines import ReadDeadline
+    from tracer.services.trajectdb.filter_value_reads import SYSTEM_FIELDS
+    from tracer.services.trajectdb.span_reader import to_ns
 
     deadline = ReadDeadline.start(ORG_READ_CAP_MS)
-    exact = ORG_EXACT_ROWS // fewer
-    start, end = (_utc(value) for value in window)
-    params = {
-        "project_ids": tuple(str(pid) for pid in project_ids),
-        "window_start": start,
-        "window_end": end,
-        "nil": NIL_UUID,
-    }
-    by_hour: dict[str, dict[datetime, int]] = defaultdict(dict)
-    first_hour = start.replace(minute=0, second=0, microsecond=0)
-    for row in _org_statement(
-        _ORG_ROWS_SQL, {**params, "first_hour": first_hour}, deadline
-    ):
-        if row.get("project_id") and row.get("n"):
-            by_hour[str(row["project_id"])][_utc(row["hour"])] = int(row["n"])
-    counted = {pid: sum(hours.values()) for pid, hours in by_hour.items()}
-    whole, sampled, one_in = _org_sample_plan(counted, exact)
-    if not sampled:
-        # Every project read whole, in one statement.
-        return _org_statement(_ORG_VALUES_SQL, params, deadline)
-    found: list[dict] = []
-    if whole:
-        found += _org_statement(
-            _ORG_VALUES_SQL, {**params, "project_ids": tuple(whole)}, deadline
-        )
-    params = {**params, "project_ids": tuple(sampled), "one_in": one_in}
-    held = {pid: by_hour[pid] for pid in sampled}
-    # The hours' statement takes ``stand_for`` to pick each field's 50 most
-    # common values, not to count them.
-    hours = _org_fitting_hours(
-        held, ORG_SCAN_ROWS // fewer, {**params, "stand_for": 1.0}, deadline
-    )
-    if hours is None:
-        for row in _org_statement(_ORG_SAMPLED_VALUES_SQL, params, deadline):
-            n = int(row.get("n") or 0) * one_in
-            found.append({**row, "n": n, "about": True})
-        return found
-    rows: Counter = Counter()
-    for hourly in held.values():
-        rows.update(hourly)
-    one_in = max(1, math.ceil(hours.read_rows(rows) / (exact // 2)))
-    params |= {**hours.params(), "one_in": one_in, "stand_for": _stand_for(rows, hours)}
-    read = _org_statement(_ORG_HOURS_VALUES_SQL, params, deadline)
-    traces = {
-        (str(row["project_id"]), row["v"]): row
-        for row in read
-        if row["field"] == _ORG_TRACES
-    }
-
-    def count(pid: str, row: Mapping) -> float:
-        roots = traces.get((pid, "root"))
-        return _org_traces(row, held[pid], hours, int(roots["n"]) if roots else 0)
-
-    # No value is in more traces than there are.
-    every = {pid: count(pid, row) for (pid, v), row in traces.items() if v == "any"}
-    for row in read:
-        if row["field"] == _ORG_TRACES:
-            continue
-        pid = str(row["project_id"])
-        carrying = min(count(pid, row), every.get(pid, math.inf))
-        found.append(
+    between = to_ns(_utc(window[0])), to_ns(_utc(window[1]))
+    held = {
+        str(pid): int(spans)
+        for pid, spans in _org_statement(
+            f"SELECT project_id, count() AS spans FROM spans WHERE {_ORG_SCOPE_SQL} "  # noqa: S608
+            "GROUP BY project_id",
             {
-                "project_id": pid,
-                "field": row["field"],
-                "v": row["v"],
-                "n": max(1, round(carrying * one_in)),
-                "about": True,
-            }
+                "projects": [str(pid) for pid in project_ids],
+                "from_ns": between[0],
+                "to_ns": between[1],
+            },
+            deadline,
         )
+    }
+    found: list[dict] = [{"project_id": pid, "field": None} for pid in held]
+    read: dict[tuple, list[_OrgValue]] = {}
+    for field, _, _, listed in ORG_FIELDS:
+        if not listed:
+            continue
+        system = SYSTEM_FIELDS[_ORG_FIELD_READS.get(field, field)]
+        # A prompt's name and version are read from the same column.
+        source = system.sql, system.where
+        if source not in read:
+            exact = ORG_EXACT_ROOT_FIELD_SPANS if system.where else ORG_EXACT_SPANS
+            read[source] = _org_field(system, held, between, exact // fewer, deadline)
+        kept: Counter = Counter()
+        for one in sorted(
+            _org_named(system, read[source]), key=lambda one: (-one.traces, one.value)
+        ):
+            kept[one.project_id] += 1
+            if kept[one.project_id] > ORG_PROJECT_VALUES:
+                continue
+            row = {"project_id": one.project_id, "field": field, "v": one.value}
+            row["n"] = max(1, round(one.traces))
+            found.append({**row, "about": True} if one.about else row)
     return found
 
 

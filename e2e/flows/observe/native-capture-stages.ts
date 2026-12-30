@@ -60,12 +60,12 @@ export async function* nativeCaptureStages(
       source_completion: number; source_cost: number; total_tokens: number; contribution: string };
     let rows: Row[] = [];
     await expect.poll(async () => {
-      rows = await probe.ch<Row>(
-        `SELECT id, toString(_version) AS version, total_tokens,
-         mapContains(attrs_number,'fi.source.summary.gen_ai.usage.input_tokens') AS source_present,
-         attrs_number['fi.source.summary.gen_ai.usage.input_tokens'] AS source_prompt,
-         attrs_number['fi.source.summary.gen_ai.usage.output_tokens'] AS source_completion,
-         attrs_number['fi.source.summary.gen_ai.cost.total'] AS source_cost,
+      rows = await probe.tdb<Row>(
+        `SELECT id, toString(_version) AS version, toUInt32(total_tokens) AS total_tokens,
+         toUInt8(mapContains(attrs_number,'fi.source.summary.gen_ai.usage.input_tokens')) AS source_present,
+         toFloat64(attrs_number['fi.source.summary.gen_ai.usage.input_tokens']) AS source_prompt,
+         toFloat64(attrs_number['fi.source.summary.gen_ai.usage.output_tokens']) AS source_completion,
+         toFloat64(attrs_number['fi.source.summary.gen_ai.cost.total']) AS source_cost,
          attrs_string['fi.usage.contribution'] AS contribution
          FROM spans FINAL WHERE project_id={p:UUID} AND trace_id={t:String} AND is_deleted=0 ORDER BY id`,
         { p: projectId, t: traceId },
@@ -79,8 +79,8 @@ export async function* nativeCaptureStages(
     previousRootVersion = BigInt(root.version);
     let sessionId = '';
     await expect.poll(async () => {
-      const sessions = await probe.ch<{ trace_session_id: string }>(
-        'SELECT trace_session_id FROM trace_sessions FINAL WHERE project_id={p:UUID} AND external_session_id={s:String} AND is_deleted=0',
+      const sessions = await probe.tdb<{ trace_session_id: string }>(
+        'SELECT trace_session_id FROM curated_trace_sessions FINAL WHERE project_id={p:UUID} AND external_session_id={s:String} AND is_deleted=0',
         { p: projectId, s: session },
       );
       sessionId = sessions[0]?.trace_session_id ?? '';

@@ -26,7 +26,7 @@ from model_hub.services.run_paths import (
 )
 from tfc.constants.levels import Level
 from tracer.models.project import Project
-from tracer.services.clickhouse.v2.trace_detail_reads import (
+from tracer.services.trajectdb.trace_detail_reads import (
     TraceDetailNotFound,
     TraceDetailReadUnavailable,
 )
@@ -224,7 +224,7 @@ def test_run_paths_otel_disabled_returns_200_from_recorded_trace(
         )
 
     monkeypatch.setattr(
-        "tracer.services.clickhouse.v2.trace_detail_reads.read_trace_detail",
+        "tracer.services.trajectdb.trace_detail_reads.read_trace_detail",
         _fail_read_trace_detail,
     )
 
@@ -458,7 +458,7 @@ def test_run_paths_otel_enabled_preserves_span_store_behavior(
         ]
 
     monkeypatch.setattr(
-        "tracer.services.clickhouse.v2.query_service.V2AnalyticsQueryService",
+        "tracer.services.trajectdb.query_service.TrajectDbQueryService",
         lambda: object(),
     )
 
@@ -469,7 +469,7 @@ def test_run_paths_otel_enabled_preserves_span_store_behavior(
         )
 
     monkeypatch.setattr(
-        "tracer.services.clickhouse.v2.trace_detail_reads.read_trace_detail",
+        "tracer.services.trajectdb.trace_detail_reads.read_trace_detail",
         _fake_read_trace_detail,
     )
 
@@ -486,7 +486,7 @@ def test_run_paths_otel_enabled_preserves_span_store_behavior(
         raise TraceDetailNotFound("missing")
 
     monkeypatch.setattr(
-        "tracer.services.clickhouse.v2.trace_detail_reads.read_trace_detail",
+        "tracer.services.trajectdb.trace_detail_reads.read_trace_detail",
         _missing_trace_detail,
     )
     missing_resp = auth_client.get(_paths_url(run.id))
@@ -504,7 +504,7 @@ def test_run_paths_otel_enabled_preserves_span_store_behavior(
         )
 
     monkeypatch.setattr(
-        "tracer.services.clickhouse.v2.trace_detail_reads.read_trace_detail",
+        "tracer.services.trajectdb.trace_detail_reads.read_trace_detail",
         _foreign_project_detail,
     )
     foreign_resp = auth_client.get(_paths_url(run.id))
@@ -582,7 +582,7 @@ def test_run_paths_leaves_out_unjoined_attempts_but_keeps_the_rest(
         ]
 
     monkeypatch.setattr(
-        "tracer.services.clickhouse.v2.query_service.V2AnalyticsQueryService",
+        "tracer.services.trajectdb.query_service.TrajectDbQueryService",
         lambda: object(),
     )
 
@@ -595,7 +595,7 @@ def test_run_paths_leaves_out_unjoined_attempts_but_keeps_the_rest(
         )
 
     monkeypatch.setattr(
-        "tracer.services.clickhouse.v2.trace_detail_reads.read_trace_detail",
+        "tracer.services.trajectdb.trace_detail_reads.read_trace_detail",
         _read,
     )
 
@@ -625,7 +625,7 @@ def test_run_paths_leaves_out_unjoined_attempts_but_keeps_the_rest(
         raise TraceDetailReadUnavailable("clickhouse_down")
 
     monkeypatch.setattr(
-        "tracer.services.clickhouse.v2.trace_detail_reads.read_trace_detail",
+        "tracer.services.trajectdb.trace_detail_reads.read_trace_detail",
         _ch_down,
     )
     down_resp = auth_client.get(_paths_url(run.id))
@@ -655,7 +655,7 @@ def test_run_paths_otel_enabled_falls_back_to_recorded_trace_when_span_store_una
     )
 
     monkeypatch.setattr(
-        "tracer.services.clickhouse.v2.query_service.V2AnalyticsQueryService",
+        "tracer.services.trajectdb.query_service.TrajectDbQueryService",
         lambda: object(),
     )
 
@@ -663,7 +663,7 @@ def test_run_paths_otel_enabled_falls_back_to_recorded_trace_when_span_store_una
         raise TraceDetailReadUnavailable("clickhouse_down")
 
     monkeypatch.setattr(
-        "tracer.services.clickhouse.v2.trace_detail_reads.read_trace_detail",
+        "tracer.services.trajectdb.trace_detail_reads.read_trace_detail",
         _ch_down,
     )
 

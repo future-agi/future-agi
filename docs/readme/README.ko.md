@@ -295,7 +295,7 @@ await provider.shutdown(); // 스크립트가 종료되기 전에 트레이스 �
   <img alt="지원하는 통합: 에이전트 프레임워크(LangChain, LangGraph, LlamaIndex, CrewAI, OpenAI Agents SDK, Claude Agent SDK, Google ADK, PydanticAI, DSPy, Haystack, Mastra, Vercel AI SDK, smolagents, AutoGen, Instructor, LiteLLM), 모델 제공업체(OpenAI, Anthropic, Gemini, Bedrock, Azure OpenAI, Mistral, Groq, OpenRouter, Ollama, vLLM, Hugging Face, xAI, DeepSeek, Together, Fireworks, Cohere), 음성 및 검색(LiveKit, Pipecat, ElevenLabs, Qdrant, Milvus, MongoDB, Redis, pgvector), 표준 및 도구(OpenTelemetry, MCP, Agent2Agent, n8n, Guardrails AI, Elasticsearch, watsonx)." src="../../.github/assets/readme/integrations-light.png" width="100%">
 </picture>
 
-Future AGI는 개방형 인터페이스를 사용하므로 기존 프레임워크와 모델을 그대로 쓸 수 있습니다. 트레이스에는 OpenTelemetry를, 게이트웨이에는 OpenAI 호환 API를, 저장소에는 Postgres와 ClickHouse의 SQL을 사용합니다.
+Future AGI는 개방형 인터페이스를 사용하므로 기존 프레임워크와 모델을 그대로 쓸 수 있습니다. 트레이스에는 OpenTelemetry를, 게이트웨이에는 OpenAI 호환 API를, 저장소에는 Postgres와 TrajectDB의 SQL을 사용합니다.
 
 | 통합 | 언어 | 연결 방법 |
 |---|---|---|
@@ -334,7 +334,7 @@ Future AGI는 개방형 인터페이스를 사용하므로 기존 프레임워�
 | | <b>Standalone</b>(기본값) | <b>Distributed</b> | <b>Kubernetes</b> |
 |---|---|---|---|
 | 설치 | `./bin/install` | `./bin/install --distributed` | [Helm 차트](../../deploy/helm/futureagi) |
-| 실행 구성 | 앱 컨테이너 1개, Postgres, ClickHouse | 서비스당 컨테이너 1개, PeerDB, Kafka | Kubernetes 1.27 이상에서 Distributed 구성 실행 |
+| 실행 구성 | 앱 컨테이너 1개, Postgres, TrajectDB | 서비스당 컨테이너 1개, Kafka | Kubernetes 1.27 이상에서 Distributed 구성 실행 |
 | 리소스 | vCPU 2개, 4 GB | vCPU 4개 이상, 12–16 GB | 시험 실행 기준 CPU 약 4개, 8 GiB |
 
 <b>데이터를 추가하기 전에 설치 방식을 선택하세요.</b> 나중에 Standalone 인스턴스의 데이터를 Distributed나 Helm으로 이전하는 방법은 공식 지원하지 않습니다([설치 방식 전환](../../INSTALLATION.md#switching-between-standalone-and-distributed)). 자동 업데이트에 등록한 인스턴스를 중지하거나 제거하려면 먼저 [수동 운영으로 안전하게 전환하는 절차](../../deploy/update/README.md#safe-handoff-to-manual-operations)를 완료하세요.

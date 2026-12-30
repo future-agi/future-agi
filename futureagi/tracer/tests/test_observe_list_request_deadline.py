@@ -11,8 +11,8 @@ import pytest
 from django.conf import settings
 
 from tfc.tests.lagging_replica import lagging_replica  # noqa: F401  (fixture)
-from tracer.services.clickhouse import list_request_deadline as list_deadline
-from tracer.services.clickhouse.read_budget import ReadDeadlineExceeded
+from tracer.services.read_deadlines import ReadDeadlineExceeded
+from tracer.services.read_deadlines import list_request_deadline as list_deadline
 
 
 @pytest.mark.unit
@@ -83,14 +83,14 @@ def _call_prototype_traces(monkeypatch, events, deadline):
         "_project_version_queryset_for_request",
         lambda _request: project_scope,
     )
-    monkeypatch.setattr(trace_view, "V2AnalyticsQueryService", mock.MagicMock)
+    monkeypatch.setattr(trace_view, "TraceViewQueryService", mock.MagicMock)
 
     def dispatch(*_args, **kwargs):
         events.append("clickhouse_dispatch")
         assert kwargs["read_deadline"] is deadline
         return "prototype-traces"
 
-    monkeypatch.setattr(trace_view.TraceView, "_list_traces_clickhouse", dispatch)
+    monkeypatch.setattr(trace_view.TraceView, "_list_traces", dispatch)
     view = trace_view.TraceView()
     view.request = request
     return trace_view.TraceView.list_traces(view, request)
@@ -118,7 +118,7 @@ def _call_observe_traces(monkeypatch, events, deadline):
     monkeypatch.setattr(
         trace_view, "bind_request_my_annotations_principal", lambda _r, filters: filters
     )
-    monkeypatch.setattr(trace_view, "V2AnalyticsQueryService", mock.MagicMock)
+    monkeypatch.setattr(trace_view, "TraceViewQueryService", mock.MagicMock)
 
     def dispatch(*_args, **kwargs):
         events.append("clickhouse_dispatch")
@@ -126,7 +126,7 @@ def _call_observe_traces(monkeypatch, events, deadline):
         return "observe-traces"
 
     monkeypatch.setattr(
-        trace_view.TraceView, "_list_traces_of_session_clickhouse", dispatch
+        trace_view.TraceView, "_list_traces_of_session", dispatch
     )
     view = trace_view.TraceView()
     view.request = request
@@ -156,14 +156,14 @@ def _call_voice_calls(monkeypatch, events, deadline):
     monkeypatch.setattr(
         trace_view, "bind_request_my_annotations_principal", lambda _r, filters: filters
     )
-    monkeypatch.setattr(trace_view, "V2AnalyticsQueryService", mock.MagicMock)
+    monkeypatch.setattr(trace_view, "TraceViewQueryService", mock.MagicMock)
 
     def dispatch(*_args, **kwargs):
         events.append("clickhouse_dispatch")
         assert kwargs["read_deadline"] is deadline
         return "voice-calls"
 
-    monkeypatch.setattr(trace_view.TraceView, "_list_voice_calls_clickhouse", dispatch)
+    monkeypatch.setattr(trace_view.TraceView, "_list_voice_calls", dispatch)
     view = trace_view.TraceView()
     view.request = request
     return trace_view.TraceView.list_voice_calls(view, request)
@@ -199,7 +199,7 @@ def _call_prototype_spans(monkeypatch, events, deadline):
     monkeypatch.setattr(
         span_view, "bind_request_my_annotations_principal", lambda _r, filters: filters
     )
-    monkeypatch.setattr(span_view, "V2AnalyticsQueryService", mock.MagicMock)
+    monkeypatch.setattr(span_view, "TraceViewQueryService", mock.MagicMock)
 
     def dispatch(*_args, **kwargs):
         events.append("clickhouse_dispatch")
@@ -208,7 +208,7 @@ def _call_prototype_spans(monkeypatch, events, deadline):
 
     monkeypatch.setattr(
         span_view.ObservationSpanView,
-        "_list_spans_non_observe_clickhouse",
+        "_list_spans_of_version",
         dispatch,
     )
     view = span_view.ObservationSpanView()
@@ -241,7 +241,7 @@ def _call_observe_spans(monkeypatch, events, deadline):
     monkeypatch.setattr(
         span_view, "bind_request_my_annotations_principal", lambda _r, filters: filters
     )
-    monkeypatch.setattr(span_view, "V2AnalyticsQueryService", mock.MagicMock)
+    monkeypatch.setattr(span_view, "TraceViewQueryService", mock.MagicMock)
 
     def dispatch(*_args, **kwargs):
         events.append("clickhouse_dispatch")
@@ -249,7 +249,7 @@ def _call_observe_spans(monkeypatch, events, deadline):
         return "observe-spans"
 
     monkeypatch.setattr(
-        span_view.ObservationSpanView, "_list_spans_clickhouse", dispatch
+        span_view.ObservationSpanView, "_list_spans", dispatch
     )
     view = span_view.ObservationSpanView()
     view.request = request
@@ -340,7 +340,7 @@ def test_expired_scope_blocks_list_dispatch_and_returns_sanitized_503(monkeypatc
 
     monkeypatch.setattr(list_deadline, "bounded_list_postgres_reads", expired_scope)
     dispatch = mock.MagicMock()
-    monkeypatch.setattr(trace_view.TraceView, "_list_traces_clickhouse", dispatch)
+    monkeypatch.setattr(trace_view.TraceView, "_list_traces", dispatch)
     request = _request()
     view = trace_view.TraceView()
     view.request = request

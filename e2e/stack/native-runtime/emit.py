@@ -38,7 +38,7 @@ def main():
         from opentelemetry.trace import Status, StatusCode
 
         provider = register(project_name=cfg["project"], project_type=ProjectType.OBSERVE, verbose=False,
-                            span_exporter=HTTPSpanExporter(endpoint="http://localhost:24318/v1/traces", headers={
+                            span_exporter=HTTPSpanExporter(endpoint="http://localhost:24328/v1/traces", headers={
                                 "X-Api-Key": cfg["apiKey"], "X-Secret-Key": cfg["secretKey"],
                             }))
     tracer = provider.get_tracer("support-py") if provider else None

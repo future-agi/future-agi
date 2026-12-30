@@ -22,7 +22,9 @@ Three modes:
 """
 
 import json
+import time
 from contextlib import ExitStack, contextmanager
+from datetime import datetime
 
 import structlog
 from django.conf import settings
@@ -105,7 +107,7 @@ def _ai_filter_unavailable() -> AIFilterUnavailableError:
 def _remaining_request_ms(deadline) -> int:
     """Return the one request-owned wall remaining, or fail typed/closed."""
 
-    from tracer.services.clickhouse.read_budget import ReadDeadlineExceeded
+    from tracer.services.read_deadlines import ReadDeadlineExceeded
 
     try:
         return deadline.remaining_ms(SMART_FILTER_REQUEST_WALL_MS)
@@ -350,18 +352,20 @@ def _normalize_grounding_search(search_query):
     return value
 
 
-# End-user fields the compiler filters but smart grounding does not read.
-_UNGROUNDED_END_USER_COLUMNS = frozenset({"user_id_hash"})
+# End-user field -> the end-user column its values are read from. The compiler
+# also filters ``user_id_hash``, which smart grounding does not read.
+_END_USER_VALUE_COLUMNS = {
+    "user": "user_id",
+    "user_id": "user_id",
+    "user_id_type": "user_id_type",
+}
 
 
 def _trace_row_groundable(field_schema: dict, metric_name: str) -> bool:
     """Whether a smart trace row can be answered: typed rows need no values,
     choice rows carry theirs, other rows only where a value reader exists."""
-    from tracer.services.clickhouse.filter_value_reads import (
+    from tracer.services.trajectdb.filter_value_reads import (
         SYSTEM_FILTER_VALUE_METRICS,
-    )
-    from tracer.services.clickhouse.query_builders.filters import (
-        ClickHouseFilterBuilder,
     )
 
     ftype = field_schema.get("type") or "string"
@@ -374,10 +378,7 @@ def _trace_row_groundable(field_schema: dict, metric_name: str) -> bool:
         return True
     return category == "system" and (
         metric_name in SYSTEM_FILTER_VALUE_METRICS
-        or (
-            metric_name in ClickHouseFilterBuilder._ENDUSER_STRING_COLUMNS
-            and metric_name not in _UNGROUNDED_END_USER_COLUMNS
-        )
+        or metric_name in _END_USER_VALUE_COLUMNS
     )
 
 
@@ -392,11 +393,11 @@ def _fetch_trace_field_values(
     recording_memo=None,
     recording_keys_sink=None,
 ):
-    """Return an exact query-scoped value vocabulary from direct-write CH25.
+    """Return an exact query-scoped value vocabulary of the spans.
 
     A finite result is usable only when the underlying selector proves the
-    entire searched 12-month window complete. A cap, timeout, or replay gap is
-    a typed refusal; it is never converted to an empty list that lets the LLM
+    entire searched 12-month window complete. A cap or a timeout is a typed
+    refusal; it is never converted to an empty list that lets the LLM
     invent a literal value. End-user fields are read from the whole end-user
     dimension, with no 12-month window. Attribute values are read in
     ``organization``, the request's, so a value holding a URL is served only
@@ -415,18 +416,15 @@ def _fetch_trace_field_values(
     reached; any other field is not read. It is used only with the caller's
     ``deadline`` and ``recording_memo``, as they are.
     """
-    from tracer.services.clickhouse.attribute_reads import AttributeReadSelector
-    from tracer.services.clickhouse.filter_value_reads import (
+    from tracer.services.read_deadlines import ReadDeadline
+    from tracer.services.trajectdb import TrajectDbQueryService
+    from tracer.services.trajectdb.attribute_reads import AttributeReadSelector
+    from tracer.services.trajectdb.filter_value_reads import (
         FILTER_VALUE_MAX_PAGE_SIZE,
         SYSTEM_FILTER_VALUE_METRICS,
         read_end_user_filter_value_cursor_page,
         read_span_system_filter_values,
     )
-    from tracer.services.clickhouse.query_builders.filters import (
-        ClickHouseFilterBuilder,
-    )
-    from tracer.services.clickhouse.read_budget import ReadDeadline
-    from tracer.services.clickhouse.v2.query_service import V2AnalyticsQueryService
 
     if not project_ids:
         return []
@@ -456,21 +454,17 @@ def _fetch_trace_field_values(
 
     try:
         if metric_type == "system_metric":
-            end_user_columns = ClickHouseFilterBuilder._ENDUSER_STRING_COLUMNS
-            if (
-                metric_name in end_user_columns
-                and metric_name not in _UNGROUNDED_END_USER_COLUMNS
-            ):
+            if metric_name in _END_USER_VALUE_COLUMNS:
                 # The compiler filters these on the end-user dimension; ground
                 # them on the same column.
-                analytics = V2AnalyticsQueryService()
+                analytics = TrajectDbQueryService()
                 values: list[str] = []
                 value_after: str | None = None
                 while True:
                     page = read_end_user_filter_value_cursor_page(
                         analytics,
                         project_ids=[str(project_id) for project_id in project_ids],
-                        source_column=end_user_columns[metric_name],
+                        source_column=_END_USER_VALUE_COLUMNS[metric_name],
                         page_size=min(
                             FILTER_VALUE_MAX_PAGE_SIZE,
                             SMART_FILTER_VALUE_LIMIT + 1 - len(values),
@@ -491,7 +485,7 @@ def _fetch_trace_field_values(
             if metric_name not in SYSTEM_FILTER_VALUE_METRICS:
                 raise _grounding_too_broad()
             read = read_span_system_filter_values(
-                V2AnalyticsQueryService(),
+                TrajectDbQueryService(),
                 project_ids=[str(project_id) for project_id in project_ids],
                 metric_name=metric_name,
                 search=search,
@@ -655,10 +649,7 @@ def _read_union_recording_evidence(
     if len(attribute_reads) < 2:
         return
     from tracer.services import simulation_recordings as recordings
-    from tracer.services.clickhouse.read_budget import (
-        ReadDeadline,
-        ReadDeadlineExceeded,
-    )
+    from tracer.services.read_deadlines import ReadDeadline, ReadDeadlineExceeded
 
     try:
         # Asked of no span: whether the organization has any run or hosted
@@ -984,20 +975,20 @@ def _fetch_dataset_column_values(
     The LIMIT includes a sentinel. Filling it is a typed ``too broad`` refusal,
     never a sampled vocabulary. Array/JSON blobs are flattened only after the
     complete searched raw-value set has been proven finite. Values come from
-    PostgreSQL, which holds the dataset: the ClickHouse mirror is ordered by
-    cell id, so it cannot read one column cheaply, and it trails every write.
+    PostgreSQL, which holds the dataset: the mirrored cells are ordered by
+    cell id, so they cannot answer one column cheaply, and trail every write.
 
     NOTE: ownership is validated by the caller (which resolves the
     dataset against the workspace before calling this).
     """
     import json as _json
 
-    from tracer.services.clickhouse.read_budget import ReadDeadline
     from tracer.services.dataset_filter_values import (
         UNAVAILABLE_READ_ERRORS,
         DatasetValuesTooBroad,
         read_column_values,
     )
+    from tracer.services.read_deadlines import ReadDeadline
 
     if not dataset_id or not column_id:
         raise _grounding_too_broad()
@@ -1083,63 +1074,6 @@ def _fetch_dataset_column_values(
     return out
 
 
-_SIMULATION_STRING_VALUE_EXPRESSIONS = {
-    "simulation": "rt.name",
-    "run_test": "rt.name",
-    "test_execution": "toString(te.id)",
-    "scenario": "s.name",
-    "agent_definition": "ad.agent_name",
-    "agent_version": ("concat(ad.agent_name, ' v', toString(av.version_number))"),
-    "persona": (
-        "if(JSONExtractString(replaceAll(JSONExtractString(c.call_metadata, "
-        "'row_data', 'persona'), char(39), char(34)), 'name') != '', "
-        "JSONExtractString(replaceAll(JSONExtractString(c.call_metadata, "
-        "'row_data', 'persona'), char(39), char(34)), 'name'), "
-        "JSONExtractString(c.call_metadata, 'row_data', 'persona'))"
-    ),
-    "call_type": "c.simulation_call_type",
-    "status": "c.status",
-    "ended_reason": "c.ended_reason",
-    "scenario_type": "s.scenario_type",
-    "persona_gender": (
-        "JSONExtractString(replaceAll(JSONExtractString(c.call_metadata, "
-        "'row_data', 'persona'), char(39), char(34)), 'gender')"
-    ),
-    "persona_age_group": (
-        "JSONExtractString(replaceAll(JSONExtractString(c.call_metadata, "
-        "'row_data', 'persona'), char(39), char(34)), 'age_group')"
-    ),
-    "persona_location": (
-        "JSONExtractString(replaceAll(JSONExtractString(c.call_metadata, "
-        "'row_data', 'persona'), char(39), char(34)), 'location')"
-    ),
-    "persona_profession": (
-        "JSONExtractString(replaceAll(JSONExtractString(c.call_metadata, "
-        "'row_data', 'persona'), char(39), char(34)), 'profession')"
-    ),
-    "persona_personality": (
-        "JSONExtractString(replaceAll(JSONExtractString(c.call_metadata, "
-        "'row_data', 'persona'), char(39), char(34)), 'personality')"
-    ),
-    "persona_communication_style": (
-        "JSONExtractString(replaceAll(JSONExtractString(c.call_metadata, "
-        "'row_data', 'persona'), char(39), char(34)), 'communication_style')"
-    ),
-    "persona_accent": (
-        "JSONExtractString(replaceAll(JSONExtractString(c.call_metadata, "
-        "'row_data', 'persona'), char(39), char(34)), 'accent')"
-    ),
-    "persona_language": (
-        "JSONExtractString(replaceAll(JSONExtractString(c.call_metadata, "
-        "'row_data', 'persona'), char(39), char(34)), 'language')"
-    ),
-    "persona_conversation_speed": (
-        "JSONExtractString(replaceAll(JSONExtractString(c.call_metadata, "
-        "'row_data', 'persona'), char(39), char(34)), 'conversation_speed')"
-    ),
-}
-
-
 def _resolve_simulation_scope(
     workspace,
     *,
@@ -1219,6 +1153,55 @@ def _resolve_simulation_scope(
     return scope
 
 
+def _simulation_values_sql(scope, value, params):
+    """``val``: the distinct texts of ``value`` on the last year's calls in
+    ``scope`` that hold the search. A call names no tenant: its run test does."""
+    from tracer.services.trajectdb.query_builders.dashboard_view_helpers import (
+        created_ns_sql,
+    )
+
+    live = "NOT ifNull(deleted, false)"
+    tests, runs = [live], [live]
+    for conditions, column, key in (
+        (tests, "organization_id", "organization_id"),
+        (tests, "workspace_id", "workspace_id"),
+        (tests, "agent_definition_id", "agent_definition_id"),
+        (tests, "id", "run_test_id"),
+        (runs, "id", "test_execution_id"),
+    ):
+        if scope.get(key):
+            params[key] = scope[key]
+            conditions.append(f"{column} = {{{key}:String}}")
+    return f"""SELECT val FROM (
+        SELECT {value} AS val FROM (
+            SELECT test_execution_id, scenario_id, agent_version_id,
+                simulation_call_type, status, ended_reason, call_metadata,
+                eval_outputs
+            FROM pg_simulate_call_execution
+            WHERE {live} AND {created_ns_sql()} >= {{start_ns:Int64}}
+        ) AS c
+        INNER JOIN (
+            SELECT id, run_test_id FROM pg_simulate_test_execution
+            WHERE {" AND ".join(runs)}
+        ) AS te ON te.id = c.test_execution_id
+        INNER JOIN (
+            SELECT id, name, agent_definition_id FROM pg_simulate_run_test
+            WHERE {" AND ".join(tests)}
+        ) AS rt ON rt.id = te.run_test_id
+        LEFT JOIN (
+            SELECT id, name, scenario_type FROM pg_simulate_scenarios WHERE {live}
+        ) AS sc ON sc.id = c.scenario_id
+        LEFT JOIN (
+            SELECT id, version_number FROM pg_simulate_agent_version WHERE {live}
+        ) AS av ON av.id = c.agent_version_id
+        LEFT JOIN (
+            SELECT id, agent_name FROM pg_simulate_agent_definition WHERE {live}
+        ) AS ag ON ag.id = rt.agent_definition_id
+    ) AS listed
+    WHERE ifNull(val, '') != '' AND position(lowerUTF8(val), {{search:String}}) > 0
+    GROUP BY val ORDER BY val LIMIT {{result_limit:UInt64}}"""
+
+
 def _fetch_simulation_field_values(
     scope,
     metric_name,
@@ -1228,111 +1211,56 @@ def _fetch_simulation_field_values(
     eval_key=None,
     deadline=None,
 ):
-    """Read an exact, tenant-scoped simulation value vocabulary from CH.
+    """Read an exact, tenant-scoped simulation value vocabulary.
 
-    The query joins the CDC dimension tables rather than borrowing any trace
-    reader or relying on eventually-refreshed dictionaries for authorization.
-    A sentinel row proves whether the result is finite under the request wall.
+    Dimensions are read with the expressions a simulation widget filters by, so
+    a value offered here is one the filter finds. A sentinel row proves whether
+    the result is finite under the request wall.
     """
 
-    from tracer.services.clickhouse.client import is_clickhouse_enabled
-    from tracer.services.clickhouse.query_builders.simulation_dashboard import (
-        _sanitize_key,
+    from tracer.services.read_deadlines import ReadDeadline
+    from tracer.services.trajectdb import TrajectDbQueryService
+    from tracer.services.trajectdb.query_builders.dashboard_view_helpers import (
+        SIMULATION_BREAKDOWN_COLUMNS,
     )
-    from tracer.services.clickhouse.query_service import AnalyticsQueryService
-    from tracer.services.clickhouse.read_budget import ReadDeadline
 
     if not scope or not scope.get("organization_id") or not scope.get("workspace_id"):
         raise _grounding_too_broad()
-    if not is_clickhouse_enabled():
-        raise _grounding_unavailable()
     search = _normalize_grounding_search(search_query)
     deadline = deadline or ReadDeadline.start(SMART_FILTER_VALUE_READ_WALL_MS)
 
+    params = {
+        "search": search.lower(),
+        "result_limit": SMART_FILTER_VALUE_LIMIT + 1,
+        "start_ns": time.time_ns() - 365 * 86_400 * 1_000_000_000,
+    }
     if metric_type == "system_metric":
-        value_expr = _SIMULATION_STRING_VALUE_EXPRESSIONS.get(metric_name)
-        if not value_expr:
+        value = SIMULATION_BREAKDOWN_COLUMNS.get(metric_name)
+        if not value:
             raise _grounding_too_broad()
     elif metric_type == "eval_metric":
-        try:
-            safe_eval_key = _sanitize_key(str(eval_key or ""))
-        except ValueError as exc:
-            raise _grounding_too_broad() from exc
-        result_expr = (
-            f"nullIf(JSONExtractString(c.eval_outputs, '{safe_eval_key}', "
-            "'result'), '')"
+        if not eval_key:
+            raise _grounding_too_broad()
+        params["eval_key"] = str(eval_key)
+        result, output = (
+            f"JSONExtractString(c.eval_outputs, {{eval_key:String}}, '{field}')"
+            for field in ("result", "output")
         )
-        output_expr = (
-            f"nullIf(JSONExtractString(c.eval_outputs, '{safe_eval_key}', "
-            "'output'), '')"
-        )
-        value_expr = f"coalesce({result_expr}, {output_expr})"
+        value = f"if(ifNull({result}, '') != '', {result}, {output})"
     else:
         raise _grounding_too_broad()
 
-    clauses = [
-        "c._peerdb_is_deleted = 0",
-        "c.deleted = 0",
-        "te._peerdb_is_deleted = 0",
-        "te.deleted = 0",
-        "rt._peerdb_is_deleted = 0",
-        "rt.deleted = 0",
-        "rt.organization_id = toUUID(%(organization_id)s)",
-        "rt.workspace_id = toUUID(%(workspace_id)s)",
-        "c.created_at >= now() - INTERVAL 365 DAY",
-        f"{value_expr} IS NOT NULL",
-        f"toString({value_expr}) != ''",
-        f"positionCaseInsensitiveUTF8(toString({value_expr}), %(search)s) > 0",
-    ]
-    params = {
-        "organization_id": scope["organization_id"],
-        "workspace_id": scope["workspace_id"],
-        "search": search,
-        "result_limit": SMART_FILTER_VALUE_LIMIT + 1,
-    }
-    if scope.get("agent_definition_id"):
-        clauses.append("rt.agent_definition_id = toUUID(%(agent_definition_id)s)")
-        params["agent_definition_id"] = scope["agent_definition_id"]
-    if scope.get("run_test_id"):
-        clauses.append("rt.id = toUUID(%(run_test_id)s)")
-        params["run_test_id"] = scope["run_test_id"]
-    if scope.get("test_execution_id"):
-        clauses.append("te.id = toUUID(%(test_execution_id)s)")
-        params["test_execution_id"] = scope["test_execution_id"]
-    if metric_type == "eval_metric":
-        clauses.append(f"JSONHas(c.eval_outputs, '{safe_eval_key}') = 1")
-
-    query = (
-        f"SELECT DISTINCT toString({value_expr}) AS value\n"
-        "FROM simulate_call_execution AS c FINAL\n"
-        "INNER JOIN simulate_test_execution AS te FINAL ON te.id = c.test_execution_id\n"
-        "INNER JOIN simulate_run_test AS rt FINAL ON rt.id = te.run_test_id\n"
-        "LEFT JOIN simulate_scenarios AS s FINAL ON s.id = c.scenario_id "
-        "AND s._peerdb_is_deleted = 0 AND s.deleted = 0\n"
-        "LEFT JOIN simulate_agent_version AS av FINAL ON av.id = c.agent_version_id "
-        "AND av._peerdb_is_deleted = 0 AND av.deleted = 0\n"
-        "LEFT JOIN simulate_agent_definition AS ad FINAL "
-        "ON ad.id = rt.agent_definition_id "
-        "AND ad._peerdb_is_deleted = 0 AND ad.deleted = 0\n"
-        f"WHERE {' AND '.join(clauses)}\n"
-        "ORDER BY value\n"
-        "LIMIT %(result_limit)s"
-    )
     try:
-        result = AnalyticsQueryService().execute_ch_query(
-            query,
-            params,
-            timeout_ms=deadline.remaining_ms(SMART_FILTER_VALUE_READ_WALL_MS),
-            settings={
-                "max_result_rows": SMART_FILTER_VALUE_LIMIT + 1,
-                "result_overflow_mode": "throw",
-                "timeout_overflow_mode": "throw",
-            },
+        rows = (
+            TrajectDbQueryService()
+            .execute(
+                _simulation_values_sql(scope, value, params), params, deadline=deadline
+            )
+            .as_dicts()
         )
-        values = [row["value"] for row in result.data if row.get("value")]
-        if len(values) > SMART_FILTER_VALUE_LIMIT:
+        if len(rows) > SMART_FILTER_VALUE_LIMIT:
             raise _grounding_too_broad()
-        return values
+        return [row["val"] for row in rows]
     except SmartFilterGroundingError:
         raise
     except Exception as exc:
@@ -1420,6 +1348,16 @@ _DATE_OPS_ALWAYS_ALLOWED = {
 }
 
 
+def _is_date_text(value):
+    if not isinstance(value, str):
+        return False
+    try:
+        datetime.fromisoformat(value)
+    except ValueError:
+        return False
+    return True
+
+
 def _ai_schema_identity(field_schema):
     """Return the logical property identity used inside the AI tool loop.
 
@@ -1477,15 +1415,11 @@ def _validate_smart_filters(parsed_filters, schema, grounded_values_by_field):
         native_field = str(field_schema.get("field") or "")
         ftype = field_schema.get("type") or "string"
         if ftype in _DATE_FIELD_TYPES:
-            from tracer.services.clickhouse.query_builders.base import _parse_dt
-
             if operator not in _DATE_OPS_ALWAYS_ALLOWED:
                 continue
             bounds = value if isinstance(value, list) else [value]
             expected_len = 2 if operator in {"between", "not_between"} else 1
-            if len(bounds) != expected_len or not all(
-                isinstance(b, str) and _parse_dt(b) is not None for b in bounds
-            ):
+            if len(bounds) != expected_len or not all(map(_is_date_text, bounds)):
                 continue
         elif ftype in _NUMERIC_FIELD_TYPES:
             if operator not in _NUMBER_OPS_ALWAYS_ALLOWED:
@@ -1557,10 +1491,7 @@ def _run_smart_agent(query, schema, fetch_values, *, deadline=None):
     """
     from agentic_eval.core.llm.llm import LLM
     from agentic_eval.core.utils.model_config import ModelConfigs
-    from tracer.services.clickhouse.read_budget import (
-        ReadDeadline,
-        ReadDeadlineExceeded,
-    )
+    from tracer.services.read_deadlines import ReadDeadline, ReadDeadlineExceeded
 
     deadline = deadline or ReadDeadline.start(SMART_FILTER_REQUEST_WALL_MS)
 
@@ -2020,7 +1951,7 @@ def _authorize_smart_property_schema(
             if kind != "dataset_column" or not dataset_id:
                 raise _grounding_too_broad()
             # The exact value reader performs the authoritative
-            # (dataset_id, column_id, deleted=false) lookup before CH.
+            # (dataset_id, column_id, deleted=false) lookup before its read.
             normalized.append(field_schema)
             continue
 
@@ -2178,7 +2109,7 @@ class AIFilterView(PlatformFeatureLimited, APIView):
     def dispatch(self, request, *args, **kwargs):
         """Own one wall from APIView dispatch through the finalized response."""
 
-        from tracer.services.clickhouse.read_budget import ReadDeadline
+        from tracer.services.read_deadlines import ReadDeadline
 
         self._request_deadline = ReadDeadline.start(SMART_FILTER_REQUEST_WALL_MS)
         response = super().dispatch(request, *args, **kwargs)

@@ -832,6 +832,10 @@
           "type": "string",
           "description": "Optional administrator API key for schema and maintenance operations."
         },
+        "oidcHs256Secret": {
+          "type": "string",
+          "description": "Secret of at least 32 characters that signs the one-project tokens SQL Workbench reads with. A bundled TrajectDB with an API key gets a generated one; an external one must be given the same value. Without it SQL Workbench cannot run queries. Prefer existingSecret for production."
+        },
         "existingSecret": {
           "type": "string",
           "description": "Existing Secret holding TrajectDB API keys."
@@ -847,6 +851,10 @@
         "existingSecretAdminApiKeyKey": {
           "type": "string",
           "description": "Key of the administrator API key in existingSecret."
+        },
+        "existingSecretOidcHs256SecretKey": {
+          "type": "string",
+          "description": "Key of the token-signing secret in existingSecret. It may be missing: SQL Workbench then cannot run queries."
         },
         "external": {
           "type": "object",

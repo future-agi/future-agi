@@ -7,7 +7,6 @@ Activity 3: cluster_scan_issues_task — cluster unclustered issues + match succ
 """
 
 import time
-from contextlib import contextmanager
 from datetime import timedelta
 
 import structlog
@@ -23,8 +22,7 @@ from tracer.queries.trace_scanner import (
     is_trace_sampled,
     mark_traces_failed,
 )
-from tracer.services.clickhouse.v2 import get_reader
-from tracer.services.clickhouse.v2.query_settings import ch_query_settings
+from tracer.services.trajectdb.span_reader import get_reader
 from tracer.utils.trace_scanner import (
     cluster_issues,
     embed_trace_inputs,
@@ -46,28 +44,6 @@ _SWEEP_BATCH_SIZE = (
 _SWEEP_MAX_LAG_SECONDS = (
     86400  # cap how far the watermark lags behind a stuck trace (24h)
 )
-
-# Per-query ClickHouse caps for the scanner's spans reads. Every statement uses
-# the shared 36-GiB / 30-second production read policy; big sorts spill to disk
-# before reaching the memory ceiling.
-# Baked into each reader's client at construction (via the ``ch_query_settings``
-# contextvar), so ``scan_ch_guardrails()`` must wrap the reader-building call.
-SCAN_CH_GUARDRAILS: dict[str, int] = {
-    "max_memory_usage": 36 * 1024 * 1024 * 1024,
-    "max_execution_time": 30,
-    "max_bytes_before_external_sort": 2 * 2**30,  # 2 GiB spill threshold
-}
-
-
-@contextmanager
-def scan_ch_guardrails():
-    """Apply per-query CH guardrails to every v2 reader built inside the block.
-
-    Inner ``ch_query_settings`` overrides win (e.g. a test tightens
-    ``max_memory_usage`` to probe the tripwire).
-    """
-    with ch_query_settings(**SCAN_CH_GUARDRAILS):
-        yield
 
 
 @temporal_activity(time_limit=600, queue="agent_compass", max_retries=1)
@@ -94,8 +70,7 @@ def scan_traces_task(trace_ids: list[str], project_id: str, from_sweep: bool = F
         project_id=project_id,
     )
 
-    with scan_ch_guardrails():
-        results = scan_and_write(trace_ids, project_id, mark_unresolved=from_sweep)
+    results = scan_and_write(trace_ids, project_id, mark_unresolved=from_sweep)
 
     issues_found = sum(len(r.issues) for r in results)
     logger.info(
@@ -119,7 +94,7 @@ def embed_trace_inputs_task(
     """
     Kevinify + embed root span inputs for all scanned traces.
 
-    Stores in ClickHouse for KNN success trace matching.
+    Stores in TrajectDB for KNN success trace matching.
     Runs for ALL traces (success and failure) so KNN has both sides.
     Chains to clustering if new issues were found.
     """
@@ -140,8 +115,7 @@ def embed_trace_inputs_task(
         project_id=project_id,
     )
 
-    with scan_ch_guardrails():
-        stored = embed_trace_inputs(trace_ids, project_id)
+    stored = embed_trace_inputs(trace_ids, project_id)
 
     logger.info(
         "embed_trace_inputs_task_completed",
@@ -243,11 +217,11 @@ def sweep_scannable_traces():
 
     dispatched = 0
     abandoned = 0
-    with scan_ch_guardrails(), get_reader() as reader:
-        now_ch = reader.ch_now()
-        upper = now_ch - timedelta(seconds=_SWEEP_GRACE_SECONDS)
-        cold_floor = now_ch - timedelta(seconds=_SWEEP_COLD_START_SECONDS)
-        lag_floor = now_ch - timedelta(seconds=_SWEEP_MAX_LAG_SECONDS)
+    with get_reader() as reader:
+        store_now = reader.ch_now()
+        upper = store_now - timedelta(seconds=_SWEEP_GRACE_SECONDS)
+        cold_floor = store_now - timedelta(seconds=_SWEEP_COLD_START_SECONDS)
+        lag_floor = store_now - timedelta(seconds=_SWEEP_MAX_LAG_SECONDS)
 
         for cfg in configs:
             project_id = str(cfg["project_id"])

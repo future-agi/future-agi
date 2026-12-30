@@ -1,6 +1,5 @@
 """Localization follows the project-scoped CH span, never the PG telemetry FK."""
 
-import json
 import uuid
 from datetime import timedelta
 from types import SimpleNamespace
@@ -26,12 +25,7 @@ from tracer.services.eval_tasks.entries import (
     writing_onto_entry,
 )
 from tracer.services.eval_tasks.run_entry import _run_for_target
-from tracer.tests._ch_seed import (
-    _ensure_ch_eval_logger_table,
-    _get_ch_client,
-    seed_ch_span,
-    seed_ch_trace,
-)
+from tracer.tests._tdb_seed import seed_eval_loggers, seed_span, seed_trace
 
 pytestmark = [pytest.mark.integration, pytest.mark.django_db]
 
@@ -67,8 +61,8 @@ def localization_entry(project, custom_eval_config, eval_template):
         created_at=now,
         updated_at=now,
     )
-    seed_ch_trace(trace)
-    seed_ch_span(span)
+    seed_trace(trace)
+    seed_span(span)
     entry = EvalLogger(
         trace_id=trace.id,
         observation_span_id=span.id,
@@ -258,37 +252,7 @@ def test_localization_worker_writeback_and_clickhouse_detail_read(
     assert not ObservationSpan.objects.filter(id=span.id).exists()
     assert not Trace.objects.filter(id=span.trace_id).exists()
     # The test stack has no CDC; explicitly mirror the real worker's PG output.
-    with _get_ch_client() as client:
-        _ensure_ch_eval_logger_table(client)
-        client.insert(
-            "tracer_eval_logger",
-            [
-                [
-                    str(entry.id),
-                    str(entry.trace_id),
-                    entry.observation_span_id,
-                    str(entry.custom_eval_config_id),
-                    entry.target_type,
-                    entry.output_bool,
-                    json.dumps(entry.output_metadata),
-                    entry.created_at,
-                    entry.updated_at,
-                    1,
-                ]
-            ],
-            column_names=[
-                "id",
-                "trace_id",
-                "observation_span_id",
-                "custom_eval_config_id",
-                "target_type",
-                "output_bool",
-                "output_metadata",
-                "created_at",
-                "updated_at",
-                "_peerdb_version",
-            ],
-        )
+    seed_eval_loggers([entry])
     response = auth_client.get(
         "/tracer/observation-span/get_evaluation_details/",
         {

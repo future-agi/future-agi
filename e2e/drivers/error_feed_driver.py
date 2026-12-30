@@ -334,7 +334,7 @@ def publish_commands(claim, commands, raw, *, allow_rejection=False):
 
 
 def publish_source(body, project, now):
-    from tracer.services.clickhouse.v2 import get_reader
+    from tracer.services.trajectdb.span_reader import get_reader
     from tracer.services.feed_escalation_inputs import completion_time_utc
 
     traces = body["traces"]
@@ -812,7 +812,7 @@ def main():
         ERROR_FEED_ESCALATION_SOURCES=("scanner", "eval"),
     ):
         if body["operation"] == "qualify_session":
-            from tracer.services.clickhouse.v2 import get_reader
+            from tracer.services.trajectdb.span_reader import get_reader
             from tracer.services.feed_escalation_inputs import source_occurrence_time
 
             session_id = str(uuid.UUID(body["session_id"]))

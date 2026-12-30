@@ -8,7 +8,7 @@ import { randomBytes, randomUUID } from 'node:crypto';
 
 // playwright.config.ts caps `expect` at 10s, which a widget's first paint can
 // outrun: the SPA boots, the dashboard detail loads, and only then does the
-// widget fire its own ClickHouse-backed query. Same constant, same reason, as
+// widget fire its own TrajectDB-backed query. Same constant, same reason, as
 // the observe flows.
 const UI_READY = 60_000;
 // WidgetChart enables ApexCharts animations at speed 400 (WidgetChart.jsx
@@ -153,7 +153,7 @@ async function seedLatencyBuckets(
   const placeholders = traceIds.map((_, i) => `{t${i}:String}`).join(',');
   await expect
     .poll(async () => {
-      const rows = await probe.ch<{ n: string }>(
+      const rows = await probe.tdb<{ n: string }>(
         `SELECT count() AS n FROM spans FINAL WHERE trace_id IN (${placeholders})`,
         params,
       );
@@ -161,7 +161,7 @@ async function seedLatencyBuckets(
     }, POLL.SPAN_VISIBLE)
     .toBe(traceIds.length);
 
-  const [{ project_id: projectId }] = await probe.ch<{ project_id: string }>(
+  const [{ project_id: projectId }] = await probe.tdb<{ project_id: string }>(
     'SELECT DISTINCT project_id FROM spans FINAL WHERE trace_id = {t:String}',
     { t: traceIds[0] },
   );

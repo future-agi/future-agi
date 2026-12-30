@@ -11,8 +11,8 @@ import pytest
 from django.conf import settings as django_settings
 
 from tfc.utils import api_contracts
-from tracer.services.clickhouse import graph_action_deadline as graph_deadline
-from tracer.services.clickhouse import list_request_deadline as list_deadline
+from tracer.services.read_deadlines import graph_action_deadline as graph_deadline
+from tracer.services.read_deadlines import list_request_deadline as list_deadline
 
 
 def _request(*, method: str):

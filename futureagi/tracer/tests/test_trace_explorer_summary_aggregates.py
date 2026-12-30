@@ -39,7 +39,7 @@ def _ch_span(index, **overrides):
 
 def _trace_context(monkeypatch, spans):
     reader = _TraceReader(spans)
-    monkeypatch.setattr("tracer.services.clickhouse.v2.get_reader", lambda: reader)
+    monkeypatch.setattr("tracer.services.trajectdb.span_reader.get_reader", lambda: reader)
     return build_trace_context(
         SimpleNamespace(
             id="trace-1", project_id="project-1", name="checkout", created_at=None

@@ -21,6 +21,8 @@ describe("getSafeActionErrorMessage", () => {
 
   it.each([
     "Code: 159. DB::Exception: Timeout exceeded",
+    "TrajectDB refused the statement (status=400, code=62)",
+    "ClickHouse connection failed",
     "Timeout exceeded\nStack trace: SELECT secret FROM spans",
     "Traceback (most recent call last): internal module",
   ])("hides internal query details: %s", (message) => {

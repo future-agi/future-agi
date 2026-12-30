@@ -80,21 +80,19 @@ from tracer.models.why import (
     validate_marker_name,
 )
 from tracer.serializers.filters import SessionFilterListField
-from tracer.services.clickhouse.query_builders.eval_metrics import (
+from tracer.services.trajectdb.query_builders.eval_metrics import (
     CHOICES,
     normalize_eval_output_type,
 )
-from tracer.services.clickhouse.read_budget import (
-    is_clickhouse_api_read_unavailable_error,
-)
-from tracer.services.clickhouse.v2.query_builders import why_behaviour, why_compare
-from tracer.services.clickhouse.v2.query_builders.why_decompose import (
-    ATTRIBUTE_PREFIX,
+from tracer.services.trajectdb.errors import is_read_unavailable_error
+from tracer.services.trajectdb.query_builders import why_behaviour, why_compare
+from tracer.services.trajectdb.query_builders.why_decompose import (
     COST_METRIC,
     MAX_VALUE_CHARS,
     SPAN_VALUES,
 )
-from tracer.services.clickhouse.v2.query_builders.why_series import (
+from tracer.services.trajectdb.query_builders.why_decompose import ATTRIBUTE_PREFIX
+from tracer.services.trajectdb.query_builders.why_series import (
     BUCKETS,
     MAX_SCOPE_FILTERS,
     SCOPE_OPS,
@@ -316,18 +314,12 @@ def why_gated(handler):
 
 
 def _read(gm, read):
-    """A bounded ClickHouse read that ran out of budget, or a read with no
-    cluster to run on, answers 503."""
+    """A bounded TrajectDB read that ran out of budget, or that the store could
+    not answer, is a 503."""
     try:
         return gm.success_response(read())
-    except events.NotConnected:
-        return gm.custom_error_response(
-            status.HTTP_503_SERVICE_UNAVAILABLE,
-            "This deployment has no analytics cluster to read from.",
-            code="not_connected",
-        )
     except Exception as exc:
-        if not is_clickhouse_api_read_unavailable_error(exc):
+        if not is_read_unavailable_error(exc):
             raise
         return gm.custom_error_response(
             status.HTTP_503_SERVICE_UNAVAILABLE,

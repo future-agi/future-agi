@@ -136,8 +136,8 @@ test('OBS-E2E-072: a long session reads as one searchable conversation with a ti
 
     let sessions: SessionRow[] = [];
     await expect.poll(async () => {
-      sessions = await probe.ch<SessionRow>(`SELECT external_session_id, toString(trace_session_id) AS sid
-        FROM trace_sessions FINAL WHERE project_id = {p:UUID} AND is_deleted = 0`, { p: projectId });
+      sessions = await probe.tdb<SessionRow>(`SELECT external_session_id, toString(trace_session_id) AS sid
+        FROM curated_trace_sessions FINAL WHERE project_id = {p:UUID} AND is_deleted = 0`, { p: projectId });
       return sessions.map(s => s.external_session_id);
     }, POLL.SPAN_VISIBLE).toEqual([session]);
     const sid = sessions[0].sid;
@@ -146,7 +146,7 @@ test('OBS-E2E-072: a long session reads as one searchable conversation with a ti
     expect(expectedSpans).toHaveLength(2 * TRACE_COUNT + 1);
     let spans: SpanRow[] = [];
     await expect.poll(async () => {
-      spans = await probe.ch<SpanRow>(`SELECT id, trace_id, observation_type, toString(trace_session_id) AS sid
+      spans = await probe.tdb<SpanRow>(`SELECT id, trace_id, observation_type, toString(trace_session_id) AS sid
         FROM spans FINAL WHERE project_id = {p:UUID} ORDER BY id`, { p: projectId });
       return spans.map(s => ({ id: s.id, trace_id: s.trace_id, sid: s.sid }));
     }, POLL.SPAN_VISIBLE).toEqual(expectedSpans);

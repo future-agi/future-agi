@@ -4,7 +4,7 @@ The agent works against a customer's project — span attribute keys are
 customer-defined and won't appear in any built-in enum. Without this preload,
 the agent burns 3-5 turns enumerating before it can write a useful filter.
 
-We hit the existing tracer.services.clickhouse helper for span attribute keys
+We hit the existing tracer.services.trajectdb helper for span attribute keys
 and format the top-N as a cached system-prompt section. Eval-name + annotation
 preload lands in a follow-up when those helpers exist.
 """
@@ -14,7 +14,7 @@ from __future__ import annotations
 import structlog
 from django.db import DatabaseError
 
-from tracer.services.clickhouse.span_attribute_lookups import (
+from tracer.services.trajectdb.span_attribute_lookups import (
     list_attribute_keys_for_project,
 )
 
@@ -56,7 +56,7 @@ def build_project_schema_context(
 
     Returns the empty string when project_id is missing or the schema lookup
     fails — the agent's general harness instructions still apply. Logs but
-    does not raise so a degraded ClickHouse never blocks the run.
+    does not raise so a degraded TrajectDB never blocks the run.
     """
     if not project_id:
         return ""

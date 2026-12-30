@@ -70,7 +70,7 @@ def analyze_single_trace(
     from tracer.queries import deep_analysis_state
     from tracer.queries.error_analysis import TraceErrorAnalysisDB
     from tracer.queries.helpers import get_default_workspace_for_project
-    from tracer.services.clickhouse.v2 import get_reader
+    from tracer.services.trajectdb.span_reader import get_reader
     from tfc.constants.api_calls import APICallStatusChoices, APICallTypeChoices
 
     try:

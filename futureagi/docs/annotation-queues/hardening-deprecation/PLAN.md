@@ -20,7 +20,7 @@ Branch: `dev`.
 | P2 #10 — React `shrink:true` console flood | (5 hook-form files) | DEFERRED — needs MUI investigation |
 | P2 #12 — falsy `0/False/""` rejection | (legacy `Annotations` view) | SKIPPED — deprecation track |
 | P3 #13 — submit→next-item round-trip | new test in `test_annotation_e2e_gaps.py` | ✅ Shipped |
-| P3 #14 — CH-unavailable fallback test | (defer — needs CH service) | DEFERRED |
+| P3 #14 — TrajectDB-unavailable fallback test | (defer — needs a TrajectDB service) | DEFERRED |
 | Phase 1 — migrate legacy readers | `tracer/utils/helper.py`, `tracer/views/project_version.py`, `ai_tools/tools/tracing/list_trace_scores.py` | ✅ Shipped |
 | Phase 2 — delete dual-write | 4 files, 5 call sites, 4 imports + Team A test updates | ✅ Shipped |
 | Phase 3 — drop legacy schema | (irreversible) | ⏸ DEFERRED — needs migration window |
@@ -245,12 +245,12 @@ thumbs-down `False`, empty text `""`.
 Add a test in `test_annotation_e2e_gaps.py`: submit all required labels on
 item A, call `next-item`, assert returned item is B (not A).
 
-### P3 #14 — CH-unavailable fallback test (codex bonus)
+### P3 #14 — TrajectDB-unavailable fallback test (codex bonus)
 
-Force-disable ClickHouse via env, assert PG fallback works for trace
+Force-disable TrajectDB via env, assert PG fallback works for trace
 annotation reads. Catches "silently using PG" config drift.
 
-(ClickHouse happy-path is deferred — needs CH schema bring-up in test infra.)
+(The TrajectDB happy-path is deferred — needs schema bring-up in test infra.)
 
 ## Phase 1 — Migrate legacy readers to Score
 
@@ -360,7 +360,7 @@ Audit imports across the codebase to make sure nothing dangles.
 
 ## Out of scope
 
-- ClickHouse path test coverage (gap A) — separate sprint, infra investment.
+- TrajectDB path test coverage (gap A) — separate sprint, infra investment.
 - Backfill `Cell.feedback_info` legacy data — user accepted that those 6
   datasets will go blank.
 - The 50 pre-existing test failures in `test_annotation_workflow_api.py`

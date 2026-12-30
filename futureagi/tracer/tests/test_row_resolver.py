@@ -16,7 +16,7 @@ from tracer.selectors.eval_tasks.row_resolver import (
     iter_desired_rows,
     resolve_desired_rows,
 )
-from tracer.tests._ch_seed import seed_ch_spans
+from tracer.tests._tdb_seed import seed_spans
 
 
 def _ids(task, **kwargs):
@@ -77,7 +77,7 @@ def _make_spans(
     # so rows land safely inside the builders' default time window.
     for s in spans:
         s.created_at = datetime.now(UTC) - timedelta(minutes=1)
-    seed_ch_spans(spans)
+    seed_spans(spans)
     return spans
 
 
@@ -292,15 +292,10 @@ class TestCommaJoinedIdListFilters:
 
 
 def _builder_ids(builder):
-    """Run a UI builder's build_id_query against CH and return its id set."""
-    from tracer.services.clickhouse.v2 import get_reader
+    """Run a UI builder's build_id_query and return its id set."""
+    from tracer.services.trajectdb.query_service import TrajectDbQueryService
 
-    sql, params = builder.build_id_query()
-    reader = get_reader()
-    try:
-        rows = reader._client.query(sql, parameters=params).result_rows
-    finally:
-        reader.close()
+    rows = TrajectDbQueryService().execute(*builder.build_id_query()).rows
     return {str(r[0]) for r in rows}
 
 
@@ -311,7 +306,9 @@ class TestApiFilterParity:
     the same filters (the 'same as API' guarantee)."""
 
     def test_span_set_equals_list_builder_with_date_filter(self, project):
-        from tracer.services.clickhouse.v2.dispatch import get_v2_class
+        from tracer.services.trajectdb.query_builders.span_list import (
+            SpanListQueryBuilder,
+        )
 
         spans = _make_spans(project, 8)
         now = datetime.now(UTC)
@@ -333,7 +330,7 @@ class TestApiFilterParity:
             }
         ]
         ui_ids = _builder_ids(
-            get_v2_class("SPAN_LIST")(project_id=str(project.id), filters=ui_filters)
+            SpanListQueryBuilder(project_id=str(project.id), filters=ui_filters)
         )
 
         assert resolver_ids == ui_ids

@@ -23,9 +23,9 @@ SPEC.loader.exec_module(real)
 
 
 def model(project="fagi-upd-e2e-real-unit"):
-    volumes = {key: {"name": project + "_" + key} for key in ("app-data", "postgres-data", "clickhouse-data")}
+    volumes = {key: {"name": project + "_" + key} for key in real.AUTOMATIC_VOLUMES}
     services = {key: {"image": "fixture", "restart": "unless-stopped", "volumes": []}
-                for key in ("app", "postgres", "clickhouse")}
+                for key in real.STANDALONE_SERVICES}
     services["app"]["environment"] = {
         "FUTURE_AGI_TELEMETRY_DISABLED": "true",
         "FUTURE_AGI_TELEMETRY_URL": "http://127.0.0.1:9",
@@ -177,22 +177,23 @@ class HelperTests(unittest.TestCase):
         with patch.object(harness, "request", side_effect=responses), patch.object(harness, "record"), self.assertRaises(RuntimeError):
             harness.seed_api_witnesses("unit-witness")
 
-    def test_cold_stop_orders_application_before_databases(self):
+    def test_cold_stop_orders_writers_before_what_they_write_to(self):
         harness = real.ProductHarness(real.HOME / "fixture", Path.cwd(), "fagi-upd-e2e-real-unit")
         def containers(running):
             return [{"Id": key + "-id", "Config": {"Labels": {"com.docker.compose.service": key}},
                      "State": {"Running": running, "ExitCode": 0, "OOMKilled": False}}
-                    for key in ("app", "postgres", "clickhouse")]
+                    for key in real.STANDALONE_SERVICES]
         with patch.object(harness, "containers", side_effect=[containers(True), containers(False)]), \
                 patch.object(harness, "docker") as docker, patch.object(harness, "record"):
             result = harness.stop_cold()
         self.assertTrue(result["clean"])
-        self.assertEqual([call.args[-1] for call in docker.call_args_list], ["app-id", "postgres-id", "clickhouse-id"])
+        self.assertEqual([call.args[-1] for call in docker.call_args_list], 
+                         ["app-id", "trajectdb-pg-mirror-id", "postgres-id", "trajectdb-id"])
         self.assertTrue(all(call.args[:3] == ("stop", "--time", "60") for call in docker.call_args_list))
 
     def test_archive_does_not_create_helper_with_running_writers(self):
         harness = real.ProductHarness(real.HOME / "fixture", Path.cwd(), "fagi-upd-e2e-real-unit")
-        with patch.object(harness, "containers", return_value=[{"State": {"Running": True}}] * 3), \
+        with patch.object(harness, "containers", return_value=[{"State": {"Running": True}}] * 4), \
                 patch.object(harness, "docker") as docker, self.assertRaises(ValueError):
             harness.seal_cold_volumes("unused")
         docker.assert_not_called()
@@ -200,7 +201,7 @@ class HelperTests(unittest.TestCase):
     def test_health_after_deadline_is_not_accepted_or_retried(self):
         harness = real.ProductHarness(real.HOME / "fixture", Path.cwd(), "fagi-upd-e2e-real-unit")
         harness.ports = {"FRONTEND_PORT": 13000, "BACKEND_PORT": 18000}
-        containers = [{"State": {"Health": {"Status": "healthy"}}}] * 3
+        containers = [{"State": {"Health": {"Status": "healthy"}}}] * 4
         with patch.object(harness, "dc") as compose, patch.object(harness, "record"), \
                 patch.object(harness, "request", side_effect=[(200, {"phase": "ready"}), (200, {})]), \
                 patch.object(harness, "containers", return_value=containers), \
@@ -234,7 +235,7 @@ class SourceEnvTests(unittest.TestCase):
             with patch.object(harness, "docker", return_value=done), patch.object(harness, "install_updater"), \
                     patch.object(harness, "dc", return_value=subprocess.CompletedProcess([], 0, '{"services": {}}', "")):
                 # .env is written before the (stubbed, empty) Compose model is validated.
-                with self.assertRaisesRegex(ValueError, "three-service"):
+                with self.assertRaisesRegex(ValueError, "four-service"):
                     harness.prepare("sha256:" + "a" * 64, version="v1.53.0")
             env = read_env(harness.root / ".env")
             self.assertEqual([k for k in example_keys(harness.root / ".env.example") if k not in env], [])
@@ -1088,12 +1089,12 @@ class FailedCommandDiagnosticsTests(unittest.TestCase):
         self.assertNotIn('private-ref', text)
 
     def test_timeout_reraise_never_carries_the_argv(self):
-        # ProductHarness.clickhouse() passes the database password in the argv.
+        # A command of the harness can carry a password in its argv.
         def hang(argv, **kwargs):
             raise real.subprocess.TimeoutExpired(argv, 5)
         with patch.object(real.subprocess, 'run', side_effect=hang), \
                 self.assertRaises(real.subprocess.TimeoutExpired) as raised:
-            self.h.docker('exec', 'db', 'clickhouse-client', '--password',
+            self.h.docker('exec', 'db', 'trajectdb', 'query', '--api-key',
                           'synthetic-pw-123')
         text, data = self.diagnostics()
         self.assertEqual(raised.exception.cmd, ['docker exec'])
@@ -1157,7 +1158,7 @@ class FailedCommandDiagnosticsTests(unittest.TestCase):
         cases = (
             (['docker', '--context', 'c', 'image', 'inspect', 'x'], 'image inspect'),
             (['docker', 'compose', '--env-file', '/p/.env', 'up', '-d'], 'compose up'),
-            (['docker', 'exec', 'id', 'clickhouse-client', '--password', 'pw'], 'exec'),
+            (['docker', 'exec', 'id', 'trajectdb', 'query', '--api-key', 'pw'], 'exec'),
             (['/x/bin/docker-compose', '-p', 'p', 'up', '-d'], 'up'),
             # Only docker tools get an operation, so only they can get a tail.
             (['/x/bin/update', 'setup', '--yes'], None),

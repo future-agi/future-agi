@@ -11,7 +11,6 @@ from datetime import UTC, datetime
 from types import SimpleNamespace
 
 import pytest
-from django.test import override_settings
 from rest_framework import status
 from rest_framework.views import APIView
 
@@ -26,8 +25,8 @@ from model_hub.models.ai_model import AIModel
 from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
 from tracer.models.project import Project
-from tracer.services.clickhouse.query_builders.eval_metrics import PASS_FAIL, SCORE
-from tracer.services.clickhouse.v2.query_builders import run_session_evals
+from tracer.services.trajectdb.query_builders import run_session_evals
+from tracer.services.trajectdb.query_builders.eval_metrics import PASS_FAIL, SCORE
 from tracer.tests.eval_task_factories import make_config, make_template
 from tracer.tests.test_insights_api import insight_enabled as insight_enabled
 from tracer.tests.test_insights_bridge_slice import WINDOW, make_run
@@ -99,64 +98,6 @@ def _client_without_workspace(monkeypatch, user, organization):
 
 
 # ─── The statement ───────────────────────────────────────────────────────────
-@pytest.mark.parametrize(
-    "table, live, version",
-    [
-        ("tracer_eval_logger", "_peerdb_is_deleted = 0", "_peerdb_version"),
-        ("tracer_eval_logger_v2", "is_deleted = 0", "_version"),
-    ],
-)
-def test_the_eval_table_comes_from_the_configured_source(table, live, version):
-    with override_settings(CH25_EVAL_LOGGER_TABLE=table):
-        sql, _ = run_session_evals.run_session_evals_query(
-            uuid.uuid4(), uuid.uuid4(), PASS_FAIL, SESSIONS, START, END
-        )
-    assert f"FROM {table}\n" in sql
-    assert live in sql
-    assert f"ORDER BY {version} DESC" in sql
-    assert "LIMIT 1 BY id" in sql
-
-
-def test_each_read_is_bounded_by_the_config_the_window_and_the_sessions():
-    project_id, config_id = uuid.uuid4(), uuid.uuid4()
-    sql, params = run_session_evals.run_session_evals_query(
-        project_id, config_id, PASS_FAIL, SESSIONS, START, END
-    )
-    # The eval rows: one config, from the window's start to the late-eval
-    # bound on created_at.
-    assert "PREWHERE custom_eval_config_id = toUUID(%(config_id)s)" in sql
-    assert "AND created_at >= %(start)s AND created_at < %(evals_end)s" in sql
-    # Session rows match the run's sessions directly.
-    session_ids = "(SELECT arrayJoin(CAST(%(session_ids)s, 'Array(UUID)')))"
-    assert "(target_type = 'session'\n" in sql
-    assert f"AND trace_session_id IN {session_ids})" in sql
-    # Trace and span rows reach their session through the project's spans,
-    # bounded by project, the same window and the same sessions.
-    assert "FROM spans" in sql
-    assert "PREWHERE project_id = %(project_id)s" in sql
-    assert "AND start_time >= %(start)s AND start_time < %(end)s" in sql
-    assert f"WHERE trace_session_id IN {session_ids}" in sql
-    # A deleted span links no trace: its newest version decides.
-    assert "HAVING argMax(is_deleted, _version) = 0" in sql
-    assert "toString(trace_id) IN (SELECT trace_id FROM run_traces)" in sql
-    assert (
-        "LEFT JOIN run_traces ON toString(latest.trace_id) = run_traces.trace_id" in sql
-    )
-    # Per session, per day and over all, with caps on what one read may do.
-    assert "GROUP BY GROUPING SETS ((session_id), (day), ())" in sql
-    assert "group_by_use_nulls = 1" in sql
-    assert "max_bytes_to_read = %(read_bytes)s" in sql
-    assert "max_result_rows = %(result_rows)s" in sql
-    assert params == {
-        "project_id": str(project_id),
-        "config_id": str(config_id),
-        "session_ids": SESSIONS,
-        "start": datetime(2026, 10, 1),
-        "end": datetime(2026, 10, 8),
-        "evals_end": datetime(2026, 11, 7),
-        "read_bytes": run_session_evals.MAX_READ_BYTES,
-        "result_rows": run_session_evals.MAX_RESULT_ROWS,
-    }
 
 
 def test_an_eval_written_after_the_window_of_a_session_in_it_is_read():
@@ -490,7 +431,7 @@ def test_past_the_hourly_bound_nothing_is_read(
 def test_a_statement_stopped_at_its_cap_answers_too_slow(
     auth_client, observe_project, monkeypatch
 ):
-    from tracer.services.clickhouse.read_budget import ReadDeadlineExceeded
+    from tracer.services.read_deadlines import ReadDeadlineExceeded
 
     def read(sql, params, *, cap_ms):
         raise ReadDeadlineExceeded("server cap")

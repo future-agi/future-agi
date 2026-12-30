@@ -39,7 +39,7 @@ test('OBS-E2E-083: span list auto refresh waits 20 s then 40 s while the list an
       'press Reload data as soon as the list answers again',
     ],
     backendChecks: [
-      'the two spans of each trace are in CH spans (FINAL) for the project ahead of the list read',
+      'the two spans of each trace are in TrajectDB spans for the project ahead of the list read',
       'the read after Reload is answered 200 by the backend',
     ],
     browserChecks: [
@@ -73,7 +73,7 @@ test('OBS-E2E-083: span list auto refresh waits 20 s then 40 s while the list an
     }
   };
   const expectStored = (id: string, names: string[]) => expect.poll(async () => {
-    const stored = await probe.ch<{ name: string }>(
+    const stored = await probe.tdb<{ name: string }>(
       'SELECT name FROM spans FINAL WHERE project_id = {p:UUID}', { p: id });
     return stored.map(row => row.name).sort();
   }, POLL.SPAN_VISIBLE).toEqual([...names].sort());

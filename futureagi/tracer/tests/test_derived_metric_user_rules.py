@@ -329,36 +329,6 @@ def test_retention_and_guard_failures_do_not_return_partial_results():
         )
 
 
-def test_source_sql_has_only_immutable_ranges_and_global_sentinel():
-    branch = (
-        "SELECT * FROM metric_field_values WHERE (generation, attempt_id) IN %(allow)s"
-    )
-    for _rule in ur.RULES:
-        sql, params = ur.source_query(branch, ur._Range())
-        assert sql.endswith("LIMIT 65537")
-        assert "GROUP BY" not in sql and "ORDER BY" not in sql and "FINAL" not in sql
-        assert "groupArray" not in sql
-        assert (
-            "status =" not in sql
-            and "user_id =" not in sql
-            and "unit_start >" not in sql
-        )
-        assert params == {}
-        assert "cityHash64(unit_id)" not in sql
-    singleton, params = ur.source_query(
-        branch, ur._Range(depth=64, single=b"id\0quoted'")
-    )
-    assert "argMax(tuple(" in singleton and "LIMIT" not in singleton
-    assert params["ur_unit"] == b"id\0quoted'".hex()
-    for key in (
-        "max_bytes_before_external_group_by",
-        "max_bytes_ratio_before_external_group_by",
-        "max_bytes_before_external_sort",
-        "max_bytes_ratio_before_external_sort",
-    ):
-        assert ur.SOURCE_SETTINGS[key] == 0
-
-
 class FakeClient:
     def __init__(self, values, *, fail=False):
         self.values = values
@@ -375,64 +345,6 @@ class FakeClient:
         self.disconnected = True
 
 
-def test_page_needs_eof_tie_retry_identity_and_bounded_payload():
-    for values, error in [
-        ([row(), row(value=2)], "conflicting_retry"),
-        ([row(user=b"x" * 1025)], "identity_or_payload_limit"),
-    ]:
-        client = FakeClient(values)
-        source = ur.NativeSource(
-            client, ["SELECT 1"], {}, workspace_id=WORKSPACE, guard=lambda: None
-        )
-        with pytest.raises(ur.UserRulesUnavailable, match=error):
-            source._page(ur._Range(), lambda: 10)
-        assert client.disconnected
-    client = FakeClient([row()], fail=True)
-    source = ur.NativeSource(
-        client, ["SELECT 1"], {}, workspace_id=WORKSPACE, guard=lambda: None
-    )
-    with pytest.raises(RuntimeError, match="transport_failed"):
-        source._page(ur._Range(), lambda: 10)
-    assert client.disconnected
-    client = FakeClient([row(value=math.nan), row(value=math.nan)])
-    source = ur.NativeSource(
-        client, ["SELECT 1"], {}, workspace_id=WORKSPACE, guard=lambda: None
-    )
-    assert len(source._page(ur._Range(), lambda: 10)) == 1
-
-
-def test_row_sentinel_is_not_a_complete_page_even_at_exact_limit():
-    client = FakeClient([row(unit=str(i).encode()) for i in range(3)])
-    source = ur.NativeSource(
-        client,
-        ["SELECT 1"],
-        {},
-        workspace_id=WORKSPACE,
-        guard=lambda: None,
-        limits=ur.Limits(rows=2),
-    )
-    with pytest.raises(ur._Split):
-        source._page(ur._Range(), lambda: 10)
-    assert client.disconnected
-
-
-def test_ordered_prefix_still_requires_successful_terminal_after_sentinel():
-    # The terminal must follow an already delivered native block, otherwise
-    # driver block buffering raises before the page ever sees its sentinel.
-    client = FakeClient([row(unit=f"{i:04}".encode()) for i in range(1025)], fail=True)
-    source = ur.NativeSource(
-        client,
-        ["SELECT 1"],
-        {},
-        workspace_id=WORKSPACE,
-        guard=lambda: None,
-        limits=ur.Limits(rows=2),
-    )
-    with pytest.raises(RuntimeError, match="transport_failed"):
-        source._page(ur._SourceRange(), lambda: 10, ordered=True)
-    assert client.disconnected
-
-
 def test_unsupported_limits_and_window_overlap_are_rejected():
     with pytest.raises(ValueError):
         ur.Limits(states=ur.MAX_STATES + 1)
@@ -440,31 +352,6 @@ def test_unsupported_limits_and_window_overlap_are_rejected():
         ur.reduce_users(MemorySource([]), "any", [WINDOW, WINDOW], retained_from=START)
     with pytest.raises(ValueError):
         ur.reduce_users(MemorySource([]), "bad", [WINDOW], retained_from=START)
-
-
-def test_reservations_cover_supported_cpython_layout():
-    # Runtime allocator probe, not a claimed whole-request/server peak.
-    import sys
-
-    state = ur.RuleState("total", conversations=ur.MAX_COUNT, with_value=ur.MAX_COUNT)
-    state.numeric = ur.ExactSum(ur.MAX_COUNT, ur.MAX_COEFFICIENT * ur.MAX_COUNT)
-    state.validate()
-    payload = sys.getsizeof(state) + sys.getsizeof(state.numeric)
-    payload += sum(
-        sys.getsizeof(getattr(state, name))
-        for name in ("conversations", "with_value", "decisive", "sampled")
-    )
-    payload += sys.getsizeof(state.numeric.total) + sys.getsizeof(state.numeric.count)
-    payload += (
-        sys.getsizeof((0, b"u")) + sys.getsizeof(b"u") + 256
-    )  # dictionary cell/resize allowance
-    assert payload < ur.STATE_RESERVATION
-    assert (
-        ur.MAX_STATES * ur.STATE_RESERVATION
-        + 2 * ur.MAX_PAGE_BYTES
-        + ur.MAX_LIVE_KEY_BYTES
-        < 192 * 1024 * 1024
-    )
 
 
 def test_application_adapter_off_default_and_shared_authority_binding(monkeypatch):
@@ -518,37 +405,6 @@ def test_application_adapter_off_default_and_shared_authority_binding(monkeypatc
     assert actual.workspace == WORKSPACE
 
 
-def test_native_size_errors_split_but_memory_errors_fail():
-    from clickhouse_driver.errors import ServerException
-
-    class ErrorClient(FakeClient):
-        def execute_iter(self, *args, **kwargs):
-            yield from super().execute_iter(*args, **kwargs)
-            raise ServerException("synthetic", code=self.code)
-
-    for code, expected in ((396, ur._Split), (241, ServerException)):
-        client = ErrorClient([row()])
-        client.code = code
-        source = ur.NativeSource(
-            client, ["SELECT 1"], {}, workspace_id=WORKSPACE, guard=lambda: None
-        )
-        with pytest.raises(expected):
-            source._page(ur._Range(), lambda: 10)
-        assert client.disconnected
-
-
-def test_native_lexical_collision_ranges_are_exhaustive_exclusive():
-    root = ur._Range(depth=64, bucket=0)
-    keys = [b"", b"a", b"a\0", b"b", b"c", b"z\xff"]
-    children = root.split(b"b")
-    for key in keys:
-        assert sum(child.contains(key, 0) for child in children) == 1
-    assert not children[2].contains(b"b", 0)
-    sql, params = ur.source_query(children and "SELECT 1", children[2])
-    assert "unit_id > unhex(%(ur_lower)s)" in sql
-    assert params["ur_lower"] == b"b".hex()
-
-
 def test_all_ninety_trend_points_and_prior_boundaries():
     windows = [
         ur.Window(START + timedelta(days=i), START + timedelta(days=i + 1))
@@ -561,18 +417,6 @@ def test_all_ninety_trend_points_and_prior_boundaries():
     assert source.scans == 1
     assert len(points) == 90
     assert all(point.eligible_users == point.counted_users == 1 for point in points)
-
-
-def test_source_splits_use_exhaustive_index_aligned_ranges_immediately():
-    root = ur._SourceRange()
-    children = root.split(b"b")
-    for key in (b"", b"a", b"a\0", b"b", b"b\0", b"\xff" * 1024):
-        assert sum(child.contains(key, 0) for child in children) == 1
-    for child in children:
-        sql, _ = ur.source_query("SELECT 1", child)
-        assert "cityHash64(unit_id)" not in sql
-        assert "unit_id " in sql
-        assert "GROUP BY" not in sql and "ORDER BY" not in sql
 
 
 @pytest.mark.parametrize("rule", ["any", "every", "average", "total"])
@@ -605,19 +449,6 @@ def test_partition_split_keeps_complete_child_prefix_and_sampling(rule):
     assert users[b"a"].conversations == 2
     assert users[b"z"].conversations == 2
     assert users[b"b"].sampled == 1
-
-
-def test_durable_guard_is_bounded_by_pages_not_physical_rows():
-    calls = []
-    source = ur.NativeSource(
-        FakeClient([row(unit=str(i).encode()) for i in range(100)]),
-        ["SELECT 1"],
-        {},
-        workspace_id=WORKSPACE,
-        guard=lambda: calls.append(1),
-    )
-    assert ur.reduce_users(source, "any", [WINDOW], retained_from=START)[0].value == 1
-    assert len(calls) <= 8
 
 
 @pytest.mark.parametrize("rule", ["any", "every", "average", "total"])

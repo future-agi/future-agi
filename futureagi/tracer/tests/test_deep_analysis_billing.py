@@ -34,7 +34,7 @@ def analyze(project, monkeypatch):
                 "ee.agenthub.traceerroragent.traceerror.TraceErrorAnalysisAgent",
                 return_value=agent,
             ),
-            patch("tracer.services.clickhouse.v2.get_reader", return_value=opened),
+            patch("tracer.services.trajectdb.span_reader.get_reader", return_value=opened),
             patch.object(error_analysis, "close_old_connections"),
             patch(
                 "ee.usage.utils.usage_entries.log_and_deduct_cost_for_api_request",

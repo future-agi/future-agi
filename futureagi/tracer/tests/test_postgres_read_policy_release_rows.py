@@ -60,7 +60,7 @@ def test_release_path_leaves_no_transaction_or_setting_behind():
 
 
 def _list_scope(deadline):
-    from tracer.services.clickhouse.list_request_deadline import (
+    from tracer.services.read_deadlines.list_request_deadline import (
         bounded_list_postgres_reads,
     )
 
@@ -74,7 +74,7 @@ def _session_scope(deadline):
 
 
 def _deadline():
-    from tracer.services.clickhouse.read_budget import ReadDeadline
+    from tracer.services.read_deadlines import ReadDeadline
 
     return ReadDeadline.start(30_000)
 
@@ -185,10 +185,10 @@ def test_session_filter_values_for_another_org_project_is_not_found(
     other_project = _other_org_project()
 
     class Analytics:
-        def execute_ch_query(self, *_args, **_kwargs):
-            pytest.fail("ClickHouse must not be read for another org's project")
+        def execute(self, *_args, **_kwargs):
+            pytest.fail("the trace store must not be read for another org's project")
 
-    monkeypatch.setattr(trace_session_view, "V2AnalyticsQueryService", Analytics)
+    monkeypatch.setattr(trace_session_view, "TrajectDbQueryService", Analytics)
 
     request = _session_filter_request(
         user=user,

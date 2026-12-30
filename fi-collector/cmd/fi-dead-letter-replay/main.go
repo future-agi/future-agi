@@ -43,8 +43,9 @@ deleted them on purpose. Retention is set per organization (14 days and up),
 so pass a lower --max-age when the rows' organizations keep spans for less.
 Pass --include-older-than-retention only once that is ruled out.
 
-Spans and curated_traces rows of a trace a user deleted (a row in deleted_traces) are
-kept in the remainder, never inserted. A run stops when that cannot be checked.
+Spans, curated_traces and simulation_recording_provenance rows of a trace a user
+deleted (a row in deleted_traces) are kept in the remainder, never inserted. A
+run stops when that cannot be checked.
 
 Snapshots from before the move to TrajectDB can be replayed too: their rows are
 rewritten first. Spans whose payload was in trajectory_items stay in the

@@ -4,11 +4,11 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
-from clickhouse_driver import Client
 
 from tracer.models.eval_task import RowType, RunType
 from tracer.selectors.eval_tasks import continuous_candidates as candidates
 from tracer.selectors.eval_tasks import row_resolver
+from tracer.selectors.eval_tasks.eligible_rows import EligibleRow, Witness
 from tracer.services.eval_tasks import reconciler
 
 pytestmark = pytest.mark.unit
@@ -65,12 +65,11 @@ def test_keyset_pages_exhaust_exact_and_partial_final_pages(count, keys):
     assert result == rows
     assert budget.attempts == len(analytics.calls) == 3
     assert all(params["candidate_limit"] == 1_000 for _, params in analytics.calls)
-    client = Client("localhost")
     for query, params in analytics.calls:
-        sql = client.substitute_params(query, params, client.connection.context)
-        assert "OFFSET" not in sql
+        assert "OFFSET" not in query
         if keys == ("id",) and "candidate_after" in params:
-            assert "WHERE id > 'span-" in sql
+            assert "WHERE id > %(candidate_after)s" in query
+            assert params["candidate_after"].startswith("span-")
 
 
 @pytest.mark.parametrize(
@@ -127,9 +126,9 @@ def _task(*, full_rescan=False):
 
 
 class DenseTraceAnalytics:
-    """Synthetic results with real discovery SQL and trace filter builders."""
+    """Synthetic results under the real discovery SQL."""
 
-    def __init__(self, trace_count, *, matches=True, fail_classifier=None):
+    def __init__(self, trace_count, *, matches=True, fail_classifier=False):
         self.ids = [f"trace-{index:05d}" for index in range(trace_count)]
         self.matches = (
             set(self.ids[:: max(1, trace_count // 5)][:5]) if matches else set()
@@ -167,34 +166,40 @@ class DenseTraceAnalytics:
             if after is not None:
                 rows = [row for row in rows if (row["trace_id"], "", "") > after]
             return SimpleNamespace(data=rows[: params["candidate_limit"]])
+        raise AssertionError("the classifier is stood in for")
+
+    # The matching rows, as ``EligibleRows`` answers them.
+
+    project_id = PROJECT_ID
+
+    def among(self, ids, *, deadline):
+        assert deadline.remaining_ms() > 0
         self.classifier_reads += 1
-        assert timeout_ms == 3_000
-        assert settings["max_execution_time"] == 3
-        assert settings["max_threads"] == 1
-        if self.classifier_reads == self.fail_classifier:
+        if self.fail_classifier:
             raise TimeoutError("late classifier unavailable")
-        ids = params["candidate_trace_ids"]
-        assert len(ids) <= 10
-        return SimpleNamespace(
-            data=[
-                {
-                    "project_id": PROJECT_ID,
-                    "trace_id": trace_id,
-                    "root_span_id": "root-" + trace_id,
-                    "start_time": START,
-                    "filter_witness_0": ("child-" + trace_id, START),
-                }
-                for trace_id in ids
-                if trace_id in self.matches
-            ]
-        )
+        return [
+            EligibleRow(trace_id, START, trace_id, "root-" + trace_id)
+            for trace_id in ids
+            if trace_id in self.matches
+        ]
+
+    def any_span_filters(self):
+        return _task().filters["filters"]
+
+    def witnesses(self, rows, *, deadline):
+        return [Witness(r.trace_id, 0, "child-" + r.trace_id, START) for r in rows]
 
 
 def _install_analytics(monkeypatch, analytics):
-    monkeypatch.setattr(
-        "tracer.services.clickhouse.v2.query_service.V2AnalyticsQueryService",
-        lambda: analytics,
-    )
+    monkeypatch.setattr(row_resolver, "TrajectDbQueryService", lambda: analytics)
+
+    def eligible_rows(project_id, row_type, _filters, *, all_history, service):
+        assert (project_id, row_type) == (PROJECT_ID, RowType.TRACES)
+        assert all_history is True
+        assert service is analytics
+        return analytics
+
+    monkeypatch.setattr(row_resolver, "eligible_rows_for_filters", eligible_rows)
 
 
 @pytest.mark.parametrize("full_rescan", [False, True])
@@ -212,7 +217,7 @@ def test_dense_continuous_window_proves_complete_sparse_matches(
     assert result.full_state is full_rescan
     assert result.covered_through == END
     assert analytics.fast_reads == (1 if full_rescan else 4)
-    assert analytics.classifier_reads == (trace_count + 9) // 10
+    assert analytics.classifier_reads == 1
     assert task.continuous_cursor == (None if full_rescan else START)
 
 
@@ -244,12 +249,12 @@ def test_fast_query_cap_escalates_to_complete_workflow_read(monkeypatch):
 @pytest.mark.parametrize("failure", ["late_classifier", "shared_query_budget"])
 def test_failed_dense_reconcile_never_writes_or_advances_cursor(monkeypatch, failure):
     analytics = DenseTraceAnalytics(
-        10_005, fail_classifier=2 if failure == "late_classifier" else None
+        10_005, fail_classifier=failure == "late_classifier"
     )
     _install_analytics(monkeypatch, analytics)
     if failure == "shared_query_budget":
-        # Eleven discovery pages leave room for only ONE classifier.
-        monkeypatch.setattr(candidates, "_WORKFLOW_MAX_QUERY_ATTEMPTS", 12)
+        # The window needs eleven discovery pages.
+        monkeypatch.setattr(candidates, "_WORKFLOW_MAX_QUERY_ATTEMPTS", 10)
     writes = []
     monkeypatch.setattr(reconciler, "_apply_resolved", lambda *a, **k: writes.append(k))
     monkeypatch.setattr(reconciler.timezone, "now", lambda: END)
@@ -259,4 +264,4 @@ def test_failed_dense_reconcile_never_writes_or_advances_cursor(monkeypatch, fai
     assert type(error.value) is row_resolver.EvalTaskReadBudgetExceeded
     assert writes == []
     assert task.continuous_cursor == START
-    assert analytics.classifier_reads == (2 if failure == "late_classifier" else 1)
+    assert analytics.classifier_reads == (1 if failure == "late_classifier" else 0)

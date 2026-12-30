@@ -70,7 +70,12 @@ class SetupExecutorTokenTests(unittest.TestCase):
     def test_existing_env_with_operator_executor_token_stays_unchanged(self):
         pepper = "operator-pepper-" + "a" * 32
         token = "operator-executor-token-" + "b" * 24
-        initial = f"SECRET_KEY=keep-me\nFI_API_SECRET_PEPPER={pepper}\nCODE_EXECUTOR_API_TOKEN={token}\nGATEWAY_POOL_MASTER_KEY=operator-pool-key\n"
+        initial = (
+            f"SECRET_KEY=keep-me\nFI_API_SECRET_PEPPER={pepper}\nCODE_EXECUTOR_API_TOKEN={token}\n"
+            "GATEWAY_POOL_MASTER_KEY=operator-pool-key\n"
+            "TRAJECTDB_API_KEY=operator-key\nTRAJECTDB_OIDC_HS256_SECRET=operator-secret\n"
+            "TRAJECTDB_TLS_DIR=/operator/trajectdb-tls\n"
+        )
         result, after = self._run_setup(initial)
         self.assertIn("Keeping existing", result.stdout + result.stderr)
         self.assertEqual(after, initial)

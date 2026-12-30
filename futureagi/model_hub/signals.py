@@ -332,9 +332,9 @@ _TOMBSTONE_QUEUE_TIMEOUT_SECONDS = 5
 class _FeedbackVectorTombstones:
     """Commit hook for the Feedback rows a delete removed.
 
-    One tombstone waits for one ClickHouse mutation. A single row is done in
-    place; the rows of a cascade go to a worker, so the request does not wait
-    for a mutation per row.
+    One tombstone waits for one vector delete. A single row is done in place;
+    the rows of a cascade go to a worker, so the request does not wait for a
+    delete per row.
     """
 
     def __init__(self, feedback_id):
@@ -377,7 +377,7 @@ def tombstone_feedback_vectors_on_delete(sender, instance, using, **kwargs):
 
     ``Feedback.delete()`` only covers instance deletes (soft-delete saves);
     queryset ``.delete()`` and FK cascades reach the collector instead and
-    fire ``post_delete`` — tombstone the ClickHouse vectors here.
+    fire ``post_delete`` — tombstone the vectors here.
     """
     connection = transaction.get_connection(using)
     if connection.run_on_commit:

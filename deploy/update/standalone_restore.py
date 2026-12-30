@@ -29,7 +29,7 @@ from .standalone_backup import (BackupBinding, BackupPolicy, VOLUMES, CONFIG_FIL
     _command, _directory, _files, _file_identity, _hash, _identity, _ID, _IMAGE, _json,
     _new, _private, _read, _volume, _all_containers, stop_seconds, sync_file)
 
-RESTORE_FS_SHA256 = '80f32b1acaeec3910c992fe2ed01e74a7b36cfddfcfb83e1624f7a741e086c7b'
+RESTORE_FS_SHA256 = 'e495b1c57e6373a60010baf5c70cf8cf910a475cafbcac3c7932bd64b1513040'
 HELPER_LABEL = 'ai.futureagi.restore-attempt'
 
 

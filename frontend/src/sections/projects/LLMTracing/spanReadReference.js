@@ -6,7 +6,7 @@ export const SPAN_REFERENCE_ERROR =
 const text = (value) => typeof value === "string" && value.length > 0;
 const UINT64_MAX = 18446744073709551615n;
 
-/** Normalize offset timestamps without losing the six-digit CH precision. */
+/** Normalize offset timestamps without losing their six-digit precision. */
 export const canonicalSpanTimestamp = (value) => {
   if (typeof value !== "string") return null;
   const match = value.match(

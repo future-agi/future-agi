@@ -61,7 +61,7 @@ def test_read_trace_span_frames_all_sections_and_preserves_verbatim_text() -> No
 
     with (
         patch("tracer.models.trace.Trace.objects.get", return_value=fake_trace),
-        patch("tracer.services.clickhouse.v2.get_reader", return_value=fake_reader),
+        patch("tracer.services.trajectdb.span_reader.get_reader", return_value=fake_reader),
         patch(
             "ai_tools.tools.tracing.read_trace_span._span_content_as_served",
             return_value={

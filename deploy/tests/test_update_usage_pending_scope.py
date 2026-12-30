@@ -133,7 +133,7 @@ PINNED_SCOPES = {
     ('tracer','0135_eval_put_back'): {'tracer_eval_logger'},
     ('simulate','0140_simulate_ask_and_eval_result'): {'simulate_call_execution'},
 }
-DECLARED_TABLE = re.compile(r'(postgres|clickhouse):[a-z_][a-z0-9_]*')
+DECLARED_TABLE = re.compile(r'(postgres|trajectdb):[a-z_][a-z0-9_]*')
 
 
 def git_lines(*args):
@@ -292,7 +292,7 @@ def scope_environment(state):
             app = 'agentcc'
         return app,remote.lower()
     env=dict(ast=ast,re=re,migrations=operation_types(),models=SimpleNamespace(CharField=CharField),
-        schemas={'postgres':'public','clickhouse':'default'},
+        schemas={'postgres':'public','trajectdb':'default'},
         resolve_relation=resolve,strip_quotes=lambda s:s.replace('"',''),truncate_name=lambda s,length:s[:length])
     # Use the actual resolver's functions/constants, with imports and final
     # loader invocation left to the native test. Opaque declarations are AST data.
@@ -457,7 +457,7 @@ def declared_high_volume_scope(registry, row):
     key=(row['app_label'],row['name'])
     scoped=p.select_reference_registry(registry,[row],plan=[{'app_label':key[0],'name':key[1]}])
     # (database, table) pairs: a table name alone also matches a same-named
-    # ClickHouse table, so a declaration for the wrong engine would pass.
+    # TrajectDB table, so a declaration for the wrong engine would pass.
     actual={(item['database'],item['table']) for item in scoped}
     wanted=', '.join(repr(f'{d}:{t}') for d,t in sorted(actual))
     fix=(f'Declare it in the migration: UPDATE_SCOPE = ({wanted},) at module level, '
@@ -736,9 +736,9 @@ class CompleteUsagePendingIntersectionTests(unittest.TestCase):
             ('wider UPDATE_SAFETY',fk,"UPDATE_SAFETY = {'tables': ['postgres:tracer_trace', 'postgres:tracer_eval_task']}",True),
             ('non high-volume declaration',fk,"UPDATE_SCOPE = ('postgres:tracer_trace', 'postgres:tracer_project')",False),
             # Same table name, wrong engine: the Postgres scope is not declared.
-            ('clickhouse table for a postgres scope',fk,"UPDATE_SCOPE = ('clickhouse:tracer_trace',)",False),
-            ('clickhouse table in UPDATE_SAFETY for a postgres scope',fk,
-                "UPDATE_SAFETY = {'tables': ['clickhouse:tracer_trace']}",False),
+            ('trajectdb table for a postgres scope',fk,"UPDATE_SCOPE = ('trajectdb:tracer_trace',)",False),
+            ('trajectdb table in UPDATE_SAFETY for a postgres scope',fk,
+                "UPDATE_SAFETY = {'tables': ['trajectdb:tracer_trace']}",False),
             ('no high-volume scope',column,'',True),
             ('undeclared opaque operation','migrations.RunPython(forwards)','',None),
             ('new table with an undeclared high-volume parent',new_fk.format('',''),'',False),

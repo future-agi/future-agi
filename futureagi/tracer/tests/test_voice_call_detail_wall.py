@@ -29,8 +29,8 @@ from model_hub.tests.test_eval_playground_call_recording_gate import (
     evidence_execute_for,
 )
 from tracer.services import simulation_recordings
-from tracer.services.clickhouse import read_budget
-from tracer.services.clickhouse.v2 import trace_detail_reads
+from tracer.services import read_deadlines as read_budget
+from tracer.services.trajectdb import trace_detail_reads
 from tracer.tests.test_recording_trace_detail_parity import (
     NO_RECORDINGS,
     RECORDINGS,

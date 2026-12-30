@@ -32,7 +32,6 @@ logger = structlog.get_logger(__name__)
 # not a Retry that would be refused.
 LICENSE_CODE = "license"
 FAILED_MESSAGE = "The explanation could not be completed."
-NOT_CONNECTED_MESSAGE = "This deployment has no analytics cluster to read from."
 BUSY_MESSAGE = "The numbers could not be read right now. Try again shortly."
 STOPPED_MESSAGE = "The explanation was stopped before it finished."
 
@@ -114,10 +113,7 @@ async def _run(stage: str, fn, explanation_id: str, *args, licensed: bool = True
     the service's own failures become errors the workflow shows."""
     from channels.db import database_sync_to_async
 
-    from tracer.services.clickhouse.read_budget import (
-        is_clickhouse_api_read_unavailable_error,
-    )
-    from tracer.services.why.events import NotConnected
+    from tracer.services.trajectdb import is_read_unavailable_error
     from tracer.services.why.explanations import Stopped
 
     call = _licensed(fn) if licensed else fn
@@ -127,16 +123,12 @@ async def _run(stage: str, fn, explanation_id: str, *args, licensed: bool = True
         )
     except ApplicationError:
         raise
-    except NotConnected as exc:
-        raise ApplicationError(
-            NOT_CONNECTED_MESSAGE, type="WhyReadError", non_retryable=True
-        ) from exc
     except Stopped as exc:
         raise ApplicationError(
             STOPPED_MESSAGE, type="WhyStopped", non_retryable=True
         ) from exc
     except Exception as exc:
-        if is_clickhouse_api_read_unavailable_error(exc):
+        if is_read_unavailable_error(exc):
             raise ApplicationError(BUSY_MESSAGE, type="WhyReadError") from exc
         logger.exception("why_stage_failed", stage=stage)
         raise ApplicationError(FAILED_MESSAGE) from exc
@@ -201,17 +193,18 @@ def recheck_due(now: datetime | None = None) -> int:
     ``due_rechecks`` gives, until MAX_RECHECKED have been handed a read. The
     licence is asked once per sweep for each organization and kind (Ask
     answer or not): a refused or unanswerable answer skips all that kind's
-    explanations this round at no read, and no cluster ends the sweep. Every
+    explanations this round at no read, and TrajectDB out of reach ends the sweep. Every
     explanation the sweep reaches is marked tried first, so one it skips
     gives up its turn and one it never reaches keeps it. Returns how many
     were rechecked."""
     from django.utils import timezone
 
-    from tracer.services.clickhouse.read_budget import (
-        is_clickhouse_api_read_unavailable_error,
+    from tracer.services.trajectdb import (
+        TrajectDbCircuitOpenError,
+        TrajectDbConnectionError,
+        is_read_unavailable_error,
     )
     from tracer.services.why import series
-    from tracer.services.why.events import NotConnected
 
     stages = _stages()
     now = now or timezone.now()
@@ -239,10 +232,10 @@ def recheck_due(now: datetime | None = None) -> int:
         read += 1
         try:
             stages.recheck(explanation, now)
-        except NotConnected:
+        except (TrajectDbConnectionError, TrajectDbCircuitOpenError):
             break
         except Exception as exc:
-            if not is_clickhouse_api_read_unavailable_error(exc):
+            if not is_read_unavailable_error(exc):
                 logger.exception("why_recheck_failed", explanation_id=explanation_id)
             continue
         rechecked += 1

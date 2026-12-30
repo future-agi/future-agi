@@ -180,7 +180,7 @@ def test_all_traces_in_a_batch_share_one_root_span_read(observe_project, monkeyp
                 if t != str(scans[0].trace_id)
             }
 
-    monkeypatch.setattr("tracer.services.clickhouse.v2.get_reader", lambda: Reader())
+    monkeypatch.setattr("tracer.services.trajectdb.span_reader.get_reader", lambda: Reader())
     result = prepare_issue_evidence(issue.pk, now=T)
     assert reads == [{str(scan.trace_id) for scan in scans}]
     assert result == {"prepared": 4, "unresolved": 1}

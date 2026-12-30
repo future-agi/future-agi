@@ -42,13 +42,11 @@ from django.core.cache import cache
 
 from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.why import COMPLETED, RESCORE_CONFIG_KEY, WhyExplanation
-from tracer.services.clickhouse.query_builders.eval_metrics import (
+from tracer.services.read_deadlines import ReadDeadlineExceeded
+from tracer.services.trajectdb.errors import is_read_unavailable_error
+from tracer.services.trajectdb.query_builders.eval_metrics import (
     CHOICES,
     normalize_eval_output_type,
-)
-from tracer.services.clickhouse.read_budget import (
-    ReadDeadlineExceeded,
-    is_clickhouse_api_read_unavailable_error,
 )
 from tracer.services.why import change_points, events, explain, groups, lanes, series
 from tracer.utils.helper import eval_output_type_for_config
@@ -564,8 +562,8 @@ def _eval_metric(project, config_id: str) -> dict | None:
 
 
 def _metric_points(project, kind: str, metric_id: str, plan: dict) -> list[dict] | None:
-    """A system or eval metric's points from the analytics cluster; None
-    when it can't be read (no cluster, out of budget, not the project's)."""
+    """A system or eval metric's points from TrajectDB; None when it
+    can't be read (unavailable, out of budget, not the project's)."""
     metric: dict | None = {"type": kind, "id": metric_id}
     if kind == EVAL_METRIC:
         metric = _eval_metric(project, metric_id)
@@ -575,10 +573,10 @@ def _metric_points(project, kind: str, metric_id: str, plan: dict) -> list[dict]
         found = series.build(
             project, metric, plan["start"], plan["end"], plan["bucket"]
         )
-    except (events.NotConnected, ValueError, KeyError):
+    except (ValueError, KeyError):
         return None
     except Exception as exc:
-        if not is_clickhouse_api_read_unavailable_error(exc):
+        if not is_read_unavailable_error(exc):
             raise
         logger.info("why_lookup_series_unavailable", project_id=str(project.pk))
         return None
@@ -709,10 +707,8 @@ def _collect(project, start: datetime, end: datetime) -> _Changes:
     can't be read."""
     try:
         found = events.collect(project, start, end)
-    except events.NotConnected:
-        return _Changes([])
     except Exception as exc:
-        if not is_clickhouse_api_read_unavailable_error(exc):
+        if not is_read_unavailable_error(exc):
             raise
         logger.info("why_lookup_events_unavailable", project_id=str(project.pk))
         return _Changes([], _Read((), tuple(events.COLLECTORS), end - start))
@@ -1508,10 +1504,8 @@ def eval_changes(project, config_ids: list[str], window) -> dict[str, dict]:
         return {}
     try:
         found = events.collect(project, start, end, kinds={"eval"}).get("events") or []
-    except events.NotConnected:
-        return {}
     except Exception as exc:
-        if not is_clickhouse_api_read_unavailable_error(exc):
+        if not is_read_unavailable_error(exc):
             raise
         logger.info("why_eval_changes_unavailable", project_id=str(project.pk))
         return {}

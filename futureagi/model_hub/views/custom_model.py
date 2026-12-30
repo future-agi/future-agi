@@ -50,7 +50,6 @@ from model_hub.serializers.custom_models import (
 from model_hub.services.custom_endpoint import CustomEndpointError
 from model_hub.services.custom_model_prices import PriceRefused, add_price
 from model_hub.utils.azure_endpoints import normalize_azure_custom_model_config
-from model_hub.utils.clickhouse import get_model_volume
 from model_hub.utils.credential_encryption import log_credential_write_refused
 from model_hub.utils.custom_model_credentials import (
     BEDROCK_API_KEYS_CONFLICT,
@@ -234,18 +233,6 @@ class CustomAIModelView(APIView):
     permission_classes = [IsAuthenticated]
     _gm = GeneralMethods()
 
-    @staticmethod
-    def _get_model_volume_or_default(model_id):
-        try:
-            return get_model_volume(model_ids=[model_id])
-        except Exception as exc:
-            logger.warning(
-                "Error fetching custom model volume",
-                model_id=str(model_id),
-                error=str(exc),
-            )
-            return 0, 0
-
     @swagger_auto_schema(
         responses={
             200: ModelHubPaginatedResponseSerializer,
@@ -293,9 +280,8 @@ class CustomAIModelView(APIView):
         for model_obj, res in zip(page_models, result_page, strict=True):
             is_read_only = _is_read_only_org_model(model_obj.workspace_id, request)
             res["read_only"] = is_read_only
-            res["volume"], res["total_count"] = self._get_model_volume_or_default(
-                res["id"]
-            )
+            # They counted a model's logged events, a store that is retired.
+            res["volume"], res["total_count"] = 0, 0
             if is_read_only:
                 res["config_json"] = None
             elif not res.get("config_json"):

@@ -12,7 +12,7 @@ from tracer.serializers.trace_investigation import (
     ConversationDossierSerializer,
     ConversationEvidenceResponseSerializer,
 )
-from tracer.services.clickhouse.v2.span_reader import CHSpan
+from tracer.services.trajectdb.span_reader import TrajectDbSpan as CHSpan
 from tracer.services.conversation_evidence import (
     conversation_dossier,
     conversation_evidence_rows,

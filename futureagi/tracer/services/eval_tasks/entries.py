@@ -30,15 +30,15 @@ from tracer.selectors.eval_tasks.row_resolver import (
     TraceFilterWitness,
     iter_desired_rows,
 )
-from tracer.services.clickhouse.v2 import get_reader
 from tracer.services.eval_tasks.config_hash import resolved_config_hash
 from tracer.services.eval_tasks.selection_failure import SelectionFailure
+from tracer.services.trajectdb.span_reader import get_reader
 
 if TYPE_CHECKING:
     from django.db.models import QuerySet
 
     from tracer.models.eval_task import EvalTask
-    from tracer.services.clickhouse.v2.span_reader import CHSpanReader
+    from tracer.services.trajectdb.span_reader import TrajectDbSpanReader
 
 logger = structlog.get_logger(__name__)
 
@@ -681,7 +681,7 @@ def _record_instant_answer(entry_id, task_id) -> None:
 
 
 def _resolve_entry_fks(
-    reader: CHSpanReader,
+    reader: TrajectDbSpanReader,
     row_type: str,
     identities: Iterable[str],
     *,

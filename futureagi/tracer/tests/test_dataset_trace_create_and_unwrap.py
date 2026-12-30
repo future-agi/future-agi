@@ -275,7 +275,7 @@ class TestAddToNewDatasetBulkSyncSessions:
                 "tracer.services.dataset_bulk.reader_with_server_cap",
                 lambda _cap, _factory: fake_get_reader(),
             ),
-            patch("tracer.services.clickhouse.v2.get_reader", fake_get_reader),
+            patch("tracer.services.trajectdb.span_reader.get_reader", fake_get_reader),
             patch("tracer.views.dataset.check_if_dataset_creation_is_allowed", None),
         ):
             resp = client.post(

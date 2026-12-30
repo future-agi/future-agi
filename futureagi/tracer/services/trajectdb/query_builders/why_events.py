@@ -248,7 +248,7 @@ def eval_rows_sql(where: str) -> str:
     as one relation: ``log_id``, ``config_id``, the text ids ``eval_trace``,
     ``eval_span`` and ``eval_session`` (``''`` for none), ``target_type``,
     ``created_ns`` and ``updated_ns``, ``output_bool``, ``output_float``,
-    ``output_str``, ``definition_hash`` and ``row_completed``.
+    ``output_str``, ``output_str_list``, ``definition_hash`` and ``row_completed``.
 
     The mirror keeps one row per Postgres row and applies its deletes. A row
     the app soft-deleted is an ordinary row with ``deleted`` set. The table has
@@ -263,7 +263,7 @@ def eval_rows_sql(where: str) -> str:
             ifNull(trace_session_id, '') AS eval_session,
             ifNull(target_type, 'span') AS target_type,
             {created} AS created_ns, {updated} AS updated_ns,
-            output_bool, output_float, output_str,
+            output_bool, output_float, output_str, output_str_list,
             ifNull(config_hash, '') AS definition_hash,
             {EVAL_COMPLETED_PREDICATE} AS row_completed
         FROM {EVAL_TABLE}

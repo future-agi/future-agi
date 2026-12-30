@@ -82,7 +82,7 @@ class FactsTests(pub.PublisherCase):
         self.assertEqual(result.release_proof, self.obs.release_proof)
         self.assertEqual(result.env, {'SECRET': 'private'})
         self.assertEqual(set(result.product_images), {'app'})
-        self.assertEqual(set(result.dependency_images), {'postgres', 'clickhouse'})
+        self.assertEqual(set(result.dependency_images), {'postgres', 'trajectdb', 'trajectdb-pg-mirror'})
         self.assertFalse(result.online_verified, 'the independent guard owns online target verification')
         self.assertEqual(before, {p.name: p.read_bytes() for p in self.store.path.iterdir() if p.is_file()})
 

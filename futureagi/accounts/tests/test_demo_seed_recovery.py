@@ -6,7 +6,6 @@ import pytest
 from django.db import transaction
 
 from accounts.demo_seeding import (
-    publish_pending_demo_trace,
     recover_pending_demo_data,
     seed_pending_demo_data,
 )
@@ -14,7 +13,6 @@ from accounts.models.demo_seed import DemoSeedRequest, DemoTracePublication
 from accounts.utils import first_signup
 from tfc.tests.app_rollback import migrate_from_state, unapply_app_from
 from tfc.tests.lagging_replica import lagging_replica  # noqa: F401  (fixture)
-from tracer.models.observation_span import ObservationSpan
 from tracer.models.project import Project
 from tracer.models.trace import Trace
 
@@ -52,51 +50,6 @@ def identities(user):
             "id", flat=True
         )
     )
-
-
-@pytest.mark.django_db(transaction=True)
-def test_lost_initial_dispatch_is_recovered_without_duplicate_traces(signup):
-    user = signup()
-    intent = DemoSeedRequest.objects.get(user=user)
-    assert intent.completed_at is None
-    assert not identities(user)
-    with patch("tfc.temporal.drop_in.start_activity") as dispatch:
-        recover_pending_demo_data()
-    call = dispatch.call_args
-    assert call.args == ("seed_demo_data_activity",)
-    assert call.kwargs["args"] == (str(user.organization_id),)
-    assert call.kwargs["task_id"] == f"seed-demo-data-{user.organization_id}"
-    assert call.kwargs["dispatch_timeout_seconds"] == 2
-    with patch("accounts.user_onboard.upload_demo_dataset") as datasets:
-        seed_pending_demo_data(user.organization_id)
-        first_ids = identities(user)
-        seed_pending_demo_data(user.organization_id)
-        datasets.assert_called_once()
-    assert len(first_ids) == 2
-    assert identities(user) == first_ids
-    assert ObservationSpan.objects.filter(trace_id__in=first_ids).count() == 70
-    intent.refresh_from_db()
-    assert intent.completed_at is not None
-    # Both lost publication starts survive even though the seed stage completed.
-    assert (
-        DemoTracePublication.objects.filter(
-            trace_id__in=first_ids, completed_at__isnull=True
-        ).count()
-        == 2
-    )
-    with patch("tfc.temporal.drop_in.start_activity") as dispatch:
-        recover_pending_demo_data()
-    assert {c.kwargs["args"][0] for c in dispatch.call_args_list} == {
-        str(i) for i in first_ids
-    }
-    with patch("accounts.user_onboard._write_demo_trace_to_clickhouse") as publish:
-        for trace_id in first_ids:
-            publish_pending_demo_trace(trace_id)
-            publish_pending_demo_trace(trace_id)
-        assert publish.call_count == 2
-    with patch("tfc.temporal.drop_in.start_activity") as dispatch:
-        recover_pending_demo_data()
-        dispatch.assert_not_called()
 
 
 @pytest.mark.django_db(transaction=True)
@@ -139,51 +92,6 @@ def test_dataset_failure_does_not_repeat_committed_traces(signup):
     with patch("accounts.user_onboard.upload_demo_dataset"):
         seed_pending_demo_data(user.organization_id)
     assert identities(user) == before
-
-
-@pytest.mark.django_db(transaction=True)
-def test_clickhouse_failure_keeps_publication_pending(signup):
-    user = signup()
-    with patch("accounts.user_onboard.upload_demo_dataset"):
-        seed_pending_demo_data(user.organization_id)
-    trace_id = next(iter(identities(user)))
-    with patch(
-        "accounts.user_onboard._write_demo_trace_to_clickhouse",
-        side_effect=RuntimeError("CH down"),
-    ):
-        with pytest.raises(RuntimeError, match="CH down"):
-            publish_pending_demo_trace(trace_id)
-    assert DemoTracePublication.objects.get(pk=trace_id).completed_at is None
-    with patch("accounts.user_onboard._write_demo_trace_to_clickhouse") as write:
-        publish_pending_demo_trace(trace_id)
-    assert write.call_args.args[0].id == trace_id
-    assert len(write.call_args.args[1]) == 35
-
-
-@pytest.mark.django_db(transaction=True)
-def test_publication_reads_the_seeded_trace_from_the_primary(signup, request):
-    """With replica routing on, the trace and its spans were seeded moments
-    before the publication runs: a lagging replica has none of them, and a
-    publication that read them there would publish a trace with no spans
-    (or fail) and mark itself done."""
-    replica = request.getfixturevalue("lagging_replica")
-    user = signup()
-    replica.freeze()
-    with patch("accounts.user_onboard.upload_demo_dataset"):
-        seed_pending_demo_data(user.organization_id)
-    trace_id = (
-        DemoTracePublication.objects.filter(completed_at__isnull=True)
-        .values_list("trace_id", flat=True)
-        .first()
-    )
-    assert not Trace.objects.filter(pk=trace_id).exists()
-
-    with patch("accounts.user_onboard._write_demo_trace_to_clickhouse") as write:
-        publish_pending_demo_trace(trace_id)
-
-    assert write.call_args.args[0].id == trace_id
-    assert len(write.call_args.args[1]) == 35
-    assert DemoTracePublication.objects.get(pk=trace_id).completed_at is not None
 
 
 @pytest.mark.django_db(transaction=True)
@@ -444,78 +352,6 @@ def test_signup_dispatch_deadline_preserves_pending_intent(signup):
         DemoSeedRequest.objects.get(organization_id=user.organization_id).completed_at
         is None
     )
-
-
-@pytest.mark.django_db(transaction=True)
-@pytest.mark.parametrize("initial_span_count", [10, 35])
-def test_clickhouse_lost_ack_retries_same_rows_without_duplicates(
-    signup, initial_span_count
-):
-    from clickhouse_connect import get_client
-
-    from accounts.user_onboard import _write_demo_trace_to_clickhouse
-    from tracer.services.clickhouse.v2 import get_v2_config
-
-    user = signup()
-    with patch("accounts.user_onboard.upload_demo_dataset"):
-        seed_pending_demo_data(user.organization_id)
-    trace_id = next(iter(identities(user)))
-
-    def written_but_ack_lost(trace, spans):
-        _write_demo_trace_to_clickhouse(trace, spans[:initial_span_count])
-        raise RuntimeError("write acknowledged too late")
-
-    with patch(
-        "accounts.user_onboard._write_demo_trace_to_clickhouse",
-        side_effect=written_but_ack_lost,
-    ):
-        with pytest.raises(RuntimeError, match="acknowledged too late"):
-            publish_pending_demo_trace(trace_id)
-    assert DemoTracePublication.objects.get(pk=trace_id).completed_at is None
-    publish_pending_demo_trace(trace_id)
-    trace = Trace.objects.get(pk=trace_id)
-    cfg = get_v2_config()
-    with get_client(
-        host=cfg["host"],
-        port=cfg["http_port"],
-        username=cfg["user"],
-        password=cfg["password"] or "",
-        database=cfg["database"],
-    ) as ch:
-        assert ch.query(
-            "SELECT count() FROM traces FINAL WHERE id = {id:UUID}",
-            parameters={"id": str(trace_id)},
-        ).first_row == (1,)
-        assert ch.query(
-            "SELECT count() FROM trace_sessions FINAL WHERE trace_session_id = {id:UUID}",
-            parameters={"id": str(trace.session_id)},
-        ).first_row == (1,)
-        ids = ch.query(
-            "SELECT id, trace_name FROM spans FINAL WHERE trace_id = {id:String}",
-            parameters={"id": str(trace_id)},
-        ).result_rows
-        rollup = ch.query(
-            "SELECT countMerge(span_count), sumMerge(total_tokens_sum), "
-            "sumMerge(prompt_tokens_sum), sumMerge(completion_tokens_sum), sumMerge(cost_sum) "
-            "FROM spans_per_session "
-            "WHERE project_id = {project:UUID} AND trace_session_id = {session:UUID}",
-            parameters={
-                "project": str(trace.project_id),
-                "session": str(trace.session_id),
-            },
-        ).first_row
-        source = ch.query(
-            "SELECT count(), sum(total_tokens), sum(prompt_tokens), sum(completion_tokens), sum(cost) "
-            "FROM spans FINAL WHERE project_id = {project:UUID} AND trace_id = {trace:String}",
-            parameters={"project": str(trace.project_id), "trace": str(trace.id)},
-        ).first_row
-        assert rollup[0] == 35
-        assert rollup[1:] == pytest.approx(source[1:])
-    assert {row[0] for row in ids} == set(
-        ObservationSpan.objects.filter(trace=trace).values_list("id", flat=True)
-    )
-    assert len(ids) == 35
-    assert {row[1] for row in ids} == {trace.name}
 
 
 def test_product_urlconf_excludes_clean_actor_endpoint():

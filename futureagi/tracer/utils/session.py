@@ -1,7 +1,5 @@
 import structlog
 
-from tracer.utils.filters import FilterEngine
-
 logger = structlog.get_logger(__name__)
 
 
@@ -22,9 +20,12 @@ def _list_context_navigation(
     """Opt-in list adjacency; invalid/unsupported context never uses legacy rows."""
     from tracer.models.project import ProjectSourceChoices
     from tracer.serializers.trace_session import SessionNavigationContextSerializer
-    from tracer.services.clickhouse.list_cursor import cursor_scope_for_request
-    from tracer.services.clickhouse.v2.query_builders.session_list import (
-        SessionListQueryBuilderV2,
+    from tracer.services.read_deadlines.list_cursor import cursor_scope_for_request
+    from tracer.services.trajectdb.query_builders.session_user_view_helpers import (
+        SessionPage,
+        filter_column,
+        filter_config,
+        is_time_filter,
     )
     from tracer.views.trace_session import (
         _bounded_session_list_postgres_reads,
@@ -56,22 +57,17 @@ def _list_context_navigation(
     ):
         return None
 
-    builder = SessionListQueryBuilderV2(
-        project_id=project_id,
-        project_ids=None if project_id else project_ids,
-        filters=context["filters"],
-        sort_params=context["sort_params"],
-    )
     if not any(
-        (
-            item.get("column_id") in {"created_at", "start_time"}
-            and item.get("filter_config", {}).get("filter_op") == "between"
-        )
-        for item in builder._native_session_filters()
+        is_time_filter(item) and filter_config(item).get("filter_op") == "between"
+        for item in context["filters"]
     ):
         raise ValueError("Session navigation requires the originating date range")
     # Validate the originating sort before even the canonical-ID lookup.
-    builder._candidate_order_clause()
+    if not all(
+        SessionPage.is_sortable_column(filter_column(item))
+        for item in context["sort_params"]
+    ):
+        raise ValueError("Session navigation has an unknown sort")
     return _relational_list_context_navigation(
         request, current_session_id, context, service, deadline, project_ids
     )
@@ -88,7 +84,7 @@ def _relational_list_context_navigation(
     import json
 
     from tracer.serializers.trace_session import TraceSessionListQuerySerializer
-    from tracer.services.clickhouse.list_cursor import (
+    from tracer.services.read_deadlines.list_cursor import (
         list_cursor_boundary_fingerprint,
         normalize_filter_conjunction,
     )
@@ -101,7 +97,6 @@ def _relational_list_context_navigation(
         _bounded_session_list_postgres_reads,
         _resolve_session_ids_to_canonical,
         _session_page_depth_exceeded,
-        _session_read_settings,
     )
 
     project_id = str(context["project_id"]) if context["project_id"] else None
@@ -145,7 +140,6 @@ def _relational_list_context_navigation(
         service,
         [str(current_session_id)],
         deadline=deadline,
-        settings=_session_read_settings(max_result_rows=2),
     ).get(str(current_session_id), str(current_session_id))
 
     def read(query):
@@ -162,12 +156,9 @@ def _relational_list_context_navigation(
             )
         if not isinstance(page, SessionPageSelection):
             raise ValueError("Session navigation page unavailable")
-        if page.bounded_page is not None and not page.bounded_page.complete:
-            raise ValueError("Session navigation page is incomplete")
         return page
 
-    # All actual order, scope, project collisions, latest/remap membership and
-    # finite relational history are enforced by the same list reader.
+    # Order, scope and membership are those of the same list reader.
     page = read(origin)
     newer = None
     if origin.get("cursor"):
@@ -205,20 +196,12 @@ def _relational_list_context_navigation(
                 found = True
             else:
                 newer = identity
-        _, token, has_more = page.cursor(page.candidate_total_count)
-        if not page.cursor_enabled:
-            has_more = (
-                page.bounded_page.has_more
-                if page.bounded_page is not None
-                else (page.builder.page_number + 1) * page.builder.page_size
-                < (page.candidate_total_count or 0)
-            )
-        if not has_more:
+        _, token, _ = page.cursor(page.candidate_total_count)
+        if not page.has_more:
             if found:
                 return None, newer
             # The target may now lie before the originating page (including
-            # repeated Previous clicks). Re-read from the head once, not a
-            # guessed reverse max-root seed ordering.
+            # repeated Previous clicks). Re-read from the head once.
             if origin.get("cursor") or origin["page_number"]:
                 origin = {k: v for k, v in origin.items() if k != "cursor"}
                 origin["page_number"] = 0
@@ -237,7 +220,11 @@ def _relational_list_context_navigation(
         page = read(query)
 
 
-def _try_session_navigation_ch(
+# Neighbours are a convenience: the page never waits longer for them.
+NAVIGATION_SCAN_CAP_MS = 3_000
+
+
+def _read_session_navigation(
     request,
     project_id,
     current_session_id,
@@ -245,20 +232,22 @@ def _try_session_navigation_ch(
     *,
     deadline=None,
 ):
-    """Attempt to compute session navigation using ClickHouse.
-
-    Returns ``(next_session_id, previous_session_id)`` on success, or
-    ``None`` if ClickHouse is disabled or the query failed.
-    """
-    from tracer.services.clickhouse.read_budget import ReadDeadline
-    from tracer.services.clickhouse.v2.query_builders.session_analytics import (
-        SessionAnalyticsQueryBuilderV2,
+    """``(next_session_id, previous_session_id)`` in the order of the list, or
+    ``None`` when they are not known: a failed read, or a session the list with
+    these filters does not have."""
+    from tracer.services.read_deadlines import ReadDeadline
+    from tracer.services.trajectdb.query_builders.session_user_view_helpers import (
+        read_rows,
     )
-    from tracer.services.clickhouse.v2.query_service import V2AnalyticsQueryService
+    from tracer.services.trajectdb.query_service import TrajectDbQueryService
+    from tracer.views.trace_session import (
+        _resolve_session_ids_to_canonical,
+        _session_page,
+    )
 
     try:
-        service = V2AnalyticsQueryService()
-        deadline = deadline or ReadDeadline.start(3000)
+        service = TrajectDbQueryService()
+        deadline = deadline or ReadDeadline.start(NAVIGATION_SCAN_CAP_MS)
         query_data = _get_navigation_query_data(request, query_data)
         if "navigation_context" in query_data:
             context = query_data["navigation_context"]
@@ -270,295 +259,66 @@ def _try_session_navigation_ch(
             return _list_context_navigation(
                 request, project_id, current_session_id, context, service, deadline
             )
-        from tracer.services.clickhouse.application_read_policy import (
-            application_read_context,
-        )
-        from tracer.services.clickhouse.read_budget import WallCappedAnalytics
-
-        deadline = ReadDeadline.start(deadline.remaining_ms(NAVIGATION_SCAN_CAP_MS))
-        capped_service = WallCappedAnalytics(service, deadline, floor_ms=25)
-
-        filters = query_data.get("filters", [])
-        sort_params = query_data.get("sort_params", [])
-
-        end_user_ids = []
+        filters = list(query_data.get("filters") or [])
         user_id = query_data.get("user_id")
         if user_id:
-            from tracer.services.clickhouse.v2.end_user_dict_reader import (
+            from tracer.services.trajectdb.end_user_dict_reader import (
                 resolve_end_user_ids_by_user_id,
             )
+            from tracer.services.trajectdb.span_reader import USER_REMAP, get_reader
 
-            with application_read_context(execution_cap_ms=deadline.remaining_ms()):
-                end_user_ids = resolve_end_user_ids_by_user_id(
-                    user_id,
-                    project_id=project_id,
-                    timeout_ms=deadline.remaining_ms(),
-                )
+            end_user_ids = resolve_end_user_ids_by_user_id(
+                user_id,
+                project_id=project_id,
+                timeout_ms=deadline.remaining_ms(NAVIGATION_SCAN_CAP_MS),
+            )
             if not end_user_ids:
                 return None
-
-        builder = SessionAnalyticsQueryBuilderV2(
-            project_id=str(project_id),
-            filters=filters,
-            end_user_ids=end_user_ids,
-        )
-
-        from tracer.services.clickhouse.v2.trajectory_hydration import (
-            lazy_read_state_snapshot,
-        )
-
-        # Latest-live session metrics and first/last root messages are returned
-        # together, avoiding the legacy raw-RMT scan and two extra round trips.
-        # One read state for the navigation SQL and the hydration of its
-        # messages below: a second read could differ (a READY from the
-        # fallback probe or a true flag is not latched), and a NOT_READY at
-        # hydration time would read the stored previews of messages selected
-        # as content refs as their content. The state is read when first
-        # needed, so a navigation that reads no message probes nothing.
-        reads_messages = _navigation_reads_messages(filters, sort_params)
-        with lazy_read_state_snapshot() as nav_read_state:
-            nav_query, nav_params = builder.build_session_navigation_query(
-                message_refs=reads_messages
+            # As in the list: a merged user is known by the surviving id only.
+            with get_reader(deadline) as reader:
+                reader.timeout_ms = deadline.remaining_ms(NAVIGATION_SCAN_CAP_MS)
+                survivors = reader.remap_groups(USER_REMAP, end_user_ids)
+            end_user_ids = list(
+                dict.fromkeys(survivors.get(one, one) for one in end_user_ids)
             )
-
-        nav_result = capped_service.execute_ch_query(
-            nav_query,
-            nav_params,
-            timeout_ms=deadline.remaining_ms(),
-        )
-
-        if not nav_result.data:
-            return None
-        # The state the navigation SQL was built under, never a second read.
-        with lazy_read_state_snapshot(nav_read_state):
-            hydrated = _hydrate_navigation_messages(
-                nav_result.data,
-                capped_service,
-                filters=filters,
-                sort_params=sort_params,
-                deadline=deadline,
-                project_id=str(project_id) if project_id is not None else "",
-            )
-        if not hydrated:
-            logger.warning(
-                "ch_session_navigation_message_hydration_too_large",
-                project_id=str(project_id),
-                sessions=len(nav_result.data),
-            )
-            return None
-
-        from tracer.services.clickhouse.v2.query_builders.session_list import (
-            SESSION_MESSAGES_UNAVAILABLE_KEY,
-        )
-
-        # Build result list matching PG format
-        result = []
-        for row in nav_result.data:
-            sid = str(row["trace_session_id"])
-            started_at = row.get("started_at")
-            ended_at = row.get("ended_at")
-            duration = 0
-            if started_at and ended_at:
-                duration = (ended_at - started_at).total_seconds()
-
-            result.append(
+            filters.append(
                 {
-                    "total_cost": float(row.get("total_cost") or 0),
-                    "total_tokens": int(row.get("total_tokens") or 0),
-                    "duration": duration,
-                    "total_traces_count": int(row.get("trace_count") or 0),
-                    "start_time": started_at,
-                    "end_time": ended_at,
-                    "first_message": row.get("first_message", ""),
-                    "last_message": row.get("last_message", ""),
-                    "session_id": sid,
-                    "created_at": started_at,
-                    "user_id": None,
-                    # The messages whose full content could not be read
-                    # (None above, never their previews).
-                    SESSION_MESSAGES_UNAVAILABLE_KEY: list(
-                        row.get(SESSION_MESSAGES_UNAVAILABLE_KEY) or ()
-                    ),
+                    "column_id": "end_user_id",
+                    "filter_config": {
+                        "filter_type": "text",
+                        "filter_op": "in",
+                        "filter_value": end_user_ids,
+                    },
                 }
             )
 
-        # Apply filters and sorting
-        if filters:
-            result = _filter_navigation_rows(result, filters)
-
-        if sort_params:
-            for sort_param in reversed(sort_params):
-                sort_key = sort_param.get("column_id")
-                sort_direction = sort_param.get("direction", "asc")
-                reverse = sort_direction == "desc"
-                result.sort(
-                    key=lambda x: (x.get(sort_key) is None, x.get(sort_key, 0)),
-                    reverse=reverse,
-                )
-
-        # Find current session and return navigation
-        current_index = None
-        for i, item in enumerate(result):
-            if item["session_id"] == str(current_session_id):
-                current_index = i
-                break
-
-        next_session_id = None
-        previous_session_id = None
-
-        if current_index is not None:
-            if current_index > 0:
-                previous_session_id = result[current_index - 1]["session_id"]
-            if current_index < len(result) - 1:
-                next_session_id = result[current_index + 1]["session_id"]
-
-        return next_session_id, previous_session_id
+        page = _session_page(
+            [str(project_id)],
+            filters,
+            sort_params=query_data.get("sort_params") or [],
+        )
+        if page.window.empty:
+            return None
+        asked = str(current_session_id)
+        surviving = _resolve_session_ids_to_canonical(
+            service, [asked], deadline=deadline
+        ).get(asked, asked)
+        rows = read_rows(
+            service,
+            page.neighbours(surviving),
+            deadline=deadline,
+            cap_ms=NAVIGATION_SCAN_CAP_MS,
+        )
+        if not rows:
+            return None
+        return rows[0]["next_id"] or None, rows[0]["previous_id"] or None
 
     except Exception:
         logger.exception(
-            "ch_session_navigation_failed",
+            "session_navigation_failed",
             project_id=str(project_id),
         )
         return None
-
-
-_NAVIGATION_MESSAGE_COLUMNS = ("first_message", "last_message")
-# The most items queries a message-reading navigation spends rebuilding its
-# sessions' messages (each query reads a bounded batch of stored items).
-# Above it the navigation has no arrows rather than spend its deadline
-# rebuilding every session's messages. The navigation query itself still
-# returns one ref per session; this bounds the item reads.
-NAVIGATION_MAX_ITEMS_QUERIES = 2
-NAVIGATION_SCAN_CAP_MS = 3_000
-
-
-def _navigation_reads_messages(filters, sort_params) -> bool:
-    """Whether the navigation's own filters or sorts read a message."""
-    for item in [*(filters or []), *(sort_params or [])]:
-        if not isinstance(item, dict):
-            continue
-        if (item.get("column_id") or item.get("columnId")) in (
-            _NAVIGATION_MESSAGE_COLUMNS
-        ):
-            return True
-    return False
-
-
-def _navigation_items_queries(values, state) -> int:
-    """How many items queries hydrating ``values`` needs (the refs
-    ``hydrate_refs`` sends to the items table; inline refs read none)."""
-    from tracer.services.clickhouse.v2 import trajectory_hydration as th
-    from tracer.services.clickhouse.v2.trajectory_refs import is_content_ref
-
-    if not state.projects_pointers:
-        return 0
-    refs = []
-    for value in values:
-        if not (is_content_ref(value) and value[2] == th.ENCODING_ITEMS_V1):
-            continue
-        project, scope = str(value[1] or ""), str(value[4] or "")
-        for item_hash in (*(value[5] or ()), *(value[6] or ())):
-            refs.append(
-                (
-                    project,
-                    *th._resolve_scope_and_hash(th._normalize_hash(item_hash), scope),
-                )
-            )
-    return len(th._chunk_project_refs(refs))
-
-
-def _hydrate_navigation_messages(
-    rows, service, *, filters, sort_params, deadline, project_id=None
-):
-    """Replace the navigation rows' message refs with text, in place.
-
-    The rows only order and filter sessions; their messages are never shown.
-    When a filter or sort reads a message, every ref is hydrated so the
-    navigation orders sessions by the content an inline row holds; otherwise
-    each ref is replaced by its stored text, which nothing reads. Plain
-    values (dev rows) are left as they are.
-
-    A hydrated message whose full content could not be read is set to None
-    (never its preview) and its column is listed under
-    ``SESSION_MESSAGES_UNAVAILABLE_KEY``: such a row is never matched by a
-    text filter on that column and sorts with the empty values.
-
-    Call it under the read state the rows were selected with
-    (``_try_session_navigation_ch`` keeps one snapshot for both): under a
-    state that projects no pointers, ``hydrate_refs`` answers each ref's
-    stored preview as inline content.
-
-    Returns False, reading no item, when the refs need more than
-    ``NAVIGATION_MAX_ITEMS_QUERIES`` items queries: the navigation then has
-    no arrows instead of ordering sessions by previews.
-    """
-    from tracer.services.clickhouse.v2.query_builders.session_list import (
-        SESSION_MESSAGES_UNAVAILABLE_KEY,
-    )
-    from tracer.services.clickhouse.v2.trajectory_hydration import (
-        trajectory_read_state,
-    )
-    from tracer.services.clickhouse.v2.trajectory_refs import (
-        analytics_items_query,
-        hydrate_refs,
-        is_content_ref,
-        ref_text,
-    )
-
-    slots = [
-        (row, column)
-        for row in rows
-        for column in _NAVIGATION_MESSAGE_COLUMNS
-        if is_content_ref(row.get(column))
-    ]
-    if not slots:
-        return True
-    if not _navigation_reads_messages(filters, sort_params):
-        for row, column in slots:
-            row[column] = ref_text(row[column])
-        return True
-    values = [row[column] for row, column in slots]
-    state = trajectory_read_state()
-    if _navigation_items_queries(values, state) > NAVIGATION_MAX_ITEMS_QUERIES:
-        return False
-    hydrated = hydrate_refs(
-        values,
-        column="input",
-        query_fn=analytics_items_query(service, timeout_ms=deadline.remaining_ms),
-        state=state,
-        surface="session_navigation",
-        project_id=project_id,
-    )
-    for (row, column), side in zip(slots, hydrated, strict=True):
-        if side.missing:
-            row[column] = None
-            row.setdefault(SESSION_MESSAGES_UNAVAILABLE_KEY, []).append(column)
-            continue
-        row[column] = side.text if side.text is not None else ""
-    return True
-
-
-def _filter_navigation_rows(result, filters):
-    """``FilterEngine`` over the navigation rows, except that a row whose
-    message is unavailable (only a preview was stored and its full content
-    could not be read) is never matched by a filter on that message: it
-    neither matches nor fails to match a text it cannot be compared with."""
-    from tracer.services.clickhouse.v2.query_builders.session_list import (
-        SESSION_MESSAGES_UNAVAILABLE_KEY,
-    )
-
-    filtered_columns = {
-        item.get("column_id") or item.get("columnId")
-        for item in filters
-        if isinstance(item, dict)
-    } & set(_NAVIGATION_MESSAGE_COLUMNS)
-    if filtered_columns:
-        result = [
-            row
-            for row in result
-            if not filtered_columns & set(row.get(SESSION_MESSAGES_UNAVAILABLE_KEY, ()))
-        ]
-    return FilterEngine(result).apply_filters(filters)
 
 
 def get_session_navigation(
@@ -577,24 +337,10 @@ def get_session_navigation(
         project_id: The project ID
         current_session_id: The current session ID
 
-    Returns ``(None, None)`` when ClickHouse is unavailable; callers
-    render the page without prev/next arrows in that case.
+    Returns ``(None, None)`` when they could not be read; callers render the
+    page without prev/next arrows in that case.
     """
-    if deadline is None:
-        ch_result = _try_session_navigation_ch(
-            request,
-            project_id,
-            current_session_id,
-            query_data,
-        )
-    else:
-        ch_result = _try_session_navigation_ch(
-            request,
-            project_id,
-            current_session_id,
-            query_data,
-            deadline=deadline,
-        )
-    if ch_result is None:
-        return None, None
-    return ch_result
+    found = _read_session_navigation(
+        request, project_id, current_session_id, query_data, deadline=deadline
+    )
+    return found if found is not None else (None, None)

@@ -15,7 +15,6 @@ from __future__ import annotations
 import json
 import uuid
 from collections import defaultdict
-from datetime import UTC, datetime
 from types import SimpleNamespace
 
 import pytest
@@ -23,10 +22,7 @@ import pytest
 from model_hub.models.ai_model import AIModel
 from tracer.models.project import Project
 from tracer.models.trace import Trace
-from tracer.services.clickhouse.v2.query_builders.filters import (
-    ClickHouseFilterBuilderV2,
-)
-from tracer.services.clickhouse.v2.trace_writer import _TRACE_COLUMNS, _trace_to_row
+from tracer.services.trajectdb.query_builders.filters import ClickHouseFilterBuilderV2
 from tracer.utils.trace_ingestion import (
     _bulk_update_traces,
     _merge_trace_tags,
@@ -109,33 +105,6 @@ def test_bulk_update_traces_merges_sdk_tags_only_into_live_batch_project_traces(
     assert stored.get(id=live_trace.id).tags == ["manual-tag", "prod", "canary"]
     assert stored.get(id=foreign_trace.id).tags == ["foreign-tag"]
     assert stored.get(id=deleted_row.id).tags == ["old-tag"]
-
-
-def test_trace_writer_serializes_sdk_tags_for_clickhouse_traces_table():
-    now = datetime(2026, 12, 14, 1, 2, 3, tzinfo=UTC)
-    trace = SimpleNamespace(
-        id=uuid.uuid4(),
-        project_id=uuid.uuid4(),
-        project_version_id=None,
-        name="sdk-tagged-root",
-        session_id=None,
-        external_id=None,
-        tags=["prod", "canary"],
-        metadata={},
-        input="hello",
-        output="world",
-        error="",
-        error_analysis_status="PENDING",
-        created_at=now,
-        updated_at=now,
-        deleted=False,
-    )
-    row = dict(zip(_TRACE_COLUMNS, _trace_to_row(trace), strict=True))
-    assert json.loads(row["tags"]) == ["prod", "canary"]
-    # The tag filter matches strings, so a UI tag is written as its name.
-    trace.tags = [{"name": "prod", "color": "#7857FC"}, "canary"]
-    row = dict(zip(_TRACE_COLUMNS, _trace_to_row(trace), strict=True))
-    assert json.loads(row["tags"]) == ["prod", "canary"]
 
 
 def test_observe_trace_list_tag_filter_matches_sdk_tagged_traces_in_clickhouse():

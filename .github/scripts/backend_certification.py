@@ -150,7 +150,7 @@ def markdown(cert):
 
 
 def compose_services(compose_file):
-    """name -> image for the test services (PG, Redis, ClickHouse) as configured."""
+    """name -> image for the test services (PG, Redis, TrajectDB) as configured."""
     services = {}
     current = None
     for line in Path(compose_file).read_text(encoding="utf-8").splitlines():
@@ -159,7 +159,7 @@ def compose_services(compose_file):
             current = m[1]
             continue
         m = re.match(r"^    image:\s*(\S+)", line)
-        if m and current and current in ("test-db", "test-redis", "test-clickhouse"):
+        if m and current and current in ("test-db", "test-redis", "test-trajectdb"):
             services[current] = m[1]
     return services
 

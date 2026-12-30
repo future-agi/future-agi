@@ -39,9 +39,9 @@ test('OBS-E2E-076: an owner deletes picked traces from the trace list Actions me
       'open the third trace, press Delete trace in the drawer header and confirm',
       'see the drawer close and the trace list empty'],
     backendChecks: ['the list delete is one POST carrying exactly the two picked trace ids and confirm_count 2, answered 200 with deleted_count 2',
-      'the two picked traces have no live span left in CH `spans` (argMax is_deleted by _version) while the third keeps its spans',
+      'the two picked traces have no live span left in TrajectDB `spans` while the third keeps its spans',
       'a PG accounts_audit_log traces.deleted row from the Observe UI names exactly the two picked ids',
-      'after the drawer delete the third trace has no live span left in CH and its own audit row names it'],
+      'after the drawer delete the third trace has no live span left in TrajectDB and its own audit row names it'],
   }),
 }, async ({ page, actor, probe }, testInfo) => {
   test.setTimeout(300_000);
@@ -62,9 +62,9 @@ test('OBS-E2E-076: an owner deletes picked traces from the trace list Actions me
     const pickedIds = [picked1.traceId, picked2.traceId].sort();
     await testInfo.attach('seeded-traces', { body: JSON.stringify(traces), contentType: 'application/json' });
 
-    const projectId = await test.step('storage: every seeded span is in ClickHouse', async () => {
+    const projectId = await test.step('storage: every seeded span is in TrajectDB', async () => {
       await expect.poll(async () => {
-        const rows = await probe.ch<{ n: string }>(
+        const rows = await probe.tdb<{ n: string }>(
           `SELECT count() AS n FROM spans FINAL WHERE trace_id IN (${traces.map((_, i) => `{t${i}:String}`).join(', ')})`,
           Object.fromEntries(traces.map((t, i) => [`t${i}`, t.traceId])));
         return Number(rows[0].n);
@@ -76,13 +76,12 @@ test('OBS-E2E-076: an owner deletes picked traces from the trace list Actions me
       return projects[0].id;
     });
 
-    // Live spans per trace, as the delete counts them: the latest version of
-    // each span, tombstones (is_deleted = 1) left out.
-    const liveSpans = async () => Object.fromEntries((await probe.ch<LiveRow>(
-      `SELECT trace_id, toString(count()) AS n FROM (
-         SELECT trace_id, id FROM spans
-         WHERE project_id = {p:UUID} AND trace_id IN (${traces.map((_, i) => `{t${i}:String}`).join(', ')})
-         GROUP BY project_id, trace_id, id HAVING argMax(is_deleted, _version) = 0)
+    // Live spans per trace: a read returns the latest version of each span, and
+    // no deleted one (tracer/services/trajectdb/writers/deletes.py).
+    const liveSpans = async () => Object.fromEntries((await probe.tdb<LiveRow>(
+      `SELECT trace_id, toString(count()) AS n FROM spans FINAL
+       WHERE project_id = {p:UUID} AND trace_id IN (${traces.map((_, i) => `{t${i}:String}`).join(', ')})
+         AND is_deleted = 0
        GROUP BY trace_id`,
       { p: projectId, ...Object.fromEntries(traces.map((t, i) => [`t${i}`, t.traceId])) }))
       .map((r) => [r.trace_id, Number(r.n)]));

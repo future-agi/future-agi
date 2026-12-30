@@ -5,7 +5,7 @@ import importlib.util
 import json
 import math
 import re
-from datetime import UTC, timedelta
+from datetime import timedelta
 from functools import partial
 from types import SimpleNamespace
 from typing import Any, NamedTuple
@@ -277,8 +277,8 @@ def copied_rows(source_dataset, source):
 
 
 def trace_rows(request, project, source):
-    from tracer.services.clickhouse.v2 import get_reader
     from tracer.services.dataset_sources import preview_sources
+    from tracer.services.trajectdb.span_reader import get_reader
     from tracer.tasks.dataset import _export_span_field_value
     from tracer.views.dataset import (
         SelectionReadTooSlow,
@@ -386,9 +386,9 @@ def session_rows(request, project, source):
 
 def _session_export(project, ids):
     """One row per session: its sent id, user, metrics and every turn, in order."""
-    from tracer.services.clickhouse.v2 import get_reader
-    from tracer.services.clickhouse.v2.end_user_dict_reader import resolve_user_ids
-    from tracer.services.clickhouse.v2.trace_session_dict_reader import (
+    from tracer.services.trajectdb.end_user_dict_reader import resolve_user_ids
+    from tracer.services.trajectdb.span_reader import SESSION_REMAP, get_reader
+    from tracer.services.trajectdb.trace_session_dict_reader import (
         resolve_session_fields,
     )
     from tracer.tasks.dataset import _export_span_field_value
@@ -420,7 +420,7 @@ def _session_export(project, ids):
             raise ValidationError("Session turns are unavailable. Nothing was read.")
         _check_payload(spans.values())
         aggregates = reader.aggregate_by_session_ids(ids, project_id=project_id)
-        askers, aliases = reader.resolve_ids("trace_session_id_remap", ids)
+        askers, aliases = reader.resolve_ids(SESSION_REMAP, ids)
     # Every id a session's spans are stored under: a merged session has several.
     stored: dict[str, list[str]] = {}
     for survivor, asked in askers.items():
@@ -749,9 +749,6 @@ def map_rows(rows, columns, data):
 
 BASIS = ["description", "rows", "all", "kb"]
 MATCH_MAX_ITEMS = 5000
-# Roots per content read: their span and trace ids are part of the statement text,
-# which ClickHouse limits in size.
-MATCH_READ_BATCH = 1000
 MATCH_MAX_ROWS = 10000
 MATCH_LISTED = 50
 MATCH_WINDOWS = {
@@ -773,11 +770,6 @@ def _condition_holds(condition, metadata):
     return wanted in found
 
 
-def _utc(value):
-    """ClickHouse hands back UTC datetimes without a timezone."""
-    return value if value.tzinfo else value.replace(tzinfo=UTC)
-
-
 def trace_match_items(request, project, source, *, sides=("input", "output")):
     """The root span of each trace the source selects: ids, metadata, session and
     the ``sides`` of its content the caller uses.
@@ -785,86 +777,53 @@ def trace_match_items(request, project, source, *, sides=("input", "output")):
     The project's own roots are listed by id first and only those spans are then
     read, all within one wall. A source that selects more than MATCH_MAX_ITEMS
     traces is refused, never cut short."""
-    from tracer.services.clickhouse.read_budget import (
-        ReadDeadline,
-        is_read_budget_error,
-    )
-    from tracer.services.clickhouse.v2 import reader_with_server_cap
-    from tracer.services.clickhouse.v2.trajectory_hydration import (
-        require_full_content,
+    from tracer.services.read_deadlines import ReadDeadline
+    from tracer.services.trajectdb import is_read_budget_error
+    from tracer.services.trajectdb.span_reader import (
+        ROOT_SQL,
+        SpanReadScope,
+        get_reader,
+        to_ns,
     )
 
     filters = source.get("filters") or {}
-    # These select the rows, so child spans are never grouped. An update can give
-    # a root a parent; the content read below sees that and drops it. The rest is
-    # checked on the newest version only: filtered earlier, a deleted or changed
-    # span would come back as an older version.
-    keys = ["project_id = %(project)s", "parent_span_id = ''"]
-    newest = ["root_deleted = 0", "root_org = toUUID(%(org)s)"]
-    params: dict[str, Any] = {
-        "project": str(project.id),
-        "org": str(project.organization_id),
-        "limit": MATCH_MAX_ITEMS + 1,
-    }
-    if source.get("trace_ids"):
-        keys.append("trace_id IN %(trace_ids)s")
-        params["trace_ids"] = tuple(str(value) for value in source["trace_ids"])
-    else:
-        since = timezone.now() - MATCH_WINDOWS[filters.get("window", "7d")]
-        params["since"] = since.astimezone(UTC).strftime("%Y-%m-%d %H:%M:%S.%f")
-        bound = "toDateTime64(%(since)s, 6, 'UTC')"
-        keys.append(f"toDate(start_time) >= toDate({bound})")
-        keys.append(f"toStartOfHour(start_time) >= toStartOfHour({bound})")
-        newest.append(f"root_start >= {bound}")
-    if source.get("project_version"):
-        newest.append("root_project_version = toUUID(%(version)s)")
-        params["version"] = str(source["project_version"])
-    sql = (
-        "SELECT id, trace_id, toString(root_session), root_start FROM ("
-        " SELECT id, trace_id,"
-        # A tuple keeps a newest NULL: argMax skips NULL values themselves.
-        " argMax(tuple(trace_session_id), _version).1 AS root_session,"
-        " argMax(tuple(project_version_id), _version).1 AS root_project_version,"
-        " argMax(tuple(org_id), _version).1 AS root_org,"
-        " argMax(start_time, _version) AS root_start,"
-        " argMax(is_deleted, _version) AS root_deleted"
-        f" FROM spans WHERE {' AND '.join(keys)} GROUP BY trace_id, id"
-        f") WHERE {' AND '.join(newest)}"
-        " ORDER BY root_start, id LIMIT %(limit)s"
+    scope = SpanReadScope.of(
+        project_id=project.id, org_id=project.organization_id
     )
+    where = [ROOT_SQL]
+    params: dict[str, Any] = {}
+    if source.get("project_version"):
+        where.append("attributes['project_version_id'] = {version:String}")
+        params["version"] = str(source["project_version"])
     deadline = ReadDeadline.start(
         getattr(settings, "INTERACTIVE_READ_DEFAULT_WALL_MS", 30_000)
     )
-    spans: dict[tuple[str, str], Any] = {}
     try:
-        with reader_with_server_cap(deadline.remaining_ms()) as reader:
-            roots = reader._client.query(
-                sql,
-                parameters=params,
-                settings={"max_bytes_before_external_group_by": 512 * 1024 * 1024},
-            ).result_rows
-        if len(roots) > MATCH_MAX_ITEMS:
-            raise ValidationError(
-                f"More than {MATCH_MAX_ITEMS} traces match. Narrow the window or "
-                "the filters."
-            )
-        for start in range(0, len(roots), MATCH_READ_BATCH):
-            batch = roots[start : start + MATCH_READ_BATCH]
-            with reader_with_server_cap(deadline.remaining_ms()) as reader:
-                found = reader.list_by_ids(
-                    [str(root[0]) for root in batch],
-                    project_id=params["project"],
-                    org_id=params["org"],
-                    trace_ids=[str(root[1]) for root in batch],
-                    # Roots are in start order, so a batch spans few partitions.
-                    start_window=(_utc(batch[0][3]), _utc(batch[-1][3])),
-                    include_heavy=False,
-                    dedup_via_limit_by=True,
-                    columns=["id", "trace_id", "parent_span_id", "metadata", *sides],
+        with get_reader(deadline) as reader:
+            if source.get("trace_ids"):
+                roots = reader.index(
+                    scope,
+                    "trace_id",
+                    list(dict.fromkeys(str(value) for value in source["trace_ids"])),
+                    fields=["trace_session_id"],
+                    where=where,
+                    params=params,
                 )
-            require_full_content(found, consumer="dataset_trace_match", sides=sides)
-            for span in found:
-                spans[(str(span["trace_id"]), str(span["id"]))] = span
+            else:
+                window = MATCH_WINDOWS[filters.get("window", "7d")]
+                params["since"] = to_ns(timezone.now() - window)
+                roots = reader.rows(
+                    ("project_id", "trace_id", "id", "start_time", "trace_session_id"),
+                    [*scope.where(params), "start_ns >= {since:Int64}", *where],
+                    params,
+                    tail=f"LIMIT {MATCH_MAX_ITEMS + 1}",
+                )
+            if len(roots) > MATCH_MAX_ITEMS:
+                raise ValidationError(
+                    f"More than {MATCH_MAX_ITEMS} traces match. Narrow the window or "
+                    "the filters."
+                )
+            found = reader.load(scope, roots, ("metadata", *sides), where=[ROOT_SQL])
     except Exception as exc:
         if not is_read_budget_error(exc):
             raise
@@ -872,10 +831,11 @@ def trace_match_items(request, project, source, *, sides=("input", "output")):
             "The traces took too long to read. Narrow the window or select fewer "
             "traces and try again."
         ) from exc
+    spans = {(span["trace_id"], span["id"]): span for span in found}
     items = []
-    for span_id, trace_id, session_id, started in roots:
-        span = spans.get((str(trace_id), str(span_id)))
-        if span is None or span["parent_span_id"]:
+    for root in sorted(roots, key=lambda row: (row["start_time"], row["id"])):
+        span = spans.get((root["trace_id"], root["id"]))
+        if span is None:
             continue  # Deleted since its id was read, or no longer a root.
         try:
             metadata = json.loads(span["metadata"]) if span["metadata"] else {}
@@ -883,15 +843,13 @@ def trace_match_items(request, project, source, *, sides=("input", "output")):
             metadata = {}
         items.append(
             {
-                "trace_id": str(trace_id),
-                "span_id": str(span_id),
+                "trace_id": root["trace_id"],
+                "span_id": root["id"],
                 "input": span.get("input"),
                 "output": span.get("output"),
                 "metadata": metadata if isinstance(metadata, dict) else {},
-                "session_id": session_id
-                if session_id not in (None, "", "NULL")
-                else None,
-                "start_time": started.isoformat(),
+                "session_id": root["trace_session_id"] or None,
+                "start_time": root["start_time"].isoformat(),
             }
         )
     conditions = filters.get("conditions") or []

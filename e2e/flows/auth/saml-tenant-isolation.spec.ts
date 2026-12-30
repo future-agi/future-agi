@@ -78,9 +78,9 @@ async function setupSamlActor(
   await uploadIdp(request, actor, idp.metadata);
   const probe = new StateProbe({
     api: actor.api,
-    chUrl: E2E.chUrl,
-    chDatabase: E2E.chDatabase,
-    chPassword: E2E.chPassword,
+    tdbUrl: E2E.tdbUrl,
+    tdbDatabase: E2E.tdbDatabase,
+    tdbApiKey: E2E.tdbApiKey,
     pgUrl: E2E.pgUrl,
   });
   return { actor, idp, probe };

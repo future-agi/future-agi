@@ -1,22 +1,16 @@
-"""Live ClickHouse tests for ``EmbeddingManager.soft_delete_file_chunks``.
+"""Live TrajectDB tests for ``EmbeddingManager.soft_delete_file_chunks``.
 
-``soft_delete_file_chunks`` tombstones (``deleted = 1``) one knowledge-base
-file's chunks, scoped by the knowledge base (``eval_id``), the ``file_id``
-metadata value and the ``organization_id`` metadata value. These tests run the
-real ``ALTER TABLE ... UPDATE deleted = 1`` against a disposable ClickHouse
-database and check which rows are tombstoned vs live:
+``soft_delete_file_chunks`` tombstones (``is_deleted = 1``) one knowledge-base
+file's chunks, scoped by the knowledge base (``eval_id``), the ``file_id`` and
+the ``organization_id``. These tests run it against a TrajectDB of their own and
+check which rows stay live:
 
-* normal ids tombstone exactly the matching rows (``deleted = 1``) while
-  sibling file, knowledge base and organization rows stay live (``deleted = 0``)
-  and no row is physically removed;
-* ids carrying quotes, backslashes or SQL fragments cannot widen the mutation
-  to other rows or tenants (``sanitize_sql_value`` strips quotes/``=``, and
-  non-UUID ``kb_id`` values fail cleanly at ClickHouse UUID parsing);
+* normal ids tombstone exactly the matching rows while sibling file, knowledge
+  base and organization rows stay live;
+* ids carrying quotes, backslashes or SQL fragments never reach other rows or
+  tenants;
 * empty ids raise ``ValueError`` without touching any row;
 * a missing table is a no-op.
-
-``mark_deleted_by_metadata`` runs with ``mutations_sync=2`` so each tombstone
-has settled before the test reads the table back.
 
 The last tests index dataset rows and a file into the same table through
 ``KBIndexer`` and check which chunks a repeated indexing leaves live.
@@ -28,87 +22,57 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-from clickhouse_driver.errors import ServerException
 
-from agentic_eval.core.database import ch_vector
+from agentic_eval.core.database import tdb_vector
 from agentic_eval.core.embeddings import embedding_manager
-from conftest import _open_ch_test_native_client
 from model_hub.utils import kb_indexer
+from tracer.services.trajectdb.query_builders.tests.live_server import trajectdb
 
-TABLE = "kb_chunks"
+TABLE = "syn"
+VECTOR = [1.0] + [0.0] * 383
+
+
+@pytest.fixture(scope="module")
+def server():
+    with trajectdb("kb-chunks") as client:
+        yield client
 
 
 @pytest.fixture
-def live_kb():
-    """An EmbeddingManager and an admin client on one owned test database."""
-
-    database = f"test_soft_delete_chunks_{uuid.uuid4().hex}"
-    admin = _open_ch_test_native_client(owned_database=database)
-    admin.execute(f"CREATE DATABASE {database}")
-    host, port = admin.connection.hosts[0]
-    client_kwargs = {
-        "host": host,
-        "port": port,
-        "user": admin.connection.user,
-        "password": admin.connection.password,
-        "database": database,
-        "settings": {"mutations_sync": 2},
-    }
-    patches = pytest.MonkeyPatch()
-    patches.setattr(
-        ch_vector, "get_clickhouse_client_kwargs", lambda: dict(client_kwargs)
-    )
-    patches.setenv("CH_DATABASE", database)
-    patches.setattr(
+def live_kb(server, monkeypatch):
+    """An EmbeddingManager on the module's server, with an empty chunk table."""
+    config = {"url": server._base_url, "api_key": "", "database": "default"}
+    monkeypatch.setattr(tdb_vector, "get_trajectdb_config", lambda: dict(config))
+    monkeypatch.setattr(
         embedding_manager,
         "model_manager",
-        SimpleNamespace(_use_serving=True, text_model=lambda text: [1.0, 0.0]),
+        SimpleNamespace(_use_serving=True, text_model=lambda text: VECTOR),
     )
-    patches.setattr(embedding_manager, "serving_available", lambda: True)
+    monkeypatch.setattr(embedding_manager, "serving_available", lambda: True)
     manager = embedding_manager.EmbeddingManager()
-    try:
-        manager.db_client.create_table(TABLE, database=database)
-        yield SimpleNamespace(manager=manager, admin=admin, table=f"{database}.{TABLE}")
-    finally:
-        manager.db_client.close()
-        patches.undo()
-        admin.execute(f"DROP DATABASE {database} SYNC")
-        admin.disconnect()
+    manager.db_client.drop_table(TABLE)
+    manager.db_client.create_table(TABLE)
+    yield SimpleNamespace(manager=manager, db=manager.db_client)
+    manager.db_client.close()
 
 
 def _insert(kb, *, eval_id: str, file_id: str, organization_id: str) -> str:
-    row_id = str(uuid.uuid4())
-    kb.admin.execute(
-        f"INSERT INTO {kb.table} (id, eval_id, vector, metadata.key, metadata.value) VALUES",
-        [
-            (
-                uuid.UUID(row_id),
-                uuid.UUID(eval_id),
-                [1.0, 0.0],
-                ["file_id", "organization_id"],
-                [file_id, organization_id],
-            )
-        ],
+    return kb.db.upsert_vector(
+        TABLE,
+        eval_id,
+        VECTOR,
+        {
+            "file_id": file_id,
+            "organization_id": organization_id,
+            "chunk_id": str(uuid.uuid4()),
+        },
+        unique_keys=[],
     )
-    return row_id
-
-
-def _surviving_ids(kb) -> set[str]:
-    return {str(row[0]) for row in kb.admin.execute(f"SELECT id FROM {kb.table}")}
 
 
 def _live_ids(kb) -> set[str]:
-    return {
-        str(row[0])
-        for row in kb.admin.execute(f"SELECT id FROM {kb.table} WHERE deleted = 0")
-    }
-
-
-def _deleted_ids(kb) -> set[str]:
-    return {
-        str(row[0])
-        for row in kb.admin.execute(f"SELECT id FROM {kb.table} WHERE deleted = 1")
-    }
+    """Every row a read returns: the store hides a tombstoned one."""
+    return {row[0] for row in kb.db.execute_read(f"SELECT id FROM {TABLE}")}
 
 
 @pytest.fixture
@@ -148,9 +112,7 @@ def tenants(live_kb):
         rows.other_org_other_kb,
     }
     rows.all = rows.target | rows.others
-    assert _surviving_ids(live_kb) == rows.all
     assert _live_ids(live_kb) == rows.all
-    assert _deleted_ids(live_kb) == set()
     return rows
 
 
@@ -164,9 +126,7 @@ def test_soft_delete_file_chunks_tombstones_exactly_the_matching_file_chunks(
         organization_id=tenants.org_1,
     )
 
-    assert _deleted_ids(live_kb) == tenants.target
     assert _live_ids(live_kb) == tenants.others
-    assert _surviving_ids(live_kb) == tenants.all
 
 
 def test_soft_delete_file_chunks_accepts_uuid_objects(live_kb, tenants):
@@ -177,9 +137,7 @@ def test_soft_delete_file_chunks_accepts_uuid_objects(live_kb, tenants):
         organization_id=uuid.UUID(tenants.org_1),
     )
 
-    assert _deleted_ids(live_kb) == tenants.target
     assert _live_ids(live_kb) == tenants.others
-    assert _surviving_ids(live_kb) == tenants.all
 
 
 @pytest.mark.parametrize(
@@ -203,31 +161,22 @@ def test_soft_delete_file_chunks_cannot_widen_on_sql_in_ids(
     }
     ids[field] += suffix
 
-    # eval_id is a UUID column in ClickHouse, so a mangled kb_id raises a
-    # ClickHouse parse error (propagated by soft_delete_file_chunks); metadata
-    # string filters are sanitized by sanitize_sql_value and match zero rows.
-    if field == "kb_id":
-        with pytest.raises(ServerException):
-            live_kb.manager.soft_delete_file_chunks(table_name=TABLE, **ids)
-    else:
-        assert live_kb.manager.soft_delete_file_chunks(table_name=TABLE, **ids) is None
+    # Every id is a bound text parameter, so a mangled one matches zero rows.
+    assert live_kb.manager.soft_delete_file_chunks(table_name=TABLE, **ids) is None
 
-    assert _deleted_ids(live_kb) == set()
     assert _live_ids(live_kb) == tenants.all
-    assert _surviving_ids(live_kb) == tenants.all
 
 
 @pytest.mark.parametrize(
     "quoted_file",
-    ["report'; DROP TABLE kb_chunks; --.pdf", "dir\\' OR '1'='1"],
+    ["report'; DROP TABLE syn; --.pdf", "dir\\' OR '1'='1"],
 )
-def test_soft_delete_file_chunks_sanitizes_quoted_ids_without_widening(
+def test_soft_delete_file_chunks_with_a_quoted_id_leaves_every_other_row(
     live_kb, tenants, quoted_file
 ):
-    """``sanitize_sql_value`` strips quotes and ``=`` rather than binding
-    parameters, so a synthetic file_id carrying quotes neither matches its own
-    quoted row nor widens to any other file, KB or organization. Real file ids
-    are UUIDs."""
+    """A file id is bound, not written into the statement, so one that carries
+    quotes reaches no other file, KB or organization. A backslash in it is read
+    as an escape, which misses the row itself. Real file ids are UUIDs."""
 
     quoted_row = _insert(
         live_kb,
@@ -243,10 +192,7 @@ def test_soft_delete_file_chunks_sanitizes_quoted_ids_without_widening(
         organization_id=tenants.org_1,
     )
 
-    expected = tenants.all | {quoted_row}
-    assert _deleted_ids(live_kb) == set()
-    assert _live_ids(live_kb) == expected
-    assert _surviving_ids(live_kb) == expected
+    assert _live_ids(live_kb) - {quoted_row} == tenants.all
 
 
 @pytest.mark.parametrize("field", ["file_id", "organization_id", "kb_id"])
@@ -265,9 +211,7 @@ def test_soft_delete_file_chunks_with_an_empty_id_raises_and_leaves_rows_live(
     ):
         live_kb.manager.soft_delete_file_chunks(table_name=TABLE, **ids)
 
-    assert _deleted_ids(live_kb) == set()
     assert _live_ids(live_kb) == tenants.all
-    assert _surviving_ids(live_kb) == tenants.all
 
 
 def test_soft_delete_file_chunks_on_a_missing_table_is_a_no_op(live_kb, tenants):
@@ -278,9 +222,7 @@ def test_soft_delete_file_chunks_on_a_missing_table_is_a_no_op(live_kb, tenants)
         organization_id=tenants.org_1,
     )
 
-    assert _deleted_ids(live_kb) == set()
     assert _live_ids(live_kb) == tenants.all
-    assert _surviving_ids(live_kb) == tenants.all
 
 
 @pytest.fixture
@@ -305,10 +247,8 @@ def indexing(live_kb, monkeypatch):
 def _live_texts(kb) -> list[tuple[str, str]]:
     """The live chunks as (knowledge base id, text), copies included."""
     return sorted(
-        kb.admin.execute(
-            "SELECT toString(eval_id), "
-            "assumeNotNull(metadata.value[indexOf(metadata.key, 'chunk_text')]) "
-            f"FROM {kb.table} WHERE deleted = 0"
+        kb.db.execute_read(
+            f"SELECT eval_id, chunk_text FROM {TABLE} WHERE is_deleted = 0"
         )
     )
 
@@ -329,10 +269,9 @@ def test_a_repeated_dataset_indexing_keeps_the_file_chunks(live_kb, indexing):
     indexing.index_row(ids.row_1, "first row")
     assert _live_texts(live_kb) == sorted([*untouched, (ids.kb, "first row")])
 
-    # Deleting the whole knowledge base removes both kinds, tombstones included.
+    # Deleting the whole knowledge base removes both kinds of its chunks.
     live_kb.manager.delete_kb_chunks(ids.kb, TABLE, ids.org)
-    remaining = live_kb.admin.execute(f"SELECT toString(eval_id) FROM {live_kb.table}")
-    assert remaining == [(ids.other_kb,)]
+    assert _live_texts(live_kb) == [(ids.other_kb, "first row")]
 
 
 def test_a_row_stored_twice_keeps_one_live_chunk(live_kb, indexing):

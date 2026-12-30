@@ -10,16 +10,11 @@ names the topic instead of echoing its ids.
 
 from __future__ import annotations
 
-import dataclasses
 import hashlib
 import uuid
 from datetime import UTC, datetime, timedelta
-from types import SimpleNamespace
-from typing import Any
 
 import pytest
-from clickhouse_driver import Client
-from clickhouse_driver.errors import ServerException
 from django.test import override_settings
 from rest_framework import status
 
@@ -33,9 +28,6 @@ from tracer.models.topics import TopicStatus
 from tracer.selectors.eval_tasks.row_resolver import resolve_desired_rows
 from tracer.services import instant_eval_rows as rows_service
 from tracer.services import instant_eval_users as users_service
-from tracer.services.clickhouse.external_id_sets import externalize_id_sets
-from tracer.services.clickhouse.v2 import query_service
-from tracer.services.instant_eval_topic_scope import TopicScope
 from tracer.services.topics import store
 from tracer.tests._topics import live, switch_on, topic
 from tracer.tests.test_instant_eval_insights_licensing import (
@@ -552,89 +544,6 @@ def test_the_summary_names_the_topic_and_reading_more_reads_every_one(
     assert again.json()["result"]["population"] == 13
 
 
-class _NativeClickHouse:
-    """ClickHouse as the native driver reaches it. Each statement is rendered
-    with its parameters inline, as clickhouse_driver sends it, and refused
-    past ``max_query_size`` (the server's default unless the read raises it),
-    as ClickHouse refuses it. A hash read answers with the stand-in for
-    cityHash64."""
-
-    def __init__(self) -> None:
-        self.client = Client("localhost")
-        self.sizes: list[int] = []
-        self.hashed: list[str] = []
-
-    def __call__(self, **_kwargs: Any) -> _NativeClickHouse:
-        # Stands in for the service class too: each read builds one.
-        return self
-
-    def execute_ch_query(
-        self,
-        query: str,
-        params: dict[str, Any],
-        *,
-        timeout_ms: int | None = None,
-        settings: dict[str, Any] | None = None,
-    ) -> SimpleNamespace:
-        sql = self.client.substitute_params(
-            query, params, self.client.connection.context
-        )
-        size = len(sql.encode("utf-8"))
-        self.sizes.append(size)
-        if size > int((settings or {}).get("max_query_size") or MAX_QUERY_SIZE):
-            raise ServerException("Max query size exceeded", code=62)
-        assert "cityHash64" in query, query[:200]
-        ids = [str(i) for i in params["ids"]]
-        self.hashed.extend(ids)
-        return SimpleNamespace(data=[{"rid": i, "h": _hash(i)} for i in ids])
-
-
-def test_a_topic_past_what_one_statement_holds_is_sampled_and_read_whole(
-    auth_client, observe_project, refunds, yes_no, started, monkeypatch
-):
-    """The design's topic of 12,480 sessions. Its ids, written inline, are
-    past what ClickHouse parses in one statement, so the run hashes them a
-    part at a time: for the first sample, and again for Read all."""
-    refund, _old, _ids = refunds
-    units = [str(uuid.UUID(int=10_000 + i)) for i in range(12_480)]
-    resolve = instant_eval_scale.resolve_topic_scope
-
-    def big_topic(*args: Any, **kwargs: Any) -> TopicScope:
-        # The real checks, then a topic as large as the design's.
-        scope = resolve(*args, **kwargs)
-        limit = int(kwargs["limit"])
-        return dataclasses.replace(scope, unit_ids=units[:limit], count=len(units))
-
-    monkeypatch.setattr(instant_eval_scale, "resolve_topic_scope", big_topic)
-    # The real hash read and the real ClickHouse call, down to the driver.
-    monkeypatch.setattr(rows_service, "row_hashes", REAL_ROW_HASHES)
-    native = _NativeClickHouse()
-    monkeypatch.setattr(query_service, "V2AnalyticsQueryService", native)
-
-    response = _start(auth_client, observe_project, refund, yes_no, sample_size=1000)
-
-    assert response.status_code == status.HTTP_200_OK, response.content
-    assert response.json()["result"]["population"] == len(units)
-    task = EvalTask.objects.get(id=response.json()["result"]["task_id"])
-    assert len(task.filters["instant_ids"]) == len(units)
-    in_hash_order = sorted(units, key=lambda i: (_hash(i), i))
-    picked = list(resolve_desired_rows(task).matched_ids)
-    assert picked == in_hash_order[:1000]
-    # Every id hashed, over more than one statement, each one ClickHouse
-    # parses.
-    assert sorted(native.hashed) == sorted(units)
-    assert len(native.sizes) > 1
-    assert max(native.sizes) < MAX_QUERY_SIZE
-
-    # Read all, as the control's read_more asks it: every one, the rest read
-    # in hash order after the sample.
-    InstantEvalRun.objects.filter(eval_task=task).update(rows_requested=len(units))
-    EvalTask.objects.filter(id=task.id).update(spans_limit=len(units))
-    read = list(resolve_desired_rows(EvalTask.objects.get(id=task.id)).matched_ids)
-    assert read == in_hash_order
-    assert max(native.sizes) < MAX_QUERY_SIZE
-
-
 def test_another_projects_topic_is_not_found(
     auth_client, observe_project, organization, workspace, refunds
 ):
@@ -850,65 +759,6 @@ def test_the_traces_of_a_topic_of_sessions_are_read_through_their_sessions(
     assert filters[-1]["column_id"] == "session_id"
     assert sorted(filters[-1]["filter_config"]["filter_value"]) == sorted(ids)
     assert response.json()["result"]["population"] == 6
-
-
-@pytest.mark.parametrize(
-    "unit, filters",
-    [
-        # The Sessions view's own filter on the topic's sessions.
-        ("sessions", [*WINDOW, STATUS_FILTER]),
-        # The Trace list narrowed to a topic of sessions: its traces, read
-        # through their sessions.
-        ("traces", WINDOW),
-    ],
-)
-def test_a_large_filtered_topic_is_counted_on_the_list_builders_in_one_statement(
-    auth_client, observe_project, refunds, monkeypatch, unit, filters
-):
-    """The design's topic of 12,480 sessions, narrowed by filters: the view's
-    own count query reads it with the topic's 10,000 ids as an id filter.
-    Those ids go beside the statement as external data, so it stays under
-    what ClickHouse parses in one statement, on the Sessions builder and on
-    the Trace builder (by session)."""
-    refund, _old, _ids = refunds
-    units = [str(uuid.UUID(int=10_000 + i)) for i in range(12_480)]
-    resolve = instant_eval_scale.resolve_topic_scope
-
-    def big_topic(*args: Any, **kwargs: Any) -> TopicScope:
-        scope = resolve(*args, **kwargs)
-        limit = int(kwargs["limit"])
-        return dataclasses.replace(scope, unit_ids=units[:limit], count=len(units))
-
-    monkeypatch.setattr(instant_eval_scale, "resolve_topic_scope", big_topic)
-    monkeypatch.setattr(users_service, "count_view", REAL_COUNT_VIEW)
-    monkeypatch.setattr(rows_service, "count_population", REAL_COUNT_POPULATION)
-    client = Client("localhost")
-    # The window's times are written in the server's zone; this client never
-    # connects, so it is given one.
-    client.connection.context.server_info = SimpleNamespace(get_timezone=lambda: "UTC")
-    sent: list[tuple[int, list]] = []
-
-    def native_count(sql: str, params: dict) -> list[dict]:
-        # As the ClickHouse client sends it: large id lists moved out first.
-        query, bound, external = externalize_id_sets(sql, params)
-        rendered = client.substitute_params(query, bound, client.connection.context)
-        sent.append((len(rendered.encode("utf-8")), external))
-        return [{"total": 7}]
-
-    monkeypatch.setattr(rows_service, "_ch", native_count)
-
-    response = _estimate(
-        auth_client, observe_project, refund, unit=unit, filters=filters
-    )
-
-    assert response.status_code == status.HTTP_200_OK, response.content
-    result = response.json()["result"]
-    assert result["population"] == 7
-    # 10,000 of the topic's 12,480 were read: a lower bound.
-    assert result["population_is_lower_bound"] is True
-    assert sent
-    assert all(size < MAX_QUERY_SIZE for size, _ in sent)
-    assert any(external for _, external in sent)
 
 
 def test_a_topic_past_the_ids_a_view_reads_keeps_its_newest_units(

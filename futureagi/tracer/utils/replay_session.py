@@ -25,16 +25,18 @@ from simulate.utils.test_execution_utils import generate_simulator_agent_prompt
 from tracer.models.project import Project
 from tracer.models.replay_session import ReplaySession
 from tracer.models.trace import Trace
-from tracer.services.clickhouse.span_attribute_lookups import (
-    trace_ids_with_simulator_call_execution_id,
+from tracer.services.trajectdb.query_builders.session_user_view_helpers import (
+    read_rows,
+    traces_with_attribute,
 )
+from tracer.services.trajectdb.query_service import TrajectDbQueryService
 from tracer.utils.attribute_accessor import span_raw_log, vapi_customer
 from tracer.utils.otel import ConversationAttributes
 from tracer.utils.skill_files_read import stored_file_attributes
 from tracer.utils.sql_queries import SQL_query_handler
 
 if TYPE_CHECKING:
-    from tracer.services.clickhouse.v2.span_reader import CHSpan
+    from tracer.services.trajectdb.span_reader import TrajectDbSpan
 
 logger = structlog.get_logger(__name__)
 
@@ -51,12 +53,14 @@ _REPLAY_SELECT_ALL_WALL_MS: int = getattr(
 )
 # Traces (or picks) sampled to tell a voice selection from a text one.
 _VOICE_SAMPLE = 10
-# Trace ids bound into one ClickHouse statement.
-_CLICKHOUSE_TRACE_BATCH = 1000
+# Trace ids bound into one statement.
+_STORED_TRACE_BATCH = 1000
+# On a span of a call our simulator made.
+_SIMULATOR_CALL_KEY = "fi.simulator.call_execution_id"
 
 
-class _ClickHouseTrace(NamedTuple):
-    """A picked trace found in ClickHouse, without its content."""
+class _StoredTrace(NamedTuple):
+    """A picked trace found in TrajectDB, without its content."""
 
     trace_id: str
     # The picked session it belongs to; "" in a replay of traces.
@@ -65,7 +69,7 @@ class _ClickHouseTrace(NamedTuple):
 
 
 def _as_aware_utc(value: datetime) -> datetime:
-    """ClickHouse returns naive UTC times and Postgres aware ones."""
+    """A time without a zone is UTC."""
     return value if value.tzinfo is not None else value.replace(tzinfo=UTC)
 
 
@@ -83,7 +87,7 @@ def _session_alias_map(
     stored = [str(i) for i in ids or [] if i]
     if replay_type != "session" or select_all or not stored:
         return {}
-    from tracer.services.clickhouse.v2 import get_reader
+    from tracer.services.trajectdb.span_reader import get_reader
 
     with get_reader() as reader:
         askers, aliases = reader.resolve_ids("trace_session_id_remap", stored)
@@ -294,7 +298,7 @@ def get_agent_suggestions(
     is_voice = _is_voice_trace_query(trace_query)
     if not is_voice:
         picks = ids[:_VOICE_SAMPLE]
-        sampled = _clickhouse_traces(project_id, replay_type, picks, select_all)
+        sampled = _stored_traces(project_id, replay_type, picks, select_all)
         is_voice = _has_conversation_span(project_id, sampled)
 
     if is_voice:
@@ -348,10 +352,7 @@ def resolve_replay_session_ids(
         BulkSelectionReadIncomplete,
         resolve_filtered_session_ids,
     )
-    from tracer.services.clickhouse.read_budget import (
-        ReadDeadline,
-        ReadDeadlineExceeded,
-    )
+    from tracer.services.read_deadlines import ReadDeadline, ReadDeadlineExceeded
 
     try:
         found = resolve_filtered_session_ids(
@@ -565,14 +566,14 @@ def _newest(
 
 def _newest_across_stores(
     trace_query: QuerySet,
-    ch_traces: list[_ClickHouseTrace],
+    stored_traces: list[_StoredTrace],
     unit: str,
     limit: int,
     aliases: dict[str, str],
-) -> tuple[QuerySet, list[_ClickHouseTrace]]:
-    """``_newest`` over the Postgres traces and the ones only ClickHouse holds,
+) -> tuple[QuerySet, list[_StoredTrace]]:
+    """``_newest`` over the Postgres traces and the ones only TrajectDB holds,
     ranked together: ``limit`` counts the sessions or traces of both."""
-    if not ch_traces:
+    if not stored_traces:
         return _newest(trace_query, unit, limit, aliases), []
 
     if unit == "session":
@@ -583,23 +584,23 @@ def _newest_across_stores(
             .values_list("session_id", "last")
         )
         rows = [(str(raw), last) for raw, last in per_session]
-        ch_units = [trace.session_id for trace in ch_traces]
+        stored_units = [trace.session_id for trace in stored_traces]
     else:
         per_trace = trace_query.order_by("-created_at").values_list("id", "created_at")
         rows = [(str(raw), last) for raw, last in per_trace[:limit]]
-        ch_units = [trace.trace_id for trace in ch_traces]
+        stored_units = [trace.trace_id for trace in stored_traces]
 
     newest: dict[str, datetime] = {}
     for raw, last in rows:
         key = aliases.get(raw, raw)
         newest[key] = max(last, newest.get(key, last))
-    for key, trace in zip(ch_units, ch_traces, strict=True):
+    for key, trace in zip(stored_units, stored_traces, strict=True):
         newest[key] = max(trace.started, newest.get(key, trace.started))
     kept = set(sorted(newest, key=newest.__getitem__, reverse=True)[:limit])
 
     kept_raw = [raw for raw, _ in rows if aliases.get(raw, raw) in kept]
     kept_ch = [
-        trace for key, trace in zip(ch_units, ch_traces, strict=True) if key in kept
+        trace for key, trace in zip(stored_units, stored_traces, strict=True) if key in kept
     ]
     if unit == "session":
         return trace_query.filter(session_id__in=kept_raw), kept_ch
@@ -617,7 +618,7 @@ def get_transcripts(
     """
     Get transcripts from sessions or traces as a dictionary keyed by session/trace ID.
 
-    Picked ids are read from Postgres and from ClickHouse, which also holds the
+    Picked ids are read from Postgres and from TrajectDB, which also holds the
     traces that collector ingestion never writes to Postgres. A failed read
     raises.
 
@@ -652,43 +653,43 @@ def get_transcripts(
     )
 
     # Ids and start times only: content is read for the kept traces alone.
-    ch_traces = _clickhouse_traces(
+    stored_traces = _stored_traces(
         project_id, replay_type, ids, select_all, aliases=aliases, stored=trace_query
     )
 
     # Check if these are voice traces (have conversation-type spans)
     is_voice = _is_voice_trace_query(trace_query)
     if not is_voice:
-        is_voice = _has_conversation_span(project_id, ch_traces)
+        is_voice = _has_conversation_span(project_id, stored_traces)
     if limit is not None:
         unit = "trace" if is_voice else replay_type
         cap = min(limit, MAX_REPLAY_TRANSCRIPTS)
-        trace_query, ch_traces = _newest_across_stores(
-            trace_query, ch_traces, unit, cap, aliases
+        trace_query, stored_traces = _newest_across_stores(
+            trace_query, stored_traces, unit, cap, aliases
         )
 
     entries: dict[str, dict] = {}
     if is_voice:
         # Load conversation spans once and extract both recordings and transcripts
         voice_spans = _load_voice_conversation_spans(trace_query)
-        voice_spans += _load_clickhouse_conversation_spans(project_id, ch_traces)
+        voice_spans += _load_stored_conversation_spans(project_id, stored_traces)
         for trace_id, url in _extract_recording_urls_from_spans(voice_spans).items():
             entries[trace_id] = {"replay_type": replay_type, "audio_url": url}
         # Fallback to the text transcript of each call without a recording
         unrecorded = [s for s in voice_spans if str(s["trace_id"]) not in entries]
         transcripts_map = _extract_transcripts_from_spans(unrecorded)
     elif replay_type == "session":
-        ch_rows = _clickhouse_trace_rows(project_id, ch_traces)
-        if ch_rows:
-            rows = [*_session_trace_rows(trace_query), *ch_rows]
+        stored_rows = _stored_trace_rows(project_id, stored_traces)
+        if stored_rows:
+            rows = [*_session_trace_rows(trace_query), *stored_rows]
             transcripts_map = _transcripts_by_session(rows, aliases)
         else:
             transcripts_map = _get_transcripts_from_session_query(trace_query, aliases)
     elif replay_type == "trace":
-        ch_rows = _clickhouse_trace_rows(project_id, ch_traces)
+        stored_rows = _stored_trace_rows(project_id, stored_traces)
         transcripts_map = {
             **_get_transcripts_from_trace_query(trace_query),
-            **_transcripts_by_trace(ch_rows),
+            **_transcripts_by_trace(stored_rows),
         }
     else:
         raise ValueError(f"Invalid replay type: {replay_type}")
@@ -715,15 +716,15 @@ def get_transcripts(
     return entries
 
 
-def _clickhouse_traces(
+def _stored_traces(
     project_id: str,
     replay_type: str,
     ids: list[str] | None,
     select_all: bool,
     aliases: dict[str, str] | None = None,
     stored: QuerySet | None = None,
-) -> list[_ClickHouseTrace]:
-    """The picked traces of ``project_id`` with a root span in ClickHouse,
+) -> list[_StoredTrace]:
+    """The picked traces of ``project_id`` with a root span in TrajectDB,
     newest first; without the ones ``stored`` already holds, when given.
 
     Reads ids and start times only. A select-all reads nothing here: its
@@ -732,7 +733,7 @@ def _clickhouse_traces(
     picked = [str(i) for i in ids or [] if i]
     if select_all or not picked:
         return []
-    from tracer.services.clickhouse.v2 import get_reader
+    from tracer.services.trajectdb.span_reader import get_reader
 
     aliases = aliases or {}
     with get_reader() as reader:
@@ -754,48 +755,48 @@ def _clickhouse_traces(
         )
 
     found = [
-        _ClickHouseTrace(trace_id, session_id, _as_aware_utc(starts[trace_id]))
+        _StoredTrace(trace_id, session_id, _as_aware_utc(starts[trace_id]))
         for trace_id, session_id in session_of.items()
         if starts.get(trace_id) is not None
     ]
     return sorted(found, key=lambda trace: trace.started, reverse=True)
 
 
-def _trace_id_batches(ch_traces: list[_ClickHouseTrace]) -> Iterator[list[str]]:
-    trace_ids = [trace.trace_id for trace in ch_traces]
-    for start in range(0, len(trace_ids), _CLICKHOUSE_TRACE_BATCH):
-        yield trace_ids[start : start + _CLICKHOUSE_TRACE_BATCH]
+def _trace_id_batches(stored_traces: list[_StoredTrace]) -> Iterator[list[str]]:
+    trace_ids = [trace.trace_id for trace in stored_traces]
+    for start in range(0, len(trace_ids), _STORED_TRACE_BATCH):
+        yield trace_ids[start : start + _STORED_TRACE_BATCH]
 
 
-def _has_conversation_span(project_id: str, ch_traces: list[_ClickHouseTrace]) -> bool:
-    """Whether one of the newest ``ch_traces`` holds a voice conversation span.
+def _has_conversation_span(project_id: str, stored_traces: list[_StoredTrace]) -> bool:
+    """Whether one of the newest ``stored_traces`` holds a voice conversation span.
 
     Samples like ``_is_voice_trace_query``, and reads no span content.
     """
-    sampled = [trace.trace_id for trace in ch_traces[:_VOICE_SAMPLE]]
+    sampled = [trace.trace_id for trace in stored_traces[:_VOICE_SAMPLE]]
     if not sampled:
         return False
-    from tracer.services.clickhouse.v2 import get_reader
+    from tracer.services.trajectdb.span_reader import get_reader
 
     with get_reader() as reader:
         spans = reader.scalar_metrics_by_trace_ids(sampled, project_id=project_id)
     return any(span.observation_type == "conversation" for span in spans)
 
 
-def _load_clickhouse_conversation_spans(
-    project_id: str, ch_traces: list[_ClickHouseTrace]
+def _load_stored_conversation_spans(
+    project_id: str, stored_traces: list[_StoredTrace]
 ) -> list[dict]:
-    """``_load_voice_conversation_spans`` for traces only ClickHouse holds."""
-    if not ch_traces:
+    """``_load_voice_conversation_spans`` for traces only TrajectDB holds."""
+    if not stored_traces:
         return []
-    from tracer.services.clickhouse.v2 import get_reader
+    from tracer.services.trajectdb.span_reader import get_reader
 
     found: list[dict] = []
     with get_reader() as reader:
-        for batch in _trace_id_batches(ch_traces):
+        for batch in _trace_id_batches(stored_traces):
             spans = reader.list_by_trace_ids(batch, project_id=project_id)
             found.extend(
-                _chspan_to_legacy_dict(span)
+                _span_to_legacy_dict(span)
                 for span in spans
                 if span.observation_type == "conversation"
             )
@@ -810,21 +811,21 @@ def _json_or_text(value: str) -> Any:
         return value
 
 
-def _clickhouse_trace_rows(
-    project_id: str, ch_traces: list[_ClickHouseTrace]
+def _stored_trace_rows(
+    project_id: str, stored_traces: list[_StoredTrace]
 ) -> list[dict]:
-    """Rows like the Postgres trace rows, for traces only ClickHouse holds.
+    """Rows like the Postgres trace rows, for traces only TrajectDB holds.
 
     A trace's input and output are those of its earliest root span; the lean
     read keeps both.
     """
-    if not ch_traces:
+    if not stored_traces:
         return []
-    from tracer.services.clickhouse.v2 import get_reader
+    from tracer.services.trajectdb.span_reader import get_reader
 
-    roots: dict[str, CHSpan] = {}
+    roots: dict[str, TrajectDbSpan] = {}
     with get_reader() as reader:
-        for batch in _trace_id_batches(ch_traces):
+        for batch in _trace_id_batches(stored_traces):
             for span in reader.roots_by_trace_ids(batch, project_id=project_id):
                 roots.setdefault(str(span.trace_id), span)
 
@@ -837,7 +838,7 @@ def _clickhouse_trace_rows(
             "created_at": trace.started,
             "project_id": project_id,
         }
-        for trace in ch_traces
+        for trace in stored_traces
         if trace.trace_id in roots
     ]
 
@@ -854,8 +855,13 @@ def _simulator_trace_ids(traces: list[dict]) -> set[str]:
         if t.get("project_id") is not None:
             by_project.setdefault(str(t["project_id"]), []).append(str(t["id"]))
     found: set[str] = set()
+    service = TrajectDbQueryService()
     for project_id, trace_ids in sorted(by_project.items()):
-        found |= trace_ids_with_simulator_call_execution_id(project_id, trace_ids)
+        ids = list(dict.fromkeys(trace_ids))
+        for start in range(0, len(ids), _STORED_TRACE_BATCH):
+            batch = ids[start : start + _STORED_TRACE_BATCH]
+            statement = traces_with_attribute(project_id, batch, _SIMULATOR_CALL_KEY)
+            found |= {str(row["trace_id"]) for row in read_rows(service, statement)}
     return found
 
 
@@ -867,10 +873,6 @@ def _get_transcripts_from_trace_query(trace_query: QuerySet) -> dict[str, list[d
     Returns:
         Dictionary with trace IDs as keys and transcript lists as values.
     """
-    # The has-key check used to run as a Django Exists() subquery against
-    # ``span_attributes`` (PG JSONB). The 77 GB GIN that backed it was
-    # dropped (see migration 0074); the lookup now goes to ClickHouse which
-    # has the same data in its typed attribute maps.
     traces = list(trace_query.values("id", "input", "output", "project_id"))
     return _transcripts_by_trace(traces)
 
@@ -899,24 +901,22 @@ def _transcripts_by_trace(traces: list[dict]) -> dict[str, list[dict]]:
     }
 
 
-def _chspan_to_legacy_dict(span) -> dict:
+def _span_to_legacy_dict(span) -> dict:
     """Reconstruct the legacy ``{trace_id, span_attributes, eval_attributes}``
-    dict shape from a ``CHSpan`` so existing ``merge_span_attrs`` callers
+    dict shape from a stored span so existing ``merge_span_attrs`` callers
     keep working.
 
     ``span_attributes`` is the merge of the typed maps (attrs_string /
     attrs_number / attrs_bool) plus the overflow JSON ``attributes_extra``
-    minus the four PG JSONField columns the adapter round-trips into the
-    overflow (model_parameters / input_images / eval_input / eval_attributes
-    — see ``tracer/services/clickhouse/v2/adapter.py:330``). Those four are
-    pulled back out into their original positions.
+    minus the four columns the writer keeps in the overflow
+    (model_parameters / input_images / eval_input / eval_attributes, see
+    ``trajectdb.writers.adapter``). Those four are pulled back out into their
+    original positions.
     """
-    from tracer.services.clickhouse.v2.span_reader import CHSpanReader
+    from tracer.services.trajectdb.span_reader import TrajectDbSpanReader
 
-    extra = CHSpanReader.attributes_extra_as_dict(span)
-    # Defensive: attributes_extra_as_dict can yield a non-dict if the
-    # underlying CH column is a raw String (schema 013) rather than typed
-    # JSON. Treat anything that's not a dict as no overflow data.
+    extra = TrajectDbSpanReader.attributes_extra_as_dict(span)
+    # The column is text: anything in it that is not an object is no overflow.
     if not isinstance(extra, dict):
         extra = {}
 
@@ -958,7 +958,7 @@ def _get_transcripts_from_session_query(
 def _session_trace_rows(trace_query: QuerySet) -> list[dict]:
     # Trace itself stays in PG, so this is a single PG read on the existing
     # queryset. ``created_at`` orders a trace whose root span hasn't landed in
-    # CH yet (or never existed).
+    # TrajectDB yet (or never existed).
     return list(
         trace_query.values(
             "id", "session_id", "input", "output", "created_at", "project_id"
@@ -970,31 +970,16 @@ def _transcripts_by_session(
     traces: list[dict], aliases: dict[str, str]
 ) -> dict[str, list[dict]]:
     """The turns of each session in ``traces``, ordered by root span start time."""
-    # Replaces the prior cross-store Subquery+OuterRef pattern with a
-    # 2-step PG-then-CH join, unlocked by wave-3 reader extension
-    # ``CHSpanReader.per_trace_root_span_start_times`` (commit 93c5c415f).
+    # The caller pulls the trace rows (``_session_trace_rows``), plus a row for
+    # each trace only TrajectDB holds (``_stored_trace_rows``).
     #
-    # Original PG path was:
-    #     trace_query.annotate(
-    #         span_start_time=Coalesce(
-    #             Subquery(ObservationSpan.objects.filter(
-    #                 trace_id=OuterRef("id"), parent_span_id__isnull=True
-    #             ).values("start_time")[:1]),
-    #             F("created_at"),
-    #         )
-    #     ).order_by("span_start_time").values(...)
-    #
-    # Step 1 — the caller pulls the trace rows (``_session_trace_rows``), plus
-    # a row for each trace only CH holds (``_clickhouse_trace_rows``).
-
-    # Step 2 — bulk root-span start_time lookup in one CH query. Returns
-    # {trace_id: start_time or None} — empty dict iff trace_ids is empty
-    # (per-trace None when the trace has no CH root span yet). Pinned to the
-    # traces' own projects: the same trace id can exist in another project,
-    # whose earlier root span would otherwise decide this session's order.
-    # With no project to pin (an empty list reads every project), skip the
-    # CH read and keep the ``created_at`` fallback ordering.
-    from tracer.services.clickhouse.v2 import get_reader
+    # The start times of all root spans come from one query, as
+    # {trace_id: start_time or None}: empty iff trace_ids is empty, None for a
+    # trace without a stored root span. Pinned to the traces' own projects: the
+    # same trace id can exist in another project, whose earlier root span would
+    # otherwise decide this session's order. With no project to pin (an empty
+    # list reads every project), skip the read and order by ``created_at``.
+    from tracer.services.trajectdb.span_reader import get_reader
 
     trace_ids = [str(t["id"]) for t in traces]
     project_ids = sorted(
@@ -1008,18 +993,9 @@ def _transcripts_by_session(
     else:
         root_starts = {}
 
-    # Step 3 — Python-side sort by Coalesce(root_start, created_at).
-    # Matches the prior PG ORDER BY exactly: the Subquery's first row
-    # (LIMIT 1 with no explicit ORDER BY) is implementation-defined in
-    # PG; the CH reader picks min(start_time) for ties, which is the
-    # only deterministic choice. For traces where CH has no root span,
-    # we fall back to ``created_at`` — same Coalesce semantic as before.
-    #
-    # Tz normalization: PG datetimes are tz-aware (USE_TZ=True) but the
-    # CH driver returns DateTime64 as naive UTC. Mixing the two
-    # raises ``TypeError: can't compare offset-naive and offset-aware``
-    # when the trace list is a mix of CH-present and CH-missing rows.
-    # Normalize both sides to tz-aware UTC before sorting.
+    # Order by the earliest root span's start, or ``created_at`` for a trace
+    # without one. Both sides become tz-aware UTC first: comparing a naive with
+    # an aware datetime raises ``TypeError``.
     def _sort_key(t):
         rs = root_starts.get(str(t["id"]))
         ts = rs if rs is not None else t["created_at"]
@@ -1027,10 +1003,8 @@ def _transcripts_by_session(
 
     traces = sorted(traces, key=_sort_key)
 
-    # The has-key check used to run as a Django Exists() subquery against
-    # ``span_attributes`` (PG JSONB). Now sourced from ClickHouse — see
-    # migration 0074 / span_attribute_lookups. Pinned to the same projects
-    # as the root-span read; rows without a project read nothing.
+    # Pinned to the same projects as the root-span read; rows without a project
+    # read nothing.
     simulator_trace_ids = _simulator_trace_ids(traces)
 
     sessions_map: dict[str, list[dict]] = {}
@@ -1059,16 +1033,16 @@ def _is_voice_trace_query(trace_query: QuerySet) -> bool:
     NOTE: Only samples the first 10 traces for performance. In mixed
     voice/text projects this may not be fully representative.
     """
-    from tracer.services.clickhouse.v2 import get_reader
+    from tracer.services.trajectdb.span_reader import get_reader
 
     sampled = list(trace_query.values_list("id", "project_id")[:10])
     if not sampled:
         return False
 
     # Single bulk read across all sampled trace_ids, then short-circuit on
-    # the first conversation-typed span. CH-side observation_type filtering
-    # is not exposed on the reader yet (D-027 review queue), so we filter
-    # in Python — sampled set is bounded at 10 traces. Reads no span content:
+    # the first conversation-typed span. The reader has no observation_type
+    # filter, so we filter in Python — sampled set is bounded at 10 traces.
+    # Reads no span content:
     # the caller loads that later, for the traces it keeps. Pinned to the
     # traces' own projects: the same trace id can exist in another project or
     # organization.
@@ -1082,7 +1056,7 @@ def _is_voice_trace_query(trace_query: QuerySet) -> bool:
 
 def _get_first_voice_span_raw_log(trace_query: QuerySet) -> dict | None:
     """Fetch the raw_log from the first conversation span in the trace query."""
-    from tracer.services.clickhouse.v2 import get_reader
+    from tracer.services.trajectdb.span_reader import get_reader
 
     first = trace_query.values_list("id", "project_id").first()
     if not first:
@@ -1100,7 +1074,7 @@ def _get_first_voice_span_raw_log(trace_query: QuerySet) -> dict | None:
     if conversation_span is None:
         return None
 
-    attrs = merge_span_attrs(_chspan_to_legacy_dict(conversation_span))
+    attrs = merge_span_attrs(_span_to_legacy_dict(conversation_span))
     return span_raw_log(attrs, span_id=str(conversation_span.id)) or None
 
 
@@ -1226,10 +1200,10 @@ def _load_voice_conversation_spans(trace_query: QuerySet) -> list[dict]:
     Returns a list of dicts shaped like ``{trace_id, span_attributes, eval_attributes}``
     so downstream ``merge_span_attrs`` / attribute lookups keep working.
 
-    Backing store is now ClickHouse (CHSpanReader). One bulk query across
-    all trace_ids; observation_type filter applied in Python.
+    One bulk TrajectDB query across all trace_ids; observation_type filter
+    applied in Python.
     """
-    from tracer.services.clickhouse.v2 import get_reader
+    from tracer.services.trajectdb.span_reader import get_reader
 
     traces = list(trace_query.values_list("id", "project_id"))
     if not traces:
@@ -1244,7 +1218,7 @@ def _load_voice_conversation_spans(trace_query: QuerySet) -> list[dict]:
         )
 
     return [
-        _chspan_to_legacy_dict(s) for s in spans if s.observation_type == "conversation"
+        _span_to_legacy_dict(s) for s in spans if s.observation_type == "conversation"
     ]
 
 

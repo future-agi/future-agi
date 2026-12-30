@@ -37,7 +37,7 @@ def _view_and_request(serializer_class):
 
 @pytest.mark.unit
 def test_charts_graph_deadline_starts_before_validation_and_bounds_eval_scope():
-    from tracer.services.clickhouse import graph_action_deadline as deadline_helpers
+    from tracer.services.read_deadlines import graph_action_deadline as deadline_helpers
 
     events = []
     project_id = str(uuid4())
@@ -156,7 +156,7 @@ def test_charts_graph_deadline_starts_before_validation_and_bounds_eval_scope():
 
 @pytest.mark.unit
 def test_charts_invalid_validation_finishes_without_database_work():
-    from tracer.services.clickhouse import graph_action_deadline as deadline_helpers
+    from tracer.services.read_deadlines import graph_action_deadline as deadline_helpers
 
     events = []
     deadline = object()
@@ -220,7 +220,7 @@ def test_charts_invalid_validation_finishes_without_database_work():
 
 @pytest.mark.unit
 def test_charts_deadline_failure_is_sanitized_503():
-    from tracer.services.clickhouse.graph_action_deadline import (
+    from tracer.services.read_deadlines.graph_action_deadline import (
         GraphActionUnavailable,
     )
 

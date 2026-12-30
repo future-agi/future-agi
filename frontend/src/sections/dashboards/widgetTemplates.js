@@ -2,7 +2,7 @@
  * Starter widget templates for the dashboard widget editor.
  *
  * Each template uses canonical trace system metric/breakdown identities from
- * tracer/services/clickhouse/query_builders/dashboard.py and prefills the
+ * tracer/services/trajectdb/query_builders/dashboard.py and prefills the
  * editor form without persisting any template-specific field.
  */
 

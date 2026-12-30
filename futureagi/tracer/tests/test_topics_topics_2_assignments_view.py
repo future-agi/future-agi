@@ -19,12 +19,10 @@ from rest_framework import status
 
 from tracer.models.project import Project
 from tracer.models.topics import TopicConfigStatus
-from tracer.services.clickhouse.v2.deterministic_id import (
-    deterministic_trace_session_id,
-)
+from tracer.services.trajectdb.deterministic_id import deterministic_trace_session_id
 from tracer.services.topics import store
 from tracer.tests import _topics
-from tracer.tests._ch_seed import seed_ch_spans
+from tracer.tests._tdb_seed import seed_spans
 from tracer.tests.test_instant_eval_insights_licensing import (
     _keep_service_state as _keep_service_state,
 )
@@ -178,7 +176,7 @@ def test_a_trace_row_carries_the_id_its_sessions_topic_is_read_by(
         expected[span["trace_id"]] = (str(session), name)
         _read(observe_project, str(session), _topics.topic(observe_project, name))
     alone = _turn(observe_project, None, hour - timedelta(hours=3), {})
-    seed_ch_spans([*spans, alone])
+    seed_spans([*spans, alone])
     # The same name in another project is another session.
     elsewhere = Project.objects.create(
         name="Second",

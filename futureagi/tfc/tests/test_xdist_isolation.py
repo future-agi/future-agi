@@ -2,24 +2,28 @@ from types import SimpleNamespace
 
 import pytest
 
-from conftest import (
-    UnsafeClickHouseTestTarget,
-    _reset_xdist_worker_ch_database,
-    _xdist_base_nodeid,
-)
+from conftest import _xdist_base_nodeid
 from tfc.settings.xdist_isolation import (
-    BASE_CH_DATABASE_VARIABLE,
+    ISOLATED_WORKER_VARIABLE,
     MAX_XDIST_WORKERS,
+    TRAJECTDB_URL_TEMPLATE_VARIABLE,
     isolate_xdist_worker,
-    worker_neutral_param_id,
     worker_scoped_name,
+)
+from tfc.tests import trajectdb_schema
+from tfc.tests.trajectdb_schema import (
+    ALLOW_NONLOCAL_VARIABLE,
+    DEFAULT_URL,
+    SKIP_VARIABLE,
+    STRICT_VARIABLE,
+    UnsafeTrajectDbTestTarget,
+    apply_schema_for_tests,
 )
 
 SERIAL_ENV = {
-    "CH_DATABASE": "test_tfc",
-    "CH25_DATABASE": "test_tfc",
     "REDIS_URL": "redis://localhost:16379/0",
     "REDIS_LOCK_URL": "redis://localhost:16379/2",
+    "TRAJECTDB_URL": "http://localhost:14318",
 }
 
 
@@ -31,26 +35,39 @@ def test_without_a_worker_nothing_changes():
     assert worker_scoped_name("test_x", environ) == "test_x"
 
 
-def test_a_worker_gets_its_own_clickhouse_database_and_redis_db():
+def test_a_worker_gets_its_own_redis_db():
     environ = {**SERIAL_ENV, "PYTEST_XDIST_WORKER": "gw3"}
 
     assert isolate_xdist_worker(environ) == "gw3"
-    assert environ["CH_DATABASE"] == environ["CH25_DATABASE"] == "test_tfc_gw3"
-    assert environ[BASE_CH_DATABASE_VARIABLE] == "test_tfc"
+    assert environ[ISOLATED_WORKER_VARIABLE] == "gw3"
     assert environ["REDIS_URL"] == "redis://localhost:16379/5"
     assert environ["REDIS_LOCK_URL"] == "redis://localhost:16379/5"
-    assert environ["CH_USE_REPLICATED_ENGINES"] == "false"
     assert worker_scoped_name("test_x", environ) == "test_x_gw3"
+
+
+def test_workers_share_the_trajectdb_server_unless_the_run_has_one_for_each():
+    environ = {**SERIAL_ENV, "PYTEST_XDIST_WORKER": "gw3"}
+    isolate_xdist_worker(environ)
+    assert environ["TRAJECTDB_URL"] == SERIAL_ENV["TRAJECTDB_URL"]
+
+    environ = {
+        **SERIAL_ENV,
+        "PYTEST_XDIST_WORKER": "gw3",
+        # As .ci/prepare-trajectdb.sh writes it.
+        TRAJECTDB_URL_TEMPLATE_VARIABLE: "http://127.0.0.1:146{index:02}",
+    }
+    isolate_xdist_worker(environ)
+    assert environ["TRAJECTDB_URL"] == "http://127.0.0.1:14603"
 
 
 def test_isolation_is_applied_once():
     environ = {**SERIAL_ENV, "PYTEST_XDIST_WORKER": "gw0"}
     isolate_xdist_worker(environ)
-    first = dict(environ)
+    # A child process of the worker starts with the worker's environment.
+    environ["REDIS_URL"] = "redis://localhost:16379/9"
 
-    isolate_xdist_worker(environ)
-
-    assert environ == first
+    assert isolate_xdist_worker(environ) == "gw0"
+    assert environ["REDIS_URL"] == "redis://localhost:16379/9"
 
 
 @pytest.mark.parametrize(
@@ -69,17 +86,6 @@ def test_a_worker_past_the_redis_dbs_is_refused():
 
     with pytest.raises(RuntimeError, match="max-worker-restart"):
         isolate_xdist_worker(environ)
-
-
-def test_param_ids_name_the_base_database_on_every_worker(monkeypatch):
-    sql = "SOURCE(CLICKHOUSE(DB 'test_tfc_gw2'))"
-    monkeypatch.delenv(BASE_CH_DATABASE_VARIABLE, raising=False)
-    assert worker_neutral_param_id(sql) is None
-
-    monkeypatch.setenv(BASE_CH_DATABASE_VARIABLE, "test_tfc")
-    monkeypatch.setenv("CH_DATABASE", "test_tfc_gw2")
-    assert worker_neutral_param_id(sql) == "SOURCE(CLICKHOUSE(DB 'test_tfc'))"
-    assert worker_neutral_param_id(3) is None
 
 
 def test_an_unknown_worker_id_is_refused():
@@ -109,13 +115,81 @@ def test_the_loadgroup_suffix_is_removed_from_node_ids(item, base):
     assert _xdist_base_nodeid(item) == base
 
 
-def test_a_worker_never_resets_a_database_on_another_port(monkeypatch):
-    monkeypatch.delenv("FI_SKIP_CH25_SCHEMA_APPLY", raising=False)
-    monkeypatch.setenv("CH_DATABASE", "test_tfc_gw0")
-    monkeypatch.setenv("CH25_DATABASE", "test_tfc_gw0")
-    monkeypatch.setenv("CH25_HOST", "localhost")
-    monkeypatch.setenv("FI_CH_TEST_SIDECAR_HTTP_PORT", "18123")
-    monkeypatch.setenv("CH25_HTTP_PORT", "18233")
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://localhost:14318",
+        "http://127.0.0.1:14603",
+        "http://[::1]:14318",
+        "http://[::ffff:127.0.0.1]:14318",
+    ],
+)
+def test_a_server_on_this_machine_is_a_test_target(url):
+    assert trajectdb_schema.test_target({"TRAJECTDB_URL": url}) == url
 
-    with pytest.raises(UnsafeClickHouseTestTarget, match="port 18233"):
-        _reset_xdist_worker_ch_database(recreate=False)
+
+def test_the_default_target_is_the_test_stacks_server():
+    from django.conf import settings
+
+    assert trajectdb_schema.test_target({}) == DEFAULT_URL
+    assert DEFAULT_URL == "http://localhost:14318"
+    assert "TRAJECTDB_URL" in settings.TRAJECTDB
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://trajectdb:4318",
+        "https://trajectdb.example.com",
+        "http://10.0.0.4:4318",
+        "http://127.0.0.1.example.com:4318",
+        "http://localhost.example.com",
+        "http://localhost@db.example.com:4318",
+        "not a url",
+    ],
+)
+def test_another_host_is_refused_before_anything_is_sent(monkeypatch, url):
+    monkeypatch.setattr(trajectdb_schema, "_is_ready", pytest.fail)
+
+    with pytest.raises(UnsafeTrajectDbTestTarget):
+        apply_schema_for_tests({"TRAJECTDB_URL": url, STRICT_VARIABLE: "1"})
+
+
+def test_a_disposable_server_on_another_host_can_be_allowed():
+    url = "http://test-trajectdb:4318"
+
+    assert (
+        trajectdb_schema.test_target({"TRAJECTDB_URL": url, ALLOW_NONLOCAL_VARIABLE: "1"})
+        == url
+    )
+
+
+def test_a_run_without_a_server_goes_on_unless_it_must_have_one(monkeypatch, capsys):
+    monkeypatch.setattr(trajectdb_schema, "_is_ready", lambda url: False)
+
+    assert apply_schema_for_tests({}) is False
+    assert "no server answers" in capsys.readouterr().err
+    with pytest.raises(RuntimeError, match="no server answers"):
+        apply_schema_for_tests({STRICT_VARIABLE: "true"})
+
+
+def test_a_failed_apply_is_an_error_only_in_a_strict_run(monkeypatch, capsys):
+    from tracer.services.trajectdb import apply_schema
+
+    monkeypatch.setattr(trajectdb_schema, "_is_ready", lambda url: True)
+
+    def refuse(self, **kwargs):
+        raise apply_schema.TrajectDBError("schema drift for 002_core_tables.sql")
+
+    monkeypatch.setattr(apply_schema.SchemaApplier, "apply", refuse)
+
+    assert apply_schema_for_tests({}) is False
+    assert "schema drift" in capsys.readouterr().err
+    with pytest.raises(apply_schema.TrajectDBError):
+        apply_schema_for_tests({STRICT_VARIABLE: "1"})
+
+
+def test_the_apply_can_be_left_out(monkeypatch):
+    monkeypatch.setattr(trajectdb_schema, "_is_ready", pytest.fail)
+
+    assert apply_schema_for_tests({SKIP_VARIABLE: "1"}) is False

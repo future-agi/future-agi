@@ -409,12 +409,10 @@
                     "type": "string",
                     "enum": [
                       "postgres_app",
-                      "clickhouse",
+                      "trajectdb",
                       "object_store",
                       "temporal",
-                      "peerdb_catalog",
-                      "peerdb_temporal",
-                      "peerdb_objects",
+                      "pg_mirror",
                       "redis",
                       "kafka_catalog",
                       "shared_files",
@@ -440,7 +438,7 @@
                 }
               },
               "minItems": 0,
-              "maxItems": 11
+              "maxItems": 9
             },
             "predecessors": {
               "type": "array",

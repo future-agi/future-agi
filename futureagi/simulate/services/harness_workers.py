@@ -47,13 +47,8 @@ from simulate.types import (
     WorkerSpan,
     WorkerTimeline,
 )
-from tracer.services.clickhouse.application_read_policy import application_read_context
-from tracer.services.clickhouse.v2 import get_reader
-from tracer.services.clickhouse.v2.span_reader import CHSpan
-from tracer.services.clickhouse.v2.trajectory_hydration import (
-    CONTENT_UNAVAILABLE_TEXT,
-    unavailable_sides,
-)
+from tracer.services.read_deadlines import ReadDeadline
+from tracer.services.trajectdb.span_reader import TrajectDbSpan, get_reader
 
 logger = structlog.get_logger(__name__)
 
@@ -72,16 +67,8 @@ MAX_SPANS = 5000
 SPAN_READ_CAP_MS = 30_000
 
 
-def _span_dict(span: CHSpan) -> WorkerSpan:
-    # A side whose full content could not be read holds a preview: the record
-    # keeps a fixed marker in its place (shown and summarised as such), never
-    # the preview, and names the side.
-    unavailable = unavailable_sides(span)
-    content = {
-        side: CONTENT_UNAVAILABLE_TEXT if side in unavailable else getattr(span, side)
-        for side in ("input", "output")
-    }
-    one: WorkerSpan = {
+def _span_dict(span: TrajectDbSpan) -> WorkerSpan:
+    return {
         "span_id": str(span.id),
         "parent_span_id": span.parent_span_id or None,
         "name": span.name,
@@ -89,17 +76,14 @@ def _span_dict(span: CHSpan) -> WorkerSpan:
         "start_time": span.start_time.isoformat() if span.start_time else None,
         "end_time": span.end_time.isoformat() if span.end_time else None,
         "status": span.status,
-        "input": content["input"],
-        "output": content["output"],
+        "input": span.input,
+        "output": span.output,
         "attributes": dict(span.attrs_string or {}),
         "trace_id": str(span.trace_id or ""),
         "model": span.model or "",
         # The collector writes 0 when the span reported none: unreported, not zero.
         "tokens": int(span.total_tokens) if span.total_tokens else None,
     }
-    if unavailable:
-        one["content_unavailable"] = unavailable
-    return one
 
 
 def declared_workers(job: HostedHarnessJob) -> list[DeclaredWorker]:
@@ -296,7 +280,7 @@ def _event_keys(one: Mapping[str, Any]) -> set[tuple[Any, ...]]:
     return keys
 
 
-def _has_roots(spans: list[CHSpan]) -> bool:
+def _has_roots(spans: list[TrajectDbSpan]) -> bool:
     """Whether every trace read has its top-level span: a trace whose spans all name a parent lacks its root."""
     rooted: dict[str, bool] = {}
     for one in spans:
@@ -455,7 +439,7 @@ def _epoch(at: datetime) -> float:
     return (at if at.tzinfo else at.replace(tzinfo=UTC)).timestamp()
 
 
-def _begun_after(spans: list[CHSpan], since: float) -> list[CHSpan]:
+def _begun_after(spans: list[TrajectDbSpan], since: float) -> list[TrajectDbSpan]:
     """The spans of the traces whose first span began after `since`; a trace with no start time is kept."""
     first: dict[str, float] = {}
     for one in spans:
@@ -645,17 +629,13 @@ def record_call_workers(
         if second_read:
             mark_read(call.id, failed=False, attempt=reset)
         return None
-    spans: list[CHSpan] = []
+    spans: list[TrajectDbSpan] = []
     partial, unavailable = False, False
     # A rerun keeps the call's id, so only the traces begun after this attempt's reset are read.
     since = reset.timestamp() if reset is not None else None
     if traces.project_id is not None:
-        with application_read_context(execution_cap_ms=SPAN_READ_CAP_MS):
-            # Making the client or reading through it failing reads as spans unavailable; closing it failing keeps the
-            # spans already read.
-            reader = None
-            try:
-                reader = get_reader()
+        try:
+            with get_reader(ReadDeadline.start(SPAN_READ_CAP_MS)) as reader:
                 spans = reader.list_by_trace_ids(
                     [
                         one.trace_id
@@ -668,25 +648,14 @@ def record_call_workers(
                     include_heavy=False,
                     limit=MAX_SPANS + 1,
                 )
-            except Exception:
-                # Kept, not raised: a retry would repeat the read on a loaded ClickHouse, and the later read still runs.
-                logger.warning(
-                    "call_workers_span_read_failed",
-                    call_execution_id=str(call.id),
-                    exc_info=True,
-                )
-                unavailable = True
-            finally:
-                if reader is not None:
-                    try:
-                        reader.close()
-                    except Exception:
-                        # The spans already read are kept.
-                        logger.warning(
-                            "call_workers_span_reader_close_failed",
-                            call_execution_id=str(call.id),
-                            exc_info=True,
-                        )
+        except Exception:
+            # Kept, not raised: a retry would repeat the read on a loaded TrajectDB, and the later read still runs.
+            logger.warning(
+                "call_workers_span_read_failed",
+                call_execution_id=str(call.id),
+                exc_info=True,
+            )
+            unavailable = True
         if since is not None:
             spans = _begun_after(spans, since)
         if len(spans) > MAX_SPANS:

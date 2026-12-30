@@ -9,7 +9,7 @@
   Re-running is idempotent.
 
   The standalone install is docker-compose.yml: one app container plus
-  Postgres and ClickHouse. -Distributed records COMPOSE_FILE=docker-compose.distributed.yml
+  Postgres and TrajectDB. -Distributed records COMPOSE_FILE=docker-compose.distributed.yml
   in .env, so later runs and a plain `docker compose` stay on the distributed stack.
   An existing install keeps its stack: moving one between standalone and distributed
   is refused, because its data does not carry over. So is a COMPOSE_FILE set in
@@ -444,9 +444,13 @@ if ($null -ne $shellProjectName -and $shellProjectName -ceq '' -and $recordedPro
   Die "COMPOSE_PROJECT_NAME is set but empty in your shell, so Docker Compose ignores .env's COMPOSE_PROJECT_NAME=$recordedProjectName and names the project after the compose file or the directory: the installer would act on that project, not the one .env records. If this is an unrelated export, run 'Remove-Item Env:COMPOSE_PROJECT_NAME' (and remove it wherever your profile or system settings set it) to use the name recorded in .env. If this checkout really belongs to that fallback project, write its name, non-empty, as COMPOSE_PROJECT_NAME in .env and remove the empty export."
 }
 $projectName = Get-ComposeEnvValue 'COMPOSE_PROJECT_NAME' 'futureagi'
+# clickhouse-data and the peerdb volumes are of releases before TrajectDB: they
+# mark an existing install, and -WipeVolumes takes them too.
 $persistentVolumeSuffixes = @(
   'app-data',
   'postgres-data',
+  'trajectdb-data',
+  'trajectdb-pg-mirror-data',
   'clickhouse-data',
   'minio-data',
   'redis-data',
@@ -457,7 +461,8 @@ $persistentVolumeSuffixes = @(
   'fi-collector-data'
 )
 # Volumes and services only the distributed stack has. rabbitmq-data and a rabbitmq
-# container come from releases before Redis carried live updates.
+# container come from releases before Redis carried live updates, the peerdb ones
+# from releases before TrajectDB.
 $distributedOnlyVolumeSuffixes = @('minio-data', 'redis-data', 'rabbitmq-data', 'peerdb-catalog-data',
                             'peerdb-minio-data', 'property-catalog-kafka-data', 'fi-collector-data')
 $distributedOnlyServices = @('backend', 'worker', 'frontend', 'minio', 'redis', 'rabbitmq', 'temporal',
@@ -481,9 +486,9 @@ if (-not $WipeVolumes -and $existingVolumes.Count -gt 0 -and ((Test-Placeholder 
 # The standalone install is docker-compose.yml. The distributed stack is recorded as
 # COMPOSE_FILE=docker-compose.distributed.yml in .env, which Compose reads by itself,
 # so re-runs and a plain `docker compose up -d` stay on it. An existing
-# install never changes stack: the two keep workflows, stored files and the
-# Postgres -> ClickHouse sync in different places, so its data would not
-# carry over. A refused switch leaves .env unchanged.
+# install never changes stack: the two keep workflows and stored files in
+# different places, so its data would not carry over. A refused switch leaves
+# .env unchanged.
 $composeFileSetting = Get-EnvValue 'COMPOSE_FILE'
 $IsDistributed = [bool]$Distributed
 $DistributedDetected = $false
@@ -779,7 +784,7 @@ if ($WipeVolumes) {
 # A fresh install has no volumes of this project (bin/lib/secrets.ps1 says
 # what each kind of install gets).
 $freshInstall = ($existingVolumes.Count -eq 0) -or $wipe
-Write-Secrets $freshInstall $IsDistributed $projectName
+Write-Secrets $freshInstall $IsDistributed
 # An upgraded install keeps the UI and LLM gateway on every interface when
 # they listen there now (bin/lib/ports.ps1).
 if (-not $freshInstall) { Set-UpgradeWideBinds $projectName }
@@ -1176,6 +1181,18 @@ if ($IsDistributed -and ($projectServices -contains 'rabbitmq')) {
   Warn "  Once the stack is healthy, remove it with: $DcText up -d --remove-orphans"
   Warn "  Its data volume stays until you delete it: docker volume rm ${projectName}_rabbitmq-data"
 }
+# Traces of releases before TrajectDB stay where they are: nothing here copies
+# or deletes them.
+if (-not $wipe) {
+  Invoke-Probe { docker volume inspect "${projectName}_clickhouse-data" } | Out-Null
+  if ($LASTEXITCODE -eq 0) {
+    Warn "This release keeps traces, scores and metrics in TrajectDB. The ones from before this upgrade are still in the volume ${projectName}_clickhouse-data and do not show in the UI until you migrate them: docs/MIGRATION_TRAJECTDB.md."
+    if (($projectServices -contains 'clickhouse') -or ($projectServices -contains 'peerdb-server')) {
+      Warn "  The containers of the old store still run, and the migration reads from them. When you no longer need them, remove them with: $DcText up -d --remove-orphans"
+    }
+    Warn "  The volume stays until you delete it."
+  }
+}
 
 # ---- readiness wait ----
 if ($IsDistributed) {
@@ -1219,7 +1236,9 @@ function Save-ReadinessDiagnostics {
       'property-catalog-kafka-volume-init',
       'property-catalog-runtime-volume-init',
       'property-catalog-topic-init',
-      'property-catalog-clickhouse-bootstrap',
+      'trajectdb-bootstrap',
+      'trajectdb',
+      'trajectdb-pg-mirror',
       'metrics-schema-bootstrap',
       'post-rollout-reconcile',
       'fi-collector',
@@ -1227,7 +1246,7 @@ function Save-ReadinessDiagnostics {
       'backend'
     )
   } else {
-    $services = @('app', 'postgres', 'clickhouse')
+    $services = @('app', 'postgres', 'trajectdb', 'trajectdb-pg-mirror')
   }
   $psOutput = @(& $DcCmd @DcArgs ps -a 2>&1 | ForEach-Object { [string]$_ })
   Append-Log @('', '--- compose ps -a ---')
@@ -1370,7 +1389,7 @@ $catalogJobs = @(
   'property-catalog-kafka-volume-init',
   'property-catalog-runtime-volume-init',
   'property-catalog-topic-init',
-  'property-catalog-clickhouse-bootstrap'
+  'trajectdb-bootstrap'
 )
 $catalogServices = @(
   'fi-collector',

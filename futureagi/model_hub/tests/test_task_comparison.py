@@ -641,7 +641,7 @@ def trace_store(monkeypatch, organization, workspace, auth_client, comparison):
 
     from model_hub.services import task_trace_steps as service
     from tracer.models.project import Project
-    from tracer.services.clickhouse.v2.trace_detail_reads import TraceDetailNotFound
+    from tracer.services.trajectdb.trace_detail_reads import TraceDetailNotFound
 
     project = Project.no_workspace_objects.create(
         name="Compare traces",
@@ -808,9 +808,7 @@ def test_trace_store_failure_is_retryable_not_empty_success(
     comparison,
     trace_store,
 ):
-    from tracer.services.clickhouse.v2.trace_detail_reads import (
-        TraceDetailReadUnavailable,
-    )
+    from tracer.services.trajectdb.trace_detail_reads import TraceDetailReadUnavailable
 
     recorded_trace(comparison, trace_store)
     _, dataset, run, other, examples = comparison
@@ -953,9 +951,7 @@ def test_trace_over_a_request_limit_costs_only_its_trial_its_steps(
     reason,
 ):
     from model_hub.services import task_trace_steps as service
-    from tracer.services.clickhouse.v2.trace_detail_reads import (
-        TraceDetailReadUnavailable,
-    )
+    from tracer.services.trajectdb.trace_detail_reads import TraceDetailReadUnavailable
 
     trace_id = recorded_trace(comparison, trace_store)
     # A read that ran out of time counts against the page's budget only once
@@ -1005,8 +1001,6 @@ def test_trace_expansion_uses_only_readable_projects(
 
 @pytest.fixture
 def session_source(comparison, trace_store, monkeypatch, organization, workspace):
-    from types import SimpleNamespace
-
     from model_hub.models.develop_dataset import Row
     from model_hub.models.row_sources import RowSource
     from model_hub.services import task_sessions
@@ -1033,6 +1027,7 @@ def session_source(comparison, trace_store, monkeypatch, organization, workspace
     )
     for span in store[trace_id]:
         span["trace_session_id"] = sid
+    store[trace_id][0].update(latency_ms=10, observation_type="agent")
     fields = {"project_id": str(project.id), "external_session_id": "chat-example"}
 
     def resolve(ids, *, project_id, deadline):
@@ -1042,31 +1037,25 @@ def session_source(comparison, trace_store, monkeypatch, organization, workspace
 
     monkeypatch.setattr(task_sessions, "resolve_session_fields", resolve)
 
-    class Analytics:
-        def execute_ch_query(self, sql, params, **kwargs):
-            assert 0 < kwargs["timeout_ms"] <= 6000
-            if "ids" in params:
-                assert params["ids"] == (sid,)
-                return SimpleNamespace(data=[])
-            if "canonical_id" in params:
-                assert params["canonical_id"] == sid
-                return SimpleNamespace(data=[])
-            assert params["project_id"] == str(project.id)
-            assert params["session_group_ids"] == (sid,)
-            assert params["limit"] == 33
-            return SimpleNamespace(
-                data=[
-                    {
-                        "trace_id": trace_id,
-                        "output": '"answer-1"',
-                        "total_cost": None,
-                        "root_latency_ms": 10,
-                        "total_tokens": 20,
-                    }
-                ]
-            )
+    class Reader:
+        def __init__(self, deadline):
+            assert 0 < deadline.remaining_ms() <= 6000
 
-    monkeypatch.setattr(task_sessions, "V2AnalyticsQueryService", Analytics)
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_exc):
+            return False
+
+        def resolve_ids(self, _table, ids):
+            assert ids == [sid]
+            return {}, {sid}
+
+        def session_trace_ids(self, project_id, session_id):
+            assert (project_id, session_id) == (str(project.id), sid)
+            return [trace_id]
+
+    monkeypatch.setattr(task_sessions, "get_reader", Reader)
     return source, "session:chat-example"
 
 

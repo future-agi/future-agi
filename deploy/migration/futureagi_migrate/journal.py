@@ -119,6 +119,11 @@ class StateJournal:
         row = self.db.execute("SELECT value FROM watermarks WHERE name=?", (name,)).fetchone()
         return default if row is None else json.loads(row[0])
 
+    def watermarks(self, prefix: str) -> list[tuple[str, object]]:
+        """Those whose name starts with ``prefix``, without it."""
+        rows = self.db.execute("SELECT name, value FROM watermarks WHERE substr(name, 1, ?) = ?", (len(prefix), prefix)).fetchall()
+        return [(name[len(prefix):], json.loads(value)) for name, value in rows]
+
     def receipt(self, name: str, payload: object) -> None:
         self.db.execute("INSERT INTO receipts(name,payload,created_at) VALUES(?,?,?) ON CONFLICT(name) DO UPDATE SET payload=excluded.payload,created_at=excluded.created_at", (name, json.dumps(payload, sort_keys=True, default=str), utc_now()))
         self.db.commit()

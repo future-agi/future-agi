@@ -20,8 +20,8 @@ class QualificationDiagnosticsTests(unittest.TestCase):
         errors = (
             (p.RehearsalError('source is not digest-pinned'), 'suite_failed', 'source is not digest-pinned'),
             (resources.ResourceObservationError('resource_identity_ambiguous'), 'resource_identity_ambiguous', None),
-            (spool.ObservedSpoolWitnessError('unsupported observed-catalog table layout'),
-             'witness_operation_unavailable', 'unsupported observed-catalog table layout'),
+            (spool.DeadLetterWitnessError('dead-letter record changed'),
+             'witness_operation_unavailable', 'dead-letter record changed'),
             (RuntimeError('PRIVATE PASSWORD'), 'suite_failed', None),
         )
         for error, code, detail in errors:
@@ -235,8 +235,8 @@ class QualificationDiagnosticsTests(unittest.TestCase):
                 messages.add(node.args[0].value)
         self.assertEqual(messages, spool.WITNESS_DIAGNOSTIC_DETAILS)
         for message in messages:
-            self.assertEqual(p.failure_diagnostics(spool.ObservedSpoolWitnessError(message))['assertion_detail'], message)
-        error = spool.ObservedSpoolWitnessError('PRIVATE TOKEN: data from a product response')
+            self.assertEqual(p.failure_diagnostics(spool.DeadLetterWitnessError(message))['assertion_detail'], message)
+        error = spool.DeadLetterWitnessError('PRIVATE TOKEN: data from a product response')
         self.assertNotIn('PRIVATE', str(error))
         self.assertNotIn('PRIVATE', json.dumps(p.failure_diagnostics(error)))
 

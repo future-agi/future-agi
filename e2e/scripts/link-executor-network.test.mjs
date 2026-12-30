@@ -203,7 +203,7 @@ test("standalone supplies the same listeners and source-selected internal execut
   );
   assert.match(
     runner,
-    /SERVICES=\(app postgres clickhouse mock-llm mock-google code-executor link-canary link-worker-canary\)/,
+    /SERVICES=\(app postgres trajectdb trajectdb-pg-mirror mock-llm mock-google code-executor link-canary link-worker-canary\)/,
   );
 });
 

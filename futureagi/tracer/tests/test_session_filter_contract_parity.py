@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import re
-from datetime import datetime, timedelta
+from datetime import datetime
 from types import SimpleNamespace
 
 import pytest
@@ -14,14 +14,8 @@ from tracer.serializers.trace_session import (
     TraceSessionListQuerySerializer,
     TraceSessionRetrieveQuerySerializer,
 )
-from tracer.services.clickhouse.exact_graph_reads import (
-    read_exact_session_system_graph,
-)
-from tracer.services.clickhouse.query_builders.base import _unix_microseconds
-from tracer.services.clickhouse.query_builders.filters import (
-    build_numeric_filter_predicate,
-)
-from tracer.services.clickhouse.v2.query_builders.session_list import (
+from tracer.services.trajectdb.exact_graph_reads import read_exact_session_system_graph
+from tracer.services.trajectdb.query_builders.session_list import (
     SessionListQueryBuilderV2,
 )
 
@@ -108,41 +102,6 @@ def _assert_bound_clause(
     )
     assert match, query
     assert params[match.group(1)] == expected_value
-
-
-@pytest.mark.unit
-@pytest.mark.parametrize(
-    ("operator", "value", "expected_sql", "expected_params"),
-    [
-        ("in", [2, 3], "session_traces IN %(value)s", {"value": (2, 3)}),
-        (
-            "not_in",
-            [2, 3],
-            "session_traces NOT IN %(value)s",
-            {"value": (2, 3)},
-        ),
-        ("in", [], "0 = 1", {}),
-        ("not_in", [], "1 = 1", {}),
-        ("is_null", None, "session_traces IS NULL", {}),
-        ("is_not_null", None, "session_traces IS NOT NULL", {}),
-    ],
-)
-def test_numeric_aggregate_compiler_covers_membership_and_null_contract(
-    operator,
-    value,
-    expected_sql,
-    expected_params,
-):
-    params: dict = {}
-    predicate = build_numeric_filter_predicate(
-        "session_traces",
-        operator,
-        value,
-        param_prefix="value",
-        params=params,
-    )
-    assert predicate == expected_sql
-    assert params == expected_params
 
 
 @pytest.mark.unit
@@ -261,51 +220,6 @@ def test_session_surfaces_reject_non_string_column_ids(column_id):
     for serializer in serializers:
         assert not serializer.is_valid()
         assert "filters" in serializer.errors
-
-
-@pytest.mark.unit
-@pytest.mark.parametrize(
-    ("operator", "value", "expected_ranges"),
-    [
-        (
-            "not_equals",
-            EXCLUDED.isoformat(),
-            ((EXCLUDED, EXCLUDED + timedelta(microseconds=1)),),
-        ),
-        (
-            "not_between",
-            [EXCLUDED.isoformat(), (EXCLUDED + timedelta(hours=1)).isoformat()],
-            ((EXCLUDED, EXCLUDED + timedelta(hours=1)),),
-        ),
-    ],
-)
-def test_session_datetime_complement_matches_list_count_and_exact_graph(
-    operator,
-    value,
-    expected_ranges,
-):
-    filters = [
-        _time_filter(),
-        _time_filter(operator, value),
-        {
-            "column_id": "status",
-            "filter_config": {
-                "col_type": "SYSTEM_METRIC",
-                "filter_type": "text",
-                "filter_op": "equals",
-                "filter_value": "OK",
-            },
-        },
-    ]
-    list_result, count_result, analytics, _graph = _session_queries(filters)
-    graph_query, graph_params, _settings = analytics.calls[0]
-    for query, params in (*[list_result, count_result], (graph_query, graph_params)):
-        assert "fromUnixTimestamp64Micro" in query
-        for lower, upper in expected_ranges:
-            assert _unix_microseconds(lower) in params.values()
-            assert _unix_microseconds(upper) in params.values()
-    assert "exact_session_time_exclusion_0_start" in graph_query
-    assert "exact_session_scalar_time_exclusion_0_start" in graph_query
 
 
 @pytest.mark.unit

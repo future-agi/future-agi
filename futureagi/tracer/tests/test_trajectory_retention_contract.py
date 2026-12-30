@@ -17,10 +17,9 @@ import re
 
 import pytest
 
-_CLICKHOUSE_MODULES = (
-    "clickhouse_driver",
-    "clickhouse_connect",
-    "tracer.services.clickhouse",
+_SPAN_WRITER_MODULES = (
+    "tracer.services.trajectdb.writers.spans",
+    "tracer.services.trajectdb.writers.traces",
 )
 _SPAN_REWRITE = re.compile(r"\b(INSERT\s+INTO|ALTER\s+TABLE)\s+spans\b", re.I)
 _SPAN_DELETE = re.compile(r"\bDELETE\s+FROM\s+spans\b", re.I)
@@ -58,10 +57,10 @@ def _string_literals(tree):
 
 
 @pytest.mark.unit
-def test_cloud_retention_never_rewrites_clickhouse_span_versions():
+def test_cloud_retention_never_rewrites_span_versions():
     """No new span version can replace created_at or the pointer columns."""
     _source, tree = _retention_tree()
-    imported = [m for m in _imports(tree) if m.startswith(_CLICKHOUSE_MODULES)]
+    imported = [m for m in _imports(tree) if m.startswith(_SPAN_WRITER_MODULES)]
     assert not imported, imported
     assert not [s for s in _string_literals(tree) if _SPAN_REWRITE.search(s)]
 

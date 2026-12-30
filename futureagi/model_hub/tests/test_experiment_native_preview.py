@@ -114,7 +114,7 @@ def prepared(native_world, request):  # noqa: F811
 def feedback_transport(monkeypatch):
     # Keep the real manager lifecycle; only vector I/O is replaced.
     client = SimpleNamespace(close=Mock())
-    monkeypatch.setattr(embedding_manager, "ClickHouseVectorDB", lambda: client)
+    monkeypatch.setattr(embedding_manager, "TrajectDBVectorDB", lambda: client)
     retrieve = Mock(return_value=[])
     monkeypatch.setattr(
         embedding_manager.EmbeddingManager, "retrieve_avg_rag_based_examples", retrieve

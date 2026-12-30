@@ -13,10 +13,16 @@ What TrajectDB 1.14.2 does to a span row without an error:
 * An attribute named like one of ``GUARDED_COLUMNS`` replaces the column, and
   so does such a key inside ``metadata``, ``resource_attrs`` or
   ``attributes_extra``: a sender could name another customer's ``project_id``.
-  A value in ``attributes`` itself wins over all of them, so ``span_row``
-  writes these columns there as well.
-* A row sent again replaces the stored attributes only when it carries
-  ``metadata``; without it the two rows' attributes are merged.
+  A value among the attributes themselves wins over all of them, so
+  ``span_row`` writes these columns there as well.
+* A row sent again replaces the stored attributes only when ``attributes`` or
+  ``metadata`` is an empty object; otherwise the two rows' attributes are
+  merged and a removed one stays. So ``attributes`` is always sent empty and
+  the values travel in ``attrs_string``, ``attrs_number`` and ``attrs_bool``,
+  which the server puts into the same map, as the collector sends them.
+* The ``metadata`` column takes the place of an attribute named ``metadata``,
+  which is where traceAI puts the span's metadata, a simulation call link
+  included. ``merged_metadata`` keeps both.
 * One row with a time outside signed 64-bit nanoseconds refuses the insert.
 """
 
@@ -58,6 +64,8 @@ _TYPED_KEY_EXCEPTIONS = frozenset({"llm.prompt_template.version"})
 # Columns a same-named attribute would replace (see the module docstring).
 GUARDED_COLUMNS = (
     "project_id",
+    "workspace_id",
+    "id",
     "trace_session_id",
     "end_user_id",
     "input",
@@ -420,6 +428,27 @@ def event_rows(events: Any) -> list[dict[str, Any]]:
     return rows
 
 
+def merged_metadata(
+    column: Any, attribute: Any
+) -> tuple[dict[str, Any], Any]:
+    """The span's own metadata joined with its ``metadata`` attribute, and what
+    of the attribute that could not hold (``None`` for nothing).
+
+    The span's own value wins where both name a key. The attribute then comes
+    back whole, as it does when it is not an object: nothing a sender wrote
+    there, a call link above all, is dropped.
+    """
+    own = nonspan_attributes(column)
+    if attribute is None or attribute == "":
+        return own, None
+    sent = nonspan_attributes(attribute)
+    decoded = _json_value(attribute)
+    if not isinstance(decoded, Mapping) or not isinstance(sent, Mapping):
+        return own, attribute
+    clash = any(key in own and own[key] != value for key, value in sent.items())
+    return {**sent, **own}, json_text(sent) if clash else None
+
+
 # -- environment and release -------------------------------------------------
 
 # Must match environmentKeys and releaseKeys in the Go converter.
@@ -519,8 +548,8 @@ _ATTRIBUTE_COLUMNS = (
 
 def _span_attributes(
     span: Mapping[str, Any],
-) -> tuple[dict[str, Any], dict[str, Any], dict[str, str]]:
-    """``(attributes, overflow, strings)`` of a stored span."""
+) -> tuple[dict[str, str], dict[str, float], dict[str, int], dict[str, Any]]:
+    """``(strings, numbers, booleans, overflow)`` of a stored span."""
     raw = span.get("span_attributes") or {}
     if isinstance(raw, str):
         try:
@@ -534,15 +563,12 @@ def _span_attributes(
             value = stored_file_attributes(value)
         if value is not None and value not in ({}, []):
             overflow[column] = value
-    attributes: dict[str, Any] = {
-        **strings,
-        **numbers,
-        **{key: bool(value) for key, value in booleans.items()},
-    }
     if label := as_uuid_text(span.get("prompt_label_id")):
         # ``spans`` has a prompt_version column but none for the label.
-        attributes["prompt_label_id"] = label
-    return attributes, overflow, strings
+        for attributes in (numbers, booleans):
+            attributes.pop("prompt_label_id", None)
+        strings["prompt_label_id"] = label
+    return strings, numbers, booleans, overflow
 
 
 def span_row(span: Mapping[str, Any], *, ingested_at_ns: int) -> dict[str, Any]:
@@ -569,15 +595,22 @@ def span_row(span: Mapping[str, Any], *, ingested_at_ns: int) -> dict[str, Any]:
         raise AdapterError("a span needs a start time")
     updated = storable_time(span.get("updated_at")) or created or start
 
-    attributes, overflow, strings = _span_attributes(span)
+    strings, numbers, booleans, overflow = _span_attributes(span)
     resource = nonspan_attributes(span.get("resource_attributes"))
-    raw_metadata = nonspan_attributes(span.get("metadata"))
+    sent_metadata = None
+    for attributes in (strings, numbers, booleans, overflow):
+        if _METADATA_ATTRIBUTE in attributes:
+            sent_metadata = attributes.pop(_METADATA_ATTRIBUTE)
+    metadata, unmerged = merged_metadata(span.get("metadata"), sent_metadata)
+    if unmerged is not None:
+        overflow[_METADATA_ATTRIBUTE] = unmerged
     prompt_tokens = max(as_int(span.get("prompt_tokens")), 0)
     completion_tokens = max(as_int(span.get("completion_tokens")), 0)
     total_tokens = max(as_int(span.get("total_tokens")), 0)
     if total_tokens != prompt_tokens + completion_tokens:
         # The server stores input + output, whatever total it is sent.
-        attributes.setdefault("gen_ai.usage.total_tokens", float(total_tokens))
+        if not any("gen_ai.usage.total_tokens" in m for m in (strings, booleans)):
+            numbers.setdefault("gen_ai.usage.total_tokens", float(total_tokens))
     row: dict[str, Any] = {
         "project_id": project_id,
         "trace_id": trace_id,
@@ -606,6 +639,7 @@ def span_row(span: Mapping[str, Any], *, ingested_at_ns: int) -> dict[str, Any]:
         "cost_usd": as_float(span.get("cost")),
         "cost_unknown": int(strings.get("fi.cost.kind") == "unknown"),
         "org_id": as_uuid_text(span.get("org_id")),
+        "workspace_id": as_uuid_text(span.get("workspace_id")),
         "project_version_id": as_uuid_text(span.get("project_version_id")),
         "end_user_id": as_uuid_text(span.get("end_user_id")),
         "trace_session_id": as_uuid_text(span.get("trace_session_id")),
@@ -620,17 +654,22 @@ def span_row(span: Mapping[str, Any], *, ingested_at_ns: int) -> dict[str, Any]:
         "tags": tag_names(span.get("tags")),
         "events": event_rows(span.get("span_events")),
         "resource_attrs": object_text(resource),
-        "metadata": json_text(raw_metadata),
+        "metadata": json_text(metadata),
         "_version": epoch_ns(updated),
         "ingested_at_ns": int(ingested_at_ns),
         "is_deleted": 0,
     }
     for column in GUARDED_COLUMNS:
-        if column in attributes:
-            # The sender's own value keeps its name, where it replaces nothing.
-            overflow.setdefault(column, attributes[column])
-        attributes[column] = row[column]
-    row["attributes"] = attributes
+        for attributes in (strings, numbers, booleans):
+            if column in attributes:
+                # The sender's own value keeps its name, where it replaces
+                # nothing.
+                overflow.setdefault(column, attributes.pop(column))
+        strings[column] = row[column]
+    row["attributes"] = {}
+    row["attrs_string"] = strings
+    row["attrs_number"] = numbers
+    row["attrs_bool"] = {key: bool(value) for key, value in booleans.items()}
     row["attributes_extra"] = json_text(overflow)
     return row
 
@@ -678,6 +717,7 @@ __all__ = [
     "extract_environment",
     "extract_release",
     "json_text",
+    "merged_metadata",
     "object_text",
     "span_row",
     "split_attributes",

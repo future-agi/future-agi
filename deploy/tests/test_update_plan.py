@@ -30,6 +30,7 @@ if str(ROOT) not in sys.path:
 from deploy.update.install import (  # noqa: E402
     COMPONENT_VARIABLES,
     VERSION_VARIABLES,
+    CommandResult,
     InstallError,
     Installation,
     component_for,
@@ -266,6 +267,15 @@ class FakeInstallation:
         self.repository_services = True
 
     # --- the interface build_plan uses ---
+    # Compose volume keys the daemon has for this project, whatever its containers are.
+    volumes: Any = ()
+
+    def docker_run(self, *args: str, check: bool = True) -> CommandResult:
+        assert args[:3] == ("volume", "ls", "-q"), args
+        assert f"label=com.docker.compose.project={self.project}" in args, args
+        found = [name for name in self.volumes if f"label=com.docker.compose.volume={name}" in args]
+        return CommandResult(["docker", *args], 0, "".join(f"{self.project}_{name}\n" for name in found), "")
+
     @property
     def project(self) -> str:
         return self._config["name"]
@@ -814,6 +824,7 @@ class DecisionTests(PlanTestCase):
                 "deployment_drift",
                 "missing_env_keys",
                 "reasons",
+                "manual_by_design",
                 "notes",
                 "before_next_command",
                 "staged_version",
@@ -1723,22 +1734,22 @@ class DeploymentDriftTests(PlanTestCase):
 
     def test_directory_contents_are_compared(self):
         self.write(
-            "futureagi/scripts/property_catalog_oss/schema.sql", "create table t();\n"
+            "futureagi/scripts/bootstrap_sql/schema.sql", "create table t();\n"
         )
-        files = list(DEFAULT_FILES) + ["futureagi/scripts/property_catalog_oss"]
+        files = list(DEFAULT_FILES) + ["futureagi/scripts/bootstrap_sql"]
         manifest = self.manifest(files=files)
         self.write(
-            "futureagi/scripts/property_catalog_oss/__pycache__/x.cpython-39.pyc",
+            "futureagi/scripts/bootstrap_sql/__pycache__/x.cpython-39.pyc",
             "bytecode",
         )
         self.assertEqual(
             self.plan(self.standalone(PREVIOUS), manifest=manifest)["deployment_drift"],
             [],
         )
-        self.write("futureagi/scripts/property_catalog_oss/extra.sql", "select 1;\n")
+        self.write("futureagi/scripts/bootstrap_sql/extra.sql", "select 1;\n")
         self.assertEqual(
             self.plan(self.standalone(PREVIOUS), manifest=manifest)["deployment_drift"],
-            ["futureagi/scripts/property_catalog_oss"],
+            ["futureagi/scripts/bootstrap_sql"],
         )
 
     def test_only_files_the_manifest_lists_are_compared(self):
@@ -3201,6 +3212,8 @@ class FakeDocker:
                 if record
                 else Result(1, "", "Error: No such image")
             )
+        if args[:3] == ["docker", "volume", "ls"]:
+            return Result(0, "", "")  # no volume of either analytics store
         return Result(99, "", f"unexpected call {args}")
 
 
@@ -6935,7 +6948,7 @@ class MigrationWarningTests(PlanTestCase):
 class DirectoryDriftHintTests(PlanTestCase):
     """S49, S52: a drifted directory may hold a file git does not show by default."""
 
-    DIRECTORY = "futureagi/scripts/property_catalog_oss"
+    DIRECTORY = "futureagi/scripts/bootstrap_sql"
 
     def manifest_with_directory(self, directory: str = DIRECTORY) -> Dict[str, Any]:
         self.write(f"{directory}/schema.sql", "create table t();\n")
@@ -7075,7 +7088,7 @@ class IntegratorRound4PlanEdgeTests(PlanTestCase):
     ):
         # S15: like every other printed command, the git and ./bin/install ones work pasted where bin/update ran.
         cd = f"cd {shlex.quote(str(self.root))} && "
-        directory = "futureagi/scripts/property_catalog_oss"
+        directory = "futureagi/scripts/bootstrap_sql"
         self.write(f"{directory}/schema.sql", "create table t();\n")
         manifest = self.manifest(files=list(DEFAULT_FILES) + [directory])
         self.write(f"{directory}/bootstrap.log", "log\n")
@@ -7970,7 +7983,7 @@ class Round5DriftGitTests(PlanTestCase):
     """T43-T47: in a git checkout the drift reason names what git shows differs and the command that fixes it; it
     never claims an untracked file is the cause unless git shows one."""
 
-    DIRECTORY = "futureagi/scripts/property_catalog_oss"
+    DIRECTORY = "futureagi/scripts/bootstrap_sql"
 
     def git(self, *args: str) -> str:
         result = subprocess.run(
@@ -8394,14 +8407,14 @@ class IntegratorRound5GitEdgeTests(PlanTestCase):
             if args[:2] == ("rev-parse", "--show-toplevel"):
                 return f"{self.root}\n"
             if args[0] == "status":
-                return " M docker-compose.yml\0?? deploy/clickhouse/x.xml\0?? deploy/other/y.xml\0"
+                return " M docker-compose.yml\0?? deploy/config/x.xml\0?? deploy/other/y.xml\0"
             if args[0] == "rev-parse":
                 return "c0ffee\n"
             return None  # git diff fails
 
         with mock.patch.object(plan_module, "_git", side_effect=answer):
             found = plan_module._git_drift(
-                self.root, ["docker-compose.yml", "deploy/clickhouse/"], TARGET
+                self.root, ["docker-compose.yml", "deploy/config/"], TARGET
             )
         # deploy/other is no entry that differs: git listed it, but the digest of these entries does not count it.
         self.assertEqual(
@@ -8412,7 +8425,7 @@ class IntegratorRound5GitEdgeTests(PlanTestCase):
                 "changed": ["docker-compose.yml"],
                 "gone": [],
                 "added": [],
-                "extras": ["deploy/clickhouse/x.xml"],
+                "extras": ["deploy/config/x.xml"],
                 "local_changed": ["docker-compose.yml"],
             },
         )
@@ -8938,7 +8951,7 @@ class Round6DriftWithoutGitTests(PlanTestCase):
     """U26, U33: without a git work tree git can use, the drift reason prints no git command and never asks to move a
     newer release's own files out of the checkout."""
 
-    DIRECTORY = "futureagi/scripts/property_catalog_oss"
+    DIRECTORY = "futureagi/scripts/bootstrap_sql"
 
     def test_no_git_command_without_a_work_tree(self):
         manifest = self.manifest()
@@ -9012,7 +9025,7 @@ class Round6DriftGitTests(PlanTestCase):
     """U22-U25: drift git does not show (assume-unchanged, skip-worktree, a sparse checkout), files added to git's
     index, and files changed here that the release removed are named, each with a command git accepts."""
 
-    DIRECTORY = "futureagi/scripts/property_catalog_oss"
+    DIRECTORY = "futureagi/scripts/bootstrap_sql"
 
     def git(self, *args: str) -> str:
         return Round5DriftGitTests.git(self, *args)  # type: ignore[arg-type]
@@ -9983,7 +9996,8 @@ class EmptyVersionKeyTests(PlanTestCase):
                 "app": f"futureagi/standalone:{TARGET}",
                 "code-executor": f"futureagi/code-executor:{TARGET}",
                 "postgres": "postgres:16-alpine",
-                "clickhouse": "clickhouse/clickhouse-server:25.3",
+                "trajectdb": "ghcr.io/future-agi/trajectdb:v1.14.2",
+                "trajectdb-pg-mirror": "ghcr.io/future-agi/trajectdb:v1.14.2",
             },
             env={
                 "FUTURE_AGI_VERSION": "",
@@ -10028,7 +10042,7 @@ class NewlyAddedDefaultServiceLayoutTests(PlanTestCase):
         return auth, raw
 
     def test_retained_compose_missing_new_default_service_is_blocked(self):
-        # Installed checkout stays on the older compose file (app, postgres, clickhouse; no code-executor).
+        # Installed checkout stays on the older compose file (no code-executor).
         self.write("docker-compose.yml", "services:\n  app:\n    image: old\n")
         retained_files = deployment_hashes(self.root, list(DEFAULT_FILES))
         manifest = self.manifest()
@@ -10040,7 +10054,8 @@ class NewlyAddedDefaultServiceLayoutTests(PlanTestCase):
             services={
                 "app": f"futureagi/standalone:{PREVIOUS}",
                 "postgres": "postgres:16-alpine",
-                "clickhouse": "clickhouse/clickhouse-server:25.3",
+                "trajectdb": "ghcr.io/future-agi/trajectdb:v1.14.2",
+                "trajectdb-pg-mirror": "ghcr.io/future-agi/trajectdb:v1.14.2",
             },
             env={"FUTURE_AGI_VERSION": PREVIOUS, "SECRET_KEY": "x"},
         ).run("app", PREVIOUS)
@@ -10070,7 +10085,8 @@ class NewlyAddedDefaultServiceLayoutTests(PlanTestCase):
                     "app": f"futureagi/standalone:{PREVIOUS}",
                     "code-executor": f"futureagi/code-executor:{PREVIOUS}",
                     "postgres": "postgres:16-alpine",
-                    "clickhouse": "clickhouse/clickhouse-server:25.3",
+                    "trajectdb": "ghcr.io/future-agi/trajectdb:v1.14.2",
+                "trajectdb-pg-mirror": "ghcr.io/future-agi/trajectdb:v1.14.2",
                 },
                 env={
                     "FUTURE_AGI_VERSION": PREVIOUS,
@@ -10100,7 +10116,8 @@ class NewlyAddedDefaultServiceLayoutTests(PlanTestCase):
             services={
                 "app": f"futureagi/standalone:{PREVIOUS}",
                 "postgres": "postgres:16-alpine",
-                "clickhouse": "clickhouse/clickhouse-server:25.3",
+                "trajectdb": "ghcr.io/future-agi/trajectdb:v1.14.2",
+                "trajectdb-pg-mirror": "ghcr.io/future-agi/trajectdb:v1.14.2",
             },
             env={"FUTURE_AGI_VERSION": PREVIOUS, "SECRET_KEY": "x"},
         ).run("app", PREVIOUS)
@@ -10122,7 +10139,8 @@ class NewlyAddedDefaultServiceLayoutTests(PlanTestCase):
             services={
                 "app": f"futureagi/standalone:{PREVIOUS}",
                 "postgres": "postgres:16-alpine",
-                "clickhouse": "clickhouse/clickhouse-server:25.3",
+                "trajectdb": "ghcr.io/future-agi/trajectdb:v1.14.2",
+                "trajectdb-pg-mirror": "ghcr.io/future-agi/trajectdb:v1.14.2",
             },
             env={"FUTURE_AGI_VERSION": PREVIOUS, "SECRET_KEY": "x"},
         ).run("app", PREVIOUS)

@@ -116,7 +116,7 @@ class RecoveryLedgerTests(unittest.TestCase):
 
     def test_once_start_armed_all_old_and_new_instances_forbid_clear_and_extract(self):
         self.prepare_restore()
-        for volume in ('app-data', 'postgres-data', 'clickhouse-data'):
+        for volume in ('app-data', 'postgres-data', 'trajectdb-data', 'trajectdb-pg-mirror-data'):
             for phase in VOLUME_PHASES:
                 self.ledger.volume_phase(volume, phase)
         self.ledger.checkpoint('restore_data_committed')
@@ -163,7 +163,7 @@ class RecoveryLedgerTests(unittest.TestCase):
                     ledger.seal_backup(seal_for(ledger))
                 if method == 'barrier':
                     ledger.decide_restore()
-                    for volume in ('app-data', 'postgres-data', 'clickhouse-data'):
+                    for volume in ('app-data', 'postgres-data', 'trajectdb-data', 'trajectdb-pg-mirror-data'):
                         for phase in VOLUME_PHASES:
                             ledger.volume_phase(volume, phase)
                     ledger.checkpoint('restore_data_committed')
@@ -233,7 +233,7 @@ scenario,method,edge=sys.argv[4:]
 if scenario in ('restore','success','barrier','begin','complete'): l.seal_backup(seal_for(l))
 if scenario in ('barrier','begin','complete'): l.decide_restore()
 if scenario=='barrier':
- for volume in ('app-data','postgres-data','clickhouse-data'):
+ for volume in ('app-data','postgres-data','trajectdb-data','trajectdb-pg-mirror-data'):
   for p in VOLUME_PHASES: l.volume_phase(volume,p)
  l.checkpoint('restore_data_committed')
 if scenario=='complete': op=l.begin('clear',identity={'id':'a'*64})
@@ -277,7 +277,7 @@ else: l.arm_previous_start()
         # reads it. These are filesystem/control-plane tests, not Docker evidence.
         root = str(Path(__file__).resolve().parents[2])
         boundaries = list(PHASES)
-        boundaries += ['volume:' + volume + ':' + phase for volume in ('app-data', 'postgres-data', 'clickhouse-data') for phase in VOLUME_PHASES]
+        boundaries += ['volume:' + volume + ':' + phase for volume in ('app-data', 'postgres-data', 'trajectdb-data', 'trajectdb-pg-mirror-data') for phase in VOLUME_PHASES]
         for boundary in boundaries:
             with self.subTest(boundary=boundary):
                 attempt = hashlib.md5(boundary.encode()).hexdigest()
@@ -301,7 +301,7 @@ else:
    _,volume,phase=b.split(':')
    for p in VOLUME_PHASES[:VOLUME_PHASES.index(phase)+1]: l.volume_phase(volume,p)
   elif b in ('previous_start_armed','previous_starting','previous_verifying','restore_verified','restore_metadata_committed','restored'):
-   for volume in ('app-data','postgres-data','clickhouse-data'):
+   for volume in ('app-data','postgres-data','trajectdb-data','trajectdb-pg-mirror-data'):
     for p in VOLUME_PHASES: l.volume_phase(volume,p)
    l.checkpoint('restore_data_committed'); l.arm_previous_start()
    if b!='previous_start_armed': l.checkpoint(b)

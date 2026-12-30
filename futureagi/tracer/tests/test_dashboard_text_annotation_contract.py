@@ -10,19 +10,15 @@ from tracer.serializers.dashboard import (
     DashboardQuerySerializer,
     DashboardWidgetSerializer,
 )
-from tracer.services.clickhouse.query_builders.dashboard import (
+from tracer.services.trajectdb.query_builders.dashboard import (
     DashboardQueryBuilder,
     InvalidMetricCombinationError,
 )
-from tracer.services.clickhouse.query_builders.dataset_dashboard import (
+from tracer.services.trajectdb.query_builders.dataset_dashboard import (
     DatasetQueryBuilder,
 )
-from tracer.services.clickhouse.v2.property_catalog.source_adapters import (
-    _annotation_definition,
-)
-from tracer.services.clickhouse.v2.query_builders.dashboard import (
-    DashboardQueryBuilderV2,
-)
+from tracer.services.property_catalog.source_adapters import _annotation_definition
+from tracer.services.trajectdb.query_builders.dashboard import DashboardQueryBuilderV2
 from tracer.services.dashboard_metrics_catalog import _annotation_label_metric_entry
 from tracer.views.dashboard import DashboardReadQuerySerializer
 

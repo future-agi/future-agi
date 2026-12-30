@@ -651,7 +651,9 @@ export function retryBody(body, result) {
   };
 }
 
-const INTERNAL_TEXT = /Traceback|Stack\s*trace|SELECT\s|DB::|ClickHouse/i;
+// The store markers are those of INTERNAL_ERROR_MARKERS (utils/safeMessage.js).
+const INTERNAL_TEXT =
+  /Traceback|Stack\s*trace|SELECT\s|DB::|TrajectDB|ClickHouse/i;
 // The client's own words when the answer had no body; never a reason.
 const CLIENT_TEXT =
   /^(Request failed with status code \d+|Network Error|timeout of \d+ms exceeded|Something went wrong)$/i;

@@ -4,6 +4,7 @@ Provides fixtures specific to model_hub models and test data.
 """
 
 from importlib import import_module
+from itertools import product
 
 import pytest
 
@@ -54,24 +55,24 @@ def _evidence_execute_naming_nothing(sent):
     store whose every trace holds rows and no row names a call or a mark.
 
     Answers the size probe and the evidence statement for each trace the read
-    asks for (``ev_pairs``, without its ``("", "")`` filler) with one row that
-    names nothing: ``read_trace_evidence`` then decides the trace with no
-    link, as it does over a real store, and its own probe, size and
-    missing-row rules still run. Each statement is recorded in ``sent``.
+    asks for with one row that names nothing: ``read_trace_evidence`` then
+    decides the trace with no link, as it does over a real store, and its own
+    probe, size and missing-row rules still run. Nothing was named before a
+    span was replaced either. Each statement is recorded in ``sent``.
     """
+    from tracer.services.simulation_recordings import PROVENANCE_TABLE
 
     def execute(sql, params, settings, timeout_ms):
         sent.append((sql, params, settings, timeout_ms))
-        rows = []
-        for project_id, trace_id in params["ev_pairs"]:
-            if not trace_id:
-                continue
-            key = {"ev_project_id": project_id, "ev_trace_id": trace_id}
-            if "AS ev_rows" in sql:
-                rows.append({**key, "ev_rows": 1})
-            else:
-                rows.append({**key, "evidence_rows": 0, "evidence": []})
-        return rows
+        if PROVENANCE_TABLE in sql:
+            return []
+        answer = {"ev_rows": 1} if "AS ev_rows" in sql else {"ev_part": "trace"}
+        return [
+            {"ev_project_id": project_id, "ev_trace_id": trace_id, **answer}
+            for project_id, trace_id in product(
+                params["ev_key_projects"], params["ev_key_traces"]
+            )
+        ]
 
     return execute
 

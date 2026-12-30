@@ -13,7 +13,7 @@ const MAX_CHOICE_TEXT = 16_384;
 const MAX_CHOICES = 256;
 const MAX_DEPTH = 4;
 
-// Match Python/ClickHouse character bounds, not UTF-16 code units. The cheap
+// Match the backend's character bounds, not UTF-16 code units. The cheap
 // first check also avoids expanding an arbitrarily large supplied string.
 const choiceTextTooLong = (text) =>
   text.length > MAX_CHOICE_TEXT * 2 ||

@@ -65,7 +65,7 @@ def withheld_traces(organization_id, project_id, trace_ids, memo=None) -> set:
     lookups and the reads already asked. A lookup or a read that fails
     raises.
     """
-    from tracer.services.clickhouse.read_budget import ReadDeadline
+    from tracer.services.read_deadlines import ReadDeadline
     from tracer.services.simulation_recordings import (
         STRICT_NO_ROWS,
         TraceEvidence,

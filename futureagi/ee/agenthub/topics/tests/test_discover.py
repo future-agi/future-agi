@@ -216,7 +216,7 @@ class World:
             monkeypatch.setattr(units, "load_sessions", self.load_sessions)
         else:
             monkeypatch.setattr(
-                "tracer.services.clickhouse.v2.get_reader", lambda: reader
+                "tracer.services.trajectdb.span_reader.get_reader", lambda: reader
             )
             monkeypatch.setattr(units, "_user_labels", lambda ids: {})
         monkeypatch.setattr(summarise, "chat_json", self.summarise_reply)

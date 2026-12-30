@@ -189,7 +189,7 @@ describe("Choice field visibility depends on the eval's output type", () => {
     // baseSavedAlert is a Pass/Fail eval hydrated with threshold_metric_value
     // "Passed". The picker mock resolves to [] here, the same shape it has
     // while the get_eval_names query is in flight, 503s, or the eval simply
-    // has no ClickHouse rows yet — selectedEval is then undefined. Without
+    // has no TrajectDB rows yet — selectedEval is then undefined. Without
     // the eval the form can't tell Pass/Fail from score, so an update leaves
     // the field out: the server keeps the stored choice for a Pass/Fail eval
     // and drops it for a score eval, where resending it would 400.

@@ -66,16 +66,15 @@ test('rejects a non-positive or fractional page bound', async () => {
   }
 });
 
-// OBS-E2E-008: the source oracle must stay cheap on a populated ClickHouse and
+// OBS-E2E-008: the source oracle must stay cheap on a populated TrajectDB and
 // the value walks must not cap at a fixed page count.
 const parts = readFileSync(new URL('../flows/observe/catalog-voice-values.parts.ts', import.meta.url), 'utf8');
 
-test('voice source oracle reads spans by literal project ids with PREWHERE under FINAL', () => {
+test('voice source oracle reads spans by bound project ids', () => {
   const start = parts.indexOf('FROM spans FINAL');
   assert.ok(start > 0, 'spans oracle not found');
   const query = parts.slice(start, parts.indexOf('}),', start));
   assert.match(query, /WHERE project_id IN \(\{primary:UUID\},\{sibling:UUID\}\)/);
-  assert.match(query, /SETTINGS readonly=1,optimize_move_to_prewhere_if_final=1'/);
   assert.doesNotMatch(query, /max_threads|arrayJoin/);
 });
 

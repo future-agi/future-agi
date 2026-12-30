@@ -35,10 +35,6 @@ from django.core.cache import cache
 from django.db import connection, transaction
 from django.utils import timezone
 
-from tracer.services.clickhouse.v2.trajectory_hydration import (
-    CONTENT_UNAVAILABLE_KEY,
-    CSV_UNAVAILABLE_PREFIX,
-)
 from tracer.utils.skill_files_read import (
     RESERVED_KEY_MESSAGE,
     reserved_value_key,
@@ -46,6 +42,11 @@ from tracer.utils.skill_files_read import (
 )
 
 logger = structlog.get_logger(__name__)
+
+# How a row whose excerpt could not be read in full is marked: older runs
+# stored such rows (``excerpt_unavailable``).
+CONTENT_UNAVAILABLE_KEY = "content_unavailable"
+CSV_UNAVAILABLE_PREFIX = "[preview — full content unavailable] "
 
 ERROR = "__error__"
 SKIPPED = "__skipped__"

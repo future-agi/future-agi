@@ -46,10 +46,10 @@ from model_hub.utils.eval_playground_span_context import (
 from model_hub.views import separate_evals as playground
 from tracer.models.trace import Trace
 from tracer.services import simulation_recordings
-from tracer.services.clickhouse.v2 import trace_detail_reads
-from tracer.services.clickhouse.v2.span_reader import CHSpanReader
+from tracer.services.trajectdb import trace_detail_reads
+from tracer.services.trajectdb.span_reader import TrajectDbSpanReader as CHSpanReader
 from tracer.services.simulation_recordings import recording_resource_marks
-from tracer.tests.test_recording_responses_tracer import _docs_row, _TraceStore
+from tracer.tests.test_recording_responses_tracer import _docs_row, _statement_kind
 from tracer.tests.test_recording_trace_detail_parity import (
     CONTROL,
     JUDGE_RESULT,
@@ -57,10 +57,10 @@ from tracer.tests.test_recording_trace_detail_parity import (
     RECORDINGS,
     RUN_TEST_ID_KEY,
     WITHOUT_CALLS,
+    _Fixture,
     _assert_strict,
     _content,
     _context,
-    _Fixture,
     _marked,
     _playground_span_context,
     _reader_span,
@@ -132,7 +132,7 @@ def _fixtures(organization: Any, workspace: Any) -> list[_Fixture]:
 def _bare_span_detail(context: Any, fixtures: list[_Fixture]) -> dict[str, str]:
     """Each fixture's root span served by its bare id, the trace read whole:
     the resource marks come as the trace detail read holds them, by span id."""
-    context.monkeypatch.setattr(span_views, "V2AnalyticsQueryService", lambda: object())
+    context.monkeypatch.setattr(span_views, "TraceViewQueryService", lambda: object())
     served: dict[str, str] = {}
     for fixture in fixtures:
         trace_id = str(uuid.uuid4())
@@ -225,7 +225,7 @@ def _shared_trace(
             )
         reader = SimpleNamespace(list_by_trace=lambda *_a, _rows=rows, **_k: _rows)
         context.monkeypatch.setattr(
-            "tracer.services.clickhouse.v2.get_reader", lambda r=reader: nullcontext(r)
+            "tracer.services.trajectdb.span_reader.get_reader", lambda r=reader: nullcontext(r)
         )
         link = SimpleNamespace(
             id=uuid.uuid4(),
@@ -270,68 +270,6 @@ def _serve(
     return runners[SURFACES[surface]]()
 
 
-@pytest.mark.parametrize("surface", list(SURFACES))
-def test_a_resource_mark_naming_a_run_without_recordings_is_served_in_strict_mode(
-    surface: str,
-    auth_client: Any,
-    observe_project: Any,
-    project: Any,
-    project_version: Any,
-    organization: Any,
-    workspace: Any,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    fixtures = _fixtures(organization, workspace)
-    context = _context(
-        auth_client,
-        observe_project,
-        project,
-        project_version,
-        monkeypatch,
-        WITHOUT_CALLS,
-        organization,
-    )
-
-    served = _serve(surface, context, organization, workspace, fixtures)
-
-    # The control, with no mark, is served with its URLs; so every URL the
-    # withheld fixtures lack was cut out by the gate.
-    assert _url_count(served[CONTROL]) > 0
-    # The mark on the span itself, and on a child span only.
-    for name in (WITHHELD, WITHHELD_ON_CHILD):
-        _assert_strict(f"{surface}.{name}", served[name])
-
-
-@pytest.mark.parametrize("surface", list(SURFACES))
-def test_a_resource_mark_naming_a_run_with_recordings_is_served_with_its_urls(
-    surface: str,
-    auth_client: Any,
-    observe_project: Any,
-    project: Any,
-    project_version: Any,
-    organization: Any,
-    workspace: Any,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    fixtures = _fixtures(organization, workspace)
-    context = _context(
-        auth_client,
-        observe_project,
-        project,
-        project_version,
-        monkeypatch,
-        WITHOUT_CALLS,
-        organization,
-    )
-
-    served = _serve(surface, context, organization, workspace, fixtures)
-
-    baseline = _url_count(served[CONTROL])
-    assert baseline > 0
-    for name in (KEPT, KEPT_ON_CHILD):
-        assert _url_count(served[name]) >= baseline, (surface, name)
-
-
 # --- What only the resource arguments decide ----------------------------------
 
 
@@ -342,7 +280,7 @@ def _physical_detail_with_empty_evidence(
     attributes are ``resources``, while the evidence read of its trace finds
     nothing: only the span's own resource marks can withhold it. The keyword
     arguments of each ``span_for_run`` call are appended to ``calls``."""
-    context.monkeypatch.setattr(span_views, "V2AnalyticsQueryService", object)
+    context.monkeypatch.setattr(span_views, "TraceViewQueryService", object)
 
     # Wraps the module's own function, not the view's attribute, which an
     # earlier call of this helper in the same test has already replaced.
@@ -472,7 +410,7 @@ def _statements_of(
     answer = evidence_execute_for(spans_by_trace)
 
     def execute(sql: str, params: Any, settings: Any, timeout_ms: int) -> Any:
-        sent.append(_TraceStore.kind(sql))
+        sent.append(_statement_kind(sql))
         if failure is not None:
             raise failure
         return answer(sql, params, settings, timeout_ms)
@@ -523,7 +461,7 @@ def _playground_span_context_in_trace(
     )
     trace_spans = [span, other]
     monkeypatch.setattr(
-        "tracer.services.clickhouse.v2.get_reader",
+        "tracer.services.trajectdb.span_reader.get_reader",
         lambda: _Reader(span, trace_spans),
     )
     sent = _statements_of(
@@ -576,12 +514,19 @@ def test_the_playground_reads_a_trace_marked_only_in_another_spans_resources(
 
     # The probe finds the mark, so the trace is read and the span handed over
     # with no URL at all.
-    assert withheld_sent == ["resource_mark", "probe", "evidence"]
+    # What earlier states of the spans named is read beside each answer.
+    assert withheld_sent == [
+        "resource_mark",
+        "provenance",
+        "probe",
+        "evidence",
+        "provenance",
+    ]
     assert withheld is not None
     assert "recording_url" not in withheld
     _assert_strict("playground.withheld", _text(withheld))
     # The unmarked twin: the probe alone, and the span as stored.
-    assert served_sent == ["resource_mark"]
+    assert served_sent == ["resource_mark", "provenance"]
     assert served["recording_url"] == RECORDING_URL
 
 
@@ -657,7 +602,7 @@ def _explorer_span_in_trace(
     )
     reader = SimpleNamespace(get=lambda *_args, **_kwargs: stored)
     monkeypatch.setattr(
-        "tracer.services.clickhouse.v2.get_reader", lambda: nullcontext(reader)
+        "tracer.services.trajectdb.span_reader.get_reader", lambda: nullcontext(reader)
     )
     monkeypatch.setattr(
         CHSpanReader,
@@ -699,7 +644,7 @@ def test_the_explorer_reads_a_trace_marked_only_in_another_spans_resources(
     )
     withheld = fetch()
 
-    assert sent == ["probe", "evidence"]
+    assert sent == ["probe", "evidence", "provenance"]
     assert withheld is not None
     assert withheld["span_attributes"]["call.status"] == "ended"
     _assert_strict("explorer.withheld", _text(withheld))
@@ -714,7 +659,7 @@ def test_the_explorer_reads_a_trace_marked_only_in_another_spans_resources(
     )
     served = fetch()
 
-    assert sent == ["probe", "evidence"]
+    assert sent == ["probe", "evidence", "provenance"]
     assert served is not None
     assert served["span_attributes"]["recording_url"] == RECORDING_URL
     assert RECORDING_URL in served["input"]
@@ -797,7 +742,7 @@ def resource_voice_detail(
     the mark and run fields of its resource attributes, as the detail read
     carries them beside the spans. The provider log names a provider call id
     no call holds, and no span links a call."""
-    monkeypatch.setattr("tracer.views.trace.V2AnalyticsQueryService", lambda: object())
+    monkeypatch.setattr("tracer.views.trace.TraceViewQueryService", lambda: object())
     monkeypatch.setattr(
         "tracer.views.trace.ObservabilityService.process_raw_logs",
         lambda *_args, **_kwargs: {

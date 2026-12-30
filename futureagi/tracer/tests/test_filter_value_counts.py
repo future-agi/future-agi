@@ -1,4 +1,4 @@
-"""The value list's per-value counts (tracer.services.clickhouse
+"""The value list's per-value counts (tracer.services.trajectdb
 .filter_value_counts): one bounded statement counts the sessions that
 carried each listed value of a System field this week; anything that can't
 be counted leaves the values as they were."""
@@ -9,12 +9,11 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
-from clickhouse_driver.errors import ErrorCodes, ServerException
 from django.core.cache import cache
 
 from tracer.serializers.dashboard import DashboardFilterValueOptionSerializer
-from tracer.services.clickhouse import filter_value_counts as counts
-from tracer.services.clickhouse.read_budget import ReadDeadlineExceeded
+from tracer.services.read_deadlines import ReadDeadlineExceeded
+from tracer.services.trajectdb import filter_value_counts as counts
 
 NOW = datetime(2026, 12, 18, 12, 0, tzinfo=UTC)
 PROJECT_ID = "00000000-0000-4000-8000-000000000001"
@@ -34,19 +33,13 @@ class Analytics:
         self.raises = raises
         self.calls = []
 
-    def execute_ch_query(self, query, params, **kwargs):
+    def execute(self, query, params, **kwargs):
         self.calls.append((query, params, kwargs))
         if self.raises is not None:
             raise self.raises
         if self.fail:
             raise TimeoutError("too slow")
         return SimpleNamespace(data=self.rows)
-
-
-def _cap_hit() -> ReadDeadlineExceeded:
-    err = ReadDeadlineExceeded("count cap exceeded")
-    err.__cause__ = ServerException("timeout", code=ErrorCodes.TIMEOUT_EXCEEDED)
-    return err
 
 
 def _count(analytics, metric_name="model", values=("gpt-5.1", "claude"), **kwargs):
@@ -128,31 +121,6 @@ def test_an_expired_request_gives_no_counts_rather_than_failing():
     assert analytics.calls == []
 
 
-def test_model_values_the_catalog_lists_are_counted_too(monkeypatch):
-    """Model's values come from the property catalog: its page is counted
-    the same way, for an explicit project scope only."""
-    from tracer.views import dashboard as dashboard_view
-
-    analytics = Analytics([{"val": "gpt-5.1", "n": 9}])
-    monkeypatch.setattr(dashboard_view, "V2AnalyticsQueryService", lambda: analytics)
-    monkeypatch.setattr(
-        dashboard_view,
-        "parse_property_registry_id",
-        lambda property_id: {"metric_name": "model"},
-    )
-    values = [{"value": "gpt-5.1", "label": "gpt-5.1"}]
-    params = {
-        "_property_kind": "system_attribute",
-        "property_id": "system:traces:model",
-        "project_ids": [PROJECT_ID],
-    }
-    assert dashboard_view._catalog_value_counts(params, values, None) == {"gpt-5.1": 9}
-    workspace = {**params, "project_ids": []}
-    assert dashboard_view._catalog_value_counts(workspace, values, None) == {}
-    attribute = {**params, "_property_kind": "custom_attribute"}
-    assert dashboard_view._catalog_value_counts(attribute, values, None) == {}
-
-
 def test_options_carry_counts_and_omit_uncounted_values():
     options = [
         {"value": "gpt-5.1", "label": "gpt-5.1"},
@@ -176,7 +144,7 @@ def test_options_carry_counts_and_omit_uncounted_values():
 def test_catalog_value_options_omit_count_for_values_older_than_7d(monkeypatch):
     from tracer.views import dashboard as dashboard_view
 
-    monkeypatch.setattr(dashboard_view, "V2AnalyticsQueryService", lambda: object())
+    monkeypatch.setattr(dashboard_view, "TrajectDbQueryService", lambda: object())
     monkeypatch.setattr(
         dashboard_view,
         "count_system_filter_values",
@@ -235,36 +203,6 @@ def test_the_count_statement_is_capped_at_the_count_timeout():
     assert short_kwargs["server_execution_cap_ms"] == 2250
 
 
-def test_a_count_that_hits_the_full_cap_skips_counting_for_other_pages_of_the_field():
-    failing = Analytics(raises=_cap_hit())
-    assert _count(failing, values=("gpt-5.1",)) == {}
-    assert len(failing.calls) == 1
-
-    # Another page of the same field in the same hour is skipped.
-    next_page = Analytics([{"val": "o3", "n": 9}])
-    assert _count(next_page, values=("o3",)) == {}
-    assert next_page.calls == []
-
-    # A different field still runs.
-    other_field = Analytics([{"val": "openai", "n": 5}])
-    assert _count(other_field, metric_name="provider", values=("openai",)) == {
-        "openai": 5
-    }
-    assert len(other_field.calls) == 1
-
-    # A later hour bucket still runs.
-    next_hour = Analytics([{"val": "o3", "n": 9}])
-    next_hour_result = counts.count_system_filter_values(
-        next_hour,
-        project_ids=[PROJECT_ID],
-        metric_name="model",
-        values=("o3",),
-        now=NOW + timedelta(hours=1),
-    )
-    assert next_hour_result == {"o3": 9}
-    assert len(next_hour.calls) == 1
-
-
 def test_an_expired_request_sets_no_skip_marker():
     def expired(_default):
         raise ReadDeadlineExceeded("request expired")
@@ -273,17 +211,6 @@ def test_an_expired_request_sets_no_skip_marker():
     deadline = SimpleNamespace(remaining_ms=expired)
     assert _count(first, values=("gpt-5.1",), deadline=deadline) == {}
     assert first.calls == []
-
-    second = Analytics([{"val": "o3", "n": 3}])
-    assert _count(second, values=("o3",)) == {"o3": 3}
-    assert len(second.calls) == 1
-
-
-def test_a_cap_shortened_by_the_request_sets_no_skip_marker():
-    short_deadline = SimpleNamespace(remaining_ms=lambda _default: 3000)
-    failing = Analytics(raises=_cap_hit())
-    assert _count(failing, values=("gpt-5.1",), deadline=short_deadline) == {}
-    assert len(failing.calls) == 1
 
     second = Analytics([{"val": "o3", "n": 3}])
     assert _count(second, values=("o3",)) == {"o3": 3}

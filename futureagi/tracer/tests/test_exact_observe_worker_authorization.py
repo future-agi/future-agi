@@ -10,12 +10,12 @@ from django.core.exceptions import ObjectDoesNotExist
 
 @pytest.mark.unit
 @pytest.mark.django_db
-def test_exact_observe_worker_reauthorizes_project_before_clickhouse(
+def test_exact_observe_worker_reauthorizes_project_before_the_read(
     observe_project,
     organization,
     workspace,
 ):
-    from tracer.services.clickhouse.v2 import query_service
+    from tracer.services.trajectdb import query_service
     from tracer.tasks import exact_aggregation
 
     identity = {
@@ -35,12 +35,12 @@ def test_exact_observe_worker_reauthorizes_project_before_clickhouse(
         }
     )
     with patch(
-        "tracer.services.clickhouse.exact_graph_reads.read_exact_agent_graph",
+        "tracer.services.trajectdb.exact_graph_reads.read_exact_agent_graph",
         reader,
     ):
         with patch.object(
             query_service,
-            "V2AnalyticsQueryService",
+            "TrajectDbQueryService",
             return_value=object(),
         ):
             exact_aggregation._observe_payload("observe-agent-graph", identity)
@@ -78,7 +78,7 @@ def test_exact_observe_worker_rejects_invalid_scope_before_clickhouse(
 
     reader = MagicMock()
     with patch(
-        "tracer.services.clickhouse.exact_graph_reads.read_exact_agent_graph",
+        "tracer.services.trajectdb.exact_graph_reads.read_exact_agent_graph",
         reader,
     ):
         with pytest.raises((ValueError, ObjectDoesNotExist)):
@@ -88,7 +88,7 @@ def test_exact_observe_worker_rejects_invalid_scope_before_clickhouse(
 
 @pytest.mark.unit
 def test_exact_observe_dispatch_serializes_trusted_tenant_scope():
-    from tracer.services.clickhouse import graph_dispatch
+    from tracer.services.trajectdb import graph_dispatch
 
     cache.clear()
     with patch(

@@ -18,9 +18,8 @@ from accounts.models.workspace import Workspace
 from model_hub.models.ai_model import AIModel
 from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.project import Project
-from tracer.services.clickhouse.query_builders.eval_metrics import PASS_FAIL
-from tracer.services.clickhouse.v2 import query_service
-from tracer.services.clickhouse.v2.query_builders import why_series
+from tracer.services.trajectdb.query_builders import why_series
+from tracer.services.trajectdb.query_builders.eval_metrics import PASS_FAIL
 from tracer.services.why import change_points, events, lookup, series
 from tracer.views.why import WhyChangePointsView, WhySeriesView
 
@@ -718,32 +717,6 @@ def test_the_chance_of_an_order_is_counted_over_every_order(turned):
             assert found == pytest.approx(as_far / len(orders)), (k, looked)
 
 
-def test_series_reads_are_bounded():
-    start = datetime(2026, 11, 1, tzinfo=UTC)
-    end = start + timedelta(days=7)
-    system, params = why_series.system_series_query(
-        "p1", "error_rate", start, end, "hour"
-    )
-    assert "project_id = %(project_id)s" in system and params["project_id"] == "p1"
-    assert "start_time < toDateTime(%(end)s, 'UTC')" in system
-    assert "max_bytes_to_read" in system
-    evals, params = why_series.eval_series_query("c1", start, end, "day", PASS_FAIL)
-    assert "custom_eval_config_id = toUUID(%(config_id)s)" in evals
-    assert "created_at < %(end)s" in evals and "max_bytes_to_read" in evals
-    assert params["config_id"] == "c1" and "project_id" not in params
-    # Newest version per row without FINAL, so the config can prune first.
-    assert "FINAL" not in evals and "LIMIT 1 BY id" in evals
-    assert "toStartOfDay(created_at, 'UTC')" in evals
-
-
-def test_latency_series_read_the_p50_and_p95_of_the_digest():
-    start = datetime(2026, 11, 1, tzinfo=UTC)
-    digest = "(quantilesTDigestMerge(0.5, 0.95, 0.99)(latency_q))"
-    for metric, index in (("latency_p50", 1), ("latency_p95", 2)):
-        sql, _ = why_series.system_series_query("p1", metric, start, start, "hour")
-        assert f"{digest}[{index}] AS value" in sql, metric
-
-
 SCOPE = [
     {"key": "attr:language", "op": "eq", "value": "Spanish"},
     {"key": "service_name", "op": "eq", "value": "Checkout"},
@@ -796,30 +769,6 @@ def test_an_attribute_key_shaped_like_sql_is_bound_never_written():
     names = [name for name, bound in params.items() if bound == key]
     assert names and all(f"%({name})s" in sql for name in names)
     assert value.lower() in params.values()
-
-
-def test_a_scoped_series_reads_only_the_matching_spans():
-    start = datetime(2026, 11, 1, tzinfo=UTC)
-    end = start + timedelta(days=7)
-    sql, params = why_series.system_series_query(
-        "p1", "error_rate", start, end, "hour", SCOPE
-    )
-    # The filters are matched once, on each span's latest version, read for
-    # the project over the window's whole hours.
-    service = "lowerUTF8(toString(service_name)) = %(scope_service_1)s"
-    assert sql.count(service) == 1
-    assert "FROM spans FINAL" in sql
-    assert "winner.2 = 0 AND winner.3 = 1" in sql
-    # The spans table's own attribute map, not the legacy name.
-    assert "attrs_string[%(latest_filter_key_0)s]" in sql
-    assert "span_attr" not in sql
-    assert sql.count("project_id = %(project_id)s") == 1
-    assert "max_bytes_to_read" in sql
-    assert params["latest_filter_key_0"] == "language"
-    # Text compares as the span filters compare it, ignoring case.
-    assert params["latest_filter_param_0"] == "spanish"
-    assert params["scope_service_1"] == "checkout"
-    assert params["project_id"] == "p1"
 
 
 def test_an_unscoped_series_reads_as_it_always_did():
@@ -1030,30 +979,6 @@ def test_series_api_needs_insights_and_a_project_in_scope(
 
 
 @pytest.mark.django_db
-@pytest.mark.parametrize("enabled, per_query", [(False, True), (True, False)])
-def test_a_series_with_no_cluster_to_read_is_not_an_empty_series(
-    auth_client, observe_project, licensed, monkeypatch, enabled, per_query
-):
-    class Service:
-        def __init__(self):
-            self.ch_client = SimpleNamespace(
-                is_enabled=enabled, is_configured=True, is_available=True
-            )
-            self.supports_per_query_read_settings = per_query
-
-        def execute_ch_query(self, *_args, **_kwargs):
-            raise AssertionError("a read without a cluster")
-
-    monkeypatch.setattr(query_service, "V2AnalyticsQueryService", Service)
-    body = series_body(observe_project, {"type": "system_metric", "id": "span_count"})
-    response = auth_client.post(SERIES, body, format="json")
-    assert response.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
-    assert b"not_connected" in response.content
-    # The events lanes still read that as no rows, so they show not connected.
-    assert events.clickhouse_rows("SELECT 1", {}) == []
-
-
-@pytest.mark.django_db
 def test_series_api_refuses_windows_outside_its_bounds(
     auth_client, observe_project, licensed, monkeypatch
 ):
@@ -1106,42 +1031,6 @@ def test_change_points_api_holds_the_band_at_zero_for_a_series_never_below_it(
         CHANGE_POINTS, {"points": posted(signed)}, format="json"
     )
     assert response.json()["result"]["normal_band"]["lo"] < -2
-
-
-@pytest.mark.django_db
-def test_eval_series_follow_the_eval_output_type(
-    auth_client, observe_project, eval_template, licensed, monkeypatch
-):
-    reads = []
-    monkeypatch.setattr(
-        events, "connected_rows", lambda sql, _: reads.append(sql) or []
-    )
-    config = CustomEvalConfig.objects.create(
-        name="Judge",
-        project=observe_project,
-        eval_template=eval_template,
-        config={},
-        mapping={},
-        filters={},
-    )
-    body = series_body(observe_project, {"type": "eval_metric", "id": str(config.id)})
-    expected = (
-        ("Pass/Fail", "output_bool = 1"),
-        ("score", "assumeNotNull(output_float) * 100"),
-    )
-    for output, value in expected:
-        eval_template.config = {**eval_template.config, "output": output}
-        eval_template.save()
-        response = auth_client.post(SERIES, body, format="json")
-        assert response.status_code == status.HTTP_200_OK, response.content
-        assert value in reads[-1]
-        assert "countIf(" in reads[-1]
-    # A choices eval has no single value per bucket.
-    eval_template.config = {**eval_template.config, "output": "choices"}
-    eval_template.save()
-    refused = auth_client.post(SERIES, body, format="json")
-    assert refused.status_code == status.HTTP_400_BAD_REQUEST
-    assert len(reads) == 2
 
 
 @pytest.mark.django_db

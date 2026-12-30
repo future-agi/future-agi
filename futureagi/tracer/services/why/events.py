@@ -11,10 +11,9 @@ from uuid import UUID
 
 from tracer.models.project import Project
 from tracer.models.why import RELEASE, SENT_KINDS, ChangeMarker
-from tracer.services.clickhouse.read_budget import (
-    ReadDeadlineExceeded,
-    is_clickhouse_api_read_unavailable_error,
-)
+from tracer.services.read_deadlines import ReadDeadlineExceeded
+from tracer.services.trajectdb.errors import is_read_unavailable_error
+from tracer.services.trajectdb.query_service import TrajectDbQueryService
 from tracer.services.why import explain, gate, lanes, marked_detail
 from tracer.services.why.collectors import agent, model, prompt, tool, traffic
 from tracer.services.why.collectors import eval as eval_lane
@@ -28,12 +27,12 @@ COLLECTORS: dict[str, Callable[..., tuple[str, list[dict]]]] = {
     "traffic": traffic.collect,
 }
 # Lanes that answer from Postgres: the agent and traffic lanes read only
-# Postgres, and the eval lane reads its versions there and ClickHouse only
-# for the definition hash. They answer when ClickHouse cannot, so they do not
+# Postgres, and the eval lane reads its versions there and TrajectDB only
+# for the definition hash. They answer when TrajectDB cannot, so they do not
 # decide whether a budget error of the other lanes propagates, and their own
 # budget error only marks them unavailable.
 POSTGRES_LANES = frozenset({"agent", "eval", "traffic"})
-# Wall-time cap for one read, enforced by ClickHouse.
+# Wall-time cap for one read.
 READ_CAP_MS = 20_000
 # The cap a read inside ``read_cap`` gets instead; READ_CAP_MS elsewhere.
 _CAP_MS: ContextVar[int] = ContextVar("why_read_cap_ms", default=READ_CAP_MS)
@@ -58,10 +57,6 @@ RELEASE_WORD = "release"
 MARKED = "from marked changes"
 
 
-class NotConnected(Exception):
-    """The direct-write cluster is not there to read, so nothing was read."""
-
-
 @contextmanager
 def read_cap(cap_ms: int) -> Iterator[None]:
     """Reads made by ``connected_rows`` inside this block get ``cap_ms``.
@@ -83,33 +78,11 @@ def read_cap_ms() -> int:
 
 
 def connected_rows(sql: str, params: dict) -> list[dict]:
-    """Rows of one bounded read on the direct-write (CH25) cluster, where the
-    v2 ``spans`` table these statements read lives. Raises ``NotConnected``
-    when the statement was not run.
-    """
-    from tracer.services.clickhouse.v2.query_service import V2AnalyticsQueryService
-
-    service = V2AnalyticsQueryService()
-    client = service.ch_client
-    if not (client.is_enabled and client.is_configured and client.is_available):
-        raise NotConnected
-    # A server profile locked read-only refuses the statement's own caps.
-    if not service.supports_per_query_read_settings:
-        raise NotConnected
-    rows: list[dict] = service.execute_ch_query(
-        sql, params, server_execution_cap_ms=read_cap_ms()
-    ).data
-    return rows
-
-
-def clickhouse_rows(sql: str, params: dict) -> list[dict]:
-    """``connected_rows``, with no rows when the cluster is not there: there
-    is nothing to check, so every lane stays not connected.
-    """
-    try:
-        return connected_rows(sql, params)
-    except NotConnected:
-        return []
+    """The raw rows of one read, stopped at ``read_cap_ms``. The builders'
+    ``*_rows`` functions turn them into the rows a caller reads. An outage
+    raises, so a lane that could not be read is never shown as unchanged."""
+    result = TrajectDbQueryService().execute(sql, params, timeout_ms=read_cap_ms())
+    return result.as_dicts()
 
 
 def whole_hours(start, end):
@@ -319,7 +292,7 @@ def recorded(project, start, end) -> dict:
             # No reader: the agent lane then reads its markers alone.
             origin, lane_events = collector(project, start, end, None)
         except Exception as exc:
-            if not is_clickhouse_api_read_unavailable_error(exc):
+            if not is_read_unavailable_error(exc):
                 raise
             # More markers or new topics than one answer carries.
             unavailable.add(lane)
@@ -358,7 +331,7 @@ def collect(
 ) -> dict:
     """Events, source states and the parts of a lane that were not checked.
     A lane whose read runs out of budget is reported unavailable and the
-    others still answer; when at least one ClickHouse lane ran and none of
+    others still answer; when at least one TrajectDB lane ran and none of
     them answered, the budget error propagates. A Postgres lane's budget
     error never does. A lane switched off read nothing, so it neither answers
     nor fails. A lane that answered without one of its parts, whose read ran
@@ -367,7 +340,7 @@ def collect(
 
     A window longer than ``longest`` is read in parts (``_parts``), each lane
     whole or not at all: one that can't read every part is unavailable."""
-    run = run or clickhouse_rows
+    run = run or connected_rows
     start, end = whole_hours(start, end)
     claimed, unavailable, events = {}, set(), []
     partial: set[str] = set()
@@ -395,20 +368,20 @@ def collect(
     for lane, collector in COLLECTORS.items():
         if kinds and lane not in kinds:
             continue
-        clickhouse = lane not in POSTGRES_LANES
-        ran = ran or clickhouse
+        reads_spans = lane not in POSTGRES_LANES
+        ran = ran or reads_spans
         try:
             origin, lane_events = read(lane, collector)
         except lanes.SwitchedOff:
             continue
         except Exception as exc:
-            if not is_clickhouse_api_read_unavailable_error(exc):
+            if not is_read_unavailable_error(exc):
                 raise
             unavailable.add(lane)
-            if clickhouse:
+            if reads_spans:
                 error = exc
             continue
-        if clickhouse:
+        if reads_spans:
             answered = True
         if origin:
             claimed[lane] = origin

@@ -67,7 +67,7 @@ _IS_LOCAL = ENV_TYPE in ("local", "test")
 # Exact analytics continue to use the existing XL queue unless a deployment
 # explicitly provisions the dedicated single-slot worker.  This keeps local,
 # development, EU, and self-hosted installs compatible while allowing the US
-# ClickHouse cluster to opt into strict refresh admission. The standalone install's
+# deployment to opt into strict refresh admission. The standalone install's
 # embedded Temporal worker (tfc/temporal/embedded.py) polls the dedicated queue
 # with one slot, so it defaults there.
 EXACT_AGGREGATION_TASK_QUEUE = os.getenv(
@@ -90,14 +90,6 @@ DASHBOARD_V1_REFRESH_WORKERS_READY = (
 DASHBOARD_ZONED_REFRESH_WORKERS_READY = (
     os.getenv("DASHBOARD_ZONED_REFRESH_WORKERS_READY", "").strip().lower() == "true"
 )
-
-# Eval-usage API reads use ClickHouse in deployed environments. Keep the
-# source selection explicit so contract tests and standalone installs can use
-# the existing PostgreSQL fallback without changing global ClickHouse routing.
-EVAL_USAGE_CLICKHOUSE_ENABLED = os.getenv(
-    "EVAL_USAGE_CLICKHOUSE_ENABLED",
-    "true",
-).lower() in ("true", "1", "t", "yes", "y")
 
 # Agent-eval Data Injection: trace and session contexts carry a bounded digest
 # of span inputs/outputs (tool spans first) so the judge sees tool evidence
@@ -179,7 +171,7 @@ METRICS_RETENTION_DAYS_PROVIDER = (
     "tfc.capabilities.retention.current_trace_retention_days"
 )
 
-# ClickHouse trace retention (manage.py ch_trace_retention). 0 keeps all data
+# Trace retention (manage.py ch_trace_retention). 0 keeps all data
 # outside Cloud; data goes only after its window plus the grace.
 TRACE_RETENTION_DAYS = _bounded_env_int(
     "TRACE_RETENTION_DAYS", 0, minimum=0, maximum=3650
@@ -187,16 +179,6 @@ TRACE_RETENTION_DAYS = _bounded_env_int(
 TRACE_RETENTION_GRACE_DAYS = _bounded_env_int(
     "TRACE_RETENTION_GRACE_DAYS", 90, minimum=0, maximum=365
 )
-# Empty on a single node; the cluster name ch25_apply_schema --cluster uses.
-TRACE_RETENTION_CH_CLUSTER = os.getenv("TRACE_RETENTION_CH_CLUSTER", "").strip()
-
-# Optional ClickHouse cluster whose entries intentionally expose each physical
-# replica as one read shard. Dashboard heavy reads use it only after validating
-# the identifier in the query builder; an empty value keeps the local-table
-# fallback for OSS and single-node installations.
-DASHBOARD_TRACE_REPLICA_SHARD_CLUSTER = os.getenv(
-    "DASHBOARD_TRACE_REPLICA_SHARD_CLUSTER", ""
-).strip()
 
 SIMULATOR_PHONE_NUMBERS = tuple(
     _split_env(
@@ -637,36 +619,6 @@ TRAJECTDB = {
             "TRAJECTDB_MAX_BATCH_BYTES",
         )
     },
-}
-
-CLICKHOUSE = {
-    "CH_HOST": os.getenv("CH_HOST"),
-    "CH_PORT": os.getenv("CH_PORT", "8123"),
-    "CH_USERNAME": os.getenv("CH_USERNAME", "default"),
-    "CH_PASSWORD": os.getenv("CH_PASSWORD", ""),
-    "CH_AUTH_MODE": os.getenv("CH_AUTH_MODE", "password"),
-    "CH_TOKEN_FILE": os.getenv("CH_TOKEN_FILE", ""),
-    "CH_DATABASE": os.getenv("CH_DATABASE", "futureagi"),
-    # Phase 6: ClickHouse Analytics Backend
-    "CH_ENABLED": os.getenv("CH_ENABLED", "false").lower() in ("true", "1", "yes"),
-    "CH_DUAL_WRITE": os.getenv("CH_DUAL_WRITE", "false").lower()
-    in ("true", "1", "yes"),
-    "CH_BATCH_SIZE": _env_int("CH_BATCH_SIZE", 1000),
-    "CH_FLUSH_INTERVAL_SECONDS": _env_int("CH_FLUSH_INTERVAL_SECONDS", 5),
-    "CH_MAX_RETRIES": _env_int("CH_MAX_RETRIES", 3),
-    "CH_RETRY_DELAY_SECONDS": _env_int("CH_RETRY_DELAY_SECONDS", 1),
-    # Connection pool settings
-    "CH_POOL_SIZE": _env_int("CH_POOL_SIZE", 10),
-    "CH_CONNECT_TIMEOUT": _env_int("CH_CONNECT_TIMEOUT", 10),
-    "CH_SEND_TIMEOUT": _env_int("CH_SEND_TIMEOUT", 300),
-    "CH_RECEIVE_TIMEOUT": _env_int("CH_RECEIVE_TIMEOUT", 300),
-    # Dedicated SOS/read-replica profiles may lock readonly=1 and every
-    # resource ceiling server-side. Such profiles reject per-query setting
-    # overrides, so the client must transmit none.
-    "CH_SERVER_ENFORCED_READONLY": os.getenv(
-        "CH_SERVER_ENFORCED_READONLY", "false"
-    ).lower()
-    in ("true", "1", "yes"),
 }
 
 # Password validation
@@ -3197,202 +3149,12 @@ TWO_FACTOR_CHALLENGE_TTL = 300  # 5 minutes
 WEBAUTHN_CHALLENGE_TTL = 120  # 2 minutes
 
 
-def _ch25_setting(env, name, fallback):
-    """``CH25_*`` when set to a non-empty value, else the single-cluster ``CH_*``
-    value, so one set of CH_* variables (all the Helm chart sets, CH_PASSWORD
-    included) configures the v2 client too. An empty CH25_PASSWORD used to win
-    over CH_PASSWORD and connect without one."""
-    value = env.get(name)
-    return value if value not in (None, "") else fallback
-
-
-def _clickhouse_v2_connection(env, legacy):
-    return {
-        "CH25_HOST": _ch25_setting(env, "CH25_HOST", legacy.get("CH_HOST")),
-        "CH25_HTTP_PORT": _ch25_setting(
-            env, "CH25_HTTP_PORT", env.get("CH_HTTP_PORT") or None
-        ),
-        "CH25_TCP_PORT": _ch25_setting(
-            env, "CH25_TCP_PORT", env.get("CH_PORT") or None
-        ),
-        "CH25_USER": _ch25_setting(env, "CH25_USER", legacy.get("CH_USERNAME")),
-        "CH25_PASSWORD": _ch25_setting(env, "CH25_PASSWORD", legacy.get("CH_PASSWORD")),
-        "CH25_AUTH_MODE": _ch25_setting(
-            env, "CH25_AUTH_MODE", legacy.get("CH_AUTH_MODE", "password")
-        ),
-        "CH25_TOKEN_FILE": _ch25_setting(
-            env, "CH25_TOKEN_FILE", legacy.get("CH_TOKEN_FILE", "")
-        ),
-        "CH25_DATABASE": _ch25_setting(env, "CH25_DATABASE", legacy.get("CH_DATABASE")),
-    }
-
-
-# Every query type with a v2 builder (``_REGISTRY`` in
-# tracer/services/clickhouse/v2/dispatch.py), as compose and Helm list them.
-_CH25_QUERY_TYPES = (
-    "span_list,trace_list,session_list,voice_call_list,dashboard,monitor_metrics,"
-    "eval_metrics,filter_builder,trace_detail,annotation_labels"
-)
-
-
-def _ch25_query_types_v2_only(env):
-    """``CH25_QUERY_TYPES_V2_ONLY`` as set. Unset, it is every query type when
-    the legacy CDC chain is dropped: the v1 builders read the tables that drop
-    removes, so a process started without the variable would find none."""
-    value = env.get("CH25_QUERY_TYPES_V2_ONLY")
-    if value:
-        return value
-    dropped = (env.get("CH25_DROP_LEGACY_CDC_CHAIN") or "").strip().lower()
-    return _CH25_QUERY_TYPES if dropped in ("1", "true", "yes", "on") else ""
-
-
-# ─── ClickHouse 25.3 (v2) span store ────────────────────────────────────────
-# The new spans cluster (typed Maps + typed JSON; PLAN_V2_NO_CDC). Falls back
-# to the legacy CLICKHOUSE dict above for connection details if not set
-# explicitly (_clickhouse_v2_connection) — see
-# tracer/services/clickhouse/v2/__init__.py:get_v2_config().
-CLICKHOUSE_V2 = {
-    **_clickhouse_v2_connection(os.environ, CLICKHOUSE),
-    # ``None`` means the v2-specific flag was not configured and lets
-    # ``get_v2_config`` inherit the legacy single-cluster setting.  A concrete
-    # False must be reserved for an explicit CH25 override; defaulting to False
-    # here silently disabled inheritance for server-locked read profiles.
-    "CH25_SERVER_ENFORCED_READONLY": (
-        None
-        if os.getenv("CH25_SERVER_ENFORCED_READONLY") is None
-        else os.getenv("CH25_SERVER_ENFORCED_READONLY", "").lower()
-        in ("true", "1", "yes")
-    ),
-    # ─── Per-query-type routing for the shadow-mode rollout ──────────────────
-    # Comma-separated query type names. See tracer/services/clickhouse/v2/shadow.py
-    # for RoutingMode definitions. Anything not listed defaults to V1_ONLY.
-    "QUERY_TYPES_V2_PRIMARY": os.getenv("CH25_QUERY_TYPES_V2_PRIMARY", ""),
-    "QUERY_TYPES_V2_ONLY": _ch25_query_types_v2_only(os.environ),
-    "QUERY_TYPES_SHADOW": os.getenv("CH25_QUERY_TYPES_SHADOW", ""),
-    "QUERY_TYPES_DISABLED": os.getenv("CH25_QUERY_TYPES_DISABLED", ""),
-}
-
 # Observed attributes use a separate additive index. Relational metadata keeps
 # its native readers; catalog access has no deployment label or activation gate.
 PROPERTY_CATALOG_DATABASE = os.getenv(
     "PROPERTY_CATALOG_DATABASE", "property_catalog"
 ).strip()
-PROPERTY_CATALOG_CH_HOST = os.getenv(
-    "PROPERTY_CATALOG_CH_HOST",
-    CLICKHOUSE_V2.get("CH25_HOST") or CLICKHOUSE.get("CH_HOST") or "localhost",
-).strip()
-PROPERTY_CATALOG_CH_PORT = _env_int("PROPERTY_CATALOG_CH_PORT", 9000)
-PROPERTY_CATALOG_CH_USER = os.getenv(
-    "PROPERTY_CATALOG_CH_USER", "observed_catalog_reader"
-).strip()
-PROPERTY_CATALOG_CH_PASSWORD = os.getenv("PROPERTY_CATALOG_CH_PASSWORD", "")
 del _runtime_numeric_settings
-
-# Eval-logger table read by the trace/voice/user eval-config discovery queries.
-# The CH25 spans cutover intentionally kept the legacy peerdb CDC table
-# `tracer_eval_logger` (`_peerdb_is_deleted`/`deleted` columns); the v2 table
-# `tracer_eval_logger_v2` (`is_deleted`) is its prepared replacement. Flip this
-# per-deployment (default = legacy so the peerdb-backed stacks are unaffected;
-# CH-direct stacks set it to `tracer_eval_logger_v2`). See
-# tracer/services/clickhouse/v2/schema/011_eval_logger_v2.sql + docs/CH25_MIGRATION.md.
-CH25_EVAL_LOGGER_TABLE = os.getenv("CH25_EVAL_LOGGER_TABLE", "tracer_eval_logger")
-
-# Phase 1 Trajectory Store read state (040_trajectory_items.sql). Readers
-# probe the schema (trajectory_hydration.trajectory_read_state): before 040 is
-# applied no pointer column or trajectory_items reference is emitted.
-#   unset / "" / unrecognised  false (readers off, as before the store existed);
-#   auto        READY once all six 040 spans columns and the table exist;
-#   true        same probe; refused (logged, NOT_READY) while columns are absent;
-#               READY (uncached) when no probe can run at all;
-#   false       NOT_READY unless trajectory_items is known to hold rows
-#               (re-probed every second; a count that cannot be read, or no
-#               probe at all, reads as empty: no collector release can write
-#               items while the store ships dormant); once items exist it is
-#               ignored (logged). It is not a rollback switch: it never turns
-#               a store with items back into flag-off reads.
-# Whatever the flag, pointer columns that are not exactly 040 (missing,
-# declared otherwise, or lagging on a replica) while trajectory_items holds
-# rows (or may hold them: a count that cannot be read, unless the flag is
-# false) make reads answer 503
-# (trajectory_schema_partial_with_items, answered again for 1 s with no new
-# probe), never previews as content. FI_TRAJECTORY_HYDRATION_KILL does not
-# lift that 503; fix the schema. On a complete schema, the kill switch stops
-# reading items. When system.columns/system.tables cannot be read, a
-# second-chance probe (hasColumnInTable on spans) decides without latching;
-# there any pointer column means trajectory_items exists, so a partial set
-# answers the same 503 (with a false flag: NOT_READY).
-FI_TRAJECTORY_STORE_READ_ENABLED = {
-    "1": True,
-    "true": True,
-    "yes": True,
-    "on": True,
-    "0": False,
-    "false": False,
-    "no": False,
-    "off": False,
-}.get(os.getenv("FI_TRAJECTORY_STORE_READ_ENABLED", "").strip().lower())
-# This release ships the store dormant: unset (or any unknown value) reads
-# as false, as before the store existed, and only an explicit "auto" opts in
-# to the probe described above for unset.
-if FI_TRAJECTORY_STORE_READ_ENABLED is None:
-    FI_TRAJECTORY_STORE_READ_ENABLED = (
-        None
-        if os.getenv("FI_TRAJECTORY_STORE_READ_ENABLED", "").strip().lower() == "auto"
-        else False
-    )
-# Kill switch: pointers are still projected, nothing is fetched from
-# trajectory_items, and every extracted side is reported content-unavailable.
-FI_TRAJECTORY_HYDRATION_KILL = os.getenv(
-    "FI_TRAJECTORY_HYDRATION_KILL", ""
-).strip().lower() in ("1", "true", "yes", "on")
-# Optional: the cluster whose every replica must have the 040 columns before
-# the read state latches READY (probed with clusterAllReplicas). The collector
-# gate key is set by manage.py trajectory_store_gate --open, which refuses
-# unless the 040 schema is complete (on every replica of --cluster, default
-# this setting, when one is set), the read flag is not false, the kill switch is off, enough
-# collectors wrote the reuse contract key recently and no legacy seen-store
-# key exists.
-FI_TRAJECTORY_READ_PROBE_CLUSTER = os.getenv(
-    "FI_TRAJECTORY_READ_PROBE_CLUSTER", ""
-).strip()
-
-# Hourly trajectory store canary report (trajectory_canary_report; schedule
-# trajectory-canary-report). Empty (the default) turns the scheduled report
-# off: it then makes no ClickHouse, Redis, HTTP or Postgres call.
-#   FI_TRAJECTORY_CANARY_PROJECTS      comma-separated project UUIDs.
-#   FI_TRAJECTORY_COLLECTOR_HEALTHZ    comma-separated host:port of the
-#       collectors' admin listener; each host resolves to every pod (a
-#       headless Service), whose /healthz trajectory section is read.
-#   FI_TRAJECTORY_CANARY_ALERT_WEBHOOK Slack webhook for its alerts; empty
-#       posts to the internal alerts channel (ERROR_LOGS_WEBHOOK).
-#   FI_TRAJECTORY_COLLECTOR_MIN_PODS   fewest collector pods those hosts must
-#       resolve to (the Helm chart: replicas, or autoscaling.minReplicas);
-#       fewer alerts. Empty or 0: not checked.
-FI_TRAJECTORY_CANARY_PROJECTS = os.getenv("FI_TRAJECTORY_CANARY_PROJECTS", "").strip()
-FI_TRAJECTORY_COLLECTOR_HEALTHZ = os.getenv(
-    "FI_TRAJECTORY_COLLECTOR_HEALTHZ", ""
-).strip()
-FI_TRAJECTORY_CANARY_ALERT_WEBHOOK = os.getenv(
-    "FI_TRAJECTORY_CANARY_ALERT_WEBHOOK", ""
-).strip()
-_trajectory_min_pods = os.getenv("FI_TRAJECTORY_COLLECTOR_MIN_PODS", "").strip()
-FI_TRAJECTORY_COLLECTOR_MIN_PODS = (
-    int(_trajectory_min_pods) if _trajectory_min_pods.isdigit() else 0
-)
-# Cluster the trajectory reference audit (manage.py trajectory_audit) reads
-# every replica through. Empty means discover it from system.clusters (the
-# single-shard cluster whose replica count matches system.replicas); the audit
-# refuses if that fails. The audit issues SELECT statements only.
-FI_TRAJECTORY_CH_CLUSTER = os.getenv("FI_TRAJECTORY_CH_CLUSTER", "").strip()
-# Redis database of the collectors' trajectory seen store (FI_AUTH_REDIS_ADDR
-# uses database 0). trajectory_seen_reset uses it whatever database REDIS_URL
-# names.
-FI_TRAJECTORY_SEEN_REDIS_DB = 0
-# The trajectory seen store's own Redis, when the collectors give it one
-# (their FI_TRAJECTORY_SEEN_REDIS_ADDR): a redis:// or rediss:// URL with its
-# database. Empty: the store shares the collectors' FI_AUTH_REDIS_ADDR Redis.
-# The dedup gate key stays on that shared Redis either way.
-FI_TRAJECTORY_SEEN_REDIS_URL = os.getenv("FI_TRAJECTORY_SEEN_REDIS_URL", "").strip()
 
 # Operational SQL workbench budgets, not edition/pricing entitlements.
 from .sql_workbench import (  # noqa: E402,F401
@@ -3405,15 +3167,6 @@ from .sql_workbench import (  # noqa: E402,F401
     SQL_WORKBENCH_MAX_ORG_RESULT_BYTES_24H,
     SQL_WORKBENCH_RESULT_CACHE_SECONDS,
 )
-
-# Where the eval runner reads span data from.
-#   "postgres"   — current behavior; reads from tracer_observation_span (Django ORM)
-#   "clickhouse" — reads span data from CH 25.3 via the hybrid loader
-#                  (tracer/services/clickhouse/v2/eval_loader.py). Django FK
-#                  navigation (project, trace, end_user, …) still hits PG.
-# Default is "postgres" so cutover is opt-in. Flip to "clickhouse" only after
-# the backfill + validator pass and a soak period.
-EVAL_SPAN_READ_SOURCE = os.getenv("EVAL_SPAN_READ_SOURCE", "postgres").lower()
 
 # Concurrent Jev calls per worker process (ee/jev/client.py). Instant eval
 # drains up to 32 rows at once, so a worker that serves it wants at least that.

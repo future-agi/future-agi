@@ -5,8 +5,8 @@ every call: it must still be an active access token of the same user, used
 within the normal inactivity window. Logout deactivates the row, so no logout
 hook is needed and a copied media cookie dies with the application session.
 
-``source`` reads the span from ClickHouse (``spans FINAL``: the latest version,
-deleted rows collapse to ``is_deleted``) for the exact project, trace and span.
+``source`` reads the live span from TrajectDB for the exact project, trace and
+span; a deleted span is not there.
 Retention comes from the organization's trace-retention policy; a failed
 policy lookup denies. The span reader keeps no per-span deletion generation, so
 the source generation is the constant ``SOURCE_GENERATION``. Whoever binds
@@ -157,7 +157,7 @@ class BatchSessionDeletion:
                     deleted_session_ids,
                     deleted_sessions,
                 )
-                from tracer.services.clickhouse.v2 import get_reader
+                from tracer.services.trajectdb.span_reader import get_reader
 
                 overlays, sessions = deleted_sessions(self.project_id)
                 # Like the single-read rule, do not ask CH for remaps when

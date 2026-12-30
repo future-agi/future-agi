@@ -1,6 +1,6 @@
 """Export Insights evidence snapshots for a bounded, explicit list of units.
 
-Read-only: each unit is one bounded ClickHouse read plan
+Read-only: each unit is one bounded TrajectDB read plan
 (``ee.agenthub.insights.evidence``) plus a Postgres lookup of its project's
 organization; neither database is written. The output is a private corpus in
 the layout the Omega evaluation harness reads:
@@ -195,11 +195,11 @@ def record(
         corpus["failures"].append({**identity, "code": code})
 
 
-# Seams for tests; the real command reads ClickHouse and Postgres.
+# Seams for tests; the real command reads TrajectDB and Postgres.
 def analytics_client():
-    from tracer.services.clickhouse.v2.query_service import V2AnalyticsQueryService
+    from tracer.services.trajectdb import TrajectDbQueryService
 
-    return V2AnalyticsQueryService()
+    return TrajectDbQueryService()
 
 
 def project_organizations(project_ids: set[str]) -> dict[str, str]:

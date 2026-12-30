@@ -12,15 +12,17 @@ import re
 from collections.abc import Mapping
 from datetime import datetime
 
-from tracer.services.clickhouse.query_builders.base import _unix_microseconds
-from tracer.services.clickhouse.v2.query_builders.columns import json_path_string
-from tracer.services.clickhouse.v2.query_builders.why_events import (
-    MAX_RESULT_ROWS,
-    STATEMENT_BOUNDS,
-    bounded_params,
-)
-from tracer.services.clickhouse.v2.query_builders.why_series import scope_predicate
 from tracer.services.topics.observe_filter import NIL_ID
+from tracer.services.trajectdb.errors import TrajectDbQueryError
+from tracer.services.trajectdb.query_builders.why_events import (
+    IS_TOOL,
+    MAX_RESULT_ROWS,
+    SPAN_SCOPE,
+    bounded_params,
+    timed_rows,
+)
+from tracer.services.trajectdb.query_builders.why_series import scope_predicate
+from tracer.services.trajectdb.query_service import TrajectDbQueryService
 
 # The canonical spelling is also accepted for configured report attributes.
 _ALIASES = {
@@ -113,6 +115,13 @@ _RESOURCE = (
     "deployment.environment",
     "deployment.environment.name",
 )
+_SPAN_KEYS = tuple(sorted(ATTRIBUTE_KEYS | {TEMPLATE_NAME_KEY}))
+# A longer text names no version, and is dropped.
+_MAX_VALUE_BYTES = 128
+_MAX_BATCH_BYTES = 32 * 1024 * 1024
+# ``attributes`` also holds the stored columns. The writer sets ``environment``
+# from any spelling the span or its resource sent, and to this when neither did.
+_NO_ENVIRONMENT = "default"
 
 
 def _value(key, raw):
@@ -187,77 +196,110 @@ def span_dimensions(row):
 
 
 def deployment_query(project_id, start, end, limit, *, filters=(), trace_ids=None):
-    """Use the same winner, time window and filter semantics as Why series."""
+    """The newest spans of the window that match ``filters``, as the Why series
+    counts them, with the values that name a version. Read them through
+    ``deployment_rows``.
+
+    Each attribute is a column of its own. Filtering the whole map in SQL reads
+    every span whole: 22 s instead of 0.25 s for 40,000 spans.
+    """
     if not 1 <= limit <= MAX_RESULT_ROWS:
         raise ValueError("Invalid deployment sample size")
     clause, scoped = scope_predicate(filters or ())
-    params = {**bounded_params(project_id, start, end), **scoped}
-    params.update(
-        start_us=_unix_microseconds(start),
-        end_us=_unix_microseconds(end),
-        keys=sorted(ATTRIBUTE_KEYS | {TEMPLATE_NAME_KEY}),
-        cap=int(limit),
-    )
-    traces = ""
+    params = {**bounded_params(project_id, start, end), **scoped, "cap": int(limit)}
+    where = SPAN_SCOPE
+    if clause:
+        where += f" AND {clause}"
     if trace_ids is not None:
         if not 1 <= len(trace_ids) <= 500:
             raise ValueError("Invalid trace batch")
-        traces = "AND trace_id IN %(trace_ids)s"
-        params["trace_ids"] = tuple(trace_ids)
-    # Each path below comes only from the fixed list above.
-    resource = ", ".join(
-        f"'{key}', ifNull({json_path_string('resource_attrs', key)}, '')"
-        for key in _RESOURCE
-    )
-    sql = f"""
-        WITH fromUnixTimestamp64Micro(%(start_us)s, 'UTC') AS win_start,
-             fromUnixTimestamp64Micro(%(end_us)s, 'UTC') AS win_end
-        SELECT w.1 AS observed_at, w.4 AS failed, w.5 AS trace_key,
-            w.7 AS strings, w.8 AS numbers, w.9 AS resources,
-            w.10 AS model_name, w.11 AS vendor, w.12 AS tool,
-            w.13 AS prompt_id, w.14 AS project_version_id
-        FROM (
-            SELECT tuple(start_time, is_deleted, toUInt8({clause or "1"}),
-                status = 'ERROR', trace_id, id,
-                mapFilter((k,v) -> has(%(keys)s, k) AND length(v) <= 128, attrs_string),
-                mapFilter((k,v) -> has(%(keys)s, k), attrs_number),
-                mapFilter((k,v) -> length(v) BETWEEN 1 AND 128, map({resource})),
-                if(length(model) <= 128, toString(model), ''),
-                if(length(provider) <= 128, toString(provider), ''),
-                if(observation_type = 'tool' AND length(name) <= 128, name, ''),
-                toString(prompt_version_id), toString(project_version_id)
-            ) AS state
-            FROM spans FINAL
-            PREWHERE project_id = %(project_id)s
-              AND toStartOfHour(start_time) >= toStartOfHour(win_start)
-              AND toStartOfHour(start_time) < win_end
-              {traces}
+        where += " AND trace_id IN {trace_ids:Array(String)}"
+        params["trace_ids"] = list(trace_ids)
+    columns = []
+    for index, key in enumerate(_SPAN_KEYS):
+        params[f"attr_key_{index}"] = key
+        columns.append(f"attributes[{{attr_key_{index}:String}}] AS attr_{index}")
+    for index, key in enumerate(_RESOURCE):
+        params[f"resource_key_{index}"] = key
+        columns.append(
+            f"JSONExtractString(resource_attrs, {{resource_key_{index}:String}}) "
+            f"AS resource_{index}"
         )
-        ARRAY JOIN [state] AS w
-        WHERE w.1 >= win_start AND w.1 < win_end AND w.2 = 0 AND w.3 = 1
-        ORDER BY w.1 DESC, w.5, w.6
-        LIMIT %(cap)s
-        {STATEMENT_BOUNDS}, max_result_bytes = 33554432
+    sql = f"""
+        SELECT start_ns AS observed_at, status = 'ERROR' AS failed,
+            trace_id AS trace_key, ifNull(model, '') AS model_name,
+            ifNull(provider, '') AS vendor,
+            if({IS_TOOL}, ifNull(name, ''), '') AS tool,
+            ifNull(prompt_version, '') AS prompt_id,
+            ifNull(project_version_id, '') AS project_version_id,
+            {", ".join(columns)}
+        FROM spans
+        WHERE {where}
+        ORDER BY start_ns DESC, trace_id, span_id
+        LIMIT {{cap:UInt64}}
     """  # noqa: S608 - trusted projection and compiled predicates, values bound
     return sql, params
 
 
-def trace_batch(project_id, ids, window: tuple[datetime, datetime], deadline):
-    """One projection per trace batch. Never return a prefix of a trace."""
-    from tracer.services.clickhouse.v2.query_service import V2AnalyticsQueryService
+def _short(value) -> bool:
+    """Whether a text value is short enough to name a version."""
+    return isinstance(value, str) and 0 < len(value.encode()) <= _MAX_VALUE_BYTES
 
+
+def deployment_rows(rows) -> list[dict]:
+    """``deployment_query``'s rows as ``span_dimensions`` reads them, with
+    ``observed_at`` as a UTC datetime."""
+    found = []
+    for row in timed_rows(rows, ("observed_at",)):
+        attributes = {
+            key: row[f"attr_{index}"] for index, key in enumerate(_SPAN_KEYS)
+        }
+        if attributes["environment"] == _NO_ENVIRONMENT:
+            del attributes["environment"]
+        found.append(
+            {
+                "observed_at": row["observed_at"],
+                "failed": bool(row["failed"]),
+                "trace_key": row["trace_key"],
+                "strings": {k: v for k, v in attributes.items() if _short(v)},
+                "numbers": {
+                    k: v
+                    for k, v in attributes.items()
+                    if isinstance(v, int | float) and not isinstance(v, bool)
+                },
+                "resources": {
+                    key: row[f"resource_{index}"]
+                    for index, key in enumerate(_RESOURCE)
+                    if _short(row[f"resource_{index}"])
+                },
+                **{
+                    key: row[key] if _short(row[key]) else ""
+                    for key in ("model_name", "vendor", "tool")
+                },
+                "prompt_id": row["prompt_id"],
+                "project_version_id": row["project_version_id"],
+            }
+        )
+    return found
+
+
+def trace_batch(project_id, ids, window: tuple[datetime, datetime], deadline):
+    """One projection per trace batch, or ``None`` when it is not whole. Never
+    return a prefix of a trace."""
     sql, params = deployment_query(project_id, *window, MAX_RESULT_ROWS, trace_ids=ids)
-    service = V2AnalyticsQueryService()
-    if not service.supports_per_query_read_settings:
+    try:
+        result = TrajectDbQueryService().execute(
+            sql, params, deadline=deadline, max_response_bytes=_MAX_BATCH_BYTES
+        )
+    except TrajectDbQueryError as error:
+        if error.error_class != "payload_too_large":
+            raise
         return None
-    rows = service.execute_ch_query(
-        sql, params, server_execution_cap_ms=deadline.remaining_ms()
-    ).data
-    if len(rows) >= MAX_RESULT_ROWS:
+    if result.row_count >= MAX_RESULT_ROWS:
         return None
     found: dict[str, dict[str, str | None]] = {}
     allowed = set(ids)
-    for row in rows:
+    for row in deployment_rows(result.as_dicts()):
         tid = row.get("trace_key")
         if tid in allowed:
             _merge(found.setdefault(tid, {}), span_dimensions(row))

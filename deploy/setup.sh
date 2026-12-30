@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Interactive production setup for self-hosted Future AGI.
-# Preserves existing configuration; new files require supplied catalog credentials.
-# Boot checks previously initialized schema/mirrors; it never initializes them.
+# Preserves existing configuration; adds only the keys a newer release needs.
+# Boot checks previously initialized schemas; it never initializes them.
 #
 # Usage: ./deploy/setup.sh [--skip-up] [--non-interactive] [--confirm-initialized]
 # Optional status: --host-status-help or --prepare-host-status (alone; never boots).
@@ -18,11 +18,10 @@ if [[ "${1:-}" == --host-status-help || "${1:-}" == --prepare-host-status ]]; th
 fi
 ENV_FILE="${SCRIPT_DIR}/.env.production"
 INITIAL_SECRET_NAMES=(SECRET_KEY FI_API_SECRET_PEPPER AGENTCC_INTERNAL_API_KEY AGENTCC_ADMIN_TOKEN
-  AGENTCC_WEBHOOK_SECRET PG_PASSWORD CH_PASSWORD REDIS_PASSWORD
-  MINIO_ROOT_PASSWORD PEERDB_CATALOG_PASSWORD PEERDB_MINIO_ROOT_PASSWORD
-  PEERDB_SERVER_PASSWORD PEERDB_UI_PASSWORD PEERDB_UI_NEXTAUTH_SECRET
-  PROPERTY_CATALOG_API_PASSWORD
-  PROPERTY_CATALOG_CONSUMER_PASSWORD OPENAI_API_KEY ANTHROPIC_API_KEY GOOGLE_API_KEY
+  AGENTCC_WEBHOOK_SECRET PG_PASSWORD REDIS_PASSWORD MINIO_ROOT_PASSWORD
+  TRAJECTDB_API_KEY TRAJECTDB_OIDC_HS256_SECRET TRAJECTDB_ADMIN_API_KEY
+  TRAJECTDB_READER_API_KEY TRAJECTDB_TLS_DIR
+  OPENAI_API_KEY ANTHROPIC_API_KEY GOOGLE_API_KEY
   INTEGRATION_ENCRYPTION_KEY GATEWAY_POOL_MASTER_KEY EE_LICENSE_KEY RECAPTCHA_SECRET_KEY MAILGUN_API_KEY
   AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY FUTURE_AGI_CLOUD_API_KEY
   GOOGLE_APPLICATION_CREDENTIALS CODE_EXECUTOR_API_TOKEN FI_COLLECTOR_ADMIN_TOKEN)
@@ -180,6 +179,48 @@ retired_with() { # RETIRED VALUE
 # 32 random bytes, URL-safe base64, as bin/install makes it (bin/lib/secrets.sh, gen_fernet_key).
 new_pool_key() { python3 -I -c 'import base64, os; print(base64.urlsafe_b64encode(os.urandom(32)).decode())'; }
 
+# The bundled TrajectDB serves TLS in production, for the name `trajectdb` on the
+# Compose network. Makes a CA and a server certificate in DIR, valid ten years;
+# the CA's key is not kept. A directory that has the three files is left alone.
+# tls.key is readable by every user, which the server needs (uid 10001 in its
+# container), but DIR is closed to all but its owner; Compose mounts the files one
+# by one. DIR ignores itself in git.
+TRAJECTDB_TLS_DEFAULT_DIR="${SCRIPT_DIR}/trajectdb-tls"
+make_trajectdb_tls() { # DIR
+  local dir="$1" work name present=0
+  for name in ca.crt tls.crt tls.key; do
+    if [[ -s "$dir/$name" ]]; then present=$((present + 1)); fi
+  done
+  if (( present == 3 )); then return 0; fi
+  if (( present > 0 )); then
+    err "$dir has some but not all of ca.crt, tls.crt and tls.key; add the missing ones, or move the directory away and run setup again."
+    return 1
+  fi
+  # Joined with &&: `set -e` has no effect on the left of the || below.
+  (
+    umask 077 &&
+    mkdir -p "$dir" &&
+    chmod 700 "$dir" &&
+    printf '*\n' > "$dir/.gitignore" &&
+    work=$(mktemp -d "$dir/.new.XXXXXX") &&
+    trap 'rm -rf "$work"' EXIT &&
+    printf '%s\n' '[req]' 'distinguished_name = dn' '[dn]' '[ca]' \
+      'basicConstraints = critical,CA:TRUE' 'keyUsage = critical,keyCertSign,cRLSign' \
+      'subjectKeyIdentifier = hash' '[server]' 'basicConstraints = critical,CA:FALSE' \
+      'keyUsage = critical,digitalSignature,keyEncipherment' 'extendedKeyUsage = serverAuth' \
+      'subjectKeyIdentifier = hash' 'authorityKeyIdentifier = keyid' \
+      'subjectAltName = DNS:trajectdb,DNS:localhost,IP:127.0.0.1' > "$work/openssl.cnf" &&
+    openssl req -x509 -newkey rsa:3072 -nodes -sha256 -days 3650 -config "$work/openssl.cnf" \
+      -extensions ca -subj "/CN=Future AGI TrajectDB CA" -keyout "$work/ca.key" -out "$work/ca.crt" 2>/dev/null &&
+    openssl req -new -newkey rsa:3072 -nodes -sha256 -config "$work/openssl.cnf" \
+      -subj "/CN=trajectdb" -keyout "$work/tls.key" -out "$work/tls.csr" 2>/dev/null &&
+    openssl x509 -req -sha256 -days 3650 -in "$work/tls.csr" -CA "$work/ca.crt" -CAkey "$work/ca.key" \
+      -set_serial 1 -extfile "$work/openssl.cnf" -extensions server -out "$work/tls.crt" 2>/dev/null &&
+    chmod 644 "$work/ca.crt" "$work/tls.crt" "$work/tls.key" &&
+    mv "$work/ca.crt" "$work/tls.crt" "$work/tls.key" "$dir/"
+  ) || { err "Could not make the TrajectDB certificate in $dir (see: openssl version)."; return 1; }
+}
+
 append_setting() { # NAME VALUE
   if [[ -s "$ENV_FILE" && -n "$(tail -c 1 "$ENV_FILE")" ]]; then printf '\n' >> "$ENV_FILE"; fi
   { printf '%s=' "$1"; dotenv_literal "$2"; printf '\n'; } >> "$ENV_FILE"
@@ -218,6 +259,27 @@ if [[ -f "$ENV_FILE" ]]; then
   if setting_missing GATEWAY_POOL_MASTER_KEY; then
     append_setting GATEWAY_POOL_MASTER_KEY "${GATEWAY_POOL_MASTER_KEY:-$(new_pool_key)}"
     ok "Added the missing GATEWAY_POOL_MASTER_KEY to $ENV_FILE, so accounts connected in the LLM gateway can be read after a restart; every other setting is unchanged."
+    added=1
+  fi
+  # Files from releases before TrajectDB have none of these. Nothing is stored
+  # under them, so new values are safe on any install.
+  if setting_missing TRAJECTDB_API_KEY; then
+    TRAJECTDB_API_KEY=${TRAJECTDB_API_KEY:-$(openssl rand -hex 32)}
+    append_setting TRAJECTDB_API_KEY "$TRAJECTDB_API_KEY"
+    ok "Added the missing TRAJECTDB_API_KEY to $ENV_FILE; every other setting is unchanged."
+    added=1
+  fi
+  if setting_missing TRAJECTDB_OIDC_HS256_SECRET; then
+    TRAJECTDB_OIDC_HS256_SECRET=${TRAJECTDB_OIDC_HS256_SECRET:-$(openssl rand -hex 32)}
+    append_setting TRAJECTDB_OIDC_HS256_SECRET "$TRAJECTDB_OIDC_HS256_SECRET"
+    ok "Added the missing TRAJECTDB_OIDC_HS256_SECRET to $ENV_FILE; every other setting is unchanged."
+    added=1
+  fi
+  if setting_missing TRAJECTDB_TLS_DIR; then
+    TRAJECTDB_TLS_DIR=${TRAJECTDB_TLS_DIR:-$TRAJECTDB_TLS_DEFAULT_DIR}
+    make_trajectdb_tls "$TRAJECTDB_TLS_DIR" || exit 1
+    append_setting TRAJECTDB_TLS_DIR "$TRAJECTDB_TLS_DIR"
+    ok "Added the missing TRAJECTDB_TLS_DIR to $ENV_FILE, with a certificate for the bundled TrajectDB; every other setting is unchanged."
     added=1
   fi
   if (( ! added )); then
@@ -265,12 +327,6 @@ else
   SIMULATION_RUNNER_VERSION=$(prompt_required SIMULATION_RUNNER_VERSION "Simulation SDK runner release (futureagi/future-agi-simulation-runner)")
 
   say ""
-  say "${BOLD}== Catalog credentials ==${RESET}"
-  say "Supply the separately provisioned reader/writer credentials; never substitute new passwords for retained indexes."
-  PROPERTY_CATALOG_API_PASSWORD=$(prompt_required PROPERTY_CATALOG_API_PASSWORD "Existing/provisioned catalog reader password" 1)
-  PROPERTY_CATALOG_CONSUMER_PASSWORD=$(prompt_required PROPERTY_CATALOG_CONSUMER_PASSWORD "Existing/provisioned catalog writer password" 1)
-
-  say ""
   say "${BOLD}== Preparing new application secrets ==${RESET}"
   SECRET_KEY=${SECRET_KEY:-$(openssl rand -hex 32)}
   if pepper_replaced "${FI_API_SECRET_PEPPER:-}" || (( ${#FI_API_SECRET_PEPPER} < 32 )); then
@@ -287,14 +343,13 @@ else
   # Required for fi-collector /metrics and detailed /healthz endpoints.
   FI_COLLECTOR_ADMIN_TOKEN=${FI_COLLECTOR_ADMIN_TOKEN:-$(openssl rand -hex 32)}
   PG_PASSWORD=${PG_PASSWORD:-$(openssl rand -hex 24)}
-  CH_PASSWORD=${CH_PASSWORD:-$(openssl rand -hex 24)}
   REDIS_PASSWORD=${REDIS_PASSWORD:-$(openssl rand -hex 24)}
   MINIO_ROOT_PASSWORD=${MINIO_ROOT_PASSWORD:-$(openssl rand -hex 24)}
-  PEERDB_CATALOG_PASSWORD=${PEERDB_CATALOG_PASSWORD:-$(openssl rand -hex 24)}
-  PEERDB_MINIO_ROOT_PASSWORD=${PEERDB_MINIO_ROOT_PASSWORD:-$(openssl rand -hex 24)}
-  PEERDB_SERVER_PASSWORD=${PEERDB_SERVER_PASSWORD:-$(openssl rand -hex 24)}
-  PEERDB_UI_PASSWORD=${PEERDB_UI_PASSWORD:-$(openssl rand -hex 24)}
-  PEERDB_UI_NEXTAUTH_SECRET=${PEERDB_UI_NEXTAUTH_SECRET:-$(openssl rand -hex 32)}
+  # TrajectDB and everything that reads or writes it; signs SQL Workbench's tokens.
+  TRAJECTDB_API_KEY=${TRAJECTDB_API_KEY:-$(openssl rand -hex 32)}
+  TRAJECTDB_OIDC_HS256_SECRET=${TRAJECTDB_OIDC_HS256_SECRET:-$(openssl rand -hex 32)}
+  TRAJECTDB_TLS_DIR=${TRAJECTDB_TLS_DIR:-$TRAJECTDB_TLS_DEFAULT_DIR}
+  make_trajectdb_tls "$TRAJECTDB_TLS_DIR" || exit 1
   ok "Prepared application secrets (explicit values preserved; missing values generated)"
 
   say ""
@@ -375,7 +430,7 @@ if (( SKIP_UP )); then
 fi
 
 if (( ! CONFIRM_INITIALIZED )); then
-  err "Boot requires --confirm-initialized: separately approved PG migrations, native/index schemas, grants and compatible PeerDB mirrors must already exist. See deploy/README.md; setup never applies initialization."
+  err "Boot requires --confirm-initialized: separately approved PG migrations and the TrajectDB schema must already exist. See deploy/README.md; setup never applies initialization."
   exit 1
 fi
 

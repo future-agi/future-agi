@@ -70,7 +70,7 @@ def trace(db, observe_project):
     from tracer.models.trace import Trace
 
     # CH-native note: a trace resolves from its CH root span, so tests that annotate
-    # a *bare* trace seed one (via ``observation_span`` or ``seed_ch_span``); this
+    # a *bare* trace seed one (via ``observation_span`` or ``seed_span``); this
     # fixture stays PG-only so it never adds a competing root to another test's span.
     return Trace.objects.create(
         project=observe_project,
@@ -83,14 +83,14 @@ def trace(db, observe_project):
 @pytest.fixture
 def trace_session(db, observe_project):
     from tracer.models.trace_session import TraceSession
-    from tracer.tests._ch_seed import seed_ch_trace_sessions
+    from tracer.tests._tdb_seed import seed_trace_sessions
 
     session = TraceSession.objects.create(
         project=observe_project,
         name="Test Session",
     )
     # CH-native: session resolution reads the CH ``trace_sessions`` table.
-    seed_ch_trace_sessions([session])
+    seed_trace_sessions([session])
     return session
 
 
@@ -101,7 +101,7 @@ def observation_span(db, observe_project, trace):
     from django.utils import timezone
 
     from tracer.models.observation_span import ObservationSpan
-    from tracer.tests._ch_seed import seed_ch_span
+    from tracer.tests._tdb_seed import seed_span
 
     span_id = f"span_{uuid.uuid4().hex[:16]}"
     span = ObservationSpan.objects.create(
@@ -123,11 +123,11 @@ def observation_span(db, observe_project, trace):
         status="OK",
     )
     # CH-native: annotation resolves the span from ClickHouse — seed it there.
-    seed_ch_span(span)
+    seed_span(span)
     return span
 
 
-def _seed_ch_trace_root(trace):
+def _seed_trace_root(trace):
     """Seed a CH root span so a *bare* trace resolves under CH-native annotation
     (trace resolution reads the trace's root span from CH, not the PG row)."""
     from datetime import timedelta
@@ -135,7 +135,7 @@ def _seed_ch_trace_root(trace):
     from django.utils import timezone
 
     from tracer.models.observation_span import ObservationSpan
-    from tracer.tests._ch_seed import seed_ch_span
+    from tracer.tests._tdb_seed import seed_span
 
     span = ObservationSpan.objects.create(
         id=f"chroot_{uuid.uuid4().hex[:16]}",
@@ -147,7 +147,7 @@ def _seed_ch_trace_root(trace):
         end_time=timezone.now(),
         status="OK",
     )
-    seed_ch_span(span)
+    seed_span(span)
 
 
 @pytest.fixture
@@ -276,7 +276,7 @@ class TestCreateScore:
 
     def test_create_score_on_trace(self, auth_client, trace, thumbs_label):
         """Create a score on a trace."""
-        _seed_ch_trace_root(trace)
+        _seed_trace_root(trace)
         payload = {
             "source_type": "trace",
             "source_id": str(trace.id),
@@ -1789,11 +1789,11 @@ class TestBulkCreateScores:
     ):
         """Queue workspace whole-item notes use the trace root span."""
         from tracer.models.span_notes import SpanNotes
-        from tracer.tests._ch_seed import seed_ch_span
+        from tracer.tests._tdb_seed import seed_span
 
         # The annotate-detail endpoint reads the root span from CH
         # to resolve span_notes_source_id for trace-source items.
-        seed_ch_span(observation_span)
+        seed_span(observation_span)
 
         queue = AnnotationQueue.objects.create(
             name="Trace workspace queue",
@@ -2253,7 +2253,7 @@ class TestForSourceEndpoint:
         """
         from unittest.mock import MagicMock
 
-        from tracer.services.clickhouse.v2.span_reader import SpanScope
+        from tracer.services.trajectdb.span_reader import SpanScope
 
         auth_client.post(
             SCORE_URL,
@@ -2278,7 +2278,7 @@ class TestForSourceEndpoint:
             "scores for-source must not read full span rows (OOMs shared ClickHouse)"
         )
         mocker.patch(
-            "tracer.services.clickhouse.v2.get_reader", return_value=fake_reader
+            "tracer.services.trajectdb.span_reader.get_reader", return_value=fake_reader
         )
 
         resp = auth_client.get(
@@ -2669,11 +2669,11 @@ class TestSessionScores:
         session_with_span,
     ):
         """Session list API returns annotation metric columns in config."""
-        from tracer.tests._ch_seed import seed_ch_span
+        from tracer.tests._tdb_seed import seed_span
 
         # list_sessions reads session aggregation data from CH — seed the
         # span so the session appears in results and triggers config building.
-        seed_ch_span(session_with_span)
+        seed_span(session_with_span)
 
         # Create a score on the session
         auth_client.post(
@@ -2972,7 +2972,7 @@ class TestScoreOnCollectorOnlySpan:
             def close(self):
                 pass
 
-        monkeypatch.setattr("tracer.services.clickhouse.v2.get_reader", lambda: _R())
+        monkeypatch.setattr("tracer.services.trajectdb.span_reader.get_reader", lambda: _R())
 
     def _fake_reader_with_org(self, monkeypatch, ch_span_id, project, org_id, trace):
         """Like _fake_reader but with explicit org_id to exercise the org-scope gate."""
@@ -3001,7 +3001,7 @@ class TestScoreOnCollectorOnlySpan:
             def close(self):
                 pass
 
-        monkeypatch.setattr("tracer.services.clickhouse.v2.get_reader", lambda: _R())
+        monkeypatch.setattr("tracer.services.trajectdb.span_reader.get_reader", lambda: _R())
 
     def test_ch_only_span_denied_cross_org(
         self,
@@ -3125,7 +3125,7 @@ class TestScoreOnCollectorOnlyTrace:
             def close(self_inner):
                 pass
 
-        monkeypatch.setattr("tracer.services.clickhouse.v2.get_reader", lambda: _R())
+        monkeypatch.setattr("tracer.services.trajectdb.span_reader.get_reader", lambda: _R())
 
     def test_create_score_on_ch_only_trace(
         self, auth_client, observe_project, organization, star_label, monkeypatch

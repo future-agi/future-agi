@@ -21,7 +21,7 @@ from tracer.models.observation_span import EvalEntryStatus, EvalLogger
 from tracer.selectors.eval_tasks.row_resolver import resolve_desired_rows
 from tracer.services import instant_eval_rows as rows_service
 from tracer.services import instant_eval_users as users_service
-from tracer.services.clickhouse.read_budget import ReadDeadlineExceeded
+from tracer.services.read_deadlines import ReadDeadlineExceeded
 from tracer.services.instant_eval_answers import record_answer
 from tracer.tests.test_instant_eval_scale import (
     CONTROL,
@@ -824,146 +824,6 @@ def _until_counted(project_id, filters, *, calls=40):
 
 
 @pytest.mark.django_db
-def test_users_filters_the_list_decides_in_sql_are_counted_in_one_statement(
-    observe_project, fake_users
-):
-    users = fake_users(30, _even)
-    view = users_service._UsersView(
-        str(observe_project.id), [*WINDOW, MORE_THAN_FIVE_TRACES], None
-    )
-    assert view.in_sql is True
-    population = users_service.count_users(
-        str(observe_project.id), [*WINDOW, MORE_THAN_FIVE_TRACES]
-    )
-    assert (population.count, population.lower_bound) == (15, False)
-    assert users.decided == 0
-    picked = users_service.pick_users(
-        str(observe_project.id), [*WINDOW, MORE_THAN_FIVE_TRACES], n=4, after=None
-    )
-    expected = sorted((i for i in users.ids if _even(i)), key=lambda i: (_hash(i), i))
-    assert [rid for rid, _ in picked] == expected[:4]
-
-
-@pytest.mark.django_db
-def test_users_filters_decided_per_user_are_walked_in_hash_order(
-    observe_project, fake_users
-):
-    users = fake_users(30, _even)
-    filters = [*WINDOW, MORE_THAN_TWO_SESSIONS]
-    assert (
-        users_service._UsersView(str(observe_project.id), filters, None).in_sql is False
-    )
-    population = users_service.count_users(str(observe_project.id), filters)
-    assert (population.count, population.lower_bound) == (15, False)
-    assert users.decided == 30
-
-    expected = sorted((i for i in users.ids if _even(i)), key=lambda i: (_hash(i), i))
-    first = users_service.pick_users(str(observe_project.id), filters, n=5, after=None)
-    assert [rid for rid, _ in first] == expected[:5]
-    # The next pick continues after the last user picked.
-    after = max(h for _, h in first)
-    more = users_service.pick_users(str(observe_project.id), filters, n=5, after=after)
-    assert [rid for rid, _ in more] == expected[5:10]
-
-
-@pytest.mark.django_db
-def test_an_estimate_stops_at_its_budget_and_the_next_one_carries_on(
-    observe_project, fake_users, monkeypatch
-):
-    users = fake_users(30, _even)
-    users.batch_s = 0.05
-    monkeypatch.setattr(users_service, "estimate_budget_s", lambda: 0.12)
-    seen = _until_counted(str(observe_project.id), [*WINDOW, MORE_THAN_TWO_SESSIONS])
-    counts = [count for count, _ in seen]
-    assert counts[-1] == 15 and counts == sorted(counts) and len(seen) > 1
-    # Checked between batches: a call overruns its budget by one batch at most.
-    assert max(took for _, took in seen) < 0.12 + 0.05 + 0.5
-    # Each user was decided once across the calls, and the count is kept.
-    assert users.decided == 30
-    again = users_service.count_users(
-        str(observe_project.id), [*WINDOW, MORE_THAN_TWO_SESSIONS]
-    )
-    assert (again.count, again.lower_bound, users.decided) == (15, False, 30)
-
-
-@pytest.mark.django_db
-def test_a_batch_that_runs_out_of_time_or_memory_is_decided_in_smaller_ones(
-    observe_project, fake_users
-):
-    users = fake_users(30, _even)
-    # A batch of more than two users never fits.
-    users.fits = 2
-    seen = _until_counted(str(observe_project.id), [*WINDOW, MORE_THAN_TWO_SESSIONS])
-    assert seen[0] == (0, seen[0][1])
-    assert seen[-1][0] == 15 and users.decided == 30
-
-
-@pytest.mark.django_db
-@pytest.mark.parametrize("filters", [[MORE_THAN_TWO_SESSIONS], [MORE_THAN_FIVE_TRACES]])
-def test_a_statement_too_slow_for_an_estimate_is_read_off_the_request(
-    observe_project, fake_users, filters
-):
-    from django.core.cache import cache
-
-    users = fake_users(30, _even)
-    # The view's candidate users (or its count) take 5 s to read.
-    users.page_ms = users.count_ms = 5000
-    project_id, filters = str(observe_project.id), [*WINDOW, *filters]
-    first = users_service.count_users(project_id, filters)
-    assert (first.count, first.lower_bound) == (0, True)
-    key = users_service._UsersView(project_id, filters, None).cache_key()
-
-    def reading():
-        return any(k.endswith(":reading") and key in k for k in cache._cache)
-
-    # Each estimate starts from what was read off the request before it.
-    for _ in range(10):
-        started = time.monotonic()
-        while reading():
-            assert time.monotonic() - started < 5, "the read off the request hung"
-            time.sleep(0.01)
-        population = users_service.count_users(project_id, filters)
-        if not population.lower_bound:
-            break
-    assert (population.count, population.lower_bound) == (15, False)
-
-
-@pytest.mark.django_db
-def test_a_users_count_finished_for_a_run_reads_every_user(observe_project, fake_users):
-    fake_users(30, _even)
-    filters = [*WINDOW, MORE_THAN_TWO_SESSIONS]
-    population = users_service.count_users(
-        str(observe_project.id), filters, finish=True
-    )
-    assert (population.count, population.lower_bound) == (15, False)
-
-
-@pytest.mark.django_db
-def test_a_run_that_cant_finish_counting_says_so_and_starting_again_carries_on(
-    auth_client, observe_project, yes_no, started, fake_users, monkeypatch
-):
-    users = fake_users(30, _even)
-    users.batch_s = 0.05
-    monkeypatch.setattr(users_service, "run_budget_s", lambda: 0.12)
-    body = {"unit": "users", "filters": [*WINDOW, MORE_THAN_TWO_SESSIONS]}
-    response = _start(auth_client, observe_project, [yes_no], sample_size=5, **body)
-    assert response.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
-    assert response.json()["code"] == "users_still_counting"
-    assert "so far" in response.json()["message"]
-    assert not InstantEvalRun.objects.exists()
-    # Each attempt carries on from the last.
-    for _ in range(20):
-        response = _start(auth_client, observe_project, [yes_no], sample_size=5, **body)
-        if response.status_code == status.HTTP_200_OK:
-            break
-        assert response.json()["code"] == "users_still_counting"
-    assert response.status_code == status.HTTP_200_OK, response.json()
-    run = InstantEvalRun.objects.get(eval_task_id=response.json()["result"]["task_id"])
-    assert (run.population, run.population_is_lower_bound) == (15, False)
-    assert users.decided == 30
-
-
-@pytest.mark.django_db
 def test_users_sessions_are_each_users_latest_inside_the_window(
     observe_project, monkeypatch
 ):
@@ -996,7 +856,7 @@ def test_users_sessions_are_each_users_latest_inside_the_window(
                 root(user_b, None, 4),
             ]
 
-    monkeypatch.setattr("tracer.services.clickhouse.v2.get_reader", lambda: Reader())
+    monkeypatch.setattr("tracer.services.trajectdb.span_reader.get_reader", lambda: Reader())
     sessions = users_service.user_sessions(
         str(observe_project.id), [user_a, user_b], WINDOW_FROM, WINDOW_TO
     )

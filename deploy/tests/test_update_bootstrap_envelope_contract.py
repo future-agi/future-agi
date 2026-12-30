@@ -236,7 +236,7 @@ class BootstrapEnvelopeTests(unittest.TestCase):
             elif mutation == 'missing':
                 env['tables'] = []
             else:
-                env['tables'][0]['engine'] = 'clickhouse'
+                env['tables'][0]['engine'] = 'trajectdb'
             with self.subTest(mutation=mutation):
                 with self.assertRaises(CompatibilityError):
                     transition_measurements(row)
@@ -291,11 +291,11 @@ class BootstrapEnvelopeTests(unittest.TestCase):
         _, _, row = fixture(2)
         env = row['migration_measurements']
         self.assertTrue(estimate(row).allowed)  # Second intersection is explicitly empty.
-        env['migration_tables'][1]['tables'] = [{'engine': 'clickhouse', 'table': 'default.other'}]
-        env['tables'].append({'engine': 'clickhouse', 'table': 'default.other',
+        env['migration_tables'][1]['tables'] = [{'engine': 'trajectdb', 'table': 'default.other'}]
+        env['tables'].append({'engine': 'trajectdb', 'table': 'default.other',
                               'reference_rows': 10, 'reference_bytes': 20})
         observation = replace(host(), table_sizes=host().table_sizes +
-                              (HostTableSize('clickhouse', 'default.other', 10, 20),))
+                              (HostTableSize('trajectdb', 'default.other', 10, 20),))
         self.assertTrue(estimate(row, observation).allowed)
         self.assertEqual(estimate(row, observation).estimate.migration_seconds, 11)
         for missing in (0, 1):

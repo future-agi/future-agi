@@ -1,62 +1,126 @@
-"""Tenant-scoped unit aggregation and bounded streaming, not Python populations."""
+"""The population of a sampling policy, read from TrajectDB.
+
+The statements read plain columns of spans, which is what TrajectDB is fast at,
+and ``units`` turns them into units, strata and a selection. A read is whole or it
+raises: a sample of a part of the population is never returned.
+
+TrajectDB keeps the newest version of a span only. A span written again after a
+closed window froze counts as one that arrived then, and a deleted one is gone.
+"""
 
 from __future__ import annotations
 
-from collections.abc import Iterator
-from copy import deepcopy
-from datetime import UTC, date, datetime, time, timedelta
-from typing import TYPE_CHECKING, cast
+from collections.abc import Callable, Iterable, Iterator, Sequence
+from contextlib import contextmanager
+from datetime import datetime, timedelta
+from typing import TYPE_CHECKING, Any
 
-from tracer.services.eval_tasks.sampling.overflow import SpanAttribute, SpanAttributes
-from tracer.services.eval_tasks.sampling.policy import (
-    ATTRIBUTE_SEMANTICS,
-    HASH_SPACE,
-    OVERFLOW_V1,
-    RATE_DENOMINATOR,
-    parse_time,
-    prn_start_offset,
-    rate_units,
-    selection_seed,
-    threshold,
+from tracer.services.eval_tasks.sampling.errors import (
+    SamplingProofBoundExceeded,
+    ceiling_exceeded,
+    read_pressure,
 )
+from tracer.services.eval_tasks.sampling.policy import parse_time, selection_seed
+from tracer.services.eval_tasks.sampling.units import (
+    Attributes,
+    ClosedSample,
+    Decision,
+    Fact,
+    PolicyReader,
+    Selection,
+    TooFewKept,
+    Unit,
+    UnitFold,
+    number_text,
+    parsed_number,
+    rows_of,
+)
+from tracer.services.read_deadlines import ReadDeadline
+from tracer.services.trajectdb.query_service import TrajectDbQueryService
+from tracer.services.trajectdb.span_reader import (
+    COLUMNS_AMONG_ATTRIBUTES,
+    LIVE_SQL,
+    ROOT_SQL,
+    SESSION_REMAP,
+    USER_REMAP,
+    TrajectDbSpanReader,
+    from_ns,
+    to_ns,
+)
+from tracer.services.trajectdb.writers.adapter import _is_overflow_key
 
 if TYPE_CHECKING:
     from tracer.models.eval_task import EvalTask
+    from tracer.selectors.eval_tasks.eligible_rows import EligibleRows
 
 BATCH_SIZE = 1000
-READ_SETTINGS = {
-    "max_execution_time": 30,
-    "max_query_size": 2097152,
-    "optimize_move_to_prewhere": 0,
-    "query_plan_merge_expressions": 0,
-    "timeout_overflow_mode": "throw",
-    "max_threads": 2,
-    "max_result_bytes": 134217728,
-    "max_bytes_to_read": 8589934592,
-    "max_memory_usage": 536870912,
-    "max_rows_to_read": 20_000_000,
-    "read_overflow_mode": "throw",
-    "max_bytes_before_external_group_by": 134217728,
-    "max_bytes_before_external_sort": 134217728,
-    "max_result_rows": 2_000_000,
-    "result_overflow_mode": "throw",
-}
+PREVIEW_READ_MS = 30_000
+_STATEMENT_MS = 30_000
+_PART_BYTES = 64 * 1024 * 1024
+# A trace whose first root began at most this long before the window is known not
+# to begin in it when the whole window is read.
+_EARLIER_ROOT_NS = 24 * 3600 * 1_000_000_000
+
+_VERSION = "attributes['_version']"
+_INGESTED = "attributes['ingested_at_ns']"
+_SPAN = ("trace_id", "span_id", "start_ns", "session_id", "end_user_id")
+# Columns that are also names a sender uses, with the value of "nothing sent".
+_SENT_COLUMNS = {"environment": "default", "release": ""}
+_EXACT_INT = 2**53
+
+RowUnit = tuple[str, str]
 
 
-class SamplingParams(dict):
-    """Bound statement parameters plus the statement's own read contract.
+def _setting(name: str, default: int, *, low: int, high: int) -> int:
+    from django.conf import settings
 
-    ``policy`` lets typed errors name the policy's attribute keys, ``proof``
-    marks a live first-admission proof and ``read_settings`` may only tighten
-    the sampling read budget.
-    """
+    value = int(getattr(settings, name, default))
+    if not low <= value <= high:
+        raise ValueError(f"{name} must be {low}-{high}.")
+    return value
 
-    policy: dict | None = None
-    proof: bool = False
-    read_settings: dict | None = None
+
+def max_population_rows() -> int:
+    """Eligible rows one read may hold in memory."""
+
+    return _setting(
+        "EVAL_SAMPLING_MAX_POPULATION_ROWS", 1_000_000, low=1, high=20_000_000
+    )
+
+
+def live_proof_max_lookback() -> timedelta:
+    """Configured bound on a live first-admission proof's eligibility span."""
+
+    return timedelta(
+        days=_setting("EVAL_SAMPLING_LIVE_PROOF_MAX_DAYS", 366, low=1, high=3660)
+    )
+
+
+def live_proof_max_rows() -> int:
+    rows = _setting(
+        "EVAL_SAMPLING_LIVE_PROOF_MAX_ROWS", 20_000_000, low=1, high=20_000_000
+    )
+    return min(rows, max_population_rows())
+
+
+def _blocks(rows: Iterable[Any]) -> Iterator[list[Any]]:
+    block: list[Any] = []
+    for row in rows:
+        block.append(row)
+        if len(block) == BATCH_SIZE:
+            yield block
+            block = []
+    if block:
+        yield block
 
 
 class SamplingQuery:
+    """One policy's population at ``snapshot``.
+
+    ``read_ms`` bounds each call. A preview of a live policy covers the last day;
+    every other read of one starts where the policy does.
+    """
+
     def __init__(
         self,
         task: EvalTask,
@@ -64,1107 +128,603 @@ class SamplingQuery:
         version: str,
         snapshot: datetime,
         *,
-        scan_window: dict | None = None,
+        read_ms: int = PREVIEW_READ_MS,
     ) -> None:
-        self.task, self.policy, self.version = task, policy, version
-        self.scan_window = scan_window or (
-            policy["window"]
-            if policy["mode"] == "closed"
-            else {
-                "start": max(
-                    parse_time(policy["window"]["start"]), snapshot - timedelta(days=1)
-                ).isoformat(),
-                "end": snapshot.isoformat(),
-            }
+        self.task, self.policy, self.snapshot = task, policy, snapshot
+        self.project_id = str(task.project_id)
+        self.row_type = task.row_type
+        self.closed = policy["mode"] == "closed"
+        self._read_ms = read_ms
+        self._reader = PolicyReader(policy, task.row_type)
+        # Independent policies hash with their own version; coordinated policies
+        # share one permanent seed per project and panel.
+        self._selection = Selection(
+            self._reader,
+            selection_seed(policy, version=version, project_id=self.project_id),
         )
-        self.params = SamplingParams(
-            sp_project=str(task.project_id),
-            sp_version=version,
-            # Independent policies hash with their own version; coordinated
-            # policies share one permanent seed per project and panel.
-            sp_seed=selection_seed(
-                policy, version=version, project_id=str(task.project_id)
-            ),
-            sp_start=parse_time(self.scan_window["start"]),
-            sp_end=parse_time(self.scan_window["end"]),
-            sp_snapshot=snapshot,
+        start = parse_time(policy["window"]["start"])
+        self._window = (
+            (start, parse_time(policy["window"]["end"]))
+            if self.closed
+            else (start, snapshot)
         )
-        self.params.policy = policy
-        self._counter = 0
-        self._span_attrs = self._new_span_attributes()
-        self.live_floor: datetime | None = None
-        self.proof_row_ids: tuple[str, ...] | None = None
-        self.proof_unit_ids: list[str] | None = None
-        self.member_unit_ids: list[str] | None = None
-        self.current_state = False
+        self._service = TrajectDbQueryService()
+        self._deadline = ReadDeadline.start(read_ms)
+        self._survivors: dict[str, dict[str, str] | None] = {}
+        self._changed: tuple[datetime, frozenset[str] | None] | None = None
+        self._snapshot_ns: int | None = to_ns(snapshot)
+        self._facts_read = 0
+        self._facts_limit = max_population_rows()
+        self._proof = False
 
-    def bind(self, value: object) -> str:
-        self._counter += 1
-        key = f"sp_value_{self._counter}"
-        self.params[key] = value
-        return f"%({key})s"
+    @property
+    def scan_window(self) -> dict[str, str]:
+        """The window ``preview`` covers."""
+        start, end = self._window
+        if not self.closed:
+            start = max(start, self.snapshot - timedelta(days=1))
+        return {"start": start.isoformat(), "end": end.isoformat()}
 
-    def _new_span_attributes(self) -> SpanAttributes | None:
-        if self.policy.get(ATTRIBUTE_SEMANTICS) == OVERFLOW_V1:
-            return SpanAttributes(self.policy, self.bind)
-        return None
+    def check(self) -> None:
+        """Refuse filters that cannot define a population: ``ValueError``."""
+        self._eligible()
 
-    def _slot(self, item: dict) -> SpanAttribute | None:
-        if self._span_attrs is not None and item.get("source", "span") == "span":
-            return self._span_attrs.slots.get(item["key"])
-        return None
+    # -- what the callers ask ------------------------------------------------------------
 
-    def attribute(self, item: dict) -> tuple[str, str]:
-        if item.get("source", "span") == "span":
-            from tracer.services.clickhouse.v2.trajectory_sql import (
-                refuse_promoted_attribute_sql,
-            )
+    def preview(self) -> list[tuple[str, int, int, float, float, int, int]]:
+        """By stratum: ``(stratum, eligible units, eligible rows, expected units,
+        expected rows, selected units, selected rows)``. 1001 strata mean more."""
+        self._begin()
+        window = self.scan_window
+        self._window = parse_time(window["start"]), parse_time(window["end"])
+        with self._typed_errors():
+            return self._closed_preview() if self.closed else self._live_preview()
 
-            # A promoted content key left attributes_extra on items_v1 rows
-            # and the sentinels are not span data: no exact SQL while the
-            # trajectory store is readable. This runs before the overflow
-            # resolve below, which also reads attributes_extra, so neither
-            # attribute semantics can answer a promoted key from the JSON.
-            task = getattr(self, "task", None)
-            refuse_promoted_attribute_sql(
-                item["key"],
-                surface="eval_task_sampling",
-                project_ids=getattr(task, "project_id", None),
-            )
-        if self._span_attrs is not None and item.get("source", "span") == "span":
-            return self._span_attrs.resolve(item["key"])
-        key = self.bind(item["key"])
-        if item.get("source", "span") == "span":
-            exists = f"(mapContains(s.attrs_string, {key}) OR mapContains(s.attrs_number, {key}) OR mapContains(s.attrs_bool, {key}) OR JSONHas(toJSONString(s.attributes_extra), {key}))"
-            value = f"multiIf(mapContains(s.attrs_string, {key}), s.attrs_string[{key}], mapContains(s.attrs_number, {key}), toString(s.attrs_number[{key}]), mapContains(s.attrs_bool, {key}), if(s.attrs_bool[{key}], 'true', 'false'), JSON_VALUE(toJSONString(s.attributes_extra), {self._json_path(item['key'])}))"
-        else:
-            column = "resource_attrs" if item["source"] == "resource" else "metadata"
-            exists = f"JSONHas(toJSONString(s.{column}), {key})"
-            value = (
-                f"JSON_VALUE(toJSONString(s.{column}), {self._json_path(item['key'])})"
-            )
-        return exists, value
-
-    def _json_path(self, key: str) -> str:
-        import json
-
-        return self.bind("$." + json.dumps(key))
-
-    def predicate(self, item: dict) -> str:
-        exists, value = self.attribute(item)
-        op = item["op"]
-        if op in ("exists", "missing"):
-            return exists if op == "exists" else f"NOT {exists}"
-        if op in ("gt", "gte", "lt", "lte"):
-            symbol = {"gt": ">", "gte": ">=", "lt": "<", "lte": "<="}[op]
-            return f"({exists} AND toFloat64OrNull({value}) {symbol} {self.bind(item['values'][0])})"
-        # Strings and booleans compare as text. A JSON number keeps its text
-        # form (an attribute stored as the string "42.0" still matches) and
-        # also compares as a number: 42 and 42.0 are one value, while
-        # ClickHouse renders a stored Float64 42 as '42' and Python renders
-        # 42.0 as '42.0'. Both sides must be exact for the numeric branch: the
-        # predicate value must be one Float64 holds exactly, and the stored
-        # text must round-trip through Float64 (toString renders the shortest
-        # round-trip form, so every stored number does). A 17-digit id stored
-        # as text, such as "9007199254740993", never matches its rounded
-        # neighbour 9007199254740992 in either direction.
-        texts, numbers = [], []
-        for v in item["values"]:
-            if isinstance(v, bool):
-                texts.append(str(v).lower())
-            elif isinstance(v, str):
-                texts.append(v)
-            else:
-                texts.append(str(v))
-                try:
-                    if float(v) == v:
-                        numbers.append(float(v))
-                except OverflowError:
-                    pass  # Beyond Float64: only its digits can match.
-        matches = []
-        if texts:
-            matches.append(f"{value} IN {self.bind(tuple(texts))}")
-        if numbers:
-            # A non-numeric value parses to NULL: no number matches it.
-            parsed = f"toFloat64OrNull({value})"
-            matches.append(
-                f"ifNull({parsed} IN {self.bind(tuple(numbers))} "
-                f"AND toString({parsed}) = {value}, 0)"
-            )
-        matched = " OR ".join(matches)
-        if slot := self._slot(item):
-            scalar_match = f"{slot.scalar} AND ({matched})"
-            return (
-                f"({exists} AND {scalar_match})"
-                if op == "in"
-                else f"({exists} AND NOT ({scalar_match}))"
-            )
-        return (
-            f"({exists} AND ({matched}))"
-            if op == "in"
-            else f"({exists} AND NOT ({matched}))"
-        )
-
-    def _rule_case(self, values: list[str]) -> str:
-        args = []
-        for index, value in enumerate(values[:-1]):
-            args.extend([f"rule_index = {index}", value])
-        return f"multiIf({', '.join([*args, values[-1]])})" if args else values[-1]
-
-    def _live_selected(self, rules: list[dict]) -> str:
-        """Bernoulli selection per rule on fixed-width uppercase hash text.
-
-        Without a start point a unit is selected when its hash is below the
-        rate threshold (the historical statement, parameter for parameter).
-        With a start point S and width T it is selected when
-        ``(hash - S) mod 2**256 < T``: the interval [S, S + T) on the circle,
-        split in two when it wraps past the top.
-        """
-
-        start = self.policy.get("prn_start", 0)
-        if not start:
-            thresholds = self._rule_case(
-                [self.bind(threshold(rule.get("rate", 100))) for rule in rules]
-            )
-            return f"concat('0', unit_hash) < {thresholds}"
-        key = "concat('0', unit_hash)"
-        offset = prn_start_offset(start)
-        begin = self.bind(f"{offset:065X}")
-        cases = []
-        for rule in rules:
-            width = int(threshold(rule.get("rate", 100)), 16)
-            end = offset + width
-            if width >= HASH_SPACE:
-                cases.append("1")
-            elif end <= HASH_SPACE:
-                cases.append(
-                    f"({key} >= {begin} AND {key} < {self.bind(f'{end:065X}')})"
+    def _closed_preview(self) -> list[tuple[str, int, int, float, float, int, int]]:
+        cells = []
+        for stratum, cell, taken in self._closed_sample():
+            share = len(taken) / cell.population
+            rows = sum(row_count for _, _, row_count in taken)
+            cells.append(
+                (
+                    stratum,
+                    cell.population,
+                    cell.rows,
+                    float(len(taken)),
+                    cell.rows * share,
+                    len(taken),
+                    rows,
                 )
+            )
+        return sorted(cells)[:1001]
+
+    def _live_preview(self) -> list[tuple[str, int, int, float, float, int, int]]:
+        cells: dict[str, list[Any]] = {}
+        for unit in self._units(self._population()):
+            made = self._selection.live(unit)
+            cell = cells.setdefault(made.stratum, [0, 0, 0.0, 0.0, 0, 0])
+            cell[0] += 1
+            cell[1] += unit.rows
+            cell[2] += made.probability
+            cell[3] += made.probability * unit.rows
+            cell[4] += made.selected
+            cell[5] += unit.rows if made.selected else 0
+        return [(stratum, *cells[stratum]) for stratum in sorted(cells)][:1001]  # type: ignore[misc]
+
+    def members(self) -> Iterator[list[tuple[str, str, float, int]]]:
+        """The frozen sample of a closed window, in blocks: ``(unit, stratum,
+        inclusion probability, units of the stratum)``."""
+        if not self.closed:
+            raise ValueError("Frozen membership requires a closed sampling window.")
+        self._begin()
+        with self._typed_errors():
+            strata = self._closed_sample()
+        yield from _blocks(
+            (unit_id, stratum, len(taken) / cell.population, cell.population)
+            for stratum, cell, taken in strata
+            for _, unit_id, _ in taken
+        )
+
+    def member_rows(
+        self, unit_ids: Sequence[str], *, arrival_floor: datetime | None = None
+    ) -> Iterator[list[RowUnit]]:
+        """``(row, unit)`` of the rows of these units of a closed window. With
+        ``arrival_floor``, only of rows that may have changed since then."""
+        if not self.closed or not unit_ids:
+            raise ValueError("Member expansion requires one bounded closed page.")
+        self._begin()
+        with self._typed_errors():
+            rows = self._rows_of_units(unit_ids)
+            changed = (
+                None if arrival_floor is None else self._changed_rows(arrival_floor)
+            )
+        yield from _blocks(
+            (row.row_id, row.unit_id)
+            for row in rows
+            if changed is None or row.row_id in changed
+        )
+
+    def live_rows(self, arrival_floor: datetime | None) -> Iterator[list[RowUnit]]:
+        """``(row, unit)`` of the eligible rows of a live policy that arrived or
+        changed since ``arrival_floor``, or of all of them."""
+        self._begin()
+        with self._typed_errors():
+            if arrival_floor is None:
+                rows: Iterable[Fact] = list(self._population())
+            elif self.row_type == "spans":
+                arrived = self._eligible_spans(
+                    _ARRIVED_SINCE, floor_ns=to_ns(arrival_floor)
+                )
+                rows = rows_of(self._facts(self._in_parts(arrived)))
             else:
-                wrapped = self.bind(f"{end - HASH_SPACE:065X}")
-                cases.append(f"({key} >= {begin} OR {key} < {wrapped})")
-        return self._rule_case(cases)
+                rows = self._rows_among(self._changed_owners(arrival_floor))
+        yield from _blocks((row.row_id, row.unit_id) for row in rows if row.unit_id)
+
+    def live_decisions(self, unit_ids: Sequence[str]) -> list[Decision]:
+        """The decision on each of these units, over all of its eligible rows since
+        the policy started: the part of them that arrived last never decides."""
+        if self.closed or not unit_ids:
+            raise ValueError("Live decisions require one bounded candidate-unit page.")
+        lookback = live_proof_max_lookback()
+        if self.snapshot - self._window[0] > lookback:
+            # The proof must classify a new contact across its whole eligible
+            # history. Refuse rather than certify a classification of a slice.
+            raise SamplingProofBoundExceeded(
+                "This live policy started more than "
+                f"{lookback.days} days before the current "
+                "snapshot, beyond the configured first-admission proof bound. "
+                "Start a new live policy with a later start; no partial decision "
+                "was saved."
+            )
+        self._begin()
+        self._proof, self._facts_limit = True, live_proof_max_rows()
+        with self._typed_errors():
+            rows = self._rows_of_units(unit_ids)
+        return [self._selection.live(unit) for unit in self._units(rows)]
+
+    def current_rows(self, row_ids: Sequence[str]) -> list[RowUnit]:
+        """``(row, unit)`` of those of these rows that are eligible now.
+
+        Missing rows are negative only after this read of the rows themselves;
+        absence from a poll or a page of units is never such a proof.
+        """
+        if not row_ids or len(row_ids) > BATCH_SIZE:
+            raise ValueError("Pending row proofs require 1–1000 identities.")
+        self._begin()
+        self._snapshot_ns = None
+        with self._typed_errors():
+            return [(row.row_id, row.unit_id) for row in self._rows_among(row_ids)]
+
+    # -- units ----------------------------------------------------------------------------
 
     @staticmethod
-    def _session_usage_filtered(filters: dict) -> bool:
-        """Whether the row filters read session usage totals (as the list does)."""
-        from tracer.selectors.eval_tasks.row_resolver import (
-            _validated_task_filter_items,
-            _validated_task_filters,
-        )
-        from tracer.services.clickhouse.query_builders.session_list import (
-            SessionListQueryBuilder,
-        )
+    def _units(rows: Iterable[Fact]) -> Iterable[Unit]:
+        fold = UnitFold()
+        for row in rows:
+            fold.add(row)
+        return fold.units()
 
-        validated = _validated_task_filters(filters)
-        return SessionListQueryBuilder.filters_need_session_usage(
-            [
-                *_validated_task_filter_items(validated, "filters"),
-                *_validated_task_filter_items(validated, "span_attributes_filters"),
-            ]
-        )
+    def _closed_sample(self) -> list[tuple[str, Any, list[tuple[int, str, int]]]]:
+        own_unit = self._reader.unit == self._reader.row_kind
+        for keep_all in (False, True):
+            sample = ClosedSample(self._selection, keep_all=keep_all)
+            rows = self._population()
+            if own_unit:
+                # Every row is its own unit: nothing to hold but the sample.
+                for row in rows:
+                    if row.unit_id:
+                        sample.add(Unit(row.unit_id, row.rule_index, row.groups))
+            else:
+                for unit in self._units(rows):
+                    sample.add(unit)
+            try:
+                return list(sample.strata())
+            except TooFewKept:
+                self._facts_read = 0
+        raise AssertionError("a sample of every unit has enough of them")
 
-    def _source(self) -> str:
-        from tracer.selectors.eval_tasks.row_resolver import _build_sample_query
-        from tracer.services.clickhouse.query_builders.base import _unix_microseconds
-        from tracer.services.clickhouse.query_builders.session_list import (
-            ResolvedSpanSource,
-        )
-        from tracer.services.clickhouse.v2.id_remap_sql import resolved_id_expr
+    # -- rows -----------------------------------------------------------------------------
 
-        self._span_attrs = self._new_span_attributes()
-        filters = deepcopy(self.task.filters or {})
-        filters["filters"] = list(filters.get("filters") or [])
-        filters["filters"].append(
-            {
-                "column_id": "start_time",
-                "filter_config": {
-                    "filter_type": "datetime",
-                    "filter_op": "between",
-                    "filter_value": [
-                        self.scan_window["start"],
-                        self.scan_window["end"],
-                    ],
-                },
-            }
-        )
-        row_type = self.task.row_type
-        # Pending proofs use current winners, but the same logical span key
-        # and trace-local dependencies as closed admission.
-        closed_spans = self.policy["mode"] == "closed" and row_type == "spans"
-        eligible, params = _build_sample_query(
-            project_id=str(self.task.project_id),
-            row_type=row_type,
-            salt=self.version,
-            sampling_rate=100,
-            filters=filters,
-            limit=None,
-            resolved_source=ResolvedSpanSource.SAMPLING,
-            trace_scoped_span_ids=closed_spans,
-        )
-        self.params.update(params)
-        session = "toString(s.trace_session_id)"
-        user = "toString(s.end_user_id)"
-        unit = self.policy["sampling_unit"]
-        if unit == "attribute":
-            exists, value = self.attribute(self.policy["unit_attribute"])
-            slot = self._slot(self.policy["unit_attribute"])
-            identity = slot.identity() if slot else f"if({exists}, {value}, '')"
+    def _population(self) -> Iterator[Fact]:
+        """Every eligible row of the window, once."""
+        if self.row_type == "sessions":
+            yield from self._all_sessions()
+            return
+        several = self._ids_with_several_spans()
+        together: list[Fact] = []
+        for fact in self._facts(self._in_parts(self._eligible_spans())):
+            if fact.row_id not in several:
+                yield fact
+            elif self.row_type == "spans":
+                together.append(fact)
+        if self.row_type == "spans":
+            yield from rows_of(together)
         else:
-            identity = {
-                "span": "s.id",
-                "trace": "s.trace_id",
-                "session": session,
-                "user": user,
-            }[unit]
-        row_id = {"spans": "s.id", "traces": "s.trace_id", "sessions": session}[
-            row_type
-        ]
-        valid_id = f"({identity} IS NOT NULL AND {identity} NOT IN ('', '00000000-0000-0000-0000-000000000000'))"
-        fallback_unit = {"spans": "span", "traces": "trace", "sessions": "session"}[
-            row_type
-        ]
-        fallback = (
-            "''"
-            if self.policy["missing_id"] == "exclude"
-            else f"concat('{fallback_unit}:', {row_id})"
-        )
-        unit_id = (
-            f"if({valid_id}, concat('{unit}:', assumeNotNull({identity})), {fallback})"
-        )
-        rules = self.policy["strata"]
-        conditions = []
-        for index, rule in enumerate(rules):
-            conditions.extend(
-                [
-                    " AND ".join(f"({self.predicate(p)})" for p in rule["filters"])
-                    or "1",
-                    str(index),
-                ]
-            )
-        rule_expr = (
-            f"multiIf({', '.join([*conditions, str(len(rules))])})"
-            if conditions
-            else "0"
-        )
-        groups = []
-        for item in self.policy["group_by"]:
-            exists, value = self.attribute(item)
-            if slot := self._slot(item):
-                groups.append(
-                    f"if({exists} AND NOT {slot.scalar}, '[1,null]', "
-                    f"toJSONString(tuple(toUInt8({exists}), toString({value}))))"
-                )
-            else:
-                groups.append(f"toJSONString(tuple({exists}, {value}))")
-        groups_expr = (
-            "[" + ", ".join(groups) + "]" if groups else "CAST([], 'Array(String)')"
-        )
-        output_scope = "" if row_type == "spans" else "AND s.parent_span_id = ''"
-        if closed_spans and self.proof_row_ids is not None:
-            # Other spans can witness eligibility, but aren't pending rows in
-            # this batch; don't evaluate their units or group bounds.
-            output_scope = "AND s.id IN %(sp_current_ids)s"
-        eligible_key = "(s.trace_id, s.id)" if closed_spans else row_id
-        eligible_id = {
-            "spans": "trace_id, id" if closed_spans else "id",
-            "traces": "trace_id",
-            "sessions": "session_id",
-        }[row_type]
-        from tracer.services.clickhouse.v2.query_builders.span_list import (
-            SpanListQueryBuilderV2,
-        )
+            yield from self._rows_among(several)
 
-        hour_scope = """toStartOfHour(start_time) >= toStartOfHour(toDateTime64(%(sp_start)s, 6, 'UTC'))
-            AND toStartOfHour(start_time) <= toStartOfHour(toDateTime64(%(sp_end)s, 6, 'UTC') - INTERVAL 1 MICROSECOND)"""
-        closed_snapshot = self.policy["mode"] == "closed" and not self.current_state
-        if closed_snapshot or self.proof_unit_ids is not None:
-            self.params["sp_snapshot_ns"] = (
-                _unix_microseconds(self.params["sp_snapshot"]) * 1000
-            )
-        # The three inequalities are the half-open bound on source_arrival's
-        # greatest(created_at, updated_at, version clock), on physical rows.
-        cutoff = (
-            " AND _version < %(sp_snapshot_ns)s AND created_at < %(sp_snapshot)s"
-            " AND updated_at < %(sp_snapshot)s"
-            if closed_snapshot
-            else ""
+    def _ids_with_several_spans(self) -> set[str]:
+        """The rows of the window with more than one span: a span id in two
+        traces, a trace with several roots."""
+        column, extra, earlier = "span_id", "", 0
+        if self.row_type == "traces":
+            column, extra, earlier = "trace_id", f" AND {ROOT_SQL}", _EARLIER_ROOT_NS
+        rows = self._in_parts(
+            lambda low, high: (
+                f"SELECT {column} AS id, count() AS spans FROM spans "  # noqa: S608
+                f"WHERE {_SCOPE}{extra} GROUP BY {column} HAVING spans > 1",
+                {**self._scope(), "low_ns": low, "high_ns": high},
+            ),
+            earlier=earlier,
+            whole=True,
         )
-        seed_bounds = hour_scope + cutoff
-        if closed_spans:
-            # Only discovery uses event time. A correction or tombstone under
-            # a different hour, and an earlier root, belong to the same trace.
-            seed_bounds += " AND start_time >= %(sp_start)s AND start_time < %(sp_end)s"
-        root_only = " WHERE parent_span_id = ''"
-        if closed_spans or (
-            row_type == "sessions" and self._session_usage_filtered(filters)
+        return {str(row[0]) for row in rows}
+
+    def _all_sessions(self) -> list[Fact]:
+        pages = self._eligible().newest_first(deadline=self._deadline)
+        eligible = {row.id for page in pages for row in page}
+        facts = self._facts(self._in_parts(self._roots("session_id != ''")))
+        return rows_of(fact for fact in facts if fact.row_id in eligible)
+
+    def _rows_among(self, row_ids: Iterable[str]) -> list[Fact]:
+        """Those of these rows that are eligible."""
+        wanted = [str(one) for one in dict.fromkeys(row_ids) if one]
+        if not wanted:
+            return []
+        eligible = self._eligible()
+        if self.row_type == "spans":
+            builder = eligible.list_builder()
+            builder.params.update(self._keys)
+            facts = []
+            for block in _blocks(wanted):
+                builder.limit_to(block)
+                facts += list(self._facts(self._rows(*builder.spans_query(self._columns))))
+            return rows_of(facts)
+        found = [row.id for row in eligible.among(wanted, deadline=self._deadline)]
+        column = "trace_id"
+        if self.row_type == "sessions":
+            column, kept = "session_id", set(found)
+            _, aliases = self._spans_reader().resolve_ids(SESSION_REMAP, found)
+            found = sorted(aliases)
+        roots = self._roots(f"{column} IN {{ids:Array(String)}}")
+        rows = []
+        low, high = map(to_ns, self._window)
+        for block in _blocks(found):
+            sql, params = roots(low, high)
+            rows += list(self._facts(self._rows(sql, {**params, "ids": block})))
+        if self.row_type == "sessions":
+            rows = [row for row in rows if row.row_id in kept]
+        return rows_of(rows)
+
+    def _rows_of_units(self, unit_ids: Sequence[str]) -> list[Fact]:
+        """Every eligible row of the window of these units."""
+        asked = set(unit_ids)
+        by_kind: dict[str, list[str]] = {}
+        for unit_id in asked:
+            kind, separator, value = unit_id.partition(":")
+            if not separator or not value:
+                raise ValueError("Sampling unit escaped the policy namespace.")
+            by_kind.setdefault(kind, []).append(value)
+        if by_kind.keys() - {self._reader.unit, self._reader.row_kind}:
+            raise ValueError("Sampling unit escaped the policy namespace.")
+        rows: dict[str, Fact] = {}
+        for kind, values in by_kind.items():
+            if kind == self._reader.row_kind:
+                found = self._rows_among(values)
+            else:
+                found = self._rows_naming(kind, values)
+            rows.update({row.row_id: row for row in found})
+        return [row for row in rows.values() if row.unit_id in asked]
+
+    def _rows_naming(self, kind: str, values: list[str]) -> list[Fact]:
+        test, params = self._unit_test(kind, values)
+        if self.row_type == "spans":
+            read = self._eligible_spans(test, **params)
+            return rows_of(self._facts(self._in_parts(read)))
+        # The unit of a trace or session is that of its first root. Any root can
+        # name the unit; the whole row then says whether it is its unit.
+        column = "trace_id" if self.row_type == "traces" else "session_id"
+        named = " AND ".join(part for part in (f"{column} != ''", test) if part)
+        owners = self._in_parts(
+            lambda low, high: (
+                f"SELECT {column} AS id, count() AS spans FROM spans "  # noqa: S608
+                f"WHERE {_SCOPE} AND {ROOT_SQL} AND {named} GROUP BY {column}",
+                {**self._scope(), **params, "low_ns": low, "high_ns": high},
+            )
+        )
+        return self._rows_among(str(row[0]) for row in owners)
+
+    def _unit_test(self, kind: str, values: list[str]) -> tuple[str, dict[str, Any]]:
+        """A test every span that names one of these units meets. Others may meet
+        it too. Empty when only the span's documents can tell."""
+        if kind == "trace":
+            return "trace_id IN {units:Array(String)}", {"units": values}
+        if kind in ("session", "user"):
+            table = SESSION_REMAP if kind == "session" else USER_REMAP
+            column = "session_id" if kind == "session" else "end_user_id"
+            _, aliases = self._spans_reader().resolve_ids(table, values)
+            return f"{column} IN {{units:Array(String)}}", {"units": sorted(aliases)}
+        item = self.policy["unit_attribute"]
+        key = item["key"]
+        numbers = [
+            number
+            for text in values
+            if (number := parsed_number(text)) is not None
+            and number_text(number) == text
+        ]
+        digits_only = any(
+            text.lstrip("-").isdigit() and abs(int(text)) >= _EXACT_INT for text in values
+        )
+        if (
+            item.get("source", "span") != "span"
+            or digits_only
+            or key in COLUMNS_AMONG_ATTRIBUTES
+            or _is_overflow_key(key)
         ):
-            # Any in-window span (not necessarily the root) can seed its trace.
-            root_only = ""
-        candidate_traces = f"trace_id IN (SELECT trace_id FROM spans PREWHERE project_id = %(sp_project)s AND {seed_bounds}{root_only})"
-        scope = f"project_id = %(sp_project)s AND {hour_scope}"
-        if row_type != "spans" or closed_spans:
-            scope = f"project_id = %(sp_project)s AND {candidate_traces}"
-        elif self.live_floor is not None:
-            self.params["sp_arrival_floor_ns"] = (
-                int(self.live_floor.timestamp() * 1_000_000) * 1000
-            )
-            # A version lower bound cannot discard the maximum version of an
-            # identity that has a change in this delta. Never push an upper
-            # bound, tombstone or mutable attribute below latest-state replay.
-            scope += " AND _version >= %(sp_arrival_floor_ns)s"
-        if self.proof_unit_ids is not None or self.member_unit_ids is not None:
-            from tracer.services.eval_tasks.sampling.unit_scope import (
-                physical_unit_scope,
-            )
+            return "", {}
+        named = "attributes[{unit_key:String}]"
+        tests = [f"{named} IN {{units:Array(String)}}"]
+        params: dict[str, Any] = {"unit_key": key, "units": values}
+        if numbers:
+            tests.append(f"{named} IN {{unit_numbers:Array(Float64)}}")
+            params["unit_numbers"] = numbers
+        for text in {"true", "false"} & set(values):
+            tests.append(f"{named} = {text}")
+        return f"({' OR '.join(tests)})", params
 
-            attribute_value = None
-            if unit == "attribute":
-                exists, value = self.attribute(self.policy["unit_attribute"])
-                slot = self._slot(self.policy["unit_attribute"])
-                attribute_value = (
-                    slot.identity(physical=True)
-                    if slot
-                    else f"if({exists}, {value}, '')".replace("s.", "")
-                )
-            if self.proof_unit_ids is not None:
-                unit_scope, unit_params = physical_unit_scope(
-                    unit_ids=self.proof_unit_ids,
-                    sampling_unit=unit,
-                    row_type=row_type,
-                    attribute_value_sql=attribute_value,
-                    bounds_sql=f"{hour_scope} AND _version < %(sp_snapshot_ns)s",
-                )
-                scope = (
-                    unit_scope
-                    if row_type == "spans"
-                    else f"{unit_scope} AND {candidate_traces}"
-                )
-            else:
-                assert self.member_unit_ids is not None
-                # Closed expansion: read only this batch's frozen members, not
-                # the whole window once per batch. Whole traces (or sessions
-                # with their remap aliases) keep row filters identical to a
-                # full-window read.
-                unit_scope, unit_params = physical_unit_scope(
-                    unit_ids=self.member_unit_ids,
-                    sampling_unit=unit,
-                    row_type=row_type,
-                    attribute_value_sql=attribute_value,
-                    bounds_sql=seed_bounds,
-                    span_closure="trace",
-                    param_prefix="sp_member",
-                )
-                # For span pages this already restricts the trace seed to the
-                # window. Intersecting with the full seed would rescan it.
-                scope = unit_scope if closed_spans else f"({scope}) AND ({unit_scope})"
-            self.params.update(unit_params)
-        if self.proof_row_ids is not None:
-            self.params["sp_current_ids"] = self.proof_row_ids
-            if closed_spans:
-                scope = """project_id = %(sp_project)s AND trace_id IN (
-                    SELECT trace_id FROM spans PREWHERE project_id = %(sp_project)s
-                    WHERE id IN %(sp_current_ids)s)"""
-            elif row_type == "spans":
-                scope = "project_id = %(sp_project)s AND id IN %(sp_current_ids)s"
-            elif row_type == "traces":
-                scope = "project_id = %(sp_project)s AND trace_id IN %(sp_current_ids)s"
-            else:
-                from tracer.services.clickhouse.v2.id_remap_sql import (
-                    bounded_survivor_map_subquery,
-                )
+    # -- what changed -------------------------------------------------------------------------
 
-                aliases = bounded_survivor_map_subquery(
-                    "trace_session_id_remap", candidate_param="sp_current_ids"
-                )
-                scope = f"""project_id = %(sp_project)s AND trace_id IN (
-                    SELECT trace_id FROM spans PREWHERE project_id = %(sp_project)s
-                    WHERE trace_session_id IN %(sp_current_ids)s OR trace_session_id IN (
-                        SELECT any_id FROM ({aliases}) WHERE survivor_id IN %(sp_current_ids)s
-                    ))"""
-        scope += cutoff
-        latest_builder = SpanListQueryBuilderV2(project_id=str(self.task.project_id))
-        # Remap groups are expanded only for ids touched by this scope. ClickHouse
-        # inlines a CTE at every reference, so discovering those ids from ``raw``
-        # replayed the latest state once more per map and per ``sampling_source``
-        # reference. Every row ``raw`` replays is a physical row admitted by this
-        # same scope, so the ids the scope admits are a superset of the replayed
-        # ids and every remap group containing a replayed id is still expanded:
-        # the joined survivor of every ``raw`` row is unchanged. The scope (and
-        # its bound unit pages) appears once more in the statement, not per map.
-        maps = [
-            f"""sampling_touched AS (
-                SELECT trace_session_id, end_user_id FROM {latest_builder.TABLE}
-                PREWHERE {scope}
-            )"""
-        ]
-        for kind, column, table in (
-            ("session", "trace_session_id", "trace_session_id_remap"),
-            ("user", "end_user_id", "end_user_id_remap"),
-        ):
-            touched = f"SELECT {column} FROM sampling_touched"
-            maps.append(f"""{kind}_map AS (
-                SELECT any_id, argMin(survivor_id, toString(survivor_id)) AS survivor_id FROM (
-                    SELECT arrayJoin(arrayDistinct(arrayConcat(groupArray(old_id), [new_id]))) AS any_id,
-                           argMin(old_id, toString(old_id)) AS survivor_id
-                    FROM {table} FINAL WHERE new_id IN (
-                        SELECT new_id FROM {table} FINAL
-                        WHERE old_id IN ({touched}) OR new_id IN ({touched})
-                    ) GROUP BY new_id
-                ) GROUP BY any_id
-            )""")
-        arrival = "greatest(created_at, updated_at, fromUnixTimestamp64Nano(toInt64(_version), 'UTC'))"
-        consumer = " ".join(
-            [
-                eligible,
-                unit_id,
-                rule_expr,
-                groups_expr,
-                arrival,
-                "project_id trace_id id start_time parent_span_id trace_session_id end_user_id is_deleted",
-            ]
-        )
-        with_clause = self._span_attrs.with_clause() if self._span_attrs else ""
-        if with_clause:
-            consumer += " " + with_clause
-        latest = latest_builder._latest_state_source_sql(
-            "sampling_latest",
-            scope_sql=scope,
-            consumer_sql=consumer,
-            logical_span_key=closed_spans,
-        )
-        from tracer.services.eval_tasks.sampling.errors import (
-            MAX_GROUP_VALUE_BYTES,
-            MAX_UNIT_ID_BYTES,
-            OVERSIZED_GROUP_MARKER,
-            OVERSIZED_UNIT_MARKER,
-        )
+    def _changed_rows(self, floor: datetime) -> frozenset[str] | None:
+        """The rows with a span that arrived since ``floor``. None when a changed
+        score may have changed any row of a task that filters by scores."""
+        if self._changed is None or self._changed[0] != floor:
+            changed = None if self._scores_changed(floor) else self._changed_owners(floor)
+            self._changed = floor, changed
+        return self._changed[1]
 
-        # Oversized identities fail the read with a constant marker naming
-        # which bound (and which group-by position) was exceeded. Values are
-        # never truncated, hashed or silently dropped from the population.
-        bounds_check = "".join(
-            [
-                f"\n              AND throwIf(length(p.unit_id) > {MAX_UNIT_ID_BYTES}, '{OVERSIZED_UNIT_MARKER}') = 0",
-                *(
-                    f"\n              AND throwIf(length(p.groups[{index + 1}]) > {MAX_GROUP_VALUE_BYTES}, '{OVERSIZED_GROUP_MARKER}{index}') = 0"
-                    for index in range(len(self.policy["group_by"]))
-                ),
-            ]
-        )
-        canonical_session = resolved_id_expr("s.trace_session_id", "sm")
-        canonical_user = resolved_id_expr("s.end_user_id", "um")
-        live_watermark = (
-            "WHERE created_at < %(sp_snapshot)s AND source_arrival < %(sp_snapshot)s"
-            if self.policy["mode"] == "live" and not self.current_state
-            else ""
-        )
-        # Eligibility can change when only a child changes (including a
-        # tombstone). Root timestamps are not the row's dependency watermark.
-        dependency_arrival = "s.source_arrival" if row_type == "spans" else "d.arrival"
-        dependency_join = (
-            ""
-            if row_type == "spans"
-            else f"INNER JOIN dependency_arrivals AS d ON {row_id} = d.row_id"
-        )
-        return f"""WITH raw AS (
-            SELECT *, {arrival} AS source_arrival FROM {latest}
-            {live_watermark}
-        ), {", ".join(maps)}, dependency_source AS (
-            SELECT s.* EXCEPT(trace_session_id, end_user_id),
-                   {canonical_session} AS trace_session_id, {canonical_user} AS end_user_id
-            FROM raw AS s
-            LEFT JOIN session_map AS sm ON s.trace_session_id = sm.any_id
-            LEFT JOIN user_map AS um ON s.end_user_id = um.any_id
-        ), sampling_source AS (
-            SELECT * FROM dependency_source WHERE is_deleted = 0
-        ), dependency_arrivals AS (
-            SELECT {row_id} AS row_id, max(s.source_arrival) AS arrival
-            FROM dependency_source AS s GROUP BY row_id
-        ), eligible AS ({eligible}), projected AS (
-            {with_clause}SELECT {row_id} AS row_id, {unit_id} AS unit_id, {rule_expr} AS rule_index,
-                   {groups_expr} AS groups, s.start_time AS event_time, s.id AS span_id, {dependency_arrival} AS arrival
-            FROM sampling_source AS s {dependency_join}
-            WHERE {eligible_key} IN (SELECT {eligible_id} FROM eligible) {output_scope}
-              AND s.start_time >= %(sp_start)s AND s.start_time < %(sp_end)s
-        ), rows AS (
-            SELECT p.row_id AS row_id, argMin(p.unit_id, tuple(p.event_time, p.span_id)) AS unit_id,
-                   min(p.rule_index) AS rule_index,
-                   argMin(p.groups, tuple(p.rule_index, p.event_time, p.span_id)) AS groups,
-                   min(p.event_time) AS event_time, max(p.arrival) AS arrival
-            FROM projected AS p WHERE p.row_id != '' AND p.row_id != '00000000-0000-0000-0000-000000000000'{bounds_check}
-            GROUP BY p.row_id
-        ), units AS (
-            SELECT r.unit_id AS unit_id, min(r.rule_index) AS rule_index,
-                   argMin(r.groups, tuple(r.rule_index, r.event_time, r.row_id)) AS groups,
-                   count() AS evaluation_rows
-            FROM rows AS r WHERE r.unit_id != '' GROUP BY r.unit_id
-        )"""
+    def _changed_owners(self, floor: datetime) -> frozenset[str]:
+        params = {"project_id": self.project_id, "floor_ns": to_ns(floor)}
 
-    def _classified(self) -> str:
-        source = self._source()
-        rules = [*self.policy["strata"], self.policy["default"]]
-        names = [self.bind(rule.get("name", "default")) for rule in rules]
-        rule_name = self._rule_case(names)
-        rates = self._rule_case(
-            [self.bind(rule.get("rate", 100) / 100) for rule in rules]
-        )
-        live_selected = self._live_selected(rules)
-        target = []
-        for rule in rules:
-            count = (
-                f"toUInt64({self.bind(rule['target_n'])})"
-                if "target_n" in rule
-                else f"toUInt64(intDiv(toUInt128(population_size) * toUInt128({self.bind(rate_units(rule.get('rate', 100)))}) + toUInt128({RATE_DENOMINATOR - 1}), toUInt128({RATE_DENOMINATOR})))"
+        def owners(column: str, where: str, **more: Any) -> set[str]:
+            sql = (
+                f"SELECT {column} AS id, count() AS spans FROM spans "  # noqa: S608
+                f"WHERE project_id = {{project_id:String}} AND {LIVE_SQL} AND {where} "
+                f"GROUP BY {column}"
             )
-            if "rare_below" in rule:
-                count = f"if(population_size <= {self.bind(rule['rare_below'])}, population_size, {count})"
-            cap = (
-                f"toUInt64({self.bind(rule['max_n'])})"
-                if "max_n" in rule
-                else "population_size"
-            )
-            target.append(
-                f"least(population_size, {cap}, greatest(toUInt64({self.bind(rule.get('min_n', 0))}), {count}))"
-            )
-        k = self._rule_case(target)
-        overrides = []
-        for identity, quota in self.policy.get("cell_quotas", {}).items():
-            overrides.extend(
-                [
-                    f"stratum = {self.bind(identity)}",
-                    f"least(population_size, toUInt64({self.bind(quota)}))",
-                ]
-            )
-        if overrides:
-            k = f"multiIf({', '.join([*overrides, k])})"
-        if self.policy["mode"] == "closed":
-            probability, selected = (
-                "toFloat64(sample_size) / population_size",
-                "ordinal <= sample_size",
-            )
-        else:
-            probability, selected = rates, live_selected
-        labelled = f"""{source}, labelled AS (
-            SELECT *, toJSONString(tuple({rule_name}, groups)) AS stratum,
-                   hex(SHA256(concat(%(sp_seed)s, ':', unit_id))) AS unit_hash FROM units
-        )"""
-        if self.policy["mode"] == "live":
-            return (
-                labelled
-                + f", classified AS (SELECT *, {probability} AS inclusion_probability, {selected} AS selected FROM labelled)"
-            )
-        order = "unit_hash, unit_id"
-        start = self.policy.get("prn_start", 0)
-        if start:
-            # Read the hash circle from the start point: hashes at or after it
-            # first (ascending), then the wrapped ones. Equal to ordering by
-            # (hash - start) mod 2**256, the portable reference.
-            begin = self.bind(f"{prn_start_offset(start):065X}")
-            order = f"concat('0', unit_hash) < {begin}, unit_hash, unit_id"
-        return f"""{labelled}, ranked AS (
-            SELECT *, count() OVER (PARTITION BY stratum) AS population_size,
-                   row_number() OVER (PARTITION BY stratum ORDER BY {order}) AS ordinal
-            FROM labelled
-        ), sized AS (SELECT *, {k} AS sample_size FROM ranked), classified AS (
-            SELECT *, {probability} AS inclusion_probability, {selected} AS selected FROM sized
-        )"""
+            return {str(row[0]) for row in self._rows(sql, {**params, **more}) if row[0]}
 
-    def members(self) -> tuple[str, dict]:
-        if self.policy["mode"] != "closed":
-            raise ValueError("Frozen membership requires a closed sampling window.")
-        ctes = self._classified()
-        return (
-            ctes
-            + " SELECT unit_id, stratum, inclusion_probability, population_size FROM classified WHERE selected",
-            self.params,
-        )
-
-    def rows(
-        self,
-        *,
-        arrival_floor: datetime | None = None,
-        unit_ids: list[str] | None = None,
-    ) -> tuple[str, dict]:
-        self.live_floor = arrival_floor if self.policy["mode"] == "live" else None
-        member_units: list[str] | None = None
-        if unit_ids is not None:
-            from tracer.services.eval_tasks.sampling.unit_scope import unit_batches
-
-            identities = list(dict.fromkeys(str(unit) for unit in unit_ids))
-            if (
-                self.policy["mode"] != "closed"
-                or not identities
-                or len(list(unit_batches(identities))) != 1
-            ):
-                raise ValueError("Member expansion requires one bounded closed page.")
-            # Push the page's units into every physical read; the exact
-            # canonical membership test below still runs after latest replay.
-            self.member_unit_ids = member_units = identities
-        ctes = self._source() if self.policy["mode"] == "closed" else self._classified()
-        predicates = ["r.unit_id != ''"]
-        if member_units is not None:
-            self.params["sp_member_units"] = tuple(member_units)
-            predicates.append("r.unit_id IN %(sp_member_units)s")
-        if arrival_floor is not None:
-            self.params["sp_floor"] = arrival_floor
-            arrival = "r.arrival >= %(sp_floor)s"
-            if self.policy["mode"] == "closed":
-                score_cte, score_rows = self._changed_annotation_rows(arrival_floor)
-                if score_rows:
-                    ctes += score_cte
-                    arrival = f"({arrival} OR r.row_id IN ({score_rows}))"
-            predicates.append(arrival)
-        predicate = "WHERE " + " AND ".join(predicates)
-        if self.policy["mode"] == "closed":
-            # Frozen membership/probabilities come from PostgreSQL. Never rank
-            # a new first-N population on subsequent polls.
-            return (
-                ctes
-                + f" SELECT r.row_id, r.unit_id, '', 0, 0 FROM rows AS r {predicate}",
-                self.params,
+        if self.row_type == "spans":
+            return frozenset(owners("span_id", _ARRIVED_SINCE))
+        traces = owners("trace_id", _ARRIVED_SINCE)
+        if self.row_type == "traces":
+            return frozenset(traces)
+        # A child can change its session though only the root names it.
+        sessions = owners("session_id", _ARRIVED_SINCE)
+        for block in _blocks(sorted(traces)):
+            sessions |= owners(
+                "session_id",
+                f"{ROOT_SQL} AND trace_id IN {{ids:Array(String)}}",
+                ids=block,
             )
-        return (
-            ctes
-            + f""" SELECT r.row_id, r.unit_id, c.stratum, c.inclusion_probability, c.selected
-            FROM rows AS r INNER JOIN classified AS c ON r.unit_id = c.unit_id {predicate}""",
-            self.params,
-        )
+        merged = self._merged(SESSION_REMAP, sessions)
+        return frozenset(merged[one] for one in sessions)
 
-    def _changed_annotation_rows(self, floor: datetime) -> tuple[str, str]:
-        """Map score changes to rows in this frozen member page's span source."""
+    def _scores_changed(self, floor: datetime) -> bool:
+        """Whether a score of the project changed since ``floor`` and the task's
+        filters read scores. The rows it is of are then read again, all of them:
+        reading a row again changes nothing when it still matches."""
         from tracer.selectors.eval_tasks.continuous_candidates import (
+            SCORE_TABLE,
             _arrival_window_bounds,
             _cdc_arrival_window_sql,
             _trigger_domains,
         )
         from tracer.selectors.eval_tasks.row_resolver import _task_ui_filters
-        from tracer.services.clickhouse.v2.id_remap_sql import resolved_id_expr
 
-        filters = _task_ui_filters(self.task.filters, row_type=self.task.row_type)
-        _, annotation_dependent = _trigger_domains(
-            [
-                item
-                for item in filters
-                if (item.get("filter_config") or {}).get("col_type") != "SPAN_ATTRIBUTE"
-            ]
-        )
-        if not annotation_dependent:
-            return "", ""
-        self.params.update(_arrival_window_bounds(floor, self.params["sp_snapshot"]))
+        filters = _task_ui_filters(self.task.filters, row_type=self.row_type)
+        _, scored = _trigger_domains(filters)
+        if not scored:
+            return False
         window = _cdc_arrival_window_sql("_peerdb_synced_at", "updated_at")
-        cte = f""", changed_scores AS (
-            SELECT ifNull(toString(trace_id), '') AS score_trace,
-                   ifNull(observation_span_id, '') AS score_span, trace_session_id
-            FROM model_hub_score WHERE tracer_project_id = %(sp_project)s AND {window}
-        )"""
-        untraced_spans = """SELECT score_span FROM changed_scores
-            WHERE score_span != ''
-              AND score_trace IN ('', '00000000-0000-0000-0000-000000000000')"""
-        if self.task.row_type == "spans":
-            # An explicit (trace, span) identifies that pair. Only a score
-            # without a span uses the trace's root as its target.
-            return (
-                cte,
-                f"""SELECT s.id FROM sampling_source AS s
-                WHERE s.id IN ({untraced_spans})
-                   OR (s.trace_id, s.id) IN (
-                       SELECT score_trace, score_span FROM changed_scores
-                       WHERE score_span != '')
-                   OR (s.parent_span_id = '' AND s.trace_id IN (
-                       SELECT score_trace FROM changed_scores WHERE score_span = ''))""",
-            )
-
-        traces = """SELECT score_trace FROM changed_scores
-            WHERE score_trace NOT IN ('', '00000000-0000-0000-0000-000000000000')"""
-        span_traces = f"""SELECT trace_id FROM raw
-            WHERE is_deleted = 0 AND id IN ({untraced_spans})"""
-        if self.task.row_type == "traces":
-            return cte, f"{traces} UNION ALL {span_traces}"
-
-        session = resolved_id_expr("sc.trace_session_id", "sm")
-        sessions = f"""SELECT {session} FROM changed_scores AS sc
-            LEFT JOIN session_map AS sm ON sc.trace_session_id = sm.any_id
-            WHERE sc.trace_session_id IS NOT NULL"""
-        # A child identifies its trace even when only the root carries the
-        # canonical session ID. Use the same roots as the session filter.
-        return (
-            cte,
-            f"""SELECT toString(s.trace_session_id)
-            FROM sampling_source AS s WHERE s.parent_span_id = '' AND (
-                s.trace_session_id IN ({sessions}) OR s.trace_id IN ({traces})
-                OR s.trace_id IN ({span_traces}))""",
+        rows = self._rows(
+            f"SELECT id FROM {SCORE_TABLE} "  # noqa: S608 - fixed SQL; values are bound
+            f"WHERE tracer_project_id = %(project_id)s AND {window} LIMIT 1",
+            {
+                "project_id": self.project_id,
+                **_arrival_window_bounds(floor, self.snapshot),
+            },
         )
+        return bool(rows)
 
-    def live_member_decisions(self, unit_ids: list[str]) -> tuple[str, dict]:
-        """Classify only new candidate units across their full eligible snapshot.
+    # -- spans to facts ------------------------------------------------------------------------
 
-        Event-day discovery never determines a unit's final stratum. Candidate
-        identities and parameter bytes are finite; unit aggregation, earliest
-        group witness and hash selection remain entirely inside ClickHouse.
-        """
-        from tracer.services.eval_tasks.sampling.unit_scope import unit_batches
+    @property
+    def _columns(self) -> list[str]:
+        """What is read of a span. The keys are in ``_keys``: a name is data and
+        never part of a statement."""
+        columns = [*_SPAN, _VERSION, _INGESTED]
+        columns += [f"attributes[{{key_{n}:String}}]" for n in range(len(self._keys))]
+        if self._reader.named("span"):
+            columns.append("attributes['attributes_extra']")
+        for source in ("resource", "metadata"):
+            if self._reader.named(source):
+                name = "resource_attrs" if source == "resource" else source
+                columns.append(f"attributes['{name}']")
+        return columns
 
-        identities = list(dict.fromkeys(unit_ids))
-        if (
-            self.policy["mode"] != "live"
-            or not identities
-            or len(identities) > BATCH_SIZE
-            or len(list(unit_batches(identities))) != 1
-        ):
-            raise ValueError("Live decisions require one bounded candidate-unit page.")
-        self._live_proof_window()
-        self.proof_unit_ids = identities
-        self.params["sp_new_units"] = tuple(identities)
-        source = self._classified()
-        return (
-            source
-            + " SELECT unit_id, stratum, inclusion_probability, selected FROM classified WHERE unit_id IN %(sp_new_units)s",
-            self.params,
-        )
+    @property
+    def _keys(self) -> dict[str, str]:
+        return {f"key_{n}": key for n, key in enumerate(self._reader.named("span"))}
 
-    def _live_proof_window(self) -> None:
-        lookback = self.params["sp_snapshot"] - parse_time(
-            self.policy["window"]["start"]
-        )
-        if lookback > live_proof_max_lookback():
-            from tracer.services.eval_tasks.sampling.errors import (
-                SamplingProofBoundExceeded,
-            )
-
-            # The proof must classify a new contact across its whole eligible
-            # history. Refuse rather than certify a classification of a slice.
-            raise SamplingProofBoundExceeded(
-                "This live policy started more than "
-                f"{live_proof_max_lookback().days} days before the current "
-                "snapshot, beyond the configured first-admission proof bound. "
-                "Start a new live policy with a later start; no partial decision "
-                "was saved."
-            )
-        self.params.proof = True
-        self.params.read_settings = live_proof_settings()
-        self.live_floor = None
-        self.scan_window = {
-            "start": self.policy["window"]["start"],
-            "end": self.params["sp_snapshot"].isoformat(),
-        }
-        self.params["sp_start"] = parse_time(self.scan_window["start"])
-        self.params["sp_end"] = self.params["sp_snapshot"]
-
-    def live_session_candidates(
-        self,
-        arrival_floor: datetime | None,
-        *,
-        limit: int | None = None,
-        after: str | None = None,
-    ) -> tuple[str, dict]:
-        """Discover sessions before applying day-local eligibility or identity.
-
-        A later root can lack the custom ID, or different roots can satisfy
-        different filters. Only the full-window replay can decide either.
-        """
-        predicate = ""
-        source = self._source()
-        if arrival_floor is not None:
-            self.params["sp_floor"] = arrival_floor
-            predicate += "AND d.arrival >= %(sp_floor)s"
-        if after is not None:
-            self.params["sp_after_session"] = after
-            predicate += " AND toString(s.trace_session_id) > %(sp_after_session)s"
-        if limit is not None:
-            self.params["sp_candidate_limit"] = limit
-            predicate += " ORDER BY row_id LIMIT %(sp_candidate_limit)s"
-        return (
-            source
-            + f""" SELECT DISTINCT toString(s.trace_session_id) AS row_id
-            FROM dependency_source AS s
-            INNER JOIN dependency_arrivals AS d ON toString(s.trace_session_id) = d.row_id
-            WHERE s.parent_span_id = '' AND s.start_time >= %(sp_start)s
-              AND s.start_time < %(sp_end)s
-              AND row_id NOT IN ('', '00000000-0000-0000-0000-000000000000') {predicate}""",
-            self.params,
-        )
-
-    def live_session_rows(self, row_ids: list[str]) -> tuple[str, dict]:
-        """Resolve daily discoveries using the full session's earliest root.
-
-        Admission and expansion use this same bounded replay, so neither can
-        assign a different contact/user merely because a later day was scanned.
-        Unlike pending-row revalidation, this respects the admission watermark.
-        """
-        identities = tuple(dict.fromkeys(str(value) for value in row_ids))
-        if (
-            self.policy["mode"] != "live"
-            or self.task.row_type != "sessions"
-            or not identities
-            or len(identities) > BATCH_SIZE
-        ):
-            raise ValueError("Live session resolution requires 1–1000 session IDs.")
-        self._live_proof_window()
-        self.proof_row_ids = identities
-        source = self._source()
-        return (
-            source
-            + " SELECT r.row_id, r.unit_id, '', 0, 0 FROM rows AS r WHERE r.row_id IN %(sp_current_ids)s AND r.unit_id != ''",
-            self.params,
-        )
-
-    def current_rows(self, row_ids: list[str]) -> tuple[str, dict]:
-        """Exact current-state proof for bounded pending IDs, not an arrival delta.
-
-        Missing rows are negative only after this point-scoped latest replay;
-        absence from a poll/selected-unit page alone is never such a proof.
-        """
-        identities = tuple(dict.fromkeys(str(value) for value in row_ids))
-        if not identities or len(identities) > BATCH_SIZE:
-            raise ValueError("Pending row proofs require 1–1000 identities.")
-        self.proof_row_ids = identities
-        self.current_state = True
-        self.live_floor = None
-        if self.policy["mode"] == "live":
-            self.scan_window = {
-                "start": self.policy["window"]["start"],
-                "end": self.params["sp_snapshot"].isoformat(),
-            }
-            self.params["sp_start"] = parse_time(self.scan_window["start"])
-        source = self._source()
-        return (
-            source
-            + " SELECT r.row_id, r.unit_id FROM rows AS r WHERE r.row_id IN %(sp_current_ids)s",
-            self.params,
-        )
-
-    def preview(self) -> tuple[str, dict]:
-        self.live_floor = None
-        ctes = self._classified()
-        # One extra cell proves overflow rather than silently truncating strata.
-        return (
-            ctes
-            + """ SELECT stratum, count() AS eligible_units, sum(evaluation_rows) AS eligible_rows,
-            sum(inclusion_probability) AS expected_units,
-            sum(evaluation_rows * inclusion_probability) AS expected_rows,
-            countIf(selected) AS selected_units, sumIf(evaluation_rows, selected) AS selected_rows
-            FROM classified GROUP BY stratum ORDER BY stratum LIMIT 1001""",
-            self.params,
-        )
-
-
-def native_parameters(params: dict) -> dict:
-    """Keep DateTime64 microseconds: native driver datetime escaping truncates."""
-    return {
-        key: (
-            value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)
-        ).strftime("%Y-%m-%d %H:%M:%S.%f")
-        if isinstance(value, datetime)
-        else value
-        for key, value in params.items()
-    }
-
-
-def rendered_statement_bytes(sql: str, params: dict) -> int:
-    """Size in native-protocol SQL bytes; never expose SQL or bound values."""
-    from clickhouse_driver.context import Context
-    from clickhouse_driver.util.escape import escape_params
-
-    from tracer.services.clickhouse.skill_bounds import bind_outer_skill_bounds
-
-    # The sampling transport sends UTC DateTime64 text (not native datetime).
-    # This is the driver's own client-side quoting and %-substitution.
-    bound = bind_outer_skill_bounds(sql, native_parameters(params))
-    escaped = escape_params(bound, Context())
-    lengths = {k: len(str(v).encode("utf-8")) for k, v in escaped.items()}
-
-    class CountBinds(dict):
-        size = 0
-
-        def __getitem__(self, name: str) -> str:
-            self.size += lengths[name]
-            return ""
-
-    # Let the native formatter interpret every %(name)s and %% once, but do
-    # not allocate an oversized string just to reject it. Repeated page binds
-    # are quoted/measured once and charged on every actual substitution.
-    binds = CountBinds()
-    template = sql % binds
-    return len(template.encode("utf-8")) + binds.size
-
-
-def live_proof_max_lookback() -> timedelta:
-    """Configured bound on a live first-admission proof's eligibility span."""
-
-    from django.conf import settings
-
-    days = int(getattr(settings, "EVAL_SAMPLING_LIVE_PROOF_MAX_DAYS", 366))
-    if not 1 <= days <= 3660:
-        raise ValueError("EVAL_SAMPLING_LIVE_PROOF_MAX_DAYS must be 1-3660.")
-    return timedelta(days=days)
-
-
-def live_proof_settings() -> dict:
-    """Read ceiling for one live first-admission proof page."""
-
-    from django.conf import settings
-
-    rows = int(
-        getattr(
-            settings,
-            "EVAL_SAMPLING_LIVE_PROOF_MAX_ROWS",
-            cast(int, READ_SETTINGS["max_rows_to_read"]),
-        )
-    )
-    if not 1 <= rows <= cast(int, READ_SETTINGS["max_rows_to_read"]):
-        raise ValueError(
-            "EVAL_SAMPLING_LIVE_PROOF_MAX_ROWS must not exceed the sampling read ceiling."
-        )
-    return {"max_rows_to_read": rows}
-
-
-def stream_query(
-    sql: str,
-    params: dict,
-    *,
-    policy: dict | None = None,
-    proof: bool = False,
-    settings: dict | None = None,
-) -> Iterator[list[tuple]]:
-    from tracer.services.clickhouse.application_read_policy import (
-        application_read_context,
-    )
-    from tracer.services.clickhouse.v2.query_service import get_v2_query_client
-    from tracer.services.eval_tasks.sampling.errors import (
-        SamplingStatementTooLarge,
-        classify_read_error,
-    )
-
-    policy = policy if policy is not None else getattr(params, "policy", None)
-    marked = (policy or {}).get(ATTRIBUTE_SEMANTICS) == OVERFLOW_V1
-    if not marked and len(sql.encode("utf-8")) > cast(
-        int, READ_SETTINGS["max_query_size"]
-    ):
-        # Deterministic for this policy: a request/policy error, never retried
-        # and never reported as an outage.
-        raise SamplingStatementTooLarge(
-            "Sampling query exceeds its compiler budget. Reduce the number of "
-            "slices, predicates or group-by attributes."
-        )
-    proof = proof or bool(getattr(params, "proof", False))
-    settings = (
-        settings if settings is not None else getattr(params, "read_settings", None)
-    )
-    read_settings = {**READ_SETTINGS, **(settings or {})}
-    if any(
-        key in read_settings and read_settings[key] > READ_SETTINGS[key]
-        for key in (
-            "max_execution_time",
-            "max_rows_to_read",
-            "max_bytes_to_read",
-            "max_memory_usage",
-        )
-    ):
-        raise ValueError("Sampling read settings may only tighten the read budget.")
-
-    # This is an explicitly bounded cohort proof. Outer application mode drops
-    # abort caps, so opt out rather than silently losing the selection budget.
-    try:
-        with application_read_context(enabled=False):
-            client = get_v2_query_client()
-            if marked:
-                limit = (
-                    262144
-                    if client.server_enforced_readonly
-                    and not client.allow_query_settings_with_server_readonly
-                    else min(
-                        cast(int, READ_SETTINGS["max_query_size"]),
-                        cast(int, read_settings["max_query_size"]),
-                    )
+    def _facts(self, rows: Iterable[Sequence[Any]]) -> Iterator[Fact]:
+        keys = list(self._keys.values())
+        first_key = len(_SPAN) + 2
+        documents = first_key + len(keys)
+        for block in _blocks(rows):
+            self._facts_read += len(block)
+            if self._facts_read > self._facts_limit:
+                raise ceiling_exceeded(proof=self._proof)
+            sessions = self._merged(SESSION_REMAP, {str(row[3] or "") for row in block})
+            users = self._merged(USER_REMAP, {str(row[4] or "") for row in block})
+            for row in block:
+                arrived = max(int(row[5] or 0), int(row[6] or 0))
+                if self._snapshot_ns is not None and arrived >= self._snapshot_ns:
+                    continue
+                rest = list(row[documents:])
+                extra = rest.pop(0) if keys else None
+                resource = rest.pop(0) if self._reader.named("resource") else None
+                metadata = rest.pop(0) if self._reader.named("metadata") else None
+                stored = {
+                    key: value
+                    for key, value in zip(keys, row[first_key:documents], strict=True)
+                    if _was_sent(key, value)
+                }
+                attributes = Attributes(stored, extra, resource, metadata)
+                trace_id, span_id = str(row[0]), str(row[1])
+                session_id = sessions[str(row[3] or "")]
+                row_id = {
+                    "spans": span_id,
+                    "traces": trace_id,
+                    "sessions": session_id,
+                }[self.row_type]
+                yield Fact(
+                    row_id,
+                    self._reader.unit_id(
+                        row_id,
+                        span_id=span_id,
+                        trace_id=trace_id,
+                        session_id=session_id,
+                        user_id=users[str(row[4] or "")],
+                        attributes=attributes,
+                    ),
+                    self._reader.rule_index(attributes),
+                    self._reader.groups(attributes),
+                    int(row[2]),
+                    span_id,
                 )
-                if rendered_statement_bytes(sql, params) > limit:
-                    raise SamplingStatementTooLarge(
-                        "Sampling query exceeds its rendered byte budget. Reduce the "
-                        "number of slices, predicates or group-by attributes."
-                    )
-            with client.execute_read_block_stream(
-                sql,
-                native_parameters(params),
-                timeout_ms=30_000,
-                block_size=BATCH_SIZE,
-                settings=read_settings,
-            ) as blocks:
-                yield from blocks
-    except Exception as exc:
-        typed = classify_read_error(exc, policy=policy, proof=proof)
-        if typed is None:
+
+    def _merged(self, table: str, ids: set[str]) -> dict[str, str]:
+        """``{id: the id it stands for}``. A merged session or user has several."""
+        known = self._survivors.get(table, {})
+        if table not in self._survivors:
+            any_merged = self._rows(f"SELECT old_id FROM {table} LIMIT 1", {})  # noqa: S608
+            known = self._survivors[table] = {} if any_merged else None
+        if known is None:
+            return {one: one for one in ids}
+        if unknown := {one for one in ids if one and one not in known}:
+            groups = self._spans_reader().remap_groups(table, unknown)
+            known.update({one: groups.get(one, one) for one in unknown})
+        return {one: known.get(one, one) for one in ids}
+
+    # -- statements ----------------------------------------------------------------------------
+
+    def _begin(self) -> None:
+        self._deadline = ReadDeadline.start(self._read_ms)
+        self._facts_read = 0
+
+    def _spans_reader(self) -> TrajectDbSpanReader:
+        return TrajectDbSpanReader(self._service.client, deadline=self._deadline)
+
+    def _eligible(self) -> EligibleRows:
+        from tracer.selectors.eval_tasks.row_resolver import (
+            _task_ui_filters,
+            eligible_rows_for_filters,
+        )
+
+        start, end = self._window
+        filters = _task_ui_filters(
+            self.task.filters, row_type=self.row_type, bounded_trace_root=True
+        )
+        filters.append(
+            {
+                "column_id": "start_time",
+                "filter_config": {
+                    "filter_type": "datetime",
+                    "filter_op": "between",
+                    "filter_value": [start.isoformat(), end.isoformat()],
+                },
+            }
+        )
+        return eligible_rows_for_filters(
+            self.project_id, self.row_type, filters, service=self._service
+        )
+
+    def _eligible_spans(self, test: str = "", **params: Any) -> Statements:
+        """The spans of the eligible rows; ``test`` is one more of the span."""
+        builder = self._eligible().list_builder()
+        builder.row_test = test
+        builder.params.update(self._keys, **params)
+        columns = self._columns
+        return lambda low, high: builder.spans_query(columns, start_ns=low, end_ns=high)
+
+    def _scope(self) -> dict[str, Any]:
+        return {"project_id": self.project_id}
+
+    def _roots(self, where: str) -> Statements:
+        """The root spans that meet ``where``."""
+        sql = f"SELECT {', '.join(self._columns)} FROM spans WHERE {_SCOPE} AND {ROOT_SQL} AND {where}"  # noqa: S608
+        params = {**self._scope(), **self._keys}
+        return lambda low, high: (sql, {**params, "low_ns": low, "high_ns": high})
+
+    def _in_parts(
+        self, statement: Statements, *, earlier: int = 0, whole: bool = False
+    ) -> Iterator[Sequence[Any]]:
+        """The rows of the window. It is read in shorter parts when it is too much
+        for one statement; ``whole`` says that the parts cannot be added up."""
+        from tracer.selectors.eval_tasks.eligible_rows import read_in_parts
+
+        low, end = to_ns(self._window[0]) - earlier, to_ns(self._window[1])
+        if whole:
+            yield from self._rows(*statement(low, end))
+            return
+        for rows in read_in_parts(self._rows, statement, low, end):
+            yield from rows
+
+    def _rows(self, sql: str, params: dict[str, Any]) -> list[Sequence[Any]]:
+        return self._service.execute(
+            sql,
+            params,
+            deadline=self._deadline,
+            timeout_ms=_STATEMENT_MS,
+            max_response_bytes=_PART_BYTES,
+        ).rows
+
+    @contextmanager
+    def _typed_errors(self) -> Iterator[None]:
+        """A read that ran out of time is retried later, one of too much is not."""
+        try:
+            yield
+        except Exception as exc:
+            if getattr(exc, "error_class", None) == "payload_too_large":
+                raise ceiling_exceeded(proof=self._proof) from exc
+            if (typed := read_pressure(exc)) is not None:
+                raise typed from exc
             raise
-        raise typed from exc
 
 
-def live_scan_statement(
-    task: EvalTask, policy: dict, ceiling: datetime, floor: datetime | None
-) -> tuple[str, dict]:
-    """Discover only event days touched by a bounded physical-arrival delta.
-
-    _version is the CH25 ingestion/change clock, including backdated spans;
-    event timestamps only choose which partition-sized follow-up reads to run.
-    """
-    window_start = parse_time(policy["window"]["start"])
-    params = {
-        "project": str(task.project_id),
-        "start": window_start,
-        "ceiling": ceiling,
-        "ceiling_ns": int(ceiling.timestamp() * 1_000_000) * 1000,
-    }
-    version_floor = ""
-    if floor is not None:
-        params["floor_ns"] = int(floor.timestamp() * 1_000_000) * 1000
-        version_floor = "AND _version >= %(floor_ns)s"
-    if task.row_type == "spans":
-        scope = f"_version < %(ceiling_ns)s {version_floor}"
-    else:
-        # A child's event day need not be its root's day (or even fall in
-        # the policy window). Discover root days through all changed spans;
-        # each follow-up replays whole traces under the bounded read budget.
-        scope = f"""parent_span_id = '' AND trace_id IN (
-            SELECT trace_id FROM spans PREWHERE project_id = %(project)s
-            AND _version < %(ceiling_ns)s {version_floor}
-        )"""
-    sql = f"""SELECT toDate(start_time, 'UTC') AS day FROM spans
-        PREWHERE project_id = %(project)s AND {scope}
-        WHERE start_time >= %(start)s AND start_time < %(ceiling)s
-        GROUP BY day ORDER BY day LIMIT 367"""
-    if policy.get(ATTRIBUTE_SEMANTICS) == OVERFLOW_V1:
-        marked = SamplingParams(params)
-        marked.policy = policy
-        return sql, marked
-    return sql, params
+Statements = Callable[[int, int], tuple[str, dict[str, Any]]]
+_SCOPE = (
+    f"project_id = {{project_id:String}} AND {LIVE_SQL} "
+    "AND start_ns >= {low_ns:Int64} AND start_ns < {high_ns:Int64}"
+)
+_ARRIVED_SINCE = f"({_VERSION} >= {{floor_ns:Int64}} OR {_INGESTED} >= {{floor_ns:Int64}})"
 
 
-def live_scan_windows(
-    task: EvalTask, policy: dict, ceiling: datetime, floor: datetime | None
-) -> Iterator[dict]:
-    sql, params = live_scan_statement(task, policy, ceiling, floor)
-    window_start = params["start"]
-    days: list[date | str] = []
-    for block in stream_query(sql, params):
-        days.extend(row[0] for row in block)
-        if len(days) > 366:
-            raise ValueError(
-                "Live catch-up touches more than 366 event days. Narrow the policy start."
-            )
-    for value in days:
-        day = value if isinstance(value, date) else date.fromisoformat(str(value))
-        start = datetime.combine(day, time.min, tzinfo=UTC)
-        yield {
-            "start": max(start, window_start).isoformat(),
-            "end": min(start + timedelta(days=1), ceiling).isoformat(),
-        }
+def _was_sent(key: str, value: Any) -> bool:
+    if value is None:
+        return False
+    if key in _SENT_COLUMNS:
+        return bool(value != _SENT_COLUMNS[key])
+    return key not in COLUMNS_AMONG_ATTRIBUTES
 
 
 def sampling_clock() -> datetime:
-    """Use the same clock as CH25 physical arrival versions, not the API host."""
-    rows = [
-        row for block in stream_query("SELECT now64(6, 'UTC')", {}) for row in block
-    ]
-    if len(rows) != 1 or not isinstance(rows[0][0], datetime):
+    """The database's clock, not the API host's."""
+    rows = (
+        TrajectDbQueryService()
+        .execute("SELECT toUnixTimestamp64Nano(now64(6, 'UTC')) AS now", {})
+        .rows
+    )
+    now = from_ns(rows[0][0]) if rows else None
+    if now is None:
         raise RuntimeError("Could not resolve the sampling arrival watermark.")
-    value = rows[0][0]
-    return value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)
+    return now

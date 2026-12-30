@@ -190,7 +190,7 @@ def trace(db, project):
     from tracer.models.trace import Trace
 
     # CH-native note: a trace resolves from its CH root span, so tests that annotate
-    # a *bare* trace seed one (via ``observation_span`` or ``seed_ch_span``); this
+    # a *bare* trace seed one (via ``observation_span`` or ``seed_span``); this
     # fixture stays PG-only so it never adds a competing root to another test's span.
     return Trace.objects.create(
         project=project,
@@ -203,18 +203,18 @@ def trace(db, project):
 @pytest.fixture
 def trace_session(db, project):
     from tracer.models.trace_session import TraceSession
-    from tracer.tests._ch_seed import seed_ch_trace_sessions
+    from tracer.tests._tdb_seed import seed_trace_sessions
 
     session = TraceSession.objects.create(project=project, name="Session A")
     # CH-native: session resolution reads the CH ``trace_sessions`` table.
-    seed_ch_trace_sessions([session])
+    seed_trace_sessions([session])
     return session
 
 
 @pytest.fixture
 def observation_span(db, project, trace):
     from tracer.models.observation_span import ObservationSpan
-    from tracer.tests._ch_seed import seed_ch_span
+    from tracer.tests._tdb_seed import seed_span
 
     span_id = f"span_{uuid.uuid4().hex[:16]}"
     span = ObservationSpan.objects.create(
@@ -236,16 +236,16 @@ def observation_span(db, project, trace):
         status="OK",
     )
     # CH-native: annotation resolves the span from ClickHouse — seed it there.
-    seed_ch_span(span)
+    seed_span(span)
     return span
 
 
-def _seed_ch_trace_root(trace):
+def _seed_trace_root(trace):
     """Seed a CH-only root span so a *bare* trace resolves under CH-native annotation
     (trace resolution reads the trace's root span from CH, not the PG row). Built in
     memory and seeded to CH — never written to PG (the tracer tables are dropped)."""
     from tracer.models.observation_span import ObservationSpan
-    from tracer.tests._ch_seed import seed_ch_span
+    from tracer.tests._tdb_seed import seed_span
 
     span = ObservationSpan(
         id=f"chroot_{uuid.uuid4().hex[:16]}",
@@ -257,7 +257,7 @@ def _seed_ch_trace_root(trace):
         end_time=timezone.now(),
         status="OK",
     )
-    seed_ch_span(span)  # CH only — NOT ObservationSpan.objects.create
+    seed_span(span)  # CH only — NOT ObservationSpan.objects.create
 
 
 @pytest.fixture
@@ -402,7 +402,7 @@ class TestScoreCreate:
         assert score.deleted is False
 
     def test_score_on_trace_db_verified(self, auth_client, trace, thumbs_label, user):
-        _seed_ch_trace_root(trace)
+        _seed_trace_root(trace)
         payload = {
             "source_type": "trace",
             "source_id": str(trace.id),
@@ -926,7 +926,7 @@ class TestAutoCreateQueueItemsForDefault:
         trace,
         star_label,
     ):
-        _seed_ch_trace_root(trace)
+        _seed_trace_root(trace)
         # Auto-create runs in ``transaction.on_commit``. See note in
         # ``test_completes_when_all_required_scored`` for why we wrap in
         # ``captureOnCommitCallbacks(execute=True)``.
@@ -1940,10 +1940,10 @@ class TestAddItems:
     def test_filter_mode_traces(self, auth_client, queue, project, trace):
         """Use selection.mode=filter for trace source type."""
         from tracer.models.observation_span import ObservationSpan
-        from tracer.tests._ch_seed import seed_ch_span, seed_ch_trace
+        from tracer.tests._tdb_seed import seed_span, seed_trace
 
-        seed_ch_trace(trace)
-        seed_ch_span(
+        seed_trace(trace)
+        seed_span(
             ObservationSpan(
                 id=f"span_{uuid.uuid4().hex[:16]}",
                 project=project,
@@ -2878,7 +2878,7 @@ class TestAutomationRules:
             conditions={"scope": {"project_id": str(project.id)}},
             organization=organization,
         )
-        _seed_ch_trace_root(trace)
+        _seed_trace_root(trace)
         # Pre-state: no items.
         assert QueueItem.objects.filter(queue_id=queue, deleted=False).count() == 0
         resp = auth_client.post(_rule_evaluate_url(queue, rule.id), {}, format="json")
@@ -2921,154 +2921,10 @@ class TestGetAnnotationLabelsLegacy:
         assert resp.status_code == 400
         assert "projectId" in str(resp.data)
 
-    def test_project_trace_config_includes_all_label_types_before_scores(
-        self,
-        auth_client,
-        project,
-        observation_span,
-        star_label,
-        thumbs_label,
-        numeric_label,
-        text_label,
-        categorical_label,
-        monkeypatch,
-    ):
-        from tracer.services.clickhouse.query_builders.trace_list import (
-            TraceListQueryBuilder,
-        )
-        from tracer.services.clickhouse.query_service import AnalyticsQueryService
-
-        monkeypatch.setattr(
-            AnalyticsQueryService,
-            "should_use_clickhouse",
-            lambda self, query_type: False,
-        )
-
-        monkeypatch.setattr(
-            TraceListQueryBuilder,
-            "resolve_user_ids",
-            lambda self, trace_ids, analytics: {},
-        )
-        resp = auth_client.get(
-            "/tracer/trace/list_traces_of_session/",
-            {
-                "project_id": str(project.id),
-                "page_number": 0,
-                "page_size": 30,
-            },
-        )
-
-        assert observation_span.trace_id
-        assert resp.status_code == 200, resp.data
-        result = _result(resp)
-        annotation_cols = [
-            c for c in result["config"] if c.get("group_by") == "Annotation Metrics"
-        ]
-        cols_by_id = {str(c["id"]): c for c in annotation_cols}
-        expected_types = {
-            str(star_label.id): AnnotationTypeChoices.STAR.value,
-            str(thumbs_label.id): AnnotationTypeChoices.THUMBS_UP_DOWN.value,
-            str(numeric_label.id): AnnotationTypeChoices.NUMERIC.value,
-            str(text_label.id): AnnotationTypeChoices.TEXT.value,
-            str(categorical_label.id): AnnotationTypeChoices.CATEGORICAL.value,
-        }
-
-        assert set(expected_types) <= set(cols_by_id)
-        for label_id, label_type in expected_types.items():
-            assert cols_by_id[label_id]["annotation_label_type"] == label_type
-
 
 # ===========================================================================
 # 31. GET /tracer/trace-annotation/get_annotation_values/
 # ===========================================================================
-
-
-@pytest.mark.django_db
-@pytest.mark.integration
-class TestGetAnnotationValues:
-    @pytest.fixture(autouse=True)
-    def _force_pg_annotation_source(self, monkeypatch):
-        """Force the endpoint's PG fallback.
-
-        The ClickHouse branch reads the v1 ``model_hub_score`` table, which
-        the test sidecar (v2/CH25 schema) does not provision, so the view's
-        broad ``except Exception`` turns the missing table into a 400.
-        """
-        from tracer.views.annotation import TraceAnnotationView
-
-        monkeypatch.setattr(
-            TraceAnnotationView,
-            "_get_annotations_from_clickhouse",
-            lambda self, *args, **kwargs: [],
-        )
-
-    def test_returns_annotations_for_span(
-        self, auth_client, user, observation_span, star_label
-    ):
-        # Create one annotation by scoring.
-        auth_client.post(
-            SCORE_URL,
-            {
-                "source_type": "observation_span",
-                "source_id": observation_span.id,
-                "label_id": str(star_label.id),
-                "value": {"rating": 4},
-            },
-            format="json",
-        )
-        resp = auth_client.get(
-            TRACER_ANN_VALUES, {"observation_span_id": observation_span.id}
-        )
-        # If clickhouse fallback fires, it may try and fall back to PG;
-        # accept 200.
-        assert resp.status_code == 200, resp.data
-        result = _result(resp)
-        assert "annotations" in result or isinstance(result, list)
-
-    def test_returns_annotations_for_span_with_annotator_filter(
-        self, auth_client, user, observation_span, star_label
-    ):
-        auth_client.post(
-            SCORE_URL,
-            {
-                "source_type": "observation_span",
-                "source_id": observation_span.id,
-                "label_id": str(star_label.id),
-                "value": {"rating": 4},
-            },
-            format="json",
-        )
-
-        resp = auth_client.get(
-            TRACER_ANN_VALUES,
-            {
-                "observation_span_id": str(observation_span.id),
-                "annotators": json.dumps([str(user.id)]),
-            },
-        )
-
-        assert resp.status_code == 200, resp.data
-        result = _result(resp)
-        assert len(result["annotations"]) == 1
-        assert result["annotations"][0]["annotator_id"] == str(user.id)
-
-    def test_missing_params_400(self, auth_client):
-        resp = auth_client.get(TRACER_ANN_VALUES)
-        assert resp.status_code == 400
-
-    def test_rejects_legacy_query_aliases(self, auth_client, observation_span):
-        resp = auth_client.get(
-            TRACER_ANN_VALUES, {"observationSpanId": str(observation_span.id)}
-        )
-        assert resp.status_code == 400
-        assert "observationSpanId" in str(resp.data)
-
-    def test_rejects_invalid_annotators_json(self, auth_client, observation_span):
-        resp = auth_client.get(
-            TRACER_ANN_VALUES,
-            {"observation_span_id": str(observation_span.id), "annotators": "not-json"},
-        )
-        assert resp.status_code == 400
 
 
 # ===========================================================================

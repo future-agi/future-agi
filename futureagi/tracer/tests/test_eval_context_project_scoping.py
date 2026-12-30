@@ -4,9 +4,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from tracer.services.clickhouse.v2.trajectory_hydration import (
-    TrajectoryContentUnavailable,
-    TrajectoryHydrationUnavailable,
+from tracer.services.trajectdb.errors import (
+    TrajectDbTimeoutError,
+    TrajectDbUnavailableError,
 )
 from tracer.utils.eval import build_session_context, build_trace_context
 
@@ -59,7 +59,7 @@ class _EmptyTraceQuery:
 
 def test_trace_context_scopes_span_read_to_trace_project(monkeypatch):
     reader = _ContextReader()
-    monkeypatch.setattr("tracer.services.clickhouse.v2.get_reader", lambda: reader)
+    monkeypatch.setattr("tracer.services.trajectdb.span_reader.get_reader", lambda: reader)
 
     context = build_trace_context(
         SimpleNamespace(id="trace-1", project_id="project-1", created_at=None)
@@ -74,7 +74,7 @@ def test_session_context_scopes_ch_and_pg_reads_to_session_project(monkeypatch):
     from tracer.models.trace import Trace
 
     reader = _ContextReader()
-    monkeypatch.setattr("tracer.services.clickhouse.v2.get_reader", lambda: reader)
+    monkeypatch.setattr("tracer.services.trajectdb.span_reader.get_reader", lambda: reader)
     pg_calls = []
 
     def _filter(**kwargs):
@@ -106,7 +106,7 @@ def test_session_context_scopes_ch_and_pg_reads_to_session_project(monkeypatch):
 
 def test_session_context_keeps_optional_failure_semantics(monkeypatch):
     reader = _ContextReader(fail_session_discovery=True)
-    monkeypatch.setattr("tracer.services.clickhouse.v2.get_reader", lambda: reader)
+    monkeypatch.setattr("tracer.services.trajectdb.span_reader.get_reader", lambda: reader)
     session = SimpleNamespace(
         id="session-1",
         project_id="project-1",
@@ -119,9 +119,8 @@ def test_session_context_keeps_optional_failure_semantics(monkeypatch):
 
 
 _REFUSALS = [
-    TrajectoryHydrationUnavailable("items_not_yet_visible"),
-    TrajectoryHydrationUnavailable("kill_switch"),
-    TrajectoryContentUnavailable(surface="span_reader"),
+    TrajectDbUnavailableError("unavailable"),
+    TrajectDbTimeoutError("too slow"),
 ]
 
 
@@ -132,7 +131,7 @@ def test_trace_context_raises_a_refused_span_read_instead_of_an_empty_one(
     """An empty trace context reads as a trace with no spans, and the evaluator
     would judge it; the refusal reaches the caller instead."""
     reader = _ContextReader(refusal=refusal)
-    monkeypatch.setattr("tracer.services.clickhouse.v2.get_reader", lambda: reader)
+    monkeypatch.setattr("tracer.services.trajectdb.span_reader.get_reader", lambda: reader)
 
     with pytest.raises(type(refusal)) as captured:
         build_trace_context(
@@ -150,7 +149,7 @@ def test_session_context_raises_a_refused_span_read_instead_of_none(
     from tracer.models.trace import Trace
 
     reader = _ContextReader(refusal=refusal)
-    monkeypatch.setattr("tracer.services.clickhouse.v2.get_reader", lambda: reader)
+    monkeypatch.setattr("tracer.services.trajectdb.span_reader.get_reader", lambda: reader)
     monkeypatch.setattr(Trace.objects, "filter", lambda **_kwargs: _EmptyTraceQuery())
     session = SimpleNamespace(
         id="session-1",
@@ -168,8 +167,8 @@ def test_session_context_raises_a_refused_span_read_instead_of_none(
 
 
 def test_trace_context_marks_failed_tool_evidence_unavailable(monkeypatch):
-    from tracer.services.clickhouse.query_builders import trace_usage
-    from tracer.services.clickhouse.v2 import span_reader
+    from tracer.services.trajectdb import span_reader
+    from tracer.services.trajectdb.query_builders import trace_usage
 
     span = SimpleNamespace(
         id="span-1",
@@ -188,7 +187,7 @@ def test_trace_context_marks_failed_tool_evidence_unavailable(monkeypatch):
     reader = _ContextReader()
     reader.list_by_trace = lambda trace_id, project_id=None: [span]
 
-    monkeypatch.setattr("tracer.services.clickhouse.v2.get_reader", lambda: reader)
+    monkeypatch.setattr("tracer.services.trajectdb.span_reader.get_reader", lambda: reader)
     monkeypatch.setattr(trace_usage, "repeated_usage_summary_ids", lambda _spans: set())
 
     def _raise_on_merge(*_args, **_kwargs):

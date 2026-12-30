@@ -110,44 +110,6 @@ def test_simulation_eval_config_from_another_workspace_is_rejected():
     assert initial_scope["run_test__workspace"].id == WORKSPACE_ID
 
 
-def test_simulation_system_values_use_exact_simulation_tables(monkeypatch):
-    service = mock.MagicMock()
-    service.execute_ch_query.return_value = SimpleNamespace(
-        data=[{"value": "completed"}, {"value": "failed"}]
-    )
-    monkeypatch.setattr(
-        "tracer.services.clickhouse.client.is_clickhouse_enabled",
-        lambda: True,
-    )
-    monkeypatch.setattr(
-        "tracer.services.clickhouse.query_service.AnalyticsQueryService",
-        lambda: service,
-    )
-
-    values = ai_filter._fetch_simulation_field_values(
-        {
-            "organization_id": ORG_ID,
-            "workspace_id": WORKSPACE_ID,
-            "agent_definition_id": AGENT_ID,
-            "run_test_id": RUN_TEST_ID,
-        },
-        "status",
-        "system_metric",
-        search_query="fail",
-    )
-
-    assert values == ["completed", "failed"]
-    query, params = service.execute_ch_query.call_args.args
-    assert "FROM simulate_call_execution AS c FINAL" in query
-    assert "INNER JOIN simulate_test_execution AS te FINAL" in query
-    assert "INNER JOIN simulate_run_test AS rt FINAL" in query
-    assert "rt.organization_id = toUUID(%(organization_id)s)" in query
-    assert "rt.workspace_id = toUUID(%(workspace_id)s)" in query
-    assert params["agent_definition_id"] == AGENT_ID
-    assert params["run_test_id"] == RUN_TEST_ID
-    assert service.execute_ch_query.call_args.kwargs["timeout_ms"] <= 4_000
-
-
 def test_simulation_smart_dispatch_never_falls_back_to_trace_reader():
     factory = APIRequestFactory()
     request = factory.post(

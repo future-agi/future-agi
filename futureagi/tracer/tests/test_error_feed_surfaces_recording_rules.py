@@ -64,7 +64,7 @@ from tracer.models.trace_error_analysis import (
 )
 from tracer.queries import feed
 from tracer.services import simulation_recordings
-from tracer.services.clickhouse.v2.span_reader import TraceUnit
+from tracer.services.trajectdb.span_reader import TraceUnit
 from tracer.services.simulation_recordings import RecordingLookupUnavailable
 from tracer.services.simulation_visibility import (
     RESOURCE_MARK_KEY,
@@ -1303,7 +1303,7 @@ def _plan_roots(trace_ids: list[str]):
         for one in ids
         if one in trace_ids
     }
-    return patch("tracer.services.clickhouse.v2.get_reader", return_value=reader)
+    return patch("tracer.services.trajectdb.span_reader.get_reader", return_value=reader)
 
 
 def test_agent_fix_issue_plan_and_selector_always_strip_rca_urls(

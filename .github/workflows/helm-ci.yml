@@ -9,9 +9,8 @@
 #           (examples/ and ci/; gitops rendered twice, identically); kubeconform -strict against the oldest
 #           supported and the newest GA Kubernetes; the rendered manifests'
 #           invariants (hack/rendered_checks.py); values.yaml,
-#           values.schema.json and the README table agree; the ClickHouse
-#           config matches the Standalone install's and the UI's security
-#           headers the frontend image's. Then: no subchart (Chart.yaml
+#           values.schema.json and the README table agree; the UI's security
+#           headers match the frontend image's. Then: no subchart (Chart.yaml
 #           dependencies or charts/) and no Bitnami image in any rendered
 #           manifest, the chart's version must follow the platform release
 #           (release-please moves it), and hack/package.sh turns release
@@ -28,7 +27,7 @@
 #           with every datastore bundled, and runs
 #           deploy/helm/futureagi/hack/kind-smoke.sh: rollout, /health/, the
 #           first admin (bootstrap.admin) signing in, helm test, the bootstrap
-#           job's schema, CDC and schedules, a second account from
+#           job's schema, Postgres mirror and schedules, a second account from
 #           manage.py create_user, a refused volume resize, an in-place
 #           upgrade that must keep the generated keys and the first admin, and
 #           a rollback that must put the previous Secret back. Separate Argo CD
@@ -50,9 +49,9 @@ on:
       - "deploy/helm/**"
       - "deploy/tests/test_helm_*.py"
       - "deploy/tests/helm_gitops/**"
-      - "deploy/standalone/clickhouse/**"
-      - "futureagi/.ci/clickhouse-storage-policy.xml"
-      - "deploy/clickhouse/config.d/zz-access-control.xml"
+      - "deploy/images.toml"
+      - "futureagi/tracer/services/trajectdb/schema/**"
+      - "futureagi/tracer/services/trajectdb/cdc_bootstrap.py"
       - "frontend/security-headers.conf"
       - "futureagi/accounts/management/commands/create_user.py"
       - "futureagi/accounts/utils.py"
@@ -73,9 +72,9 @@ on:
       - "deploy/helm/**"
       - "deploy/tests/test_helm_*.py"
       - "deploy/tests/helm_gitops/**"
-      - "deploy/standalone/clickhouse/**"
-      - "futureagi/.ci/clickhouse-storage-policy.xml"
-      - "deploy/clickhouse/config.d/zz-access-control.xml"
+      - "deploy/images.toml"
+      - "futureagi/tracer/services/trajectdb/schema/**"
+      - "futureagi/tracer/services/trajectdb/cdc_bootstrap.py"
       - "frontend/security-headers.conf"
       - "futureagi/accounts/management/commands/create_user.py"
       - "futureagi/accounts/utils.py"

@@ -142,10 +142,10 @@ const jobs = [
       step('review-verdict', 'recurring', 'Review the verdict and its evidence, including unverified or insufficient loads'),
       step('move-label', 'recurring', 'Authorize the exact label move against the reviewed release revision'),
       step('confirm-next-loads', 'recurring', 'Confirm the next load on every host matches its lock after the move')],
-    checks: [check('pinned-host-load-rows', 'equal', ['clickhouse', 'filesystem']), check('modified-copy-unverified', 'equal', ['clickhouse']),
-      check('load-follows-lock-not-label', 'equal', ['clickhouse', 'filesystem']), check('verdict-evidence', 'equal', ['api', 'clickhouse']),
+    checks: [check('pinned-host-load-rows', 'equal', ['trajectdb', 'filesystem']), check('modified-copy-unverified', 'equal', ['trajectdb']),
+      check('load-follows-lock-not-label', 'equal', ['trajectdb', 'filesystem']), check('verdict-evidence', 'equal', ['api', 'trajectdb']),
       check('exact-label-move', 'equal', ['pg', 'api']), check('stale-move-refused', 'equal', ['api', 'pg']),
-      check('post-move-loads-match-lock', 'equal', ['clickhouse', 'filesystem'])],
+      check('post-move-loads-match-lock', 'equal', ['trajectdb', 'filesystem'])],
   },
 ];
 // Only explicitly human decisions require an operator primitive. Mechanical stages may

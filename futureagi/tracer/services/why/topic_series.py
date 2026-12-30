@@ -19,7 +19,7 @@ from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.insights import InsightRun, InsightUnit
 from tracer.models.topics import Topic, TopicConfigStatus, TopicStatus
 from tracer.models.why import RESCORE_CONFIG_KEY
-from tracer.services.clickhouse.query_builders.eval_metrics import (
+from tracer.services.trajectdb.query_builders.eval_metrics import (
     PASS_FAIL,
     SCORE,
     normalize_eval_output_type,

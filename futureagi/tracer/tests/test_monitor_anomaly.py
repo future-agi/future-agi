@@ -9,7 +9,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from tracer.models.monitor import MonitorMetricTypeChoices
-from tracer.services.clickhouse.query_builders.monitor_metrics import (
+from tracer.services.trajectdb.query_builders.monitor_metrics import (
     MonitorMetricsQueryBuilder,
 )
 from tracer.utils.monitor_anomaly import (
@@ -174,18 +174,3 @@ NULL_COST = (
 )
 
 
-def test_graph_series_sums_spend_as_before() -> None:
-    tokens = _series_sql(TOKENS)
-    cost = _series_sql(COST)
-    assert "sum(total_tokens) AS value" in tokens
-    assert NULL_TOKENS not in tokens
-    assert "sum(toFloat64(cost)) AS value" in cost
-    assert "countIf(cost != 0)" not in cost
-
-
-def test_anomaly_series_has_no_value_for_a_bucket_without_spend() -> None:
-    assert NULL_TOKENS in _series_sql(TOKENS, null_on_no_spend=True)
-    assert NULL_COST in _series_sql(COST, null_on_no_spend=True)
-    # Other metrics are unchanged by the flag.
-    errors = MonitorMetricTypeChoices.COUNT_OF_ERRORS.value
-    assert _series_sql(errors, null_on_no_spend=True) == _series_sql(errors)

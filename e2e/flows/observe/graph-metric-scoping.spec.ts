@@ -33,7 +33,7 @@ async function seedProject(
   });
   await expect
     .poll(async () => {
-      const rows = await probe.ch<{ n: string }>(
+      const rows = await probe.tdb<{ n: string }>(
         'SELECT count() AS n FROM spans FINAL WHERE trace_id = {t:String}',
         { t: seeded.traceId },
       );
@@ -41,7 +41,7 @@ async function seedProject(
     }, POLL.SPAN_VISIBLE)
     .toBe(seeded.spanIds.length);
 
-  const [{ project_id: projectId }] = await probe.ch<{ project_id: string }>(
+  const [{ project_id: projectId }] = await probe.tdb<{ project_id: string }>(
     'SELECT DISTINCT project_id FROM spans FINAL WHERE trace_id = {t:String}',
     { t: seeded.traceId },
   );

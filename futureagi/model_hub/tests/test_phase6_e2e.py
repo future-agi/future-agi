@@ -35,13 +35,13 @@ from model_hub.models.choices import (
 )
 from model_hub.models.develop_annotations import AnnotationsLabels
 from model_hub.models.score import Score
-from tracer.tests._ch_seed import seed_ch_span
+from tracer.tests._tdb_seed import seed_span
 
 SCORE_URL = "/model-hub/scores/"
 QUEUE_URL = "/model-hub/annotation-queues/"
 
 
-def _seed_ch_trace_root(trace):
+def _seed_trace_root(trace):
     """Give a bare PG ``trace`` a CH-only root span so it resolves CH-native (tracer
     sources are read from ClickHouse only). The span is built in memory and seeded
     to CH — never written to PG (the tracer tables are dropped in prod). Used by
@@ -58,7 +58,7 @@ def _seed_ch_trace_root(trace):
         end_time=timezone.now(),
         status="OK",
     )
-    seed_ch_span(span)  # CH only — NOT ObservationSpan.objects.create
+    seed_span(span)  # CH only — NOT ObservationSpan.objects.create
 
 
 # ---------------------------------------------------------------------------
@@ -128,7 +128,7 @@ def observation_span(db, observe_project, trace):
         status="OK",
     )
     # Tracer sources resolve CH-native — mirror this root span into ClickHouse.
-    seed_ch_span(span)
+    seed_span(span)
     return span
 
 
@@ -273,7 +273,7 @@ class TestCrossSourceVisibility:
         self, auth_client, trace, thumbs_label
     ):
         """Score on trace is visible via for-source?source_type=trace."""
-        _seed_ch_trace_root(trace)
+        _seed_trace_root(trace)
         auth_client.post(
             SCORE_URL,
             {

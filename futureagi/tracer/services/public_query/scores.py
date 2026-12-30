@@ -39,7 +39,7 @@ from typing import TYPE_CHECKING, Any
 from django.db.models import Q
 
 from model_hub.models.choices import AnnotationTypeChoices
-from tracer.services.clickhouse.list_cursor import (
+from tracer.services.read_deadlines.list_cursor import (
     ListCursorError,
     decode_list_cursor,
     encode_list_cursor,

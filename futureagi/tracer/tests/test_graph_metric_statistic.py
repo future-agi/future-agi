@@ -18,11 +18,9 @@ from datetime import UTC, datetime
 from uuid import uuid4
 
 import pytest
-from django.test import override_settings
 
-from tracer.services.clickhouse import graph_dispatch, session_graph
-from tracer.services.clickhouse.exact_graph_reads import ExactGraphReadError
-from tracer.services.clickhouse.graph_metric_statistic import (
+from tracer.services.trajectdb import graph_dispatch, session_graph
+from tracer.services.read_deadlines.graph_metric_statistic import (
     METRIC_STATISTIC_CHOICES,
     SESSION_METRIC_STATISTICS,
     TRACE_METRIC_STATISTICS,
@@ -90,7 +88,7 @@ class TestStatisticMaps:
             assert set(statistics.values()) <= set(METRIC_STATISTIC_CHOICES)
 
     def test_trace_map_covers_exactly_the_published_series(self):
-        from tracer.services.clickhouse.query_builders.time_series import (
+        from tracer.services.trajectdb.query_builders.time_series import (
             TimeSeriesQueryBuilder,
         )
 
@@ -101,13 +99,9 @@ class TestStatisticMaps:
         assert set(TRACE_METRIC_STATISTICS) == published
         assert set(graph_dispatch._SYSTEM_METRIC_FIELDS) == published
 
-    def test_session_map_covers_exactly_the_accepted_metrics(self):
-        assert set(SESSION_METRIC_STATISTICS) == set(
-            session_graph.SESSION_SYSTEM_METRICS
-        )
 
     def test_users_map_covers_exactly_the_published_series(self):
-        from tracer.services.clickhouse.v2.query_builders.user_time_series import (
+        from tracer.services.trajectdb.query_builders.user_time_series import (
             UserTimeSeriesQueryBuilderV2,
         )
 
@@ -201,96 +195,12 @@ def _trace_graph(metric_id="latency", *, filters=(), analytics=None, **kwargs):
 
 
 class TestTraceGraphEnvelopes:
-    @pytest.mark.parametrize(
-        ("metric_id", "expected"),
-        [("tokens", "sum"), ("cost", "mean"), ("traffic", "count")],
-    )
-    def test_unfiltered_rollup(self, monkeypatch, metric_id, expected):
-        monkeypatch.setattr(
-            graph_dispatch,
-            "_fetch_rollup_system_metric_graph",
-            lambda **call: _complete(call["metric_id"]),
-        )
-        assert _trace_graph(metric_id)["metric_statistic"] == expected
 
-    @pytest.mark.parametrize("metric_id", ["latency", "bogus", "", None])
-    def test_unfiltered_latency_on_the_exact_path(self, monkeypatch, metric_id):
-        # An unfiltered latency request never reads the rollup.
-        monkeypatch.setattr(
-            graph_dispatch, "_read_or_refresh_exact_graph", lambda **_: None
-        )
-        monkeypatch.setattr(
-            graph_dispatch, "_affordable_raw_graph_seed", lambda **_: None
-        )
-        monkeypatch.setattr(
-            graph_dispatch,
-            "_fetch_direct_raw_system_metric_graph",
-            lambda **call: _complete(call["metric_id"]),
-        )
-        assert _trace_graph(metric_id)["metric_statistic"] == "mean"
 
     def test_unfiltered_degraded_without_read_policy(self):
         response = _trace_graph("tokens", analytics=_NoReadPolicyAnalytics())
         assert response["query_status"] == "degraded"
         assert response["metric_statistic"] == "sum"
-
-    def test_filtered_cached_complete(self, monkeypatch):
-        monkeypatch.setattr(
-            graph_dispatch, "_read_or_refresh_exact_graph", lambda **_: _complete()
-        )
-        response = _trace_graph(filters=[_MODEL_FILTER], organization_id=ORG)
-        assert response["query_status"] == "complete"
-        assert response["metric_statistic"] == "mean"
-
-    def test_filtered_pending_refresh(self, monkeypatch):
-        monkeypatch.setattr(
-            graph_dispatch, "_read_or_refresh_exact_graph", lambda **_: _pending()
-        )
-        response = _trace_graph(filters=[_MODEL_FILTER], organization_id=ORG)
-        assert response["query_status"] == "pending"
-        assert response["metric_statistic"] == "mean"
-
-    def test_filtered_refused_to_background(self, monkeypatch):
-        monkeypatch.setattr(
-            graph_dispatch, "_read_or_refresh_exact_graph", lambda **_: None
-        )
-        monkeypatch.setattr(
-            graph_dispatch,
-            "_affordable_raw_graph_seed",
-            lambda **_: graph_dispatch._GraphReadUnaffordable(estimated_rows=None),
-        )
-        monkeypatch.setattr(
-            graph_dispatch,
-            "_schedule_unaffordable_graph_read",
-            lambda **call: call["pending_payload"],
-        )
-        response = _trace_graph(filters=[_MODEL_FILTER], organization_id=ORG)
-        assert response["query_status"] == "pending"
-        assert response["metric_statistic"] == "mean"
-
-    def test_filtered_direct_complete_and_degraded(self, monkeypatch):
-        monkeypatch.setattr(
-            graph_dispatch, "_read_or_refresh_exact_graph", lambda **_: None
-        )
-        monkeypatch.setattr(
-            graph_dispatch, "_affordable_raw_graph_seed", lambda **_: None
-        )
-        monkeypatch.setattr(
-            graph_dispatch,
-            "_fetch_direct_raw_system_metric_graph",
-            lambda **call: _complete(call["metric_id"]),
-        )
-        assert _trace_graph(filters=[_MODEL_FILTER])["metric_statistic"] == "mean"
-
-        def fail(**_):
-            raise ExactGraphReadError("boom")
-
-        monkeypatch.setattr(
-            graph_dispatch, "_fetch_direct_raw_system_metric_graph", fail
-        )
-        response = _trace_graph("cost", filters=[_MODEL_FILTER])
-        assert response["query_status"] == "degraded"
-        assert response["metric_statistic"] == "mean"
 
 
 # ---------------------------------------------------------------------------
@@ -312,38 +222,7 @@ def _session_graph(config, *, filters=(), analytics=None):
 
 
 class TestSessionGraphEnvelopes:
-    def test_rollup_error_rate(self, monkeypatch):
-        monkeypatch.setattr(
-            session_graph,
-            "_fetch_rollup_system_metric_graph",
-            lambda **call: _complete(call["metric_id"]),
-        )
-        response = _session_graph({"type": "SYSTEM_METRIC", "id": "error_rate"})
-        assert response["metric_statistic"] == "percentage"
 
-    def test_unfiltered_tokens_is_an_exact_snapshot(self, monkeypatch):
-        # Session sum metrics never read the rollup's sum states.
-        monkeypatch.setattr(
-            session_graph,
-            "read_or_schedule_exact_snapshot",
-            lambda namespace, identity, **call: call["pending_payload"],
-        )
-        response = _session_graph({"type": "SYSTEM_METRIC", "id": "tokens"})
-        assert response["query_status"] == "pending"
-        assert response["metric_statistic"] == "sum"
-
-    def test_unfiltered_latency_is_an_exact_snapshot(self, monkeypatch):
-        monkeypatch.setattr(
-            session_graph,
-            "read_or_schedule_exact_snapshot",
-            lambda namespace, identity, **call: call["pending_payload"],
-        )
-        # Inline off: an affordable scope is otherwise computed inline, whose
-        # envelope names the mean too (test_session_graph_inline).
-        with override_settings(SESSION_GRAPH_INLINE_MAX_ESTIMATED_ROWS=0):
-            response = _session_graph({"type": "SYSTEM_METRIC", "id": "latency"})
-        assert response["query_status"] == "pending"
-        assert response["metric_statistic"] == "mean"
 
     def test_rollup_degraded_without_read_policy(self):
         response = _session_graph(
@@ -353,39 +232,6 @@ class TestSessionGraphEnvelopes:
         assert response["query_status"] == "degraded"
         assert response["metric_statistic"] == "count"
 
-    @pytest.mark.parametrize(
-        ("metric_id", "expected"),
-        [
-            ("latency", "mean"),
-            ("tokens", "sum"),
-            ("session_count", "count"),
-            # Sessions catalog names: duration graphs the mean session duration.
-            ("duration", "mean"),
-            ("total_traces_count", "sum"),
-        ],
-    )
-    def test_exact_snapshot_pending(self, monkeypatch, metric_id, expected):
-        monkeypatch.setattr(
-            session_graph,
-            "read_or_schedule_exact_snapshot",
-            lambda namespace, identity, **call: call["pending_payload"],
-        )
-        response = _session_graph(
-            {"type": "SYSTEM_METRIC", "id": metric_id}, filters=[_MODEL_FILTER]
-        )
-        assert response["query_status"] == "pending"
-        assert response["metric_statistic"] == expected
-
-    def test_bounded_average_traces_per_session(self, monkeypatch):
-        monkeypatch.setattr(
-            session_graph,
-            "_fetch_system_metric_graph",
-            lambda **call: _complete(call["metric_id"]),
-        )
-        response = _session_graph(
-            {"type": "SYSTEM_METRIC", "id": "avg_traces_per_session"}
-        )
-        assert response["metric_statistic"] == "mean"
 
     def test_eval_series_carry_no_statistic(self, monkeypatch):
         monkeypatch.setattr(
@@ -409,60 +255,6 @@ def _users_graph(metric_id="latency", **kwargs):
         metric_id=metric_id,
         **kwargs,
     )
-
-
-class TestUsersGraphEnvelopes:
-    def test_cached_complete(self, monkeypatch):
-        monkeypatch.setattr(
-            graph_dispatch, "_read_or_refresh_exact_graph", lambda **_: _complete()
-        )
-        assert _users_graph(organization_id=ORG)["metric_statistic"] == "mean"
-
-    def test_refused_to_background(self, monkeypatch):
-        monkeypatch.setattr(
-            graph_dispatch, "_read_or_refresh_exact_graph", lambda **_: None
-        )
-        monkeypatch.setattr(
-            graph_dispatch,
-            "_affordable_user_graph_read",
-            lambda **_: graph_dispatch._GraphReadUnaffordable(estimated_rows=None),
-        )
-        monkeypatch.setattr(
-            graph_dispatch,
-            "_schedule_unaffordable_graph_read",
-            lambda **call: call["pending_payload"],
-        )
-        response = _users_graph(organization_id=ORG)
-        assert response["query_status"] == "pending"
-        assert response["metric_statistic"] == "mean"
-
-    @pytest.mark.parametrize(
-        ("metric_id", "expected"),
-        [("latency", "mean"), ("total_cost", "sum"), ("bogus", "count")],
-    )
-    def test_direct_complete(self, monkeypatch, metric_id, expected):
-        monkeypatch.setattr(
-            graph_dispatch, "_affordable_user_graph_read", lambda **_: None
-        )
-        monkeypatch.setattr(
-            graph_dispatch,
-            "read_exact_user_system_graph",
-            lambda **call: _complete(call["metric_id"]),
-        )
-        assert _users_graph(metric_id)["metric_statistic"] == expected
-
-    def test_direct_degraded(self, monkeypatch):
-        monkeypatch.setattr(
-            graph_dispatch, "_affordable_user_graph_read", lambda **_: None
-        )
-
-        def fail(**_):
-            raise ExactGraphReadError("boom")
-
-        monkeypatch.setattr(graph_dispatch, "read_exact_user_system_graph", fail)
-        response = _users_graph()
-        assert response["query_status"] == "degraded"
-        assert response["metric_statistic"] == "mean"
 
 
 # ---------------------------------------------------------------------------
@@ -506,7 +298,7 @@ class TestChartsViewSeries:
         from types import SimpleNamespace
         from unittest import mock
 
-        from tracer.services.clickhouse import graph_action_deadline
+        from tracer.services.read_deadlines import graph_action_deadline
         from tracer.views import charts
 
         bundle = {

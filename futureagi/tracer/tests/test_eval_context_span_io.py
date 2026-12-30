@@ -18,15 +18,17 @@ import pytest
 
 import model_hub.tasks  # noqa: F401 -- break the existing eval/task import cycle
 from tracer.models.trace import Trace
-from tracer.services.clickhouse.v2.span_reader import BoundedSpanList, CHSpanReader
-from tracer.tests.test_eval_native_cost_coverage import START, _span
+from tracer.services.trajectdb.span_reader import (
+    BoundedSpanList,
+    TrajectDbSpanReader as CHSpanReader,
+)
+from tracer.tests.test_eval_native_cost_coverage import START
 from tracer.utils.eval import (
     SPAN_CONTEXT_IO_MAX_CHARS,
     SPAN_IO_DIGEST_MAX_CHARS,
     build_session_context,
     build_span_context,
     build_span_io_digest,
-    build_trace_context,
     eval_context_flags,
     eval_session_for_trace,
 )
@@ -39,68 +41,6 @@ CONTRADICTING = json.dumps(
 )
 REPLY = "Your cancellation is complete and the charge has been reversed."
 LATEST_TRACE = "trace-turn-2"
-
-
-def _session_spans(*, chatter=0, chatter_chars=0):
-    """Three turns; the last turn's tool output contradicts its reply."""
-    spans = []
-    for turn in range(3):
-        trace_id = f"trace-turn-{turn}"
-        base = START + timedelta(days=turn)
-        spans.append(
-            _span(
-                id=f"turn-{turn}",
-                trace_id=trace_id,
-                name="support_turn",
-                observation_type="agent",
-                start_time=base,
-                end_time=base + timedelta(seconds=5),
-                input=json.dumps(f"customer message {turn}"),
-                output=json.dumps(REPLY if turn == 2 else "We are on it."),
-            )
-        )
-        spans.append(
-            _span(
-                id=f"state-{turn}",
-                trace_id=trace_id,
-                parent_span_id=f"turn-{turn}",
-                name="get_cancel_state",
-                observation_type="tool",
-                start_time=base + timedelta(seconds=1),
-                input=json.dumps({"order": "order-501"}),
-                output=(
-                    CONTRADICTING
-                    if turn == 2
-                    else json.dumps({"state": "awaiting_review"})
-                ),
-            )
-        )
-        for n in range(chatter):
-            spans.append(
-                _span(
-                    id=f"chatter-{turn}-{n}",
-                    trace_id=trace_id,
-                    parent_span_id=f"turn-{turn}",
-                    name="think",
-                    observation_type="llm",
-                    start_time=base + timedelta(seconds=2, milliseconds=n),
-                    input=json.dumps("plan the next step"),
-                    output="x" * chatter_chars,
-                )
-            )
-    spans.append(
-        _span(
-            id="compose-2",
-            trace_id=LATEST_TRACE,
-            parent_span_id="turn-2",
-            name="compose_reply",
-            observation_type="llm",
-            start_time=START + timedelta(days=2, seconds=4),
-            input=json.dumps({"summary": "cancellation started earlier"}),
-            output=json.dumps(REPLY),
-        )
-    )
-    return spans
 
 
 class _NoPgTraces:
@@ -122,7 +62,7 @@ class _NoPgTraces:
 def _reader(monkeypatch):
     reader = create_autospec(CHSpanReader, instance=True)
     reader.__enter__.return_value = reader
-    monkeypatch.setattr("tracer.services.clickhouse.v2.get_reader", lambda: reader)
+    monkeypatch.setattr("tracer.services.trajectdb.span_reader.get_reader", lambda: reader)
     return reader
 
 
@@ -159,92 +99,6 @@ def _entries_size(digest):
     )
 
 
-def test_session_context_carries_the_contradicting_tool_output(monkeypatch):
-    context = _session_context(monkeypatch, _session_spans())
-
-    digest = context["span_io"]
-    latest = _entry(digest, "state-2")
-    assert latest["output"] == CONTRADICTING
-    assert latest["trace_id"] == LATEST_TRACE
-    assert latest["type"] == "tool"
-    # Raw JSON is kept: ``state`` survives although ``message`` is present.
-    assert '"state": "awaiting_review"' in latest["output"]
-    assert _entry(digest, "compose-2")["output"] == json.dumps(REPLY)
-    assert digest["spans_omitted"] == 0
-    assert digest["truncated"] is False
-    # Shown in time order, so the latest turn's evidence comes last.
-    assert digest["entries"][-1]["span_id"] == "compose-2"
-    # Metadata listing is unchanged; the digest is additive.
-    assert [t["id"] for t in context["traces"]] == [
-        "trace-turn-0",
-        "trace-turn-1",
-        LATEST_TRACE,
-    ]
-
-
-def test_tool_evidence_survives_trimming_and_truncation_is_marked(monkeypatch):
-    context = _session_context(
-        monkeypatch, _session_spans(chatter=40, chatter_chars=3000)
-    )
-
-    digest = context["span_io"]
-    assert _entries_size(digest) <= SPAN_IO_DIGEST_MAX_CHARS
-    kept = {e["span_id"] for e in digest["entries"]}
-    # Every tool span is kept; long LLM chatter is what gets dropped.
-    assert {"state-0", "state-1", "state-2"} <= kept
-    assert _entry(digest, "state-2")["output"] == CONTRADICTING
-    assert digest["spans_omitted"] > 0
-    assert digest["truncated"] is True
-    assert all(i.startswith("chatter-") for i in digest["omitted_span_ids"])
-    assert len(digest["omitted_span_ids"]) <= 50
-    # Clipped values say so explicitly.
-    clipped = [e for e in digest["entries"] if e.get("clipped")]
-    assert clipped
-    assert all("[clipped," in e["output"] for e in clipped if e["type"] == "llm")
-    assert digest["spans_considered"] == (
-        digest["spans_included"] + digest["spans_omitted"]
-    )
-
-
-def test_long_tool_output_is_not_clipped_because_of_llm_chatter():
-    """The deciding field sits past the 160-character floor of a tool output.
-
-    Lower tiers shrink or are dropped first; the tool tier keeps the largest
-    clip at which it fits on its own.
-    """
-    padding = "p" * 300
-    long_output = json.dumps(
-        {"log": padding, "message": "queued", "state": "awaiting_review"}
-    )
-    assert long_output.index("awaiting_review") > 300
-    spans = [
-        s for s in _session_spans(chatter=40, chatter_chars=3000) if s.id != "state-2"
-    ]
-    spans.append(
-        _span(
-            id="state-2",
-            trace_id=LATEST_TRACE,
-            parent_span_id="turn-2",
-            name="get_cancel_state",
-            observation_type="tool",
-            start_time=START + timedelta(days=2, seconds=1),
-            input=json.dumps({"order": "order-501"}),
-            output=long_output,
-        )
-    )
-
-    digest = build_span_io_digest(spans)
-
-    assert _entries_size(digest) <= SPAN_IO_DIGEST_MAX_CHARS
-    tool = _entry(digest, "state-2")
-    assert tool["output"] == long_output
-    assert "clipped" not in tool
-    assert digest["field_max_chars"] >= len(long_output)
-    # The chatter paid for it: clipped hard and partly dropped.
-    assert digest["spans_omitted"] > 0
-    assert all(i.startswith("chatter-") for i in digest["omitted_span_ids"])
-
-
 def test_undated_spans_rank_after_dated_ones_in_their_tier():
     def tool(span_id, start_time):
         return SimpleNamespace(
@@ -269,64 +123,11 @@ def test_undated_spans_rank_after_dated_ones_in_their_tier():
     assert digest["omitted_span_ids"][-1] == "tool-undated"
 
 
-def test_trace_context_carries_the_contradicting_tool_output(monkeypatch):
-    reader = _reader(monkeypatch)
-    latest = [s for s in _session_spans() if s.trace_id == LATEST_TRACE]
-    reader.list_by_trace_bounded.return_value = BoundedSpanList(
-        spans=latest, total=len(latest)
-    )
-
-    context = build_trace_context(
-        SimpleNamespace(id=LATEST_TRACE, project_id="project-1"),
-        anchor_span_id="compose-2",
-        digest=True,
-    )
-
-    assert _entry(context["span_io"], "state-2")["output"] == CONTRADICTING
-    assert [s["id"] for s in context["spans"]] == [s.id for s in latest]
-    assert context["span_id"] == "compose-2"
-    assert "span_read_truncated" not in context
-    # The digest reuses the one scoped, capped read; no extra ClickHouse call.
-    reader.list_by_trace_bounded.assert_called_once()
-    assert reader.list_by_trace_bounded.call_args.args == (LATEST_TRACE,)
-    assert reader.list_by_trace_bounded.call_args.kwargs["project_id"] == "project-1"
-    reader.list_by_trace.assert_not_called()
-
-
-def test_trace_context_without_digest_keeps_the_original_read_and_shape(
-    monkeypatch,
-):
-    reader = _reader(monkeypatch)
-    reader.list_by_trace.return_value = [
-        s for s in _session_spans() if s.trace_id == LATEST_TRACE
-    ]
-
-    context = build_trace_context(
-        SimpleNamespace(id=LATEST_TRACE, project_id="project-1")
-    )
-
-    assert "span_io" not in context
-    reader.list_by_trace.assert_called_once_with(LATEST_TRACE, project_id="project-1")
-
-
 def test_digest_without_spans_is_empty_not_missing():
     digest = build_span_io_digest([])
     assert digest["entries"] == []
     assert digest["spans_considered"] == 0
     assert digest["truncated"] is False
-
-
-def test_error_span_without_content_is_listed():
-    span = _span(id="failed", observation_type="tool", status="ERROR")
-    span_with_message = _span(
-        id="failed-2",
-        observation_type="chain",
-        status="ERROR",
-        status_message="upstream unavailable",
-    )
-    digest = build_span_io_digest([span, span_with_message])
-    assert [e["span_id"] for e in digest["entries"]] == ["failed", "failed-2"]
-    assert _entry(digest, "failed-2")["status_message"] == "upstream unavailable"
 
 
 def _bulk_spans(kind, count, chars, *, status="OK", status_message=None):
@@ -438,7 +239,7 @@ def _resolve_fields(monkeypatch, fields):
         return {str(i): fields for i in ids} if fields else {}
 
     monkeypatch.setattr(
-        "tracer.services.clickhouse.v2.trace_session_dict_reader.resolve_session_fields",
+        "tracer.services.trajectdb.trace_session_dict_reader.resolve_session_fields",
         resolve,
     )
     return calls

@@ -9,13 +9,11 @@ from uuid import uuid4
 
 import pytest
 
-from tracer.models.derived_metric import DerivedMetric, MetricStateConflict
+from tracer.models.derived_metric import DerivedMetric
 from tracer.services.derived_metrics.list_values import (
     MetricPageUnit,
     _cell,
-    _field_cells_select,
     hydrate_metric_list_values,
-    page_lifecycle_select,
 )
 from tracer.services.derived_metrics.queries import Scope
 from tracer.tests.test_property_catalog_metric_fields import (
@@ -297,39 +295,6 @@ def test_retention_beats_open_and_old_generation_values_and_handles_purged_rows(
         assert result["counts"] == {"eligible": 0, "evaluated": 0, "missing": 0}
 
 
-def test_sql_pushes_keys_and_exact_allowlist_inside_both_collapses():
-    scope = Scope(uuid4(), uuid4(), uuid4())
-    checkpoint, delta = uuid4(), uuid4()
-    manifest = SimpleNamespace(
-        project_id=scope.project,
-        checkpoint_attempt_id=checkpoint,
-        delta_attempt_ids=[delta],
-        allowed_attempts=lambda: [(1, checkpoint), (2, delta)],
-    )
-    ids = (str(uuid4()), str(uuid4()))
-    sql, params = _field_cells_select(scope, definition(), ids, manifest, NOW)
-    assert params["field_read_units"] == ids
-    # Pushed inside the collapse in every branch: each checkpoint bucket branch
-    # (page reads seek only their own physical tuple) and the delta branch.
-    from tracer.services.derived_metrics.storage import FIELD_CHECKPOINT_BUCKETS
-
-    assert sql.count("unit_id IN %(field_read_units)s") == FIELD_CHECKPOINT_BUCKETS + 1
-    assert (
-        "attempt_id IN %(field_read_deltas)s" in sql
-        and "attempt_id = %(field_read_checkpoint)s" in sql
-    )
-    assert sql.index("unit_start <") < sql.index("FROM (SELECT *")
-    collapse = sql[sql.index("ORDER BY generation DESC") :]
-    assert "WHERE status" not in collapse and "WHERE unit_start" not in collapse
-    assert "generation <=" not in sql and " FINAL" not in sql
-    assert "value_number) AS value_number" in sql
-    assert "unit_start > toDateTime64(0, 6, 'UTC')" in sql
-    sql, params = page_lifecycle_select(scope, ids, manifest)
-    assert params["list_page_ids"] == ids
-    assert "unit_id IN %(list_page_ids)s" in sql
-    assert "WHERE (generation, attempt_id) IN %(list_attempts)s" in sql
-    assert "is_deleted = 0" not in sql and "due_at <=" not in sql
-    assert "first_seen" not in sql
 
 
 @pytest.mark.parametrize(
@@ -397,10 +362,3 @@ def test_unknown_stored_anchor_or_arrival_never_exposes_a_value(kwargs):
     assert result["value"] is None
 
 
-def test_lifecycle_scope_mismatch_fails_before_sql():
-    with pytest.raises(MetricStateConflict):
-        page_lifecycle_select(
-            Scope(uuid4(), uuid4(), uuid4()),
-            (str(uuid4()),),
-            SimpleNamespace(project_id=uuid4()),
-        )

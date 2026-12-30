@@ -75,13 +75,13 @@ a row, open a pull request there.
 [[setup]]
 code = "S"
 name = "Standalone"
-description = "Standalone, the default: one `app` container plus Postgres and ClickHouse"
+description = "Standalone, the default: one `app` container plus Postgres and TrajectDB"
 files = "`docker-compose.yml` (`./bin/install`)"
 
 [[setup]]
 code = "D"
 name = "Distributed"
-description = "Distributed, for scale: one container per service, PeerDB, per-queue workers"
+description = "Distributed, for scale: one container per service, Kafka, per-queue workers"
 files = "`docker-compose.distributed.yml` (`./bin/install --distributed`)"
 
 [[setup]]
@@ -123,8 +123,8 @@ fills every key below that is empty or still a `CHANGEME-` placeholder with a
 random value and writes it to `.env`. It keeps configured values. On an
 existing install it fills only `INTEGRATION_ENCRYPTION_KEY`,
 `AGENTCC_WEBHOOK_SECRET`, `CODE_EXECUTOR_API_TOKEN`,
-`FI_COLLECTOR_ADMIN_TOKEN`, `SQL_WORKBENCH_CH_PASSWORD` and, on Standalone, `REDIS_PASSWORD`. It warns
-about the rest if they are unset.
+`FI_COLLECTOR_ADMIN_TOKEN`, `TRAJECTDB_API_KEY`, `TRAJECTDB_OIDC_HS256_SECRET`
+and, on Standalone, `REDIS_PASSWORD`. It warns about the rest if they are unset.
 `--wipe-volumes` and `./bin/uninstall --wipe-data` make the next install fresh
 again, and a value already in `.env` is kept even then.
 
@@ -136,9 +136,8 @@ below, which are published in the open-source repository and therefore not
 secret.
 
 Every secret below can change at any time (set it in `.env`, then
-`docker compose up -d`), except `PG_PASSWORD`, `INTEGRATION_ENCRYPTION_KEY`,
-`CH_PASSWORD` and `SQL_WORKBENCH_CH_PASSWORD` once in use: their rows say
-what breaks.
+`docker compose up -d`), except `PG_PASSWORD` and `INTEGRATION_ENCRYPTION_KEY`
+once in use: their rows say what breaks.
 '''
 
   [[part.section]]
@@ -174,12 +173,6 @@ what breaks.
     default = "`local-dev-only-admin-token-replace-me`"
     setups = ["S", "D", "H"]
     text = "Bearer token for the LLM gateway's admin API. The gateway also sends it when it loads keys from the app. The gateway refuses to start on a weak token: shorter than 32 characters, a placeholder, or one that contains a default published in this repository. On Standalone and Distributed installs `bin/install` and a `bin/update apply` run by hand replace a `CHANGEME-` placeholder or a value that contains a published default (and an empty one on Distributed, where Compose falls back to the published default) with a generated one, while automatic updates refuse instead. Production installs (`deploy/setup.sh`) are not changed: set it there yourself. Any other weak token stays as it is and the gateway says why it refuses it."
-
-    [[part.section.row]]
-    keys = ["SQL_WORKBENCH_CH_PASSWORD"]
-    default = "empty"
-    setups = ["S", "D", "H"]
-    text = "Password for the read-only ClickHouse account used by SQL Workbench. The installer creates a random password and applies it in ClickHouse on setup."
 
     [[part.section.row]]
     keys = ["AGENTCC_WEBHOOK_SECRET"]
@@ -218,16 +211,16 @@ what breaks.
     text = "Password of the Redis inside the `app` container, which code evals can reach. Only letters, digits and `-` `_` `.` `~` (it is part of the Redis URLs); anything else stops the container at start. Distributed runs Redis without a password on the internal network."
 
     [[part.section.row]]
-    keys = ["CH_PASSWORD"]
-    default = "Empty: ClickHouse's `default` user has no password, and code evals can then read and change every trace"
+    keys = ["TRAJECTDB_API_KEY"]
+    default = { "S D" = "`local-dev-only-trajectdb-api-key`", H = "generated with the bundled TrajectDB; `trajectdb.apiKey` or the key of that name in `trajectdb.existingSecret` for your own" }
     setups = ["S", "D", "H"]
-    text = "Password of ClickHouse's `default` user. ClickHouse reads it at every start, and the app, the collector and the bootstrap jobs log in with it; PeerDB's init job stores it in the `ch_dest` peer when it creates that. Generated on a fresh install only: an install made before the installer generated one keeps running without it, and on an existing install the installer stops whenever the value differs from the password ClickHouse runs with. No `<`, `>` or `&`: ClickHouse reads it into its XML configuration. Changing it later stops Distributed's Postgres → ClickHouse sync until that peer carries the new one too, and removing it leaves the dictionaries spans are read through on the old one. To set or change one later, see [INSTALLATION.md](repo:INSTALLATION.md#secrets-that-must-be-changed). Helm: `clickhouse.password`, else generated."
+    text = "Key the app, the trace collector and the Postgres mirror read and write TrajectDB with; the server checks it on every request. Anyone who has it can read, change and delete every trace. The server and its clients read it at every start, so it can change at any time: set it in `.env`, then `docker compose up -d` restarts all of them. Letters, digits, `-` and `_` only (`,` and `:` separate keys in the server's setting). Required by the production overlay."
 
     [[part.section.row]]
-    keys = ["SQL_WORKBENCH_CH_PASSWORD"]
-    default = { "S D" = "generated by `./bin/install`, otherwise unset", H = "unset" }
+    keys = ["TRAJECTDB_OIDC_HS256_SECRET"]
+    default = { "S D" = "`local-dev-only-trajectdb-oidc-secret-replace-me`", H = "generated for a bundled TrajectDB with an API key, else unset, and SQL Workbench cannot run queries" }
     setups = ["S", "D", "H"]
-    text = "Password the backend and SQL worker use for the dedicated read-only ClickHouse user. Use at least 24 characters when provisioning; never supply the admin password. Changing `.env` alone breaks queries because the installer does not change an existing user's password in ClickHouse."
+    text = "Signs the one-minute tokens SQL Workbench reads TrajectDB with, each limited to one project; at least 32 bytes. The app signs with it and the server checks with it, so both need the same value. It can change at any time. Whoever has it can read every project's traces. Required by the production overlay. Helm: `trajectdb.oidcHs256Secret`."
 
   [[part.section]]
   heading = "Choices the installer records"
@@ -470,7 +463,7 @@ Each of these is off until you set it.
     keys = ["COMPOSE_PROFILES"]
     default = "empty"
     setups = ["S", "D"]
-    text = "Read by Docker Compose, comma-separated (both Standalone and Distributed start the nsjail `code-executor` by default with `privileged: false`, non-root, init-only `NET_ADMIN`, read-only root, and named seccomp and AppArmor profiles; the host must allow unprivileged user namespaces). Standalone: `ml` adds the `serving` embedding-model container (a few GB of RAM) for embedding-based evals and knowledge bases. Distributed: `all` adds the per-queue workers, the Temporal UI and the PeerDB UI; `workers`, `observability` and `peerdb` add one group each."
+    text = "Read by Docker Compose, comma-separated (both Standalone and Distributed start the nsjail `code-executor` by default with `privileged: false`, non-root, init-only `NET_ADMIN`, read-only root, and named seccomp and AppArmor profiles; the host must allow unprivileged user namespaces). Standalone: `ml` adds the `serving` embedding-model container (a few GB of RAM) for embedding-based evals and knowledge bases. Distributed: `all` adds the per-queue workers and the Temporal UI; `workers` and `observability` add one group each."
 
   [[part.section]]
   heading = "Google Cloud and Vertex AI"
@@ -1883,44 +1876,18 @@ values for these settings at startup. Deploy the backend and frontend together.
   [[part.section]]
   heading = "SQL workbench"
   body = '''
-Pass execution credentials to the backend and dedicated `sql_workbench` worker.
-For `SQL_WORKBENCH_CH_PASSWORD`, see [Secrets](#secrets).
-Compose uses the shared `.env` through `env_file`. Helm uses `secrets.extra` or
-its existing Secret references; never store credentials in chart values committed
-to source control. Estimator credentials are optional and consumed only by the API.
-`EXACT_AGGREGATION_TASK_QUEUE` routes workflow/control and retention work;
+Queries run in TrajectDB under a token that limits them to one project. The
+backend and the dedicated `sql_workbench` worker sign it with
+`TRAJECTDB_OIDC_HS256_SECRET` ([Secrets](#secrets)); there is no database account
+to create. `EXACT_AGGREGATION_TASK_QUEUE` routes workflow/control and retention work;
 interactive scans always run on the separate bounded `sql_workbench` queue.
 '''
-
-    [[part.section.row]]
-    keys = ["SQL_WORKBENCH_CH_USER"]
-    default = "unset"
-    setups = ["S", "D", "H"]
-    text = "Application-only read-only ClickHouse principal. Backend and SQL worker; required to run queries; cannot be the normal admin account."
-
-    [[part.section.row]]
-    keys = ["SQL_WORKBENCH_CH_SECURE"]
-    default = "false"
-    setups = ["S", "D", "H"]
-    text = "Native TLS for backend and SQL worker, with certificate verification enabled. Set true for a TLS listener."
-
-    [[part.section.row]]
-    keys = ["SQL_WORKBENCH_ESTIMATE_CH_USER"]
-    default = "unset"
-    setups = ["S", "D", "H"]
-    text = "Optional, separate estimator principal on the backend only. Missing credentials disable estimates, never queries."
-
-    [[part.section.row]]
-    keys = ["SQL_WORKBENCH_ESTIMATE_CH_PASSWORD"]
-    default = "unset"
-    setups = ["S", "D", "H"]
-    text = "Optional estimator secret on the backend only. At least 24 characters when provisioning; never reuse the execution account."
 
     [[part.section.row]]
     keys = ["METRICS_ENABLED"]
     default = "0"
     setups = ["S", "D", "H"]
-    text = "Backend and workers. 1 turns on Metrics; while it is 1, install and update apply the Metrics ClickHouse schema (Distributed production: deploy/README.md step 6)."
+    text = "Backend and workers. 1 turns on Metrics; while it is 1, install and update apply the Metrics tables and columns (Distributed production: deploy/README.md step 3)."
 
     [[part.section.row]]
     keys = ["SQL_WORKBENCH_DERIVED_METRICS_ENABLED"]
@@ -2070,11 +2037,11 @@ default is the release this checkout ships, never `latest`.
 `./bin/install` checks every port the chosen setup publishes and offers a free
 one when a default is taken. Ports marked `127.0.0.1` only accept connections
 from the Docker host; the rest listen on all interfaces. Under
-`./bin/dev --distributed`, Postgres, ClickHouse, Redis, MinIO and Temporal
-listen on all interfaces too.
+`./bin/dev --distributed`, Postgres, TrajectDB, Redis, MinIO and Temporal
+are published on `127.0.0.1` too.
 '''
   after = '''
-Standalone publishes no Postgres, ClickHouse, Redis, Temporal or code-eval
+Standalone publishes no Postgres, Redis, Temporal or code-eval
 executor port on `0.0.0.0` (only its `app` HTTP/collector gateway and `serving` `ml` option sit behind local defaults).
 '''
 
@@ -2151,10 +2118,10 @@ executor port on `0.0.0.0` (only its `app` HTTP/collector gateway and `serving` 
     text = "Postgres, `127.0.0.1`."
 
     [[part.section.row]]
-    keys = ["CH_HTTP_PORT", "CH_PORT"]
-    default = "`8123`, `9000`"
-    setups = ["D", "dev"]
-    text = "ClickHouse HTTP and native, `127.0.0.1`."
+    keys = ["TRAJECTDB_PORT"]
+    default = "`14318`"
+    setups = ["S", "D", "dev"]
+    text = "TrajectDB HTTP, `127.0.0.1`; every request needs `TRAJECTDB_API_KEY`. Not `4318`: on the host that is the trace collector's OTLP/HTTP port. Containers reach the server at `trajectdb:4318` whatever this says."
 
     [[part.section.row]]
     keys = ["REDIS_PORT"]
@@ -2185,30 +2152,6 @@ executor port on `0.0.0.0` (only its `app` HTTP/collector gateway and `serving` 
     default = "`true`"
     setups = ["D"]
     text = "Disables destructive workflow write actions (terminate, cancel, reset, signal) in the unauthenticated Temporal UI. Set `false` only on a trusted local network."
-
-    [[part.section.row]]
-    keys = ["PEERDB_PORT"]
-    default = "`9900`"
-    setups = ["D"]
-    text = "PeerDB, `127.0.0.1`."
-
-    [[part.section.row]]
-    keys = ["PEERDB_UI_PORT"]
-    default = "`3001`"
-    setups = ["D"]
-    text = "PeerDB UI, `127.0.0.1` (`all` or `peerdb` profile, or `./bin/dev --distributed`)."
-
-    [[part.section.row]]
-    keys = ["PEERDB_MINIO_ROOT_USER"]
-    default = "`_peerdb_minioadmin`"
-    setups = ["D"]
-    text = "Root access key for the PeerDB staging MinIO service in distributed compose; PeerDB ClickHouse staging reads the same variable. Set before the first start."
-
-    [[part.section.row]]
-    keys = ["PEERDB_MINIO_ROOT_PASSWORD"]
-    default = "`_peerdb_minioadmin`"
-    setups = ["D"]
-    text = "Root secret key for the PeerDB staging MinIO service in distributed compose; PeerDB ClickHouse staging reads the same variable. Set before the first start."
 
     [[part.section.row]]
     keys = ["PROPERTY_CATALOG_KAFKA_PORT"]
@@ -2295,13 +2238,13 @@ executor port on `0.0.0.0` (only its `app` HTTP/collector gateway and `serving` 
     keys = ["SPAN_LIST_PAGE_WALL_MS", "TRACE_LIST_PAGE_WALL_MS", "SESSION_LIST_PAGE_WALL_MS"]
     default = "Standalone: `15000`; elsewhere `5000`"
     setups = ["S", "D", "H"]
-    text = "How long a span, trace or session list page may search before it answers with the rows found so far and a cursor for the rest (marked degraded). Standalone's ClickHouse runs two threads a query, so it waits longer. Between 100 and 60000."
+    text = "How long a span, trace or session list page may search before it answers with the rows found so far and a cursor for the rest (marked degraded). Standalone runs on small hosts, so it waits longer. Between 100 and 60000."
 
     [[part.section.row]]
     keys = ["TRACE_LIST_SKILL_PROBE_WAIT_MS"]
     default = "`1000`"
     setups = ["S", "D", "H"]
-    text = "How long a page-zero Observe trace list waits for the optional skill-links probe before returning the completed page without the skill-links hint. Also caps the probe's ClickHouse statement budget. Between 50 and 30000."
+    text = "How long a page-zero Observe trace list waits for the optional skill-links probe before returning the completed page without the skill-links hint. Also caps the probe's TrajectDB statement budget. Between 50 and 30000."
 
     [[part.section.row]]
     keys = ["FI_ADOPT_DISTRIBUTED_INSTALL_DATA"]
@@ -2434,13 +2377,13 @@ use the install's `.env` for Standalone's `app`, a Compose override for the
     keys = ["FI_INSERT_CONCURRENCY"]
     default = "`3` from a 512 MiB collector `GOMEMLIMIT` up, `2` from 384 MiB, else `1`"
     setups = ["S", "D", "H"]
-    text = "ClickHouse inserts of received spans that the trace collector runs at once, across batches and within a large one. More drains bursts faster; each insert takes about two 8 to 16 MiB buffers out of the ingest budget's allowance."
+    text = "TrajectDB inserts of received spans that the trace collector runs at once, across batches and within a large one. More drains bursts faster; each insert takes about two 8 to 16 MiB buffers out of the ingest budget's allowance."
 
     [[part.section.row]]
     keys = ["FI_INGEST_BATCH_SIZE"]
     default = "`5000`"
     setups = ["S", "D", "H"]
-    text = "Maximum pending span rows buffered by the trace collector before flushing a batch to ClickHouse (batches also flush on `FI_BATCH_MAX_AGE`, default `5s`). Raise alongside `FI_COLLECTOR_GOMEMLIMIT`, `FI_INGEST_BUDGET_MIB`, and `FI_INSERT_CONCURRENCY` when tuning for larger bursts."
+    text = "Maximum pending span rows buffered by the trace collector before flushing a batch to TrajectDB (batches also flush on `FI_BATCH_MAX_AGE`, default `5s`). Raise alongside `FI_COLLECTOR_GOMEMLIMIT`, `FI_INGEST_BUDGET_MIB`, and `FI_INSERT_CONCURRENCY` when tuning for larger bursts."
 
     [[part.section.row]]
     keys = ["FI_MAX_PROJECT_VERSION_KEYS"]
@@ -2452,132 +2395,105 @@ use the install's `.env` for Standalone's `app`, a Compose override for the
     keys = ["FI_SHUTDOWN_DRAIN_TIMEOUT"]
     default = { "S D" = "`5s`", H = "`20s`: `fiCollector.terminationGracePeriodSeconds` less `fiCollector.preStopSleepSeconds` less 15, at least `5s`" }
     setups = ["S", "D", "H"]
-    text = "How long the trace collector waits from the start of shutdown for ClickHouse to store pending spans before it sends the remainder to its dead-letter file. Requests in progress get the first half of the timeout. Use a positive Go duration such as `5s`; the collector logs and ignores invalid nonempty values. After any preStop sleep, leave at least 5 seconds of stop grace beyond the timeout for dead-letter writes, or 15 seconds with Error Feed on. Distributed enables Error Feed: set `fi-collector`'s `stop_grace_period` to at least `20s` for the default `5s` timeout. Standalone's supervisor gives the collector 10 seconds to stop; to raise the timeout, also raise the collector's `stopwaitsecs` and make sure the container grace period covers shutdown. In Helm, omit the key to keep the derived timeout; an empty override uses the collector's own timeout (`5s` by default)."
-
-  [[part.section]]
-  heading = "Trajectory store"
-  body = '''
-The trajectory store keeps each message and tool definition of a multi-turn
-trace once and has later spans point at it. This release ships it off: the
-trace collector refuses to start with dedup on, and every key below at its
-default renders and behaves as before. The enable steps are in
-[the CH25 migration guide](repo:futureagi/docs/CH25_MIGRATION.md#trajectory-store-rollout).
-'''
-
-    [[part.section.row]]
-    keys = ["FI_TRAJECTORY_DEDUP_MODE"]
-    default = "`off`"
-    setups = ["S", "D", "H"]
-    text = "Trajectory store deduplication: `off`, `canary` (only the projects in `FI_TRAJECTORY_DEDUP_PROJECTS`) or `on`. Any value but `off` makes this release's collector refuse to start. With dedup on, a collector writes pointer rows only while the gate key is set (`SERVICE_TYPE=bootstrap STARTUP_DB_MUTATION_MODE=operator python manage.py trajectory_store_gate --open`, a one-shot operator process). Helm: `fiCollector.trajectory.dedupMode`."
-
-    [[part.section.row]]
-    keys = ["FI_TRAJECTORY_DEDUP_PROJECTS"]
-    default = "empty"
-    setups = ["H"]
-    text = "Comma-separated project UUIDs deduplicated with `FI_TRAJECTORY_DEDUP_MODE=canary`; replaces the collector config's list. Helm: `fiCollector.trajectory.canaryProjects`."
-
-    [[part.section.row]]
-    keys = ["FI_BILL_DEDUPED_BYTES"]
-    default = "unset"
-    setups = ["H"]
-    text = "Storage billing of deduplicated requests. Unset bills the bytes stored after dedup whenever dedup runs; `false` is the billing kill switch (bill raw bytes while dedup keeps storing). Events-billed organisations are unaffected. Helm: `fiCollector.trajectory.billDedupedBytes`."
-
-    [[part.section.row]]
-    keys = ["FI_TRAJECTORY_MAX_REUSE_AGE"]
-    default = "`24h`"
-    setups = ["H"]
-    text = "Longest a stored item may be pointed at again, a Go duration from `1h` to `48h`. The reference audit (`trajectory_audit`) reports reuse past this bound. Helm: `fiCollector.trajectory.maxReuseAge`."
-
-    [[part.section.row]]
-    keys = ["FI_TRAJECTORY_SEEN_REDIS"]
-    default = { S = "`off`", "D H" = "`on`" }
-    setups = ["S", "D", "H"]
-    text = "Where the collector remembers which items are stored: `on` shares it across collector pods through Redis, `off` keeps it in the collector's memory (Standalone runs one collector and keeps it out of its small Redis). Read only while dedup is on."
-
-    [[part.section.row]]
-    keys = ["FI_TRAJECTORY_SEEN_REDIS_MAX_MB"]
-    default = "`0`"
-    setups = ["H"]
-    text = "Absolute cap, in MiB, on the Redis reservations of the shared seen store (`FI_TRAJECTORY_SEEN_REDIS=on`). `0` sets no absolute cap: the store may then use 70% of Redis `maxmemory`, and when both apply the smaller wins. With Redis `maxmemory` at 0 and this at `0`, the collector keeps shared dedup off. New seen entries over the cap are skipped (no cross-pod reuse for them, spans are still written) and counted in the collector's `budget_skips`. A negative or non-integer value stops the collector at startup. Helm: `fiCollector.extraEnv`."
-
-    [[part.section.row]]
-    keys = ["FI_TRAJECTORY_SEEN_REDIS_STOP_PERCENT"]
-    default = "`0` (90)"
-    setups = ["H"]
-    text = "Whole-instance memory stop for the shared seen store (`FI_TRAJECTORY_SEEN_REDIS=on`), as a whole percent of Redis `maxmemory`, `1` to `99`; `0` uses 90. While Redis `used_memory` is above it, the store refuses its own writes: new items are not shared across collector pods (spans are still written and billed), entries shared earlier are still reused, and an entry due for a refresh is re-written (credited, not billed) on every request until it ages out. Usage and metering writes are never blocked. Refusals count in the collector's `instance_mem_stops` and `budget_skips`. No effect while Redis `maxmemory` is 0. A value outside 0 to 99 stops the collector at startup. Helm: `fiCollector.extraEnv`."
-
-    [[part.section.row]]
-    keys = ["FI_TRAJECTORY_SEEN_REDIS_ADDR"]
-    default = "unset (shares `FI_AUTH_REDIS_ADDR`)"
-    setups = ["D", "H"]
-    text = "A Redis of the seen store's own: `host:port`, or a `redis://` or `rediss://` URL whose path picks the database. The store's keys (its seen sets, `traj:epoch`, the reservation ledger and the reuse contract) then live there, and its startup memory check, `FI_TRAJECTORY_SEEN_REDIS_MAX_MB` and `FI_TRAJECTORY_SEEN_REDIS_STOP_PERCENT` apply to that Redis; the dedup gate key, metering, the usage stream and billed claims stay on `FI_AUTH_REDIS_ADDR`. Unset, the store shares `FI_AUTH_REDIS_ADDR`. Read only while dedup is on, which this release refuses. With dedup on and `FI_TRAJECTORY_SEEN_REDIS=off`, a set address stops the collector at startup. Point the backend's `FI_TRAJECTORY_SEEN_REDIS_URL` at the same Redis. Its configuration errors never show the address. Helm: `fiCollector.trajectory.seenRedis.address`, which may not carry a user or password."
-
-    [[part.section.row]]
-    keys = ["FI_TRAJECTORY_SEEN_REDIS_PASSWORD"]
-    default = "unset"
-    setups = ["D", "H"]
-    text = "Password of `FI_TRAJECTORY_SEEN_REDIS_ADDR`; a password in its URL wins. The seen store's Redis never uses `FI_AUTH_REDIS_PASSWORD`. Helm: only from a Secret, `fiCollector.trajectory.seenRedis.existingSecret` and `passwordKey`; the chart refuses it in `fiCollector.extraEnv`."
-
-    [[part.section.row]]
-    keys = ["FI_TRAJECTORY_SEEN_REDIS_TLS"]
-    default = "`false`"
-    setups = ["D", "H"]
-    text = "`true` connects to `FI_TRAJECTORY_SEEN_REDIS_ADDR` over TLS 1.2 or later (a `rediss://` address always does); `FI_REDIS_TLS` does not apply to it. With an address set and dedup on, a value other than `true`, `1`, `yes`, `on`, `false`, `0`, `no`, `off` or empty stops the collector at startup. Helm: `fiCollector.trajectory.seenRedis.tls`."
-
-    [[part.section.row]]
-    keys = ["FI_TRAJECTORY_SEEN_REDIS_URL"]
-    default = "unset"
-    setups = ["D", "H"]
-    text = "The backend's view of the seen store's own Redis: a `redis://` or `rediss://` URL with its database, naming the Redis of the collectors' `FI_TRAJECTORY_SEEN_REDIS_ADDR`; leave it unset while that is unset. `trajectory_seen_reset`, `trajectory_store_gate --open` and `--status`, and the canary report's memory section read the store there; the dedup gate key stays on `REDIS_URL`, and `trajectory_store_gate --close` never opens this Redis. Unlike the collector's address it is read with dedup off too: set while no collector has ever named a store, it makes `trajectory_seen_reset` refuse as unverified. Helm: `config.extraEnvFrom`, from a Secret, as the URL can carry a password."
+    text = "How long the trace collector waits from the start of shutdown for TrajectDB to store pending spans before it sends the remainder to its dead-letter file. Requests in progress get the first half of the timeout. Use a positive Go duration such as `5s`; the collector logs and ignores invalid nonempty values. After any preStop sleep, leave at least 5 seconds of stop grace beyond the timeout for dead-letter writes, or 15 seconds with Error Feed on. Distributed enables Error Feed: set `fi-collector`'s `stop_grace_period` to at least `20s` for the default `5s` timeout. Standalone's supervisor gives the collector 10 seconds to stop; to raise the timeout, also raise the collector's `stopwaitsecs` and make sure the container grace period covers shutdown. In Helm, omit the key to keep the derived timeout; an empty override uses the collector's own timeout (`5s` by default)."
 
     [[part.section.row]]
     keys = ["FI_REDIS_TLS"]
     default = "`false`"
     setups = ["H"]
-    text = "Connect the trace collector to Redis over TLS (also implied by a `rediss://` address). Helm sets it, with the Redis address, when dedup is on and `redis.external.tls` is true; with dedup off a TLS Redis stays unconfigured for the collector, as before."
+    text = "Connect the trace collector to Redis over TLS (also implied by a `rediss://` address)."
+
+  [[part.section]]
+  heading = "TrajectDB"
+  body = '''
+TrajectDB stores traces, spans, scores, metrics and vectors. The compose files
+run one server and `trajectdb-pg-mirror`, which copies the relational tables the
+analytics read (datasets, evals, scores, simulations, prompts) from Postgres into
+it over logical replication, so Postgres needs `wal_level=logical`. A key given
+as a file is read again on every request, so a mounted secret can rotate, and
+wins over the plain variable.
+'''
 
     [[part.section.row]]
-    keys = ["FI_TRAJECTORY_STORE_READ_ENABLED"]
-    default = "unset (readers off)"
-    setups = ["H"]
-    text = "Unset (the default) or any unrecognised value keeps readers off, as before the store existed. `auto` hydrates deduplicated spans once the 040 schema is on every probed replica; `true` probes the same way and logs when it refuses; `false` is honoured only while trajectory_items is empty. Helm: `backend.trajectoryStore.readMode` (empty by default, so not rendered), rendered on the API, the workers and the bootstrap job when set."
+    keys = ["TRAJECTDB_DATABASE"]
+    default = "`default`"
+    setups = ["S", "D", "H"]
+    text = "Database of the custom tables. Spans, traces and scores exist only in `default`; leave it unless you know why. The collector and the mirror follow it. Helm: `trajectdb.database`."
 
     [[part.section.row]]
-    keys = ["FI_TRAJECTORY_READ_PROBE_CLUSTER"]
+    keys = ["TRAJECTDB_ADMIN_API_KEY"]
+    default = "empty: `TRAJECTDB_API_KEY` has the admin role"
+    setups = ["S", "D", "H"]
+    text = "A second key, for schema changes, maintenance and the Postgres mirror. With it set, `TRAJECTDB_API_KEY` gets the server's `app` role, which may not delete traces: deleting a trace in the app then fails, while `ch_trace_retention` still works. Leave it empty unless you accept that. Helm: `trajectdb.adminApiKey`."
+
+    [[part.section.row]]
+    keys = ["TRAJECTDB_READER_API_KEY"]
+    default = "empty: reads use `TRAJECTDB_API_KEY`"
+    setups = ["S", "D", "H"]
+    text = "A read-only key for the app's read paths. Compose hands it to the server too. Helm: `trajectdb.readerApiKey`."
+
+    [[part.section.row]]
+    keys = ["TRAJECTDB_API_KEY_FILE", "TRAJECTDB_ADMIN_API_KEY_FILE", "TRAJECTDB_READER_API_KEY_FILE"]
     default = "empty"
-    setups = ["H"]
-    text = "ClickHouse cluster whose every replica must have the 040 columns before readers turn on; the gate command and the canary report read the same replicas. Helm: `backend.trajectoryStore.probeCluster`."
+    setups = ["S", "D", "H"]
+    text = "Paths, inside the app's containers, of files that hold those keys. For your own TrajectDB; mount the files with an override."
 
     [[part.section.row]]
-    keys = ["FI_TRAJECTORY_CANARY_PROJECTS"]
-    default = "empty (report off)"
-    setups = ["H"]
-    text = "Projects of the hourly trajectory canary report. Empty turns the scheduled report off; it then makes no database, Redis or HTTP call. Helm: `backend.trajectoryStore.canaryReportProjects`, else `fiCollector.trajectory.canaryProjects` while dedup is `canary`."
+    keys = ["TRAJECTDB_CA_CERT"]
+    default = "empty: the system's CAs"
+    setups = ["S", "D", "H"]
+    text = "Path, inside the app's containers, of the CA bundle an `https://` TrajectDB is checked against. The production overlay sets it."
 
     [[part.section.row]]
-    keys = ["FI_TRAJECTORY_COLLECTOR_HEALTHZ"]
+    keys = ["TRAJECTDB_TLS_DIR"]
+    default = "none; the production overlay stops without it"
+    setups = ["D"]
+    text = "Production overlay only: absolute path of the directory on the host with `ca.crt`, `tls.crt` and `tls.key` of the bundled TrajectDB. `deploy/setup.sh` makes them for a new configuration. The certificate must name `trajectdb`, and the server (uid 10001) must be able to read `tls.key`."
+
+    [[part.section.row]]
+    keys = ["TRAJECTDB_TIMEOUT_SECONDS", "TRAJECTDB_CONNECT_TIMEOUT_SECONDS"]
+    default = "`30`, `5`"
+    setups = ["S", "D", "H"]
+    text = "How long the app waits for a statement whose caller names no limit (0.1 to 600), and for a connection (0.1 to 60). The server stops a query after 30 seconds of its own."
+
+    [[part.section.row]]
+    keys = ["TRAJECTDB_POOL_SIZE"]
+    default = "`16`"
+    setups = ["S", "D", "H"]
+    text = "Connections each app process keeps open to TrajectDB, 1 to 256."
+
+    [[part.section.row]]
+    keys = ["TRAJECTDB_MAX_BATCH_BYTES"]
+    default = "`3670016`"
+    setups = ["S", "D", "H"]
+    text = "Largest write request of the app, in bytes, 65536 to 6000000. A replicated TrajectDB refuses a write past 8 MiB after encoding."
+
+    [[part.section.row]]
+    keys = ["FI_TRAJECTDB_BATCH_MAX_BYTES"]
+    default = "`3670016`"
+    setups = ["S", "D", "H"]
+    text = "Largest insert of the trace collector, in bytes of JSON. A larger batch goes out as several inserts."
+
+    [[part.section.row]]
+    keys = ["FI_TRAJECTDB_API_KEY_FILE", "FI_TRAJECTDB_CA_CERT_FILE"]
     default = "empty"
-    setups = ["H"]
-    text = "Comma-separated `host:port` of the collectors' admin listener; each host resolves to every pod, ready or not, whose /healthz the canary report reads. Helm sets it to a headless Service while dedup is on."
+    setups = ["S", "D", "H"]
+    text = "The collector's own names for a key file and a CA bundle, as paths inside its container."
 
     [[part.section.row]]
-    keys = ["FI_TRAJECTORY_COLLECTOR_MIN_PODS"]
-    default = "empty"
-    setups = ["H"]
-    text = "Fewest collector pods `FI_TRAJECTORY_COLLECTOR_HEALTHZ` must resolve to; fewer raises a canary report alert. Empty or 0: not checked. Helm sets it while dedup is on, to `fiCollector.replicas` (or `fiCollector.autoscaling.minReplicas` with autoscaling)."
-
-    [[part.section.row]]
-    keys = ["FI_TRAJECTORY_CANARY_ALERT_WEBHOOK"]
-    default = "empty"
-    setups = ["H"]
-    text = "Slack webhook for the canary report's alerts. Empty posts them to the internal alerts channel (`ERROR_LOGS_WEBHOOK`) when that is set. It is a secret: in Helm put it in `secrets.extra.FI_TRAJECTORY_CANARY_ALERT_WEBHOOK`."
+    keys = ["AGENTCC_CACHE_SEMANTIC_TRAJECTDB_URL", "AGENTCC_CACHE_SEMANTIC_TRAJECTDB_API_KEY", "AGENTCC_CACHE_SEMANTIC_TRAJECTDB_DATABASE", "AGENTCC_CACHE_SEMANTIC_TRAJECTDB_TABLE", "AGENTCC_CACHE_SEMANTIC_TRAJECTDB_TIMEOUT"]
+    label = "`AGENTCC_CACHE_SEMANTIC_TRAJECTDB_URL`, `_API_KEY`, `_DATABASE`, `_TABLE`, `_TIMEOUT`"
+    default = "unset: the gateway's config file decides"
+    setups = ["S", "D", "H"]
+    text = "Where the LLM gateway keeps its semantic cache when `cache.semantic.backend` is `trajectdb`. Off by default."
 
   [[part.section]]
   heading = "Databases and storage"
   body = '''
-The Postgres and ClickHouse hosts are set by the compose files. To use a managed
-database, override `PG_HOST`, `PGBOUNCER_HOST` or `CH_HOST` in a
-`docker-compose.override.yml`: values in `.env` do not reach those keys.
+The Postgres and TrajectDB hosts are set by the compose files. To use your own,
+override `PG_HOST`, `PGBOUNCER_HOST`, or `TRAJECTDB_URL` and `FI_TRAJECTDB_URL`,
+in a `docker-compose.override.yml`: values in `.env` do not reach those keys. The
+mirror has its own names for both (`TRAJECTDB_PG_HOST`, `TRAJECTDB_PG_TARGET_URL`).
 '''
 
     [[part.section.row]]
@@ -2585,54 +2501,6 @@ database, override `PG_HOST`, `PGBOUNCER_HOST` or `CH_HOST` in a
     default = "`futureagi`, `futureagi`"
     setups = ["S", "D", "H"]
     text = "Postgres user and database. Set before the first start; changing them later points the app at a database that does not exist."
-
-    [[part.section.row]]
-    keys = ["CH_DATABASE"]
-    default = "`default`"
-    setups = ["S", "D", "H"]
-    text = "ClickHouse database. `CH25_DATABASE` and `FI_CH_DATABASE` follow it unless set."
-
-    [[part.section.row]]
-    keys = ["CH25_DATABASE"]
-    default = "`CH_DATABASE`"
-    setups = ["S", "D", "H"]
-    text = "Database of the v2 trace schema. Keep it equal to `FI_CH_DATABASE`."
-
-    [[part.section.row]]
-    keys = ["FI_CH_DATABASE"]
-    default = "`CH25_DATABASE`"
-    setups = ["S", "D", "H"]
-    text = "Database the trace collector writes. A different database from the app's means traces never show up."
-
-    [[part.section.row]]
-    keys = ["CH_USERNAME"]
-    default = "`default`"
-    setups = ["S", "D", "H"]
-    text = "ClickHouse user of the app. Helm: `clickhouse.user`, which must stay `default` with the bundled ClickHouse."
-
-    [[part.section.row]]
-    keys = ["CH_ENABLED"]
-    default = "`true`"
-    setups = ["D", "H"]
-    text = "Read analytics from ClickHouse. Do not turn off: trace views need it."
-
-    [[part.section.row]]
-    keys = ["CH_USE_REPLICATED_ENGINES"]
-    default = "`false`"
-    setups = ["D", "H"]
-    text = "Create Replicated table engines, for a ClickHouse cluster."
-
-    [[part.section.row]]
-    keys = ["CH25_EVAL_LOGGER_TABLE"]
-    default = "`tracer_eval_logger`"
-    setups = ["S", "D", "H"]
-    text = "Table of eval results in the v2 schema. Do not change."
-
-    [[part.section.row]]
-    keys = ["CH25_QUERY_TYPES_V2_ONLY"]
-    default = "every query type"
-    setups = ["S", "D", "H"]
-    text = "Query types served only from the v2 schema. Do not change."
 
     [[part.section.row]]
     keys = ["RETENTION_DELETES_DATA"]
@@ -2644,19 +2512,13 @@ database, override `PG_HOST`, `PGBOUNCER_HOST` or `CH_HOST` in a
     keys = ["TRACE_RETENTION_DAYS"]
     default = "`0`: keep every trace"
     setups = ["S", "D", "H"]
-    text = "Days of ClickHouse trace data to keep, 1 to 3650. Nothing is deleted automatically: `python manage.py ch_trace_retention` prints what would go, and only `--apply` drops whole partitions older than this window plus `TRACE_RETENTION_GRACE_DAYS`. Run `--apply` as a one-shot operator process: `SERVICE_TYPE=bootstrap STARTUP_DB_MUTATION_MODE=operator python manage.py ch_trace_retention --apply`. Deleted data cannot be recovered, so back ClickHouse up first. Helm: `config.extraEnv`."
+    text = "Days of trace data to keep in TrajectDB, 1 to 3650. Nothing is deleted automatically: `python manage.py ch_trace_retention` prints what would go, and only `--apply` deletes spans older than this window plus `TRACE_RETENTION_GRACE_DAYS`. Run `--apply` as a one-shot operator process: `SERVICE_TYPE=bootstrap STARTUP_DB_MUTATION_MODE=operator python manage.py ch_trace_retention --apply`. Deleted data cannot be recovered, so back TrajectDB up first. Helm: `config.extraEnv`."
 
     [[part.section.row]]
     keys = ["TRACE_RETENTION_GRACE_DAYS"]
     default = "`90`"
     setups = ["S", "D", "H"]
     text = "Days `ch_trace_retention` waits past the retention window before deleting, 0 to 365. The grace counts from the data's age, not from a plan change: after a downgrade (say 365 to 30 days), data older than the new window plus the grace goes on the next `--apply`, so check recent downgrades before running it. With the defaults, data with a 30-day window goes after 120 days."
-
-    [[part.section.row]]
-    keys = ["TRACE_RETENTION_CH_CLUSTER"]
-    default = "empty: single node"
-    setups = ["D", "H"]
-    text = "ClickHouse cluster whose replicas `ch_trace_retention` checks for pending mutations and free disk before each delete; the name `ch25_apply_schema --cluster` uses. Leave empty on a single node."
 
     [[part.section.row]]
     keys = ["MINIO_ROOT_USER"]
@@ -2918,7 +2780,7 @@ database, override `PG_HOST`, `PGBOUNCER_HOST` or `CH_HOST` in a
     keys = ["AGENTCC_ALLOW_PRIVATE_PROVIDER_URLS"]
     default = "`false`; Helm: `agentccGateway.allowPrivateProviderURLs`"
     setups = ["S", "D", "H"]
-    text = "`true` lets org providers use base URLs on private networks (RFC 1918 addresses, Docker service names): a local Ollama or vLLM, see [INSTALLATION.md](repo:INSTALLATION.md#local-models-ollama-vllm). Read by the gateway and the API; a gateway or API from before this setting ignores it and refuses every private address. Loopback, link-local and cloud metadata addresses stay refused. Anyone who can add a provider can then reach every service on that network, ClickHouse included (its `default` user has no password while `CH_PASSWORD` is empty, as on installs made before the installer generated one), so turn it on only when they are all trusted."
+    text = "`true` lets org providers use base URLs on private networks (RFC 1918 addresses, Docker service names): a local Ollama or vLLM, see [INSTALLATION.md](repo:INSTALLATION.md#local-models-ollama-vllm). Read by the gateway and the API; a gateway or API from before this setting ignores it and refuses every private address. Loopback, link-local and cloud metadata addresses stay refused. Anyone who can add a provider can then reach every service on that network, TrajectDB included (it asks for `TRAJECTDB_API_KEY`, whose default is published while the key is empty), so turn it on only when they are all trusted."
 
     [[part.section.row]]
     keys = ["AGENTCC_HOSTED_MCP_QUALIFICATION", "AGENTCC_HOSTED_TOOLS_QUALIFICATION", "AGENTCC_DEPLOYMENT_ENVIRONMENT"]
@@ -3092,7 +2954,7 @@ database, override `PG_HOST`, `PGBOUNCER_HOST` or `CH_HOST` in a
     keys = ["SIMULATOR_PHONE_NUMBERS"]
     default = "Future AGI's simulator caller numbers"
     setups = ["S", "D", "H"]
-    text = "List only dedicated voice simulator numbers, separated by commas. This list replaces the built-in list, and provider-call redaction keeps exact matches in phone fields. A voice call your observed agent's provider reports is recognised as simulated when one of its numbers is in this list, or is `PSTN_CALLER_NUMBER`, `PSTN_CALLER_NUMBER_TELNYX` or `SIP_OUTBOUND_FROM_NUMBER`: the customer number for Vapi, the from or to number for Retell, Bland and Twilio. That check ignores spaces, dashes, dots and parentheses on both sides. The simulated-call filters of the Voice list and chart select calls in ClickHouse by the number as the provider reports it: there a call with no simulation mark matches only when that number equals a list entry as written or with those characters removed. In Exclude mode the Voice list then checks each call it is about to return with both numbers normalized and drops those that match, so it can also leave out an unmarked call whose number differs from a list entry only in formatting."
+    text = "List only dedicated voice simulator numbers, separated by commas. This list replaces the built-in list, and provider-call redaction keeps exact matches in phone fields. A voice call your observed agent's provider reports is recognised as simulated when one of its numbers is in this list, or is `PSTN_CALLER_NUMBER`, `PSTN_CALLER_NUMBER_TELNYX` or `SIP_OUTBOUND_FROM_NUMBER`: the customer number for Vapi, the from or to number for Retell, Bland and Twilio. That check ignores spaces, dashes, dots and parentheses on both sides. The simulated-call filters of the Voice list and chart select calls in TrajectDB by the number as the provider reports it: there a call with no simulation mark matches only when that number equals a list entry as written or with those characters removed. In Exclude mode the Voice list then checks each call it is about to return with both numbers normalized and drops those that match, so it can also leave out an unmarked call whose number differs from a list entry only in formatting."
 
     [[part.section.row]]
     keys = ["SIM_COLLECTOR_OTLP_ENDPOINT"]
@@ -3202,12 +3064,6 @@ database, override `PG_HOST`, `PGBOUNCER_HOST` or `CH_HOST` in a
     default = "`default`"
     setups = ["D", "H"]
     text = "Temporal namespace."
-
-    [[part.section.row]]
-    keys = ["FI_CDC_MODE"]
-    default = "S: `outbox` (D always uses PeerDB)"
-    setups = ["S"]
-    text = "How Postgres changes reach ClickHouse. Standalone uses capture triggers drained by a Temporal schedule; do not change."
 
     [[part.section.row]]
     keys = ["CODE_EXECUTOR_URL"]
@@ -3514,7 +3370,7 @@ container start (or when its image is built).
     keys = ["INSIGHTS_EVIDENCE_STORE"]
     default = "`local`"
     setups = ["S", "D", "H"]
-    text = "Where the worker stores each Insights unit snapshot before the agent reads it, for the API to serve. `local` keeps them in `INSIGHTS_EVIDENCE_CACHE_DIR` on each host: fine for Standalone, where one container runs both, but with separate API and worker hosts every API pod reads ClickHouse again for what it serves. `object` keeps one copy per run in `INSIGHTS_EVIDENCE_BUCKET`, which every API pod reads. Any other value, `object` without its own bucket, or a bucket whose policy lets anyone in (asked when a report is started), keeps new reports on the agent's `insights-agent/v1` contract."
+    text = "Where the worker stores each Insights unit snapshot before the agent reads it, for the API to serve. `local` keeps them in `INSIGHTS_EVIDENCE_CACHE_DIR` on each host: fine for Standalone, where one container runs both, but with separate API and worker hosts every API pod reads TrajectDB again for what it serves. `object` keeps one copy per run in `INSIGHTS_EVIDENCE_BUCKET`, which every API pod reads. Any other value, `object` without its own bucket, or a bucket whose policy lets anyone in (asked when a report is started), keeps new reports on the agent's `insights-agent/v1` contract."
     audience = "internal"
 
     [[part.section.row]]
@@ -3543,31 +3399,13 @@ container start (or when its image is built).
   body = '''
 The span attributes and values that trace filters, dashboard widgets and task
 filters suggest (including values of built-in properties such as the model).
-The bootstrap creates the catalog database and its two users. Standalone and
-Helm collectors write it directly (`FI_OBSERVED_CATALOG_MODE=direct`, through
+It is two tables in TrajectDB, which the bootstrap creates. Standalone and
+Helm collectors write them directly (`FI_OBSERVED_CATALOG_MODE=direct`, through
 a local spool); Distributed's collector publishes to Kafka and
-`fi-property-catalog-consumer` writes it. Spans stored before an install
+`fi-property-catalog-consumer` writes them. Spans stored before an install
 collected them can be indexed later with `fi-observed-catalog-backfill`
 ([INSTALLATION.md](repo:INSTALLATION.md#filters-suggest-no-attributes-or-values-for-older-traces)).
 '''
-
-    [[part.section.row]]
-    keys = ["PROPERTY_CATALOG_DATABASE"]
-    default = "`property_catalog`"
-    setups = ["S", "D", "H"]
-    text = "ClickHouse database of the catalog."
-
-    [[part.section.row]]
-    keys = ["PROPERTY_CATALOG_API_PASSWORD"]
-    default = "`oss-observed-reader-local-only`"
-    setups = ["S", "D", "H"]
-    text = "Password of the catalog's read-only ClickHouse user. Required by the production overlay; reuse the provisioned value, never rotate it on retained data."
-
-    [[part.section.row]]
-    keys = ["PROPERTY_CATALOG_CONSUMER_PASSWORD"]
-    default = "`oss-observed-writer-local-only`"
-    setups = ["S", "D", "H"]
-    text = "Password of the catalog's writer user: the collector (S, H) or the Kafka consumer (D). Same rules."
 
     [[part.section.row]]
     keys = ["OBSERVED_CATALOG_KAFKA_TOPIC"]
@@ -3585,7 +3423,14 @@ collected them can be indexed later with `fi-observed-catalog-backfill`
     keys = ["OBSERVED_CATALOG_MAX_SPOOL_FILES", "OBSERVED_CATALOG_MAX_SPOOL_BYTES"]
     default = "`10000`, `536870912`"
     setups = ["D", "H"]
-    text = "Local spool limits of the collector while Kafka is unreachable. Standalone reads them as `FI_OBSERVED_CATALOG_MAX_SPOOL_FILES` and `FI_OBSERVED_CATALOG_MAX_SPOOL_BYTES` (while ClickHouse is unreachable)."
+    text = "Local spool limits of the collector while Kafka is unreachable. Standalone reads them as `FI_OBSERVED_CATALOG_MAX_SPOOL_FILES` and `FI_OBSERVED_CATALOG_MAX_SPOOL_BYTES` (while TrajectDB is unreachable)."
+
+    [[part.section.row]]
+    keys = ["FI_OBSERVED_CATALOG_TRAJECTDB_URL", "FI_OBSERVED_CATALOG_TRAJECTDB_API_KEY", "FI_OBSERVED_CATALOG_TRAJECTDB_API_KEY_FILE", "FI_OBSERVED_CATALOG_TRAJECTDB_CA_CERT_FILE", "FI_OBSERVED_CATALOG_TRAJECTDB_DATABASE", "FI_OBSERVED_CATALOG_TRAJECTDB_ALLOW_INSECURE_HTTP", "FI_OBSERVED_CATALOG_TRAJECTDB_TIMEOUT"]
+    label = "`FI_OBSERVED_CATALOG_TRAJECTDB_URL`, `_API_KEY`, `_API_KEY_FILE`, `_CA_CERT_FILE`, `_DATABASE`, `_ALLOW_INSECURE_HTTP`, `_TIMEOUT`"
+    default = "empty: the collector's `FI_TRAJECTDB_*` settings; timeout `10s`"
+    setups = ["S", "D", "H"]
+    text = "Another place for the catalog's tables. With a URL of its own nothing is taken from `FI_TRAJECTDB_*`, so the collector's key never goes to another server."
 
     [[part.section.row]]
     keys = ["FI_OBSERVED_CATALOG_MAX_KEYS_PER_SPAN", "FI_OBSERVED_CATALOG_MAX_ARRAY_MEMBERS_PER_SPAN"]
@@ -3819,10 +3664,22 @@ nothing. Change what they are derived from instead, or use a
     text = "The bundled Postgres."
 
     [[part.section.row]]
-    keys = ["CH_HOST", "CH_HTTP_PORT", "CH_USER"]
-    default = "`clickhouse`, `8123`, `default`"
+    keys = ["TRAJECTDB_URL", "TRAJECTDB_PG_MIRROR_STATUS_URL", "TRAJECTDB_PG_SLOT", "TRAJECTDB_PG_PUBLICATION"]
+    default = "`http://trajectdb:4318`, `http://trajectdb-pg-mirror:8082/status`, `futureagi_pg_mirror`, `futureagi_publication`"
     setups = ["S", "D"]
-    text = "The bundled ClickHouse. `CH_PORT` is `9000` inside the network (its host port in Distributed is the key of the same name)."
+    text = "The bundled TrajectDB and its Postgres mirror; `https://trajectdb:4318` in the production overlay. The mirror creates the replication slot and the publication under these names, and the bootstrap checks them."
+
+    [[part.section.row]]
+    keys = ["TRAJECTDB_API_KEYS", "TRAJECTDB_OIDC_ISSUER", "TRAJECTDB_OIDC_AUDIENCE", "TRAJECTDB_OIDC_TENANT_CLAIM", "TRAJECTDB_OIDC_TENANT_COLUMN"]
+    default = "role and key pairs; `futureagi`, `trajectdb-sqlbench`, `project_id`, `project_id`"
+    setups = ["S", "D"]
+    text = "What the server accepts: `TRAJECTDB_API_KEY`, `TRAJECTDB_ADMIN_API_KEY`, `TRAJECTDB_READER_API_KEY`, and tokens the app signs with `TRAJECTDB_OIDC_HS256_SECRET`. The names must match `futureagi/tfc/utils/trajectdb_auth.py`."
+
+    [[part.section.row]]
+    keys = ["TRAJECTDB_PG_HOST", "TRAJECTDB_PG_PORT", "TRAJECTDB_PG_DB", "TRAJECTDB_PG_USER", "TRAJECTDB_PG_PASSWORD", "TRAJECTDB_PG_TLS_MODE", "TRAJECTDB_PG_TARGET_URL", "TRAJECTDB_PG_TARGET_DB", "TRAJECTDB_PG_TARGET_CA_CERT"]
+    default = "the bundled Postgres and TrajectDB"
+    setups = ["S", "D"]
+    text = "The mirror's connections, from `PG_USER`, `PG_PASSWORD`, `PG_DB` and `TRAJECTDB_DATABASE`. Point `TRAJECTDB_PG_HOST` at Postgres itself, never at a pooler, and set `TRAJECTDB_PG_TLS_MODE=verify-full` for one on another network."
 
     [[part.section.row]]
     keys = ["REDIS_HOST", "REDIS_URL", "REDIS_CACHE_URL", "REDIS_LOCK_URL", "REDIS_STATE_URL", "CHANNEL_LAYER_BACKEND", "CHANNEL_REDIS_URL"]
@@ -3843,17 +3700,17 @@ nothing. Change what they are derived from instead, or use a
     text = "`MINIO_ROOT_USER`, `MINIO_ROOT_PASSWORD`."
 
     [[part.section.row]]
-    keys = ["FI_PG_WRITE", "FI_PG_READ", "FI_CH_URL", "FI_CH_USERNAME", "FI_CH_PASSWORD", "FI_AUTH_REDIS_ADDR", "FI_AUTH_REDIS_DB", "FI_AUTH_REDIS_PASSWORD", "FI_GRPC_ADDR", "FI_HTTP_ADDR", "FI_ADMIN_ADDR", "FI_DEAD_LETTER_FILE", "FI_ERROR_FEED_KAFKA_BROKERS"]
-    label = "`FI_PG_WRITE`, `FI_PG_READ`, `FI_CH_URL`, `FI_CH_USERNAME`, `FI_CH_PASSWORD`, `FI_AUTH_REDIS_ADDR`, `FI_AUTH_REDIS_DB`, `FI_AUTH_REDIS_PASSWORD`, `FI_GRPC_ADDR`, `FI_HTTP_ADDR`, `FI_ADMIN_ADDR`, `FI_DEAD_LETTER_FILE`, `FI_ERROR_FEED_KAFKA_BROKERS` and the other `FI_*` collector settings"
+    keys = ["FI_PG_WRITE", "FI_PG_READ", "FI_TRAJECTDB_URL", "FI_TRAJECTDB_DATABASE", "FI_TRAJECTDB_API_KEY", "FI_TRAJECTDB_ALLOW_INSECURE_HTTP", "FI_AUTH_REDIS_ADDR", "FI_AUTH_REDIS_DB", "FI_AUTH_REDIS_PASSWORD", "FI_GRPC_ADDR", "FI_HTTP_ADDR", "FI_ADMIN_ADDR", "FI_DEAD_LETTER_FILE", "FI_ERROR_FEED_KAFKA_BROKERS"]
+    label = "`FI_PG_WRITE`, `FI_PG_READ`, `FI_TRAJECTDB_URL`, `FI_TRAJECTDB_DATABASE`, `FI_TRAJECTDB_API_KEY`, `FI_TRAJECTDB_ALLOW_INSECURE_HTTP`, `FI_AUTH_REDIS_ADDR`, `FI_AUTH_REDIS_DB`, `FI_AUTH_REDIS_PASSWORD`, `FI_GRPC_ADDR`, `FI_HTTP_ADDR`, `FI_ADMIN_ADDR`, `FI_DEAD_LETTER_FILE`, `FI_ERROR_FEED_KAFKA_BROKERS` and the other `FI_*` collector settings"
     default = "the collector's addresses and credentials"
     setups = ["S", "D"]
-    text = "`PG_*`, `REDIS_PASSWORD`, `CH_DATABASE`, `CH_USERNAME`, `CH_PASSWORD`, the catalog keys above."
+    text = "`PG_*`, `REDIS_PASSWORD`, `TRAJECTDB_DATABASE`, `TRAJECTDB_API_KEY`. The collector accepts plain HTTP to TrajectDB only inside the Compose network."
 
     [[part.section.row]]
-    keys = ["FI_OBSERVED_CATALOG_MODE", "FI_OBSERVED_CATALOG_CH_URL", "FI_OBSERVED_CATALOG_CH_DATABASE", "FI_OBSERVED_CATALOG_CH_USERNAME", "FI_OBSERVED_CATALOG_CH_PASSWORD", "FI_OBSERVED_CATALOG_SPOOL_DIR"]
-    default = { S = "`direct`, the catalog's writer user, spool in `/data/collector/observed-catalog`", D = "`kafka` and the `FI_OBSERVED_CATALOG_KAFKA_*` broker and topic" }
+    keys = ["FI_OBSERVED_CATALOG_MODE", "FI_OBSERVED_CATALOG_SPOOL_DIR"]
+    default = { S = "`direct`, spool in `/data/collector/observed-catalog`", D = "`kafka` and the `FI_OBSERVED_CATALOG_KAFKA_*` broker and topic" }
     setups = ["S", "D"]
-    text = "How the collector hands on observed attributes. `PROPERTY_CATALOG_DATABASE`, `PROPERTY_CATALOG_CONSUMER_PASSWORD`, `OBSERVED_CATALOG_KAFKA_TOPIC`. `FI_PROPERTY_CATALOG_MODE` stays `disabled`: the collector refuses any other value of this retired key."
+    text = "How the collector hands on observed attributes: into the TrajectDB the spans go to, or to `OBSERVED_CATALOG_KAFKA_TOPIC`. `FI_PROPERTY_CATALOG_MODE` stays `disabled`: the collector refuses any other value of this retired key."
 
     [[part.section.row]]
     keys = ["FI_COLLECTOR_HOST"]
@@ -3862,13 +3719,7 @@ nothing. Change what they are derived from instead, or use a
     text = "The setup checks probe the collector there, on its container port 4317 whatever `FI_COLLECTOR_OTLP_PORT` publishes on the host."
 
     [[part.section.row]]
-    keys = ["PROPERTY_CATALOG_CH_HOST", "PROPERTY_CATALOG_CH_PORT", "PROPERTY_CATALOG_CH_USER", "PROPERTY_CATALOG_CH_PASSWORD"]
-    default = "the catalog's read-only ClickHouse user"
-    setups = ["S", "D"]
-    text = "`PROPERTY_CATALOG_API_PASSWORD`."
-
-    [[part.section.row]]
-    keys = ["DJANGO_SETTINGS_MODULE", "SERVICE_TYPE", "NO_STARTUP_DB_MUTATIONS", "FI_SKIP_CH25_MIGRATION"]
+    keys = ["DJANGO_SETTINGS_MODULE", "SERVICE_TYPE", "NO_STARTUP_DB_MUTATIONS", "FI_SKIP_TRAJECTDB_MIGRATION"]
     default = "fixed"
     setups = ["S", "D"]
     text = "Only the bootstrap jobs change the database schema."
@@ -3974,10 +3825,6 @@ except where a row says otherwise.
     [[part.section.row]]
     keys = ["HUGGINGFACE_API_TOKEN"]
     text = "Retired: setting it has no effect. Hugging Face dataset imports use the Hugging Face key each organization saves in the app, under AI Providers in Settings, and call the Hub without a token when there is none."
-
-    [[part.section.row]]
-    keys = ["CH25_DROP_LEGACY_CDC_CHAIN"]
-    text = "Legacy. Kept for explicit migration tooling; installs never read it at start."
 
     [[part.section.row]]
     keys = []

@@ -28,7 +28,7 @@ from model_hub.serializers.contracts import (
     ModelHubStatusResponseSerializer,
 )
 from model_hub.serializers.metric import MetricSerializer
-from model_hub.utils.utils import check_valid_metrics, get_evaluation_type
+from model_hub.utils.utils import get_evaluation_type
 from model_hub.utils.workspace_scope import scoped_ai_model_queryset
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.general_methods import GeneralMethods
@@ -202,9 +202,6 @@ class CreateMetricApiView(APIView):
             if not ai_model:
                 return GeneralMethods().not_found("AI model not found")
 
-            valid, msg = check_valid_metrics(data["evaluation_type"], ai_model.id)
-            if not valid:
-                return GeneralMethods().bad_request(msg)
             metric_type = _get_metric_type(data["metric_type"])
             if metric_type is None:
                 return GeneralMethods().bad_request("Invalid metric_type")

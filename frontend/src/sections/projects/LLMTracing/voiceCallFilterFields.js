@@ -1,5 +1,5 @@
 /**
- * Voice-call list rows expose friendly top-level keys, while ClickHouse
+ * Voice-call list rows expose friendly top-level keys, while TrajectDB
  * filters use canonical span/system metric ids. Keep that mapping in one
  * place so tracing and eval-task filters cannot silently diverge.
  */

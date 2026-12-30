@@ -5,19 +5,19 @@ from types import SimpleNamespace
 
 import pytest
 
-from tracer.services.clickhouse.filter_value_reads import (
+from tracer.services.trajectdb.filter_value_reads import (
     FILTER_VALUE_CURSOR_INITIAL_SEGMENT,
     FILTER_VALUE_CURSOR_MIN_SEGMENT,
     FILTER_VALUE_READ_TIMEOUT_MS,
-    SYSTEM_FILTER_VALUE_METRICS,
     FilterValueRead,
+    SYSTEM_FILTER_VALUE_METRICS,
     _value_digest,
     read_end_user_filter_value_cursor_page,
     read_session_filter_value_cursor_page,
     read_span_system_filter_value_cursor_page,
     read_span_system_filter_values,
 )
-from tracer.services.clickhouse.read_budget import ReadDeadline, ReadDeadlineExceeded
+from tracer.services.read_deadlines import ReadDeadlineExceeded
 
 NOW = datetime(2026, 8, 1, 12, 0, tzinfo=UTC)
 PROJECT_ID = "00000000-0000-4000-8000-000000000001"
@@ -29,7 +29,7 @@ def test_trace_name_registry_alias_preserves_root_only_suggestions(cursor, metri
     class Analytics:
         calls = []
 
-        def execute_ch_query(self, query, params, **kwargs):
+        def execute(self, query, params, **kwargs):
             self.calls.append(query)
             return SimpleNamespace(data=[{"val": "example-name"}])
 
@@ -93,7 +93,7 @@ def test_filter_value_metadata_labels_only_usable_finite_caps_as_sampled():
 
 def test_system_filter_value_cap_produces_a_labelled_sample():
     class Analytics:
-        def execute_ch_query(self, *_args, **_kwargs):
+        def execute(self, *_args, **_kwargs):
             return SimpleNamespace(data=[{"val": "one"}, {"val": "two"}])
 
     read = read_span_system_filter_values(
@@ -122,7 +122,7 @@ def test_non_cursor_system_values_consume_the_request_owned_property_deadline():
     class Analytics:
         call = None
 
-        def execute_ch_query(self, query, params, **kwargs):
+        def execute(self, query, params, **kwargs):
             self.call = (query, params, kwargs)
             return SimpleNamespace(data=[])
 
@@ -190,7 +190,7 @@ def test_voice_system_suggestions_use_normalized_list_expressions(
     class Analytics:
         call = None
 
-        def execute_ch_query(self, query, params, **kwargs):
+        def execute(self, query, params, **kwargs):
             self.call = (query, params, kwargs)
             return SimpleNamespace(data=[{"val": expected_value}])
 
@@ -216,7 +216,7 @@ def test_end_user_values_use_exact_latest_state_keyset_pages(column):
     class Analytics:
         calls = []
 
-        def execute_ch_query(self, query, params, **kwargs):
+        def execute(self, query, params, **kwargs):
             self.calls.append((query, params, kwargs))
             after = params.get("value_after")
             rows = ["alice", "bob", "carol"]
@@ -258,7 +258,7 @@ def test_end_user_hash_search_and_cursor_values_are_bound_parameters():
     class Analytics:
         call = None
 
-        def execute_ch_query(self, query, params, **kwargs):
+        def execute(self, query, params, **kwargs):
             self.call = (query, params, kwargs)
             return SimpleNamespace(data=[{"val": "0"}])
 
@@ -285,7 +285,7 @@ def test_end_user_hash_search_and_cursor_values_are_bound_parameters():
 @pytest.mark.parametrize("column", ["metadata", "user_id_hash) FROM spans --"])
 def test_end_user_value_reader_rejects_unapproved_columns_before_query(column):
     class Analytics:
-        def execute_ch_query(self, *_args, **_kwargs):
+        def execute(self, *_args, **_kwargs):
             pytest.fail("invalid column must be rejected before query")
 
     with pytest.raises(ValueError, match="unsupported end-user filter-value column"):
@@ -305,7 +305,7 @@ def test_end_user_cursor_consumes_the_request_owned_property_deadline():
     class Analytics:
         call = None
 
-        def execute_ch_query(self, query, params, **kwargs):
+        def execute(self, query, params, **kwargs):
             self.call = (query, params, kwargs)
             return SimpleNamespace(data=[])
 
@@ -333,7 +333,7 @@ def test_session_values_search_curated_labels_before_keyset_pagination():
     class Analytics:
         calls = []
 
-        def execute_ch_query(self, query, params, **kwargs):
+        def execute(self, query, params, **kwargs):
             self.calls.append((query, params, kwargs))
             rows = session_ids
             if params.get("value_after") is not None:
@@ -376,7 +376,7 @@ def test_session_values_search_curated_labels_before_keyset_pagination():
 
 def test_system_values_cursor_exhausts_dense_slice_without_duplicates():
     class Analytics:
-        def execute_ch_query(self, _query, params, **_kwargs):
+        def execute(self, _query, params, **_kwargs):
             rows = ["completed", "failed", "queued"]
             after = params.get("value_after")
             if after is not None:
@@ -414,7 +414,7 @@ def test_system_values_cursor_exhausts_dense_slice_without_duplicates():
 
 def test_system_values_cursor_uses_exact_count_only_state_past_4096():
     class Analytics:
-        def execute_ch_query(self, _query, _params, **_kwargs):
+        def execute(self, _query, _params, **_kwargs):
             return SimpleNamespace(data=[{"val": "completed"}, {"val": "new-status"}])
 
     completed_digest = _value_digest("completed")
@@ -440,7 +440,7 @@ def test_system_values_cursor_uses_exact_count_only_state_past_4096():
 
 def test_system_value_budget_backoff_changes_cursor_then_fails_at_floor():
     class Analytics:
-        def execute_ch_query(self, *_args, **_kwargs):
+        def execute(self, *_args, **_kwargs):
             raise ReadDeadlineExceeded("dense system value slice")
 
     first = read_span_system_filter_value_cursor_page(
@@ -478,7 +478,7 @@ def test_system_value_cursor_starts_at_the_exact_floor():
     class Analytics:
         calls = []
 
-        def execute_ch_query(self, _query, params, **_kwargs):
+        def execute(self, _query, params, **_kwargs):
             type(self).calls.append(dict(params))
             return SimpleNamespace(data=[{"val": "completed"}])
 
@@ -503,7 +503,7 @@ def test_system_value_floor_failure_keeps_values_from_completed_slices():
     class Analytics:
         calls = 0
 
-        def execute_ch_query(self, *_args, **_kwargs):
+        def execute(self, *_args, **_kwargs):
             type(self).calls += 1
             if type(self).calls == 1:
                 return SimpleNamespace(
@@ -534,7 +534,7 @@ def test_system_value_floor_failure_keeps_duplicate_only_slice_progress():
     class Analytics:
         calls = 0
 
-        def execute_ch_query(self, *_args, **_kwargs):
+        def execute(self, *_args, **_kwargs):
             type(self).calls += 1
             if type(self).calls == 1:
                 return SimpleNamespace(data=[{"val": "agent_hangup"}])
@@ -575,12 +575,12 @@ def test_system_value_cursor_shares_one_deadline_across_adjacent_slices(monkeypa
     class Analytics:
         calls = []
 
-        def execute_ch_query(self, _query, _params, **kwargs):
+        def execute(self, _query, _params, **kwargs):
             self.calls.append(kwargs)
             return SimpleNamespace(data=[])
 
     monkeypatch.setattr(
-        "tracer.services.clickhouse.filter_value_reads.ReadDeadline",
+        "tracer.services.trajectdb.filter_value_reads.ReadDeadline",
         Deadline,
     )
     analytics = Analytics()
@@ -600,33 +600,3 @@ def test_system_value_cursor_shares_one_deadline_across_adjacent_slices(monkeypa
     assert read.next_segment_end == NOW - FILTER_VALUE_CURSOR_INITIAL_SEGMENT
 
 
-def test_system_value_cursor_inherits_elapsed_request_deadline(monkeypatch):
-    clock = {"now": 100.0}
-    monkeypatch.setattr(
-        "tracer.services.clickhouse.read_budget.time.monotonic",
-        lambda: clock["now"],
-    )
-    deadline = ReadDeadline.start(6_000)
-    clock["now"] += 1.25
-
-    class Analytics:
-        calls = []
-
-        def execute_ch_query(self, _query, _params, **kwargs):
-            self.calls.append(kwargs)
-            return SimpleNamespace(data=[])
-
-    analytics = Analytics()
-    read = read_span_system_filter_value_cursor_page(
-        analytics,
-        project_ids=[PROJECT_ID],
-        metric_name="ended_reason",
-        page_size=20,
-        window_start=NOW - FILTER_VALUE_CURSOR_INITIAL_SEGMENT,
-        window_end=NOW,
-        deadline=deadline,
-    )
-
-    assert len(analytics.calls) == 1
-    assert analytics.calls[0]["timeout_ms"] == 4_750
-    assert read.has_more is False

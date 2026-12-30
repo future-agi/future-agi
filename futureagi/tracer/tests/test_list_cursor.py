@@ -1,5 +1,4 @@
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -13,7 +12,7 @@ from tracer.serializers.trace import (
     TraceObserveListQuerySerializer,
     TraceVoiceCallListQuerySerializer,
 )
-from tracer.services.clickhouse.list_cursor import (
+from tracer.services.read_deadlines.list_cursor import (
     CURSOR_SALT,
     ListCursorError,
     cursor_page_metadata,
@@ -748,21 +747,6 @@ def test_v2_snapshot_cursor_is_rejected_after_contract_bump():
     assert exc_info.value.code == "invalid_cursor"
 
 
-def test_cursor_datetime_precision_matches_canonical_ch25_schema():
-    schema = (
-        Path(__file__).parents[1]
-        / "services"
-        / "clickhouse"
-        / "v2"
-        / "schema"
-        / "002_spans_v2.sql"
-    ).read_text()
-
-    # Python datetime preserves six fractional digits, so the signed cursor's
-    # ordering timestamp is lossless for the canonical direct-write schema.
-    assert "start_time          DateTime64(6, 'UTC')" in schema
-
-
 def test_a_cursor_carries_the_witness_slack_its_pagination_started_with():
     """Candidacy must not move between two hops of one cursor.
 
@@ -880,7 +864,7 @@ def test_the_view_helpers_read_and_pin_the_witness_slack_they_are_given():
     a no-op rather than an error.
     """
 
-    from tracer.services.clickhouse.list_cursor import (
+    from tracer.services.read_deadlines.list_cursor import (
         pin_filter_seed_witness_slack,
         read_filter_seed_witness_slack,
     )
@@ -923,7 +907,7 @@ def _short_text_lane_builder(*, window_start, window_end):
     module keeps owning the codec's own contract.
     """
 
-    from tracer.services.clickhouse.v2.query_builders.trace_list import (
+    from tracer.services.trajectdb.query_builders.trace_list import (
         TraceListQueryBuilderV2,
     )
 
@@ -978,7 +962,7 @@ def test_a_minted_cursor_carries_its_slack_through_the_codec_into_the_next_hops_
     built on cannot move when an operator turns the runtime knob mid-chain.
     """
 
-    from tracer.services.clickhouse.list_cursor import (
+    from tracer.services.read_deadlines.list_cursor import (
         pin_filter_seed_witness_slack,
         read_filter_seed_witness_slack,
     )
@@ -1036,9 +1020,7 @@ def test_a_cursor_minted_before_the_field_existed_falls_back_to_the_setting():
     runtime setting, exactly as that token's own pagination did before.
     """
 
-    from tracer.services.clickhouse.list_cursor import (
-        pin_filter_seed_witness_slack,
-    )
+    from tracer.services.read_deadlines.list_cursor import pin_filter_seed_witness_slack
 
     window_start = datetime(2026, 1, 1, tzinfo=UTC)
     window_end = datetime(2026, 8, 1, tzinfo=UTC)

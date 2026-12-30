@@ -6,7 +6,7 @@ import { createFixtureHandler } from '../stack/skills-fakes/server.mjs';
 
 test('both test topologies freeze prices and production does not recognize the fixture switch', () => {
   for (const [file, fixtureProcesses, priceFrozenProcesses] of [
-    ['docker-compose.e2e.yml', 2, 6],
+    ['docker-compose.e2e.yml', 2, 7],
     ['docker-compose.standalone-e2e.yml', 1, 1],
   ]) {
     const text = readFileSync(new URL(`../stack/${file}`, import.meta.url), 'utf8');

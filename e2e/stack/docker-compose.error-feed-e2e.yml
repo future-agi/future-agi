@@ -44,23 +44,16 @@ services:
       PG_DB: futureagi
       PGBOUNCER_HOST: postgres
       PGBOUNCER_PORT: "5432"
-      CH_HOST: clickhouse
-      CH_PORT: "9000"
-      CH_USERNAME: default
-      CH_PASSWORD: ${CH_PASSWORD}
-      CH_DATABASE: default
-      CH25_HOST: clickhouse
-      CH25_HTTP_PORT: "8123"
-      CH25_USER: default
-      CH25_PASSWORD: ${CH_PASSWORD}
-      CH25_DATABASE: default
+      TRAJECTDB_URL: http://trajectdb:4318
+      TRAJECTDB_API_KEY: ${TRAJECTDB_API_KEY:?bin/e2e generates it}
+      TRAJECTDB_OIDC_HS256_SECRET: ${TRAJECTDB_OIDC_HS256_SECRET:?bin/e2e generates it}
       REDIS_HOST: redis
       REDIS_PORT: "6379"
       MODEL_SERVING_URL: http://mock-llm:8080
     depends_on:
       postgres-schema-bootstrap:
         condition: service_completed_successfully
-      clickhouse-native-bootstrap:
+      trajectdb-bootstrap:
         condition: service_completed_successfully
   postgres-schema-bootstrap:
     environment:
@@ -68,21 +61,9 @@ services:
     # Attachments are off in this profile (see FI_ATTACHMENTS_ENABLED above).
     depends_on:
       attachments-storage-bootstrap: !reset null
-  clickhouse-native-bootstrap:
+  trajectdb-bootstrap:
     environment:
       <<: *error-feed-env
-  clickhouse-cdc-bootstrap:
-    environment:
-      <<: *error-feed-env
-  # This one-shot's entrypoint expects the checkout fixture, not product code.
-  sql-workbench-bootstrap:
-    volumes:
-      - type: bind
-        source: ./e2e/stack/backend/bootstrap_sql.py
-        target: /app/backend/bootstrap_sql.py
-        read_only: true
-        bind:
-          create_host_path: false
   backend:
     env_file: !reset []
     environment:

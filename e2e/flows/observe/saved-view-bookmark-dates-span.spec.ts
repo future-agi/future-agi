@@ -15,7 +15,7 @@ test('OBS-E2E-044: a bookmarked span list link loads its preset date fresh, and 
     steps: ['send one trace now and one yesterday at noon so a project auto-creates',
             `for ${bookmarkedPresets(spot)}, open a span list link carrying that option with a range from ~400 days ago`,
             'open a stale Today link from another page, then go Back'],
-    backendChecks: ['both traces have all their spans in ClickHouse spans (FINAL)',
+    backendChecks: ['both traces have all their spans in TrajectDB spans',
                     'each preset link sends every span-list request with the preset window as of now, never the bookmarked one, from the first request of the page load, and the URL date param is rewritten to it',
                     'Today lists only the today span, and 30D exactly both',
                     'a Custom link keeps its range in the URL and sends it verbatim',

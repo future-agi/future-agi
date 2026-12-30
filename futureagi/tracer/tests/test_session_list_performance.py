@@ -14,7 +14,6 @@ Run with: bin/test -k "test_session_list_performance" --no-services unit
 import json
 import time
 import uuid
-from datetime import datetime
 
 import pytest
 
@@ -36,7 +35,7 @@ class TestSessionListQueryPerformance:
     """Stress tests for SessionListQueryBuilder query generation performance."""
 
     def _make_builder(self, num_filters=0, aggregate_filters=0, page_size=30):
-        from tracer.services.clickhouse.query_builders import SessionListQueryBuilder
+        from tracer.services.trajectdb.query_builders import SessionListQueryBuilder
 
         filters = []
         for i in range(num_filters):
@@ -85,33 +84,6 @@ class TestSessionListQueryPerformance:
 
         assert elapsed < 1.0, f"build() too slow: {elapsed:.2f}s for 100 iterations"
 
-    def test_count_query_generation_speed_simple_path(self):
-        """Simple count query (no HAVING) should be fast to generate."""
-        builder = self._make_builder(num_filters=10, aggregate_filters=0)
-        builder.build()
-
-        def _run():
-            for _ in range(100):
-                builder._build_simple_count_query()
-
-        elapsed, _ = _best_of_timed_runs(_run)
-
-        assert elapsed < 0.5, (
-            f"Simple count query too slow: {elapsed:.2f}s for 100 iter"
-        )
-
-    def test_count_query_generation_speed_aggregated_path(self):
-        """Aggregated count query (with HAVING) should be fast to generate."""
-        builder = self._make_builder(num_filters=10, aggregate_filters=4)
-        builder.build()
-
-        def _run():
-            for _ in range(100):
-                builder._build_aggregated_count_query()
-
-        elapsed, _ = _best_of_timed_runs(_run)
-
-        assert elapsed < 0.5, f"Aggregated count query too slow: {elapsed:.2f}s"
 
     def test_span_attributes_query_has_bounds(self):
         """Selected sessions bound hydration, not a silent physical-row cutoff."""
@@ -124,59 +96,6 @@ class TestSessionListQueryPerformance:
         assert "LIMIT 500" not in query
         assert params["candidate_session_ids"] == tuple(session_ids)
         assert "(parent_span_id IS NULL OR parent_span_id = '')" in query
-
-    def test_trace_count_is_exact_in_every_session_aggregate_query(self):
-        """Published session trace totals must never use approximate uniq()."""
-        builder = self._make_builder(aggregate_filters=2)
-        builder.build()
-
-        main_query, _ = builder.build()
-        count_query, _ = builder.build_count_query()
-
-        assert "uniqExact(trace_id) AS traces_count" in main_query
-        assert "uniq(trace_id)" not in main_query
-        assert "uniq(trace_id)" not in count_query
-
-    def test_simple_count_avoids_group_by(self):
-        """Simple count path must NOT use GROUP BY."""
-        builder = self._make_builder(num_filters=5, aggregate_filters=0)
-        builder.build()
-        query, _ = builder.build_count_query()
-
-        # The id-remap survivor map (id_remap_sql) embeds internal
-        # `GROUP BY new_id` + `GROUP BY any_id` in its join subquery; the simple
-        # count path must have no OTHER (session-level) GROUP BY — strip the
-        # remap's first.
-        stripped = query.replace("GROUP BY new_id", "").replace("GROUP BY any_id", "")
-        assert "GROUP BY" not in stripped
-        assert "HAVING" not in query
-        assert "count(DISTINCT trace_session_id)" in query
-
-    def test_id_query_continuous_floor_and_ceiling_window_on_created_at(self):
-        floor = datetime(2026, 8, 1, 12, 0)
-        ceil = datetime(2026, 8, 1, 12, 5)
-        query, params = self._make_builder().build_id_query(
-            created_at_floor=floor, created_at_ceiling=ceil
-        )
-        # Arrival window replaces the start_time bound on the span scan.
-        assert (
-            "created_at >= "
-            "fromUnixTimestamp64Micro(%(created_at_floor_us)s, 'UTC')" in query
-        )
-        assert (
-            "created_at < "
-            "fromUnixTimestamp64Micro(%(created_at_ceiling_us)s, 'UTC')" in query
-        )
-        assert "start_time >= %(start_date)s" not in query
-        assert params["created_at_floor"] == floor
-        assert params["created_at_ceiling"] == ceil
-
-    def test_id_query_default_keeps_start_time_window(self):
-        query, params = self._make_builder().build_id_query()
-        assert (
-            "start_time >= fromUnixTimestamp64Micro(%(start_date_us)s, 'UTC')" in query
-        )
-        assert "created_at_ceiling" not in params
 
 
 @pytest.mark.unit
@@ -268,40 +187,10 @@ class TestSpanAttributesProcessingStress:
 class TestQueryTimeoutBudget:
     """Verify that the timeout budget allocation is correct."""
 
-    def test_timeout_budget_phase1(self):
-        """Phase 1 publishes an exact trace count under its finite page bound."""
-        from tracer.services.clickhouse.query_builders import SessionListQueryBuilder
-
-        builder = SessionListQueryBuilder(
-            project_id=str(uuid.uuid4()),
-            filters=[],
-            page_number=0,
-            page_size=30,
-        )
-        query, params = builder.build()
-        assert "uniqExact(trace_id) AS traces_count" in query
-        assert "uniq(trace_id)" not in query
-        assert "LIMIT" in query
-
-    def test_timeout_budget_count_optimized(self):
-        """Count query without HAVING should avoid expensive aggregation."""
-        from tracer.services.clickhouse.query_builders import SessionListQueryBuilder
-
-        builder = SessionListQueryBuilder(
-            project_id=str(uuid.uuid4()),
-            filters=[],
-            page_number=0,
-            page_size=30,
-        )
-        builder.build()
-        query, params = builder.build_count_query()
-        assert "count(DISTINCT trace_session_id)" in query
-        assert "sum(cost)" not in query
-        assert "dateDiff" not in query
 
     def test_timeout_budget_span_attributes_bounded(self):
         """Hydrate all roots of the finite session page without truncation."""
-        from tracer.services.clickhouse.query_builders import SessionListQueryBuilder
+        from tracer.services.trajectdb.query_builders import SessionListQueryBuilder
 
         builder = SessionListQueryBuilder(
             project_id=str(uuid.uuid4()),

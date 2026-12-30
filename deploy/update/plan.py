@@ -29,6 +29,8 @@ from typing import (
     Tuple,
 )
 
+from .contracts import STANDALONE_SERVICES
+from .crossing import CROSSING, crossing_refusal
 from .envfile import _VALUE_RE as TAG_VALUE_RE
 from .envfile import example_keys
 from .gateway_order import check_gateway_version_order
@@ -1027,8 +1029,14 @@ def build_plan(
     config = installation.config()
     services = installation.futureagi_services(config)
     containers = installation.containers()
-    stack_reasons = installation.check_stack(containers)
-    reasons.extend(stack_reasons)
+    # An install whose data is still in ClickHouse gets that reason first and no advice about its stack:
+    # check_stack would tell a stopped one to start this release, which has an empty TrajectDB.
+    crossing = crossing_refusal(installation, containers)
+    stack_reasons = [crossing] if crossing else installation.check_stack(containers)
+    if crossing:
+        reasons.insert(0, crossing)
+    else:
+        reasons.extend(stack_reasons)
     if journal_reason:
         reasons.append(journal_reason)
     # One-off containers (`docker compose run`) are not part of the running stack.
@@ -1782,7 +1790,7 @@ def build_plan(
             compose_kept
             or (
                 "docker-compose.yml" in drift
-                and {"app", "postgres", "clickhouse"} <= set(active_services)
+                and set(STANDALONE_SERVICES) <= set(active_services)
             )
         ):
             reasons.append(_missing_default_services_reason(missing_default, target))
@@ -1977,6 +1985,8 @@ def build_plan(
         "deployment_drift": drift,
         "missing_env_keys": missing,
         "reasons": reasons,
+        # The named change this release leaves to the operator on purpose (its reason is the first one), or None.
+        "manual_by_design": CROSSING if crossing else None,
         "notes": notes,
         # The notes (each also in `notes`) that name the commands to run next: the staged or stopped update's
         # finishing command, its initialization jobs, production's two steps. plan_text(applying=True) leaves

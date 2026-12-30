@@ -1,9 +1,10 @@
 """Recording-visibility gate for Error Feed text surfaces.
 
 Error Feed text surfaces (root-cause, deep-analysis, sidebar eval ``output_str``,
-and Linear issue write paths) are backed by traces stored in ClickHouse and
+and Linear issue write paths) are backed by traces stored in TrajectDB and
 Postgres. Each surface applies the same recording rules as the trace detail
-across every stored version of each backing trace:
+to every live span of each backing trace and to what its spans named before
+they were replaced:
 
 - Where any backing trace has its recording links withheld, is missing from the
   trace store, or ``organization`` is ``None`` (or no backing trace can be
@@ -19,13 +20,13 @@ from collections.abc import Iterable
 from typing import Any
 
 from tracer.services import simulation_recordings
-from tracer.services.clickhouse.read_budget import ReadDeadline
-from tracer.services.clickhouse.v2.trace_detail_reads import TRACE_DETAIL_DEADLINE_MS
+from tracer.services.read_deadlines import ReadDeadline
 from tracer.services.simulation_recordings import (
     RecordingLookupUnavailable,
     TraceEvidenceUnavailable,
     TraceKey,
 )
+from tracer.services.trajectdb.trace_detail_reads import TRACE_DETAIL_DEADLINE_MS
 
 __all__ = [
     "RecordingLookupUnavailable",

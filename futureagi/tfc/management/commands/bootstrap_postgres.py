@@ -189,7 +189,7 @@ class Command(BaseCommand):
 
     def handle(self, *args, **options):
         started = time.monotonic()
-        os.environ.setdefault("FI_SKIP_CH25_MIGRATION", "1")
+        os.environ.setdefault("FI_SKIP_TRAJECTDB_MIGRATION", "1")
         if not mutations_authorized("bootstrap_postgres"):
             raise BootstrapError(
                 f"database changes are not authorized in this process. {authorization_hint()}"

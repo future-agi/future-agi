@@ -393,7 +393,7 @@ func notMeasured(r Result) []string {
 		out = append(out, "The TH-8687 acceptance profiles (15,000 spans/s for 24 h; 60,000 spans/s for 60 s) unless this run is one of them.")
 	}
 	return append(out,
-		"Commit latency: created_at is taken before the part is committed, so durable lag is a lower bound on it.",
+		"Commit latency: ingested_at_ns is stamped when the collector sends the row, before TrajectDB commits it, so durable lag is a lower bound on it.",
 		"Duplicates removed by MergeTree merges before verification (only visible duplicates are counted).",
 		"A real OpenTelemetry SDK or Collector exporter's retry behaviour: the generator never retries.",
 		"Replica consistency, failover and multi-shard scaling: one verification connection reads one view.",

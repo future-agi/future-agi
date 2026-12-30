@@ -1,30 +1,61 @@
 """Unified, parameterized Observe filter compiler for TrajectDB.
 
-Filter values are never interpolated into SQL.  Map and JSON reads are wrapped
-with ``ifNull`` because a missing key is NULL in TrajectDB.  Array tag checks
-use ``arrayExists`` so matching remains case-sensitive on v1.14.2.
+No value and no attribute name is ever written into a statement: both are
+bound. Quoting a name by doubling its quotes is not enough here, because the
+server also reads ``\\'`` as a quote (see ``params.text_literal``).
+
+A missing value is NULL and never matches a positive filter. A negative one
+(``not_equals``, ``not_in``, ``not_contains``) matches a span without the
+column's value, but needs a custom attribute to be there. Text attributes and
+the columns in ``_FOLDED`` compare without case.
+
+Filters compare the bare expression with ``=``, ``IN``, ``ILIKE`` or ``NOT
+ILIKE``: ``ifNull``, ``lower`` or ``NOT (...)`` around it takes the read off the
+columnar path (see ``base``), 0.9 s instead of 0.025 s. Array tag checks use
+``arrayExists`` so matching remains case-sensitive on v1.14.2.
 """
 
 from __future__ import annotations
 
-import json
 import re
 from collections.abc import Iterable, Mapping
 from typing import Any
 
-from .base import _column_id, _filter_config, _operator
-from .env_release_sql import ENVIRONMENT_READ_SQL, RELEASE_READ_SQL
+from .base import _column_id, _filter_config, _operator, datetime_to_ns, read_column
+from .env_release_sql import environment_read_sql, release_read_sql
+from .merged_ids import ids_of_users_sql, is_no_id_sql
+from .why_events import EVAL_LIVE_PREDICATE, EVAL_TABLE
 
 _OPERATOR_SQL = {
-    "equals": "=", "not_equals": "!=", "greater_than": ">",
-    "greater_than_or_equal": ">=", "less_than": "<",
-    "less_than_or_equal": "<=", "gt": ">", "gte": ">=", "lt": "<", "lte": "<=",
+    "equals": "=", "greater_than": ">", "greater_than_or_equal": ">=",
+    "less_than": "<", "less_than_or_equal": "<=",
+    "gt": ">", "gte": ">=", "lt": "<", "lte": "<=",
 }
 _SAFE_NAME = re.compile(r"[^a-zA-Z0-9_]+")
+_NUMBER_TYPES = frozenset({"number", "numeric", "float", "integer"})
+_BOOLEAN_TYPES = frozenset({"boolean", "bool"})
+_TIME_COLUMNS = frozenset({"created_at", "start_time"})
+_ATTRIBUTE_COLUMNS = frozenset({"span_attribute", "span_attributes", "attribute", "attributes"})
+_NESTED_TYPES = frozenset({"array", "map", "object", "json"})
+# Columns whose text compares without case.
+_FOLDED = frozenset({"status", "observation_type", "name", "span_name", "trace_name", "model", "provider"})
+_TEXT_OPS = {
+    "equals": "equals", "in": "equals", "contains": "contains", "like": "contains",
+    "starts_with": "starts_with", "ends_with": "ends_with",
+}
+_NEGATED_OPS = {
+    "not_equals": "equals", "not_in": "in", "not_contains": "contains", "not_like": "like",
+}
+# Filter times are whole microseconds; ``start_ns`` can be finer.
+_MICROSECOND_NS = 1_000
 
 
 class FilterTranslationError(ValueError):
     """Raised when a frontend filter cannot be represented safely."""
+
+
+class UnknownFilterColumnError(FilterTranslationError):
+    """The filter names a column this compiler does not know."""
 
 
 def normalize_filter_op(op: str | None) -> str | None:
@@ -34,92 +65,165 @@ def normalize_filter_op(op: str | None) -> str | None:
 
 
 def _safe_name(value: str, fallback: str = "filter") -> str:
-    name = _SAFE_NAME.sub("_", value).strip("_") or fallback
-    return name.lower()
+    """A parameter name made from ``value``; never empty, never led by a digit."""
+    name = _SAFE_NAME.sub("_", value).strip("_").lower()[:40] or fallback
+    return f"_{name}" if name[0].isdigit() else name
 
 
 def _value(config: Mapping[str, Any]) -> Any:
     return config.get("filter_value", config.get("filterValue"))
 
 
-def _placeholder(name: str, value: Any) -> tuple[str, str]:
+def _scalar_type(value: Any) -> str:
     if isinstance(value, bool):
-        return f"{{{name}:UInt8}}", "UInt8"
+        return "Bool"
     if isinstance(value, int):
-        return f"{{{name}:Int64}}", "Int64"
+        return "Int64"
     if isinstance(value, float):
-        return f"{{{name}:Float64}}", "Float64"
-    return f"{{{name}:String}}", "String"
+        return "Float64"
+    return "String"
 
 
-def _array_placeholder(name: str, values: Any) -> tuple[str, str]:
-    if all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in values):
-        return f"{{{name}:Array(Float64)}}", "Array(Float64)"
-    return f"{{{name}:Array(String)}}", "Array(String)"
+def _array_type(values: Iterable[Any]) -> str:
+    numeric = all(
+        isinstance(v, (int, float)) and not isinstance(v, bool) for v in values
+    )
+    return "Array(Float64)" if numeric else "Array(String)"
 
 
-def _literal_json(value: Any) -> str:
-    return json.dumps(value, separators=(",", ":"), ensure_ascii=False)
+def _like_pattern(op: str, value: Any) -> str:
+    """The pattern of a literal text: its own ``%`` and ``_`` stay plain."""
+    text = str(value)
+    for special in ("\\", "%", "_"):
+        text = text.replace(special, "\\" + special)
+    before = "%" if op in {"contains", "ends_with"} else ""
+    return f"{before}{text}{'%' if op in {'contains', 'starts_with'} else ''}"
 
 
-def _attr_expr(key: str, attr_type: str | None = None, alias: str = "s") -> str:
-    # Attributes is the native Map. attributes_extra is the optional JSON
-    # overflow String used by the FutureAGI extension pack.
-    map_expr = f"ifNull({alias}.attributes['{key.replace(chr(39), chr(39)*2)}'], '')"
-    if attr_type in {"number", "numeric", "float", "integer"}:
-        return f"ifNull(toFloat64OrNull({map_expr}), 0)"
-    if attr_type in {"boolean", "bool"}:
-        return f"ifNull(toUInt8OrNull({map_expr}), 0)"
-    return map_expr
+def _joined(conditions: list[str], word: str) -> str:
+    """A balanced tree: the server refuses a chain of some hundred as nested
+    too deeply."""
+    if len(conditions) <= 16:
+        return f" {word} ".join(conditions)
+    half = len(conditions) // 2
+    return f"({_joined(conditions[:half], word)}) {word} ({_joined(conditions[half:], word)})"
 
 
-def _native_column(column: str) -> str | None:
-    return {
-        "id": "s.span_id", "span_id": "s.span_id", "trace_id": "s.trace_id",
-        "parent_span_id": "s.parent_span_id", "session_id": "s.session_id",
-        "trace_session_id": "s.trace_session_id", "user_id": "s.user_id",
-        "end_user_id": "s.user_id", "name": "s.name", "span_name": "s.name",
-        "trace_name": "s.trace_name", "status": "s.status", "model": "s.model",
-        "provider": "s.provider", "kind": "s.kind", "span_kind": "s.kind",
-        "observation_type": "ifNull(s.observation_type, s.kind)", "service_name": "s.service_name",
-        "project_version_id": "s.project_version_id", "release": "s.release",
-        "environment": "s.environment", "cost": "s.cost_usd", "cost_usd": "s.cost_usd",
-        "cost_unknown": "s.cost_unknown", "duration_ms": "s.duration_ms",
-        "latency_ms": "s.duration_ms", "ttft_ms": "s.ttft_ms",
-        "total_tokens": "s.total_tokens", "input_tokens": "s.input_tokens",
-        "prompt_tokens": "s.input_tokens", "output_tokens": "s.output_tokens",
-        "completion_tokens": "s.output_tokens", "start_ns": "s.start_ns",
-        "created_at": "s.start_ns", "start_time": "s.start_ns", "eval_status": "s.eval_status",
-        "input_length": "s.input_length", "output_length": "s.output_length",
-        "topic_units": "ifNull(JSONExtractFloat(s.attributes_extra, 'topic_units'), 0)",
-        "capture_coverage": "ifNull(JSONExtractFloat(s.attributes_extra, 'capture_coverage'), 0)",
-    }.get(column)
+def _attribute_key(item: Mapping[str, Any], column: str, config: Mapping[str, Any]) -> str | None:
+    """The attribute a filter names, ``None`` when it is on a column. The UI
+    sends the name as ``column_id``, some callers as ``attribute_key``."""
+    source = str(config.get("col_type") or config.get("colType") or "").upper()
+    known_as = str(item.get("property_id") or item.get("propertyId") or "")
+    if column not in _ATTRIBUTE_COLUMNS and source != "SPAN_ATTRIBUTE" and not known_as.startswith("custom_attribute:"):
+        return None
+    key = config.get("attribute_key") or config.get("attributeKey") or config.get("key")
+    if not key and column not in _ATTRIBUTE_COLUMNS:
+        key = column
+    if not key:
+        raise UnknownFilterColumnError("an attribute filter needs the attribute's name")
+    return str(key)
+
+
+def _typed(value: Any, kind: str) -> Any:
+    """``value`` as the attribute type the filter names; lists by their items."""
+    if isinstance(value, (list, tuple, set, frozenset)):
+        return [_typed(item, kind) for item in value]
+    if value is None or kind not in _NUMBER_TYPES | _BOOLEAN_TYPES:
+        return value
+    if kind in _NUMBER_TYPES:
+        return float(value)
+    if isinstance(value, str):
+        text = value.strip().lower()
+        if text not in {"true", "false", "1", "0"}:
+            raise ValueError("a boolean filter needs true or false")
+        return text in {"true", "1"}
+    return bool(value)
+
+
+# Filter column -> column of ``spans``.
+_COLUMNS = {
+    "id": "span_id", "span_id": "span_id", "trace_id": "trace_id",
+    "parent_span_id": "parent_span_id", "session_id": "session_id",
+    "trace_session_id": "trace_session_id", "user_id": "user_id",
+    "end_user_id": "user_id", "name": "name", "span_name": "name",
+    "trace_name": "trace_name", "status": "status", "model": "model",
+    "provider": "provider", "kind": "kind", "span_kind": "kind",
+    "observation_type": "observation_type",
+    "service_name": "service_name", "project_version_id": "project_version_id",
+    "cost": "cost_usd", "cost_usd": "cost_usd", "cost_unknown": "cost_unknown",
+    "duration_ms": "duration_ms", "latency_ms": "duration_ms",
+    "ttft_ms": "ttft_ms", "total_tokens": "total_tokens",
+    "input_tokens": "input_tokens", "prompt_tokens": "input_tokens",
+    "output_tokens": "output_tokens", "completion_tokens": "output_tokens",
+    "start_ns": "start_ns", "created_at": "start_ns", "start_time": "start_ns",
+    "input_length": "input_length", "output_length": "output_length",
+}
+_OVERFLOW_NUMBERS = frozenset({"topic_units", "capture_coverage"})
+_SORT_COLUMNS = {
+    "created_at": "start_ns", "start_time": "start_ns",
+    "latency": "duration_ms", "latency_ms": "duration_ms",
+    "duration_ms": "duration_ms", "cost": "cost_usd", "name": "name",
+    "status": "status", "total_tokens": "total_tokens",
+}
+
+
+def native_column(column: str, prefix: str = "") -> str | None:
+    """The expression over ``spans`` of a filter column, ``None`` if unknown."""
+    if column in _OVERFLOW_NUMBERS:
+        return f"JSONExtractFloat({read_column('attributes_extra', prefix)}, '{column}')"
+    name = _COLUMNS.get(column)
+    return read_column(name, prefix) if name else None
+
+
+class _Phones:
+    """What ``simulator_call_sql`` binds its texts with."""
+
+    def __init__(self, compiler: TrajectDbFilterCompiler) -> None:
+        self._compiler = compiler
+
+    def __call__(self, value: Any) -> str:
+        return self._compiler._param(value, "simulator")
+
+    def many(self, values: Iterable[Any]) -> str:
+        return self._compiler._param(list(values), "simulators", array=True)
 
 
 class TrajectDbFilterCompiler:
-    """Compile an Observe conjunction and sort specification."""
+    """Compile an Observe conjunction and sort specification.
 
-    def __init__(self, *, alias: str = "s", table_alias: str | None = None, project_id: str | None = None, project_ids: Iterable[str] | None = None, query_mode: str | None = None, **_: Any) -> None:
-        self.alias = table_alias or alias
+    ``alias`` is the name the statement gives ``spans``. The builders use none:
+    an alias alone takes the read off the columnar path.
+    """
+
+    def __init__(self, *, alias: str = "s", table_alias: str | None = None, project_id: str | None = None, project_ids: Iterable[str] | None = None, query_mode: str | None = None, project: str | None = None, eval_config_ids: Iterable[Any] | None = None, **_: Any) -> None:
+        """``project`` is the predicate of the caller's projects over ``spans``,
+        and ``eval_config_ids`` are all eval configs of theirs. A filter that
+        reads another table needs them, and is refused without."""
+        self.alias = alias if table_alias is None else table_alias
+        self.prefix = f"{self.alias}." if self.alias else ""
         self.params: dict[str, Any] = {}
         self._counter = 0
         self.project_id = project_id
         self.project_ids = tuple(project_ids or ())
         self.query_mode = query_mode
+        self.project = project
+        self.eval_config_ids = None if eval_config_ids is None else [str(value) for value in eval_config_ids]
 
     def _param(self, value: Any, hint: str, *, array: bool = False) -> str:
         self._counter += 1
         name = f"{_safe_name(hint)}_{self._counter}"
         if array:
-            values = tuple(value or ())
-            placeholder, _ = _array_placeholder(name, values)
-            self.params[name] = values
-            return placeholder
-        placeholder, _ = _placeholder(name, value)
+            value = tuple(value or ())
         self.params[name] = value
-        return placeholder
+        kind = _array_type(value) if array else _scalar_type(value)
+        return f"{{{name}:{kind}}}"
 
     def compile(self, filters: Iterable[dict[str, Any]] | None, *, strict: bool = False) -> tuple[str, dict[str, Any]]:
+        """``(predicate, params)`` of the conjunction.
+
+        A filter on an unknown column raises ``UnknownFilterColumnError``. A
+        malformed value raises ``FilterTranslationError`` when ``strict``, and
+        otherwise matches nothing."""
         parts: list[str] = []
         for item in filters or ():
             if not isinstance(item, dict):
@@ -128,6 +232,8 @@ class TrajectDbFilterCompiler:
                 continue
             try:
                 predicate = self._compile_item(item)
+            except UnknownFilterColumnError:
+                raise
             except (TypeError, ValueError, KeyError) as exc:
                 if strict:
                     raise FilterTranslationError(str(exc)) from exc
@@ -141,52 +247,136 @@ class TrajectDbFilterCompiler:
         config = _filter_config(item)
         op = normalize_filter_op(_operator(item)) or "equals"
         value = _value(config)
+        if (key := _attribute_key(item, column, config)) is not None:
+            return self._compile_attribute(key, config, op, value)
         if column in {"saved_tags", "tags", "trace_tags"}:
             return self._compile_tags(op, value)
         if column in {"environment", "env"}:
-            expression = ENVIRONMENT_READ_SQL
-            return self._compare(expression, op, value, "environment")
+            return self._compare(environment_read_sql(self.prefix), op, value, "environment")
         if column == "release":
-            expression = RELEASE_READ_SQL
-            return self._compare(expression, op, value, "release")
-        if column in {"span_attribute", "span_attributes", "attribute", "attributes"} or str(config.get("col_type") or config.get("colType") or "").upper() == "SPAN_ATTRIBUTE":
-            key = config.get("attribute_key", config.get("attributeKey", config.get("key", "")))
-            if not key:
-                raise ValueError("attribute filter requires attribute_key")
-            return self._compile_attribute(str(key), config, op, value)
+            return self._compare(release_read_sql(self.prefix), op, value, "release")
         if column in {"input_output", "input_output_search", "search"}:
             needle = self._param(str(value or ""), "search")
-            return f"(positionCaseInsensitive(ifNull(s.input_text, ''), {needle}) > 0 OR positionCaseInsensitive(ifNull(s.output_text, ''), {needle}) > 0)"
-        if column in {"has_eval", "eval_status"}:
-            return self._compile_eval(op, value)
-        expression = _native_column(column)
+            return " OR ".join(
+                f"positionCaseInsensitive(ifNull({self.prefix}{text}, ''), {needle}) > 0"
+                for text in ("input_text", "output_text")
+            )
+        if column == "has_eval":
+            if op not in {"equals", "not_equals"}:
+                raise ValueError("a flag is either true or false")
+            if self.eval_config_ids is None:
+                # The eval table names no project: this would count anyone's.
+                raise UnknownFilterColumnError("has_eval needs the project's eval configs")
+            configs = self._param(self.eval_config_ids, "eval_configs", array=True) if self.eval_config_ids else "('')"
+            judged = f"SELECT trace_id FROM {EVAL_TABLE} WHERE {EVAL_LIVE_PREDICATE} AND custom_eval_config_id IN {configs} AND trace_id != ''"
+            return f"{self.prefix}trace_id {'' if _typed(value, 'bool') == (op == 'equals') else 'NOT '}IN ({judged})"
+        if column in {"simulation_marked", "simulator_call"}:
+            return self._compile_simulated(column, _typed(value, "bool") == (op != "not_equals"))
+        if column == "eval_status":
+            return self._compare(read_column("eval_status", self.prefix), op, value, "eval_status")
+        if column in {"user", "user_id", "end_user_id"}:
+            return self._compile_user(op, value)
+        # Common frontend system-metric aliases arrive with a source suffix.
+        expression = native_column(column, self.prefix) or native_column(
+            column.removesuffix("_value"), self.prefix
+        )
         if expression is None:
-            # Common frontend system-metric aliases arrive with a source suffix.
-            expression = _native_column(column.removesuffix("_value"))
-        if expression is None:
-            if strict:
-                raise ValueError(f"unsupported filter column {column!r}")
-            return "0 = 1"
-        if column in {"created_at", "start_time"}:
-            if op in {"between", "not_between"}:
-                values = value if isinstance(value, (tuple, list)) else ()
-                if len(values) != 2:
-                    raise ValueError("datetime range needs two values")
-                left = self._param(_to_ns(values[0]), "start_ns")
-                right = self._param(_to_ns(values[1]), "end_ns")
-                expression = "s.start_ns"
-                return f"{expression} {'NOT ' if op == 'not_between' else ''}BETWEEN {left} AND {right}"
-            if value is not None:
-                value = _to_ns(value)
+            raise UnknownFilterColumnError(f"unsupported filter column {column!r}")
+        if column in _TIME_COLUMNS:
+            return self._compile_time(expression, op, value)
         return self._compare(expression, op, value, column)
 
+    def _compile_simulated(self, column: str, wanted: bool) -> str:
+        """Whether the span is of a simulated trace. Only some spans of one carry
+        the mark, so the trace decides: by any span that has the mark, or, for a
+        voice call, by its call span, which a simulator's number marks too."""
+        if self.project is None:
+            raise UnknownFilterColumnError(f"{column} needs a project")
+        if column == "simulation_marked":
+            from tracer.services.simulation_visibility import marked_row_sql
+
+            test = marked_row_sql()
+        else:
+            from .trace_view_helpers import simulator_call_sql
+
+            test = f"attributes['observation_type'] = 'conversation' AND {simulator_call_sql(_Phones(self))}"
+        found = f"SELECT trace_id FROM spans WHERE {self.project} AND is_deleted = 0 AND {test} GROUP BY trace_id"
+        return f"{self.prefix}trace_id {'' if wanted else 'NOT '}IN ({found})"
+
+    def _compile_user(self, op: str, value: Any) -> str:
+        """A user is named by any of the user's ids or by the name in
+        ``curated_end_users``; a span holds one of the ids. Nobody is not a
+        user: only ``is_null`` finds a span without one."""
+        column = f"{self.prefix}user_id"
+        nobody = is_no_id_sql(column)
+        if op in {"is_null", "null"}:
+            return nobody
+        if op in {"is_not_null", "not_null"}:
+            return f"NOT ({nobody})"
+        negated = op in {"not_equals", "not_in", "not_contains", "not_like"}
+        if op in {"equals", "in", "not_equals", "not_in"}:
+            values = value if isinstance(value, (list, tuple, set, frozenset)) else [value]
+            values = [str(v) for v in values if v not in (None, "")]
+            asked = ids_of_users_sql(self._param(values, "user_ids", array=True))
+        else:
+            positive = {"not_contains": "contains", "not_like": "like"}.get(op, op)
+            asked = ids_of_users_sql(None, self._compare("user_id", positive, value, "user_name"))
+        if negated:
+            return f"NOT ({nobody}) AND NOT ({column} IN {asked})"
+        return f"{column} IN {asked}"
+
+    def _compile_time(self, column: str, op: str, value: Any) -> str:
+        """A predicate on the start of a span. Ranges are half-open, as the
+        request window is, and one instant is one whole microsecond."""
+        if op in {"is_null", "null"}:
+            return "0 = 1"
+        if op in {"is_not_null", "not_null"}:
+            return "1 = 1"
+        if op in {"between", "not_between"}:
+            values = value if isinstance(value, (tuple, list)) else ()
+            if len(values) != 2:
+                raise ValueError("datetime range needs two values")
+            first, end = map(datetime_to_ns, values)
+        else:
+            first = datetime_to_ns(value)
+            end = first + _MICROSECOND_NS
+        if op in {"equals", "between"}:
+            low, high = self._param(first, "start_ns"), self._param(end, "end_ns")
+            return f"{column} >= {low} AND {column} < {high}"
+        if op in {"not_equals", "not_between"}:
+            low, high = self._param(first, "start_ns"), self._param(end, "end_ns")
+            return f"{column} < {low} OR {column} >= {high}"
+        if op in {"greater_than", "gt"}:
+            return f"{column} >= {self._param(end, 'start_ns')}"
+        if op in {"greater_than_or_equal", "gte"}:
+            return f"{column} >= {self._param(first, 'start_ns')}"
+        if op in {"less_than", "lt"}:
+            return f"{column} < {self._param(first, 'end_ns')}"
+        if op in {"less_than_or_equal", "lte"}:
+            return f"{column} < {self._param(end, 'end_ns')}"
+        raise ValueError(f"unsupported datetime operator {op!r}")
+
     def _compile_attribute(self, key: str, config: Mapping[str, Any], op: str, value: Any) -> str:
-        expression = _attr_expr(key, str(config.get("attribute_value_type") or config.get("attributeValueType") or ""), self.alias)
-        if op in {"exists", "is_not_null"}:
-            return f"mapContains({self.alias}.attributes, '{key.replace(chr(39), chr(39)*2)}')"
-        if op in {"not_exists", "is_null"}:
-            return f"NOT mapContains({self.alias}.attributes, '{key.replace(chr(39), chr(39)*2)}')"
-        return self._compare(expression, op, value, _safe_name(key, "attribute"))
+        name = self._param(key, "attribute_key")
+        attributes = f"{self.prefix}attributes"
+        if op in {"exists", "is_not_null", "not_null"}:
+            return f"mapContains({attributes}, {name})"
+        if op in {"not_exists", "is_null", "null"}:
+            return f"NOT mapContains({attributes}, {name})"
+        expression = f"{attributes}[{name}]"
+        kind = str(config.get("attribute_value_type") or config.get("attributeValueType") or config.get("filter_type") or config.get("filterType") or "").lower()
+        if kind in _NESTED_TYPES:
+            # Kept as JSON in ``attributes_extra``: this would find nothing.
+            raise UnknownFilterColumnError(f"a filter on a {kind} attribute is not supported here")
+        types = config.get("attribute_value_types") or config.get("attributeValueTypes")
+        if isinstance(value, (list, tuple)) and isinstance(types, (list, tuple)) and len(types) == len(value) and any(types):
+            value = [_typed(one, str(one_type or "").lower()) for one, one_type in zip(value, types, strict=True)]
+        else:
+            value = _typed(value, kind)
+        positive = _NEGATED_OPS.get(op, op)
+        if positive in _TEXT_OPS:
+            return self._compare_text(expression, positive, value, key, negated=op != positive)
+        return self._compare(expression, op, value, key)
 
     def _compile_tags(self, op: str, value: Any) -> str:
         values = value if isinstance(value, (list, tuple, set, frozenset)) else [value]
@@ -194,31 +384,46 @@ class TrajectDbFilterCompiler:
         if not values:
             return "0 = 1" if op not in {"not_exists", "is_null"} else "1 = 1"
         placeholder = self._param(values, "tags", array=True)
-        membership = f"arrayExists(tag -> has({placeholder}, tag), ifNull(s.tags, []))"
         # ``has`` on an Array(String) parameter is case-insensitive in this
         # release. Compare each element directly to retain exact case.
-        membership = f"arrayExists(tag -> arrayExists(wanted -> tag = wanted, {placeholder}), ifNull(s.tags, []))"
+        membership = f"arrayExists(tag -> arrayExists(wanted -> tag = wanted, {placeholder}), ifNull({self.prefix}tags, []))"
         if op in {"not_equals", "not_in", "not_contains"}:
             return f"NOT {membership}"
         return membership
 
-    def _compile_eval(self, op: str, value: Any) -> str:
-        expression = "ifNull(s.eval_status, '')"
-        return self._compare(expression, op, value, "eval_status")
+    def _compare_text(self, expression: str, op: str, value: Any, hint: str, *, negated: bool = False) -> str:
+        """Whether the value is (contains, ...) one of the texts, whatever their
+        case; numbers and booleans compare as such. ``negated``: whether there
+        is a value and it is none of them."""
+        if value is None:
+            raise ValueError("the filter needs a value")
+        values = list(value) if isinstance(value, (list, tuple, set, frozenset)) else [value]
+        found = []
+        for one in values:
+            if isinstance(one, str) or _TEXT_OPS[op] != "equals":
+                pattern = self._param(_like_pattern(_TEXT_OPS[op], one), hint)
+                found.append(f"{expression} {'NOT ' if negated else ''}ILIKE {pattern}")
+            else:
+                found.append(f"{expression} {'!=' if negated else '='} {self._param(one, hint)}")
+        if not found:
+            return f"{expression} IS NOT NULL" if negated else "0 = 1"
+        return _joined(found, "AND" if negated else "OR")
 
     def _compare(self, expression: str, op: str, value: Any, hint: str) -> str:
+        positive = _NEGATED_OPS.get(op, op)
+        if positive in {"contains", "like"} or (hint in _FOLDED and positive in _TEXT_OPS):
+            matched = self._compare_text(expression, positive, value, hint, negated=op != positive)
+            return matched if op == positive else f"({matched}) OR {expression} IS NULL"
         if op in {"is_null", "null"}:
-            return f"isNull({expression})"
+            return f"{expression} IS NULL"
         if op in {"is_not_null", "not_null"}:
-            return f"isNotNull({expression})"
+            return f"{expression} IS NOT NULL"
         if op in {"in", "not_in"}:
             values = value if isinstance(value, (list, tuple, set, frozenset)) else [value]
-            placeholder = self._param(tuple(values), hint, array=True)
-            return f"{expression} {'NOT ' if op == 'not_in' else ''}IN {placeholder}"
-        if op in {"contains", "not_contains", "like", "not_like"}:
-            placeholder = self._param(str(value or ""), hint)
-            predicate = f"positionCaseInsensitive(ifNull(toString({expression}), ''), {placeholder}) > 0"
-            return f"NOT ({predicate})" if op in {"not_contains", "not_like"} else predicate
+            placeholder = self._param(values, hint, array=True)
+            if op == "in":
+                return f"{expression} IN {placeholder}"
+            return f"NOT ({expression} IN {placeholder}) OR {expression} IS NULL"
         if op in {"starts_with", "ends_with"}:
             placeholder = self._param(str(value or ""), hint)
             fn = "startsWith" if op == "starts_with" else "endsWith"
@@ -229,22 +434,29 @@ class TrajectDbFilterCompiler:
                 raise ValueError("between needs two values")
             left = self._param(values[0], f"{hint}_from")
             right = self._param(values[1], f"{hint}_to")
-            predicate = f"{expression} BETWEEN {left} AND {right}"
-            return f"NOT ({predicate})" if op == "not_between" else predicate
-        sql_op = _OPERATOR_SQL.get(op, "=")
-        placeholder = self._param(value, hint)
-        return f"ifNull({expression}, {placeholder if value is not None else 'NULL'}) {sql_op} {placeholder}"
+            if op == "between":
+                return f"{expression} BETWEEN {left} AND {right}"
+            return f"{expression} < {left} OR {expression} > {right}"
+        if value is None:
+            raise ValueError("the filter needs a value")
+        if op == "not_equals":
+            return f"{expression} != {self._param(value, hint)} OR {expression} IS NULL"
+        if op not in _OPERATOR_SQL:
+            raise ValueError(f"unsupported filter operator {op!r}")
+        return f"{expression} {_OPERATOR_SQL[op]} {self._param(value, hint)}"
 
     def sort(self, sort_params: Iterable[dict[str, Any]] | None) -> str:
-        fields = {"created_at": "s.start_ns", "start_time": "s.start_ns", "latency": "s.duration_ms", "latency_ms": "s.duration_ms", "duration_ms": "s.duration_ms", "cost": "s.cost_usd", "name": "s.name", "status": "s.status", "total_tokens": "s.total_tokens"}
+        """An ``ORDER BY`` that names every row's place, so pages never overlap."""
         rendered: list[str] = []
         for item in sort_params or ():
             field = str(item.get("column_id") or item.get("columnId") or item.get("field") or "")
-            expression = fields.get(field)
-            if expression:
+            column = _SORT_COLUMNS.get(field)
+            if column:
                 direction = str(item.get("order") or item.get("direction") or item.get("sort") or "asc").upper()
-                rendered.append(f"{expression} {'DESC' if direction.startswith('DESC') else 'ASC'}")
-        return ", ".join(rendered) or "s.start_ns DESC, s.span_id DESC"
+                rendered.append(f"{self.prefix}{column} {'DESC' if direction.startswith('DESC') else 'ASC'}")
+        if not any(f"{self.prefix}start_ns " in part for part in rendered):
+            rendered.append(f"{self.prefix}start_ns DESC")
+        return ", ".join([*rendered, f"{self.prefix}span_id DESC"])
 
     def translate(self, filters: Iterable[dict[str, Any]] | None, *, strict: bool = False, **_: Any) -> tuple[str, dict[str, Any]]:
         return self.compile(filters, strict=strict)
@@ -258,14 +470,32 @@ def compile_filters(filters: Iterable[dict[str, Any]] | None, *, alias: str = "s
     return compiler.compile(filters, strict=strict)
 
 
+def _bound_project(params: Mapping[str, Any]) -> str | None:
+    if "project_ids" in params:
+        return "project_id IN {project_ids:Array(String)}"
+    return "project_id = {project_id:String}" if "project_id" in params else None
+
+
+def span_filters(filters: Iterable[dict[str, Any]] | None, params: dict[str, Any], *, eval_config_ids: Iterable[Any] | None = None) -> str:
+    """The filters over an unaliased ``spans``; their values go to ``params``,
+    which holds the builder's project already."""
+    predicate, values = TrajectDbFilterCompiler(alias="", project=_bound_project(params), eval_config_ids=eval_config_ids).compile(filters)
+    params.update(values)
+    return predicate
+
+
+def span_filter_leaves(filters: Iterable[dict[str, Any]] | None, params: dict[str, Any], *, project: str | None = None, eval_config_ids: Iterable[Any] | None = None) -> list[str]:
+    """``span_filters`` as one predicate per filter, for a target that meets
+    each with any of its spans."""
+    compiler = TrajectDbFilterCompiler(alias="", project=project or _bound_project(params), eval_config_ids=eval_config_ids)
+    leaves = [compiler.compile([item])[0] for item in filters or ()]
+    params.update(compiler.params)
+    return leaves
+
+
 FilterCompiler = TrajectDbFilterCompiler
 TrajectDbFilterBuilder = TrajectDbFilterCompiler
 ClickHouseFilterBuilderV2 = TrajectDbFilterCompiler
 
 
-def _to_ns(value: Any) -> int:
-    from .base import datetime_to_ns
-    return datetime_to_ns(value)
-
-
-__all__ = ["ClickHouseFilterBuilderV2", "FilterCompiler", "FilterTranslationError", "TrajectDbFilterBuilder", "TrajectDbFilterCompiler", "compile_filters", "normalize_filter_op"]
+__all__ = ["ClickHouseFilterBuilderV2", "FilterCompiler", "FilterTranslationError", "TrajectDbFilterBuilder", "TrajectDbFilterCompiler", "UnknownFilterColumnError", "compile_filters", "native_column", "normalize_filter_op", "span_filter_leaves", "span_filters"]

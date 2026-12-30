@@ -135,23 +135,55 @@ class WiringTest(unittest.TestCase):
         )
         self.assertLess(at, order.index("Run shard"))
 
+    def test_each_worker_gets_a_trajectdb_server_before_any_test_runs(self):
+        # TrajectDB keeps spans, traces and scores in one database, so workers
+        # that shared a server would read each other's rows. The script starts
+        # one server each (test_prepare_trajectdb.py runs it).
+        prepare = step("Prepare TrajectDB for the tests")
+        self.assertIn(
+            "WORKERS: ${{ matrix.suite != 'agentic_eval' && "
+            "needs.changes.outputs.pytest_workers || '0' }}\n",
+            prepare,
+        )
+        self.assertIn('run: bash .ci/prepare-trajectdb.sh "$WORKERS"\n', prepare)
+        job = WORKFLOW.split("\n  test:\n", 1)[1].split("\n  saml-multiworker:\n", 1)[0]
+        self.assertLess(
+            job.index("prepare-trajectdb.sh"), job.index("uv run pytest .ci/migrated_db")
+        )
+
+    def test_every_job_that_restores_the_dump_applies_the_trajectdb_schema(self):
+        # The dump records migration 0078 as applied, so migrate skips it.
+        jobs = re.split(r"\n(?=  [a-z][a-z-]*:\n)", WORKFLOW)
+        restoring = [job for job in jobs if "db_dump.py restore" in job]
+        self.assertEqual(len(restoring), 3)
+        for job in restoring:
+            with self.subTest(job=job.split(":", 1)[0].strip()):
+                self.assertLess(
+                    job.index("bash .ci/prepare-trajectdb.sh"),
+                    job.index("db_dump.py restore"),
+                )
+
 
 class ExclusiveMarkerTest(unittest.TestCase):
-    """The tests that failed on load under four workers run alone.
+    """The tests that need the machine to themselves run alone.
 
     collected_ids.ExclusiveTests holds the lock; test_collected_ids.py runs it.
     """
 
     def test_the_load_sensitive_tests_are_exclusive(self):
-        tests = ROOT / "futureagi/tracer/tests"
+        tests = ROOT / "futureagi"
         for file, test in (
             (
-                "test_bounded_filter_key_ch25.py",
-                "def test_eval_candidate_reader_proves_large_prefix_on_ch25(",
+                "tracer/tests/test_attachment_sandbox.py",
+                "def test_real_sandbox_validates_for_a_busy_non_root_uid(",
             ),
             (
-                "test_users_matching_walk_ch25.py",
-                "def test_published_totals_are_whole_window_not_slice(",
+                "tracer/tests/test_attachment_sandbox.py",
+                "def test_real_sandbox_still_caps_processes(",
+            ),
+            (
+                "model_hub/tests/skills_hub/test_runtime_files_scale.py",
+                "def test_file_usage_counts_batches_before_deduplication(",
             ),
         ):
             with self.subTest(test=test):
@@ -164,22 +196,36 @@ class ExclusiveMarkerTest(unittest.TestCase):
         self.assertIn("\n    exclusive: ", ini)
 
 
-class WorkerScopedQueryLogTest(unittest.TestCase):
-    """system.query_log is shared by every xdist worker's database.
+class ScaleSuiteTest(unittest.TestCase):
+    """The TrajectDB scale suites run in every full backend run, and cannot skip."""
 
-    These reads failed under four workers on other workers' statements.
-    """
+    JOB = WORKFLOW.split("\n  trajectdb-scale:\n", 1)[1].split("\n  gce:\n", 1)[0]
 
-    def test_the_forward_history_reads_are_this_database_s_only(self):
-        path = (
-            "futureagi/tracer/tests/test_derived_metric_forward_history_clickhouse.py"
+    def test_the_suites_run_at_ci_size_against_the_pinned_binary(self):
+        self.assertIn(
+            'bash futureagi/.ci/trajectdb-binary.sh "$RUNNER_TEMP/trajectdb"', self.JOB
         )
-        source = (ROOT / path).read_text(encoding="utf-8")
-        reads = source.split("system.query_log ")[1:]
-        self.assertEqual(len(reads), 4)
-        for read in reads:
-            statement = read.split(",\n", 1)[0]
-            self.assertIn("current_database = currentDatabase()", statement)
+        self.assertIn(
+            'TRAJECTDB_BIN="$RUNNER_TEMP/trajectdb" '
+            "python -m pytest tests/trajectdb_scale\n",
+            self.JOB,
+        )
+        # One more upload would push this run's artifacts past one API page
+        # (.github/scripts/test_gce_route.py).
+        self.assertNotIn("upload-artifact", self.JOB)
+        self.assertIn("      TRAJECTDB_SCALE_PROFILE: ci\n", self.JOB)
+        self.assertIn('      TRAJECTDB_SCALE_JOBS: "3"\n', self.JOB)
+
+    def test_a_missing_binary_fails_instead_of_skipping(self):
+        self.assertIn('      TRAJECTDB_SCALE_REQUIRED: "1"\n', self.JOB)
+        suite = (ROOT / "tests/trajectdb_scale/test_scale_ci.py").read_text()
+        self.assertIn('os.environ.get("TRAJECTDB_SCALE_REQUIRED") == "1"', suite)
+        self.assertNotIn("continue-on-error", self.JOB)
+
+    def test_the_required_check_waits_for_it(self):
+        gate = WORKFLOW.split("\n  backend-tests:\n", 1)[1]
+        self.assertIn("        trajectdb-scale,\n", gate.split("    if:", 1)[0])
+        self.assertIn('.["trajectdb-scale"]', gate)
 
 
 if __name__ == "__main__":

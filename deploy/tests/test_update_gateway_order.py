@@ -42,7 +42,11 @@ from pathlib import Path
 tool = Path(sys.argv[0]).name
 args = sys.argv[1:]
 if tool == "openssl":
-    print("a" * (2 * int(args[2])))
+    if args[0] == "rand":
+        print("a" * (2 * int(args[2])))
+    for flag in ("-keyout", "-out"):  # req and x509 make TrajectDB's certificate
+        if flag in args:
+            Path(args[args.index(flag) + 1]).write_text("fixture\\n")
     sys.exit(0)
 elif tool == "docker":
     if args == ["compose", "version"]:

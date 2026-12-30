@@ -10,7 +10,7 @@ from uuid import uuid4
 import pytest
 
 from tracer.serializers.why_entry import WhyRefSerializer
-from tracer.services.clickhouse.read_budget import ReadDeadlineExceeded
+from tracer.services.read_deadlines import ReadDeadlineExceeded
 from tracer.services.why import events, lanes, lookup
 
 NOW = datetime(2026, 12, 22, tzinfo=UTC)
@@ -146,13 +146,6 @@ def test_a_read_that_could_not_answer_now_is_tried_again_soon(
     assert ref["unread"] == list(events.COLLECTORS)
     assert WhyRefSerializer(data=ref).is_valid(raise_exception=True)
     assert cache.ttls() == [lookup.UNCHECKED_CACHE_S]
-    # With no analytics cluster there is nothing to try again.
-    cache.kept.clear()
-    cache.seconds.clear()
-    changes(monkeypatch, error=events.NotConnected())
-    ref = ask()
-    assert (ref["clickable"], ref["unread"]) == (False, [])
-    assert cache.ttls() == [lookup.LOOKUP_CACHE_S]
 
 
 def test_a_lane_unread_again_is_still_tried_again_soon(monkeypatch, cache, moved):

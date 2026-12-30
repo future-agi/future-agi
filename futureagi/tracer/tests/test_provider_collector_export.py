@@ -191,10 +191,10 @@ def test_retell_rehost_uploads_are_billed_with_project_aware_normalization(
 @pytest.fixture
 def repolled(monkeypatch):
     """Polls Retell calls that an earlier poll stored. ``deleted`` and ``tags``
-    are what ClickHouse says of their traces; ``normalized`` and ``sent`` are
+    are what the trace store says of their traces; ``normalized`` and ``sent`` are
     the calls that were read and exported."""
     from tracer.services import trace_tags
-    from tracer.services.clickhouse.v2 import collector_tombstones
+    from tracer.services.trajectdb.writers import deletes
 
     project = SimpleNamespace(id="project-1", organization_id="org-1")
     provider = SimpleNamespace(
@@ -228,8 +228,7 @@ def repolled(monkeypatch):
         poll.sent.append((span.call, span.attrs["span_attributes"]))
         return 1
 
-    monkeypatch.setattr(collector_tombstones, "clickhouse_reads_enabled", lambda: True)
-    monkeypatch.setattr(collector_tombstones, "deleted_trace_ids", deleted)
+    monkeypatch.setattr(deletes, "deleted_trace_ids", deleted)
     monkeypatch.setattr(trace_tags, "collector_trace_tag_names", tags)
     monkeypatch.setattr(op, "_pii_redaction_enabled", lambda _project: False)
     monkeypatch.setattr(op, "normalize_retell_data", normalize)

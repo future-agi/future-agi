@@ -6,11 +6,11 @@ from unittest.mock import patch
 
 import pytest
 
-from tracer.services.clickhouse.read_budget import ReadDeadline
-from tracer.services.clickhouse.v2.property_catalog.value_cursor import (
+from tracer.services.read_deadlines import ReadDeadline
+from tracer.services.property_catalog.value_cursor import (
     PropertyCatalogValueCursorError,
 )
-from tracer.services.clickhouse.v2.property_catalog.value_reader import (
+from tracer.services.property_catalog.value_reader import (
     PropertyCatalogValueUnavailable,
 )
 from tracer.tests.test_unified_property_catalog_api import PROJECT_ID, _request
@@ -90,7 +90,7 @@ def test_observed_value_envelope_describes_the_index_page_only(
         ),
         patch("tracer.views.dashboard.PropertyCatalogValueReader") as factory,
         patch("tracer.views.dashboard.AttributeReadSelector") as native,
-        patch("tracer.services.clickhouse.client.ClickHouseClient") as extra_client,
+        patch("tracer.services.trajectdb.client.TrajectDbClient") as extra_client,
     ):
         factory.return_value.read_page.return_value = page
         response = invoke(request())

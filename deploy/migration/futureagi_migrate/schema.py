@@ -1,6 +1,6 @@
 """HTTP schema application adapter used by the migration CLI."""
 from __future__ import annotations
-import hashlib, pathlib, re, urllib.error, urllib.request
+import hashlib, os, pathlib, re, ssl, urllib.error, urllib.request
 from typing import Iterable
 from .journal import EXIT_ERROR
 DEFAULT_SCHEMA_DIR = pathlib.Path(__file__).parents[3] / "futureagi" / "tracer" / "services" / "trajectdb" / "schema"
@@ -34,13 +34,17 @@ def split_sql(text: str) -> list[str]:
     if sql and re.sub(r"(?s)(?:--[^\n]*|/\*.*?\*/|\s)+", "", sql): out.append(sql)
     return out
 class TrajectDBHTTP:
-    def __init__(self,url: str,api_key: str = "",timeout: float = 120): self.url=url.rstrip("/")+"/"; self.api_key=api_key; self.timeout=timeout
+    def __init__(self,url: str,api_key: str = "",timeout: float = 120,ca_cert: str | None = None):
+        # The CA that signed the server's certificate, and then only that one.
+        ca_cert=os.environ.get("TRAJECTDB_CA_CERT","") if ca_cert is None else ca_cert
+        self._tls=ssl.create_default_context(cafile=ca_cert) if ca_cert else None
+        self.url=url.rstrip("/")+"/"; self.api_key=api_key; self.timeout=timeout
     def execute(self,sql: str) -> str:
         headers={"Content-Type":"text/plain; charset=utf-8"}
         if self.api_key: headers.update({"Authorization":f"Bearer {self.api_key}","X-API-Key":self.api_key})
         req=urllib.request.Request(self.url,data=sql.encode(),headers=headers,method="POST")
         try:
-            with urllib.request.urlopen(req,timeout=self.timeout) as r: return r.read().decode("utf-8","replace")
+            with urllib.request.urlopen(req,timeout=self.timeout,context=self._tls) as r: return r.read().decode("utf-8","replace")
         except urllib.error.HTTPError as exc: raise RuntimeError(f"TrajectDB HTTP {exc.code}: {exc.read().decode('utf-8','replace')[:500]}") from exc
         except urllib.error.URLError as exc: raise RuntimeError(f"TrajectDB unavailable at {self.url}: {exc}") from exc
 

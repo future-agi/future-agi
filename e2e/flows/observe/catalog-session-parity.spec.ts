@@ -62,8 +62,8 @@ test('OBS-E2E-006: session suggestions select only their own traces', {
   const siblingId = projects.find(p => p.name === siblingName)!.id;
   let sessions: Session[] = [];
   await expect.poll(async () => {
-    sessions = await probe.ch<Session>(`SELECT project_id, trace_session_id, external_session_id
-      FROM trace_sessions FINAL WHERE project_id IN ({a:UUID}, {b:UUID}) AND is_deleted = 0`,
+    sessions = await probe.tdb<Session>(`SELECT project_id, trace_session_id, external_session_id
+      FROM curated_trace_sessions FINAL WHERE project_id IN ({a:UUID}, {b:UUID}) AND is_deleted = 0`,
     { a: projectId, b: siblingId });
     return sessions.map(s => `${s.project_id}:${s.external_session_id}`).sort();
   }, POLL.SPAN_VISIBLE).toEqual([`${projectId}:${shared}`, `${projectId}:${other}`, `${siblingId}:${shared}`].sort());
@@ -74,7 +74,7 @@ test('OBS-E2E-006: session suggestions select only their own traces', {
     trace_session_id: sessions.find(s => s.external_session_id === seed.session
       && s.project_id === (seed.projectName === projectName ? projectId : siblingId))!.trace_session_id,
   }))).sort((a, b) => a.id.localeCompare(b.id));
-  await expect.poll(() => probe.ch(`SELECT id, trace_id, project_id, trace_session_id
+  await expect.poll(() => probe.tdb(`SELECT id, trace_id, project_id, trace_session_id
     FROM spans FINAL WHERE project_id IN ({a:UUID}, {b:UUID}) ORDER BY id`,
   { a: projectId, b: siblingId }), POLL.SPAN_VISIBLE).toEqual(expectedSpans);
   await testInfo.attach('session-identities', { body: JSON.stringify({ projects, sessions, expectedSpans }),

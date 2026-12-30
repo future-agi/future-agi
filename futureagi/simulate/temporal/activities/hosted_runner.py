@@ -1098,7 +1098,7 @@ _CHILD_ENV_DENY_EXACT = frozenset(
         "ALK_RUNNER_TARGET_API_KEY",
         "ALK_RUNNER_INTERNAL_SECRET",
         "FI_INTERNAL_SUBMIT_SECRET",
-        # Database and ClickHouse logins. The child talks to the platform only
+        # Database and TrajectDB logins. The child talks to the platform only
         # through the ingestion API, never to a store directly.
         "PG_PASSWORD",
         "PG_USER",
@@ -1136,7 +1136,7 @@ _CHILD_ENV_DENY_EXACT = frozenset(
     }
 )
 _CHILD_ENV_DENY_PREFIXES = (
-    # Database, workflow, task-broker, cache, ClickHouse and channel-layer
+    # Database, workflow, task-broker, cache, TrajectDB and channel-layer
     # settings: backend-only connection details and logins.
     "POSTGRES_",
     "PGBOUNCER_",
@@ -1145,6 +1145,9 @@ _CHILD_ENV_DENY_PREFIXES = (
     "CELERY_",
     "RABBITMQ_",
     "REDIS_",
+    "TRAJECTDB_",
+    "FI_TRAJECTDB_",
+    # Logins of the store before TrajectDB, still set where an upgrade left them.
     "CLICKHOUSE_",
     "CH_",
     "CHANNEL_",
@@ -1322,7 +1325,7 @@ def _refuse_denied_secret_env_sources(job: dict[str, Any]) -> None:
     denied name or prefix would hand the child a backend-only value that
     _child_environment never inherits. A setting ref must also name a setting on
     _SECRET_ENV_SETTING_NAMES, because other settings (DATABASES, CACHES,
-    CLICKHOUSE, ...) hold backend logins under names no denylist covers. Any
+    TRAJECTDB, ...) hold backend logins under names no denylist covers. Any
     other ref (manager "env", missing or unknown) is an env passthrough and
     must name a worker env var on _SECRET_ENV_PASSTHROUGH_NAMES, because the
     worker env holds cloud and store logins under names no denylist covers

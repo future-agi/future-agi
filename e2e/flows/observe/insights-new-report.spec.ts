@@ -80,7 +80,7 @@ test('OBS-E2E-063: choose Sessions for a new Insights report while the session c
       'release the check: Run report stays off with the same reason',
     ],
     backendChecks: [
-      'ClickHouse spans FINAL holds every seeded span with its trace_session_id: one session per label, two in all',
+      'TrajectDB spans holds every seeded span with its trace_session_id: one session per label, two in all',
       'POST /tracer/insights/estimate/ was sent with unit sessions before the held sessions check was released, counted the two sessions and carries setup_problem {code license, message the license refusal}',
       'POST /tracer/insights/runs/ with a sessions run body answers 503 with code license and the same message, and the page itself sends none',
       'PG holds no insights config and no run for the project under the actor org',
@@ -124,7 +124,7 @@ test('OBS-E2E-063: choose Sessions for a new Insights report while the session c
     const idsLiteral = allIds.map(id => `'${id}'`).join(','); // harness-generated 16-hex ids, not request input
     let facts: SpanSession[] = [];
     await expect.poll(async () => {
-      facts = await probe.ch<SpanSession>(
+      facts = await probe.tdb<SpanSession>(
         `SELECT id, toString(project_id) AS project_id, toString(trace_session_id) AS session_id
          FROM spans FINAL WHERE id IN (${idsLiteral})`);
       return facts.map(row => row.id).sort();
@@ -140,7 +140,7 @@ test('OBS-E2E-063: choose Sessions for a new Insights report while the session c
     expect(new Set(ids).size).toBe(2);
     // Each session id reads back exactly its own spans, project-wide.
     for (const [index, { spanIds }] of seeded.entries()) {
-      const rows = await probe.ch<{ id: string }>(
+      const rows = await probe.tdb<{ id: string }>(
         `SELECT id FROM spans FINAL WHERE project_id = {p:UUID} AND trace_session_id = {s:UUID}`,
         { p: projectIds[0], s: ids[index] });
       expect(rows.map(row => row.id).sort()).toEqual([...spanIds].sort());

@@ -44,6 +44,8 @@ from .catalog import (
     CATALOG_VERSION,
     EVAL_CONFIG_LIMIT_MESSAGE,
     MAX_CONFIGS,
+    NOT_FILLED,
+    CatalogUnavailable,
     EvalConfigLimitExceeded,
     Scope,
 )
@@ -153,12 +155,8 @@ def _resource_limit(name, default):
     return value
 
 
-def query_scope(actor, project, start, end, sql, dialect="sql"):
-    from .metric_retention import require_source
-
-    if dialect not in {"sql", "atql"}:
-        raise QueryUnavailable("Unknown SQL Workbench dialect.")
-    require_source(actor.organization_id, project.id, start, sql, end=end)
+def _datasets(sql, dialect):
+    """The names of the catalog datasets a query reads."""
     if dialect == "sql":
         _, references = validate(sql)
     else:
@@ -169,17 +167,26 @@ def query_scope(actor, project, start, end, sql, dialect="sql"):
         from .atql_compiler import _extract_predicates
 
         if re.match(r"(?is)^\s*(SHOW|DIFF|ANALYZE|CLUSTER)\b", sql):
-            references = ()
-        else:
-            rewritten, _ = _extract_predicates(sql)
-            _, references = validate(rewritten)
+            return set()
+        rewritten, _ = _extract_predicates(sql)
+        _, references = validate(rewritten)
+    return {table.name for table in references}
+
+
+def query_scope(actor, project, start, end, sql, dialect="sql"):
+    from .metric_retention import require_source
+
+    if dialect not in {"sql", "atql"}:
+        raise QueryUnavailable("Unknown SQL Workbench dialect.")
+    require_source(actor.organization_id, project.id, start, sql, end=end)
+    references = _datasets(sql, dialect)
     if (
         project.organization_id != actor.organization_id
         or project.workspace_id != actor.workspace_id
     ):
         raise AccessDenied("Project not available.")
     configs, deleted = (), ()
-    if any(table.name == "eval_results" for table in references):
+    if "eval_results" in references:
         configs, deleted = eval_config_scope(project)
     return Scope(
         actor.organization_id,
@@ -325,6 +332,9 @@ def submit_receipt(
         compile_atql(sql, scope)
     else:
         compile_query(sql, scope)
+    # Zeros and empty tables would read as an answer.
+    for name in sorted(_datasets(sql, dialect) & set(NOT_FILLED)):
+        raise CatalogUnavailable(NOT_FILLED[name])
     connection_config()  # Fail before admitting jobs on unconfigured installations.
     task_queue = require_exact_aggregation_task_queue()
     now = timezone.now()
@@ -535,11 +545,20 @@ def estimate(actor, *, project_id, sql, start, end, dialect="sql"):
     try:
         raw = index_estimate(
             compiled,
-            project_id=project.id,
-            dialect=dialect,
+            scope=scope,
             tier=tier,
         )
-        result = summarize_estimate(raw, scope.database)
+        if "estimated_rows" in raw:
+            rows, bound = raw["estimated_rows"], QUERY_SETTINGS["max_rows_to_read"]
+            result = {
+                "status": "ok",
+                "reason": raw["advisory_note"],
+                "sources": [],
+                "max_rows_to_read": bound,
+                "exceeds_scan_bound": rows is not None and rows > bound,
+            }
+        else:
+            result = summarize_estimate(raw, scope.database)
     except Exception:
         result = {
             "status": "unavailable",
@@ -548,14 +567,6 @@ def estimate(actor, *, project_id, sql, start, end, dialect="sql"):
             "max_rows_to_read": QUERY_SETTINGS["max_rows_to_read"],
             "exceeds_scan_bound": None,
         }
-    if "estimated_rows" in result:
-        result.update(
-            status="ok",
-            reason=result.get("advisory_note", ""),
-            sources=[],
-            max_rows_to_read=QUERY_SETTINGS["max_result_rows"],
-            exceeds_scan_bound=None,
-        )
     result["elapsed_ms"] = round((time.monotonic() - started) * 1000)
     return result
 

@@ -22,7 +22,7 @@ from model_hub.tests.test_eval_playground_call_recording_gate import (
     evidence_execute_for,
 )
 from tracer.services import simulation_recordings
-from tracer.services.clickhouse.v2.span_reader import CHSpan
+from tracer.services.trajectdb.span_reader import TrajectDbSpan as CHSpan
 
 SPAN_TOTAL = 51
 
@@ -76,7 +76,7 @@ def session_trace(tool_context, monkeypatch):
     reader.list_by_trace.return_value = _spans(str(project.id))
     cm = MagicMock()
     cm.__enter__.return_value = reader
-    monkeypatch.setattr("tracer.services.clickhouse.v2.get_reader", lambda: cm)
+    monkeypatch.setattr("tracer.services.trajectdb.span_reader.get_reader", lambda: cm)
     monkeypatch.setattr(
         simulation_recordings,
         "evidence_execute",

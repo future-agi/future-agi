@@ -152,7 +152,6 @@ def retained(monkeypatch, settings):
     provider.completion.return_value = fallback_response
     provider.acompletion = AsyncMock(return_value=fallback_response)
     monkeypatch.setattr(llm_module, "litellm", provider)
-    monkeypatch.setattr(llm_module, "log_to_clickhouse", Mock())
     monkeypatch.setattr(llm_module, "RETRY_DELAY", 0)
     monkeypatch.setattr(llm_module.LLM, "GATEWAY_RETRY_BACKOFF", (0, 0, 0))
 

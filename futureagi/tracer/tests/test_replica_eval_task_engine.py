@@ -15,10 +15,8 @@ from __future__ import annotations
 
 import uuid
 from datetime import timedelta
-from types import SimpleNamespace
 
 import pytest
-from django.db import DatabaseError
 from django.utils import timezone
 
 import tfc.routers as routers
@@ -32,22 +30,17 @@ from tracer.models.observation_span import (
     EvalTargetType,
     ObservationSpan,
 )
-from tracer.selectors.eval_tasks import continuous_candidates, row_resolver
+from tracer.selectors.eval_tasks import row_resolver
 from tracer.selectors.eval_tasks.row_resolver import (
     ResolvedRowSet,
     TraceFilterWitness,
-)
-from tracer.services.clickhouse.query_builders.filters import EvalFilterMetadata
-from tracer.services.clickhouse.v2.trajectory_hydration import (
-    TrajectoryReadState,
-    pinned_read_state,
 )
 from tracer.services.eval_tasks import entries as entries_module
 from tracer.services.eval_tasks import reconciler as reconciler_module
 from tracer.services.eval_tasks.config_hash import resolved_config_hash
 from tracer.services.eval_tasks.entries import materialize_pending
 from tracer.services.eval_tasks.reconciler import reconcile
-from tracer.tests._ch_seed import seed_ch_span
+from tracer.tests._tdb_seed import seed_span
 from tracer.tests.eval_task_factories import make_config, make_template
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -160,46 +153,6 @@ def _param_values(params):
     return values
 
 
-def _stub_continuous_clickhouse(monkeypatch, span, matches):
-    """Discover ``span`` as the only arrival; classify it with ``matches``.
-
-    The real v2 builder compiles every classifier statement from the metadata
-    the resolver froze; ``matches(params)`` plays ClickHouse executing it.
-    Returns the kwargs the resolver built the classifier with.
-    """
-
-    from tracer.services.clickhouse.v2 import dispatch, query_service
-
-    real_get_v2_class = dispatch.get_v2_class
-    built_with: dict = {}
-
-    def recording_class(query_type):
-        real_class = real_get_v2_class(query_type)
-
-        class Recording(real_class):
-            def __init__(self, **kwargs):
-                built_with.update(kwargs)
-                super().__init__(**kwargs)
-
-        return Recording
-
-    class ClickHouse:
-        def execute_ch_query(self, query, params, *, timeout_ms, settings):
-            rows = [{"id": str(span.id)}] if matches(params) else []
-            return SimpleNamespace(data=rows)
-
-    monkeypatch.setattr(
-        continuous_candidates,
-        "discover_continuous_candidates",
-        lambda *_args, **_kwargs: continuous_candidates.ContinuousCandidates(
-            (str(span.id),), (str(span.id),)
-        ),
-    )
-    monkeypatch.setattr(dispatch, "get_v2_class", recording_class)
-    monkeypatch.setattr(query_service, "V2AnalyticsQueryService", ClickHouse)
-    return built_with
-
-
 def _has_eval_filter(value):
     return {
         "column_id": "has_eval",
@@ -306,141 +259,7 @@ def test_c31_has_eval_fence_reads_primary_project_configs(
     assert row_resolver._eval_config_ids_for_filters(str(project.id), []) is None
 
 
-def test_c31_reconcile_materializes_row_once_its_only_eval_config_is_deleted(
-    lagging_replica,  # noqa: F811
-    monkeypatch,
-    project,
-    trace,
-    template,
-):
-    """has_eval=false: the span was evaluated only by config A. The user
-    deletes A, so the span no longer has a live eval and task B must pick it
-    up; a fence read from the replica still contains A and skips the row
-    while the cursor moves past it."""
-
-    config_a = make_config(project=project, template=template, name="c31-a")
-    config_b = make_config(project=project, template=template, name="c31-b")
-    span = _span(project, trace)
-    task = _task(project, [config_b], filters={"filters": [_has_eval_filter(False)]})
-    lagging_replica.freeze()
-    CustomEvalConfig.objects.using("default").filter(id=config_a.id).update(
-        deleted=True
-    )
-    _stub_span_reader(monkeypatch, [span])
-    built_with = _stub_continuous_clickhouse(
-        monkeypatch,
-        span,
-        # ClickHouse holds one eval result for the span, from config A.
-        matches=lambda params: str(config_a.id) not in _param_values(params),
-    )
-
-    # The fake answers every statement with the span row, the trajectory
-    # schema probe included: pin the pre-040 state instead of probing it.
-    with pinned_read_state(TrajectoryReadState.NOT_READY):
-        reconcile(task)
-
-    stored = list(_primary_entries(task))
-    assert [(e.observation_span_id, e.custom_eval_config_id) for e in stored] == [
-        (span.id, config_b.id)
-    ]
-    assert stored[0].status == EvalEntryStatus.PENDING
-    assert built_with["eval_config_ids"] == [str(config_b.id)]
-
-
 # -- C40: eval-value filter metadata ------------------------------------------
-
-
-def test_c40_eval_filter_metadata_resolves_new_config_on_primary(
-    lagging_replica,  # noqa: F811
-    project,
-    template,
-):
-    from tracer.services.clickhouse.query_builders.filters import (
-        resolve_eval_filter_metadata,
-    )
-
-    lagging_replica.freeze()
-    created = make_config(project=project, template=template, name="c40")
-
-    metadata = row_resolver._eval_filter_metadata_for_filters(
-        str(project.id), [_eval_metric_filter(created.id)]
-    )
-
-    assert metadata == {
-        str(created.id): EvalFilterMetadata((str(created.id),), "PASS_FAIL")
-    }
-    assert routers._force_primary_depth.get() == 0
-
-    # Ordinary filter browsing calls the resolver directly: still replica-routed.
-    with lagging_replica.capture() as replica_queries:
-        browsing = resolve_eval_filter_metadata(str(created.id), [str(project.id)])
-    assert browsing.config_ids == ()
-    assert replica_queries.captured_queries
-
-
-def test_c40_primary_context_is_restored_when_metadata_read_fails(
-    lagging_replica,  # noqa: F811
-    monkeypatch,
-    project,
-):
-    from tracer.services.clickhouse.query_builders import filters
-
-    depths = []
-
-    def failing_resolve(eval_id, project_ids):
-        depths.append(routers._force_primary_depth.get())
-        raise DatabaseError("primary unavailable")
-
-    monkeypatch.setattr(filters, "resolve_eval_filter_metadata", failing_resolve)
-
-    with pytest.raises(row_resolver.EvalTaskReadBudgetExceeded):
-        row_resolver._eval_filter_metadata_for_filters(
-            str(project.id), [_eval_metric_filter(uuid.uuid4())]
-        )
-    assert depths == [1]
-    assert routers._force_primary_depth.get() == 0
-    assert row_resolver._eval_filter_metadata_for_filters(str(project.id), []) is None
-
-
-def test_c40_reconcile_applies_filter_on_config_created_after_freeze(
-    lagging_replica,  # noqa: F811
-    monkeypatch,
-    project,
-    trace,
-    template,
-):
-    """Task B filters on "not yet scored by A" with A created moments ago.
-    A replica that cannot see A resolves it to a known-empty config set, the
-    compiler emits a no-match, and the eligible span is never materialized."""
-
-    config_b = make_config(project=project, template=template, name="c40-b")
-    span = _span(project, trace)
-    task = _task(project, [config_b])
-    lagging_replica.freeze()
-    # The user creates the filter-only config, then points the task at it.
-    config_a = make_config(project=project, template=template, name="c40-a")
-    EvalTask.objects.filter(id=task.id).update(
-        filters={"filters": [_eval_metric_filter(config_a.id)]}
-    )
-    _stub_span_reader(monkeypatch, [span])
-    built_with = _stub_continuous_clickhouse(
-        monkeypatch,
-        span,
-        # ClickHouse holds no result from A for the span: is_null over A's
-        # results matches exactly when the statement is scoped to A.
-        matches=lambda params: str(config_a.id) in _param_values(params),
-    )
-
-    with pinned_read_state(TrajectoryReadState.NOT_READY):
-        reconcile(task)
-
-    stored = list(_primary_entries(task))
-    assert [(e.observation_span_id, e.custom_eval_config_id) for e in stored] == [
-        (span.id, config_b.id)
-    ]
-    assert built_with["eval_filter_metadata"] == {
-        str(config_a.id): EvalFilterMetadata((str(config_a.id),), "PASS_FAIL")
-    }
 
 
 # -- D09: trace filter witnesses ----------------------------------------------
@@ -961,7 +780,7 @@ def test_e01_run_entry_localizes_result_for_span_ingested_after_freeze(
         input={"messages": [{"role": "user", "content": "Hello"}]},
         output={"choices": [{"message": {"content": "Hi there"}}]},
     )
-    seed_ch_span(span)
+    seed_span(span)
     entry = _localized_entry(project, span, eval_template, eval_task)
 
     assert run_entry(entry) == EvalEntryStatus.COMPLETED

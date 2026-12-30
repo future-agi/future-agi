@@ -6,7 +6,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from tracer.models.project import Project
-from tracer.services.clickhouse.read_budget import ReadDeadline
+from tracer.services.read_deadlines import ReadDeadline
 from tracer.services.dashboard_metrics_catalog import (
     _resolve_metrics_catalog_project_scope,
     resolve_property_catalog_project_scope,

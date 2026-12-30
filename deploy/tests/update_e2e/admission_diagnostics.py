@@ -201,8 +201,8 @@ def diagnostic_main():
         if len(raw) > 32768:
             raise ValueError()
         data = json.loads(raw)
-        pg, ch = table_names(data['postgres']), table_names(data['clickhouse'])
-        if len(pg) + len(ch) > 64:
+        pg, tdb = table_names(data['postgres']), table_names(data['trajectdb'])
+        if len(pg) + len(tdb) > 64:
             raise ValueError()
         os.environ.update(NO_STARTUP_DB_MUTATIONS='true', SERVICE_TYPE='readonly-observer')
         fixed_environment()
@@ -211,13 +211,13 @@ def diagnostic_main():
         except Exception:
             out['catalog_error'] = 'catalog_unavailable'
         try:
-            out['shipping_tables'] = measure_tables(pg, ch)['table_sizes']
+            out['shipping_tables'] = measure_tables(pg, tdb)['table_sizes']
         except ProbeError as exc:
             frames = []
             trace = exc.__traceback__
             while trace is not None:
                 name = trace.tb_frame.f_code.co_name
-                if name in ('measure_tables', 'postgres_table_sizes', 'clickhouse_table_sizes',
+                if name in ('measure_tables', 'postgres_table_sizes', 'trajectdb_table_sizes',
                             'table_names', 'fixed_environment', 'require'):
                     frames.append(dict(module='standalone_probe', function=name, line=trace.tb_lineno))
                 trace = trace.tb_next
@@ -287,7 +287,7 @@ def closed_probe_result(raw, reference):
                 frames = []
                 for f in (refusal.get('frames') or [])[:6]:
                     if (isinstance(f, dict) and f.get('module') == 'standalone_probe'
-                            and f.get('function') in ('measure_tables', 'postgres_table_sizes', 'clickhouse_table_sizes',
+                            and f.get('function') in ('measure_tables', 'postgres_table_sizes', 'trajectdb_table_sizes',
                                                      'table_names', 'fixed_environment', 'require')
                             and type(f.get('line')) is int and 0 < f['line'] < 10000):
                         frames.append({k: f[k] for k in ('module', 'function', 'line')})
@@ -331,7 +331,7 @@ def observe_admission(store, configuration, reference):
         before = _runtime(inst, registration.binding, None, topology_profile('standalone', ()))
         app = before[1]['app']
         tables = sorted({(t['engine'], t['table']) for t in reference['tables']})
-        data = {engine: [table for e, table in tables if e == engine] for engine in ('postgres', 'clickhouse')}
+        data = {engine: [table for e, table in tables if e == engine] for engine in ('postgres', 'trajectdb')}
         # Match the shipping probe's isolated dependency loading, not Django.
         source = fixed_source('standalone.py').decode() + '\n' + CATALOG_PROBE
         output = bounded([*inst.docker, 'exec', '-i', app['id'], '/usr/local/bin/python3',

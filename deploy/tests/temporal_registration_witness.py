@@ -34,8 +34,8 @@ async def check_live_types():
     from temporalio.api.operatorservice.v1 import ListSearchAttributesRequest
     from temporalio.client import Client
 
-    # Read the backend's own config. Never fall back to the PeerDB service or
-    # the SDK's default namespace if the app configuration is absent.
+    # Read the backend's own config. Never fall back to the SDK's default
+    # namespace if the app configuration is absent.
     host = os.environ.get("TEMPORAL_HOST")
     namespace = os.environ.get("TEMPORAL_NAMESPACE")
     if host != "temporal:7233" or not namespace:

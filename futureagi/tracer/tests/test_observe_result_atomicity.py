@@ -11,13 +11,7 @@ import model_hub.tasks  # noqa: F401 -- initialize the existing task import cycl
 from model_hub.models.choices import FeedbackSourceChoices
 from model_hub.models.evals_metric import Feedback
 from tracer.models.observation_span import EvalEntryStatus, EvalLogger
-from tracer.tests._ch_seed import (
-    _EVAL_LOGGER_INSERT_COLUMNS,
-    _ensure_ch_eval_logger_table,
-    _eval_logger_row_from_django,
-    _get_ch_client,
-    truncate_ch_eval_logger,
-)
+from tracer.tests._tdb_seed import seed_eval_loggers
 from tracer.utils.eval import evaluate_observation_span_observe
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -60,41 +54,20 @@ def assert_result(observe, auth_client, *, error):
     assert row.output_float is None
     assert row.output_str == ("ERROR" if error else None)
     assert bool(row.error_message) is error
-    # The Observe detail endpoint reads CH. Mirror the actual PG history using
-    # the shared CDC fixture helper; this tests readback, not a CDC deployment.
-    truncate_ch_eval_logger()
-    client = _get_ch_client()
-    try:
-        _ensure_ch_eval_logger_table(client)
-        client.insert(
-            "tracer_eval_logger",
-            [
-                _eval_logger_row_from_django(item)
-                + (item.observation_span_id, str(item.trace_id))
-                for item in rows(observe, history=True)
-            ],
-            column_names=[
-                *_EVAL_LOGGER_INSERT_COLUMNS,
-                "observation_span_id",
-                "trace_id",
-            ],
-        )
-    finally:
-        client.close()
-    try:
-        response = auth_client.get(
-            "/tracer/observation-span/get_evaluation_details/",
-            {"observation_span_id": span.pk, "custom_eval_config_id": str(config.pk)},
-        )
-        assert response.status_code == 200, response.data
-        result = response.data["result"]
-        assert result.get("error", False) is error
-        assert result["score"] == (None if error else True)
-        assert result["explanation"] == (
-            row.error_message if error else row.eval_explanation
-        )
-    finally:
-        truncate_ch_eval_logger()
+    # The Observe detail endpoint reads TrajectDB. Store the actual PG history as
+    # the mirror does; this tests readback, not a CDC deployment.
+    seed_eval_loggers(rows(observe, history=True))
+    response = auth_client.get(
+        "/tracer/observation-span/get_evaluation_details/",
+        {"observation_span_id": span.pk, "custom_eval_config_id": str(config.pk)},
+    )
+    assert response.status_code == 200, response.data
+    result = response.data["result"]
+    assert result.get("error", False) is error
+    assert result["score"] == (None if error else True)
+    assert result["explanation"] == (
+        row.error_message if error else row.eval_explanation
+    )
     return row
 
 

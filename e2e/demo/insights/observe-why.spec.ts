@@ -45,7 +45,7 @@ test('Open project changes from Observe, return, and analyze the span error grap
     await req.dispose();
   }
   await expect.poll(async () => {
-    const [row] = await probe.ch<{ n: string; errors: string }>(
+    const [row] = await probe.tdb<{ n: string; errors: string }>(
       `SELECT count() AS n, countIf(status = 'ERROR') AS errors FROM spans FINAL
         WHERE project_id={project:UUID} AND is_deleted=0`,
       { project: id },

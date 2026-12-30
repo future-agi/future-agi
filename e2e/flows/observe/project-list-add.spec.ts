@@ -70,7 +70,7 @@ test('OBS-E2E-026: Add Project shows onboarding and an instrumented project appe
     // count of 1 could just mean the write has not happened yet, not that
     // get-or-create deduped — which is the whole claim.
     await expect.poll(async () => {
-      const r = await probe.ch<{ n: string }>(
+      const r = await probe.tdb<{ n: string }>(
         'SELECT count() AS n FROM spans FINAL WHERE trace_id = {t:String}', { t: second.traceId });
       return Number(r[0].n);
     }, POLL.SPAN_VISIBLE).toBe(second.spanIds.length);

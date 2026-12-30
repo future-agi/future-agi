@@ -60,7 +60,7 @@ test('OBS-E2E-082: annotation scores answer for every score at once and each num
       'one GET /tracer/score-analytics/overview/ serves the list of scores and no request is made per score',
       'POST /tracer/trace/list_traces_of_session/ carries one ANNOTATION filter of type score and returns the four traces the thumbs down bar counts',
       'the sessions list of the same project returns the two sessions the thumbs down bar of the session score counts',
-      'model_hub_score holds the sixteen scores in Postgres and in ClickHouse',
+      'model_hub_score holds the sixteen scores in Postgres and in TrajectDB',
       'a viewer of the workspace reads the overview, one score and where it differs; another organisation gets 403 or 404 from each',
       'the answer given in one press replaces the earlier one: eight thumbs down in Postgres',
     ],
@@ -107,9 +107,9 @@ test('OBS-E2E-082: annotation scores answer for every score at once and each num
   // Each trace is the one of its session, in the order they were sent.
   let sessions: string[] = [];
   await expect.poll(async () => {
-    const rows = await probe.ch<{ trace: string; session: string }>(
+    const rows = await probe.tdb<{ trace: string; session: string }>(
       `SELECT DISTINCT toString(trace_id) AS trace, toString(trace_session_id) AS session
-       FROM spans FINAL WHERE project_id = {p:UUID} AND isNotNull(trace_session_id)`, { p: pid });
+       FROM spans FINAL WHERE project_id = {p:UUID} AND trace_session_id != ''`, { p: pid });
     const of = new Map(rows.map((found) => [found.trace, found.session]));
     sessions = traces.map((id) => of.get(id) ?? '').filter(Boolean);
     return sessions.length;
@@ -157,9 +157,9 @@ test('OBS-E2E-082: annotation scores answer for every score at once and each num
       'SELECT count(*) AS n FROM model_hub_score WHERE tracer_project_id = $1 AND deleted = false', [pid]);
     expect(Number(n)).toBe(16);
     // The lists read the mirrored scores.
-    await expect.poll(async () => Number((await probe.ch<{ n: string }>(
-      'SELECT count() AS n FROM model_hub_score FINAL WHERE tracer_project_id = {p:UUID} AND deleted = false',
-      { p: pid }))[0].n), POLL.CDC_VISIBLE).toBe(16);
+    await expect.poll(async () => Number((await probe.tdb<{ n: string }>(
+      'SELECT count() AS n FROM pg_model_hub_score FINAL WHERE tracer_project_id = {p:String} AND NOT deleted',
+      { p: pid }))[0].n), POLL.MIRROR_VISIBLE).toBe(16);
     return ids;
   });
 

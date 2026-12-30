@@ -896,8 +896,8 @@ def run_eval_func(
         api_call_log_row.input_token_count = (
             metadata.get("usage", {}).get("prompt_tokens") or 0 if metadata else 0
         )
-        # default=str so trace/span values mapped into inputs (Decimal from
-        # clickhouse-driver, datetime, UUID) don't blow up the usage logger.
+        # default=str so trace/span values mapped into inputs (Decimal,
+        # datetime, UUID) don't blow up the usage logger.
         api_call_log_row.config = json.dumps(config_dict, default=str)
         api_call_log_row.status = APICallStatusChoices.SUCCESS.value
         api_call_log_row.save()

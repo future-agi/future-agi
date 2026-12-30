@@ -14,6 +14,7 @@ from pathlib import Path
 
 import pytest
 
+from tracer.services.trajectdb.apply_schema import SchemaApplier, TrajectDBHTTP
 from tracer.services.trajectdb.client import TrajectDbClient
 from tracer.services.trajectdb.query_builders import (
     AgentGraphQueryBuilder, AnnotationGraphQueryBuilder, DashboardQueryBuilder,
@@ -41,16 +42,7 @@ def _ready() -> bool:
 
 
 def _apply_schema(client: TrajectDbClient) -> None:
-    for filename in ("001_builtin_extensions.sql", "002_core_tables.sql", "003_observed_catalog.sql", "004_derived_metrics.sql", "005_vector_tables.sql", "006_cdc_dicts_and_views.sql"):
-        for statement in (ROOT / "schema" / filename).read_text().split(";"):
-            statement = " ".join(line.split("--", 1)[0] for line in statement.splitlines()).strip()
-            if statement:
-                try:
-                    client.command(statement)
-                except Exception:
-                    # The schema is intentionally compatible with older 1.14.x
-                    # nodes. The required native objects are tested below.
-                    pass
+    SchemaApplier(TrajectDBHTTP(URL)).apply()
 
 
 @pytest.fixture(scope="module")
@@ -74,7 +66,7 @@ def live_client(tmp_path_factory):
         {"trace_id": "ch05-trace", "span_id": "ch05-root", "project_id": PROJECT, "parent_span_id": "", "name": "root", "kind": "conversation", "status": "OK", "start_ns": 1700000000000000000, "end_ns": 1700000001000000000, "duration_ms": 1000.0, "cost_usd": 1.25, "input_tokens": 2, "output_tokens": 3, "total_tokens": 5, "session_id": "ch05-session", "user_id": "ch05-user", "tags": ["Prod"], "attributes": {"region": "us"}},
         {"trace_id": "ch05-trace", "span_id": "ch05-child", "project_id": PROJECT, "parent_span_id": "ch05-root", "name": "llm", "kind": "llm", "status": "ERROR", "start_ns": 1700000000100000000, "end_ns": 1700000000900000000, "duration_ms": 800.0, "cost_usd": 0.5, "input_tokens": 4, "output_tokens": 6, "total_tokens": 10, "session_id": "ch05-session", "user_id": "ch05-user", "tags": ["Prod"], "attributes": {"region": "us"}},
     ], idempotency_key="ws-ch05-spans", check_columns=False)
-    client.insert_rows("scores", [{"score_id": "ch05-score", "project_id": PROJECT, "trace_id": "ch05-trace", "span_id": "ch05-root", "name": "quality", "value_num": 0.8, "value_cat": "good", "pass": True, "source": "PROGRAMMATIC", "created_ns": 1700000001000000000}], idempotency_key="ws-ch05-scores", check_columns=False)
+    client.insert_rows("pg_tracer_eval_logger", [{"id": "ch05-eval", "_peerdb_version": 1, "custom_eval_config_id": "quality", "trace_id": "ch05-trace", "observation_span_id": "ch05-root", "target_type": "span", "output_float": 0.8, "status": "completed", "error": False, "deleted": False, "created_at": "2023-11-14 22:13:21+00", "updated_at": "2023-11-14 22:13:21+00"}], idempotency_key="ws-ch05-evals")
     try:
         yield client
     finally:
@@ -112,7 +104,7 @@ def test_every_dashboard_builder_executes_and_aggregates(live_client: TrajectDbC
 def test_dashboard_eval_monitor_dataset_simulation_sql_is_live(live_client: TrajectDbClient):
     config = {"project_ids": [PROJECT], "time_range": {"custom_start": START, "custom_end": END}, "metrics": [{"id": "span_count"}, {"id": "cost", "aggregation": "sum"}, {"id": "error_rate"}]}
     builders = [DashboardQueryBuilder(config), EvalMetricsQueryBuilder("quality", PROJECT, start_date=__import__("datetime").datetime(2023, 11, 14, tzinfo=__import__("datetime").UTC), end_date=__import__("datetime").datetime(2023, 11, 15, tzinfo=__import__("datetime").UTC)), MonitorMetricsQueryBuilder(PROJECT)]
-    builders += [DatasetQueryBuilder({"dataset_id": "missing", "metrics": [{"id": "cell_count"}]}), SimulationQueryBuilder({"metrics": [{"id": "call_count"}]})]
+    builders += [DatasetQueryBuilder({"organization_id": "org", "dataset_id": "missing", "metrics": [{"id": "cell_count"}]}), SimulationQueryBuilder({"organization_id": "org", "metrics": [{"id": "call_count"}]})]
     for builder in builders:
         queries = builder.build_all_queries() if hasattr(builder, "build_all_queries") and not isinstance(builder, MonitorMetricsQueryBuilder) else []
         if isinstance(builder, MonitorMetricsQueryBuilder):
@@ -120,3 +112,12 @@ def test_dashboard_eval_monitor_dataset_simulation_sql_is_live(live_client: Traj
         for sql, params, *_ in queries:
             assert not any(token in sql.upper() for token in ("GROUPING SETS", "FINAL", "EXPLAIN ESTIMATE", "SETTINGS", "DICTGET"))
             live_client.query(sql, params)
+
+
+@pytest.mark.live
+def test_the_eval_graph_reads_the_mirrored_eval(live_client: TrajectDbClient):
+    from datetime import UTC, datetime
+
+    builder = EvalMetricsQueryBuilder("quality", PROJECT, start_date=datetime(2023, 11, 14, tzinfo=UTC), end_date=datetime(2023, 11, 15, tzinfo=UTC))
+    [point] = live_client.query(*builder.build()).as_dicts()
+    assert (point["value"], point["sample_count"]) == (pytest.approx(80.0), 1)

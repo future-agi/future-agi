@@ -40,7 +40,9 @@ def production_env(directory):
     overlay = (ROOT / "deploy/docker-compose.production.yml").read_text()
     keys = set(re.findall(r"\$\{([A-Z_0-9]+):\?", overlay)) - {DIRECTORY}
     path = directory / "installation.env"
-    path.write_text("".join(f"{key}=s08-test\n" for key in sorted(keys)))
+    # A directory is mounted, so Compose needs a path: a bare word would name a volume.
+    values = {key: "/s08-test" if key.endswith("_DIR") else "s08-test" for key in keys}
+    path.write_text("".join(f"{key}={values[key]}\n" for key in sorted(keys)))
     return path
 
 

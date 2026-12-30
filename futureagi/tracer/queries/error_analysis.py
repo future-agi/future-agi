@@ -29,13 +29,6 @@ from tracer.models.trace_error_analysis_task import (
     TraceErrorAnalysisTask,
     TraceErrorTaskStatus,
 )
-from tracer.services.clickhouse.v2 import get_reader
-from tracer.services.clickhouse.v2.span_reader import CHSpan
-from tracer.services.clickhouse.v2.trajectory_hydration import (
-    TrajectoryContentUnavailable,
-    TrajectoryHydrationUnavailable,
-    require_full_content,
-)
 from tracer.services.trajectdb.client import get_trajectdb_client
 from tracer.services.trajectdb.clustering_tables import (
     ERROR_EMBEDDINGS_TABLE,
@@ -43,12 +36,10 @@ from tracer.services.trajectdb.clustering_tables import (
     read_rows,
     write_error_embeddings,
 )
+from tracer.services.trajectdb.span_reader import TrajectDbSpan, get_reader
 from tracer.utils.sql_queries import SQL_query_handler
 
 logger = structlog.get_logger(__name__)
-
-# The consumer named when a span's full content cannot be read.
-TRACE_ERROR_ANALYSIS_CONSUMER = "trace_error_analysis"
 
 
 class TraceErrorAnalysisDB:
@@ -65,7 +56,7 @@ class TraceErrorAnalysisDB:
         migrated when the PG `tracer_observation_span` table is finally
         dropped (post-cutover).
 
-        ``root_span`` accepts either a Django ObservationSpan or a CHSpan;
+        ``root_span`` accepts either a Django ObservationSpan or a TrajectDbSpan;
         both expose a stable string `id`, which is all this method reads.
         """
         try:
@@ -76,38 +67,17 @@ class TraceErrorAnalysisDB:
             logger.exception(f"Error in fetching children span ids: {str(e)}")
             return []
 
-    def get_all_spans(self, trace_id, *, project_id) -> list[CHSpan]:
+    def get_all_spans(self, trace_id, *, project_id) -> list[TrajectDbSpan]:
         """Return every span in a trace, ordered by start_time.
-
-        Was: filter parent_span_id__isnull=True roots, then recursively
-        walk children via raw SQL (`fetch_children_ids_query`), then
-        union + sort by start_time-or-created_at.
-
-        CH simplification: `list_by_trace` already returns every span
-        for the trace (including roots, children, grandchildren) ordered
-        by (start_time, id). The recursive walk is therefore redundant
-        — CH stores the full flat span set per trace, and `is_deleted=0`
-        filtering matches the legacy `.filter()` default (soft-delete
-        semantics live in the writer / merge layer).
-
-        Return type changed from `list[ObservationSpan]` (no callers
-        depend on the ORM model type — this method is currently unused
-        outside the class).
 
         ``project_id`` is the trace's verified project: the same trace id can
         exist in another project or organization.
 
         The spans feed the trace error-analysis LLM (its execution tree, the
-        judge's read and search tools): a span whose full input or output
-        could not be read raises ``TrajectoryContentUnavailable`` rather than
-        hand the agent a preview as content.
+        judge's read and search tools), so a failed read raises.
         """
         with get_reader() as reader:
-            spans = reader.list_by_trace(str(trace_id), project_id=str(project_id))
-        checked: list[CHSpan] = require_full_content(
-            spans, consumer=TRACE_ERROR_ANALYSIS_CONSUMER
-        )
-        return checked
+            return reader.list_by_trace(str(trace_id), project_id=str(project_id))
 
     def get_or_create_error_pattern(
         self,
@@ -229,7 +199,7 @@ class TraceErrorAnalysisDB:
                 project_id__in=[str(pid) for pid in project_ids],
             )
 
-            # No join to ``trace``: collector traces live in ClickHouse only,
+            # No join to ``trace``: collector traces live in TrajectDB only,
             # with no PG Trace row, and an inner join would drop their analyses.
             result: TraceErrorAnalysis | None = (
                 query.select_related("project")
@@ -298,59 +268,26 @@ class TraceErrorAnalysisDB:
             logger.exception(f"Error in get_error_annotations_for_trace: {str(e)}")
             return Score.objects.none()
 
-    def get_error_spans_for_trace(self, trace: Any) -> list[CHSpan]:
-        """Spans on a trace with status="ERROR" (case-insensitive).
-
-        Was: ObservationSpan.objects.filter(trace=trace, status="ERROR").
-        Returns a list of CHSpan (was QuerySet). Currently unused
-        outside the class so the return-type change is safe.
-
-        CH path: load every span for the trace (bounded set), then
-        Python-filter on status — same idiom as analyze_errors.py
-        (commit ab19e7ee9) where the reference batch standardized
-        case-insensitive Python comparison for status fields.
-        """
-        try:
-            trace_id = str(getattr(trace, "id", trace))
-            project_id = getattr(trace, "project_id", None)
-            if not project_id:
-                # No verified project: an unscoped read could return another
-                # tenant's copy of this trace id.
-                return []
-            with get_reader() as reader:
-                spans = reader.list_by_trace(trace_id, project_id=str(project_id))
-            errors = [s for s in spans if (s.status or "").upper() == "ERROR"]
-            checked: list[CHSpan] = require_full_content(
-                errors, consumer=TRACE_ERROR_ANALYSIS_CONSUMER
-            )
-            return checked
-        except (TrajectoryContentUnavailable, TrajectoryHydrationUnavailable):
-            # A trace whose content cannot be read is not "no error spans".
-            raise
-        except Exception as e:
-            logger.exception(f"Error in get_error_spans_for_trace: {str(e)}")
+    def get_error_spans_for_trace(self, trace: Any) -> list[TrajectDbSpan]:
+        """The trace's spans with status "ERROR". A failed read raises: a trace
+        that cannot be read is not one without errors."""
+        project_id = getattr(trace, "project_id", None)
+        if not project_id:
+            # No verified project: an unscoped read could return another
+            # tenant's copy of this trace id.
             return []
+        with get_reader() as reader:
+            spans = reader.list_by_trace(
+                str(getattr(trace, "id", trace)), project_id=str(project_id)
+            )
+        return [span for span in spans if (span.status or "").upper() == "ERROR"]
 
     def get_tool_usage_patterns(self, project_id, cutoff_date) -> list[dict]:
         """Tool spans per project with per-name aggregates.
 
-        Was: ObservationSpan.filter(trace__project_id=, trace__created_at__gte=,
-                                    observation_type="tool")
-               .values("name").annotate(usage_count=Count("id"),
-                                        error_count=Count(filter=Q(status=ERROR)),
-                                        avg_latency=Avg("latency_ms"))
-               .order_by("-usage_count")
-
-        CH path: ``CHSpanReader.per_project_group_by_name`` pushes the
-        Count/Count(filter)/Avg shape into CH directly. Returns rows with
-        ``{name, usage_count, error_count, avg_latency, total_cost}``.
-
-        Semantic note: the original used ``trace__created_at__gte`` (the
-        parent Trace's PG ingest timestamp). The CH path filters on
-        ``start_time >= since`` (the span's start timestamp). The two are
-        usually within ingest-pipeline ms of each other, but they are not
-        identical. Acceptable for the recent-window usage pattern this
-        method serves; flagged for callers who need exact PG parity.
+        Rows are ``{name, usage_count, error_count, avg_latency, total_cost}``
+        (``TrajectDbSpanReader.per_project_group_by_name``), for the spans that
+        started since ``cutoff_date``.
 
         ``limit=10000`` keeps parity with the prior unbounded Django path:
         the reader's default cap of 50 would silently truncate tail
@@ -631,15 +568,7 @@ class TraceErrorAnalysisDB:
     def get_retrieval_patterns(self, project_id) -> list[dict]:
         """Retriever spans per project with per-name aggregates.
 
-        Was: ObservationSpan.filter(trace__project_id=,
-                                    observation_type="retriever")
-               .values("name").annotate(usage_count=Count("id"),
-                                        avg_latency=Avg("latency_ms"))
-               .order_by("-usage_count")
-
-        CH path: ``CHSpanReader.per_project_group_by_name`` returns the
-        same group-by-name aggregate shape. No time filter — the original
-        Django query was unbounded, so we pass ``since=None``.
+        The same rows as ``get_tool_usage_patterns``, without a time limit.
 
         ``limit=10000`` keeps parity with the prior unbounded Django path
         (reader default is 50 which would silently truncate tail
@@ -686,7 +615,7 @@ class TraceErrorAnalysisDB:
         the project's full span set in Python.
         """
         raise NotImplementedError(
-            "get_chunk_usage_patterns: pending CHSpanReader JSON-path filter "
+            "get_chunk_usage_patterns: pending TrajectDbSpanReader JSON-path filter "
             "(metadata.chunks IS NOT NULL). Wave-3 per_project_group_by_name "
             "does NOT unlock this — see method docstring."
         )
@@ -1208,7 +1137,7 @@ class TraceErrorAnalysisDB:
         """
         Get all TraceErrorDetail records for a set of trace IDs in one project.
         Returns queryset with analysis and project pre-loaded. ``trace`` is not
-        joined: a ClickHouse-only trace has no PG Trace row, and an inner join
+        joined: a collector trace has no PG Trace row, and an inner join
         would drop its details.
 
         Trace ids are chosen by the client, so the same id can have analyses
@@ -1237,7 +1166,7 @@ class TraceErrorAnalysisDB:
         """
         Get the latest TraceErrorAnalysis in ``project_id`` for each trace in
         the given set. Returns queryset with project pre-loaded; ``trace`` is
-        not joined, so ClickHouse-only traces (no PG Trace row) are kept.
+        not joined, so collector traces (no PG Trace row) are kept.
 
         The project filter runs before ``distinct("trace_id")``, so the latest
         row is picked among the project's own analyses only. No project: no
@@ -1522,7 +1451,7 @@ class TraceErrorAnalysisDB:
             return 0
         try:
             # Get the analysis and error details for this trace. No join to
-            # ``trace``: a ClickHouse-only trace has no PG Trace row.
+            # ``trace``: a collector trace has no PG Trace row.
             analysis = (
                 TraceErrorAnalysis.objects.filter(
                     trace_id=trace_id, project_id=project_id

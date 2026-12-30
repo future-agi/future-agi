@@ -200,7 +200,7 @@ jobs:
       # each leg cold while still allowing the usual reuse within that build.
       E2E_COLD_BUILD: ${{ github.event_name == 'workflow_dispatch' && inputs.ordinary_cold_build }}
       # Always from source: the stack's compose file runs backend modules at
-      # boot (e.g. tracer.services.clickhouse.oss_cdc_install), so a released
+      # boot (e.g. tracer.services.trajectdb.cdc_bootstrap), so a released
       # :latest that predates them fails the boot for every PR that does not
       # touch futureagi/ — the same drift BUILD_FRONTEND/BUILD_GATEWAY avoid.
       BUILD_BACKEND: "true"
@@ -434,19 +434,17 @@ jobs:
           echo "E2E_HOST_UPDATE_STATUS_DIR=$status_dir" >> "$GITHUB_ENV"
 
       - name: Prefetch vendor images
-        # Await vendor-only pulls before boot. App/collector/gateway images and
-        # peerdb-temporal-init (the backend image) use the locally built tag.
+        # Await vendor-only pulls before boot. App/collector/gateway images use
+        # the locally built tag, and trajectdb-pg-mirror runs trajectdb's image.
         # Pull one service at a time so a transient error cannot hide another
         # image's permanent failure. Only pulls retry; bootstrap stays single-shot.
         # bash runs with pipefail, so the tee keeps the script's exit status.
         shell: bash
         run: |
           if [ "$E2E_STACK" = standalone ]; then
-            services=(postgres clickhouse mock-llm)
+            services=(postgres trajectdb mock-llm)
           else
-            services=(postgres clickhouse redis minio temporal mock-llm mock-slack mock-daytona
-              peerdb-server peerdb-flow-worker peerdb-flow-snapshot-worker
-              peerdb-flow-api peerdb-catalog peerdb-temporal peerdb-minio
+            services=(postgres trajectdb redis minio temporal mock-llm mock-slack mock-daytona
               property-catalog-kafka property-catalog-topic-init
               property-catalog-runtime-volume-init)
           fi
@@ -525,7 +523,7 @@ jobs:
           if [[ $alive == true ]] && awk -v app="$app" '
             $1 ~ /^[0-9]+$/ && $3 == "start" {start[$2]=1}
             $1 ~ /^[0-9]+$/ && $3 == "health_status:" && $4 == "healthy" {healthy[$2]=1}
-            END {exit !(start[app] && start["postgres"] && healthy["postgres"] && start["clickhouse"] && healthy["clickhouse"])}
+            END {exit !(start[app] && start["postgres"] && healthy["postgres"] && start["trajectdb"] && healthy["trajectdb"])}
           ' "$RUNNER_TEMP/service-events.pending"; then
             mv "$RUNNER_TEMP/service-events.pending" "$trace"
             rm -f "$trace.status"

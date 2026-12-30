@@ -136,7 +136,7 @@ def test_ch_only_trace_explore_read_and_submit_finding_succeeds_and_isolates_wor
 
     with (
         patch(
-            "tracer.services.clickhouse.v2.get_reader",
+            "tracer.services.trajectdb.span_reader.get_reader",
             return_value=reader_a,
         ),
         patch(
@@ -209,7 +209,7 @@ def test_ch_only_trace_explore_read_and_submit_finding_succeeds_and_isolates_wor
     # workspace A must get NOT_FOUND across all three tools and write nothing.
     reader_b = _fake_reader(trace_b, project_b.id, span_id="span-b-1")
     with patch(
-        "tracer.services.clickhouse.v2.get_reader",
+        "tracer.services.trajectdb.span_reader.get_reader",
         return_value=reader_b,
     ):
         explore_b = ExploreTraceTool().execute(

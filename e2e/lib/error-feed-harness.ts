@@ -117,7 +117,7 @@ export class ErrorFeedHarness {
         rootAttributes: { 'fi.span.output': 'requested=100 executed=10', ...(sessionId ? { 'session.id': sessionId } : {}) },
         ...(sessionId ? { childAttributes: { 'session.id': sessionId }, resourceAttributes: { project_type: 'observe' } } : {}) });
       await expect.poll(async () => {
-        const rows = await this.probe.ch<{ n: string }>(
+        const rows = await this.probe.tdb<{ n: string }>(
           'SELECT count() AS n FROM spans FINAL WHERE trace_id = {trace:String}', { trace: seed.traceId });
         return Number(rows[0].n);
       }, POLL.SPAN_VISIBLE).toBe(seed.spanIds.length);

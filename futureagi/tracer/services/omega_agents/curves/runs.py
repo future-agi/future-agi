@@ -1,20 +1,19 @@
-"""One Console agent's runs, read from its Observe project in ClickHouse (learning-service
+"""One Console agent's runs, read from its Observe project in TrajectDB (learning-service
 PLAN stage 6).
 
-One concern: the statement, and turning its rows into ``AgentRun``. The project id is the
-one the curves view took from ``Project.no_workspace_objects`` in the caller's workspace and
-organization.
+One concern: the two statements, and turning their rows into ``AgentRun``. The project id is
+the one the curves view took from ``Project.no_workspace_objects`` in the caller's workspace
+and organization.
 The arithmetic is ``aggregate.py``.
 
-What the statement relies on is what P1-01 stamps on a Console run's export:
+What the statements rely on is what P1-01 stamps on a Console run's export:
 - ``omega.agent.id`` on every span;
 - ``omega.agent.version`` and ``omega.task.approval_wait_ms``, integers;
 - ``omega.task.id`` on every run's root span;
 - ``gen_ai.cost.total`` on each model-call span, as a double (an OTLP double, never a string),
-  which Future AGI also stores as the span's ``cost``. The collector and the Python adapter
-  both keep a string value in ``attrs_string``, and the statement reads the stamp from
-  ``attrs_number`` only. A string stamp therefore leaves the run unpriced: it counts in n but
-  drops out of every cost figure;
+  which Future AGI also stores as the span's ``cost_usd``. TrajectDB keeps the type a value
+  was sent with. A string stamp leaves the run unpriced: it counts in n but drops out of
+  every cost figure;
 - each model-call span resolves to ``observation_type = 'llm'``. That takes a span-kind
   attribute of ``LLM`` (the first present of ``fi.span.kind``, ``gen_ai.span.kind``,
   ``llm.request.type``, ``openinference.span.kind``), or, with none of those,
@@ -22,111 +21,79 @@ What the statement relies on is what P1-01 stamps on a Console run's export:
   (fi-collector ``resolveObservationType``, which mirrors Django's ``get_observation_type``).
   A span of any other kind is not a model call here, and its cost is not counted.
 
-The integers land in ``attrs_number`` through the collector (an OTLP int) but in
-``attrs_string`` through the Django receiver (proto3 JSON writes an int64 as a string).
-Each one is therefore read from the number map when present, else parsed from the string map.
+The integers are numbers through the collector (an OTLP int) but strings through the Django
+receiver (proto3 JSON writes an int64 as a string), so ``_integer`` reads both.
 
 - **A run is a trace.** Its root is the trace's earliest span with no parent (ties on the
   span id), as P1-01 picks it. The run is in the window when that root began in it, so the
-  scan for roots looks back ``ROOT_LOOKBACK`` to find a trace's true first root.
+  read of the roots looks back ``ROOT_LOOKBACK`` to find a trace's true first root.
 - **Cost reads every LLM span of those traces in this project.** The read runs up to
   ``CHILD_GRACE`` past the window's end, so a run that began near the end keeps its later
   calls. Another project's span in the same trace (tracing across tenants) is never read.
-- **Each span counts once.** Rows are read ``FINAL``: the table replaces a span's older
-  versions (``ReplacingMergeTree(_version, is_deleted)``), so a re-sent span or a deleted one
-  never doubles or lingers in a sum. A filter applied before replacement (``PREWHERE``, with
-  the optimizer's own moves turned off) must give the same answer for every version of a
-  span. The sort key is ``(project_id, observation_type, service_name,
-  toStartOfHour(start_time), trace_id, id)`` (clickhouse/v2/schema/002_spans_v2.sql).
-  ``project_id`` and ``observation_type`` are in it. ``start_time`` is not; only its hour is.
-  So the ``start_time`` filters are safe only because every bound is on a UTC hour, and
-  ``statement_params`` refuses any bound that is not. Everything else is filtered after
-  replacement.
+- **Each span counts once.** TrajectDB holds one row per span, its newest version, so a
+  re-sent span never doubles in a sum; a deleted one is left out by ``is_deleted``.
 """
 
 from __future__ import annotations
 
-from datetime import UTC, datetime, timedelta
+from collections.abc import Collection
+from datetime import datetime, timedelta
 
-from tracer.services.clickhouse.query_builders.base import _unix_microseconds
 from tracer.services.omega_agents.curves.aggregate import AgentRun
+from tracer.services.trajectdb.query_builders.skill_runtime import INDEXED_IDS
+from tracer.services.trajectdb.span_reader import LIVE_SQL, ROOT_SQL, from_ns, to_ns
 
 ROOT_LOOKBACK = timedelta(days=1)
 CHILD_GRACE = timedelta(days=30)
 # More runs than this in one window is refused, with the reason, rather than cut short.
 MAX_RUNS = 100_000
-_HOUR_US = 3_600_000_000
+_ROOTS_PER_READ = 50_000
 
-# Never Nullable: argMin skips a NULL argument, which would take the value from another span.
-# Absent or unreadable reads 0, which is no version and no wait.
-_NUMBER_OR_STRING = (
-    "if(mapContains(attrs_number, '{key}'), toInt64(attrs_number['{key}']), "
-    "toInt64OrZero(attrs_string['{key}']))"
-)
-_VERSION = _NUMBER_OR_STRING.format(key="omega.agent.version")
-_APPROVAL_WAIT = _NUMBER_OR_STRING.format(key="omega.task.approval_wait_ms")
-# Everything the run takes from its root, picked together from that one span.
-_ROOT_FIELDS = (
-    f"tuple(attrs_string['omega.task.id'], {_VERSION}, {_APPROVAL_WAIT}, "
-    "toInt64(latency_ms), toString(status))"
-)
+_KEYS = {
+    "agent_key": "omega.agent.id",
+    "task_key": "omega.task.id",
+    "version_key": "omega.agent.version",
+    "approval_key": "omega.task.approval_wait_ms",
+}
 
-# Replacement before any filter on a column a newer version of the span can change.
-_FINAL_SETTINGS = """
-SETTINGS optimize_move_to_prewhere = 0,
-         optimize_move_to_prewhere_if_final = 0,
-         use_skip_indexes_if_final = 0,
-         enable_optimize_predicate_expression_to_final_subquery = 0
+ROOTS_SQL = f"""
+SELECT
+    trace_id,
+    span_id,
+    start_ns,
+    duration_ms,
+    status,
+    attributes[{{task_key:String}}] AS task_id,
+    attributes[{{version_key:String}}] AS version,
+    attributes[{{approval_key:String}}] AS approval_wait_ms
+FROM spans
+WHERE project_id = {{project_id:String}}
+    AND start_ns >= {{from_ns:Int64}}
+    AND start_ns < {{end_ns:Int64}}
+    AND attributes[{{agent_key:String}}] = {{agent_id:String}}
+    AND {ROOT_SQL}
+    AND {LIVE_SQL}
+ORDER BY start_ns, span_id
+LIMIT {{limit:UInt64}}
 """
 
-AGENT_RUNS_SQL = f"""
-WITH
-roots AS (
-    SELECT
-        trace_id,
-        min(start_time) AS root_start,
-        argMin({_ROOT_FIELDS}, (start_time, id)) AS root
-    FROM spans FINAL
-    PREWHERE project_id = %(project_id)s
-        AND start_time >= fromUnixTimestamp64Micro(%(lookback_us)s, 'UTC')
-        AND start_time < fromUnixTimestamp64Micro(%(end_us)s, 'UTC')
-    WHERE is_deleted = 0
-        AND parent_span_id = ''
-        AND attrs_string['omega.agent.id'] = %(agent_id)s
-    GROUP BY trace_id
-    HAVING root_start >= fromUnixTimestamp64Micro(%(start_us)s, 'UTC')
-),
-llm AS (
-    SELECT
-        trace_id,
-        count() AS llm_spans,
-        countIf(NOT mapContains(attrs_number, 'gen_ai.cost.total')) AS unpriced_llm_spans,
-        sum(toInt64(round(cost * 1000000))) AS cost_micros
-    FROM spans FINAL
-    PREWHERE project_id = %(project_id)s
-        AND observation_type = 'llm'
-        AND start_time >= fromUnixTimestamp64Micro(%(lookback_us)s, 'UTC')
-        AND start_time < fromUnixTimestamp64Micro(%(child_end_us)s, 'UTC')
-    WHERE is_deleted = 0
-        AND trace_id IN (SELECT trace_id FROM roots)
-    GROUP BY trace_id
-)
+LLM_COST_SQL = f"""
 SELECT
-    roots.trace_id AS trace_id,
-    toUnixTimestamp64Micro(roots.root_start) AS started_us,
-    tupleElement(roots.root, 1) AS task_id,
-    tupleElement(roots.root, 2) AS version,
-    tupleElement(roots.root, 3) AS approval_wait_ms,
-    tupleElement(roots.root, 4) AS latency_ms,
-    tupleElement(roots.root, 5) AS status,
-    ifNull(llm.llm_spans, 0) AS llm_spans,
-    ifNull(llm.unpriced_llm_spans, 0) AS unpriced_llm_spans,
-    ifNull(llm.cost_micros, 0) AS cost_micros
-FROM roots
-LEFT JOIN llm ON llm.trace_id = roots.trace_id
-ORDER BY roots.root_start, roots.trace_id
-LIMIT %(limit)s
-{_FINAL_SETTINGS}
+    trace_id,
+    count() AS llm_spans,
+    countIf(
+        isNull(attributes[{{cost_key:String}}])
+        OR toTypeName(attributes[{{cost_key:String}}]) = 'String'
+    ) AS unpriced_llm_spans,
+    sum(round(cost_usd * 1000000)) AS cost_micros
+FROM spans
+WHERE project_id = {{project_id:String}}
+    AND start_ns >= {{from_ns:Int64}}
+    AND start_ns < {{end_ns:Int64}}
+    AND attributes['observation_type'] = 'llm'
+    AND {LIVE_SQL}
+    {{traces}}
+GROUP BY trace_id
 """
 
 
@@ -134,77 +101,105 @@ class TooManyRuns(Exception):
     """The window holds more than ``MAX_RUNS`` runs of the agent."""
 
 
-def statement_params(
-    *, project_id: str, agent_id: str, start: datetime, end: datetime
-) -> dict:
-    """The parameters for runs whose root began in [start, end).
+def _integer(value) -> int:
+    """An integer stamp sent as a number or as a string; 0 when absent or unreadable."""
+    try:
+        return int(value or 0)
+    except (TypeError, ValueError, OverflowError):
+        return 0
 
-    Raises ``ValueError`` when any bound, the look-back and grace ones included, is not on a
-    UTC hour (the module note on replacement says why).
-    """
-    bounds = {
-        "start_us": _unix_microseconds(start),
-        "end_us": _unix_microseconds(end),
-        "lookback_us": _unix_microseconds(start - ROOT_LOOKBACK),
-        "child_end_us": _unix_microseconds(end + CHILD_GRACE),
-    }
-    off_the_hour = sorted(name for name, us in bounds.items() if us % _HOUR_US)
-    if off_the_hour:
-        raise ValueError(
-            "the runs statement's bounds must be on the hour (UTC): "
-            + ", ".join(off_the_hour)
-        )
-    return {
-        "project_id": str(project_id),
+
+def _first_roots(
+    service, *, project_id: str, agent_id: str, start: datetime, end: datetime
+) -> list[dict]:
+    """The first root of each trace whose first root began in [start, end), oldest first."""
+    params = {
+        **_KEYS,
+        "project_id": project_id,
         "agent_id": agent_id,
-        **bounds,
-        "limit": MAX_RUNS + 1,
+        "from_ns": to_ns(start - ROOT_LOOKBACK),
+        "end_ns": to_ns(end),
+        "limit": _ROOTS_PER_READ,
     }
+    window_start = to_ns(start)
+    first: dict[str, dict] = {}
+    runs = 0
+    while True:
+        rows = service.execute(ROOTS_SQL, params).as_dicts()
+        for row in rows:
+            if row["trace_id"] not in first:
+                first[row["trace_id"]] = row
+                runs += int(row["start_ns"]) >= window_start
+        if runs > MAX_RUNS:
+            raise TooManyRuns()
+        if len(rows) < params["limit"]:
+            return [
+                row for row in first.values() if int(row["start_ns"]) >= window_start
+            ]
+        # The next read starts at the last instant read, so roots that share it
+        # are not lost; it grows when one instant fills a whole read.
+        last = int(rows[-1]["start_ns"])
+        if last == params["from_ns"]:
+            params["limit"] *= 2
+        params["from_ns"] = last
 
 
-def _version(value) -> int | None:
-    """EE versions are positive integers; 0 (absent or unreadable) or less is unversioned."""
-    number = int(value or 0)
-    return number if number > 0 else None
+def _llm_costs(
+    service, trace_ids: Collection[str], *, project_id: str, start: datetime, end: datetime
+) -> dict[str, dict]:
+    if not trace_ids:
+        return {}
+    params = {
+        "project_id": project_id,
+        "from_ns": to_ns(start - ROOT_LOOKBACK),
+        "end_ns": to_ns(end + CHILD_GRACE),
+        "cost_key": "gen_ai.cost.total",
+    }
+    traces = ""
+    if len(trace_ids) <= INDEXED_IDS:
+        traces = "AND trace_id IN {trace_ids:Array(String)}"
+        params["trace_ids"] = list(trace_ids)
+    rows = service.execute(LLM_COST_SQL.replace("{traces}", traces), params).as_dicts()
+    return {row["trace_id"]: row for row in rows}
 
 
-_EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
-
-
-def run_from_row(row: dict) -> AgentRun:
-    started = _EPOCH + timedelta(microseconds=int(row["started_us"]))
+def _run(root: dict, llm: dict | None) -> AgentRun:
+    version = _integer(root["version"])
     return AgentRun(
-        trace_id=str(row["trace_id"]),
-        task_id=str(row["task_id"] or ""),
-        version=_version(row["version"]),
-        started_at=started,
-        latency_ms=int(row["latency_ms"] or 0),
-        approval_wait_ms=max(0, int(row["approval_wait_ms"] or 0)),
-        status=str(row["status"] or ""),
-        llm_spans=int(row["llm_spans"]),
-        unpriced_llm_spans=int(row["unpriced_llm_spans"]),
-        cost_micros=int(row["cost_micros"]),
+        trace_id=root["trace_id"],
+        task_id=str(root["task_id"] or ""),
+        # EE versions are positive integers; anything else is unversioned.
+        version=version if version > 0 else None,
+        started_at=from_ns(root["start_ns"]),
+        latency_ms=int(root["duration_ms"] or 0),
+        approval_wait_ms=max(0, _integer(root["approval_wait_ms"])),
+        status=str(root["status"] or ""),
+        llm_spans=int(llm["llm_spans"]) if llm else 0,
+        unpriced_llm_spans=int(llm["unpriced_llm_spans"]) if llm else 0,
+        cost_micros=int(llm["cost_micros"] or 0) if llm else 0,
     )
 
 
 def read_agent_runs(
-    *, project_id: str, agent_id: str, start: datetime, end: datetime, executor=None
+    *, project_id: str, agent_id: str, start: datetime, end: datetime, service=None
 ) -> list[AgentRun]:
     """The agent's runs whose root began in [start, end), oldest first.
 
-    ``executor`` is the CH25 read service (``V2AnalyticsQueryService``) unless a test passes
-    its own. Raises ``TooManyRuns`` past ``MAX_RUNS``.
+    ``service`` is a ``TrajectDbQueryService`` unless a test passes its own. Raises
+    ``TooManyRuns`` past ``MAX_RUNS``.
     """
-    if executor is None:
-        from tracer.services.clickhouse.v2.query_service import (
-            V2AnalyticsQueryService,
-        )
+    if service is None:
+        from tracer.services.trajectdb.query_service import TrajectDbQueryService
 
-        executor = V2AnalyticsQueryService()
-    params = statement_params(
-        project_id=project_id, agent_id=agent_id, start=start, end=end
+        service = TrajectDbQueryService()
+    roots = _first_roots(
+        service, project_id=project_id, agent_id=agent_id, start=start, end=end
     )
-    result = executor.execute_ch_query(AGENT_RUNS_SQL, params)
-    if len(result.data) > MAX_RUNS:
-        raise TooManyRuns()
-    return [run_from_row(row) for row in result.data]
+    llm = _llm_costs(
+        service,
+        [root["trace_id"] for root in roots],
+        project_id=project_id,
+        start=start,
+        end=end,
+    )
+    return [_run(root, llm.get(root["trace_id"])) for root in roots]

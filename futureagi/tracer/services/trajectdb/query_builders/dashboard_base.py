@@ -52,8 +52,8 @@ def resolve_dashboard_window(config: dict[str, Any]) -> tuple[datetime, datetime
     return now - timedelta(days=days), now
 
 
-def bucket_sql(granularity: str, column: str = "s.start_ns") -> str:
-    """UTC bucket expression. No timezone argument can be supplied by callers."""
+def bucket_sql(granularity: str, column: str = "start_ns") -> str:
+    """The start of ``column``'s UTC bucket. Both are epoch nanoseconds."""
     unit = str(granularity or "day").lower()
     if unit not in GRANULARITIES:
         unit = "day"
@@ -65,13 +65,13 @@ def bucket_sql(granularity: str, column: str = "s.start_ns") -> str:
         "month": "toStartOfMonth",
         "year": "toStartOfYear",
     }[unit]
-    return f"{fn}(toDateTime({column} / 1000000000, 'UTC'))"
+    return f"{fn}({column})"
 
 
 def window_sql(params: dict[str, Any], start: datetime, end: datetime, *, prefix: str = "window") -> str:
     params[f"{prefix}_start_ns"] = datetime_to_ns(start)
     params[f"{prefix}_end_ns"] = datetime_to_ns(end)
-    return f"s.start_ns >= {{{prefix}_start_ns:Int64}} AND s.start_ns < {{{prefix}_end_ns:Int64}}"
+    return f"start_ns >= {{{prefix}_start_ns:Int64}} AND start_ns < {{{prefix}_end_ns:Int64}}"
 
 
 def safe_identifier(value: Any, default: str = "value") -> str:
@@ -98,11 +98,17 @@ class DashboardQueryBuilderBase:
         self.breakdowns = list(config.get("breakdowns") or ())
         self.start_date, self.end_date = resolve_dashboard_window(config)
 
-    def project_predicate(self, alias: str = "s") -> str:
+    def project_predicate(self, alias: str = "") -> str:
         prefix = f"{alias}." if alias else ""
         if len(self.project_ids) == 1:
             return f"{prefix}project_id = {{project_id:String}}"
         return f"{prefix}project_id IN {{project_ids:Array(String)}}"
+
+    def window_params(self) -> dict[str, Any]:
+        return {
+            "window_start_ns": datetime_to_ns(self.start_date),
+            "window_end_ns": datetime_to_ns(self.end_date),
+        }
 
     def base_params(self) -> dict[str, Any]:
         params: dict[str, Any] = {}
@@ -114,14 +120,14 @@ class DashboardQueryBuilderBase:
         params["window_end_ns"] = datetime_to_ns(self.end_date)
         return params
 
-    def time_scope(self, alias: str = "s", params: dict[str, Any] | None = None) -> str:
-        params = params if params is not None else self.base_params()
+    def time_scope(self, params: dict[str, Any]) -> str:
+        """The projects' live spans in the window, over an unaliased ``spans``."""
         params["window_start_ns"] = datetime_to_ns(self.start_date)
         params["window_end_ns"] = datetime_to_ns(self.end_date)
-        return f"{self.project_predicate(alias)} AND ifNull({alias}.is_deleted, 0) = 0 AND {alias}.start_ns >= {{window_start_ns:Int64}} AND {alias}.start_ns < {{window_end_ns:Int64}}"
+        return f"{self.project_predicate()} AND is_deleted = 0 AND start_ns >= {{window_start_ns:Int64}} AND start_ns < {{window_end_ns:Int64}}"
 
     def build_all_queries(self) -> list[tuple[str, dict[str, Any], dict[str, Any]]]:
-        return [(self.build_metric_query(metric)[0], self.build_metric_query(metric)[1], self.metric_info(metric)) for metric in self.metrics]
+        return [(*self.build_metric_query(metric), self.metric_info(metric)) for metric in self.metrics]
 
     def metric_info(self, metric: dict[str, Any]) -> dict[str, Any]:
         return {"id": metric.get("id") or metric.get("name") or "", "name": metric.get("display_name") or metric.get("displayName") or metric.get("name") or metric.get("id") or "", "type": metric.get("type", "system_metric"), "aggregation": metric.get("aggregation", "avg")}

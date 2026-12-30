@@ -4,7 +4,7 @@ Auto-instrumentation for Django, Celery, databases, HTTP clients, LLMs, and clou
 This module provides comprehensive OpenTelemetry instrumentation for:
 - Web frameworks: Django, ASGI
 - Task queues: Celery
-- Databases: PostgreSQL (psycopg), Redis, ClickHouse, TrajectDB
+- Databases: PostgreSQL (psycopg), Redis, TrajectDB
 - HTTP clients: requests, httpx, urllib3, aiohttp
 - LLM providers: OpenAI, Anthropic, Bedrock, Google AI, Vertex AI, LiteLLM (via traceAI)
 - Agent frameworks: CrewAI
@@ -16,8 +16,6 @@ LLM instrumentation uses traceAI (https://github.com/future-agi/traceAI).
 
 import re
 from collections.abc import Mapping
-from contextlib import contextmanager
-from contextvars import ContextVar
 from functools import wraps
 from typing import Any, Callable, Optional
 
@@ -428,232 +426,6 @@ def instrument_all_vector_dbs() -> None:
     """
     # Vector DB instrumentation disabled - packages not installed
     pass
-
-
-# =============================================================================
-# ClickHouse Custom Instrumentation
-# =============================================================================
-
-# Global tracer for custom instrumentation
-_clickhouse_tracer = None
-_suppress_clickhouse_query_span = ContextVar(
-    "suppress_clickhouse_query_span", default=False
-)
-
-
-@contextmanager
-def suppress_clickhouse_query_span():
-    """Omit synchronous query spans in this call context, not on the pooled client."""
-    token = _suppress_clickhouse_query_span.set(True)
-    try:
-        yield
-    finally:
-        _suppress_clickhouse_query_span.reset(token)
-
-
-def _get_clickhouse_tracer():
-    """Get or create the ClickHouse tracer."""
-    global _clickhouse_tracer
-    if _clickhouse_tracer is None:
-        from opentelemetry import trace
-
-        _clickhouse_tracer = trace.get_tracer("tfc.clickhouse")
-    return _clickhouse_tracer
-
-
-def trace_clickhouse_query(func: Callable) -> Callable:
-    """
-    Decorator to trace ClickHouse queries.
-
-    Usage:
-        @trace_clickhouse_query
-        def execute_query(query, params=None):
-            return client.execute(query, params)
-
-    Or wrap existing functions:
-        client.execute = trace_clickhouse_query(client.execute)
-    """
-
-    @wraps(func)
-    def wrapper(*args, **kwargs):
-        if _suppress_clickhouse_query_span.get():
-            return func(*args, **kwargs)
-        name, kind, attributes = _clickhouse_span_args(args, kwargs)
-        with _get_clickhouse_tracer().start_as_current_span(
-            name,
-            kind=kind,
-            attributes=attributes,
-            record_exception=False,
-            set_status_on_exception=False,
-        ) as span:
-            try:
-                result = func(*args, **kwargs)
-                _record_clickhouse_result(span, result, kwargs)
-                return result
-
-            except Exception as e:
-                _record_clickhouse_error(span, e)
-                raise
-
-    return wrapper
-
-
-def trace_clickhouse_stream(func: Callable) -> Callable:
-    """Trace a streaming query (``execute_iter`` / ``query_row_block_stream``).
-
-    The span ends when the returned iterator or stream context is exhausted,
-    closed, or fails, so it carries the real duration and server errors.
-    """
-
-    @wraps(func)
-    def wrapper(*args, **kwargs):
-        name, kind, attributes = _clickhouse_span_args(args, kwargs)
-        span = _get_clickhouse_tracer().start_span(
-            name, kind=kind, attributes=attributes
-        )
-        try:
-            stream = func(*args, **kwargs)
-        except Exception as e:
-            _record_clickhouse_error(span, e)
-            span.end()
-            raise
-
-        def rows():
-            try:
-                yield from stream
-            except Exception as e:
-                _record_clickhouse_error(span, e)
-                raise
-            finally:
-                span.end()
-
-        @contextmanager
-        def blocks():
-            try:
-                with stream as entered:
-                    yield entered
-            except Exception as e:
-                _record_clickhouse_error(span, e)
-                raise
-            finally:
-                span.end()
-
-        return blocks() if hasattr(stream, "__enter__") else rows()
-
-    return wrapper
-
-
-def trace_clickhouse_query_async(func: Callable) -> Callable:
-    """Async version of trace_clickhouse_query decorator."""
-
-    @wraps(func)
-    async def wrapper(*args, **kwargs):
-        name, kind, attributes = _clickhouse_span_args(args, kwargs)
-        with _get_clickhouse_tracer().start_as_current_span(
-            name,
-            kind=kind,
-            attributes=attributes,
-            record_exception=False,
-            set_status_on_exception=False,
-        ) as span:
-            try:
-                result = await func(*args, **kwargs)
-                _record_clickhouse_result(span, result, kwargs)
-                return result
-
-            except Exception as e:
-                _record_clickhouse_error(span, e)
-                raise
-
-    return wrapper
-
-
-def _clickhouse_span_args(args: tuple, kwargs: dict) -> tuple[str, Any, dict]:
-    """Span name, kind and attributes for a query taken from the call arguments."""
-    from opentelemetry.trace import SpanKind
-
-    query = args[0] if args else kwargs.get("query", "unknown")
-    if not isinstance(query, str):
-        query = str(query)
-    stripped = query.strip()
-    operation = stripped.split(maxsplit=1)[0].upper() if stripped else "QUERY"
-    return (
-        f"clickhouse.{operation.lower()}",
-        SpanKind.CLIENT,
-        {
-            "db.system": "clickhouse",
-            "db.operation": operation,
-            "db.statement": query[:1000] if len(query) > 1000 else query,
-        },
-    )
-
-
-def _record_clickhouse_result(span: Any, result: Any, kwargs: dict) -> None:
-    """Record row counts; ``with_column_types`` wraps rows in a (rows, types) tuple."""
-    if kwargs.get("with_column_types") and isinstance(result, tuple):
-        result = result[0]
-    if isinstance(result, int):
-        span.set_attribute("db.rows_affected", result)
-    elif hasattr(result, "__len__") and not isinstance(result, str):
-        span.set_attribute("db.rows_returned", len(result))
-    elif isinstance(getattr(result, "row_count", None), int):
-        # clickhouse-connect QueryResult exposes row_count, not __len__.
-        span.set_attribute("db.rows_returned", result.row_count)
-
-
-def _record_clickhouse_error(span: Any, error: Exception) -> None:
-    """Record the error's class and server code, never its text: a driver error
-    can quote the statement and the values bound into it."""
-    from opentelemetry.trace import Status, StatusCode
-
-    error_type = type(error).__name__
-    span.set_status(Status(StatusCode.ERROR, error_type))
-    span.set_attribute("error.type", error_type)
-    code = getattr(error, "code", None)
-    if isinstance(code, int):
-        span.set_attribute("error.code", code)
-
-
-# Query entry points of clickhouse-driver (native) and clickhouse-connect (HTTP).
-_CLICKHOUSE_QUERY_METHODS = ("execute", "query", "command")
-# Streaming entry points whose result is consumed after the call returns.
-_CLICKHOUSE_STREAM_METHODS = ("execute_iter", "query_row_block_stream")
-
-
-def instrument_clickhouse_client(client: Any) -> Any:
-    """
-    Instrument a ClickHouse client instance.
-
-    Usage:
-        from clickhouse_driver import Client
-        client = Client(host='localhost')
-        client = instrument_clickhouse_client(client)
-
-    Args:
-        client: ClickHouse client instance
-
-    Returns:
-        Instrumented client (unchanged when OTEL is disabled)
-    """
-    from . import config
-
-    if not config.OTEL_ENABLED or getattr(client, "_otel_instrumented", False) is True:
-        return client
-
-    for name in _CLICKHOUSE_QUERY_METHODS + _CLICKHOUSE_STREAM_METHODS:
-        method = getattr(client, name, None)
-        if not callable(method):
-            continue
-        tracer = (
-            trace_clickhouse_stream
-            if name in _CLICKHOUSE_STREAM_METHODS
-            else trace_clickhouse_query
-        )
-        setattr(client, name, tracer(method))
-    client._otel_instrumented = True
-    logger.debug("instrumented", library="clickhouse")
-
-    return client
 
 
 # =============================================================================
@@ -1914,7 +1686,7 @@ def instrument_for_django() -> None:
 
     This enables comprehensive tracing for:
     - HTTP requests/responses (Django views, middleware)
-    - Database queries (PostgreSQL, ClickHouse, TrajectDB)
+    - Database queries (PostgreSQL, TrajectDB)
     - Redis operations
     - Outgoing HTTP calls (requests, httpx, urllib3, aiohttp)
     - gRPC calls
@@ -1973,7 +1745,7 @@ def instrument_for_celery() -> None:
 
     This enables comprehensive tracing for:
     - Task execution (start, success, failure, retry)
-    - Database queries (PostgreSQL, ClickHouse, TrajectDB)
+    - Database queries (PostgreSQL, TrajectDB)
     - Redis operations
     - Outgoing HTTP calls (requests, httpx, urllib3, aiohttp)
     - LLM providers (OpenAI, Anthropic, Bedrock, Cohere, Google AI, Vertex AI, HuggingFace)
@@ -2026,7 +1798,7 @@ def instrument_for_temporal() -> None:
     Apply all relevant instrumentation for Temporal workers.
 
     This enables comprehensive tracing for:
-    - Database queries (PostgreSQL, ClickHouse, TrajectDB)
+    - Database queries (PostgreSQL, TrajectDB)
     - Redis operations
     - Outgoing HTTP calls (requests, httpx, urllib3, aiohttp)
     - LLM providers (OpenAI, Anthropic, Bedrock, Cohere, Google AI, Vertex AI, HuggingFace)

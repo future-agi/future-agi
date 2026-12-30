@@ -419,7 +419,6 @@ def test_trace_retention_keys_are_documented_and_keep_everything() -> None:
     keys = {
         "TRACE_RETENTION_DAYS",
         "TRACE_RETENTION_GRACE_DAYS",
-        "TRACE_RETENTION_CH_CLUSTER",
     }
     assert keys <= documented_keys() & read_keys()
     # Shipping a window would delete data on the first --apply.

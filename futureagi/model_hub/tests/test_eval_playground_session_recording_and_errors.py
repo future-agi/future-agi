@@ -29,14 +29,14 @@ from model_hub.tests.test_eval_playground_call_recording_gate import (
 from model_hub.views import separate_evals as playground
 from tracer.models.project import Project
 from tracer.models.trace import Trace
-from tracer.services.clickhouse.v2.span_reader import (
-    _DATA_KEYS,
-    CHSpanReader,
-    _row_to_chspan,
-)
 from tracer.services.simulation_visibility import (
     RESOURCE_MARK_KEY,
     SIMULATION_MARK_KEY,
+)
+from tracer.services.trajectdb.span_reader import (
+    SPAN_FIELDS,
+    TrajectDbSpan,
+    TrajectDbSpanReader,
 )
 
 pytestmark = pytest.mark.django_db
@@ -76,8 +76,8 @@ def _ch_span(
     metadata: dict | None = None,
     resource_attrs: dict | None = None,
 ):
-    """Build a decoded CHSpan row matching the production ClickHouse decoder."""
-    row = dict.fromkeys(_DATA_KEYS, "")
+    """Build a span as the reader returns it."""
+    row = dict.fromkeys(SPAN_FIELDS, "")
     row.update(
         id=span_id or str(uuid.uuid4()),
         project_id=project_id,
@@ -108,7 +108,7 @@ def _ch_span(
         tags="[]",
         span_events="[]",
     )
-    return _row_to_chspan(tuple(row[key] for key in _DATA_KEYS))
+    return TrajectDbSpan(**row)
 
 
 @pytest.fixture
@@ -150,7 +150,7 @@ def set_artifact_level(monkeypatch):
 
 @pytest.fixture
 def harness(auth_client, project, eval_template, monkeypatch):
-    """Real POST /model-hub/eval-playground/ harness with stand-in CH store."""
+    """Real POST /model-hub/eval-playground/ harness with a stand-in trace store."""
     monkeypatch.setattr("tfc.ee_gates.turing_oss_gate_for_template", lambda *_: None)
     run_eval = Mock(
         return_value={
@@ -178,20 +178,21 @@ def harness(auth_client, project, eval_template, monkeypatch):
             "external_session_id": f"ext-{session_id[:8]}",
             "bookmarked": False,
             "first_seen": START,
+            "canonical_session_id": session_id,
         }
         monkeypatch.setattr(
-            "tracer.services.clickhouse.v2.trace_session_dict_reader."
+            "tracer.services.trajectdb.trace_session_dict_reader."
             "resolve_session_fields",
             lambda _ids, **_kwargs: {session_id: fields},
         )
-        reader = create_autospec(CHSpanReader, instance=True)
+        reader = create_autospec(TrajectDbSpanReader, instance=True)
         reader.__enter__.return_value = reader
         canonical = {session_id: session_id}
-        reader._resolve_session_ids_to_canonical.return_value = canonical
+        reader.resolve_session_ids_to_canonical.return_value = canonical
         reader.session_trace_ids.return_value = list(trace_ids)
         reader.list_by_session.return_value = list(spans)
         monkeypatch.setattr(
-            "tracer.services.clickhouse.v2.get_reader",
+            "tracer.services.trajectdb.span_reader.get_reader",
             lambda: reader,
         )
         monkeypatch.setattr(
@@ -508,7 +509,7 @@ def test_session_context_fails_closed_and_logs_error_type_only(
         )
     else:
         monkeypatch.setattr(
-            "tracer.services.clickhouse.v2.trace_session_dict_reader."
+            "tracer.services.trajectdb.trace_session_dict_reader."
             "resolve_session_fields",
             Mock(side_effect=RuntimeError(sentinel)),
         )

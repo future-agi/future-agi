@@ -27,6 +27,7 @@ import time
 from types import SimpleNamespace
 import uuid
 
+from deploy.update.contracts import STANDALONE_SERVICES
 from scripts.rehearse_update_compatibility import RehearsalError
 from scripts.update_rehearsal_trace_reference import TRACE_REFERENCE_MODELS, seed_trace_reference_family
 from scripts.update_rehearsal_eval_task_reference import (
@@ -151,7 +152,7 @@ import sys, os, json
 sys.path.insert(0, '/app/backend')
 os.environ.setdefault('DJANGO_SETTINGS_MODULE','tfc.settings.settings')
 os.environ['NO_STARTUP_DB_MUTATIONS']='true'
-os.environ['FI_SKIP_CH25_MIGRATION']='1'
+os.environ['FI_SKIP_TRAJECTDB_MIGRATION']='1'
 import django
 django.setup()
 a=json.load(sys.stdin)
@@ -344,7 +345,7 @@ async def main():
     c=await get_client()
     if a['action']=='create':
         h=await c.start_workflow(TaskRunnerWorkflow.run,TaskRunnerInput(
-            activity_name='drain_outbox_cdc',args=[],kwargs={},queue='tasks_s',time_limit=60,max_retries=0),
+            activity_name='dispatch_export_schedules',args=[],kwargs={},queue='tasks_s',time_limit=60,max_retries=0),
             id=a['id'],task_queue='tasks_s')
         await asyncio.wait_for(h.result(),120)
         rid=h.first_execution_run_id
@@ -359,6 +360,25 @@ async def main():
     print(json.dumps({'identity':a['id']+'/'+d.run_id,'run_id':d.run_id,
                      'payload_sha256':hashlib.sha256(raw).hexdigest()}))
 asyncio.run(main())
+"""
+
+# One read of TrajectDB with the app's own URL and key, which therefore never appear in an argv. The
+# read-only header makes the server refuse writes. A 200 counts only in the exact result shape.
+TRAJECTDB_QUERY = """
+import sys, os, json, urllib.parse, urllib.request
+a=json.load(sys.stdin)
+key=os.environ.get('TRAJECTDB_ADMIN_API_KEY') or os.environ['TRAJECTDB_API_KEY']
+url=os.environ['TRAJECTDB_URL'].rstrip('/')+'/?'+urllib.parse.urlencode({'param_'+k:v for k,v in a['params'].items()})
+request=urllib.request.Request(url,data=(a['sql']+' FORMAT JSONCompact').encode(),headers={
+    'Authorization':'Bearer '+key,'Content-Type':'text/plain; charset=utf-8','X-TrajectDB-Read-Only':'1'})
+with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(request,timeout=30) as response:
+    raw=response.read(4*1024*1024+1)
+assert len(raw)<=4*1024*1024
+d=json.loads(raw)
+assert type(d.get('data')) is list and d.get('rows')==len(d['data']) and type(d.get('meta')) is list
+names=[c['name'] for c in d['meta']]
+assert len(set(names))==len(names) and all(len(row)==len(names) for row in d['data'])
+print(json.dumps([dict(zip(names,row)) for row in d['data']]))
 """
 
 REDIS_OPERATION = """
@@ -1004,7 +1024,7 @@ asyncio.run(main())
 
 
 class ProductWitnesses:
-    """Own exact API/S3/collector/workflow identities, not a whole-database dump."""
+    """Own exact API/S3/collector/mirror/workflow identities, not a whole-database dump."""
     def __init__(self, driver):
         self.d = driver
         self.namespaces = {}
@@ -1062,9 +1082,14 @@ class ProductWitnesses:
             'project_type':'observe'})),scopeSpans=[dict(scope={'name':'update-qualification'},spans=[dict(
                 traceId=trace.hex,spanId=span,name=namespace,kind=1,startTimeUnixNano=str(start),
                 endTimeUnixNano=str(start+50000000),attributes=attrs({'qualification.namespace':namespace}),status={'code':1})])])])
+        ingest = dict(headers={'X-Api-Key':keys['api_key'],'X-Secret-Key':keys['secret_key']},port='FI_COLLECTOR_OTLP_HTTP_PORT')
+        self._http('/v1/traces',payload=payload,**ingest)
+        kept_trace, kept_span = uuid.uuid4(), secrets.token_hex(8)
         if spool is not None:
-            spool.pause_delivery()
-        self._http('/v1/traces',payload=payload,headers={'X-Api-Key':keys['api_key'],'X-Secret-Key':keys['secret_key']},port='FI_COLLECTOR_OTLP_HTTP_PORT')
+            from scripts.update_rehearsal_spool import undeliverable_spans
+            self.d._secret_values.update((str(kept_trace), kept_trace.hex, kept_span))
+            self._http('/v1/traces',payload=undeliverable_spans(namespace,kept_trace.hex,kept_span,start),**ingest)
+        dataset = self._create_dataset(headers, namespace)
         obj = dict(action='create',bucket='qualification-'+uuid.uuid4().hex,key=namespace,
                    body=base64.b64encode(secrets.token_bytes(4096)).decode())
         self.d._secret_values.add(obj['bucket'])
@@ -1077,19 +1102,10 @@ class ProductWitnesses:
                        if spool is None else [])
         produced = [r['identity'] for r in final_spool if initial_spool.get(r['identity'])!=r['payload_sha256']]
         self.namespaces[label] = dict(namespace=namespace,account=account,headers=headers,trace_id=str(trace),
-            span_id=span,object=obj,workflow=workflow,spool_paths=produced)
+            span_id=span,object=obj,workflow=workflow,spool_paths=produced,dataset_id=dataset)
         if spool is not None:
-            from scripts.update_rehearsal_spool import ObservedSpoolWitnessError
             project = str(self._span_row(self.namespaces[label])['project_id'])
-            deadline = time.monotonic() + 60
-            while True:
-                try:
-                    spool.capture(label, namespace, headers['X-Organization-Id'], headers['X-Workspace-Id'], project)
-                    break
-                except ObservedSpoolWitnessError as exc:
-                    if str(exc) != 'attributable observed-catalog spool record unavailable' or time.monotonic() >= deadline:
-                        raise
-                    time.sleep(.25)
+            spool.capture(label, namespace, str(kept_trace), kept_span, project)
         else:
             for family in ('collector','telemetry'):
                 if not any(path.startswith('/data/'+family+'/') for path in produced):
@@ -1098,6 +1114,37 @@ class ProductWitnesses:
             if not produced:
                 raise p.ManualRelease('witness_operation_unavailable')
         return self.read(label)
+
+    def _create_dataset(self, headers, name):
+        """A row of a table the pg-mirror copies, made by the product's own API."""
+        created = self._http('/model-hub/develops/create-empty-dataset/',payload={'new_dataset_name':name},headers=headers)
+        producer().need(created.get('dataset_name') == name, 'dataset API created another dataset')
+        dataset = str(uuid.UUID(created['dataset_id']))
+        self.d._secret_values.add(dataset)
+        return dataset
+
+    def _mirrored_dataset(self, dataset_id, *, wait):
+        """The mirror's copy in TrajectDB. It arrives by logical replication, so a new row is waited for."""
+        p = producer()
+        sql = ("SELECT id, name, organization_id, workspace_id, deleted FROM pg_model_hub_dataset "
+               "WHERE id = {dataset:String}")
+        deadline = time.monotonic() + (120 if wait else 0)
+        while True:
+            rows = self.d.trajectdb(sql, params={'dataset': dataset_id})
+            if rows or time.monotonic() >= deadline: break
+            time.sleep(.5)
+        p.need(len(rows) <= 1, 'ambiguous mirrored witness')
+        return rows[0] if rows else None
+
+    def mirror_follows(self, label):
+        """A change made NOW in PostgreSQL reaches TrajectDB.
+
+        The mirror's own readiness is not proof: restored beside a checkpoint of another snapshot it
+        reports ready and never delivers what lies in between.
+        """
+        dataset = self._create_dataset(self.namespaces[label]['headers'], PREFIX + 'mirror-' + uuid.uuid4().hex)
+        producer().need(self._mirrored_dataset(dataset, wait=True) is not None,
+                        'the pg-mirror does not follow PostgreSQL')
 
     def read(self, label):
         p, n = producer(), self.namespaces[label]
@@ -1117,7 +1164,10 @@ class ProductWitnesses:
         result = [dict(domain='postgres_app',identity=identity,origin='product_api',
                        payload_sha256=p.sha(p.canonical_json(payload))) for identity,payload in relational.items()]
         span = self._span_row(n)
-        result.append(dict(domain='clickhouse',identity=n['trace_id']+'/'+n['span_id'],origin='collector_ingestion',payload_sha256=p.sha(p.canonical_json(span))))
+        result.append(dict(domain='trajectdb',identity=n['trace_id']+'/'+n['span_id'],origin='collector_ingestion',payload_sha256=p.sha(p.canonical_json(span))))
+        mirrored = self._mirrored_dataset(n['dataset_id'], wait=True)
+        p.need(mirrored is not None and mirrored['name'] == n['namespace'], 'mirrored dataset witness not visible')
+        result.append(dict(domain='pg_mirror',identity='model_hub_dataset/'+n['dataset_id'],origin='product_api_replicated',payload_sha256=p.sha(p.canonical_json(mirrored))))
         obj = self.d.app_python(S3_OPERATION,dict(n['object'],action='read'))
         result.append(dict(domain='object_store',origin='bundled_s3_api',**obj))
         workflow = self.d.app_python(TEMPORAL_OPERATION,dict(action='read',id=n['namespace'],run_id=n['workflow']['run_id']))
@@ -1133,21 +1183,20 @@ class ProductWitnesses:
 
     def _span_row(self, namespace):
         p = producer()
-        sql = ("SELECT id, trace_id, name, project_id, service_name, start_time, end_time, "
-               "status, attrs_string FROM spans FINAL WHERE trace_id = {trace:String} "
-               "AND id = {span:String} FORMAT JSONEachRow")
+        sql = ("SELECT id, trace_id, name, project_id, service_name, start_ns, end_ns, status, "
+               "JSONExtractString(attributes, 'qualification.namespace') AS namespace FROM spans "
+               "WHERE trace_id = {trace:String} AND id = {span:String}")
         deadline = time.monotonic()+120
         while True:
-            rows = self.d.clickhouse(sql,params={'trace':namespace['trace_id'],'span':namespace['span_id']})
+            rows = self.d.trajectdb(sql,params={'trace':namespace['trace_id'],'span':namespace['span_id']})
             if rows: break
             p.need(time.monotonic()<deadline, 'collector witness not visible')
             time.sleep(.5)
         p.need(len(rows)==1, 'ambiguous collector witness')
+        p.need(rows[0]['namespace']==namespace['namespace'], 'collector witness lost its attributes')
         return rows[0]
 
     def assert_absent(self, label):
-        from scripts.update_rehearsal_spool import ObservedSpoolWitnessError
-
         p, n = producer(), self.namespaces[label]
         survivors, failed_probes = [], []
         self.d._diagnostic_data['witness_absence'] = dict(
@@ -1173,14 +1222,17 @@ class ProductWitnesses:
             survivors.extend(kind for kind in relations if present[kind])
 
         def collector():
-            rows = self.d.clickhouse(
-                'SELECT id FROM spans FINAL WHERE trace_id={trace:String} '
-                'AND id={span:String} FORMAT JSONEachRow',
+            rows = self.d.trajectdb(
+                'SELECT id FROM spans WHERE trace_id={trace:String} AND id={span:String}',
                 params={'trace': n['trace_id'], 'span': n['span_id']},
             )
             p.need(isinstance(rows, list), 'invalid collector witness observation')
             if rows:
                 survivors.append('collector span')
+
+        def mirror():
+            if self._mirrored_dataset(n['dataset_id'], wait=False) is not None:
+                survivors.append('mirrored dataset')
 
         def record_absence(kind, result):
             if result == {'absent': False}:
@@ -1200,23 +1252,15 @@ class ProductWitnesses:
             spool = getattr(self.d, 'spool_witness', None)
             detail = 'target-only shared-file absence was not observed'
             p.need(spool is not None, detail)
-            try:
-                absent = spool.assert_absent(label)
-            except ObservedSpoolWitnessError as exc:
-                if exc.safe_detail not in (
-                    'target-only observed-catalog record remains in spool',
-                    'target-only observed-catalog record remains in index',
-                ):
-                    raise
-                absent = False
+            absent = spool.assert_absent(label)
             if absent is False:
-                survivors.append('shared-file spool')
+                survivors.append('dead-letter record')
             else:
                 p.need(absent is True, detail)
 
         first_error = None
         for store, probe in (
-            ('postgres_app', relational), ('clickhouse', collector),
+            ('postgres_app', relational), ('trajectdb', collector), ('pg_mirror', mirror),
             ('object_store', object_store), ('temporal', temporal),
             ('shared_files', shared_files),
         ):
@@ -1439,12 +1483,12 @@ class ShippingRehearsal:
         try:
             rows = inst.containers()
             ids = []
-            for item in rows[:3]:
+            for item in rows[:len(STANDALONE_SERVICES)]:
                 record = json.loads(inst.docker_run('inspect', item['id']).stdout)[0]
                 if record['Config']['Labels'].get('com.docker.compose.project') != self.project:
                     raise RuntimeError('foreign diagnostic container')
                 service = record['Config']['Labels'].get('com.docker.compose.service')
-                if service not in ('app', 'postgres', 'clickhouse'):
+                if service not in STANDALONE_SERVICES:
                     raise RuntimeError('foreign diagnostic service')
                 ids.append(record['Id'])
                 state = record['State']
@@ -1549,9 +1593,9 @@ class ShippingRehearsal:
         values.update(self.ports,COMPOSE_PROJECT_NAME=self.project,COMPOSE_PROFILES='',GOOGLE_APPLICATION_CREDENTIALS='/dev/null',
             FUTURE_AGI_VERSION=self.row.release.manifest['version'], **REHEARSAL_TELEMETRY, **REHEARSAL_SIGNUP)
         values['INTEGRATION_ENCRYPTION_KEY']=base64.urlsafe_b64encode(secrets.token_bytes(32)).decode()
-        for key in ('SECRET_KEY','REDIS_PASSWORD','PG_PASSWORD','CH_PASSWORD','MINIO_ROOT_PASSWORD','AGENTCC_INTERNAL_API_KEY','AGENTCC_ADMIN_TOKEN'):
+        for key in ('SECRET_KEY','REDIS_PASSWORD','PG_PASSWORD','TRAJECTDB_API_KEY','TRAJECTDB_OIDC_HS256_SECRET','MINIO_ROOT_PASSWORD','AGENTCC_INTERNAL_API_KEY','AGENTCC_ADMIN_TOKEN'):
             values[key]=secrets.token_hex(32)
-        self._secret_values.update(str(values[k]) for k in values if any(part in k for part in ('KEY', 'PASSWORD', 'TOKEN')))
+        self._secret_values.update(str(values[k]) for k in values if any(part in k for part in ('KEY', 'PASSWORD', 'TOKEN', 'SECRET')))
         path=self.root/'.env'
         path.write_text(''.join(str(k)+'='+str(v)+'\n' for k,v in values.items()))
         path.chmod(0o600)
@@ -1571,7 +1615,7 @@ class ShippingRehearsal:
         arch={'aarch64':'arm64','x86_64':'amd64'}.get(daemon_info['Architecture'],daemon_info['Architecture'])
         p.equal(daemon_info['OSType']+'/'+arch,self.row.platform,'native product rehearsal required')
         model=self.installation.config(refresh=True)
-        p.need(set(model['services'])=={'app','postgres','clickhouse'} and set(model['volumes'])==set(p.VOLUME_ROLES),'unsupported rehearsal model')
+        p.need(set(model['services'])==set(STANDALONE_SERVICES) and set(model['volumes'])==set(p.VOLUME_ROLES),'unsupported rehearsal model')
         require_rehearsal_telemetry(model)
         require_rehearsal_signup_open(model)
         for service in model['services'].values():
@@ -1691,6 +1735,7 @@ class ShippingRehearsal:
                 RELATIONAL_ABSENCE: 'relational_absence',
                 S3_ABSENCE: 'object_store_absence',
                 TEMPORAL_ABSENCE: 'temporal_absence',
+                TRAJECTDB_QUERY: 'trajectdb_read',
             }.get(source, 'app_python')
             self._record_product_failure(
                 operation, result, script_sha256=p.sha(source.encode()), source=source
@@ -1701,25 +1746,9 @@ class ShippingRehearsal:
         p.need(result.returncode==0,'product witness operation failed')
         return decode_product_output(result.stdout)
 
-    def clickhouse(self, sql, *, params=None):
-        from deploy.update.install import InstallError
-
-        cid = next(
-            row['id'] for row in self.installation.containers()
-            if row['service'] == 'clickhouse'
-        )
-        argv = [
-            'exec', cid, 'clickhouse-client',
-            '--user', self.installation.env.get('CH_USERNAME', 'default'),
-            '--password', self.installation.env.get('CH_PASSWORD', ''),
-            '--query', sql,
-        ]
-        argv.extend('--param_' + k + '=' + v for k, v in (params or {}).items())
-        result = self.installation.docker_run(*argv, check=False)
-        if result.returncode:
-            self._record_product_failure('clickhouse_read', result)
-            raise InstallError('ClickHouse witness read failed')
-        return [json.loads(line) for line in result.stdout.splitlines() if line.strip()]
+    def trajectdb(self, sql, *, params=None):
+        """Rows of one fixed read-only query, as {column: value}."""
+        return self.app_python(TRAJECTDB_QUERY, dict(sql=sql, params=params or {}))
 
     def pending_migration_tables(self):
         # Must be captured from the target's real MigrationLoader/model state
@@ -2101,10 +2130,12 @@ with connection.cursor() as c:
 print(json.dumps(dict(engine='postgres',table=schema+'.'+table,rows=count,bytes=size)))
 """
             return self.app_python(source,entry)
-        result=self.clickhouse('SELECT database,table,sum(rows) AS rows,sum(bytes_on_disk) AS bytes FROM system.parts WHERE active AND table={table:String} GROUP BY database,table FORMAT JSONEachRow',params={'table':entry['table']})
-        p.need(len(result)==1,'ambiguous/missing registered ClickHouse table')
-        r=result[0]
-        return dict(engine='clickhouse',table=r['database']+'.'+r['table'],rows=int(r['rows']),bytes=int(r['bytes']))
+        # The parts are summed here: sum() of these columns is a float, and null for no parts.
+        parts=self.trajectdb('SELECT database, rows, bytes_on_disk FROM system.parts WHERE active AND table={table:String}',params={'table':entry['table']})
+        databases={r['database'] for r in parts}
+        p.need(len(databases)==1,'ambiguous/missing registered TrajectDB table')
+        return dict(engine='trajectdb',table=databases.pop()+'.'+entry['table'],
+            rows=sum(int(r['rows']) for r in parts),bytes=sum(int(r['bytes_on_disk']) for r in parts))
 
     def cold_backup(self):
         p=producer()

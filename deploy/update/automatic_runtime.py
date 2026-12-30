@@ -12,7 +12,7 @@ import json
 import re
 import time
 
-from .contracts import ReasonCode
+from .contracts import ReasonCode, STANDALONE_SERVICES, STANDALONE_STORES
 from .manifest import canonical_json
 from .readiness import AutomaticReadiness, RuntimeSample
 
@@ -63,8 +63,8 @@ class HostRuntimeObserver:
         from .docker_host import inspect_volume_storage
         observation = inspect_volume_storage(self.installation, self.registration,
             helper_image_id=self.binding['images']['app'], timeout=self.timeout, measure_used_bytes=False)
-        need(observation.status == 'available' and len(observation.volumes) == 3
-             and {v.role for v in observation.volumes} == {'app-data', 'postgres-data', 'clickhouse-data'},
+        need(observation.status == 'available' and len(observation.volumes) == len(STANDALONE_STORES)
+             and {v.role for v in observation.volumes} == set(STANDALONE_STORES),
              ReasonCode.RESTORE_CAPACITY_UNKNOWN)
         need(all(v.root_identity == self.binding['volume_root_ids'][v.role]
                  and v.name == self.binding['volumes'][v.role]['Name'] for v in observation.volumes))
@@ -142,7 +142,7 @@ class AutomaticRuntime:
         """A reused Docker name is never the original physical volume object."""
         from .standalone_backup import _volume
         expected = {row['Name']: row for row in self.binding['volumes'].values()}
-        need(len(expected) == 3, ReasonCode.RESTORE_VERIFICATION_FAILED)
+        need(len(expected) == len(STANDALONE_STORES), ReasonCode.RESTORE_VERIFICATION_FAILED)
         rows = json.loads(self._read_installation().docker_run('volume', 'inspect', *sorted(expected)).stdout)
         need(len(rows) == len(expected) and {row['Name'] for row in rows} == set(expected)
              and all(_volume(row) == _volume(expected[row['Name']]) for row in rows),
@@ -167,7 +167,7 @@ class AutomaticRuntime:
         services = model.get('services', {})
         need(model.get('name') == self.binding['project']
              and set(services) == set(expected_images)
-             and {'app', 'postgres', 'clickhouse'} <= set(services) <= {'app', 'code-executor', 'postgres', 'clickhouse'},
+             and set(STANDALONE_SERVICES) <= set(services) <= {*STANDALONE_SERVICES, 'code-executor'},
              ReasonCode.UNSUPPORTED_INSTALLATION)
         need(all(not s.get('build') and s.get('restart', 'no') in ('unless-stopped', 'no')
                  and isinstance(s.get('image'), str) for s in services.values()), ReasonCode.UNSUPPORTED_INSTALLATION)
@@ -233,8 +233,8 @@ class AutomaticRuntime:
                  and row['Config']['Labels'].get('com.docker.compose.service') == service,
                  ReasonCode.RESTORE_CHILD_AMBIGUOUS)
             expected_mounts = {key: volume['Name'] for key, volume in self.binding['volumes'].items()}
-            allowed_roles = {'app': {'app-data'}, 'postgres': {'postgres-data'},
-                             'clickhouse': {'clickhouse-data'}, 'code-executor': set()}[service]
+            allowed_roles = {role for role, (owner, _) in STANDALONE_STORES.items() if owner == service}
+            need(allowed_roles or service == 'code-executor', ReasonCode.RESTORE_CHILD_AMBIGUOUS)
             actual_volumes = {mount.get('Name') for mount in row['Mounts'] if mount.get('Type') == 'volume'}
             need(actual_volumes == {expected_mounts[key] for key in allowed_roles},
                  ReasonCode.RESTORE_CHILD_AMBIGUOUS)
@@ -282,7 +282,7 @@ class AutomaticRuntime:
     def retain_failed_logs(self):
         """Best-effort private, create-once diagnostics, never restore authority.
 
-        At most three 16-KiB combined streams and five seconds TOTAL. Output
+        At most one 16-KiB combined stream per durable service and five seconds TOTAL. Output
         overflow/timeouts are recorded as unavailable rather than growing the
         archive or spending the protected recovery budget on a second copy of
         failed data. No automatic pruning, public log text or arbitrary IDs.
@@ -306,7 +306,7 @@ class AutomaticRuntime:
                 inst.runner.max_output = 16 * 1024
                 rows = {}
                 for service, expected in sorted(self.ledger.snapshot.get('target_roster', {}).items()):
-                    if service not in ('app', 'postgres', 'clickhouse'):
+                    if service not in STANDALONE_SERVICES:
                         continue
                     entry = {'id': expected['Id'], 'status': 'unavailable'}
                     try:
@@ -337,14 +337,14 @@ class AutomaticRuntime:
         return free
 
     def _dependencies(self, roster, deadline, reserve):
-        for service in ('postgres', 'clickhouse'):
+        for service in ('postgres', 'trajectdb'):
             self._watermark(reserve)
             need(self.clock() < deadline, ReasonCode.READINESS_FAILED)
             self._start(roster[service])
         while True:
             self._watermark(reserve)
             ready = True
-            for service in ('postgres', 'clickhouse'):
+            for service in ('postgres', 'trajectdb'):
                 row = self._exact(roster[service])
                 state = row['State']
                 need(state['Running'] and not state.get('Restarting') and not state.get('OOMKilled'),
@@ -356,6 +356,10 @@ class AutomaticRuntime:
             self._watermark(reserve)
             need(self.clock() < deadline, ReasonCode.READINESS_FAILED)
             if ready:
+                # Started here, not awaited: the mirror is ready only once every table it mirrors
+                # exists, and the app's migrations create those. The runtime samples still need it
+                # healthy before the update counts as done.
+                self._start(roster['trajectdb-pg-mirror'])
                 return
             self.sleep(min(1, max(0, deadline - self.clock())))
 

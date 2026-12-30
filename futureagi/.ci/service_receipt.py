@@ -4,9 +4,8 @@
     service_receipt.py OUT.json
 
 Run in futureagi after the compose health gate and before any pytest. Some
-services use floating tags (redis:7-alpine,
-clickhouse/clickhouse-server:25.3-alpine), so the tag alone does not say what
-a run tested against. key.sh already hashes the running image IDs into the
+services use floating tags (redis:7-alpine), and any tag can be moved, so the
+tag alone does not say what a run tested against. key.sh already hashes the running image IDs into the
 migrated-DB key, which is in receipt.json and must agree across shards, but a
 hash cannot be read back. This writes them out, next to receipt.json, in the
 shard's collected-ids artifact. No verdict reads the file.
@@ -58,7 +57,7 @@ VERSION_FORMAT = "{{json .Server.Version}}"
 
 # The server's own answer, from inside the running container.
 SERVER_COMMANDS = {
-    "test-clickhouse": ("clickhouse-client", "-q", "SELECT version()"),
+    "test-trajectdb": ("trajectdb", "--version"),
     "test-db": (
         "psql",
         "-U",

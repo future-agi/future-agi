@@ -310,12 +310,16 @@ export async function seedNative(
   expect(projects).toHaveLength(1);
   const projectId = projects[0].id;
   const read = () =>
-    probe.ch<StoredSpan>(
-      `SELECT trace_id, id, parent_span_id, name, observation_type, prompt_tokens, completion_tokens, total_tokens, cost, trace_session_id,
-      attrs_string['fi.normalization.profile'] AS profile, attrs_string['fi.usage.contribution'] AS contribution,
-      attrs_string['fi.cost.kind'] AS cost_kind, attrs_number['fi.source.summary.gen_ai.usage.input_tokens'] AS source_prompt,
-      attrs_number['fi.source.summary.gen_ai.usage.output_tokens'] AS source_completion,
-      input, output, span_events, toString(attributes_extra) AS extra FROM spans FINAL WHERE project_id={p:UUID} ORDER BY trace_id,id`,
+    probe.tdb<StoredSpan>(
+      `SELECT trace_id, id, ifNull(parent_span_id, '') AS parent_span_id, name, observation_type,
+      toUInt32(input_tokens) AS prompt_tokens, toUInt32(output_tokens) AS completion_tokens,
+      toUInt32(total_tokens) AS total_tokens, cost_usd AS cost, trace_session_id,
+      ifNull(attrs_string['fi.normalization.profile'], '') AS profile,
+      ifNull(attrs_string['fi.usage.contribution'], '') AS contribution,
+      ifNull(attrs_string['fi.cost.kind'], '') AS cost_kind,
+      toFloat64(ifNull(attrs_number['fi.source.summary.gen_ai.usage.input_tokens'], 0)) AS source_prompt,
+      toFloat64(ifNull(attrs_number['fi.source.summary.gen_ai.usage.output_tokens'], 0)) AS source_completion,
+      input, output, toString(events) AS span_events, attributes_extra AS extra FROM spans FINAL WHERE project_id={p:UUID} ORDER BY trace_id,id`,
       { p: projectId },
     );
   let stored: StoredSpan[] = [];
@@ -328,8 +332,8 @@ export async function seedNative(
   let sessions: NativeSession[] = [];
   await expect
     .poll(async () => {
-      sessions = await probe.ch<NativeSession>(
-        'SELECT trace_session_id,external_session_id FROM trace_sessions FINAL WHERE project_id={p:UUID} AND is_deleted=0',
+      sessions = await probe.tdb<NativeSession>(
+        'SELECT trace_session_id,external_session_id FROM curated_trace_sessions FINAL WHERE project_id={p:UUID} AND is_deleted=0',
         { p: projectId },
       );
       return sessions.map((s) => s.external_session_id).sort();

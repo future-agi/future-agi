@@ -8,9 +8,8 @@ logger = structlog.get_logger(__name__)
 def _seed_after_migrate(sender, **kwargs):
     """Auto-seed NodeTemplate rows after every migrate.
 
-    Mirrors the CH apply_schema pattern: new template definitions added to
-    the Python registry are detected and created automatically on the next
-    deploy. Existing templates get safe metadata refreshed. Idempotent.
+    New template definitions added to the Python registry are detected and
+    created automatically on the next deploy. Existing templates get safe metadata refreshed. Idempotent.
     """
     try:
         from agent_playground.management.commands.seed_node_templates import (

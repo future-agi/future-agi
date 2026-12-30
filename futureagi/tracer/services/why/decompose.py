@@ -38,8 +38,8 @@ import math
 from dataclasses import dataclass
 from typing import Any
 
-from tracer.services.clickhouse.query_builders.eval_metrics import PASS_FAIL
-from tracer.services.clickhouse.v2.query_builders import why_decompose, why_series
+from tracer.services.trajectdb.query_builders import why_decompose, why_series
+from tracer.services.trajectdb.query_builders.why_events import PASS_FAIL, complete
 from tracer.services.why import events
 from tracer.services.why.series import EVAL_METRIC
 from tracer.utils.semantic_conventions import AttributeAliases
@@ -510,7 +510,7 @@ def _cost(project, before, after, run) -> dict[str, Any]:
     on each side. Cost has no split by segment, so the rows are empty. Each
     side's cost per trace stands on its own; the change and the factors need
     both."""
-    found = run(*why_decompose.cost_factors_query(project.id, before, after))
+    found = complete(run(*why_decompose.cost_factors_query(project.id, before, after)))
     row = found[0] if found else {}
     value0, value1 = _per_trace(row, 0), _per_trace(row, 1)
     result = {
@@ -535,9 +535,8 @@ def build(project, metric, before, after, segment_key, top=TOP, run=None) -> dic
     ``(start, end)``, split by ``segment_key``. An eval metric's id is an eval
     config the caller has checked belongs to ``project``, and its ``output``
     is that eval's output type, as for the series. A key with more segments
-    worth showing than one read returns raises ``TooManySegments``. Raises
-    ``events.NotConnected`` when there is no cluster to read, as the series
-    does, so no cluster is never shown as an empty split.
+    worth showing than one read returns raises ``TooManySegments``. A store that
+    cannot be read raises too, so an outage is never shown as an empty split.
 
     Cost is read as cost per trace and splits into ``factors`` (see
     ``cost_factors``) instead of by segment, with the ``traces`` read on each

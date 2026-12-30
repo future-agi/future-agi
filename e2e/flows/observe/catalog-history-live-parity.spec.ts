@@ -6,7 +6,7 @@ import { catalogLifecycleTest as test, reachedOffsetBarrier, type Selection } fr
 import { expect } from '../../lib/fixtures';
 import { E2E } from '../../lib/env';
 import { sendTrace, type SeededTrace, type SendTraceConfig } from '../../lib/otlp';
-import { POLL } from '../../lib/state-probe';
+import { POLL, spanAttributes, type SpanAttributes } from '../../lib/state-probe';
 import { flowAnnotation } from '../../lib/flow-meta';
 
 const LIST = '/tracer/trace/list_traces_of_session/';
@@ -17,9 +17,8 @@ const sorted = <T>(rows: T[]) => [...rows].sort((a, b) => JSON.stringify(a).loca
 type Fact = { label: string; cfg: SendTraceConfig; seeded: SeededTrace };
 type Observation = { value: string | number; at: bigint };
 type Tuple = { attribute_type: string; value_json?: string; value_fingerprint?: string; first_us: string; last_us: string };
-type Source = { id: string; trace_id: string; project_id: string; org_id: string; service_name: string;
+type Source = SpanAttributes & { id: string; trace_id: string; project_id: string; org_id: string; service_name: string;
   observation_type: string; parent_span_id: string; name: string; start_us: string; end_us: string;
-  attrs_string: Record<string, string>; attrs_number: Record<string, number>; attrs_bool: Record<string, number>;
   extra: string; version: string; is_deleted: number };
 type Filter = { column_id: string; filter_config: { filter_type: string; filter_op: string;
   filter_value: unknown[]; attribute_value_types?: string[] } };
@@ -86,11 +85,14 @@ test.describe('local historical catalog qualification', () => {
       await writeFile(path, JSON.stringify(body, null, 2), { mode: 0o600, flag: 'wx' });
       await testInfo.attach(name, { contentType: 'application/json', path });
     };
-    const source = () => h5.sourceSelect<Source>(
-      'SELECT id, trace_id, project_id, org_id, service_name, observation_type, parent_span_id, name,'
+    const source = async (): Promise<Source[]> => (await h5.sourceSelect<Omit<Source, keyof SpanAttributes>
+      & { attributes: Record<string, unknown> | null }>(
+      'SELECT id, trace_id, project_id, org_id, service_name, observation_type,'
+      + ' ifNull(parent_span_id, \'\') AS parent_span_id, name,'
       + ' toString(toUnixTimestamp64Micro(start_time)) AS start_us, toString(toUnixTimestamp64Micro(end_time)) AS end_us,'
-      + ' attrs_string, attrs_number, attrs_bool, toString(attributes_extra) AS extra, toString(_version) AS version, is_deleted'
-      + ' FROM spans FINAL WHERE service_name={n:String} ORDER BY id', { n: h5.runId });
+      + ' attributes, attributes_extra AS extra, toString(_version) AS version, is_deleted'
+      + ' FROM spans WHERE service_name={n:String} ORDER BY id', { n: h5.runId }))
+      .map(({ attributes, ...row }) => ({ ...row, ...spanAttributes(attributes) }));
     const seed = async (url: string, label: string, at: bigint, value: string | number) => {
       const cfg: SendTraceConfig = { collectorUrl: url, apiKey: actor.apiKey, secretKey: actor.secretKey,
         projectName: h5.runId, rootName: `${h5.runId}.${label}`, childName: `${h5.runId}.${label}.child`,
@@ -119,11 +121,11 @@ test.describe('local historical catalog qualification', () => {
       }
       return rows;
     };
-    const index = (values: boolean) => probe.ch<Tuple>('SELECT attribute_type,'
+    const index = (values: boolean) => probe.tdb<Tuple>('SELECT attribute_type,'
       + (values ? ' value_json, value_fingerprint,' : '')
       + ' toString(toUnixTimestamp64Micro(min(first_seen))) AS first_us,'
-      + ' toString(toUnixTimestamp64Micro(max(last_seen))) AS last_us FROM property_catalog.'
-      + (values ? 'observed_attribute_values' : 'observed_attribute_keys')
+      + ' toString(toUnixTimestamp64Micro(max(last_seen))) AS last_us FROM '
+      + (values ? 'fi_observed_attribute_values' : 'fi_observed_attribute_keys')
       + ' WHERE organization_id={o:String} AND workspace_id={w:String} AND project_id={p:String}'
       + ' AND source_kind=\'custom_attribute\' AND attribute_key={k:String}'
       + ' GROUP BY attribute_type' + (values ? ', value_json, value_fingerprint' : '')
@@ -169,8 +171,8 @@ test.describe('local historical catalog qualification', () => {
       await h5.recheck();
       const before = await source();
       // converter.go versions with current time, but preserves wire event time.
-      // RMT sorting key: project, kind, service, hour(start), trace, span. Do not
-      // manufacture SQL versions or move partitions to simulate an update.
+      // TrajectDB keeps the newest version of a span (project, trace, span id). Do
+      // not manufacture SQL versions to simulate an update.
       expect(await sendTrace(request, { ...historical.cfg, collectorUrl: E2E.collectorUrl,
         traceId: historical.seeded.traceId, rootSpanId: historical.seeded.spanIds[0],
         childSpanId: historical.seeded.spanIds[1], rootAttributes: { [key]: value } })).toStrictEqual(historical.seeded);

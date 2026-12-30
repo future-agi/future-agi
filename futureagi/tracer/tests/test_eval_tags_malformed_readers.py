@@ -66,7 +66,7 @@ def test_runner_still_runs_evals_after_a_tag_with_no_value(
     from tracer.utils.eval import eval_observation_span_runner
 
     mocker.patch(
-        "tracer.services.clickhouse.v2.eval_loader.get_observation_span",
+        "tracer.services.trajectdb.eval_loader.get_observation_span",
         return_value=observation_span,
     )
     evaluate = mocker.patch("tracer.utils.eval.evaluate_observation_span")

@@ -1625,7 +1625,7 @@ class CheckStackTests(TempRootTest):
                 "check again"])
 
     def test_standalone_with_only_standalone_services(self):
-        self.assertEqual(self.inst().check_stack(self.running("app", "postgres", "clickhouse", "serving")), [])
+        self.assertEqual(self.inst().check_stack(self.running("app", "postgres", "trajectdb", "trajectdb-pg-mirror", "serving")), [])
 
     def test_standalone_running_distributed_services(self):
         problems = self.inst().check_stack(self.running("app", "worker", "backend", "postgres"))
@@ -1793,11 +1793,11 @@ class RepositoryConsistencyTests(unittest.TestCase):
         self.assertIn("postgres", standalone)  # the parser works
         self.assertIn("backend", distributed)
         for service in DISTRIBUTED_ONLY_SERVICES:
-            # Markers may name services older Distributed installs ran
-            # (rabbitmq), but never one the Standalone stack runs.
+            # Markers may name services older Distributed installs ran, but
+            # never one the Standalone stack runs.
             with self.subTest(service=service):
                 self.assertNotIn(service, standalone)
-        self.assertGreaterEqual(len(set(DISTRIBUTED_ONLY_SERVICES) & distributed), len(DISTRIBUTED_ONLY_SERVICES) - 1)
+        self.assertEqual(set(DISTRIBUTED_ONLY_SERVICES) - distributed, {"rabbitmq", "peerdb-server"})
         for service in STANDALONE_ONLY_SERVICES:
             self.assertIn(service, standalone)
             self.assertNotIn(service, distributed)
@@ -1858,9 +1858,7 @@ class RepositoryConsistencyTests(unittest.TestCase):
                     self.assertTrue(covered, f"{normalized} is not covered by deploy/update/deployment-files.txt")
         normalized = {posixpath.normpath(s) for s in found}
         # The parser really saw the mounts this test exists for.
-        for expected in ("agentcc-gateway/config.example.yaml", "futureagi/scripts/property_catalog_oss",
-                         "deploy/clickhouse/users.d/zz-default-password.xml"):
-            self.assertIn(expected, normalized)
+        self.assertIn("agentcc-gateway/config.example.yaml", normalized)
 
     def test_bind_mount_parser(self):
         text = ("services:\n  a:\n    image: x\n    volumes:\n      # comment\n      - data:/d\n"
@@ -4839,6 +4837,8 @@ class FakeEngine:
         if args[:3] == ["docker", "image", "inspect"]:
             record = self.images.get(args[3]) or self.images.get(self.tags.get(args[3], ""))
             return completed(stdout=json.dumps([record])) if record else completed(1, "", "Error: No such image")
+        if args[:3] == ["docker", "volume", "ls"]:
+            return completed()  # no volume of either analytics store
         return completed(99, "", f"unexpected call {args}")
 
 
@@ -7135,7 +7135,7 @@ class InstallRound5ComposeFiles(InstallRound4ComposeFiles):
 ROUND5_STANDALONE = {
     "app": {"image": "futureagi/standalone:${FUTURE_AGI_VERSION:-latest}"},
     "postgres": {"image": "postgres:16"},
-    "clickhouse": {"image": "clickhouse/clickhouse-server:24.8"},
+    "trajectdb": {"image": "ghcr.io/future-agi/trajectdb:v1.14.2"},
     "serving": {"image": "futureagi/serving:${SERVING_VERSION:-latest}", "profiles": ["ml"]},
     "code-executor": {"image": "futureagi/code-executor:${CODE_EXECUTOR_VERSION:-latest}", "profiles": ["sandbox"]},
 }
@@ -7272,7 +7272,7 @@ class InstallRound5ActiveServicesTests(TempRootTest):
     def test_v2_24_7_lists_only_the_active_services(self):
         fake = self.compose(v2_24_7=True)
         inst = self.install("FUTURE_AGI_VERSION=v1.0.0\n", runner=fake.runner)
-        self.assertEqual(sorted(inst.config()["services"]), ["app", "clickhouse", "postgres"])
+        self.assertEqual(sorted(inst.config()["services"]), ["app", "postgres", "trajectdb"])
         self.assertEqual([entry["service"] for entry in inst.futureagi_services()], ["app"])
         model = inst.service_model()
         self.assertTrue(model["complete"])
@@ -7280,12 +7280,12 @@ class InstallRound5ActiveServicesTests(TempRootTest):
             "image": "futureagi/serving:bin-update-probe-SERVING_VERSION", "variable": "SERVING_VERSION",
             "active": False, "buildable": False})
         self.assertEqual({name for name, entry in model["services"].items() if entry["active"]},
-                         {"app", "clickhouse", "postgres"})
+                         {"app", "postgres", "trajectdb"})
         self.assertEqual(fake.calls(), ["active", "config --services", "profiles", "probe:ml,sandbox"])
         # Another release lists only the active services, none of a profile: the JSON is the whole answer.
         other = self.compose()
         inst = self.install("FUTURE_AGI_VERSION=v1.0.0\n", runner=other.runner)
-        self.assertEqual(sorted(inst.config()["services"]), ["app", "clickhouse", "postgres"])
+        self.assertEqual(sorted(inst.config()["services"]), ["app", "postgres", "trajectdb"])
         self.assertEqual(other.calls(), ["active", "config --services"])
 
     def test_an_enabled_profiles_services_are_active_on_every_release(self):
@@ -7305,11 +7305,11 @@ class InstallRound5ActiveServicesTests(TempRootTest):
         inst = self.install("FUTURE_AGI_VERSION=v1.0.0\n", runner=fake.runner)
         self.assertNotIn("serving", inst.config()["services"])
         inst.overlay_env({"COMPOSE_PROFILES": "ml"})
-        self.assertEqual(sorted(inst.config()["services"]), ["app", "clickhouse", "postgres", "serving"])
+        self.assertEqual(sorted(inst.config()["services"]), ["app", "postgres", "serving", "trajectdb"])
         self.write(".env", "FUTURE_AGI_VERSION=v1.0.0\nCOMPOSE_PROFILES=sandbox\n")
         inst.overlay_env({"COMPOSE_PROFILES": None})
         self.assertNotIn("serving", inst.config()["services"])
-        self.assertEqual(sorted(inst.config(refresh=True)["services"]), ["app", "clickhouse", "postgres"])
+        self.assertEqual(sorted(inst.config(refresh=True)["services"]), ["app", "postgres", "trajectdb"])
         self.assertEqual(fake.calls(), ["active", "config --services"] * 4)
         # The services call runs with the same environment as the JSON one.
         self.assertEqual(fake.runner.calls[2][1]["env"], fake.runner.calls[3][1]["env"])
@@ -8378,6 +8378,7 @@ class CliRound7BinUpdateWrapperTests(unittest.TestCase):
             "  'compose config --profiles') ;;\n"
             f"  'compose config --format json') echo '{config}' ;;\n"
             "  ps\\ *) ;;\n"
+            "  volume\\ ls\\ *) ;;\n"
             "  *) echo \"fake docker: unexpected $*\" >&2; exit 1 ;;\n"
             "esac\n")
         (bindir / "cosign").write_text(

@@ -2,10 +2,9 @@
 
 Source URL state is the ledger. No billing, manifests, or auxiliary status tables.
 
-ClickHouse observability updates use ReplacingMergeTree version-bump inserts:
-- attrs Map columns via mapUpdate(s.map, patch_map) with patch-only staging
-- attributes_extra (String JSON after migration 013) via exact URL rewrite only
-  when the old URL is present in the text
+Observability spans are patched in TrajectDB by a row that names only what changes:
+- the recording attributes that held the URL
+- ``attributes_extra``, by exact URL rewrite, only when the old URL is in the text
 """
 
 from __future__ import annotations
@@ -19,7 +18,7 @@ import time
 import urllib.parse
 import uuid
 from dataclasses import dataclass, field
-from datetime import timedelta
+from datetime import UTC, date, datetime, timedelta
 from typing import Any, NoReturn
 
 from temporalio import activity, workflow
@@ -40,7 +39,8 @@ PATHS = {
     ),
     "stereo": (("artifact", "recording", "stereoUrl"), ("recording", "stereo")),
 }
-CH_KEYS = {
+# The span attributes that hold each recording's URL.
+RECORDING_KEYS = {
     "mono_combined": ("conversation.recording.mono.combined", "recording_url"),
     "mono_customer": ("conversation.recording.mono.customer",),
     "mono_assistant": ("conversation.recording.mono.assistant",),
@@ -50,7 +50,6 @@ TOP_FIELD = {"mono_combined": "recording_url", "stereo": "stereo_recording_url"}
 # ``.r2.dev`` matches any public R2 bucket. That is acceptable: these markers only
 # select rows to rehost, and a direct URL is fetched through ``safe_fetch``.
 VAPI_HOST_MARKERS = ("storage.vapi.ai", "api.vapi.ai", ".r2.dev")
-RUN_ID_RE = re.compile(r"^[A-Za-z0-9_]+$")
 _SAFE_CALL_ID_RE = re.compile(r"[A-Za-z0-9_-]{1,128}")
 _API_RATE_LOCK = threading.Lock()
 _API_NEXT_REQUEST_AT = 0.0
@@ -65,11 +64,11 @@ class VapiBackfillInput:
     shards: int = 1
     shard: int = 0
     batch_size: int = 100
-    # ClickHouse keyset cursor
+    # Span cursor: the UTC day, and the last span read in it (its start in epoch ns)
     cursor_time: str | None = None
     cursor_id: str | None = None
     cursor_trace_id: str | None = None
-    # map = cheap attrs Map scan; extra = day-chunked attributes_extra-only scan
+    # No longer read; part of the input that running workflows hold.
     ch_scan_phase: str = "map"
     cursor_day: str | None = None
     # Independent simulation cursors (CE and Snapshot ID spaces differ)
@@ -353,7 +352,7 @@ def _is_retryable(exc: Exception) -> bool:
     }
 
 
-def _ch_call_id(attrs: dict[str, str], extra_call_id: str | None = None) -> str | None:
+def _span_call_id(attrs: dict[str, str], extra_call_id: str | None = None) -> str | None:
     """Resolve Vapi call identity from current and historical span attribute names."""
     value = (
         attrs.get("vapi.call_id")
@@ -970,443 +969,234 @@ def _json_replace(raw: str, replacements: dict[str, str]) -> tuple[str, bool]:
     return json.dumps(rewritten, separators=(",", ":"), ensure_ascii=False), changed
 
 
-def _mapping_table(run_id: str, shard: int) -> str:
-    if not RUN_ID_RE.fullmatch(run_id):
-        raise ValueError("invalid run_id")
-    if shard < 0:
-        raise ValueError("invalid shard")
-    return f"backfill_mapping_{run_id}_{shard}"
+# -- observability spans --------------------------------------------------------------
+#
+# TrajectDB has no UPDATE for spans. A row sent again with a higher ``_version`` and
+# without ``metadata`` is merged into the stored one: the columns and attributes it
+# names are replaced and every other one is kept. A patch must name the session id
+# and ``is_deleted``, which the merge would otherwise lose, and at least one
+# attribute: an empty ``attributes`` erases all the stored ones.
+#
+# A patch is a second version of its span. The store can be left unreconciled by such
+# rows: it then removes the older versions on every read, and a whole-project read can
+# take hundreds of times longer. So each run ends with ``_reconcile_spans``.
+
+_DAY_NS = 86_400 * 10**9
+_SPAN_COLUMNS = (
+    "span_id",
+    "project_id",
+    "trace_id",
+    "start_ns",
+    "ifNull(_version, 0) AS span_version",
+    "trace_session_id",
+    "toJSONString(attributes) AS attributes_json",
+    "ifNull(attributes_extra, '') AS extra_json",
+)
 
 
-def _ch_shape(ch: Any) -> tuple[str, str | None, str, str, str]:
-    from tracer.services.clickhouse.schema import detect_spans_table_shape
+def _query_seconds() -> int:
+    return int(os.getenv("BACKFILL_QUERY_TIMEOUT_SECONDS", "120"))
 
-    shape = detect_spans_table_shape(ch.execute)
-    if shape not in {"v1", "v2"}:
-        raise RuntimeError(f"Unsupported spans shape {shape}")
-    # v1 uses _peerdb_version counters. Stamping time.time_ns() would dominate
-    # later CDC and can resurrect soft-deleted rows. Prod is v2-only.
-    if shape == "v1":
-        raise RuntimeError(
-            "Vapi recording backfill requires spans v2 (_version); "
-            "refusing v1/_peerdb_version shape"
-        )
-    active = "attrs_string"
-    columns = {
-        row[0]: row[1]
-        for row in ch.execute(
-            "SELECT name,type FROM system.columns WHERE database=currentDatabase() AND table='spans'"
-        )
-    }
-    extra, version_col, deleted_col = "attributes_extra", "_version", "is_deleted"
-    if active not in columns:
-        raise RuntimeError(f"spans missing active map column {active}")
-    return (
-        active,
-        (extra if extra in columns else None),
-        columns[active],
-        version_col,
-        deleted_col,
+
+def _span_rows(sql: str, params: dict[str, Any]) -> list[dict[str, Any]]:
+    from tracer.services.trajectdb import get_trajectdb_client
+
+    result = get_trajectdb_client("app").query(
+        sql, params, timeout_seconds=_query_seconds()
     )
+    return result.as_dicts()
 
 
-def _ch_map_predicate(active: str) -> str:
-    """Pending Vapi/R2 URLs in the active string Map only (cheap, no wide JSON)."""
-    keys = [key for group in CH_KEYS.values() for key in group]
-    value = " OR ".join(
-        f"position({active}['{key}'], '{domain}') > 0"
+def _pending_sql() -> str:
+    """Whether a span holds a Vapi or R2 URL, in a recording attribute or anywhere
+    in its overflow attributes."""
+    markers = "[" + ", ".join(f"'{marker}'" for marker in VAPI_HOST_MARKERS) + "]"
+    texts = [
+        f"ifNull(toString(attributes['{key}']), '')"
+        for keys in RECORDING_KEYS.values()
         for key in keys
-        for domain in VAPI_HOST_MARKERS
+    ]
+    texts.append("ifNull(attributes_extra, '')")
+    return (
+        "(" + " OR ".join(f"multiSearchAny({t}, {markers}) > 0" for t in texts) + ")"
     )
-    return f"({value})"
 
 
-def _ch_extra_predicate(extra: str) -> str:
-    """Pending Vapi/R2 host markers inside attributes_extra String JSON."""
-    value = " OR ".join(
-        f"position({extra}, '{domain}') > 0" for domain in VAPI_HOST_MARKERS
-    )
-    return f"({value})"
+def _day_text(day: int) -> str:
+    return (datetime(1970, 1, 1, tzinfo=UTC) + timedelta(days=day)).date().isoformat()
 
 
-def _ch_predicate(active: str, extra: str | None) -> str:
-    """Full pending predicate. Prefer map-only / day-chunked helpers for scans."""
-    map_clause = _ch_map_predicate(active)
-    if not extra:
-        return map_clause
-    return f"({map_clause} OR {_ch_extra_predicate(extra)})"
+def _day_number(text: str) -> int:
+    return (date.fromisoformat(text) - date(1970, 1, 1)).days
 
 
-def _ch_scan_settings(*, max_memory_bytes: int | None = None) -> dict[str, Any]:
-    """Conservative settings so cold attributes_extra scans do not OOM the server."""
-    memory = max_memory_bytes or int(
-        os.getenv("BACKFILL_CH_MAX_MEMORY_BYTES", str(2 * 1024**3))
-    )
-    return {
-        "max_execution_time": int(
-            os.getenv("BACKFILL_CH_MAX_EXECUTION_SECONDS", "120")
-        ),
-        "max_memory_usage": memory,
-        "max_threads": int(os.getenv("BACKFILL_CH_MAX_THREADS", "2")),
-        # Prefer external spill over abort when possible.
-        "max_bytes_before_external_group_by": memory // 2,
-        "max_bytes_before_external_sort": memory // 2,
-    }
-
-
-def _ch_project_days(ch: Any, *, project_id: str, deleted_col: str) -> list[str]:
-    """Newest-first partition days for a project (partition key is toDate(start_time))."""
-    rows = ch.execute(
-        f"SELECT toString(toDate(start_time)) AS day "
-        f"FROM spans PREWHERE project_id=%(project)s "
-        f"WHERE {deleted_col}=0 "
-        f"GROUP BY day ORDER BY day DESC",
+def _project_days(project_id: str) -> list[int]:
+    """The UTC days, as days since the epoch, that hold a span, newest first."""
+    rows = _span_rows(
+        f"SELECT DISTINCT intDiv(start_ns, {_DAY_NS}) AS day FROM spans "
+        "WHERE project_id = {project:String} AND is_deleted = 0",
         {"project": project_id},
-        settings=_ch_scan_settings(max_memory_bytes=512 * 1024**2),
     )
-    return [str(row[0]) for row in rows]
+    return sorted((int(row["day"]) for row in rows), reverse=True)
 
 
-def _ch_count_map_pending(
-    ch: Any,
-    *,
-    active: str,
-    deleted_col: str,
-    project_id: str | None = None,
-) -> list[tuple[str, int]] | int:
-    """Map-only pending counts. Safe for all-project scans (no attributes_extra)."""
-    settings = _ch_scan_settings()
-    if project_id:
-        return int(
-            ch.execute(
-                f"SELECT count() FROM spans FINAL "
-                f"PREWHERE project_id=%(project)s "
-                f"WHERE {deleted_col}=0 AND {_ch_map_predicate(active)}",
-                {"project": project_id},
-                settings=settings,
-            )[0][0]
+def _pending_spans(inp: VapiBackfillInput, day: int, limit: int) -> list[dict]:
+    """The day's pending spans of the shard, newest first, after the cursor when
+    the cursor is in this day."""
+    params: dict[str, Any] = {
+        "project": inp.project_id,
+        "day_start": day * _DAY_NS,
+        "day_end": (day + 1) * _DAY_NS,
+        "shards": inp.shards,
+        "shard": inp.shard,
+        "limit": limit,
+    }
+    cursor = ""
+    if (
+        inp.cursor_day == _day_text(day)
+        and inp.cursor_time
+        and inp.cursor_trace_id
+        and inp.cursor_id
+    ):
+        params.update(
+            time=int(inp.cursor_time), trace=inp.cursor_trace_id, id=inp.cursor_id
         )
-    # All-project map scan: avoid FINAL here (OOM + is_deleted PREWHERE bug).
-    # Soft-deleted dupes are rare for historical Vapi URLs; reconcile is approximate.
-    rows = ch.execute(
-        f"SELECT toString(project_id), count() FROM spans "
-        f"WHERE {deleted_col}=0 AND {_ch_map_predicate(active)} "
-        f"GROUP BY project_id ORDER BY count() DESC",
-        settings=settings,
+        cursor = (
+            "AND (start_ns < {time:Int64} OR (start_ns = {time:Int64} "
+            "AND (trace_id < {trace:String} OR (trace_id = {trace:String} "
+            "AND span_id < {id:String})))) "
+        )
+    return _span_rows(
+        f"SELECT {', '.join(_SPAN_COLUMNS)} FROM spans "
+        "WHERE project_id = {project:String} AND is_deleted = 0 "
+        "AND start_ns >= {day_start:Int64} AND start_ns < {day_end:Int64} "
+        "AND modulo(sipHash64(trace_id), {shards:Int64}) = {shard:Int64} "
+        f"AND {_pending_sql()} {cursor}"
+        "ORDER BY start_ns DESC, trace_id DESC, span_id DESC LIMIT {limit:UInt64}",
+        params,
     )
-    return [(str(project), int(count)) for project, count in rows]
 
 
-def _ch_count_extra_pending_day_chunked(
-    ch: Any,
-    *,
-    active: str,
-    extra: str,
-    deleted_col: str,
-    project_id: str,
-) -> int:
-    """Count extra-only pending spans one partition day at a time (avoids Code 241)."""
-    total = 0
-    settings = _ch_scan_settings()
-    for day in _ch_project_days(ch, project_id=project_id, deleted_col=deleted_col):
-        total += int(
-            ch.execute(
-                f"SELECT count() FROM spans FINAL "
-                f"PREWHERE project_id=%(project)s AND toDate(start_time)=toDate(%(day)s) "
-                f"WHERE {deleted_col}=0 "
-                f"AND NOT {_ch_map_predicate(active)} "
-                f"AND {_ch_extra_predicate(extra)}",
-                {"project": project_id, "day": day},
-                settings=settings,
-            )[0][0]
-        )
-    return total
+def _patch_rows(patches: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    rows = []
+    for patch in patches:
+        span = patch["span"]
+        session_id = span["trace_session_id"] or ""
+        row = {
+            "project_id": span["project_id"],
+            "trace_id": span["trace_id"],
+            "span_id": span["span_id"],
+            "trace_session_id": session_id,
+            "is_deleted": 0,
+            "_version": max(time.time_ns(), int(span["span_version"]) + 1),
+            "attributes": {"trace_session_id": session_id, **patch["attributes"]},
+        }
+        if patch["extra"] is not None:
+            row["attributes_extra"] = patch["extra"]
+        rows.append(row)
+    return rows
 
 
-def _proof_light_select(
-    stored: list[str], active: str, extra: str | None, version_col: str
-) -> tuple[list[str], str]:
-    """Columns Python is allowed to pull for proof-gate (never input/output/etc.)."""
-    light = ["id", active, version_col]
-    if extra:
-        light.append(extra)
-    ignored = set(light)
-    others = [col for col in stored if col not in ignored]
-    # Hash remaining wide columns server-side so Python never materializes them.
-    other_hash = f"cityHash64(tuple({', '.join(others)}))" if others else "toUInt64(0)"
-    return light, other_hash
+def _whole_spans(patches: list[dict[str, Any]]) -> dict[tuple[str, str], dict]:
+    """Each span as it is stored, its attributes as an object."""
+    found = {}
+    for patch in patches:
+        span = patch["span"]
+        for row in _span_rows(
+            "SELECT * EXCEPT (attributes), toJSONString(attributes) AS attributes_json "
+            "FROM spans WHERE project_id = {project:String} AND is_deleted = 0 "
+            "AND trace_id = {trace:String} AND span_id = {span:String}",
+            {
+                "project": span["project_id"],
+                "trace": span["trace_id"],
+                "span": span["span_id"],
+            },
+        ):
+            row["attributes"] = json.loads(row.pop("attributes_json"))
+            found[(span["trace_id"], span["span_id"])] = row
+    return found
 
 
-def _proof_rows(
-    ch: Any,
-    *,
-    stored: list[str],
-    active: str,
-    extra: str | None,
-    version_col: str,
-    project_id: str,
-    span_ids: list[str],
-) -> dict[str, tuple[Any, ...]]:
-    """Load only id/map/extra/version + server-side hash of all other columns."""
-    if not span_ids:
-        return {}
-    light, other_hash = _proof_light_select(stored, active, extra, version_col)
-    rows = ch.execute(
-        f"SELECT {', '.join(light)}, {other_hash} AS other_hash "
-        f"FROM spans FINAL "
-        f"PREWHERE project_id=%(project)s AND id IN %(ids)s",
-        {"project": project_id, "ids": tuple(span_ids)},
-        settings=_ch_scan_settings(),
-    )
-    # row layout: light... + other_hash
-    return {str(row[0]): row for row in rows}
-
-
-def _assert_ch_gate_clear(ch: Any) -> None:
-    pending_mutations = ch.execute(
-        "SELECT count() FROM system.mutations WHERE database=currentDatabase() AND table='spans' AND is_done=0"
-    )[0][0]
-    if pending_mutations:
-        raise RuntimeError(
-            f"Proof gate blocked by {pending_mutations} pending spans mutations"
-        )
-    merge_count, max_elapsed = ch.execute(
-        "SELECT count(), coalesce(max(elapsed), 0) FROM system.merges WHERE database=currentDatabase() AND table='spans'"
-    )[0]
-    max_merges = int(os.getenv("BACKFILL_MAX_ACTIVE_MERGES", "20"))
-    max_merge_seconds = int(os.getenv("BACKFILL_MAX_MERGE_SECONDS", "300"))
-    if merge_count > max_merges or max_elapsed > max_merge_seconds:
-        raise RuntimeError(
-            f"Proof gate merge backlog exceeded: count={merge_count}, max_elapsed={max_elapsed}"
-        )
-
-
-def _verify_proof_gate(
-    *,
-    ch: Any,
-    stored: list[str],
-    active: str,
-    extra: str | None,
-    project_id: str,
-    before: dict[str, tuple[Any, ...]],
-    mappings: list[dict[str, Any]],
-    version_col: str = "_version",
+def _verify_patches(
+    before: dict[tuple[str, str], dict], patches: list[dict[str, Any]]
 ) -> None:
-    """Validate mapUpdate patches + optional attributes_extra exact rewrite.
-
-    Python only inspects light columns (id/map/extra/version). Unrelated wide
-    columns are compared via a server-side cityHash64 so we never OOM on
-    input/output/raw payloads.
-    """
-    _assert_ch_gate_clear(ch)
-    expected_ids = [item["span_id"] for item in mappings]
-    after = _proof_rows(
-        ch,
-        stored=stored,
-        active=active,
-        extra=extra,
-        version_col=version_col,
-        project_id=project_id,
-        span_ids=expected_ids,
-    )
-    expected = {item["span_id"]: item for item in mappings}
-    light, _ = _proof_light_select(stored, active, extra, version_col)
-    # layout: id, active, version, [extra], other_hash
-    idx_active = 1
-    idx_version = 2
-    idx_extra = 3 if extra else None
-    idx_hash = len(light)  # last
-    missing = [span_id for span_id in expected_ids if span_id not in after]
-    if missing:
-        raise RuntimeError(f"Proof gate lost spans: {missing[:5]}")
-    for span_id, item in expected.items():
-        new_row = after[span_id]
-        old_row = before.get(span_id)
-        if old_row is not None and old_row[idx_hash] != new_row[idx_hash]:
-            raise RuntimeError(
-                f"Proof gate changed unrelated wide columns on {span_id}"
-            )
-        new_map = dict(new_row[idx_active] or {})
-        patch = dict(item.get("patch_map") or {})
-        for key, value in patch.items():
-            if new_map.get(key) != value:
-                raise RuntimeError(f"Proof gate map patch miss on {span_id}:{key}")
-        if old_row is not None:
-            old_map = dict(old_row[idx_active] or {})
-            for key, value in old_map.items():
-                if key not in patch and new_map.get(key) != value:
-                    raise RuntimeError(
-                        f"Proof gate map clobbered unrelated key {key} on {span_id}"
-                    )
-        if extra and idx_extra is not None:
-            if int(item.get("extra_changed") or 0):
-                if new_row[idx_extra] != item["extra"]:
-                    raise RuntimeError(
-                        f"Proof gate attributes_extra mismatch on {span_id}"
-                    )
-            elif old_row is not None and new_row[idx_extra] != old_row[idx_extra]:
-                raise RuntimeError(
-                    f"Proof gate unexpectedly rewrote attributes_extra on {span_id}"
-                )
-        if int(new_row[idx_version]) < int(item["version"]):
-            raise RuntimeError(f"Proof gate version did not win on {span_id}")
+    """Refuse to go on unless each patch, and nothing beside it, is stored."""
+    after = _whole_spans(patches)
+    # What a patch changes by itself, in the columns and among the attributes.
+    own = {"_version", "attributes_extra", "is_deleted"}
+    for patch in patches:
+        key = (patch["span"]["trace_id"], patch["span"]["span_id"])
+        old, new = before.get(key), after.get(key)
+        if old is None or new is None:
+            raise RuntimeError(f"Proof gate lost span {key[1]}")
+        attributes = {
+            name: value for name, value in new["attributes"].items() if name not in own
+        }
+        expected = {
+            **{n: v for n, v in old["attributes"].items() if n not in own},
+            **patch["attributes"],
+        }
+        if attributes != expected:
+            raise RuntimeError(f"Proof gate attribute mismatch on {key[1]}")
+        extra = old["attributes_extra"] if patch["extra"] is None else patch["extra"]
+        if new["attributes_extra"] != extra:
+            raise RuntimeError(f"Proof gate attributes_extra mismatch on {key[1]}")
+        for name, value in old.items():
+            if name not in own | {"attributes"} and new.get(name) != value:
+                raise RuntimeError(f"Proof gate changed {name} on {key[1]}")
 
 
 @activity.defn(name="vapi-observability-backfill-batch")
 def vapi_observability_backfill_batch(inp: VapiBackfillInput) -> VapiBackfillResult:
+    """Rehost the recordings of one page of a project's spans, day by day from the
+    newest, and patch their URLs."""
     from simulate.temporal.utils.async_storage import (
         _existing_rehosted_audio,
         _rehost_object_key_base,
     )
-    from tracer.services.clickhouse.client import get_clickhouse_client
+    from tracer.services.trajectdb import get_trajectdb_client
 
     if not inp.project_id:
         raise ValueError("--project-id is required for observability")
-    scope_project_id: str = inp.project_id
-    if not RUN_ID_RE.fullmatch(inp.run_id):
-        raise ValueError("invalid run_id")
-    ch = get_clickhouse_client()
-    active, extra, map_type, version_col, deleted_col = _ch_shape(ch)
     remaining = (
         inp.batch_size
         if inp.limit is None
         else min(inp.batch_size, inp.limit - inp.processed)
     )
+    out = VapiBackfillResult(done=True, ch_scan_phase=inp.ch_scan_phase)
     if remaining <= 0:
-        return VapiBackfillResult(done=True, ch_scan_phase=inp.ch_scan_phase)
-
-    columns = ["id", "project_id", "trace_id", "start_time", version_col, active] + (
-        [extra] if extra else []
-    )
-    phase = inp.ch_scan_phase or "map"
-    cursor_day = inp.cursor_day
-    rows: list[tuple] = []
-    scan_settings = _ch_scan_settings()
-
-    def _keyset(params: dict[str, Any]) -> str:
-        if (
-            inp.cursor_time
-            and inp.cursor_trace_id
-            and inp.cursor_id
-            and (phase == "map" or cursor_day is not None)
-        ):
-            # Only apply keyset when staying inside the same phase/day.
-            params.update(
-                time=inp.cursor_time, trace=inp.cursor_trace_id, id=inp.cursor_id
-            )
-            return "AND (start_time,trace_id,id) < (%(time)s,%(trace)s,%(id)s)"
-        return ""
-
-    if phase == "map":
-        params = {
-            "project": inp.project_id,
-            "shards": inp.shards,
-            "shard": inp.shard,
-            "limit": remaining,
-        }
-        cursor = _keyset(params)
-        # PREWHERE prunes deleted/project before evaluating Map values.
-        rows = ch.execute(
-            f"SELECT {','.join(columns)} FROM spans FINAL "
-            f"PREWHERE project_id=%(project)s "
-            f"WHERE {deleted_col}=0 "
-            f"AND cityHash64(trace_id) %% %(shards)s=%(shard)s "
-            f"AND {_ch_map_predicate(active)} {cursor} "
-            "ORDER BY start_time DESC,trace_id DESC,id DESC LIMIT %(limit)s",
-            params,
-            settings=scan_settings,
-        )
-        if not rows and extra:
-            phase = "extra"
-            cursor_day = None
-            # Clear map keyset so extra phase starts from newest day.
-            inp = VapiBackfillInput(
-                **{
-                    **inp.__dict__,
-                    "cursor_time": None,
-                    "cursor_id": None,
-                    "cursor_trace_id": None,
-                }
-            )
-
-    if phase == "extra" and extra and remaining > 0 and not rows:
-        days = _ch_project_days(
-            ch, project_id=scope_project_id, deleted_col=deleted_col
-        )
-        if cursor_day is not None:
-            # Resume from current day inclusive, then older days.
-            days = [day for day in days if day <= cursor_day]
-        for day in days:
-            params = {
-                "project": inp.project_id,
-                "shards": inp.shards,
-                "shard": inp.shard,
-                "limit": remaining,
-                "day": day,
-            }
-            # Fresh day → no keyset; same day resume → keyset.
-            use_keyset = cursor_day == day and inp.cursor_time
-            cursor = ""
-            if use_keyset and inp.cursor_trace_id and inp.cursor_id:
-                params.update(
-                    time=inp.cursor_time,
-                    trace=inp.cursor_trace_id,
-                    id=inp.cursor_id,
-                )
-                cursor = "AND (start_time,trace_id,id) < (%(time)s,%(trace)s,%(id)s)"
-            # Map-negative + extra-positive on a single partition day only.
-            day_rows = ch.execute(
-                f"SELECT {','.join(columns)} FROM spans FINAL "
-                f"PREWHERE project_id=%(project)s AND toDate(start_time)=toDate(%(day)s) "
-                f"WHERE {deleted_col}=0 "
-                f"AND cityHash64(trace_id) %% %(shards)s=%(shard)s "
-                f"AND NOT {_ch_map_predicate(active)} "
-                f"AND {_ch_extra_predicate(extra)} {cursor} "
-                "ORDER BY start_time DESC,trace_id DESC,id DESC LIMIT %(limit)s",
-                params,
-                settings=scan_settings,
-            )
-            if day_rows:
-                rows = day_rows
-                cursor_day = day
-                break
-            cursor_day = None  # exhausted this day
-            # Do not carry map/extra keyset across days.
-            inp = VapiBackfillInput(
-                **{
-                    **inp.__dict__,
-                    "cursor_time": None,
-                    "cursor_id": None,
-                    "cursor_trace_id": None,
-                }
-            )
-
-    out = VapiBackfillResult(
-        done=not rows,
-        ch_scan_phase=phase if rows else ("extra" if phase == "extra" else "map"),
-        cursor_day=cursor_day if rows else None,
-    )
-    if not rows:
-        # Finished map and (if present) all extra days.
-        out.done = True
-        out.ch_scan_phase = "extra" if extra else "map"
         return out
-    out.cursor_id, out.cursor_trace_id, out.cursor_time = (
-        str(rows[-1][0]),
-        str(rows[-1][2]),
-        rows[-1][3].isoformat(),
-    )
-    out.ch_scan_phase = phase
-    out.cursor_day = cursor_day
-    mappings: list[dict[str, Any]] = []
+
+    last_day = _day_number(inp.cursor_day) if inp.cursor_day else None
+    days = [
+        day
+        for day in _project_days(inp.project_id)
+        if last_day is None or day <= last_day
+    ]
+    rows: list[dict] = []
+    day = 0
+    for day in days:
+        activity.heartbeat(out.processed, out.changed, out.fatal)
+        rows = _pending_spans(inp, day, remaining)
+        if rows:
+            break
+    if not rows:
+        return out
+
+    patches: list[dict[str, Any]] = []
     for row in rows:
-        span_id, project_id, _, _, version, attrs = row[:6]
-        attrs, raw_extra = dict(attrs or {}), (row[6] if extra else "{}")
+        span_id, project_id = str(row["span_id"]), str(row["project_id"])
+        attrs = {
+            key: value
+            for key, value in json.loads(row["attributes_json"]).items()
+            if isinstance(value, str)
+        }
+        raw_extra = row["extra_json"] or "{}"
         extra_call_id, extra_urls = _extra_artifacts(raw_extra)
-        call_id = _ch_call_id(attrs, extra_call_id)
+        call_id = _span_call_id(attrs, extra_call_id)
         replacements: dict[str, str] = {}
-        patch_map: dict[str, str] = {}
-        for kind, keys in CH_KEYS.items():
+        patch: dict[str, str] = {}
+        for kind, keys in RECORDING_KEYS.items():
             activity.heartbeat(out.processed, out.changed, out.fatal)
             old = next(
                 (attrs[key] for key in keys if _is_vapi_url(attrs.get(key))), None
@@ -1416,23 +1206,18 @@ def vapi_observability_backfill_batch(inp: VapiBackfillInput) -> VapiBackfillRes
             if not call_id:
                 out.fatal += 1
                 out.errors.append(f"span:{span_id}:{kind}: missing Vapi call ID")
-                activity.heartbeat(out.processed, out.changed, out.fatal)
                 continue
             if not _SAFE_CALL_ID_RE.fullmatch(str(call_id)):
                 # The call id comes from span attributes and becomes part of
                 # the storage key; refuse anything but a plain identifier.
                 out.fatal += 1
                 out.errors.append(f"span:{span_id}:{kind}: invalid Vapi call ID")
-                activity.heartbeat(out.processed, out.changed, out.fatal)
                 continue
             if inp.dry_run:
                 out.changed += 1
-                activity.heartbeat(out.processed, out.changed, out.fatal)
                 continue
             try:
-                base = _rehost_object_key_base(
-                    str(call_id), kind, str(project_id), "vapi"
-                )
+                base = _rehost_object_key_base(str(call_id), kind, project_id, "vapi")
                 audio = None
                 audio_ext = None
                 if not _existing_rehosted_audio(base):
@@ -1441,176 +1226,59 @@ def vapi_observability_backfill_batch(inp: VapiBackfillInput) -> VapiBackfillRes
                         old,
                         str(call_id),
                         kind,
-                        lambda attrs=attrs, project_id=str(project_id), call_id=str(call_id): (
+                        lambda attrs=attrs, project_id=project_id, call_id=str(call_id): (
                             _api_key_for_attributes(attrs, project_id, call_id)
                         ),
                     )
                 try:
                     new = _stored(
-                        str(project_id),
-                        str(call_id),
-                        kind,
-                        old,
-                        audio,
-                        audio_ext=audio_ext,
+                        project_id, str(call_id), kind, old, audio, audio_ext=audio_ext
                     )
                 finally:
                     # Drop recording bytes immediately — never hold batch audio in RAM.
                     audio = None
                 replacements[old] = new
-                # Stage only changed Map keys; CH applies mapUpdate server-side.
-                for key_name in keys:
-                    if attrs.get(key_name) == old:
-                        patch_map[key_name] = new
+                patch.update(
+                    {name: new for name in keys if attrs.get(name) == old}
+                )
                 out.changed += 1
             except Exception as exc:
                 if _is_retryable(exc):
                     raise
                 out.fatal += 1
                 out.errors.append(f"span:{span_id}:{kind}: {type(exc).__name__}: {exc}")
-            activity.heartbeat(out.processed, out.changed, out.fatal)
-        if replacements and not inp.dry_run:
-            raw_extra_text = raw_extra or "{}"
-            # attributes_extra is String JSON. Only rewrite exact URL values;
-            # URLs embedded in non-target strings remain unchanged.
-            rewritten_extra = ""
-            extra_changed = False
-            if any(old in raw_extra_text for old in replacements):
-                rewritten_extra, extra_changed = _json_replace(
-                    raw_extra_text, replacements
-                )
-            mappings.append(
-                {
-                    "batch_seq": inp.batch_seq,
-                    "span_id": str(span_id),
-                    "patch_map": patch_map,
-                    "extra": rewritten_extra if extra_changed else "",
-                    "extra_changed": 1 if extra_changed else 0,
-                    "version": max(time.time_ns(), int(version) + 1),
-                }
-            )
+        if replacements:
+            # Only exact URL values are rewritten in the overflow attributes; a URL
+            # inside another string stays as it is.
+            extra = None
+            if any(old in raw_extra for old in replacements):
+                rewritten, changed = _json_replace(raw_extra, replacements)
+                extra = rewritten if changed else None
+            if patch or extra is not None:
+                patches.append({"span": row, "attributes": patch, "extra": extra})
         out.processed += 1
         activity.heartbeat(out.processed, out.changed, out.fatal)
-    if mappings:
+
+    if patches:
+        before = _whole_spans(patches) if inp.proof_gate else {}
+        get_trajectdb_client("app").insert_rows("spans", _patch_rows(patches))
         if inp.proof_gate:
-            _assert_ch_gate_clear(ch)
-        table = _mapping_table(inp.run_id, inp.shard)
-        # Patch-only staging: mapUpdate merges changed keys; extra is rewritten
-        # only when extra_changed=1 (String JSON, not typed JSON column).
-        ch.execute(
-            f"CREATE TABLE IF NOT EXISTS {table} ("
-            f"batch_seq UInt64, span_id String, patch_map {map_type}, "
-            f"extra String, extra_changed UInt8, version UInt64"
-            f") ENGINE=MergeTree ORDER BY (batch_seq,span_id)"
-        )
-        ch.insert(
-            table,
-            mappings,
-            [
-                "batch_seq",
-                "span_id",
-                "patch_map",
-                "extra",
-                "extra_changed",
-                "version",
-            ],
-        )
-        stored = [
-            row[0]
-            for row in ch.execute(
-                "SELECT name FROM system.columns WHERE database=currentDatabase() AND table='spans' AND default_kind NOT IN ('MATERIALIZED','ALIAS') ORDER BY position"
-            )
-        ]
-        before = (
-            _proof_rows(
-                ch,
-                stored=stored,
-                active=active,
-                extra=extra,
-                version_col=version_col,
-                project_id=scope_project_id,
-                span_ids=[item["span_id"] for item in mappings],
-            )
-            if inp.proof_gate
-            else {}
-        )
-        expressions = []
-        for col in stored:
-            if col == active:
-                # Official Map helper: keep existing keys, overwrite patch keys.
-                expressions.append(f"mapUpdate(s.{active}, m.patch_map) AS {col}")
-            elif extra and col == extra:
-                expressions.append(
-                    f"if(m.extra_changed = 1, m.extra, s.{extra}) AS {col}"
-                )
-            elif col == version_col:
-                expressions.append(f"m.version AS {col}")
-            else:
-                expressions.append(f"s.{col}")
-        ch.execute(
-            f"INSERT INTO spans ({','.join(stored)}) SELECT {','.join(expressions)} "
-            f"FROM spans AS s INNER JOIN {table} AS m "
-            f"ON s.id=m.span_id AND m.batch_seq=%(batch)s "
-            f"WHERE s.project_id=%(project)s AND s.{deleted_col}=0 "
-            f"ORDER BY s.id, s.{version_col} DESC "
-            f"LIMIT 1 BY s.id",
-            {"batch": inp.batch_seq, "project": inp.project_id},
-            settings={"max_execution_time": 120} if inp.proof_gate else None,
-        )
-        if inp.proof_gate:
-            _verify_proof_gate(
-                ch=ch,
-                stored=stored,
-                active=active,
-                extra=extra,
-                project_id=scope_project_id,
-                before=before,
-                mappings=mappings,
-                version_col=version_col,
-            )
-    # Map phase not exhausted until a short page AND extra phase is finished.
-    if phase == "map":
-        if len(rows) >= remaining:
-            out.done = False
-            out.ch_scan_phase = "map"
-        elif extra:
-            # Switch to day-chunked extra-only scan on the next activity call.
-            out.done = False
-            out.ch_scan_phase = "extra"
-            out.cursor_day = None
-            out.cursor_time = None
-            out.cursor_id = None
-            out.cursor_trace_id = None
-        else:
-            out.done = True
-    else:
-        # Extra phase: short page means try older days on next call via cursor_day.
-        if len(rows) >= remaining:
-            out.done = False
-            out.ch_scan_phase = "extra"
-            out.cursor_day = cursor_day
-        else:
-            # Exhausted this day; advance to older days on next call.
-            days = _ch_project_days(
-                ch, project_id=scope_project_id, deleted_col=deleted_col
-            )
-            older = [day for day in days if cursor_day is None or day < cursor_day]
-            if older:
-                out.done = False
-                out.ch_scan_phase = "extra"
-                out.cursor_day = older[0]
-                out.cursor_time = None
-                out.cursor_id = None
-                out.cursor_trace_id = None
-            else:
-                out.done = True
-                out.ch_scan_phase = "extra"
+            _verify_patches(before, patches)
+
+    if len(rows) >= remaining:
+        # The page was full: this day may hold more.
+        last = rows[-1]
+        out.done = False
+        out.cursor_day = _day_text(day)
+        out.cursor_time = str(last["start_ns"])
+        out.cursor_trace_id, out.cursor_id = str(last["trace_id"]), str(last["span_id"])
+    elif older := [other for other in days if other < day]:
+        out.done = False
+        out.cursor_day = _day_text(older[0])
     return out
 
 
-# Retries for the staging-table drop. After these the drop gives up: on a
-# failed or cancelled run the original error still ends the run, and an operator
-# drops the table by hand.
+# Kept with the activity below for the runs whose history holds it.
 DROP_MAPPING_RETRY_POLICY = RetryPolicy(
     initial_interval=timedelta(seconds=2),
     backoff_coefficient=2.0,
@@ -1619,23 +1287,52 @@ DROP_MAPPING_RETRY_POLICY = RetryPolicy(
 )
 
 
+RECONCILE_SQL = "OPTIMIZE TABLE spans FINAL"
+# Below the closing step's ``start_to_close_timeout``, so the step ends by itself.
+RECONCILE_SECONDS = 25 * 60
+
+
+def _reconcile_spans() -> None:
+    """Fold the patched rows into the stored spans. Safe to repeat, and to run from
+    several shards at once."""
+    from tracer.services.trajectdb import get_trajectdb_client
+
+    get_trajectdb_client("admin").command(
+        RECONCILE_SQL,
+        timeout_seconds=RECONCILE_SECONDS,
+        # One key per call: a key used before only repeats the first answer.
+        idempotency_key=f"vapi-backfill-optimize-{uuid.uuid4().hex}",
+    )
+
+
 @activity.defn(name="vapi-drop-observability-mapping")
 def drop_observability_mapping(run_id: str, shard: int = 0) -> None:
-    from tracer.services.clickhouse.client import get_clickhouse_client
+    """The closing step of a run that patched spans: reconcile them. It keeps the
+    name of the step that dropped a staging table, which running workflows hold in
+    their history.
 
-    table = _mapping_table(run_id, shard)
-    get_clickhouse_client().execute(f"DROP TABLE IF EXISTS {table}")
+    The patches are stored and correct without it, so once the retries are used up it
+    logs what an operator has to run and lets the backfill end."""
+    try:
+        _reconcile_spans()
+    except Exception as exc:
+        attempts = DROP_MAPPING_RETRY_POLICY.maximum_attempts
+        if activity.in_activity() and activity.info().attempt < attempts:
+            raise
+        activity.logger.error(
+            "vapi backfill: spans are not reconciled, whole-project reads stay slow; "
+            "run %s by hand (run %s, shard %s): %s",
+            RECONCILE_SQL,
+            run_id,
+            shard,
+            type(exc).__name__,
+        )
 
 
 @activity.defn(name="vapi-backfill-reconcile-sample")
 def reconcile_backfill_sample(inp: VapiBackfillInput) -> dict[str, Any]:
-    """Report pending counts for operator reconciliation (no mutations).
-
-    Observability never cold-scans attributes_extra across a whole project:
-    - map_pending: cheap Map-only count (safe all-project)
-    - extra_pending: day-chunked count of extra-only rows (per project)
-    - spans_pending: map_pending + extra_pending
-    """
+    """Report pending counts for operator reconciliation (no mutations): of one
+    project's spans, day by day, or of every project's."""
     report: dict[str, Any] = {"source": inp.source, "project_id": inp.project_id}
     if inp.source == "simulation":
         from simulate.models.test_execution import CallExecution, CallExecutionSnapshot
@@ -1649,52 +1346,35 @@ def reconcile_backfill_sample(inp: VapiBackfillInput) -> dict[str, Any]:
                 qs = qs.filter(_pg_project_q(model.__name__, inp.project_id))
             report[name] = qs.count()
         return report
-    from tracer.services.clickhouse.client import get_clickhouse_client
-
-    ch = get_clickhouse_client()
-    active, extra, _, _, deleted_col = _ch_shape(ch)
-    report["shape"] = {
-        "active": active,
-        "extra": extra,
-        "deleted": deleted_col,
-    }
     if not inp.project_id:
-        # All-project: map-only only (attributes_extra full scan OOMs).
-        by_project = _ch_count_map_pending(
-            ch, active=active, deleted_col=deleted_col, project_id=None
+        rows = _span_rows(
+            "SELECT project_id, count() AS pending FROM spans "
+            f"WHERE is_deleted = 0 AND {_pending_sql()} GROUP BY project_id",
+            {},
         )
-        assert isinstance(by_project, list)
-        report["mode"] = "map_only_all_projects"
+        by_project = sorted(rows, key=lambda row: -int(row["pending"]))
         report["projects"] = len(by_project)
-        report["map_pending_total"] = sum(count for _, count in by_project)
+        report["spans_pending"] = sum(int(row["pending"]) for row in by_project)
         report["by_project"] = [
-            {"project_id": project, "map_pending": count}
-            for project, count in by_project
+            {"project_id": str(row["project_id"]), "spans_pending": int(row["pending"])}
+            for row in by_project
         ]
-        report["note"] = (
-            "extra_pending requires --project-id (day-chunked). "
-            "map_pending is the safe all-project baseline."
-        )
         return report
-
-    map_pending = _ch_count_map_pending(
-        ch, active=active, deleted_col=deleted_col, project_id=inp.project_id
-    )
-    assert isinstance(map_pending, int)
-    report["mode"] = "map_plus_day_chunked_extra"
-    report["map_pending"] = map_pending
-    if extra:
-        extra_pending = _ch_count_extra_pending_day_chunked(
-            ch,
-            active=active,
-            extra=extra,
-            deleted_col=deleted_col,
-            project_id=inp.project_id,
+    report["spans_pending"] = sum(
+        int(row["pending"])
+        for day in _project_days(inp.project_id)
+        for row in _span_rows(
+            "SELECT count() AS pending FROM spans "
+            "WHERE project_id = {project:String} AND is_deleted = 0 "
+            "AND start_ns >= {day_start:Int64} AND start_ns < {day_end:Int64} "
+            f"AND {_pending_sql()}",
+            {
+                "project": inp.project_id,
+                "day_start": day * _DAY_NS,
+                "day_end": (day + 1) * _DAY_NS,
+            },
         )
-    else:
-        extra_pending = 0
-    report["extra_pending"] = extra_pending
-    report["spans_pending"] = map_pending + extra_pending
+    )
     return report
 
 
@@ -1737,10 +1417,10 @@ class VapiMinimalBackfillWorkflow:
                 drop_observability_mapping,
                 args=[inp.run_id, inp.shard],
                 task_queue="backfill",
-                start_to_close_timeout=timedelta(minutes=2),
-                # Bounded: with Temporal's default (unlimited) retries, a drop that
-                # keeps failing (ClickHouse down, an invalid run_id) would keep the
-                # run Running forever instead of ending with its own error.
+                start_to_close_timeout=timedelta(minutes=30),
+                # Bounded: with Temporal's default (unlimited) retries, a step that
+                # keeps failing would keep the run Running forever instead of
+                # ending with its own error.
                 retry_policy=DROP_MAPPING_RETRY_POLICY,
             )
         self.mapping_dropped = True
@@ -1752,21 +1432,16 @@ class VapiMinimalBackfillWorkflow:
         try:
             return await self._run_batches(inp)
         except workflow.ContinueAsNewError:
-            # The next run carries on with the same staging table.
             raise
         except BaseException:
-            # A batch that failed after its retries, a cancel through Temporal
-            # (CancelledError) or any other exit still drops this run's staging
-            # table; nothing else removes it. run_id and shard never change
-            # across the run, so the input names the table.
+            # A run that ends early takes the closing step too, as it did when
+            # that step dropped a staging table: its history must not change.
             if not self.mapping_dropped:
                 try:
                     await self._cleanup(inp)
                 except Exception:  # noqa: BLE001 - keep the original failure
-                    # The bounded drop retries are used up; the operator drops
-                    # backfill_mapping_<run_id>_<shard> by hand.
                     workflow.logger.warning(
-                        "vapi backfill: could not drop the staging table",
+                        "vapi backfill: the closing step failed",
                         extra={"run_id": inp.run_id, "shard": inp.shard},
                     )
             raise

@@ -33,7 +33,7 @@ test('OBS-E2E-061: an analyst saves a scoped SQL result as a live dashboard quer
       'open the dashboard and verify it reruns the saved query',
     ],
     backendChecks: [
-      'exactly the two seeded spans exist in ClickHouse FINAL under the created project',
+      'exactly the two seeded spans exist in TrajectDB under the created project',
       'the created PostgreSQL project belongs to the actor organization and workspace',
       'the completed SQL API result equals the two seeded names and counts shown in the UI',
       'the saved project query and dashboard widget persist the same scoped query reference',
@@ -55,7 +55,7 @@ test('OBS-E2E-061: an analyst saves a scoped SQL result as a live dashboard quer
       apiKey: actor.apiKey, secretKey: actor.secretKey, projectName, rootName: root, childName: child });
     await testInfo.attach('sql-seed', { body: JSON.stringify({ ...seeded, queryName, dashboardName }), contentType: 'application/json' });
     await expect.poll(async () => {
-      const rows = await probe.ch<{ n: string }>('SELECT count() AS n FROM spans FINAL WHERE trace_id = {trace:String}', { trace: seeded.traceId });
+      const rows = await probe.tdb<{ n: string }>('SELECT count() AS n FROM spans FINAL WHERE trace_id = {trace:String}', { trace: seeded.traceId });
       return Number(rows[0].n);
     }, POLL.SPAN_VISIBLE).toBe(EXPECTED_SPAN_COUNT);
     const projects = await probe.pg<{ id: string }>(
@@ -63,7 +63,7 @@ test('OBS-E2E-061: an analyst saves a scoped SQL result as a live dashboard quer
       [projectName, actor.organizationId, actor.workspaceId]);
     expect(projects).toHaveLength(1);
     const projectId = projects[0].id;
-    const spanProjects = await probe.ch<{ project_id: string }>('SELECT DISTINCT project_id FROM spans FINAL WHERE trace_id = {trace:String}', { trace: seeded.traceId });
+    const spanProjects = await probe.tdb<{ project_id: string }>('SELECT DISTINCT project_id FROM spans FINAL WHERE trace_id = {trace:String}', { trace: seeded.traceId });
     expect(spanProjects.map((value) => value.project_id)).toEqual([projectId]);
     const dashboard = await actor.api.post<{ result: { id: string } }>(DASHBOARDS, { name: dashboardName, description: 'Scoped SQL workbench flow' });
     const dashboardId = dashboard.result.id;

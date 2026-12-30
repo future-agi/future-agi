@@ -299,26 +299,9 @@ class RuntimeSkipRulesTest(unittest.TestCase):
     )
     # The files whose rule entries #4296 retired: their suites now run.
     RETIRED = json.loads((CI / "fixtures/runtime-skips-retired.json").read_text())
-    # Since #4296 this file's tests run against the CI ClickHouse sidecar,
-    # which they seed themselves, so "no spans to plan against" cannot happen
-    # on CI: it skipped 0 times in #4296's own run and its landing merge group
-    # (artifact backend-runtime-skips 14893650282). Its rule is gone as well.
-    HOURLY = "tracer/tests/test_hourly_aggregate_state_route_live_ch.py"
-    # These files' live tests no longer dial a hard-coded local port: they take
-    # the CI ClickHouse sidecar through the shared conftest opener, so their
-    # measured "local ClickHouse is unavailable" skips cannot happen on CI.
-    # Their rules are gone as well.
-    SIDECAR = (
-        "tracer/tests/test_exact_attribute_detail.py",
-        "tracer/tests/test_span_attribute_null_target_grain.py",
-    )
-    # These session suites create their own databases and run only in the
-    # owned-session job; every other run leaves them uncollected (root
-    # conftest), so their ch_rehearsal harness skips cannot happen. Their 42
-    # measured skips are listed under retired and their rule entries are gone.
-    OWNED_SESSIONS = frozenset(
-        (CI / "owned-session-modules.txt").read_text().splitlines()
-    )
+    # The files whose measured skips named ClickHouse. TrajectDB replaced it, so
+    # their rules are gone and none of those skips may be allowed again.
+    CLICKHOUSE = frozenset(RETIRED["clickhouse_files"])
     DAY = RULES_DAY
 
     def rules(self, path=None, today=None):
@@ -405,14 +388,22 @@ class RuntimeSkipRulesTest(unittest.TestCase):
                     else pair["file"],
                     pair["reason"],
                 )
-                for pair in (measured or self.MEASURED)["pairs"]
+                for pair in (measured or self.without_clickhouse(self.MEASURED))["pairs"]
                 for _ in range(pair["tests"])
             ],
             runs=runs,
         )
 
+    def without_clickhouse(self, measured):
+        return {
+            **measured,
+            "pairs": [p for p in measured["pairs"] if p["file"] not in self.CLICKHOUSE],
+        }
+
     def measured_files(self):
-        return {pair["file"] for pair in self.MEASURED["pairs"]}
+        return {
+            pair["file"] for pair in self.without_clickhouse(self.MEASURED)["pairs"]
+        }
 
     def test_enforced_the_measured_skips_all_pass(self):
         # Every skipped test of a real Backend CI run on 22 Nov, plus the 16 of the
@@ -425,33 +416,23 @@ class RuntimeSkipRulesTest(unittest.TestCase):
         # run, plus the 216 lifecycle skips that now wait for the route test
         # support, less the 3 the 18 Dec round-14 integration made run, less the 1
         # the QA land super-batch (#13023, #12941's managed_models) made run,
-        # less the 1 batch r33 made run (#12955's hard_erase), plus the 3 live
-        # ClickHouse opt-in tests #13091 added on 19 Dec, less the 3 Slice F
-        # tests whose fixture now seeds an Organization (#12733), less the 42
-        # harness skips of the owned session suites (see OWNED_SESSIONS), plus
-        # the 6 Live View opt-in ALK contract and live-provider tests (#6269),
-        # less the 5 omega_hub teardown tests that now run once
+        # less the 1 batch r33 made run (#12955's hard_erase), less the 3 Slice F
+        # tests whose fixture now seeds an Organization (#12733), plus the 6
+        # Live View opt-in ALK contract and live-provider tests (#6269), less
+        # the 5 omega_hub teardown tests that now run once
         # scripts/omega-hub/teardown_bucket.py is present.
         # Each is under an exact, ticketed, owned and expiring rule.
-        # The SIDECAR files' 2 skips are left out (see SIDECAR).
+        # The 219 skips that named ClickHouse are left out (see CLICKHOUSE).
         self.assertEqual(self.MEASURED["total"], 576)
         self.assertEqual(
             sum(pair["tests"] for pair in self.MEASURED["pairs"]),
             self.MEASURED["total"],
         )
-        kept = {
-            **self.MEASURED,
-            "pairs": [
-                p for p in self.MEASURED["pairs"] if p["file"] not in self.SIDECAR
-            ],
-        }
-        error, report, _ = self.report(
-            self.measured_rows(kept), files=self.measured_files()
-        )
+        error, report, _ = self.report(self.measured_rows(), files=self.measured_files())
         self.assertIsNone(error)
         self.assertEqual(report["tests"], [])
         self.assertEqual(report["rule_problems"], [])
-        self.assertEqual(len(report["allowed"]), self.MEASURED["total"] - 2)
+        self.assertEqual(len(report["allowed"]), self.MEASURED["total"] - 219)
 
     def test_enforced_a_measured_oss_run_passes(self):
         # Every skipped test of a real merge group on 22 Nov. An oss run also
@@ -459,25 +440,21 @@ class RuntimeSkipRulesTest(unittest.TestCase):
         # It was measured before #4296 made the retired suites run; their skips
         # there had the same reasons and counts as on the internal run, and
         # none of those files imports the private package. They are left out,
-        # and so are the hourly-state file's 2 skips (see HOURLY). What was
-        # kept is exactly what #4296's landing merge group measured, file by
-        # file: 274 skips (artifact backend-runtime-skips 14893650282), less
-        # the SIDECAR files' 2 since.
+        # and so are the 258 skips that named ClickHouse (see CLICKHOUSE).
         self.assertEqual(self.MEASURED_OSS["total"], 1815)
         retired = set(self.RETIRED["files"])
         self.assertEqual(len(retired), 46)
-        self.assertNotIn(self.HOURLY, retired)
-        retired.add(self.HOURLY)
-        retired.update(self.SIDECAR)
-        retired.update(self.OWNED_SESSIONS)
-        kept = {
-            **self.MEASURED_OSS,
-            "pairs": [
-                p for p in self.MEASURED_OSS["pairs"] if p["file"] not in retired
-            ],
-        }
+        self.assertFalse(retired & self.CLICKHOUSE)
+        kept = self.without_clickhouse(
+            {
+                **self.MEASURED_OSS,
+                "pairs": [
+                    p for p in self.MEASURED_OSS["pairs"] if p["file"] not in retired
+                ],
+            }
+        )
         dropped = self.MEASURED_OSS["total"] - sum(p["tests"] for p in kept["pairs"])
-        self.assertEqual(dropped, 1542 + 2 + 2 + 42)
+        self.assertEqual(dropped, 1542 + 258)
         error, report, _ = self.report(
             self.measured_rows(kept, runs="oss"),
             files={pair["file"] for pair in kept["pairs"]},
@@ -491,14 +468,21 @@ class RuntimeSkipRulesTest(unittest.TestCase):
     def test_retired_suites_have_no_rule(self):
         # A skip in a file whose suite now runs is unexpected again.
         rules = self.rules()
-        for path in [
-            *self.RETIRED["files"],
-            self.HOURLY,
-            *self.SIDECAR,
-            *self.OWNED_SESSIONS,
-        ]:
+        for path in [*self.RETIRED["files"], *sorted(self.CLICKHOUSE)]:
             with self.subTest(path=path):
                 self.assertFalse(any(path in rule["files"] for rule in rules))
+
+    def test_a_skip_for_lack_of_clickhouse_is_never_allowed(self):
+        # CI runs no ClickHouse. A test that still asks for one is a test to
+        # move to TrajectDB or delete, not a skip to expect.
+        rules = self.rules()
+        for rule in rules:
+            self.assertNotRegex(rule["reason"], r"(?i)clickhouse|chdb|CH25|FI_LIVE_CH")
+        named = [p for p in self.MEASURED["pairs"] if p["file"] in self.CLICKHOUSE]
+        self.assertEqual(sum(pair["tests"] for pair in named), 219)
+        for row in self.rows([(pair["file"], pair["reason"]) for pair in named]):
+            with self.subTest(test=row["test"]):
+                self.assertIsNone(checker.allowing_rule(row, rules))
 
     def test_retired_measured_skips_have_no_rule(self):
         # Billing V2 (#10222) ships the three modules these TH-13800 skips waited
@@ -557,11 +541,6 @@ class RuntimeSkipRulesTest(unittest.TestCase):
                         if i == index
                     },
                 )
-        # Only the live ClickHouse opt-in rule is left of TH-10617; chDB is
-        # installed and its suites run. #13091 adds 3 live opt-in tests; the
-        # 42 of the owned session suites left it (see OWNED_SESSIONS).
-        self.assertEqual(sum(rules[0]["files"].values()), 214)
-        self.assertFalse(any("chdb" in rule["reason"] for rule in rules))
 
     def test_no_rule_covers_a_file_or_reason_that_was_not_measured(self):
         rules = self.rules()
@@ -569,21 +548,13 @@ class RuntimeSkipRulesTest(unittest.TestCase):
             self.assertTrue(rule["reason"].startswith("^"), rule["reason"])
             for path in rule["files"]:
                 self.assertNotRegex(path, r"[*?\[\]]")
-        self.assertTrue(rules[0]["reason"].endswith("$"))
-        covered = self.measured("test_derived_metric_user_rules_clickhouse")
+        covered = self.measured("test_retained_gateway_egress")
         for path, reason in (
             (
                 "simulate/tests/test_new.py",
-                "Skipped: owned ClickHouse sidecar not requested",
+                "Skipped: no trajectdb binary: set TRAJECTDB_TEST_BINARY",
             ),
-            (
-                "tracer/tests/newpkg/test_x.py",
-                "Skipped: could not import 'chdb': No module named 'chdb'",
-            ),
-            (
-                "model_hub/tests/test_y.py",
-                "Skipped: optional isolated ClickHouse engine",
-            ),
+            ("tracer/tests/newpkg/test_x.py", covered["reason"]),
             (covered["file"], covered["reason"] + " (also suffixed)"),
         ):
             with self.subTest(path=path):
@@ -592,7 +563,7 @@ class RuntimeSkipRulesTest(unittest.TestCase):
                 )
 
     def test_more_skips_in_a_file_than_were_measured_fail(self):
-        pair = self.measured("test_derived_metric_user_rules_clickhouse")
+        pair = self.measured("test_retained_gateway_egress")
         rows = self.rows([(pair["file"], pair["reason"])] * (pair["tests"] + 2))
         error, report, out = self.report(rows, files={pair["file"]})
         self.assertEqual(
@@ -601,7 +572,7 @@ class RuntimeSkipRulesTest(unittest.TestCase):
         )
         self.assertEqual(len(report["allowed"]), pair["tests"])
         self.assertIn(
-            f"{pair['tests'] + 2} tests skip under the rule for TH-10617",
+            f"{pair['tests'] + 2} tests skip under the rule for TH-13800",
             report["rule_problems"][0],
         )
         self.assertIn(f"above its measured {pair['tests']}", out)
@@ -611,7 +582,7 @@ class RuntimeSkipRulesTest(unittest.TestCase):
             [
                 (
                     "model_hub/tests/test_new_feature.py",
-                    "Skipped: could not import 'chdb': No module named 'chdb'",
+                    "Skipped: no trajectdb binary: set TRAJECTDB_TEST_BINARY",
                 )
             ]
         )
@@ -627,7 +598,7 @@ class RuntimeSkipRulesTest(unittest.TestCase):
         rows = self.rows(
             [
                 (
-                    "tracer/tests/test_derived_metric_user_rules_clickhouse.py",
+                    "ee/licensing/tests/test_retained_gateway_egress.py",
                     "Skipped: database is not reachable",
                 )
             ]
@@ -636,11 +607,11 @@ class RuntimeSkipRulesTest(unittest.TestCase):
         self.assertTrue(error.startswith("1 eligible"), error)
         self.assertEqual(
             report["tests"][0]["test"].split("::")[0],
-            "tracer/tests/test_derived_metric_user_rules_clickhouse.py",
+            "ee/licensing/tests/test_retained_gateway_egress.py",
         )
 
     def test_every_skip_of_a_test_must_be_covered(self):
-        pair = self.measured("test_derived_metric_user_rules_clickhouse")
+        pair = self.measured("test_retained_gateway_egress")
         row = self.rows([(pair["file"], pair["reason"])])[0]
         row["skips"].append({"phase": "call", "reason": "Skipped: something else"})
         self.assertIsNone(checker.allowing_rule(row, self.rules()))
@@ -663,30 +634,6 @@ class RuntimeSkipRulesTest(unittest.TestCase):
         rule = rules[checker.allowing_rule(allowed, rules)]
         self.assertEqual(rule["tests"], [self.DATASET_TEST])
         self.assertEqual(rule["issue"], "TH-10618")
-
-    def test_the_missing_table_rule_names_the_expected_tables(self):
-        rules = self.rules()
-        pairs = [
-            p
-            for p in self.MEASURED["pairs"]
-            if "test_clickhouse_integration" in p["file"]
-        ]
-        self.assertEqual(len(pairs), 3)
-        for pair in pairs:
-            self.assertIsNotNone(
-                checker.allowing_rule(
-                    self.rows([(pair["file"], pair["reason"])])[0], rules
-                )
-            )
-            for table in ("model_hub_cell", "simulate_call_execution"):
-                other = pair["reason"].replace(f"'{table}'", "'model_hub_typo'")
-                if other != pair["reason"]:
-                    self.assertIsNone(
-                        checker.allowing_rule(
-                            self.rows([(pair["file"], other)])[0], rules
-                        ),
-                        other,
-                    )
 
     def test_a_missing_module_rule_names_the_exact_module(self):
         rules = self.rules()
@@ -749,7 +696,7 @@ class RuntimeSkipRulesTest(unittest.TestCase):
             self.assertTrue(rule["owner"].strip(), rule)
 
     def test_an_expired_rule_allows_nothing_and_fails_the_check(self):
-        pair = self.measured("test_derived_metric_user_rules_clickhouse")
+        pair = self.measured("test_retained_gateway_egress")
         last = max(rule["expires"] for rule in self.rules())
         rules = self.rules(
             today=datetime.date.fromisoformat(last) + datetime.timedelta(days=1)
@@ -792,12 +739,11 @@ class RuntimeSkipRulesTest(unittest.TestCase):
         self.assertIn("(internal runs) matched nothing", report["rule_problems"][0])
 
     def test_a_varying_rule_is_an_upper_bound_from_the_inventory(self):
-        # No committed rule varies today: the last one (the hourly-state file)
-        # went once its tests ran on the CI sidecar. The mechanism stays, so
-        # it is exercised with a rule of the same shape.
+        # No committed rule varies today. The mechanism stays, so it is
+        # exercised with a rule of the shape the last one had.
         self.assertFalse(any("varies" in rule for rule in self.rules()))
         path = "tracer/tests/test_shared_table_example.py"
-        reason = "Skipped: test ClickHouse has no spans to plan against"
+        reason = "Skipped: the test store has no spans to plan against"
         rules = self.rules(
             self.rule_file(
                 [
@@ -850,7 +796,7 @@ class RuntimeSkipRulesTest(unittest.TestCase):
         self.assertEqual(report["rule_problems"], [])
 
     def test_counts_are_judged_only_on_a_complete_run(self):
-        pair = self.measured("test_derived_metric_user_rules_clickhouse")
+        pair = self.measured("test_retained_gateway_egress")
         rows = self.rows([(pair["file"], pair["reason"])] * (pair["tests"] + 2))
         error, report, _ = self.report(rows, files={pair["file"]}, partial=True)
         # Partial evidence lists the skips and never fails on counts.
@@ -861,7 +807,7 @@ class RuntimeSkipRulesTest(unittest.TestCase):
 
     def test_a_skip_is_allowed_only_for_the_path_the_inventory_recorded(self):
         rules = self.rules()
-        pair = self.measured("test_derived_metric_user_rules_clickhouse")
+        pair = self.measured("test_retained_gateway_egress")
         row = self.rows([(pair["file"], pair["reason"])])[0]
         row.pop("inventory_test")
         self.assertIsNone(checker.allowing_rule(row, rules))
@@ -986,38 +932,34 @@ class RuntimeSkipRulesTest(unittest.TestCase):
 class WorkerNeutralReasonTest(unittest.TestCase):
     """Under pytest-xdist a skip reason must match the rule one process matches."""
 
-    REASON = (
-        "Skipped: refusing to run outside the ch_rehearsal harness "
-        "(CH25_DATABASE={!r}); set CH25_DATABASE=ch_rehearsal"
-    )
-    WORKER = {"FI_XDIST_BASE_CH_DATABASE": "test_tfc", "CH25_DATABASE": "test_tfc_gw2"}
+    REASON = "Skipped: TrajectDB at {} does not have the table yet"
+    SHARED = "http://127.0.0.1:14318"
+    OWN = "http://127.0.0.1:14602"
+    WORKER = {"TRAJECTDB_URL": OWN}
 
-    def rehearsal_rule(self):
-        # The committed ch_rehearsal rule is retired (the session suites now
-        # create their own databases); an exact rule of the same shape stands in.
-        return re.compile("^(?:" + re.escape(self.REASON.format("test_tfc")) + ")$")
+    def neutral(self, reason, environ):
+        return plugin.worker_neutral_reason(reason, environ, self.SHARED)
 
-    def test_a_worker_s_database_reads_as_the_one_process_database(self):
-        raw = self.REASON.format("test_tfc_gw2")
-        neutral = plugin.worker_neutral_reason(raw, self.WORKER)
-        self.assertEqual(neutral, self.REASON.format("test_tfc"))
-        # The committed rule stays exact: it matches the one-process words only.
-        self.assertTrue(self.rehearsal_rule().search(neutral))
-        self.assertFalse(self.rehearsal_rule().search(raw))
+    def test_a_worker_s_server_reads_as_the_one_process_server(self):
+        raw = self.REASON.format(self.OWN)
+        rule = re.compile("^" + re.escape(self.REASON.format(self.SHARED)) + "$")
+        # A committed rule stays exact: it matches the one-process words only.
+        self.assertTrue(rule.search(self.neutral(raw, self.WORKER)))
+        self.assertFalse(rule.search(raw))
 
     def test_one_process_reasons_are_unchanged(self):
-        for environ in (
-            {},
-            {"CH25_DATABASE": "test_tfc"},
-            {"FI_XDIST_BASE_CH_DATABASE": "test_tfc", "CH25_DATABASE": "test_tfc"},
-        ):
+        reason = self.REASON.format(self.OWN)
+        for environ in ({}, {"TRAJECTDB_URL": self.SHARED}):
             with self.subTest(environ=environ):
-                reason = self.REASON.format("test_tfc_gw2")
-                self.assertEqual(plugin.worker_neutral_reason(reason, environ), reason)
+                self.assertEqual(self.neutral(reason, environ), reason)
+        # A run that names no server at all has nothing to compare with.
+        self.assertEqual(
+            plugin.worker_neutral_reason(reason, self.WORKER, None), reason
+        )
 
-    def test_another_worker_s_database_is_not_rewritten(self):
-        reason = self.REASON.format("test_tfc_gw1")
-        self.assertEqual(plugin.worker_neutral_reason(reason, self.WORKER), reason)
+    def test_another_worker_s_server_is_not_rewritten(self):
+        reason = self.REASON.format("http://127.0.0.1:14601")
+        self.assertEqual(self.neutral(reason, self.WORKER), reason)
 
 
 class JobPrefixTest(unittest.TestCase):
@@ -2793,18 +2735,15 @@ class PluginProtocolTest(unittest.TestCase):
                     import pytest
                     import unittest
 
-                    # As tfc/settings/xdist_isolation.py names each worker's
-                    # ClickHouse database.
+                    # As tfc/settings/xdist_isolation.py points each worker at
+                    # its own TrajectDB server.
                     worker = os.environ.get("PYTEST_XDIST_WORKER")
-                    os.environ["CH25_DATABASE"] = (
-                        f"test_tfc_{worker}" if worker else "test_tfc"
-                    )
                     if worker:
-                        os.environ["FI_XDIST_BASE_CH_DATABASE"] = "test_tfc"
+                        index = int(worker.removeprefix("gw"))
+                        os.environ["TRAJECTDB_URL"] = f"http://127.0.0.1:146{index:02}"
 
-                    def test_names_its_database():
-                        database = os.environ["CH25_DATABASE"]
-                        pytest.skip(f"outside the harness (CH25_DATABASE={database!r})")
+                    def test_names_its_server():
+                        pytest.skip(f"no table at {os.environ['TRAJECTDB_URL']}")
 
                     @pytest.mark.parametrize("value", range(6))
                     def test_value(value): pass
@@ -2844,6 +2783,7 @@ class PluginProtocolTest(unittest.TestCase):
                     f"--ci-collected-ids={collected}",
                     f"--ci-terminal-ids={terminal}",
                     f"--ci-failed-ids={failed}",
+                    env={"TRAJECTDB_URL": "http://127.0.0.1:14318"},
                 )
                 rows = [json.loads(line) for line in terminal.read_text().splitlines()]
                 checker.check_terminals(expected, rows)
@@ -2853,10 +2793,10 @@ class PluginProtocolTest(unittest.TestCase):
                     sorted(map(json.dumps, rows)),
                 )
             self.assertEqual(len(receipts["3"][1]), len(expected))
-            # A skip that names the worker's database reads as in one process.
+            # A skip that names the worker's server reads as in one process.
             terminal = "".join(receipts["3"][1])
-            self.assertIn("CH25_DATABASE='test_tfc')", terminal)
-            self.assertNotIn("test_tfc_gw", terminal)
+            self.assertIn("no table at http://127.0.0.1:14318", terminal)
+            self.assertNotIn("127.0.0.1:146", terminal)
             self.assertEqual(receipts["3"], receipts["0"])
 
     # One xdist worker running one test under the run's test lock.
@@ -3205,7 +3145,7 @@ class WorkflowTest(unittest.TestCase):
             "collection",
             "terminal-parity",
             "attachment-schema-isolated",
-            "owned-session",
+            "trajectdb-scale",
             "saml-multiworker",
             "migrated-database",
             "agentic-eval",

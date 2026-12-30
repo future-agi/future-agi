@@ -3,19 +3,24 @@
 services:
   trajectdb:
     init: true
-    image: trajectdb/trajectdb-server:25.3-alpine
+    image: ghcr.io/future-agi/trajectdb:v1.14.2
+    command:
+      - serve
+      - --data
+      - /data
+      - --bind
+      - 0.0.0.0:4318
+      - --max-query-memory-mb
+      - "1024"
+      - --allow-insecure-bind
     environment:
-      TRAJECTDB_USER: test
-      TRAJECTDB_PASSWORD: test
-      TRAJECTDB_DEFAULT_ACCESS_MANAGEMENT: 1
+      TRAJECTDB_ALLOWED_HOSTS: "trajectdb,localhost,127.0.0.1"
     ports:
-      - "127.0.0.1:${OBS_TEST_CH_PORT:-18143}:8123"
-    volumes:
-      - ../../../deploy/trajectdb/config.d/zz-access-control.xml:/etc/trajectdb-server/config.d/zz-access-control.xml:ro
+      - "127.0.0.1:${OBS_TEST_TDB_PORT:-18143}:4318"
     mem_limit: 2g
     cpus: 2
     healthcheck:
-      test: [CMD, trajectdb-client, --user, test, --password, test, --query, "SELECT 1"]
+      test: ["CMD", "trajectdb", "healthcheck", "--url", "http://127.0.0.1:4318/readyz"]
       interval: 3s
       timeout: 3s
       retries: 30

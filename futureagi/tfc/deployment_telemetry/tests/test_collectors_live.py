@@ -15,8 +15,6 @@ always run.
 
 from __future__ import annotations
 
-import os
-import time
 import uuid
 from datetime import UTC, datetime, timedelta
 
@@ -25,7 +23,6 @@ from structlog.testing import capture_logs
 
 from tfc.deployment_telemetry import ch_counts
 from tfc.deployment_telemetry.collectors import collect_counts
-from tfc.deployment_telemetry.payloads import build_heartbeat_payload
 
 TRACE_A = "a7420000-0000-4000-8000-00000000000a"
 TRACE_B = "b7420000-0000-4000-8000-00000000000b"
@@ -57,90 +54,6 @@ def fresh_ch_client():
     ch_counts._ch25_client = None
     yield
     ch_counts._ch25_client = None
-
-
-@pytest.fixture(scope="module")
-def ch_spans_database():
-    """An owned test database with the repo's v2 schema, dropped after the module."""
-    from conftest import _ch_test_apply_v2_schema, _ch_test_owned_database
-
-    with _ch_test_owned_database("test_th7420_") as database:
-        _ch_test_apply_v2_schema(database)
-        yield database
-
-
-@pytest.fixture
-def scratch_spans(ch_spans_database, monkeypatch, fresh_ch_client):
-    """Empty ``spans`` in the owned database, which the telemetry counts read
-    through ``get_v2_config`` for the test. Yields an insert function."""
-    from conftest import (
-        _ch_test_http_port,
-        _ch_test_native_port,
-        _open_ch_test_http_client,
-    )
-    from tracer.services.clickhouse import v2 as v2_module
-
-    database = ch_spans_database
-    ch = _open_ch_test_http_client(database=database)
-    try:
-        ch.command("TRUNCATE TABLE spans")
-        # Keep every inserted version and tombstone in its own part, as an
-        # unmerged table is in production, so only FINAL collapses them.
-        ch.command("SYSTEM STOP MERGES spans")
-        monkeypatch.setattr(
-            v2_module,
-            "get_v2_config",
-            lambda: {
-                "host": os.environ.get("CH25_HOST", "127.0.0.1"),
-                "tcp_port": _ch_test_native_port().port,
-                "http_port": _ch_test_http_port().port,
-                "user": os.environ.get("CH25_USER")
-                or os.environ.get("CH_USERNAME")
-                or "default",
-                "password": os.environ.get("CH25_PASSWORD")
-                or os.environ.get("CH_PASSWORD")
-                or "",
-                "database": database,
-                "server_enforced_readonly": False,
-            },
-        )
-        project_id = uuid.uuid4()
-
-        def insert(*, trace_id, span_id, start, version, deleted=0, project=None):
-            ch.insert(
-                "spans",
-                [
-                    [
-                        str(project or project_id),
-                        "llm",
-                        "svc",
-                        _ch_text(start),
-                        trace_id,
-                        span_id,
-                        "",
-                        "heartbeat-count",
-                        deleted,
-                        version,
-                    ]
-                ],
-                column_names=[
-                    "project_id",
-                    "observation_type",
-                    "service_name",
-                    "start_time",
-                    "trace_id",
-                    "id",
-                    "parent_span_id",
-                    "name",
-                    "is_deleted",
-                    "_version",
-                ],
-            )
-
-        insert.project_id = project_id
-        yield insert
-    finally:
-        ch.close()
 
 
 def _seed_spans(insert, window_start, window_end):
@@ -309,100 +222,6 @@ def _assert_eval_counts(counts):
     )
 
 
-@pytest.mark.integration
-@pytest.mark.django_db
-def test_heartbeat_counts_activity_in_the_window(
-    scratch_spans, organization, workspace, user
-):
-    window_start, window_end = _isolated_window()
-    _seed_spans(scratch_spans, window_start, window_end)
-    _seed_evaluations(organization, workspace, user, window_start, window_end)
-
-    with capture_logs() as logs:
-        counts = collect_counts(window_start, window_end)
-
-    assert counts["traces_count"] == 2
-    assert counts["spans_count"] == 3
-    _assert_eval_counts(counts)
-    assert all(value is not None for value in counts.values()), counts
-    assert not [
-        e for e in logs if e["event"] == "deployment_telemetry_collector_failed"
-    ]
-    assert ch_counts.ingesting_project_ids(window_start, window_end) == [
-        str(scratch_spans.project_id)
-    ]
-
-    # The heartbeat carries them as collected.
-    payload: dict[str, object] = dict(
-        build_heartbeat_payload(
-            instance_id=uuid.uuid4(),
-            window_start=window_start,
-            window_end=window_end,
-            counts=counts,
-        )
-    )
-    assert payload["traces_count"] == 2
-    assert payload["spans_count"] == 3
-    assert payload["total_evaluations_count"] == 9
-
-
-@pytest.mark.integration
-@pytest.mark.django_db
-def test_heartbeat_counts_do_not_depend_on_the_worker_process_timezone(
-    scratch_spans, organization, workspace, user
-):
-    """The window is UTC whatever TZ the Python worker runs in.
-
-    This covers the worker only: clickhouse-driver ignores the process TZ.
-    The ClickHouse server's own timezone is the next test.
-    """
-    window_start, window_end = _isolated_window()
-    _seed_spans(scratch_spans, window_start, window_end)
-
-    original_tz = os.environ.get("TZ")
-    os.environ["TZ"] = "Asia/Kolkata"
-    time.tzset()
-    try:
-        counts = collect_counts(window_start, window_end)
-    finally:
-        if original_tz is None:
-            del os.environ["TZ"]
-        else:
-            os.environ["TZ"] = original_tz
-        time.tzset()
-
-    assert counts["traces_count"] == 2
-    assert counts["spans_count"] == 3
-
-
-@pytest.mark.integration
-@pytest.mark.django_db
-def test_heartbeat_counts_on_a_clickhouse_server_not_in_utc(
-    scratch_spans, organization, workspace, user, monkeypatch
-):
-    """A ClickHouse server whose timezone is not UTC still counts the UTC window.
-
-    clickhouse-driver renders an aware datetime parameter in the timezone the
-    server reported at connect (``ServerInfo.get_timezone``), so this server
-    reports Asia/Kolkata. The counts must be exact, not those of a window
-    5h30 later.
-    """
-    from clickhouse_driver.connection import ServerInfo
-
-    window_start, window_end = _isolated_window()
-    _seed_spans(scratch_spans, window_start, window_end)
-    monkeypatch.setattr(ServerInfo, "get_timezone", lambda _self: "Asia/Kolkata")
-
-    assert ch_counts.count_traces(window_start, window_end) == 2
-    assert ch_counts.count_spans(window_start, window_end) == 3
-    assert ch_counts.ingesting_project_ids(window_start, window_end) == [
-        str(scratch_spans.project_id)
-    ]
-    # The heartbeat path too: exact counts, no collector failure.
-    counts = collect_counts(window_start, window_end)
-    assert (counts["traces_count"], counts["spans_count"]) == (2, 3)
-
-
 @pytest.mark.parametrize(
     "bounds",
     [
@@ -425,95 +244,6 @@ def test_count_window_must_be_timezone_aware(bounds, fresh_ch_client, monkeypatc
     ):
         with pytest.raises(ValueError, match="timezone-aware"):
             count(*bounds)
-
-
-def test_counts_client_takes_the_v2_server_enforced_readonly(
-    fresh_ch_client, settings, monkeypatch
-):
-    """The counts client follows CH25's readonly setting, not the legacy one."""
-    from tracer.services.clickhouse import v2 as v2_module
-
-    settings.CLICKHOUSE = {
-        **(getattr(settings, "CLICKHOUSE", {}) or {}),
-        "CH_SERVER_ENFORCED_READONLY": False,
-    }
-    monkeypatch.setattr(
-        v2_module,
-        "get_v2_config",
-        lambda: {
-            "host": "127.0.0.1",
-            "tcp_port": 9,
-            "http_port": 9,
-            "user": "default",
-            "password": "",
-            "database": "test_th7420_readonly",
-            "server_enforced_readonly": True,
-        },
-    )
-    assert ch_counts._get_ch25_client().server_enforced_readonly is True
-
-
-@pytest.mark.integration
-@pytest.mark.django_db
-def test_heartbeat_cycle_sends_the_window_counts(
-    scratch_spans, organization, workspace, user, monkeypatch, tmp_path
-):
-    """The scheduled cycle, end to end: it computes the previous closed UTC
-    window, collects it, buffers and sends a heartbeat carrying its counts."""
-    from django.utils import timezone
-
-    from tfc.deployment_telemetry import sender
-    from tfc.deployment_telemetry.models import DeploymentTelemetryState
-    from tfc.deployment_telemetry.state import get_or_create_telemetry_state
-    from tfc.deployment_telemetry.transport import TelemetryResponse
-
-    window_start, window_end = _isolated_window()
-    _seed_spans(scratch_spans, window_start, window_end)
-    _seed_evaluations(organization, workspace, user, window_start, window_end)
-
-    monkeypatch.setenv("FUTURE_AGI_ANALYTICS", "true")
-    monkeypatch.setenv("FUTURE_AGI_TELEMETRY_DISABLED", "false")
-    monkeypatch.setenv("FUTURE_AGI_TELEMETRY_BUFFER_DIR", str(tmp_path / "buffer"))
-    state = get_or_create_telemetry_state()
-    state.registered_at = timezone.now()
-    state.registration_kind = DeploymentTelemetryState.RegistrationKind.FULL
-    state.instance_secret = "test-secret"
-    state.save()
-
-    real_window = sender.compute_previous_utc_window
-    # The real window function, run half an hour after the seeded hour closed.
-    monkeypatch.setattr(
-        sender,
-        "compute_previous_utc_window",
-        lambda: real_window(window_end + timedelta(minutes=30), 1),
-    )
-    monkeypatch.setattr(sender, "is_self_hosted_deployment", lambda: True)
-    posted: list[tuple[str, dict]] = []
-
-    def post(_client, path, payload):
-        posted.append((path, payload))
-        return TelemetryResponse(ok=True, data={"instance_secret": "test-secret"})
-
-    monkeypatch.setattr(sender.TelemetryClient, "post", post)
-
-    result = sender.run_telemetry_cycle()
-
-    assert result["sent"] is True, result
-    heartbeats = [
-        payload for path, payload in posted if path == "/telemetry/heartbeat/"
-    ]
-    assert len(heartbeats) == 1
-    heartbeat = heartbeats[0]
-    assert heartbeat["window_start"] == window_start.strftime("%Y-%m-%dT%H:%M:%SZ")
-    assert heartbeat["window_end"] == window_end.strftime("%Y-%m-%dT%H:%M:%SZ")
-    assert heartbeat["traces_count"] == 2
-    assert heartbeat["spans_count"] == 3
-    assert heartbeat["eval_logger_count"] == EVAL_LOGGERS
-    assert heartbeat["model_hub_evaluations_count"] == MODEL_HUB_EVALUATIONS
-    assert heartbeat["dataset_eval_runs_count"] == DATASET_EVAL_RUNS
-    assert heartbeat["total_evaluations_count"] == (
-        EVAL_LOGGERS + MODEL_HUB_EVALUATIONS + DATASET_EVAL_RUNS
-    )
 
 
 @pytest.mark.django_db

@@ -59,7 +59,7 @@ class PoolSpec(NamedTuple):
 
 POOLS: dict[str, PoolSpec] = {
     "eval_control": PoolSpec(threads=8, admission_cap=None),
-    # One reconcile per eval task at a time (a 3 h ClickHouse read at worst);
+    # One reconcile per eval task at a time (a 3 h TrajectDB read at worst);
     # room for that many tasks reconciling on one worker at once.
     "eval_reconcile": PoolSpec(threads=8, admission_cap=None),
     # Twice one task's default ``max_concurrent`` (10), so two tasks draining
@@ -97,7 +97,7 @@ ACTIVITY_POOL: dict[str, str] = {
     "reap_stale_running_activity": "eval_control",
     "fail_eval_entry_activity": "eval_control",
     "get_workflow_labels_activity": "eval_control",
-    # Slow ClickHouse reads must not hold up state, claim and status writes.
+    # Slow TrajectDB reads must not hold up state, claim and status writes.
     "reconcile_eval_task_activity": "eval_reconcile",
     # Timed-out evals keep their threads; keep them away from control steps.
     "run_eval_entry_activity": "eval_run",

@@ -44,6 +44,7 @@ from tracer.services.filter_principal_context import (
     FilterPrincipalContextError,
     bind_request_my_annotations_principal,
 )
+from tracer.services.trajectdb.errors import is_read_unavailable_error
 
 _UNAVAILABLE = (
     "Sampling preview exceeded its read budget or is unavailable. "
@@ -51,31 +52,13 @@ _UNAVAILABLE = (
 )
 
 
-# TOO_MANY_SIMULTANEOUS_QUERIES, NO_FREE_CONNECTION, SOCKET_TIMEOUT,
-# NETWORK_ERROR, ALL_CONNECTION_TRIES_FAILED: the server or its replicas are
-# reachable only in part. Any other server error is a defect, not an outage.
-_UNAVAILABLE_SERVER_CODES = frozenset({202, 203, 209, 210, 279})
-
-
 def _dependency_unavailable(exc: Exception) -> bool:
-    """Only genuine read pressure or an unreachable dependency is a 503."""
+    """Only genuine read pressure or an unreachable dependency is a 503; any
+    other server error is a defect, not an outage."""
 
     from tracer.selectors.eval_tasks.row_resolver import EvalTaskReadBudgetExceeded
 
-    # OSError covers refused/reset connections and socket timeouts; the native
-    # driver raises EOFError when the server drops the connection mid-read.
-    if isinstance(exc, EvalTaskReadBudgetExceeded | OSError | EOFError):
-        return True
-    try:
-        from clickhouse_driver import errors as driver_errors
-    except ImportError:  # pragma: no cover - the driver is a runtime dependency
-        return False
-    if isinstance(exc, driver_errors.NetworkError | driver_errors.SocketTimeoutError):
-        return True
-    return (
-        isinstance(exc, driver_errors.ServerException)
-        and getattr(exc, "code", None) in _UNAVAILABLE_SERVER_CODES
-    )
+    return isinstance(exc, EvalTaskReadBudgetExceeded) or is_read_unavailable_error(exc)
 
 
 def _error(message: str, status_code: int, **headers):
@@ -226,11 +209,8 @@ class SamplingPreviewMixin:
         from tracer.selectors.eval_tasks.row_resolver import (
             EvalTaskSelectionRejected,
         )
-        from tracer.services.clickhouse.v2.trajectory_hydration import (
-            TrajectoryHydrationUnavailable,
-        )
 
-        actor = f"{project.organization_id}:{getattr(request.user, 'pk', '')}"
+        actor =f"{project.organization_id}:{getattr(request.user, 'pk', '')}"
         try:
             with preview_slot(actor):
                 result = preview_policy(task, evaluator_count=len(eval_ids))
@@ -246,10 +226,6 @@ class SamplingPreviewMixin:
             # Validation, unsupported filters, oversized identities and read
             # ceilings are deterministic for this request: fix the request.
             return self._gm.bad_request(str(exc))
-        except TrajectoryHydrationUnavailable:
-            # A refused or unreadable trajectory read is the typed 503 from
-            # custom_exception_handler, never a 500 or a preview.
-            raise
         except Exception as exc:
             import logging
 
@@ -288,11 +264,8 @@ class SamplingPreviewMixin:
         from tracer.selectors.eval_tasks.row_resolver import (
             EvalTaskSelectionRejected,
         )
-        from tracer.services.clickhouse.v2.trajectory_hydration import (
-            TrajectoryHydrationUnavailable,
-        )
 
-        query = request.validated_query_data
+        query =request.validated_query_data
         # A project FK join does not apply Project's simulation-excluding
         # manager. Recheck it even for an inconsistent preexisting task row.
         visible_projects = self._scope_project_queryset(Project.objects.all())
@@ -328,8 +301,6 @@ class SamplingPreviewMixin:
             EvalTaskSelectionRejected,
         ) as exc:
             return self._gm.bad_request(str(exc))
-        except TrajectoryHydrationUnavailable:
-            raise
         except Exception as exc:
             import logging
 

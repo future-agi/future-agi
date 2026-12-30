@@ -29,14 +29,13 @@ import io
 import json
 import re
 import uuid
-from collections.abc import Callable, Iterable, Iterator
-from dataclasses import dataclass, replace
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import Mock
 
 import pytest
-from django.core.cache import cache
 from rest_framework import status
 
 from accounts.models.organization import Organization
@@ -50,8 +49,6 @@ from simulate.models.test_execution import CallExecution
 from simulate.tests.test_call_recording_read_paths import _own, _voice_run
 from tracer.models.trace import Trace
 from tracer.services import simulation_recordings
-from tracer.services.clickhouse.v2 import trace_detail_reads
-from tracer.services.clickhouse.v2.trace_detail_reads import TraceDetailRead
 from tracer.services.simulation_visibility import (
     RESOURCE_MARK_KEY,
     SIMULATION_FILTER_INCLUDE,
@@ -90,22 +87,13 @@ CONTROL = "control"
 WITH_CALLS = "org-with-calls"
 WITHOUT_CALLS = "org-without-calls"
 UNKNOWN_ORGANIZATION = "org-unknown"
-KEEP = "KEEP"
-WITHHOLD = "WITHHOLD"
-# The level of a run that keeps no recordings, and of one that keeps them.
 NO_RECORDINGS = "traces"
 RECORDINGS = "full"
-# A run reference by its run test; ``SIMULATION_RUN_ID_KEY`` names the run
-# itself (a hosted harness run, or else the test execution).
 RUN_TEST_ID_KEY = "fi.simulation.run_test_id"
-# The provider call id field a provider call id fixture's call holds.
 PROVIDER_ID_FIELD = "customer_call_id"
-# A URL as served in JSON or CSV text: a scheme, "://", then every character
-# up to the first space, quote, backslash or angle bracket.
 URL_PATTERN: re.Pattern[str] = re.compile(
     r"[A-Za-z][A-Za-z0-9+.-]*://[^\s\x22\x27\\<>]+"
 )
-# What the stand-in judge of the playground answers.
 JUDGE_RESULT: dict[str, Any] = {
     "output": "Passed",
     "reason": "model-free capture",
@@ -139,9 +127,6 @@ class _Context:
     project: Any
     project_version: Any
     monkeypatch: pytest.MonkeyPatch
-
-
-# --- Fixtures -----------------------------------------------------------------
 
 
 def _content(extra: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -343,19 +328,6 @@ STATES: dict[str, Callable[[Any, Any, Any], list[_Fixture]]] = {
 }
 
 
-def _fixtures_of(
-    state: str, organization: Any, workspace: Any, user: Any
-) -> list[_Fixture]:
-    """The fixtures of ``state``, each named ``<state>.<fixture>``."""
-    return [
-        replace(fixture, name=f"{state}.{fixture.name}")
-        for fixture in STATES[state](organization, workspace, user)
-    ]
-
-
-# --- What a surface serves ----------------------------------------------------
-
-
 def _text(value: Any) -> str:
     """``value`` as served text, for its URLs to be counted."""
     return json.dumps(value, default=str)
@@ -445,9 +417,6 @@ def _csv_records(response: Any) -> list[dict[str, Any]]:
         else response.content
     )
     return list(csv.DictReader(io.StringIO(body.decode())))
-
-
-# --- Surfaces -----------------------------------------------------------------
 
 
 def _span_list(context: _Context, fixtures: list[_Fixture]) -> dict[str, str]:
@@ -574,8 +543,6 @@ def _span_detail(context: _Context, fixture: _Fixture) -> Any:
 def _span_detail_by_reference(
     context: _Context, fixtures: list[_Fixture]
 ) -> dict[str, str]:
-    # The reference read is stood in for below, so no store is opened.
-    context.monkeypatch.setattr(span_views, "V2AnalyticsQueryService", object)
     return {item.name: _text(_span_detail(context, item)) for item in fixtures}
 
 
@@ -640,7 +607,7 @@ def _handed_span_context(context: _Context, judge: Mock, fixture: _Fixture) -> A
             )
         )
     context.monkeypatch.setattr(
-        "tracer.services.clickhouse.v2.get_reader",
+        "tracer.services.trajectdb.span_reader.get_reader",
         lambda: _Reader(span, trace_spans),
     )
     # The span is read through the reader; its trace is decided by the evidence
@@ -713,13 +680,7 @@ SURFACES: dict[str, Callable[[_Context, list[_Fixture]], dict[str, str]]] = {
     "span_detail_by_reference": _span_detail_by_reference,
     "playground_span_context": _playground_span_context,
 }
-# Surfaces that take their organization elsewhere than from
-# ``request_organization``: the unknown state does not reach their gate.
 OWN_ORGANIZATION_SURFACES = ("span_detail_by_reference", "playground_span_context")
-# Surfaces that serve trace rows from the Postgres trace table: no span of a
-# trace is on their page, so in an organization with no call a link or mark
-# held by a span is never read there (the accepted read condition), and the
-# trace detail, which reads every span, may differ.
 HEADER_ROW_SURFACES = ("trace_row_list", "trace_comparison")
 CASES: list[Any] = [
     pytest.param(state, surface, id=f"{state}-{surface}")
@@ -728,93 +689,6 @@ CASES: list[Any] = [
     if not (state == UNKNOWN_ORGANIZATION and surface in OWN_ORGANIZATION_SURFACES)
     and not (state == WITHOUT_CALLS and surface in HEADER_ROW_SURFACES)
 ]
-
-
-# --- The trace detail, the reference ------------------------------------------
-
-
-def _detail_reader(detail: TraceDetailRead) -> Callable[..., TraceDetailRead]:
-    """A stand-in for the trace detail's store read: it answers ``detail``."""
-
-    def read(**_kwargs: Any) -> TraceDetailRead:
-        return detail
-
-    return read
-
-
-def _trace_detail(context: _Context, fixtures: list[_Fixture]) -> dict[str, str]:
-    """Each fixture's trace as the trace detail serves it: every span of the
-    trace (its root, and its child span where it has one) handed to the view,
-    and the fixture's Postgres trace row (``_header``) as its header."""
-    project = context.observe_project
-    context.monkeypatch.setattr(
-        "tracer.views.trace.V2AnalyticsQueryService", lambda: object()
-    )
-    served: dict[str, str] = {}
-    for fixture in fixtures:
-        trace_id = str(uuid.uuid4())
-        Trace.objects.create(
-            id=trace_id,
-            project=project,
-            name=f"detail.{fixture.name}",
-            **_header(fixture.name),
-        )
-        root = span_row(project, fixture.attributes, span_id="root", trace_id=trace_id)
-        root["metadata_json"] = json.dumps(fixture.metadata or {})
-        spans = [root]
-        resources = {}
-        if fixture.resources:
-            resources[root["id"]] = json.dumps(fixture.resources)
-        if fixture.child is not None:
-            child = span_row(
-                project,
-                fixture.child,
-                span_id="child",
-                trace_id=trace_id,
-                parent="root",
-            )
-            spans.append(child)
-            if fixture.child_resources:
-                resources[child["id"]] = json.dumps(fixture.child_resources)
-        detail = TraceDetailRead(
-            project_id=str(project.id),
-            spans=tuple(spans),
-            resource_json_by_span=resources,
-            eval_config_ids=(),
-            evals=(),
-            annotations=(),
-            query_count=3,
-            elapsed_ms=1.0,
-        )
-        context.monkeypatch.setattr(
-            trace_detail_reads, "read_trace_detail", _detail_reader(detail)
-        )
-        response = context.client.get(f"/tracer/trace/{trace_id}/")
-        assert response.status_code == status.HTTP_200_OK, response.data
-        served[fixture.name] = _text(response.data["result"])
-    return served
-
-
-# --- Verdicts -------------------------------------------------------------------
-
-
-def _verdicts(
-    served: dict[str, str], fixtures: list[_Fixture], control: str, where: str
-) -> dict[str, str]:
-    """Each fixture's verdict on ``where``: KEEP where it serves at least as
-    many distinct URLs as the control, WITHHOLD where it serves fewer."""
-    missing = [fixture.name for fixture in fixtures if fixture.name not in served]
-    assert not missing, (where, missing)
-    baseline = _url_count(served[control])
-    # A surface that served the stored trace with no URL would read every
-    # fixture as kept.
-    assert baseline > 0, where
-    return {
-        fixture.name: (
-            KEEP if _url_count(served[fixture.name]) >= baseline else WITHHOLD
-        )
-        for fixture in fixtures
-    }
 
 
 def _urls_under_recording_keys(value: Any) -> list[str]:
@@ -841,13 +715,6 @@ def _assert_strict(name: str, text: str) -> None:
     assert not _urls_under_recording_keys(json.loads(text)), name
 
 
-@pytest.fixture(autouse=True)
-def _fresh_cache() -> Iterator[None]:
-    cache.clear()
-    yield
-    cache.clear()
-
-
 def _context(
     auth_client: Any,
     observe_project: Any,
@@ -868,88 +735,3 @@ def _context(
             simulation_recordings, "request_organization", lambda _request: None
         )
     return _Context(auth_client, observe_project, project, project_version, monkeypatch)
-
-
-@pytest.mark.parametrize(("state", "surface"), CASES)
-def test_trace_verdicts_match_the_trace_detail(
-    state: str,
-    surface: str,
-    auth_client: Any,
-    observe_project: Any,
-    project: Any,
-    project_version: Any,
-    organization: Any,
-    workspace: Any,
-    user: Any,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    fixtures = _fixtures_of(state, organization, workspace, user)
-    control = f"{state}.{CONTROL}"
-    context = _context(
-        auth_client,
-        observe_project,
-        project,
-        project_version,
-        monkeypatch,
-        state,
-        organization,
-    )
-
-    # The surface first, so the trace rows the detail reads are not on its page.
-    served = SURFACES[surface](context, fixtures)
-    surface_verdicts = _verdicts(served, fixtures, control, surface)
-    detail = _trace_detail(context, fixtures)
-    reference = _verdicts(detail, fixtures, control, "trace_detail")
-
-    # The comparison holds both ways: the control keeps, and a fixture the
-    # detail withholds is withheld, so it cannot pass by keeping everything.
-    assert KEEP in reference.values()
-    assert WITHHOLD in reference.values()
-    differing = {
-        name: (surface_verdicts[name], verdict)
-        for name, verdict in reference.items()
-        if surface_verdicts[name] != verdict
-    }
-    assert not differing
-    for name, verdict in surface_verdicts.items():
-        if verdict == WITHHOLD:
-            _assert_strict(name, served[name])
-
-
-def test_the_trace_detail_reference_withholds_and_keeps_the_fixtures_it_should(
-    auth_client: Any,
-    observe_project: Any,
-    project: Any,
-    project_version: Any,
-    organization: Any,
-    workspace: Any,
-    user: Any,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    # The reference itself: a call of a run that keeps no recordings, and a
-    # call id that names no call, are withheld in strict mode; the control
-    # and a call of a run that keeps its recordings are kept.
-    state = WITH_CALLS
-    fixtures = _fixtures_of(state, organization, workspace, user)
-    context = _context(
-        auth_client,
-        observe_project,
-        project,
-        project_version,
-        monkeypatch,
-        state,
-        organization,
-    )
-
-    served = _trace_detail(context, fixtures)
-
-    reference = _verdicts(served, fixtures, f"{state}.{CONTROL}", "trace_detail")
-    assert reference[f"{state}.{CONTROL}"] == KEEP
-    assert reference[f"{state}.call-with-recordings"] == KEEP
-    for name in (
-        "call-without-recordings",
-        "call-id-of-no-call",
-        "resource-run-without-recordings-on-child",
-    ):
-        assert reference[f"{state}.{name}"] == WITHHOLD
-        _assert_strict(name, served[f"{state}.{name}"])

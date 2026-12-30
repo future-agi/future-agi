@@ -196,7 +196,7 @@ class ModelHubCellReferenceTests(unittest.TestCase):
             self.seed(driver)
         self.assertEqual(driver.calls, [])
 
-        # ShippingRehearsal refuses clickhouse or mismatched table/model entries.
+        # ShippingRehearsal refuses trajectdb or mismatched table/model entries.
         ship_driver = object.__new__(shipping.ShippingRehearsal)
         entry = {
             "database": "postgres",
@@ -205,7 +205,7 @@ class ModelHubCellReferenceTests(unittest.TestCase):
             "table": "model_hub_cell",
         }
         for bad_entry in (
-            {**entry, "database": "clickhouse"},
+            {**entry, "database": "trajectdb"},
             {**entry, "table": "model_hub_row"},
             {**entry, "model": "Row"},
         ):

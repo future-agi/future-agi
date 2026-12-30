@@ -77,7 +77,7 @@ BANNED_RULES = (
 # Reported as warnings, except for count increases in proven formatting-only files.
 # S608 also fires when only a table or column
 # name from code is interpolated: over 2026-08-08..2026-11-07 most of its 248 new
-# hits were ClickHouse query builders joining SQL fragments, not values. Failing on
+# hits were analytics query builders joining SQL fragments, not values. Failing on
 # it would teach people to add a noqa without reading, so a reviewer checks each one.
 WARN_ONLY = frozenset({"S608"})
 
@@ -95,7 +95,7 @@ HINTS = {
     "B904": "Use raise NewError(...) from exc. Use from None only when hiding the cause is deliberate.",
     "S608": "Check that every interpolated part is a table or column name, or a fragment, built from "
     "constants or an allowlist in code. Pass every value as a bound parameter: %(name)s with a params "
-    "dict through the ClickHouse client, cursor.execute(sql, params), or the ORM. This is a warning; "
+    "dict through the TrajectDB client, cursor.execute(sql, params), or the ORM. This is a warning; "
     "a reviewer checks it.",
     "S113": "Give the call a finite timeout, on the call or on the client it uses.",
     "T201": "Log with structlog.get_logger(__name__). Management commands use self.stdout.write.",

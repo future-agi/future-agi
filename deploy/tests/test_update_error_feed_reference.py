@@ -96,7 +96,7 @@ class ErrorFeedReferenceTests(unittest.TestCase):
         driver.seed_error_feed_reference_family = mock.Mock()
         for entry in ENTRIES:
             bad = [dict(entry, **{key:value}) for key,value in (
-                ('database','clickhouse'), ('database','sqlite'), ('app_label','unknown'),
+                ('database','trajectdb'), ('database','sqlite'), ('app_label','unknown'),
                 ('model','Unknown'), ('table','public.'+entry['table']), ('table','unreviewed'))]
             bad += [dict(entry, table=other['table']) for other in ENTRIES if other != entry]
             bad += [dict(entry, app_label='prism', model='AgentccShadowResult')]

@@ -44,9 +44,7 @@ from tracer.services.analysis_retention import (
     source_generation,
     source_time,
 )
-from tracer.services.clickhouse.read_budget import (
-    is_clickhouse_api_read_unavailable_error,
-)
+from tracer.services.trajectdb.errors import is_read_unavailable_error
 from tracer.services.why import (
     change_journey,
     change_points,
@@ -531,7 +529,7 @@ def _per_item(metric: dict, span_metrics) -> bool:
 
 
 def _unavailable(exc: Exception) -> bool:
-    return bool(is_clickhouse_api_read_unavailable_error(exc))
+    return bool(is_read_unavailable_error(exc))
 
 
 def _bucket_start(at: datetime, bucket: str) -> datetime:
@@ -871,7 +869,7 @@ def _chart_breaks(project, config_id, points, since, until, found, settings_sinc
                     project,
                     lo,
                     stop,
-                    events.clickhouse_rows,
+                    events.connected_rows,
                     config_id=config_id,
                     settings_since=settings_since,
                 )
@@ -2557,8 +2555,7 @@ def recheck(explanation: WhyExplanation, now: datetime | None = None) -> str:
     the truth, its check time and any recovery on record stay as they were,
     and the status on record is returned. So is a change that still holds only
     by the readings it was saved from (``_seen_since``): its check time says
-    when newer ones last showed it. Raises ``events.NotConnected`` when there
-    is no cluster to read."""
+    when newer ones last showed it."""
     now = now or timezone.now()
     if explanation.status != COMPLETED or explanation.snapshot_at is None:
         return str(explanation.truth_status)

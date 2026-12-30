@@ -53,12 +53,10 @@ from tracer.serializers.why_actions import (
     WhyRevertEvalRequestSerializer,
     WhyRevertEvalResponseSerializer,
 )
-from tracer.services.clickhouse.read_budget import (
-    is_clickhouse_api_read_unavailable_error,
-)
-from tracer.services.clickhouse.v2 import get_reader
-from tracer.services.clickhouse.v2.query_builders import why_behaviour
 from tracer.services.dataset_export_scope import export_scope, workspace_scope_q
+from tracer.services.trajectdb.errors import is_read_unavailable_error
+from tracer.services.trajectdb.query_builders import why_behaviour
+from tracer.services.trajectdb.span_reader import get_reader
 from tracer.services.why import (
     behaviour,
     compare,
@@ -91,7 +89,7 @@ from tracer.views.why import (
 logger = structlog.get_logger(__name__)
 
 # What one organization can do in an hour: each revert writes an eval's pin,
-# each guard reads ClickHouse and writes a dataset.
+# each guard reads spans and writes a dataset.
 REVERTS_PER_HOUR = 30
 GUARDS_PER_HOUR = 20
 ACTION_RESPONSES = {
@@ -565,12 +563,11 @@ class WhyGuardView(InsightsLicenseRequired, APIView):
                     data["max_sessions"],
                     run=events.connected_rows,
                 )
-            except (ValueError, events.NotConnected):
-                # A filtered topic whose sessions could not all be resolved,
-                # or no cluster to read the runs from.
+            except ValueError:
+                # A filtered topic whose sessions could not all be resolved.
                 return self._refused(unavailable, READ_UNAVAILABLE, "read_unavailable")
             except Exception as exc:
-                if not is_clickhouse_api_read_unavailable_error(exc):
+                if not is_read_unavailable_error(exc):
                     raise
                 return self._refused(unavailable, READ_UNAVAILABLE, "read_unavailable")
             failing = [unit["unit_id"] for unit in topic_failing]
@@ -583,15 +580,15 @@ class WhyGuardView(InsightsLicenseRequired, APIView):
             if candidate is None:
                 return self._refused(conflict, NO_PROMPT, "guard_unavailable")
             try:
-                rows = events.connected_rows(
-                    *why_behaviour.pairs_query(
-                        project.id, since, until, candidate, days
+                rows = why_behaviour.pairs_rows(
+                    events.connected_rows(
+                        *why_behaviour.pairs_query(
+                            project.id, since, until, candidate, days
+                        )
                     )
                 )
-            except events.NotConnected:
-                return self._refused(unavailable, READ_UNAVAILABLE, "read_unavailable")
             except Exception as exc:
-                if not is_clickhouse_api_read_unavailable_error(exc):
+                if not is_read_unavailable_error(exc):
                     raise
                 return self._refused(unavailable, READ_UNAVAILABLE, "read_unavailable")
             failing = _failing(rows, data["max_sessions"])
@@ -618,7 +615,7 @@ class WhyGuardView(InsightsLicenseRequired, APIView):
             else:
                 span_ids = _root_span_ids(project, failing)
         except Exception as exc:
-            if not is_clickhouse_api_read_unavailable_error(exc):
+            if not is_read_unavailable_error(exc):
                 raise
             return self._refused(unavailable, READ_UNAVAILABLE, "read_unavailable")
         if not span_ids:

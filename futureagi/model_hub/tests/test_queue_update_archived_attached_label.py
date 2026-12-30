@@ -12,7 +12,7 @@ from model_hub.models.score import Score
 from tracer.models.observation_span import ObservationSpan
 from tracer.models.project import Project
 from tracer.models.trace import Trace
-from tracer.tests._ch_seed import seed_ch_span
+from tracer.tests._tdb_seed import seed_span
 
 QUEUE_URL = "/model-hub/annotation-queues/"
 MISSING_LABEL = "One or more labels are missing or not accessible from this workspace."
@@ -158,7 +158,7 @@ def test_bulk_score_save_skips_archived_and_reports_unknown_labels(
         end_time=now,
         status="OK",
     )
-    seed_ch_span(span)
+    seed_span(span)
     unknown = str(uuid4())
     response = auth_client.post(
         "/model-hub/scores/bulk/",

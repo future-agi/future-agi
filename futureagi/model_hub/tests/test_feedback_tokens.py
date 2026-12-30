@@ -49,7 +49,7 @@ def feedback_source(organization, workspace, monkeypatch):
     reader.roots_by_trace_ids.side_effect = lambda tids, **kwargs: (
         [source] if source.trace_id in tids else []
     )
-    monkeypatch.setattr("tracer.services.clickhouse.v2.get_reader", lambda: reader)
+    monkeypatch.setattr("tracer.services.trajectdb.span_reader.get_reader", lambda: reader)
     monkeypatch.setattr(
         "requests.sessions.Session.request",
         MagicMock(side_effect=AssertionError("Unexpected external HTTP")),

@@ -339,14 +339,14 @@ from tfc.utils.general_methods import GeneralMethods
 from tfc.utils.pagination import ExtendedPageNumberPagination
 from tracer.models.replay_session import ReplaySession, ReplaySessionStep
 from tracer.models.trace import Trace
-from tracer.services.clickhouse.read_budget import ReadDeadline, ReadDeadlineExceeded
-from tracer.services.clickhouse.span_attribute_lookups import (
-    spans_by_eval_attribute_call_execution_ids,
-)
+from tracer.services.read_deadlines import ReadDeadline, ReadDeadlineExceeded
 from tracer.services.simulation_investigation import (
     SimulationInvestigationConflict,
     debug_failures_refusal,
     retire_call_investigations,
+)
+from tracer.services.trajectdb.span_attribute_lookups import (
+    spans_by_eval_attribute_call_execution_ids,
 )
 
 logger = structlog.get_logger(__name__)
@@ -10361,7 +10361,7 @@ def add_trace_details_to_call_executions(call_executions, project_id):
     #
     # The PG GIN that previously backed this lookup
     # (``tracer_obse_eval_attr_gin``) was dropped in migration 0074. The
-    # equivalent containment check now goes to ClickHouse, which has the
+    # equivalent containment check now goes to TrajectDB, which has the
     # same data and is much cheaper for this access pattern.
     spans_by_call_exec = spans_by_eval_attribute_call_execution_ids(
         str(project_id), call_execution_ids
@@ -10404,7 +10404,7 @@ def add_trace_details_to_call_executions(call_executions, project_id):
         ).values_list("id", "session_id")
 
         for trace_id, session_id in traces_with_sessions:
-            # ``trace_id`` is a UUID from PG; the CH lookup gave us strings.
+            # ``trace_id`` is a UUID from PG; the span lookup gave us strings.
             # Key on str to match what's stored in ``_trace_id_uuid`` below.
             trace_to_session[str(trace_id)] = str(session_id)
 

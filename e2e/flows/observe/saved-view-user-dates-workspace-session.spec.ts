@@ -20,7 +20,7 @@ scopeTest('OBS-E2E-048: the workspace Users list opens a preset date fresh from 
             'save one workspace Users view per preset and Custom, all storing that range',
             'open /dashboard/users and click each saved view tab in turn',
             'wheel-scroll each nonempty complete Users API page, including a target beyond the first virtualized viewport; verify the confirmed empty Users screen for Custom'],
-    backendChecks: ['both traces have all their spans in ClickHouse spans (FINAL)',
+    backendChecks: ['both traces have all their spans in TrajectDB spans',
                     'each preset link and view sends every user-list request with the preset window as of now, never the stored one, and the URL date param is rewritten to it',
                     'Today lists only the today user, Yesterday only the yesterday user, and 7D–12M exactly both, among this flow\'s users',
                     'Custom links and views send and keep their stored range verbatim and list neither user',
@@ -75,7 +75,7 @@ scopeTest('OBS-E2E-048: the workspace Users list opens a preset date fresh from 
   await testInfo.attach('virtualization-control-identities', {body:JSON.stringify(controls),contentType:'application/json'});
   const allSources=[seeded.today,seeded.yesterday,...controls];
   await expect.poll(async()=>{
-    const spans=await probe.ch<{trace_id:string;id:string}>('SELECT trace_id,id FROM spans FINAL WHERE project_id={p:UUID}',{p:seeded.projectId});
+    const spans=await probe.tdb<{trace_id:string;id:string}>('SELECT trace_id,id FROM spans FINAL WHERE project_id={p:UUID}',{p:seeded.projectId});
     return spans.map(s=>`${s.trace_id}:${s.id}`).sort();
   },POLL.SPAN_VISIBLE).toEqual(allSources.flatMap(t=>t.spanIds.map(id=>`${t.traceId}:${id}`)).sort());
   const viewportState={latest:Promise.resolve([] as string[]),walks:[] as UserViewportWalk[]};userViewportWitness.set(page,viewportState);

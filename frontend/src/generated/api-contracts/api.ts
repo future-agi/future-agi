@@ -431,6 +431,7 @@ import type {
   BulkDestroyAnnotationsRequestApi,
   BulkDestroyAnnotationsResponseApi,
   BulkExportCreateApi,
+  BulkExportListResponseApi,
   BulkExportStatusApi,
   BulkRedeliverRequestApi,
   BulkRemoveItemsApi,
@@ -472,8 +473,6 @@ import type {
   ClassificationSavedResponseApi,
   ClassificationSetupApi,
   ClassifyColumnRequestApi,
-  ClickHouseHealthErrorResponseApi,
-  ClickHouseHealthResponseApi,
   ClientLibrariesResponseApi,
   CloneDatasetRequestApi,
   CodeTestRunRequestApi,
@@ -3115,6 +3114,8 @@ import type {
   TracerWhyExplanationsListParams,
   TracerWhyMarkersListParams,
   TracesTabApiResponseApi,
+  TrajectDbHealthErrorResponseApi,
+  TrajectDbHealthResponseApi,
   TranslationInfoResponseApi,
   TranslationRequestApi,
   TranslationResponseApi,
@@ -32848,64 +32849,51 @@ export const apiDeploymentInfoList = async (
   );
 };
 
-export type apiHealthClickhouseListResponse200 = {
-  data: ClickHouseHealthResponseApi;
+export type apiHealthTrajectdbListResponse200 = {
+  data: TrajectDbHealthResponseApi;
   status: 200;
 };
 
-export type apiHealthClickhouseListResponse503 = {
-  data: ClickHouseHealthErrorResponseApi;
+export type apiHealthTrajectdbListResponse503 = {
+  data: TrajectDbHealthErrorResponseApi;
   status: 503;
 };
 
-export type apiHealthClickhouseListResponseDefault = {
+export type apiHealthTrajectdbListResponseDefault = {
   data: ManagementAPIErrorResponseApi;
   status: Exclude<HTTPStatusCodes, 200 | 503>;
 };
 
-export type apiHealthClickhouseListResponseSuccess =
-  apiHealthClickhouseListResponse200 & {
+export type apiHealthTrajectdbListResponseSuccess =
+  apiHealthTrajectdbListResponse200 & {
     headers: ApiResponseHeaders;
   };
-export type apiHealthClickhouseListResponseError = (
-  | apiHealthClickhouseListResponse503
-  | apiHealthClickhouseListResponseDefault
+export type apiHealthTrajectdbListResponseError = (
+  | apiHealthTrajectdbListResponse503
+  | apiHealthTrajectdbListResponseDefault
 ) & {
   headers: ApiResponseHeaders;
 };
 
-export type apiHealthClickhouseListResponse =
-  | apiHealthClickhouseListResponseSuccess
-  | apiHealthClickhouseListResponseError;
+export type apiHealthTrajectdbListResponse =
+  | apiHealthTrajectdbListResponseSuccess
+  | apiHealthTrajectdbListResponseError;
 
-export const getApiHealthClickhouseListUrl = () => {
-  return `/api/health/clickhouse/`;
+export const getApiHealthTrajectdbListUrl = () => {
+  return `/api/health/trajectdb/`;
 };
 
 /**
- * Returns JSON with:
-- status: healthy | degraded | unhealthy | disabled
-- clickhouse_connected: bool
-- cdc_lag: per-table replication lag in seconds; -1 means unverified
-- cdc_lag_verified: optional per-table boolean. In outbox mode with an empty
-  outbox, every ready mirror reports lag 0 and verified true, even if the
-  mirror is empty. No ClickHouse sample is taken or metadata coverage evaluated.
-  In PeerDB mode or with a non-empty outbox, verification requires complete
-  coverage and an observed sync timestamp on every relevant destination.
-  Incomplete coverage alone does not degrade health; metadata denial during
-  sampling does.
-- routing: per-query-type routing configuration
-
-Unauthenticated readiness checks receive only the readiness status.
-Internal monitoring callers authenticated with ``INTERNAL_API_SECRET``
-receive the full replication and routing diagnostics.
- * @summary Health check endpoint for the ClickHouse analytics backend.
+ * 200 when it is healthy or degraded, 503 when queries do not run. A caller
+authenticated with ``INTERNAL_API_SECRET`` also gets the single checks, the
+mirror's lag and the state of its tables; anyone else gets the status only.
+ * @summary Readiness of the trace store.
  */
-export const apiHealthClickhouseList = async (
+export const apiHealthTrajectdbList = async (
   options?: RequestInit,
-): Promise<apiHealthClickhouseListResponse> => {
-  return apiMutator<apiHealthClickhouseListResponse>(
-    getApiHealthClickhouseListUrl(),
+): Promise<apiHealthTrajectdbListResponse> => {
+  return apiMutator<apiHealthTrajectdbListResponse>(
+    getApiHealthTrajectdbListUrl(),
     {
       ...options,
       method: "GET",
@@ -62303,8 +62291,8 @@ export const getModelHubEvalTemplatesListChartsCreateUrl = () => {
 
 /**
  * Returns 30-day chart data (run counts + error rates) for a list of template IDs.
-Uses ClickHouse for fast analytics. Called separately from the list API so the
-table renders instantly while charts load async.
+Called separately from the list API so the table renders instantly while charts
+load async.
  * @summary POST /model-hub/eval-templates/list-charts/
  */
 export const modelHubEvalTemplatesListChartsCreate = async (
@@ -144857,23 +144845,48 @@ export const tracerBulkAnnotationCreate = async (
 };
 
 export type tracerBulkExportsListResponse200 = {
-  data: void;
+  data: BulkExportListResponseApi;
   status: 200;
+};
+
+export type tracerBulkExportsListResponse400 = {
+  data: ApiErrorResponseApi;
+  status: 400;
+};
+
+export type tracerBulkExportsListResponse401 = {
+  data: ApiErrorResponseApi;
+  status: 401;
+};
+
+export type tracerBulkExportsListResponse403 = {
+  data: ApiErrorResponseApi;
+  status: 403;
+};
+
+export type tracerBulkExportsListResponse404 = {
+  data: ApiErrorResponseApi;
+  status: 404;
 };
 
 export type tracerBulkExportsListResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 200>;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 401 | 403 | 404>;
 };
 
 export type tracerBulkExportsListResponseSuccess =
   tracerBulkExportsListResponse200 & {
     headers: ApiResponseHeaders;
   };
-export type tracerBulkExportsListResponseError =
-  tracerBulkExportsListResponseDefault & {
-    headers: ApiResponseHeaders;
-  };
+export type tracerBulkExportsListResponseError = (
+  | tracerBulkExportsListResponse400
+  | tracerBulkExportsListResponse401
+  | tracerBulkExportsListResponse403
+  | tracerBulkExportsListResponse404
+  | tracerBulkExportsListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
 
 export type tracerBulkExportsListResponse =
   | tracerBulkExportsListResponseSuccess
@@ -146701,7 +146714,7 @@ export const getTracerDashboardWidgetsExecuteQueryUrl = (
 };
 
 /**
- * Execute the widget's query_config against ClickHouse and return results.
+ * Execute the widget's query_config and return its chart data.
  */
 export const tracerDashboardWidgetsExecuteQuery = async (
   dashboardPk: string,
@@ -157889,8 +157902,8 @@ export const getTracerObservationSpanRootSpansUrl = (
 Root span = the span where parent_span_id IS NULL for that trace.
 
 Query params (repeated): trace_ids (required,
-?trace_ids=<id>&trace_ids=<id>) + optional project_ids (prunes the CH
-scan). Response: { "result": { "<trace_id>": "<span_id>", ... } }
+?trace_ids=<id>&trace_ids=<id>) + optional project_ids (narrows the
+read). Response: { "result": { "<trace_id>": "<span_id>", ... } }
  */
 export const tracerObservationSpanRootSpans = async (
   params: TracerObservationSpanRootSpansParams,
@@ -160374,8 +160387,8 @@ export const getTracerProjectListProjectsUrl = (
 };
 
 /**
- * Volume counts come from ClickHouse (fast) instead of a PG
-JOIN on observation_spans (was 12+ seconds).
+ * Volume counts come from TrajectDB, not from a PG JOIN on
+observation_spans (was 12+ seconds).
  * @summary List projects filtered by organization ID.
  */
 export const tracerProjectListProjects = async (
@@ -161402,7 +161415,7 @@ export const getTracerProjectTracesDeleteUrl = (projectId: string) => {
 };
 
 /**
- * Soft-deletes the project's traces, including traces that exist only in ClickHouse. `confirm_count` must equal the number of distinct ids. Ids that are not live traces of the project come back in `not_found`; nothing outside the project is deleted.
+ * Deletes the project's traces and erases their spans, including traces recorded only by the collector. `confirm_count` must equal the number of distinct ids. Ids that are not live traces of the project come back in `not_found`; nothing outside the project is deleted.
  * @summary Delete up to 1,000 traces of a project
  */
 export const tracerProjectTracesDelete = async (
@@ -165336,7 +165349,7 @@ shares the trace delete routes' budget (``PublicTraceDeleteThrottle``,
 ``TRACER_PUBLIC_TRACE_DELETE_*_THROTTLE_RATE``): tags and deletes of one
 organization or key count against the same windows.
 
-Ids without a Postgres row cost at most three ClickHouse calls per request:
+Ids without a Postgres row cost at most three TrajectDB calls per request:
 the live span count the trace delete uses, one read of the ``traces`` rows
 (aborted by the server after 5 s) and one insert; see
 ``tracer.services.trace_tags.tag_traces``. A deleted trace (a deleted

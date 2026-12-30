@@ -208,12 +208,16 @@ class RegistryRetry(unittest.TestCase):
                     self.assertIn("registry-retry.sh", line, line)
         self.assertEqual(
             backend.count('bash "$GITHUB_WORKSPACE/.github/scripts/registry-retry.sh"'),
-            4,
+            3,
         )
+        # The jobs that take the TrajectDB binary out of its image pull in here.
+        binary = (SCRIPTS.parent.parent / "futureagi/.ci/trajectdb-binary.sh").read_text()
+        pulls = [line for line in binary.splitlines() if "docker pull" in line]
+        self.assertEqual(len(pulls), 1)
+        self.assertIn(".github/scripts/registry-retry.sh", pulls[0])
         for up in (
             "Start test services",
             "Start test dependencies",
-            "Start pinned session test services",
         ):
             step = backend.split(f"      - name: {up}\n", 1)[1].split("\n      - ", 1)[
                 0
@@ -223,7 +227,7 @@ class RegistryRetry(unittest.TestCase):
             )
         # No service start on the backend path can pull: the only pull is retried.
         ups = [line for line in backend.splitlines() if re.search(r"compose\b.*\bup\b", line)]
-        self.assertEqual(len(ups), 3)
+        self.assertEqual(len(ups), 2)
         for line in ups:
             self.assertIn(" up -d --pull never --wait ", line)
         # The shard's health gate waits for the background prefetch and fails

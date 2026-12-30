@@ -14,11 +14,11 @@ from tfc.temporal.schedules.config import ScheduleConfig
 # ``test_schedule_disables_temporal_retries``). The buffered heartbeat windows
 # already give us at-least-once delivery: the next cycle replays anything that
 # did not flush. Letting Temporal re-run the activity on its own would re-
-# collect the counters (re-querying ClickHouse and Postgres) on top of the
+# collect the counters (re-querying TrajectDB and Postgres) on top of the
 # replay, which dogpiles under a receiver outage and can produce two heartbeat
 # rows for the same window from one cycle. Leave at 0.
 #
-# With no retry, the limit must cover a whole slow cycle: three ClickHouse usage
+# With no retry, the limit must cover a whole slow cycle: three TrajectDB usage
 # reads of up to 15 s each, the Postgres counts, and the registration and
 # heartbeat POSTs with their own retries.
 @temporal_activity(time_limit=180, queue="default", max_retries=0)

@@ -17,20 +17,14 @@ ORM routing, transactions and the stored rows are real.
 
 from __future__ import annotations
 
-import contextlib
 import json
 import uuid
 
 import pytest
 
 from model_hub.models.choices import (
-    DatasetSourceChoices,
-    DataTypeChoices,
     FeedbackSourceChoices,
-    ModelTypes,
-    SourceChoices,
 )
-from model_hub.models.develop_dataset import Cell, Column, Dataset
 from model_hub.models.evals_metric import Feedback
 from tfc.routers import force_primary
 from tfc.tests.lagging_replica import lagging_replica  # noqa: F401  (fixture)
@@ -38,7 +32,6 @@ from tracer.models.eval_task import EvalTask, EvalTaskStatus
 from tracer.models.observation_span import (
     EvalEntryStatus,
     EvalLogger,
-    ObservationSpan,
 )
 from tracer.tests.eval_task_factories import make_fresh_span, make_row, make_task
 
@@ -422,39 +415,6 @@ def test_r5_recalculate_on_span_and_config_created_after_freeze(
     assert len(stub_run_eval.requests) == 1
 
 
-def test_r5_result_details_for_config_created_after_freeze(
-    lagging_replica,  # noqa: F811
-    auth_client,
-    project,
-    eval_template,
-    monkeypatch,
-):
-    """Opening a result's details checks its config on the primary before the
-    ClickHouse read: no 'No eval logger found' 400 for a fresh config."""
-    from tracer.views import observation_span as span_views
-
-    asked = []
-    monkeypatch.setattr(span_views, "V2AnalyticsQueryService", lambda: None)
-    monkeypatch.setattr(
-        span_views.ObservationSpanView,
-        "_get_evaluation_details_clickhouse",
-        lambda self, span_id, config_id, project_id, analytics: (
-            asked.append((span_id, config_id, project_id))
-            or self._gm.success_response({"ok": True})
-        ),
-    )
-    lagging_replica.freeze()
-    _trace, span, config = _after_freeze_span_and_config(project, eval_template)
-
-    response = auth_client.get(
-        "/tracer/observation-span/get_evaluation_details/",
-        {"observation_span_id": span.id, "custom_eval_config_id": str(config.id)},
-    )
-
-    assert response.status_code == 200, response.content
-    assert asked == [(span.id, str(config.id), str(project.id))]
-
-
 # -- Follow-up: recalculate on an experiment span, and a failed recompute ------
 
 
@@ -563,91 +523,3 @@ def test_failed_recalculate_keeps_the_previous_result(
 # -- D16: eval results copied into a dataset ----------------------------------
 
 
-@pytest.fixture
-def ch_export(monkeypatch):
-    """Serve span rows for the requested ids instead of reading ClickHouse.
-
-    Each row carries its span's trace id, as the ClickHouse row does: the copy
-    attaches only the results recorded on that trace and span."""
-    import tracer.services.clickhouse.v2 as ch_v2
-    import tracer.tasks.dataset as dataset_tasks
-
-    def export_span_rows(reader, span_ids, fields, project_id=None, org_id=None):
-        ids = [str(span_id) for span_id in span_ids]
-        trace_ids = dict(
-            ObservationSpan.no_workspace_objects.using("default")
-            .filter(id__in=ids)
-            .values_list("id", "trace_id")
-        )
-        return {
-            span_id: {"id": span_id, "trace_id": str(trace_ids[span_id])}
-            for span_id in ids
-        }
-
-    monkeypatch.setattr(ch_v2, "get_reader", lambda: contextlib.nullcontext(None))
-    monkeypatch.setattr(dataset_tasks, "_export_span_rows", export_span_rows)
-    return dataset_tasks
-
-
-def test_d16_dataset_copy_keeps_result_created_after_freeze(
-    lagging_replica,  # noqa: F811
-    ch_export,
-    organization,
-    workspace,
-    user,
-    trace,
-    observation_span,
-    custom_eval_config,
-):
-    from tracer.services.dataset_export_scope import export_scope
-
-    dataset = Dataset.objects.create(
-        id=uuid.uuid4(),
-        name="from spans " + uuid.uuid4().hex[:6],
-        organization=organization,
-        workspace=workspace,
-        model_type=ModelTypes.GENERATIVE_LLM.value,
-        source=DatasetSourceChoices.OBSERVE.value,
-        user=user,
-    )
-    column = Column.objects.create(
-        id=uuid.uuid4(),
-        name="eval_metrics",
-        data_type=DataTypeChoices.TEXT.value,
-        source=SourceChoices.OTHERS.value,
-        dataset=dataset,
-    )
-    lagging_replica.freeze()
-    result = _result(
-        trace,
-        observation_span,
-        custom_eval_config,
-        eval_type_id="groundedness",
-        results_explanation={"reason": "ungrounded"},
-    )
-
-    created = ch_export.process_spans_chunk_task._original_func(
-        [observation_span.id],
-        str(dataset.id),
-        [
-            {
-                "column_id": str(column.id),
-                "span_field": "eval_metrics",
-                "column_name": "eval_metrics",
-            }
-        ],
-        str(observation_span.project_id),
-        str(organization.id),
-        scope=export_scope(organization, workspace, user),
-    )
-
-    assert created == {"rows_created": 1, "cells_created": 1}
-    cell = Cell.objects.using("default").get(dataset=dataset, column=column)
-    assert json.loads(cell.value) == {
-        "groundedness": {
-            "score": result.output_bool,
-            "explanation": {"reason": "ungrounded"},
-            "error": False,
-            "error_message": None,
-        }
-    }

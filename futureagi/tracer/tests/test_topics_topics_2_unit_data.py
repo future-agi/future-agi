@@ -8,13 +8,13 @@ from __future__ import annotations
 import json
 import uuid
 from contextlib import contextmanager
-from datetime import UTC, datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
 
-from tracer.services.clickhouse.v2.adapter import split_attributes
-from tracer.services.clickhouse.v2.span_reader import SpanUsage
+from tracer.services.trajectdb.span_reader import SpanUsage
+from tracer.services.trajectdb.writers.adapter import split_attributes
 from tracer.services.topics import change_dimensions, unit_data
 
 ID_KEY = change_dimensions.PROMPT_VERSION_ID
@@ -82,7 +82,7 @@ def reader(monkeypatch):
     def get_reader():
         yield holder["reader"]
 
-    monkeypatch.setattr("tracer.services.clickhouse.v2.get_reader", get_reader)
+    monkeypatch.setattr("tracer.services.trajectdb.span_reader.get_reader", get_reader)
     monkeypatch.setattr(
         unit_data, "_user_labels", lambda ids: {i: f"user-{i}" for i in ids if i}
     )
@@ -614,7 +614,7 @@ def test_evals_of_traces_are_read_as_they_are(monkeypatch):
 @pytest.fixture
 def eval_reads(monkeypatch):
     """The statements ``_eval_rows`` sends, as (sql, params, options)."""
-    from tracer.services.clickhouse.v2 import query_service
+    from tracer.services.trajectdb import query_service
 
     sent = []
 
@@ -625,33 +625,6 @@ def eval_reads(monkeypatch):
 
     monkeypatch.setattr(query_service, "V2AnalyticsQueryService", Service)
     return sent
-
-
-@pytest.mark.parametrize("table", ["tracer_eval_logger", "tracer_eval_logger_v2"])
-def test_evals_are_read_by_their_newest_version(eval_reads, settings, table):
-    settings.CH25_EVAL_LOGGER_TABLE = table
-    trace, config = str(uuid.uuid4()), str(uuid.uuid4())
-    ist = timezone(timedelta(hours=5, minutes=30))
-    window = (WINDOW[0].astimezone(ist), WINDOW[1].astimezone(ist))
-    unit_data._eval_rows([trace], [config], window, unit_data._deadline())
-
-    [(sql, params, options)] = eval_reads
-    inner, outer = sql.split("LIMIT 1 BY id")
-    # Live and completed are asked of the newest version only.
-    version = "_version" if table.endswith("_v2") else "_peerdb_version"
-    assert f"ORDER BY {version} DESC" in inner
-    assert "WHERE" not in inner.replace("PREWHERE", "")
-    assert "WHERE row_live AND row_completed" in outer
-    assert ("_peerdb_is_deleted = 0" in inner) is (table == "tracer_eval_logger")
-    # The ids reach the sort key as they are stored.
-    assert "toString(trace_id) IN" not in sql
-    assert params["tu_ids"] == (trace,) and params["tu_configs"] == (config,)
-    # The window is two instants, whatever zone it came in.
-    assert params["tu_start_us"] == int(WINDOW[0].timestamp()) * 1_000_000
-    assert params["tu_end_us"] == int(WINDOW[1].timestamp()) * 1_000_000
-    # The unit read's own deadline stops the statement on the server.
-    assert 0 < options["server_execution_cap_ms"] <= unit_data.DEADLINE_MS
-
 
 def test_trace_ids_that_are_not_uuids_have_no_evals_to_read(eval_reads):
     trace, config = str(uuid.uuid4()), str(uuid.uuid4())

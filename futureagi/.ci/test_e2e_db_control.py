@@ -25,7 +25,7 @@ FAKE_E2E = r"""#!/usr/bin/env bash
 shift
 case $1 in
   ps)
-    if [[ " $* " == *" --services "* ]]; then printf 'postgres\nclickhouse\nredis\n'; else echo "postgres Up"; fi ;;
+    if [[ " $* " == *" --services "* ]]; then printf 'postgres\ntrajectdb\nredis\n'; else echo "postgres Up"; fi ;;
   stop) ;;
   logs) echo "service log of ${*: -1}"; echo "POSTGRES_PASSWORD=hunter2" ;;
   run)
@@ -172,7 +172,7 @@ class DbControlTest(unittest.TestCase):
         self.assertIn("Applying contenttypes.0001", out)
         self.assertIn("--- compose ps", out)
         self.assertIn("service log of postgres", out)
-        self.assertIn("service log of clickhouse", out)
+        self.assertIn("service log of trajectdb", out)
         # Only the services the report names, never the others.
         self.assertNotIn("service log of redis", out)
         self.assert_no_secrets(out)

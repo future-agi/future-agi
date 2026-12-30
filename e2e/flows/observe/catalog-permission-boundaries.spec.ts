@@ -33,7 +33,7 @@ const UI_READY = 60_000; // README: browser first-paint budget.
 const PAGE_LOAD = 2 * UI_READY; // Two app pages load at once here; CI needed 50 s for each.
 const API_CONCURRENCY = 3;
 const SEED_CONCURRENCY = 4;
-const CDC_POLL = { timeout: POLL.CDC_VISIBLE.timeout, intervals: [1000, 2000] };
+const MIRROR_POLL = { timeout: POLL.MIRROR_VISIBLE.timeout, intervals: [1000, 2000] };
 const IMPORT_POLL = { timeout: POLL.ASYNC_JOB.timeout, intervals: [500, 1000] };
 
 type Wire = Record<string, string | number | boolean>;
@@ -94,7 +94,7 @@ test('OBS-E2E-009: catalog permissions follow explicit scope and membership remo
     ],
   }),
 }, async ({ browser, scopeActors: scopes, scopeProbe: probe }, testInfo) => {
-  // Approved shared lifecycle: 60 provisioning/import + 15 spans + 180 CDC +
+  // Approved shared lifecycle: 60 provisioning/import + 15 spans + 60 mirror +
   // 60 catalog readiness + 21 UI_READY steps (three seed inspections of three
   // families + three dataset-page actions each, one workspace switch, two later
   // stages) + 45 headroom = 1620s.
@@ -214,7 +214,7 @@ test('OBS-E2E-009: catalog permissions follow explicit scope and membership remo
       });
     }
     await testInfo.attach('seeded-traces', { body: JSON.stringify(seeds.map(s => ({ name: s.name, traces: s.traces }))), contentType: 'application/json' });
-    await expect.poll(async () => (await probe.ch<{ id: string }>(
+    await expect.poll(async () => (await probe.tdb<{ id: string }>(
       'SELECT id FROM spans FINAL WHERE trace_id IN (SELECT arrayJoin(JSONExtract({ids:String}, \'Array(String)\'))) ORDER BY id',
       { ids: JSON.stringify(seeds.flatMap(s => s.traces.map(t => t.traceId))) })).map(r => r.id), POLL.SPAN_VISIBLE)
       .toEqual(seeds.flatMap(s => s.traces.flatMap(t => t.spanIds)).sort());
@@ -268,7 +268,7 @@ test('OBS-E2E-009: catalog permissions follow explicit scope and membership remo
     expect(disabledRows).toEqual(keys.map(k => k.id).sort().map(id => ({ id, enabled: false })));
     expect(remainingKeys).toEqual(originalKeys);
 
-    await test.step('check 2: exact source identities and real native CDC', async () => {
+    await test.step('check 2: exact source identities and the real Postgres mirror', async () => {
       await expect.poll(async () => (await probe.pg<{ dataset_id: string; n: string }>(
         'SELECT dataset_id, count(*) AS n FROM model_hub_cell WHERE dataset_id = ANY($1) AND NOT deleted GROUP BY dataset_id ORDER BY dataset_id::text',
         [seeds.map(s => s.datasetId)])), IMPORT_POLL)
@@ -278,14 +278,14 @@ test('OBS-E2E-009: catalog permissions follow explicit scope and membership remo
           probe.pg('SELECT name, organization_id, workspace_id FROM model_hub_dataset WHERE id = $1 AND NOT deleted', [s.datasetId]),
           probe.pg<{ id: string; name: string; data_type: string }>(
             'SELECT id, name, data_type FROM model_hub_column WHERE dataset_id = $1 AND NOT deleted ORDER BY name', [s.datasetId]),
-          probe.ch('SELECT id, project_id, org_id FROM spans FINAL WHERE project_id = {p:UUID} AND trace_id IN ({a:String}, {b:String}) ORDER BY id',
+          probe.tdb('SELECT id, project_id, org_id FROM spans FINAL WHERE project_id = {p:UUID} AND trace_id IN ({a:String}, {b:String}) ORDER BY id',
             { p: s.projectId, a: s.traces[0].traceId, b: s.traces[1].traceId }),
-          // observed_catalog/schema.sql: AggregatingMergeTree, NOT FINAL and not
+          // schema/003_observed_catalog.sql: one row per sighting, so group; never
           // physical counts. Full canonical identity includes fingerprint + bytes.
-          probe.catalogCh<{ organization_id: string; workspace_id: string; project_id: string;
+          probe.tdb<{ organization_id: string; workspace_id: string; project_id: string;
             source_kind: string; attribute_key: string; attribute_type: string; value_fingerprint: string; value_json: string }>(
             `SELECT organization_id, workspace_id, project_id, source_kind, attribute_key, attribute_type, value_fingerprint, value_json
-             FROM observed_attribute_values
+             FROM fi_observed_attribute_values
              WHERE project_id = {p:String} AND attribute_key IN ({a:String}, {b:String})
              GROUP BY organization_id, workspace_id, project_id, source_kind, attribute_key, attribute_type, value_fingerprint, value_json
              ORDER BY attribute_key, value_json`, { p: s.projectId, a: customKeys[0], b: customKeys[1] }),
@@ -330,12 +330,12 @@ test('OBS-E2E-009: catalog permissions follow explicit scope and membership remo
         s.cells = cells;
         expect(s.cells.map(c => c.value).sort()).toEqual(['catalog-east', 'catalog-west', 'catalog-west']);
       });
-      // One combined CDC wait, not four serial 180-second waits.
-      await expect.poll(async () => (await probe.ch<Cell>(
-        `SELECT id, row_id, value FROM model_hub_cell FINAL
-         WHERE column_id IN (SELECT arrayJoin(JSONExtract({ids:String}, 'Array(UUID)')))
-         AND NOT deleted AND _peerdb_is_deleted = 0 ORDER BY toString(row_id)`,
-        { ids: JSON.stringify(seeds.map(s => s.columnId)) })), CDC_POLL)
+      // One combined mirror wait, not four serial ones.
+      await expect.poll(async () => (await probe.tdb<Cell>(
+        `SELECT id, row_id, value FROM pg_model_hub_cell FINAL
+         WHERE column_id IN (SELECT arrayJoin(JSONExtract({ids:String}, 'Array(String)')))
+         AND NOT deleted ORDER BY row_id`,
+        { ids: JSON.stringify(seeds.map(s => s.columnId)) })), MIRROR_POLL)
         .toEqual(seeds.flatMap(s => s.cells).sort((a, b) => a.row_id.localeCompare(b.row_id)));
     });
     await testInfo.attach('seeded-identities', { body: JSON.stringify(seeds.map(({ owner, reader, ...s }) => ({ ...s,

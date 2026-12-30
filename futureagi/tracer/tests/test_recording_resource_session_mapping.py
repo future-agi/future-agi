@@ -147,17 +147,15 @@ def test_span_attributes_for_run_reads_the_resource_marks_it_is_given(
 @pytest.mark.parametrize(
     ("level", "withheld"), [(NO_RECORDINGS, True), (RECORDINGS, False)]
 )
-def test_a_clickhouse_span_with_unreadable_events_keeps_its_resource_marks(
+def test_a_stored_span_with_unreadable_events_keeps_its_resource_marks(
     organization: Any,
     workspace: Any,
     monkeypatch: pytest.MonkeyPatch,
     level: str,
     withheld: bool,
 ) -> None:
-    """On the ClickHouse read source a span is built from its row
-    (``_construct_from_chspan``): events that do not decode leave its
+    """A span is built from its stored row: events that do not decode leave its
     resource attributes read, so a mark held only there still decides it."""
-    from tracer.services.clickhouse.v2.eval_loader import eval_read_source
     from tracer.utils import eval as eval_utils
 
     run, _ = _run(organization, workspace, level, calls=0)
@@ -179,15 +177,15 @@ def test_a_clickhouse_span_with_unreadable_events_keeps_its_resource_marks(
             assert (trace_id, project_id) == (trace.id, trace.project_id)
             return [row]
 
-    monkeypatch.setattr("tracer.services.clickhouse.v2.get_reader", Reader)
+    monkeypatch.setattr("tracer.services.trajectdb.eval_loader.get_reader", Reader)
 
-    with eval_read_source("clickhouse"), span_recordings_withheld(organization):
+    with span_recordings_withheld(organization):
         (span,) = eval_utils._ordered_trace_spans(trace)
         served = _text(eval_utils._gated_span_attributes(span))
 
     # The events alone are blanked.
     assert span.span_events == []
     if withheld:
-        _assert_strict("session.clickhouse", served)
+        _assert_strict("session.stored", served)
     else:
         assert _url_count(served) == _url_count(_text(_content()))

@@ -17,8 +17,9 @@ from __future__ import annotations
 import hashlib
 import uuid
 
-from tracer.services.clickhouse.v2.query_builders import insights_split
-from tracer.services.clickhouse.v2.query_builders.why_events import bare_models
+from tracer.services.trajectdb.query_builders import insights_split
+from tracer.services.trajectdb.query_builders.why_events import complete
+from tracer.services.trajectdb.query_builders.why_events import bare_models
 
 PROMPT = "prompt"
 MODEL = "model"
@@ -80,7 +81,7 @@ def classify(project_id, unit, unit_ids, found, start, end, run=None) -> dict:
     ids = [str(unit_id) for unit_id in unit_ids]
     if not ids:
         return {}
-    from tracer.services.clickhouse.read_budget import is_read_budget_error
+    from tracer.services.trajectdb.errors import is_read_unavailable_error
     from tracer.services.why import events
 
     read = run or events.connected_rows
@@ -89,16 +90,16 @@ def classify(project_id, unit, unit_ids, found, start, end, run=None) -> dict:
     keyed = {(_as_uuid(i) if unit == "sessions" else i): i for i in ids}
     try:
         by_model = found["kind"] == MODEL
-        rows = read(
-            *insights_split.ran_query(
-                project_id, unit, list(keyed), start, end, shared=by_model
+        rows = complete(
+            read(
+                *insights_split.ran_query(
+                    project_id, unit, list(keyed), start, end, shared=by_model
+                )
             )
         )
-    except events.NotConnected as exc:
-        raise SplitUnavailable() from exc
     except Exception as exc:
-        # A read the cluster stopped for its time or byte budget: try again.
-        if is_read_budget_error(exc):
+        # Out of time or budget, or the store cannot be reached: try again.
+        if is_read_unavailable_error(exc):
             raise SplitUnavailable() from exc
         raise
     groups = {}

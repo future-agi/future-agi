@@ -45,7 +45,7 @@ from tfc.constants.roles import OrganizationRoles
 from tfc.utils.error_codes import get_error_message
 from tracer.models.project import Project
 from tracer.models.span_notes import SpanNotes
-from tracer.services.clickhouse.v2.span_reader import SpanScope
+from tracer.services.trajectdb.span_reader import SpanScope
 
 BULK_URL = "/model-hub/scores/bulk/"
 FOR_SOURCE_URL = "/model-hub/scores/for-source/"
@@ -165,7 +165,7 @@ def replayed_span(user, workspace, monkeypatch):
         for project, version in ((older, 10), (newer, 20), (foreign, 30))
     ]
     monkeypatch.setattr(
-        "tracer.services.clickhouse.v2.get_reader", lambda: _Copies(copies)
+        "tracer.services.trajectdb.span_reader.get_reader", lambda: _Copies(copies)
     )
     # Of no project, so that both copies can be scored with it.
     label = AnnotationsLabels.objects.create(

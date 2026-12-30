@@ -70,10 +70,9 @@ const EXPECTED_LEDGER = [
   { status: 'error', output: null },
 ];
 const EXPECTED_LEDGER_SOURCE = 'tracer'; // tracer/utils/eval.py:1886 (config) and :1903 (row).
-// Check 2 and the UI. The scores span 0.2..0.7 (futureagi/tracer/services/clickhouse/
-// query_builders/dashboard.py:450-451, :3294); edge i = (low*(10-i) + high*i)/10
-// (query_builders/dashboard.py:426-429, :441-444), so 0.42 reaches edge 0.4 but not 0.45
-// (bucket 4) and 0.7 sits in the closed last bucket (query_builders/dashboard.py:436-438).
+// Check 2 and the UI. The scores span 0.2..0.7 (futureagi/tracer/services/trajectdb/
+// query_builders/); edge i = (low*(10-i) + high*i)/10, so 0.42 reaches edge 0.4 but
+// not 0.45 (bucket 4) and 0.7 sits in the closed last bucket.
 const EXPECTED_EDGES = [0.2, 0.25, 0.3, 0.35, 0.4, 0.45, 0.5, 0.55, 0.6, 0.65, 0.7];
 const EXPECTED_COUNTS = [1, 0, 0, 0, 2, 0, 0, 0, 0, 1];
 // Only success rows are read (query_builders/dashboard.py:2107, :2123); the unscored count
@@ -125,8 +124,6 @@ type DashboardRow = { id: string; name: string; workspace_id: string; deleted: b
 type ProjectRow = { id: string; organization_id: string; workspace_id: string };
 // usage_apicalllog: futureagi/ee/usage/models/usage.py:474-500.
 type LedgerRow = { log_id: string; status: string; source: string | null; organization_id: string; config: string };
-// Materialized columns are named explicitly (futureagi/tracer/services/clickhouse/schema.py:1774-1777).
-type ChLedgerRow = { log_id: string; status: string; eval_trace_id: string; eval_score: number; eval_output_str: string };
 
 // The ledger config is JSON, sometimes stored as a JSON string
 // (flows/evals/eval-log-source-navigation.spec.ts:39-44).
@@ -147,7 +144,7 @@ const ledgerFact = (row: LedgerRow) => {
   };
 };
 type LedgerFact = ReturnType<typeof ledgerFact>;
-// StateProbe.ch binds scalars only: one named parameter per id, never an interpolated value
+// StateProbe.tdb binds scalars only: one named parameter per id, never an interpolated value
 // (flows/evals/catalog-result-types.spec.ts:104-110).
 const bindings = (ids: string[], type: 'String' | 'UUID') => ({
   sql: ids.map((_, i) => `{id${i}:${type}}`).join(', '),
@@ -179,7 +176,7 @@ test('DASH-E2E-021: a Distribution widget buckets one trace eval by score and co
       'Reload the dashboard and read the tile again.',
     ],
     backendChecks: [
-      'the five evaluations reach the usage ledger, in Postgres and in ClickHouse `usage_apicalllog` FINAL, as four success rows with outputs 0.2, 0.42, 0.42 and 0.7 and one error row, each stamped source tracer, this project and its own trace',
+      'the five evaluations reach the usage ledger, in Postgres and in TrajectDB `pg_usage_apicalllog`, as four success rows with outputs 0.2, 0.42, 0.42 and 0.7 and one error row, each stamped source tracer, this project and its own trace',
       'POST `/tracer/dashboard/query/` with the editor\'s own distribution body returns one metric with ten contiguous buckets from 0.2 to 0.7, counts 1,0,0,0,2,0,0,0,0,1, and unscored_count 0',
       'the saved widget persists chart_type distribution with the distribution query_config it previewed (query_mode distribution, one counted eval metric), in tracer_dashboardwidget and its detail GET',
     ],
@@ -187,8 +184,8 @@ test('DASH-E2E-021: a Distribution widget buckets one trace eval by score and co
 }, async ({ page, actor, probe, mockModel }, testInfo) => {
   test.setTimeout(900_000);
   // 2×SPAN_VISIBLE 30 (spans, curated traces) + EVAL_RESULT 90 (task) + ASYNC_JOB 60 (Postgres
-  // ledger) + CDC_VISIBLE 180 (ledger mirror) + 6×UI_READY 360 + ASYNC_JOB 60 (query replay)
-  // + 120 headroom (creates, mockModel.assertReady, row and detail reads) = 900 s.
+  // ledger) + MIRROR_VISIBLE 60 (ledger mirror) + 6×UI_READY 360 + ASYNC_JOB 60 (query replay)
+  // + 240 headroom (creates, mockModel.assertReady, row and detail reads) = 900 s.
   page.setDefaultTimeout(UI_READY);
   const uiExpect = expect.configure({ timeout: UI_READY });
   const req = await request.newContext();
@@ -308,17 +305,16 @@ test('DASH-E2E-021: a Distribution widget buckets one trace eval by score and co
           organizationId: actor.organizationId, workspaceId: actor.workspaceId });
       }
       const traceStrings = bindings(seeds.map(s => s.traceId), 'String');
-      await expect.poll(async () => (await probe.ch<{ id: string }>(
+      await expect.poll(async () => (await probe.tdb<{ id: string }>(
         `SELECT id FROM spans FINAL WHERE trace_id IN (${traceStrings.sql}) ORDER BY id`, traceStrings.params))
         .map(r => r.id), { ...POLL.SPAN_VISIBLE, message: 'all ten seeded spans in spans FINAL' })
         .toEqual(seeds.flatMap(s => s.spanIds).sort());
       // The distribution query joins curated traces (query_builders/dashboard.py:2102-2108), which
       // the collector writes separately (flows/observe/trace-ingestion.spec.ts:56-64).
       const traceUUIDs = bindings(seeds.map(s => s.traceId), 'UUID');
-      await expect.poll(async () => (await probe.ch<{ id: string }>(
-        // Not "toString(id) AS id": ClickHouse would read that alias in WHERE and match nothing.
-        `SELECT id FROM traces FINAL WHERE id IN (${traceUUIDs.sql}) ORDER BY toString(id)`, traceUUIDs.params))
-        .map(r => r.id).sort(), { ...POLL.SPAN_VISIBLE, message: 'five curated traces in traces FINAL' })
+      await expect.poll(async () => (await probe.tdb<{ id: string }>(
+        `SELECT trace_id AS id FROM curated_traces FINAL WHERE trace_id IN (${traceUUIDs.sql}) ORDER BY trace_id`, traceUUIDs.params))
+        .map(r => r.id).sort(), { ...POLL.SPAN_VISIBLE, message: 'five curated traces in curated_traces' })
         .toEqual(seeds.map(s => s.traceId).sort());
       const projects = await probe.pg<ProjectRow>(
         'SELECT id, organization_id, workspace_id FROM tracer_project WHERE name=$1', [projectName]);
@@ -351,7 +347,7 @@ test('DASH-E2E-021: a Distribution widget buckets one trace eval by score and co
       await attach('task', { taskId, request: taskBody });
     });
 
-    await test.step('storage: check 1, the ledger in Postgres then ClickHouse FINAL', async () => {
+    await test.step('storage: check 1, the ledger in Postgres then TrajectDB', async () => {
       // Task detail is unwrapped and ends 'completed' even with one errored span
       // (flows/evals/catalog-result-types.spec.ts:261-262; eval-log-source-navigation.spec.ts:127-135).
       await expect.poll(async () => (await actor.api.get<{ status: string }>(`${TASKS}${taskId}/`)).status,
@@ -383,27 +379,27 @@ test('DASH-E2E-021: a Distribution widget buckets one trace eval by score and co
       expect(sortedBy(pgFacts.map(({ log_id: _logId, ...fact }) => fact), fact => String(fact.trace_id)),
         'Postgres usage_apicalllog facts').toEqual(sortedBy(expectedFacts, fact => fact.trace_id));
 
-      // EvalUsage and the dashboard read the PeerDB mirror (schema.py:1750-1809); FINAL folds the
-      // processing -> terminal versions (flows/evals/eval-log-source-navigation.spec.ts:166-173).
+      // EvalUsage and the dashboard read the Postgres mirror; a read returns the latest of the
+      // processing -> terminal versions (flows/evals/eval-log-source-navigation.spec.ts).
       const expectedMirror = pgFacts.map(fact => {
         const i = seeds.findIndex(seed => seed.traceId === fact.trace_id);
         return { log_id: fact.log_id, status: EXPECTED_LEDGER[i].status, trace_id: seeds[i].traceId,
           score: EXPECTED_LEDGER[i].status === 'success' ? EXPECTED_LEDGER[i].output : null };
       });
-      let mirror: ChLedgerRow[] = [];
+      let mirror: LedgerFact[] = [];
       try {
         await expect.poll(async () => {
-          mirror = await probe.ch<ChLedgerRow>(`SELECT toString(log_id) AS log_id, status, eval_trace_id,
-            eval_score, eval_output_str FROM usage_apicalllog FINAL
-            WHERE organization_id = {o:UUID} AND source_id = {t:String} AND deleted = 0 AND _peerdb_is_deleted = 0`,
-          { o: actor.organizationId, t: templateId });
-          // The error row's eval_score is not asserted; eval_output_str is attached, not asserted.
-          return sortedBy(mirror.map(row => ({ log_id: row.log_id, status: row.status, trace_id: row.eval_trace_id,
-            score: row.status === 'success' ? row.eval_score : null })), row => row.log_id);
-        }, { ...POLL.CDC_VISIBLE, message: 'the five ledger rows in usage_apicalllog FINAL' })
+          mirror = (await probe.tdb<LedgerRow>(`SELECT log_id, status, source, organization_id, config
+            FROM pg_usage_apicalllog FINAL
+            WHERE organization_id = {o:String} AND source_id = {t:String} AND NOT deleted`,
+          { o: actor.organizationId, t: templateId })).map(ledgerFact);
+          // The error row's output is attached, not asserted.
+          return sortedBy(mirror.map(row => ({ log_id: row.log_id, status: row.status, trace_id: row.trace_id,
+            score: row.status === 'success' ? row.output : null })), row => row.log_id);
+        }, { ...POLL.MIRROR_VISIBLE, message: 'the five ledger rows in pg_usage_apicalllog' })
           .toEqual(sortedBy(expectedMirror, row => row.log_id));
       } finally {
-        await attach('ledger-clickhouse', mirror);
+        await attach('ledger-mirror', mirror);
       }
     });
 

@@ -31,8 +31,8 @@ function transport(rows: unknown[]) {
   const calls: { lane: string; sql: string; params: unknown }[] = [];
   const probe: AttachmentReader = {
     pg: async <T>(sql: string, params?: unknown[]) => { calls.push({ lane: 'pg', sql, params }); return rows as T[]; },
-    ch: async <T>(sql: string, params?: Record<string, string | number>) => {
-      calls.push({ lane: 'ch', sql, params }); return rows as T[];
+    tdb: async <T>(sql: string, params?: Record<string, string | number>) => {
+      calls.push({ lane: 'tdb', sql, params }); return rows as T[];
     },
   };
   return { probe, calls };
@@ -155,7 +155,7 @@ for (const [field, changed] of [
   });
 }
 
-test('H0: CH reads bind exact project/trace/parent and always use FINAL', async () => {
+test('H0: TrajectDB reads bind exact project/trace/parent and always use FINAL', async () => {
   test.setTimeout(120_000);
   const { probe, calls } = transport([]);
   expect(await readAttachmentAttributeKeys(probe, scope.projectId, seed.trace_id)).toStrictEqual([]);
@@ -164,7 +164,7 @@ test('H0: CH reads bind exact project/trace/parent and always use FINAL', async 
   expect(await readAttachmentSessions(probe, scope.projectId, seed.trace_id)).toStrictEqual([]);
   expect(calls).toHaveLength(4);
   calls.forEach((call, index) => {
-    expect(call.lane).toBe('ch');
+    expect(call.lane).toBe('tdb');
     expect(call.sql).toContain('FROM spans FINAL');
     expect(call.sql).toContain('project_id={p:UUID} AND trace_id={t:String}');
     expect(call.sql).toContain('is_deleted=0');

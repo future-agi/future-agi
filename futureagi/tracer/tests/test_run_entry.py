@@ -18,7 +18,7 @@ from tracer.models.observation_span import (
 )
 from tracer.models.trace_session import TraceSession
 from tracer.services.eval_tasks.run_entry import _reseed_eval_clustering, run_entry
-from tracer.tests._ch_seed import seed_ch_span, seed_ch_trace_sessions
+from tracer.tests._tdb_seed import seed_span, seed_trace_sessions
 
 _TERMINAL = {
     EvalEntryStatus.COMPLETED,
@@ -225,7 +225,7 @@ class TestRunEntryTraceAndSession:
             parent_span_id="",
             input={"prompt": "hi"},
         )
-        seed_ch_span(root)
+        seed_span(root)
         entry = EvalLogger.objects.create(
             target_type=EvalTargetType.TRACE,
             observation_span=root,
@@ -324,7 +324,7 @@ class TestReseedEvalClusteringHook:
         stub_cost_log,
     ):
         session = TraceSession.objects.create(project=observe_project, name="sess")
-        seed_ch_trace_sessions([session])  # forced CH reads the curated session.
+        seed_trace_sessions([session])  # forced CH reads the curated session.
         entry = EvalLogger.objects.create(
             target_type=EvalTargetType.SESSION,
             trace_session=session,

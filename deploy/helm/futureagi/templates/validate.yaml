@@ -26,7 +26,16 @@ Renders nothing when the values are consistent.
 {{- if and (eq $v.trajectdb.mode "external") (not $v.trajectdb.external.host) }}
 {{- $errors = append $errors "trajectdb.external.host is required, or set trajectdb.mode=bundled" -}}
 {{- end }}
+{{- if and (eq $v.trajectdb.mode "bundled") (not $v.trajectdb.bundled.auth.enabled) (not $v.trajectdb.existingSecret) (not $v.trajectdb.apiKey) (or $v.trajectdb.readerApiKey $v.trajectdb.adminApiKey) }}
+{{- $errors = append $errors "trajectdb.apiKey is required with trajectdb.readerApiKey or trajectdb.adminApiKey: with any key the bundled TrajectDB refuses the pods that send none" -}}
+{{- end }}
 {{- $expectedBroadcast := list "end_users" "trace_sessions" "model_hub_promptversion" "model_hub_prompttemplate" "model_hub_promptlabel" "model_hub_column" "model_hub_dataset" "simulate_scenarios" "simulate_agent_definition" "simulate_agent_version" "simulate_run_test" "simulate_test_execution" -}}
+{{- if and $v.trajectdb.oidcHs256Secret (lt (len $v.trajectdb.oidcHs256Secret) 32) }}
+{{- $errors = append $errors "trajectdb.oidcHs256Secret must have at least 32 characters" -}}
+{{- end }}
+{{- if and (eq $v.trajectdb.mode "bundled") $v.trajectdb.oidcHs256Secret (not $v.trajectdb.bundled.auth.enabled) (not $v.trajectdb.existingSecret) (not $v.trajectdb.apiKey) }}
+{{- $errors = append $errors "trajectdb.apiKey is required with trajectdb.oidcHs256Secret: with it the bundled TrajectDB refuses the pods that send no key" -}}
+{{- end }}
 {{- if ne (toJson ($v.trajectdb.coordinator.broadcastDimensionTables | default list)) (toJson $expectedBroadcast) }}
 {{- $errors = append $errors "trajectdb.coordinator.broadcastDimensionTables must pin the exact 12 dictionary-backed dimension tables" -}}
 {{- end }}

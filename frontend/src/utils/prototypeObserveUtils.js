@@ -353,7 +353,7 @@ export const getAttributesDefinition = (
         type = existingType;
       } else if (hasMixedScalarTypes) {
         // A single number/boolean editor cannot represent a key whose values
-        // span multiple ClickHouse scalar stores. Route mixed keys through the
+        // span multiple stored scalar types. Route mixed keys through the
         // typed autocomplete; the chosen option then sets the scalar wire type
         // or aligned list provenance.
         type = "text";

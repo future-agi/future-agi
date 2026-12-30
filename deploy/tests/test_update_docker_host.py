@@ -476,7 +476,7 @@ class VolumeCapacityTests(unittest.TestCase):
         self.assertTrue(all(r.free_inodes == 999 and r.free_bytes == 123456 and r.allocated_bytes == 8192 for r in result.volumes))
         self.assertTrue(all(r.logical_bytes == 8 * 1024 ** 3 and r.members == 2 for r in result.volumes))
         self.assertTrue(all(r.restore_work_bytes == 8 * 1024 ** 3 + 2 * 8192 for r in result.volumes))
-        self.assertEqual(self.mock_helper.call_count, 3)
+        self.assertEqual(self.mock_helper.call_count, len(host.VOLUME_ROLES))
         self.assertTrue(all(call.kwargs["arguments"] == ("sizes",) for call in self.mock_helper.call_args_list))
 
     def test_identity_does_not_require_an_expensive_tree_walk(self):

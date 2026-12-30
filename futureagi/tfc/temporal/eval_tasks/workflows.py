@@ -102,7 +102,7 @@ CONTROL_RETRY_POLICY = RetryPolicy(
     maximum_attempts=12,
     backoff_coefficient=2.0,
 )
-# Reconcile is a ClickHouse read; retrying it longer adds read pressure, and a
+# Reconcile is a TrajectDB read; retrying it longer adds read pressure, and a
 # continuous task already defers exhausted read-budget failures to its next poll.
 # Its PostgreSQL writes use the same classification as the control steps: once
 # this shorter window is spent, a continuous task waits for the database at its
@@ -265,8 +265,9 @@ _HISTORICAL_CLAIM_OUTCOME_UNKNOWN_PATCH = "historical-eval-claim-outcome-unknown
 _MAX_CLAIM_OUTCOME_UNKNOWN_WAITS = 12
 # Row selection that could not read span content for now (replica lag, the
 # read kill switch, a failed items query or schema probe) ends the reconcile
-# activity with this retryable type (``activities.SELECTION_DEFERRED_TYPE``)
-# once its own retries are spent. A continuous task defers it to its next poll
+# activity with this retryable type once its own retries are spent. No activity
+# raises it any more, since TrajectDB keeps span content whole; the type and the
+# markers below stay for the histories that hold them. A continuous task defers it to its next poll
 # like exhausted read pressure, behind its own marker
 # (``_CONTINUOUS_SELECTION_DEFERRAL_PATCH``): a history that recorded the
 # read-budget marker before this type existed failed the task on it, and
@@ -423,7 +424,7 @@ async def _reconcile(task_id: str, *, first_closed: bool = False) -> dict:
         "reconcile_eval_task_activity",
         args,
         # Exact 100k historical selection is intentionally off the HTTP path.
-        # It remains heartbeating and each ClickHouse statement is bounded, but
+        # It remains heartbeating and each TrajectDB statement is bounded, but
         # the fully buffered multi-query proof may legitimately outlive the
         # ordinary 30-minute control activity ceiling.
         start_to_close_timeout=_RECONCILE_TIMEOUT,
@@ -465,7 +466,7 @@ async def _reconcile_continuous(task_id: str) -> bool:
 
     The activity already used the bounded five-attempt reconcile policy.  A
     continuous task has a durable cursor and another poll boundary, so killing
-    it after momentary ClickHouse pressure, or while span content is not
+    it after momentary TrajectDB pressure, or while span content is not
     readable yet, loses future work. Returning False parks before any
     claim/drain, then retries from the unchanged cursor. Every other exception
     propagates: ``_run_with_database_backoff`` still defers an exhausted

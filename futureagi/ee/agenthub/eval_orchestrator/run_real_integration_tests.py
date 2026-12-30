@@ -83,7 +83,6 @@ def _setup_logging(append: bool = False):
 # Suppress noisy third-party loggers
 for _noisy in (
     "structlog",
-    "clickhouse_driver",
     "urllib3",
     "httpcore",
     "httpx",
@@ -919,7 +918,7 @@ def define_cases():
             difficulty="HARD",
             input_scope="dataset_row",
             source_id=ROW_AUDIO_QUALITY,
-            # Template 3b44caa3 (audio_quality) has 3 embeddings in ClickHouse AND 1 row in
+            # Template 3b44caa3 (audio_quality) has 3 embeddings in TrajectDB AND 1 row in
             # Postgres feedback. Both RAG path and Postgres fallback will return examples.
             # Original scale: numeric 0-100. Human feedback value: "40".
             choices=[str(i) for i in range(0, 110, 10)],

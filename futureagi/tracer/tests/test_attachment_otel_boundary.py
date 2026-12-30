@@ -99,80 +99,6 @@ def test_invalid_reference_secrets_are_not_retained():
         upload.assert_not_called()
 
 
-def test_real_trace_detail_and_voice_use_identical_authorized_projection():
-    from tracer.models.project import Project
-    from tracer.services.clickhouse.v2.query_builders.trace_detail import (
-        retrieve_trace_detail_ch,
-    )
-    from tracer.services.clickhouse.v2.trace_detail_reads import TraceDetailRead
-
-    request = SimpleNamespace(
-        organization=SimpleNamespace(id=A), workspace=SimpleNamespace(id=B)
-    )
-    target = ReadTarget(Scope(A, B, C), Parent(A, "1234567890abcdef"))
-    # Storage doubles feed the REAL CH response assembler. Its wire shape must
-    # not be recreated by a fixture that silently invents a trace_id field.
-    storage_row = {
-        "id": target.parent.span_id,
-        "trace_id": A,
-        "project_id": C,
-        "name": "conversation",
-        "observation_type": "conversation",
-        "parent_span_id": None,
-        "start_time": datetime.now(UTC),
-        "end_time": datetime.now(UTC),
-        "status": "OK",
-        "provider": "pipecat",
-    }
-    # The real read type, so every field the assembler reads (and any it
-    # gains) has the reader's own default rather than a stand-in's gap.
-    detail = TraceDetailRead(
-        project_id=C,
-        spans=(storage_row,),
-        eval_config_ids=(),
-        evals=(),
-        annotations=(),
-        query_count=0,
-        elapsed_ms=0.0,
-    )
-    manager = getattr(Project, "no_workspace_objects", Project.objects)
-    with (
-        patch.object(manager, "filter") as projects,
-        patch("tracer.models.trace.Trace.objects.filter") as traces,
-        patch(
-            "tracer.services.clickhouse.v2.trace_detail_reads.read_trace_detail",
-            return_value=detail,
-        ),
-    ):
-        projects.return_value.filter.return_value.values_list.return_value = [C]
-        traces.return_value.first.return_value = None
-        result = retrieve_trace_detail_ch(Mock(), request, A, Mock(), project_id=C)
-    observation = result["observation_spans"][0]["observation_span"]
-    assert observation["trace"] == A and "trace_id" not in observation
-    reader = Mock()
-    reader.list_authorized.return_value = [
-        AuthorizedStatus(
-            target, REF, "ready", True, True, datetime.now(UTC) + timedelta(hours=1)
-        )
-    ]
-    enrich_trace_detail(request=request, result=result, reader=reader)
-    reader.list_authorized.assert_called_once_with(
-        request, (target,), per_parent_limit=64
-    )
-    assert "trace_id" not in observation  # Do not change the public row schema.
-    voice = [{"id": target.parent.span_id, "trace_id": A}]
-    enrich_observations(
-        request=request, project_id=C, observations=voice, reader=reader
-    )
-    assert observation["attachments"] == voice[0]["attachments"]
-    assert voice[0]["attachments"][0]["status"] == "ready"
-    assert reader.list_authorized.call_count == 2
-    reader.list_authorized.return_value = []
-    observation.pop("attachments")
-    enrich_trace_detail(request=request, result=result, reader=reader)
-    assert "attachments" not in observation
-
-
 def test_enrich_trace_detail_propagates_span_and_trace_truncation_flags():
     request = SimpleNamespace(
         organization=SimpleNamespace(id=A), workspace=SimpleNamespace(id=B)
@@ -410,7 +336,7 @@ def _real_voice_detail(reader):
         ),
         patch.object(view._gm, "success_response", side_effect=lambda value: value),
     ):
-        return view._voice_call_detail_clickhouse(_voice_request(), A, detail, [])
+        return view._voice_call_detail(_voice_request(), A, detail, [])
 
 
 def test_real_voice_detail_projects_coarse_authorized_recording():
@@ -920,7 +846,7 @@ TURN = {
 def test_an_ingested_span_stores_no_reference_and_reads_placement_from_the_projection(
     bulk, valid
 ):
-    from tracer.services.clickhouse.v2.adapter import split_attributes
+    from tracer.services.trajectdb.writers.adapter import split_attributes
     from tracer.utils import otel
 
     project = SimpleNamespace(id=C, trace_type="observe")

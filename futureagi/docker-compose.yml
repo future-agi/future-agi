@@ -1,33 +1,5 @@
 name: core-backend-test
 
-# ===========================================
-# PeerDB shared config (YAML anchors)
-# ===========================================
-
-x-peerdb-minio-config: &peerdb-minio-config
-  PEERDB_CLICKHOUSE_AWS_CREDENTIALS_AWS_ACCESS_KEY_ID: _peerdb_minioadmin
-  PEERDB_CLICKHOUSE_AWS_CREDENTIALS_AWS_SECRET_ACCESS_KEY: _peerdb_minioadmin
-  PEERDB_CLICKHOUSE_AWS_CREDENTIALS_AWS_REGION: us-east-1
-  PEERDB_CLICKHOUSE_AWS_CREDENTIALS_AWS_ENDPOINT_URL_S3: http://peerdb-minio:9000
-  PEERDB_CLICKHOUSE_AWS_S3_BUCKET_NAME: peerdbbucket
-
-x-peerdb-catalog-config: &peerdb-catalog-config
-  PEERDB_CATALOG_HOST: peerdb-catalog
-  PEERDB_CATALOG_PORT: 5432
-  PEERDB_CATALOG_USER: postgres
-  PEERDB_CATALOG_PASSWORD: postgres
-  PEERDB_CATALOG_DATABASE: postgres
-
-x-peerdb-flow-env: &peerdb-flow-env
-  TEMPORAL_HOST_PORT: peerdb-temporal:7233
-  TEMPORAL_CLIENT_CERT:
-  TEMPORAL_CLIENT_KEY:
-  PEERDB_TEMPORAL_NAMESPACE: default
-  AWS_ACCESS_KEY_ID:
-  AWS_SECRET_ACCESS_KEY:
-  AWS_REGION:
-  AWS_ENDPOINT:
-
 services:
   # ===========================================
   # Core Application Services
@@ -67,11 +39,10 @@ services:
       - AGENTCC_INTERNAL_URL=http://agentcc-gateway:8080
       - AGENTCC_GATEWAY_INTERNAL_URL=http://agentcc-gateway:8080
       - AGENTCC_INTERNAL_API_KEY=${AGENTCC_INTERNAL_API_KEY:-}
-      - CH25_DATABASE=${CH25_DATABASE:-futureagi}
-      # fi-collector is the sole spans writer: drop the legacy CDC span chain
-      # at boot. Workers and peerdb-init must agree.
-      - CH25_DROP_LEGACY_CDC_CHAIN=${CH25_DROP_LEGACY_CDC_CHAIN:-true}
-      - CH25_EVAL_LOGGER_TABLE=${CH25_EVAL_LOGGER_TABLE:-tracer_eval_logger}
+      - TRAJECTDB_URL=http://trajectdb:4318
+      - TRAJECTDB_PG_MIRROR_STATUS_URL=http://trajectdb-pg-mirror:8082/status
+      # trajectdb-bootstrap owns the TrajectDB schema.
+      - FI_SKIP_TRAJECTDB_MIGRATION=1
       # Read replica: uncomment to test read/write split locally (points to same DB).
       # Both PGBOUNCER_READ_HOST and READ_REPLICA_OPT_IN must be set for any
       # routing to happen. See .env.example for the feature keys and for the
@@ -89,8 +60,10 @@ services:
         condition: service_healthy
       db:
         condition: service_healthy
-      clickhouse:
+      trajectdb:
         condition: service_healthy
+      trajectdb-bootstrap:
+        condition: service_completed_successfully
       rabbitmq:
         condition: service_healthy
       redis:
@@ -369,32 +342,133 @@ services:
       - ./config/pgbouncer.ini:/etc/pgbouncer/pgbouncer.ini
       - ./config/userlist.txt:/etc/pgbouncer/userlist.txt
 
-  clickhouse:
-    image: clickhouse/clickhouse-server:25.3.14.14-alpine
-    container_name: clickhouse
+  # ===========================================
+  # TrajectDB: traces, spans, scores, metrics and vectors
+  # ===========================================
+
+  trajectdb:
+    image: ghcr.io/future-agi/trajectdb:v1.14.2
+    container_name: trajectdb
+    # The image's entrypoint is the trajectdb binary. No API keys in this
+    # development stack: every client reads its settings from .env, where they
+    # are empty, and only this host reaches the port.
+    command:
+      - serve
+      - --data
+      - /data
+      - --bind
+      - 0.0.0.0:4318
+      - --max-query-memory-mb
+      - "2048"
+      - --allow-insecure-bind
+    environment:
+      # Without keys the server refuses any other Host header.
+      TRAJECTDB_ALLOWED_HOSTS: "trajectdb,localhost,127.0.0.1"
     ports:
-      - "127.0.0.1:${CH_HTTP_PORT:-8123}:8123"
-      - "127.0.0.1:${CH_PORT:-9000}:9000"
+      # 4318 on the host is fi-collector's OTLP/HTTP port.
+      - "127.0.0.1:${TRAJECTDB_PORT:-14318}:4318"
     volumes:
-      - clickhouse_data:/var/lib/clickhouse
-      - ./config/clickhouse/config.xml:/etc/clickhouse-server/config.d/custom.xml:ro
-      - ./config/clickhouse/users.xml:/etc/clickhouse-server/users.d/custom.xml:ro
-      - ./config/clickhouse/default-user.xml:/etc/clickhouse-server/users.d/default-user.xml:ro
-      - ./.ci/clickhouse-storage-policy.xml:/etc/clickhouse-server/config.d/storage_policy.xml:ro
-      - ../deploy/clickhouse/config.d/zz-access-control.xml:/etc/clickhouse-server/config.d/zz-access-control.xml:ro
+      - trajectdb_data:/data
     deploy:
       resources:
         limits:
           cpus: "4.0"
           memory: 12G
     healthcheck:
-      test: ["CMD", "clickhouse-client", "--query", "SELECT 1"]
+      test: ["CMD", "trajectdb", "healthcheck", "--url", "http://127.0.0.1:4318/readyz"]
       interval: 10s
       timeout: 5s
-      retries: 5
+      retries: 10
+      start_period: 30s
+    stop_grace_period: 60s
+    restart: unless-stopped
+
+  # Migrates Postgres, then prepares TrajectDB: its schema, and the tables the
+  # mirror below fills. They must exist before the views that share their names.
+  trajectdb-bootstrap:
+    platform: linux/amd64
+    container_name: trajectdb-bootstrap
+    build:
+      context: .
+      dockerfile: Dockerfile
+    working_dir: /app/backend
+    entrypoint: ["python", "manage.py", "bootstrap_install"]
+    command: []
+    volumes:
+      - ".:/app/backend"
+      - "${EE_SOURCE_PATH:-./ee}:/app/backend/ee"
+    env_file:
+      - .env
+    environment:
+      - SERVICE_TYPE=bootstrap
+      - NO_STARTUP_DB_MUTATIONS=false
+      - TEMPORAL_HOST=temporal:7233
+      - TEMPORAL_NAMESPACE=${TEMPORAL_NAMESPACE:-default}
+      # Migrations connect to Postgres itself, not through pgbouncer.
+      - PG_HOST=db
+      - PG_PORT=5432
+      - PGBOUNCER_HOST=db
+      - PGBOUNCER_PORT=5432
+      - TRAJECTDB_URL=http://trajectdb:4318
+      - TRAJECTDB_PG_MIRROR_STATUS_URL=http://trajectdb-pg-mirror:8082/status
+      - TRAJECTDB_PG_SLOT=futureagi_pg_mirror
+      - TRAJECTDB_PG_PUBLICATION=futureagi_publication
+    depends_on:
+      db:
+        condition: service_healthy
+      trajectdb:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      temporal:
+        condition: service_healthy
+    restart: "no"
+
+  # Copies the relational tables the analytics read from Postgres into
+  # TrajectDB as pg_<table>, and keeps them current.
+  trajectdb-pg-mirror:
+    image: ghcr.io/future-agi/trajectdb:v1.14.2
+    container_name: trajectdb-pg-mirror
+    command:
+      - pg-mirror
+      - --tables
+      - tracer_eval_logger,trace_annotation,model_hub_score,model_hub_dataset,model_hub_column,model_hub_row,model_hub_cell,model_hub_promptversion,model_hub_prompttemplate,model_hub_promptlabel,simulate_test_execution,simulate_call_execution,simulate_scenarios,simulate_agent_definition,simulate_agent_version,simulate_run_test,usage_apicalllog
+      - --auto-create-publication
+      - --target-prefix
+      - pg_
+      - --compat-columns
+      - peerdb
+      - --checkpoint
+      - /data/pg_mirror.pgcd
+      - --metrics-bind
+      - 0.0.0.0:8082
+      - --allow-private-endpoints
+    environment:
+      TRAJECTDB_PG_HOST: db
+      TRAJECTDB_PG_PORT: "5432"
+      TRAJECTDB_PG_DB: ${PG_DB:-tfc}
+      TRAJECTDB_PG_USER: ${PG_USER:-user}
+      TRAJECTDB_PG_PASSWORD: ${PG_PASSWORD:-password}
+      TRAJECTDB_PG_TLS_MODE: disable
+      TRAJECTDB_PG_SLOT: futureagi_pg_mirror
+      TRAJECTDB_PG_PUBLICATION: futureagi_publication
+      TRAJECTDB_PG_TARGET_URL: http://trajectdb:4318
+    volumes:
+      # The replication position: keep it with the database and trajectdb data.
+      - trajectdb_pg_mirror_data:/data
+    depends_on:
+      trajectdb-bootstrap:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "trajectdb", "healthcheck", "--url", "http://127.0.0.1:8082/readyz"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 900s
+    restart: unless-stopped
 
   # ===========================================
-  # OTel Collector (direct SDK → CH 25.3 write path)
+  # OTel Collector (direct SDK → TrajectDB write path)
   # ===========================================
 
   fi-collector:
@@ -403,16 +477,16 @@ services:
       dockerfile: Dockerfile
     container_name: fi-collector
     depends_on:
-      clickhouse:
-        condition: service_healthy
+      trajectdb-bootstrap:
+        condition: service_completed_successfully
       db:
         condition: service_healthy
       redis:
         condition: service_healthy
     environment:
       ID_TOKEN_SECRET: ${ID_TOKEN_SECRET:-}
-      FI_CH_URL: http://clickhouse:8123
-      FI_CH_DATABASE: ${CH25_DATABASE:-futureagi}
+      FI_TRAJECTDB_URL: http://trajectdb:4318
+      FI_TRAJECTDB_ALLOW_INSECURE_HTTP: "true"
       FI_GRPC_ADDR: ":4317"
       FI_HTTP_ADDR: ":4318"
       FI_DEAD_LETTER_FILE: /var/lib/fi-collector/dead_letter.jsonl
@@ -562,9 +636,8 @@ services:
     environment:
       - SERVICE_TYPE=temporal-worker
       - CODE_EXECUTOR_API_TOKEN=${CODE_EXECUTOR_API_TOKEN:-local-dev-only-code-executor-token}
-      # Must match backend: a worker booting with the flag unset would
-      # re-create the legacy CDC span chain the backend just dropped.
-      - CH25_DROP_LEGACY_CDC_CHAIN=${CH25_DROP_LEGACY_CDC_CHAIN:-true}
+      - TRAJECTDB_URL=http://trajectdb:4318
+      - TRAJECTDB_PG_MIRROR_STATUS_URL=http://trajectdb-pg-mirror:8082/status
       - TEMPORAL_HOST=temporal:7233
       - TEMPORAL_NAMESPACE=${TEMPORAL_NAMESPACE:-default}
       - TEMPORAL_TASK_QUEUE=default
@@ -598,9 +671,8 @@ services:
     environment:
       - SERVICE_TYPE=temporal-worker
       - CODE_EXECUTOR_API_TOKEN=${CODE_EXECUTOR_API_TOKEN:-local-dev-only-code-executor-token}
-      # Must match backend: a worker booting with the flag unset would
-      # re-create the legacy CDC span chain the backend just dropped.
-      - CH25_DROP_LEGACY_CDC_CHAIN=${CH25_DROP_LEGACY_CDC_CHAIN:-true}
+      - TRAJECTDB_URL=http://trajectdb:4318
+      - TRAJECTDB_PG_MIRROR_STATUS_URL=http://trajectdb-pg-mirror:8082/status
       - TEMPORAL_HOST=temporal:7233
       - TEMPORAL_NAMESPACE=${TEMPORAL_NAMESPACE:-default}
       - TEMPORAL_TASK_QUEUE=tasks_l
@@ -634,9 +706,8 @@ services:
     environment:
       - SERVICE_TYPE=temporal-worker
       - CODE_EXECUTOR_API_TOKEN=${CODE_EXECUTOR_API_TOKEN:-local-dev-only-code-executor-token}
-      # Must match backend: a worker booting with the flag unset would
-      # re-create the legacy CDC span chain the backend just dropped.
-      - CH25_DROP_LEGACY_CDC_CHAIN=${CH25_DROP_LEGACY_CDC_CHAIN:-true}
+      - TRAJECTDB_URL=http://trajectdb:4318
+      - TRAJECTDB_PG_MIRROR_STATUS_URL=http://trajectdb-pg-mirror:8082/status
       - TEMPORAL_HOST=temporal:7233
       - TEMPORAL_NAMESPACE=${TEMPORAL_NAMESPACE:-default}
       - TEMPORAL_TASK_QUEUE=tasks_xl
@@ -670,9 +741,8 @@ services:
     environment:
       - SERVICE_TYPE=temporal-worker
       - CODE_EXECUTOR_API_TOKEN=${CODE_EXECUTOR_API_TOKEN:-local-dev-only-code-executor-token}
-      # Must match backend: a worker booting with the flag unset would
-      # re-create the legacy CDC span chain the backend just dropped.
-      - CH25_DROP_LEGACY_CDC_CHAIN=${CH25_DROP_LEGACY_CDC_CHAIN:-true}
+      - TRAJECTDB_URL=http://trajectdb:4318
+      - TRAJECTDB_PG_MIRROR_STATUS_URL=http://trajectdb-pg-mirror:8082/status
       - TEMPORAL_HOST=temporal:7233
       - TEMPORAL_NAMESPACE=${TEMPORAL_NAMESPACE:-default}
       - TEMPORAL_TASK_QUEUE=tasks_s
@@ -706,9 +776,8 @@ services:
     environment:
       - SERVICE_TYPE=temporal-worker
       - CODE_EXECUTOR_API_TOKEN=${CODE_EXECUTOR_API_TOKEN:-local-dev-only-code-executor-token}
-      # Must match backend: a worker booting with the flag unset would
-      # re-create the legacy CDC span chain the backend just dropped.
-      - CH25_DROP_LEGACY_CDC_CHAIN=${CH25_DROP_LEGACY_CDC_CHAIN:-true}
+      - TRAJECTDB_URL=http://trajectdb:4318
+      - TRAJECTDB_PG_MIRROR_STATUS_URL=http://trajectdb-pg-mirror:8082/status
       - TEMPORAL_HOST=temporal:7233
       - TEMPORAL_NAMESPACE=${TEMPORAL_NAMESPACE:-default}
       - TEMPORAL_TASK_QUEUE=trace_ingestion
@@ -742,9 +811,8 @@ services:
     environment:
       - SERVICE_TYPE=temporal-worker
       - CODE_EXECUTOR_API_TOKEN=${CODE_EXECUTOR_API_TOKEN:-local-dev-only-code-executor-token}
-      # Must match backend: a worker booting with the flag unset would
-      # re-create the legacy CDC span chain the backend just dropped.
-      - CH25_DROP_LEGACY_CDC_CHAIN=${CH25_DROP_LEGACY_CDC_CHAIN:-true}
+      - TRAJECTDB_URL=http://trajectdb:4318
+      - TRAJECTDB_PG_MIRROR_STATUS_URL=http://trajectdb-pg-mirror:8082/status
       - TEMPORAL_HOST=temporal:7233
       - TEMPORAL_NAMESPACE=${TEMPORAL_NAMESPACE:-default}
       - TEMPORAL_TASK_QUEUE=agent_compass
@@ -772,212 +840,15 @@ services:
   #   ports:
   #     - "${DOCS_AGENT_PORT:-3002}:3002"
   #   environment:
-  #     - DATABASE_URL=postgresql://docsagent:docsagent_dev@docs-agent-db:5432/docsagent
+  #     # Its own Postgres with pgvector, run separately.
+  #     - DATABASE_URL=${DOCS_AGENT_DATABASE_URL}
   #     - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY:-}
   #     - OPENAI_API_KEY=${OPENAI_API_KEY:-}
   #     - DOCS_AGENT_API_KEY=${DOCS_AGENT_API_KEY:-falcon-docs-secret-key-change-in-prod}
   #     - MCP_TRANSPORT=http
   #     - MCP_PORT=3002
   #     - DOCS_BASE_URL=https://docs.futureagi.com
-  #   depends_on:
-  #     - docs-agent-db
   #   restart: unless-stopped
-
-  # docs-agent-db:
-  #   image: pgvector/pgvector:pg16
-  #   container_name: docs-agent-db
-  #   environment:
-  #     POSTGRES_USER: docsagent
-  #     POSTGRES_PASSWORD: docsagent_dev
-  #     POSTGRES_DB: docsagent
-  #   volumes:
-  #     - docs-agent-db-data:/var/lib/postgresql/data
-  #   restart: unless-stopped
-
-  # PeerDB CDC (PostgreSQL -> ClickHouse)
-  #
-  # After services are up, configure mirrors:
-  #   ./scripts/peerdb-setup-mirrors.sh
-  #
-  # PeerDB UI: http://localhost:3001
-  # ===========================================
-
-  peerdb-catalog:
-    image: postgres:16-alpine
-    container_name: peerdb-catalog
-    restart: unless-stopped
-    environment:
-      POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: postgres
-      POSTGRES_DB: postgres
-    volumes:
-      - peerdb-catalog-data:/var/lib/postgresql/data
-    healthcheck:
-      test: ["CMD", "pg_isready", "-U", "postgres"]
-      interval: 10s
-      timeout: 5s
-      retries: 5
-
-  peerdb-temporal:
-    image: temporalio/auto-setup:1.29.7@sha256:f14912b699cf73015ad5c4fc18d522d4b014db90e794039214dfb7c022c2644f
-    container_name: peerdb-temporal
-    restart: unless-stopped
-    depends_on:
-      peerdb-catalog:
-        condition: service_healthy
-    environment:
-      - DB=postgres12
-      - DB_PORT=5432
-      - POSTGRES_USER=postgres
-      - POSTGRES_PWD=postgres
-      - POSTGRES_SEEDS=peerdb-catalog
-      - DYNAMIC_CONFIG_FILE_PATH=config/dynamicconfig/development-sql.yaml
-    volumes:
-      - ./config/peerdb/temporal-dynamicconfig.yaml:/etc/temporal/config/dynamicconfig/development-sql.yaml
-    healthcheck:
-      test: ["CMD-SHELL", "pgrep -x temporal-server"]
-      interval: 10s
-      timeout: 5s
-      retries: 10
-      start_period: 30s
-
-  peerdb-flow-api:
-    image: ghcr.io/peerdb-io/flow-api:stable-v0.36.9@sha256:0dc5710227823ab04504f884be9e963bf04f7f267e7f577fc5e66fa9760414d7
-    container_name: peerdb-flow-api
-    restart: unless-stopped
-    environment:
-      <<: [*peerdb-catalog-config, *peerdb-flow-env, *peerdb-minio-config]
-      PEERDB_ALLOWED_TARGETS:
-    depends_on:
-      peerdb-temporal:
-        condition: service_healthy
-
-  peerdb-flow-worker:
-    image: ghcr.io/peerdb-io/flow-worker:stable-v0.36.9@sha256:385ab58efa204816535d7c2a16432ea7df0ea44ec259f9d83346f457a0a53301
-    container_name: peerdb-flow-worker
-    restart: unless-stopped
-    environment:
-      <<: [*peerdb-catalog-config, *peerdb-flow-env, *peerdb-minio-config]
-    depends_on:
-      peerdb-temporal:
-        condition: service_healthy
-
-  peerdb-flow-snapshot-worker:
-    image: ghcr.io/peerdb-io/flow-snapshot-worker:stable-v0.36.9@sha256:1259f51c4fd1a6197bb0839f0acb4d4593d28338ea2122d4e4185dd4279c9f31
-    container_name: peerdb-flow-snapshot-worker
-    restart: unless-stopped
-    environment:
-      <<: [*peerdb-catalog-config, *peerdb-flow-env, *peerdb-minio-config]
-    depends_on:
-      peerdb-temporal:
-        condition: service_healthy
-
-  peerdb-server:
-    image: ghcr.io/peerdb-io/peerdb-server:stable-v0.36.9@sha256:df4c89d01b744971c71475fc359f1a627f686642691095481896a228ce9ac3b3
-    container_name: peerdb-server
-    stop_signal: SIGINT
-    restart: unless-stopped
-    environment:
-      <<: *peerdb-catalog-config
-      PEERDB_PASSWORD: peerdb
-      PEERDB_FLOW_SERVER_ADDRESS: grpc://peerdb-flow-api:8112
-      RUST_LOG: info
-    ports:
-      - "127.0.0.1:${PEERDB_PORT:-9900}:9900"
-    depends_on:
-      peerdb-catalog:
-        condition: service_healthy
-
-  peerdb-ui:
-    image: ghcr.io/peerdb-io/peerdb-ui:stable-v0.36.9@sha256:a4e8caae1c2d2bd50c4b998ce1669793f4099eb4ae84d272fcd2f28ecf521a96
-    container_name: peerdb-ui
-    restart: unless-stopped
-    ports:
-      - "127.0.0.1:${PEERDB_UI_PORT:-3001}:3000"
-    environment:
-      <<: *peerdb-catalog-config
-      PEERDB_FLOW_SERVER_HTTP: http://peerdb-flow-api:8113
-      NEXTAUTH_SECRET: peerdb-local-dev
-      NEXTAUTH_URL: http://localhost:${PEERDB_UI_PORT:-3001}
-      PEERDB_ALLOWED_TARGETS:
-      PEERDB_CLICKHOUSE_ALLOWED_DOMAINS:
-    depends_on:
-      - peerdb-flow-api
-
-  peerdb-temporal-init:
-    image: temporalio/admin-tools:1.29.7-tctl-1.18.4-cli-1.7.2
-    container_name: peerdb-temporal-init
-    restart: "no"
-    depends_on:
-      peerdb-temporal:
-        condition: service_healthy
-    environment:
-      - TEMPORAL_ADDRESS=peerdb-temporal:7233
-    # `tctl` is gone from current temporalio/admin-tools images, so the old
-    # entrypoint failed silently and every mirror then died with "no mapping
-    # defined for search attribute MirrorName". The trailing list|grep fails
-    # this container when registration did not take (peerdb-init gates on it).
-    entrypoint: >
-      /bin/sh -c "
-      echo 'Registering MirrorName search attribute...';
-      temporal operator search-attribute create --name MirrorName --type Text --namespace default ||
-      echo 'create failed (may already exist)';
-      temporal operator search-attribute list --namespace default | grep MirrorName
-      "
-
-  peerdb-init:
-    image: postgres:16-alpine
-    container_name: peerdb-init
-    restart: "no"
-    depends_on:
-      peerdb-temporal-init:
-        condition: service_completed_successfully
-      peerdb-server:
-        condition: service_started
-      peerdb-flow-api:
-        condition: service_started
-      db:
-        condition: service_healthy
-      clickhouse:
-        condition: service_healthy
-    environment:
-      - SRC_PG_HOST=db
-      - SRC_PG_PORT=5432
-      - SRC_PG_USER=${PG_USER:-user}
-      - SRC_PG_PASSWORD=${PG_PASSWORD:-password}
-      - SRC_PG_DB=${PG_DB:-tfc}
-      - DST_CH_HOST=clickhouse
-      - DST_CH_PORT=9000
-      - DST_CH_USER=default
-      - DST_CH_PASSWORD=
-      - DST_CH_DB=${CH_DATABASE:-default}
-      # Skip the tracer_observation_span mirror: fi-collector owns spans
-      # ingest (see scripts/peerdb-setup-mirrors.sh). Must match backend.
-      - CH25_DROP_LEGACY_CDC_CHAIN=${CH25_DROP_LEGACY_CDC_CHAIN:-true}
-      - PEERDB_HOST=peerdb-server
-      - PEERDB_PORT=9900
-    volumes:
-      - ./scripts/peerdb-setup-mirrors.sh:/setup.sh:ro
-    entrypoint: ["bash", "/setup.sh"]
-
-  peerdb-minio:
-    # Same frozen MinIO build as the minio service.
-    image: ghcr.io/coollabsio/minio:RELEASE.2025-10-15T17-29-55Z@sha256:69b55a1c1c5dc285ce04db96689f5b2102317fc77a50680a1874ca6efd1c87f9
-    container_name: peerdb-minio
-    restart: unless-stopped
-    volumes:
-      - peerdb-minio-data:/data
-    environment:
-      MINIO_ROOT_USER: _peerdb_minioadmin
-      MINIO_ROOT_PASSWORD: _peerdb_minioadmin
-    entrypoint: >
-      /bin/sh -c "
-      minio server /data --console-address=:36987 &
-      sleep 2;
-      mc alias set myminiopeerdb http://localhost:9000 _peerdb_minioadmin _peerdb_minioadmin;
-      mc mb --ignore-existing myminiopeerdb/peerdbbucket;
-      wait
-      "
 
 # ===========================================
 # Volumes
@@ -990,15 +861,11 @@ volumes:
     driver: local
   serving-hf-cache:
     driver: local
-  clickhouse_data:
+  trajectdb_data:
+    driver: local
+  trajectdb_pg_mirror_data:
     driver: local
   redis_data:
-    driver: local
-  docs-agent-db-data:
-    driver: local
-  peerdb-catalog-data:
-    driver: local
-  peerdb-minio-data:
     driver: local
   fi-dead-letter:
     driver: local

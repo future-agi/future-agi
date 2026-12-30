@@ -76,8 +76,8 @@ test('AUTH-E2E-016: after a same-tab logout the next account sees none of the pr
   const b = await provisionActor(req, 'licensed-auth5b');
   expect(a.email.startsWith(LICENSED_EMAIL_PREFIX)).toBe(true);
   expect(b.email.startsWith(LICENSED_EMAIL_PREFIX)).toBe(true);
-  const probe = new StateProbe({ api: a.api, chUrl: E2E.chUrl, chDatabase: E2E.chDatabase,
-    chPassword: E2E.chPassword, pgUrl: E2E.pgUrl });
+  const probe = new StateProbe({ api: a.api, tdbUrl: E2E.tdbUrl, tdbDatabase: E2E.tdbDatabase,
+    tdbApiKey: E2E.tdbApiKey, pgUrl: E2E.pgUrl });
   const identities: Identity[] = [];
   for (const [label, actor] of [['A', a], ['B', b]] as const) {
     const orgName = `e2e-auth5-${label.toLowerCase()}-org-${suffix}`;

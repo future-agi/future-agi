@@ -6,7 +6,7 @@ from rest_framework import serializers
 
 from tfc.utils.api_serializers import StrictInputSerializer
 from tracer.serializers.filters import BoundedFilterListField
-from tracer.services.clickhouse.query_builders.filters import is_skill_filter
+from tracer.services.trajectdb.query_builders.trace_skills import is_skill_filter
 
 
 class TraceSkillsRequest(StrictInputSerializer):

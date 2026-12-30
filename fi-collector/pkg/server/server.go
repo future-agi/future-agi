@@ -1272,6 +1272,10 @@ func (s *Server) drainNow(ctx context.Context) {
 		}
 	}
 
+	// Before the spans: see WriteProvenance.
+	if err := s.curated.WriteProvenance(ctx, curated); err != nil {
+		s.logWriteError(curatedwriter.TableProvenance, len(curated.Provenance()), err)
+	}
 	confirmed, err := s.writer.InsertConfirmed(ctx, batch)
 	// The writer dead-letters what it does not store, unless the dead-letter
 	// write fails too (rows lost); either way the rows were acknowledged, so

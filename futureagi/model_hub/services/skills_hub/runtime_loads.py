@@ -14,12 +14,12 @@ from model_hub.services.skills_hub.runtime_usage import (
 )
 from model_hub.services.skills_hub.usage import can_record
 from tracer.models.project import Project
-from tracer.services.clickhouse.read_budget import ReadDeadline
-from tracer.services.clickhouse.v2.query_builders.skill_runtime import (
+from tracer.services.read_deadlines import ReadDeadline
+from tracer.services.trajectdb import TrajectDbQueryService
+from tracer.services.trajectdb.query_builders.skill_runtime import (
     RuntimeReadSession,
     SkillRuntimeQueryBuilder,
 )
-from tracer.services.clickhouse.v2.query_service import V2AnalyticsQueryService
 
 
 def latest_load(*, resource, workspace, since):
@@ -80,7 +80,7 @@ def latest_load(*, resource, workspace, since):
         return result
     builder = SkillRuntimeQueryBuilder(project_ids=projects, start=since, end=now)
     session = RuntimeReadSession(
-        V2AnalyticsQueryService(), deadline=ReadDeadline.start(3000)
+        TrajectDbQueryService(), deadline=ReadDeadline.start(3000)
     )
     rows = read_runtime_statement(
         session,

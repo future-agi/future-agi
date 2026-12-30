@@ -5,7 +5,7 @@ The project attribute list is a union over every span, so a mapping path that
 only appears on one span type passes evaluator creation and then reads empty
 on the type a task is scoped to. That task errors or skips every row it runs.
 Before a historical span task is saved, a few of the spans it would read are
-sampled from ClickHouse (where the run reads them) and each evaluator's
+sampled from TrajectDB (where the run reads them) and each evaluator's
 mapping is resolved on them with the run's own resolver. An evaluator whose
 mapping reads nothing on any sampled span refuses the create.
 
@@ -61,8 +61,8 @@ def _single_observation_type(filters: Any) -> str | None:
     return None
 
 
-def _parse_ch_datetime(value: Any) -> datetime | None:
-    """Parse an ISO-8601 string or datetime into a UTC-aware datetime for CH."""
+def _parse_filter_datetime(value: Any) -> datetime | None:
+    """Parse an ISO-8601 string or datetime into a UTC-aware datetime."""
     if value is None:
         return None
     if isinstance(value, datetime):
@@ -90,18 +90,14 @@ def _sample_matches_task(filters: Any) -> bool:
 
 
 def _sample_spans(project_id: str, filters: dict | None) -> list:
-    from tracer.services.clickhouse.v2 import get_reader
-    from tracer.services.clickhouse.v2.eval_loader import (
-        SpanContentUnavailable,
-        _construct_from_chspan,
-    )
-    from tracer.services.clickhouse.v2.span_reader import CHSpanReader
+    from tracer.services.trajectdb.eval_loader import observation_span_from
+    from tracer.services.trajectdb.span_reader import TrajectDbSpanReader, get_reader
 
-    ch_filters = CHSpanReader.parsing_evaltask_filters_for_ch(filters or {})
-    created_at_gte = _parse_ch_datetime(ch_filters.get("created_at_gte"))
-    raw_range = ch_filters.get("created_at_range")
+    span_filters = TrajectDbSpanReader.parsing_evaltask_filters_for_ch(filters or {})
+    created_at_gte = _parse_filter_datetime(span_filters.get("created_at_gte"))
+    raw_range = span_filters.get("created_at_range")
     created_at_range = (
-        (_parse_ch_datetime(raw_range[0]), _parse_ch_datetime(raw_range[1]))
+        (_parse_filter_datetime(raw_range[0]), _parse_filter_datetime(raw_range[1]))
         if raw_range is not None
         else None
     )
@@ -109,18 +105,12 @@ def _sample_spans(project_id: str, filters: dict | None) -> list:
         ids = reader.recent_ids_with_filters(
             project_id=project_id,
             limit=SAMPLE_SIZE,
-            observation_type=ch_filters.get("observation_type"),
+            observation_type=span_filters.get("observation_type"),
             created_at_gte=created_at_gte,
             created_at_range=created_at_range,
         )
         rows = reader.list_by_ids(ids, project_id=project_id) if ids else []
-    spans = []
-    for row in rows:
-        try:
-            spans.append(_construct_from_chspan(row))
-        except SpanContentUnavailable:
-            continue
-    return spans
+    return [observation_span_from(row) for row in rows]
 
 
 def _scope_label(filters: dict | None) -> str:

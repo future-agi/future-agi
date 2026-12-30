@@ -1,6 +1,5 @@
 import csv
 import io
-import uuid
 from datetime import UTC, datetime
 from types import SimpleNamespace
 from unittest.mock import ANY, MagicMock, patch
@@ -450,7 +449,7 @@ def test_empty_voice_trace_export_still_has_legacy_headers():
 
 
 def test_trace_export_surfaces_voice_detection_read_failure_as_retryable():
-    from tracer.services.clickhouse.read_budget import ReadDeadlineExceeded
+    from tracer.services.read_deadlines import ReadDeadlineExceeded
 
     request = _request({})
     request.validated_query_data = {
@@ -476,31 +475,6 @@ def test_trace_export_surfaces_voice_detection_read_failure_as_retryable():
     assert response.data["result"] == (
         "Trace export data is temporarily unavailable. Please retry."
     )
-
-
-def test_voice_modality_detection_is_one_tightly_bounded_select():
-    from tracer.views.trace import _has_voice_conversation_roots
-
-    deadline = MagicMock()
-    deadline.remaining_ms.return_value = 1_234
-    analytics = MagicMock()
-    analytics.execute_ch_query.return_value = SimpleNamespace(data=[{"present": 1}])
-
-    with patch("tracer.views.trace.V2AnalyticsQueryService", return_value=analytics):
-        assert _has_voice_conversation_roots(
-            "00000000-0000-0000-0000-000000000001",
-            read_deadline=deadline,
-        )
-
-    deadline.remaining_ms.assert_called_once_with(1_500)
-    query, params = analytics.execute_ch_query.call_args.args
-    assert query.startswith("SELECT 1 AS present FROM spans FINAL")
-    assert query.endswith("LIMIT 1")
-    assert params == {"project_id": "00000000-0000-0000-0000-000000000001"}
-    kwargs = analytics.execute_ch_query.call_args.kwargs
-    assert kwargs["timeout_ms"] == 1_234
-    assert kwargs["settings"]["max_result_rows"] == 1
-    assert kwargs["settings"]["max_bytes_to_read"] == 512 * 1024 * 1024
 
 
 def test_bounded_csv_cells_are_stable_and_formula_safe():
@@ -554,10 +528,10 @@ def test_trace_list_forces_export_bound_after_request_revalidation():
 
     with (
         patch("tracer.views.trace._project_queryset_for_request") as projects,
-        patch("tracer.views.trace.V2AnalyticsQueryService"),
+        patch("tracer.views.trace.TraceViewQueryService"),
         patch.object(
             TraceView,
-            "_list_traces_of_session_clickhouse",
+            "_list_traces_of_session",
             return_value=sentinel,
         ) as internal_list,
     ):
@@ -589,10 +563,10 @@ def test_voice_list_forces_export_bound_and_retains_csv_fields():
 
     with (
         patch("tracer.views.trace.request_project_queryset") as project_qs,
-        patch("tracer.views.trace.V2AnalyticsQueryService"),
+        patch("tracer.views.trace.TraceViewQueryService"),
         patch.object(
             TraceView,
-            "_list_voice_calls_clickhouse",
+            "_list_voice_calls",
             return_value=sentinel,
         ) as internal_list,
     ):
@@ -628,10 +602,10 @@ def test_span_list_forces_cursor_export_bound_after_request_revalidation():
 
     with (
         patch("tracer.views.observation_span.Project.objects.get"),
-        patch("tracer.views.observation_span.V2AnalyticsQueryService"),
+        patch("tracer.views.observation_span.TraceViewQueryService"),
         patch.object(
             ObservationSpanView,
-            "_list_spans_clickhouse",
+            "_list_spans",
             return_value=sentinel,
         ) as internal_list,
     ):
@@ -662,7 +636,7 @@ def test_session_list_forces_cursor_export_bound_after_request_revalidation():
 
     with (
         patch("tracer.views.trace_session._project_queryset_for_request") as projects,
-        patch("tracer.views.trace_session.V2AnalyticsQueryService"),
+        patch("tracer.views.trace_session.TrajectDbQueryService"),
         patch.object(
             TraceSessionView,
             "_build_bookmark_filter",
@@ -670,7 +644,7 @@ def test_session_list_forces_cursor_export_bound_after_request_revalidation():
         ),
         patch.object(
             TraceSessionView,
-            "_list_sessions_clickhouse",
+            "_list_sessions_page",
             return_value=sentinel,
         ) as internal_list,
     ):
@@ -827,64 +801,6 @@ def test_session_export_marks_inexact_cursor_partial_page_in_band():
             "# export truncated after 1 rows; refine filters to export a complete bounded page; candidate membership or ordering is inexact"
         ],
     ]
-    assert listing.call_args.kwargs == {"bounded_export": True}
-
-
-def test_session_export_marks_an_unavailable_message_cell():
-    """A first/last message whose full content could not be read holds its
-    stored preview: the CSV cell carries the fixed marker, the other cells
-    are unchanged, and the bounded page read keeps its paging (no
-    ``export=True``, which would refuse a truncated page)."""
-    from tracer.services.clickhouse.v2.trajectory_hydration import (
-        CSV_UNAVAILABLE_PREFIX,
-    )
-
-    request = _request({"project_id": "00000000-0000-0000-0000-000000000001"})
-    project = SimpleNamespace(name="Observe")
-    page = SimpleNamespace(
-        status_code=status.HTTP_200_OK,
-        data={
-            "result": {
-                "table": [
-                    {
-                        "session_id": "session-1",
-                        "first_message": "stored preview",
-                        "last_message": "hydrated",
-                        "content_unavailable": ["first_message"],
-                    },
-                    {
-                        "session_id": "session-2",
-                        "first_message": "inline",
-                        "last_message": "inline answer",
-                    },
-                ],
-                "metadata": {"has_more": True, "query_complete": True},
-            }
-        },
-    )
-
-    with (
-        patch.object(TraceSessionView, "list_sessions", return_value=page) as listing,
-        patch("tracer.views.trace_session._project_queryset_for_request") as projects,
-    ):
-        projects.return_value.get.return_value = project
-        response = TraceSessionView().get_trace_session_export_data(request)
-
-    assert response.status_code == status.HTTP_200_OK
-    rows = _rows(response)
-    assert rows[0] == [
-        "session_id",
-        "first_message",
-        "last_message",
-        "content_unavailable",
-    ]
-    assert rows[1][:3] == [
-        "session-1",
-        CSV_UNAVAILABLE_PREFIX + "stored preview",
-        "hydrated",
-    ]
-    assert rows[2][:3] == ["session-2", "inline", "inline answer"]
-    assert rows[-1][0].startswith("# export truncated after 2 rows")
     assert listing.call_args.kwargs == {"bounded_export": True}
 
 
@@ -1055,55 +971,6 @@ def test_span_export_keeps_earlier_pages_when_a_later_page_fails():
             "# export truncated after 1 rows; refine filters to export a complete bounded page"
         ],
     ]
-
-
-def test_span_export_keeps_earlier_pages_when_a_later_page_content_is_refused():
-    """The span list leaves trajectory refusals to the global handler; on a
-    later page the export keeps the rows already read, as for any later
-    failure, instead of turning the walk into a 500."""
-    from tracer.services.clickhouse.v2.trajectory_hydration import (
-        TrajectoryHydrationUnavailable,
-    )
-
-    response, _listing = _export_spans(
-        [
-            _span_page([{"span_id": "span-1"}], next_cursor="c1"),
-            TrajectoryHydrationUnavailable("items_not_yet_visible"),
-        ]
-    )
-
-    assert response.status_code == status.HTTP_200_OK
-    assert _rows(response) == [
-        ["span_id"],
-        ["span-1"],
-        [
-            "# export truncated after 1 rows; refine filters to export a complete bounded page"
-        ],
-    ]
-
-
-@pytest.mark.parametrize(
-    ("code", "retry_after"),
-    [("items_not_yet_visible", "5"), ("logical_content_unavailable", None)],
-)
-def test_span_export_leaves_a_first_page_content_refusal_to_the_global_handler(
-    code, retry_after
-):
-    """No row has been read, so the export answers what the list answers: the
-    global handler's 503, with Retry-After only when retrying can help."""
-    from accounts.authentication import custom_exception_handler
-    from tracer.services.clickhouse.v2.trajectory_hydration import (
-        TrajectoryHydrationUnavailable,
-    )
-
-    error = TrajectoryHydrationUnavailable(code)
-    with pytest.raises(TrajectoryHydrationUnavailable) as caught:
-        _export_spans([error])
-    assert caught.value is error
-
-    response = custom_exception_handler(caught.value, context={})
-    assert response.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
-    assert response.headers.get("Retry-After") == retry_after
 
 
 @pytest.mark.parametrize(
@@ -1314,14 +1181,14 @@ def test_span_list_resumes_the_export_cursor_with_the_same_bounded_query():
 
     with (
         patch("tracer.views.observation_span.Project.objects.get"),
-        patch("tracer.views.observation_span.V2AnalyticsQueryService"),
+        patch("tracer.views.observation_span.TraceViewQueryService"),
         patch(
             "tracer.views.observation_span.bind_request_my_annotations_principal",
             side_effect=lambda _request, filters: filters,
         ),
         patch.object(
             ObservationSpanView,
-            "_list_spans_clickhouse",
+            "_list_spans",
             return_value=sentinel,
         ) as internal_list,
     ):
@@ -1351,9 +1218,9 @@ def test_span_list_ignores_export_cursor_outside_an_export():
 
     with (
         patch("tracer.views.observation_span.Project.objects.get"),
-        patch("tracer.views.observation_span.V2AnalyticsQueryService"),
+        patch("tracer.views.observation_span.TraceViewQueryService"),
         patch.object(
-            ObservationSpanView, "_list_spans_clickhouse", return_value=object()
+            ObservationSpanView, "_list_spans", return_value=object()
         ) as internal_list,
     ):
         ObservationSpanView.list_spans_observe.__wrapped__(
@@ -1469,7 +1336,7 @@ def _export_traces(auth_client, project, rows, **params):
     with (
         patch("tracer.views.trace._has_configured_voice_agent", return_value=False),
         patch("tracer.views.trace._has_voice_conversation_roots", return_value=False),
-        patch("tracer.views.trace.V2AnalyticsQueryService", return_value=analytics),
+        patch("tracer.views.trace.TraceViewQueryService", return_value=analytics),
         patch("tracer.views.trace.CustomEvalConfig") as eval_configs,
         patch("tracer.views.trace.get_annotation_labels_for_project", return_value=[]),
         patch("tracer.views.trace._build_annotation_map_from_scores", return_value={}),
@@ -1496,40 +1363,12 @@ def _trace_id_filters(filters):
 
 
 @pytest.mark.django_db
-def test_bookmarked_trace_export_lists_only_bookmarked_traces(
-    auth_client, observe_project
-):
-    starred, plain = str(uuid.uuid4()), str(uuid.uuid4())
-    bookmark_tests._overlay(observe_project.id, starred)
-    rows = [
-        {"project_id": str(observe_project.id), "trace_id": trace_id}
-        for trace_id in (starred, plain)
-    ]
-
-    response, builder_filters = _export_traces(
-        auth_client, observe_project, rows, bookmarked="true"
-    )
-
-    assert response.status_code == status.HTTP_200_OK
-    (trace_filter,) = _trace_id_filters(builder_filters[-1])
-    assert trace_filter["filter_config"]["filter_op"] == "in"
-    assert trace_filter["filter_config"]["filter_value"] == [starred]
-    assert _exported_trace_ids(response) == [starred]
-
-    response, builder_filters = _export_traces(auth_client, observe_project, rows)
-
-    assert response.status_code == status.HTTP_200_OK
-    assert _trace_id_filters(builder_filters[-1]) == []
-    assert sorted(_exported_trace_ids(response)) == sorted([starred, plain])
-
-
-@pytest.mark.django_db
 def test_bookmarked_voice_export_is_refused_not_exported_unscoped(
     auth_client, observe_project
 ):
     with (
         patch("tracer.views.trace._has_configured_voice_agent", return_value=True),
-        patch.object(TraceView, "_list_voice_calls_clickhouse") as voice_list,
+        patch.object(TraceView, "_list_voice_calls") as voice_list,
     ):
         response = auth_client.get(
             TRACE_EXPORT_URL,

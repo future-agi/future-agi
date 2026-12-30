@@ -1,0 +1,345 @@
+"""Legacy rows in the shape, and with the trust, of the TrajectDB tables.
+
+TrajectDB keeps a span's attributes, its resource attributes and its metadata
+in one map, and reads several columns from that map before the row's own field.
+The legacy store kept them apart. So an old attribute a sender named
+``project_id`` would move the span into another customer's project.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from collections.abc import Iterable, Iterator, Mapping
+from datetime import datetime, timedelta
+from typing import Any
+
+_EPOCH = datetime(1970, 1, 1)
+
+# The names no sender may fill. Must match reservedNames in
+# fi-collector/exporter/trajectdbexporter/reserved.go.
+RESERVED_SPAN_ATTRIBUTES = frozenset(
+    """
+    project_id tracer_project_id tenant_id org_id organization_id workspace_id
+    customer_id id _version _peerdb_version is_deleted _peerdb_is_deleted
+    ingested_at_ns trace_session_id end_user_id project_version_id
+    observation_type semconv_source input output attributes_extra resource_attrs
+    custom_eval_config_id eval_status cost_unknown input_length output_length
+    payload_encoding payload_envelope item_scope_id tool_def_hashes
+    input_item_hashes output_item_hashes
+    """.split()
+)
+RESERVED_PREFIX = "attr."
+_ATTRIBUTE_MAPS = ("attributes", "attrs_string", "attrs_number", "attrs_bool", "attributes_extra", "resource_attrs")
+# The metadata keeps its keys, since the application shows it. An attribute of
+# the same name wins over it, so the row's own values are written as attributes.
+_GUARDED = ("project_id", "workspace_id", "id", "trace_session_id", "end_user_id", "input", "output")
+_TRACE_TEXT = {
+    "project_version_id": "", "name": "", "external_id": "", "tags": "[]", "metadata": "{}",
+    "input": "", "output": "", "error": "", "error_analysis_status": "PENDING",
+}
+
+
+def _renamed(attributes: Mapping[str, Any]) -> dict[str, Any]:
+    kept = {k: v for k, v in attributes.items() if str(k).lower() not in RESERVED_SPAN_ATTRIBUTES}
+    for key, value in attributes.items():
+        if key not in kept:
+            kept.setdefault(RESERVED_PREFIX + str(key), value)
+    return kept
+
+
+def protect_span_row(row: Mapping[str, Any]) -> dict[str, Any]:
+    """The row with every reserved attribute name out of the way.
+
+    An attribute with such a name is kept as ``attr.<name>``. ``is_deleted``,
+    ``_version`` and ``ingested_at_ns`` are always the row's own, and always
+    there: one span without ``is_deleted`` takes every aggregate over the table
+    off the server's fast path. A row without a project is refused, because an
+    attribute could then name one.
+    """
+    row = dict(row)
+    if not str(row.get("project_id") or "").strip():
+        raise ValueError("a span row needs a project_id")
+    for column in _ATTRIBUTE_MAPS:
+        value = row.get(column)
+        if isinstance(value, Mapping):
+            row[column] = _renamed(value)
+        elif isinstance(value, str) and value.strip().startswith("{"):
+            try:
+                decoded = json.loads(value)
+            except ValueError as exc:
+                raise ValueError(f"{column} is not JSON") from exc
+            row[column] = json.dumps(_renamed(decoded), ensure_ascii=False)
+    row["is_deleted"] = int(bool(row.get("is_deleted")))
+    row["_version"] = int(row.get("_version") or 0)
+    row["ingested_at_ns"] = int(row.get("ingested_at_ns") or 0)
+    row.setdefault("id", row.get("span_id", ""))
+    guards = {name: "" if row.get(name) is None else str(row[name]) for name in _GUARDED}
+    row["attrs_string"] = {**(row.get("attrs_string") or {}), **guards}
+    if isinstance(row.get("attributes"), Mapping) and row["attributes"]:
+        # It is read before attrs_string, so the guards go there as well.
+        row["attributes"] = {**row["attributes"], **guards}
+    return row
+
+
+def curated_trace_row(row: Mapping[str, Any]) -> dict[str, Any]:
+    """The ``curated_traces`` row of a legacy ``traces`` row.
+
+    The built-in ``traces`` is a rollup of ``spans``: it takes no insert, and
+    has none of a trace's own fields."""
+    project, trace = (str(row.get(name) or "").strip() for name in ("project_id", "id"))
+    trace = trace or str(row.get("trace_id") or "").strip()
+    if not project or not trace:
+        raise ValueError("a trace row needs a project_id and an id")
+    out = {"project_id": project, "trace_id": trace}
+    for name, default in _TRACE_TEXT.items():
+        value = row.get(name)
+        out[name] = default if value is None or value == "" else value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
+    out["trace_session_id"] = str(row.get("trace_session_id") or row.get("session_id") or "")
+    for name in ("created_at", "updated_at"):
+        if row.get(name):
+            out[name] = str(row[name])
+    out["version"] = int(row.get("version") or row.get("_version") or 0)
+    out["is_deleted"] = int(bool(row.get("is_deleted")))
+    return out
+
+
+def epoch_ns(value: Any) -> int:
+    """Nanoseconds since 1970 of a ClickHouse UTC timestamp, 0 for none."""
+    if value in (None, ""):
+        return 0
+    if isinstance(value, (int, float)):
+        raise ValueError("a time was expected and a number was found")
+    text = str(value).replace("T", " ").removesuffix("Z").removesuffix("+00:00")
+    whole, _, fraction = text.partition(".")
+    if fraction and not fraction.isdigit():
+        raise ValueError(f"not a UTC time: {value!r}")
+    moment = datetime.strptime(whole if " " in whole else whole + " 00:00:00", "%Y-%m-%d %H:%M:%S")
+    return ((moment - _EPOCH) // timedelta(seconds=1)) * 10**9 + int((fraction + "0" * 9)[:9])
+
+
+def _decoded(value: Any, column: str) -> Any:
+    if not isinstance(value, str):
+        return value
+    if not value.strip():
+        return None
+    try:
+        return json.loads(value)
+    except ValueError as exc:
+        raise ValueError(f"{column} is not JSON") from exc
+
+
+def dotted(value: Any, prefix: str = "") -> dict[str, Any]:
+    """An object with the keys it was sent with: ClickHouse's JSON type gives a
+    key such as ``service.name`` back as nested objects."""
+    found: dict[str, Any] = {}
+    for key, item in (value or {}).items():
+        if isinstance(item, Mapping) and item:
+            found.update(dotted(item, f"{prefix}{key}."))
+        else:
+            found[prefix + str(key)] = item
+    return found
+
+
+def tag_list(value: Any) -> list[str]:
+    """TrajectDB takes tags as an array of names; text is stored as none."""
+    tags = _decoded(value, "tags")
+    if tags is None:
+        return []
+    if not isinstance(tags, list):
+        raise ValueError("tags is not a list")
+    names = [tag.get("name") if isinstance(tag, Mapping) and isinstance(tag.get("name"), str) else tag for tag in tags]
+    return [name if isinstance(name, str) else json.dumps(name, ensure_ascii=False) for name in names if name not in (None, "")]
+
+
+_EVENT_TIMES = ("timestamp_ns", "time_unix_nano", "timeUnixNano")
+
+
+def event_list(value: Any) -> list[dict[str, Any]]:
+    """Span events as ``events`` takes them: a name, a time and attributes.
+    Anything else an event has moves into its attributes, as TrajectDB would
+    drop it."""
+    events = _decoded(value, "span_events")
+    if events is None:
+        return []
+    if not isinstance(events, list) or not all(isinstance(event, Mapping) for event in events):
+        raise ValueError("span_events is not a list of objects")
+    rows = []
+    for event in events:
+        rest = dict(event)
+        name, attributes = rest.pop("name", ""), rest.pop("attributes", None)
+        rest.pop("dropped_attributes_count", None)
+        at = next((int(rest[key]) for key in _EVENT_TIMES if rest.get(key)), None)
+        if at is None:
+            at = epoch_ns(rest.get("timestamp") or rest.get("time"))
+        for key in (*_EVENT_TIMES, "timestamp", "time"):
+            rest.pop(key, None)
+        attributes = _decoded(attributes, "event attributes") or {}
+        if not isinstance(attributes, Mapping):
+            attributes = {"attributes": attributes}
+        rows.append({"name": str(name or ""), "timestamp_ns": at, "attributes": {**rest, **attributes}})
+    return rows
+
+
+def merged_metadata(column: Mapping[str, Any], attribute: Any) -> tuple[dict[str, Any], Any]:
+    """The metadata column joined with the sender's ``metadata`` attribute, and
+    what of the attribute that does not hold (``None`` for nothing).
+
+    TrajectDB puts a filled column in the attribute's place. Must agree with
+    ``merged_metadata`` in tracer/services/trajectdb/writers/adapter.py: the
+    column wins where both name a key, and the attribute is then kept whole.
+    """
+    sent = attribute
+    if isinstance(sent, str):
+        try:
+            sent = json.loads(sent)
+        except ValueError:
+            pass
+    if not isinstance(sent, Mapping):
+        return dict(column), attribute
+    lost = any(key in column and column[key] != value for key, value in sent.items())
+    return {**sent, **column}, attribute if lost else None
+
+
+# legacy column -> the column of TrajectDB's spans
+_SPAN_RENAMES = {"prompt_tokens": "input_tokens", "completion_tokens": "output_tokens", "cost": "cost_usd", "prompt_version_id": "prompt_version"}
+_SPAN_TEXT = (
+    "project_id", "trace_id", "parent_span_id", "name", "observation_type", "service_name", "status", "status_message",
+    "model", "provider", "operation_name", "org_id", "workspace_id", "project_version_id", "end_user_id", "trace_session_id",
+    "custom_eval_config_id", "environment", "release", "semconv_source", "eval_status", "input", "output",
+)
+# Read from ClickHouse and written in another form.
+_SPAN_CONVERTED = frozenset(
+    "id start_time end_time latency_ms total_tokens attrs_string attrs_number attrs_bool attributes_extra resource_attrs "
+    "metadata tags span_events created_at updated_at is_deleted _version "
+    "payload_encoding payload_envelope item_scope_id input_item_hashes output_item_hashes tool_def_hashes".split()
+)
+# Without a column in TrajectDB: kept under this one attribute when filled.
+LEGACY_ATTRIBUTE = "fi.legacy"
+# For a source without the two columns. Must match _ENVIRONMENT_KEYS and
+# _RELEASE_KEYS in tracer/services/trajectdb/writers/adapter.py.
+_ENVIRONMENT_KEYS = ("langfuse.environment", "deployment.environment.name", "deployment.environment", "environment")
+_RELEASE_KEYS = ("langfuse.release", "release", "service.version")
+
+
+def _first_named(sources: Iterable[Mapping[str, Any]], names: Iterable[str]) -> str:
+    return next((text for source in sources for name in names if (text := str(source.get(name) or "").strip())), "")
+
+
+_SPAN_KEPT = ("prompt_label_id", "gen_ai_system", "gen_ai_operation", "input_gcs_url", "output_gcs_url")
+SPAN_COLUMNS = frozenset(_SPAN_TEXT) | _SPAN_CONVERTED | frozenset(_SPAN_RENAMES) | frozenset(_SPAN_KEPT)
+_TOTAL_TOKENS = "gen_ai.usage.total_tokens"
+
+
+def legacy_span_row(row: Mapping[str, Any]) -> dict[str, Any]:
+    """The ``spans`` row of a legacy ClickHouse one, whose content is whole
+    (``content.with_full_content``).
+
+    TrajectDB answers OK and stores nothing for a column it does not know, so
+    every column must be one named above.
+    """
+    if unknown := set(row) - SPAN_COLUMNS:
+        raise ValueError(f"spans has columns this tool does not know: {sorted(unknown)}")
+    if not row.get("trace_id") or not row.get("id") or not row.get("start_time"):
+        raise ValueError("a span needs a trace_id, an id and a start_time")
+    if not str(row["id"]).strip("0"):
+        # OpenTelemetry's invalid id: TrajectDB would store the span under another.
+        raise ValueError(f"a span of trace {row['trace_id']} has the id {row['id']}, which TrajectDB replaces; delete it at the source")
+    out: dict[str, Any] = {name: str(row.get(name) or "") for name in _SPAN_TEXT}
+    prompt, completion, total = (max(int(row.get(name) or 0), 0) for name in ("prompt_tokens", "completion_tokens", "total_tokens"))
+    if not out["parent_span_id"].strip("0"):
+        out["parent_span_id"] = ""
+    strings = {str(k): v for k, v in (row.get("attrs_string") or {}).items()}
+    numbers = {str(k): v for k, v in (row.get("attrs_number") or {}).items() if v is not None}
+    booleans = {str(k): bool(v) for k, v in (row.get("attrs_bool") or {}).items()}
+    if total != prompt + completion and _TOTAL_TOKENS not in strings and _TOTAL_TOKENS not in booleans:
+        numbers.setdefault(_TOTAL_TOKENS, total)  # The server stores the sum of the two.
+    extra = dict(_decoded(row.get("attributes_extra"), "attributes_extra") or {})
+    metadata = _decoded(row.get("metadata"), "metadata")
+    if metadata:
+        for sent in (strings, numbers, booleans, extra):
+            if "metadata" in sent:
+                metadata, unmerged = merged_metadata(metadata, sent.pop("metadata"))
+                if unmerged is not None:
+                    extra["metadata"] = unmerged
+                break
+    if kept := {name: row[name] for name in _SPAN_KEPT if row.get(name)}:
+        extra[LEGACY_ATTRIBUTE] = kept
+    resource = dotted(_decoded(row.get("resource_attrs"), "resource_attrs"))
+    if "environment" not in row:
+        out["environment"] = _first_named((strings, resource), _ENVIRONMENT_KEYS) or "default"
+    if "release" not in row:
+        out["release"] = _first_named((strings, resource), _RELEASE_KEYS)
+    created, updated = epoch_ns(row.get("created_at")), epoch_ns(row.get("updated_at"))
+    out |= {
+        "status": out["status"] or "UNSET",
+        "observation_type": out["observation_type"] or "unknown",
+        "id": str(row["id"]),
+        "span_id": str(row["id"]),
+        "start_time": row["start_time"],
+        "end_time": row.get("end_time") or None,
+        "duration_ms": max(int(row.get("latency_ms") or 0), 0),
+        "input_tokens": prompt,
+        "output_tokens": completion,
+        "total_tokens": total,
+        "cost_usd": float(row.get("cost") or 0),
+        "cost_unknown": int(strings.get("fi.cost.kind") == "unknown"),
+        "prompt_version": str(row.get("prompt_version_id") or ""),
+        "tags": tag_list(row.get("tags")),
+        "events": event_list(row.get("span_events")),
+        "attributes": {},
+        "attrs_string": strings,
+        "attrs_number": numbers,
+        "attrs_bool": booleans,
+        "attributes_extra": json.dumps(extra, ensure_ascii=False),
+        "resource_attrs": json.dumps(resource, ensure_ascii=False),
+        "is_deleted": row.get("is_deleted") or 0,
+        "_version": int(row.get("_version") or 0) or updated or created,
+        # When it reached the store: a rollback's reverse delta selects on it.
+        "ingested_at_ns": created or updated,
+    }
+    if metadata:  # An empty one would replace the sender's metadata attribute.
+        out["metadata"] = json.dumps(metadata, ensure_ascii=False)
+    return protect_span_row(out)
+
+
+def coerced(value: Any, target_type: str, column: str = "") -> Any:
+    """``value`` as a column of ``target_type`` takes it.
+
+    TrajectDB stores text in a number column without an error, so a time that
+    becomes a ``UInt64`` version has to be a number before it is sent.
+    """
+    nullable = target_type.startswith("Nullable(")
+    kind = target_type.removeprefix("Nullable(").removesuffix(")") if nullable else target_type
+    if value is None:
+        if nullable:
+            return None
+        return [] if kind.startswith("Array") else "" if kind.startswith(("String", "LowCardinality")) else {} if kind.startswith("Map") else 0
+    if kind.startswith(("UInt", "Int")):
+        if isinstance(value, str) and re.match(r"\d{4}-\d\d-\d\d", value):
+            return epoch_ns(value)
+        return int(value)
+    if kind.startswith("Float"):
+        return float(value)
+    if kind.startswith(("Array", "Vector")):
+        found = _decoded(value, column) or []
+        if not isinstance(found, list):
+            raise ValueError(f"{column} is not a list")
+        return found
+    if kind.startswith("Map"):
+        return _decoded(value, column) or {}
+    if kind.startswith("DateTime"):
+        epoch_ns(value)
+        return value
+    if isinstance(value, (Mapping, list)):
+        return json.dumps(value, ensure_ascii=False)
+    return ("1" if value else "0") if isinstance(value, bool) else str(value)
+
+
+def prepare_rows(source: str, rows: Iterable[Mapping[str, Any]]) -> Iterator[dict[str, Any]]:
+    """The rows of a legacy table as its target table takes them."""
+    shape = {"spans": protect_span_row, "traces": curated_trace_row}.get(source, dict)
+    return (shape(row) for row in rows)
+
+
+__all__ = ["RESERVED_PREFIX", "RESERVED_SPAN_ATTRIBUTES", "coerced", "curated_trace_row", "epoch_ns", "event_list", "legacy_span_row", "prepare_rows", "protect_span_row", "tag_list"]

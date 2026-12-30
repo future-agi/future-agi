@@ -17,7 +17,7 @@ the latest span end among the user's spans that started in the window, so it
 may be slightly after ``to``.
 
 Every statement of one request runs under one wall, the interactive analytics
-wall the other public reads use: each asks ClickHouse to stop at what is left
+wall the other public reads use: each asks TrajectDB to stop at what is left
 of it, and none is sent once it is spent. A read that runs out answers 503;
 a page the manager cut short at its own page wall is returned as it stands
 with ``degraded`` set.
@@ -30,7 +30,7 @@ from datetime import datetime
 from decimal import Decimal
 from typing import Any
 
-from tracer.services.clickhouse.list_cursor import (
+from tracer.services.read_deadlines.list_cursor import (
     decode_list_cursor,
     encode_list_cursor,
 )
@@ -137,7 +137,7 @@ def list_users(
     limit: int = DEFAULT_USERS_LIMIT,
     cursor: str | None = None,
 ) -> PublicUserPage:
-    # Imported here: the ClickHouse readers are not needed to load the public
+    # Imported here: the TrajectDB readers are not needed to load the public
     # query serializers that read this module's limits.
     from tracer.services.users_list_manager import UsersListManager
 

@@ -5,14 +5,7 @@ from concurrent.futures import TimeoutError as FuturesTimeoutError
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass
 from functools import wraps
-from typing import Any, cast
-
-try:
-    import orjson
-
-    _json_loads = orjson.loads
-except ImportError:
-    _json_loads = json.loads
+from typing import Any
 
 import structlog
 from django.conf import settings
@@ -21,27 +14,9 @@ from django.db import (
     IntegrityError,
     OperationalError,
     connection,
-    models,
     transaction,
 )
-from django.db.models import (
-    Count,
-    DurationField,
-    Exists,
-    ExpressionWrapper,
-    F,
-    FloatField,
-    Max,
-    Min,
-    OuterRef,
-    Q,
-    Subquery,
-    Sum,
-)
-from django.db.models.functions import (
-    Coalesce,
-    Round,
-)
+from django.db.models import Exists, OuterRef, Q
 from django.http import Http404
 from django.utils import timezone
 from drf_yasg import openapi
@@ -80,11 +55,7 @@ from tracer.selectors.session_candidate_slice import read_candidate_slice_page
 from tracer.selectors.trace_filter_reads import (
     PAGE_DEPTH_EXCEEDED_CODE,
     PAGE_DEPTH_EXCEEDED_MESSAGE,
-    BoundedFilterPage,
-    bounded_filter_floor_order,
-    bounded_numbered_page_depth_exceeded,
     numbered_page_depth_exceeded,
-    read_bounded_filter_page,
 )
 from tracer.serializers.eval_task import PaginationQuerySerializer
 from tracer.serializers.filters import (
@@ -105,94 +76,83 @@ from tracer.serializers.trace_session import (
     TraceSessionRetrieveQuerySerializer,
     TraceSessionSerializer,
 )
-from tracer.services.clickhouse.bounded_graph_reads import BoundedGraphReadError
-from tracer.services.clickhouse.filter_value_reads import (
-    gate_end_user_filter_values,
-    gate_session_filter_options,
-    read_session_message_filter_values,
-)
-from tracer.services.clickhouse.graph_action_deadline import (
+from tracer.services.read_deadlines import ReadDeadline, ReadDeadlineExceeded
+from tracer.services.read_deadlines.graph_action_deadline import (
     GraphActionUnavailable,
     finish_graph_action_response,
     graph_action_postgres_budget,
     graph_action_remaining_ms,
     start_graph_action_deadline,
 )
-from tracer.services.clickhouse.graph_dispatch import (
-    AnnotationLabelNotAvailableError,
-    degraded_graph_response,
-    enforce_exact_graph_data_contract,
-    graph_payload_is_publishable,
-)
-from tracer.services.clickhouse.graph_metric_statistic import (
-    with_metric_statistic,
-)
-from tracer.services.clickhouse.list_cursor import (
+from tracer.services.read_deadlines.graph_metric_statistic import with_metric_statistic
+from tracer.services.read_deadlines.list_cursor import (
     ListCursor,
     ListCursorError,
-    cursor_page_metadata,
     cursor_scope_for_request,
     decode_list_cursor,
     encode_list_cursor,
     exact_total_explicitly_required,
     frozen_window_filter,
     list_cursor_boundary_fingerprint,
-    pin_filter_seed_witness_slack,
-    read_filter_seed_witness_slack,
 )
-from tracer.services.clickhouse.list_page_contract import list_page_exactness
-from tracer.services.clickhouse.query_builders.base import NIL_UUID, BaseQueryBuilder
-from tracer.services.clickhouse.query_builders.eval_status import (
-    non_terminal_eval_marker,
-)
-from tracer.services.clickhouse.query_builders.latest_filter_predicates import (
-    UnsupportedFilterShapeError,
-)
-from tracer.services.clickhouse.query_builders.trace_list import (
-    choice_labels,
-    per_choice_from_str_lists,
-)
-from tracer.services.clickhouse.query_builders.trace_usage import (
-    capture_coverage_from_counts,
-)
-from tracer.services.clickhouse.query_service import QueryResult
-from tracer.services.clickhouse.read_budget import (
-    ReadDeadline,
-    ReadDeadlineExceeded,
-    is_clickhouse_api_read_unavailable_error,
-    is_clickhouse_query_error,
+from tracer.services.read_deadlines.list_page_contract import list_page_exactness
+from tracer.services.trajectdb.errors import (
     is_read_budget_error,
+    is_read_unavailable_error,
 )
-from tracer.services.clickhouse.session_graph import (
-    SESSION_SYSTEM_METRICS,
-    fetch_session_graph_ch,
-    session_graph_metric_id,
+from tracer.services.trajectdb.exact_graph_reads import (
+    AnnotationLabelNotAvailableError,
 )
-from tracer.services.clickhouse.skill_replay_errors import (
-    SKILL_LIST_TOO_LARGE_MESSAGE,
-    is_skill_replay_overflow,
+from tracer.services.trajectdb.graph_dispatch import (
+    degraded_graph_response,
+    enforce_exact_graph_data_contract,
+    fetch_annotation_graph_ch,
+    fetch_eval_graph_ch,
+    graph_payload_is_publishable,
 )
-from tracer.services.clickhouse.v2.query_builders.session_detail import (
-    build_session_detail_aggregate_query,
-    build_session_detail_traces_query,
-    hydrate_session_detail_rows,
-)
-from tracer.services.clickhouse.v2.query_builders.session_list import (
-    SESSION_ATTRIBUTE_PAGE_LIMIT,
-    SessionListQueryBuilderV2,
-)
-from tracer.services.clickhouse.v2.query_builders.session_trace_evidence import (
+from tracer.services.trajectdb.query_builders.session_trace_evidence import (
     MAX_PAGE_SESSIONS,
-    hydration_window,
     session_evidence_key,
     session_trace_evidence_query,
 )
-from tracer.services.clickhouse.v2.query_service import V2AnalyticsQueryService
-from tracer.services.clickhouse.v2.span_selectors import bound_observe_list_value
-from tracer.services.clickhouse.v2.trajectory_hydration import (
-    TrajectoryContentUnavailable,
-    TrajectoryHydrationUnavailable,
+from tracer.services.trajectdb.query_builders.session_user_view_helpers import (
+    SESSION_SYSTEM_METRICS,
+    RequestWindow,
+    SessionPage,
+    UnsupportedFilterShapeError,
+    eval_config_lookup,
+    read_rows,
+    root_attribute_rows,
+    session_eval_count,
+    session_eval_rows,
+    session_name_values,
+    session_newest_user,
+    session_series_points,
+    session_totals,
+    session_trace_words,
+    session_traces,
+    skill_trace_lookup,
+    trace_eval_scores,
+    traces_of_sessions,
+    traces_of_user_names,
+    user_name_values,
 )
+from tracer.services.trajectdb.query_service import TrajectDbQueryService
+from tracer.services.trajectdb.skill_replay_errors import (
+    SKILL_LIST_TOO_LARGE_MESSAGE,
+    is_skill_replay_overflow,
+)
+from tracer.services.trajectdb.span_reader import (
+    NIL_UUID,
+    SESSION_REMAP,
+    TrajectDbSpanReader,
+)
+from tracer.services.trajectdb.span_selectors import bound_observe_list_value
+from tracer.services.trajectdb.value_recording_gate import (
+    value_holds_a_url,
+    withheld_traces,
+)
+from tracer.services.trajectdb.writers import deletes as trajectdb_deletes
 from tracer.services.derived_metrics.pg_response_hooks import (
     cooperative_pg_response_writer,
 )
@@ -220,6 +180,7 @@ from tracer.services.simulation_recordings import (
     request_recording_memo,
     spans_may_link_a_call,
     strict_mode_payload,
+    trace_evidence_key,
 )
 from tracer.services.topics.observe_filter import (
     TOPIC_NOT_APPLIED_MESSAGE,
@@ -236,11 +197,10 @@ from tracer.utils.bounded_csv import (
     BOUNDED_SESSION_EXPORT_PAGE_SIZE,
     bounded_page_csv_response,
 )
-from tracer.utils.filters import FilterEngine, apply_created_at_filters
+from tracer.utils.filters import FilterEngine
 from tracer.utils.helper import (
     FieldConfig,
     ensure_project_session_property_identities,
-    format_datetime_fields_to_iso,
     format_datetime_to_iso,
     get_annotation_labels_by_project,
     get_annotation_labels_for_project,
@@ -264,146 +224,65 @@ SESSION_LIST_WALL_DEADLINE_MS = settings.INTERACTIVE_ANALYTICS_DEFAULT_WALL_MS
 SESSION_LIST_QUERY_TIMEOUT_MS = settings.INTERACTIVE_ANALYTICS_DEFAULT_WALL_MS
 SESSION_LIST_ENRICHMENT_TIMEOUT_MS = settings.INTERACTIVE_ANALYTICS_DEFAULT_WALL_MS
 SESSION_FILTER_VALUE_WALL_DEADLINE_MS = settings.INTERACTIVE_ANALYTICS_DEFAULT_WALL_MS
-# A cursor page stops acquiring rows here and publishes the rows found so far
-# plus a resumable checkpoint. Numbered pages cannot resume, so they keep the
-# query timeout above; hydration and the value picker stay under the request wall.
-SESSION_LIST_PAGE_WALL_MS = settings.SESSION_LIST_PAGE_WALL_MS
-SESSION_LIST_FILTER_MAX_CANDIDATES = settings.SESSION_LIST_FILTER_MAX_CANDIDATES
-SESSION_LIST_FILTER_MAX_SEED_ATTEMPTS = settings.SESSION_LIST_FILTER_MAX_SEED_ATTEMPTS
-SESSION_LIST_FILTER_MAX_QUERIES = settings.SESSION_LIST_FILTER_MAX_QUERIES
-SESSION_LIST_READ_SETTINGS = {
-    "max_threads": settings.SESSION_LIST_READ_MAX_THREADS,
-    "max_block_size": settings.OBSERVABILITY_LIST_MAX_BLOCK_SIZE,
-    "read_overflow_mode": "throw",
-    "max_bytes_to_read": settings.OBSERVABILITY_LIST_MAX_BYTES,
-    "max_memory_usage": settings.OBSERVABILITY_LIST_MAX_MEMORY_BYTES,
-    "timeout_overflow_mode": "throw",
-}
-SESSION_LIST_RESULT_BYTES = settings.SESSION_LIST_MAX_RESULT_BYTES
-SESSION_GRAPH_RETRYABLE_ERROR_CODES = {
-    "deadline_exceeded",
-    "read_budget_exceeded",
-    "sample_limit",
-}
-
-
-def _session_read_settings(*, max_result_rows: int) -> dict[str, int | str]:
-    """Return hard server-side bounds for one session-list CH read."""
-
-    if max_result_rows <= 0:
-        raise ValueError("max_result_rows must be positive")
-    return {
-        **SESSION_LIST_READ_SETTINGS,
-        "max_result_rows": int(max_result_rows),
-        "max_result_bytes": SESSION_LIST_RESULT_BYTES,
-        "result_overflow_mode": "throw",
-    }
 
 
 def _session_page_depth_exceeded(validated_data):
-    """The existing public-list admission contract, shared without new limits."""
-    filters = list(validated_data.get("filters", []) or [])
-    page_number = validated_data.get("page_number", 0)
-    page_size = validated_data.get("page_size", 30)
-    filtered = (
-        any(
-            isinstance(item, dict)
-            and (item.get("column_id") or item.get("columnId"))
-            not in {"created_at", "start_time"}
-            for item in filters
-        )
-        or bool(validated_data.get("user_id"))
-        or validated_data.get("bookmarked") is not None
-    )
+    """Whether a numbered page lies past what a list reads."""
     return numbered_page_depth_exceeded(
-        page_number=page_number, page_size=page_size
-    ) or (
-        filtered
-        and bounded_numbered_page_depth_exceeded(
-            page_number=page_number,
-            page_size=page_size,
-            max_candidates=SESSION_LIST_FILTER_MAX_CANDIDATES,
-            classify_batch_size=SessionListQueryBuilderV2.recommended_filter_classify_batch_size(),
-            seed_batch_size=SessionListQueryBuilderV2.recommended_filter_seed_batch_size(),
-            max_seed_attempts=SESSION_LIST_FILTER_MAX_SEED_ATTEMPTS,
-            max_query_count=SESSION_LIST_FILTER_MAX_QUERIES,
-        )
+        page_number=validated_data.get("page_number", 0),
+        page_size=validated_data.get("page_size", 30),
     )
 
 
-def _read_session_filter_page(
-    builder: SessionListQueryBuilderV2,
-    analytics: V2AnalyticsQueryService,
-    deadline: ReadDeadline,
-    *,
-    cursor_state: ListCursor | None = None,
-    cursor_enabled: bool = False,
-    page_wall: bool = True,
-) -> BoundedFilterPage:
-    return read_bounded_filter_page(
-        builder=builder,
-        analytics=analytics,
-        filters=builder.filters,
-        key_field="session_id",
-        page_number=builder.page_number,
-        page_size=builder.page_size,
-        # Only a cursor page can stop early and still resume exactly, so only
-        # a cursor page runs its acquisition at the page wall. An export is
-        # cursor-capable but it is not a page: it keeps filling its bounded
-        # page under the request budget rather than stopping at the wall a
-        # reader would resume from.
-        deadline_ms=deadline.remaining_ms(
-            SESSION_LIST_PAGE_WALL_MS
-            if (cursor_enabled and page_wall)
-            else SESSION_LIST_QUERY_TIMEOUT_MS
+def _skill_identities(project_ids):
+    """``(skill, version, digest)`` of every skill version the workspaces of
+    these projects may see: a recorded load counts when it names one."""
+    from model_hub.selectors.skills_hub_v12 import cohort_skill_versions
+
+    owners: dict[Any, list[Any]] = defaultdict(list)
+    for organization_id, workspace_id in (
+        Project.no_workspace_objects.filter(id__in=project_ids)
+        .values_list("organization_id", "workspace_id")
+        .distinct()
+    ):
+        if workspace_id is not None:
+            owners[organization_id].append(workspace_id)
+    return [
+        (str(skill), str(version), digest)
+        for organization_id, workspace_ids in owners.items()
+        for skill, version, digest in cohort_skill_versions(
+            organization_id=organization_id, workspace_ids=workspace_ids
+        ).values_list("skill_id", "id", "digest")
+    ]
+
+
+def _session_page(project_ids, filters, *, annotation_labels=None, **options):
+    """The session list of these projects with these filters."""
+    window = RequestWindow.of(filters)
+    return SessionPage(
+        project_ids=project_ids,
+        filters=filters,
+        window=window,
+        eval_configs=eval_config_lookup(project_ids),
+        annotation_labels=annotation_labels,
+        skill_traces=skill_trace_lookup(
+            project_ids, window, filters, lambda: _skill_identities(project_ids)
         ),
-        max_candidates=SESSION_LIST_FILTER_MAX_CANDIDATES,
-        max_seed_attempts=SESSION_LIST_FILTER_MAX_SEED_ATTEMPTS,
-        max_query_count=SESSION_LIST_FILTER_MAX_QUERIES,
-        classify_batch_size=builder.recommended_filter_classify_batch_size(),
-        read_settings=_session_read_settings(
-            max_result_rows=SESSION_LIST_FILTER_MAX_CANDIDATES
-        ),
-        cursor_start_time=cursor_state.order[0] if cursor_state is not None else None,
-        cursor_order_token=cursor_state.order[1] if cursor_state is not None else None,
-        include_incomplete_rows=cursor_enabled,
-        continuation_slice_start=cursor_state.scan_slice_start
-        if cursor_state is not None
-        else None,
-        continuation_slice_end=cursor_state.scan_slice_end
-        if cursor_state is not None
-        else None,
-        continuation_before_start_time=cursor_state.scan_before_start_time
-        if cursor_state is not None
-        else None,
-        continuation_before_id=cursor_state.scan_before_id
-        if cursor_state is not None
-        else None,
-        bounded_continuation=cursor_enabled,
-        # A resumed cursor otherwise restarts the widening schedule at the
-        # shared five-minute default and re-climbs it on every request, which
-        # is what makes the depth of a filtered walk move between runs.
-        carry_continuation_slice_width=cursor_enabled,
-        retry_wide_read_budget=builder.should_retry_filter_wide_read_budget(),
+        **options,
     )
 
 
 @dataclass(frozen=True)
 class SessionPageSelection:
-    """One existing list acquisition; hydration remains in its public caller."""
+    """One page of sessions in order, and where a cursor goes on from it."""
 
-    builder: SessionListQueryBuilderV2
+    page: SessionPage
     filters: list[dict]
     attested_filters: list[dict]
     page_candidates: list[dict]
-    candidate_total_count: int | None
-    bounded_page: BoundedFilterPage | None
-    candidate_cursor: bool
-    candidate_cursor_has_more: bool
-    # A candidate page read from a narrowed scan cannot see sessions whose
-    # every root lies below its floor, so its count is a proven prefix - the
-    # same contract the bounded filter route publishes - not a window total.
-    candidate_total_is_lower_bound: bool
+    # Every session that matches, on this page or not.
+    candidate_total_count: int
+    has_more: bool
     cursor_enabled: bool
     cursor_state: ListCursor | None
     cursor_scope: dict
@@ -414,56 +293,19 @@ class SessionPageSelection:
         seen = (self.cursor_state.seen_rows if self.cursor_state else 0) + len(
             self.page_candidates
         )
-        if self.candidate_cursor and self.candidate_cursor_has_more:
-            last = self.page_candidates[-1]
-            boundary = {
-                "order": (last["session_start"], str(last["session_id"])),
-                "total_rows": total_count,
-            }
-        elif (
-            self.cursor_enabled
-            and self.bounded_page is not None
-            and (
-                self.bounded_page.has_more
-                or (
-                    not self.bounded_page.complete
-                    and self.bounded_page.continuation_slice_end is not None
-                )
-            )
-        ):
-            page = self.bounded_page
-            boundary = {
-                "order": _session_list_cursor_order_for_partial_page(
-                    rows=self.page_candidates,
-                    bounded_page=page,
-                    cursor_state=self.cursor_state,
-                ),
-                "scan_slice_start": page.continuation_slice_start
-                if not page.has_more
-                else None,
-                "scan_slice_end": page.continuation_slice_end
-                if not page.has_more
-                else None,
-                "scan_before_start_time": page.continuation_before_start_time
-                if not page.has_more
-                else None,
-                "scan_before_id": page.continuation_before_id
-                if not page.has_more
-                else None,
-            }
-        else:
+        if not self.cursor_enabled or not self.has_more:
             return seen, None, False
-        start, end = self.builder.parse_time_range(self.filters)
+        last = self.page_candidates[-1]
         token = encode_list_cursor(
             resource="observe_sessions",
             scope=self.cursor_scope,
             query=self.cursor_query,
-            page_size=self.builder.page_size,
-            window_start=start,
-            window_end=end,
+            page_size=self.page.page_size,
+            window_start=self.page.window.start,
+            window_end=self.page.window.end,
             seen_rows=seen,
-            witness_slack_hours=read_filter_seed_witness_slack(self.builder),
-            **boundary,
+            order=(last["session_start"], str(last["session_id"])),
+            total_rows=total_count,
         )
         return seen, token, True
 
@@ -505,7 +347,7 @@ def _serve_session_rows_without_attachments(response) -> None:
 
 
 def _bounded_session_list_request(view_method):
-    """Own one wall across session scope, overlay, ClickHouse, and formatting."""
+    """Own one wall across session scope, overlay, page reads, and formatting."""
 
     @wraps(view_method)
     def wrapped(view, request, *args, **kwargs):
@@ -575,110 +417,47 @@ def _bounded_session_graph_request(view_method):
     return wrapped
 
 
-def _refuse_inexact_session_message_filter(*, project_id, filters):
-    """Refuse a first/last-message text filter the session graph cannot
-    answer exactly, before any chart is read or scheduled.
-
-    The exact session statement refuses the same filter when it is built
-    (``exact_graph_reads._session_having_clause``, with the same two checks
-    as here): the first and last messages are aggregated from each root's
-    stored input, which holds only a preview on a compacted side. System
-    charts are computed by a background worker, which cannot pass that
-    refusal back to this request. Checking here gives every chart type the
-    same typed refusal, which the global handler answers with a 503 and no
-    Retry-After (under the kill switch, the retryable kill-switch refusal),
-    instead of a chart that waits on a refresh that cannot succeed.
-    """
-    from tracer.services.clickhouse.exact_graph_reads import (
-        _session_message_content_filtered,
+def _session_system_graph(
+    service: TrajectDbQueryService,
+    project_id: str,
+    filters: list[dict],
+    *,
+    interval: str,
+    metric_id: str,
+    timeout_ms: int,
+) -> dict[str, Any]:
+    """One session metric over time, of the sessions the list shows with these
+    filters, each in the bucket it started in."""
+    labels = None
+    if any((item.get("column_id") or item.get("columnId")) == "has_annotation" for item in filters):
+        labels = [str(label.id) for label in get_annotation_labels_for_project(project_id)]
+    page = _session_page([project_id], filters, annotation_labels=labels)
+    rows = (
+        []
+        if page.window.empty
+        else read_rows(service, page.series(metric_id, interval), cap_ms=timeout_ms)
     )
-
-    if not _session_message_content_filtered(filters):
-        return
-    from tracer.services.clickhouse.v2 import trajectory_sql
-
-    if trajectory_sql.require_logical_reads_for(project_id):
-        raise TrajectoryHydrationUnavailable("logical_session_message_unsupported")
-
-
-def _session_list_cursor_order_for_partial_page(*, rows, bounded_page, cursor_state):
-    """Return a stable public order tuple, including checkpoint-only pages.
-
-    The next hop reads this tuple as an exclusive upper bound: everything at or
-    above it is already published. A page that FILLED its prefix and left
-    matches over says so with its last row and drops its scan checkpoint, so
-    the walk re-descends from that rank. A page that stopped at its wall says
-    so with the floor the selector proves - not with its last row, whose rank
-    can sit far below the scan position on a route that ranks a session by its
-    oldest root, and not with the scan checkpoint, which is in seed order.
-    """
-
-    # Guarded for a missing page as the other two are, though this route's only
-    # call site passes one: the trap is the order of the tests, not the caller.
-    if bounded_page is not None and bounded_page.has_more and rows:
-        last = rows[-1]
-        return (
-            last.get("start_time"),
-            str(last.get("session_id") or ""),
-        )
-    floor = (
-        bounded_page.continuation_published_order_floor
-        if bounded_page is not None
-        else None
-    )
-    if floor is not None:
-        return bounded_filter_floor_order(floor, lowest_components=1)
-    if rows:
-        last = rows[-1]
-        return (
-            last.get("start_time"),
-            str(last.get("session_id") or ""),
-        )
-    if cursor_state is not None:
-        return tuple(cursor_state.order)
-    if bounded_page is None:
-        raise RuntimeError("session continuation has no stable order boundary")
-    # A checkpoint the reader could not name in result order, on a first page:
-    # fall back to the scan position, which is what this route published before
-    # the floor existed. It is in seed order, so it is an approximation, and it
-    # is reached only when a page has no rows, no incoming cursor and a keyset
-    # whose token is not the one the list publishes.
-    if bounded_page.continuation_before_start_time is not None:
-        return (
-            bounded_page.continuation_before_start_time,
-            str(bounded_page.continuation_before_id or ""),
-        )
-    if bounded_page.continuation_slice_end is not None:
-        return bounded_page.continuation_slice_end, "\U0010ffff" * 8
-    raise RuntimeError("session continuation has no stable order boundary")
+    graph = {
+        "metric_name": metric_id,
+        "data": session_series_points(rows, metric_id, interval, page.window),
+        "query_complete": True,
+        "query_status": "complete",
+        "query_exact": True,
+        "query_sampled": False,
+        "query_provenance": "exact_snapshot",
+    }
+    return with_metric_statistic(graph, "session", metric_id)
 
 
 def _merge_session_attribute_sources(attr_row: dict) -> dict:
-    """Union direct-write typed Maps with structured overflow attributes.
+    """The attributes of one root (``root_attribute_rows``) as they are served.
 
-    Scalar attributes are written to the three typed Maps while JSON objects
-    and arrays remain in ``attributes_extra``.  Every physical source can be
-    populated on the same span, so merge them unconditionally.  Structured
-    JSON wins on duplicate keys, matching the other direct-write read paths.
-    Skill file-read evidence is taken out of the merged attributes, as every
-    other attribute reader takes it out.
+    Skill file-read evidence is taken out, as every other attribute reader
+    takes it out.
     """
 
-    raw = attr_row.get("span_attributes_raw", "{}")
-    try:
-        attrs = _json_loads(raw) if isinstance(raw, str) and raw else (raw or {})
-    except (json.JSONDecodeError, ValueError, TypeError):
-        attrs = {}
-    if not isinstance(attrs, dict):
-        attrs = {}
-    for map_name in ("attrs_string", "attrs_number", "attrs_bool"):
-        typed_map = attr_row.get(map_name) or {}
-        if not isinstance(typed_map, dict):
-            continue
-        for key, value in typed_map.items():
-            if map_name == "attrs_bool":
-                value = bool(value)
-            attrs.setdefault(key, value)
+    raw = attr_row.get("span_attributes_raw")
+    attrs = dict(raw) if isinstance(raw, dict) else {}
     merged: dict = stored_file_attributes(attrs, ch_numbers=True)
     return merged
 
@@ -712,10 +491,8 @@ def _session_evidence_execute(
 ) -> list[dict[str, Any]]:
     """Run one statement of a session page's evidence read.
 
-    As ``evidence_execute`` runs it: its own settings are sent as given,
-    merged with none of the list's read settings, and the server stops it at
-    ``timeout_ms`` (what is left of the list's wall), never later than one
-    enrichment read of the page.
+    As ``evidence_execute`` runs it, stopped at ``timeout_ms`` (what is left of
+    the list's wall), never later than one enrichment read of the page.
     """
     # Looked up when the statement runs, so a stand-in for it is seen here.
     from tracer.services import simulation_recordings
@@ -728,50 +505,98 @@ def _session_evidence_execute(
     )
 
 
-# What the words of a session give the count of its evals: ClickHouse stops it there.
+# What the words of a session give the count of its evals: it is stopped there.
 _EVAL_COUNT_CAP_MS = 1_000
 
 
+def _project_eval_config_ids(project_id: Any) -> list[str]:
+    """The configs a session of this project can have results of. The eval
+    table knows no project, so every read of it names them."""
+    return eval_config_lookup([str(project_id)])("")[0]
+
+
 def _count_session_evals(
-    analytics: Any,
-    session_id: str,
+    service: TrajectDbQueryService,
+    session_ids: list[str],
+    config_ids: list[str],
     timeout_ms: int,
-    **limits: int,
 ) -> int:
     """How many eval results of the whole session its Evals tab lists. One
-    ClickHouse statement and no Postgres read: it may run in a worker."""
-    from tracer.services.clickhouse.eval_logger_table import (
-        eval_logger_live_state_columns,
-        eval_logger_source,
-        eval_logger_version_column,
+    statement and no Postgres read: it may run in a worker."""
+    if not config_ids:
+        return 0
+    rows = read_rows(
+        service, session_eval_count(session_ids, config_ids), cap_ms=timeout_ms
     )
+    return int(rows[0]["cnt"]) if rows else 0
 
-    table, live = eval_logger_source("latest_eval", include_cdc_tombstone_guard=True)
-    live_projection = ", ".join(
-        f"eval_scan.{column}" for column in eval_logger_live_state_columns(table)
-    )
-    query = f"""
-        SELECT count() AS cnt
-        FROM (
-            SELECT
-                eval_scan.id,
-                {live_projection}
-            FROM {table} AS eval_scan
-            WHERE eval_scan.trace_session_id = %(sid)s
-              AND eval_scan.target_type = 'session'
-            ORDER BY eval_scan.{eval_logger_version_column(table)} DESC
-            LIMIT 1 BY eval_scan.id
-        ) AS latest_eval
-        WHERE {live}
-    """
-    rows = analytics.execute_ch_query(
-        query,
-        {"sid": session_id},
-        timeout_ms=timeout_ms,
-        settings=_session_read_settings(max_result_rows=1),
-        **limits,
-    ).data
-    return rows[0]["cnt"] if rows else 0
+
+def _capture_coverage(row: dict[str, Any]) -> dict[str, Any]:
+    """``capture_coverage`` of a session whose source says it summed usage we
+    did not see span by span; nothing for any other."""
+    if not row.get("source_summary_present"):
+        return {}
+    return {
+        "capture_coverage": {
+            "scope": "observed_requests",
+            "source_summary_present": True,
+            "request_count": int(row.get("observed_request_count") or 0),
+            "coverage_unknown": True,
+        }
+    }
+
+
+def _session_entry(row: dict[str, Any], words: dict[str, Any]) -> dict[str, Any]:
+    """A session of the page as the list shows it."""
+    cost = row["total_cost"]
+    return {
+        "session_id": str(row["session_id"]),
+        "session_name": None,
+        "start_time": row["session_start"].isoformat(),
+        "end_time": row["session_end"].isoformat(),
+        "duration": float(row["duration"] or 0),
+        # None: a price is not known, which is not a zero.
+        "total_cost": float(cost) if cost is not None else None,
+        "total_tokens": int(row["total_tokens"] or 0),
+        "total_traces_count": int(row["traces_count"] or 0),
+        "first_message": words["first_message"] or "",
+        "last_message": words["last_message"] or "",
+        **_capture_coverage(row),
+    }
+
+
+def _output_labels(raw: Any) -> list[str]:
+    """The labels of one stored ``output_str_list``: JSON text or a list."""
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw)
+        except ValueError:
+            return []
+    if not isinstance(raw, (list, tuple)):
+        return []
+    return [str(label) for label in raw if label not in (None, "")]
+
+
+def _chosen_labels(str_lists: list[Any], output_type: str | None) -> list[str]:
+    """What a choice eval chose over a trace, the most frequent first. Other
+    evaluators also write lists, which are no choices."""
+    kind = (output_type or "").replace("/", "_").replace(" ", "_").upper()
+    if kind not in {"", "CHOICE", "CHOICES", "DETERMINISTIC"}:
+        return []
+    counts = Counter(label for raw in str_lists for label in set(_output_labels(raw)))
+    return sorted(counts, key=lambda label: (-counts[label], label))
+
+
+def _unfinished_eval_marker(row: dict[str, Any]) -> dict[str, Any] | None:
+    """The state of an eval without a result: skipped, else running, else
+    pending. None when it never ran."""
+    for status in ("skipped", "running", "pending"):
+        if row.get(f"{status}_count"):
+            marker: dict[str, Any] = {"status": status}
+            if status == "skipped" and row.get("skipped_reason"):
+                marker["skipped_reason"] = row["skipped_reason"]
+            return marker
+    return None
 
 
 _MAX_EVIDENCE_PAGE_SESSIONS = 500
@@ -942,83 +767,96 @@ def _withheld_page_sessions(
     return withheld
 
 
+def _span_reader(
+    service: TrajectDbQueryService,
+    deadline: ReadDeadline | None,
+    cap_ms: int | None = None,
+) -> TrajectDbSpanReader:
+    return TrajectDbSpanReader(service.client, deadline=deadline, timeout_ms=cap_ms)
+
+
 def _resolve_session_ids_to_canonical(
-    analytics,
+    service,
     session_ids,
     *,
     deadline: ReadDeadline | None = None,
-    settings: dict | None = None,
 ):
     """Map ``{input trace_session_id -> survivor (canonical old) id}``.
 
-    Resolve each caller id to its consolidation group's survivor via the SAME
-    survivor map the span side uses (``survivor_map_subquery``), so the input side
-    can't disagree: a new id, a non-survivor old, and the survivor all map to the
-    survivor; an unmapped id (1:1 / net-new) maps to itself. Pre-flip a no-op
-    (gate B). See id_remap_sql.
+    A new id, an old one that was merged into another and the survivor itself
+    all map to the survivor; an id that was never merged maps to itself.
     """
-    from tracer.services.clickhouse.v2.id_remap_sql import (
-        bounded_survivor_map_subquery,
-    )
-
     ids = {str(s) for s in (session_ids or []) if s}
     if not ids:
         return {}
-    # The caller always owns a finite page/detail id set. Do not materialize the
-    # global window-function survivor map and filter it afterward: on large
-    # production remap tables that intermediate alone can exceed the 256 MiB
-    # read ceiling. Discover and expand only groups touched by these ids.
-    bounded_map = bounded_survivor_map_subquery(
-        "trace_session_id_remap", candidate_param="ids"
-    )
-    q = (
-        "SELECT toString(any_id) AS any_id, toString(survivor_id) AS survivor_id "
-        f"FROM ({bounded_map}) "
-        "WHERE any_id IN %(ids)s"
-    )
-    timeout_ms = (
-        deadline.remaining_ms(SESSION_LIST_ENRICHMENT_TIMEOUT_MS)
-        if deadline is not None
-        else 5000
-    )
-    res = analytics.execute_ch_query(
-        q,
-        {"ids": tuple(ids)},
-        timeout_ms=timeout_ms,
-        **({"settings": settings} if settings is not None else {}),
-    )
-    id_to_survivor = {}
-    for row in res.data or []:
-        if isinstance(row, dict):
-            id_to_survivor[str(row.get("any_id"))] = str(row.get("survivor_id"))
-        else:
-            id_to_survivor[str(row[0])] = str(row[1])
-    return {i: id_to_survivor.get(i, i) for i in ids}
+    reader = _span_reader(service, deadline, SESSION_LIST_ENRICHMENT_TIMEOUT_MS)
+    return reader.resolve_session_ids_to_canonical(ids)
 
 
 def _expand_session_group(
-    analytics,
+    service,
     requested_session_id: str,
     *,
     deadline: ReadDeadline | None = None,
 ) -> tuple[str, ...]:
     """Expand either an old or a new ID to its group; an unmapped ID stands alone."""
-    from tracer.services.clickhouse.v2.id_remap_sql import (
-        bounded_survivor_map_subquery,
+    _, aliases = _span_reader(service, deadline, 3_000).resolve_ids(
+        SESSION_REMAP, [requested_session_id]
     )
+    return tuple(sorted(aliases)) or (requested_session_id,)
 
-    group = bounded_survivor_map_subquery(
-        "trace_session_id_remap", candidate_param="ids"
+
+# How many of its newest traces decide whether a value with a URL is served.
+_URL_SOURCE_TRACES = 8
+
+
+def _with_a_served_trace(sources, organization, deadline) -> set[str]:
+    """The keys of ``sources`` with a trace that is served with its recordings.
+    A key without a trace is not among them: nothing says its URL may be shown."""
+    refused = withheld_traces(
+        sources,
+        attribute_key=None,
+        organization=organization,
+        execute=_session_evidence_execute,
+        deadline=deadline,
+        memo={},
     )
-    res = analytics.execute_ch_query(
-        f"SELECT toString(any_id) AS id FROM ({group})",
-        {"ids": (requested_session_id,)},
-        timeout_ms=(deadline.remaining_ms(3_000) if deadline else 3_000),
-    )
-    rows = res.data or []
-    ids = {str(row["id"] if isinstance(row, dict) else row[0]) for row in rows}
-    ids.discard(NIL_UUID)
-    return tuple(ids) or (requested_session_id,)
+    return {
+        name for name, keys in sources.items() if any(key not in refused for key in keys)
+    }
+
+
+def _sessions_with_a_served_trace(
+    service, project_id, session_ids, organization, deadline
+) -> set[str]:
+    if not session_ids:
+        return set()
+    _, aliases = _span_reader(service, deadline).resolve_ids(SESSION_REMAP, session_ids)
+    sources: dict[str, list[TraceKey]] = defaultdict(list)
+    for row in read_rows(
+        service,
+        traces_of_sessions([project_id], list(aliases), per_session=_URL_SOURCE_TRACES),
+        deadline=deadline,
+    ):
+        key = trace_evidence_key(row["project_id"], row["trace_id"])
+        sources[aliases[str(row["raw"])]].append(key)
+    return _with_a_served_trace(sources, organization, deadline)
+
+
+def _user_names_with_a_served_trace(
+    service, project_id, names, organization, deadline
+) -> set[str]:
+    if not names:
+        return set()
+    sources: dict[str, list[TraceKey]] = defaultdict(list)
+    for row in read_rows(
+        service,
+        traces_of_user_names([project_id], sorted(names), per_name=_URL_SOURCE_TRACES),
+        deadline=deadline,
+    ):
+        key = trace_evidence_key(row["project_id"], row["trace_id"])
+        sources[str(row["val"])].append(key)
+    return _with_a_served_trace(sources, organization, deadline)
 
 
 def _get_request_organization(request):
@@ -1105,16 +943,15 @@ def _trace_session_queryset_for_request(request):
 
 
 def _resolve_ch_session_fields(request, trace_session_id):
-    """Resolve a CH-only session (fi-collector ingests to CH, not PG).
+    """Resolve a session PostgreSQL has no row of (the collector writes none).
 
-    Returns the curated CH ``trace_sessions_dict`` fields (``project_id``,
-    ``display_name``, ``external_session_id``, …) when the session exists
-    AND the caller's workspace can access its project. Returns ``None`` when
-    the session is unknown or out of scope — callers map that to "not found"
-    so the CH fallback enforces the same tenant gate as the PG queryset.
+    Returns the stored fields (``project_id``, ``display_name``,
+    ``external_session_id``, …) when the session exists AND the caller's
+    workspace can access its project. Returns ``None`` when the session is
+    unknown or out of scope — callers map that to "not found".
     """
     from tracer.models.trace_session import TraceSessionOverlay
-    from tracer.services.clickhouse.v2.trace_session_dict_reader import (
+    from tracer.services.trajectdb.trace_session_dict_reader import (
         resolve_session_fields,
     )
 
@@ -1137,8 +974,8 @@ def _resolve_ch_session_fields(request, trace_session_id):
         ):
             return None
     # The session's project is not known before the read, but the projects the
-    # gate below admits are. Scope the read to them on the ``trace_sessions``
-    # sort-key prefix: a session outside them was denied by that gate anyway.
+    # gate below admits are. Scope the read to them: a session outside them was
+    # denied by that gate anyway.
     # An empty scope would mean an unscoped read, and the gate admits nothing.
     request_project_ids = [
         str(value)
@@ -1181,21 +1018,21 @@ def _resolve_end_user_ids_for_user_id(
     project_id,
     deadline: ReadDeadline | None = None,
 ):
-    """Resolve a string ``user_id`` to the set of CH ``end_user`` UUIDs.
+    """Resolve a string ``user_id`` to the set of ``end_user_id`` UUIDs.
 
-    The CH ``spans`` table keys users by the UUID ``end_user_id``, not the
-    string ``user_id``, so a string filter must be reverse-resolved. Prefers
-    the curated CH ``end_users`` dimension (state-robust across the P3b id
-    cutover). ClickHouse is authoritative; an empty CH result stays empty and a
-    CH failure propagates instead of consulting the stale PostgreSQL mirror.
+    A span holds the UUID, not the name, so a filter on a name must be
+    resolved first. An unknown name stays empty and a failed read propagates;
+    PostgreSQL is not asked instead. A merged user is given by the one id all of
+    its ids stand for: the session list knows it by no other.
 
     Returns ``(ids, display_row)`` where ``display_row`` is the first matched
     PG row's display fields (``user_id``/``user_id_type``/``user_id_hash``) or
     ``None`` — used to label the single-user (cross-project) detail page.
     """
-    from tracer.services.clickhouse.v2.end_user_dict_reader import (
+    from tracer.services.trajectdb.end_user_dict_reader import (
         resolve_end_user_ids_by_user_id,
     )
+    from tracer.services.trajectdb.span_reader import USER_REMAP, get_reader
 
     timeout_ms = (
         deadline.remaining_ms(SESSION_LIST_ENRICHMENT_TIMEOUT_MS)
@@ -1207,18 +1044,18 @@ def _resolve_end_user_ids_for_user_id(
         organization_id=org.id if org else None,
         project_id=(project_id if (not org_scope and project_id) else None),
         timeout_ms=timeout_ms,
-        settings=(
-            _session_read_settings(max_result_rows=10_000)
-            if deadline is not None
-            else None
-        ),
     )
+    if ids:
+        with get_reader(deadline) as reader:
+            reader.timeout_ms = timeout_ms
+            survivors = reader.remap_groups(USER_REMAP, ids)
+        ids = list(dict.fromkeys(survivors.get(one, one) for one in ids))
 
     display_row = None
     if ids:
         # This finite metadata read labels the single-user detail view only; it
-        # never decides ClickHouse membership. Missing/stale PG metadata simply
-        # leaves the CH-derived row labels to page enrichment below.
+        # never decides membership. Missing or stale metadata leaves the labels
+        # to the page enrichment below.
         end_user_qs = EndUser.objects.filter(user_id=user_id)
         if org:
             end_user_qs = end_user_qs.filter(organization=org)
@@ -1277,7 +1114,7 @@ def _soft_delete_trace_session_tree(trace_sessions):
     authorized = {session.pk: session.project_id for session in trace_sessions}
     if not authorized:
         return
-    # A ClickHouse read, so before the projects are locked.
+    # A read of the span store, so before the projects are locked.
     session_aliases = read_session_aliases(authorized)
 
     # The scores go in this transaction: their writer gate before any row.
@@ -1324,10 +1161,8 @@ def _soft_delete_trace_session_tree(trace_sessions):
                 .values_list("pk", flat=True)
             )
             spans.filter(pk__in=span_ids).update(deleted=True, deleted_at=now)
-            # CH25: queue ClickHouse tombstones for the sessions' spans on commit.
-            from tracer.services.clickhouse.v2 import span_writer
-
-            span_writer.retire_trace_spans_on_commit(project_id, trace_ids)
+            # Queue the erasure of the traces' stored spans on commit.
+            trajectdb_deletes.delete_traces_on_commit(project_id, trace_ids)
 
             # Mark the already-locked sessions deleted before retiring analysis
             # sources so deleted_source_ids() sees them and retires every change
@@ -1363,7 +1198,7 @@ def _soft_delete_trace_session_tree(trace_sessions):
             config_scope = Q(custom_eval_config__isnull=True) | Q(
                 custom_eval_config__project_id=project_id,
             )
-            # Span references may exist only in ClickHouse. A PostgreSQL span
+            # A span may be stored without a PostgreSQL row. A PostgreSQL span
             # from another project, even when deleted, is not an absent span.
             pg_span = ObservationSpan._base_manager.filter(
                 pk=OuterRef("observation_span_id")
@@ -1398,7 +1233,7 @@ def _soft_delete_trace_session_tree(trace_sessions):
                 ).order_by("pk")
             )
 
-            # The durable PG session marker denies grants even if CH cleanup fails.
+            # The durable PG session marker denies grants even if cleanup fails.
             def _run_sweep(target_project_id: object = project_id) -> None:
                 run_deletion_hook(sweep_deleted_sessions, project_id=target_project_id)
 
@@ -1507,7 +1342,7 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
         """Single write path for the TraceSessionOverlay (DESIGN §5 / §5.1).
 
         Used by BOTH the PG-backed ``perform_update`` (post-save mirror) and
-        the CH-only write path (no PG ``TraceSession`` row). One invariant,
+        the collector-session path (no PG ``TraceSession`` row). One invariant,
         one code path, no drift.
         """
         with transaction.atomic():
@@ -1574,7 +1409,7 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
 
     @staticmethod
     def _build_update_response(session_id, *, project_id, bookmarked, name, created_at):
-        """Shared response builder for PATCH — same shape from PG and CH paths.
+        """Shared response builder for PATCH — same shape for PG and collector sessions.
 
         Uses ``TraceSessionSerializer``'s ``DateTimeField`` to format
         ``created_at`` so both paths produce the same ISO representation.
@@ -1615,7 +1450,7 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
         )
 
     def _update_ch_only_session(self, request, *, partial):
-        """Overlay-only write path for a CH-only (collector) session."""
+        """Overlay-only write path for a collector session (no PG row)."""
         trace_session_id = self.kwargs.get("pk")
         session_fields = _resolve_ch_session_fields(request, trace_session_id)
         if not session_fields:
@@ -1689,7 +1524,7 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
 
     @staticmethod
     def _retire_deleted_session_again(request, trace_session_id) -> bool:
-        """Queue the span tombstones of an already deleted CH-only session.
+        """Queue the span tombstones of an already deleted collector session.
 
         The list, count and export show a session while it has live spans. If
         the task queued by its delete was lost, the session stays there, and
@@ -1698,7 +1533,6 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
         no live span left, the task only has the eval results swept again.
         """
         from tracer.models.trace_session import TraceSessionOverlay
-        from tracer.services.clickhouse.v2 import span_writer
 
         project_id = (
             TraceSessionOverlay._base_manager.using("default")
@@ -1712,14 +1546,21 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
         )
         if project_id is None:
             return False
-        span_writer.retire_session_spans_on_commit(project_id, [trace_session_id])
+        trajectdb_deletes.delete_sessions_on_commit(project_id, [trace_session_id])
         return True
 
     def _destroy_ch_only_session(self, request):
-        """Soft-delete a CH-only (collector) session under the same tenant gate."""
+        """Soft-delete a collector session (no PG row) under the same tenant gate."""
         from datetime import UTC, datetime
 
         from tracer.models.trace_session import TraceSessionOverlay
+        from tracer.services.trajectdb.client import get_trajectdb_client
+        from tracer.services.trajectdb.errors import TrajectDbError
+        from tracer.services.trajectdb.writers.adapter import epoch_ns
+        from tracer.services.trajectdb.writers.dimensions import (
+            CuratedSession,
+            session_row,
+        )
 
         trace_session_id = self.kwargs.get("pk")
         session_fields = _resolve_ch_session_fields(request, trace_session_id)
@@ -1740,13 +1581,13 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
         )
         from tracer.services.trace_delete import retire_merged_copies_later
 
-        # A ClickHouse read, so before the project is locked.
+        # A read of the span store, so before the project is locked.
         merged_session_ids, unchecked = merged_ids(
             [canonical_session_id], read_session_aliases([canonical_session_id])
         )
 
         # Commit the local marker and analysis cleanup together before publishing
-        # the ClickHouse marker. Keep any existing overlay in its original project.
+        # the stored marker. Keep any existing overlay in its original project.
         # The scores go too: their writer gate before any row.
         with cooperative_pg_response_writer(), transaction.atomic():
             organization_id = (
@@ -1788,51 +1629,38 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
             retire_merged_copies_later(project_id, unchecked, whole=True)
             _retire_session_scores(project_id, organization_id, merged_session_ids)
             # The session list, count and export aggregate live spans, so the
-            # session only leaves them once its spans are tombstoned, as the
-            # public thread delete does. Queued on commit; the task widens the
-            # survivor id to its remap group, and has the eval results and the
-            # scores of the session and of its traces and spans removed after
-            # them (trace_delete.retire_results_of_sessions). PG Trace rows
-            # stamped with this session id (if any) are not soft-deleted.
-            from tracer.services.clickhouse.v2 import span_writer
-
-            span_writer.retire_session_spans_on_commit(
+            # session only leaves them once its spans are erased, as the public
+            # thread delete does. Queued on commit; the task widens the
+            # survivor id to its remap group. PG Trace rows stamped with this
+            # session id (if any) are not soft-deleted.
+            trajectdb_deletes.delete_sessions_on_commit(
                 project_id, [canonical_session_id]
             )
 
-        # Mark as deleted in the CH trace_sessions RMT: INSERT a row with
-        # is_deleted=1 and a newer version so FINAL picks it up.
-        from tracer.services.clickhouse.v2.curated_writer import (
-            _TRACE_SESSION_COLUMNS,
-            _get_client,
-            _reset_client,
+        # The stored session is replaced by a deleted row of a newer version.
+        now = datetime.now(UTC)
+        marker = session_row(
+            CuratedSession(
+                project_id,
+                canonical_session_id,
+                session_fields.get("external_session_id") or "",
+            ),
+            version_ns=epoch_ns(now),
+            first_seen=session_fields.get("first_seen") or now,
+            deleted=True,
         )
-
         try:
-            client = _get_client()
-            now = datetime.now(UTC)
-            row = [
-                str(project_id),
-                str(canonical_session_id),
-                session_fields.get("external_session_id", ""),
-                session_fields.get("first_seen", now),
-                now,  # version — newer than the live row
-                1,  # is_deleted
-            ]
-            client.insert(
-                "trace_sessions", [row], column_names=list(_TRACE_SESSION_COLUMNS)
-            )
-        except Exception as e:
-            _reset_client()
+            get_trajectdb_client().insert_rows("curated_trace_sessions", [marker])
+        except TrajectDbError as e:
             logger.warning(
-                "ch_only_session_delete_marker_failed",
+                "stored_session_delete_marker_failed",
                 trace_session_id=str(canonical_session_id),
-                error=str(e)[:200],
+                error_type=type(e).__name__,
             )
         from tracer.services.attachments.retention import run_deletion_hook
         from tracer.services.attachments.session_deletion import sweep_deleted_sessions
 
-        # The committed PG marker denies existing grants, regardless of CH availability.
+        # The committed PG marker denies existing grants, whatever became of the row.
         # Queue bounded erasure now; the lifecycle sweep retries outages and the tail.
         run_deletion_hook(sweep_deleted_sessions, project_id=project_id)
 
@@ -1869,7 +1697,7 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
 
             trace_session_id = self.kwargs.get("pk")
 
-            analytics = V2AnalyticsQueryService()
+            service = TrajectDbQueryService()
 
             try:
                 trace_session = self.get_queryset().get(id=trace_session_id)
@@ -1884,11 +1712,11 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
                     "external_session_id"
                 )
 
-            return self._retrieve_clickhouse(
+            return self._retrieve_detail(
                 request,
                 trace_session_id,
                 project_id,
-                analytics,
+                service,
                 query_data,
                 session_name=session_name,
             )
@@ -1908,18 +1736,18 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
                 },
                 status=drf_status.HTTP_504_GATEWAY_TIMEOUT,
             )
-        except TrajectoryHydrationUnavailable as e:
-            logger.warning(
-                "trace_session_trajectory_hydration_unavailable",
-                session_id=str(self.kwargs.get("pk")),
-                error_code=e.code,
-            )
-            return self._gm.custom_error_response(
-                drf_status.HTTP_503_SERVICE_UNAVAILABLE,
-                "Session details are temporarily unavailable. Please retry.",
-                code="service_unavailable",
-            )
         except Exception as e:
+            if is_read_unavailable_error(e):
+                logger.warning(
+                    "trace_session_detail_unavailable",
+                    session_id=str(self.kwargs.get("pk")),
+                    error_type=type(e).__name__,
+                )
+                return self._gm.custom_error_response(
+                    drf_status.HTTP_503_SERVICE_UNAVAILABLE,
+                    "Session details are temporarily unavailable. Please retry.",
+                    code="service_unavailable",
+                )
             logger.exception(
                 "trace_session_retrieve_failed",
                 session_id=str(self.kwargs.get("pk")),
@@ -1927,18 +1755,17 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
             )
             return self._gm.bad_request("Error retrieving trace session.")
 
-    def _retrieve_clickhouse(
+    def _retrieve_detail(
         self,
         request,
         trace_session_id,
         project_id,
-        analytics,
+        service,
         query_data,
         session_name=None,
     ):
-        """Retrieve session detail from ClickHouse. ``session_name`` is the
-        session's own ID, as the customer's app sent it and the list of
-        sessions shows it."""
+        """Read a session's detail. ``session_name`` is the session's own ID, as
+        the customer's app sent it and the list of sessions shows it."""
         page_number = query_data["page_number"]
         page_size = query_data["page_size"]
         page_start = page_number * page_size
@@ -1973,20 +1800,24 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
             )
         with_neighbours = page_number == 0 and navigation == "list"
 
+        session_group_ids = _expand_session_group(
+            service, str(trace_session_id), deadline=read_deadline
+        )
+
         # The first words say how many evals the session's tab lists, so that
         # nobody asks for them to show their number. Counted beside the other
-        # reads; the words never fail for it, nor wait long, and ClickHouse does
-        # not go on with a count that nobody waits for any more.
+        # reads; the words never fail for it, nor wait long, and the count is
+        # cancelled once nobody waits for it any more.
         counting = None
         if page_number == 0 and navigation == "none":
-            cap_ms = read_deadline.remaining_ms(_EVAL_COUNT_CAP_MS)
+            own_config_ids = _project_eval_config_ids(project_id)
             pool = ThreadPoolExecutor(max_workers=1)
             counting = pool.submit(
                 _count_session_evals,
-                analytics,
-                str(trace_session_id),
-                cap_ms,
-                server_execution_cap_ms=cap_ms,
+                service,
+                list(session_group_ids),
+                own_config_ids,
+                read_deadline.remaining_ms(_EVAL_COUNT_CAP_MS),
             )
             pool.shutdown(wait=False)
 
@@ -2004,120 +1835,71 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
                 )
                 return {"total_evals": None}
 
-        session_group_ids = _expand_session_group(
-            analytics, str(trace_session_id), deadline=read_deadline
-        )
+        def read(statement, cap_ms=SESSION_LIST_QUERY_TIMEOUT_MS):
+            return read_rows(service, statement, deadline=read_deadline, cap_ms=cap_ms)
 
-        # Whole-session metrics use latest physical members, not raw versions.
-        agg_query, agg_params = build_session_detail_aggregate_query(
-            project_id, session_group_ids
-        )
-        agg_result = analytics.execute_ch_query(
-            agg_query,
-            agg_params,
-            timeout_ms=read_deadline.remaining_ms(5_000),
-        )
-
-        agg = agg_result.data[0] if agg_result.data else {}
-        capture = capture_coverage_from_counts(
-            source_summary_present=bool(agg.get("source_summary_present")),
-            request_count=int(agg.get("observed_request_count", 0)),
-        )
-        capture_fields = {"capture_coverage": capture} if capture is not None else {}
-        session_start = agg.get("session_start")
-        session_end = agg.get("session_end")
+        totals = read(session_totals(project_id, session_group_ids), 5_000)[0]
+        capture_fields = _capture_coverage(totals)
+        session_start = totals["session_start"]
+        session_end = totals["session_end"]
         duration = 0
         if session_start and session_end:
-            try:
-                duration = (session_end - session_start).total_seconds()
-            except (TypeError, AttributeError):
-                duration = 0
+            duration = (session_end - session_start).total_seconds()
 
-        end_user_id = agg.get("end_user_id") or ""
-        null_uuid = "00000000-0000-0000-0000-000000000000"
         user_id_label = None
-        if end_user_id and end_user_id != null_uuid:
-            try:
-                from tracer.services.clickhouse.v2.end_user_dict_reader import (
-                    resolve_end_user_fields,
-                )
+        try:
+            from tracer.services.trajectdb.end_user_dict_reader import (
+                resolve_end_user_fields,
+            )
 
+            newest = read(session_newest_user(project_id, session_group_ids), 1_500)
+            if newest:
+                end_user_id = str(newest[0]["end_user_id"])
                 user_map = resolve_end_user_fields(
                     [end_user_id],
                     project_ids=[project_id],
                     timeout_ms=read_deadline.remaining_ms(1_500),
-                    settings=_session_read_settings(max_result_rows=1),
                 )
                 user_id_label = (user_map.get(end_user_id) or {}).get("user_id")
-            except Exception:
-                logger.debug(
-                    "session_retrieve_user_id_resolve_failed",
-                    end_user_id=end_user_id,
-                )
+        except Exception as exc:
+            # A label only: the session is shown without it.
+            logger.warning(
+                "session_retrieve_user_id_resolve_failed",
+                error_type=type(exc).__name__,
+            )
 
         session_metadata = {
             "session_id": str(trace_session_id),
             "session_name": session_name or None,
             "duration": duration,
-            "total_cost": agg.get("total_cost", 0),
-            "total_traces": agg.get("total_traces", 0),
+            "total_cost": totals["total_cost"] if totals["total_traces"] else 0,
+            "total_traces": totals["total_traces"] or 0,
             "start_time": format_datetime_to_iso(session_start),
             "end_time": format_datetime_to_iso(session_end),
-            "total_tokens": agg.get("total_tokens", 0),
+            "total_tokens": totals["total_tokens"] or 0,
             "user_id": user_id_label,
         }
 
-        from tracer.services.clickhouse.v2.trajectory_hydration import (
-            read_state_snapshot,
-        )
-
-        # Get paginated trace data from CH. One read state for the traces SQL
-        # and its hydration below: a second read could differ (a READY from
-        # the fallback probe or a true flag is not latched), and a NOT_READY
-        # at hydration time would serve the previews of rows read with
-        # pointers. A probe failure raises TrajectoryHydrationUnavailable
-        # (503 in retrieve()).
-        with read_state_snapshot() as read_state:
-            trace_query, trace_params = build_session_detail_traces_query(
-                project_id,
-                session_group_ids,
-                limit=page_size + 1,
-                offset=page_start,
-                total_traces=agg.get("total_traces"),
+        found = read(
+            session_traces(
+                project_id, session_group_ids, limit=page_size + 1, offset=page_start
             )
-        trace_result = analytics.execute_ch_query(
-            trace_query,
-            trace_params,
-            timeout_ms=read_deadline.remaining_ms(SESSION_LIST_QUERY_TIMEOUT_MS),
         )
-
-        has_next = len(trace_result.data) > page_size
-        traces_data = trace_result.data[:page_size]
-
+        has_next = len(found) > page_size
+        traces_data = found[:page_size]
         if traces_data:
-            # The state the traces query above was built under. An items
-            # failure raises TrajectoryHydrationUnavailable (503 in retrieve()).
-            if read_state.projects_pointers:
-                hydrate_session_detail_rows(
-                    traces_data,
-                    lambda traj_sql, traj_params: list(
-                        analytics.execute_ch_query(
-                            traj_sql,
-                            traj_params,
-                            timeout_ms=read_deadline.remaining_ms(
-                                SESSION_LIST_QUERY_TIMEOUT_MS
-                            ),
-                        ).data
-                        or []
-                    ),
-                    project_id_fallback=project_id,
-                    state=read_state,
-                    surface="session_detail",
+            words = {
+                row["trace_id"]: row
+                for row in read(
+                    session_trace_words(
+                        project_id,
+                        session_group_ids,
+                        [row["trace_id"] for row in traces_data],
+                    )
                 )
-                for row in traces_data:
-                    # Projected only so hydration can tell replica lag from a
-                    # lost item; not part of the response.
-                    row.pop("created_at", None)
+            }
+            for row in traces_data:
+                row.update(words.get(row["trace_id"], {}))
 
         if not traces_data:
             if with_neighbours:
@@ -2133,41 +1915,28 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
             )
 
         # The eval table has no project_id and customer trace IDs are not
-        # globally unique. Resolve the project's config IDs in Postgres first,
-        # then require both that candidate set and the page's trace IDs during
-        # CH discovery. A bare trace-id read could otherwise discover another
-        # project's eval when both projects use the same trace ID.
+        # globally unique, so the read names the project's own configs. A failed
+        # read must surface, not look like "this session has no eval scores".
         trace_ids = [r["trace_id"] for r in traces_data]
-        eval_configs: list = []
-        if trace_ids:
-            candidate_config_ids = [
-                str(config_id)
-                for config_id in CustomEvalConfig.objects.filter(
-                    NOT_A_RESCORE_COPY,
-                    project_id=project_id,
-                    deleted=False,
-                ).values_list("id", flat=True)
-            ]
-            # A CH read failure must surface (via retrieve()'s outer error
-            # handler), not fail open to "this session has no eval scores".
-            pre_config_ids = analytics.get_eval_config_ids_for_traces_ch(
-                trace_ids,
-                candidate_config_ids,
-                timeout_ms=read_deadline.remaining_ms(3_000),
+        own_configs = CustomEvalConfig.objects.filter(
+            NOT_A_RESCORE_COPY, project_id=project_id, deleted=False
+        )
+        own_ids = [str(config_id) for config_id in own_configs.values_list("id", flat=True)]
+        eval_rows = (
+            read(trace_eval_scores(trace_ids, own_ids), 5_000) if own_ids else []
+        )
+        eval_configs = (
+            list(
+                own_configs.filter(
+                    id__in={row["config_id"] for row in eval_rows}
+                ).select_related("eval_template")
             )
-            if pre_config_ids:
-                eval_configs = list(
-                    CustomEvalConfig.objects.filter(
-                        NOT_A_RESCORE_COPY,
-                        project_id=project_id,
-                        id__in=pre_config_ids,
-                        deleted=False,
-                    ).select_related("eval_template")
-                )
+            if eval_rows
+            else []
+        )
 
         eval_map = {}
-        if eval_configs and trace_ids:
-            config_ids = [str(c.id) for c in eval_configs]
+        if eval_configs:
             # Pass/Fail, reason and numeric evaluators also write
             # output_str_list: only choice templates read it as choices.
             output_types = {
@@ -2176,23 +1945,15 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
                 )
                 for c in eval_configs
             }
-            eval_rows = analytics.get_trace_eval_scores_ch(
-                trace_ids,
-                config_ids,
-                timeout_ms=read_deadline.remaining_ms(5_000),
-            )
             for row in eval_rows:
                 key = (row["trace_id"], row["config_id"])
                 # Choices first, as the trace list does: a CHOICES row can
                 # carry a coerced 0 bool/float that is not its result.
-                per_choice = per_choice_from_str_lists(
+                choices = _chosen_labels(
                     row.get("str_lists") or [], output_types.get(row["config_id"])
                 )
-                if per_choice:
-                    eval_map[key] = {
-                        "score": choice_labels(per_choice),
-                        "type": "choices",
-                    }
+                if choices:
+                    eval_map[key] = {"score": choices, "type": "choices"}
                 elif row.get("float_count", 0) > 0:
                     eval_map[key] = {"score": row["float_score"], "type": "float"}
                 elif row.get("bool_count", 0) > 0:
@@ -2205,17 +1966,13 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
                     # No completed score: surface the eval's lifecycle status
                     # (skipped > running > pending) so the cell renders a
                     # loading / pending / skipped state instead of vanishing.
-                    marker = non_terminal_eval_marker(row)
+                    marker = _unfinished_eval_marker(row)
                     if marker is not None:
                         eval_map[key] = {"type": "status", **marker}
 
         # The session's traces are served as a list is: with no attachment
         # reference in their content.
         from simulate.utils.recording_visibility import without_attachment_references
-        from tracer.services.clickhouse.v2.trajectory_hydration import (
-            CONTENT_UNAVAILABLE_KEY,
-            content_unavailable_sides,
-        )
 
         response = []
         for trace_row in traces_data:
@@ -2224,11 +1981,6 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
                 "trace_id": trace_id_str,
                 "input": without_attachment_references(trace_row.get("input")),
                 "output": without_attachment_references(trace_row.get("output")),
-                **(
-                    {CONTENT_UNAVAILABLE_KEY: unavailable}
-                    if (unavailable := content_unavailable_sides(trace_row))
-                    else {}
-                ),
                 "system_metrics": {
                     "total_latency_ms": trace_row.get("root_latency_ms", 0),
                     "user_id": user_id_label,
@@ -2334,84 +2086,29 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
             page = query_params.get("page", 0)
             page_size = query_params.get("page_size", 50)
 
-            # Map frontend column names to ClickHouse expressions
-            COLUMN_MAP = {
-                "session_id": "trace_session_id",
-                "user_id": "user_id",
-                "first_message": "first_message",
-                "last_message": "last_message",
-            }
-
-            ch_column = COLUMN_MAP.get(column)
-            if not ch_column:
+            if column not in {"session_id", "user_id", "first_message", "last_message"}:
                 return self._gm.bad_request("Unsupported session filter column.")
 
-            # Every picker branch reads the direct-write CH25 cluster.  Do not
-            # route session dimensions through the legacy analytics client.
-            analytics = V2AnalyticsQueryService()
+            service = TrajectDbQueryService()
+            position = {"limit": page_size + 1, "offset": page * page_size}
+            organization = request_organization(request)
 
-            if ch_column == "trace_session_id":
-                from tracer.services.clickhouse.v2.id_remap_sql import (
-                    remap_left_join,
-                    resolved_id_expr,
+            def read(statement):
+                return read_rows(
+                    service,
+                    statement,
+                    deadline=read_deadline,
+                    cap_ms=SESSION_LIST_QUERY_TIMEOUT_MS,
                 )
 
-                # Resolve new→old through trace_session_id_remap and group by
-                # the survivor id so a cross-cutover straddler (which has BOTH
-                # an old and a deterministic row in trace_sessions) is listed
-                # ONCE — matching the span-backed value paths below. Reading
-                # trace_sessions directly would surface both rows as duplicates.
-                search_clause = (
-                    "AND (external_session_id ILIKE %(search)s "
-                    "OR toString(trace_session_id) ILIKE %(search)s)"
-                    if search
-                    else ""
-                )
-                ts_join = remap_left_join(
-                    "ts.trace_session_id", "trace_session_id_remap", "ts_remap"
-                )
-                resolved_ts = resolved_id_expr("ts.trace_session_id", "ts_remap")
-                query = f"""
-                SELECT
-                    toString(val_id) AS val,
-                    any(label) AS label
-                FROM (
-                    SELECT
-                        {resolved_ts} AS val_id,
-                        ts.external_session_id AS label
-                    FROM (
-                        SELECT trace_session_id, external_session_id
-                        FROM trace_sessions FINAL
-                        WHERE project_id = %(project_id)s
-                          AND is_deleted = 0
-                          {search_clause}
-                    ) AS ts
-                    {ts_join}
-                )
-                WHERE val_id != toUUID('{NIL_UUID}')
-                GROUP BY val_id
-                ORDER BY label, val
-                LIMIT %(limit)s OFFSET %(offset)s
-                """
-                result = analytics.execute_ch_query(
-                    query,
-                    {
-                        "project_id": project_id,
-                        "limit": page_size + 1,
-                        "offset": page * page_size,
-                        **({"search": f"%{search}%"} if search else {}),
-                    },
-                    timeout_ms=read_deadline.remaining_ms(
-                        SESSION_LIST_QUERY_TIMEOUT_MS
-                    ),
-                    settings={
-                        **_session_read_settings(max_result_rows=page_size + 1),
-                    },
-                )
-                has_more = len(result.data) > page_size
-                page_rows = result.data[:page_size]
+            if column == "session_id":
+                # A merged session is stored under each of its ids and listed
+                # once, under the surviving one.
+                found = read(session_name_values(project_id, search=search, **position))
+                has_more = len(found) > page_size
+                page_rows = found[:page_size]
                 session_ids = [str(row["val"]) for row in page_rows]
-                from tracer.services.clickhouse.v2.trace_session_dict_reader import (
+                from tracer.services.trajectdb.trace_session_dict_reader import (
                     resolve_session_fields,
                 )
 
@@ -2440,138 +2137,61 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
                         or value
                     )
                     values.append({"value": value, "label": str(label)})
-                values, complete = gate_session_filter_options(
-                    values,
-                    project_ids=[project_id],
-                    organization=request_organization(request),
-                    deadline=read_deadline,
+                # An option is known by its session: a URL in its name is served
+                # when a trace of the session is.
+                named = {
+                    one["value"] for one in values if value_holds_a_url(one["label"])
+                }
+                hidden = named - _sessions_with_a_served_trace(
+                    service, project_id, named, organization, read_deadline
                 )
-                if not complete:
-                    session_logger.warning(
-                        "session_filter_values_recording_gate_unavailable",
-                        column=column,
-                    )
-                    return self._gm.custom_error_response(
-                        drf_status.HTTP_503_SERVICE_UNAVAILABLE,
-                        "Session filter values are temporarily unavailable. "
-                        "Please retry.",
-                        code="service_unavailable",
-                    )
+                values = [one for one in values if one["value"] not in hidden]
                 return self._gm.success_response({"values": values, "next": has_more})
 
-            if ch_column in ("first_message", "last_message"):
-                session_org = request_organization(request)
-                try:
-                    value_read = read_session_message_filter_values(
-                        analytics,
-                        project_id=project_id,
-                        message_position=(
-                            "first" if ch_column == "first_message" else "last"
-                        ),
+            if column in {"first_message", "last_message"}:
+                window = RequestWindow.of([])
+                messages = SessionPage(project_ids=[project_id], filters=[], window=window)
+                found = read(
+                    messages.message_values(
+                        "first" if column == "first_message" else "last",
                         search=search,
-                        page=page,
-                        page_size=page_size,
-                        deadline=read_deadline,
-                        **(
-                            {"organization": session_org}
-                            if session_org is not None
-                            else {}
-                        ),
+                        **position,
                     )
-                except Exception as exc:
-                    if not is_clickhouse_api_read_unavailable_error(exc):
-                        raise
-                    session_logger.warning(
-                        "session_message_filter_values_unavailable",
-                        column=column,
-                        error_type=type(exc).__name__,
-                    )
-                    return self._gm.custom_error_response(
-                        drf_status.HTTP_503_SERVICE_UNAVAILABLE,
-                        "Session filter values are temporarily unavailable. Please retry.",
-                        code="service_unavailable",
-                    )
-                value_metadata = value_read.metadata()
-                if not value_read.query_complete and (
-                    value_read.query_error_code != "sample_limit"
-                    or not value_read.values
-                ):
-                    session_logger.warning(
-                        "session_message_filter_values_incomplete",
-                        column=column,
-                        error_code=value_read.query_error_code,
-                    )
-                    return self._gm.custom_error_response(
-                        drf_status.HTTP_503_SERVICE_UNAVAILABLE,
-                        "Session filter values are temporarily unavailable. Please retry.",
-                        code="service_unavailable",
-                    )
+                )
+                has_more = len(found) > page_size
+                page_rows = found[:page_size]
+                named = {
+                    str(row["session_id"])
+                    for row in page_rows
+                    if value_holds_a_url(row["val"])
+                }
+                hidden = named - _sessions_with_a_served_trace(
+                    service, project_id, named, organization, read_deadline
+                )
                 return self._gm.success_response(
                     {
-                        "values": list(value_read.values),
-                        "next": value_read.has_more,
-                        **value_metadata,
+                        "values": [
+                            row["val"]
+                            for row in page_rows
+                            if str(row["session_id"]) not in hidden
+                            or not value_holds_a_url(row["val"])
+                        ],
+                        "next": has_more,
+                        "query_complete": True,
+                        "query_status": "complete",
+                        "query_window_start": window.start.isoformat(),
+                        "query_window_end": window.end.isoformat(),
                     }
                 )
 
-            # User labels come from the curated CH end_users dimension.
-
-            if ch_column == "user_id":
-                search_clause = "AND user_id ILIKE %(search)s" if search else ""
-                query = f"""
-                SELECT DISTINCT user_id AS val
-                FROM end_users FINAL
-                WHERE project_id = %(project_id)s
-                  AND is_deleted = 0
-                  AND user_id != ''
-                  {search_clause}
-                ORDER BY val
-                LIMIT %(limit)s OFFSET %(offset)s
-                """
-            params = {
-                "project_id": project_id,
-                "limit": page_size + 1,
-                "offset": page * page_size,
-            }
-            if search:
-                params["search"] = f"%{search}%"
-
-            result = analytics.execute_ch_query(
-                query,
-                params,
-                timeout_ms=read_deadline.remaining_ms(SESSION_LIST_QUERY_TIMEOUT_MS),
-                settings={
-                    **_session_read_settings(max_result_rows=page_size + 1),
-                },
+            found = read(user_name_values(project_id, search=search, **position))
+            has_more = len(found) > page_size
+            user_values = [str(row["val"]) for row in found[:page_size]]
+            named = {value for value in user_values if value_holds_a_url(value)}
+            hidden = named - _user_names_with_a_served_trace(
+                service, project_id, named, organization, read_deadline
             )
-            has_more = len(result.data) > page_size
-            page_rows = result.data[:page_size]
-            user_values = [
-                str(row.get("val", "") if isinstance(row, dict) else row[0])
-                for row in page_rows
-                if (row.get("val") if isinstance(row, dict) else row[0])
-            ]
-            if ch_column == "user_id":
-                gated_values, complete = gate_end_user_filter_values(
-                    analytics,
-                    user_values,
-                    project_ids=[project_id],
-                    source_column="user_id",
-                    organization=request_organization(request),
-                    deadline=read_deadline,
-                )
-                if not complete:
-                    session_logger.warning(
-                        "session_user_filter_values_recording_gate_unavailable",
-                        column=column,
-                    )
-                    return self._gm.custom_error_response(
-                        drf_status.HTTP_503_SERVICE_UNAVAILABLE,
-                        "Session filter values are temporarily unavailable. "
-                        "Please retry.",
-                        code="service_unavailable",
-                    )
-                user_values = list(gated_values)
+            user_values = [value for value in user_values if value not in hidden]
             return self._gm.success_response({"values": user_values, "next": has_more})
 
         except Exception as exc:
@@ -2585,7 +2205,7 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
                     "Session filter values are temporarily unavailable. Please retry.",
                     code="read_budget_exceeded",
                 )
-            if is_clickhouse_api_read_unavailable_error(exc):
+            if is_read_unavailable_error(exc):
                 session_logger.warning(
                     "session_filter_values_query_unavailable",
                     error_type=type(exc).__name__,
@@ -2663,8 +2283,8 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
                 )
             metric_type = req_data_config.get("type")
             metric_id = str(req_data_config.get("id") or "session_count")
-            if metric_type == "SYSTEM_METRIC":
-                metric_id = session_graph_metric_id(metric_id)
+            if metric_type == "SYSTEM_METRIC" and metric_id == "duration":
+                metric_id = "avg_duration"
             if project.trace_type != "observe":
                 return finish(
                     self._gm.bad_request(
@@ -2678,9 +2298,8 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
                 and metric_id not in SESSION_SYSTEM_METRICS
             ):
                 return finish(self._gm.bad_request("Session graph metric is not valid"))
-            # PostgreSQL remains authoritative only for this small config ownership
-            # record. Session, trace, span, eval-result, and annotation telemetry
-            # below are read exclusively from direct-write CH25.
+            # PostgreSQL is asked only who owns the config; every value of the
+            # chart is read from TrajectDB.
             if metric_type == "EVAL":
                 with graph_action_postgres_budget(deadline):
                     eval_config_available = CustomEvalConfig.objects.filter(
@@ -2700,9 +2319,6 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
                 body["filters"],
             )
             filters = graph_execution_filters(filters)
-            _refuse_inexact_session_message_filter(
-                project_id=project_id, filters=filters
-            )
             # A list opened from a topic holds the topic's sessions: so does
             # the chart over it. Only ``topic`` names one, never a filter.
             if holds_topic(filters):
@@ -2713,38 +2329,39 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
             graph_organization_id, graph_workspace_id = _session_graph_scope(
                 request, project
             )
+            service = TrajectDbQueryService()
+            interval = body["interval"]
             try:
-                graph = fetch_session_graph_ch(
-                    analytics=V2AnalyticsQueryService(),
-                    project_id=project_id,
-                    filters=filters,
-                    interval=body["interval"],
-                    req_data_config=req_data_config,
-                    refresh=refresh,
-                    wall_deadline_ms=graph_action_remaining_ms(deadline),
-                    organization_id=graph_organization_id,
-                    workspace_id=graph_workspace_id,
-                )
+                if metric_type == "SYSTEM_METRIC":
+                    graph = _session_system_graph(
+                        service,
+                        project_id,
+                        filters,
+                        interval=interval,
+                        metric_id=metric_id,
+                        timeout_ms=graph_action_remaining_ms(deadline),
+                    )
+                else:
+                    fetch = (
+                        fetch_eval_graph_ch
+                        if metric_type == "EVAL"
+                        else fetch_annotation_graph_ch
+                    )
+                    graph = fetch(
+                        analytics=service,
+                        project_id=project_id,
+                        filters=filters,
+                        interval=interval,
+                        req_data_config=req_data_config,
+                        observe_type="session",
+                        aggregation_context="session",
+                        timeout_ms=graph_action_remaining_ms(deadline),
+                        refresh=refresh,
+                        organization_id=graph_organization_id,
+                        workspace_id=graph_workspace_id,
+                    )
             except Exception as exc:
-                if isinstance(exc, BoundedGraphReadError):
-                    if exc.error_code == "unsupported_filter_shape":
-                        raise UnsupportedFilterShapeError(
-                            "session graph filter configuration is invalid"
-                        ) from None
-                    if exc.error_code == "workspace_required":
-                        return finish(
-                            self._gm.custom_error_response(
-                                drf_status.HTTP_400_BAD_REQUEST,
-                                "Select a workspace to view this session graph.",
-                                code="workspace_required",
-                            )
-                        )
-                    if not (
-                        exc.error_code in SESSION_GRAPH_RETRYABLE_ERROR_CODES
-                        or exc.retryable
-                    ):
-                        raise
-                elif not is_clickhouse_api_read_unavailable_error(exc):
+                if not is_read_unavailable_error(exc):
                     raise
                 session_logger.warning(
                     "session_graph_query_degraded",
@@ -2770,7 +2387,7 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
 
             # A fully executed, explicitly labelled sample is a usable bounded
             # graph response. Partial/failed reads remain a typed retryable error
-            # with no ClickHouse diagnostics exposed to the frontend.
+            # with no diagnostics of the store exposed to the frontend.
             if not graph_payload_is_publishable(
                 graph,
                 allow_sampled=False,
@@ -2821,15 +2438,8 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
             return self._gm.bad_request("Graph filter configuration is invalid")
         except FilterPrincipalContextError as exc:
             return self._gm.bad_request(str(exc))
-        except (TrajectoryHydrationUnavailable, TrajectoryContentUnavailable):
-            # The global handler answers these with 503 (and Retry-After for a
-            # retryable hydration refusal); never fold them into a 500.
-            raise
         except Exception as exc:
-            bounded_retryable = isinstance(exc, BoundedGraphReadError) and (
-                exc.error_code in SESSION_GRAPH_RETRYABLE_ERROR_CODES or exc.retryable
-            )
-            if bounded_retryable or is_clickhouse_api_read_unavailable_error(exc):
+            if is_read_unavailable_error(exc):
                 session_logger.warning(
                     "session_graph_query_unavailable",
                     error_type=type(exc).__name__,
@@ -2871,7 +2481,7 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
             if read_deadline is None:
                 # ``inspect.unwrap``-based unit boundaries intentionally call
                 # this original method without its public wrapper. Preserve a
-                # finite CH/enrichment budget for that path instead of raising
+                # finite read/enrichment budget for that path instead of raising
                 # KeyError; real HTTP calls always receive the outer wrapper's
                 # earlier deadline and PostgreSQL execute wrapper.
                 read_deadline = ReadDeadline.start(SESSION_LIST_WALL_DEADLINE_MS)
@@ -2914,11 +2524,6 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
                 else None
             )
 
-            org = (
-                getattr(self.request, "organization", None)
-                or self.request.user.organization
-            )
-
             # Org-scoped mode: when no project_id is supplied, list sessions
             # from every project in the org. Used by the cross-project user
             # detail page.
@@ -2935,7 +2540,7 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
                 )
                 project = None
                 # An organization with no Observe/Experiment projects has an
-                # exact empty result. Do not construct a CH builder with
+                # exact empty result. Do not construct a page with
                 # ``project_id=None`` (which stringifies to the invalid
                 # ``"None"`` scope) or issue any database query.
                 if not org_project_ids:
@@ -2949,47 +2554,30 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
                     )
                 org_project_ids = None
 
-            # The physical ClickHouse timestamp is non-null. A valid datetime
-            # contradiction (including ``is_null``) is therefore an exact
-            # empty result and must not spend the session endpoint's read
-            # budget on bookmark resolution, candidate selection, or counts.
-            if BaseQueryBuilder.analyze_bounded_datetime_filters(
-                filters,
-                strict=True,
-            ).empty:
+            # A window no span can start in is an exact empty result.
+            if RequestWindow.of(filters).empty:
                 return attach_topic_meta(
                     self._empty_session_list_response(project, export=export),
                     topic_meta,
                 )
 
-            # Sessions are direct-write CH25 telemetry. Bind the endpoint and
-            # its bookmark-remap read to the matching service explicitly; the
-            # legacy CDC builder/service is not a fallback or routing option.
-            analytics = V2AnalyticsQueryService()
-            bookmarked = validated_data.get("bookmarked")
-
-            # CH-derived-dimensions cutover (DESIGN §5.2): the ``bookmarked``
-            # filter no longer forces the whole read onto PG. ``bookmarked`` is a
-            # THREE-state flag (None = no filter, True = bookmarked only, False =
-            # NON-bookmarked only). For True/False we resolve the bookmarked
-            # ``trace_session_id``s from the small PG ``TraceSessionOverlay``
-            # (the UI-sourced overlay) and pass them to the CH path as a synthetic
-            # ``trace_session_id IN (…)`` / ``NOT IN (…)`` filter — the same
-            # synthetic-id trick the user_id scoping already uses. The whole list
-            # then runs through the existing CH builder for all three states; the
-            # PG aggregate branch below is the CH-failure fallback only.
+            service = TrajectDbQueryService()
+            # A THREE-state flag: None = no filter, True = bookmarked only,
+            # False = NON-bookmarked only. The bookmarked sessions come from
+            # the PG ``TraceSessionOverlay`` and become one more filter on the
+            # session's id.
             bookmark_filter = self._build_bookmark_filter(
-                bookmarked,
+                validated_data.get("bookmarked"),
                 org_project_ids if org_scope else [project_id],
-                analytics=analytics,
+                service=service,
                 deadline=read_deadline,
             )
             try:
-                session_page = self._list_sessions_clickhouse(
+                session_page = self._list_sessions_page(
                     request,
                     project_id,
                     project,
-                    analytics,
+                    service,
                     validated_data,
                     org_project_ids=org_project_ids,
                     bookmark_filter=bookmark_filter,
@@ -3003,360 +2591,18 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
                 if is_skill_replay_overflow(e):
                     raise  # A size refusal, not a failure; answered below.
                 logger.exception(
-                    "ClickHouse session-list failed",
+                    "session_list_read_failed",
                     error_type=type(e).__name__,
                 )
-                if not (is_read_budget_error(e) or is_clickhouse_query_error(e)):
+                if not (is_read_unavailable_error(e)):
                     raise
-                # ClickHouse is the sole span/session fact source. Falling back
-                # to the incomplete PG mirror both changes results and repeats
-                # the incident's broad query under load. Fail closed with a
-                # sanitized retryable response instead.
+                # There is one source of sessions and no other to ask: fail
+                # closed with a sanitized retryable response.
                 return self._gm.custom_error_response(
                     drf_status.HTTP_503_SERVICE_UNAVAILABLE,
                     "Session data is temporarily unavailable. Please retry.",
                     code="service_unavailable",
                 )
-
-            filters = validated_data.get("filters", [])
-            sort_params = validated_data.get("sort_params", [])
-
-            trace_sessions_qs = (
-                TraceSession.objects.filter(project_id__in=org_project_ids)
-                if org_scope
-                else TraceSession.objects.filter(project_id=project_id)
-            )
-            if bookmarked is not None:
-                trace_sessions_qs = trace_sessions_qs.filter(bookmarked=bookmarked)
-            trace_sessions_qs, remaining_filters = apply_created_at_filters(
-                trace_sessions_qs, filters
-            )
-
-            if not trace_sessions_qs.exists():
-                return self._empty_session_list_response(project, export=export)
-
-            session_ids = trace_sessions_qs.values("id")
-
-            user_id = validated_data.get("user_id") or None
-
-            end_user_filter = {}
-            if user_id:
-                # In org-scoped mode the same user_id may have multiple
-                # EndUser rows (one per project) — match all of them.
-                if org_scope:
-                    end_user_qs = EndUser.objects.filter(
-                        user_id=user_id,
-                        organization=org,
-                        deleted=False,
-                    )
-                    if not end_user_qs.exists():
-                        raise Exception("User not found")
-                    end_user_filter["end_user__in"] = list(end_user_qs)
-                else:
-                    try:
-                        end_user = EndUser.objects.get(
-                            user_id=user_id,
-                            organization=org,
-                            deleted=False,
-                            project=project,
-                        )
-                        end_user_filter["end_user"] = end_user
-                    except EndUser.DoesNotExist:
-                        raise Exception("User not found")  # noqa: B904
-
-            # In org-scoped mode with a user filter, narrow session_ids to
-            # only those linked to this user's spans BEFORE the heavy
-            # aggregation. Without this, the GROUP BY scans every session
-            # in every org project and exceeds PG's 30s statement_timeout.
-            # In single-project mode session_ids is already bounded by
-            # project_id, so the planner handles it without help.
-            if org_scope and end_user_filter:
-                user_session_ids = list(
-                    ObservationSpan.objects.filter(
-                        trace__session_id__in=session_ids,
-                        **end_user_filter,
-                    )
-                    .values_list("trace__session_id", flat=True)
-                    .distinct()
-                )
-                if not user_session_ids:
-                    return self._gm.success_response(
-                        {
-                            "metadata": {"total_rows": 0},
-                            "table": [],
-                            "config": ensure_project_session_property_identities(
-                                get_default_project_session_config()
-                            ),
-                        }
-                    )
-                session_ids = TraceSession.objects.filter(
-                    id__in=user_session_ids
-                ).values("id")
-
-            fm_lm_columns = {"first_message", "last_message"}
-            needs_first_last = any(
-                f.get("column_id") in fm_lm_columns for f in remaining_filters
-            ) or any(s.get("column_id") in fm_lm_columns for s in sort_params)
-
-            pre_agg_fields = {"user_id": "end_user__user_id"}
-            pre_agg_q = FilterEngine.get_filter_conditions_for_system_metrics(
-                [f for f in remaining_filters if f.get("column_id") in pre_agg_fields],
-                field_map=pre_agg_fields,
-            )
-            remaining_filters = [
-                f for f in remaining_filters if f.get("column_id") not in pre_agg_fields
-            ]
-
-            base_query = (
-                ObservationSpan.objects.filter(
-                    pre_agg_q, trace__session_id__in=session_ids, **end_user_filter
-                )
-                .values("trace__session_id")
-                .annotate(
-                    start_time=Min("start_time"),
-                    end_time=Max("end_time"),
-                    total_cost=Coalesce(
-                        Round(Sum("cost", output_field=FloatField()), 6),
-                        0.0,
-                    ),
-                    total_tokens=Coalesce(
-                        Sum(
-                            F("total_tokens"),
-                            output_field=models.IntegerField(),
-                        ),
-                        0,
-                    ),
-                    traces_count=Count("trace_id", distinct=True),
-                    session_created_at=Min("trace__session__created_at"),
-                )
-                .annotate(
-                    duration_val=ExpressionWrapper(
-                        F("end_time") - F("start_time"),
-                        output_field=DurationField(),
-                    ),
-                )
-            )
-
-            if needs_first_last:
-                base_query = base_query.annotate(
-                    first_message=Subquery(
-                        ObservationSpan.objects.filter(
-                            trace__session_id=OuterRef("trace__session_id"),
-                            **end_user_filter,
-                        )
-                        .order_by("start_time")
-                        .values("input")[:1]
-                    ),
-                    last_message=Subquery(
-                        ObservationSpan.objects.filter(
-                            trace__session_id=OuterRef("trace__session_id"),
-                            **end_user_filter,
-                        )
-                        .order_by("-start_time")
-                        .values("input")[:1]
-                    ),
-                )
-
-            session_field_map = {
-                "total_cost": "total_cost",
-                "total_tokens": "total_tokens",
-                "total_traces_count": "traces_count",
-                "start_time": "start_time",
-                "end_time": "end_time",
-                "created_at": "session_created_at",
-                "session_id": "trace__session_id",
-                "duration": "duration_val",
-                "first_message": "first_message",
-                "last_message": "last_message",
-            }
-
-            # Separate score filters from system metric filters
-            score_label_ids = (
-                {
-                    str(label.id)
-                    for label in get_session_annotation_labels_for_project(
-                        project_id, label_model=AnnotationsLabels
-                    )
-                }
-                if remaining_filters
-                else set()
-            )
-            system_filters = []
-            score_filters = []
-            for f in remaining_filters:
-                col_id = f.get("column_id", "")
-                if col_id in score_label_ids:
-                    score_filters.append(f)
-                else:
-                    system_filters.append(f)
-
-            if system_filters:
-                q_filters = FilterEngine.get_filter_conditions_for_system_metrics(
-                    system_filters, field_map=session_field_map
-                )
-                base_query = base_query.filter(q_filters)
-
-            # Apply score-based filters using Score model
-            if score_filters:
-                for sf in score_filters:
-                    col_id = sf.get("column_id")
-                    fc = sf.get("filter_config", {})
-                    filter_op = fc.get("filter_op", "equals")
-                    filter_val = fc.get("filter_value")
-
-                    base_score_q = Score.objects.filter(
-                        trace_session_id=OuterRef("trace__session_id"),
-                        label_id=col_id,
-                        deleted=False,
-                    )
-
-                    if filter_op == "is_not_null":
-                        base_query = base_query.filter(Exists(base_score_q))
-                    elif filter_op == "is_null":
-                        base_query = base_query.exclude(Exists(base_score_q))
-                    else:
-                        # Value-based filter — support multi-select via __in
-                        # Frontend sends comma-joined string for arrays; split it
-                        if isinstance(filter_val, str) and "," in filter_val:
-                            filter_val = [
-                                v.strip() for v in filter_val.split(",") if v.strip()
-                            ]
-
-                        if filter_op == "equals":
-                            if isinstance(filter_val, list):
-                                score_q = base_score_q.filter(value__in=filter_val)
-                            else:
-                                score_q = base_score_q.filter(value=filter_val)
-                            base_query = base_query.filter(Exists(score_q))
-                        elif filter_op == "not_equals":
-                            if isinstance(filter_val, list):
-                                score_q = base_score_q.filter(value__in=filter_val)
-                            else:
-                                score_q = base_score_q.filter(value=filter_val)
-                            base_query = base_query.exclude(Exists(score_q))
-                        elif filter_op == "contains":
-                            score_q = base_score_q.filter(value__icontains=filter_val)
-                            base_query = base_query.filter(Exists(score_q))
-                        else:
-                            # Unknown op — fall back to existence check
-                            base_query = base_query.filter(Exists(base_score_q))
-
-            page_number = validated_data["page_number"]
-            page_size = validated_data["page_size"]
-            start = page_number * page_size
-            end_idx = start + page_size
-
-            order_fields = (
-                FilterEngine.get_sort_conditions_system_metrics(
-                    sort_params, field_map=session_field_map
-                )
-                if sort_params
-                else []
-            )
-            base_query = (
-                base_query.order_by(*order_fields)
-                if order_fields
-                else base_query.order_by("-start_time")
-            )
-
-            if not remaining_filters:
-                count_query = (
-                    ObservationSpan.objects.filter(
-                        pre_agg_q,
-                        trace__session_id__in=session_ids,
-                        **end_user_filter,
-                    )
-                    .values("trace__session_id")
-                    .distinct()
-                )
-                total_rows = count_query.count()
-            else:
-                total_rows = base_query.count()
-            paginated_spans = list(base_query if export else base_query[start:end_idx])
-
-            paginated_session_ids = [
-                str(span["trace__session_id"]) for span in paginated_spans
-            ]
-            # PG-FALLBACK branch (reached only when the primary CH path raised):
-            # its curated reads stay FULLY ON PG so it degrades gracefully on a
-            # CH outage. The CH dict/overlay cutover (DESIGN §4.3 / §5.2) lives
-            # ONLY on the primary ``_list_sessions_clickhouse`` path; the CH dict
-            # readers re-raise on error, so routing this fallback through them
-            # would make a CH outage fail the whole request instead of degrading.
-            # PG sources (tracer_enduser FK, TraceSession.name) still exist until
-            # the contract step (P4), so this read remains valid in the interim.
-            end_user_map = self._fetch_end_user_info_pg(
-                paginated_session_ids, end_user_filter
-            )
-
-            # session name = PG TraceSession.name (the legacy back-fill, PG-only).
-            session_name_map = {
-                str(sid): name
-                for sid, name in TraceSession.objects.filter(
-                    id__in=paginated_session_ids
-                ).values_list("id", "name")
-            }
-
-            result = [
-                self._build_row(span, needs_first_last, end_user_map, session_name_map)
-                for span in paginated_spans
-            ]
-
-            if not needs_first_last:
-                if paginated_session_ids:
-                    first_last_map = self._fetch_first_last_messages(
-                        paginated_session_ids, end_user_filter
-                    )
-                    for item in result:
-                        messages = first_last_map.get(item["session_id"], {})
-                        item["first_message"] = messages.get("first_message")
-                        item["last_message"] = messages.get("last_message")
-
-            # Fetch scores for paginated sessions
-            annotation_labels = list(
-                get_session_annotation_labels_for_project(
-                    project_id, label_model=AnnotationsLabels
-                )
-            )
-            if annotation_labels and paginated_session_ids:
-                try:
-                    scores_map = self._fetch_session_scores(
-                        paginated_session_ids, annotation_labels
-                    )
-                    for item in result:
-                        sid = item["session_id"]
-                        session_scores = scores_map.get(sid, {})
-                        for label in annotation_labels:
-                            lid = str(label.id)
-                            item[lid] = session_scores.get(lid)
-                except Exception:
-                    session_logger.exception("Failed to fetch session scores")
-
-            format_datetime_fields_to_iso(
-                result, ["start_time", "end_time", "created_at"]
-            )
-
-            default_session_config = get_default_project_session_config()
-            config = ensure_project_session_property_identities(
-                (project.session_config if project else None) or default_session_config
-            )
-
-            # Append score columns to config
-            if annotation_labels:
-                score_configs = self._build_score_column_config(
-                    annotation_labels, project_id=project_id
-                )
-                for sc in score_configs:
-                    if not any(c["id"] == sc["id"] for c in config):
-                        config.append(sc)
-
-            response = {
-                "metadata": {"total_rows": total_rows},
-                "table": result,
-                "config": config,
-            }
-
-            return self._gm.success_response(response)
 
         except Project.DoesNotExist:
             return self._gm.bad_request("Project not found")
@@ -3368,10 +2614,6 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
             return self._gm.bad_request("Session filter configuration is invalid")
         except FilterPrincipalContextError as exc:
             return self._gm.bad_request(str(exc))
-        except (TrajectoryHydrationUnavailable, TrajectoryContentUnavailable):
-            # The global handler answers these with 503 (and Retry-After for a
-            # retryable hydration refusal); never fold them into a 500.
-            raise
         except Exception as exc:
             if is_skill_replay_overflow(exc):
                 # A SKILL filter over more load keys than one exact replay
@@ -3385,7 +2627,7 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
                     SKILL_LIST_TOO_LARGE_MESSAGE,
                     code="runtime_read_too_large",
                 )
-            if is_clickhouse_api_read_unavailable_error(exc):
+            if is_read_unavailable_error(exc):
                 session_logger.warning(
                     "session_list_query_unavailable",
                     error_type=type(exc).__name__,
@@ -3406,334 +2648,38 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
             )
 
     @staticmethod
-    def _build_row(span, needs_first_last, end_user_map, session_name_map=None):
-        session_id = str(span["trace__session_id"])
-        start_time = span["start_time"]
-        end_time = span["end_time"]
-        duration = span.get("duration_val")
-        end_user = end_user_map.get(session_id, {})
-        return {
-            "total_cost": span["total_cost"] or 0,
-            "total_tokens": span["total_tokens"],
-            "duration": (duration.total_seconds() if duration else 0),
-            "total_traces_count": span["traces_count"],
-            "start_time": start_time,
-            "end_time": end_time,
-            "first_message": (span.get("first_message") if needs_first_last else None),
-            "last_message": (span.get("last_message") if needs_first_last else None),
-            "session_id": session_id,
-            "session_name": (session_name_map or {}).get(session_id),
-            "created_at": span["session_created_at"],
-            "user_id": end_user.get("user_id"),
-            "user_id_type": end_user.get("user_id_type"),
-            "user_id_hash": end_user.get("user_id_hash"),
-        }
-
-    @staticmethod
-    def _fetch_first_last_messages(session_ids, end_user_filter):
-        """Fetch first and last messages for a small set of session IDs.
-
-        Uses DISTINCT ON instead of correlated subqueries for performance.
-        """
-        if not session_ids:
-            return {}
-
-        base_qs = ObservationSpan.objects.filter(
-            trace__session_id__in=session_ids, **end_user_filter
-        )
-
-        first_spans = (
-            base_qs.order_by("trace__session_id", "start_time")
-            .distinct("trace__session_id")
-            .values("trace__session_id", "input")
-        )
-
-        last_spans = (
-            base_qs.order_by("trace__session_id", "-start_time")
-            .distinct("trace__session_id")
-            .values("trace__session_id", "input")
-        )
-
-        result = {}
-        for row in first_spans:
-            sid = str(row["trace__session_id"])
-            result[sid] = {"first_message": row["input"], "last_message": None}
-
-        for row in last_spans:
-            sid = str(row["trace__session_id"])
-            if sid in result:
-                result[sid]["last_message"] = row["input"]
-            else:
-                result[sid] = {"first_message": None, "last_message": row["input"]}
-
-        return result
-
-    @staticmethod
-    def _fetch_end_user_info_pg(session_ids, end_user_filter):
-        """PG-only end-user read for the CH-failure FALLBACK branch.
-
-        This is the ORIGINAL pre-cutover read, kept intact so the PG-fallback
-        path stays fully on PG and degrades gracefully when ClickHouse is down
-        (the CH dict reader in ``_fetch_end_user_info`` re-raises on error, which
-        would defeat the fallback). It traverses the PG ``ObservationSpan.end_user``
-        FK into ``tracer_enduser`` via ``DISTINCT ON (trace__session_id)`` ordered
-        by ``-start_time`` — i.e. the LATEST span that has an end user, per
-        session. (The primary path's ``_fetch_end_user_info`` reproduces this same
-        latest-span semantic with ``argMaxIf(end_user_id, start_time, …)``.) These
-        PG sources remain valid until the contract step (P4) drops the FK/table.
-        """
-        if not session_ids:
-            return {}
-
-        rows = (
-            ObservationSpan.objects.filter(
-                trace__session_id__in=session_ids,
-                end_user__isnull=False,
-                **end_user_filter,
-            )
-            .order_by("trace__session_id", "-start_time")
-            .distinct("trace__session_id")
-            .values(
-                "trace__session_id",
-                "end_user__user_id",
-                "end_user__user_id_type",
-                "end_user__user_id_hash",
-            )
-        )
-
-        return {
-            str(row["trace__session_id"]): {
-                "user_id": row["end_user__user_id"],
-                "user_id_type": row["end_user__user_id_type"],
-                "user_id_hash": row["end_user__user_id_hash"],
-            }
-            for row in rows
-        }
-
-    @staticmethod
     def _fetch_end_user_info(
-        session_ids,
-        analytics,
-        project_ids=None,
-        deadline: ReadDeadline | None = None,
+        service,
+        page: SessionPage,
+        raw_ids: list[str],
+        deadline: ReadDeadline,
     ):
-        """Fetch curated end-user fields for a session page from CH — PRIMARY
-        ``_list_sessions_clickhouse`` path ONLY (the PG-fallback branch uses
-        ``_fetch_end_user_info_pg`` so it degrades gracefully on a CH outage).
+        """``{session_id: {user_id, user_id_type, user_id_hash}}`` of a page.
 
-        CH-derived-dimensions cutover (DESIGN §4.3 / §5.2). The old read
-        traversed the PG ``ObservationSpan.end_user`` FK into ``tracer_enduser``
-        (``end_user__user_id``/``__user_id_type``/``__user_id_hash``). That FK
-        and table retire at P4, so the read now restructures:
-
-          1. Resolve the per-session ``end_user_id`` from the CH ``spans`` table
-             — ``argMaxIf(end_user_id, start_time, <has-user>)`` over the
-             session's spans that carry an end user (``end_user_id``
-             non-null/non-NIL). The ordering key is ``start_time``, which MATCHES
-             the old PG read exactly: ``_fetch_end_user_info_pg`` does
-             ``end_user__isnull=False`` then ``DISTINCT ON(trace__session_id)
-             ORDER BY trace__session_id, -start_time`` — i.e. the LATEST span
-             with a user, the same max-``start_time`` pick.
-             NOTE — the only residual delta is the tie-break among spans sharing
-             the EXACT same max ``start_time`` but DIFFERENT end users: PG
-             ``DISTINCT ON`` (single ``-start_time`` order) and CH ``argMaxIf``
-             both pick an arbitrary one, not guaranteed to be the same row. This
-             bites only multi-user sessions with start_time ties; sessions are
-             single-user in practice. If it ever matters, make the order total
-             on both sides (e.g. argMax over a ``(start_time, id)`` tuple).
-          2. Batch-resolve ``{end_user_id -> {user_id, user_id_type,
-             user_id_hash}}`` from ``end_users`` (the curated labels), with
-             the FK-faithful NULL/'' normalization the reader documents.
-
-        Returns ``{session_id -> {user_id, user_id_type, user_id_hash}}``; a
-        session with no end-user span is simply absent (caller defaults to a
-        ``{}`` record → all-None fields), matching the old left-join miss.
+        A session's user is that of its newest span that has one. A session
+        without one is absent; a user without a stored name has None for each.
         """
-        from tracer.services.clickhouse.v2.end_user_dict_reader import (
+        from tracer.services.trajectdb.end_user_dict_reader import (
             resolve_end_user_fields,
         )
 
-        ids = [str(s) for s in (session_ids or []) if s]
-        if not ids:
-            return {}
-
-        # P3b step1.5 — SESSION-id re-key (DESIGN §3 / id_remap_sql). This label
-        # (latest end_user per session) is fed the session-list page's session ids,
-        # which post-cutover can carry BOTH a straddler's old id AND its (phantom)
-        # new id (the no-filter browse list stays bare — gate B). Resolve each
-        # span's `trace_session_id` new→old through `trace_session_id_remap` and
-        # GROUP on the RESOLVED id, so `argMaxIf` picks the latest user across the
-        # UNIFIED old+new span set; then — mirroring `end_user_dict_reader` (commit
-        # 9e4ba4f7e: "result key stays the caller's input id") — re-key the output
-        # so EVERY caller input id (old or new) maps to its canonical session's
-        # label. The query filters the resolved id against the CANONICAL ids of the
-        # inputs. Pre-flip NO span matches a `new_id` (resolved == own) AND no input
-        # is a new_id, so this is a byte-identical no-op (gate B). NB the
-        # `end_user_id` label is itself remap-resolved downstream in
-        # `resolve_end_user_fields` (prior slice), so a straddler whose user label
-        # also straddles still resolves to one user.
-        from tracer.services.clickhouse.v2.id_remap_sql import (
-            bounded_survivor_map_subquery,
-            resolved_id_expr,
-        )
-
-        ts_resolved = resolved_id_expr("latest_trace_session_id", "ts_remap")
-
-        # input id -> canonical (old) id; an OLD id maps to itself, a NEW id to its
-        # old_id. Used to (a) scope the resolved GROUP BY and (b) re-key the result.
-        read_settings = (
-            _session_read_settings(max_result_rows=max(1, len(ids)))
-            if deadline is not None
-            else None
-        )
-        input_to_canon = _resolve_session_ids_to_canonical(
-            analytics,
-            ids,
-            deadline=deadline,
-            settings=read_settings,
-        )
-        canonical_ids = {input_to_canon.get(i, i) for i in ids}
-
-        proj_list = [str(p) for p in (project_ids or []) if p]
-        proj_clause = ""
-        params = {
-            "session_ids": tuple(canonical_ids),
-            "nil": NIL_UUID,
-        }
-        if proj_list:
-            proj_clause = "AND project_id IN %(project_ids)s"
-            params["project_ids"] = tuple(proj_list)
-
-        # ``argMaxIf`` carries the "span has an end_user" predicate INSIDE the
-        # aggregate (the latest span whose end_user_id is non-null/non-NIL),
-        # rather than in WHERE. Filtering on ``end_user_id`` in WHERE while it is
-        # also the argMax target trips the CH 25.3 analyzer ("aggregate function
-        # found in WHERE", Code 184). Sessions with no qualifying span yield the
-        # 0-UUID (NIL) default and are dropped in the Python pass below. The
-        # resolved `trace_session_id` is the GROUP key (so old+new straddler spans
-        # land in ONE group keyed by the OLD/canonical id).
-        ts_map = bounded_survivor_map_subquery(
-            "trace_session_id_remap", candidate_param="session_ids"
-        )
-        eu_by_session_q = f"""
-            WITH
-            ts_survivor_map AS ({ts_map}),
-            candidate_span_identities AS (
-                SELECT DISTINCT project_id, trace_id, id, start_time
-                FROM spans
-                PREWHERE 1 = 1
-                  {proj_clause}
-                  AND (
-                      trace_session_id IN %(session_ids)s
-                      OR trace_session_id IN (
-                          SELECT any_id
-                          FROM ts_survivor_map
-                          WHERE survivor_id IN %(session_ids)s
-                      )
-                  )
-            ),
-            latest_candidate_spans AS (
-                SELECT
-                    project_id,
-                    trace_id,
-                    id,
-                    start_time,
-                    argMax(tuple(trace_session_id), _version).1
-                        AS latest_trace_session_id,
-                    argMax(tuple(end_user_id), _version).1 AS latest_end_user_id,
-                    argMax(is_deleted, _version) AS latest_is_deleted
-                FROM spans
-                PREWHERE 1 = 1
-                  {proj_clause}
-                  AND (project_id, trace_id, id, start_time) IN (
-                      SELECT project_id, trace_id, id, start_time
-                      FROM candidate_span_identities
-                  )
-                GROUP BY project_id, trace_id, id, start_time
-            ),
-            resolved_candidate_spans AS (
-                SELECT
-                    {ts_resolved} AS session_id,
-                    latest_end_user_id AS end_user_id,
-                    start_time,
-                    trace_id,
-                    id
-                FROM latest_candidate_spans
-                LEFT JOIN ts_survivor_map AS ts_remap
-                    ON latest_trace_session_id = ts_remap.any_id
-                WHERE latest_is_deleted = 0
-                  AND {ts_resolved} IN %(session_ids)s
+        users = {
+            str(row["session_id"]): str(row["end_user_id"])
+            for row in read_rows(
+                service,
+                page.newest_users(raw_ids),
+                deadline=deadline,
+                cap_ms=SESSION_LIST_ENRICHMENT_TIMEOUT_MS,
             )
-            SELECT
-                toString(session_id) AS session_id,
-                toString(
-                    argMaxIf(
-                        end_user_id,
-                        tuple(start_time, trace_id, id),
-                        end_user_id IS NOT NULL AND end_user_id != toUUID(%(nil)s)
-                    )
-                ) AS end_user_id
-            FROM resolved_candidate_spans
-            GROUP BY session_id
-        """
-        timeout_ms = (
-            deadline.remaining_ms(SESSION_LIST_ENRICHMENT_TIMEOUT_MS)
-            if deadline is not None
-            else 10000
-        )
-        result = analytics.execute_ch_query(
-            eu_by_session_q,
-            params,
-            timeout_ms=timeout_ms,
-            **({"settings": read_settings} if read_settings is not None else {}),
-        )
-
-        eu_by_canonical: dict[str, str] = {}
-        for row in result.data:
-            raw_sid = row.get("session_id") if isinstance(row, dict) else row[0]
-            raw_euid = row.get("end_user_id") if isinstance(row, dict) else row[1]
-            sid = str(raw_sid) if raw_sid else ""
-            euid = str(raw_euid) if raw_euid else ""
-            if sid and euid and euid != NIL_UUID:
-                eu_by_canonical[sid] = euid
-
-        # Re-key by every caller input id → its canonical session's end_user (so a
-        # bare-browse straddler row keyed by either the old OR the new id resolves).
-        session_to_eu: dict[str, str] = {}
-        for i in ids:
-            euid = eu_by_canonical.get(input_to_canon.get(i, i))
-            if euid:
-                session_to_eu[i] = euid
-
-        if not session_to_eu:
+        }
+        if not users:
             return {}
-
-        # Step 2 — end_user_id → curated fields from CH (batch).
-        fields_by_eu = resolve_end_user_fields(
-            set(session_to_eu.values()),
-            project_ids=proj_list or None,
-            timeout_ms=(
-                deadline.remaining_ms(SESSION_LIST_ENRICHMENT_TIMEOUT_MS)
-                if deadline is not None
-                else None
-            ),
-            settings=read_settings,
+        fields = resolve_end_user_fields(
+            set(users.values()),
+            project_ids=page.project_ids,
+            timeout_ms=deadline.remaining_ms(SESSION_LIST_ENRICHMENT_TIMEOUT_MS),
         )
-
-        out: dict[str, dict] = {}
-        for sid, euid in session_to_eu.items():
-            rec = fields_by_eu.get(euid)
-            if rec is None:
-                # Present end_user_id with no curated row (orphan) → all-None,
-                # faithful to the old FK miss.
-                out[sid] = {
-                    "user_id": None,
-                    "user_id_type": None,
-                    "user_id_hash": None,
-                }
-            else:
-                out[sid] = rec
-        return out
+        return {session_id: fields[user] for session_id, user in users.items()}
 
     @staticmethod
     def _fetch_session_names(
@@ -3745,20 +2691,13 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
     ):
         """Resolve ``{session_id -> display name}`` for a page of session ids.
 
-        CH-derived-dimensions cutover (DESIGN §5.2). The display name is
-        ``COALESCE(overlay.display_name, trace_sessions.external_session_id)``:
-        the immutable external session id comes from the CH ``trace_sessions``
-        table (replacing the old back-fill from PG ``TraceSession.name``), and the
-        optional user rename override comes from the PG ``TraceSessionOverlay``
-        (the UI-sourced overlay, soft-id linked by ``trace_session_id``).
-
-        ``project_ids`` scopes the overlay read defensively (the overlay is
-        unique on ``trace_session_id`` so a page's ids can't collide across
-        tenants, but scoping keeps the query tenant-bounded). A session absent
-        from both CH and the overlay → ``None`` (faithful to the old miss).
+        The name a user gave the session (PG ``TraceSessionOverlay``), else the
+        sender's own id of it (``curated_trace_sessions``). ``project_ids``
+        keeps both reads to the caller's projects. A session absent from both
+        is ``None``.
         """
         from tracer.models.trace_session import TraceSessionOverlay
-        from tracer.services.clickhouse.v2.trace_session_dict_reader import (
+        from tracer.services.trajectdb.trace_session_dict_reader import (
             resolve_external_session_ids,
         )
 
@@ -3775,17 +2714,11 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
         if not proj_list and session_project_map:
             proj_list = sorted(set(session_project_map.values()))
 
-        # External session id from CH (immutable identity).
         external_map = resolve_external_session_ids(
             ids,
             project_ids=proj_list or None,
             timeout_ms=(
                 deadline.remaining_ms(SESSION_LIST_ENRICHMENT_TIMEOUT_MS)
-                if deadline is not None
-                else None
-            ),
-            settings=(
-                _session_read_settings(max_result_rows=max(1, len(ids)))
                 if deadline is not None
                 else None
             ),
@@ -3820,17 +2753,16 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
     def _build_bookmark_filter(
         bookmarked,
         project_ids,
-        analytics=None,
+        service=None,
         *,
         deadline: ReadDeadline | None = None,
     ):
         """Build the synthetic ``trace_session_id`` IN/NOT-IN filter for the
-        three-state ``bookmarked`` flag (DESIGN §5.2), or ``None`` for no filter.
+        three-state ``bookmarked`` flag, or ``None`` for no filter.
 
-        The bookmark state is now a PG ``TraceSessionOverlay`` row
-        (``bookmarked=True``), not a column on the (CH-bound) session. So:
+        A bookmark is a PG ``TraceSessionOverlay`` row (``bookmarked=True``):
 
-          • ``None``  → ``None`` (no filter; the CH builder lists everything).
+          • ``None``  → ``None`` (no filter; the list shows everything).
           • ``True``  → ``trace_session_id IN  (overlay bookmarked ids)``. When
             no session is bookmarked the id set is empty; we emit ``[NIL_UUID]``
             so the ``in`` filter matches NOTHING (never silently lists all).
@@ -3857,16 +2789,9 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
             ids = [str(t) for t in raw_ids]
         else:
             ids = []
-        if ids and analytics is not None:
+        if ids and service is not None:
             canonical_ids = _resolve_session_ids_to_canonical(
-                analytics,
-                ids,
-                deadline=deadline,
-                settings=(
-                    _session_read_settings(max_result_rows=max(1, len(ids)))
-                    if deadline is not None
-                    else None
-                ),
+                service, ids, deadline=deadline
             )
             ids = sorted({canonical_ids.get(sid, sid) for sid in ids})
 
@@ -3898,23 +2823,19 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
         request,
         project_id,
         project,
-        analytics,
+        service,
         validated_data,
         org_project_ids=None,
         bookmark_filter=None,
         read_deadline: ReadDeadline | None = None,
         export: bool = False,
     ):
-        """List sessions using ClickHouse backend.
+        """Read one page of sessions, without what a row shows beside its numbers.
 
-        When ``org_project_ids`` is provided the builder is constructed
-        with `project_ids=...` and the session list spans all projects in
-        the org.
+        When ``org_project_ids`` is provided the list spans all of them.
 
         ``bookmark_filter`` is the optional synthetic ``trace_session_id``
-        IN/NOT-IN filter (built by ``_build_bookmark_filter`` from the PG
-        ``TraceSessionOverlay``) that implements the three-state ``bookmarked``
-        flag against the CH path (DESIGN §5.2). ``None`` ⇒ no bookmark filtering.
+        IN/NOT-IN filter of ``_build_bookmark_filter``.
 
         Export responses must be complete. A numbered or lower-bound page is
         therefore rejected instead of being serialized as a silently truncated
@@ -4018,9 +2939,6 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
                 {"column_id": "end_user_id", "filter_config": resolved_config}
             )
 
-        # Three-state bookmark filter (DESIGN §5.2): a synthetic
-        # ``trace_session_id`` IN/NOT-IN over the PG overlay's bookmarked ids,
-        # resolved by ``_build_bookmark_filter``. None ⇒ no bookmark filtering.
         if bookmark_filter is not None:
             filters.append(bookmark_filter)
 
@@ -4046,10 +2964,9 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
         cursor_query = {
             **validated_data,
             "filters": list(filters),
-            # Old tokens contain insert-only rollup time/raw-ID boundaries.
-            # Bind the new contract before both decode and encode so they fail
-            # closed instead of being interpreted as canonical latest state.
-            "session_order_contract": "latest-root-physical-key-v2-string-page-first",
+            # Bound before both decode and encode, so a token of an earlier
+            # order fails closed instead of being read as a place in this one.
+            "session_order_contract": "session-start-us-v3",
         }
         cursor_state = None
         if cursor_token:
@@ -4068,218 +2985,70 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
             for item in filters
             if isinstance(item, dict)
         )
-        annotation_label_ids = []
-        annotation_label_ids_by_project = None
+        scoped_project_ids = [
+            str(value) for value in (org_project_ids if org_scope else [project_id])
+        ]
+        annotation_label_ids = None
         if needs_annotation_completeness:
             if org_scope:
                 labels_by_project = get_annotation_labels_by_project(
-                    [str(value) for value in org_project_ids],
-                    organization=org,
+                    scoped_project_ids, organization=org
                 )
-                annotation_label_ids_by_project = {
-                    project_key: [str(label.id) for label in labels]
-                    for project_key, labels in labels_by_project.items()
+                annotation_label_ids = {
+                    one: [str(label.id) for label in labels_by_project.get(one, ())]
+                    for one in scoped_project_ids
                 }
             else:
-                annotation_labels = get_annotation_labels_for_project(project_id)
-                annotation_label_ids = [str(label.id) for label in annotation_labels]
+                annotation_label_ids = [
+                    str(label.id)
+                    for label in get_annotation_labels_for_project(project_id)
+                ]
 
-        builder = SessionListQueryBuilderV2(
-            project_id=None if org_scope else str(project_id),
-            project_ids=[str(p) for p in org_project_ids] if org_scope else None,
-            filters=filters,
+        page = _session_page(
+            scoped_project_ids,
+            filters,
+            annotation_labels=annotation_label_ids,
             page_number=page_number,
             page_size=page_size,
             sort_params=sort_params,
-            user_id=None,
-            annotation_label_ids=annotation_label_ids,
-            annotation_label_ids_by_project=annotation_label_ids_by_project,
-            bounded_internal_scan=cursor_enabled,
         )
-        # Pin before any route or seed decision reads the slack, so every
-        # statement of this hop uses the value the pagination started with.
-        pin_filter_seed_witness_slack(builder, cursor_state)
-        prefer_bounded = builder.prefers_bounded_filter_page() is True
-        candidate_cursor = bool(
-            cursor_enabled
-            and not prefer_bounded
-            and builder.supports_candidate_cursor_page()
+        before_time, before_id = (
+            (cursor_state.order[0], str(cursor_state.order[1]))
+            if cursor_state is not None
+            else (None, None)
         )
-        if (
-            cursor_enabled
-            and not candidate_cursor
-            and not builder.supports_bounded_filter_scan()
-        ):
-            if cursor_state is not None:
-                raise ListCursorError(
-                    "cursor_unsupported",
-                    "Cursor pagination is unavailable for this query shape.",
-                )
-            cursor_enabled = False
-            builder._bounded_internal_scan = False
-
-        def _page_read_settings(max_result_rows):
-            # The cursor freezes window/keyset progress only. Each finite read
-            # resolves current latest state without a merge-unstable ceiling.
-            return _session_read_settings(max_result_rows=max_result_rows)
-
-        # Phase 1: select the exact page identities before hydrating cost/token,
-        # content, and attributes. Default/session-level shapes use the narrow
-        # one-query candidate selector. Scalar span attributes (for example
-        # ``final_status``) use adjacent root-session seed pages plus finite
-        # latest-state classification. The latter avoids the historical
-        # full-window GROUP BY that timed out on high-volume tenants while
-        # preserving the same newest-session page membership.
-        candidate_first = (
-            not prefer_bounded
-            and builder.supports_candidate_first_page()
-            and (not cursor_enabled or candidate_cursor)
+        found = read_candidate_slice_page(
+            page=page,
+            service=service,
+            deadline=read_deadline,
+            query_timeout_ms=SESSION_LIST_QUERY_TIMEOUT_MS,
+            before_start_time=before_time,
+            before_session_id=before_id,
         )
-        bounded_page = None
-        candidate_cursor_has_more = False
-        if not candidate_first and not builder.supports_bounded_filter_scan():
-            degraded_error_code = builder.bounded_filter_degraded_error_code()
-            logger.warning(
-                "bounded_session_list_shape_unsupported",
-                filter_count=len(filters),
-                sort_count=len(sort_params),
-                error_code=degraded_error_code,
+        page_candidates = found.rows
+        seen_before = cursor_state.seen_rows if cursor_state is not None else 0
+        total_count = seen_before + found.remaining_count
+        has_more = seen_before + page_number * page_size + len(page_candidates) < (
+            total_count
+        )
+        if not page_candidates and page_number:
+            # A page past the end has no row to carry the total.
+            counted = read_rows(
+                service,
+                page.count(),
+                deadline=read_deadline,
+                cap_ms=SESSION_LIST_QUERY_TIMEOUT_MS,
             )
-            if degraded_error_code == "unsupported_filter_shape":
-                raise UnsupportedFilterShapeError(
-                    "session filter configuration is invalid"
-                )
-            if degraded_error_code == "unsupported_filter_modifiers":
-                return self._gm.custom_error_response(
-                    drf_status.HTTP_400_BAD_REQUEST,
-                    "This sort can't be combined with the current filters. Clear the sort or the filter.",
-                    code="unsupported_sort_filter_combination",
-                )
-            return self._gm.custom_error_response(
-                drf_status.HTTP_503_SERVICE_UNAVAILABLE,
-                "This session filter or sort is temporarily unavailable. Please retry shortly.",
-                code="service_unavailable",
-            )
+            total_count = int(counted[0]["total"]) if counted else 0
+            has_more = False
 
-        candidate_total_count: int | None = None
-        candidate_total_is_lower_bound = False
-        if candidate_first:
-            if candidate_cursor:
-                # The candidate statement replays latest state across whatever
-                # window it is given, and on a high-volume tenant a month-long
-                # window does not return inside the request wall. The reader
-                # below issues the SAME statement over the newest slice whose
-                # rows fit a budget, then proves the page exact against full
-                # state before publishing it, widening to the whole window when
-                # it cannot. See ``selectors.session_candidate_slice``.
-                slice_page = read_candidate_slice_page(
-                    builder=builder,
-                    analytics=analytics,
-                    deadline=read_deadline,
-                    read_settings=_page_read_settings,
-                    query_timeout_ms=SESSION_LIST_QUERY_TIMEOUT_MS,
-                    before_start_time=(
-                        cursor_state.order[0] if cursor_state is not None else None
-                    ),
-                    before_session_id=(
-                        str(cursor_state.order[1]) if cursor_state is not None else None
-                    ),
-                )
-                page_candidates = slice_page.rows
-                candidate_cursor_has_more = slice_page.has_more
-                prior_seen_rows = (
-                    cursor_state.seen_rows if cursor_state is not None else 0
-                )
-                # A narrowed scan cannot see sessions whose every root is below
-                # its floor, so this total is the proven prefix, exactly as on
-                # the bounded filter route: rows already published plus the
-                # candidates the reader verified against the whole window, not
-                # the slice's own count. Re-running the legacy full-window
-                # count would reintroduce the timeout this path removes.
-                candidate_total_count = prior_seen_rows + slice_page.remaining_count
-                candidate_total_is_lower_bound = slice_page.slice_start is not None
-            else:
-                page_query, page_params = builder.build_candidate_page_query()
-                page_result = analytics.execute_ch_query(
-                    page_query,
-                    page_params,
-                    timeout_ms=read_deadline.remaining_ms(
-                        SESSION_LIST_QUERY_TIMEOUT_MS
-                    ),
-                    settings=_page_read_settings(page_size + 1),
-                )
-                page_candidates = list(page_result.data or [])[:page_size]
-            if not candidate_cursor and page_candidates:
-                candidate_total_count = int(
-                    page_candidates[0].get("total_count", 0) or 0
-                )
-        else:
-            bounded_page = _read_session_filter_page(
-                builder,
-                analytics,
-                read_deadline,
-                cursor_state=cursor_state,
-                cursor_enabled=cursor_enabled,
-                page_wall=bool(validated_data.get("page_wall", True)),
-            )
-            if not bounded_page.complete:
-                if bounded_page.error_code == PAGE_DEPTH_EXCEEDED_CODE:
-                    logger.info(
-                        "session_list_page_depth_exceeded",
-                        project_id=str(project_id) if project_id else None,
-                        page_number=page_number,
-                        page_size=page_size,
-                    )
-                    return self._gm.custom_error_response(
-                        drf_status.HTTP_422_UNPROCESSABLE_ENTITY,
-                        PAGE_DEPTH_EXCEEDED_MESSAGE,
-                        code=PAGE_DEPTH_EXCEEDED_CODE,
-                    )
-                logger.warning(
-                    "session_list_bounded_read_incomplete",
-                    project_id=str(project_id) if project_id else None,
-                    page_number=page_number,
-                    error_code=bounded_page.error_code,
-                    query_count=bounded_page.query_count,
-                )
-                if not cursor_enabled or bounded_page.continuation_slice_end is None:
-                    return self._gm.custom_error_response(
-                        drf_status.HTTP_503_SERVICE_UNAVAILABLE,
-                        "Filtered session data is temporarily unavailable. Please retry.",
-                        code="service_unavailable",
-                    )
-            page_candidates = bounded_page.rows
-            # As on bounded trace/span lists, this is the proven count prefix.
-            # Re-running the legacy full-window count would reintroduce the
-            # exact timeout this path removes.
-            candidate_total_count = (
-                (cursor_state.seen_rows if cursor_state is not None else 0)
-                + bounded_page.total_rows_lower_bound
-                if cursor_enabled
-                else bounded_page.total_rows_lower_bound
-            )
-
-        if org_scope and any(
-            max(
-                int(row.get("project_count", 1) or 1),
-                int(row.get("max_project_count", 1) or 1),
-            )
-            > 1
-            for row in page_candidates
-        ):
+        collisions = sum(int(row["project_count"]) > 1 for row in page_candidates)
+        if collisions:
             # Session IDs are the public/enrichment key.  Never merge data from
-            # two projects if a malformed import reused that UUID; relational
-            # classification reports the collision before any ID-only hydration.
+            # two projects if a malformed import reused that UUID.
             session_logger.warning(
                 "organization_session_identity_collision",
-                collision_count=sum(
-                    max(
-                        int(row.get("project_count", 1) or 1),
-                        int(row.get("max_project_count", 1) or 1),
-                    )
-                    > 1
-                    for row in page_candidates
-                ),
+                collision_count=collisions,
             )
             return self._gm.custom_error_response(
                 drf_status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -4288,15 +3057,12 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
             )
 
         return SessionPageSelection(
-            builder=builder,
+            page=page,
             filters=filters,
             attested_filters=attested_filters,
             page_candidates=page_candidates,
-            candidate_total_count=candidate_total_count,
-            bounded_page=bounded_page,
-            candidate_cursor=candidate_cursor,
-            candidate_cursor_has_more=candidate_cursor_has_more,
-            candidate_total_is_lower_bound=candidate_total_is_lower_bound,
+            candidate_total_count=total_count,
+            has_more=has_more,
             cursor_enabled=cursor_enabled,
             cursor_state=cursor_state,
             cursor_scope=cursor_scope,
@@ -4304,246 +3070,126 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
             end_user_display=end_user_display,
         )
 
-    def _list_sessions_clickhouse(
+    def _list_sessions_page(
         self,
         request,
         project_id,
         project,
-        analytics,
+        service,
         validated_data,
         org_project_ids=None,
         bookmark_filter=None,
         read_deadline: ReadDeadline | None = None,
         export: bool = False,
     ):
-        """Hydrate the identities proved by the shared Session page reader."""
+        """One page of sessions with all that its rows show."""
         read_deadline = read_deadline or ReadDeadline.start(
             SESSION_LIST_WALL_DEADLINE_MS
         )
-        from tracer.services.clickhouse.v2.trajectory_hydration import (
-            TrajectoryReadState,
-            lazy_read_state_snapshot,
-            trajectory_read_state,
+        selection = self._select_session_page(
+            request,
+            project_id,
+            project,
+            service,
+            validated_data,
+            org_project_ids,
+            bookmark_filter,
+            read_deadline,
+            export,
         )
-
-        # One read state for the whole page: the page selection, the page
-        # hydration SQL and the content hydration of its rows below. The
-        # builder decides once, under the state it first sees, whether the
-        # current-fact relation (stored previews, no refs) may answer; a
-        # selection under NOT_READY followed by a hydration build under READY
-        # would read those previews as content with no refs to resolve. A
-        # second read could differ (a READY from the fallback probe or a true
-        # flag is not latched; a NOT_READY with an items table lasts 1 s).
-        # The state is read when first needed, so a page that needs none
-        # (no candidates, no state-dependent source choice) probes nothing.
-        with lazy_read_state_snapshot() as page_read_state:
-            selection = self._select_session_page(
-                request,
-                project_id,
-                project,
-                analytics,
-                validated_data,
-                org_project_ids,
-                bookmark_filter,
-                read_deadline,
-                export,
-            )
         if not isinstance(selection, SessionPageSelection):
             return selection
-        builder = selection.builder
+        page = selection.page
         attested_filters = selection.attested_filters
         page_candidates = selection.page_candidates
-        candidate_total_count = selection.candidate_total_count
-        bounded_page = selection.bounded_page
-        candidate_cursor = selection.candidate_cursor
+        total_count = selection.candidate_total_count
         cursor_enabled = selection.cursor_enabled
         end_user_display = selection.end_user_display
         org_scope = bool(org_project_ids)
-        page_number = builder.page_number
+        page_number = page.page_number
 
-        candidate_ids = [
-            str(row.get("session_id", ""))
-            for row in page_candidates
-            if row.get("session_id")
-        ]
-
-        # Once the finite page identities are known, every remaining CH read is
-        # independent and candidate-scoped. Run those reads concurrently under
-        # the one request wall deadline: endpoint time is selector + slowest
-        # enrichment, never selector plus independent per-query allowances.
-        hydration_query = ""
-        hydration_params: dict = {}
-        hydration_read_state = TrajectoryReadState.NOT_READY
-        if candidate_ids:
-            # The state the page was selected under, never a second read; read
-            # here when nothing earlier needed it. Its rows are hydrated under
-            # the same state below.
-            with lazy_read_state_snapshot(page_read_state):
-                hydration_query, hydration_params = builder.build_page_hydration_query(
-                    candidate_ids
-                )
-                hydration_read_state = trajectory_read_state()
-
-        # Get total count — skip the expensive count query when we can infer
-        # the total from the Phase 1 result size.
-        count_query = ""
-        count_params: dict = {}
-        if candidate_total_count is None:
-            # An out-of-range page has no row to carry count() OVER(). Run the
-            # identity-only exact counter, never the historical raw aggregate.
-            with lazy_read_state_snapshot(page_read_state):
-                count_query, count_params = builder.build_candidate_count_query()
-
-        curated_project_ids = org_project_ids or ([project_id] if project_id else None)
-        fallback_row_project_id = str(
-            project_id
-            or (
-                org_project_ids[0]
-                if org_project_ids is not None and len(org_project_ids) == 1
-                else ""
-            )
-        )
+        candidate_ids = [str(row["session_id"]) for row in page_candidates]
+        curated_project_ids = page.project_ids
         project_id_by_session = {
-            str(row.get("session_id") or ""): str(
-                row.get("project_id") or fallback_row_project_id
-            )
-            for row in page_candidates
-            if row.get("session_id")
+            str(row["session_id"]): str(row["project_id"]) for row in page_candidates
         }
 
-        def _execute_page_query(query, params, max_result_rows):
-            return analytics.execute_ch_query(
-                query,
-                params,
-                timeout_ms=read_deadline.remaining_ms(
-                    SESSION_LIST_ENRICHMENT_TIMEOUT_MS
-                ),
-                settings=_session_read_settings(max_result_rows=max_result_rows),
-            )
-
         # Requested custom columns a root may not carry: read each from the
-        # session's member spans. Attachment keys are never served, and a
-        # promoted or sentinel key keeps its root value (rebuilt from content).
+        # session's member spans. Attachment keys are never served.
         from simulate.utils.recording_visibility import names_attachment
-        from tracer.services.clickhouse.v2.trajectory_sql import (
-            is_promoted_or_sentinel_key,
+
+        member_attribute_keys = list(
+            dict.fromkeys(
+                key
+                for key in validated_data.get("attribute_keys") or ()
+                if not names_attachment(key)
+            )
         )
-        from tracer.views.trace import TRACE_LIST_ENRICHMENT_CHUNK_SIZE
 
-        member_attribute_keys = [
-            key
-            for key in validated_data.get("attribute_keys") or ()
-            if not names_attachment(key) and not is_promoted_or_sentinel_key(key)
-        ]
-        # task name -> (query, params, row bound: identities x keys)
-        member_attribute_tasks: dict[str, tuple[str, dict, int]] = {}
-        if candidate_ids and member_attribute_keys:
-            identities = [
-                (project_id_by_session[sid], sid)
-                for sid in candidate_ids
-                if project_id_by_session.get(sid)
-            ]
-            chunk_size = min(
-                TRACE_LIST_ENRICHMENT_CHUNK_SIZE, SESSION_ATTRIBUTE_PAGE_LIMIT
+        # Once the page's sessions are known, every other read is independent
+        # and limited to them. They run at once under the request's one wall.
+        completed: dict[str, Any] = {}
+        if candidate_ids:
+            raw_ids = page.raw_ids(
+                _span_reader(service, read_deadline, SESSION_LIST_ENRICHMENT_TIMEOUT_MS),
+                candidate_ids,
             )
-            try:
-                with lazy_read_state_snapshot(page_read_state):
-                    for index, start in enumerate(
-                        range(0, len(identities), chunk_size)
-                    ):
-                        chunk = identities[start : start + chunk_size]
-                        query, params = builder.build_session_span_attributes_query(
-                            chunk, member_attribute_keys
-                        )
-                        if query:
-                            member_attribute_tasks[f"session_attributes:{index}"] = (
-                                query,
-                                params,
-                                len(chunk) * len(member_attribute_keys),
-                            )
-            except ValueError:
-                session_logger.warning(
-                    "session_list_attribute_scope_invalid",
-                    project_id=str(project_id) if project_id else None,
-                    page_number=page_number,
+            statements = {
+                "messages": page.messages(raw_ids),
+                "attributes": page.root_attributes(raw_ids),
+            }
+            if member_attribute_keys:
+                statements["members"] = page.member_attributes(
+                    raw_ids, member_attribute_keys
                 )
-                return self._gm.custom_error_response(
-                    drf_status.HTTP_503_SERVICE_UNAVAILABLE,
-                    "Session data is temporarily unavailable. Please retry.",
-                    code="service_unavailable",
-                )
-
-        tasks: dict[str, tuple] = {}
-        if hydration_query:
-            tasks["hydration"] = (
-                _execute_page_query,
-                (hydration_query, hydration_params, max(1, len(candidate_ids))),
-            )
-        for task_name, (query, params, expected_rows) in member_attribute_tasks.items():
-            tasks[task_name] = (_execute_page_query, (query, params, expected_rows))
-        if count_query:
-            tasks["count"] = (
-                _execute_page_query,
-                (count_query, count_params, 1),
-            )
-        completed: dict[str, object] = {}
-        if tasks:
-            pool = ThreadPoolExecutor(max_workers=min(4, len(tasks)))
+            pool = ThreadPoolExecutor(max_workers=len(statements))
             futures = {
-                pool.submit(callable_, *call_args): phase
-                for phase, (callable_, call_args) in tasks.items()
+                pool.submit(
+                    read_rows,
+                    service,
+                    statement,
+                    deadline=read_deadline,
+                    cap_ms=SESSION_LIST_ENRICHMENT_TIMEOUT_MS,
+                ): phase
+                for phase, statement in statements.items()
             }
             try:
-                # These two helpers use clickhouse-connect singleton readers
-                # and a PG overlay read, so keep them on the request thread.
-                # They overlap the native-driver futures above while sharing
-                # the same remaining wall deadline.
-                if candidate_ids:
-                    try:
-                        completed["names"] = self._fetch_session_names(
-                            candidate_ids,
-                            curated_project_ids,
-                            read_deadline,
-                            project_id_by_session=project_id_by_session,
-                        )
-                    except Exception as exc:
-                        if not (
-                            is_read_budget_error(exc) or is_clickhouse_query_error(exc)
-                        ):
-                            raise
-                        # A display-name lookup is optional enrichment: the
-                        # selector and page hydration are already exact. Keep
-                        # the rows/cursor and fall back to a null display label.
-                        session_logger.warning(
-                            "session_list_name_enrichment_unavailable",
-                            project_id=str(project_id) if project_id else None,
-                            page_number=page_number,
-                            error_type=type(exc).__name__,
-                        )
-                        completed["names"] = {}
-                    try:
-                        completed["end_users"] = self._fetch_end_user_info(
-                            candidate_ids,
-                            analytics,
-                            curated_project_ids,
-                            read_deadline,
-                        )
-                    except Exception as exc:
-                        if not (
-                            is_read_budget_error(exc) or is_clickhouse_query_error(exc)
-                        ):
-                            raise
-                        # User labels are likewise presentation-only here;
-                        # membership was decided by the bounded selector. A CH
-                        # memory/timeout failure must not discard that exact page
-                        # or advance a different cursor checkpoint on retry.
-                        session_logger.warning(
-                            "session_list_end_user_enrichment_unavailable",
-                            project_id=str(project_id) if project_id else None,
-                            page_number=page_number,
-                            error_type=type(exc).__name__,
-                        )
-                        completed["end_users"] = {}
+                # These two also read PostgreSQL or share the request's
+                # connection, so they stay on the request thread.
+                try:
+                    completed["names"] = self._fetch_session_names(
+                        candidate_ids,
+                        curated_project_ids,
+                        read_deadline,
+                        project_id_by_session=project_id_by_session,
+                    )
+                except Exception as exc:
+                    if not is_read_unavailable_error(exc):
+                        raise
+                    # A display name is optional: the page itself is exact.
+                    # Keep the rows and the cursor, without the labels.
+                    session_logger.warning(
+                        "session_list_name_enrichment_unavailable",
+                        project_id=str(project_id) if project_id else None,
+                        page_number=page_number,
+                        error_type=type(exc).__name__,
+                    )
+                    completed["names"] = {}
+                try:
+                    completed["end_users"] = self._fetch_end_user_info(
+                        service, page, raw_ids, read_deadline
+                    )
+                except Exception as exc:
+                    if not is_read_unavailable_error(exc):
+                        raise
+                    # User labels are likewise presentation only.
+                    session_logger.warning(
+                        "session_list_end_user_enrichment_unavailable",
+                        project_id=str(project_id) if project_id else None,
+                        page_number=page_number,
+                        error_type=type(exc).__name__,
+                    )
+                    completed["end_users"] = {}
                 for future, phase in futures.items():
                     completed[phase] = future.result(
                         timeout=read_deadline.remaining_ms() / 1000
@@ -4569,120 +3215,29 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
             finally:
                 pool.shutdown(wait=False, cancel_futures=True)
 
-        hydration_result = completed.get("hydration")
-        hydration_rows = list(
-            hydration_result.data if hydration_result is not None else []
-        )
-        messages_unavailable: dict[str, list[str]] = {}
-        if hydration_rows:
-            from tracer.services.clickhouse.v2.query_builders.session_list import (
-                SESSION_MESSAGES_UNAVAILABLE_KEY,
-                hydrate_session_page_rows,
-            )
-            from tracer.services.clickhouse.v2.trajectory_refs import (
-                analytics_items_query,
-            )
-
-            # A page read with content refs (only while the store is
-            # readable) has its first/last messages and compacted roots'
-            # attributes hydrated here; a dev page has no refs and is left
-            # as it is. The state is the one the hydration SQL was built
-            # under, never a new read. An items failure raises
-            # TrajectoryHydrationUnavailable (503).
-            read_state = hydration_read_state
-            if read_state.projects_pointers:
-                hydrate_session_page_rows(
-                    hydration_rows,
-                    analytics_items_query(
-                        analytics,
-                        timeout_ms=lambda: read_deadline.remaining_ms(
-                            SESSION_LIST_ENRICHMENT_TIMEOUT_MS
-                        ),
-                    ),
-                    state=read_state,
-                    surface="session_csv" if export else "session_list",
-                    csv=bool(export),
-                    project_id=(
-                        None
-                        if org_scope
-                        else (str(project_id) if project_id is not None else "")
-                    ),
-                    project_ids=(
-                        [str(p) for p in org_project_ids] if org_scope else None
-                    ),
-                )
-                for row in hydration_rows:
-                    sides = row.pop(SESSION_MESSAGES_UNAVAILABLE_KEY, None)
-                    if sides:
-                        messages_unavailable[str(row.get("session_id", ""))] = sides
-        metrics_by_id = {str(row.get("session_id", "")): row for row in hydration_rows}
-        # Preserve the candidate selector's deterministic order rather than
-        # depending on GROUP BY output order from the hydration query.
-        actual_data = [
-            metrics_by_id[sid] for sid in candidate_ids if sid in metrics_by_id
-        ]
-        if len(actual_data) != len(candidate_ids):
+        words = {str(row["session_id"]): row for row in completed.get("messages") or ()}
+        if len(words) != len(candidate_ids):
+            # A session of the page lost its spans between the two reads.
             session_logger.warning(
                 "session_list_metrics_hydration_incomplete",
                 expected_rows=len(candidate_ids),
-                actual_rows=len(actual_data),
+                actual_rows=len(words),
             )
             return self._gm.custom_error_response(
                 drf_status.HTTP_503_SERVICE_UNAVAILABLE,
                 "Session data is temporarily unavailable. Please retry.",
                 code="service_unavailable",
             )
-        session_ids_page = [str(row.get("session_id", "")) for row in actual_data]
-
-        if candidate_total_count is not None:
-            total_count = candidate_total_count
-        else:
-            count_result = completed.get("count")
-            if (
-                org_scope
-                and count_result is not None
-                and count_result.data
-                and int(count_result.data[0].get("max_project_count", 1) or 1) > 1
-            ):
-                session_logger.warning(
-                    "organization_session_identity_collision",
-                    collision_count=1,
-                )
-                return self._gm.custom_error_response(
-                    drf_status.HTTP_503_SERVICE_UNAVAILABLE,
-                    "Session data is temporarily unavailable. Please retry.",
-                    code="service_unavailable",
-                )
-            total_count = (
-                count_result.data[0].get("total", 0)
-                if count_result is not None and count_result.data
-                else 0
-            )
-
-        formatted = builder.format_sessions(
-            [(list(row.values())) for row in actual_data],
-            list(actual_data[0].keys()) if actual_data else [],
-        )
+        session_ids_page = candidate_ids
+        formatted = [
+            _session_entry(row, words[str(row["session_id"])]) for row in page_candidates
+        ]
         name_map = completed.get("names") or {}
         end_user_map = completed.get("end_users") or {}
-        attr_result_data = builder.expand_page_attribute_rows(hydration_rows)
+        attr_result_data = root_attribute_rows(completed.get("attributes") or ())
         for entry in formatted:
             session_id = str(entry.get("session_id", ""))
-            entry_project_id = project_id_by_session.get(session_id, "")
-            if not entry_project_id:
-                session_logger.warning(
-                    "session_list_project_evidence_missing",
-                    session_id=session_id,
-                )
-                return self._gm.custom_error_response(
-                    drf_status.HTTP_503_SERVICE_UNAVAILABLE,
-                    "Session data is temporarily unavailable. Please retry.",
-                    code="service_unavailable",
-                )
-            entry["project_id"] = entry_project_id
-            if session_id in messages_unavailable:
-                # The stored preview is shown and marked as not the full content.
-                entry["content_unavailable"] = messages_unavailable[session_id]
+            entry["project_id"] = project_id_by_session[session_id]
             entry["session_name"] = name_map.get(session_id)
             entry["created_at"] = entry.get("start_time")
             end_user = end_user_map.get(session_id, {})
@@ -4719,47 +3274,20 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
         # A requested key no root carries: the latest live member span's value.
         # The rows also feed the recording gate below, as root rows do.
         member_attribute_rows: list[dict[str, Any]] = []
-        if member_attribute_tasks:
-            from tracer.views.trace import projected_attribute_value
-
-            requested_member_keys = set(member_attribute_keys)
-            # By session id: each row's project must be its page session's.
+        if completed.get("members"):
             member_values: dict[str, dict[str, Any]] = {}
             member_marks: set[str] = set()
-            try:
-                for task_name, task in member_attribute_tasks.items():
-                    expected_rows = task[2]
-                    task_result = cast(QueryResult | None, completed.get(task_name))
-                    task_rows = list(task_result.data if task_result else [])
-                    if len(task_rows) > expected_rows:
-                        raise ValueError("session attribute replay exceeded its bound")
-                    for row in task_rows:
-                        sid = str(row.get("session_id") or "")
-                        if not sid or project_id_by_session.get(sid) != str(
-                            row.get("project_id") or ""
-                        ):
-                            raise ValueError("session attribute row escaped the page")
-                        if row.get("member_resource_mark"):
-                            member_marks.add(sid)
-                        values = member_values.setdefault(sid, {})
-                        projected = projected_attribute_value(
-                            row, requested_member_keys, values
-                        )
-                        if projected is not None:
-                            key, value = projected
-                            values[key] = value
-            except ValueError as exc:
-                session_logger.warning(
-                    "session_list_attribute_replay_invalid",
-                    error_type=type(exc).__name__,
-                    project_id=str(project_id) if project_id else None,
-                    page_number=page_number,
-                )
-                return self._gm.custom_error_response(
-                    drf_status.HTTP_503_SERVICE_UNAVAILABLE,
-                    "Session data is temporarily unavailable. Please retry.",
-                    code="service_unavailable",
-                )
+            for row in completed["members"]:
+                sid = str(row["session_id"])
+                if row["marked"]:
+                    member_marks.add(sid)
+                found_values = {
+                    key: json.loads(row[f"value_{number}"])
+                    for number, key in enumerate(member_attribute_keys)
+                    if row[f"value_{number}"]
+                }
+                # Skill file-read evidence is taken out here too.
+                member_values[sid] = stored_file_attributes(found_values, ch_numbers=True)
             for entry in formatted:
                 sid = str(entry.get("session_id", ""))
                 values = member_values.get(sid) or {}
@@ -4800,7 +3328,7 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
                     project_id=None if org_scope else str(project_id),
                     project_ids=evidence_project_ids,
                     filters=list(selection.filters),
-                    window=hydration_window(hydration_params),
+                    window=page.window_ns,
                     read_deadline=read_deadline,
                 )
             except (
@@ -4880,86 +3408,24 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
                         lid = str(label.id)
                         entry[lid] = session_scores.get(lid)
 
-        cursor_seen_rows, next_cursor, cursor_has_more = selection.cursor(total_count)
+        _, next_cursor, _ = selection.cursor(total_count)
 
-        # Candidate order can come from the insert-only session rollup; every
-        # returned row is still replayed through finite latest state, but that
-        # ordering source cannot retract historical versions, so a page built
-        # on it is inexact however complete the read was.  This qualifies the
-        # page, not the pagination mode, so it applies to both branches below.
-        candidate_seed_is_sampled = getattr(
-            builder, "filter_candidate_seed_is_sampled", None
-        )
-        ordering_source_exact = not (
-            callable(candidate_seed_is_sampled) and candidate_seed_is_sampled()
-        )
-
-        metadata = {"total_rows": total_count}
-        if candidate_cursor:
-            narrowed = selection.candidate_total_is_lower_bound
+        # The page is the exact ordered prefix and its total is exact: a read
+        # that could not finish raised instead of getting here.
+        metadata = {
+            "total_rows": total_count,
+            "total_rows_exact": total_count,
+            "total_rows_is_lower_bound": False,
+            "has_more": selection.has_more,
+            "query_complete": True,
+            "query_status": "complete",
+            "query_error_code": None,
+            **list_page_exactness(complete=True),
+        }
+        if cursor_enabled:
             metadata.update(
-                {
-                    **({} if narrowed else {"total_rows_exact": total_count}),
-                    "total_rows_is_lower_bound": narrowed,
-                    "has_more": cursor_has_more,
-                    "next_cursor": next_cursor,
-                    "next_cursor_fingerprint": (
-                        list_cursor_boundary_fingerprint(next_cursor)
-                    ),
-                    "query_complete": True,
-                    "query_status": "complete",
-                    "query_error_code": None,
-                    **list_page_exactness(
-                        complete=True,
-                        ordering_source_exact=ordering_source_exact,
-                    ),
-                }
-            )
-        elif bounded_page is not None:
-            # The selector proves page membership and whether another page
-            # exists, but it may stop once that ordered prefix is proved.  Its
-            # count is therefore a lower bound, not an exact full-window count.
-            # A page the reader did not finish is not made complete by the
-            # fact that it can be resumed. Carrying a cursor is what lets the
-            # caller continue; it is not evidence that this chunk is whole.
-            # Rule B makes a wall-stopped page the normal case on this route,
-            # so publishing it as complete would tell every caller that a
-            # short page is the whole answer.
-            public_chunk_complete = bounded_page.complete
-            metadata.update(
-                {
-                    "total_rows_is_lower_bound": True,
-                    "has_more": cursor_has_more
-                    if cursor_enabled
-                    else bounded_page.has_more,
-                    "query_complete": public_chunk_complete,
-                    "query_status": (
-                        "complete" if public_chunk_complete else bounded_page.status
-                    ),
-                    "query_error_code": (
-                        None if public_chunk_complete else bounded_page.error_code
-                    ),
-                    **list_page_exactness(
-                        complete=public_chunk_complete,
-                        ordering_source_exact=ordering_source_exact,
-                    ),
-                }
-            )
-        # Provenance names the source of an inexact page, so it belongs only
-        # where a page contract was published at all.
-        if not ordering_source_exact and (candidate_cursor or bounded_page is not None):
-            metadata["query_provenance"] = "spans_per_session_candidate"
-        if not candidate_cursor:
-            metadata.update(
-                cursor_page_metadata(
-                    enabled=cursor_enabled,
-                    has_more=cursor_has_more,
-                    seen_rows=cursor_seen_rows,
-                    next_cursor=next_cursor,
-                    unseen_row_proven=bool(
-                        bounded_page is not None and bounded_page.has_more
-                    ),
-                )
+                next_cursor=next_cursor,
+                next_cursor_fingerprint=list_cursor_boundary_fingerprint(next_cursor),
             )
         if export and (
             page_number != 0
@@ -5195,38 +3661,12 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
             project = _project_queryset_for_request(request).get(id=project_id)
 
             result = response.data.get("result", {})
-            rows = result.get("table")
-            # A message cell whose full content could not be read holds only
-            # its stored preview: in the CSV it carries the fixed marker. This
-            # is done here rather than with ``export=True``, which would also
-            # turn a truncated bounded page (disclosed in-band below) into a
-            # 503 and drop the cursor read.
-            from tracer.services.clickhouse.v2.query_builders.session_list import (
-                SESSION_MESSAGE_COLUMNS,
-            )
-            from tracer.services.clickhouse.v2.trajectory_hydration import (
-                CONTENT_UNAVAILABLE_KEY,
-                CSV_UNAVAILABLE_PREFIX,
-            )
-
-            for row in rows or ():
-                for column in row.get(CONTENT_UNAVAILABLE_KEY) or ():
-                    if column not in SESSION_MESSAGE_COLUMNS:
-                        continue
-                    value = row.get(column)
-                    text = value if isinstance(value, str) else str(value or "")
-                    if not text.startswith(CSV_UNAVAILABLE_PREFIX):
-                        row[column] = CSV_UNAVAILABLE_PREFIX + text
             return bounded_page_csv_response(
-                rows=rows,
+                rows=result.get("table"),
                 metadata=result.get("metadata"),
                 filename=f"{project.name or 'project'}_sessions.csv",
             )
 
-        except (TrajectoryHydrationUnavailable, TrajectoryContentUnavailable):
-            # The session list leaves these to the global handler (503, with
-            # Retry-After only when retrying can help); so does its export.
-            raise
         except Exception as exc:
             logger.exception(
                 "session_export_failed",
@@ -5262,11 +3702,13 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
                 session = self.get_object()
                 session_id = str(session.id)
                 session_name = session.name or ""
+                owner_project_id = session.project_id
             except Http404:
                 session_fields = _resolve_ch_session_fields(request, trace_session_id)
                 if not session_fields:
                     return self._gm.bad_request("Session not found.")
                 session_id = str(trace_session_id)
+                owner_project_id = session_fields["project_id"]
                 session_name = (
                     session_fields.get("display_name")
                     or session_fields.get("external_session_id")
@@ -5278,101 +3720,37 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
             page = qp.validated_data["page"]
             page_size = qp.validated_data["page_size"]
 
-            # Query the authoritative eval table through the CH25 connection.
-            from tracer.services.clickhouse.eval_logger_table import (
-                eval_logger_lifecycle_projection,
-                eval_logger_live_state_columns,
-                eval_logger_source,
-                eval_logger_version_column,
-            )
-            from tracer.services.clickhouse.v2.query_builders.trace_detail import (
-                _parse_output_str_list,
-            )
-
-            analytics = V2AnalyticsQueryService()
+            service = TrajectDbQueryService()
             read_deadline = ReadDeadline.start(SESSION_LIST_WALL_DEADLINE_MS)
-            el_table, _ = eval_logger_source()
-            _, el_pred = eval_logger_source(
-                "latest_eval", include_cdc_tombstone_guard=True
+            # An eval of a merged session can name any of its ids.
+            session_group_ids = list(
+                _expand_session_group(service, session_id, deadline=read_deadline)
             )
-            el_version = eval_logger_version_column(el_table)
-            lifecycle_projection = eval_logger_lifecycle_projection(el_table)
-            live_projection = ", ".join(
-                f"eval_scan.{column}"
-                for column in eval_logger_live_state_columns(el_table)
-            )
-            read_settings = {
-                **SESSION_LIST_READ_SETTINGS,
-                "max_result_bytes": SESSION_LIST_RESULT_BYTES,
-                "result_overflow_mode": "throw",
-            }
-
+            own_config_ids = _project_eval_config_ids(owner_project_id)
             total = _count_session_evals(
-                analytics,
-                session_id,
+                service,
+                session_group_ids,
+                own_config_ids,
                 read_deadline.remaining_ms(SESSION_LIST_QUERY_TIMEOUT_MS),
             )
 
             items = []
             if total > 0:
-                start = page * page_size
-                logs_q = f"""
-                    SELECT
-                        toString(id) AS id,
-                        toString(custom_eval_config_id) AS custom_eval_config_id,
-                        output_bool,
-                        output_float,
-                        output_str,
-                        output_str_list,
-                        error,
-                        error_message,
-                        eval_explanation,
-                        results_explanation,
-                        status,
-                        skipped_reason,
-                        target_type,
-                        created_at
-                    FROM (
-                        SELECT
-                            eval_scan.id,
-                            eval_scan.custom_eval_config_id,
-                            eval_scan.output_bool,
-                            eval_scan.output_float,
-                            eval_scan.output_str,
-                            eval_scan.output_str_list,
-                            eval_scan.error,
-                            eval_scan.error_message,
-                            eval_scan.eval_explanation,
-                            eval_scan.results_explanation,
-                            {lifecycle_projection},
-                            eval_scan.target_type,
-                            eval_scan.created_at,
-                            {live_projection}
-                        FROM {el_table} AS eval_scan
-                        WHERE eval_scan.trace_session_id = %(sid)s
-                          AND eval_scan.target_type = 'session'
-                        ORDER BY eval_scan.{el_version} DESC
-                        LIMIT 1 BY eval_scan.id
-                    ) AS latest_eval
-                    WHERE {el_pred}
-                    ORDER BY created_at DESC, id DESC
-                    LIMIT %(limit)s OFFSET %(offset)s
-                """
-                logs_r = analytics.execute_ch_query(
-                    logs_q,
-                    {"sid": session_id, "limit": page_size, "offset": start},
-                    timeout_ms=read_deadline.remaining_ms(
-                        SESSION_LIST_QUERY_TIMEOUT_MS
+                logs = read_rows(
+                    service,
+                    session_eval_rows(
+                        session_group_ids,
+                        own_config_ids,
+                        limit=page_size,
+                        offset=page * page_size,
                     ),
-                    settings={
-                        **read_settings,
-                        "max_result_rows": page_size,
-                    },
+                    deadline=read_deadline,
+                    cap_ms=SESSION_LIST_QUERY_TIMEOUT_MS,
                 )
 
                 config_ids = {
                     r["custom_eval_config_id"]
-                    for r in logs_r.data
+                    for r in logs
                     if r.get("custom_eval_config_id")
                 }
                 config_map = {}
@@ -5383,7 +3761,7 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
                     ).select_related("eval_template")
                     config_map = {str(c.id): c for c in configs}
 
-                for log in logs_r.data:
+                for log in logs:
                     error = bool(log.get("error"))
                     lifecycle = (log.get("status") or "").lower()
                     skipped_reason = log.get("skipped_reason") or None
@@ -5421,7 +3799,7 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
                     else:
                         # A choice that has no score is stored in this list alone.
                         result_label = ", ".join(
-                            _parse_output_str_list(log.get("output_str_list"))
+                            _output_labels(log.get("output_str_list"))
                         )
                         score_val = None
                         status = "success"
@@ -5498,7 +3876,7 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
         except ValidationError:
             return self._gm.bad_request("Session evaluation log request is invalid")
         except Exception as exc:
-            if is_clickhouse_api_read_unavailable_error(exc):
+            if is_read_unavailable_error(exc):
                 logger.warning(
                     "session_eval_logs_unavailable",
                     error_type=type(exc).__name__,

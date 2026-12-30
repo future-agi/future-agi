@@ -34,12 +34,8 @@ from tracer.services.simulation_visibility import (
     SIMULATION_ORIGIN_VALUE,
     SIMULATION_RUN_ID_KEY,
 )
-from tracer.tests._ch_seed import (
-    _ensure_ch_eval_logger_table,
-    _get_ch_client,
-    seed_ch_spans,
-    truncate_ch_eval_logger,
-)
+from tracer.services.trajectdb.client import get_trajectdb_client
+from tracer.tests._tdb_seed import seed_spans
 from tracer.tests.test_simulation_call_recordings import (
     ALL_URLS,
     CALL_URL,
@@ -130,9 +126,9 @@ def _request_eval_detail(
         evidence_execute_for(evidence_rows),
     )
     with patch(
-        "tracer.views.observation_span.V2AnalyticsQueryService"
-    ) as analytics_cls:
-        analytics_cls.return_value.get_eval_detail_ch.return_value = ch_row
+        "tracer.views.observation_span.TraceViewQueryService"
+    ) as service_cls:
+        service_cls.return_value.get_eval_detail.return_value = ch_row
         return auth_client.get(
             "/tracer/observation-span/get_evaluation_details/",
             {
@@ -298,9 +294,9 @@ def test_eval_details_fails_closed_on_evidence_or_lookup_failure(
 
     monkeypatch.setattr(simulation_recordings, "evidence_execute", failing_evidence)
     with patch(
-        "tracer.views.observation_span.V2AnalyticsQueryService"
-    ) as analytics_cls:
-        analytics_cls.return_value.get_eval_detail_ch.return_value = ch_row
+        "tracer.views.observation_span.TraceViewQueryService"
+    ) as service_cls:
+        service_cls.return_value.get_eval_detail.return_value = ch_row
         response = auth_client.get(
             "/tracer/observation-span/get_evaluation_details/",
             {
@@ -334,7 +330,7 @@ def test_eval_details_fails_closed_on_evidence_or_lookup_failure(
 
 
 @pytest.mark.integration
-def test_eval_details_gates_live_clickhouse_unserved_span_version(
+def test_eval_details_gates_live_unserved_span_version(
     auth_client, eval_detail_context
 ):
     project, config = eval_detail_context
@@ -357,56 +353,33 @@ def test_eval_details_gates_live_clickhouse_unserved_span_version(
         "created_at": now,
     }
     sample = _eval_row(trace_id, eval_logger_id=eval_id)
-    truncate_ch_eval_logger()
-    with _get_ch_client() as client:
-        client.command("SYSTEM STOP MERGES spans")
-    try:
-        seed_ch_spans([earlier_marked], version_from_created_at=True)
-        seed_ch_spans([latest_clean], version_from_created_at=True)
-        with _get_ch_client() as client:
-            _ensure_ch_eval_logger_table(client)
-            client.insert(
-                "tracer_eval_logger",
-                [
-                    [
-                        eval_id,
-                        trace_id,
-                        span_id,
-                        str(config.id),
-                        "span",
-                        1,
-                        sample["eval_explanation"],
-                        json.dumps(sample["output_metadata"]),
-                        now,
-                        now,
-                        1,
-                    ]
-                ],
-                column_names=[
-                    "id",
-                    "trace_id",
-                    "observation_span_id",
-                    "custom_eval_config_id",
-                    "target_type",
-                    "output_bool",
-                    "eval_explanation",
-                    "output_metadata",
-                    "created_at",
-                    "updated_at",
-                    "_peerdb_version",
-                ],
-            )
-        response = auth_client.get(
-            "/tracer/observation-span/get_evaluation_details/",
+    seed_spans([earlier_marked], arrived_when_created=True)
+    seed_spans([latest_clean], arrived_when_created=True)
+    get_trajectdb_client().insert_rows(
+        "pg_tracer_eval_logger",
+        [
             {
+                "id": eval_id,
+                "trace_id": trace_id,
                 "observation_span_id": span_id,
                 "custom_eval_config_id": str(config.id),
-            },
-        )
-    finally:
-        with _get_ch_client() as client:
-            client.command("SYSTEM START MERGES spans")
-        truncate_ch_eval_logger()
+                "target_type": "span",
+                "output_bool": True,
+                "eval_explanation": sample["eval_explanation"],
+                "output_metadata": json.dumps(sample["output_metadata"]),
+                "status": "completed",
+                "created_at": now.isoformat(),
+                "updated_at": now.isoformat(),
+            }
+        ],
+    )
+    response = auth_client.get(
+        "/tracer/observation-span/get_evaluation_details/",
+        {
+            "observation_span_id": span_id,
+            "custom_eval_config_id": str(config.id),
+        },
+    )
 
     assert response.status_code == status.HTTP_200_OK, response.content
     result = response.json()["result"]

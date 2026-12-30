@@ -16,19 +16,19 @@ from tracer.models.derived_metric import DerivedMetric, DerivedMetricVersion
 from tracer.models.project import Project
 from tracer.serializers.derived_metric import DerivedMetricWriteSerializer
 from tracer.serializers.filters import FilterListField
-from tracer.services.clickhouse.read_budget import ReadDeadline
-from tracer.services.clickhouse.v2.property_catalog.codec import (
+from tracer.services.read_deadlines import ReadDeadline
+from tracer.services.property_catalog.codec import (
     MAX_IDENTITY_COMPONENT_BYTES,
     CatalogCodecError,
     canonical_json,
     stable_property_id,
 )
-from tracer.services.clickhouse.v2.property_catalog.cursor import (
+from tracer.services.property_catalog.cursor import (
     PropertyCatalogCursorError,
 )
-from tracer.services.clickhouse.v2.property_catalog.models import PropertyCategory
-from tracer.services.clickhouse.v2.property_catalog.reader import PropertyCatalogReader
-from tracer.services.clickhouse.v2.property_catalog.source_adapters import (
+from tracer.services.property_catalog.models import PropertyCategory
+from tracer.services.property_catalog.reader import PropertyCatalogReader
+from tracer.services.property_catalog.source_adapters import (
     CurrentDefinitionSource,
     definition_metric,
 )
@@ -284,11 +284,11 @@ def test_cross_metric_active_pointer_is_hidden(tenant):
     assert other.project_id != metric.project_id
 
 
-def test_metric_pages_need_no_clickhouse_and_follow_active_version_only(tenant):
+def test_metric_pages_need_no_trace_store_and_follow_active_version_only(tenant):
     metric, active = create_metric(tenant)
     with patch(
-        "tracer.services.clickhouse.v2.property_catalog.connection.PropertyCatalogReadExecutor",
-        side_effect=AssertionError("metric metadata cannot open CH"),
+        "tracer.services.trajectdb.client.TrajectDbClient.query",
+        side_effect=AssertionError("metric metadata cannot read the trace store"),
     ):
         before = page(tenant, context="sessions").metrics[0]
         draft = create_version(

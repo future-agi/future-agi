@@ -413,7 +413,7 @@ class PostgresReadOnlyTests(unittest.TestCase):
                     with patch.object(probe, "postgres_connection", return_value=conn) as connect, \
                             patch.object(probe, "fixed_environment"), patch.object(probe.signal, "alarm") as alarm, \
                             contextlib.redirect_stdout(out), self.assertRaises(SystemExit) as caught:
-                        probe.main({}, postgres_tables=["public.first", "public.second"], clickhouse_tables=[])
+                        probe.main({}, postgres_tables=["public.first", "public.second"], trajectdb_tables=[])
                     self.assertEqual(caught.exception.code, 2)
                     self.assertEqual(out.getvalue(), "")
                     self.assertEqual(queries[-1], ("ROLLBACK", None))
@@ -469,33 +469,70 @@ class PostgresReadOnlyTests(unittest.TestCase):
             self.assertEqual(probe.postgres_table_sizes([]), [])
         connect.assert_not_called()
 
-    def test_clickhouse_uses_POST_explicit_readonly_and_bounded_catalog_results(self):
+    def test_trajectdb_reads_with_the_key_in_a_header_and_the_server_refuses_writes(self):
         probe = probe_module()
-        with patch.dict(os.environ, {"CH_USERNAME": "fixture", "CH_PASSWORD": "secret"}), \
-                patch.object(probe, "http", return_value=b'{"data":[[1]]}') as http:
-            self.assertEqual(probe.clickhouse("SELECT 1 FORMAT JSONCompact"), [[1]])
-        args, kwargs = http.call_args
-        self.assertIn("readonly=1", args[0])
-        self.assertIn("max_execution_time=5", args[0])
-        self.assertIn("result_overflow_mode=throw", args[0])
-        self.assertEqual(kwargs["data"], b"")
-        self.assertNotIn("secret", args[0])
+        answer = b'{"data":[["1"]],"meta":[],"rows":1}'
+        for env, key in (({"TRAJECTDB_API_KEY": "app-secret"}, "app-secret"),
+                         ({"TRAJECTDB_API_KEY": "app-secret", "TRAJECTDB_ADMIN_API_KEY": ""}, "app-secret"),
+                         ({"TRAJECTDB_API_KEY": "app-secret", "TRAJECTDB_ADMIN_API_KEY": "admin-secret"}, "admin-secret")):
+            with self.subTest(env=env), patch.dict(os.environ, env, clear=True), \
+                    patch.object(probe, "http", return_value=answer) as http:
+                self.assertEqual(probe.trajectdb("SELECT 1", {"param_table": "spans"}), [["1"]])
+                (url,), kwargs = http.call_args
+                self.assertEqual(url, "http://trajectdb:4318/?param_table=spans")
+                self.assertEqual(kwargs["headers"]["Authorization"], "Bearer " + key)
+                self.assertEqual(kwargs["headers"]["X-TrajectDB-Read-Only"], "1")
+                # X-API-Key would win over the bearer token; sending both is a known trap.
+                self.assertNotIn("X-API-Key", kwargs["headers"])
+                self.assertEqual(kwargs["data"], b"SELECT 1 FORMAT JSONCompact")
 
-    def test_clickhouse_active_parts_parameterized_and_empty_table_is_measured(self):
+    def test_a_200_that_is_not_the_expected_result_is_refused(self):
+        probe = probe_module()
+        with patch.dict(os.environ, {"TRAJECTDB_API_KEY": "k"}, clear=True):
+            for body in (b"[]", b"{}", b'{"data":null,"rows":0}', b'{"data":[["1"]],"rows":2}', b'{"data":[["1"]]}'):
+                with self.subTest(body=body), patch.object(probe, "http", return_value=body), \
+                        self.assertRaises(probe.ProbeError):
+                    probe.trajectdb("SELECT 1")
+
+    def test_trajectdb_sizes_sum_active_parts_and_never_read_a_missing_table_as_empty(self):
         probe = probe_module()
         calls = []
-        def query(sql, params):
-            calls.append((sql, params))
-            return [[1]] if "system.tables" in sql else [["12", "456"]]
-        with patch.object(probe, "clickhouse", side_effect=query):
-            self.assertEqual(probe.clickhouse_table_sizes(["default.trace"])[0]["bytes"], 456)
+        def measured(engine, parts):
+            def query(sql, params):
+                calls.append((sql, params))
+                return engine if "system.tables" in sql else parts
+            with patch.object(probe, "trajectdb", side_effect=query):
+                return probe.trajectdb_table_sizes(["default.spans"])
+        for engine in ("NativeColumnar", "MergeTree", "ReplacingMergeTree"):
+            self.assertEqual(measured([[engine]], [["5", "3826"], ["7", "0"]]),
+                             [{"engine": "trajectdb", "table": "default.spans", "rows": 12, "bytes": 3826}])
         self.assertIn("WHERE active AND", calls[1][0])
-        self.assertNotIn("default.trace", calls[1][0])
-        self.assertEqual(calls[1][1], {"param_database": "default", "param_table": "trace"})
-        with patch.object(probe, "clickhouse", side_effect=[[[1]], [[0, 0]]]):
-            self.assertEqual(probe.clickhouse_table_sizes(["default.trace"])[0]["rows"], 0)
-        with patch.object(probe, "clickhouse", return_value=[[0]]), self.assertRaises(probe.ProbeError):
-            probe.clickhouse_table_sizes(["default.missing"])
+        self.assertNotIn("spans", calls[1][0])
+        self.assertEqual(calls[1][1], {"param_database": "default", "param_table": "spans"})
+        self.assertEqual(measured([["MergeTree"]], [])[0]["rows"], 0)  # exists, never written
+        # TrajectDB answers 200 with no rows for each of these, exactly as for an empty table.
+        for engine in ([], [["View"]], [["NativeRollup"]], [["NativeLSM"]], [["SystemVirtual"]], [[None]]):
+            with self.subTest(engine=engine), self.assertRaises(probe.ProbeError):
+                measured(engine, [])
+        for parts in ([[5, 10]], [["5"]], [["-1", "0"]], [["5", None]], [["5.0", "1"]]):
+            with self.subTest(parts=parts), self.assertRaises(probe.ProbeError):
+                measured([["MergeTree"]], parts)
+
+    def test_the_mirror_must_read_this_installs_slot_and_have_copied_every_table(self):
+        probe = probe_module()
+        good = {"ready": True, "snapshot_complete": True, "lag_alert_active": False,
+                "slot": "futureagi_pg_mirror", "publication": "futureagi_publication"}
+        env = {"TRAJECTDB_PG_SLOT": good["slot"], "TRAJECTDB_PG_PUBLICATION": good["publication"]}
+        def check(status):
+            with patch.dict(os.environ, env, clear=True), \
+                    patch.object(probe, "http", return_value=json.dumps(status).encode()) as http:
+                probe.pg_mirror_readiness()
+                self.assertEqual(http.call_args.args, ("http://trajectdb-pg-mirror:8082/status",))
+        check(good)
+        for wrong in ({"ready": False}, {"ready": "true"}, {"snapshot_complete": False}, {"lag_alert_active": True},
+                      {"slot": "another"}, {"publication": None}):
+            with self.subTest(wrong=wrong), self.assertRaises(probe.ProbeError):
+                check({**good, **wrong})
 
 
 class RuntimeFixture:
@@ -623,7 +660,7 @@ class RuntimeBindingTests(unittest.TestCase):
 
     def test_every_image_volume_restart_and_network_observed(self):
         images, identities, volumes = self.runtime()
-        self.assertEqual(set(images), {"app", "postgres", "clickhouse"})
+        self.assertEqual(set(images), {"app", "postgres", "trajectdb", "trajectdb-pg-mirror"})
         self.assertEqual(set(volumes), set(images))
         self.assertEqual({r["restart_policy"] for r in identities.values()}, {"unless-stopped"})
         self.assertIn("network", identities["app"])
@@ -723,8 +760,8 @@ class RuntimeBindingTests(unittest.TestCase):
         comp = self.inst.manifest["components"]["code_executor"]
         ref = comp["image"]
         dgst = comp["digest"]
-        cid = "4" * 64
-        iid = "sha256:4" + "0" * 63
+        cid = "5" * 64
+        iid = "sha256:5" + "0" * 63
         self.inst.model["services"]["code-executor"] = {
             "image": ref, "environment": {"FIXTURE": "yes"}, "restart": "unless-stopped",
             "tmpfs": [
@@ -753,7 +790,7 @@ class RuntimeBindingTests(unittest.TestCase):
         cid = self._enable_code_executor()
         layout4 = topology_profile("standalone", (), has_code_executor=True)
         images, identities, volumes = state._runtime(self.inst, self.inst.binding, self.release, layout4)
-        self.assertEqual(set(images), {"app", "code-executor", "postgres", "clickhouse"})
+        self.assertEqual(set(images), {"app", "code-executor", "postgres", "trajectdb", "trajectdb-pg-mirror"})
         self.assertIsNone(identities["code-executor"]["volume"])
         self.assertEqual(sorted(identities["code-executor"]["tmpfs"]), ["/sandbox/scripts", "/tmp"])
 
@@ -767,7 +804,7 @@ class RuntimeBindingTests(unittest.TestCase):
             "2049:" + str(i), "8:1", "ext4", "e" * 64, 999999, 99999, 100, 200, 2) for i, role in enumerate(host.VOLUME_ROLES, 1)))
         with patch.object(state, "bounded_installation", side_effect=lambda obj, *args: obj),                 patch.object(state, "check_binding"), patch.object(state, "inspect_volume_storage", return_value=storage),                 patch.object(observer, "_probe", return_value=canonical_json(DOCUMENT)):
             observed = observer.observe(self.inst, current_release=release, execution_deployment={"files": files}, boundary="enrollment")
-        self.assertEqual(set(observed.containers), {"app", "code-executor", "postgres", "clickhouse"})
+        self.assertEqual(set(observed.containers), {"app", "code-executor", "postgres", "trajectdb", "trajectdb-pg-mirror"})
 
         for row in self.inst.records.values():
             row["State"].update(Running=False, Status="exited", ExitCode=0)
@@ -888,9 +925,9 @@ class RuntimeBindingTests(unittest.TestCase):
                     "migration_tables": [{"app_label": "app", "name": "0001_initial", "tables": [
                         {"engine": "postgres", "table": "public.trace"}]},
                         {"app_label": "app", "name": "0002_events", "tables": [
-                        {"engine": "clickhouse", "table": "default.events"}]}],
+                        {"engine": "trajectdb", "table": "default.events"}]}],
                     "tables": [{"engine": "postgres", "table": "public.trace", "reference_rows": 10, "reference_bytes": 20},
-                               {"engine": "clickhouse", "table": "default.events", "reference_rows": 30, "reference_bytes": 40}],
+                               {"engine": "trajectdb", "table": "default.events", "reference_rows": 30, "reference_bytes": 40}],
                     "duration_seconds": 1, "peak_disk_growth_bytes": 1, "wal_bytes": 1, "temp_bytes": 1,
                     "peak_memory_bytes": 1}
         transfer = VolumeTransferMeasurement({role: 10 for role in host.VOLUME_ROLES}, 1000)
@@ -1009,7 +1046,7 @@ class RuntimeBindingTests(unittest.TestCase):
                 patch.object(state, "inspect_backup_storage", return_value={"free_bytes": 98765}), self.assertRaises(GuardRefused):
             observer.measure_sizes(self.inst, source_observation=observed, backup_destination=self.inst.root)
 
-    def _inode_capacity_volumes(self, *, free_inodes=5000, members=(10001, 10001, 10001)):
+    def _inode_capacity_volumes(self, *, free_inodes=5000, members=(10001,) * 4):
         return tuple(host.VolumeFilesystem(role, "fixture-" + role, "2049:" + str(index), "8:1", "ext4",
             "e" * 64, 100 * 1024 ** 3, free_inodes, 4096, 10000, count)
             for index, (role, count) in enumerate(zip(host.VOLUME_ROLES, members), 1))
@@ -1050,9 +1087,9 @@ class RuntimeBindingTests(unittest.TestCase):
         from dataclasses import replace
         from deploy.update.compatibility import estimate_automatic_update
         from deploy.update.contracts import AutomationPolicy
-        members = (100, 200, 300)
+        members = (100, 200, 300, 400)
         required = sum(members) + 1024
-        for low_index in range(3):
+        for low_index in range(len(members)):
             for available in (required - 1, required):
                 volumes = tuple(replace(v, free_inodes=available if i == low_index else required + 10000)
                     for i, v in enumerate(self._inode_capacity_volumes(members=members)))
@@ -1079,7 +1116,7 @@ class RuntimeBindingTests(unittest.TestCase):
             return state.StandaloneHostSizeObservation((), {v.role: v.restore_work_bytes for v in rows},
                 min(v.free_bytes for v in rows), 100 * 1024 ** 3, volume_storage=rows)
         self.assertEqual(typed(volumes).volume_storage, volumes)
-        for i in range(3):
+        for i in range(len(volumes)):
             rows = tuple(replace(v, free_inodes=v.free_inodes - (index == i)) for index, v in enumerate(volumes))
             with self.subTest(short_filesystem=i):
                 with self.assertRaises(GuardRefused) as error:
@@ -1095,7 +1132,7 @@ class RuntimeBindingTests(unittest.TestCase):
         for bad in invalid:
             with self.subTest(bad=bad):
                 with self.assertRaises(GuardRefused) as error:
-                    self._measure_inode_sizes((base[0], bad, base[2]))
+                    self._measure_inode_sizes((base[0], bad, *base[2:]))
                 self.assertEqual(error.exception.reason_codes, (ReasonCode.RESTORE_CAPACITY_UNKNOWN,))
 
     def test_untrusted_fixture_ancestry_refuses_before_capacity_is_examined(self):
@@ -1119,7 +1156,7 @@ class RuntimeBindingTests(unittest.TestCase):
         from dataclasses import replace
         base = self._inode_capacity_volumes(free_inodes=100000)
         for bad in (replace(base[1], filesystem='xfs'), replace(base[1], backing_sha256='a'*64)):
-            rows = (base[0], bad, base[2])
+            rows = (base[0], bad, *base[2:])
             with self.subTest(backing=(bad.filesystem, bad.backing_sha256)):
                 # Do not let an unrelated runtime ownership refusal satisfy
                 # this test: exercise the actual shared-device capacity guard.
@@ -1131,7 +1168,7 @@ class RuntimeBindingTests(unittest.TestCase):
     def test_preoutage_inode_threshold_matches_actual_restore_capacity_guard(self):
         from deploy.update.standalone_backup import BackupPolicy
         from deploy.update.standalone_restore import StandaloneRestore, RestoreError
-        required = 3 * 10001 + 1024
+        required = 4 * 10001 + 1024
         for available in (5000, required - 1, required):
             volumes = self._inode_capacity_volumes(free_inodes=available)
             by_role = {v.role: v for v in volumes}

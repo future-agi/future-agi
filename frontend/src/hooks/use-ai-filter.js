@@ -49,7 +49,7 @@ const schemaPropertyId = (fieldSchema) =>
  *    tool-use loop where Haiku autonomously fetches real field values via
  *    a `get_field_values` tool before picking a value. One HTTP call.
  *    Caller must provide `projectId` and `source` so the backend can
- *    query ClickHouse on its behalf.
+ *    query TrajectDB on its behalf.
  *
  *      const filters = await parseQuery(query, {
  *        smart: true,
@@ -63,7 +63,7 @@ const schemaPropertyId = (fieldSchema) =>
  *      step 2 — caller fetches real values
  *      step 3 — backend builds the final filter with the values inlined
  *    Use this when the caller wants client-side control over value
- *    fetching (e.g. fetching from a non-CH source).
+ *    fetching (e.g. fetching from a non-TrajectDB source).
  *
  * 3. Single-step (default, used by evals): one backend round-trip with
  *    a static schema. The LLM is constrained by `choices` per field if

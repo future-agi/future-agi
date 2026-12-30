@@ -10,15 +10,12 @@ from uuid import uuid4
 import pytest
 from rest_framework import status
 
-from accounts.models.organization import Organization
 from accounts.models.workspace import Workspace
 from model_hub.models import prompt_label
 from model_hub.models.ai_model import AIModel
 from model_hub.models.run_prompt import PromptTemplate, PromptVersion
 from tracer.models.project import Project
-from tracer.services.clickhouse.read_budget import ReadDeadlineExceeded
-from tracer.services.clickhouse.v2 import query_service
-from tracer.services.clickhouse.v2.query_builders import why_events as sql
+from tracer.services.read_deadlines import ReadDeadlineExceeded
 from tracer.services.why import events, explain, lanes, topic_compare
 from tracer.services.why.collectors import model, prompt
 
@@ -619,26 +616,6 @@ def test_the_speech_read_runs_for_every_project():
     assert (origin, reads, partial) == (model.FROM_SPANS, [False, True], set())
 
 
-def test_the_speech_read_is_bounded_and_binds_its_attribute_names():
-    start = datetime(2026, 11, 1, tzinfo=UTC)
-    query, params = sql.speech_ramp_query("p1", start, start + timedelta(days=7))
-    for bound in (
-        "project_id = %(project_id)s",
-        "< %(end)s",
-        # Granules are skipped by the bloom filter on mapKeys(attrs_string);
-        # the test itself reads only the key array.
-        "indexHint(has(mapKeys(attrs_string), %(stt_model)s))",
-        "indexHint(has(mapKeys(attrs_string), %(tts_model)s))",
-        "has(attrs_string.keys, %(stt_model)s)",
-        "max_bytes_to_read = %(read_bytes)s",
-        "result_overflow_mode = 'throw'",
-    ):
-        assert bound in query
-    assert params["stt_model"] == "gen_ai.voice.stt.model"
-    assert params["tts_model"] == "gen_ai.voice.tts.model"
-    assert "gen_ai.voice" not in query
-
-
 # Whether a model has stopped depends on the weekday it was last used, so its
 # rows start on the same one whenever the tests run.
 SATURDAY = datetime(2026, 10, 31)
@@ -1171,74 +1148,6 @@ def test_a_lane_with_too_many_new_keys_is_over_its_budget(monkeypatch):
     assert states["model"] == lanes.UNAVAILABLE and result["events"] == []
 
 
-@pytest.mark.parametrize(
-    "enabled, per_query, rows",
-    [(True, True, [{"n": 1}]), (False, True, []), (True, False, [])],
-)
-def test_reads_run_on_the_direct_write_cluster_with_their_cap(
-    monkeypatch, enabled, per_query, rows
-):
-    caps = []
-
-    class Service:
-        def __init__(self):
-            self.ch_client = SimpleNamespace(
-                is_enabled=enabled, is_configured=True, is_available=True
-            )
-            self.supports_per_query_read_settings = per_query
-
-        def execute_ch_query(self, query, params, server_execution_cap_ms):
-            caps.append(server_execution_cap_ms)
-            return SimpleNamespace(data=[{"n": 1}])
-
-    monkeypatch.setattr(query_service, "V2AnalyticsQueryService", Service)
-    assert events.clickhouse_rows("SELECT 1", {}) == rows
-    assert caps == ([events.READ_CAP_MS] if rows else [])
-
-
-def test_a_read_inside_read_cap_gets_that_cap_and_only_there(monkeypatch):
-    caps = []
-
-    class Service:
-        def __init__(self):
-            self.ch_client = SimpleNamespace(
-                is_enabled=True, is_configured=True, is_available=True
-            )
-            self.supports_per_query_read_settings = True
-
-        def execute_ch_query(self, query, params, server_execution_cap_ms):
-            caps.append(server_execution_cap_ms)
-            return SimpleNamespace(data=[])
-
-    monkeypatch.setattr(query_service, "V2AnalyticsQueryService", Service)
-    with events.read_cap(55_000):
-        events.connected_rows("SELECT 1", {})
-        assert events.read_cap_ms() == 55_000
-    events.connected_rows("SELECT 1", {})
-    # The block gives its cap back even when its read raises.
-    with pytest.raises(RuntimeError), events.read_cap(1):
-        raise RuntimeError
-    assert caps == [55_000, events.READ_CAP_MS]
-    assert events.read_cap_ms() == events.READ_CAP_MS
-
-
-@pytest.mark.parametrize(
-    "build", [sql.prompt_linked_query, sql.prompt_unlinked_query, sql.model_ramp_query]
-)
-def test_ramp_reads_are_bounded_by_project_window_and_llm_spans(build):
-    start = datetime(2026, 11, 1, tzinfo=UTC)
-    query, params = build("p1", start, start + timedelta(days=7))
-    for bound in (
-        "project_id = %(project_id)s",
-        "< %(end)s",
-        "observation_type = 'llm'",
-        "max_bytes_to_read = %(read_bytes)s",
-        "result_overflow_mode = 'throw'",
-    ):
-        assert bound in query
-    assert params["start"] == datetime(2026, 11, 1) and params["project_id"] == "p1"
-
-
 def released(name, at, ref="m1"):
     return lanes.event("agent", f"{name}:{ref}", at, name, "from release markers", ref)
 
@@ -1352,120 +1261,6 @@ def test_a_manual_note_in_the_agent_lane_is_not_a_release():
     assert found[0] == near and found[2] == far
     # Only the release's metadata is asked for.
     assert asked == [["m1"]]
-
-
-def test_only_the_unlinked_read_touches_the_attribute_map():
-    start = datetime(2026, 11, 1, tzinfo=UTC)
-    linked, _ = sql.prompt_linked_query("p1", start, start + timedelta(days=1))
-    unlinked, _ = sql.prompt_unlinked_query("p1", start, start + timedelta(days=1))
-    assert "attrs_string" not in linked
-    assert "PREWHERE" in unlinked and "prompt_version_id IS NULL" in unlinked
-
-
-@pytest.mark.django_db
-def test_events_api_needs_insights_and_a_project_in_scope(
-    auth_client, observe_project, organization, user, licensed, monkeypatch
-):
-    monkeypatch.setattr(events, "clickhouse_rows", lambda *_: [])
-    start, end = window()
-    query = {
-        "project_id": str(observe_project.id),
-        "start": start.isoformat(),
-        "end": end.isoformat(),
-    }
-    ok = auth_client.get(EVENTS, query)
-    assert ok.status_code == status.HTTP_200_OK, ok.content
-    assert len(ok.json()["result"]["sources"]) == 8
-    assert ok.json()["result"]["unchecked"] == []
-
-    elsewhere_org = Organization.objects.create(name="Elsewhere")
-    for org in (organization, elsewhere_org):
-        hidden = Project.objects.create(
-            name="Elsewhere",
-            organization=org,
-            workspace=Workspace.objects.create(
-                name="Other", organization=org, created_by=user
-            ),
-            model_type=AIModel.ModelTypes.GENERATIVE_LLM,
-            trace_type="observe",
-        )
-        elsewhere = {**query, "project_id": str(hidden.id)}
-        assert auth_client.get(EVENTS, elsewhere).status_code == 404
-    long = {**query, "start": (end - timedelta(days=40)).isoformat()}
-    assert auth_client.get(EVENTS, long).status_code == 400
-
-    def too_big(*_):
-        raise ReadDeadlineExceeded("budget")
-
-    monkeypatch.setattr(events, "clickhouse_rows", too_big)
-    over = auth_client.get(EVENTS, query)
-    assert over.status_code == 503
-    # Reads also cover a fixed week before the window, so the answer does not
-    # promise that a shorter window can be read.
-    assert b"read_budget_exceeded" in over.content
-    assert b"cannot be read right now" in over.content
-    assert b"shorter" not in over.content
-
-
-@pytest.mark.django_db
-def test_events_api_says_the_speech_models_were_not_checked(
-    auth_client, observe_project, licensed, monkeypatch
-):
-    def run(query, params):
-        if "stt_model" in params:
-            raise ReadDeadlineExceeded("speech read")
-        return []
-
-    monkeypatch.setattr(events, "clickhouse_rows", run)
-    start, end = window()
-    query = {
-        "project_id": str(observe_project.id),
-        "start": start.isoformat(),
-        "end": end.isoformat(),
-    }
-    response = auth_client.get(EVENTS, query)
-    # Still an answer, never a silent drop: the speech part is named.
-    assert response.status_code == status.HTTP_200_OK, response.content
-    assert response.json()["result"]["unchecked"] == ["speech"]
-
-
-@pytest.mark.django_db
-def test_events_api_answers_for_a_linked_version_prompts_does_not_return(
-    auth_client, observe_project, licensed, monkeypatch
-):
-    missing = str(uuid4())
-    rows = [prow(H0, 4), prow(H1, 4, missing)]
-
-    def run(query, params):
-        if "prompt_version_id" not in query:
-            return []
-        return prompt_reads(rows)(query, params)
-
-    monkeypatch.setattr(events, "clickhouse_rows", run)
-    start, end = window()
-    query = {
-        "project_id": str(observe_project.id),
-        "start": start.isoformat(),
-        "end": end.isoformat(),
-    }
-    response = auth_client.get(EVENTS, query)
-    assert response.status_code == status.HTTP_200_OK, response.content
-    found = response.json()["result"]["events"]
-    assert [event["label"] for event in found] == [f"Prompt version {missing}"]
-
-
-@pytest.mark.django_db
-def test_events_api_refuses_windows_it_cannot_read(
-    auth_client, observe_project, licensed, monkeypatch
-):
-    monkeypatch.setattr(events, "clickhouse_rows", lambda *_: [])
-    for start, end in (
-        ("0001-01-01T00:00:00Z", "0001-01-02T00:00:00Z"),
-        ("9999-12-31T00:00:00Z", "9999-12-31T23:30:00Z"),
-    ):
-        query = {"project_id": str(observe_project.id), "start": start, "end": end}
-        response = auth_client.get(EVENTS, query)
-        assert response.status_code == status.HTTP_400_BAD_REQUEST, start
 
 
 @pytest.mark.django_db

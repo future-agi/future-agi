@@ -11,9 +11,9 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import DeploymentHealthPage from "../DeploymentHealthPage";
 import {
   deriveAuthHealth,
-  deriveClickHouseHealth,
   deriveCoreHealth,
   deriveGatewayHealth,
+  deriveTrajectDbHealth,
   summarizeOverallState,
 } from "../healthStatus";
 
@@ -29,6 +29,9 @@ vi.mock("src/utils/axios", () => ({
     },
     gateway: {
       list: "/agentcc/gateways/",
+    },
+    project: {
+      trajectdbHealth: "/api/health/trajectdb/",
     },
   },
 }));
@@ -58,8 +61,8 @@ describe("DeploymentHealthPage", () => {
       if (url === "/health/")
         return { data: { result: "Server is up and running" } };
       if (url === "/health/auth/") return { data: { result: "auth-stack-ok" } };
-      if (url === "/api/health/clickhouse/") {
-        return { data: { status: "healthy", clickhouse_connected: true } };
+      if (url === "/api/health/trajectdb/") {
+        return { data: { status: "healthy" } };
       }
       if (url === "/agentcc/gateways/") {
         return { data: { result: [{ id: "gw-1", status: "healthy" }] } };
@@ -97,8 +100,13 @@ describe("DeploymentHealthPage", () => {
         within(screen.getByTestId("health-service-auth")).getByText("Healthy"),
       ).toBeInTheDocument();
       expect(
-        within(screen.getByTestId("health-service-clickhouse")).getByText(
+        within(screen.getByTestId("health-service-trajectdb")).getByText(
           "Healthy",
+        ),
+      ).toBeInTheDocument();
+      expect(
+        within(screen.getByTestId("health-service-trajectdb")).getByText(
+          "TrajectDB trace & metrics storage",
         ),
       ).toBeInTheDocument();
       expect(
@@ -135,8 +143,13 @@ describe("DeploymentHealthPage", () => {
         }
         return { data: { result: "auth-stack-ok" } };
       }
-      if (url === "/api/health/clickhouse/") {
-        return { data: { status: "disabled" } };
+      if (url === "/api/health/trajectdb/") {
+        // The API client rejects a 503 with the body's fields on the error.
+        throw Object.assign(new Error("Service unavailable"), {
+          statusCode: 503,
+          code: "service_unavailable",
+          health_status: "unhealthy",
+        });
       }
       if (url === "/agentcc/gateways/") {
         return { data: { result: [{ id: "gw-1", status: "unreachable" }] } };
@@ -167,10 +180,10 @@ describe("DeploymentHealthPage", () => {
         "Unavailable",
       ),
     ).toBeInTheDocument();
+    const store = within(screen.getByTestId("health-service-trajectdb"));
+    expect(store.getByText("Unavailable")).toBeInTheDocument();
     expect(
-      within(screen.getByTestId("health-service-clickhouse")).getByText(
-        "Disabled",
-      ),
+      store.getByText("TrajectDB is not answering queries."),
     ).toBeInTheDocument();
     expect(
       within(screen.getByTestId("health-service-gateway")).getByText(
@@ -191,9 +204,18 @@ describe("DeploymentHealthPage", () => {
   it("derives pure health summaries cleanly", () => {
     expect(deriveCoreHealth({ isPending: true }).state).toBe("checking");
     expect(deriveAuthHealth({ isError: true }).state).toBe("unavailable");
-    expect(deriveClickHouseHealth({ data: { status: "degraded" } }).state).toBe(
-      "degraded",
-    );
+    expect(deriveTrajectDbHealth({ data: { status: "degraded" } })).toEqual({
+      state: "degraded",
+      detail:
+        "TrajectDB is answering queries, but it or its Postgres mirror reports a problem.",
+    });
+    expect(
+      deriveTrajectDbHealth({ isError: true, error: { statusCode: 502 } }),
+    ).toEqual({
+      state: "unavailable",
+      detail: "Analytics store health check could not be completed.",
+    });
+    expect(deriveTrajectDbHealth({ data: {} }).state).toBe("unknown");
     expect(
       deriveGatewayHealth({
         data: {

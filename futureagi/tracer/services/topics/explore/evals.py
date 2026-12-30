@@ -79,7 +79,7 @@ def eval_options(project) -> list[dict]:
     """The project's evals that score pass/fail or a number, without the
     re-score copies: [{id, label, output}]."""
     from tracer.models.custom_eval_config import CustomEvalConfig
-    from tracer.services.clickhouse.query_builders.eval_metrics import (
+    from tracer.services.trajectdb.query_builders.eval_metrics import (
         PASS_FAIL,
         SCORE,
         normalize_eval_output_type,

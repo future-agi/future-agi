@@ -39,18 +39,16 @@ const meta = (n: number, goal: string, steps: string[], checks: string[]) => ({ 
 test.describe.configure({ timeout: 180000 });
 test.beforeEach(async ({page}) => { page.setDefaultTimeout(20000); });
 
-// Classify loads after collapsing revisions so an update or deletion cannot leave stale evidence.
-const liveLoads = `(SELECT project_id, trace_id, argMax(start_time, _version) AS loaded_at,
-    argMax(status, _version) AS load_status,
-    argMax(attrs_string['fi.skill.version_id'], _version) AS skill_version_id,
-    argMax(attrs_string['fi.skill.id'], _version) AS skill_id,
-    argMax(attrs_string['fi.skill.name'], _version) AS skill_name,
-    argMax(attrs_string['fi.skill.digest'], _version) AS skill_digest,
-    argMax(attrs_string['error.type'], _version) AS error_type,
-    argMax(if(attrs_string['gen_ai.agent.name'] != '', attrs_string['gen_ai.agent.name'],
-              attrs_string['fi.context.name']), _version) AS agent_name
-  FROM spans GROUP BY project_id, trace_id, id
-  HAVING argMax(is_deleted, _version) = 0 AND argMax(name, _version) = 'skill.load')`;
+// A read returns each span's latest version, so an update or deletion cannot leave stale evidence.
+// An attribute the span does not have reads as NULL.
+const liveLoads = `(SELECT project_id, trace_id, start_time AS loaded_at, status AS load_status,
+    ifNull(attrs_string['fi.skill.version_id'], '') AS skill_version_id,
+    ifNull(attrs_string['fi.skill.id'], '') AS skill_id,
+    ifNull(attrs_string['fi.skill.name'], '') AS skill_name,
+    ifNull(attrs_string['fi.skill.digest'], '') AS skill_digest,
+    ifNull(attrs_string['error.type'], '') AS error_type,
+    coalesce(nullIf(attrs_string['gen_ai.agent.name'], ''), attrs_string['fi.context.name'], '') AS agent_name
+  FROM spans FINAL WHERE is_deleted = 0 AND name = 'skill.load')`;
 const verifiedLoads = `(SELECT * FROM ${liveLoads} WHERE skill_version_id != '')`;
 
 // Capture only after the same populated state is visible again, including after
@@ -81,7 +79,7 @@ for (const [flow, language] of [[1, 'python'], [6, 'typescript']] as const) {
     ['The two stored skill links match the published identities, digests, and agent; the unread link is absent']),
   async ({ scenario: s, page, probe }, info) => {
     const id = s.emit(language, [s.agent('billing', [s.refund, s.tone])])!;
-    const rows = () => probe.ch<{ project_id: string; skill_version_id: string; skill_digest: string; agent_name: string }>(
+    const rows = () => probe.tdb<{ project_id: string; skill_version_id: string; skill_digest: string; agent_name: string }>(
       `SELECT project_id, skill_version_id, skill_digest, agent_name FROM ${verifiedLoads} WHERE trace_id={t:String} ORDER BY skill_version_id`, { t: id });
     await expect.poll(async () => (await rows()).map(r => [r.skill_version_id, r.skill_digest, r.agent_name]), POLL.SPAN_VISIBLE)
       .toEqual([s.refund, s.tone].sort((a,b) => a.version.id.localeCompare(b.version.id)).map(r => [r.version.id, r.version.digest, 'billing']));
@@ -157,7 +155,7 @@ test('SKILLS-E2E-105: F5 tracing off retains the request without skill loads', m
   ['Turn off Skills tracing and read an immutable skill inside a traced request', 'Inspect the skill Runtime tab'], ['The flushed request is present with no load spans and the SDK fetch reports off']),
 async ({ scenario: s, probe, page },info) => {
   const id = s.emit('python', [s.agent('billing', [s.refund], false)], { off: true })!;
-  await expect.poll(() => probe.ch<{name:string}>('SELECT name FROM spans FINAL WHERE trace_id={t:String} ORDER BY name', { t:id }), POLL.SPAN_VISIBLE)
+  await expect.poll(() => probe.tdb<{name:string}>('SELECT name FROM spans FINAL WHERE trace_id={t:String} ORDER BY name', { t:id }), POLL.SPAN_VISIBLE)
     .toEqual([{name:'Python support request'}, {name:'prepare answer'}]);
   expect(await probe.pg('SELECT sdk_version,tracing_mode FROM model_hub_hubskillusagedaily WHERE skill_id=$1 AND channel=$2', [s.refund.id,'sdk'])).toEqual([{sdk_version:installedPythonSdkVersion(),tracing_mode:'off'}]);
   await awaitPageRead(page, isRuntimeRead(s.refund.id), 'skills-105.runtime',
@@ -243,9 +241,9 @@ test('SKILLS-E2E-113: F13 retain failed load without a verified identity', meta(
   ['Read a damaged file with the real verifying SDK', 'Follow the failed-load link to the trace detail'], ['The failed load has no verified link; Observe filters to the actual failing request']),
 async ({ scenario:s, page, probe }) => {
   const trace = s.emit('python',[s.agent('support',[s.refund],false)],{damaged:true})!;
-  await expect.poll(() => probe.ch(`SELECT skill_name,error_type FROM ${liveLoads}
+  await expect.poll(() => probe.tdb(`SELECT skill_name,error_type FROM ${liveLoads}
     WHERE trace_id={t:String} AND load_status = 'ERROR' AND skill_version_id = ''`,{t:trace}),POLL.SPAN_VISIBLE).toEqual([{skill_name:s.refund.name,error_type:'integrity'}]);
-  expect(await probe.ch(`SELECT skill_id FROM ${verifiedLoads} WHERE trace_id={t:String}`,{t:trace})).toEqual([]);
+  expect(await probe.tdb(`SELECT skill_id FROM ${verifiedLoads} WHERE trace_id={t:String}`,{t:trace})).toEqual([]);
   // The Runtime tab's read must already report the failed integrity load before the page opens.
   await pollRuntime(s.call, s.refund.id, (read) => JSON.stringify(read.failed_loads ?? {}).includes('integrity'),
     'the runtime read reports the failed integrity load');
@@ -382,7 +380,7 @@ for (const [flow, goal] of [[3,'Read production adoption and the reason an agent
       }
       expect(result.metadata.total_rows_is_lower_bound).toBe(false);
       expect(result.metadata.total_rows).toBe(32);
-      const actual = await probe.ch<{trace_id:string}>(`SELECT DISTINCT trace_id FROM ${verifiedLoads} WHERE skill_version_id={version:String}`, {version:v2.id});
+      const actual = await probe.tdb<{trace_id:string}>(`SELECT DISTINCT trace_id FROM ${verifiedLoads} WHERE skill_version_id={version:String}`, {version:v2.id});
       expect(actual).toHaveLength(32);
       expect(actual.map(r => r.trace_id)).toContain(failed);
       expect(result.table.length).toBeGreaterThan(0);
@@ -402,7 +400,7 @@ for (const [flow, goal] of [[3,'Read production adoption and the reason an agent
     } else {
       await expect(page.getByText('Still on v1: the app asks for v1').first()).toBeVisible();
       for (const version of [1,2]) await expect(page.locator('tr[data-row="version"]').filter({hasText:`v${version}`})).toBeVisible();
-      const [row] = await probe.ch<{count:number}>(`SELECT uniqExact(skill_version_id) AS count FROM ${verifiedLoads} WHERE skill_id={skill:String}`, {skill:s.refund.id});
+      const [row] = await probe.tdb<{count:number}>(`SELECT uniqExact(skill_version_id) AS count FROM ${verifiedLoads} WHERE skill_id={skill:String}`, {skill:s.refund.id});
       expect(Number(row.count)).toBe(2);
     }
   });
@@ -418,7 +416,7 @@ mockTest.describe('F10 background-safe eval fixture', () => {
     try {
       const trace = s.emit('python',[s.agent('billing',[s.refund],false)])!;
       const [project] = await probe.pg<{id:string}>('SELECT id FROM tracer_project WHERE organization_id=$1 AND name=$2',[actor.organizationId,s.project]);
-      await expect.poll(() => probe.ch("SELECT name FROM spans FINAL WHERE project_id={p:UUID} AND trace_id={t:String} AND parent_span_id=''", {p:project.id,t:trace}), POLL.SPAN_VISIBLE)
+      await expect.poll(() => probe.tdb("SELECT name FROM spans FINAL WHERE project_id={p:UUID} AND trace_id={t:String} AND ifNull(parent_span_id,'')=''", {p:project.id,t:trace}), POLL.SPAN_VISIBLE)
         .toEqual([{name:'Python support request'}]);
       await mockModel.assertReady();
       const path = '/model-hub/eval-templates/create-v2/';
@@ -430,10 +428,10 @@ mockTest.describe('F10 background-safe eval fixture', () => {
       const task = await actor.api.post<{result:{id:string}}>('/tracer/eval-task/',{name,project:project.id,evals:[cfg.result.id],filters:{project_id:project.id,trace_id:[trace],date_range:[new Date(Date.now()-3600000).toISOString(),new Date(Date.now()+3600000).toISOString()]},run_type:'historical',row_type:'traces',spans_limit:1,sampling_rate:100});
       await expect.poll(() => probe.pg('SELECT status FROM tracer_eval_task WHERE id=$1',[task.result.id]),POLL.EVAL_RESULT).toEqual([{status:'completed'}]);
       await expect.poll(() => probe.pg('SELECT status,error FROM tracer_eval_logger WHERE eval_task_id=$1',[task.result.id]),POLL.EVAL_RESULT).toEqual([{status:'completed',error:false}]);
-      // Runtime reads the selected ClickHouse mirror. PG task completion alone
+      // Runtime reads the TrajectDB mirror. PG task completion alone
       // can race its arrival and cache a legitimate pre-score snapshot in the UI.
-      await expect.poll(() => probe.ch('SELECT toString(trace_id) AS trace, toUInt8(output_bool) AS score FROM tracer_eval_logger FINAL WHERE eval_task_id={task:String} AND status=\'completed\' AND error=0',
-        {task:task.result.id}),POLL.CDC_VISIBLE).toEqual([{trace,score:1}]);
+      await expect.poll(() => probe.tdb('SELECT trace_id AS trace, toUInt8(output_bool) AS score FROM pg_tracer_eval_logger FINAL WHERE eval_task_id={task:String} AND status=\'completed\' AND NOT error',
+        {task:task.result.id}),POLL.MIRROR_VISIBLE).toEqual([{trace,score:1}]);
       // The Runtime tab's read must serve the score before the page opens: the browser reads once, no retry.
       await pollRuntime(s.call, s.refund.id, (read) => (read.rows ?? []).some((row) => (row.evals ?? [])
         .some((item) => String(item.config_id) === cfg.result.id && Number(item.mean) === 1 && Number(item.coverage) === 1)),
@@ -497,7 +495,7 @@ test('SKILLS-E2E-108: F8 native verification emits no customer loads',meta(8,'Ke
   const {measuredConfiguration} = await import('../../lib/skills-native-fixtures');
   const {SkillsFixtures} = await import('../../lib/skills-fixtures');
   const control = s.emit('python',[s.agent('support',[s.refund],false)])!;
-  const lookup = () => probe.ch<{project_id:string}>(`SELECT project_id FROM ${verifiedLoads} WHERE trace_id={t:String}`,{t:control});
+  const lookup = () => probe.tdb<{project_id:string}>(`SELECT project_id FROM ${verifiedLoads} WHERE trace_id={t:String}`,{t:control});
   await expect.poll(async () => (await lookup()).length,POLL.SPAN_VISIBLE).toBe(1);
   const project = (await lookup())[0].project_id;
   const seeded = await seedApplication(s.call, s.project);
@@ -528,9 +526,9 @@ test('SKILLS-E2E-108: F8 native verification emits no customer loads',meta(8,'Ke
     const end = Date.now();
     const watermark = s.emit('python', [s.agent('support', [s.refund], false)])!;
     expect(watermark).not.toBe(control);
-    await expect.poll(() => probe.ch(`SELECT project_id FROM ${verifiedLoads} WHERE trace_id={t:String}`,
+    await expect.poll(() => probe.tdb(`SELECT project_id FROM ${verifiedLoads} WHERE trace_id={t:String}`,
       {t:watermark}), POLL.SPAN_VISIBLE).toEqual([{project_id:project}]);
-    expect(await probe.ch(`SELECT trace_id FROM ${verifiedLoads} WHERE project_id={p:UUID}
+    expect(await probe.tdb(`SELECT trace_id FROM ${verifiedLoads} WHERE project_id={p:UUID}
       AND loaded_at BETWEEN fromUnixTimestamp64Milli({start:Int64}) AND fromUnixTimestamp64Milli({end:Int64}) + INTERVAL 1 MILLISECOND
       AND trace_id NOT IN ({before:String}, {after:String})`, {p:project,start,end,before:control,after:watermark})).toEqual([]);
   } finally { await fixtures.dispose(); }

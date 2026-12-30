@@ -108,7 +108,7 @@ test('EVAL-E2E-031: the Tracing test tab reopens on the project saved with each 
     await req.dispose();
     await expect
       .poll(async () => {
-        const rows = await probe.ch<{ n: string }>(
+        const rows = await probe.tdb<{ n: string }>(
           'SELECT count() AS n FROM spans FINAL WHERE trace_id = {t:String}',
           { t: trace.traceId },
         );

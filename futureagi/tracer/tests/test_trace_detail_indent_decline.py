@@ -32,7 +32,6 @@ from tracer.tests.test_trace_detail_deep_tree import _envelope as _detail_envelo
 from tracer.tests.test_trace_detail_deep_tree import (
     _patched_fetch,
     _stock_bytes,
-    _v2_chain_result,
 )
 from tracer.tests.test_trace_detail_renderer import (
     _chain,
@@ -50,6 +49,11 @@ INDENT = "application/json; indent=4"
 DECLINED_MESSAGE = (
     "This trace is too deep to return as indented JSON. Request it without an indent."
 )
+
+
+def _chain_result(depth):
+    """What the trace detail handler returns for a chain of ``depth`` spans."""
+    return _chain(depth)["result"]
 
 
 def _declined_body(accepted_media_type=INDENT, indent=None):
@@ -199,7 +203,7 @@ def _assert_declined(response):
 
 @pytest.mark.django_db
 def test_trace_detail_endpoint_declines_indented_deep_chain(auth_client):
-    result = _v2_chain_result(999)
+    result = _chain_result(999)
     with _patched_fetch(lambda handler: result):
         try:
             response = auth_client.get(
@@ -223,7 +227,7 @@ def test_trace_detail_endpoint_declines_indented_deep_chain(auth_client):
 
 @pytest.mark.django_db
 def test_trace_detail_endpoint_compact_deep_chain_is_unchanged(auth_client):
-    result = _v2_chain_result(999)
+    result = _chain_result(999)
     expected = _chain_oracle(_detail_envelope(result))
     with _patched_fetch(lambda handler: result):
         response = auth_client.get(f"/tracer/trace/{uuid.uuid4()}/")
@@ -234,7 +238,7 @@ def test_trace_detail_endpoint_compact_deep_chain_is_unchanged(auth_client):
 
 @pytest.mark.django_db
 def test_trace_detail_endpoint_indented_shallow_tree_is_unchanged(auth_client):
-    result = _v2_chain_result(3)
+    result = _chain_result(3)
     with _patched_fetch(lambda handler: result):
         response = auth_client.get(f"/tracer/trace/{uuid.uuid4()}/", HTTP_ACCEPT=INDENT)
 
@@ -246,8 +250,8 @@ def test_trace_detail_endpoint_indented_shallow_tree_is_unchanged(auth_client):
 def _get_shared_trace_with_accept(api_client, auth_client, issue, result, accept):
     token = _share_error_issue(auth_client, issue.cluster_id).json()["result"]["token"]
     with patch(
-        "tracer.services.clickhouse.v2.query_builders.trace_detail."
-        "retrieve_trace_detail_ch",
+        "tracer.services.trajectdb.query_builders.trace_view_helpers."
+        "retrieve_trace_detail",
         return_value=result,
     ):
         return api_client.get(
@@ -260,7 +264,7 @@ def _get_shared_trace_with_accept(api_client, auth_client, issue, result, accept
 def test_shared_issue_trace_declines_indented_deep_chain(
     api_client, auth_client, licensed_error_issue
 ):
-    result = _v2_chain_result(999)
+    result = _chain_result(999)
     try:
         response = _get_shared_trace_with_accept(
             api_client, auth_client, licensed_error_issue, result, INDENT
@@ -285,7 +289,7 @@ def test_shared_issue_trace_declines_indented_deep_chain(
 def test_shared_issue_trace_indented_shallow_tree_is_unchanged(
     api_client, auth_client, licensed_error_issue
 ):
-    result = _v2_chain_result(3)
+    result = _chain_result(3)
     response = _get_shared_trace_with_accept(
         api_client, auth_client, licensed_error_issue, result, INDENT
     )

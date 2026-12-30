@@ -30,12 +30,10 @@ const NO_LLM_SPANS = 'This trace contains no LLM spans to iterate on.';
 const graphName = (traceName: string) => `Iterate: ${traceName || 'Untitled Trace'}`;
 const fromTrace = (traceId: string) => `Created from trace ${traceId}`;
 // The newest-live-copy rule trace detail applies, pinned from
-// futureagi/tracer/services/clickhouse/v2/span_reader.py (CHSpanReader.newest_trace_projects).
-const NEWEST_COPY = `SELECT toString(project_id) AS project_id FROM (
-    SELECT project_id, argMax(is_deleted, _version) AS latest_is_deleted, max(_version) AS latest_version
-    FROM spans WHERE project_id IN ({a:UUID}, {b:UUID}) AND trace_id = {t:String}
-    GROUP BY project_id, trace_id, id, start_time
-  ) WHERE latest_is_deleted = 0 ORDER BY latest_version DESC, toString(project_id) DESC LIMIT 1`;
+// futureagi/tracer/services/trajectdb/span_reader.py (newest_trace_projects).
+const NEWEST_COPY = `SELECT project_id, max(_version) AS latest_version
+    FROM spans WHERE project_id IN ({a:UUID}, {b:UUID}) AND trace_id = {t:String} AND is_deleted = 0
+    GROUP BY project_id ORDER BY latest_version DESC, project_id DESC LIMIT 1`;
 // Copy pinned from frontend/src/sections/simulate/environments/workspace/runs/detail/CallTracesPanel.jsx
 // (the call's Traces tab, a row named by its root span) and lib/simulate-seed.ts (its root is
 // "Returns coordinator").
@@ -64,11 +62,11 @@ test(
         "seed a simulation call with a trace, open it from the run's Traces tab",
       ],
       backendChecks: [
-        'the collector trace has spans and a curated traces row in ClickHouse and no Postgres tracer_trace row',
-        "Iterate posts the trace id with the drawer's project, answers 201, and agent_playground_graph has the graph in A's organisation and workspace, named after the ClickHouse trace row, with exactly the trace's LLM span as its node",
-        "with no project the graph is built from the copy the newest-live-copy rule picks in ClickHouse; with the drawer's project it is built from that project's copy",
+        'the collector trace has spans and a curated traces row in TrajectDB and no Postgres tracer_trace row',
+        "Iterate posts the trace id with the drawer's project, answers 201, and agent_playground_graph has the graph in A's organisation and workspace, named after the TrajectDB trace row, with exactly the trace's LLM span as its node",
+        "with no project the graph is built from the copy the newest-live-copy rule picks in TrajectDB; with the drawer's project it is built from that project's copy",
         'B and A in the other workspace get 404 Trace not found, pinned or not, and no graph is made',
-        'a trace with no LLM span in ClickHouse gets 400 with the no-LLM-spans message and no graph is made',
+        'a trace with no LLM span in TrajectDB gets 400 with the no-LLM-spans message and no graph is made',
       ],
       browserChecks: [
         "the read-only trace drawer of a simulation call shows the span but no Actions button, where an Observe drawer has one",
@@ -106,11 +104,11 @@ test(
       expect(rows).toHaveLength(1);
       return rows[0].id;
     };
-    // ClickHouse spans of one copy, once the collector has written both.
+    // TrajectDB spans of one copy, once the collector has written both.
     const spansOf = async (project: string, traceId: string) => {
       let rows: { name: string; observation_type: string }[] = [];
       await expect.poll(async () => {
-        rows = await scopeProbe.ch<{ name: string; observation_type: string }>(
+        rows = await scopeProbe.tdb<{ name: string; observation_type: string }>(
           'SELECT name, observation_type FROM spans FINAL WHERE project_id={p:UUID} AND trace_id={t:String} AND is_deleted=0 ORDER BY name',
           { p: project, t: traceId });
         return rows.length;
@@ -121,8 +119,8 @@ test(
     const traceRowName = async (project: string, traceId: string) => {
       let rows: { name: string }[] = [];
       await expect.poll(async () => {
-        rows = await scopeProbe.ch<{ name: string }>(
-          'SELECT name FROM traces FINAL WHERE id={t:UUID} AND project_id={p:UUID} AND is_deleted=0',
+        rows = await scopeProbe.tdb<{ name: string }>(
+          'SELECT name FROM curated_traces FINAL WHERE trace_id={t:UUID} AND project_id={p:UUID} AND is_deleted=0',
           { p: project, t: traceId });
         return rows.length;
       }, POLL.SPAN_VISIBLE).toBe(1);
@@ -212,7 +210,7 @@ test(
       a: await traceRowName(copyProjects.a, sharedTraceId),
       b: await traceRowName(copyProjects.b, sharedTraceId),
     };
-    const newest = await scopeProbe.ch<{ project_id: string }>(NEWEST_COPY,
+    const newest = await scopeProbe.tdb<{ project_id: string }>(NEWEST_COPY,
       { a: copyProjects.a, b: copyProjects.b, t: sharedTraceId });
     expect(newest).toHaveLength(1);
     expect([copyProjects.a, copyProjects.b]).toContain(newest[0].project_id);

@@ -6,35 +6,21 @@ caller's workspaces is never read, and a tool change is ruled out only when
 the sessions without the leading prompt or model change held across its
 step."""
 
-import json
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
-from uuid import uuid4
 
 import pytest
-from clickhouse_driver.errors import ErrorCodes, ServerException
 from rest_framework import status
 
-from accounts.models.organization_membership import OrganizationMembership
-from analytics.posthog_util import posthog_tracker
-from conftest import (
-    WorkspaceAwareAPIClient,
-    _ch_test_apply_v2_schema,
-    _ch_test_native_client,
-    _ch_test_owned_database,
-)
-from model_hub.models.run_prompt import PromptTemplate, PromptVersion
+from conftest import WorkspaceAwareAPIClient
 from tracer.models.project import Project
 from tracer.models.why import COMPLETED, WhyExplanation
-from tracer.services.clickhouse.read_budget import ReadDeadlineExceeded
-from tracer.services.clickhouse.v2.query_builders import why_events as sql
+from tracer.services.read_deadlines import ReadDeadlineExceeded
 from tracer.services.why import events, explain, explanations, gate, lanes
 from tracer.services.why.collectors import tool
 from tracer.tests.test_why_markers import (
     EDITOR,
     _Client,
     _member,
-    _other_organization,
     _other_workspace,
     _project_in,
 )
@@ -344,24 +330,6 @@ def test_too_many_tool_changes_are_over_the_lane_budget(tool_on, monkeypatch):
         tool.collect(Project(), START, END, Reads(rows))
 
 
-@pytest.mark.django_db
-def test_on_long_windows_the_row_cap_binds_before_the_name_cap(tool_on):
-    # One row per tool per hour: over the longest window and the lookback,
-    # fewer tools than MAX_KEYS that run every hour fill the read's row cap.
-    hours = (31 * DAY + lanes.LOOKBACK) // HOUR
-    assert sql.MAX_RESULT_ROWS // hours < lanes.MAX_KEYS
-
-    def run(query, _params):
-        if TOOL_READ in query:
-            raise ServerException("too many rows", code=ErrorCodes.TOO_MANY_ROWS)
-        return []
-
-    # ClickHouse refuses the read, and the lane reads unavailable.
-    result = events.collect(Project(), START, END, run=run)
-    states = {row["source"]: row["state"] for row in result["sources"]}
-    assert states["tool"] == lanes.UNAVAILABLE
-
-
 def test_tool_spans_without_a_name_leave_the_lane_not_connected(tool_on):
     rows = [trow(START, "", 20, 0, 100.0)]
     assert tool.collect(Project(), START, END, Reads(rows)) == ("", [])
@@ -428,28 +396,6 @@ def test_a_tool_read_over_budget_is_unavailable_and_the_others_answer(
     assert states["tool"] == lanes.UNAVAILABLE
 
 
-@pytest.mark.django_db
-def test_events_api_with_a_licence_and_the_explainer_off_reads_no_tool_spans(
-    auth_client, observe_project, licensed, explainer_off, monkeypatch
-):
-    start = datetime.now(UTC).replace(minute=0, second=0, microsecond=0) - DAY
-    end = start + DAY
-    run = Reads(tool_rows(start=start, end=end))
-    monkeypatch.setattr(events, "clickhouse_rows", run)
-    query = {
-        "project_id": str(observe_project.id),
-        "start": start.isoformat(),
-        "end": end.isoformat(),
-    }
-    response = auth_client.get(EVENTS, query)
-    assert response.status_code == status.HTTP_200_OK, response.content
-    states = {
-        row["source"]: row["state"] for row in response.json()["result"]["sources"]
-    }
-    assert states["tool"] == lanes.NOT_CONNECTED
-    assert not [statement for statement in run.seen if TOOL_READ in statement]
-
-
 def _window_query(project):
     start = datetime.now(UTC).replace(minute=0, second=0, microsecond=0) - DAY
     return {
@@ -464,76 +410,6 @@ def _tool_state(response):
     assert response.status_code == status.HTTP_200_OK, response.content
     sources = response.json()["result"]["sources"]
     return next(row["state"] for row in sources if row["source"] == "tool")
-
-
-@pytest.mark.django_db
-def test_hosted_the_tool_read_runs_only_for_the_flagged_organization_and_project(
-    auth_client, observe_project, licensed, settings, monkeypatch
-):
-    # Hosted, the setting does not matter: only the flag does.
-    settings.CLOUD_DEPLOYMENT = "DEV"
-    settings.WHY_EXPLAINER = True
-    other, theirs = _other_organization()
-    owner = OrganizationMembership.no_workspace_objects.get(organization=other).user
-    enabled = {gate.ORGANIZATION_GROUP: str(other.id)}
-
-    def flag(name, distinct_id, groups=None, **_):
-        # Only the other organization's group has the explainer.
-        return name == gate.FLAG and groups == enabled
-
-    monkeypatch.setattr(posthog_tracker, "is_feature_enabled", flag)
-    reads: list[dict] = []
-
-    def run(query, params):
-        if TOOL_READ not in query:
-            return []
-        reads.append(params)
-        return [trow(START, "search", 20, 0, 100.0)]
-
-    monkeypatch.setattr(events, "clickhouse_rows", run)
-
-    mine = auth_client.get(EVENTS, _window_query(observe_project))
-    assert _tool_state(mine) == lanes.NOT_CONNECTED
-    assert reads == []
-
-    client = _Client()
-    client.force_authenticate(user=owner)
-    answered = client.get(EVENTS, _window_query(theirs))
-    assert _tool_state(answered) == lanes.CONNECTED
-    assert [read["project_id"] for read in reads] == [str(theirs.id)]
-
-
-@pytest.mark.django_db
-def test_a_member_outside_the_projects_workspace_gets_no_tool_read(
-    organization, user, licensed, explainer_on, monkeypatch
-):
-    """Only a caller who can open the project's own workspace reads it. With no
-    workspace on the request, that takes access to every workspace of the
-    organization, as a comparison does."""
-    hidden = _project_in(organization, _other_workspace(organization, user))
-    run = Reads([])
-    monkeypatch.setattr(events, "clickhouse_rows", run)
-
-    outsider = _Client()
-    outsider.force_authenticate(user=_member(organization, None, **EDITOR))
-    refused = outsider.get(EVENTS, _window_query(hidden))
-    assert refused.status_code == status.HTTP_404_NOT_FOUND, refused.content
-    assert run.seen == []
-
-    # A member of that workspace reads it once the request selects it.
-    member = _member(organization, hidden.workspace, **EDITOR)
-    unselected = _Client()
-    unselected.force_authenticate(user=member)
-    refused = unselected.get(EVENTS, _window_query(hidden))
-    assert refused.status_code == status.HTTP_404_NOT_FOUND, refused.content
-    assert run.seen == []
-    insider = WorkspaceAwareAPIClient()
-    insider.force_authenticate(user=member)
-    insider.set_workspace(hidden.workspace)
-    assert _tool_state(insider.get(EVENTS, _window_query(hidden))) == (
-        lanes.NOT_CONNECTED
-    )
-    assert [query for query in run.seen if TOOL_READ in query]
 
 
 @pytest.mark.django_db
@@ -577,32 +453,6 @@ def test_a_member_outside_the_projects_workspace_cannot_open_its_explanation(
 
 
 # ─── The read ───────────────────────────────────────────────────────────────
-def test_the_tool_read_is_bounded_by_project_window_and_tool_spans():
-    query, params = sql.tool_shift_query("p1", START, END)
-    for bound in (
-        # Only the immutable key bounds reach the latest-version read.
-        "FROM spans FINAL",
-        f"PREWHERE project_id = %(project_id)s AND {TOOL_READ}",
-        "toStartOfHour(start_time) >= %(start)s",
-        "toStartOfHour(start_time) < %(end)s",
-        # Deleted and unnamed spans are dropped from the latest version.
-        "WHERE tupleElement(latest, 5) = 0 AND tupleElement(latest, 2) != ''",
-        "quantile(0.95)(tupleElement(latest, 4))",
-        "countIf(tupleElement(latest, 3) = 'ERROR')",
-        "GROUP BY hour, tool",
-        "max_bytes_to_read = %(read_bytes)s",
-        "max_result_rows = %(result_rows)s, result_overflow_mode = 'throw'",
-        "max_rows_to_group_by = %(group_rows)s, group_by_overflow_mode = 'throw'",
-    ):
-        assert bound in query
-    assert "attrs_" not in query
-    assert params["project_id"] == "p1"
-    assert (params["start"], params["end"]) == (
-        START.replace(tzinfo=None),
-        END.replace(tzinfo=None),
-    )
-    assert params["read_bytes"] == sql.MAX_READ_BYTES
-    assert params["result_rows"] == params["group_rows"] == sql.MAX_RESULT_ROWS
 
 
 # ─── Ruling a tool change out ───────────────────────────────────────────────
@@ -690,98 +540,6 @@ def test_a_tool_change_is_not_it_when_earlier_versions_held():
     rest = result["waterfall"][-2]
     assert rest["d"] == pytest.approx(-9.0)
     assert rest["leads"] is None
-
-
-@pytest.mark.integration
-@pytest.mark.django_db
-def test_tool_proof_matches_the_saved_control_and_verdict(
-    observe_project, user, explainer_on, monkeypatch
-):
-    fixture = (
-        Path(__file__).resolve().parents[3]
-        / "frontend/src/sections/topics/why/__tests__/toolControl.json"
-    )
-    proof = json.loads(fixture.read_text())
-    step = ONSET - 2 * HOUR
-    slower = lanes.event(
-        "tool", "refund_lookup:latency", step, "refund_lookup slower", "from tool spans"
-    )
-    slower["diff"] = {"metric": tool.LATENCY}
-    observed = lanes.source_states({"tool": slower["origin"], "prompt": "from spans"})
-    project = observe_project
-    template = PromptTemplate.objects.create(
-        name="Support",
-        organization=project.organization,
-        workspace=project.workspace,
-        created_by=user,
-    )
-    old, new = (
-        PromptVersion.objects.create(original_template=template, template_version=v).id
-        for v in ("2.3", "2.4")
-    )
-    prompt = lanes.event(
-        "prompt",
-        str(new),
-        step,
-        "Prompt v2.4",
-        "from spans",
-        str(new),
-        ramp=[{"t": step, "share": 1.0}, {"t": step + HOUR, "share": 0.75}],
-    )
-    saved = WhyExplanation.no_workspace_objects.create(
-        project=project,
-        organization=project.organization,
-        workspace=project.workspace,
-        request=explanations.request_for(
-            {"type": "system_metric", "id": "error_rate"},
-            "error rate",
-            step - HOUR,
-            step + 2 * HOUR,
-            "hour",
-        ),
-        result=explanations.plain(
-            {
-                "change": change(at=step, delta=-31),
-                "events": [slower, prompt],
-                "lanes": observed,
-            }
-        ),
-    )
-    spans = []
-    for version, hour, n, errors in (
-        (old, step - HOUR, 100, 95),
-        (old, step + HOUR, 100, 91),
-        (new, step, 100, 55),
-        (new, step + HOUR, 300, 165),
-    ):
-        for i in range(n):
-            trace = str(uuid4())
-            status_word = "ERROR" if i < errors else "OK"
-            spans.append((project.id, "llm", hour, trace, trace, version, status_word))
-
-    with _ch_test_owned_database("test_tool_proof_") as database:
-        _ch_test_apply_v2_schema(database)
-        with _ch_test_native_client(database=database) as client:
-            client.execute(
-                "INSERT INTO spans (project_id, observation_type, start_time, "
-                "trace_id, id, prompt_version_id, status) VALUES",
-                spans,
-            )
-
-            def read(sql, params):
-                rows, columns = client.execute(sql, params, with_column_types=True)
-                names = [name for name, _ in columns]
-                return [dict(zip(names, row, strict=True)) for row in rows]
-
-            monkeypatch.setattr(events, "connected_rows", read)
-            explanations.compare_candidates(str(saved.id))
-    explanations.decide(str(saved.id))
-    saved.refresh_from_db()
-    control = saved.result["comparisons"][prompt["id"]]["without"]
-    for key in ("n", "items", "value", "series"):
-        assert control[key] == proof["without"][key]
-    assert saved.result["cause_event_id"] == prompt["id"]
-    assert tool_row(saved.result) == proof["source"]
 
 
 def test_a_window_average_alone_does_not_rule_out_the_tool():

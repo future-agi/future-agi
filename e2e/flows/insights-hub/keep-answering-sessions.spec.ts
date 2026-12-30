@@ -135,7 +135,7 @@ test('INSIGHTSHUB-E2E-011: keep answering a session question in the Insights hub
       'send 1 trace in a third session to the project',
     ],
     backendChecks: [
-      'CH trace_sessions holds exactly the 2 seeded sessions for the project',
+      'TrajectDB curated_trace_sessions holds exactly the 2 seeded sessions for the project',
       'POST /tracer/instant-eval/start/ is sent with unit sessions and reaches status completed with every session answered',
       'POST /tracer/eval-task/ is sent once, with run_type continuous, row_type sessions and the run\'s evaluator, and answers 200',
       'GET /tracer/eval-task/list_eval_tasks/ lists exactly one live sessions task for the project, before and after the second click',
@@ -185,15 +185,15 @@ test('INSIGHTSHUB-E2E-011: keep answering a session question in the Insights hub
     }
     let rows: { project_id: string; traces: string }[] = [];
     await expect.poll(async () => {
-      rows = await probe.ch<{ project_id: string; traces: string }>(
+      rows = await probe.tdb<{ project_id: string; traces: string }>(
         `SELECT toString(project_id) AS project_id, toString(uniqExact(trace_id)) AS traces FROM spans FINAL
           WHERE trace_id IN (SELECT arrayJoin(JSONExtract({ids:String}, 'Array(String)'))) GROUP BY project_id`,
         { ids: JSON.stringify(traceIds) });
       return rows.map(row => Number(row.traces));
     }, POLL.SPAN_VISIBLE).toEqual([SEED.length]);
     const projectId = rows[0].project_id;
-    await expect.poll(async () => (await probe.ch<{ external_session_id: string }>(
-      `SELECT external_session_id FROM trace_sessions FINAL
+    await expect.poll(async () => (await probe.tdb<{ external_session_id: string }>(
+      `SELECT external_session_id FROM curated_trace_sessions FINAL
         WHERE project_id = {p:UUID} AND is_deleted = 0 ORDER BY external_session_id`,
       { p: projectId })).map(row => row.external_session_id), POLL.SPAN_VISIBLE)
       .toEqual([...new Set(SEED.map(({ session }) => sessionOf(session)))].sort());
@@ -363,8 +363,8 @@ test('INSIGHTSHUB-E2E-011: keep answering a session question in the Insights hub
     }
     let sessionId = '';
     await expect.poll(async () => {
-      const rows = await probe.ch<{ trace_session_id: string }>(
-        `SELECT toString(trace_session_id) AS trace_session_id FROM trace_sessions FINAL
+      const rows = await probe.tdb<{ trace_session_id: string }>(
+        `SELECT trace_session_id FROM curated_trace_sessions FINAL
           WHERE project_id = {p:UUID} AND external_session_id = {s:String} AND is_deleted = 0`,
         { p: projectId, s: sessionOf(LATER.session) });
       sessionId = rows[0]?.trace_session_id ?? '';

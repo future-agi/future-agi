@@ -16,14 +16,13 @@ from model_hub.models.choices import OwnerChoices
 from model_hub.models.evals_metric import EvalTemplateVersion
 from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.why import RESCORE_CONFIG_KEY
-from tracer.services.clickhouse.eval_logger_table import eval_logger_source
-from tracer.services.clickhouse.read_budget import (
-    is_clickhouse_api_read_unavailable_error,
-)
-from tracer.services.clickhouse.v2.query_builders.why_events import (
+from tracer.services.trajectdb.errors import is_read_unavailable_error
+from tracer.services.trajectdb.query_builders.why_events import (
     EVAL_HASH_COLUMNS,
+    EVAL_TABLE,
     eval_hash_column_query,
     eval_hash_query,
+    eval_hash_rows,
 )
 from tracer.services.why import gate, lanes
 
@@ -70,7 +69,7 @@ def _has_hash_column(table: str, run) -> bool:
         _absent_until[table] = monotonic() + RECHECK_SECONDS
         return False
     if not rows:
-        # No cluster answered, so there is nothing to remember.
+        # Nothing answered, so there is nothing to remember.
         return False
     if int(rows[0]["n"]) >= len(EVAL_HASH_COLUMNS):
         _present.add(table)
@@ -499,7 +498,7 @@ def rollout_version(versions, config_id, since, first, scored=None):
 
 
 def _hash_events(
-    configs, start, end, run, table, versions, settings_since=None
+    configs, start, end, run, versions, settings_since=None
 ) -> list[dict]:
     """Changes to the definition hash of each config's scored eval rows: a
     hash new in the window, or one used before that settles after another
@@ -510,7 +509,9 @@ def _hash_events(
     first hash a config's rows carry is not a change: the hash only started
     to be recorded. ``settings_since`` (see ``collect``) is filled in for a
     settings change whose old hash was last scored before ``start``."""
-    rows = run(*eval_hash_query(list(configs), start - lanes.LOOKBACK, end, table))
+    rows = eval_hash_rows(
+        run(*eval_hash_query(list(configs), start - lanes.LOOKBACK, end))
+    )
     hashes = {(str(row["config_id"]), _hash_of(row)) for row in rows if _hash_of(row)}
     if len(hashes) > lanes.MAX_KEYS:
         raise lanes.TooManyKeys(f"{len(hashes)} eval definitions")
@@ -566,7 +567,7 @@ def collect(
 
     With the explainer off nothing is read; the switch is decided from the
     project's organization id alone. More than ``lanes.MAX_NEW_KEYS`` version
-    events raise ``lanes.TooManyKeys`` before ClickHouse is asked anything.
+    events raise ``lanes.TooManyKeys`` before TrajectDB is asked anything.
     The definition hash is read only where the eval logger table has the
     hash columns, from ``lanes.LOOKBACK`` before ``start``, so a hash already
     in use then is not new; without them, or when the hash read runs out of
@@ -584,16 +585,13 @@ def collect(
     if not configs:
         return "", []
     events = _version_events(project, configs, start, end)
-    table, _ = eval_logger_source()
     origin = FROM_VERSIONS
-    if _has_hash_column(table, run):
+    if _has_hash_column(EVAL_TABLE, run):
         try:
-            events += _hash_events(
-                configs, start, end, run, table, events, settings_since
-            )
+            events += _hash_events(configs, start, end, run, events, settings_since)
             origin = FROM_EVALS
         except Exception as exc:
-            if not is_clickhouse_api_read_unavailable_error(exc):
+            if not is_read_unavailable_error(exc):
                 raise
     if len(events) > lanes.MAX_NEW_KEYS:
         raise lanes.TooManyKeys(f"{len(events)} eval changes")

@@ -25,7 +25,7 @@ from tracer.models.topics import (
     TopicHourMark,
     TopicSessionFact,
 )
-from tracer.services.clickhouse.v2.span_reader import SpanUsage
+from tracer.services.trajectdb.span_reader import SpanUsage
 from tracer.services.topics import (
     analytics,
     hour_counts,
@@ -81,7 +81,7 @@ def reader(monkeypatch):
     def get_reader():
         yield reading
 
-    monkeypatch.setattr("tracer.services.clickhouse.v2.get_reader", get_reader)
+    monkeypatch.setattr("tracer.services.trajectdb.span_reader.get_reader", get_reader)
     cache.clear()
     return reading
 

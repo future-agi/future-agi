@@ -2,9 +2,9 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import type { APIRequestContext } from '@playwright/test';
 import { deliverOtlp } from './otlp-delivery';
 
-/** `traceId` is the dashed-UUID form the collector writes to CH `spans.trace_id` /
+/** `traceId` is the dashed-UUID form the collector writes to TrajectDB `spans.trace_id` /
  *  `traces.trace_id` (converter.go `traceIDToUUIDString`); the OTLP wire carries
- *  its undashed hex. `spanIds` are the 16-char hex CH `spans.id` values. */
+ *  its undashed hex. `spanIds` are the 16-char hex `spans.id` values. */
 export interface SeededTrace { traceId: string; spanIds: string[]; projectName: string }
 
 /** Numbers keep the existing doubleValue encoding. No null/undefined, bigint or

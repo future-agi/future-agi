@@ -1769,10 +1769,12 @@ the [configuration reference](https://docs.futureagi.com/docs/self-hosting/confi
 | `trajectdb.apiKey` | `""` | Optional application API key. Prefer existingSecret for production. |
 | `trajectdb.readerApiKey` | `""` | Optional reader API key for read-only clients. |
 | `trajectdb.adminApiKey` | `""` | Optional administrator API key for schema and maintenance operations. |
+| `trajectdb.oidcHs256Secret` | `""` | Secret of at least 32 characters that signs the one-project tokens SQL Workbench reads with. A bundled TrajectDB with an API key gets a generated one; an external one must be given the same value. Without it SQL Workbench cannot run queries. Prefer existingSecret for production. |
 | `trajectdb.existingSecret` | `""` | Existing Secret holding TrajectDB API keys. |
 | `trajectdb.existingSecretApiKeyKey` | `"TRAJECTDB_API_KEY"` | Key of the application API key in existingSecret. |
 | `trajectdb.existingSecretReaderApiKeyKey` | `"TRAJECTDB_READER_API_KEY"` | Key of the reader API key in existingSecret. |
 | `trajectdb.existingSecretAdminApiKeyKey` | `"TRAJECTDB_ADMIN_API_KEY"` | Key of the administrator API key in existingSecret. |
+| `trajectdb.existingSecretOidcHs256SecretKey` | `"TRAJECTDB_OIDC_HS256_SECRET"` | Key of the token-signing secret in existingSecret. It may be missing: SQL Workbench then cannot run queries. |
 | `trajectdb.external.host` | `""` | [TRAJECTDB_URL] external HTTP endpoint host. Port is normally 4318. |
 | `trajectdb.external.port` | `4318` | External TrajectDB HTTP port. |
 | `trajectdb.external.healthPort` | `8081` | External TrajectDB health listener port. |

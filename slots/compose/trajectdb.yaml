@@ -1,23 +1,31 @@
 # One TrajectDB server per development slot.  The private volume prevents
 # global custom-table names from colliding across worktrees.
+#
+# Every slot is on the same network, where the service name `trajectdb` is an
+# alias of every slot's server.  Clients use the container name instead.
 name: ${SLOT_PROJECT:?SLOT_PROJECT is required}
 
 services:
   trajectdb:
     image: ghcr.io/future-agi/trajectdb:v1.14.2
     container_name: ${SLOT_TRAJECTDB_NAME:-futureagi-slot-${SLOT_ID:?SLOT_ID is required}-trajectdb}
-    command: ["trajectdb", "serve", "--data", "/data", "--bind", "0.0.0.0:4318", "--allow-insecure-bind", "--max-query-memory-mb", "2048"]
+    # The image's entrypoint is the trajectdb binary.
+    command: ["serve", "--data", "/data", "--bind", "0.0.0.0:4318", "--allow-insecure-bind", "--max-query-memory-mb", "2048"]
+    environment:
+      # Slots run without API keys.  The server then refuses any other Host header.
+      TRAJECTDB_ALLOWED_HOSTS: "${SLOT_TRAJECTDB_NAME:-futureagi-slot-${SLOT_ID:?SLOT_ID is required}-trajectdb},localhost,127.0.0.1"
     ports:
       - "127.0.0.1:${SLOT_TRAJECTDB_PORT:?SLOT_TRAJECTDB_PORT is required}:4318"
     volumes:
       - slot-trajectdb-data:/data
     networks: [slots]
     healthcheck:
-      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:4318/readyz >/dev/null"]
+      test: ["CMD", "trajectdb", "healthcheck", "--url", "http://127.0.0.1:4318/readyz"]
       interval: 10s
       timeout: 5s
       retries: 15
       start_period: 30s
+    stop_grace_period: 60s
     restart: unless-stopped
 
   trajectdb-schema-init:
@@ -25,9 +33,8 @@ services:
     profiles: [schema-init]
     working_dir: /app
     entrypoint: ["python", "futureagi/tracer/services/trajectdb/apply_schema.py"]
-    command: ["--url", "http://trajectdb:4318"]
     environment:
-      TRAJECTDB_URL: http://trajectdb:4318
+      TRAJECTDB_URL: http://${SLOT_TRAJECTDB_NAME:-futureagi-slot-${SLOT_ID:?SLOT_ID is required}-trajectdb}:4318
       TRAJECTDB_DATABASE: default
     volumes:
       - ${SLOT_WORKTREE:?SLOT_WORKTREE is required}:/app:ro
@@ -36,24 +43,52 @@ services:
       trajectdb: {condition: service_healthy}
     restart: "no"
 
+  # Copies the relational tables the analytics read into TrajectDB as
+  # pg_<table>.  Optional: without it those tables stay empty.  The replication
+  # slot it makes keeps WAL and blocks DROP DATABASE: drop it before slot-purge.
   trajectdb-pg-mirror:
     image: ghcr.io/future-agi/trajectdb:v1.14.2
     profiles: [pg-mirror]
     container_name: ${SLOT_TRAJECTDB_PG_MIRROR_NAME:-futureagi-slot-${SLOT_ID:?SLOT_ID is required}-trajectdb-pg-mirror}
-    command: ["trajectdb", "pg-mirror", "--bind", "0.0.0.0:8082", "--compat-columns", "peerdb", "--target-prefix", "pg_"]
+    command:
+      - pg-mirror
+      - --tables
+      - tracer_eval_logger,trace_annotation,model_hub_score,model_hub_dataset,model_hub_column,model_hub_row,model_hub_cell,model_hub_promptversion,model_hub_prompttemplate,model_hub_promptlabel,simulate_test_execution,simulate_call_execution,simulate_scenarios,simulate_agent_definition,simulate_agent_version,simulate_run_test,usage_apicalllog
+      - --auto-create-publication
+      - --target-prefix
+      - pg_
+      - --compat-columns
+      - peerdb
+      - --checkpoint
+      - /data/pg_mirror.pgcd
+      - --metrics-bind
+      - 0.0.0.0:8082
+      - --allow-private-endpoints
     environment:
-      PG_DSN: ${SLOT_PG_DSN:-postgres://${SLOTS_PG_USER:-futureagi}:${SLOTS_PG_PASSWORD:-futureagi}@${SLOT_PG_HOST:-${SLOTS_POSTGRES_NAME:-futureagi-slots-postgres}}:5432/${SLOT_PG_DB:?SLOT_PG_DB is required}}
-      TRAJECTDB_URL: http://trajectdb:4318
+      TRAJECTDB_PG_HOST: ${SLOT_PG_HOST:-${SLOTS_POSTGRES_NAME:-futureagi-slots-postgres}}
+      TRAJECTDB_PG_PORT: "5432"
+      TRAJECTDB_PG_DB: ${SLOT_PG_DB:?SLOT_PG_DB is required}
+      TRAJECTDB_PG_USER: ${SLOTS_PG_USER:-futureagi}
+      TRAJECTDB_PG_PASSWORD: ${SLOTS_PG_PASSWORD:-futureagi}
+      TRAJECTDB_PG_TLS_MODE: disable
+      # Replication slot names are shared by every database of a PostgreSQL server.
+      TRAJECTDB_PG_SLOT: futureagi_slot_${SLOT_ID:?SLOT_ID is required}_pg_mirror
+      TRAJECTDB_PG_PUBLICATION: futureagi_publication
+      TRAJECTDB_PG_TARGET_URL: http://${SLOT_TRAJECTDB_NAME:-futureagi-slot-${SLOT_ID:?SLOT_ID is required}-trajectdb}:4318
     ports:
       - "127.0.0.1:${SLOT_TRAJECTDB_PG_MIRROR_PORT:-${SLOT_PORT_BASE:?SLOT_PORT_BASE is required}}:8082"
+    volumes:
+      # The replication position belongs to the database and slot-trajectdb-data.
+      - slot-trajectdb-pg-mirror-data:/data
     networks: [slots]
     depends_on:
       trajectdb: {condition: service_healthy}
     healthcheck:
-      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8082/readyz >/dev/null"]
-      interval: 10s
+      test: ["CMD", "trajectdb", "healthcheck", "--url", "http://127.0.0.1:8082/readyz"]
+      interval: 15s
       timeout: 5s
-      retries: 15
+      retries: 10
+      start_period: 900s
     restart: unless-stopped
 
 networks:
@@ -64,3 +99,5 @@ networks:
 volumes:
   slot-trajectdb-data:
     name: ${SLOT_TRAJECTDB_VOLUME:-futureagi-slot-${SLOT_ID:-00}-trajectdb-data}
+  slot-trajectdb-pg-mirror-data:
+    name: ${SLOT_TRAJECTDB_PG_MIRROR_VOLUME:-futureagi-slot-${SLOT_ID:-00}-trajectdb-pg-mirror-data}

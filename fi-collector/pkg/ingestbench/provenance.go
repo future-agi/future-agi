@@ -75,9 +75,8 @@ type TrajectDBInfo struct {
 	Hardware         TrajectDBHardware `json:"server_hardware"`
 	// CreateTableSHA256 identifies the table DDL (create_table_query).
 	CreateTableSHA256 string `json:"create_table_query_sha256,omitempty"`
-	// SessionInsertSettings are insert-related settings of the VERIFICATION
-	// user's session; the collector's writer sets async_insert itself (see the
-	// collector's /healthz writer block) and its user profile may differ.
+	// SessionInsertSettings are the settings the server reports, its own
+	// version among them.
 	SessionInsertSettings map[string]string `json:"session_insert_settings,omitempty"`
 	// MergeTreeSettings are server-level MergeTree defaults that decide what an
 	// acknowledged insert means on disk (fsync) and insert deduplication. A
@@ -103,7 +102,7 @@ type TableStorage struct {
 	Error             string `json:"error,omitempty"`
 }
 
-const tableStorageQuery = "SELECT sum(rows) AS rows, sum(bytes_on_disk) AS bytes, sum(data_uncompressed_bytes) AS uncompressed, count() AS parts" +
+const tableStorageQuery = "SELECT ifNull(sum(rows), 0) AS rows, ifNull(sum(bytes_on_disk), 0) AS bytes, ifNull(sum(data_uncompressed_bytes), 0) AS uncompressed, count() AS parts" +
 	" FROM system.parts WHERE database = {db:String} AND table = {table:String} AND active"
 
 func tableStorage(ctx context.Context, ch trajectDB) TableStorage {
@@ -127,8 +126,7 @@ func tableStorage(ctx context.Context, ch trajectDB) TableStorage {
 	return t
 }
 
-const sessionInsertSettingsQuery = "SELECT name, value FROM system.settings WHERE name IN ('async_insert', 'wait_for_async_insert', 'async_insert_deduplicate'," +
-	" 'insert_deduplicate', 'insert_quorum', 'insert_quorum_parallel', 'distributed_foreground_insert') ORDER BY name"
+const sessionInsertSettingsQuery = "SELECT name, value FROM system.settings ORDER BY name"
 
 const mergeTreeSettingsQuery = "SELECT name, value FROM system.merge_tree_settings WHERE name IN ('fsync_after_insert', 'fsync_part_directory'," +
 	" 'non_replicated_deduplication_window', 'replicated_deduplication_window', 'replicated_deduplication_window_seconds') ORDER BY name"

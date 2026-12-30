@@ -20,7 +20,7 @@ from tracer.models.observation_span import EvalLogger, ObservationSpan
 from tracer.models.project import Project
 from tracer.models.trace import Trace
 from tracer.serializers.langfuse_ingestion import MAX_LANGFUSE_INGESTION_BATCH
-from tracer.services.clickhouse.v2.deterministic_id import deterministic_end_user_id
+from tracer.services.trajectdb.deterministic_id import deterministic_end_user_id
 from tracer.utils import langfuse_upsert
 
 pytestmark = [pytest.mark.integration, pytest.mark.django_db]

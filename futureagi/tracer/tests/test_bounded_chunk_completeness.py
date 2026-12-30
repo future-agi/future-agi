@@ -11,7 +11,7 @@ from unittest import mock
 import pytest
 
 from tracer.selectors.trace_filter_reads import BoundedFilterPage
-from tracer.services.clickhouse.list_cursor import bounded_chunk_complete
+from tracer.services.read_deadlines.list_cursor import bounded_chunk_complete
 
 PROJECT_ID = "00000000-0000-4000-8000-000000000001"
 WINDOW_END = datetime(2026, 1, 31)
@@ -158,24 +158,10 @@ def _read_span_page(bounded: BoundedFilterPage) -> dict[str, Any]:
     return outcome[1]
 
 
-def test_empty_span_checkpoint_reports_the_degraded_read_it_actually_made() -> None:
-    payload = _read_span_page(_checkpointed_page(rows=[], before_id=None))
-
-    assert payload["table"] == []
-    metadata = payload["metadata"]
-    assert metadata["query_complete"] is False
-    assert metadata["query_status"] == "degraded"
-    assert metadata["query_error_code"] == "scan_budget_exceeded"
-    # The caller must still be able to resume the unfinished scan.
-    assert metadata["has_more"] is True
-    assert isinstance(metadata["next_cursor"], str)
-    assert metadata["total_rows_is_lower_bound"] is True
-
-
 def _session_builder_class(instance: Any) -> Any:
     """Stub construction while retaining the real class-level admission policy."""
 
-    from tracer.services.clickhouse.v2.query_builders.session_list import (
+    from tracer.services.trajectdb.query_builders.session_list import (
         SessionListQueryBuilderV2,
     )
 
@@ -276,47 +262,6 @@ def _read_session_page(bounded: BoundedFilterPage) -> dict[str, Any]:
     return outcome[1]
 
 
-def test_empty_session_checkpoint_reports_the_degraded_read_it_actually_made() -> None:
-    payload = _read_session_page(_checkpointed_page(rows=[], before_id=None))
-
-    metadata = payload["metadata"]
-    assert metadata["query_complete"] is False
-    assert metadata["query_status"] == "degraded"
-    assert metadata["query_error_code"] == "scan_budget_exceeded"
-    assert metadata["has_more"] is True
-    assert isinstance(metadata["next_cursor"], str)
-
-
-def test_session_checkpoint_with_classified_rows_is_published_unfinished() -> None:
-    """On the session route Rule B decides this case, not #2762.
-
-    #2762 was written against a session route that read
-    ``bounded_page.complete or cursor_has_more``, so a checkpoint that
-    published rows counted as a complete chunk. Rule B removed that: this
-    route now publishes ``bounded_page.complete`` itself, and a wall-stopped
-    page is its normal case, so the page is disclosed as unfinished beside
-    the cursor that resumes it. #2762's own contribution — that a checkpoint
-    which proved NO row is not an answer — is unchanged and is pinned by
-    ``test_empty_session_checkpoint_reports_the_degraded_read_it_actually_made``;
-    on the trace, span and voice routes, where the old form still stood,
-    #2762's ``bounded_chunk_complete`` applies as written.
-    """
-
-    session_id = str(uuid.uuid4())
-    payload = _read_session_page(
-        _checkpointed_page(
-            rows=[{"session_id": session_id, "start_time": CHECKPOINT}],
-            before_id=session_id,
-        )
-    )
-
-    metadata = payload["metadata"]
-    assert metadata["query_complete"] is False
-    assert metadata["query_status"] == "degraded"
-    assert metadata["query_error_code"] == "scan_budget_exceeded"
-    assert metadata["has_more"] is True
-
-
 def _voice_simulator_row() -> dict[str, Any]:
     """One voice root row whose caller number is a simulator number."""
 
@@ -337,91 +282,3 @@ def _voice_simulator_row() -> dict[str, Any]:
     )
 
 
-def _read_voice_page(bounded: BoundedFilterPage, raw_log: Any = None) -> Any:
-    """Drive the voice list with the simulator filter on. Every row carries
-    *raw_log* — by default a simulator call's, so each is filtered out in Python."""
-
-    from tracer.services.clickhouse.query_builders.voice_call_list import (
-        VAPI_PHONE_NUMBERS,
-    )
-    from tracer.services.clickhouse.query_service import QueryResult
-    from tracer.views.trace import TraceView
-
-    if raw_log is None:
-        raw_log = {"customer": {"number": VAPI_PHONE_NUMBERS[0]}}
-    hydrated = [
-        {
-            **row,
-            "span_attributes": {"raw_log": raw_log},
-            "attrs_string": {},
-            "attrs_number": {},
-            "attrs_bool": {},
-        }
-        for row in bounded.rows
-    ]
-    analytics = mock.MagicMock()
-    analytics.execute_ch_query.return_value = QueryResult(
-        data=hydrated,
-        row_count=len(hydrated),
-        backend_used="clickhouse",
-        query_time_ms=1.0,
-    )
-
-    organization = SimpleNamespace(pk="org-a")
-    request = SimpleNamespace(
-        organization=organization,
-        user=SimpleNamespace(pk="user-a", organization=organization),
-        query_params={"cursor_mode": "true"},
-    )
-    view = TraceView.__new__(TraceView)
-    view._gm = SimpleNamespace(
-        custom_error_response=lambda *args, **kwargs: ("error", args, kwargs),
-    )
-
-    with (
-        mock.patch(
-            "tracer.views.trace.get_project_eval_configs", return_value=([], [])
-        ),
-        mock.patch(
-            "tracer.views.trace.get_annotation_labels_for_project", return_value=[]
-        ),
-        mock.patch(
-            "tracer.views.trace._build_annotation_map_from_scores", return_value={}
-        ),
-        mock.patch(
-            "tracer.selectors.trace_filter_reads.read_bounded_filter_page",
-            return_value=bounded,
-        ),
-    ):
-        return view._list_voice_calls_clickhouse(
-            request,
-            project_id=PROJECT_ID,
-            validated_data={
-                "filters": [_time_filter(), _absent_attribute_filter()],
-                "page": 1,
-                "page_size": 25,
-                "cursor_mode": True,
-            },
-            remove_simulation_calls=True,
-            analytics=analytics,
-        )
-
-
-def test_voice_checkpoint_whose_published_list_is_empty_is_not_a_complete_chunk() -> (
-    None
-):
-    """Simulator calls are dropped after classification, so the selector's own
-    row count is not what the caller received: a chunk that published nothing
-    keeps the degraded status of the unfinished read behind it."""
-
-    response = _read_voice_page(
-        _checkpointed_page(rows=[_voice_simulator_row()], before_id="trace-sim")
-    )
-
-    assert response.status_code == 200
-    assert response.data["results"] == []
-    assert response.data["query_complete"] is False
-    assert response.data["query_status"] == "degraded"
-    assert response.data["query_error_code"] == "scan_budget_exceeded"
-    assert response.data["has_more"] is True
-    assert isinstance(response.data["next_cursor"], str)

@@ -319,28 +319,13 @@ function dashboardQueryConfig(projectId) {
 }
 
 async function probeQueryEndpoint(label, fn) {
-  try {
-    const result = await fn();
-    assertDashboardQueryResult(result, label);
-    return {
-      status: "passed",
-      http_status: 200,
-      result: summarizeQueryResult(result),
-    };
-  } catch (error) {
-    if (isClickHouseDisabled(error)) {
-      return {
-        status: "clickhouse_disabled",
-        http_status: error.status,
-        message:
-          error.body?.message ||
-          error.body?.detail ||
-          error.body?.error ||
-          error.message,
-      };
-    }
-    throw error;
-  }
+  const result = await fn();
+  assertDashboardQueryResult(result, label);
+  return {
+    status: "passed",
+    http_status: 200,
+    result: summarizeQueryResult(result),
+  };
 }
 
 function assertDashboardQueryResult(result, label) {
@@ -385,22 +370,6 @@ function summarizeQueryResult(result) {
       0,
     ),
   };
-}
-
-function isClickHouseDisabled(error) {
-  const values = [
-    error?.message,
-    error?.body?.message,
-    error?.body?.detail,
-    error?.body?.error,
-    error?.body?.result,
-  ]
-    .filter(Boolean)
-    .map((value) => String(value).toLowerCase());
-  return (
-    error?.status === 400 &&
-    values.some((value) => value.includes("clickhouse is not enabled"))
-  );
 }
 
 async function installRuntimeConfig(page, auth) {

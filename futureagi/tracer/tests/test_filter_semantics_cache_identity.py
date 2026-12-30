@@ -7,7 +7,7 @@ from django.conf import settings
 from django.core import signing
 
 from tracer.services import exact_aggregation_cache as snapshots
-from tracer.services.clickhouse import list_cursor
+from tracer.services.read_deadlines import list_cursor
 
 pytestmark = pytest.mark.unit
 

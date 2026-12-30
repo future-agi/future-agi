@@ -2,8 +2,8 @@
 
 End-to-end flows that drive the whole product as one running system: a Chromium browser against the
 production frontend image, the real Django API, the real fi-collector, the real agentcc-gateway, and
-the real datastores (Postgres, ClickHouse, Temporal, Redis, MinIO) plus the PeerDB CDC
-mirrors that carry eval and annotation data from Postgres into ClickHouse. Every flow asserts what
+the real datastores (Postgres, TrajectDB, Temporal, Redis, MinIO) plus `trajectdb-pg-mirror`, which
+carries eval and annotation data from Postgres into TrajectDB. Every flow asserts what
 the user sees **and** the backend state that must exist behind it. The only fake in the stack is the
 LLM provider, mocked at the HTTP boundary _behind_ the real gateway, so routing, streaming and cost
 accounting still execute. This workspace is standalone — its own `package.json`, `yarn.lock` and
@@ -15,21 +15,20 @@ Playwright config — and it imports nothing from `frontend/` or `futureagi/`.
 │  @playwright/test (e2e/)                                                        │
 │  ├── browser (Chromium) ────────────────► frontend :3100  (nginx, prod build)   │
 │  ├── ApiClient (provisioning, API lane) ► backend  :8100  (Granian)             │
-│  ├── OTLP seeder (lib/otlp.ts) ─────────► fi-collector :24318 /v1/traces        │
+│  ├── OTLP seeder (lib/otlp.ts) ─────────► fi-collector :24328 /v1/traces        │
 │  └── StateProbe ──┬──────────────────────► backend API   (preferred lane)       │
-│                   ├──────────────────────► ClickHouse :28123 (HTTP)             │
+│                   ├──────────────────────► TrajectDB  :24318 (SQL over HTTP)    │
 │                   └──────────────────────► Postgres   :25432                    │
 │                                                                                 │
 │  docker compose -p futureagi-e2e                                                │
-│    postgres · clickhouse · redis · minio · temporal                              │
-│    backend · worker (ALL_QUEUES) · frontend · fi-collector · observation consumer                       │
-│    agentcc-gateway ──► mock-llm (OpenAI-compatible, deterministic, no host port) │
-│    backend / worker ─► mock-slack (OAuth and chat, host :28081)                  │
-│    peerdb (catalog · temporal · flow-api · flow-workers · server · minio · init) │
-│      └── CDC mirrors PG→CH: tracer_eval_logger, model_hub_score, datasets,       │
-│          prompts, simulate, usage_apicalllog …                                   │
+│    postgres · trajectdb · redis · minio · temporal                              │
+│    backend · worker (ALL_QUEUES) · frontend · fi-collector · index consumer     │
+│    agentcc-gateway ──► mock-llm (OpenAI-compatible, deterministic, no host port)│
+│    backend / worker ─► mock-slack (OAuth and chat, host :28081)                 │
+│    trajectdb-pg-mirror: Postgres → TrajectDB pg_<table>, for tracer_eval_logger,│
+│          model_hub_score, datasets, prompts, simulate, usage_apicalllog …       │
 │                                                                                 │
-│  deliberately NOT started: serving · sized workers · peerdb-ui   │
+│  deliberately NOT started: serving · sized workers                              │
 └─────────────────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -59,9 +58,9 @@ The nine escalation flows and three source-harness cases instead use the
 [entitled Error Feed profile](../docs/error-feed/escalation.md#managed-e2e-profile).
 CI runs them in a separate path-selected job, not on the ordinary shards.
 
-Eval results, annotation scores and the dataset/simulation dashboards reach ClickHouse **only**
-through the PeerDB mirrors — Django writes those rows to Postgres alone. That is why PeerDB is part
-of the stack and why anything asserting on them needs a CDC-sized poll budget.
+Eval results, annotation scores and the dataset/simulation dashboards reach TrajectDB **only**
+through `trajectdb-pg-mirror` — Django writes those rows to Postgres alone. That is why the mirror is
+part of the stack and why anything asserting on them polls with `POLL.MIRROR_VISIBLE`.
 
 ---
 
@@ -87,36 +86,35 @@ Set `E2E_GRANIAN_WORKERS` / `E2E_GRANIAN_THREADS` (default 2 / 2) before `bin/e2
 `bin/e2e up` composes `docker-compose.distributed.yml` (the distributed topology) with `e2e/stack/docker-compose.e2e.yml`, using
 `e2e/stack/e2e.env` and the Compose project name `futureagi-e2e` (override with
 `E2E_COMPOSE_PROJECT` to keep a separate test volume). It starts an explicit service
-list — kept in `SERVICES` in `bin/e2e` so the trimmed set is visible in one place, with
-`COMPOSE_PROFILES=peerdb` in the env file making the profile-gated PeerDB services startable by
-name. The overlay itself is thin: it adds the `mock-llm` and `mock-slack` services, caps ClickHouse at 3 GB (it is the
-first thing an out-of-memory runner kills), sets `restart: "no"` on backend and worker so a crash
-loop fails the run loudly instead of hiding, and gives collector and observation consumer the same image tag. `up` returns
+list — kept in `SERVICES` in `bin/e2e` so the trimmed set is visible in one place.
+The overlay itself is thin: it adds the `mock-llm` and `mock-slack` services, caps TrajectDB at 3 GB (above
+its own 2048 MB query limit), sets `restart: "no"` on backend and worker so a crash
+loop fails the run loudly instead of hiding, and gives collector and index consumer the same image tag.
+`bin/e2e` makes a random TrajectDB key and SQL Workbench signing secret per Compose project and keeps
+them in `~/.cache/futureagi-e2e/<project>/`; a value you export wins. `up` returns
 only after this readiness sequence passes:
 
-1. `docker compose up -d --wait --wait-timeout 300` — every datastore healthcheck, including
-   Temporal's slow first boot.
+1. `docker compose up -d --wait --wait-timeout 1200` — every healthcheck, including Temporal's slow
+   first boot. In that graph `postgres-schema-bootstrap` migrates Postgres, `trajectdb-bootstrap`
+   applies the TrajectDB schema, and `trajectdb-pg-mirror` is healthy once its first copy is done and
+   it follows changes.
 2. `GET http://localhost:8100/health/` — the backend is up **and** migrated (600 s budget).
-3. `SELECT count() FROM spans LIMIT 0` over ClickHouse HTTP — the Django ClickHouse boot hook
-   logs-and-continues on failure, so `/health/` alone can pass with a missing CH schema.
-4. Both observed-attribute indexes must exist in the isolated catalog database.
+3. `SELECT count() FROM spans` on TrajectDB with the stack's key — `/health/` alone says nothing about
+   the store the traces go to.
+4. Both observed-attribute indexes (`fi_observed_attribute_keys`, `fi_observed_attribute_values`)
+   must exist.
 5. `GET http://localhost:3100/` — nginx is serving the frontend.
-6. `peerdb-init` is force-recreated, must exit 0, **and** its log must contain no unexpected
-   `ERROR:` lines (180 s budget). Ordering matters: mirrors can only be created once the backend's
-   migrations have created the tables they replicate.
 
-Ready looks like this, followed by the PeerDB step:
+On Standalone, step 4 is followed by the Metrics schema, which Distributed applies in its own
+`metrics-schema-bootstrap` job, and by the in-app gateway's `/readyz`. Ready looks like this:
 
 ```
 E2E stack ready: app http://localhost:3100  api http://localhost:8100
-Waiting for peerdb-init (CDC mirror setup) ...
 ```
 
-**Timing.** A cold boot on a laptop (fresh volumes, images pulled) takes about 8–9 minutes; the
-backend alone spends roughly 6.5 of those minutes on first-run migrations before `/health/` answers,
-which is why the budget is 600 s and not 300. Warm boots are far quicker. The suite itself is fast:
-the two Observe flows run together in 8–19 s, and the eval flow — the slowest, because it waits out
-CDC — takes 20.6–58.5 s (21.1 s in the run recorded for this document).
+**Timing.** Most of a cold boot (fresh volumes, images pulled) is the backend's first-run Postgres
+migrations, about 6.5 minutes on a laptop, which is why the budget for `/health/` is 600 s and not
+300. Warm boots are far quicker.
 
 Ports come from `e2e/stack/e2e.env` and are chosen to collide with neither a normal dev stack nor
 `futureagi-test` (1xxxx), so the E2E stack can run side by side with both:
@@ -124,12 +122,11 @@ Ports come from `e2e/stack/e2e.env` and are chosen to collide with neither a nor
 | Service                       | Port          | Service                  | Port          |
 | ----------------------------- | ------------- | ------------------------ | ------------- |
 | frontend                      | 3100          | Postgres                 | 25432         |
-| backend                       | 8100          | ClickHouse HTTP / native | 28123 / 29000 |
+| backend                       | 8100          | TrajectDB (HTTP)         | 24318         |
 | agentcc-gateway               | 28090         | Redis                    | 26379         |
-| fi-collector OTLP HTTP / gRPC | 24318 / 24317 | MinIO API / console      | 29005 / 29006 |
+| fi-collector OTLP HTTP / gRPC | 24328 / 24317 | MinIO API / console      | 29005 / 29006 |
 | observation Kafka             | 29093         |                          |               |
 | fi-collector admin            | 29464         | Temporal                 | 27233         |
-| peerdb-server                 | 29900         | peerdb-ui (not started)  | 23001         |
 
 Always address the stack as `localhost`, never `127.0.0.1`: login skips reCAPTCHA only when the
 request `Host` contains `localhost`.
@@ -167,32 +164,26 @@ E2E_COLLECTOR_URL=http://localhost:4318 \
 bin/e2e test flows/observe/trace-ingestion.spec.ts
 ```
 
-| Variable                   | Default                                                      | Needed for                                |
-| -------------------------- | ------------------------------------------------------------ | ----------------------------------------- |
-| `E2E_APP_URL`              | `http://localhost:3100`                                      | every browser step (`baseURL`)            |
-| `E2E_API_URL`              | `http://localhost:8100`                                      | provisioning and the API assertion lane   |
-| `E2E_COLLECTOR_URL`        | `http://localhost:24318`                                     | OTLP trace seeding                        |
-| `E2E_GATEWAY_URL`          | `http://localhost:28090`                                     | the mock-LLM harness self-test            |
-| `E2E_CH_URL` / `E2E_CH_DB` | `http://localhost:28123` / `default`                         | storage-lane ClickHouse assertions        |
-| `E2E_CH_PASSWORD`          | `e2e-clickhouse-password`, the managed stacks' `CH_PASSWORD` | the same, as ClickHouse user `default`    |
-| `E2E_CATALOG_CH_URL`       | `E2E_CH_URL` (or its default above)                          | optional separate catalog ClickHouse host |
-| `E2E_CATALOG_CH_DB`        | `property_catalog`                                           | optional catalog database override        |
-| `E2E_PG_URL`               | `postgresql://futureagi:futureagi@localhost:25432/futureagi` | storage-lane Postgres assertions          |
+| Variable                | Default                                                      | Needed for                              |
+| ----------------------- | ------------------------------------------------------------ | --------------------------------------- |
+| `E2E_APP_URL`           | `http://localhost:3100`                                      | every browser step (`baseURL`)          |
+| `E2E_API_URL`           | `http://localhost:8100`                                      | provisioning and the API assertion lane |
+| `E2E_COLLECTOR_URL`     | `http://localhost:24328`                                     | OTLP trace seeding                      |
+| `E2E_GATEWAY_URL`       | `http://localhost:28090`                                     | the mock-LLM harness self-test          |
+| `E2E_TRAJECTDB_URL`     | `http://localhost:24318`                                     | storage-lane TrajectDB assertions       |
+| `E2E_TRAJECTDB_DB`      | `default`                                                    | the same, the database to read          |
+| `E2E_TRAJECTDB_API_KEY` | `TRAJECTDB_API_KEY`, which `bin/e2e` sets                    | the same, a key that may read           |
+| `E2E_PG_URL`            | `postgresql://futureagi:futureagi@localhost:25432/futureagi` | storage-lane Postgres assertions        |
 
-Any flow with storage-lane assertions needs `E2E_CH_URL` and `E2E_PG_URL` as well — pointed at the
-attached stack's stores. If you omit them the probe hits the managed stack's ports and the spec
+Any flow with storage-lane assertions needs `E2E_TRAJECTDB_URL`, `E2E_TRAJECTDB_API_KEY` and
+`E2E_PG_URL` as well — pointed at the attached stack's stores. (A development stack has TrajectDB on
+14318 and the collector on 4318.) If you omit them the probe hits the managed stack's ports and the spec
 fails at the probe, by design: there is no silent skip.
 
 The existing-customer `test` (see Fixtures below) dates its org through `E2E_PG_URL`, so any flow on
 it needs `E2E_PG_URL` too. Once the Simulate restriction (#3502) is in, the attached backend must also
 set `RESTRICT_SIMULATE_TO_ENVIRONMENTS_CUTOFF=2026-10-01T00:00:00Z`, as both overlays and the root
 `docker-compose.dev.yml` do, or SIM-E2E-001 and `harness/provisioning.spec.ts` fail.
-
-For split-store attachments, set `E2E_CATALOG_CH_URL` and/or `E2E_CATALOG_CH_DB`
-for catalog assertions (`probe.catalogCh()`). Source assertions (`probe.ch()`)
-continue to use `E2E_CH_URL` / `E2E_CH_DB`. Catalog queries use unqualified table
-names so the selected catalog database applies; neither override is required for
-the managed stack.
 
 Attach mode is for **iteration**, not for verdicts. It never exercises the nginx artifact or the
 runtime `window.__FUTURE_AGI_CONFIG__` injection that the shipped frontend image performs, and the
@@ -293,7 +284,7 @@ builds `:e2e-ci` images from the PR's own code.
 
 With `E2E_STACK=standalone`, every `bin/e2e` subcommand targets the Standalone setup instead:
 `docker-compose.yml` (one `app` container that runs the API, the workers, the gateway, the collector
-and the UI, next to Postgres and ClickHouse) plus `e2e/stack/docker-compose.standalone-e2e.yml`,
+and the UI, next to Postgres, TrajectDB and `trajectdb-pg-mirror`) plus `e2e/stack/docker-compose.standalone-e2e.yml`,
 with `e2e/stack/standalone-e2e.env`, as Compose project `futureagi-e2e-standalone`. The harness
 ports are the same, so run only one of the two stacks at a time. Its images are built from this
 checkout by `bin/lib/build-local.sh`, the recipe of `./bin/install --from-source`, tagged with
@@ -355,10 +346,13 @@ pointed at: nothing here has a default, and every guard fails closed.
 | `E2E_H5_DOCKER_CONTEXT`   | the live run              | The Docker context of your approved local runtime. `DOCKER_CONTEXT` must equal it.                                                                                                          |
 | `E2E_H5_DOCKER_SOCKET`    | the live run              | That context's `unix:///` socket. The manifest and the live context must both match it.                                                                                                     |
 | `E2E_H5_RUNTIME_MANIFEST` | the live run              | Absolute path to a run manifest **outside the checkout** holding the machine pins.                                                                                                          |
-| `E2E_H5_CH_USER`          | the live run              | A SELECT-only ClickHouse user. `default`/`admin`/the catalog writer are rejected.                                                                                                           |
-| `E2E_H5_CH_PASSWORD`      | the live run              | That user's password. There is no credential fallback.                                                                                                                                      |
+| `E2E_H5_TRAJECTDB_API_KEY` | the live run             | A `reader` key of the running TrajectDB, which can write nothing. The stack's own key, or a key with any other role, is rejected; there is no fallback.                                      |
 | `E2E_H5_AUDIT_CONTAINER`  | Kafka images without CLIs | `1` to allow the task-owned audit container when the broker lacks the shell tools.                                                                                                          |
 | `E2E_H5_EXPECT_WRONG`     | fallibility proofs only   | Injects one deliberate defect so a passing assertion can be shown to fail. One of `source-id`, `preview-count`, `checkpoint`, `index-value`, `api-type`, `late-time`; unset for a real run. |
+
+TrajectDB gets a reader key when the stack starts: export `TRAJECTDB_READER_API_KEY` (at least 16
+characters, no comma, colon or space) before `bin/e2e up`, and the same value as
+`E2E_H5_TRAJECTDB_API_KEY` for the run.
 
 `E2E_H5_DOCKER_CONTEXT` names the context; it does not create one. Declare the context you actually
 run this stack under, and export the same value as `DOCKER_CONTEXT` so the harness and the `docker`
@@ -481,37 +475,46 @@ Assert in as many lanes as the flow has meaning in, from the outside in:
 
 1. **UI lane** — what the browser shows: `page.getByRole(...)`, `page.getByText(...)`, grid cells.
 2. **API lane** — `probe.apiList(path, params)` against _the same list endpoint the UI calls_, which
-   exercises the real ClickHouse dispatch and query builders. This is the preferred non-UI lane;
+   exercises the real TrajectDB dispatch and query builders. This is the preferred non-UI lane;
    `OBS-E2E-002` uses it to prove the filtered table and the API agree row for row.
-3. **Storage lane** — `probe.ch()` / `probe.pg()`, for cases where the write-path _shape_ is the
-   contract: org scoping, foreign keys, curated-table rows, CDC arrival. Read these tables with
-   `FINAL`: `spans` is a ReplacingMergeTree, and so is any CDC-fed table whose Postgres row is
-   updated through a lifecycle — an eval entry moves pending → running → terminal, a mirror sync
-   lands each version in ClickHouse, and an unmerged read hands you the stale one. ClickHouse
+3. **Storage lane** — `probe.tdb()` / `probe.pg()`, for cases where the write-path _shape_ is the
+   contract: org scoping, foreign keys, curated-table rows, arrival through the mirror. TrajectDB
    queries bind parameters server-side (`WHERE trace_id = {t:String}`), Postgres queries use `$1`
-   placeholders. The probe is read-only — it never mutates and never truncates.
+   placeholders. Use the probe for reads only: never mutate and never truncate. What differs from
+   other SQL stores:
+   - A read always sees the latest version of a row, and a deleted span not at all. `FINAL` is
+     accepted and changes nothing.
+   - An unknown **column** reads as NULL instead of failing. Check names against
+     `futureagi/tracer/services/trajectdb/schema`; only an unknown table is an error.
+   - A root span's `parent_span_id` is NULL, 64-bit integers arrive as strings, and NULL sorts first
+     when ascending.
+   - `attrs_string['k']` answers for a key of any type, and selecting a whole `attrs_*` map gives
+     NULL. Select `attributes` and split it with `spanAttributes()` or `typedAttribute()` from
+     `lib/state-probe`.
+   - Postgres tables are mirrored as `pg_<table>`: ids, timestamps, JSON and decimals are text, and
+     `deleted` rows stay, so filter `NOT deleted`.
 
 Everything downstream of a write is eventually consistent, so poll with the shared budgets in
 `lib/state-probe.ts` rather than inventing timeouts:
 
-| Budget              | Timeout | Covers                                                                                                                                                                         |
-| ------------------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `POLL.SPAN_VISIBLE` | 15 s    | collector-written spans: OTLP POST → row readable in ClickHouse (measured 1.6–2.6 s; the collector's batch ticker dominates)                                                   |
-| `POLL.EVAL_RESULT`  | 90 s    | a Temporal eval task reaching `completed` — the schedule ticks every 10 s, plus worker latency                                                                                 |
-| `POLL.CDC_VISIBLE`  | 180 s   | any read of a CDC-fed table (`tracer_eval_logger`, `model_hub_score`, …): PG write → PeerDB mirror → ClickHouse. ~20.7 s typically, but observed past 90 s under parallel load |
-| `POLL.ASYNC_JOB`    | 60 s    | generic Temporal workflow completion                                                                                                                                           |
+| Budget                | Timeout | Covers                                                                                                                                      |
+| --------------------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| `POLL.SPAN_VISIBLE`   | 15 s    | collector-written spans: OTLP POST → row readable in TrajectDB (the collector's batch ticker dominates)                                     |
+| `POLL.EVAL_RESULT`    | 90 s    | a Temporal eval task reaching `completed` — the schedule ticks every 3 s in this stack, plus worker latency                                 |
+| `POLL.MIRROR_VISIBLE` | 60 s    | any read of a `pg_*` table (`pg_tracer_eval_logger`, `pg_model_hub_score`, …): PG commit → `trajectdb-pg-mirror` → TrajectDB. It streams, so normally well under a second; the rest is for a busy runner |
+| `POLL.ASYNC_JOB`      | 60 s    | generic Temporal workflow completion                                                                                                        |
 
 Pick by _what you are waiting on_, not by which flow you are writing: `SPAN_VISIBLE` for anything
-the collector writes, `EVAL_RESULT` for a Temporal eval task's own status, and `CDC_VISIBLE` for
-every table the PeerDB mirror feeds — eval results, annotation scores, the dataset and simulation
+the collector writes, `EVAL_RESULT` for a Temporal eval task's own status, and `MIRROR_VISIBLE` for
+every table the Postgres mirror feeds — eval results, annotation scores, the dataset and simulation
 dashboards. A flow that waits on a Temporal job _and then_ reads the row it produced out of
-ClickHouse spends both budgets, in sequence.
+TrajectDB spends both budgets, in sequence.
 
 ```ts
 await expect
   .poll(async () => {
-    const rows = await probe.ch<{ n: string }>(
-      "SELECT count() AS n FROM spans FINAL WHERE trace_id = {t:String}",
+    const rows = await probe.tdb<{ n: string }>(
+      "SELECT count() AS n FROM spans WHERE trace_id = {t:String}",
       { t: seeded.traceId },
     );
     return Number(rows[0].n);
@@ -521,9 +524,9 @@ await expect
 
 The per-test timeout is 120 s, so a flow whose budgets can outrun it raises its own ceiling with
 `test.setTimeout(...)` rather than lifting the project default for everyone. `EVAL-E2E-001` is the
-case in point: it waits out `EVAL_RESULT` (90 s) for the task to complete and then `CDC_VISIBLE`
-(180 s) for the row to reach ClickHouse — 270 s worst case before seeding and the UI step — so it
-sets `test.setTimeout(300_000)`.
+case in point: it waits out `EVAL_RESULT` (90 s) for the task to complete and then `MIRROR_VISIBLE`
+(60 s) for the row to reach TrajectDB — 150 s worst case before seeding and the UI steps — so it
+sets `test.setTimeout(360_000)`.
 
 `UI_READY` (60 s in the observe flows) is **one browser action's** first-paint budget, not a
 stage's. A stage that chains many actions — a property picker exercised for twenty searches, an
@@ -558,8 +561,8 @@ An assertion that cannot fail is worse than no assertion, because it reads as co
 - Assert **exact sets**, not "contains": `await expect(spanNames).toHaveText([alpha])` proves the
   filter excluded the other trace; `toContainText` would pass with the filter broken.
 - Anchor on a value **you** minted and that exists nowhere else. `EVAL-E2E-001` puts a random
-  `e2e-verdict-<suffix>` string into the judge prompt and then finds it in ClickHouse, which proves
-  the entire prompt → gateway → mock → parse → Postgres → CDC → ClickHouse path ran.
+  `e2e-verdict-<suffix>` string into the judge prompt and then finds it in TrajectDB, which proves
+  the entire prompt → gateway → mock → parse → Postgres → mirror → TrajectDB path ran.
 - Measure **deltas** where a pre-existing row would satisfy the check: `AUTH-E2E-001` counts active
   auth-token rows before the UI submit and requires the count to grow, because API provisioning has
   already created some.
@@ -980,9 +983,7 @@ without the private package) or internal runs (`"runs": "internal"`).
 A skip that depends on data other tests leave behind cannot have an exact count. Its rule says why
 in `"varies"`, and each of its files maps to the number of tests the inventory collects there: an
 upper bound, checked against the inventory on every complete run, and matching nothing is no
-problem. Exact counts stay the default, and no rule varies today. The last one, for
-`tracer/tests/test_hourly_aggregate_state_route_live_ch.py`, went once its tests ran against the
-CI ClickHouse sidecar, which they seed themselves.
+problem. Exact counts stay the default, and no rule varies today.
 
 Work that needs to run once per stack runs on the **last** shard: the flow catalog check and the
 SDK live suites. The last shard, because the longest spec file always goes to shard 1. That shard
@@ -1151,26 +1152,21 @@ produce `qualified: true`; real CI proof still must be run and reviewed separate
 backend's first-run migrations before `/health/` answers. `backend not healthy in 600s` means it
 took longer still — check `bin/e2e logs backend` for a migration error before assuming a hang.
 
-**`CH spans table missing — boot-hook schema apply failed`.** The backend came up but its ClickHouse
-schema did not apply; the boot hook logs and continues, so this check is the only thing that catches
-it. `bin/e2e logs backend | grep -i clickhouse` usually shows the reason. A `down -v` and a fresh
-`up` is the reliable repair.
+**`TrajectDB does not answer for spans`.** The backend came up, but TrajectDB refused the read, or its
+schema is missing. `bin/e2e logs trajectdb trajectdb-bootstrap` shows which. A 401 means the volume or
+the shell holds another key than the one the stack was started with: `bin/e2e` keeps the key in
+`~/.cache/futureagi-e2e/<project>/trajectdb-api-key`, and an exported `TRAJECTDB_API_KEY` replaces it.
 
-**`peerdb-init exited 0 but reported errors (CDC mirrors missing)`.** The mirror setup script is
-fail-open — it prints failures and exits 0 anyway — so `bin/e2e` reads its log and fails closed. Any
-mirror that failed means a CDC-fed surface (eval results, annotation scores) will be permanently
-empty for that boot, which would show up as an unexplained eval-flow timeout later. The usual cause
-is that the backend's migrations had not created the tables yet, so running `bin/e2e up` again once
-`/health/` answers is the fix — it force-recreates `peerdb-init` and re-checks its log.
+**`Observed attribute indexes missing`.** `trajectdb-bootstrap` did not finish the schema. Read its log,
+then run `bin/e2e up` again; applying the schema twice is safe.
 
-**`WARN: known schema-drift mirrors failed (ticketed)`.** Expected, and not fatal. The ClickHouse
-destination DDL for `model_hub_score` and `simulate_agent_definition` is behind the Postgres models,
-so those two mirrors cannot be created on a fresh stack. They are listed in `KNOWN_DRIFTED_MIRRORS`
-in `bin/e2e`; shrink that list to nothing when the DDL is fixed. Any _other_ mirror error fails the
-boot.
+**`trajectdb-pg-mirror` never becomes healthy.** `up --wait` waits for its first copy, so this fails the
+boot instead of leaving eval results and annotation scores empty. `bin/e2e logs trajectdb-pg-mirror`
+names the reason. It reads Postgres through one replication slot (`futureagi_pg_mirror`), which takes
+one reader: a second mirror on the same Postgres is the usual cause.
 
 **Port already allocated.** Something else holds one of the ports above — most often a second E2E
-stack, or a dev PeerDB on 9900 (ours is 29900). `bin/e2e ps` shows what this project has;
+stack, or a TrajectDB or collector you started on 24318 or 24328 yourself. `bin/e2e ps` shows what this project has;
 `docker ps` shows the rest. The ports are deliberately disjoint from dev defaults and from
 `futureagi-test`, so a collision is almost always another copy of this stack.
 
@@ -1181,12 +1177,12 @@ test under `e2e/test-results/<test-name>/` (`trace.zip` — open it with
 data to the report — `OBS-E2E-001` attaches the trace and span ids it sent, so you can query the
 same rows by hand afterwards; do the same in new flows whose failure would otherwise be unreadable.
 
-**Timeouts in the eval flow specifically.** That flow waits on CDC. If the mirrors did not get
-created (see above) it can never pass; if they did, check `bin/e2e logs peerdb-flow-worker`.
+**Timeouts in the eval flow specifically.** That flow waits on the Postgres mirror. Check
+`bin/e2e ps trajectdb-pg-mirror` first, then its log.
 
 **A flow times out in a full-suite run but passes on its own.** Parallel workers share one small
 stack, and on a loaded laptop the same UI step that takes 15 s alone can take a minute — enough for
-a CDC-sized budget to run out. Confirm by re-running the flow by itself
+a poll budget to run out. Confirm by re-running the flow by itself
 (`bin/e2e test flows/evals/ --workers=1`); if it passes there, you are looking at local contention,
 not a product regression. That is a reason to run fewer workers locally, never a reason to add a
 retry.
@@ -1212,22 +1208,10 @@ E2E setup; each is worked around here so the suite can run, and each needs its o
 list with evidence lives in
 [`../../internal-docs/e2e-testing-setup/05-findings-log.md`](../../internal-docs/e2e-testing-setup/05-findings-log.md).
 
-- The current root startup graph replaces the old shell/log-inspection workaround:
-  PG migrations and native ClickHouse initialization precede PeerDB setup, then
-  CDC readiness gates the backend/workers. The new setup does not create the
-  retired PG span mirror. The harness no longer force-recreates mirror jobs or
-  accepts `model_hub_score`/`simulate_agent_definition` failures as warnings.
-  Source columns are owned by PeerDB and checked against PostgreSQL metadata;
-  existing incompatible destinations stop startup instead of being overwritten.
-  Qualify both fresh and retained installations using the updated images before
-  treating this source/configuration change as a successful runtime release.
-- **Unfiltered eval graphs read a table the drop flag removes** (`eval_metrics_hourly`), so they are
-  likely to 500 on any local or OSS stack. **Flows must not assert on unfiltered eval graphs.**
 - **The backend `:latest` image is ~15 GB uncompressed** (CUDA/NVIDIA wheels the OSS backend never
   uses on CPU hosts) — this is most of the cold-boot and CI disk cost.
 
-Two measured behaviours worth knowing, which are not defects but shaped the harness: PG→ClickHouse
-CDC lag is about 20.7 s end to end, roughly twice the mirror's 10 s sync interval; and no shipped
+One measured behaviour worth knowing, which is not a defect but shaped the harness: no shipped
 eval template can complete against a deterministic mock LLM, because every one of them requires the
 judge model to compose its own JSON — which is why `EVAL-E2E-001` authors its own judge template.
 
@@ -1289,7 +1273,7 @@ stack and runs 021, 022 and 108 with one worker and zero retries. Mock Google us
 checkout's backend image tag. In 022 the repaired candidate must also pass the
 retained application's three independent ledger checks. In 108 a real SDK load
 before the job proves ingestion; a second load after both cells finish must be
-visible in ClickHouse before inspecting the bounded job window for native links. It leaves the stack up for diagnostics;
+visible in TrajectDB before inspecting the bounded job window for native links. It leaves the stack up for diagnostics;
 clean up the isolated worker with `E2E_STACK=standalone E2E_STANDALONE_NETWORK=native bin/e2e down -v`.
 This is synthetic container evidence, not E2B qualification.
 

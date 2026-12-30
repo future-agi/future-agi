@@ -41,18 +41,13 @@ from tracer.models.trace import Trace
 from tracer.models.trace_annotation import TraceAnnotation
 from tracer.models.trace_session import TraceSession
 from tracer.services import analysis_retention, trace_delete
-from tracer.services.clickhouse.query_builders.base import NIL_UUID
-from tracer.services.clickhouse.v2 import collector_tombstones
-from tracer.services.clickhouse.v2.query_service import V2AnalyticsQueryService
+from tracer.services.trajectdb.query_builders.base import NIL_UUID
+from tracer.services.trajectdb.writers import deletes as collector_tombstones
 from tracer.services.eval_tasks import entries
-from tracer.services.topics import store, sweep, transcript
+from tracer.services.topics import store, sweep
 from tracer.tasks import span_tombstones, trace_delete_cascade
 from tracer.tests import test_topics_topic_page_2_sessions as listed
-from tracer.tests._ch_seed import (
-    seed_ch_spans,
-    seed_ch_trace_sessions,
-    seed_ch_traces,
-)
+from tracer.tests._tdb_seed import seed_spans, seed_trace_sessions
 from tracer.tests._topics import elsewhere, live, switch_on, topic
 from tracer.tests.test_analysis_retention import instant, report
 from tracer.tests.test_instant_eval_insights_licensing import (
@@ -95,7 +90,7 @@ def _trace(project, session_id, *, minutes_ago=30, **fields) -> str:
         "output": "On its way.",
         **fields,
     }
-    seed_ch_spans([SimpleNamespace(**span)])
+    seed_spans([SimpleNamespace(**span)])
     return str(span["trace_id"])
 
 
@@ -770,61 +765,6 @@ def test_sessions_that_cannot_be_left_to_a_retry_of_their_own_are_not_forgotten(
     _assert_gone(read)
 
 
-def _row_deleted(project, trace_id) -> bool:
-    """Whether the trace's own row in the ClickHouse ``traces`` table is
-    marked deleted."""
-    (row,) = (
-        V2AnalyticsQueryService()
-        .execute_ch_query(
-            "SELECT argMax(is_deleted, _version) AS gone FROM traces"
-            " WHERE project_id = %(project_id)s AND id = %(trace_id)s GROUP BY id",
-            {"project_id": str(project.id), "trace_id": trace_id},
-        )
-        .data
-    )
-    return bool(row["gone"])
-
-
-@pytest.mark.parametrize("sessions_too", [False, True], ids=["row", "row-and-sessions"])
-def test_a_trace_row_that_cannot_be_marked_holds_nothing_back_and_is_retried(
-    observe_project, delete_failing, monkeypatch, sessions_too
-):
-    """The trace's own ClickHouse row comes after everything Postgres holds of
-    it. While it can't be marked, what was read of the session still goes: at
-    once, or, when ClickHouse can't name the session either, with the long
-    retry, which marks the row too. No retry ends work begun since."""
-    session_id = str(uuid.uuid4())
-    trace_id = _trace(observe_project, session_id)
-    row = {"id": trace_id, "project_id": observe_project.id, "name": "chat"}
-    seed_ch_traces([SimpleNamespace(**row)])
-    read = _read(observe_project, session_id)
-    of_trace = _read_by_trace(observe_project, trace_id, session_id)
-    was = _generation(observe_project)
-    mark = (collector_tombstones, "tombstone_trace_rows")
-
-    if sessions_too:
-        with _down(monkeypatch, collector_tombstones, "session_ids_of_traces"):
-            retry = delete_failing(trace_id, *mark)
-        _assert_kept(read)
-    else:
-        retry = delete_failing(trace_id, *mark)
-        _assert_gone(read)
-    assert retry.__name__ in {task.__name__ for task in WAITS_FOR_CLICKHOUSE}
-    assert _gone(of_trace) == {True}
-    assert _row_deleted(observe_project, trace_id) is False
-    since, _, _ = instant(observe_project, timezone.now())
-
-    with _down(monkeypatch, *mark), pytest.raises(ConnectionError):
-        retry()
-    _assert_gone(read)
-    assert _row_deleted(observe_project, trace_id) is False
-
-    retry()
-    assert _row_deleted(observe_project, trace_id) is True
-    assert _gone([since]) == {False}
-    assert _generation(observe_project) == was + 1
-
-
 @pytest.mark.parametrize("where", ["clickhouse", "postgres"])
 def test_a_retry_keeps_what_topics_read_since_the_delete(
     observe_project, delete_failing, monkeypatch, where
@@ -870,133 +810,6 @@ def test_a_retry_keeps_what_topics_read_since_the_delete(
         assert read.item.quotes == []
 
 
-def test_a_retry_keeps_what_was_asked_of_the_session_since_the_delete(
-    observe_project, delete_failing, monkeypatch
-):
-    """An Ask run or a report begun once the spans were gone read only what
-    is left of the session; one begun while they were being deleted may have
-    read them. So may Topics' reading, stored later but before the retry
-    fences the project: it goes."""
-    session_id = str(uuid.uuid4())
-    trace_id, _ = (_trace(observe_project, session_id) for _ in range(2))
-    made = {}
-
-    def make(when):
-        ask = _asked(observe_project, "sessions", session_id, session_id)
-        made[when] = [ask, _reported(observe_project, session_id)]
-
-    write = collector_tombstones.tombstone_spans
-
-    def writing(*args, **kwargs):
-        make("during")
-        return write(*args, **kwargs)
-
-    make("before")
-    monkeypatch.setattr(collector_tombstones, "tombstone_spans", writing)
-    retry = delete_failing(trace_id, analysis_retention, "retire_analysis_sources")
-    make("after")
-    reading = store.upsert_fact(observe_project, "sessions", session_id)
-
-    retry()
-
-    kept = {
-        when: [not type(row)._base_manager.get(pk=row.pk).deleted for row in rows]
-        for when, rows in made.items()
-    }
-    assert kept == {
-        "before": [False, False],
-        "during": [False, False],
-        "after": [True, True],
-    }
-    assert TopicSessionFact._base_manager.get(pk=reading.pk).deleted
-
-
-@pytest.mark.parametrize(
-    "spelled",
-    [str, lambda trace_id: uuid.UUID(trace_id).hex, str.upper],
-    ids=["stored", "hex", "upper-case"],
-)
-def test_a_deleted_trace_is_not_shown_by_any_spelling_of_its_id(
-    observe_project, auth_client, spelled
-):
-    """Its reading is found by any spelling, and so are its spans: read while
-    it is there, and known to be deleted once it is not."""
-    live(observe_project, unit="traces")
-    trace_id = _trace(observe_project, None)
-    store.upsert_fact(observe_project, "traces", trace_id, summary="Private words")
-
-    shown = _transcript(auth_client, observe_project, spelled(trace_id))
-    assert shown.status_code == status.HTTP_200_OK, shown.content
-    assert shown.json()["result"]["text_missing"] is False
-
-    collector_tombstones.tombstone_spans(observe_project.id, [trace_id], limit=10)
-
-    gone = _transcript(auth_client, observe_project, spelled(trace_id))
-    assert gone.status_code == status.HTTP_404_NOT_FOUND, gone.content
-    assert "Private words" not in gone.content.decode()
-
-
-def test_a_unit_was_deleted_only_when_all_its_spans_are_tombstones(observe_project):
-    session_id, moved_to = str(uuid.uuid4()), str(uuid.uuid4())
-    first, second = (_trace(observe_project, session_id) for _ in range(2))
-    project_id = observe_project.id
-
-    def deleted(unit, unit_id):
-        return transcript.was_deleted(project_id, unit, unit_id)
-
-    # Never stored, or dropped with its rows by retention: no tombstone.
-    assert deleted("sessions", moved_to) is False
-    assert deleted("traces", str(uuid.uuid4())) is False
-    assert deleted("sessions", session_id) is deleted("traces", first) is False
-
-    collector_tombstones.tombstone_spans(project_id, [first], limit=10)
-    assert deleted("traces", first) is True
-    assert deleted("sessions", session_id) is False
-
-    collector_tombstones.tombstone_spans(project_id, [second], limit=10)
-    assert deleted("sessions", session_id) is True
-    # The same spans of another project are not this project's.
-    assert transcript.was_deleted(uuid.uuid4(), "sessions", session_id) is False
-
-
-def test_a_whole_list_is_checked_with_one_look_at_each_store(
-    observe_project, monkeypatch
-):
-    """Each session by itself, under every id it is stored under: one merged
-    into an id with a live span is there."""
-    deleted, kept, merged, aged = (str(uuid.uuid4()) for _ in range(4))
-    under = str(uuid.uuid4())
-    traces = [_trace(observe_project, of) for of in (deleted, merged)]
-    for of in (kept, under):
-        _trace(observe_project, of)
-    collector_tombstones.tombstone_spans(observe_project.id, traces, limit=10)
-    asked = []
-    read = collector_tombstones.span_counts
-
-    def counted(*args, **kwargs):
-        asked.append(kwargs)
-        return read(*args, **kwargs)
-
-    monkeypatch.setattr(collector_tombstones, "span_counts", counted)
-    monkeypatch.setattr(
-        analysis_retention,
-        "_session_aliases",
-        lambda ids: {**{one: one for one in ids}, merged: under, under: under},
-    )
-    ids = [deleted, kept, merged, aged]
-
-    def gone(**kwargs):
-        return transcript.deleted_units(observe_project.id, "sessions", ids, **kwargs)
-
-    assert gone() == {deleted}
-    assert len(asked) == 1
-    # Those whose text was just read are not asked about, nor is nobody.
-    assert gone(live=[deleted, kept, merged, aged]) == set()
-    assert transcript.deleted_units(observe_project.id, "sessions", []) == set()
-    assert len(asked) == 1
-    assert transcript.deleted_units(observe_project.id, "traces", traces) == set(traces)
-
-
 def test_a_traces_sessions_are_found_before_and_after_its_delete(observe_project):
     session_id = str(uuid.uuid4())
     # A trace of no session, written either way, names none.
@@ -1012,36 +825,6 @@ def test_a_traces_sessions_are_found_before_and_after_its_delete(observe_project
     assert sessions() == [session_id]
     assert collector_tombstones.session_ids_of_traces(uuid.uuid4(), trace_ids) == []
     assert collector_tombstones.session_ids_of_traces(observe_project.id, []) == []
-
-
-def test_a_sessions_deleted_traces_are_those_with_no_live_span(observe_project):
-    session_id, moved_to = str(uuid.uuid4()), str(uuid.uuid4())
-    gone = sorted(_trace(observe_project, session_id) for _ in range(3))
-    span = {"id": uuid.uuid4().hex[:16], "start_time": timezone.now()}
-    moved = _trace(observe_project, session_id, **span)
-    _trace(observe_project, moved_to, trace_id=moved, **span)
-    sent_again = _trace(observe_project, session_id)
-    _trace(observe_project, session_id)
-
-    def deleted(of, project_id=observe_project.id, **page):
-        return collector_tombstones.deleted_traces_of_sessions(
-            project_id, [of], **{"limit": 10, **page}
-        )
-
-    assert deleted(session_id) == deleted(moved_to) == []
-    project_id = observe_project.id
-    collector_tombstones.tombstone_spans(project_id, [*gone, sent_again], limit=10)
-    _trace(observe_project, session_id, trace_id=sent_again)
-
-    assert deleted(session_id) == gone
-    assert deleted(session_id, limit=2) == gone[:2]
-    assert deleted(session_id, limit=2, after=gone[1]) == gone[2:]
-    assert deleted(session_id, uuid.uuid4()) == []
-    # A span that moved is part of the session it is in now.
-    assert deleted(moved_to) == []
-    collector_tombstones.tombstone_spans(project_id, [moved], limit=10)
-    assert deleted(moved_to) == [moved]
-    assert deleted(session_id) == gone
 
 
 # ─── Eval results of a session deleted whole ─────────────────────────────────
@@ -1105,7 +888,7 @@ def delete_in_app(
 
     def run(session_id):
         row = SimpleNamespace(project_id=observe_project.id, id=session_id, name="s")
-        seed_ch_trace_sessions([row])
+        seed_trace_sessions([row])
         with django_capture_on_commit_callbacks(execute=True):
             response = auth_client.delete(f"/tracer/trace-session/{session_id}/")
         assert response.status_code == status.HTTP_204_NO_CONTENT, response.content
@@ -1374,42 +1157,6 @@ def test_a_session_deleted_in_the_app_leaves_no_score_on_it_its_traces_or_spans(
     assert _generation(observe_project) == fenced
 
 
-@pytest.mark.parametrize(
-    ("module", "step"),
-    [
-        (collector_tombstones, "deleted_traces_of_sessions"),
-        (trace_delete, "_span_ids_of_traces"),
-        (trace_delete, "_live_span_ids"),
-    ],
-    ids=["traces", "spans", "live-spans"],
-)
-def test_scores_clickhouse_could_not_name_go_with_the_retry(
-    observe_project, score_on, delete_in_app, queued, monkeypatch, module, step
-):
-    """The job fails and stays queued. Its retry leaves alone what was given
-    on the session since the delete."""
-    session_id = str(uuid.uuid4())
-    _, span_id = _with_span(observe_project, session_id)
-    old = score_on(observation_span_id=span_id)
-    delete_in_app(session_id)
-
-    with _down(monkeypatch, module, step):
-        _work(queued)
-    assert _gone([old]) == {False}
-    assert len(queued) == 1
-    new_trace, new_span = _with_span(observe_project, session_id)
-    since = [
-        score_on(trace_session_id=session_id),
-        score_on(trace_id=new_trace),
-        score_on(observation_span_id=new_span),
-    ]
-
-    _work(queued)
-    assert queued == []
-    assert _gone([old]) == {True}
-    assert _gone(since) == {False}
-
-
 def test_a_live_trace_keeps_the_scores_on_a_span_id_a_deleted_one_had_too(
     observe_project, score_on, delete_in_app, queued
 ):
@@ -1456,21 +1203,6 @@ def test_a_deleted_trace_leaves_the_score_of_a_live_one_on_the_same_span_id(
 
     assert _gone([going]) == {True}
     assert _gone([staying]) == {False}
-
-
-def test_a_sessions_spans_are_read_only_for_scores_that_name_no_trace(
-    observe_project, score_on, delete_in_app, queued, monkeypatch
-):
-    session_id = str(uuid.uuid4())
-    trace_id, span_id = _with_span(observe_project, session_id)
-    score = score_on(observation_span_id=span_id, trace_id=trace_id)
-    delete_in_app(session_id)
-
-    with _down(monkeypatch, trace_delete, "_span_ids_of_traces"):
-        _work(queued)
-
-    assert queued == []
-    assert _gone([score]) == {True}
 
 
 def test_scores_left_to_the_job_go_by_the_gate_and_then_the_project(

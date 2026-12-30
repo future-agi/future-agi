@@ -163,7 +163,7 @@ export function useResolvedFilterOptions(
     searchGesture: usesBackendSearch ? searchGesture : "",
     // Every tracing/voice consumer must enter the signed-cursor route. Omitting
     // page_size silently selects the legacy finite-sample branch, which has no
-    // read-more contract and owns a longer ClickHouse wall.
+    // read-more contract and owns a longer query deadline.
     pageSize: 10,
     // A key can carry several JSON value families. Pin value discovery to the
     // family selected in the cursor inventory so array member suggestions do

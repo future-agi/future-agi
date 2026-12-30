@@ -695,15 +695,18 @@ class TestFeedbackFewShotWorkspaceScope:
     def test_feedback_vector_params_keep_legacy_and_private_rows_separate(
         self, tool_context, sibling_workspace, monkeypatch
     ):
-        """Run the manager's count and ranking paths at the vector read boundary."""
-        from agentic_eval.core.database import ch_vector
+        """Run the manager's count and ranking paths on a real vector store."""
+        from agentic_eval.core.database import tdb_vector
         from agentic_eval.core.embeddings import embedding_manager
+        from tracer.services.trajectdb.query_builders.tests.live_server import (
+            trajectdb,
+        )
 
         template = _create_template("feedback-scope", owner="system")
         template_id = str(template.id)
         org_id = str(tool_context.organization.id)
         default = tool_context.workspace
-        vectors = {}
+        vectors = []
         for workspace, comment in (
             (None, "legacy-example"),
             (default, "default-example"),
@@ -731,40 +734,7 @@ class TestFeedbackFewShotWorkspaceScope:
             }
             if workspace is not None:
                 metadata["workspace_id"] = str(workspace.id)
-            vectors[str(uuid.uuid4())] = metadata
-
-        def count(sql, params):
-            assert ("%(workspace_id)s" in sql) == ("workspace_id" in params)
-            assert params["organization_id"] == org_id
-            assert params["eval_id"] == template_id
-            matches = sum(
-                "workspace_id" not in params
-                or meta.get("workspace_id") == params["workspace_id"]
-                for meta in vectors.values()
-            )
-            return [(matches,)]
-
-        def read(sql, params=None):
-            if params is not None:
-                assert params["eval_id"] == template_id
-                return [
-                    (key,)
-                    for key, meta in vectors.items()
-                    if meta["feedback_id"] in params["feedback_ids"]
-                ]
-            assert org_id in sql
-            rows = []
-            for key, meta in vectors.items():
-                if "id IN (" in sql and key not in sql:
-                    continue
-                if "'workspace_id'" in sql and (
-                    "workspace_id" not in meta or meta["workspace_id"] not in sql
-                ):
-                    continue
-                rows.append(
-                    (key, template_id, [1.0], list(meta), list(meta.values()), 0, 0.1)
-                )
-            return rows
+            vectors.append(metadata)
 
         monkeypatch.setattr(embedding_manager, "serving_available", lambda: True)
         monkeypatch.setattr(
@@ -772,14 +742,16 @@ class TestFeedbackFewShotWorkspaceScope:
             "model_manager",
             SimpleNamespace(_use_serving=True, text_model=lambda text: [1.0]),
         )
-        with (
-            patch.object(ch_vector.clickhouse_driver, "Client") as client,
-            patch.object(
-                ch_vector.ClickHouseVectorDB, "execute_read", side_effect=read
-            ),
-            patch.object(embedding_manager.EmbeddingManager, "close"),
-        ):
-            client.return_value.execute.side_effect = count
+        with trajectdb("feedback-scope") as server:
+            config = {"url": server._base_url, "api_key": "", "database": "default"}
+            monkeypatch.setattr(tdb_vector, "get_trajectdb_config", lambda: config)
+            store = tdb_vector.TrajectDBVectorDB()
+            store.create_table("feedbacks")
+            for metadata in vectors:
+                store.upsert_vector(
+                    "feedbacks", template_id, [1.0], metadata, unique_keys=[]
+                )
+            store.close()
             for workspace, expected in (
                 (default, {"legacy-example", "default-example"}),
                 (sibling_workspace, {"private-example"}),
@@ -813,7 +785,7 @@ class TestFeedbackFewShotWorkspaceScope:
                 assert result["count"] > 0
                 assert {
                     meta["feedback_comment"]
-                    for meta in vectors.values()
+                    for meta in vectors
                     if meta["feedback_comment"] in str(result["fewshots"])
                 } == expected
 

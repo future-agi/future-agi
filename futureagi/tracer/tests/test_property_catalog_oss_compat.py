@@ -43,11 +43,11 @@ builtins.__import__ = oss_import
 import django
 django.setup()
 from unittest.mock import patch
-import tracer.services.clickhouse.v2.property_catalog as package
-with patch('tracer.services.clickhouse.client.ClickHouseClient', side_effect=AssertionError('no CH during import')):
+import tracer.services.property_catalog as package
+with patch('tracer.services.trajectdb.client.TrajectDbClient', side_effect=AssertionError('no store during import')):
     for module in pkgutil.iter_modules(package.__path__, package.__name__ + '.'):
         importlib.import_module(module.name)
-    from tracer.services.clickhouse.v2.property_catalog.source_adapters import canonical_system_definitions
+    from tracer.services.property_catalog.source_adapters import canonical_system_definitions
     assert canonical_system_definitions()
 print('CURRENT_CATALOG_OSS_OK')
 """

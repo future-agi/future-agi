@@ -6,7 +6,7 @@ import type { StateProbe } from './state-probe';
  * and its model-interface-manifest. This requires the contracted schema; never fall back to Blob.
  * Source presence is NOT evidence that a running database has applied that contract.
  */
-export type AttachmentReader = Pick<StateProbe, 'pg' | 'ch'>;
+export type AttachmentReader = Pick<StateProbe, 'pg' | 'tdb'>;
 export type AttachmentScope = { organizationId: string; workspaceId: string; projectId: string };
 
 /** Minted identity and pre-upload fixture facts. Never construct this from queried/product rows. */
@@ -116,12 +116,12 @@ export function assertImmutableAttachmentFacts(before: readonly AttachmentRow[],
   assert.deepStrictEqual(immutable(after), immutable(before), 'complete immutable attachment facts after action');
 }
 
-// CH pins: spans is ReplacingMergeTree; trace_id is dashed String, project_id UUID,
-// id is the 16-hex source span. No actor/API serializer participates in these reads.
+// TrajectDB pins: a read of spans returns each span's latest version; trace_id is the dashed
+// String, project_id a String, id the 16-hex source span. No actor/API serializer participates in these reads.
 /** Every live span of the trace, with the fi.attachment.* keys any of its attribute columns holds.
  * A span that holds none is listed with [], so an unwritten span is never read as one without keys. */
 export async function readAttachmentAttributeKeys(probe: AttachmentReader, project: string, trace: string) {
-  const rows = await probe.ch<{ id: string; map_keys: string[]; extra: string }>(
+  const rows = await probe.tdb<{ id: string; map_keys: string[]; extra: string }>(
     `SELECT id, arrayConcat(mapKeys(attrs_string), mapKeys(attrs_number), mapKeys(attrs_bool)) AS map_keys,
             toString(attributes_extra) AS extra FROM spans FINAL
       WHERE project_id={p:UUID} AND trace_id={t:String} AND is_deleted=0 ORDER BY id`,
@@ -133,7 +133,7 @@ export async function readAttachmentAttributeKeys(probe: AttachmentReader, proje
   }));
 }
 export function readAttachmentRoots(probe: AttachmentReader, project: string, trace: string) {
-  return probe.ch<{ id: string; name: string; observation_type: string }>(
+  return probe.tdb<{ id: string; name: string; observation_type: string }>(
     `SELECT id, name, observation_type FROM spans FINAL
       WHERE project_id={p:UUID} AND trace_id={t:String} AND is_deleted=0
         AND (parent_span_id IS NULL OR parent_span_id = '') ORDER BY id`, { p: project, t: trace });
@@ -142,13 +142,13 @@ export function readAttachmentMessages(probe: AttachmentReader, project: string,
   // The collector keeps input.value in attributes_extra, not the indexed string map.
   // Raw carrier and actual input column are separate observations. trace_detail.py:_parse_content
   // projects this input column as observation_span.input (parsed JSON for this fixture).
-  return probe.ch<{ id: string; input: string; input_attribute: string }>(
+  return probe.tdb<{ id: string; input: string; input_attribute: string }>(
     `SELECT id, input, JSONExtractString(attributes_extra, 'input.value') AS input_attribute FROM spans FINAL
       WHERE project_id={p:UUID} AND trace_id={t:String} AND id={s:String} AND is_deleted=0 ORDER BY id`,
     { p: project, t: trace, s: span });
 }
 export function readAttachmentSessions(probe: AttachmentReader, project: string, trace: string) {
-  return probe.ch<{ session_id: string }>(
+  return probe.tdb<{ session_id: string }>(
     `SELECT DISTINCT toString(trace_session_id) AS session_id FROM spans FINAL
       WHERE project_id={p:UUID} AND trace_id={t:String} AND is_deleted=0 ORDER BY session_id`,
     { p: project, t: trace });

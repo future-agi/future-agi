@@ -754,7 +754,7 @@ const FilterPanel = ({
   width = 420,
   // Optional smart-mode wiring. When the caller passes a `projectId`,
   // the AI filter call goes through the agentic backend (`mode=smart`),
-  // which fetches real CH values and grounds the LLM's answer. Without
+  // which fetches real stored values and grounds the LLM's answer. Without
   // a `projectId` this component retains its non-smart local-parser path.
   projectId,
   source = "traces",

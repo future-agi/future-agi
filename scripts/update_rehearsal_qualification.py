@@ -85,7 +85,7 @@ def validate_bootstrap_envelope(fields, corpus, target, references):
             (binding['daemon'], binding['project'], repository, target_component['digest'], image['Id']),
             'resource runtime belongs to another attempt')
     inspections = corpus.get('target_container_inspections')
-    p._keys(inspections, ('app', 'postgres', 'clickhouse'), 'missing independent target container inspections')
+    p._keys(inspections, STANDALONE_SERVICES, 'missing independent target container inspections')
     p._keys(identity['containers'], inspections, 'incomplete resource container roster')
     expected_images = dict(binding['images'], app=image['Id'])
     for service, record in inspections.items():
@@ -133,6 +133,7 @@ from scripts.update_rehearsal_shipping import (
 )
 from scripts.update_rehearsal_investigation_reference import verify_investigation_backfill
 from deploy.tests.update_e2e.real_automatic import ProductHarness
+from deploy.update.contracts import STANDALONE_SERVICES
 
 # Interim reference workload for the app-data volume role (not a model change).
 # Admission scales the qualified transfer time by each role's host/reference
@@ -224,15 +225,11 @@ class QualificationRehearsal(RestoreMilestone):
         self.shipping_executor_class = self.shipping_restore_class = None
 
     def assemble(self):
-        from deploy.update.standalone_backup import BINDS
         if self.row.deployment_directory is None:
             self.row = p.retained_deployment(self.row, self.directory/'retained-deployment')
         self.execution = copy.deepcopy(self.row.execution_deployment)
         self.root.mkdir(mode=0o700)
         copy_retained_files(Path(self.row.deployment_directory), self.root, self.execution)
-        # These shipped XML files are non-secret and must be readable by UID 101.
-        for name in BINDS['clickhouse'].values():
-            (self.root/name).chmod(0o644)
         # install_updater checks the retained map without importing its files.
         self.source_manifest = dict(self.row.release.manifest, deployment=self.execution)
         ProductHarness.install_updater(self)
@@ -241,8 +238,8 @@ class QualificationRehearsal(RestoreMilestone):
     def install_and_boot(self):
         super().install_and_boot()
         self.dependencies = self._checked_dependency_images(self.installation.config(refresh=True), self.dependencies)
-        from scripts.update_rehearsal_spool import ObservedSpoolWitness
-        self.spool_witness = ObservedSpoolWitness(self)
+        from scripts.update_rehearsal_spool import DeadLetterWitness
+        self.spool_witness = DeadLetterWitness(self)
 
     def seed(self):
         super().seed()
@@ -320,9 +317,9 @@ with connection.cursor() as c:
     schema=c.fetchone()[0]
 print(json.dumps({'postgres':schema}))
 ''', {})
-        ch = self.clickhouse('SELECT currentDatabase() AS database FORMAT JSONEachRow')
-        p.need(len(ch) == 1, 'ClickHouse database observation unavailable')
-        self.database_schemas = dict(schemas, clickhouse=ch[0]['database'])
+        stores = self.trajectdb("SELECT database FROM system.tables WHERE name = 'spans'")
+        p.need(len(stores) == 1, 'TrajectDB database observation unavailable')
+        self.database_schemas = dict(schemas, trajectdb=stores[0]['database'])
         self.target_plan = self.image_plan()
         self.corpus['target_pending_plan'] = copy.deepcopy(self.target_plan['pending'])
         self.corpus['pending_table_scope_probe'] = p.pending_table_scope_record(self.target_plan,
@@ -476,9 +473,11 @@ print(json.dumps({'postgres':schema}))
 
     def verify_restored_source(self):
         observed = super().verify_restored_source()
-        self.spool_witness.observe_bootstrap_delivery('source')
         rows = self.current_source_witnesses()
         p.equal(rows, self.corpus['source_witnesses'], 'restored namespace differs')
+        # Old rows are in the restored TrajectDB either way; only a new change shows that the
+        # restored mirror continues from the restored PostgreSQL.
+        self.witnesses.mirror_follows('source')
         self.corpus['restored_witnesses'] = rows
         return observed
 
@@ -566,7 +565,7 @@ print(json.dumps({'postgres':schema}))
         for domain in p.topology_profile('standalone', ()).backup_domains:
             self.check(suite, 'new_reads_old:'+domain,
                 lambda d=domain: self.domain_equal(old, self.corpus['source_witnesses'], d))
-        self.spool_witness.observe_bootstrap_delivery('source')
+        self.witnesses.mirror_follows('source')
         created = p.witness_inventory(self.witnesses.create('target'))
         readback = p.witness_inventory(self.witnesses.read('target'))
         self.corpus['target_witnesses'] = created

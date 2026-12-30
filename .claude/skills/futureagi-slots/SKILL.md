@@ -47,10 +47,11 @@ Use the service map printed by `make slot-help`. Select every affected group;
 when uncertain, include the group rather than allowing incompatible code to use
 a shared default. `SERVICES=none` is valid for a frontend-only change.
 
-Supported provider groups are `backend`, `simulation`, `gateway`, `collector`,
-`serving`, `executor`, `peerdb`, and `observability`; `all` selects every group.
-Selecting a private backend also makes simulation, collector, and PeerDB
-private because those providers must consume the same state identity.
+Supported provider groups are `trajectdb`, `backend`, `simulation`, `gateway`,
+`collector`, `serving`, `executor`, and `observability`; `all` selects every group.
+The backend, TrajectDB, simulation, and collector are private in every slot,
+whatever `SERVICES` says, because those providers must consume the same state
+identity.
 
 When a topology must create a simulation provider, the worktree root must
 contain `agent_learning_kit-0.1.0-py3-none-any.whl`, the local input required by

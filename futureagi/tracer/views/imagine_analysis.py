@@ -21,7 +21,7 @@ from tfc.utils.general_methods import GeneralMethods
 from tracer.models.imagine_analysis import ImagineAnalysis
 from tracer.models.saved_view import SavedView
 from tracer.models.trace import Trace
-from tracer.services.clickhouse.v2 import collector_tombstones
+from tracer.services.trajectdb.writers.deletes import live_span_counts
 from tracer.utils.workspace_scope import (
     project_queryset_for_request,
     project_workspace_scope_q,
@@ -123,9 +123,8 @@ class ImagineAnalysisView(APIView):
         """Whether the trace sits in the saved view's project and the caller's scope.
 
         The scope is the one the trace pages use: the caller's organization
-        and, within it, the caller's workspace. Checks Postgres first and falls
-        back to ClickHouse for collector-ingested traces that have no Postgres
-        Trace row.
+        and, within it, the caller's workspace. Checks Postgres first, then
+        TrajectDB for collected traces, which have no Postgres Trace row.
         """
         try:
             trace_uuid = uuid.UUID(str(trace_id))
@@ -146,16 +145,12 @@ class ImagineAnalysisView(APIView):
             .filter(id=saved_view.project_id)
             .exists()
         )
-        if not project_in_scope or not collector_tombstones.clickhouse_reads_enabled():
+        if not project_in_scope:
             return False
         canonical_trace_id = str(trace_uuid)
         try:
-            live = collector_tombstones.live_span_counts(
-                saved_view.project_id,
-                [canonical_trace_id],
-                server_execution_cap_ms=collector_tombstones._READ_TIMEOUT_MS,
-            )
-        except Exception as exc:  # noqa: BLE001 - fail closed on ClickHouse read
+            live = live_span_counts(saved_view.project_id, [canonical_trace_id])
+        except Exception as exc:  # noqa: BLE001 - fail closed on a failed read
             logger.warning(
                 "imagine_collector_trace_lookup_failed",
                 trace_id=canonical_trace_id,

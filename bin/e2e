@@ -19,23 +19,22 @@ COMPOSE=(docker compose --env-file "$ENV_FILE"
 # Dedicated-executor service selection reused from the existing executor harness.
 # No serving; general ALL_QUEUES worker plus dedicated exact-aggregation and SQL
 # workers, and the real sandbox. The generic worker deliberately excludes both
-# admission-bound queues. PeerDB is included through the same bootstrap graph as
-# OSS. Completed one-shot dependencies gate the application; the harness never
-# recreates failed jobs.
+# admission-bound queues. Completed one-shot dependencies gate the application;
+# the harness never recreates failed jobs. trajectdb-pg-mirror is listed because
+# nothing depends on it, and without it relational data never reaches TrajectDB.
 SERVICES=(frontend backend worker worker-reading worker-exact-aggregation worker-sql-workbench code-executor link-canary link-worker-canary
-  postgres clickhouse redis minio
+  postgres trajectdb trajectdb-pg-mirror redis minio
   temporal agentcc-gateway fi-collector fi-property-catalog-consumer mock-llm mock-slack mock-daytona mock-google skills-fakes
-  peerdb-server peerdb-flow-worker peerdb-flow-snapshot-worker peerdb-minio
   attachments-s3 attachments-origin)
 # E2E_STACK=standalone: the same suite against the Standalone setup
-# (docker-compose.yml: one `app` container plus Postgres and ClickHouse) on the
+# (docker-compose.yml: one `app` container plus Postgres and TrajectDB) on the
 # same host ports. See e2e/stack/docker-compose.standalone-e2e.yml.
 if [[ "${E2E_STACK:-distributed}" == standalone ]]; then
   ENV_FILE="$ROOT/e2e/stack/standalone-e2e.env"
   COMPOSE=(docker compose --env-file "$ENV_FILE"
     -f "$ROOT/docker-compose.yml" -f "$ROOT/e2e/stack/docker-compose.standalone-e2e.yml"
     -p futureagi-e2e-standalone)
-  SERVICES=(app postgres clickhouse mock-llm mock-google code-executor link-canary link-worker-canary)
+  SERVICES=(app postgres trajectdb trajectdb-pg-mirror mock-llm mock-google code-executor link-canary link-worker-canary)
   case "${E2E_STANDALONE_NETWORK:-managed-mock}" in
     native) COMPOSE+=(-f "$ROOT/e2e/stack/docker-compose.standalone-native.yml"); SERVICES+=(native-runtime) ;;
     typescript) COMPOSE+=(-f "$ROOT/e2e/stack/docker-compose.standalone-typescript.yml") ;;
@@ -102,25 +101,27 @@ export E2E_GATEWAY_INTERNAL_KEY="$AGENTCC_INTERNAL_API_KEY"
 BUILD_TARGETS="backend|frontend|collector|executor|all|standalone|standalone-app"
 
 backend_port() { grep '^BACKEND_PORT=' "$ENV_FILE" | cut -d= -f2; }
-ch_port() { grep '^CH_HTTP_PORT=' "$ENV_FILE" | cut -d= -f2; }
-# As Compose resolves it: exported in the shell, else from the env file.
-ch_password() { printf '%s' "${CH_PASSWORD:-$(grep '^CH_PASSWORD=' "$ENV_FILE" | cut -d= -f2)}"; }
+env_file_value() { sed -n "s/^${1}=//p" "$ENV_FILE" | tail -n 1; }
+# TrajectDB: 24318 on the host, unless the shell or the env file says otherwise
+# (4318 is the collector's, 14318 the development stacks'). Its key and the
+# secret that signs SQL Workbench tokens are this stack's own, like the gateway
+# tokens above. Exported: Compose prefers the shell over the env file.
+TRAJECTDB_PORT="${TRAJECTDB_PORT:-$(env_file_value TRAJECTDB_PORT)}"
+TRAJECTDB_API_KEY="${TRAJECTDB_API_KEY:-$(env_file_value TRAJECTDB_API_KEY)}"
+TRAJECTDB_OIDC_HS256_SECRET="${TRAJECTDB_OIDC_HS256_SECRET:-$(env_file_value TRAJECTDB_OIDC_HS256_SECRET)}"
+TRAJECTDB_PORT="${TRAJECTDB_PORT:-24318}"
+if [[ -z "$TRAJECTDB_API_KEY" ]]; then TRAJECTDB_API_KEY="$(stack_secret trajectdb-api-key)"; fi
+if [[ -z "$TRAJECTDB_OIDC_HS256_SECRET" ]]; then
+  TRAJECTDB_OIDC_HS256_SECRET="$(stack_secret trajectdb-oidc-secret)"
+fi
+export TRAJECTDB_PORT TRAJECTDB_API_KEY TRAJECTDB_OIDC_HS256_SECRET
+export E2E_TRAJECTDB_URL="${E2E_TRAJECTDB_URL:-http://localhost:$TRAJECTDB_PORT}"
+export E2E_TRAJECTDB_API_KEY="${E2E_TRAJECTDB_API_KEY:-$TRAJECTDB_API_KEY}"
+trajectdb_query() { # SQL; fails on an unknown table or a refused key
+  curl -fsS -H "Authorization: Bearer $TRAJECTDB_API_KEY" --data-binary "$1" "http://localhost:$TRAJECTDB_PORT/"
+}
 frontend_port() { grep '^FRONTEND_PORT=' "$ENV_FILE" | cut -d= -f2; }
 standalone_tag() { grep '^FUTURE_AGI_VERSION=' "$ROOT/e2e/stack/standalone-e2e.env" | cut -d= -f2; }
-
-# The OSS bootstraps create no Metrics ClickHouse schema (docs/derived-metrics.rst
-# leaves 028-038 to the deployer). Distributed applies it in the
-# metrics-schema-bootstrap job (e2e/stack/docker-compose.e2e.yml); Standalone runs
-# the same packaged runner over the same files in its app container. Without it,
-# every metric refresh fails and DASH-E2E-017 never sees a published value.
-# e2e/scripts/metrics-schema-bootstrap.test.mjs keeps the two lists equal.
-METRICS_SCHEMA_FILES=(
-  009_per_eval_rollup.sql 011_eval_logger_v2.sql
-  028_derived_metrics.sql 029_derived_metric_uncertainty.sql 030_derived_metric_view_refresh.sql
-  031_metric_field_values.sql 032_metric_bucket_totals.sql 033_metric_unit_state.sql
-  034_metric_source_dependencies.sql 035_metric_bucket_retired_parts.sql
-  036_list_current_root_facts.sql 037_list_current_user_activity.sql 038_metric_snapshot_sketches.sql
-)
 
 # Timestamp only completed observations. With profiling off the local command and
 # its deadlines, HTTP probes, storage queries and fixture writes stay unchanged.
@@ -179,31 +180,24 @@ wait_ready() {
   # The bootstrap graph has already qualified schema. Keep an independent
   # storage witness here; HTTP health by itself is not catalog readiness.
   phase backend-http
-  echo "Checking ClickHouse schema ..."
-  curl -fsS -G "http://localhost:$(ch_port)/" -u "default:$(ch_password)" \
-    --data-urlencode "query=SELECT count() FROM spans LIMIT 0" >/dev/null \
-    || { echo "CH spans table missing — check clickhouse-native-bootstrap logs"; exit 1; }
-  phase clickhouse-spans
+  echo "Checking the TrajectDB schema ..."
+  trajectdb_query 'SELECT count() FROM spans' >/dev/null \
+    || { echo "TrajectDB does not answer for spans — check the trajectdb and trajectdb-bootstrap logs"; exit 1; }
+  phase trajectdb-spans
   echo "Checking observed attribute indexes ..."
-  curl -fsS -G "http://localhost:$(ch_port)/" -u "default:$(ch_password)" --data-urlencode \
-    "query=SELECT throwIf(count() != 2, 'observed indexes missing') FROM system.tables WHERE database={database:String} AND name IN ('observed_attribute_keys', 'observed_attribute_values')" \
-    --data-urlencode "param_database=${PROPERTY_CATALOG_DATABASE:-property_catalog}" >/dev/null \
+  local indexes
+  indexes=$(trajectdb_query "SELECT count() FROM system.tables WHERE name IN ('fi_observed_attribute_keys', 'fi_observed_attribute_values')") \
+    && [[ "$indexes" == 2 ]] \
     || { echo "Observed attribute indexes missing"; exit 1; }
   phase observed-attribute-indexes
   if [[ "${E2E_STACK:-distributed}" == standalone ]]; then
-    # App health follows migrations; the probes above witness ClickHouse schema.
-    # Reuse the guarded distributed fixture without changing the shipped image.
-    echo "Provisioning read-only SQL fixture account ..."
-    "${COMPOSE[@]}" exec -T -w /app/backend -e FUTURE_AGI_E2E_FIXTURE=sql-workbench \
-      app python - < "$ROOT/e2e/stack/backend/bootstrap_sql.py"
-    # After the app's bootstrap created the base schema (028 alters 011's table),
-    # before any test creates a metric. The password stays in the app's environment.
-    echo "Applying the Metrics ClickHouse schema ..."
+    # Distributed applies the Metrics columns in metrics-schema-bootstrap;
+    # Standalone runs the same command in its app container, before any test
+    # creates a metric.
+    echo "Applying the Metrics schema ..."
     "${COMPOSE[@]}" exec -T -w /app/backend -e FI_MIGRATION_USER=e2e-metrics-schema-bootstrap \
       -e FUTURE_AGI_TELEMETRY_DISABLED=true -e FUTURE_AGI_TELEMETRY_URL=http://127.0.0.1:9 app \
-      sh -c 'exec python -m tracer.services.clickhouse.v2.apply_schema --ch-host="$CH_HOST" \
-        --ch-http-port="$CH_HTTP_PORT" --ch-user="$CH_USERNAME" --ch-database="$CH25_DATABASE" --files "$@"' \
-      metrics-schema "${METRICS_SCHEMA_FILES[@]}"
+      python -m tracer.services.derived_metrics.schema_install --apply
     phase metrics-schema
     # The in-app gateway starts before the API it syncs from. Until its first
     # control plane sync and spend seed succeed it answers model calls with
@@ -277,8 +271,6 @@ if [[ "${E2E_STACK:-distributed}" == error-feed ]]; then
   export E2E_API_URL="${E2E_API_URL:-http://localhost:$(backend_port)}"
   export E2E_COLLECTOR_URL="${E2E_COLLECTOR_URL:-http://localhost:$(profile_port FI_COLLECTOR_OTLP_HTTP_PORT)}"
   export E2E_GATEWAY_URL="${E2E_GATEWAY_URL:-http://localhost:$(profile_port AGENTCC_GATEWAY_PORT)}"
-  export E2E_CH_URL="${E2E_CH_URL:-http://localhost:$(ch_port)}"
-  export E2E_CH_PASSWORD="${E2E_CH_PASSWORD:-$(ch_password)}"
   export E2E_PG_URL="${E2E_PG_URL:-postgresql://futureagi:futureagi@localhost:$(profile_port PG_PORT)/futureagi}"
 fi
 
@@ -314,15 +306,13 @@ BOOT_REPORT_LOG_LINES=300
 # may print: the Kafka broker and its volume and topic jobs, and the database,
 # cache and object-store services of docker-compose.distributed.yml,
 # e2e/stack/*.yml and docker-compose.yml. Exact names, never patterns:
-# postgres-schema-bootstrap, clickhouse-*-bootstrap, peerdb-init and
-# peerdb-temporal-init run the backend image, and PeerDB's server and flow
-# processes and property-catalog-clickhouse-bootstrap hold credentials. temporal and
-# peerdb-temporal stay state-only until the pinned temporalio/auto-setup
+# postgres-schema-bootstrap, trajectdb-bootstrap and metrics-schema-bootstrap
+# run the backend image, and trajectdb-pg-mirror quotes hosts and statements in
+# its errors. temporal stays state-only until the pinned temporalio/auto-setup
 # entrypoint is shown not to echo its environment (no set -x).
 boot_report_dependency() {
   case $1 in
-    postgres|clickhouse|redis|minio) return 0 ;;
-    peerdb-catalog|peerdb-minio) return 0 ;;
+    postgres|trajectdb|redis|minio) return 0 ;;
     property-catalog-kafka|property-catalog-kafka-volume-init) return 0 ;;
     property-catalog-runtime-volume-init|property-catalog-topic-init) return 0 ;;
     *) return 1 ;;
@@ -381,7 +371,7 @@ if [[ "$cmd" == "up" ]]; then ensure_code_executor_apparmor; fi
 case "$cmd" in
   up|test|ui) prepare_host_update_status ;;
   compose)
-    # Global Compose flags may precede the subcommand (e.g. --profile peerdb).
+    # Global Compose flags may precede the subcommand (e.g. --profile workers).
     for arg in "$@"; do
       case "$arg" in up|create|run) prepare_host_update_status; break ;; esac
     done ;;

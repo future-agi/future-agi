@@ -113,13 +113,13 @@ def bind_lookback():
 def read_spans(
     project_id, span_ids, *, with_attributes=False, trace_ids=(), started=()
 ):
-    """``{(trace_id, span_id): span}`` from one ``spans FINAL`` read for one project.
+    """``{(trace_id, span_id): span}`` of one project's live spans.
 
     ``trace_ids`` keys the batch by (project, trace); ``started`` is an
-    optional ``(earliest, latest)`` start-time pair that bounds the read to the
-    partitions and hour buckets covering it (see ``list_by_ids``).
+    optional ``(earliest, latest)`` start-time pair that bounds the read (see
+    ``list_by_ids``).
     """
-    from tracer.services.clickhouse.v2 import get_reader
+    from tracer.services.trajectdb.span_reader import get_reader
 
     columns = SPAN_COLUMNS + (["attrs_string"] if with_attributes else [])
     rows = get_reader().list_by_ids(

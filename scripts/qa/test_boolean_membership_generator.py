@@ -1,16 +1,11 @@
-"""Observed Boolean picker generation; synthetic engine fixtures, not customer results."""
+"""Observed Boolean picker generation from synthetic attributes, not customer data."""
 
 from copy import deepcopy
 
-import observe_span_reference as reference
 import pytest
 import replay_observe_filters as replay
-import test_observe_span_reference as span_fixture
 from rest_framework.exceptions import ValidationError
-from test_observe_span_reference import case, public_ids, scope
 from tracer.serializers.filters import FilterItemField
-
-engine = span_fixture.engine
 
 
 def attribute(values, family="SPAN_ATTRIBUTE"):
@@ -80,42 +75,6 @@ def test_boolean_envelope_in_is_still_not_the_public_contract():
     item = replay.raw_leaf(attribute([False]), "boolean", "in", [False])
     with pytest.raises(ValidationError, match="Unsupported filter_op"):
         FilterItemField().run_validation(item)
-
-
-@pytest.mark.parametrize(
-    "label,expected",
-    [
-        ("boolean:in:single:0", ["z-false"]),
-        ("boolean:not_in:single:0", ["y-true"]),
-        ("boolean:in:single:1", ["y-true"]),
-        ("boolean:not_in:single:1", ["z-false"]),
-        ("boolean:in:multiple", ["z-false", "y-true"]),
-        ("boolean:not_in:multiple", []),
-    ],
-)
-def test_generated_picker_on_existing_full_latest_rmt(engine, label, expected):
-    generated = {
-        name: leaves
-        for name, leaves, blocked in memberships(attribute([False, True]))
-        if not blocked
-    }
-    assert label in generated
-    engine.insert("z-false", attrs_bool={"key": False}, attrs_number={"key": 1})
-    engine.insert("y-true", attrs_bool={"key": True}, attrs_number={"key": 0})
-    engine.insert("missing")
-    engine.insert("number-only", attrs_number={"key": 0})
-    engine.insert("string-only", attrs_string={"key": "false"})
-    engine.insert("cleared", attrs_bool={"key": False})
-    engine.insert("cleared", _version=2)
-    engine.insert("deleted", attrs_bool={"key": True})
-    engine.insert("deleted", attrs_bool={"key": True}, is_deleted=1, _version=2)
-    normalized = [
-        FilterItemField().run_validation(deepcopy(item)) for item in generated[label]
-    ]
-    result = reference.reference_span_ids(engine, case(), scope(), normalized)
-    assert public_ids(result) == expected
-    assert result[1]["population_exhausted"] is True
-    assert result[1]["total_matches"] == (None if expected else 0)
 
 
 def test_new_cases_leave_existing_equality_and_mixed_request_recipes_unchanged():

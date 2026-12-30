@@ -357,7 +357,7 @@ export const EXPLAINER_SECTIONS = [
     title: "Production has three separate steps",
     text: "Stage first. Perform explicitly approved release initialization second. Apply third. The app cannot perform any of these steps, and staging does not restart running services.",
     mechanism:
-      "Updater.apply preserves the production boundary. PostgreSQL, ClickHouse and PeerDB initialization jobs stay check-only until the operator deliberately invokes approved initialization on the host.",
+      "Updater.apply preserves the production boundary. PostgreSQL, TrajectDB and trajectdb pg-mirror initialization jobs stay check-only until the operator deliberately invokes approved initialization on the host.",
   },
   {
     id: "readiness",
@@ -392,7 +392,7 @@ export const EXPLAINER_SECTIONS = [
     title: "Where the report is read",
     text: "Standalone uses the app service, which contains the API and embedded processes. Distributed uses the backend service; the frontend only calls its API. Production adds the explicit initialization boundary.",
     mechanism:
-      "Workers, the collector, AgentCC gateway, Temporal and PeerDB do not control host updates. Neither Chat nor other agents receive update tools or privileges. This integration does not install a Helm updater.",
+      "Workers, the collector, AgentCC gateway, Temporal and trajectdb pg-mirror do not control host updates. Neither Chat nor other agents receive update tools or privileges. This integration does not install a Helm updater.",
   },
   {
     id: "gates",

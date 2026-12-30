@@ -191,46 +191,43 @@ class TestEvalLoggerConflationOnRootSpan:
 class TestEvalLoggerReaderAudit:
     """Pin the reader-audit fixes that keep session rows off span/trace surfaces."""
 
-    def test_get_eval_detail_ch_filters_target_type_span_and_trace(self):
-        """CH query allows span+trace targets and excludes session rows.
+    def test_get_eval_detail_filters_target_type_span_and_trace(self):
+        """The read allows span+trace targets and excludes session rows."""
+        from tracer.services.trajectdb.query_builders.trace_view_helpers import (
+            TraceViewQueryService,
+        )
 
-        The query now lives in ``AnalyticsQueryService.get_eval_detail_ch``
-        (the view delegates to it), so assert against the query that method
-        sends to ``execute_ch_query``.
-        """
-        from tracer.services.clickhouse.query_service import AnalyticsQueryService
-
-        analytics = AnalyticsQueryService()
-        with patch.object(analytics, "execute_ch_query") as mock_exec:
-            mock_exec.return_value.data = []
-            analytics.get_eval_detail_ch(
+        service = TraceViewQueryService()
+        with patch.object(service, "run") as unanchored:
+            unanchored.return_value.data = []
+            service.get_eval_detail(
                 "0000000000000000",
                 str(uuid.uuid4()),
                 project_id=str(uuid.uuid4()),
             )
 
-        assert mock_exec.call_count == 1
-        sent_query = mock_exec.call_args.args[0]
+        assert unanchored.call_count == 1
+        sent_query = unanchored.call_args.args[0]
         assert "FROM spans" in sent_query
         # Without a live authorized span anchor the eval table is never read.
         assert "target_type" not in sent_query
 
-        with patch.object(analytics, "execute_ch_query") as anchored_exec:
-            anchored_exec.side_effect = [
+        with patch.object(service, "run") as anchored:
+            anchored.side_effect = [
                 SimpleNamespace(
                     data=[{"trace_id": "00000000-0000-0000-0000-000000000001"}]
                 ),
                 SimpleNamespace(data=[]),
             ]
-            analytics.get_eval_detail_ch(
+            service.get_eval_detail(
                 "0000000000000000",
                 str(uuid.uuid4()),
                 project_id=str(uuid.uuid4()),
             )
 
-        sent_query = anchored_exec.call_args_list[1].args[0]
+        sent_query = anchored.call_args_list[1].args[0]
         assert "target_type IN ('span', 'trace')" in sent_query, (
-            f"expected target_type IN ('span', 'trace') filter in CH query, got:\n{sent_query}"
+            f"expected target_type IN ('span', 'trace') filter, got:\n{sent_query}"
         )
         assert "'session'" not in sent_query, (
             "session-target rows must not be reachable via this endpoint; "
@@ -265,9 +262,9 @@ class TestEvalLoggerReaderAudit:
         )
 
         with patch(
-            "tracer.views.observation_span.V2AnalyticsQueryService"
-        ) as analytics_cls:
-            analytics_cls.return_value.get_eval_detail_ch.return_value = None
+            "tracer.views.observation_span.TraceViewQueryService"
+        ) as service_cls:
+            service_cls.return_value.get_eval_detail.return_value = None
             response = auth_client.get(
                 "/tracer/observation-span/get_evaluation_details/",
                 {
@@ -279,7 +276,7 @@ class TestEvalLoggerReaderAudit:
         body = response.json()
         assert body.get("status") is False
         assert "No eval logger found" in str(body.get("result", ""))
-        analytics_cls.return_value.get_eval_detail_ch.assert_called_once_with(
+        service_cls.return_value.get_eval_detail.assert_called_once_with(
             "0000000000000000",
             str(observe_config.id),
             project_id=str(observe_project.id),

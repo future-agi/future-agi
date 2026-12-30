@@ -1,25 +1,11 @@
-"""Routable source for annotation-label discovery (which labels have scores in a project).
+"""Annotation-label discovery: which labels have scores in a project.
 
-Routed via ``_REGISTRY["ANNOTATION_LABELS"]`` (see v2/dispatch.py):
+``Score`` in PostgreSQL is authoritative. Its denormalized ``tracer_project_id``
+is set by every tracer Score write (and backfilled for historic rows).
 
-- ``V1_ONLY`` → :class:`AnnotationLabelScoresPG` — joins ``Score`` through
-  ``trace``/``observation_span`` (valid only while the legacy PG tables exist).
-- ``V2_ONLY``/``V2_PRIMARY`` → :class:`AnnotationLabelScoresProjectPG` — filters
-  ``Score`` on the denormalized ``tracer_project_id`` (valid post-CH25, cheap).
-
-:class:`AnnotationLabelScoresCH` scopes the legacy CDC ``model_hub_score`` via
-the direct-write CH25 ``spans`` table.  That is a cross-topology query: the two
-tables are not co-located after the direct-write cutover.  Public reads are
-therefore pinned to :class:`AnnotationLabelScoresProjectPG`, where ``Score`` is
-authoritative and ``tracer_project_id`` is populated by every tracer Score
-write (and backfilled for historic rows).
-
-``label_ids_for_project(project_id) -> list[str]`` is the dispatched entrypoint
-(all sources expose it) so the dispatcher stays backend-blind.
-
-Note: ``Score.project``/``model_hub_score.project_id`` point at
-``model_hub.DevelopAI`` (a different id space) and are NOT used for scoping; the
-denormalized ``Score.tracer_project_id`` carries the ``tracer.Project`` id.
+Note: ``Score.project`` points at ``model_hub.DevelopAI`` (a different id space)
+and is NOT used for scoping; ``Score.tracer_project_id`` carries the
+``tracer.Project`` id.
 """
 
 from __future__ import annotations
@@ -31,9 +17,6 @@ from django.db import DatabaseError
 
 FILTER_VALUE_MAX_PAGE_SIZE = settings.DASHBOARD_FILTER_VALUE_MAX_PAGE_SIZE
 GRAPH_EVENT_READ_LIMIT = settings.GRAPH_EVENT_LIMIT + 1
-COMPAT_CLICKHOUSE_QUERY_TIMEOUT_MS = (
-    settings.CLICKHOUSE_REVIEWED_READ_TIMEOUT_CEILING_MS
-)
 
 
 class AnnotationScoreReadUnavailable(RuntimeError):
@@ -51,47 +34,11 @@ def _materialize_score_rows(queryset):
         ) from None
 
 
-class AnnotationLabelScoresPG:
-    """v1: label ids of scores in a project, via PG joins (legacy tables)."""
-
-    def label_ids_for_project(self, project_id) -> list[str]:
-        from django.db.models import Q
-
-        from model_hub.models.score import Score
-
-        return [
-            str(lid)
-            for lid in Score.no_workspace_objects.filter(
-                Q(trace__project_id=project_id)
-                | Q(observation_span__project_id=project_id),
-            )
-            .order_by()
-            .values_list("label_id", flat=True)
-            .distinct()
-            if lid
-        ]
-
-
-# Scope model_hub_score (s) to tracer projects via spans. Param: project_ids (list[str]).
-_CH_PROJECT_SCOPE = """(
-        (isNotNull(s.trace_id) AND toString(s.trace_id) IN (
-            SELECT DISTINCT trace_id FROM spans
-            WHERE project_id IN %(project_ids)s AND is_deleted = 0
-        ))
-        OR (s.observation_span_id IN (
-            SELECT DISTINCT id FROM spans
-            WHERE project_id IN %(project_ids)s AND is_deleted = 0
-        ))
-    )"""
-
-
 class AnnotationLabelScoresProjectPG:
-    """Direct-write-safe Score reads scoped by ``Score.tracer_project_id``.
+    """Score reads scoped by ``Score.tracer_project_id``.
 
-    Replaces the CH ``spans``-scoped scan (see :class:`AnnotationLabelScoresCH`),
-    which is invalid once legacy CDC tables and direct-write CH25 spans live on
-    different clusters.  The trace/span not-null predicate keeps session-only
-    and non-observability scores out, matching the old public response.
+    The trace/span not-null predicate keeps session-only and non-observability
+    scores out of the public response.
     """
 
     GRAPH_EVENT_LIMIT = GRAPH_EVENT_READ_LIMIT
@@ -105,8 +52,8 @@ class AnnotationLabelScoresProjectPG:
     def label_ids_for_project(self, project_id) -> list[str]:
         from model_hub.models.score import Score
 
-        # no_workspace_objects: project is the tenancy boundary (matching the CH
-        # source and every write-site); this manager already applies deleted=False.
+        # no_workspace_objects: project is the tenancy boundary (matching every
+        # write-site); this manager already applies deleted=False.
         # .order_by() defensively strips any default ordering so it can't leak into
         # SELECT DISTINCT and break the per-label dedup. Score._meta.ordering is []
         # today (it does not inherit BaseModel's "-created_at"), so this is a guard.
@@ -306,10 +253,10 @@ class AnnotationLabelScoresProjectPG:
         span_entities: tuple[tuple[str, str], ...] = (),
         limit: int = GRAPH_EVENT_LIMIT,
     ) -> list[dict[str, Any]]:
-        """Read a finite annotation slice for already-proven CH25 candidates.
+        """Read a finite annotation slice for already-proven candidates.
 
         ``Score`` remains the annotation source of truth in PostgreSQL; only
-        the candidate trace/span identities originate in CH25.  Project and
+        the candidate trace/span identities come from TrajectDB.  Project and
         label predicates hit ``idx_score_tracer_project_label`` before the
         finite entity predicate.  Span matching uses the trace/span pair, not
         a bare OTel span id, so collisions cannot cross candidate traces.
@@ -372,48 +319,3 @@ class AnnotationLabelScoresProjectPG:
             .values("created_at", "value")[:finite_limit]
         )
 
-
-class AnnotationLabelScoresCH:
-    """Legacy CDC compatibility reader; not used by direct-write public APIs.
-
-    Kept for legacy parity tests and rollback tooling only.  Direct-write paths
-    must use :class:`AnnotationLabelScoresProjectPG` so they never try to join
-    legacy ``model_hub_score`` to CH25 ``spans`` across clusters.
-    """
-
-    _QUERY = f"""
-        SELECT DISTINCT toString(label_id) AS label_id
-        FROM model_hub_score AS s FINAL
-        WHERE s.deleted = false
-          AND s._peerdb_is_deleted = 0
-          AND {_CH_PROJECT_SCOPE}
-    """
-
-    def label_ids_for_project(self, project_id) -> list[str]:
-        from tracer.services.clickhouse.client import get_clickhouse_client
-
-        rows, _types, _ms = get_clickhouse_client().execute_read(
-            self._QUERY,
-            {"project_ids": [str(project_id)]},
-            timeout_ms=COMPAT_CLICKHOUSE_QUERY_TIMEOUT_MS,
-        )
-        return [r[0] for r in rows if r and r[0]]
-
-    def annotator_ids_for_projects(self, project_ids: list[str]) -> list[str]:
-        if not project_ids:
-            return []
-        from tracer.services.clickhouse.client import get_clickhouse_client
-
-        query = f"""
-            SELECT DISTINCT toString(annotator_id) AS annotator_id
-            FROM model_hub_score AS s FINAL
-            WHERE s.deleted = false AND s._peerdb_is_deleted = 0
-              AND isNotNull(s.annotator_id)
-              AND {_CH_PROJECT_SCOPE}
-        """
-        rows, _t, _ms = get_clickhouse_client().execute_read(
-            query,
-            {"project_ids": [str(p) for p in project_ids]},
-            timeout_ms=COMPAT_CLICKHOUSE_QUERY_TIMEOUT_MS,
-        )
-        return [r[0] for r in rows if r and r[0]]

@@ -1,65 +1,36 @@
-"""The predicate and certification mode a typed Users walk is decided on.
+"""Which filter orders a filtered Users page.
 
-A span-attribute-filtered Users page walks witnessed spans newest-first and
-certifies each user on the page enrichment (``users_matching_walk``). For a
-plain-text filter the enrichment already narrows its physical seed and
-projects the order key from the manager's exact-text values. A number or
-boolean filter has no such value list: its witness is the compiler's typed-map
-predicate over ``attrs_number`` / ``attrs_bool``, and this module carries that
-single predicate to the three places the walk needs it, so discovery, seed
-narrowing and the order key can never disagree:
-
-* ``witness_sql`` narrows the slice scan and the enrichment's physical seed
-  (raw rows; the compiler's ``key present AND value`` comparison);
-* ``order_clause`` decides, on the enrichment's LATEST typed value of one
-  row, whether that row is a match: the certified order key is the newest
-  live span whose latest value satisfies it. It mirrors exactly the Python
-  comparison ``UsersListManager._candidate_value_matches`` applies to a value
-  of that storage type, which stays the authority on membership.
-
-Only shapes whose Python and SQL comparisons are provably the same qualify:
-``equals``/``in`` on real booleans; ``equals``/``in`` and the four orderings
-on finite numbers, without a storage-type picker. Canonical picked strings
-instead discover by string-key presence and certify their values and newest
-matching timestamp with the existing Python comparator. Everything else keeps
-the seeded page.
+A page filtered on an attribute or a span dimension is ordered by each user's
+newest span that matches one of those filters. A cursor names that filter by its
+content, not by its place in the request: a cursor admits the same filters in
+another order.
 """
 
 from __future__ import annotations
 
-import math
-from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any
+import hashlib
+from typing import Any
 
-if TYPE_CHECKING:
-    from tracer.services.clickhouse.query_builders.user_list import (
-        MatchingActivityWitness,
-    )
-
-_NUMBER_OPERATORS = {
-    "equals": "=",
-    "in": "IN",
-    "greater_than": ">",
-    "greater_than_or_equal": ">=",
-    "less_than": "<",
-    "less_than_or_equal": "<=",
-}
-_BOOLEAN_OPERATORS = {"equals": "=", "in": "IN"}
+from tracer.services.read_deadlines.list_cursor import canonical_filter_leaf
+from tracer.services.trajectdb.query_builders.session_user_view_helpers import UserPage
 
 
-@dataclass(frozen=True)
-class WalkedTypedFilter:
-    key: str
-    kind: str
-    witness_sql: str
-    witness_params: dict[str, Any]
-    order_clause: str
-    order_params: dict[str, Any]
-    canonical_values: tuple[str, ...] = ()
+def filter_fingerprint(item: Any) -> str:
+    return hashlib.sha256(canonical_filter_leaf(item).encode()).hexdigest()[:16]
+
+
+def ordering_filter(page: UserPage, bound: str | None = None) -> tuple[int, str] | None:
+    """``(number of the filter, its fingerprint)``: the one ``bound`` names, or
+    for a first page the first that qualifies. None when there is none."""
+    leaves = page.activity_leaves()
+    named = {index: filter_fingerprint(page.filters[index]) for index in leaves}
+    if bound is None:
+        return next(iter(named.items()), None)
+    return next(((index, name) for index, name in named.items() if name == bound), None)
 
 
 def canonical_picked_text_values(item: dict[str, Any]) -> tuple[str, ...]:
-    """Picked ASCII strings requiring Users' canonical comparison, not raw IN."""
+    """Picked ASCII strings that look like JSON or a boolean, else ``()``."""
     config = item.get("filter_config") or item.get("filterConfig") or {}
     raw = config.get("filter_value", config.get("filterValue"))
     values = raw if isinstance(raw, list) else [raw]
@@ -87,81 +58,4 @@ def canonical_picked_text_values(item: dict[str, Any]) -> tuple[str, ...]:
     return tuple(values)
 
 
-def _finite_number(value: Any) -> float | None:
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        return None
-    number = float(value)
-    return number if math.isfinite(number) else None
-
-
-def typed_walk_filter(
-    witness: MatchingActivityWitness, item: dict[str, Any]
-) -> WalkedTypedFilter | None:
-    """The walked typed filter for ``item``, or ``None`` when it must stay seeded.
-
-    ``witness`` is the raw ``MatchingActivityWitness`` the builder returned.
-    """
-
-    key, kind = witness.key, witness.kind
-    witness_sql, witness_params = witness.sql, witness.params
-    if kind == "canonical_text":
-        canonical_values = canonical_picked_text_values(item)
-        if not canonical_values:
-            return None
-        return WalkedTypedFilter(
-            key=key,
-            kind=kind,
-            witness_sql=witness_sql,
-            witness_params=dict(witness_params),
-            order_clause="",
-            order_params={},
-            canonical_values=canonical_values,
-        )
-    if kind not in {"number", "boolean"}:
-        return None
-    config = item.get("filter_config") or item.get("filterConfig") or {}
-    if config.get("attribute_value_types", config.get("attributeValueTypes")):
-        return None
-    operation = str(config.get("filter_op") or config.get("filterOp") or "")
-    raw = config.get("filter_value", config.get("filterValue"))
-    values = list(raw) if isinstance(raw, (list, tuple)) else [raw]
-    if not values or (operation != "in" and len(values) != 1):
-        return None
-    if kind == "boolean":
-        comparison = _BOOLEAN_OPERATORS.get(operation)
-        if comparison is None or not all(isinstance(v, bool) for v in values):
-            return None
-        bound: list[Any] = [int(v) for v in values]
-        # ``latest_attribute_value_json`` is ``'true'``/``'false'`` for a
-        # boolean-typed latest value; Python compares the canonical words.
-        lhs = "JSONExtractBool(latest_attribute_value_json)"
-        storage = "boolean"
-    else:
-        comparison = _NUMBER_OPERATORS.get(operation)
-        numbers = [_finite_number(v) for v in values]
-        if comparison is None or any(n is None for n in numbers):
-            return None
-        bound = numbers
-        # The enrichment renders a number-typed latest value with
-        # ``toString``; Python parses it back and compares as float.
-        lhs = "toFloat64OrNull(latest_attribute_value_json)"
-        storage = "number"
-    order_params = {
-        "matching_activity_typed_key": key,
-        "matching_activity_typed_value": (
-            tuple(bound) if comparison == "IN" else bound[0]
-        ),
-    }
-    order_clause = (
-        "attribute_key = %(matching_activity_typed_key)s"
-        f" AND latest_attribute_value_type = '{storage}'"
-        f" AND {lhs} {comparison} %(matching_activity_typed_value)s"
-    )
-    return WalkedTypedFilter(
-        key=key,
-        kind=kind,
-        witness_sql=witness_sql,
-        witness_params=dict(witness_params),
-        order_clause=order_clause,
-        order_params=order_params,
-    )
+__all__ = ["canonical_picked_text_values", "filter_fingerprint", "ordering_filter"]

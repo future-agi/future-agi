@@ -7,7 +7,6 @@ from uuid import uuid4
 
 import pytest
 
-from tracer.services.clickhouse.query_builders.base import _utc_isoformat
 from tracer.socket import GraphDataConsumer
 from tracer.views.monitor import UserAlertMonitorView
 
@@ -95,18 +94,10 @@ async def test_socket_receive_json_uses_requested_eval_ids_and_single_authorize_
 
 
 @pytest.mark.unit
-def test_utc_isoformat_handles_naive_and_aware_timestamps():
-    naive = datetime(2026, 6, 1, 12, 30, 0)
-    aware = datetime(2026, 6, 1, 12, 30, 0, tzinfo=UTC)
-    assert _utc_isoformat(naive) == "2026-06-01T12:30:00+00:00"
-    assert _utc_isoformat(aware) == "2026-06-01T12:30:00+00:00"
-
-
-@pytest.mark.unit
 def test_pass_fail_empty_buckets_return_none_instead_of_zero():
     """OME-1565: empty PASS_FAIL buckets must return None/null (never 0), while
     real 0.0% pass rates remain 0.0."""
-    from tracer.services.clickhouse.query_builders.eval_metrics import (
+    from tracer.services.trajectdb.query_builders.eval_metrics import (
         PASS_FAIL,
         EvalMetricsQueryBuilder,
     )

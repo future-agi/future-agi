@@ -1,28 +1,27 @@
-"""Coverage for the ClickHouse-native source paths of the annotation-queue API.
+"""Coverage for the TrajectDB source paths of the annotation-queue API.
 
 The queue endpoints resolve ``trace`` / ``observation_span`` / ``trace_session``
-items from ClickHouse (the fi-collector writes those sources ONLY to CH — there
-is no Postgres row). The PG-backed suites therefore never execute the CH
-content-building branches in ``views/annotation_queues.py``.
+items from TrajectDB (the fi-collector writes those sources ONLY there — there
+is no Postgres row). The PG-backed suites therefore never execute the
+content-building branches of collector sources in ``views/annotation_queues.py``.
 
-Rather than stand up a real ClickHouse instance, we do what
+Rather than stand up a real TrajectDB, we do what
 ``test_ch25_annotation_collector_source_resolution.py`` does: build a synthetic
-``CHSpan`` in memory and patch ``tracer.services.clickhouse.v2.get_reader`` so the
-resolver reads our fake span. That drives the real product mapping code
-(field renames, JSON parsing, attrs merge) on the actual endpoints.
+span in memory and patch ``span_reader.get_reader`` so the resolver reads our
+fake span. That drives the real product mapping code (field renames, JSON
+parsing, attrs merge) on the actual endpoints.
 
 Covered here (endpoint × source):
   - export × observation_span (content + deleted sentinel)
   - export × trace (root-span → trace content)
-  - export-to-dataset × observation_span (CH content → dataset cells)
+  - export-to-dataset × observation_span (span content → dataset cells)
 
 Remaining cells to extend (same pattern, documented for the next pass):
-  - trace_session: patch ``resolve_session_fields`` at
-    ``tracer.services.clickhouse.v2.trace_session_dict_reader.resolve_session_fields``
+  - trace_session: patch ``trace_session_dict_reader.resolve_session_fields``
     (used by ``_batch_ch_session_fields``) to return session field dicts.
   - eval-metrics block: seed a PG ``EvalLogger`` row keyed to the span/trace id;
-    ``_eval_metrics_for_queue_items`` reads it from Postgres, not CH.
-  - for-source default-queue CH matching: patch ``session_exists`` /
+    ``_eval_metrics_for_queue_items`` reads it from Postgres, not TrajectDB.
+  - for-source default-queue matching: patch ``session_exists`` /
     ``resolve_ch_span_source`` for the project-scope match branch.
 """
 
@@ -55,12 +54,12 @@ from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.observation_span import EvalLogger
 from tracer.models.project import Project
 from tracer.models.trace import Trace
-from tracer.services.clickhouse.v2.span_reader import CHSpan
+from tracer.services.trajectdb.span_reader import TrajectDbSpan as CHSpan
 
 QUEUE_URL = "/model-hub/annotation-queues/"
-CH_READER_PATH = "tracer.services.clickhouse.v2.get_reader"
+CH_READER_PATH = "tracer.services.trajectdb.span_reader.get_reader"
 SESSION_FIELDS_PATH = (
-    "tracer.services.clickhouse.v2.trace_session_dict_reader.resolve_session_fields"
+    "tracer.services.trajectdb.trace_session_dict_reader.resolve_session_fields"
 )
 
 

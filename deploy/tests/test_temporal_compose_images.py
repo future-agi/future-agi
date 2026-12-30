@@ -10,7 +10,6 @@ ROOT = Path(__file__).resolve().parents[2]
 COMPOSE_FILES = (
     "docker-compose.distributed.yml",
     "futureagi/docker-compose.yml",
-    "futureagi/docker-compose.peerdb.yml",
 )
 IMAGE = re.compile(r"^\s*image:\s*(temporalio/auto-setup\S*)\s*$", re.MULTILINE)
 PINNED = re.compile(
@@ -43,7 +42,7 @@ class TemporalComposeImageTest(unittest.TestCase):
                     version = tuple(int(part) for part in match.groups())
                     self.assertGreaterEqual(version, MINIMUM)
 
-    def test_app_and_peerdb_temporal_share_one_image(self) -> None:
+    def test_every_compose_file_shares_one_image(self) -> None:
         images = {image for found in temporal_images().values() for image in found}
         self.assertEqual(len(images), 1, sorted(images))
 

@@ -31,7 +31,7 @@ class InstalledReleaseOracleTests(unittest.TestCase):
         self.digest = self.manifest['components']['standalone']['digest']
         self.rows = [{'Image': name+'-id', 'State': {'Running': True, 'Health': {'Status':'healthy'}},
                       'Config': {'Labels': {'com.docker.compose.service': name}}}
-                     for name in ('app','postgres','clickhouse')]
+                     for name in real.STANDALONE_SERVICES]
         self.receipt = dict(kind='apply',status='succeeded',target_version='v1.54.0',run_id='test-run',
                             manifest_hash=manifest_hash(self.manifest),target_image_ids={'app':'app-id'})
         self.migrations = dict(planned=[['app','0002']],applied=[['app','0002']],pending=[],
@@ -93,7 +93,7 @@ class WitnessGenerationTests(unittest.TestCase):
             def create(self,label):
                 self.namespaces[label]={}
                 self.records[label]=[dict(domain=d,identity=label+'-'+d,payload_sha256='a'*64)
-                    for d in ('postgres_app','clickhouse','object_store','temporal')]
+                    for d in ('postgres_app','trajectdb','pg_mirror','object_store','temporal')]
                 return copy.deepcopy(self.records[label])
             def read(self,label):
                 return copy.deepcopy(self.records[label])
@@ -421,7 +421,7 @@ class AcceptanceSequenceTests(unittest.TestCase):
             def containers():
                 return [dict(Image='app-'+(versions[0] if leave_running_A else current[0]) if name == 'app' else name+'-id',
                     State={'Running': True, 'Health': {'Status': 'healthy'}},
-                    Config={'Labels': {'com.docker.compose.service': name}}) for name in ('app', 'postgres', 'clickhouse')]
+                    Config={'Labels': {'com.docker.compose.service': name}}) for name in real.STANDALONE_SERVICES]
             def image(*args, **kwargs):
                 version = versions[0] if leave_running_A else current[0]
                 return SimpleNamespace(stdout=json.dumps([{'RepoDigests': ['docker.io/futureagi/standalone@'+
@@ -532,7 +532,7 @@ class AcceptanceSequenceTests(unittest.TestCase):
 
 
 class NativeFixturePermissionTests(unittest.TestCase):
-    def test_real_retained_product_binds_are_native_readable_without_changing_release_bytes(self):
+    def test_retained_product_binds_keep_their_release_bytes_and_open_no_mode(self):
         from deploy.update import standalone_backup as backup
         from deploy.update.manifest import hash_path
         with tempfile.TemporaryDirectory(dir=Path.home()) as temp:
@@ -550,8 +550,9 @@ class NativeFixturePermissionTests(unittest.TestCase):
             evidence.mkdir(mode=0o700)
             h = real.ProductHarness(evidence, ROOT, 'fagi-upd-e2e-real-unit')
             h.retain_deployment(source, manifest)
-            for name in backup.BINDS['clickhouse'].values():
-                self.assertEqual((h.root/name).stat().st_mode & 0o777, 0o644)
+            # No container reads them as another user any more, so no mode is opened up.
+            for name in manifest['deployment']['files']:
+                self.assertEqual((h.root/name).stat().st_mode & 0o022, 0, name)
             self.assertFalse((h.root/'.env').exists(), 'retention must never copy source credentials')
             self.assertEqual(evidence.stat().st_mode & 0o777, 0o700)
             self.assertTrue(all(hash_path(h.root, name) == digest
@@ -1055,7 +1056,7 @@ class RestoreSequenceTests(unittest.TestCase):
             def containers():
                 return [dict(Image=name+'-'+versions[0], State={'Running': True, 'Health': {'Status': 'healthy'}},
                              Config={'Labels': {'com.docker.compose.service': name}})
-                        for name in ('app', 'postgres', 'clickhouse')]
+                        for name in real.STANDALONE_SERVICES]
             def scheduler_restores(manifest, *, timeout):
                 # What ONE installed-scheduler forward tick leaves after the
                 # target migrated, then failed, then was restored.
@@ -1471,7 +1472,7 @@ class NativeBoundaryTests(unittest.TestCase):
         h=real.ProductHarness(Path.home()/'fagi-unit-source-install',ROOT,'fagi-upd-e2e-real-unit')
         h.source_manifest=manifest
         h.model={'services':{'app':{'image':component['image']},'postgres':{'image':'postgres:17'},
-                            'clickhouse':{'image':'clickhouse/clickhouse-server:24.8'}}}
+                            'trajectdb':{'image':'ghcr.io/future-agi/trajectdb:v1.14.2'}}}
         image=dict(Id='sha256:'+'d'*64,Os='linux',Architecture='amd64',
                    RepoDigests=[component['image'].split(':v')[0]+'@'+component['digest']])
         def docker(*args,**kwargs):
@@ -1499,8 +1500,8 @@ class NativeBoundaryTests(unittest.TestCase):
         h=real.ProductHarness(Path.home()/'fagi-unit-source-install',ROOT,'fagi-upd-e2e-real-unit')
         h.source_manifest=manifest
         h.model={'services':{'app':{'image':component['image']},'postgres':{'image':'postgres:16'},
-                            'clickhouse':{'image':'clickhouse/clickhouse-server:25.3-alpine'}}}
-        # Only postgres is locked here; clickhouse keeps the ordinary tag pull.
+                            'trajectdb':{'image':'ghcr.io/future-agi/trajectdb:v1.14.2'}}}
+        # Only postgres is locked here; trajectdb keeps the ordinary tag pull.
         h.dependency_lock=(dict(service='postgres',image='docker.io/library/postgres:16',digest=locked),)
         image=dict(Id='sha256:'+'d'*64,Os='linux',Architecture='amd64',
                    RepoDigests=[component['image'].split(':v')[0]+'@'+component['digest']])
@@ -1514,7 +1515,7 @@ class NativeBoundaryTests(unittest.TestCase):
         self.assertIn(('pull','--platform','linux/amd64',pin),calls)
         self.assertLess(calls.index(('pull','--platform','linux/amd64',pin)),calls.index(('image','tag',pin,'postgres:16')))
         self.assertNotIn(('pull','postgres:16'),calls)
-        self.assertIn(('pull','clickhouse/clickhouse-server:25.3-alpine'),calls)
+        self.assertIn(('pull','ghcr.io/future-agi/trajectdb:v1.14.2'),calls)
         # A lock row for another tag is not applied; the updater's admission refuses that host.
         h.dependency_lock=(dict(service='postgres',image='docker.io/library/postgres:17',digest=locked),)
         with patch.object(h,'prepare'),patch.object(h,'docker',side_effect=docker) as command, \
@@ -2374,6 +2375,128 @@ class CrossingWiringTests(unittest.TestCase):
                     conf.write_bytes(content)
                 _, crossing = self.run_leg("upgrade", MINIO_CONF, root=Path(root))
                 self.assertIs(crossing, False)
+
+
+TRAJECTDB_COMPOSE = "services:\n  app:\n    image: fixture\n  trajectdb:\n    image: fixture\n"
+CLICKHOUSE_COMPOSE = TRAJECTDB_COMPOSE.replace("trajectdb", "clickhouse")
+CROSSING_FAILURE = Path(__file__).with_name("fixtures") / "trajectdb-crossing-refusal.json"
+
+
+class TrajectDBCrossingTests(unittest.TestCase):
+    """A leg that would start from a ClickHouse release ends at once, red and named."""
+
+    def test_service_names_are_read_from_our_compose_files_alone(self):
+        services = acceptance.compose_services((ROOT / "docker-compose.yml").read_text())
+        self.assertLessEqual({"app", "postgres", "trajectdb", "trajectdb-pg-mirror"}, services)
+        self.assertNotIn("clickhouse", services)
+        for text, expected in (
+            (CLICKHOUSE_COMPOSE, {"app", "clickhouse"}),
+            ("x-a:\n  clickhouse: 1\nservices: # ours\n  app: # one\n    b:\n\n# c\n  db.1:\nvolumes:\n  v:\n", {"app", "db.1"}),
+            ("volumes:\n  clickhouse:\n", set()),
+            ("", set()),
+            (None, set()),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(acceptance.compose_services(text), expected)
+
+    def test_only_clickhouse_to_trajectdb_crosses(self):
+        for source, candidate, crosses in (
+            (CLICKHOUSE_COMPOSE, TRAJECTDB_COMPOSE, True),
+            (TRAJECTDB_COMPOSE, TRAJECTDB_COMPOSE, False),
+            (CLICKHOUSE_COMPOSE, CLICKHOUSE_COMPOSE, False),
+            (None, TRAJECTDB_COMPOSE, False),
+            (CLICKHOUSE_COMPOSE, None, False),
+        ):
+            with self.subTest(source=source, candidate=candidate):
+                self.assertIs(acceptance.trajectdb_crossing(source, candidate), crosses)
+
+    def run_crossing(self, mode, source_compose):
+        """The real run_tests up to the crossing; what would start afterwards is recorded."""
+        with tempfile.TemporaryDirectory(dir=Path.home()) as directory:
+            out, source = Path(directory) / "out", Path(directory) / "source"
+            out.mkdir(), source.mkdir()
+            (source / "docker-compose.yml").write_text(source_compose)
+            driver = acceptance.NativeAcceptance(out)
+            stdout = FlushedOutput()
+            with ExitStack() as stack:
+                stack.enter_context(redirect_stdout(stdout))
+                stack.enter_context(patch.object(acceptance, "get_json", return_value={"tag_name": "v1.68.0"}))
+                stack.enter_context(patch.object(driver, "images_published", return_value=True))
+                published = stack.enter_context(patch.object(
+                    driver, "published", side_effect=lambda version, registry: ({"source_sha": SOURCE_SHA}, source)))
+                stack.enter_context(patch.object(driver, "release_file", return_value=None))
+                stack.enter_context(patch.dict(os.environ, {"GITHUB_RUN_ID": "123"}))
+                os.environ.pop("GITHUB_STEP_SUMMARY", None)
+                build = stack.enter_context(patch.object(driver, "build_pr", return_value={"version": "v1.68.1"}))
+                run = stack.enter_context(patch.object(
+                    acceptance.subprocess, "run", return_value=subprocess.CompletedProcess([], 1)))
+                status = driver.run_tests(mode, object())
+            failure = out / "failure.json"
+            return (status, json.loads(failure.read_bytes()) if failure.exists() else None, stdout,
+                    published.call_count, build.called, run.called)
+
+    def test_a_clickhouse_source_ends_both_modes_before_any_build_or_install(self):
+        for mode, version in (("upgrade", "v1.68.0"), ("a-b-c", "v1.53.0")):
+            with self.subTest(mode=mode):
+                status, failure, stdout, published, built, started = self.run_crossing(mode, CLICKHOUSE_COMPOSE)
+                self.assertIsInstance(status, acceptance.ManualByDesign)
+                self.assertEqual(status, 1)  # never a pass
+                self.assertEqual((published, built, started), (1, False, False))
+                self.assertEqual(failure, dict(json.loads(CROSSING_FAILURE.read_bytes()), source_version=version))
+                self.assertTrue(stdout.flushed)
+                text = stdout.getvalue()
+                self.assertTrue(text.startswith(
+                    "::warning title=Manual by design (expected while the source runs ClickHouse)::" + version))
+                self.assertEqual(text.count("\n"), 1)
+                for words in ("docs/MIGRATION_TRAJECTDB.md", "futureagi-migrate-to-trajectdb", "red by design"):
+                    self.assertIn(words, text)
+
+    def test_a_trajectdb_source_runs_the_ordinary_legs(self):
+        for mode, count in (("upgrade", 1), ("a-b-c", 3)):
+            with self.subTest(mode=mode):
+                status, failure, stdout, published, _, started = self.run_crossing(mode, TRAJECTDB_COMPOSE)
+                self.assertNotIsInstance(status, acceptance.ManualByDesign)
+                self.assertEqual((published, started), (count, True))
+                self.assertIsNone(failure)
+                self.assertNotIn("Manual by design", stdout.getvalue())
+
+    def test_the_summary_names_this_crossing_and_claims_no_acceptance(self):
+        with tempfile.TemporaryDirectory(dir=Path.home()) as directory:
+            out = Path(directory) / "out"
+            crossing = acceptance.ManualByDesign(1, guide=acceptance.GUIDE, crossing=acceptance.CROSSING)
+            with patch.object(acceptance, "native_ci", return_value=True), \
+                 patch.object(acceptance.NativeAcceptance, "command", return_value=b"x86_64"), \
+                 patch.object(acceptance.NativeAcceptance, "cron_environment_probe"), \
+                 patch.object(acceptance, "OCIRegistry"), \
+                 patch.object(acceptance.NativeAcceptance, "run_tests", return_value=crossing):
+                code = acceptance.main(["--mode", "upgrade", "--out", str(out)])
+            summary = json.loads((out / "summary.json").read_bytes())
+        self.assertEqual((type(code), code), (int, 1))
+        self.assertEqual(summary, dict(schema_version=1, mode="upgrade", status="manual_by_design",
+            product_acceptance_passed=False, phase_1_complete=False, automatic_case_ran=False,
+            guide="docs/MIGRATION_TRAJECTDB.md", crossing="trajectdb_crossing"))
+
+    def test_the_distributed_trials_stop_before_the_first_install(self):
+        script = (ROOT / "deploy/tests/update_e2e/distributed_trials_upgrade.sh").read_text()
+        guard, install = script.index("Manual by design (expected while the source runs ClickHouse)"), script.index("./bin/install")
+        self.assertLess(guard, install)
+        self.assertIn("exit 1", script[guard:install])
+        # The harness for the Distributed files: the same two service names decide, from the two commits.
+        stores = re.search(r"^stores\(\).*$", script, re.M)[0]
+        condition = re.search(r"^if \[\[ \$from .*$", script, re.M)[0]
+        for source, target, crosses in ((CLICKHOUSE_COMPOSE, TRAJECTDB_COMPOSE, True),
+                                        (TRAJECTDB_COMPOSE, TRAJECTDB_COMPOSE, False),
+                                        (CLICKHOUSE_COMPOSE, CLICKHOUSE_COMPOSE, False)):
+            with self.subTest(source=source, target=target), tempfile.TemporaryDirectory() as directory:
+                fake = Path(directory) / "git"
+                fake.write_text('#!/bin/sh\ncat "$FILES/${2%%:*}"\n')
+                fake.chmod(0o755)
+                (Path(directory) / "source").write_text(source)
+                (Path(directory) / "head").write_text(target)
+                done = subprocess.run(["bash", "-euo", "pipefail", "-c",
+                    stores + "\nfrom=$(stores source) to=$(stores head)\n" + condition + " echo crosses; fi"],
+                    env={"PATH": directory + ":/usr/bin:/bin", "FILES": directory}, capture_output=True, text=True, timeout=30)
+                self.assertEqual((done.returncode, done.stdout.strip()), (0, "crosses" if crosses else ""), done.stderr)
 
 
 def write_refusal(out, diagnostic):

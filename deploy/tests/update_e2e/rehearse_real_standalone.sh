@@ -48,7 +48,7 @@
 #      verify the signed digest and restart nothing; status and check must
 #      show the staged update; ./bin/update apply must then take no second
 #      backup and pass the same checks as the first apply (receipt, .env,
-#      running digest, postgres/clickhouse kept, sign-in, data, up to date)
+#      running digest, stores kept, sign-in, data, up to date)
 #   9. always: docker compose down -v of the rehearsal project, the untagged
 #      image tagged again, and a check that no container, volume, network or
 #      image tag of the project is left
@@ -78,7 +78,9 @@
 #   REHEARSAL_FALLBACK_SOURCE  clone this if REHEARSAL_SOURCE cannot be cloned
 #   REHEARSAL_UPDATER    checkout with bin/update, deploy/update/ and
 #                        scripts/generate_update_manifest.py (default: this one)
-#   FROM_VERSION / TO_VERSION                     (default: v1.51.0 / v1.52.0)
+#   FROM_VERSION / TO_VERSION                     (default: v1.51.0 / v1.52.0,
+#                        which this updater refuses: they run ClickHouse, so
+#                        name two TrajectDB releases)
 #   FRONTEND_PORT BACKEND_PORT FI_COLLECTOR_OTLP_PORT FI_COLLECTOR_OTLP_HTTP_PORT
 #   AGENTCC_GATEWAY_PORT MINIO_API_PORT           (default: 23000 28000 24317
 #                        24318 28090 29005; the ports bin/install checks)
@@ -476,11 +478,13 @@ print("leaks:", leaks)
 sys.exit(1 if leaks else 0)
 PY
 }
-kept_containers() { # step, before list, after list: postgres and clickhouse are not recreated
+kept_containers() { # step, before list, after list: the stores are not recreated
   local service
-  for service in postgres clickhouse; do
-    check "$1" "$service container kept (not recreated)" "" \
-      test "$(grep "^$service " "$RUN_DIR/$2" | cut -d' ' -f2)" = "$(grep "^$service " "$RUN_DIR/$3" | cut -d' ' -f2)"
+  for service in postgres trajectdb trajectdb-pg-mirror; do
+    local before after
+    before=$(grep "^$service " "$RUN_DIR/$2" | cut -d' ' -f2)
+    after=$(grep "^$service " "$RUN_DIR/$3" | cut -d' ' -f2)
+    check "$1" "$service container kept (not recreated)" "" test -n "$before" -a "$before" = "$after"
   done
 }
 env_mode() { stat -c %a "$1" 2>/dev/null || stat -f %Lp "$1"; }
@@ -652,6 +656,11 @@ if ! git clone --quiet "$SOURCE" "$CHECKOUT" 2>"$RUN_DIR/10-clone.log"; then
 fi
 git -C "$CHECKOUT" checkout --quiet "$FROM_VERSION" || die "no tag $FROM_VERSION in $SOURCE"
 git -C "$CHECKOUT" rev-parse --quiet --verify "refs/tags/$TO_VERSION" >/dev/null || die "no tag $TO_VERSION in $SOURCE"
+# trajectdb_crossing (deploy/update/crossing.py): this updater refuses every install that runs ClickHouse.
+for version in "$FROM_VERSION" "$TO_VERSION"; do
+  ! git -C "$CHECKOUT" show "$version:docker-compose.yml" | grep -qE '^  clickhouse:' ||
+    die "$version runs ClickHouse: set FROM_VERSION and TO_VERSION to TrajectDB releases (docs/MIGRATION_TRAJECTDB.md)"
+done
 overlay_updater "$CHECKOUT" || die "overlay failed"
 check 1 "checkout at $FROM_VERSION with bin/update" "$(git -C "$CHECKOUT" describe --tags)" \
   test -x "$CHECKOUT/bin/update" -a -f "$CHECKOUT/deploy/update/__main__.py"

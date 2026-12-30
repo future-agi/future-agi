@@ -23,7 +23,7 @@ from tracer.models.eval_task import EvalTask, EvalTaskStatus, RunType
 from tracer.models.observation_span import EvalEntryStatus, EvalLogger, ObservationSpan
 from tracer.models.trace import Trace
 from tracer.services.eval_tasks.config_hash import resolved_config_hash
-from tracer.tests._ch_seed import delete_ch_spans, seed_ch_spans
+from tracer.tests._tdb_seed import delete_spans, seed_spans
 
 pytestmark = [pytest.mark.django_db(transaction=True), pytest.mark.integration]
 
@@ -115,7 +115,7 @@ def test_continuous_rerun_evaluates_only_arrivals_after_rerun(
     )
     payload = _rerun_payload(edit, eval_task, custom_eval_config)
 
-    seed_ch_spans([old_20d, old_1d, new], version_from_created_at=True)
+    seed_spans([old_20d, old_1d, new], arrived_when_created=True)
     clock = {"now": rerun}
     monkeypatch.setattr(timezone, "now", lambda: clock["now"])
     try:
@@ -150,7 +150,7 @@ def test_continuous_rerun_evaluates_only_arrivals_after_rerun(
         assert floor_after_rerun == rerun
         assert rerun <= floor_after_running <= running_at
     finally:
-        delete_ch_spans([old_20d, old_1d, new])
+        delete_spans([old_20d, old_1d, new])
 
 
 def test_continuous_metadata_rerun_keeps_floor_and_cursor(auth_client, eval_task):
@@ -188,7 +188,7 @@ def test_create_ignores_client_start_time_as_continuous_floor(
 
     pre_creation = _span(project, "pre-creation-10d", created - timedelta(days=10))
     post_running = _span(project, "post-running", created + timedelta(minutes=2))
-    seed_ch_spans([pre_creation, post_running], version_from_created_at=True)
+    seed_spans([pre_creation, post_running], arrived_when_created=True)
     try:
         response = auth_client.post(
             "/tracer/eval-task/",
@@ -230,4 +230,4 @@ def test_create_ignores_client_start_time_as_continuous_floor(
         assert stored == (None, None)
         assert task.created_at <= floor_after_running <= running_at
     finally:
-        delete_ch_spans([pre_creation, post_running])
+        delete_spans([pre_creation, post_running])

@@ -89,17 +89,17 @@ def collector_recording(setup, user, monkeypatch, parser_probe):
             "trace_session_id": str(session_id),
         }
     ]
-    monkeypatch.setattr("tracer.services.clickhouse.v2.get_reader", lambda: reader)
+    monkeypatch.setattr("tracer.services.trajectdb.span_reader.get_reader", lambda: reader)
     writer = Mock()
     monkeypatch.setattr(
-        "tracer.services.clickhouse.v2.curated_writer._get_client", lambda: writer
+        "tracer.services.trajectdb.span_reader.curated_writer._get_client", lambda: writer
     )
     monkeypatch.setattr(
-        "tracer.services.clickhouse.v2.curated_writer._reset_client", lambda: None
+        "tracer.services.trajectdb.span_reader.curated_writer._reset_client", lambda: None
     )
     # Keep _resolve_ch_session_fields real: its org/workspace gate must still run.
     monkeypatch.setattr(
-        "tracer.services.clickhouse.v2.trace_session_dict_reader.resolve_session_fields",
+        "tracer.services.trajectdb.trace_session_dict_reader.resolve_session_fields",
         lambda ids, **_options: {
             str(session_id): {
                 "project_id": str(scope.project_id),
@@ -274,7 +274,7 @@ def test_inaccessible_session_delete_does_not_create_marker(
         project_id = project.id
     # Keep the real tenant gate: even an existing foreign project must be 404.
     monkeypatch.setattr(
-        "tracer.services.clickhouse.v2.trace_session_dict_reader.resolve_session_fields",
+        "tracer.services.trajectdb.trace_session_dict_reader.resolve_session_fields",
         lambda ids, **_options: {str(r.session_id): {"project_id": str(project_id)}},
     )
     assert (

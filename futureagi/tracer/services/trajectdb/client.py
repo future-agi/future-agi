@@ -97,6 +97,9 @@ _SERVER_QUERY_ID = re.compile(r"\A[A-Za-z0-9_.:-]{1,128}\Z")
 _INSERTED = re.compile(rb"\AOK (\d+)")
 _INTEGER_TYPE = re.compile(r"\AU?Int(?:8|16|32|64|128|256)\Z")
 _INTEGER = re.compile(r"\A-?[0-9]+\Z")
+# Fields a span insert takes that ``DESCRIBE TABLE spans`` does not list: the
+# server puts their values into ``attributes``.
+_SPAN_ATTRIBUTE_FIELDS = frozenset({"attrs_string", "attrs_number", "attrs_bool"})
 _BREAKER_FAILURES = 5
 _BREAKER_COOLDOWN_SECONDS = 10.0
 
@@ -927,11 +930,33 @@ class TrajectDbClient:
                     )
             yield row
 
+    @staticmethod
+    def _versioned_spans(
+        rows: Iterable[Mapping[str, Any]],
+    ) -> Iterator[Mapping[str, Any]]:
+        """Each span row with a ``_version`` and an ``is_deleted``.
+
+        One row with neither makes TrajectDB 1.14.2 mark the whole store
+        ``lww_unreconciled``: it then removes duplicates on every read, 14 to 31
+        times slower, until ``OPTIMIZE TABLE spans FINAL``. A row without a
+        version gets the time it is sent, so the last one written wins, as it
+        does on the server without this.
+        """
+        for row in rows:
+            missing: dict[str, int] = {}
+            if row.get("_version") is None:
+                missing["_version"] = time.time_ns()
+            if row.get("is_deleted") is None:
+                missing["is_deleted"] = 0
+            yield {**row, **missing} if missing else row
+
     def _read_table_columns(self, table: str, database: str) -> frozenset[str]:
         described = self._run_sql(
             f"DESCRIBE TABLE {table}", None, read=True, database=database
         )
         names = frozenset(str(row[0]) for row in described.rows)
+        if table == "spans":
+            names |= _SPAN_ATTRIBUTE_FIELDS
         self._table_columns[(database, table)] = names
         return names
 
@@ -955,7 +980,8 @@ class TrajectDbClient:
         everything again.
 
         An unknown field raises. The server would drop it without a word, and
-        ``check_columns=False`` accepts that.
+        ``check_columns=False`` accepts that. A ``spans`` row without
+        ``_version`` or ``is_deleted`` gets one (``_versioned_spans``).
         """
         self._refuse_if_read_only()
         self._ensure_process()
@@ -963,6 +989,8 @@ class TrajectDbClient:
         name = identifier(database or self.database)
         if check_columns:
             rows = self._checked_rows(rows, table, name)
+        if table == "spans":
+            rows = self._versioned_spans(rows)
         statement = f"INSERT INTO {table} FORMAT JSONEachRow"
         url = {"query": statement}
         if name != "default":

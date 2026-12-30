@@ -1,4 +1,4 @@
-"""Deployment contracts. Compose rendering and a fake CH client; no services.
+"""Deployment contracts. Compose rendering only; no services.
 
 Besides the observed-attribute catalog, this module holds the Distributed
 code-executor network contract (CodeExecutorNetworkContractTests), since CI's
@@ -17,12 +17,9 @@ import sys
 import tempfile
 import threading
 import unittest
-import xml.etree.ElementTree as ET
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-BOOTSTRAP = ROOT / "futureagi/scripts/property_catalog_oss/bootstrap_clickhouse.sh"
-SCHEMA = ROOT / "futureagi/tracer/services/clickhouse/v2/observed_catalog/schema.sql"
 PRODUCTION_PINS = {key: "contract-test" for key in (
     "FUTURE_AGI_VERSION", "FRONTEND_VERSION", "FI_COLLECTOR_VERSION",
     "AGENTCC_GATEWAY_VERSION", "SERVING_VERSION", "CODE_EXECUTOR_VERSION",
@@ -158,11 +155,12 @@ class ComposeContractTests(unittest.TestCase):
                 "AGENTCC_ADMIN_TOKEN",
                 "PG_PASSWORD",
                 "MINIO_ROOT_PASSWORD",
-                "PROPERTY_CATALOG_API_PASSWORD",
-                "PROPERTY_CATALOG_CONSUMER_PASSWORD",
+                "TRAJECTDB_API_KEY",
+                "TRAJECTDB_OIDC_HS256_SECRET",
             )
         }
         production_env.update(
+            TRAJECTDB_TLS_DIR="/compose-contract/trajectdb-tls",
             **PRODUCTION_PINS,
             BASE_URL="https://api.example.com",
             FRONTEND_URL="http://localhost:3100", VITE_HOST_API="http://localhost:8100",
@@ -212,82 +210,6 @@ class ComposeContractTests(unittest.TestCase):
         self.assertIn("USER nonroot:nonroot", dockerfile)
         self.assertIn("--chown=65532:65532 /out/data /var/lib/fi-collector", dockerfile)
 
-    def test_cdc_destination_matches_the_native_analytics_database(self):
-        for overlays in (
-            (),
-            ("docker-compose.distributed.dev.yml",),
-            ("e2e/stack/docker-compose.e2e.yml",),
-        ):
-            for database in ("default", "analytics_custom"):
-                with self.subTest(overlays=overlays, database=database):
-                    services = compose(
-                        *overlays,
-                        COMPOSE_PROFILES="peerdb",
-                        CH_DATABASE=database,
-                        CH25_DATABASE="separate_native_spans",
-                    )["services"]
-                    self.assertEqual(
-                        services["peerdb-init"]["environment"]["DST_CH_DB"],
-                        services["backend"]["environment"]["CH_DATABASE"],
-                    )
-                    self.assertEqual(
-                        services["clickhouse"]["environment"]["CLICKHOUSE_DB"],
-                        database,
-                    )
-
-    def test_cdc_setup_uses_fixed_api_initializer_not_legacy_shell(self):
-        for overlays in (
-            (),
-            ("docker-compose.distributed.dev.yml",),
-            ("e2e/stack/docker-compose.e2e.yml",),
-        ):
-            for overrides in (
-                {},
-                {"CH25_DROP_LEGACY_CDC_CHAIN": "false"},
-                {"CH25_DROP_LEGACY_CDC_CHAIN": "true"},
-            ):
-                with self.subTest(overlays=overlays, overrides=overrides):
-                    services = compose(
-                        *overlays, COMPOSE_PROFILES="peerdb", **overrides
-                    )["services"]
-                    self.assertEqual(
-                        services["peerdb-init"]["entrypoint"],
-                        ["python", "-m", "tracer.services.clickhouse.oss_cdc_setup"],
-                    )
-                    if "docker-compose.distributed.dev.yml" in overlays:
-                        self.assertEqual(
-                            services["backend"]["environment"][
-                                "NO_STARTUP_DB_MUTATIONS"
-                            ],
-                            "true",
-                        )
-                        self.assertEqual(
-                            services["backend"]["environment"][
-                                "CH25_DROP_LEGACY_CDC_CHAIN"
-                            ],
-                            "false",
-                        )
-
-    def test_new_cdc_mirrors_preserve_nulls_without_an_operator_setting(self):
-        for overlays in (
-            (),
-            ("docker-compose.distributed.dev.yml",),
-            ("e2e/stack/docker-compose.e2e.yml",),
-        ):
-            with self.subTest(overlays=overlays):
-                config = compose(
-                    *overlays, COMPOSE_PROFILES="peerdb", PEERDB_NULLABLE="false"
-                )
-                for name in (
-                    "peerdb-flow-api",
-                    "peerdb-flow-worker",
-                    "peerdb-flow-snapshot-worker",
-                ):
-                    self.assertEqual(
-                        config["services"][name]["environment"]["PEERDB_NULLABLE"],
-                        "true",
-                    )
-
     def test_default_and_dev_dependencies_are_complete(self):
         for overlays in ((), ("docker-compose.distributed.dev.yml",)):
             with self.subTest(overlays=overlays):
@@ -313,9 +235,7 @@ class ComposeContractTests(unittest.TestCase):
                     ["/usr/local/bin/fi-property-catalog-consumer"],
                 )
                 self.assertEqual(consumer["command"], [])
-                self.assertIn(
-                    "property-catalog-clickhouse-bootstrap", consumer["depends_on"]
-                )
+                self.assertIn("trajectdb-bootstrap", consumer["depends_on"])
                 self.assertIn("property-catalog-topic-init", consumer["depends_on"])
                 self.assertIn("fi-collector-data", config["volumes"])
                 self.assertIn("property-catalog-kafka-data", config["volumes"])
@@ -514,24 +434,6 @@ class ComposeContractTests(unittest.TestCase):
             "customer.observed-attributes.v1",
         )
 
-    def test_bootstrap_and_reader_share_isolated_database_and_credentials(self):
-        config = compose(PROPERTY_CATALOG_DATABASE="attributes_custom")
-        services = config["services"]
-        bootstrap = services["property-catalog-clickhouse-bootstrap"]
-        reader = services["backend"]["environment"]
-        self.assertEqual(reader["PROPERTY_CATALOG_DATABASE"], "attributes_custom")
-        self.assertEqual(
-            bootstrap["environment"]["PROPERTY_CATALOG_DATABASE"], "attributes_custom"
-        )
-        self.assertEqual(
-            reader["PROPERTY_CATALOG_CH_PASSWORD"],
-            bootstrap["environment"]["PROPERTY_CATALOG_API_PASSWORD"],
-        )
-        mounts = {mount["target"]: mount for mount in bootstrap["volumes"]}
-        self.assertTrue(mounts["/observed-catalog"]["read_only"])
-        self.assertEqual(Path(mounts["/observed-catalog"]["source"]), SCHEMA.parent)
-        self.assertNotIn("/property-catalog-schema", mounts)
-
     def test_e2e_uses_one_collector_image_and_separate_kafka_port(self):
         config = compose(
             "e2e/stack/docker-compose.e2e.yml",
@@ -578,7 +480,8 @@ class ComposeContractTests(unittest.TestCase):
                 "link-canary",
                 "link-worker-canary",
                 "postgres",
-                "clickhouse",
+                "trajectdb",
+                "trajectdb-pg-mirror",
                 "redis",
                 "minio",
                 "temporal",
@@ -590,10 +493,6 @@ class ComposeContractTests(unittest.TestCase):
                 "mock-daytona",
                 "mock-google",
                 "skills-fakes",
-                "peerdb-server",
-                "peerdb-flow-worker",
-                "peerdb-flow-snapshot-worker",
-                "peerdb-minio",
                 # Attachment playback (OBS-E2E-066): the S3 double and the
                 # https media origin are managed Distributed services too.
                 "attachments-s3",
@@ -604,48 +503,6 @@ class ComposeContractTests(unittest.TestCase):
             'up)      "${COMPOSE[@]}" up -d --wait --wait-timeout 1200 "${SERVICES[@]}"',
             runner,
         )
-
-    def test_e2e_metric_log_merges_fit_the_bounded_clickhouse(self):
-        config_path = ROOT / "e2e/stack/clickhouse-metric-log.xml"
-        target = "/etc/clickhouse-server/config.d/e2e-metric-log.xml"
-        service = compose("e2e/stack/docker-compose.e2e.yml")["services"]["clickhouse"]
-        self.assertEqual(int(service["mem_limit"]), 3 * 1024**3)
-        mount = next((v for v in service["volumes"] if v["target"] == target), None)
-        self.assertIsNotNone(mount)
-        self.assertEqual(mount["source"], str(config_path))
-        self.assertTrue(mount["read_only"])
-        # Restrict the override to log-table layout: retain telemetry, budgets,
-        # source tables and their storage policy. This is not a query-limit fix.
-        root = ET.parse(config_path).getroot()
-        self.assertEqual(root.tag, "clickhouse")
-        self.assertEqual([child.tag for child in root], ["metric_log"])
-        metric_log = root.find("metric_log")
-        self.assertEqual(metric_log.attrib, {})
-        self.assertEqual([child.tag for child in metric_log], ["settings"])
-        settings = dict(
-            tuple(part.strip() for part in item.split("=", 1))
-            for item in metric_log.findtext("settings").split(",")
-        )
-        self.assertEqual(
-            settings,
-            {
-                "index_granularity": "8192",
-                "min_bytes_for_wide_part": "134217728",
-                "vertical_merge_algorithm_min_bytes_to_activate": "134217728",
-            },
-        )
-        # SystemLog compares formatted CREATE definitions, including order.
-        self.assertEqual(
-            list(settings),
-            [
-                "index_granularity",
-                "min_bytes_for_wide_part",
-                "vertical_merge_algorithm_min_bytes_to_activate",
-            ],
-        )
-        for overlays in ((), ("docker-compose.distributed.dev.yml",)):
-            other = compose(*overlays)["services"]["clickhouse"]
-            self.assertNotIn(target, [v["target"] for v in other["volumes"]])
 
     def test_e2e_temporal_leaves_postgres_capacity_for_api_and_cdc(self):
         settings = {
@@ -721,14 +578,14 @@ class ProductionCatalogContractTests(unittest.TestCase):
                 "MINIO_ROOT_PASSWORD",
             )
         }
-        # Distinct synthetic inputs, including characters needing shell/SQL care.
         self.env.update(
             **PRODUCTION_PINS,
             FRONTEND_URL="https://app.example.com",
             BASE_URL="https://app.example.com/api",
             VITE_HOST_API="/api",
-            PROPERTY_CATALOG_API_PASSWORD="reader '\"\\$${not_an_env}\n\t ü",
-            PROPERTY_CATALOG_CONSUMER_PASSWORD="writer '\"\\$${not_an_env}\n\t ø",
+            TRAJECTDB_API_KEY="production-contract-trajectdb-key",
+            TRAJECTDB_OIDC_HS256_SECRET="production-contract-oidc-secret",
+            TRAJECTDB_TLS_DIR="/compose-contract/trajectdb-tls",
             COMPOSE_PROFILES="full",
         )
 
@@ -744,11 +601,8 @@ class ProductionCatalogContractTests(unittest.TestCase):
         workers = [name for name in services if name.startswith("worker")]
         bootstrap_jobs = [
             "postgres-schema-bootstrap",
-            "clickhouse-native-bootstrap",
-            "clickhouse-cdc-bootstrap",
+            "trajectdb-bootstrap",
             "metrics-schema-bootstrap",
-            "peerdb-init",
-            "peerdb-temporal-init",
             "post-rollout-reconcile",
         ]
         apps = ["backend", "agentcc-gateway"]
@@ -789,9 +643,8 @@ class ProductionCatalogContractTests(unittest.TestCase):
             "code-executor": "futureagi/code-executor:contract-test",
             "worker-simulation-runner": "futureagi/future-agi-simulation-runner:contract-test",
         }
-        for name in ("backend", "postgres-schema-bootstrap", "clickhouse-native-bootstrap",
-                     "clickhouse-cdc-bootstrap", "metrics-schema-bootstrap", "peerdb-init",
-                     "peerdb-temporal-init", "post-rollout-reconcile"):
+        for name in ("backend", "postgres-schema-bootstrap", "trajectdb-bootstrap",
+                     "metrics-schema-bootstrap", "post-rollout-reconcile"):
             expected[name] = "futureagi/future-agi:contract-test"
         for name in services:
             if name.startswith("worker") and name != "worker-simulation-runner":
@@ -820,17 +673,15 @@ class ProductionCatalogContractTests(unittest.TestCase):
         services = compose("deploy/docker-compose.production.yml", **self.env)["services"]
         expected = {
             "postgres-schema-bootstrap": ["manage.py", "migrate", "--check", "--noinput"],
-            "property-catalog-clickhouse-bootstrap": ["--check"],
-            "clickhouse-native-bootstrap": ["--phase", "native"],
-            "peerdb-temporal-init": [],
-            "peerdb-init": ["--wait-for-mirrors", "--timeout", "900"],
-            "clickhouse-cdc-bootstrap": ["--phase", "cdc", "--wait-for-mirrors", "--timeout", "900"],
             "metrics-schema-bootstrap": ["--check", "--advisory"],
             # Reports seal status; the post-rollout step is an operator step.
             "post-rollout-reconcile": ["--status"],
         }
         for name, command in expected.items():
             self.assertEqual(services[name]["command"], command)
+        # Compares the recorded schema files; what it does is run in
+        # test_trajectdb_compose.py.
+        self.assertEqual(services["trajectdb-bootstrap"]["entrypoint"], ["python", "-c"])
         self.assertEqual(services["post-rollout-reconcile"]["entrypoint"],
                          ["python", "manage.py", "seal_org_api_keys"])
         self.assertEqual(services["post-rollout-reconcile"]["environment"]["STARTUP_DB_MUTATION_MODE"], "disabled")
@@ -866,107 +717,6 @@ class ProductionCatalogContractTests(unittest.TestCase):
                     env = services[name]["environment"]
                     self.assertEqual(env.get("FI_OBSERVED_CATALOG_MAX_KEYS_PER_SPAN"), values[0])
                     self.assertEqual(env.get("FI_OBSERVED_CATALOG_MAX_ARRAY_MEMBERS_PER_SPAN"), values[1])
-
-    def test_production_checks_with_reader_and_preserves_database_scope(self):
-        for database in ("property_catalog", "customer_observations"):
-            with self.subTest(database=database):
-                services = compose(
-                    "deploy/docker-compose.production.yml",
-                    **self.env,
-                    PROPERTY_CATALOG_DATABASE=database,
-                    FI_CH_DATABASE="separate_source_spans",
-                )["services"]
-                bootstrap = services["property-catalog-clickhouse-bootstrap"]
-                self.assertEqual(bootstrap.get("command"), ["--check"])
-                self.assertEqual(
-                    bootstrap["entrypoint"],
-                    ["/bin/sh", "/bootstrap/bootstrap_clickhouse.sh"],
-                )
-                env = bootstrap["environment"]
-                self.assertEqual(env["CLICKHOUSE_USER"], "observed_catalog_reader")
-                self.assertEqual(env["PROPERTY_CATALOG_DATABASE"], database)
-                self.assertEqual(
-                    env["PROPERTY_CATALOG_SOURCE_DATABASE"], "separate_source_spans"
-                )
-                # Compose config escapes dollars for a reusable manifest, even
-                # in JSON. Never print credentials in failure artifacts.
-                reader = self.env["PROPERTY_CATALOG_API_PASSWORD"].replace("$", "$$")
-                writer = self.env["PROPERTY_CATALOG_CONSUMER_PASSWORD"].replace(
-                    "$", "$$"
-                )
-                self.assertTrue(env["CLICKHOUSE_PASSWORD"] == reader)
-                self.assertTrue(env["PROPERTY_CATALOG_API_PASSWORD"] == reader)
-                self.assertTrue(env["PROPERTY_CATALOG_CONSUMER_PASSWORD"] == writer)
-                consumer = services["fi-property-catalog-consumer"]["environment"]
-                self.assertEqual(
-                    consumer["FI_OBSERVED_CATALOG_CH_USERNAME"],
-                    "observed_catalog_writer",
-                )
-                self.assertTrue(consumer["FI_OBSERVED_CATALOG_CH_PASSWORD"] == writer)
-                self.assertEqual(consumer["FI_OBSERVED_CATALOG_CH_DATABASE"], database)
-                runtimes = {
-                    name
-                    for name in services
-                    if name == "backend" or name.startswith("worker")
-                }
-                self.assertIn("worker-sql-workbench", runtimes)
-                self.assertEqual(len(runtimes), 11)
-                for name in sorted(runtimes):
-                    with self.subTest(runtime=name):
-                        runtime = services[name]["environment"]
-                        self.assertEqual(
-                            runtime["PROPERTY_CATALOG_CH_USER"],
-                            "observed_catalog_reader",
-                        )
-                        self.assertTrue(
-                            runtime["PROPERTY_CATALOG_CH_PASSWORD"] == reader
-                        )
-                        self.assertEqual(runtime["PROPERTY_CATALOG_DATABASE"], database)
-
-    def assert_required_password(self, name, *, empty):
-        env = dict(self.env)
-        if empty:
-            env[name] = ""
-        else:
-            del env[name]
-        with self.assertRaisesRegex(AssertionError, name):
-            compose("deploy/docker-compose.production.yml", **env)
-
-    def test_production_rejects_missing_api_password(self):
-        self.assert_required_password("PROPERTY_CATALOG_API_PASSWORD", empty=False)
-
-    def test_production_rejects_empty_api_password(self):
-        self.assert_required_password("PROPERTY_CATALOG_API_PASSWORD", empty=True)
-
-    def test_production_rejects_missing_consumer_password(self):
-        self.assert_required_password("PROPERTY_CATALOG_CONSUMER_PASSWORD", empty=False)
-
-    def test_production_rejects_empty_consumer_password(self):
-        self.assert_required_password("PROPERTY_CATALOG_CONSUMER_PASSWORD", empty=True)
-
-    def test_local_bootstrap_keeps_no_argument_provisioning_defaults(self):
-        services = compose()["services"]
-        bootstrap = services["property-catalog-clickhouse-bootstrap"]
-        self.assertFalse(bootstrap.get("command"))
-        env = bootstrap["environment"]
-        # ClickHouse's default user provisions the index's users, with the
-        # password ClickHouse itself is given.
-        self.assertNotIn("CLICKHOUSE_USER", env)
-        self.assertEqual(env["CLICKHOUSE_PASSWORD"], "")
-        for password in ("generated-ch-password", "with $dollar"):
-            with self.subTest(password=password):
-                services = compose(CH_PASSWORD=password)["services"]
-                bootstrap = services["property-catalog-clickhouse-bootstrap"]
-                given = bootstrap["environment"]["CLICKHOUSE_PASSWORD"]
-                clickhouse = services["clickhouse"]["environment"]
-                # Compose config escapes dollars; never print credentials.
-                self.assertTrue(given == password.replace("$", "$$"))
-                self.assertTrue(given == clickhouse["CLICKHOUSE_PASSWORD"])
-        for name, value in (
-            ("PROPERTY_CATALOG_API_PASSWORD", "oss-observed-reader-local-only"),
-            ("PROPERTY_CATALOG_CONSUMER_PASSWORD", "oss-observed-writer-local-only"),
-        ):
-            self.assertTrue(env[name] == value)
 
 
 class ReceiverAdminTokenGuardTests(unittest.TestCase):
@@ -1011,8 +761,9 @@ class ReceiverAdminTokenGuardTests(unittest.TestCase):
             "AGENTCC_ADMIN_TOKEN": token,
             "PG_PASSWORD": "guard-contract-pg-password",
             "MINIO_ROOT_PASSWORD": "guard-contract-minio-password",
-            "PROPERTY_CATALOG_API_PASSWORD": "guard-contract-reader",
-            "PROPERTY_CATALOG_CONSUMER_PASSWORD": "guard-contract-writer",
+            "TRAJECTDB_API_KEY": "guard-contract-trajectdb-key",
+            "TRAJECTDB_OIDC_HS256_SECRET": "guard-contract-oidc-secret",
+            "TRAJECTDB_TLS_DIR": "/guard-contract/trajectdb-tls",
             "BASE_URL": "https://api.example.com",
             "FRONTEND_URL": "https://app.example.com",
             "VITE_HOST_API": "https://api.example.com",
@@ -1053,9 +804,8 @@ class CodeExecutorNetworkContractTests(unittest.TestCase):
 
     # Services that must never share a network with the executor.
     INFRASTRUCTURE = (
-        "temporal", "peerdb-temporal", "postgres", "clickhouse", "redis",
-        "minio", "peerdb-catalog", "peerdb-minio", "property-catalog-kafka",
-        "agentcc-gateway", "fi-collector",
+        "temporal", "postgres", "trajectdb", "trajectdb-pg-mirror", "redis",
+        "minio", "property-catalog-kafka", "agentcc-gateway", "fi-collector",
     )
 
     def production_env(self) -> dict:
@@ -1067,12 +817,13 @@ class CodeExecutorNetworkContractTests(unittest.TestCase):
                 "AGENTCC_ADMIN_TOKEN",
                 "PG_PASSWORD",
                 "MINIO_ROOT_PASSWORD",
-                "PROPERTY_CATALOG_API_PASSWORD",
-                "PROPERTY_CATALOG_CONSUMER_PASSWORD",
+                "TRAJECTDB_API_KEY",
+                "TRAJECTDB_OIDC_HS256_SECRET",
             )
         }
         env.update(
             **PRODUCTION_PINS,
+            TRAJECTDB_TLS_DIR="/network-contract/trajectdb-tls",
             BASE_URL="https://api.example.com",
             FRONTEND_URL="https://app.example.com",
             VITE_HOST_API="https://api.example.com",
@@ -1182,9 +933,12 @@ class IntegrationHarnessContractTests(unittest.TestCase):
     def test_fixture_has_only_bounded_loopback_dependencies(self):
         config = compose(base_file="fi-collector/test/observed-catalog/compose.yml")
         services = config["services"]
-        self.assertEqual(set(services), {"clickhouse", "kafka", "postgres", "redis"})
+        self.assertEqual(set(services), {"trajectdb", "kafka", "postgres", "redis"})
+        self.assertRegex(
+            services["trajectdb"]["image"], r"^ghcr\.io/future-agi/trajectdb:v\d"
+        )
         for name, published in (
-            ("clickhouse", "18143"),
+            ("trajectdb", "18143"),
             ("kafka", "19094"),
             ("postgres", "15543"),
             ("redis", "16379"),
@@ -1195,246 +949,6 @@ class IntegrationHarnessContractTests(unittest.TestCase):
             self.assertEqual(service["ports"][0]["host_ip"], "127.0.0.1")
             self.assertEqual(str(service["ports"][0]["published"]), published)
         self.assertFalse(config.get("volumes"))
-
-
-class BootstrapContractTests(unittest.TestCase):
-    def setUp(self):
-        self.temp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.temp.cleanup)
-        self.directory = Path(self.temp.name)
-        self.record = self.directory / "queries.jsonl"
-        client = self.directory / "clickhouse-client"
-        client.write_text(
-            f"#!{sys.executable}\n"
-            "import json, os, sys\n"
-            "query = sys.argv[sys.argv.index('--query') + 1] if '--query' in sys.argv else ''\n"
-            "marker = os.environ.get('CATALOG_TEST_READY_MARKER')\n"
-            "if marker:\n"
-            "    count = int(open(marker).read()) + 1 if os.path.exists(marker) else 1\n"
-            "    open(marker, 'w').write(str(count))\n"
-            "    if count < int(os.environ.get('CATALOG_TEST_READY_AFTER', '1')):\n"
-            "        print('Code: 210. Connection refused', file=sys.stderr); sys.exit(210)\n"
-            "if query == 'SELECT 1': sys.exit(0)\n"
-            "if '--param_password' in sys.argv and os.environ.get('CATALOG_TEST_USER_ERROR'):\n"
-            "    print('Code: 497. ' + os.environ['PROPERTY_CATALOG_CONSUMER_PASSWORD'], file=sys.stderr)\n"
-            "    sys.exit(241)\n"
-            "with open(os.environ['CATALOG_TEST_RECORD'], 'a') as output:\n"
-            "    output.write(json.dumps(sys.argv[1:]) + '\\n')\n"
-            "if '--multiquery' in sys.argv: sys.stdin.read()\n"
-            "if '--format' in sys.argv: print(os.environ.get('CATALOG_TEST_SCHEMA_MATCH', '1'))\n"
-            "if '--query' in sys.argv:\n"
-            "    denied = os.environ.get('CATALOG_TEST_DENY_TABLE')\n"
-            "    if denied and query.startswith('SELECT ') and denied in query: sys.exit(77)\n"
-        )
-        client.chmod(0o700)
-        sleep = self.directory / "sleep"
-        sleep.write_text('#!/bin/sh\nprintf "%s\\n" "$1" >> "$CATALOG_TEST_DELAYS"\n')
-        sleep.chmod(0o700)
-        self.env = {
-            "CATALOG_TEST_DELAYS": str(self.directory / "delays"),
-            "PATH": str(self.directory) + os.pathsep + os.defpath,
-            "CATALOG_TEST_RECORD": str(self.record),
-            "PROPERTY_CATALOG_SOURCE_DATABASE": "source_spans",
-            "PROPERTY_CATALOG_DATABASE": "property_catalog",
-            "PROPERTY_CATALOG_SCHEMA_FILE": str(SCHEMA),
-        }
-
-    def run_bootstrap(self, *args: str, **overrides: str):
-        return subprocess.run(
-            ["/bin/sh", str(BOOTSTRAP), *args],
-            env={**self.env, **overrides},
-            text=True,
-            capture_output=True,
-        )
-
-    def queries(self):
-        return [json.loads(line) for line in self.record.read_text().splitlines()]
-
-    def test_unknown_or_extra_arguments_fail_before_any_client_call(self):
-        for args in (("--unknown",), ("--check", "extra"), ("--check", "--check")):
-            with self.subTest(args=args):
-                result = self.run_bootstrap(*args)
-                self.assertEqual(result.returncode, 64)
-                self.assertFalse(self.record.exists())
-
-    def test_bootstrap_waits_for_native_server_before_schema_queries(self):
-        marker = self.directory / "ready-attempts"
-        result = self.run_bootstrap(
-            CATALOG_TEST_READY_MARKER=str(marker), CATALOG_TEST_READY_AFTER="3"
-        )
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual((self.directory / "delays").read_text().split(), ["1", "2"])
-        first = self.queries()[0]
-        self.assertEqual(
-            first[first.index("--query") + 1],
-            "CREATE DATABASE IF NOT EXISTS `property_catalog`",
-        )
-
-    def test_readiness_timeout_reports_probe_and_server_error(self):
-        marker = self.directory / "ready-attempts"
-        result = self.run_bootstrap(
-            CATALOG_TEST_READY_MARKER=str(marker), CATALOG_TEST_READY_AFTER="31"
-        )
-        self.assertEqual(result.returncode, 210)
-        self.assertIn("SELECT 1", result.stderr)
-        self.assertIn("Code: 210. Connection refused", result.stderr)
-        self.assertIn("59s budget", result.stderr)
-        self.assertEqual(marker.read_text(), "8")
-        self.assertEqual(
-            (self.directory / "delays").read_text().split(), list("1245555")
-        )
-        self.assertFalse(self.record.exists())
-
-    def test_failed_user_statement_reports_error_code_but_not_password(self):
-        result = self.run_bootstrap(
-            CATALOG_TEST_USER_ERROR="1",
-            PROPERTY_CATALOG_CONSUMER_PASSWORD="private-example",
-        )
-        self.assertEqual(result.returncode, 241)
-        self.assertIn(
-            "CREATE USER IF NOT EXISTS observed_catalog_writer", result.stderr
-        )
-        self.assertIn("497", result.stderr)
-        self.assertNotIn("private-example", result.stdout + result.stderr)
-
-    def test_check_only_validates_schema_and_reads_both_indexes_with_reader(self):
-        password = "reader '\"\\$${not_an_env}\n\t ü"
-        result = self.run_bootstrap(
-            "--check",
-            PROPERTY_CATALOG_DATABASE="customer_observations",
-            CLICKHOUSE_USER="observed_catalog_reader",
-            CLICKHOUSE_PASSWORD=password,
-        )
-        self.assertEqual(result.returncode, 0, result.stderr)
-        calls = self.queries()
-        self.assertEqual(len(calls), 3)
-        validation = calls[0]
-        self.assertEqual(
-            validation[validation.index("--queries-file") + 1],
-            str(BOOTSTRAP.with_name("validate_clickhouse.sql")),
-        )
-        self.assertEqual(
-            validation[validation.index("--param_database") + 1],
-            "customer_observations",
-        )
-        self.assertEqual(
-            [call[call.index("--query") + 1] for call in calls[1:]],
-            [
-                f"SELECT * FROM `customer_observations`.{table} LIMIT 0"
-                for table in ("observed_attribute_keys", "observed_attribute_values")
-            ],
-        )
-        for call in calls:
-            self.assertNotIn("--multiquery", call)
-            self.assertNotIn("--param_password", call)
-            self.assertEqual(call[call.index("--user") + 1], "observed_catalog_reader")
-            self.assertTrue(call[call.index("--password") + 1] == password)
-        self.assertNotIn(password, result.stdout + result.stderr)
-
-    def test_check_incompatible_schema_stops_before_index_reads_or_writes(self):
-        result = self.run_bootstrap("--check", CATALOG_TEST_SCHEMA_MATCH="0")
-        self.assertEqual(result.returncode, 65)
-        calls = self.queries()
-        self.assertEqual(len(calls), 1)
-        self.assertIn("--queries-file", calls[0])
-
-    def test_check_requires_select_permission_on_each_index(self):
-        for index, table in enumerate(
-            ("observed_attribute_keys", "observed_attribute_values")
-        ):
-            with self.subTest(table=table):
-                result = self.run_bootstrap("--check", CATALOG_TEST_DENY_TABLE=table)
-                self.assertEqual(result.returncode, 77)
-                calls = self.queries()
-                self.assertEqual(len(calls), index + 2)
-                self.assertIn("--queries-file", calls[0])
-                self.assertEqual(
-                    [call[call.index("--query") + 1] for call in calls[1:]],
-                    [
-                        f"SELECT * FROM `property_catalog`.{name} LIMIT 0"
-                        for name in (
-                            "observed_attribute_keys",
-                            "observed_attribute_values",
-                        )[: index + 1]
-                    ],
-                )
-                self.record.unlink()
-
-    def test_check_rejects_invalid_or_source_database_before_any_client_call(self):
-        for database in ("source_spans", "system", "bad-name", "db;DROP", "1bad"):
-            with self.subTest(database=database):
-                result = self.run_bootstrap(
-                    "--check", PROPERTY_CATALOG_DATABASE=database
-                )
-                self.assertEqual(result.returncode, 64)
-                self.assertFalse(self.record.exists())
-
-    def test_bootstrap_can_repeat_without_source_or_historical_data_writes(self):
-        for _ in range(2):
-            result = self.run_bootstrap()
-            self.assertEqual(result.returncode, 0, result.stderr)
-        calls = self.queries()
-        ddl_calls = [args for args in calls if "--multiquery" in args]
-        self.assertEqual(len(ddl_calls), 2)
-        for args in ddl_calls:
-            self.assertEqual(args[args.index("--database") + 1], "property_catalog")
-        queries = [
-            args[args.index("--query") + 1] for args in calls if "--query" in args
-        ]
-        for query in queries:
-            self.assertNotRegex(query, r"(?i)\b(DROP|TRUNCATE|DELETE|REVOKE)\b")
-            self.assertNotIn("source_spans", query)
-            self.assertNotIn("property_catalog_activations", query)
-        grants = [query for query in queries if query.startswith("GRANT")]
-        self.assertEqual(len(grants), 8)
-        for query in grants:
-            self.assertRegex(
-                query, r"ON `property_catalog`\.observed_attribute_(keys|values) TO"
-            )
-
-    def test_bad_or_source_database_is_rejected_before_any_client_call(self):
-        for database in ("source_spans", "system", "bad-name", "db;DROP", "1bad"):
-            with self.subTest(database=database):
-                result = self.run_bootstrap(PROPERTY_CATALOG_DATABASE=database)
-                self.assertNotEqual(result.returncode, 0)
-                self.assertFalse(self.record.exists())
-
-    def test_custom_database_has_no_environment_label_restriction(self):
-        result = self.run_bootstrap(PROPERTY_CATALOG_DATABASE="customer_observations")
-        self.assertEqual(result.returncode, 0, result.stderr)
-
-    def test_passwords_are_bound_as_values_not_sql_literals(self):
-        writer = "quote'\\\"+slash/=and\\\\backslash"
-        reader = "spaces and\nnewlines\t+slash/= ü"
-        result = self.run_bootstrap(
-            PROPERTY_CATALOG_CONSUMER_PASSWORD=writer,
-            PROPERTY_CATALOG_API_PASSWORD=reader,
-        )
-        self.assertEqual(result.returncode, 0, result.stderr)
-        calls = self.queries()
-        credentials = [call for call in calls if "--param_password" in call]
-        self.assertEqual(len(credentials), 4)
-        for call in credentials:
-            query = call[call.index("--query") + 1]
-            parameter = call[call.index("--param_password") + 1]
-            self.assertIn("BY {password:String}", query)
-            password = writer if "observed_catalog_writer" in query else reader
-            self.assertNotIn(password, query)
-            self.assertEqual(
-                parameter, "".join(f"\\x{byte:02x}" for byte in password.encode())
-            )
-        self.assertTrue(
-            any("SETTINGS readonly=2" in arg for call in credentials for arg in call)
-        )
-        validation = [call for call in calls if "--queries-file" in call]
-        self.assertEqual(len(validation), 1)
-        self.assertIn("property_catalog", validation[0])
-        self.assertLess(calls.index(validation[0]), calls.index(credentials[0]))
-
-    def test_incompatible_new_tables_fail_before_grants(self):
-        result = self.run_bootstrap(CATALOG_TEST_SCHEMA_MATCH="0")
-        self.assertNotEqual(result.returncode, 0)
-        self.assertFalse(any("GRANT" in arg for call in self.queries() for arg in call))
 
 
 if __name__ == "__main__":

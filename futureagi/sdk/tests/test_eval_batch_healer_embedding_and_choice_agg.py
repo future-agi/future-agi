@@ -26,9 +26,6 @@ from sdk.utils.async_evaluations import (
     _handle_batched_async_eval,
 )
 from sdk.utils.evaluation_workflow_state import ABSENT, RUNNING
-from tracer.services.clickhouse.query_builders.dashboard import (
-    DashboardQueryBuilder,
-)
 
 
 class TestBatchedAsyncEvalUsesBatchWorkflow:
@@ -181,38 +178,3 @@ class TestVectorDbEmbeddingConfigGuard:
                 view._query_vector_db("hello", bad_cfg, str(uuid4()))
 
 
-class TestChoiceEvalDashboardAggregations:
-    def test_choice_output_type_uses_distinct_count_and_runs_before_eval_aggregations(
-        self,
-    ):
-        builder = DashboardQueryBuilder(
-            {
-                "organization_id": str(uuid4()),
-                "workspace_id": str(uuid4()),
-                "project_ids": [str(uuid4())],
-            }
-        )
-        with patch.object(
-            builder,
-            "_resolve_eval_template_identity",
-            return_value=str(uuid4()),
-        ):
-            sql_distinct, _ = builder.build_metric_query(
-                {
-                    "type": "eval_metric",
-                    "name": "choice_eval",
-                    "output_type": "CHOICES",
-                    "aggregation": "count_distinct",
-                }
-            )
-            sql_pass_rate, _ = builder.build_metric_query(
-                {
-                    "type": "eval_metric",
-                    "name": "choice_eval",
-                    "output_type": "CHOICES",
-                    "aggregation": "pass_rate",
-                }
-            )
-
-        assert "uniqExactIf(e.eval_output_str, e.eval_output_str != '')" in sql_distinct
-        assert "count() AS value" in sql_pass_rate

@@ -16,11 +16,8 @@ from agent_playground.services.trace_to_graph import convert_trace_to_graph
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.general_methods import GeneralMethods
 from tracer.models.trace import Trace
-from tracer.services.clickhouse.v2.trace_detail_reads import TraceDetailReadUnavailable
-from tracer.services.clickhouse.v2.trajectory_hydration import (
-    TrajectoryContentUnavailable,
-    TrajectoryHydrationUnavailable,
-)
+from tracer.services.trajectdb import is_read_unavailable_error
+from tracer.services.trajectdb.trace_detail_reads import TraceDetailReadUnavailable
 
 logger = structlog.get_logger(__name__)
 
@@ -28,7 +25,7 @@ logger = structlog.get_logger(__name__)
 def _resolve_trace(request, trace_id: str, project_id) -> Trace | None:
     """The trace as trace detail resolves it, or ``None`` outside the caller's scope.
 
-    Collector traces live only in ClickHouse. The caller's projects come from
+    Collector traces live only in TrajectDB. The caller's projects come from
     Postgres: the projects of the request's workspace, read again with the
     caller's current access to it (``request_authority``), optionally pinned
     to ``project_id``. Among them the newest live copy of the trace wins
@@ -36,11 +33,9 @@ def _resolve_trace(request, trace_id: str, project_id) -> Trace | None:
     larger than trace detail's cap is refused, as trace detail refuses it,
     rather than searched in part.
     """
-    from tracer.services.clickhouse.v2 import get_reader
-    from tracer.services.clickhouse.v2.eval_loader import trace_from_ch_row
-    from tracer.services.clickhouse.v2.trace_detail_reads import (
-        _MAX_ACCESSIBLE_PROJECTS,
-    )
+    from tracer.services.trajectdb.eval_loader import trace_from_row
+    from tracer.services.trajectdb.span_reader import get_reader
+    from tracer.services.trajectdb.trace_detail_reads import MAX_ACCESSIBLE_PROJECTS
     from tracer.utils.request_authority import project_queryset_for_request
 
     project_scope = project_queryset_for_request(request)
@@ -48,9 +43,9 @@ def _resolve_trace(request, trace_id: str, project_id) -> Trace | None:
         project_scope = project_scope.filter(id=project_id)
     project_ids = project_scope.values_list("id", flat=True)
     authorized_project_ids = [
-        str(value) for value in project_ids[: _MAX_ACCESSIBLE_PROJECTS + 1]
+        str(value) for value in project_ids[: MAX_ACCESSIBLE_PROJECTS + 1]
     ]
-    if len(authorized_project_ids) > _MAX_ACCESSIBLE_PROJECTS:
+    if len(authorized_project_ids) > MAX_ACCESSIBLE_PROJECTS:
         raise TraceDetailReadUnavailable("project_scope_too_large")
 
     with get_reader() as reader:
@@ -61,7 +56,7 @@ def _resolve_trace(request, trace_id: str, project_id) -> Trace | None:
             return None
         row = reader.get_trace_row(trace_id, project_id=resolved_project_id)
     if row:
-        return trace_from_ch_row(row)
+        return trace_from_row(row)
     return Trace(id=trace_id, project_id=resolved_project_id)
 
 
@@ -107,23 +102,21 @@ class TraceToGraphView(APIView):
             )
         except ValidationError as e:
             return self._gm.bad_request(" ".join(e.messages))
-        except (TrajectoryContentUnavailable, TrajectoryHydrationUnavailable):
-            # The global handler answers 503: the trace's content cannot be
-            # read, which is not a server fault and never a preview.
-            raise
-        except TraceDetailReadUnavailable as exc:
-            # The trace detail view's answer to the same refusal.
-            logger.warning(
-                "trace_to_graph_bounded_read_incomplete",
-                trace_id=trace_id,
-                error_code=exc.code,
-            )
-            return self._gm.custom_error_response(
-                status.HTTP_503_SERVICE_UNAVAILABLE,
-                "Trace details are temporarily unavailable. Please retry.",
-                code="service_unavailable",
-            )
-        except Exception:
+        except Exception as exc:
+            if isinstance(
+                exc, TraceDetailReadUnavailable
+            ) or is_read_unavailable_error(exc):
+                # The trace detail view's answer to the same refusal.
+                logger.warning(
+                    "trace_to_graph_bounded_read_incomplete",
+                    trace_id=trace_id,
+                    error_code=getattr(exc, "code", None),
+                )
+                return self._gm.custom_error_response(
+                    status.HTTP_503_SERVICE_UNAVAILABLE,
+                    "Trace details are temporarily unavailable. Please retry.",
+                    code="service_unavailable",
+                )
             logger.exception("Error creating graph from trace", trace_id=trace_id)
             return self._gm.internal_server_error_response(
                 "Failed to create graph from trace"

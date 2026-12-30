@@ -8,7 +8,7 @@ import time
 import traceback
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from copy import copy
-from functools import partial, wraps
+from functools import partial
 from types import SimpleNamespace
 from typing import Any
 
@@ -19,8 +19,6 @@ import litellm
 import requests
 import structlog
 from anthropic import AnthropicBedrock, AsyncAnthropic, AsyncAnthropicBedrock
-from clickhouse_driver import Client
-from clickhouse_driver.errors import ErrorCodes, ServerException
 from google import genai
 from google.genai.types import HttpOptions
 from openai import (
@@ -31,7 +29,6 @@ from openai import (
     OpenAI,
 )
 
-from agentic_eval.core.database.ch_vector import get_clickhouse_client_kwargs
 from agentic_eval.core.llm import direct_metering
 from agentic_eval.core.llm.audio_utils import (
     preprocess_messages_for_provider,
@@ -128,7 +125,6 @@ DEFAULT_TEMPERATURE = 0.7
 
 # Type aliases
 AudioInput = str | bytes
-LogData = dict[str, Any]
 Message = dict[str, Any]
 Messages = list[Message]
 Payload = dict[str, Any]
@@ -180,108 +176,6 @@ def _is_gateway_timeout(exc: Exception) -> bool:
             or exc.code in ("gateway_timeout", "upstream_gateway_timeout")
         )
     return False
-
-
-# No install step creates llm_logs, so a new installation has no such table.
-# Once ClickHouse says so, completions stop connecting for it and look again
-# after this many seconds.
-_LLM_LOGS_RECHECK_SECONDS = 600
-_llm_logs_missing_until = 0.0
-
-
-def log_to_clickhouse(log_data: LogData) -> None:
-    """
-    Log LLM usage data to ClickHouse database.
-
-    Best-effort: a failure is logged and never raised. Nothing is sent while
-    the ``llm_logs`` table is known to be missing.
-
-    Args:
-        log_data: Dictionary containing log information including timestamp, model name,
-                 service name, request/response bodies, token counts, and response time.
-    """
-    global _llm_logs_missing_until  # noqa: PLW0603 - one process-wide retry time
-
-    if time.monotonic() < _llm_logs_missing_until:
-        return
-    try:
-        client = Client(**get_clickhouse_client_kwargs())
-
-        query = """
-        INSERT INTO llm_logs (
-            EventDateTime, EventDate, LLMModelName, ServiceName,
-            RequestBody, ResponseBody, RequestTokens, ResponseTokens, ResponseTime
-        ) VALUES (
-            %(EventDateTime)s, %(EventDate)s, %(LLMModelName)s, %(ServiceName)s,
-            %(RequestBody)s, %(ResponseBody)s, %(RequestTokens)s, %(ResponseTokens)s, %(ResponseTime)s
-        )
-        """
-
-        client.execute(
-            query,
-            {
-                "EventDateTime": log_data["Timestamp"],
-                "EventDate": log_data["Timestamp"],
-                "LLMModelName": log_data["LLMModelName"],
-                "ServiceName": log_data["ServiceName"],
-                "RequestBody": str(log_data["RequestBody"]),
-                "ResponseBody": str(log_data["ResponseBody"]),
-                "RequestTokens": log_data["RequestTokens"],
-                "ResponseTokens": log_data["ResponseTokens"],
-                "ResponseTime": log_data["ResponseTime"],
-            },
-        )
-    except Exception as e:
-        if isinstance(e, ServerException) and e.code == ErrorCodes.UNKNOWN_TABLE:
-            _llm_logs_missing_until = time.monotonic() + _LLM_LOGS_RECHECK_SECONDS
-            logger.info("llm_usage_log_table_missing")
-            return
-        logger.exception("Error logging to ClickHouse: %s", str(e))
-        # Don't raise the exception to prevent disrupting the main flow
-        # but log it for monitoring purposes
-
-
-def async_log_llm_usage(func):
-    """
-    Decorator to asynchronously log LLM usage metrics.
-
-    Args:
-        func: The function to be decorated.
-
-    Returns:
-        Wrapped function that logs usage metrics after execution.
-    """
-
-    @wraps(func)
-    def wrapper(self, *args, **kwargs):
-        start_time = time.time()
-        result = func(self, *args, **kwargs)
-        end_time = time.time()
-        response_time = end_time - start_time
-
-        # Extract prompt from args or kwargs
-        prompt = args[0] if args else kwargs.get("messages")
-
-        # Calculate token usage (placeholder for actual token counting)
-        request_tokens = 0
-        response_tokens = 0
-
-        log_data = {
-            "Timestamp": start_time,
-            "LLMModelName": self.model_name,
-            "ServiceName": self.provider,
-            "RequestBody": str(prompt),
-            "ResponseBody": str(result),
-            "RequestTokens": request_tokens,
-            "ResponseTokens": response_tokens,
-            "ResponseTime": response_time,
-        }
-
-        # Log asynchronously
-        log_to_clickhouse(log_data)
-        return result
-
-    return wrapper
 
 
 class LLM:
@@ -1558,7 +1452,6 @@ class LLM:
             return
         self.last_finish_reason = getattr(choices[0], "finish_reason", None)
 
-    @async_log_llm_usage
     def _get_completion_content(
         self,
         messages: Messages,
