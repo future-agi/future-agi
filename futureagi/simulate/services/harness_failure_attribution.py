@@ -254,6 +254,11 @@ COPY: Mapping[str, str] = {
     "cua_endpoint_protocol_error": (
         "Your CUA endpoint's reply didn't follow the alk.cua-turn.v1 protocol."
     ),
+    "endpoint_key_refused": (
+        "Your chat endpoint's saved key is sent only over https:// or wss://, and "
+        "only to the endpoint it was saved for. Check the endpoint URL and enter "
+        "the key again on the agent's page, then try again."
+    ),
     "surface_mismatch": (
         "Your agent needs a different surface than this build provides. "
         "Rebuild it with the Browser or Desktop surface that matches how your "
@@ -301,6 +306,7 @@ _CODE_TITLES: Mapping[str, str] = {
     "cua_endpoint_auth_failed": "Your CUA endpoint needs a change",
     "cua_endpoint_timeout": "Your CUA endpoint needs a change",
     "cua_endpoint_protocol_error": "Your CUA endpoint needs a change",
+    "endpoint_key_refused": "Your chat endpoint needs a change",
     "surface_mismatch": "Choose a different surface",
     "world_seed_failed": "The world's starting data couldn't be loaded",
 }
@@ -427,6 +433,7 @@ _PLATFORM_CAUSE_MAP: Mapping[str, tuple[Attribution, str]] = {
         "agent_crashed_on_start",
     ),
     "egress_blocked": (Attribution.USER_ACTIONABLE, "egress_blocked"),
+    "endpoint_key_refused": (Attribution.USER_ACTIONABLE, "endpoint_key_refused"),
     "tool_not_bound": (Attribution.USER_ACTIONABLE, "tool_not_bound"),
     "design_waiting": (Attribution.USER_ACTIONABLE, "design_waiting"),
     "design_unfinished": (Attribution.USER_ACTIONABLE, "design_unfinished"),

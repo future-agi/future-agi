@@ -50,6 +50,8 @@ AGENTS = "/simulate/agent-definitions/"
 OPERATIONS = "/simulate/api/agent-definition-operations/{}/"
 SAVED_URL = "https://chat.example.test/v1/chat/completions"
 MOVED_URL = "https://elsewhere.example.test/v1/chat/completions"
+WS_URL = "ws://chat.example.test/chat"
+WSS_URL = "wss://chat.example.test/chat"
 SAVED_KEY = "saved-endpoint-key"
 VOICE_KEY = "saved-voice-key"
 TYPED_KEY = "x"
@@ -613,6 +615,40 @@ def test_a_build_aimed_at_the_agents_endpoint_gets_its_key(organization, workspa
     resolved = _resolve_for(version, SAVED_URL)
 
     assert resolved[TARGET_KEY] == SAVED_KEY
+
+
+def _websocket_version(organization, workspace, url):
+    agent = _agent(organization, workspace)
+    agent.websocket_url = url
+    agent.save(update_fields=["websocket_url"])
+    version, _ = _version(agent, ACTIVE)
+    _credential_set(agent, version, {TARGET_KEY: SAVED_KEY})
+    return version
+
+
+def test_a_build_aimed_at_the_agents_wss_endpoint_gets_its_key(organization, workspace):
+    version = _websocket_version(organization, workspace, WSS_URL)
+
+    resolved = _resolve_for(version, WSS_URL)
+
+    assert resolved[TARGET_KEY] == SAVED_KEY
+
+
+@pytest.mark.parametrize(
+    ("saved_url", "job_url"),
+    [(WS_URL, WS_URL), (WSS_URL, "wss://elsewhere.example.test/chat")],
+    ids=["plain_ws", "another_wss_endpoint"],
+)
+def test_a_websocket_build_gets_no_key_in_clear_text_or_elsewhere(
+    organization, workspace, saved_url, job_url
+):
+    version = _websocket_version(organization, workspace, saved_url)
+
+    with pytest.raises(HostedHarnessError) as refused:
+        _resolve_for(version, job_url)
+
+    assert refused.value.code == "endpoint_key_refused"
+    assert SAVED_KEY not in str(refused.value)
 
 
 # ---------------------------------------------------------------------------

@@ -2102,6 +2102,24 @@ class TestDesignContinuableFailures:
         assert dict_serializer.is_valid(), dict_serializer.errors
 
 
+def test_a_refused_endpoint_key_tells_the_user_what_to_fix():
+    failure = {
+        "domain": "infrastructure",
+        "stage": "acquiring_source",
+        "code": "endpoint_key_refused",
+        "message": "The hosted run could not launch.",
+        "retryable": False,
+    }
+
+    public = public_failure_for_dict(failure, can_retry=False)
+
+    assert public["attribution"] == Attribution.USER_ACTIONABLE
+    assert public["code"] == "endpoint_key_refused"
+    assert public["title"] == "Your chat endpoint needs a change"
+    assert public["message"] == COPY["endpoint_key_refused"]
+    assert public["incident_ref"] is None
+
+
 class TestSentryCorrelationAllowlistContract:
     def test_sentry_allowlist_stays_pinned_to_attribution_vocab(self):
         from simulate.services.harness_failure_attribution import _CROCKFORD_BASE32
